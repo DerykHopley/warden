@@ -34,7 +34,7 @@ import {
 } from "./eval-cases.ts";
 import { withHardLink } from "./hard-link.ts";
 import { readReportInputs, REPORT_FILE, RUNS_FILE } from "./report-cli.ts";
-import { renderReport, type ReportRun, type ReportRuns } from "./report.ts";
+import { renderReport, ReportRuns, type ReportRun } from "./report.ts";
 import { resultLine, resultsFile } from "./result-fixtures.ts";
 import type { EvalResultLine } from "./results.ts";
 import { scoreResults, splitScore } from "./score.ts";
@@ -346,6 +346,36 @@ describe("renderReport: the conclusions", () => {
     expect(one).toBeGreaterThan(conclusions);
     expect(two).toBeGreaterThan(one);
     expect(firstRun).toBeGreaterThan(two);
+  });
+});
+
+describe("ReportRuns: the paragraphs", () => {
+  const WHITESPACE = "\t\n ";
+  const refusals: [string, unknown, string][] = [
+    ["about", { ...runList(), about: [WHITESPACE] }, "about.0"],
+    [
+      "a run's notes",
+      { ...runList(), runs: [{ ...FIRST, notes: [WHITESPACE] }] },
+      "runs.0.notes.0",
+    ],
+  ];
+
+  it.each(refusals)(
+    "refuses a paragraph of only whitespace in %s, at its path",
+    (_, runs, path) => {
+      const parsed = ReportRuns.safeParse(runs);
+
+      expect(parsed.success).toBe(false);
+      expect(parsed.error!.issues.map((issue) => issue.path.join("."))).toEqual([path]);
+    },
+  );
+
+  it("keeps a paragraph with text as it was written, its spaces and all", () => {
+    const paragraph = "  - Indented, with a trailing space. ";
+
+    const parsed = ReportRuns.parse({ ...runList(), about: [paragraph] });
+
+    expect(parsed.about).toEqual([paragraph]);
   });
 });
 
@@ -681,6 +711,12 @@ describe("eval:report: refuses, writing nothing", () => {
       { ...runList(), conclusions: [] },
       FULL_FILES,
       "runs.json: conclusions",
+    ],
+    [
+      "a conclusions paragraph of only spaces",
+      { ...runList(), conclusions: ["   "] },
+      FULL_FILES,
+      "runs.json: conclusions.0 holds no text",
     ],
     [
       "a repeated run name",

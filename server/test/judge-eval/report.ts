@@ -31,8 +31,8 @@ const ResultsName = z
     message: "isn't a plain file name in results/: it holds a / or ..",
   });
 
-/** Markdown blocks, each a paragraph or a list, shown a blank line apart. */
-const Paragraphs = z.array(z.string().min(1));
+/** Markdown blocks, each a paragraph or a list, shown a blank line apart; each holds text, kept as written. */
+const Paragraphs = z.array(z.string().regex(/\S/, { message: "holds no text" }));
 
 const IssueNumber = z.number().int().positive();
 
