@@ -60,7 +60,7 @@ const ReportRun = z.strictObject({
   notes: Paragraphs,
 });
 
-/** `docs/eval/runs.json`: the case set's "why", and each run in the order it ran. */
+/** `docs/eval/runs.json`: the case set's "why", each run in the order it ran, and what the runs add up to. */
 export const ReportRuns = z.strictObject({
   about: Paragraphs.min(1),
   runs: z
@@ -76,6 +76,8 @@ export const ReportRuns = z.strictObject({
           });
       }),
     ),
+  /** What the eval concludes over every run: written text, brought up to date with each new run. */
+  conclusions: Paragraphs.min(1),
 });
 
 export type ReportRuns = z.infer<typeof ReportRuns>;
@@ -378,8 +380,8 @@ function cost(scored: readonly Scored[]): string {
   ].join("\n\n");
 }
 
-/** The report as Markdown: the case set, the criteria, the summary, each run, the regressions, the held-out score
- * and the cost. Throws when a file the run list names isn't in `results`. */
+/** The report as Markdown: the case set, the criteria, the summary, the conclusions, each run, the regressions, the
+ * held-out score and the cost. Throws when a file the run list names isn't in `results`. */
 export function renderReport({ runs, runsFile, results, cases, targets }: ReportInputs): string {
   const scored = runs.runs.map((run) => {
     const lines = linesOf(results, run.results);
@@ -392,6 +394,7 @@ export function renderReport({ runs, runsFile, results, cases, targets }: Report
     caseSet(runs.about, cases),
     criteria(targets),
     summary(scored),
+    ["## Conclusions", ...runs.conclusions].join("\n\n"),
     ...scored.map(runSection),
     regressions(scored, { results, cases }),
     heldOutScore(scored),
