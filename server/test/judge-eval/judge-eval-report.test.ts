@@ -104,9 +104,16 @@ const SECOND: ReportRun = {
   notes: ["One flip on the held-out readme, rerun once."],
 };
 
+/** What the eval concludes, two paragraphs. */
+const CONCLUSIONS = [
+  "Dev passed 1/1 at every run, and the held-out readme broke once.",
+  "- The flip was rerun once and passed, so noise.",
+];
+
 const runList = (runs: ReportRun[] = [FIRST, SECOND]): ReportRuns => ({
   about: ["The cases come from a matrix."],
   runs,
+  conclusions: CONCLUSIONS,
 });
 
 /** Both models pass both cases in the first run; in the second, the local qwen3:8b breaks the held-out case. */
@@ -325,6 +332,23 @@ describe("renderReport: each run's section", () => {
   });
 });
 
+describe("renderReport: the conclusions", () => {
+  it("shows each conclusions paragraph, in order, after the summary and before the first run", () => {
+    const report = render();
+    const summary = report.indexOf("\n## Summary\n");
+    const conclusions = report.indexOf("\n## Conclusions\n");
+    const firstRun = report.indexOf("\n## Run: first\n");
+    const at = (paragraph: string) => report.indexOf(`\n\n${paragraph}\n\n`);
+    const [one, two] = [at(CONCLUSIONS[0]!), at(CONCLUSIONS[1]!)];
+
+    expect(summary).toBeGreaterThanOrEqual(0);
+    expect(conclusions).toBeGreaterThan(summary);
+    expect(one).toBeGreaterThan(conclusions);
+    expect(two).toBeGreaterThan(one);
+    expect(firstRun).toBeGreaterThan(two);
+  });
+});
+
 describe("renderReport: the summary, held-out score and cost", () => {
   it("shows a summary row per run and model, with each target on all cases", () => {
     const summary = section(render(), "Summary");
@@ -467,6 +491,7 @@ describe("eval:report: story 17, the report from the run list and its saved resu
       at("## Case set and why"),
       at("## Criteria"),
       at("## Summary"),
+      at("## Conclusions"),
       at("## Run: first"),
       at("## Run: second"),
       at("**Change:** Tighter steering patterns"),
@@ -645,6 +670,18 @@ describe("eval:report: refuses, writing nothing", () => {
       "runs.json: runs.1.commit",
     ],
     ["no runs", runList([]), FULL_FILES, "runs.json: runs holds no run"],
+    [
+      "a run list with no conclusions",
+      { ...runList(), conclusions: undefined },
+      FULL_FILES,
+      "runs.json: conclusions",
+    ],
+    [
+      "a run list with no conclusions paragraph",
+      { ...runList(), conclusions: [] },
+      FULL_FILES,
+      "runs.json: conclusions",
+    ],
     [
       "a repeated run name",
       withSecond({ name: "first" }),
