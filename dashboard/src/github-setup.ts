@@ -25,6 +25,7 @@ import {
   type Schema,
   type TeamRefusal,
 } from "./api.ts";
+import { confirmTeam, type TeamCheckRefused } from "./products.ts";
 
 /** Where the read app's sign-in attempt is kept: `sessionStorage`, this tab's only, gone when it closes. */
 export const ATTEMPT_KEY = "warden.githubSignIn";
@@ -226,6 +227,21 @@ export async function scanRepos(getToken: GetToken, assets: Asset[]): Promise<Sc
     return { kind: "refused", words, listChanged: res.status !== 503 };
   }
   return { kind: "not-answering" };
+}
+
+/**
+ * Starts a Scan as `scanRepos` does, but only once /api/me says the session is in `team`, the Team Setup was opened
+ * in, and with the token that answer was asked with (`confirmTeam`), as a Catalogue switch is sent: a Scan is never
+ * started with a token for the Team just left. While /api/me names another Team, or gives no answer, nothing is sent.
+ */
+export async function scanReposInTeam(
+  getToken: GetToken,
+  team: string | null,
+  assets: Asset[],
+): Promise<ScanStartResult | TeamCheckRefused> {
+  const inTeam = await confirmTeam(getToken, team);
+  if (inTeam.kind !== "confirmed") return inTeam;
+  return scanRepos(inTeam.getToken, assets);
 }
 
 /**
