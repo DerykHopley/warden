@@ -163,6 +163,11 @@ function pageAt(path: string): Page | undefined {
 // "Personal account" is never a choice: Warden works only inside a Team.
 const switcher = <OrganizationSwitcher hidePersonal />;
 
+/** /api/me's own answers worth a Retry: Clerk not reached on a first visit is Clerk's, not Warden's server's. */
+const ME_RETRYABLE = {
+  "clerk-unreachable": "Clerk couldn't be reached, so your Team couldn't be opened.",
+};
+
 function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) {
   const { getToken, orgId: activeOrg } = useAuth();
   const orgId = activeOrg ?? null;
@@ -276,7 +281,9 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
           {me.result === "loading" && (
             <p className="muted">Checking your session with Warden's server…</p>
           )}
-          {me.result !== "loading" && <CallRefused result={me.result} onRetry={me.retry} />}
+          {me.result !== "loading" && (
+            <CallRefused result={me.result} onRetry={me.retry} retryable={ME_RETRYABLE} />
+          )}
           {me.result !== "loading" && <TeamRefused result={me.result} />}
           {noTeam && (
             <div className="card">

@@ -331,6 +331,12 @@ describe("confirmTeam", () => {
     });
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
+
+  it("answers /api/me's 503, Clerk unreachable, as not answering (#612)", async () => {
+    answers(json(503, { error: "Clerk couldn't be reached; try again" }));
+
+    expect(await confirmTeam(getToken, "org_a")).toEqual({ kind: "not-answering" });
+  });
 });
 
 describe("tryAgainIn", () => {

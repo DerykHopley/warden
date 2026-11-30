@@ -497,16 +497,16 @@ const clerkRefuses = () =>
   Promise.reject(new Error("this test app has no Clerk: pass clerkOrganizations"));
 
 /**
- * A Clerk seam for a test that doesn't look at Clerk: nobody joining was invited with a Role (so a first visit joins
- * as a Member), and every other call is refused (a Role change or an invitation answers 502; a join's org:member reset
- * logs it; a People read keeps everyone, and logs that it couldn't check them). A test's fake spreads it and replaces
- * the calls it looks at.
+ * A Clerk seam for a test that doesn't look at Clerk: everyone joining holds a membership with no invitation metadata
+ * (so a first visit joins as a Member), and every other call is refused (a Role change or an invitation answers 502; a
+ * join's org:member reset logs it; a People read keeps everyone, and logs that it couldn't check them). A test's fake
+ * spreads it and replaces the calls it looks at.
  */
 export const noClerk: ClerkOrganizations = {
   setMembershipRole: clerkRefuses,
   invite: clerkRefuses,
   invitationsSince: clerkRefuses,
-  invitedRole: async () => null,
+  invitedRole: async () => ({}),
   memberIds: clerkRefuses,
   pendingInvitations: clerkRefuses,
   revokeInvitation: clerkRefuses,

@@ -63,12 +63,14 @@ test("an Admin invites someone as Admin from People, and Warden asks Clerk for t
   await send.click();
 
   await expect(page.getByRole("status")).toHaveText(`Invitation sent to ${address}.`);
-  // The ticket names this test as story 1's check, Clerk role included (#575 criterion 1).
+  // The ticket names this test as story 1's check, Clerk role included (#575 criterion 1). Every invitation goes to
+  // Clerk as `org:member`: an invited Admin is raised to `org:admin` at their first visit, only while the inviter is
+  // still an Admin (#612).
   const calls = invitationsTo(address);
   expect(calls).toHaveLength(1);
   expect(calls[0]!.body).toMatchObject({
     email_address: address,
-    role: "org:admin",
+    role: "org:member",
     public_metadata: { wardenRole: "admin" },
   });
 });

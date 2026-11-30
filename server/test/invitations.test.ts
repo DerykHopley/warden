@@ -81,7 +81,7 @@ type RevokeCall = { organizationId: string; invitationId: string; requestingUser
  *
  * Every Organization's membership list (`memberIds`, or what it answers when given) holds PEOPLE and each person who
  * `accept`ed, less each who `leave`s. `accept` takes the last invitation sent, so the membership carries its metadata,
- * as Clerk's does (`invitedRole`).
+ * as Clerk's does (`invitedRole`). Each Clerk role it's told to set is recorded (`roleChanges`) and taken.
  *
  * Each invitation it sends, and each it's told to `hold`, is pending until it's revoked: `pendingInvitations` lists an
  * Organization's, and `revokeInvitation` revokes one it holds pending in that Organization, or answers
@@ -124,8 +124,13 @@ function fakeClerk({
     left.delete(userId);
     accepted.set(userId, sent.at(-1)!);
   };
+  const roleChanges: Parameters<ClerkOrganizations["setMembershipRole"]>[0][] = [];
   const clerk: ClerkOrganizations = {
     ...noClerk,
+    setMembershipRole: async (change) => {
+      roleChanges.push(change);
+      return "set";
+    },
     memberIds:
       memberIds ??
       (async () =>
@@ -188,6 +193,7 @@ function fakeClerk({
   return {
     clerk,
     sent,
+    roleChanges,
     askedSince,
     askedEnough,
     leave,
@@ -260,9 +266,9 @@ async function teamWith({
       body: (await res.json()) as unknown,
     };
   };
-  /** `actor`'s GET at `path`, in the Team: their first visit's join, when it's /api/me. */
-  const get = async (actor: string, path: string) => {
-    const token = await sessionToken(key, actor, 60, activeOrganization(team));
+  /** `actor`'s GET at `path`, in the Team, as Clerk's `clerkRole`: their first visit's join, when it's /api/me. */
+  const get = async (actor: string, path: string, clerkRole: "admin" | "member" = "member") => {
+    const token = await sessionToken(key, actor, 60, activeOrganization(team, clerkRole));
     const res = await app.request(path, { headers: { Authorization: `Bearer ${token}` } });
     return { status: res.status, body: (await res.json()) as unknown };
   };
@@ -321,8 +327,10 @@ describe("POST /api/team/invitations", () => {
     ]);
   });
 
+  // Every invitation is org:member: an invited Admin is made org:admin at their first visit, and only while the inviter
+  // is still an Admin in the Organization (#612), so a demoted inviter's Admin invitation never makes anyone org:admin.
   it.each([
-    ["admin", "org:admin"],
+    ["admin", "org:member"],
     ["lead", "org:member"],
     ["member", "org:member"],
   ] as const)("a %s invitation sends Clerk role %s", async (role, clerkRole) => {
@@ -585,6 +593,30 @@ describe("invited again after leaving the Team (story 4)", () => {
     expect(sent).toEqual([]);
     expect(askedSince).toEqual([]);
     expect(await stored(team)).toEqual(before);
+  });
+});
+
+describe("an Admin invitation whose inviter is demoted before it's accepted (#612)", () => {
+  it("doesn't make the invitee Clerk's org:admin at their first visit, where they join as a Member", async () => {
+    const { team, invite, get, accept, roleChanges } = await teamWith();
+    expect(
+      (await invite("user_admin", { emailAddress: "x@acme.test", role: "admin" })).status,
+    ).toBe(201);
+    await withTeam(team, (tx) =>
+      tx
+        .updateTable("team_members")
+        .set({ role: "lead" })
+        .where("user_id", "=", "user_admin")
+        .execute(),
+    );
+    accept("user_x");
+
+    // The session carries org:member, the Clerk role every invitation now grants (the `it.each` above).
+    expect(await get("user_x", "/api/me", "member")).toMatchObject({
+      status: 200,
+      body: { role: "member" },
+    });
+    expect(roleChanges.map((each) => each.role)).not.toContain("org:admin");
   });
 });
 

@@ -637,6 +637,22 @@ against the Team's Clerk Organization.
 - **To make someone else Admin** when the only Admin has left: the Clerk Organization's admin adds that person back to
   the Organization, they sign in to Warden and give Admin to someone on People, and the Clerk admin removes them
   again.
+- **A Role change checks Clerk's list first.** People who have left are dropped before the change is made, so the
+  last-Admin rule counts only Admins still in the Organization. An Admin who has left gets no change; when Clerk can't
+  be read, nothing changes.
+
+### Invitations
+
+- **Only an Admin invites,** from People, by email address, with the Role the person will have: Member, Lead or Admin.
+- **An invited Lead or Admin gets that Role at their first visit only while the inviter is still an Admin** in the
+  Organization. When the inviter has left or lost Admin since, the person joins as a Member.
+- **Every invitation goes to Clerk as `org:member`,** whatever its Role; the Role travels in the invitation's metadata.
+  An invited Admin becomes Clerk's `org:admin` at their first visit. When Clerk won't make them `org:admin`, the visit
+  is refused and nothing is written: they open Warden again once Clerk answers.
+- **A Team sends at most 20 invitations in any hour.** Past that, People says how long to wait.
+- **People lists the invitations not accepted yet,** and an Admin can revoke one there.
+- **Where the email's link lands:** on the dashboard when its origin is in `CLERK_AUTHORIZED_PARTIES`, and otherwise on
+  Clerk's own sign-in page.
 
 ## Checks
 

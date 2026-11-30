@@ -33,7 +33,11 @@ export type InvitationMetadata = { wardenRole: Role; invitedBy: string };
 export type ClerkInvitationRequest = {
   organizationId: string;
   emailAddress: string;
-  role: ClerkRole;
+  /**
+   * Always org:member, whatever Role it carries: Clerk grants it on acceptance, whatever has happened to the inviter
+   * since. An invited Admin is made org:admin at their first visit, and only while the inviter is still an Admin (#612).
+   */
+  role: "org:member";
   inviterUserId: string;
   publicMetadata: InvitationMetadata;
   /** Where the invitation's link lands; without one, Clerk's own page. */
@@ -111,7 +115,12 @@ export type RoleChanged =
   | { kind: "last_admin" }
   /** The actor isn't an Admin any more (a change committed while theirs waited for the lock). Nothing written. */
   | { kind: "not_admin" }
-  /** Clerk refused, or didn't answer in time, so the transaction rolled back: nothing changed. */
+  /** Clerk's membership list doesn't hold the actor: they've left the Organization. Nothing written, Clerk not told. */
+  | { kind: "not_in_team" }
+  /**
+   * Clerk refused, or didn't answer in time, so the transaction rolled back: nothing changed. Also when Clerk's
+   * membership list can't be read first, whatever the change.
+   */
   | { kind: "clerk_refused"; error: unknown };
 
 /** A person opening Warden in a Team, as their verified session token says. */
@@ -127,8 +136,8 @@ export type Opened =
   /** The Team has no row yet, and this person isn't the one who may create it. Nothing was written. */
   | { kind: "team_not_created" }
   /**
-   * They were dropped as having left the Clerk Organization (a left row last), and Clerk has no membership for them
-   * now: a session token from before they left. Answered as someone with no Team; nothing was written.
+   * Their first visit to an existing Team (or first since a left row), and Clerk has no membership for them: a session
+   * token from before they were removed. Answered as someone with no Team; nothing was written.
    */
   | { kind: "not_in_team" }
   /**
@@ -218,7 +227,11 @@ export type Members = {
    * can't be read, nobody is dropped and it's logged.
    */
   list(team: string, askedBy: string): Promise<Listed>;
-  /** Gives a person a Role. The actor must be an Admin; it's checked again under the Team's lock. */
+  /**
+   * Gives a person a Role. The actor must be an Admin; it's checked again under the Team's lock. People who have left
+   * the Clerk Organization are dropped first, as `list` drops them, so the last-Admin rule counts only Admins still in
+   * it; when Clerk's membership list can't be read, nothing changes (`clerk_refused`).
+   */
   changeRole(request: RoleChangeRequest): Promise<RoleChanged>;
   /**
    * Sends an invitation through Clerk, carrying the Role, unless the Team is at its hourly limit. The actor must be an
@@ -274,14 +287,14 @@ const MEMBER_COLUMNS = ["user_id", "role", "joined_at"] as const;
 
 type MemberColumns = { user_id: string; role: Role; joined_at: Date };
 
-/** Clerk's membership list for a Team, as `checkPeople` reads it. */
-type PeopleCheck =
-  /** Who Clerk holds, and the rows (`stamp`ed) stored just before its list was read. */
-  | { kind: "read"; inClerk: Set<string>; before: Set<string> }
-  /** The list doesn't hold the person asking. */
-  | { kind: "asker_left" }
-  /** Clerk refused or didn't answer in time; the Team's rows as stored. */
-  | { kind: "unreadable"; error: unknown; members: TeamMemberRow[] };
+/**
+ * Clerk's membership list for a Team, as `checkPeople` reads it: who Clerk holds, and the rows (`stamp`ed) stored just
+ * before its list was read.
+ */
+type PeopleCheck = { kind: "read"; inClerk: Set<string>; before: Set<string> };
+
+/** The answer when Clerk's membership list can't be read and nothing may change. */
+const refused = (error: unknown) => ({ kind: "clerk_refused" as const, error });
 
 /** What an invitation's metadata gives on its first visit, as `invitationGives` reads it. */
 type InvitationGives =
@@ -337,8 +350,9 @@ export function createMembers({
    * row last: the metadata stays on a membership for good, but a new membership carries the new invitation's), and a
    * Lead or Admin Role only while its inviter is still an Admin of the Team and still in the Clerk Organization.
    * Otherwise they join as a Member by their own hand, as anyone did before invitations; a Role that isn't applied is
-   * logged. Someone with a left row last whom Clerk has no membership for has left and is visiting on an old session
-   * token: "not_in_team", so they don't join.
+   * logged. Someone Clerk has no membership for isn't in the Organization, whatever their history (removed before a
+   * first visit, after a left row, or with a row removed some other way), and is visiting on an old session token:
+   * "not_in_team", so they don't join.
    */
   async function invitedJoin(
     tx: Transaction<Database>,
@@ -346,16 +360,16 @@ export function createMembers({
   ): Promise<{ role: Role; actorId: string } | "not_in_team"> {
     const asMember = { role: "member" as const, actorId: visitor.userId };
     const last = await lastChange(tx, visitor.userId);
-    if (last !== undefined && last !== "left") return asMember;
-
     const metadata = await askClerkOrRollBack(
       clerkOrganizations.invitedRole(visitor.team, visitor.userId),
     );
-    if (metadata === null && last === "left") return "not_in_team";
-    const gives = await invitationGives(tx, metadata ?? {}, async (invitedBy) =>
+    if (metadata === null) return "not_in_team";
+    // History that isn't a left row: the membership's metadata is an invitation already used.
+    if (last !== undefined && last !== "left") return asMember;
+    const gives = await invitationGives(tx, metadata, async (invitedBy) =>
       (await askClerkOrRollBack(clerkOrganizations.memberIds(visitor.team))).includes(invitedBy),
     );
-    const about = { team: visitor.team, userId: visitor.userId, wardenRole: metadata?.wardenRole };
+    const about = { team: visitor.team, userId: visitor.userId, wardenRole: metadata.wardenRole };
     switch (gives.kind) {
       case "given":
         return { role: gives.role, actorId: gives.invitedBy };
@@ -366,7 +380,7 @@ export function createMembers({
         if (gives.role !== "member") {
           logger.warn(
             "an invitation's inviter isn't an Admin of the Team, still in its Organization, now; joining as a Member",
-            { ...about, invitedBy: metadata?.invitedBy },
+            { ...about, invitedBy: metadata.invitedBy },
           );
         }
         return asMember;
@@ -402,20 +416,24 @@ export function createMembers({
 
   /**
    * Clerk's membership list for the Team, read outside any transaction so no lock or connection waits on Clerk, with
-   * the rows stored just before it was read: only those can be judged by it (`dropLeavers`). Answers "asker_left" when
-   * the list doesn't hold `askedBy`, as they've left the Organization; "unreadable" with the rows as stored when Clerk
-   * refuses or doesn't answer in time.
+   * the rows stored just before it was read: only those can be judged by it (`dropLeavers`). Otherwise the caller's
+   * early answer: "not_in_team" when the list doesn't hold `askedBy`, as they've left the Organization; `unreadable`'s,
+   * given the rows as stored, when Clerk refuses or doesn't answer in time.
    */
-  async function checkPeople(team: string, askedBy: string): Promise<PeopleCheck> {
+  async function checkPeople<Unreadable>(
+    team: string,
+    askedBy: string,
+    unreadable: (error: unknown, members: TeamMemberRow[]) => Unreadable,
+  ): Promise<PeopleCheck | { kind: "not_in_team" } | Unreadable> {
     const rows = await withTeam(team, (tx) => memberRows(tx));
     let ids: string[];
     try {
       ids = await askClerk(clerkOrganizations.memberIds(team));
     } catch (error) {
-      return { kind: "unreadable", error, members: rows.map(toRow) };
+      return unreadable(error, rows.map(toRow));
     }
     const inClerk = new Set(ids);
-    if (!inClerk.has(askedBy)) return { kind: "asker_left" };
+    if (!inClerk.has(askedBy)) return { kind: "not_in_team" };
     return { kind: "read", inClerk, before: new Set(rows.map(stamp)) };
   }
 
@@ -428,7 +446,7 @@ export function createMembers({
   async function dropLeavers(
     tx: Transaction<Database>,
     team: string,
-    check: Extract<PeopleCheck, { kind: "read" }>,
+    check: PeopleCheck,
   ): Promise<TeamMemberRow[]> {
     const rows = await memberRows(tx);
     const leaving = new Set(
@@ -532,15 +550,14 @@ export function createMembers({
     },
 
     list: async (team, askedBy) => {
-      const check = await checkPeople(team, askedBy);
-      if (check.kind === "asker_left") return { kind: "not_in_team" };
-      if (check.kind === "unreadable") {
+      const check = await checkPeople(team, askedBy, (error, members) => {
         logger.error("couldn't check the Team's people against Clerk; nobody was dropped", {
           team,
-          error: check.error,
+          error,
         });
-        return { kind: "listed", members: check.members };
-      }
+        return { kind: "listed" as const, members };
+      });
+      if (check.kind !== "read") return check;
       const members = await withTeam(team, async (tx) => {
         await lockTeam(tx, team);
         return dropLeavers(tx, team, check);
@@ -549,11 +566,18 @@ export function createMembers({
     },
 
     changeRole: async ({ team, userId, role, actorId }) => {
+      // Clerk's list first, as `invite` reads it, so the Admins counted below are those still in the Organization: a
+      // departed Admin isn't the one that keeps the Team from having none. When it can't be read, nothing changes.
+      const check = await checkPeople(team, actorId, refused);
+      if (check.kind !== "read") return check;
       try {
         return await withTeam(team, async (tx): Promise<RoleChanged> => {
           // The same lock as a first visit, before anything is read: two Admins demoting each other at once, or a
           // change beside a first visit, run one at a time, so what's read below can't go stale.
           await lockTeam(tx, team);
+          // Kept when the change is then refused (a 404, 409 or 403), as `list` would drop them; rolled back with
+          // the rest only when Clerk refuses the change itself.
+          await dropLeavers(tx, team, check);
           const row = await memberRow(tx, userId);
           if (row === undefined) return { kind: "no_such_member" };
 
@@ -613,9 +637,8 @@ export function createMembers({
       // A person who left the Organization but still has a row would join as a Member when they come back, not with
       // this invitation's Role: they're dropped below, as listing the People page would drop them. Clerk's list is read
       // first, before the lock; when it can't be read, nothing is sent.
-      const check = await checkPeople(team, actorId);
-      if (check.kind === "asker_left") return { kind: "not_in_team" };
-      if (check.kind === "unreadable") return { kind: "clerk_refused", error: check.error };
+      const check = await checkPeople(team, actorId, refused);
+      if (check.kind !== "read") return check;
       try {
         // Under the Team's lock: two invitations at once count one after the other, so the limit can't be passed by
         // sending them together.
@@ -651,7 +674,7 @@ export function createMembers({
             clerkOrganizations.invite({
               organizationId: team,
               emailAddress,
-              role: clerkRoleOf(role),
+              role: "org:member",
               inviterUserId: actorId,
               publicMetadata: { wardenRole: role, invitedBy: actorId },
               ...(redirectUrl === undefined ? {} : { redirectUrl }),
@@ -668,9 +691,8 @@ export function createMembers({
 
     pendingInvitations: async (team, askedBy) => {
       // As `invite` checks: an Admin who has left the Organization, on a session token not expired yet, lists nothing.
-      const check = await checkPeople(team, askedBy);
-      if (check.kind === "asker_left") return { kind: "not_in_team" };
-      if (check.kind === "unreadable") return { kind: "clerk_refused", error: check.error };
+      const check = await checkPeople(team, askedBy, refused);
+      if (check.kind !== "read") return check;
       let pending: ClerkPendingInvitation[];
       try {
         pending = await askClerk(clerkOrganizations.pendingInvitations(team));
@@ -696,9 +718,8 @@ export function createMembers({
 
     revokeInvitation: async ({ team, invitationId, actorId }) => {
       // As `invite` checks: an Admin who has left the Organization, on a session token not expired yet, revokes nothing.
-      const check = await checkPeople(team, actorId);
-      if (check.kind === "asker_left") return { kind: "not_in_team" };
-      if (check.kind === "unreadable") return { kind: "clerk_refused", error: check.error };
+      const check = await checkPeople(team, actorId, refused);
+      if (check.kind !== "read") return check;
       try {
         return await withTeam(team, async (tx): Promise<Revoked> => {
           await lockTeam(tx, team);

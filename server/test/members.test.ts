@@ -319,6 +319,7 @@ describe("an invited person's first visit, with the Role their invitation carrie
     await seedTeam(withTeam, b, [["user_b_admin", "admin"]]);
     const { open, asked } = invitingClerk({
       [`${a}/user_new`]: { wardenRole: "lead", invitedBy: "user_a_admin" },
+      [`${b}/user_new`]: {},
     });
 
     expect((await open("user_new", b)).body).toMatchObject({ team: b, role: "member" });
@@ -436,7 +437,21 @@ describe("an invited person's first visit, with the Role their invitation carrie
     expect((await open("user_gone", team)).body).toMatchObject({ team, role: "member" });
   });
 
-  it("joins someone whose row was removed some other way (history, but no left row) as a Member, without asking Clerk, though their invitation's Role is still on the membership (A10)", async () => {
+  it("answers someone with no Role history, whom Clerk has no membership for, as someone with no Team, writing nothing (#612)", async () => {
+    // Removed from the Organization in Clerk before their first visit, with a sign-in token that's still good.
+    const team = newTeam();
+    await me("user_founder", team, "admin");
+    const { open } = invitingClerk({});
+    const before = await stored(team);
+
+    expect(await open("user_removed", team)).toEqual({
+      status: 200,
+      body: { userId: "user_removed", team: null, role: null, level: null },
+    });
+    expect(await stored(team)).toEqual(before);
+  });
+
+  it("joins someone whose row was removed some other way (history, but no left row) as a Member, though their invitation's Role is still on the membership (A10)", async () => {
     const team = newTeam();
     await me("user_founder", team, "admin");
     const { open, asked } = invitingClerk({
@@ -448,11 +463,34 @@ describe("an invited person's first visit, with the Role their invitation carrie
     );
 
     expect((await open("user_new", team, "admin")).body).toMatchObject({ role: "member" });
-    expect(asked).toEqual([[team, "user_new"]]);
+    // Clerk is asked again only whether they're still in the Organization (#612); their old invitation gives nothing.
+    expect(asked).toEqual([
+      [team, "user_new"],
+      [team, "user_new"],
+    ]);
     expect((await stored(team)).history.filter((row) => row.user_id === "user_new")).toEqual([
       joined("user_new", "admin", "user_founder"),
       joined("user_new", "member", "user_new"),
     ]);
+  });
+
+  it("answers someone whose row was removed some other way, whom Clerk has no membership for, as someone with no Team, writing nothing (#612)", async () => {
+    const team = newTeam();
+    await me("user_founder", team, "admin");
+    const metadata: Record<string, Record<string, unknown>> = { [`${team}/user_new`]: {} };
+    const { open } = invitingClerk(metadata);
+    expect((await open("user_new", team)).body).toMatchObject({ role: "member" });
+    await withTeam(team, (tx) =>
+      tx.deleteFrom("team_members").where("user_id", "=", "user_new").execute(),
+    );
+    delete metadata[`${team}/user_new`];
+    const before = await stored(team);
+
+    expect(await open("user_new", team)).toEqual({
+      status: 200,
+      body: { userId: "user_new", team: null, role: null, level: null },
+    });
+    expect(await stored(team)).toEqual(before);
   });
 
   it("joins someone Clerk calls org:admin, invited as a Lead, as a Lead, and sets them to org:member", async () => {
@@ -515,7 +553,7 @@ describe("an invited person's first visit, with the Role their invitation carrie
   it("never asks Clerk about a returning person", async () => {
     const team = newTeam();
     await me("user_founder", team, "admin");
-    const { open, asked } = invitingClerk({});
+    const { open, asked } = invitingClerk({ [`${team}/user_new`]: {} });
 
     await open("user_new", team);
     await open("user_new", team);

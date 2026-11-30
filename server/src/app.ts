@@ -398,6 +398,8 @@ export function createApp(deps: AppDeps, mount?: MountRoutes): Hono<AppEnv> {
         return c.json({ error: "No such member" }, 404);
       case "not_admin":
         return c.json({ error: ROLE_TOO_LOW }, 403);
+      case "not_in_team":
+        return c.json(NO_TEAM, 403);
       case "last_admin":
         return c.json(
           { error: "A Team needs at least one Admin", code: "last_admin" } satisfies ConflictBody,
