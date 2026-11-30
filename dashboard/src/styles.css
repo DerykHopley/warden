@@ -198,6 +198,8 @@ h1[data-focus]:focus-visible,
 .detail-proposals h4:focus-visible,
 .detail-title:focus-visible,
 .card-line:focus-visible,
+.next-steps a:focus-visible,
+.first-day h2:focus-visible,
 .notice:focus-visible {
   outline: 3px solid var(--accent);
   outline-offset: 2px;
@@ -2172,6 +2174,76 @@ button[aria-busy="true"],
 
 .decision-form .card-line {
   margin: 0;
+}
+
+/* The Me page (People spec #561): the first-day section as one card, its three parts under h3s, Hide this at its end.
+   Hidden, only Show your first day again stays. Each line a refusal gets sits under the control it answers. */
+.first-day {
+  max-width: 640px;
+}
+
+.first-day h2 {
+  margin: 0 0 12px;
+  font-family: var(--font-head);
+  font-weight: 600;
+  font-size: 1.25rem;
+  border-radius: var(--radius);
+}
+
+.first-day h3 {
+  margin: 24px 0 8px;
+  font-size: 1rem;
+}
+
+.first-day-lines {
+  margin: 0;
+  padding-left: 20px;
+}
+
+.first-day-lines li + li {
+  margin-top: 6px;
+}
+
+/* The link step: the field grows, Link sits beside it at its foot, and drops under it when the row is too narrow. */
+.link-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px 12px;
+}
+
+.link-field {
+  flex: 1 1 240px;
+}
+
+.field-hint {
+  margin: 0;
+}
+
+.linked-line {
+  margin: 0;
+}
+
+.next-steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.next-steps a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--accent);
+  border-radius: var(--radius);
+}
+
+.first-day-end {
+  margin-top: 24px;
+}
+
+.me-line {
+  margin: 12px 0 0;
 }
 
 @media (prefers-reduced-motion: reduce) {

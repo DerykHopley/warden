@@ -1,7 +1,14 @@
-// `fetchMe` reads /api/me's answers into what the shell shows. What the shell shows for each is AppShell.test.tsx's.
+// `fetchMe` reads /api/me's answers into what the shell shows; the first-day and pseudonym calls read the Me page's
+// (People spec #561, stories 5 to 7). What the shell and Me show for each is AppShell.test.tsx's and Me.test.tsx's.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fetchMe } from "../src/me.ts";
-import { fetchMock, json, serve } from "./fake-api.ts";
+import {
+  claimPseudonym,
+  fetchFirstDay,
+  fetchMe,
+  fetchPseudonymLink,
+  setFirstDayDismissed,
+} from "../src/me.ts";
+import { callsTo, fetchMock, json, serve } from "./fake-api.ts";
 
 beforeEach(() => {
   fetchMock.mockReset();
@@ -20,5 +27,108 @@ describe("fetchMe", () => {
   it("reads a 500 as not answering", async () => {
     serve({ me: () => json(500, { error: "boom" }) });
     expect(await fetchMe(getToken)).toEqual({ kind: "not-answering" });
+  });
+});
+
+const NO_TEAM = { error: "Choose a Team first", code: "no_team" };
+const NOT_OPENED = { error: "Your Team's Admin must open Warden first", code: "team_not_opened" };
+const LINK = { pseudonym: "ab12cd34".repeat(8), linkedAt: "2026-11-30T09:00:00.000Z" };
+
+describe("fetchFirstDay", () => {
+  it("reads a 200 as the first day: hidden or not, and the Team's Privacy tier", async () => {
+    serve({ firstDay: () => json(200, { dismissed: false, privacyTier: "details" }) });
+    expect(await fetchFirstDay(getToken)).toEqual({
+      kind: "first-day",
+      dismissed: false,
+      privacyTier: "details",
+    });
+  });
+
+  it.each<[string, number, object, string]>([
+    ["a 403 as no Team", 403, NO_TEAM, "no-team"],
+    ["a 409 as the Team not opened", 409, NOT_OPENED, "team-not-opened"],
+    ["a 500 as not answering", 500, { error: "boom" }, "not-answering"],
+    ["a body that doesn't parse as not answering", 200, { dismissed: "no" }, "not-answering"],
+  ])("reads %s", async (_, status, body, kind) => {
+    serve({ firstDay: () => json(status, body) });
+    expect(await fetchFirstDay(getToken)).toEqual({ kind });
+  });
+});
+
+describe("setFirstDayDismissed", () => {
+  it("puts { dismissed } with the session token, and reads the answer as saved", async () => {
+    serve({ setFirstDay: () => json(200, { dismissed: true, privacyTier: "metadata" }) });
+
+    expect(await setFirstDayDismissed(getToken, true)).toEqual({
+      kind: "saved",
+      dismissed: true,
+      privacyTier: "metadata",
+    });
+    const [init] = callsTo("/api/me/first-day").map(([, i]) => i);
+    expect(init).toMatchObject({
+      method: "PUT",
+      headers: { Authorization: "Bearer session-token", "Content-Type": "application/json" },
+    });
+    expect(JSON.parse(String(init?.body))).toEqual({ dismissed: true });
+  });
+
+  it.each<[string, number, object, string]>([
+    ["a 403 as no Team", 403, NO_TEAM, "no-team"],
+    ["a 409 as the Team not opened", 409, NOT_OPENED, "team-not-opened"],
+    ["a 500 as not answering", 500, { error: "boom" }, "not-answering"],
+  ])("reads %s", async (_, status, body, kind) => {
+    serve({ setFirstDay: () => json(status, body) });
+    expect(await setFirstDayDismissed(getToken, false)).toEqual({ kind });
+  });
+});
+
+describe("fetchPseudonymLink", () => {
+  it.each([LINK, null])("reads a 200 as the person's link (%o)", async (link) => {
+    serve({ pseudonymLink: () => json(200, { link }) });
+    expect(await fetchPseudonymLink(getToken)).toEqual({ kind: "link", link });
+  });
+
+  it.each<[string, number, object, string]>([
+    ["a 403 as no Team", 403, NO_TEAM, "no-team"],
+    ["a 409 as the Team not opened", 409, NOT_OPENED, "team-not-opened"],
+    ["a 500 as not answering", 500, { error: "boom" }, "not-answering"],
+  ])("reads %s", async (_, status, body, kind) => {
+    serve({ pseudonymLink: () => json(status, body) });
+    expect(await fetchPseudonymLink(getToken)).toEqual({ kind });
+  });
+});
+
+describe("claimPseudonym", () => {
+  it.each([201, 200])("puts { userName } as typed, and reads a %i as linked", async (status) => {
+    serve({ claimPseudonym: () => json(status, LINK) });
+
+    expect(await claimPseudonym(getToken, " ada ")).toEqual({ kind: "linked", link: LINK });
+    const [init] = callsTo("/api/me/pseudonym").map(([, i]) => i);
+    expect(init).toMatchObject({ method: "PUT" });
+    expect(JSON.parse(String(init?.body))).toEqual({ userName: " ada " });
+  });
+
+  it.each([
+    { error: "You've already linked another user name", code: "already_linked" },
+    { error: "Someone else in your Team has linked that user name", code: "pseudonym_taken" },
+  ])("reads a 409 $code as a conflict, in the server's words", async (body) => {
+    serve({ claimPseudonym: () => json(409, body) });
+    expect(await claimPseudonym(getToken, "ada")).toEqual({ kind: "conflict", error: body.error });
+  });
+
+  it.each<[string, number, object, string]>([
+    [
+      "a 400 as refused",
+      400,
+      { error: "Send JSON with your laptop's user name as userName" },
+      "refused",
+    ],
+    ["a 503 as linking not set up", 503, { error: "Linking isn't set up here" }, "not-set-up"],
+    ["a 403 as no Team", 403, NO_TEAM, "no-team"],
+    ["a 409 team_not_opened as the Team not opened", 409, NOT_OPENED, "team-not-opened"],
+    ["a 500 as not answering", 500, { error: "boom" }, "not-answering"],
+  ])("reads %s", async (_, status, body, kind) => {
+    serve({ claimPseudonym: () => json(status, body) });
+    expect(await claimPseudonym(getToken, "ada")).toEqual({ kind });
   });
 });

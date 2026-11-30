@@ -14,6 +14,14 @@ type Answer = Response | Promise<Response>;
 
 export type Routes = {
   me?: () => Answer;
+  /** GET /api/me/first-day: whether the first-day section is hidden, and the Team's Privacy tier. */
+  firstDay?: () => Answer;
+  /** PUT /api/me/first-day, with the parsed body. */
+  setFirstDay?: (body: unknown) => Answer;
+  /** GET /api/me/pseudonym: the person's own link in their Team, or null. */
+  pseudonymLink?: () => Answer;
+  /** PUT /api/me/pseudonym, with the parsed body. */
+  claimPseudonym?: (body: unknown) => Answer;
   members?: () => Answer;
   findings?: () => Answer;
   proposals?: () => Answer;
@@ -93,6 +101,17 @@ export function serve(routes: Routes) {
     const url = String(input);
     const method = init?.method ?? "GET";
     if (url === "/api/me" && method === "GET" && routes.me) return routes.me();
+    if (url === "/api/me/first-day" && method === "GET" && routes.firstDay)
+      return routes.firstDay();
+    if (url === "/api/me/first-day" && method === "PUT" && routes.setFirstDay) {
+      return routes.setFirstDay(sentBody(init));
+    }
+    if (url === "/api/me/pseudonym" && method === "GET" && routes.pseudonymLink) {
+      return routes.pseudonymLink();
+    }
+    if (url === "/api/me/pseudonym" && method === "PUT" && routes.claimPseudonym) {
+      return routes.claimPseudonym(sentBody(init));
+    }
     if (url === "/api/team/members" && method === "GET" && routes.members) return routes.members();
     if (url === "/api/findings" && method === "GET" && routes.findings) return routes.findings();
     if (url === "/api/proposals" && method === "GET" && routes.proposals) return routes.proposals();
