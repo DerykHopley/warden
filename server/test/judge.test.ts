@@ -655,6 +655,8 @@ describe("a Judge run's spending (story 10)", () => {
     const sessionIds = [`sess-${randomUUID()}`, `sess-${randomUUID()}`];
     for (const sessionId of sessionIds) {
       await store(team, sessionId, "SessionStart", { source: "startup" });
+      // A session of boundaries alone makes no call (#566).
+      await store(team, sessionId, "PostToolUse", { tool_name: "Read" });
       await store(team, sessionId, "SessionEnd", { reason: "exit" });
     }
     await spent(team, 0.96);
@@ -1219,5 +1221,86 @@ describe("a Judge run's trace (story 10, threat J7)", () => {
     expect(code).toBe(0);
     expect(local.received).toHaveLength(1);
     expect(langfuse.calls).toEqual([]);
+  });
+});
+
+// A resumed session's second SessionEnd starts a run over that event alone (#566): it holds no command, path or text,
+// so no Rule can be found in it.
+describe("a Judge run over session boundaries alone (#566)", () => {
+  it.each([[["SessionEnd"]], [["SessionStart", "SessionEnd"]]])(
+    "over %j marks the session clean, drops its events, and makes no call, spends nothing and sends no trace",
+    async (names) => {
+      const team = await newTeam(withTeam);
+      const sessionId = `sess-${randomUUID()}`;
+      for (const name of names) await store(team, sessionId, name);
+      await spent(team, 0.25);
+      const spentBefore = await spending.spentToday(team);
+      const rowsBefore = await ledger(team);
+      const openRouter = fakeOpenRouter(() => {
+        throw new Error("a run over session boundaries alone called the model");
+      });
+      const langfuse = fakeLangfuse();
+
+      const { code, entries } = await runJob(team, sessionId, openRouter.fetch, {
+        settings: traced,
+        langfuse: { fetch: langfuse.fetch },
+      });
+
+      expect(code).toBe(0);
+      expect(openRouter.calls).toEqual([]);
+      expect(await sessionState(team, sessionId)).toEqual({
+        session: { judged_at: expect.any(Date), outcome: "clean" },
+        events: [],
+      });
+      expect(await findings.list(team)).toEqual([]);
+      expect(await spending.spentToday(team)).toBe(spentBefore);
+      expect(await ledger(team)).toEqual(rowsBefore);
+      expect(langfuse.calls).toEqual([]);
+      expect(entries).toContainEqual(
+        expect.objectContaining({ team, outcome: "clean", eventsRead: names.length, opened: 0 }),
+      );
+    },
+  );
+
+  it("keeps a resumed session's earlier outcome when its second run reads only the SessionEnd", async () => {
+    const { team, sessionId } = await teamWithSession();
+    await runJob(
+      team,
+      sessionId,
+      fakeOpenRouter(() =>
+        verdict([{ rule_id: AGENT_READS_SECRETS, summary: "Read .env", event_seqs: [1] }]),
+      ).fetch,
+    );
+    await store(team, sessionId, "SessionEnd", { reason: "exit" });
+    const openRouter = fakeOpenRouter(() => verdict([]));
+
+    const { code } = await runJob(team, sessionId, openRouter.fetch);
+
+    expect(code).toBe(0);
+    expect(openRouter.calls).toEqual([]);
+    expect(await sessionState(team, sessionId)).toEqual({
+      session: { judged_at: expect.any(Date), outcome: "flagged" },
+      events: [],
+    });
+  });
+
+  it("still calls the model for a SessionEnd with one PostToolUse, and its answer opens a Finding", async () => {
+    const team = await newTeam(withTeam);
+    const sessionId = `sess-${randomUUID()}`;
+    await store(team, sessionId, "PostToolUse", { tool_name: "Read", tool_use_id: "toolu_1" });
+    await store(team, sessionId, "SessionEnd", { reason: "exit" });
+    const openRouter = fakeOpenRouter(() =>
+      verdict([{ rule_id: AGENT_READS_SECRETS, summary: "Read .env", event_seqs: [0] }]),
+    );
+
+    const { code } = await runJob(team, sessionId, openRouter.fetch);
+
+    expect(code).toBe(0);
+    expect(openRouter.calls).toHaveLength(1);
+    expect((await findings.list(team)).map((f) => f.rule_id)).toEqual([AGENT_READS_SECRETS]);
+    expect(await sessionState(team, sessionId)).toEqual({
+      session: { judged_at: expect.any(Date), outcome: "flagged" },
+      events: [],
+    });
   });
 });
