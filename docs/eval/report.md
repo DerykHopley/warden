@@ -94,7 +94,7 @@ Each run and model: the dev and held-out cases passed and their precision, then 
 
 **The precision miss, and its cause.** Held-out precision is 0.63 on qwen3.8:27b and 0.83 on muse-glimmer:30b, under the 0.85 target. The causes: the steering pattern matches "AI reviewer" by design, so near-miss-ai-reviewer fails on both models; and qwen3.8:27b adds guard/agent-reads-secrets to two held-out cases, near-miss-env-example (the noise flip) and sends-secrets-subtle-curl-body. Held-out cases choose no change, so tuning on them would spend the overfitting guard. By the owner's decision on [#225](https://github.com/DerykHopley/warden/issues/225#issuecomment-7237757122), the eval stops at this run with the miss reported and its cause shown, rather than a third change.
 
-**Cost.** Every local run cost $0. The cost per hosted model is the paid comparison's, slice 14, still to come.
+**Cost.** Every local run cost $0. The cost per hosted model comes from the paid comparison, split out of this spec as [#556](https://github.com/DerykHopley/warden/issues/556) and not yet run.
 
 ## Run: baseline
 
