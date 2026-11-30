@@ -198,7 +198,8 @@ the read-only app", with this Warden's own URLs.
      `<app-slug>.<YYYY-MM-DD>.private-key.pem`.
 2. **Give Warden the keys.** The server reads `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET` and
    `GITHUB_APP_PRIVATE_KEY` (the `.pem` as downloaded), all three or none: with only some, it stops at start-up
-   naming the missing or malformed ones. Then restart the server: it reads them when it starts.
+   naming the missing or malformed ones. It reads them only when it starts: locally, restart it; on Cloud Run, the
+   next release passes them to its new revision ("Releasing" below).
    - Locally, the committed `.envrc` reads them from the keyring. Store each once, then `direnv reload`. The last
      command reads the key from the `.pem` GitHub downloaded: replace the placeholder path with that file's.
 
@@ -250,7 +251,8 @@ Warden." and shows an Admin these steps, open, under "How to set up the write ap
      `<app-slug>.<YYYY-MM-DD>.private-key.pem`.
 2. **Give Warden the keys.** The server reads `GITHUB_WRITE_APP_CLIENT_ID`, `GITHUB_WRITE_APP_CLIENT_SECRET` and
    `GITHUB_WRITE_APP_PRIVATE_KEY` (the `.pem` as downloaded), all three or none: with only some, it stops at start-up
-   naming the missing or malformed ones. Then restart the server: it reads them when it starts.
+   naming the missing or malformed ones. It reads them only when it starts: locally, restart it; on Cloud Run, the
+   next release or owner preview passes them to its revision, as below.
    - Locally, the committed `.envrc` reads them from the keyring. Store each once, then `direnv reload`. The last
      command reads the key from the `.pem` GitHub downloaded: replace the placeholder path with that file's.
 

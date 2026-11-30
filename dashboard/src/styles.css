@@ -974,8 +974,9 @@ button[aria-busy="true"],
   margin: 0 0 16px;
 }
 
-/* The write app's how-to (#224, story 16): a disclosure on --surface, as the repo list's box. Its summary is a 44px-high
-   target with the focus ring; each URL, path and variable name wraps rather than pushing the page sideways. */
+/* Each GitHub app's how-to on Setup, the read-only app's (#407) and the write app's (#224, story 16): a disclosure on
+   --surface, as the repo list's box. Its summary is a 44px-high target with the focus ring; each URL, path and variable
+   name wraps rather than pushing the page sideways. */
 .how-to {
   margin: 0 0 16px;
   background: var(--surface);

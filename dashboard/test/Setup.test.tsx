@@ -159,6 +159,17 @@ const github = () => within(screen.getByRole("region", { name: "GitHub" }));
 const repos = () => within(screen.getByRole("region", { name: "Repos" }));
 const grantWrite = () => within(screen.getByRole("region", { name: "Grant write access" }));
 
+/** An app's how-to in its Setup section, found by its summary: the disclosure, its numbered steps, and step `n`. */
+function howToIn(region: () => ReturnType<typeof within>, summaryWords: string) {
+  const summary = () => region().getByText(summaryWords);
+  const howTo = () => summary().closest("details")!;
+  const steps = () => within(howTo()).getAllByRole("heading", { level: 3 });
+  const step = (n: number) => steps()[n - 1]!.closest("li")!;
+  return { summary, howTo, steps, step };
+}
+/** An app's 503: this Warden has no settings for it. */
+const notSetUp = () => json(503, { error: "This app isn't set up here" });
+
 /**
  * What each asking section but the Catalogues shows once its call has answered, as `SETUP_ROUTES` answers it: the
  * landing tests wait on each but the one they hold.
@@ -296,11 +307,7 @@ describe("SetupPage", () => {
 
 describe("SetupPage: the read-only app's how-to (#407)", () => {
   const HOW_TO = "How to set up the read-only app";
-  const summary = () => github().getByText(HOW_TO);
-  const howTo = () => summary().closest("details")!;
-  const steps = () => within(howTo()).getAllByRole("heading", { level: 3 });
-  const step = (n: number) => steps()[n - 1]!.closest("li")!;
-  const notSetUp = () => json(503, { error: "GitHub isn't set up here" });
+  const { howTo, steps, step } = howToIn(github, HOW_TO);
 
   it("on the read app's 503, shows an Admin the how-to open under the not-set-up line, on this Warden's own URLs", async () => {
     renderSetup("admin", { githubApp: notSetUp });
@@ -308,6 +315,8 @@ describe("SetupPage: the read-only app's how-to (#407)", () => {
     const line = await github().findByText("GitHub isn't set up on this Warden.");
     expect(howTo()).toHaveAttribute("open");
     expect(line.compareDocumentPosition(howTo())).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    // The steps' list is named by its summary, so a screen reader tells this app's steps from the write app's.
+    expect(github().getByRole("list", { name: HOW_TO })).toBe(howTo().querySelector("ol"));
     expect(steps().map((h) => h.textContent)).toEqual([
       "Register the app on GitHub",
       "Give Warden the keys",
@@ -316,16 +325,14 @@ describe("SetupPage: the read-only app's how-to (#407)", () => {
     for (const n of [1, 2, 3]) expect(step(n)).toBeVisible();
     const origin = location.origin;
     const register = within(step(1));
-    for (const url of [origin, `${origin}/setup/github/callback`, `${origin}/setup/github`]) {
-      expect(register.getByText(url).tagName).toBe("CODE");
-    }
-    const words = step(1).textContent;
-    for (const part of [
-      `Homepage URL: ${origin}`,
-      `Callback URL: ${origin}/setup/github/callback`,
-      `Setup URL: ${origin}/setup/github`,
-    ]) {
-      expect(words).toContain(part);
+    for (const [label, url] of [
+      ["Homepage URL", origin],
+      ["Callback URL", `${origin}/setup/github/callback`],
+      ["Setup URL", `${origin}/setup/github`],
+    ] as const) {
+      expect(register.getByText(url, { selector: "code" }).parentElement).toHaveTextContent(
+        `${label}: ${url}`,
+      );
     }
   });
 
@@ -387,7 +394,7 @@ describe("SetupPage: the read-only app's how-to (#407)", () => {
       "all three or none",
       "Locally they come from the keyring through .envrc.",
       "On Cloud Run they come from Secret Manager, with the client id as the repository variable WARDEN_GITHUB_APP_CLIENT_ID.",
-      "restart the server",
+      "The server reads them when it starts: restart it locally, or run a release on Cloud Run.",
     ]) {
       expect(step(2).textContent).toContain(part);
     }
@@ -539,20 +546,17 @@ describe("SetupPage: Grant write access (#224, story 5)", () => {
 });
 
 describe("SetupPage: the write app's how-to (#224, story 16)", () => {
-  const write = () => within(screen.getByRole("region", { name: "Grant write access" }));
+  const write = grantWrite;
   const HOW_TO = "How to set up the write app";
-  const summary = () => write().getByText(HOW_TO);
-  const howTo = () => summary().closest("details")!;
-  const steps = () => within(howTo()).getAllByRole("heading", { level: 3 });
-  const step = (n: number) => steps()[n - 1]!.closest("li")!;
+  const { summary, howTo, steps, step } = howToIn(write, HOW_TO);
   const STEPS = ["Register the app on GitHub", "Give Warden the keys", "Install and link it"];
-  const notSetUp = () => json(503, { error: "Fix PRs aren't set up on this Warden" });
 
   it("on the write app's 503, shows the how-to open under the not-set-up line and above the grant, with its three steps in order", async () => {
     renderSetup("admin", { writeApp: notSetUp });
 
     const line = await write().findByText("Fix PRs aren't set up on this Warden.");
     expect(howTo()).toHaveAttribute("open");
+    expect(write().getByRole("list", { name: HOW_TO })).toBe(howTo().querySelector("ol"));
     expect(steps().map((h) => h.textContent)).toEqual(STEPS);
     for (const n of [1, 2, 3]) expect(step(n)).toBeVisible();
     expect(line.compareDocumentPosition(howTo())).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
@@ -644,6 +648,7 @@ describe("SetupPage: the write app's how-to (#224, story 16)", () => {
       "GITHUB_WRITE_APP_CLIENT_SECRET",
       "GITHUB_WRITE_APP_PRIVATE_KEY",
       ".envrc",
+      "WARDEN_GITHUB_WRITE_APP_CLIENT_ID",
     ]) {
       expect(keys.getByText(name).tagName).toBe("CODE");
     }
@@ -651,8 +656,9 @@ describe("SetupPage: the write app's how-to (#224, story 16)", () => {
     for (const part of [
       "all three or none",
       "Locally they come from the keyring through .envrc.",
-      "On Cloud Run they come from Secret Manager, with the client id as a repository variable.",
-      "restart the server",
+      "On Cloud Run they come from Secret Manager, with the client id as the repository variable WARDEN_GITHUB_WRITE_APP_CLIENT_ID.",
+      'The README\'s "Granting write access" names each one.',
+      "The server reads them when it starts: restart it locally, or run a release on Cloud Run.",
     ]) {
       expect(words).toContain(part);
     }
