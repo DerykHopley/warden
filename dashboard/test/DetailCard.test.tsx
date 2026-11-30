@@ -2,7 +2,7 @@
 // Proposals; a Lead's decisions and a Member's Proposals on it, and a Lead's approval or rejection of a Proposal. It
 // renders DetailCard alone, Warden's server faked; how the panel asks for the Proposals, and how a decision reaches
 // the Findings table, is in AskWardenPanel.test.tsx. The until's time-zone rule is decisions.test.ts's.
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
   AcceptBody,
@@ -947,7 +947,9 @@ describe("a Lead's decision", () => {
     expect(submit).toBeEnabled();
   });
 
-  it("while the call runs, its submit is busy and disabled, and a second click sends nothing", async () => {
+  // #491: aria-disabled, not disabled, so focus stays on it while the call runs (a real browser drops focus from a
+  // disabled button to <body>, which e2e/findings.spec.ts shows; jsdom doesn't).
+  it("while the call runs, its submit keeps focus, reads as busy (aria-disabled), and a second Enter or click sends nothing", async () => {
     const answer = deferred<Response>();
     serve({ findingAction: () => answer.promise });
     const { card } = show(OPEN, listed([]), { role: "lead" });
@@ -955,9 +957,13 @@ describe("a Lead's decision", () => {
     await fill(form);
     const submit = form.getByRole("button", { name: "Mark False positive" });
 
-    await userEvent.click(submit);
+    act(() => submit.focus());
+    await userEvent.keyboard("{Enter}");
     expect(submit).toHaveAttribute("aria-busy", "true");
-    expect(submit).toBeDisabled();
+    expect(submit).toHaveAttribute("aria-disabled", "true");
+    expect(submit).toBeEnabled();
+    expect(submit).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
     await userEvent.click(submit);
     fireEvent.submit(submit.closest("form")!);
     expect(callsTo(`/api/findings/${ID}/false-positive`)).toHaveLength(1);

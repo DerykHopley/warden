@@ -50,19 +50,24 @@ test("a Member lands on Findings, filters the table, steps Back, and keeps a sel
 });
 
 // #452: a Proposal answered 404 (the Finding has left the Team) puts the gone notice on the page, and the full-screen
-// panel on a phone closes so the notice can be read. The 404 and the list without the Finding are faked here, so the
-// seeded data isn't changed. Which shown states close (floating too, not pinned) is panel.test.ts's, and the page
-// calling the panel is dashboard/test/Findings.test.tsx's.
-test("at 390px, the gone notice closes the full-screen panel, and nothing covers the notice", async ({
+// panel on a phone closes so the notice can be read. #491: submitted from the keyboard, focus stays on the busy submit
+// while the call waits (a disabled one would drop it to <body>, which jsdom doesn't show), so the notice takes it. The
+// 404, held until the test lets it go, and the list without the Finding are faked here, so the seeded data isn't
+// changed. Which shown states close (floating too, not pinned) is panel.test.ts's, and the page calling the panel is
+// dashboard/test/Findings.test.tsx's.
+test("at 390px, Enter on Propose keeps focus on the busy submit; the gone notice then closes the full-screen panel, takes focus, and nothing covers it", async ({
   page,
   signIn,
 }) => {
   await signIn(GRACE);
   await page.setViewportSize({ width: 390, height: 900 });
   let gone: string | null = null;
+  let answer404!: () => void;
+  const held = new Promise<void>((resolve) => (answer404 = resolve));
   await page.route("**/api/findings/*/proposals", async (route) => {
     if (route.request().method() !== "POST") return route.fallback();
     gone = new URL(route.request().url()).pathname.split("/")[3]!;
+    await held;
     await route.fulfill({ status: 404, json: { error: "Finding not found" } });
   });
   await page.route("**/api/findings", async (route) => {
@@ -82,10 +87,22 @@ test("at 390px, the gone notice closes the full-screen panel, and nothing covers
   await panel.getByRole("button", { name: "Propose False positive" }).click();
   const propose = panel.getByRole("form", { name: "Propose False positive" });
   await propose.getByRole("textbox", { name: "Reason" }).fill("Only a build tool");
-  await propose.getByRole("button", { name: "Propose" }).click();
+  const submit = propose.getByRole("button", { name: "Propose" });
+  await submit.focus();
+  await page.keyboard.press("Enter");
+
+  await expect.poll(() => gone).not.toBeNull();
+  // Chromium moves focus off a control that turned disabled only when it next renders: two frames, then look.
+  await page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+  );
+  await expect(submit).toBeFocused();
+  await expect(submit).toHaveAttribute("aria-disabled", "true");
+  answer404();
 
   const notice = page.locator("main").getByRole("alert");
   await expect(notice).toHaveText("This Finding is no longer in your Team.");
+  await expect(notice).toBeFocused();
   await expect(bodyRows(page)).toHaveCount(6);
   await expect(panel).toHaveCount(0);
   expect(await isOnTop(notice)).toBe(true);
