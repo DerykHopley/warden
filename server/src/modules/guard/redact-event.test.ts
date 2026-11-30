@@ -152,6 +152,11 @@ describe("redactEvent: the home folder", () => {
       "[d](https://x.com)/home/alice/app",
       "[d](https://x.com)~/app",
     ],
+    // #579: a web URL is kept whole only with a host; with none, the path after it is a plain path.
+    ["a web URL with an empty host", "echo http:///home/alice/secret", "echo http:~/secret"],
+    ["an https URL with an empty host", "https:///Users/alice/x", "https:~/x"],
+    ["a JSON-escaped web URL with an empty host", "http:\\/\\/\\/home\\/alice", "http:~"],
+    ["a web URL with a port and no host", "https://:8080/home/alice/x", "https://:8080~/x"],
     ["a git-bash path", "/c/Users/alice/app", "~/app"],
     ["a git-bash path in a command", 'cd "/c/Users/alice/app"', 'cd "~/app"'],
     ["a JSON-escaped git-bash path", "\\/c\\/Users\\/alice\\/app", "~\\/app"],
