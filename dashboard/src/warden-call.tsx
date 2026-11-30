@@ -1,6 +1,6 @@
 // A page's call to Warden's server, kept as React state, and the notice for the answers every call shares.
 import { useCallback, useEffect, useState } from "react";
-import { TEAM_NOT_OPENED, tryAgainIn } from "./api.ts";
+import { CHOOSE_A_TEAM, TEAM_NOT_OPENED, tryAgainIn } from "./api.ts";
 
 export type WardenCall<T> = {
   result: T | "loading";
@@ -79,7 +79,7 @@ export function TeamRefused(props: { result: { kind: string } }) {
   if (props.result.kind === "no-team") {
     return (
       <p className="notice" role="alert">
-        Choose a Team first, from the switcher above.
+        {CHOOSE_A_TEAM}
       </p>
     );
   }

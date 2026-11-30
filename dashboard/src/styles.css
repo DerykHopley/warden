@@ -676,6 +676,27 @@ button[aria-busy="true"],
   }
 }
 
+/* An Admin's invitations not accepted yet (spec #561, story 2): under the invitation form, above the People table,
+   each row the People table row's look (email, Role, day sent, Revoke), the day sent hidden under 640px like Joined.
+   A refused revoke's line sits under Revoke in the row message's quiet box. */
+.pending-invitations {
+  margin: 0 0 24px;
+}
+
+.pending-invitations h2 {
+  margin: 0 0 12px;
+  font-family: var(--font-head);
+  font-size: 1.125rem;
+}
+
+.pending-invitations td {
+  vertical-align: middle;
+}
+
+.pending-invitations .revoke-cell {
+  text-align: right;
+}
+
 /* The Findings page: the summary line, "Start here" (the top 5 as cards), then "All Findings" with its filter tabs.
    Nothing here moves: a filter or a selection changes the page at once (docs/design.md, Motion). */
 .summary-line {

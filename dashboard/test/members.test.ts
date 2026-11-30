@@ -1,9 +1,19 @@
-// The members calls' invitation (spec #561, story 1): `sendInvitation` posts an InviteBody and reads each answer into
-// the result the People page's invitation form shows. What the form shows for each is People.test.tsx's.
-import type { InvitationBody } from "@warden/contracts";
+// The members calls (spec #561, stories 1 and 2): `sendInvitation` posts an InviteBody, `fetchInvitations` reads the
+// Team's pending invitations and `revokeInvitation` revokes one, each reading every answer into the result People
+// shows; the members 409s are told apart by their code. The three `InTeam` writes are sent only once /api/me confirms
+// the page's Team (#603). What People shows for each is People.test.tsx's.
+import type { InvitationBody, PendingInvitation } from "@warden/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { sendInvitation } from "../src/members.ts";
-import { callsTo, fetchMock, json, serve } from "./fake-api.ts";
+import {
+  changeMemberRole,
+  changeMemberRoleInTeam,
+  fetchInvitations,
+  revokeInvitation,
+  revokeInvitationInTeam,
+  sendInvitation,
+  sendInvitationInTeam,
+} from "../src/members.ts";
+import { callsTo, fetchMock, json, noContent, serve, type Routes } from "./fake-api.ts";
 
 beforeEach(() => {
   fetchMock.mockReset();
@@ -44,24 +54,52 @@ describe("sendInvitation", () => {
     expect(await sendInvitation(getToken, BODY)).toEqual({ kind: "refused", error: null });
   });
 
-  it.each<[string, number, string, string]>([
-    ["a 403 as not an Admin", 403, "Your Role can't do this", "not-admin"],
+  it.each<[string, number, object, string]>([
+    ["a 403 as not an Admin", 403, { error: "Your Role can't do this" }, "not-admin"],
     [
-      "a 409 as already invited or in the Team",
+      "a 403 with code no_team as not in the Team",
+      403,
+      { error: "Choose a Team first", code: "no_team" },
+      "no-team",
+    ],
+    [
+      "a 409 coded already_invited as already invited or in the Team",
       409,
-      "That address is already invited, or already in the Team",
+      { error: "That address is already invited, or already in the Team", code: "already_invited" },
       "already",
     ],
     [
-      "a 409 for a Team its Admin hasn't opened as the Team not opened",
+      "a 409 coded team_not_opened as the Team not opened",
       409,
-      "Your Team's Admin must open Warden first",
+      { error: "Your Team's Admin must open Warden first", code: "team_not_opened" },
       "team-not-opened",
     ],
-    ["a 502 as Clerk unreachable", 502, "Clerk didn't send the invitation", "clerk-unreachable"],
-  ])("reads %s", async (_, status, error, kind) => {
-    serve({ invite: () => json(status, { error }) });
+    [
+      "a 409 with no code as already invited",
+      409,
+      { error: "That address is already invited, or already in the Team" },
+      "already",
+    ],
+    [
+      "a 502 as Clerk unreachable",
+      502,
+      { error: "Clerk didn't send the invitation" },
+      "clerk-unreachable",
+    ],
+  ])("reads %s", async (_, status, body, kind) => {
+    serve({ invite: () => json(status, body) });
     expect(await sendInvitation(getToken, BODY)).toEqual({ kind });
+  });
+
+  it("tells the 409s apart by code, not words: the Team-not-opened words coded already_invited read as already", async () => {
+    serve({
+      invite: () =>
+        json(409, { error: "Your Team's Admin must open Warden first", code: "already_invited" }),
+    });
+    expect(await sendInvitation(getToken, BODY)).toEqual({ kind: "already" });
+
+    serve({ invite: () => json(409, { error: "Something else", code: "team_not_opened" }) });
+    expect(await sendInvitation(getToken, BODY)).toEqual({ kind: "team-not-opened" });
   });
 
   it("reads a 429 as too many, with Retry-After's seconds when it's sent and null when it isn't", async () => {
@@ -91,4 +129,251 @@ describe("sendInvitation", () => {
     serve({ invite: () => json(401, { error: "Not signed in" }) });
     expect(await sendInvitation(getToken, BODY)).toEqual({ kind: "session-ended" });
   });
+});
+
+describe("changeMemberRole's 409s, told apart by code", () => {
+  it.each<[string, object, string]>([
+    [
+      "team_not_opened as the Team not opened",
+      { error: "Your Team's Admin must open Warden first", code: "team_not_opened" },
+      "team-not-opened",
+    ],
+    [
+      "last_admin as the last Admin",
+      { error: "A Team needs at least one Admin", code: "last_admin" },
+      "last-admin",
+    ],
+    ["no code as the last Admin", { error: "A Team needs at least one Admin" }, "last-admin"],
+    [
+      "the Team-not-opened words coded last_admin as the last Admin",
+      { error: "Your Team's Admin must open Warden first", code: "last_admin" },
+      "last-admin",
+    ],
+  ])("reads a 409 coded %s", async (_, body, kind) => {
+    serve({ changeRole: () => json(409, body) });
+    expect(await changeMemberRole(getToken, "user_b", "lead")).toEqual({ kind });
+  });
+});
+
+const PENDING: PendingInvitation = {
+  id: "orginv_1",
+  emailAddress: "karen@example.com",
+  role: "lead",
+  invitedAt: "2026-11-28T09:00:00.000Z",
+};
+
+describe("fetchInvitations", () => {
+  it("reads a 200 that parses as the Team's pending invitations, asked with the session token", async () => {
+    serve({ invitations: () => json(200, { invitations: [PENDING] }) });
+
+    expect(await fetchInvitations(getToken)).toEqual({
+      kind: "invitations",
+      invitations: [PENDING],
+    });
+    const [init] = callsTo("/api/team/invitations").map(([, i]) => i);
+    expect(init).toMatchObject({
+      method: "GET",
+      headers: { Authorization: "Bearer session-token" },
+    });
+  });
+
+  it.each<[string, () => Response | Promise<Response>, object]>([
+    [
+      "a 403 as not an Admin",
+      () => json(403, { error: "Your Role can't do this" }),
+      { kind: "not-admin" },
+    ],
+    [
+      "a 409 coded team_not_opened as the Team not opened",
+      () =>
+        json(409, { error: "Your Team's Admin must open Warden first", code: "team_not_opened" }),
+      { kind: "team-not-opened" },
+    ],
+    [
+      "a 409 without that code as not answering",
+      () => json(409, { error: "Your Team's Admin must open Warden first" }),
+      { kind: "not-answering" },
+    ],
+    [
+      "a 502 as Clerk unreachable",
+      () => json(502, { error: "Clerk couldn't be reached, so no invitations were listed" }),
+      { kind: "clerk-unreachable" },
+    ],
+    [
+      "a 429 as too many, with its wait",
+      () => json(429, { error: "limit" }, { "Retry-After": "30" }),
+      { kind: "too-many-attempts", retryAfter: 30 },
+    ],
+    [
+      "a 401 as the session ended",
+      () => json(401, { error: "Not signed in" }),
+      { kind: "session-ended" },
+    ],
+    [
+      "a 200 whose body doesn't parse as not answering",
+      () => json(200, { invitations: [{ ...PENDING, role: "boss" }] }),
+      { kind: "not-answering" },
+    ],
+    ["a 500 as not answering", () => json(500, { error: "boom" }), { kind: "not-answering" }],
+    [
+      "no answer as not answering",
+      () => Promise.reject(new TypeError("Failed to fetch")),
+      { kind: "not-answering" },
+    ],
+  ])("reads %s", async (_, answer, result) => {
+    serve({ invitations: answer });
+    expect(await fetchInvitations(getToken)).toEqual(result);
+  });
+});
+
+describe("revokeInvitation", () => {
+  it("sends a DELETE for the invitation with the session token, and reads a 204 as revoked", async () => {
+    const asked: string[] = [];
+    serve({
+      revokeInvitation: (id) => {
+        asked.push(id);
+        return noContent();
+      },
+    });
+
+    expect(await revokeInvitation(getToken, "orginv_1")).toEqual({ kind: "revoked" });
+    expect(asked).toEqual(["orginv_1"]);
+    const [init] = callsTo("/api/team/invitations/orginv_1").map(([, i]) => i);
+    expect(init).toMatchObject({
+      method: "DELETE",
+      headers: { Authorization: "Bearer session-token" },
+    });
+  });
+
+  it.each<[string, () => Response | Promise<Response>, object]>([
+    [
+      "a 404 as no such invitation",
+      () => json(404, { error: "No such invitation" }),
+      { kind: "no-such-invitation" },
+    ],
+    [
+      "a 403 as not an Admin",
+      () => json(403, { error: "Your Role can't do this" }),
+      { kind: "not-admin" },
+    ],
+    [
+      "a 409 coded team_not_opened as the Team not opened",
+      () =>
+        json(409, { error: "Your Team's Admin must open Warden first", code: "team_not_opened" }),
+      { kind: "team-not-opened" },
+    ],
+    [
+      "a 409 without that code as not answering",
+      () => json(409, { error: "Your Team's Admin must open Warden first", code: "last_admin" }),
+      { kind: "not-answering" },
+    ],
+    [
+      "a 502 as Clerk unreachable",
+      () => json(502, { error: "Clerk couldn't be reached, so the invitation wasn't revoked" }),
+      { kind: "clerk-unreachable" },
+    ],
+    [
+      "a 429 as too many, with its wait",
+      () => json(429, { error: "limit" }, { "Retry-After": "61" }),
+      { kind: "too-many-attempts", retryAfter: 61 },
+    ],
+    [
+      "a 401 as the session ended",
+      () => json(401, { error: "Not signed in" }),
+      { kind: "session-ended" },
+    ],
+    ["a 200 as not answering", () => json(200, {}), { kind: "not-answering" }],
+    ["a 500 as not answering", () => json(500, { error: "boom" }), { kind: "not-answering" }],
+    [
+      "no answer as not answering",
+      () => Promise.reject(new TypeError("Failed to fetch")),
+      { kind: "not-answering" },
+    ],
+  ])("reads %s", async (_, answer, result) => {
+    serve({ revokeInvitation: answer });
+    expect(await revokeInvitation(getToken, "orginv_1")).toEqual(result);
+  });
+});
+
+describe("People's writes confirm the active Team first (#603)", () => {
+  const inTeam =
+    (team = "org_a") =>
+    () =>
+      json(200, { userId: "user_1", team, role: "admin", level: "quick" });
+
+  const MEMBER = { userId: "user_b", role: "lead", joinedAt: "2026-11-01T09:00:00.000Z" };
+
+  // Each write: the route that answers it, the path it's sent to, and the wrapper that sends it in the Team.
+  const writes: [
+    string,
+    Routes,
+    string,
+    (getToken: () => Promise<string | null>, team: string | null) => Promise<unknown>,
+    object,
+  ][] = [
+    [
+      "changeMemberRoleInTeam",
+      { changeRole: () => json(200, MEMBER) },
+      "/api/team/members/user_b/role",
+      (t, team) => changeMemberRoleInTeam(t, team, "user_b", "lead"),
+      { kind: "changed", member: MEMBER },
+    ],
+    [
+      "sendInvitationInTeam",
+      { invite: () => json(201, INVITATION) },
+      "/api/team/invitations",
+      (t, team) => sendInvitationInTeam(t, team, BODY),
+      { kind: "invited", invitation: INVITATION },
+    ],
+    [
+      "revokeInvitationInTeam",
+      { revokeInvitation: () => noContent() },
+      "/api/team/invitations/orginv_1",
+      (t, team) => revokeInvitationInTeam(t, team, "orginv_1"),
+      { kind: "revoked" },
+    ],
+  ];
+
+  const writesTo = (path: string) =>
+    callsTo(path).filter(([, init]) => (init?.method ?? "GET") !== "GET");
+
+  it.each(writes)(
+    "%s sends the write with the token /api/me confirmed the Team with, not a later one",
+    async (_, route, path, send, result) => {
+      let tokens = 0;
+      const freshTokens = async () => `token-${++tokens}` as string | null;
+      serve({ me: inTeam(), ...route });
+
+      expect(await send(freshTokens, "org_a")).toEqual(result);
+      expect(writesTo(path)).toHaveLength(1);
+      const init = writesTo(path)[0]?.[1];
+      expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer token-1");
+    },
+  );
+
+  it.each(writes)(
+    "%s sends nothing while /api/me names another Team, and counts as not answering",
+    async (_, route, path, send) => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        serve({ me: inTeam("org_left"), ...route });
+        const answer = send(getToken, "org_a");
+        await vi.runAllTimersAsync();
+
+        expect(await answer).toEqual({ kind: "not-answering" });
+        expect(writesTo(path)).toHaveLength(0);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it.each(writes)(
+    "%s hands back the Team check's refusal unchanged and sends nothing",
+    async (_, route, path, send) => {
+      serve({ me: () => json(429, {}, { "Retry-After": "30" }), ...route });
+      expect(await send(getToken, "org_a")).toEqual({ kind: "too-many-sign-ins", retryAfter: 30 });
+      expect(writesTo(path)).toHaveLength(0);
+    },
+  );
 });

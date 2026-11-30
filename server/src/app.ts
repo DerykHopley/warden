@@ -432,7 +432,10 @@ export function createApp(deps: AppDeps, mount?: MountRoutes): Hono<AppEnv> {
           invitationId,
           error: result.error,
         });
-        return c.json({ error: "Clerk couldn't be reached, so the invitation wasn't revoked" }, 502);
+        return c.json(
+          { error: "Clerk couldn't be reached, so the invitation wasn't revoked" },
+          502,
+        );
     }
   });
 

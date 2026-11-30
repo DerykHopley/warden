@@ -5,8 +5,9 @@ import userEvent from "@testing-library/user-event";
 import type { Role } from "@warden/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App.tsx";
+import { dayWords } from "../src/date-words.ts";
 import { PeoplePage } from "../src/People.tsx";
-import { callsTo, deferred, fetchMock, json, serve, type Routes } from "./fake-api.ts";
+import { callsTo, deferred, fetchMock, json, noContent, serve, type Routes } from "./fake-api.ts";
 import { clerk, resetClerk } from "./fake-clerk.tsx";
 
 vi.mock("@clerk/react", () => import("./fake-clerk.tsx"));
@@ -57,12 +58,24 @@ const row = (name: string) => {
   return within(tr);
 };
 
+/** /api/me's answer for user_1 in `team`: what the Team check before each write asks. */
+const meIn =
+  (role: Role, team = "org_a") =>
+  () =>
+    json(200, { userId: "user_1", team, role, level: "quick" });
+
 /**
- * Renders PeoplePage alone as `role`, with the members list answered unless `routes` says otherwise. With
- * `roleOnRefresh`, `refreshMe` renders the page again as that Role, as the app does once the server answers.
+ * Renders PeoplePage alone as `role` in org_a, with the members list, /api/me (in org_a) and no pending invitations
+ * answered unless `routes` says otherwise. With `roleOnRefresh`, `refreshMe` renders the page again as that Role, as
+ * the app does once the server answers.
  */
 function renderPeople(role: Role, routes: Routes = {}, roleOnRefresh?: Role) {
-  serve({ members: () => json(200, members({ user_1: role })), ...routes });
+  serve({
+    members: () => json(200, members({ user_1: role })),
+    me: meIn(role),
+    invitations: () => json(200, { invitations: [] }),
+    ...routes,
+  });
   const me = { userId: "user_1", team: "org_a", role, level: "quick" as const };
   const props = {
     getToken: vi.fn(async () => "session-token" as string | null),
@@ -212,6 +225,34 @@ describe("PeoplePage", () => {
     expect(row("grace@example.com").queryByRole("alert")).not.toBeInTheDocument();
   });
 
+  it("on a 409 coded team_not_opened, says the Team's Admin must open Warden first, not the last-Admin line", async () => {
+    const { select } = await openGracePicker({
+      changeRole: () =>
+        json(409, { error: "Your Team's Admin must open Warden first", code: "team_not_opened" }),
+    });
+    await userEvent.selectOptions(select, "Lead");
+
+    expect(await row("grace@example.com").findByRole("alert")).toHaveTextContent(
+      "Your Team's Admin must open Warden first. Try again once they have.",
+    );
+    expect(screen.queryByText("A Team needs at least one Admin.")).not.toBeInTheDocument();
+    expect(select).toHaveValue("member");
+  });
+
+  it("while /api/me names another Team, sends no Role change and says the server isn't answering (#603)", async () => {
+    const { select } = await openGracePicker({
+      me: meIn("admin", "org_left"),
+      changeRole: () => json(200, { userId: "user_2", role: "lead", joinedAt }),
+    });
+    await userEvent.selectOptions(select, "Lead");
+
+    expect(
+      await row("grace@example.com").findByRole("alert", {}, { timeout: 3000 }),
+    ).toHaveTextContent("Warden's server isn't answering. Try again.");
+    expect(callsTo("/api/team/members/user_2/role")).toHaveLength(0);
+    expect(select).toHaveValue("member");
+  });
+
   it("on a 403, keeps the old Role, says only an Admin can, and asks again for the person's Role", async () => {
     const { props, select } = await openGracePicker({
       changeRole: failsWith(403, "Your Role can't do this"),
@@ -338,6 +379,8 @@ describe("The invitation form", () => {
   const lineUnder = (form: HTMLElement) => form.nextElementSibling;
   const SENT = "Invitation sent to karen@example.com.";
   const ALREADY = "That address is already invited, or already in the Team";
+  /** Each Send that reached the server; the pending list's reads share the path. */
+  const sends = () => callsTo("/api/team/invitations").filter(([, i]) => i?.method === "POST");
 
   it.each<Role>(["member", "lead"])("isn't shown to a %s", async (role) => {
     renderPeople(role);
@@ -419,7 +462,7 @@ describe("The invitation form", () => {
     await userEvent.type(email, "not-an-address");
     await userEvent.click(send);
 
-    expect(callsTo("/api/team/invitations")).toHaveLength(0);
+    expect(sends()).toHaveLength(0);
     expect(email).toBeInvalid();
   });
 
@@ -435,7 +478,7 @@ describe("The invitation form", () => {
     expect(send).toHaveFocus();
     await userEvent.click(send);
     await userEvent.keyboard("{Enter}");
-    expect(callsTo("/api/team/invitations")).toHaveLength(1);
+    expect(sends()).toHaveLength(1);
 
     answer.resolve(invited({ emailAddress: EMAIL, role: "member" }));
     await vi.waitFor(() => expect(send).not.toHaveAttribute("aria-busy"));
@@ -456,13 +499,19 @@ describe("The invitation form", () => {
     ],
     [
       "a 409 for a Team not opened",
-      () => json(409, { error: "Your Team's Admin must open Warden first" }),
+      () =>
+        json(409, { error: "Your Team's Admin must open Warden first", code: "team_not_opened" }),
       "Your Team's Admin must open Warden first. Try again once they have.",
+    ],
+    [
+      "a 403 for someone Clerk no longer lists in the Team",
+      () => json(403, { error: "Choose a Team first", code: "no_team" }),
+      "Choose a Team first, from the switcher above.",
     ],
     [
       "a 429",
       () => json(429, { error: "limit" }, { "Retry-After": "90" }),
-      "Too many invitations. Try again in 90 seconds.",
+      "Too many invitations. Try again in 2 minutes.",
     ],
     [
       "a 502",
@@ -492,7 +541,7 @@ describe("The invitation form", () => {
 
       await userEvent.click(send);
       await vi.waitFor(() => expect(lineUnder(form)).toHaveTextContent(SENT));
-      expect(callsTo("/api/team/invitations")).toHaveLength(2);
+      expect(sends()).toHaveLength(2);
       expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     },
   );
@@ -537,6 +586,332 @@ describe("The invitation form", () => {
   });
 });
 
+describe("Invited, not joined yet (story 2)", () => {
+  const KAREN = {
+    id: "orginv_karen",
+    emailAddress: "karen@example.com",
+    role: "lead",
+    invitedAt: "2026-11-27T09:00:00.000Z",
+  } as const;
+  const LIN = {
+    id: "orginv_lin",
+    emailAddress: "lin@example.com",
+    role: "member",
+    invitedAt: "2026-11-28T09:00:00.000Z",
+  } as const;
+  const pending =
+    (...invitations: object[]) =>
+    () =>
+      json(200, { invitations });
+  const HEADING = { name: "Invited, not joined yet" };
+  const revokeOf = (email: string) =>
+    screen.getByRole("button", { name: `Revoke the invitation to ${email}` });
+  const invitationRow = (email: string) => {
+    const tr = screen.getByText(email).closest("tr");
+    if (tr === null) throw new Error(`${email} isn't in a table row`);
+    return within(tr);
+  };
+  const reads = () => callsTo("/api/team/invitations").filter(([, i]) => i?.method === "GET");
+  const deletes = () =>
+    fetchMock.mock.calls.filter(([, init]) => init?.method === "DELETE").map(([url]) => url);
+
+  /** As renderPeople for an Admin with Karen and Lin invited, once their rows show. */
+  async function openInvitations(routes: Routes = {}) {
+    const props = renderPeople("admin", { invitations: pending(KAREN, LIN), ...routes });
+    await screen.findByRole("heading", HEADING);
+    return props;
+  }
+
+  it.each<Role>(["member", "lead"])(
+    "a %s sees no section, and the page never asks for the list",
+    async (role) => {
+      renderPeople(role, { invitations: pending(KAREN) });
+      await screen.findByRole("table");
+
+      expect(screen.queryByRole("heading", HEADING)).not.toBeInTheDocument();
+      expect(screen.queryByText(KAREN.emailAddress)).not.toBeInTheDocument();
+      expect(callsTo("/api/team/invitations")).toHaveLength(0);
+    },
+  );
+
+  it("an Admin sees each pending invitation's email, Role, day sent and Revoke, under the form and above the table", async () => {
+    await openInvitations();
+
+    expect(invitationRow(KAREN.emailAddress).getByText("Lead")).toBeInTheDocument();
+    expect(
+      invitationRow(KAREN.emailAddress).getByText(dayWords(KAREN.invitedAt)),
+    ).toBeInTheDocument();
+    expect(invitationRow(LIN.emailAddress).getByText("Member")).toBeInTheDocument();
+    expect(revokeOf(KAREN.emailAddress)).toBeInTheDocument();
+    expect(revokeOf(LIN.emailAddress)).toBeInTheDocument();
+
+    const heading = screen.getByRole("heading", HEADING);
+    const form = screen.getByRole("form", { name: "Invite someone" });
+    const people = await screen.findByRole("table", { name: "The Team's people" });
+    expect(form.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(heading.compareDocumentPosition(people) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(reads()[0]?.[1]).toEqual({
+      method: "GET",
+      headers: { Authorization: "Bearer session-token" },
+    });
+  });
+
+  it("shows nothing while the list loads, and no section when there are none", async () => {
+    const answer = deferred<Response>();
+    renderPeople("admin", { invitations: () => answer.promise });
+    await screen.findByRole("table");
+    expect(screen.queryByRole("heading", HEADING)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Loading/)).not.toBeInTheDocument();
+
+    answer.resolve(json(200, { invitations: [] }));
+    await vi.waitFor(() => expect(reads()).toHaveLength(1));
+    expect(screen.queryByRole("heading", HEADING)).not.toBeInTheDocument();
+  });
+
+  it("when the list gets no answer, says so with Retry, and Retry shows the list", async () => {
+    const answers = [() => Promise.reject(new TypeError("Failed to fetch")), pending(KAREN)];
+    renderPeople("admin", { invitations: () => answers.shift()!() });
+
+    expect(await screen.findByText("Warden's server isn't answering")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByRole("heading", HEADING)).toBeInTheDocument();
+    expect(screen.queryByText("Warden's server isn't answering")).not.toBeInTheDocument();
+  });
+
+  it("when Clerk can't be reached for the list, says so with Retry", async () => {
+    const answers = [
+      () => json(502, { error: "Clerk couldn't be reached, so no invitations were listed" }),
+      pending(KAREN),
+    ];
+    renderPeople("admin", { invitations: () => answers.shift()!() });
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Clerk couldn't be reached, so the invitations weren't listed.",
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByRole("heading", HEADING)).toBeInTheDocument();
+  });
+
+  it("a sent invitation reads the list again, so it shows without a reload", async () => {
+    const lists = [pending(), pending(KAREN)];
+    renderPeople("admin", {
+      invitations: () => (lists.shift() ?? pending(KAREN))(),
+      invite: (body) => json(201, { id: KAREN.id, ...(body as object) }),
+    });
+    const form = await screen.findByRole("form", { name: "Invite someone" });
+    await userEvent.type(
+      within(form).getByRole("textbox", { name: "Email address" }),
+      KAREN.emailAddress,
+    );
+    await userEvent.click(within(form).getByRole("button", { name: "Send" }));
+
+    expect(await screen.findByRole("heading", HEADING)).toBeInTheDocument();
+    expect(revokeOf(KAREN.emailAddress)).toBeInTheDocument();
+    expect(reads()).toHaveLength(2);
+  });
+
+  it("Revoke sends the DELETE with the token the Team check confirmed, and the row goes", async () => {
+    let tokens = 0;
+    const props = await openInvitations({ revokeInvitation: () => noContent() });
+    props.getToken.mockImplementation(async () => `token-${++tokens}`);
+    await userEvent.click(revokeOf(KAREN.emailAddress));
+
+    await vi.waitFor(() => expect(screen.queryByText(KAREN.emailAddress)).not.toBeInTheDocument());
+    expect(screen.getByText(LIN.emailAddress)).toBeInTheDocument();
+    expect(deletes()).toEqual([`/api/team/invitations/${KAREN.id}`]);
+    const init = callsTo(`/api/team/invitations/${KAREN.id}`)[0]?.[1];
+    expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer token-1");
+  });
+
+  it("while its call runs, Revoke is busy, keeps focus, and a second press sends nothing", async () => {
+    const answer = deferred<Response>();
+    await openInvitations({ revokeInvitation: () => answer.promise });
+    const revoke = revokeOf(KAREN.emailAddress);
+    await userEvent.click(revoke);
+    await vi.waitFor(() => expect(deletes()).toHaveLength(1));
+
+    expect(revoke).toHaveAttribute("aria-busy", "true");
+    expect(revoke).toHaveAttribute("aria-disabled", "true");
+    expect(revoke).toBeEnabled();
+    expect(revoke).toHaveFocus();
+    await userEvent.click(revoke);
+    await userEvent.keyboard("{Enter}");
+    expect(deletes()).toHaveLength(1);
+
+    answer.resolve(noContent());
+    await vi.waitFor(() => expect(screen.queryByText(KAREN.emailAddress)).not.toBeInTheDocument());
+  });
+
+  it("on a 404, says in the row that it was already accepted, revoked or expired, and reads the list again", async () => {
+    const lists = [pending(KAREN, LIN), pending(LIN)];
+    await openInvitations({
+      invitations: () => (lists.shift() ?? pending(LIN))(),
+      revokeInvitation: () => json(404, { error: "No such invitation" }),
+    });
+    await userEvent.click(revokeOf(KAREN.emailAddress));
+
+    await vi.waitFor(() => expect(reads()).toHaveLength(2));
+    expect(invitationRow(KAREN.emailAddress).getByRole("alert")).toHaveTextContent(
+      "This invitation was already accepted, revoked or has expired.",
+    );
+    // Clerk no longer lists it, so it has nothing left to revoke; its line stays to be read.
+    expect(
+      screen.queryByRole("button", { name: `Revoke the invitation to ${KAREN.emailAddress}` }),
+    ).not.toBeInTheDocument();
+  });
+
+  it.each<[string, () => Response | Promise<Response>, string]>([
+    [
+      "a 502",
+      () => json(502, { error: "Clerk couldn't be reached, so the invitation wasn't revoked" }),
+      "Clerk couldn't be reached, so the invitation wasn't revoked. Try again.",
+    ],
+    [
+      "no answer",
+      () => Promise.reject(new TypeError("Failed to fetch")),
+      "Warden's server isn't answering. Try again.",
+    ],
+  ])("on %s, says so in the row, keeps it, and Revoke sends again", async (_, refusal, line) => {
+    const answers = [refusal, () => noContent()];
+    await openInvitations({ revokeInvitation: () => answers.shift()!() });
+    await userEvent.click(revokeOf(KAREN.emailAddress));
+
+    expect(await invitationRow(KAREN.emailAddress).findByRole("alert")).toHaveTextContent(line);
+    expect(revokeOf(KAREN.emailAddress)).not.toHaveAttribute("aria-busy");
+
+    await userEvent.click(revokeOf(KAREN.emailAddress));
+    await vi.waitFor(() => expect(screen.queryByText(KAREN.emailAddress)).not.toBeInTheDocument());
+    expect(deletes()).toHaveLength(2);
+  });
+
+  it("on a 403, says only an Admin revokes invitations in the page notice, and asks again for the person's Role", async () => {
+    const props = await openInvitations({
+      revokeInvitation: () => json(403, { error: "Your Role can't do this" }),
+    });
+    await userEvent.click(revokeOf(KAREN.emailAddress));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Only an Admin revokes invitations.",
+    );
+    expect(invitationRow(KAREN.emailAddress).queryByRole("alert")).not.toBeInTheDocument();
+    expect(props.refreshMe).toHaveBeenCalledOnce();
+  });
+
+  it("when the session ended, ends it", async () => {
+    const props = await openInvitations({
+      revokeInvitation: () => json(401, { error: "Not signed in" }),
+    });
+    await userEvent.click(revokeOf(KAREN.emailAddress));
+
+    await vi.waitFor(() => expect(props.onSessionEnded).toHaveBeenCalledOnce());
+    expect(props.refreshMe).not.toHaveBeenCalled();
+  });
+
+  it("while /api/me names another Team, sends no DELETE and says the server isn't answering in the row (#603)", async () => {
+    await openInvitations({ me: meIn("admin", "org_left"), revokeInvitation: () => noContent() });
+    await userEvent.click(revokeOf(KAREN.emailAddress));
+
+    expect(
+      await invitationRow(KAREN.emailAddress).findByRole("alert", {}, { timeout: 3000 }),
+    ).toHaveTextContent("Warden's server isn't answering. Try again.");
+    expect(deletes()).toHaveLength(0);
+  });
+});
+
+describe("People's writes confirm the Team first (#603)", () => {
+  const KAREN = {
+    id: "orginv_karen",
+    emailAddress: "karen@example.com",
+    role: "lead",
+    invitedAt: "2026-11-27T09:00:00.000Z",
+  };
+
+  // Each write: how to make it on the page, and where its refusal line shows.
+  const writes: [string, () => Promise<HTMLElement>][] = [
+    [
+      "the Role change",
+      async () => {
+        await userEvent.selectOptions(
+          await screen.findByRole("combobox", { name: "Role for grace@example.com" }),
+          "Lead",
+        );
+        return screen.getByText("grace@example.com").closest("tr")!;
+      },
+    ],
+    [
+      "the invitation send",
+      async () => {
+        const form = await screen.findByRole("form", { name: "Invite someone" });
+        await userEvent.type(
+          within(form).getByRole("textbox", { name: "Email address" }),
+          "lin@example.com",
+        );
+        await userEvent.click(within(form).getByRole("button", { name: "Send" }));
+        return form.parentElement!;
+      },
+    ],
+    [
+      "the revoke",
+      async () => {
+        await userEvent.click(
+          await screen.findByRole("button", { name: "Revoke the invitation to karen@example.com" }),
+        );
+        return screen.getByText("karen@example.com").closest("tr")!;
+      },
+    ],
+  ];
+
+  const writeCalls = () =>
+    fetchMock.mock.calls.filter(([, init]) => (init?.method ?? "GET") !== "GET");
+
+  function renderWith(me: () => Response) {
+    return renderPeople("admin", {
+      me,
+      invitations: () => json(200, { invitations: [KAREN] }),
+      changeRole: () => json(200, { userId: "user_2", role: "lead", joinedAt }),
+      invite: (body) => json(201, { id: "orginv_lin", ...(body as object) }),
+      revokeInvitation: () => noContent(),
+    });
+  }
+
+  it.each(writes)(
+    "%s shows the Team-not-opened words for the Team check's 409, and sends nothing",
+    async (_, write) => {
+      renderWith(() => json(409, { error: "Your Team's Admin must open Warden first" }));
+      const where = await write();
+
+      expect(await within(where).findByRole("alert")).toHaveTextContent(
+        "Your Team's Admin must open Warden first. Try again once they have.",
+      );
+      expect(writeCalls()).toHaveLength(0);
+    },
+  );
+
+  it.each(writes)(
+    "%s shows the wait for the Team check's 429, as too many sign-in attempts, and sends nothing",
+    async (_, write) => {
+      renderWith(() => json(429, {}, { "Retry-After": "61" }));
+      const where = await write();
+
+      expect(await within(where).findByRole("alert")).toHaveTextContent(
+        "Too many sign-in attempts. Try again in 2 minutes.",
+      );
+      expect(writeCalls()).toHaveLength(0);
+    },
+  );
+
+  it.each(writes)(
+    "%s ends the session for the Team check's 401, and sends nothing",
+    async (_, write) => {
+      const props = renderWith(() => json(401, { error: "Not signed in" }));
+      await write();
+
+      await vi.waitFor(() => expect(props.onSessionEnded).toHaveBeenCalledOnce());
+      expect(writeCalls()).toHaveLength(0);
+    },
+  );
+});
+
 describe("People in the app", () => {
   const header = () => within(screen.getByRole("banner"));
 
@@ -545,6 +920,7 @@ describe("People in the app", () => {
     serve({
       me: () => json(200, { userId: "user_1", team: "org_a", role, level: "quick" }),
       members: () => json(200, members({ user_1: role })),
+      invitations: () => json(200, { invitations: [] }),
       ...routes,
     });
     render(<App />);
@@ -567,7 +943,8 @@ describe("People in the app", () => {
     );
 
     expect(await header().findByText("Lead")).toBeInTheDocument();
-    expect(callsTo("/api/me")).toHaveLength(2);
+    // The app's first ask, the Team check before the change, and the ask again after it.
+    expect(callsTo("/api/me")).toHaveLength(3);
     expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
     expect(row("Ada Lovelace").getByText("Lead")).toBeInTheDocument();
   });
