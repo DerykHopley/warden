@@ -116,6 +116,12 @@ describe("guard/mcp-server-unpinned", () => {
       "docker",
       ["run", "-i", "--rm", "--add-host", "host.docker.internal:host-gateway", "mcp/github"],
     ],
+    // A short option's attached value holding a `-` is still its value, not the next word's (#485).
+    [
+      "docker run -p8080-8090:8080-8090 mcp/github",
+      "docker",
+      ["run", "-p8080-8090:8080-8090", "mcp/github"],
+    ],
     // npm's and pnpm's value options take the next word, whatever it starts with; any other option is a switch, as
     // npm and pnpm read an option they don't know.
     ...[
@@ -544,6 +550,28 @@ describe("serverStart's customRegistry: the runner option or env key that points
   ])("is undefined for %s", (_case, entry) => {
     expect(serverStart(entry)).toBeDefined();
     expect(serverStart(entry)?.customRegistry).toBeUndefined();
+  });
+
+  // uv's clap and pipx's argparse read a short-option cluster letter by letter: `-qi` is `-q -i`, and the last letter
+  // that takes a value takes the rest of the word (`-qiURL`, uv's `-qi=URL`), else the next word (#485).
+  describe("a short-option cluster (#485)", () => {
+    const HYPHENATED = "https://my-registry.example/simple";
+
+    it.each([
+      ["uvx -qi, its value the next word", server("uvx", ["-qi", PRIVATE, "acme-mcp"]), "-i"],
+      ["uvx -qi, its value attached", server("uvx", [`-qi${PRIVATE}`, "acme-mcp"]), "-i"],
+      ["uvx -qi, its value after =", server("uvx", [`-qi=${PRIVATE}`, "acme-mcp"]), "-i"],
+      ["uvx -qi, an attached value with a -", server(`uvx -qi${HYPHENATED} acme-mcp`), "-i"],
+      ["uvx -qf", server("uvx", ["-qf", PRIVATE, "acme-mcp"]), "-f"],
+      ["uvx -qvf, attached", server("uvx", ["-qvf./wheels", "acme-mcp"]), "-f"],
+      ["uv tool run -qi", server("uv", ["tool", "run", "-qi", PRIVATE, "acme-mcp"]), "-i"],
+      ["pipx run -qi", server("pipx", ["run", "-qi", PRIVATE, "acme-mcp"]), "-i"],
+      ["uvx -qq, no index option", server("uvx", ["-qq", "acme-mcp"]), undefined],
+      ["uvx -qp, another value option", server("uvx", ["-qp", "3.12", "acme-mcp"]), undefined],
+    ])("reads acme-mcp, with customRegistry, for %s", (_case, entry, named) => {
+      expect(serverStart(entry)).toMatchObject({ target: "acme-mcp", positional: true });
+      expect(serverStart(entry)?.customRegistry).toBe(named);
+    });
   });
 
   describe("pnpm's `--config.<key>` (#404)", () => {

@@ -228,20 +228,20 @@ const LOCAL_PATH = /^(?:[.~/\\]|[A-Za-z]:[\\/])/;
 type Options = {
   /** Whether `option`, written without `=`, takes `next`, the word after it, as its value. */
   takesValue(option: string, next: string | undefined): boolean;
-  /** Whether a short-option cluster (`-it`) is read letter by letter, as docker and podman read it. */
+  /**
+   * Whether a short-option cluster (`-it`, `-qi`) is read letter by letter, as docker's and podman's pflag, uv's clap
+   * and pipx's argparse read it: a letter that takes a value takes the rest of the word (`-ivalue`).
+   */
   clusters: boolean;
-  /** Whether a short option's value can be written straight after it (`-ivalue`), as uv's clap and pipx's argparse read it. */
-  attached: boolean;
 };
 
 /**
  * A command whose value options are listed: each takes the next word, whatever it starts with, and any other option is
  * a switch. uv and pipx refuse an option they don't know; npm and pnpm read it as a switch.
  */
-const valueOptions = (values: ReadonlySet<string>, attached = false): Options => ({
+const valueOptions = (values: ReadonlySet<string>, clusters = false): Options => ({
   takesValue: (option) => values.has(option),
-  clusters: false,
-  attached,
+  clusters,
 });
 
 /**
@@ -253,7 +253,6 @@ function switchOptions(switches: ReadonlySet<string>, clusters = false): Options
   return {
     takesValue: (option, next) => !switches.has(option) && next !== undefined,
     clusters,
-    attached: false,
   };
 }
 
@@ -400,23 +399,6 @@ function commandLine(command: string, args: unknown): Word[] {
   return isCmd(words[0]?.text) && /^\/c$/i.test(words[1]?.text ?? "") ? words.slice(2) : words;
 }
 
-/**
- * How many words the option at `words[i]` takes: 2 when its value is the next word, else 1. `--opt=value` is one word.
- * A short-option cluster (`-ie`) is read letter by letter, when `options` read them: switches while the letters are
- * switches; a letter that takes a value takes the rest of the word, or the next word when it's the last letter.
- */
-function optionWidth(words: readonly string[], i: number, options: Options): 1 | 2 {
-  const word = words[i]!;
-  if (word.includes("=")) return 1;
-  if (options.clusters && /^-[^-]{2,}$/.test(word)) {
-    for (let k = 1; k < word.length - 1; k += 1) {
-      if (options.takesValue(`-${word[k]}`, word.slice(k + 1))) return 1;
-    }
-    return options.takesValue(`-${word.at(-1)}`, words[i + 1]) ? 2 : 1;
-  }
-  return options.takesValue(word, words[i + 1]) ? 2 : 1;
-}
-
 /** One option as written: its name, and its value (`--opt=value`, or `--opt value`) when it has one. */
 type RunnerOption = { name: string; value: string | undefined };
 
@@ -424,14 +406,42 @@ type RunnerOption = { name: string; value: string | undefined };
 type OnOption = (option: RunnerOption) => void;
 
 /**
- * A short option that takes a value, given it in the same word (`-ivalue`, never `-i=value`), when `options` read one
- * so: its name and that value.
+ * The short-option cluster at `words[i]` (`-it`, `-qi`, `-qiURL`), when `options` read clusters, letter by letter:
+ * switches while the letters are switches; a letter that takes a value takes the rest of the word, past an `=` (uv's
+ * `-qi=URL`), or the next word when it's the last letter (#485). Its options, and how many words it takes.
  */
-function attachedOption(word: string, options: Options): RunnerOption | undefined {
-  if (!options.attached || !/^-[^-=][^=]/.test(word)) return undefined;
-  const name = word.slice(0, 2);
-  const value = word.slice(2);
-  return options.takesValue(name, value) ? { name, value } : undefined;
+function shortCluster(
+  words: readonly string[],
+  i: number,
+  options: Options,
+): { found: RunnerOption[]; width: 1 | 2 } | undefined {
+  const word = words[i]!;
+  if (!options.clusters || !/^-[^-]./.test(word)) return undefined;
+  const found: RunnerOption[] = [];
+  for (let k = 1; k < word.length - 1; k += 1) {
+    const name = `-${word[k]}`;
+    const rest = word.slice(k + 1);
+    if (options.takesValue(name, rest)) {
+      found.push({ name, value: rest.replace(/^=/, "") });
+      return { found, width: 1 };
+    }
+    found.push({ name, value: undefined });
+  }
+  const name = `-${word.at(-1)}`;
+  const next = words[i + 1];
+  const width = options.takesValue(name, next) ? 2 : 1;
+  found.push({ name, value: width === 2 ? next : undefined });
+  return { found, width };
+}
+
+/**
+ * How many words the option at `words[i]` takes: 2 when its value is the next word, else 1. `--opt=value` is one word,
+ * and a short-option cluster is read by `shortCluster`.
+ */
+function optionWidth(words: readonly string[], i: number, options: Options): 1 | 2 {
+  const word = words[i]!;
+  if (word.includes("=")) return 1;
+  return shortCluster(words, i, options)?.width ?? (options.takesValue(word, words[i + 1]) ? 2 : 1);
 }
 
 /**
@@ -449,12 +459,12 @@ function afterOptions(
     const word = words[at]!;
     const width = optionWidth(words, at, options);
     const equals = word.indexOf("=");
-    onOption?.(
-      attachedOption(word, options) ??
-        (equals < 0
-          ? { name: word, value: width === 2 ? words[at + 1] : undefined }
-          : { name: word.slice(0, equals), value: word.slice(equals + 1) }),
-    );
+    const stepped = shortCluster(words, at, options)?.found ?? [
+      equals < 0
+        ? { name: word, value: width === 2 ? words[at + 1] : undefined }
+        : { name: word.slice(0, equals), value: word.slice(equals + 1) },
+    ];
+    if (onOption !== undefined) stepped.forEach(onOption);
     at += width;
   }
   return at;
@@ -553,8 +563,6 @@ const PYTHON_REGISTRY_ENV = new Set([
   ...["PIP_INDEX_URL", "PIP_EXTRA_INDEX_URL", "PIP_FIND_LINKS"],
   ...["UV_CONFIG_FILE", "PIP_CONFIG_FILE"],
 ]);
-/** pip's index options as pip reads them in `--pip-args`: a short one's value can be attached (`-ivalue`). */
-const PIP_INDEX = valueOptions(new Set(PIP_INDEX_OPTIONS), true);
 
 /**
  * Whether a `--pip-args` value, split on white space with any quotes around it dropped, holds an index option: alone,
@@ -567,7 +575,7 @@ const pipArgsHaveIndex = (value: string | undefined) =>
     .some(
       (word) =>
         PIP_INDEX_OPTIONS.some((option) => word === option || word.startsWith(`${option}=`)) ||
-        attachedOption(word, PIP_INDEX) !== undefined,
+        /^-[if]./.test(word),
     );
 
 /** What points each registry's runners somewhere else: one of their options, and an env key Claude Code passes them. */
