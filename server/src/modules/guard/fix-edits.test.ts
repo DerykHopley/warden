@@ -495,6 +495,8 @@ describe("fixedEdit for guard/mcp-server-unpinned", () => {
       ["--extra-index-url", "uvx", [`--extra-index-url=${PRIVATE}`, "acme-mcp"], undefined],
       ["--index", "uv", ["tool", "run", "--index", PRIVATE, "acme-mcp"], undefined],
       ["-f", "uvx", ["-f", "./wheels", "acme-mcp"], undefined],
+      // A short-option cluster ending in an index option, its value attached (#485).
+      ["-i", "uvx", [`-qi${PRIVATE}`, "acme-mcp"], undefined],
       ["--pip-args", "pipx", ["run", `--pip-args="--index-url ${PRIVATE}"`, "acme-mcp"], undefined],
       ["NPM_CONFIG_REGISTRY", "npx", ["-y", "acme-mcp"], { NPM_CONFIG_REGISTRY: PRIVATE }],
       ["UV_INDEX_URL", "uvx", ["acme-mcp"], { UV_INDEX_URL: PRIVATE }],
