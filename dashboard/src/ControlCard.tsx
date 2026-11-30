@@ -303,7 +303,13 @@ export function ControlCard(props: {
   );
 
   return (
-    <section ref={cardRef} className="detail-card control-card" aria-labelledby={titleId}>
+    // `data-detail-card` tells the panel's `uncover` that focus here goes with the Control (#492).
+    <section
+      ref={cardRef}
+      data-detail-card
+      className="detail-card control-card"
+      aria-labelledby={titleId}
+    >
       <div className="detail-card-top">
         <code className="detail-ids">{control.ref}</code>
         <button

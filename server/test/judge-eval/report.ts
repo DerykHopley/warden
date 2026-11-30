@@ -31,8 +31,12 @@ const ResultsName = z
     message: "isn't a plain file name in results/: it holds a / or ..",
   });
 
-/** Markdown blocks, each a paragraph or a list, shown a blank line apart; each holds text, kept as written. */
-const Paragraphs = z.array(z.string().regex(/\S/, { message: "holds no text" }));
+/**
+ * Markdown blocks, each a paragraph or a list, shown a blank line apart; each holds text, kept as written. Text is a
+ * visible character: anything but whitespace, control characters (Cc) and invisible format characters (Cf, such as
+ * a zero-width space).
+ */
+const Paragraphs = z.array(z.string().regex(/[^\s\p{Cc}\p{Cf}]/u, { message: "holds no text" }));
 
 const IssueNumber = z.number().int().positive();
 
