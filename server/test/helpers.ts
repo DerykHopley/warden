@@ -481,6 +481,8 @@ const noMembers: Members = {
   revokeInvitation: noDatabase,
   claimPseudonym: noDatabase,
   pseudonymLink: noDatabase,
+  pseudonymLinks: noDatabase,
+  clearPseudonymLink: noDatabase,
   firstDay: noDatabase,
   setFirstDayDismissed: noDatabase,
 };

@@ -95,6 +95,20 @@ export interface Database {
   };
 
   /**
+   * One row each time an Admin clears a person's link (0026_pseudonym_link_clears). Append-only, and never the
+   * pseudonym: the clear deletes the link, and a pseudonym kept here would keep it. Written only by the members module.
+   */
+  pseudonym_link_clears: {
+    team_id: string;
+    id: Generated<string>;
+    /** The person whose link was cleared: a Clerk user id. */
+    user_id: string;
+    /** The Admin who cleared it: a Clerk user id. */
+    cleared_by: string;
+    cleared_at: Generated<Date>;
+  };
+
+  /**
    * One person's first day in the Team (0025_first_days): whether they still land on Me, and when they hid its
    * first-day section. Deleted with their `team_members` row. Written only by the members module.
    */

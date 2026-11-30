@@ -10,6 +10,7 @@ import {
   PendingInvitation,
   PseudonymClaimBody,
   PseudonymLinkBody,
+  PseudonymLinksBody,
   PseudonymLinkStatusBody,
   RoleChangeBody,
   TeamMember,
@@ -126,6 +127,30 @@ describe("PseudonymLinkBody and PseudonymLinkStatusBody", () => {
 
   it("refuses a linkedAt that isn't a timestamp", () => {
     expectRefused(PseudonymLinkBody, { ...link, linkedAt: "yesterday" }, "linkedAt");
+  });
+});
+
+describe("PseudonymLinksBody (People spec #561, story 9)", () => {
+  const linked = { userId: "user_a", linkedAt: "2026-11-30T10:00:00.000Z" };
+
+  it("accepts who in the Team is linked, and when", () => {
+    expect(PseudonymLinksBody.parse({ links: [linked] })).toEqual({ links: [linked] });
+  });
+
+  it("refuses an entry that carries the pseudonym", () => {
+    expectRefused(
+      PseudonymLinksBody,
+      { links: [{ ...linked, pseudonym: "a".repeat(64) }] },
+      "pseudonym",
+    );
+  });
+
+  it("refuses a linkedAt that isn't a timestamp", () => {
+    expectRefused(
+      PseudonymLinksBody,
+      { links: [{ ...linked, linkedAt: "yesterday" }] },
+      "linkedAt",
+    );
   });
 });
 
