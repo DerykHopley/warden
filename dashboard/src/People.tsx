@@ -150,6 +150,11 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
         setNotice(LEFT_THE_TEAM);
         list.refresh();
         return;
+      case "last-admin":
+        setRow(userId, { message: MESSAGES["last-admin"] });
+        // The server drops departed Admins before it refuses, so the list may have changed: ask again.
+        list.refresh();
+        return;
       default:
         setRow(userId, { message: MESSAGES[result.kind] });
     }

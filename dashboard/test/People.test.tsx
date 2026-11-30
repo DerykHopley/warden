@@ -225,6 +225,28 @@ describe("PeoplePage", () => {
     expect(row("grace@example.com").queryByRole("alert")).not.toBeInTheDocument();
   });
 
+  it("on a 409 last_admin, asks again for the list, so an Admin the server dropped as departed goes (#612)", async () => {
+    // Grace, an Admin, has left the Clerk Organization: the change drops her, then refuses Ada's own demotion.
+    const lists = [
+      members({ user_2: "admin" }),
+      { members: members().members.filter((m) => m.userId !== "user_2") },
+    ];
+    renderPeople("admin", {
+      members: () => json(200, lists.shift() ?? lists[0]),
+      changeRole: () => json(409, { error: "A Team needs at least one Admin", code: "last_admin" }),
+    });
+    await screen.findByRole("table");
+    const select = screen.getByRole("combobox", { name: "Role for Ada Lovelace" });
+    await userEvent.selectOptions(select, "Lead");
+
+    await vi.waitFor(() => expect(screen.queryByText("grace@example.com")).not.toBeInTheDocument());
+    expect(callsTo("/api/team/members")).toHaveLength(2);
+    expect(row("Ada Lovelace").getByRole("alert")).toHaveTextContent(
+      "A Team needs at least one Admin.",
+    );
+    expect(select).toHaveValue("admin");
+  });
+
   it("on a 409 coded team_not_opened, says the Team's Admin must open Warden first, not the last-Admin line", async () => {
     const { select } = await openGracePicker({
       changeRole: () =>

@@ -597,8 +597,8 @@ describe("invited again after leaving the Team (story 4)", () => {
 });
 
 describe("an Admin invitation whose inviter is demoted before it's accepted (#612)", () => {
-  it("never makes the invitee Clerk's org:admin, neither in the invitation nor at their first visit, where they join as a Member", async () => {
-    const { team, invite, get, accept, sent, roleChanges } = await teamWith();
+  it("doesn't make the invitee Clerk's org:admin at their first visit, where they join as a Member", async () => {
+    const { team, invite, get, accept, roleChanges } = await teamWith();
     expect(
       (await invite("user_admin", { emailAddress: "x@acme.test", role: "admin" })).status,
     ).toBe(201);
@@ -611,18 +611,12 @@ describe("an Admin invitation whose inviter is demoted before it's accepted (#61
     );
     accept("user_x");
 
-    // The session carries the Clerk role the accepted invitation granted (a string here, as before the fix it could be
-    // `org:admin`).
-    const sentRole: string = sent[0]!.role;
-    const granted = sentRole === "org:admin" ? "admin" : "member";
-    expect(await get("user_x", "/api/me", granted)).toMatchObject({
+    // The session carries org:member, the Clerk role every invitation now grants (the `it.each` above).
+    expect(await get("user_x", "/api/me", "member")).toMatchObject({
       status: 200,
       body: { role: "member" },
     });
-    expect([
-      ...sent.map((each) => each.role),
-      ...roleChanges.map((each) => each.role),
-    ]).not.toContain("org:admin");
+    expect(roleChanges.map((each) => each.role)).not.toContain("org:admin");
   });
 });
 
