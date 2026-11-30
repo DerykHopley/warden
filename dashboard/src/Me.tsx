@@ -1,8 +1,16 @@
-// The Me page (People spec #561, stories 5 to 7): the person's own first day in their Team. What Warden collects about
+// The Me page (People spec #561, stories 5 to 8): the person's own first day in their Team. What Warden collects about
 // them, at the Team's Privacy tier; the link step, which ties their laptop user name to their pseudonym; and where to go
-// next. They hide the section, and bring it back. It never names another person. Each read and write is sent only once
-// /api/me confirms the Team the page was opened in, with the token that answer was asked with (#603).
-import type { FirstDayBody, PseudonymLinkBody } from "@warden/contracts";
+// next. They hide the section, and bring it back. Under it, Your sessions: their own Agent sessions, each Finding on
+// them opening the detail card. It never names another person. Each read and write is sent only once /api/me confirms
+// the Team the page was opened in, with the token that answer was asked with (#603).
+import {
+  MY_SESSIONS_LIMIT,
+  type Finding,
+  type FirstDayBody,
+  type MeSession,
+  type PseudonymLinkBody,
+  type SessionOutcome,
+} from "@warden/contracts";
 import {
   useCallback,
   useEffect,
@@ -23,11 +31,23 @@ import {
   type Refused,
   type TeamRefusal,
 } from "./api.ts";
+import { NOT_ENDED, NOT_JUDGED, timeOrNone } from "./agent-session.ts";
 import type { PageProps } from "./App.tsx";
-import { dayWords } from "./date-words.ts";
-import { claimPseudonym, fetchFirstDay, fetchPseudonymLink, setFirstDayDismissed } from "./me.ts";
+import { dayAndTimeWords, dayWords } from "./date-words.ts";
+import { FINDING_GONE } from "./decisions.ts";
+import { usePanelFindingFocus } from "./finding-focus.ts";
+import { shortId } from "./findings.ts";
+import {
+  claimPseudonym,
+  fetchFirstDay,
+  fetchMySessions,
+  fetchPseudonymLink,
+  setFirstDayDismissed,
+  type MySessionsResult,
+} from "./me.ts";
 import { TIER_WORDS } from "./privacy-tier.ts";
 import { askInTeam, writeInTeam, type TeamCheckRefused } from "./products.ts";
+import { SeverityPill } from "./SeverityPill.tsx";
 import { CallRefused, TeamRefused, useWardenCall } from "./warden-call.tsx";
 
 /** A hide or a show the server didn't take. */
@@ -87,7 +107,7 @@ function sayRefused(
 /** What takes focus once the next render lands: Show your first day again, or the section's heading. */
 type FocusTarget = "show" | "heading";
 
-export function MePage({ getToken, me, onSessionEnded, refreshMe }: PageProps) {
+export function MePage({ getToken, me, onSessionEnded, refreshMe, panel }: PageProps) {
   const read = useCallback(() => askInTeam(getToken, me.team, readPage), [getToken, me.team]);
   const page = useWardenCall<MeRead>(read, onSessionEnded);
   const { setResult } = page;
@@ -191,6 +211,17 @@ export function MePage({ getToken, me, onSessionEnded, refreshMe }: PageProps) {
             </p>
           )}
         </div>
+      )}
+      {shown !== null && (
+        // A new link is a new list: linking in the link step asks for the sessions again, with no reload.
+        <YourSessions
+          key={shown.link?.pseudonym ?? ""}
+          getToken={getToken}
+          team={me.team}
+          onSessionEnded={onSessionEnded}
+          panel={panel}
+          firstDayShown={!shown.firstDay.dismissed}
+        />
       )}
     </>
   );
@@ -376,5 +407,156 @@ function LinkStep(props: LinkStepProps & { link: PseudonymLinkBody | null }) {
         </>
       )}
     </>
+  );
+}
+
+/** The Judge's outcome in the spec's words: a flag is something the agent's setup didn't cover, not the person's fault. */
+const OUTCOME_WORDS: Record<SessionOutcome, string> = {
+  flagged: "Not covered",
+  needs_human_review: "Needs human review",
+  clean: "Nothing flagged",
+};
+const NOT_JUDGED_YET = "Not judged yet";
+
+/** The panel's view words on Me; one array, so the panel is told again only when the focus changes. */
+const ME_VIEW = ["Me"];
+/** Me offers the card no Unconfirmed-fix candidates. */
+const NO_CANDIDATES: Finding[] = [];
+
+/**
+ * Your sessions (story 8): the person's own Agent sessions, newest first, each with its times, its outcome and the
+ * Findings on it. Pressing a Finding focuses it in the Ask Warden panel's detail card, as the Findings page's selection
+ * does; the focus isn't kept in the address, so a reload clears it. A decision in the card asks again, and the focus
+ * follows that Finding in the new answer.
+ */
+function YourSessions({
+  getToken,
+  team,
+  onSessionEnded,
+  panel,
+  firstDayShown,
+}: Pick<PageProps, "getToken" | "onSessionEnded" | "panel"> & {
+  team: string | null;
+  /** Whether Your first day, with its link step, shows above: hidden, the way to link starts at Show it again. */
+  firstDayShown: boolean;
+}) {
+  const id = useId();
+  const read = useCallback(() => askInTeam(getToken, team, fetchMySessions), [getToken, team]);
+  const call = useWardenCall<MySessionsResult>(read, onSessionEnded);
+  const answer =
+    call.result !== "loading" && call.result.kind === "my-sessions" ? call.result : null;
+
+  // The focus is an id, found in each answer, so the card never shows a copy older than the list.
+  const [focusedId, setFocusedId] = useState<string | null>(null);
+  const focused = answer?.findings.find((f) => f.id === focusedId) ?? null;
+  const clearFocus = useCallback(() => setFocusedId(null), []);
+  // A Finding the Team no longer has: said above the list, as the Findings page says it, since the card goes with it.
+  const { gone, setGone, noticeRef } = usePanelFindingFocus(panel, call.refresh, {
+    view: ME_VIEW,
+    focus: focused,
+    control: null,
+    clearFocus,
+    candidates: NO_CANDIDATES,
+    productName: null,
+  });
+
+  const select = (findingId: string) => {
+    setGone(false);
+    setFocusedId(findingId);
+    panel.open();
+  };
+
+  return (
+    <section className="your-sessions" aria-labelledby={`${id}-heading`}>
+      <h2 id={`${id}-heading`}>Your sessions</h2>
+      {gone && (
+        <p ref={noticeRef} className="notice" role="alert" tabIndex={-1}>
+          {FINDING_GONE}
+        </p>
+      )}
+      {call.result === "loading" && <p className="muted">Loading your sessions…</p>}
+      {call.result !== "loading" && <CallRefused result={call.result} onRetry={call.retry} />}
+      {call.result !== "loading" && <TeamRefused result={call.result} />}
+      {answer !== null && !answer.linked && (
+        <p>
+          {firstDayShown
+            ? "Link your laptop in Your first day to see your sessions here."
+            : "Show your first day again, then link your laptop there to see your sessions here."}
+        </p>
+      )}
+      {answer?.linked && answer.sessions.length === 0 && (
+        <p>No sessions yet. They show here once the agent hook sends one from your laptop.</p>
+      )}
+      {answer !== null && answer.sessions.length > 0 && (
+        <>
+          <ul className="my-sessions" aria-labelledby={`${id}-heading`}>
+            {answer.sessions.map((session) => (
+              <MySession
+                key={session.session_id}
+                session={session}
+                findings={answer.findings.filter(
+                  (f) => f.asset.kind === "agent_session" && f.asset.ref === session.session_id,
+                )}
+                focusedId={focused?.id ?? null}
+                onSelect={select}
+              />
+            ))}
+          </ul>
+          {answer.more && <p className="muted">Your {MY_SESSIONS_LIMIT} newest sessions.</p>}
+        </>
+      )}
+    </section>
+  );
+}
+
+/** One session: when it started, ended and was judged, its outcome, and a button for each Finding on it. */
+function MySession(props: {
+  session: MeSession;
+  findings: Finding[];
+  focusedId: string | null;
+  onSelect: (id: string) => void;
+}) {
+  const { session } = props;
+  return (
+    <li className="my-session" data-session={session.session_id}>
+      <dl className="detail-fields">
+        <dt>Started</dt>
+        <dd>
+          <time dateTime={session.started_at}>{dayAndTimeWords(session.started_at)}</time>
+        </dd>
+        <dt>Ended</dt>
+        <dd>{timeOrNone(session.ended_at, NOT_ENDED)}</dd>
+        <dt>Judged</dt>
+        <dd>{timeOrNone(session.judged_at, NOT_JUDGED)}</dd>
+        <dt>Outcome</dt>
+        <dd>{session.outcome === null ? NOT_JUDGED_YET : OUTCOME_WORDS[session.outcome]}</dd>
+      </dl>
+      {props.findings.length > 0 && (
+        // Named by when the session started, so each session's list is told apart from the next.
+        <ul
+          className="my-session-findings"
+          aria-label={`Findings on your session started ${dayAndTimeWords(session.started_at)}`}
+        >
+          {props.findings.map((finding) => (
+            <li key={finding.id}>
+              {/* A button: Enter and Space focus it in the panel as a click does. Focused, it's the page's current one.
+                  The spaces between its parts keep its name in words ("f1d00000 High The agent…"); the flex gap lays
+                  them out, so they show nothing. */}
+              <button
+                type="button"
+                className="my-finding"
+                data-finding={finding.id}
+                aria-current={finding.id === props.focusedId ? "true" : undefined}
+                onClick={() => props.onSelect(finding.id)}
+              >
+                <code className="my-finding-id">{shortId(finding.id)}</code>{" "}
+                <SeverityPill finding={finding} />{" "}
+                <span className="my-finding-title">{finding.title}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </li>
   );
 }
