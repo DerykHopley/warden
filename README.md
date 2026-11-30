@@ -232,7 +232,9 @@ Setup URL is the live dashboard's, so after an install note the `installation_id
 
 Guard records each developer's Claude Code sessions through a hook that Claude Code's managed settings turn on, on
 every laptop. An Admin sets it up from Setup's "Agent hook" section; a Lead or a Member sees "An Admin turns on the
-agent hook."
+agent hook." The steps are below. Before rolling it out, read the three subsections after them: **Who does what**,
+**What the hook covers and what it never sees** (tell developers this before turning it on), and **What it costs at
+scale**.
 
 The hook needs Warden's pseudonym key (`WARDEN_PSEUDONYM_KEY`): without it, the hook endpoint answers 503 ("The hook
 isn't set up here") and stores nothing. Locally it's in the keyring ("Local setup", step 1); the live service and the
@@ -258,6 +260,111 @@ owner previews each read their own from Secret Manager ("Setting up Google Cloud
 4. **Rotate a token that leaked.** Choose **Rotate the hook token** and paste the new block. The token before it keeps
    working for 24 hours, so laptops can catch up. Rotating again inside those 24 hours stops that older token at once
    (Setup asks first): laptops that haven't got the current token stop sending.
+
+### Who does what
+
+- **The Admin** issues the hook token, picks the Privacy tier and installs the block on every laptop: by hand, or by
+  pushing the managed settings file through the organisation's endpoint management (MDM and the like). Writing the
+  file needs admin rights on the laptop. Leave it readable by every account: when the operating system refuses Claude
+  Code the read, as on a file only root can read, sessions start without it and send nothing
+  ([Deploy managed settings: Find entries Claude Code dropped](https://code.claude.com/docs/en/managed-settings#find-entries-claude-code-dropped)).
+  On a laptop, `/status` in Claude Code names the managed source in force
+  ([Check that a policy is in force](https://code.claude.com/docs/en/managed-settings#check-that-a-policy-is-in-force)).
+- **The developer** installs and runs nothing. Without admin rights they can't switch the hook off: on Linux, none of
+  their own settings, flags or the `/hooks` menu stopped a session's events reaching Warden (#416, Claude Code
+  2.1.332; threat H11 lists each try). macOS and Windows are unverified. A developer with admin rights can edit or
+  remove the file, as Claude Code's docs say
+  ([What a developer can change](https://code.claude.com/docs/en/managed-settings#what-a-developer-can-change)): an
+  accepted risk (H11).
+- **A Lead** (or a Member) reads the Judge's Findings, and the Overview's Standard card: whether the hook has sent in
+  the last days, how many Agent sessions were judged, and how many need human review.
+
+### What the hook covers and what it never sees
+
+**What it covers.** Every Claude Code session on a laptop with the file, whichever OS user runs it and whichever
+Claude account is signed in, a developer's personal account included. Tell developers so before turning it on. Each
+claim, as Claude Code's docs state it:
+
+- **Every OS user on the laptop.** The file sits in a system directory, and "managed settings apply wherever Claude
+  Code runs on this machine"
+  ([Settings: Check what your organization enforces](https://code.claude.com/docs/en/settings#check-what-your-organization-enforces)).
+  #416 checked a second account without admin rights on Linux.
+- **Any Claude account, plan or API key, with one exception.** The docs set no condition on the account for the
+  file: the terminal, the VS Code and JetBrains extensions, the desktop app's Code tab and Agent SDK sessions all read
+  it ([Where and when a policy applies](https://code.claude.com/docs/en/managed-settings#where-and-when-a-policy-applies)).
+  The exception: Claude Code ranks server-managed settings, from the claude.ai admin console of a Team or Enterprise
+  organisation, above an MDM policy, and both above this file, and by default it uses only the highest source that
+  sets any policy key ([How Claude Code combines managed sources](https://code.claude.com/docs/en/managed-settings#how-claude-code-combines-managed-sources)).
+  So a session signed in to an organisation whose admin console delivers managed settings, or a laptop with an MDM
+  policy for Claude Code, ignores the file's hooks, and that session sends nothing. Where the organisation uses
+  either, put the block there too, or set `managedSourcesBehavior` to `"merge"` in the highest source, which combines
+  hooks from every source. A personal Pro or Max account receives no server-managed settings (they need a Team or
+  Enterprise plan: [Server-managed settings: Requirements](https://code.claude.com/docs/en/server-managed-settings#requirements)),
+  so the file applies to it.
+- **Root, and an admin who edits the file.** A session run as root is a session on the laptop, so the same docs
+  cover it; no doc page names root, so this is unverified. An admin (root included) can edit or remove the file and
+  so stop the hook ([What a developer can change](https://code.claude.com/docs/en/managed-settings#what-a-developer-can-change)):
+  threat H11's accepted risk.
+- **A laptop without the file sends nothing.** An absent file isn't a failure: Claude Code runs without that source
+  ([Find entries Claude Code dropped](https://code.claude.com/docs/en/managed-settings#find-entries-claude-code-dropped)),
+  and only the block sends to Warden.
+
+**What it never sees.**
+
+- **Commands typed with `!`** (Claude Code's shell mode). The owner's story 9 test sent one, and it reached Warden as
+  nothing. The docs describe shell mode as running a command "without going through Claude"
+  ([Interactive mode: Shell mode with `!` prefix](https://code.claude.com/docs/en/interactive-mode#shell-mode-with-prefix)),
+  and the hooks reference doesn't say whether `PostToolUse` runs for one
+  ([Hooks: PostToolUse](https://code.claude.com/docs/en/hooks#posttooluse)): what the owner saw is all there is.
+  Shell mode does add the command and its output to Claude's context, and the tool calls Claude makes after it are
+  sent as usual.
+- **claude.ai, and the Claude desktop and mobile apps' chats.** Managed settings bind Claude Code only
+  ([What a developer can change](https://code.claude.com/docs/en/managed-settings#what-a-developer-can-change)). The
+  desktop app's Code tab is Claude Code, and reads the file
+  ([Where and when a policy applies](https://code.claude.com/docs/en/managed-settings#where-and-when-a-policy-applies)).
+- **Claude Code sessions in the cloud** (Claude Code on the web and other Anthropic-hosted sessions): they don't read
+  a laptop's file ([Where and when a policy applies](https://code.claude.com/docs/en/managed-settings#where-and-when-a-policy-applies)).
+- **Other agents:** Cursor, Copilot, Codex and the like.
+- **Anything a developer does outside Claude Code:** in a terminal, an editor or a browser.
+- **`SessionStart`.** Claude Code runs only `command` and `mcp_tool` hooks for it, and the block's hooks are `http`
+  ([Hooks: SessionStart](https://code.claude.com/docs/en/hooks#sessionstart), #465), so a session's first event is
+  its first tool call (or, at Content, its first prompt).
+
+### What it costs at scale
+
+The numbers, in one place, with what happens past each:
+
+| What | How many | Past it |
+| --- | --- | --- |
+| Agent events | One per tool call (`PostToolUse`, or `PostToolUseFailure` for a failed one), one `SessionEnd` per session, and at Content one `UserPromptSubmit` per prompt | — |
+| Events a minute | 600 per Team (`HOOK_EVENTS_PER_MINUTE`), counted per server instance, so a Team on two instances may send more | The event is refused (429) and counted on its session's record. Claude Code treats a refused `http` hook as a non-blocking error and the session goes on ([Hooks: HTTP response handling](https://code.claude.com/docs/en/hooks#http-response-handling)); the docs name no retry, so the event is lost (that Claude Code never retries is unverified) |
+| Judge runs | One per ended Agent session, a Spot run | — |
+| Calls and tokens per run | At most 2 calls (one retry), about 30,000 tokens of input (`JUDGE_INPUT_TOKEN_CAP`) | A longer session is judged on its last events; its Findings say how many were read |
+| Daily spending limit | $1 per Team per day (UTC), on OpenRouter | No more paid calls that day: ended sessions wait unjudged, their events kept |
+| The daily Job's sweep | At most 50 Judge runs per Team a day (`JUDGE_SWEEP_LIMIT`), oldest end first | The rest wait for the next day's sweep |
+| Agent events kept | 7 days from receipt, judged or not | Dropped; an Agent session not judged by then is never judged |
+
+A Team's own model costs Warden nothing, so its calls don't count toward the $1 and the limit never stops them.
+
+**A worked example, a Team of 10 developers.** An estimate, on assumptions: each developer runs 4 sessions a day of
+about 150 tool calls each, with about 20 prompts a session.
+
+- **Agent events:** 10 × 4 × 150 = 6,000 tool-call events and 40 `SessionEnd`, about 6,040 a day; at Content, about
+  800 prompt events more.
+- **Per minute:** with all 10 working at once, a tool call every 3 seconds each is about 200 a minute, a third of the
+  600 limit.
+- **Judge runs:** 40 a day, at most 80 calls.
+- **Cost:** at the default model's estimate of about $0.002 a session (the spec's estimate, not measured: #556
+  measures the hosted models), about $0.08 a day, or about $1.80 over 22 working days. At that estimate the $1 limit
+  is reached at about 500 sessions in a day.
+
+**The backlog past the limit, as it is today.** On a day the Team reaches its Daily spending limit, its later ended
+sessions wait unjudged. The daily Job's sweep starts at most 50 of them per Team a day, oldest end first, and those
+runs spend from that day's $1 too. A session still unjudged when its events reach 7 days is never judged: the Job
+deletes every event received more than 7 days ago, judged or not, before it sweeps. No screen and no message shows
+an Admin or a Lead how many sessions wait or were dropped unjudged: the Overview's Standard card counts only the
+sessions judged and those that need human review. The only trace is the Scan Job's log line "the Team's daily
+spending limit is reached".
 
 ### The Judge's own model
 
