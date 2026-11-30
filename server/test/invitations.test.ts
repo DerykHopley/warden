@@ -597,8 +597,8 @@ describe("invited again after leaving the Team (story 4)", () => {
 });
 
 describe("an Admin invitation whose inviter is demoted before it's accepted (#612)", () => {
-  it("doesn't make the invitee Clerk's org:admin at their first visit, where they join as a Member", async () => {
-    const { team, invite, get, accept, roleChanges } = await teamWith();
+  it("sends the invitation as org:member and doesn't make the invitee Clerk's org:admin at their first visit, where they join as a Member", async () => {
+    const { team, invite, get, accept, roleChanges, sent } = await teamWith();
     expect(
       (await invite("user_admin", { emailAddress: "x@acme.test", role: "admin" })).status,
     ).toBe(201);
@@ -616,6 +616,7 @@ describe("an Admin invitation whose inviter is demoted before it's accepted (#61
       status: 200,
       body: { role: "member" },
     });
+    expect(sent.map((each) => each.role)).toEqual(["org:member"]);
     expect(roleChanges.map((each) => each.role)).not.toContain("org:admin");
   });
 });
