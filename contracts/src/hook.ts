@@ -2,7 +2,7 @@
 // Privacy tier and the managed-settings block. The token is answered once, when issued; reading the settings answers
 // only when it was issued. The Team comes from the session, never the request, and isn't answered.
 import { z } from "zod";
-import { DateTime } from "./finding.ts";
+import { DateTime, Finding } from "./finding.ts";
 
 /**
  * How much of an Agent session's content the hook sends (GLOSSARY "Privacy tier"), lowest first. A Team that never
@@ -75,6 +75,40 @@ export const AgentSessionBody = z.strictObject({
   judged_at: DateTime.nullable(),
 });
 export type AgentSessionBody = z.infer<typeof AgentSessionBody>;
+
+/** What the Judge found in a session: one Finding or more, none, or an answer a person must read. */
+export const SessionOutcome = z.enum(["flagged", "clean", "needs_human_review"]);
+export type SessionOutcome = z.infer<typeof SessionOutcome>;
+
+/** The most sessions `GET /api/me/sessions` lists: the person's newest. There is no paging past them. */
+export const MY_SESSIONS_LIMIT = 50;
+
+/**
+ * One of the person's own Agent sessions (People spec #561, story 8), as `agent_sessions` keeps it: when it started,
+ * ended and was judged (null until it has), and the Judge's outcome (null until judged). Never its events.
+ */
+export const MeSession = z.strictObject({
+  session_id: z.string().min(1),
+  started_at: DateTime,
+  ended_at: DateTime.nullable(),
+  judged_at: DateTime.nullable(),
+  outcome: SessionOutcome.nullable(),
+});
+export type MeSession = z.infer<typeof MeSession>;
+
+/**
+ * `GET /api/me/sessions` (People spec #561, story 8): whether the person has linked a laptop user name in their Team,
+ * their own sessions (the ones under their pseudonym, before or after the link), newest first, at most
+ * MY_SESSIONS_LIMIT, `more` when they have more than that, and every Finding, of any Status, on a listed session. No
+ * link answers `linked: false` with empty lists.
+ */
+export const MeSessionsBody = z.strictObject({
+  linked: z.boolean(),
+  sessions: z.array(MeSession),
+  more: z.boolean(),
+  findings: z.array(Finding),
+});
+export type MeSessionsBody = z.infer<typeof MeSessionsBody>;
 
 /**
  * `PUT /api/judge/model`'s body: the Team's own model, or null to clear it. The model name is 1 to 200 characters, not

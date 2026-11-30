@@ -12,11 +12,13 @@ import {
   type Finding,
   type HealthBody,
   type Module,
+  type Observation,
   type ProductInput,
   type Role,
 } from "@warden/contracts";
 import type { Hono } from "hono";
 import { sql } from "kysely";
+import { expect } from "vitest";
 import {
   createApp,
   type AgentSessionReads,
@@ -26,6 +28,7 @@ import {
   type MountRoutes,
 } from "../src/app.ts";
 import { createClerkVerifier } from "../src/auth.ts";
+import { judgeSettings } from "../src/config.ts";
 import {
   createFindings,
   DAILY_JOB_LIMITS,
@@ -36,6 +39,7 @@ import { toRow } from "../src/findings/rows.ts";
 import { createLogger, type Logger } from "../src/log.ts";
 import { createMembers, type ClerkOrganizations, type Members } from "../src/members.ts";
 import { createHookSettings, type HookTables } from "../src/modules/guard/hook-settings.ts";
+import { AGENT_SENDS_SECRETS } from "../src/modules/guard/judge-rules.ts";
 import { guardMoveRule } from "../src/modules/guard/move-rule.ts";
 import { createRepoAssets, type RepoAssets } from "../src/modules/guard/repo-assets.ts";
 import { createSessionActivity } from "../src/modules/guard/session-activity.ts";
@@ -49,6 +53,7 @@ import { createPatchScan, PATCH_RULE, type PatchScan } from "../src/modules/patc
 import { createAuditReads } from "../src/modules/vouch/audit.ts";
 import { createVouchDeps } from "../src/modules/vouch/deps.ts";
 import { vouchRoutes } from "../src/modules/vouch/routes.ts";
+import { runJudgeJob } from "../src/scan-job.ts";
 import {
   createScans,
   type AssetChecks,
@@ -56,7 +61,9 @@ import {
   type Scanners,
   type Scans,
 } from "../src/scans.ts";
+import { judge } from "../src/wiring.ts";
 import type { WithTeam } from "../src/with-team.ts";
+import { fakeOpenRouter, verdict } from "./fake-openrouter.ts";
 
 /** Each module's move rule, as the start-up file wires them. */
 const MOVE_RULES = { guard: guardMoveRule, patch: patchMoveRule };
@@ -405,6 +412,62 @@ export async function seedPatchFinding(
   const finding = patchFinding(team, productId, fields);
   await withTeam(team, (tx) => tx.insertInto("findings").values(toRow(finding)).execute());
   return finding;
+}
+
+/** A Finding's lifecycle fields, as `seedFinding` writes them. */
+export type FindingLifecycle = Pick<Finding, "status" | "accepted_reason" | "accepted_until">;
+
+const OPEN: FindingLifecycle = { status: "open", accepted_reason: null, accepted_until: null };
+
+/**
+ * A Guard Finding from `observation` on `team`, written straight into `findings` through `withTeam` with `lifecycle`
+ * (Open by default). Returns it.
+ */
+export async function seedFinding(
+  withTeam: WithTeam,
+  team: string,
+  observation: Observation,
+  lifecycle: FindingLifecycle = OPEN,
+): Promise<Finding> {
+  const finding: Finding = {
+    ...observation,
+    ...lifecycle,
+    id: randomUUID(),
+    team,
+    module: "guard",
+    fingerprint: fingerprint(observation.rule_id, observation.location),
+    unconfirmed_fix: null,
+    first_seen_scan: "scan-0",
+    last_seen_scan: "scan-0",
+    moved_to: null,
+  };
+  await withTeam(team, (tx) => tx.insertInto("findings").values(toRow(finding)).execute());
+  return finding;
+}
+
+/**
+ * Judges `team`'s ended session `sessionId` as the Judge Job does, on `withTeam`, with OpenRouter faked to break
+ * AGENT_SENDS_SECRETS on its first event: one Open Finding on the session.
+ */
+export async function judgeSession(withTeam: WithTeam, team: string, sessionId: string) {
+  const fake = fakeOpenRouter(() =>
+    verdict([{ rule_id: AGENT_SENDS_SECRETS, summary: "The agent read .env", event_seqs: [1] }]),
+  );
+  const code = await runJudgeJob({
+    team,
+    sessionId,
+    judge: judge({
+      withTeam,
+      settings: judgeSettings({
+        OPENROUTER_API_KEY: "sk-or-v1-test",
+        WARDEN_JUDGE_MODEL: "m/judge",
+      }),
+      fetch: fake.fetch,
+      logger: silent(),
+    }),
+    logger: silent(),
+  });
+  expect(code).toBe(0);
 }
 
 /** Members and Findings for a test that never reaches the database: any call fails it. */
