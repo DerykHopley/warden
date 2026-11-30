@@ -158,8 +158,8 @@ failed part otherwise.
 ## Connecting GitHub
 
 An Admin links the Team's repos once, from the dashboard. Warden needs its GitHub app's settings first (a Warden
-without them says "GitHub isn't set up on this Warden." on Setup), and the app's Setup URL and callback URL on GitHub
-must be this Warden's `/setup/github` and `/setup/github/callback`.
+without them says "GitHub isn't set up on this Warden." on Setup; "Setting up the read-only app" below says how), and
+the app's Setup URL and callback URL on GitHub must be this Warden's `/setup/github` and `/setup/github/callback`.
 
 1. Open **Setup** in the header, and choose **Install the GitHub app**.
 2. On GitHub, install the app on the account or organization, for all repos or the ones Warden should scan. GitHub
@@ -175,6 +175,58 @@ Once the repos are linked, Setup shows each one's last Scan beside it: Never sca
 Failed with the day and time it ended. A Lead or an Admin starts a Guard Scan of the listed repos (the first 100) with
 **Scan now**; the list follows it without a reload, and the button waits while a Scan is under way. A Member sees each
 repo's last Scan, and no button.
+
+### Setting up the read-only app
+
+Guard's Scans read the Team's repos through Warden's read-only GitHub app. Until Warden has its settings, Setup's
+"GitHub" section says "GitHub isn't set up on this Warden." and shows an Admin these steps, open, under "How to set up
+the read-only app", with this Warden's own URLs.
+
+1. **Register the app on GitHub** (Settings, Developer settings, GitHub Apps, New GitHub App):
+   - Homepage URL: this Warden's address.
+   - Callback URL: this Warden's `/setup/github/callback`.
+   - Setup URL: this Warden's `/setup/github`.
+   - Leave "Request user authorization (OAuth) during installation" cleared, so GitHub sends you to the Setup URL
+     after an install. Warden starts the sign-in itself, on its Connect GitHub page.
+   - Webhook: clear "Active". Warden takes no webhooks.
+   - Repository permissions, these two and nothing else:
+     - **Contents: Read-only**, to read each repo's files for a Scan.
+     - **Metadata: Read-only**, to list the repos you can read in the installation; GitHub requires it for every app.
+   - No account or organization permissions. Warden refuses to link an installation that holds any other permission,
+     or Read and write on either.
+   - Then generate a client secret and a private key. GitHub downloads the key as a `.pem` file named
+     `<app-slug>.<YYYY-MM-DD>.private-key.pem`.
+2. **Give Warden the keys.** The server reads `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET` and
+   `GITHUB_APP_PRIVATE_KEY` (the `.pem` as downloaded), all three or none: with only some, it stops at start-up
+   naming the missing or malformed ones. It reads them only when it starts: locally, restart it; on Cloud Run, the
+   next release passes them to its new revision ("Releasing" below).
+   - Locally, the committed `.envrc` reads them from the keyring. Store each once, then `direnv reload`. The last
+     command reads the key from the `.pem` GitHub downloaded: replace the placeholder path with that file's.
+
+     ```sh
+     secret-tool store --label "Warden GitHub app client id" service warden-github-app-client-id
+     secret-tool store --label "Warden GitHub app client secret" service warden-github-app-client-secret
+     secret-tool store --label "Warden GitHub app private key" service warden-github-app-private-key < path/to/<app-slug>.<YYYY-MM-DD>.private-key.pem
+     ```
+
+   - On Cloud Run, the client secret and the private key live in Secret Manager as `warden-github-app-client-secret`
+     and `warden-github-app-private-key`, and the client id in the repository variable `WARDEN_GITHUB_APP_CLIENT_ID`
+     (public by design; GitHub refuses a variable name that starts with `GITHUB_`). Make both secrets, user-managed in
+     `europe-west1`, from the keyring and the `.pem`, before running `scripts/gcp-setup.sh`: it stops before changing
+     anything while either is missing. It grants both to `warden-run` and `warden-preview-run`, and the private key
+     alone to the Scan Jobs, then prints the `gh variable set WARDEN_GITHUB_APP_CLIENT_ID` line to run. A release
+     fails, naming that variable, until it's set.
+
+     ```sh
+     secret-tool lookup service warden-github-app-client-secret | tr -d '\n' | \
+       gcloud secrets create warden-github-app-client-secret --replication-policy=user-managed \
+         --locations=europe-west1 --data-file=- --project=<project-id>
+     gcloud secrets create warden-github-app-private-key --replication-policy=user-managed \
+       --locations=europe-west1 --data-file=path/to/<app-slug>.<YYYY-MM-DD>.private-key.pem --project=<project-id>
+     ```
+
+3. **Install and link it.** The steps at the top of "Connecting GitHub": on Setup, choose **Install the GitHub app**,
+   install it, then choose **Sign in with GitHub** on the Connect GitHub page.
 
 ### Granting write access
 
@@ -199,7 +251,8 @@ Warden." and shows an Admin these steps, open, under "How to set up the write ap
      `<app-slug>.<YYYY-MM-DD>.private-key.pem`.
 2. **Give Warden the keys.** The server reads `GITHUB_WRITE_APP_CLIENT_ID`, `GITHUB_WRITE_APP_CLIENT_SECRET` and
    `GITHUB_WRITE_APP_PRIVATE_KEY` (the `.pem` as downloaded), all three or none: with only some, it stops at start-up
-   naming the missing or malformed ones. Then restart the server: it reads them when it starts.
+   naming the missing or malformed ones. It reads them only when it starts: locally, restart it; on Cloud Run, the
+   next release or owner preview passes them to its revision, as below.
    - Locally, the committed `.envrc` reads them from the keyring. Store each once, then `direnv reload`. The last
      command reads the key from the `.pem` GitHub downloaded: replace the placeholder path with that file's.
 

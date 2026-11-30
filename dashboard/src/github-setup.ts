@@ -30,11 +30,13 @@ export const WRITE_ATTEMPT_KEY = "warden.githubWriteSignIn";
 
 /**
  * One of Warden's two GitHub apps, as the dashboard reaches it: the read app links Repo Assets (story 1), and the write
- * app grants the write access Fix PRs go through (#224, story 5). Each has its own settings route, callback page,
- * kept attempt, and the h1 its Connect and callback pages share.
+ * app grants the write access Fix PRs go through (#224, story 5). Each has its own settings route, Setup URL (its
+ * Connect page, where GitHub sends an install), callback page, kept attempt, and the h1 its Connect and callback pages
+ * share.
  */
 export type WardenApp = {
   settingsPath: string;
+  setupPath: string;
   callbackPath: string;
   attemptKey: string;
   heading: string;
@@ -42,6 +44,7 @@ export type WardenApp = {
 
 export const READ_APP: WardenApp = {
   settingsPath: "/api/github/app",
+  setupPath: "/setup/github",
   callbackPath: "/setup/github/callback",
   attemptKey: ATTEMPT_KEY,
   heading: "Connect GitHub",
@@ -49,6 +52,7 @@ export const READ_APP: WardenApp = {
 
 export const WRITE_APP: WardenApp = {
   settingsPath: "/api/github/write-app",
+  setupPath: "/setup/github/write",
   callbackPath: "/setup/github/write/callback",
   attemptKey: WRITE_ATTEMPT_KEY,
   heading: "Grant write access",

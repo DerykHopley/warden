@@ -13,6 +13,7 @@ import { askAboutTeam, type GetToken } from "./api.ts";
 import { AskWardenPanel, usePanelState } from "./AskWardenPanel.tsx";
 import { FindingsPage } from "./Findings.tsx";
 import { GitHubCallbackPage, WriteAppCallbackPage } from "./GitHubCallback.tsx";
+import { READ_APP, WRITE_APP } from "./github-setup.ts";
 import { landingPage } from "./landing.ts";
 import { fetchMe, type MeResult } from "./me.ts";
 import { OverviewPage } from "./Overview.tsx";
@@ -138,10 +139,10 @@ const PAGES: (Page & { alsoAt?: Record<string, ComponentType<PageProps>> })[] = 
     label: "Setup",
     Page: SetupPage,
     alsoAt: {
-      "/setup/github": GitHubSetupPage,
-      "/setup/github/callback": GitHubCallbackPage,
-      "/setup/github/write": WriteAppSetupPage,
-      "/setup/github/write/callback": WriteAppCallbackPage,
+      [READ_APP.setupPath]: GitHubSetupPage,
+      [READ_APP.callbackPath]: GitHubCallbackPage,
+      [WRITE_APP.setupPath]: WriteAppSetupPage,
+      [WRITE_APP.callbackPath]: WriteAppCallbackPage,
     },
   },
 ];
