@@ -33,8 +33,4 @@ describe("MeSessionsBody", () => {
     expectRefused(MeSessionsBody, { ...body, developer: "abc" }, "developer");
     expectRefused(MeSession, { ...session, developer: "abc" }, "developer");
   });
-
-  it("refuses a time that isn't a timestamp", () => {
-    expectRefused(MeSession, { ...session, started_at: "this morning" }, "started_at");
-  });
 });

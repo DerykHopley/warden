@@ -235,7 +235,10 @@ What Warden doesn't protect against, and why. Each names the spec that builds wh
   and it shows in the session records. The developer identifier is whatever the laptop's environment says, so one
   developer can also claim another's pseudonym. Linking a person to a pseudonym (People spec #561, #610) limits
   that: a claim is first come, and a second claim of the same pseudonym, by anyone else in the Team, is refused, as
-  is a person claiming a second one. An Admin clears a wrong link (People spec slice 6). Guard Local's device login
+  is a person claiming a second one. Until it's cleared, a wrong link shows its claimer the other developer's Agent
+  sessions on the Me page (`GET /api/me/sessions`, #621): their times and outcomes, which aren't otherwise shown to
+  them, and the Findings on them, which the Team already sees. The real developer notices when their own claim is
+  refused. An Admin clears a wrong link (People spec slice 6). Guard Local's device login
   replaces the claim with a verified link
   ([ADR 0010](adr/0010-guard-local-runs-on-the-laptop-for-teams-that-opt-in.md)).
 - **Warden's operator reading data through the admin role** (slice 4 builds the roles). Whoever runs Warden runs
