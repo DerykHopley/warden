@@ -7,10 +7,18 @@ import type { CryptoKey } from "jose";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import type { Hono } from "hono";
 import type { AppEnv } from "../src/app.ts";
-import type { ClerkAnswer, MembershipRoleChange } from "../src/members.ts";
+import type { ClerkAnswer, ClerkOrganizations, MembershipRoleChange } from "../src/members.ts";
 import { createWithTeam, type WithTeam } from "../src/with-team.ts";
 import { poolAs } from "./databases.ts";
-import { activeOrganization, seedTeam, sessionToken, testApp, testKey } from "./helpers.ts";
+import {
+  activeOrganization,
+  logEntries,
+  noClerk,
+  seedTeam,
+  sessionToken,
+  testApp,
+  testKey,
+} from "./helpers.ts";
 
 let key: CryptoKey;
 let publicPem: string;
@@ -160,6 +168,7 @@ describe("an invited person's first visit", () => {
         publicPem,
         withTeam,
         clerkOrganizations: {
+          ...noClerk,
           setMembershipRole: async (change) => {
             calls.push(change);
             return then();
@@ -202,6 +211,7 @@ describe("an invited person's first visit", () => {
       publicPem,
       withTeam,
       clerkOrganizations: {
+        ...noClerk,
         setMembershipRole: async (change) => {
           calls.push(change);
           return "set";
@@ -226,6 +236,235 @@ describe("an invited person's first visit", () => {
       role: "lead",
       level: "quick",
     });
+  });
+});
+
+/**
+ * A Clerk seam holding each membership's publicMetadata (`metadata`, keyed `<organization>/<user>`), as Clerk moves an
+ * accepted invitation's there. It records each `invitedRole` and `setMembershipRole` call, throws on `invitedRole`
+ * while `down.now` is true, and on `setMembershipRole` while `down.setRole` is.
+ */
+function invitingClerk(metadata: Record<string, Record<string, unknown>>) {
+  const asked: [organizationId: string, userId: string][] = [];
+  const roleChanges: MembershipRoleChange[] = [];
+  const down = { now: false, setRole: false };
+  const clerk: ClerkOrganizations = {
+    ...noClerk,
+    invitedRole: async (organizationId, userId) => {
+      asked.push([organizationId, userId]);
+      if (down.now) throw new Error("Clerk is down");
+      return metadata[`${organizationId}/${userId}`] ?? null;
+    },
+    setMembershipRole: async (change) => {
+      roleChanges.push(change);
+      if (down.setRole) throw new Error("Clerk won't set the role");
+      return "set";
+    },
+  };
+  const { app: invitingApp, lines } = testApp({ publicPem, withTeam, clerkOrganizations: clerk });
+  const open = async (userId: string, team: string, clerkRole: "admin" | "member" = "member") => {
+    const token = await sessionToken(key, userId, 60, activeOrganization(team, clerkRole));
+    const res = await invitingApp.request("/api/me", {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    return { status: res.status, body: await res.json() };
+  };
+  return { open, asked, roleChanges, down, lines };
+}
+
+const joined = (user_id: string, role_after: string, actor_id: string) => ({
+  user_id,
+  role_before: null,
+  role_after,
+  change: "joined",
+  actor_id,
+});
+
+describe("an invited person's first visit, with the Role their invitation carries (story 3)", () => {
+  it("joins someone invited as a Lead as a Lead, with a joined row by the inviter", async () => {
+    const team = newTeam();
+    await me("user_founder", team, "admin");
+    const { open } = invitingClerk({
+      [`${team}/user_new`]: { wardenRole: "lead", invitedBy: "user_founder" },
+    });
+
+    expect(await open("user_new", team)).toEqual({
+      status: 200,
+      body: { userId: "user_new", team, role: "lead", level: "quick" },
+    });
+    expect((await stored(team)).history.filter((row) => row.user_id === "user_new")).toEqual([
+      joined("user_new", "lead", "user_founder"),
+    ]);
+  });
+
+  it("joins someone invited to Team A as a Lead who opens Team B as a Member, asking Clerk only about Team B", async () => {
+    const a = newTeam();
+    const b = newTeam();
+    await seedTeam(withTeam, a, [["user_a_admin", "admin"]]);
+    await seedTeam(withTeam, b, [["user_b_admin", "admin"]]);
+    const { open, asked } = invitingClerk({
+      [`${a}/user_new`]: { wardenRole: "lead", invitedBy: "user_a_admin" },
+    });
+
+    expect((await open("user_new", b)).body).toMatchObject({ team: b, role: "member" });
+    expect(asked).toEqual([[b, "user_new"]]);
+  });
+
+  it("joins an invited Admin as an Admin, and leaves their Clerk org:admin alone", async () => {
+    const team = newTeam();
+    await me("user_founder", team, "admin");
+    const { open, roleChanges } = invitingClerk({
+      [`${team}/user_new`]: { wardenRole: "admin", invitedBy: "user_founder" },
+    });
+
+    expect((await open("user_new", team, "admin")).body).toMatchObject({ role: "admin" });
+    expect(roleChanges).toEqual([]);
+    expect((await stored(team)).history.filter((row) => row.user_id === "user_new")).toEqual([
+      joined("user_new", "admin", "user_founder"),
+    ]);
+  });
+
+  it("joins an invited Admin whom Clerk calls org:member as an Admin, and makes them org:admin", async () => {
+    const team = newTeam();
+    await me("user_founder", team, "admin");
+    const { open, roleChanges } = invitingClerk({
+      [`${team}/user_new`]: { wardenRole: "admin", invitedBy: "user_founder" },
+    });
+
+    expect((await open("user_new", team, "member")).body).toMatchObject({ role: "admin" });
+    expect(roleChanges).toEqual([{ organizationId: team, userId: "user_new", role: "org:admin" }]);
+  });
+
+  it("answers 503 and writes nothing when Clerk won't make an invited Admin org:admin", async () => {
+    const team = newTeam();
+    await me("user_founder", team, "admin");
+    const { open, down } = invitingClerk({
+      [`${team}/user_new`]: { wardenRole: "admin", invitedBy: "user_founder" },
+    });
+    down.setRole = true;
+
+    expect(await open("user_new", team, "member")).toEqual({
+      status: 503,
+      body: { error: "Clerk couldn't be reached; try again" },
+    });
+    const { members, history } = await stored(team);
+    expect(members.map((row) => row.user_id)).toEqual(["user_founder"]);
+    expect(history.map((row) => row.user_id)).toEqual(["user_founder"]);
+  });
+
+  it.each([
+    ["admin", "an inviter since made a Lead", { invitedBy: "user_inviter" }],
+    ["lead", "an inviter no longer in the Team", { invitedBy: "user_gone" }],
+    ["lead", "no inviter", {}],
+  ])(
+    "joins someone invited as a %s by %s as a Member by their own hand, and logs a warning",
+    async (wardenRole, _inviter, by) => {
+      const team = newTeam();
+      await me("user_founder", team, "admin");
+      // The inviter was an Admin when they invited, and was demoted before the invitation was accepted.
+      await withTeam(team, (tx) =>
+        tx
+          .insertInto("team_members")
+          .values({ team_id: team, user_id: "user_inviter", role: "lead" })
+          .execute(),
+      );
+      const { open, lines } = invitingClerk({ [`${team}/user_new`]: { wardenRole, ...by } });
+
+      expect((await open("user_new", team)).body).toMatchObject({ role: "member" });
+      expect((await stored(team)).history.filter((row) => row.user_id === "user_new")).toEqual([
+        joined("user_new", "member", "user_new"),
+      ]);
+      const warnings = logEntries(lines.join("\n")).filter((entry) => entry.severity === "WARNING");
+      expect(warnings).toMatchObject([{ wardenRole, userId: "user_new", team }]);
+    },
+  );
+
+  it("joins someone whose row was removed as a Member, without asking Clerk, though their invitation's Role is still on the membership", async () => {
+    const team = newTeam();
+    await me("user_founder", team, "admin");
+    const { open, asked } = invitingClerk({
+      [`${team}/user_new`]: { wardenRole: "admin", invitedBy: "user_founder" },
+    });
+    expect((await open("user_new", team, "admin")).body).toMatchObject({ role: "admin" });
+    await withTeam(team, (tx) =>
+      tx.deleteFrom("team_members").where("user_id", "=", "user_new").execute(),
+    );
+
+    expect((await open("user_new", team, "admin")).body).toMatchObject({ role: "member" });
+    expect(asked).toEqual([[team, "user_new"]]);
+    expect((await stored(team)).history.filter((row) => row.user_id === "user_new")).toEqual([
+      joined("user_new", "admin", "user_founder"),
+      joined("user_new", "member", "user_new"),
+    ]);
+  });
+
+  it("joins someone Clerk calls org:admin, invited as a Lead, as a Lead, and sets them to org:member", async () => {
+    const team = newTeam();
+    await me("user_founder", team, "admin");
+    const { open, roleChanges } = invitingClerk({
+      [`${team}/user_new`]: { wardenRole: "lead", invitedBy: "user_founder" },
+    });
+
+    expect((await open("user_new", team, "admin")).body).toMatchObject({ role: "lead" });
+    expect(roleChanges).toEqual([{ organizationId: team, userId: "user_new", role: "org:member" }]);
+  });
+
+  it("joins someone with no invitation metadata as a Member, as today", async () => {
+    const team = newTeam();
+    await me("user_founder", team, "admin");
+    const { open, lines } = invitingClerk({ [`${team}/user_new`]: { department: "sales" } });
+
+    expect((await open("user_new", team)).body).toMatchObject({ role: "member" });
+    expect((await stored(team)).history.filter((row) => row.user_id === "user_new")).toEqual([
+      joined("user_new", "member", "user_new"),
+    ]);
+    expect(logEntries(lines.join("\n")).filter((entry) => entry.severity === "WARNING")).toEqual(
+      [],
+    );
+  });
+
+  it("joins someone whose wardenRole isn't a Role as a Member, and logs a warning", async () => {
+    const team = newTeam();
+    await me("user_founder", team, "admin");
+    const { open, lines } = invitingClerk({
+      [`${team}/user_new`]: { wardenRole: "owner", invitedBy: "user_founder" },
+    });
+
+    expect((await open("user_new", team)).body).toMatchObject({ role: "member" });
+    const warnings = logEntries(lines.join("\n")).filter((entry) => entry.severity === "WARNING");
+    expect(warnings).toMatchObject([{ wardenRole: "owner", userId: "user_new", team }]);
+  });
+
+  it("answers 503 and writes nothing while Clerk can't be read, and joins with the invited Role once it can", async () => {
+    const team = newTeam();
+    await me("user_founder", team, "admin");
+    const { open, down } = invitingClerk({
+      [`${team}/user_new`]: { wardenRole: "lead", invitedBy: "user_founder" },
+    });
+    down.now = true;
+
+    expect(await open("user_new", team)).toEqual({
+      status: 503,
+      body: { error: "Clerk couldn't be reached; try again" },
+    });
+    const { members, history } = await stored(team);
+    expect(members.map((row) => row.user_id)).toEqual(["user_founder"]);
+    expect(history.map((row) => row.user_id)).toEqual(["user_founder"]);
+
+    down.now = false;
+    expect((await open("user_new", team)).body).toMatchObject({ role: "lead" });
+  });
+
+  it("never asks Clerk about a returning person", async () => {
+    const team = newTeam();
+    await me("user_founder", team, "admin");
+    const { open, asked } = invitingClerk({});
+
+    await open("user_new", team);
+    await open("user_new", team);
+    await open("user_founder", team, "admin");
+
+    expect(asked).toEqual([[team, "user_new"]]);
   });
 });
 

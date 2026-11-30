@@ -205,6 +205,7 @@ const appDeps: AppDeps = {
   behindCloudRun: config.behindCloudRun,
   checkHealth: createHealthCheck(pool, logger),
   frontendApiHost: config.clerk.frontendApiHost,
+  authorizedParties: config.clerk.authorizedParties,
   dashboardDir: existsSync(`${dashboardDir}/index.html`) ? dashboardDir : undefined,
 };
 const app = createApp(appDeps);
