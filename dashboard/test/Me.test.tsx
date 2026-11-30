@@ -401,3 +401,68 @@ describe("a Team switch while the page reads", () => {
     expect(screen.queryByText(/Content: adds tool output/)).not.toBeInTheDocument();
   });
 });
+
+describe("a Team switch after a hide", () => {
+  /** Renders MePage in org_a, /api/me answering whichever Team `at.team` names; `switchTo` moves the page to another. */
+  function renderSwitchable(routes: Routes) {
+    const at = { team: "org_a" };
+    serve({
+      me: () => meIn("member", at.team),
+      firstDay: () => json(200, { dismissed: false, privacyTier: "details" }),
+      pseudonymLink: () => json(200, { link: null }),
+      ...routes,
+    });
+    const props = {
+      getToken: vi.fn(async () => "session-token" as string | null),
+      me: { userId: "user_1", team: "org_a", role: "member" as const, level: "quick" as const },
+      onSessionEnded: vi.fn(),
+      refreshMe: vi.fn(),
+      panel: { setContext: vi.fn(), open: vi.fn(), uncover: vi.fn() },
+    };
+    const { rerender } = render(<MePage {...props} />);
+    return (team: string) => {
+      at.team = team;
+      rerender(<MePage {...props} me={{ ...props.me, team }} />);
+    };
+  }
+
+  it("drops the old Team's refusal line under the new Team's Hide this", async () => {
+    const switchTo = renderSwitchable({ setFirstDay: () => json(500, { error: "boom" }) });
+    await firstDay();
+    await userEvent.click(screen.getByRole("button", { name: "Hide this" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Warden couldn't save that. Try again.",
+    );
+
+    switchTo("org_b");
+
+    await firstDay();
+    expect(screen.queryByText("Warden couldn't save that. Try again.")).not.toBeInTheDocument();
+  });
+
+  it("an old Team's hide still sending neither shows the new Team's Hide this busy nor stops it sending", async () => {
+    const late = deferred<Response>();
+    const answers = [
+      () => late.promise,
+      () => json(200, { dismissed: true, privacyTier: "details" }),
+    ];
+    const switchTo = renderSwitchable({ setFirstDay: () => answers.shift()!() });
+    await firstDay();
+    await userEvent.click(screen.getByRole("button", { name: "Hide this" }));
+    await vi.waitFor(() =>
+      expect(callsTo("/api/me/first-day").filter(([, i]) => i?.method === "PUT")).toHaveLength(1),
+    );
+
+    switchTo("org_b");
+    await firstDay();
+    const hide = screen.getByRole("button", { name: "Hide this" });
+    expect(hide).not.toHaveAttribute("aria-busy");
+    await userEvent.click(hide);
+
+    expect(
+      await screen.findByRole("button", { name: "Show your first day again" }),
+    ).toBeInTheDocument();
+    expect(callsTo("/api/me/first-day").filter(([, i]) => i?.method === "PUT")).toHaveLength(2);
+    late.resolve(json(500, {}));
+  });
+});

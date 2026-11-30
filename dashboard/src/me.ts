@@ -107,13 +107,15 @@ export async function claimPseudonym(getToken: GetToken, userName: string): Prom
   if (!(res instanceof Response)) return res;
   if (res.status === 400) return { kind: "refused" };
   if (res.status === 503) return { kind: "not-set-up" };
-  if (res.status === 403) return { kind: "no-team" };
   if (res.status === 409) {
     const body = ConflictBody.safeParse(await res.json().catch(() => null));
     if (!body.success) return { kind: "conflict", error: NOT_LINKED };
     if (body.data.code === "team_not_opened") return { kind: "team-not-opened" };
     return { kind: "conflict", error: body.data.error.trim() || NOT_LINKED };
   }
+  // After the 409s, which name their own conflicts: here it reads only the 403.
+  const refused = teamRefusal(res);
+  if (refused !== undefined) return refused;
   const link = await parsed(res, PseudonymLinkBody);
   return link === undefined ? { kind: "not-answering" } : { kind: "linked", link };
 }

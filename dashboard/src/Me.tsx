@@ -99,10 +99,18 @@ export function MePage({ getToken, me, onSessionEnded, refreshMe }: PageProps) {
   }, [me.team]);
   const stillIn = useCallback((team: string | null) => teamNow.current === team, []);
 
-  const [busy, setBusy] = useState(false);
+  // The Teams with a hide or show still sending, so one Team's never makes another's busy or stops it sending.
+  const [busyTeams, setBusyTeams] = useState<readonly (string | null)[]>([]);
+  const busy = busyTeams.includes(me.team);
   // State lags a render behind a quick second press; the ref doesn't, so that press sends nothing.
-  const saving = useRef(false);
+  const saving = useRef(new Set<string | null>());
   const [line, setLine] = useState<string | null>(null);
+  // A new Team drops the line at once: one Team's refusal never shows under another's Hide this.
+  const [lineTeam, setLineTeam] = useState(me.team);
+  if (lineTeam !== me.team) {
+    setLineTeam(me.team);
+    setLine(null);
+  }
   const focusNext = useRef<FocusTarget | null>(null);
   const showRef = useRef<HTMLButtonElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -114,16 +122,16 @@ export function MePage({ getToken, me, onSessionEnded, refreshMe }: PageProps) {
   });
 
   async function save(dismissed: boolean) {
-    if (saving.current) return;
-    saving.current = true;
-    setBusy(true);
-    setLine(null);
     const team = me.team;
+    if (saving.current.has(team)) return;
+    saving.current.add(team);
+    setBusyTeams((teams) => [...teams, team]);
+    setLine(null);
     const result = await writeInTeam(getToken, team, (confirmed) =>
       setFirstDayDismissed(confirmed, dismissed),
     );
-    saving.current = false;
-    setBusy(false);
+    saving.current.delete(team);
+    setBusyTeams((teams) => teams.filter((t) => t !== team));
     if (!stillIn(team)) return;
     if (result.kind !== "saved") {
       setLine(sayRefused(result, { onSessionEnded, refreshMe }, NOT_SAVED));
