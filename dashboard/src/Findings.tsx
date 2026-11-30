@@ -19,6 +19,7 @@ import { askAboutTeam } from "./api.ts";
 import type { PageProps } from "./App.tsx";
 import { AssetRef } from "./AssetRef.tsx";
 import { FINDING_GONE } from "./decisions.ts";
+import { usePanelFindingFocus } from "./finding-focus.ts";
 import {
   ASSET_KIND_WORDS,
   LEVEL_WORDS,
@@ -138,46 +139,24 @@ export function FindingsPage({ getToken, me, onSessionEnded, panel }: PageProps)
     [findings, focusedFinding],
   );
   const clearFocus = useCallback(() => setView((old) => ({ ...old, finding: undefined })), []);
-  const { setContext, open: openPanel, uncover } = panel;
+  const { open: openPanel } = panel;
   const { status, severity, module } = shown;
-  const { refresh } = list;
-  // A decision on a Finding the Team no longer has: said on the page, as People says a person who left, since the
-  // card goes once the list comes back without it. As on the Overview (#395, #452), a panel over the page (floating,
-  // or full screen) closes, without storing that as the person's choice, so the notice can be read; a pinned one stays.
-  // Focus that was in the closed panel (#491, as #453), or in a pinned panel's card that goes with the Finding (#492),
-  // moves to the notice, so the next Tab goes on into the page.
-  const [gone, setGone] = useState(false);
-  const noticeRef = useRef<HTMLParagraphElement>(null);
-  const onFindingGone = useCallback(() => {
-    setGone(true);
-    uncover(noticeRef);
-    refresh();
-  }, [uncover, refresh]);
-  useEffect(() => {
-    setContext({
-      view: findingsViewWords({ status, severity, module }),
-      focus: focusedFinding,
-      control: null,
-      clearFocus,
-      onFindingChanged: refresh,
-      onFindingGone,
-      candidates,
-      productName: focusedProductName,
-    });
-  }, [
-    setContext,
-    status,
-    severity,
-    module,
-    focusedFinding,
+  const viewWords = useMemo(
+    () => findingsViewWords({ status, severity, module }),
+    [status, severity, module],
+  );
+  // A decision on a Finding the Team no longer has: said on the page, as People says a person who left. As on the
+  // Overview (#395, #452), a panel over the page closes, without storing that as the person's choice; a pinned one
+  // stays. Focus that was in the closed panel (#491, as #453), or in a pinned panel's card that goes with the Finding
+  // (#492), moves to the notice, so the next Tab goes on into the page.
+  const { gone, setGone, noticeRef } = usePanelFindingFocus(panel, list.refresh, {
+    view: viewWords,
+    focus: focusedFinding,
+    control: null,
     clearFocus,
-    refresh,
-    onFindingGone,
     candidates,
-    focusedProductName,
-  ]);
-  // As the page goes (a Team switch, sign-out), its context goes with it.
-  useEffect(() => () => setContext(null), [setContext]);
+    productName: focusedProductName,
+  });
 
   // A link that names a Finding opens a closed panel as selecting it does, once the Team's list holds it: only on the
   // page's load, so a list asked for again doesn't reopen a panel the person closed.

@@ -1,10 +1,12 @@
 // Asks the server who the signed-in person is: their user id, and their Team and Role in it (both null with no Team).
-// Also the Me page's own calls (People spec #561, stories 5 to 7): the first-day section, hidden or not, and the
-// person's link to their pseudonym. Each names no Team, so the page sends them through `askInTeam` and `writeInTeam`.
+// Also the Me page's own calls (People spec #561, stories 5 to 8): the first-day section, hidden or not, the person's
+// link to their pseudonym, and their own sessions. Each names no Team, so the page sends them through `askInTeam` and
+// `writeInTeam`.
 import {
   ConflictBody,
   FirstDayBody,
   MeBody,
+  MeSessionsBody,
   PseudonymLinkBody,
   PseudonymLinkStatusBody,
 } from "@warden/contracts";
@@ -78,6 +80,18 @@ export async function fetchPseudonymLink(getToken: GetToken): Promise<PseudonymL
   if (refused !== undefined) return refused;
   const body = await parsed(res, PseudonymLinkStatusBody);
   return body === undefined ? { kind: "not-answering" } : { kind: "link", link: body.link };
+}
+
+export type MySessionsResult = ({ kind: "my-sessions" } & MeSessionsBody) | TeamRefusal | Refused;
+
+/** `GET /api/me/sessions`: the person's own Agent sessions, newest first, and every Finding on them. */
+export async function fetchMySessions(getToken: GetToken): Promise<MySessionsResult> {
+  const res = await callWarden(getToken, "/api/me/sessions");
+  if (!(res instanceof Response)) return res;
+  const refused = teamRefusal(res);
+  if (refused !== undefined) return refused;
+  const body = await parsed(res, MeSessionsBody);
+  return body === undefined ? { kind: "not-answering" } : { kind: "my-sessions", ...body };
 }
 
 export type ClaimResult =
