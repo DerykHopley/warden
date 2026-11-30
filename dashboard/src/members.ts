@@ -64,21 +64,32 @@ export type InvitationResult =
   | { kind: "not-admin" }
   /** 409: the address is already invited, or already in the Team. */
   | { kind: "already" }
+  /** 409 with the server's words for it: the Team's Admin hasn't opened Warden yet. */
+  | { kind: "team-not-opened" }
   /** 502: Clerk refused or didn't answer, so no invitation was sent. */
   | { kind: "clerk-unreachable" }
   /** 429 (`callWarden` reads every 429 alike): the Team's invitations an hour; seconds to wait, when the server said. */
   | Refused;
 
-/** `POST /api/team/invitations`: invites `invite.emailAddress` into the session's Team with `invite.role`. */
+/**
+ * The server's words for its 409 when the Team's Admin hasn't opened Warden (its `openSession`). The invitation route
+ * answers 409 for an address already invited too, and the server sends no code to tell the two apart: only its words.
+ */
+const TEAM_NOT_CREATED = "Your Team's Admin must open Warden first";
+
+/** `POST /api/team/invitations`: invites `body.emailAddress` into the session's Team with `body.role`. */
 export async function sendInvitation(
   getToken: GetToken,
-  invite: InviteBody,
+  body: InviteBody,
 ): Promise<InvitationResult> {
-  const res = await callWarden(getToken, "/api/team/invitations", { method: "POST", body: invite });
+  const res = await callWarden(getToken, "/api/team/invitations", { method: "POST", body });
   if (!(res instanceof Response)) return res;
   if (res.status === 400) return { kind: "refused", error: await serverError(res) };
   if (res.status === 403) return { kind: "not-admin" };
-  if (res.status === 409) return { kind: "already" };
+  if (res.status === 409) {
+    const teamNotOpened = (await serverError(res)) === TEAM_NOT_CREATED;
+    return { kind: teamNotOpened ? "team-not-opened" : "already" };
+  }
   if (res.status === 502) return { kind: "clerk-unreachable" };
   const invitation = await parsed(res, InvitationBody);
   return invitation === undefined ? { kind: "not-answering" } : { kind: "invited", invitation };

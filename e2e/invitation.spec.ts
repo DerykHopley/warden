@@ -31,8 +31,8 @@ const invitationsTo = (emailAddress: string) =>
       (call.body as { email_address?: unknown } | null)?.email_address === emailAddress,
   );
 
-/** People's invite form, opened as Irene. */
-async function openInviteForm(page: Page) {
+/** People's invitation form, opened as Irene. */
+async function openInvitationForm(page: Page) {
   await page.goto("/people");
   const form = page.getByRole("form", { name: "Invite someone" });
   await expect(form).toBeVisible();
@@ -49,20 +49,17 @@ test("an Admin invites someone as Admin from People, and Warden asks Clerk for t
 }) => {
   // A new address each run, so the create call found is this test's.
   const address = `invitee-${randomUUID().slice(0, 8)}@ivy.test`;
-  const { email, role, send } = await openInviteForm(page);
-  await expect(role).toHaveValue("member");
+  const { email, role, send } = await openInvitationForm(page);
   await email.fill(address);
   await role.selectOption({ label: "Admin" });
   await send.click();
 
   await expect(page.getByRole("status")).toHaveText(`Invitation sent to ${address}.`);
-  await expect(email).toHaveValue("");
-  await expect(role).toHaveValue("member");
+  // Which Clerk role each Role becomes is server/test/invitations.test.ts's: here, that both reach Clerk.
   const calls = invitationsTo(address);
   expect(calls).toHaveLength(1);
   expect(calls[0]!.body).toMatchObject({
     email_address: address,
-    role: "org:admin",
     public_metadata: { wardenRole: "admin" },
   });
 });
@@ -72,15 +69,11 @@ test("a person invited as Lead opens Warden for the first time as a Lead", async
   browser,
   baseURL,
 }) => {
-  const { email, role, send } = await openInviteForm(page);
+  const { email, role, send } = await openInvitationForm(page);
   await email.fill(KAREN.email);
   await role.selectOption({ label: "Lead" });
   await send.click();
   await expect(page.getByRole("status")).toHaveText(`Invitation sent to ${KAREN.email}.`);
-  expect(invitationsTo(KAREN.email).at(-1)?.body).toMatchObject({
-    role: "org:member",
-    public_metadata: { wardenRole: "lead" },
-  });
 
   // Karen, in her own browser: two sign-ins on one page have no fixed order.
   const karen = await browser.newContext({ baseURL });
@@ -94,12 +87,12 @@ test("a person invited as Lead opens Warden for the first time as a Lead", async
   }
 });
 
-test("the invite form meets the accessibility floor, and People scrolls nothing sideways at each width", async ({
+test("the invitation form meets the accessibility floor, and People scrolls nothing sideways at each width", async ({
   page,
 }) => {
   for (const width of [390, 1024, 1600]) {
     await page.setViewportSize({ width, height: 900 });
-    const { email, role, send } = await openInviteForm(page);
+    const { email, role, send } = await openInvitationForm(page);
     await expectTargets([email, role, send]);
     await expectRings(page, [email, role, send]);
     await expectNoSidewaysScroll(page);

@@ -12,10 +12,10 @@
 // (`seedGinkgoHookTokens`, handed to the test workers as `E2E_HOOK_TOKENS`), and the server a pseudonym key made for
 // the run, so the hook endpoint stores events (story 7); Hazel gets a hook token at the Content tier and its Judge
 // on its own model, a fake OpenAI-compatible server on 127.0.0.1 run here (`startHazelModel`), so a session it sends
-// is judged with no OpenRouter key (story 9); Ivy is opened by Irene, its Admin, and never by Karen, whom the invite
-// tests invite and open Warden as (spec #561, stories 1 and 3), the server's Clerk calls answered by the Clerk fake
-// (`fake-clerk.ts`, installed by `fake-clerk-preload.ts`), which logs them to `E2E_FAKE_CLERK_LOG` as the GitHub fake
-// does; Acme and Bluebird are then filled by the demo seed (`server/src/seed.ts`) without its demo Product
+// is judged with no OpenRouter key (story 9); Ivy is opened by Irene, its Admin, and never by Karen, whom the
+// invitation tests invite and open Warden as (spec #561, stories 1 and 3), the server's Clerk calls answered by the
+// Clerk fake (`fake-clerk.ts`, installed by `fake-clerk-preload.ts`), which logs them to `E2E_FAKE_CLERK_LOG` as the
+// GitHub fake does; Acme and Bluebird are then filled by the demo seed (`server/src/seed.ts`) without its demo Product
 // (`--no-product`), so the Findings their tests count stay the demo ones. Returns the teardown: the server stopped,
 // the database dropped, the build and the fakes' logs removed.
 import { spawn } from "node:child_process";
@@ -484,7 +484,7 @@ export default async function globalSetup() {
     const hazelModel = await startHazelModel();
     cleanup.push(hazelModel.close);
     const hazelToken = await seedHazelHook(connection, database.name, hazelModel.url);
-    // Ivy is stories 1 and 3's alone (e2e/invite.spec.ts): Karen, invited there, opens Warden in the test, not here.
+    // Ivy is stories 1 and 3's alone (e2e/invitation.spec.ts): Karen, invited there, opens Warden in the test, not here.
     await open(IVY.admin, IVY, "admin");
     for (const team of [ACME, BLUEBIRD]) {
       await run(process.execPath, ["server/src/seed.ts", team.id, "--no-product"], {

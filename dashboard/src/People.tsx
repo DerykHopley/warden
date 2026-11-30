@@ -2,7 +2,7 @@
 // people here.
 import { Role, type TeamMember } from "@warden/contracts";
 import { useCallback, useRef, useState, type FormEvent } from "react";
-import { NOT_ANSWERING, sentence, tryAgainIn } from "./api.ts";
+import { NOT_ANSWERING, sentence, TEAM_NOT_OPENED, tryAgainIn } from "./api.ts";
 import type { PageProps } from "./App.tsx";
 import { dayWords } from "./date-words.ts";
 import { changeMemberRole, fetchMembers, sendInvitation, type MembersResult } from "./members.ts";
@@ -19,6 +19,17 @@ const MESSAGES = {
   "clerk-unreachable": "Clerk couldn't be reached, so nothing changed. Try again.",
   "not-answering": NOT_ANSWERING,
 } as const;
+
+/** The invitation form's refusals, in its own words: nothing was sent, rather than nothing changed. */
+const INVITATION_MESSAGES = {
+  "not-admin": "Only an Admin invites people.",
+  "team-not-opened": TEAM_NOT_OPENED,
+  "clerk-unreachable": "Clerk couldn't be reached, so no invitation was sent. Try again.",
+  "not-answering": NOT_ANSWERING,
+} as const;
+
+// A 400 with no words of the server's own.
+const REFUSED = "Warden refused this invitation.";
 
 // Said above the list, not in the row: the list is asked for again, and the person's row goes with it.
 const LEFT_THE_TEAM = "This person is no longer in the Team.";
@@ -63,9 +74,12 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
       case "too-many-attempts":
         setRow(userId, { message: tryAgainIn(result.retryAfter) });
         return;
+      case "not-admin":
+        setRow(userId, { message: MESSAGES["not-admin"] });
+        refreshMe();
+        return;
       default:
         setRow(userId, { message: MESSAGES[result.kind] });
-        if (result.kind === "not-admin") refreshMe();
     }
   }
 
@@ -76,7 +90,12 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
     <>
       <h1>People</h1>
       {me.role === "admin" && (
-        <InviteForm getToken={getToken} onSessionEnded={onSessionEnded} refreshMe={refreshMe} />
+        <InvitationForm
+          getToken={getToken}
+          onSessionEnded={onSessionEnded}
+          refreshMe={refreshMe}
+          setNotice={setNotice}
+        />
       )}
       {notice !== null && (
         <p className="notice" role="alert">
@@ -116,18 +135,27 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
   );
 }
 
-/** What the invite form's last Send left: who was invited, or why no invitation was sent. */
-type InviteLine = { kind: "sent"; words: string } | { kind: "refused"; words: string };
+/** What the invitation form's last Send left: who was invited, or why no invitation was sent. */
+type InvitationLine = { kind: "sent" | "refused"; words: string };
+
+/** What the invitation form holds before Send. */
+type InvitationFields = { email: string; role: Role };
+
+const EMPTY_FIELDS: InvitationFields = { email: "", role: "member" };
 
 /**
  * An Admin invites someone into the Team with a Role (spec #561, story 1). The browser's own email check runs first
- * (no `noValidate`), so a malformed address is never sent.
+ * (no `noValidate`), so a malformed address is never sent. A 403 is said in the page's notice, not the form's line:
+ * the Role asked for again can be Lead, and the form goes with it.
  */
-function InviteForm(props: Pick<PageProps, "getToken" | "onSessionEnded" | "refreshMe">) {
-  const [email, setEmail] = useState("");
-  const [role, setRole] = useState<Role>("member");
+function InvitationForm(
+  props: Pick<PageProps, "getToken" | "onSessionEnded" | "refreshMe"> & {
+    setNotice: (notice: string | null) => void;
+  },
+) {
+  const [fields, setFields] = useState(EMPTY_FIELDS);
   const [busy, setBusy] = useState(false);
-  const [line, setLine] = useState<InviteLine | null>(null);
+  const [line, setLine] = useState<InvitationLine | null>(null);
   // State lags a render behind a quick second press; the ref doesn't, so that press sends nothing.
   const sending = useRef(false);
 
@@ -137,14 +165,18 @@ function InviteForm(props: Pick<PageProps, "getToken" | "onSessionEnded" | "refr
     sending.current = true;
     setBusy(true);
     setLine(null);
-    const sent = email.trim();
-    const result = await sendInvitation(props.getToken, { emailAddress: sent, role });
+    props.setNotice(null);
+    const address = fields.email.trim();
+    const result = await sendInvitation(props.getToken, {
+      emailAddress: address,
+      role: fields.role,
+    });
     sending.current = false;
     setBusy(false);
     switch (result.kind) {
       case "invited":
-        setEmail("");
-        setRole("member");
+        // An address typed while the call ran is the next one to send: only the one sent is cleared.
+        setFields((now) => (now.email.trim() === address ? EMPTY_FIELDS : now));
         setLine({ kind: "sent", words: `Invitation sent to ${result.invitation.emailAddress}.` });
         return;
       case "session-ended":
@@ -160,33 +192,44 @@ function InviteForm(props: Pick<PageProps, "getToken" | "onSessionEnded" | "refr
         });
         return;
       case "already":
-        setLine({ kind: "refused", words: `${sent} is already invited or in the Team.` });
+        setLine({ kind: "refused", words: `${address} is already invited or in the Team.` });
         return;
       case "not-admin":
-        setLine({ kind: "refused", words: INVITE_MESSAGES["not-admin"] });
+        props.setNotice(INVITATION_MESSAGES["not-admin"]);
         props.refreshMe();
         return;
       default:
-        setLine({ kind: "refused", words: INVITE_MESSAGES[result.kind] });
+        setLine({ kind: "refused", words: INVITATION_MESSAGES[result.kind] });
     }
   }
 
   return (
-    <div className="invite">
-      <form className="invite-form" aria-label="Invite someone" onSubmit={(e) => void send(e)}>
-        <label className="field invite-email">
+    <div className="invitation">
+      <form className="invitation-form" aria-label="Invite someone" onSubmit={(e) => void send(e)}>
+        <label className="field invitation-email">
           <span className="field-label">Email address</span>
           <input
             type="email"
             required
             autoComplete="off"
-            value={email}
-            onChange={(event) => setEmail(event.target.value)}
+            value={fields.email}
+            onChange={(event) => {
+              const email = event.target.value;
+              setFields((now) => ({ ...now, email }));
+              // A refusal was about the address as it was sent; once it's edited, it no longer holds.
+              setLine((now) => (now?.kind === "refused" ? null : now));
+            }}
           />
         </label>
         <label className="field">
           <span className="field-label">Role</span>
-          <select value={role} onChange={(event) => setRole(Role.parse(event.target.value))}>
+          <select
+            value={fields.role}
+            onChange={(event) => {
+              const role = Role.parse(event.target.value);
+              setFields((now) => ({ ...now, role }));
+            }}
+          >
             {Role.options.map((option) => (
               <option key={option} value={option}>
                 {ROLE_WORDS[option]}
@@ -206,28 +249,17 @@ function InviteForm(props: Pick<PageProps, "getToken" | "onSessionEnded" | "refr
           </button>
         </div>
       </form>
-      {line?.kind === "sent" && (
-        <p className="row-message invite-line" role="status">
-          {line.words}
-        </p>
-      )}
-      {line?.kind === "refused" && (
-        <p className="row-message invite-line" role="alert">
-          {line.words}
-        </p>
-      )}
+      {/* In the page from the start, empty until a Send answers: a live region a screen reader already knows reads
+          out its words when they change, where one mounted with its words may say nothing. */}
+      <p
+        className="row-message invitation-line"
+        role={line?.kind === "refused" ? "alert" : "status"}
+      >
+        {line?.words}
+      </p>
     </div>
   );
 }
-
-// A 400 with no words of the server's own.
-const REFUSED = "Warden refused this invitation.";
-
-const INVITE_MESSAGES = {
-  "not-admin": "Only an Admin invites people.",
-  "clerk-unreachable": "Clerk couldn't be reached, so no invitation was sent. Try again.",
-  "not-answering": NOT_ANSWERING,
-} as const;
 
 function PersonRow(props: {
   member: TeamMember;

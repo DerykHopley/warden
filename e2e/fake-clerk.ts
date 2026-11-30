@@ -21,8 +21,8 @@ import { appendFileSync } from "node:fs";
 export type Logged = { method: string; path: string; body: unknown };
 
 /**
- * The person the invite tests invite (e2e/invite.spec.ts): in Ivy's people (`session.ts`), but never opened by the
- * global setup, so her first visit is the test's.
+ * The person the invitation tests invite (e2e/invitation.spec.ts): in Ivy's people (`session.ts`), but never opened by
+ * the global setup, so her first visit is the test's.
  */
 export const KAREN = {
   userId: "user_e2e_karen",

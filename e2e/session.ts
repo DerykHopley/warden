@@ -205,8 +205,8 @@ export const IRENE: Person = {
 export { KAREN };
 
 /**
- * A ninth Team for the People spec's stories 1 and 3 (e2e/invite.spec.ts): the global setup opens it as Irene, its
- * Admin, and never as Karen, so her first visit is the test's. Its invitations and first visits are its own, so no
+ * A ninth Team for the People spec's stories 1 and 3 (e2e/invitation.spec.ts): the global setup opens it as Irene,
+ * its Admin, and never as Karen, so her first visit is the test's. Its invitations and first visits are its own, so no
  * other spec's People or counts move.
  */
 export const IVY = {
