@@ -508,6 +508,8 @@ export function testApp(options: {
   clerkOrganizations?: ClerkOrganizations;
   /** How long the members module waits for Clerk; short in a test of Clerk not answering. */
   clerkTimeoutMs?: number;
+  /** Config's authorized parties, as the invitation route reads them; the dashboard's origin by default. */
+  authorizedParties?: string[];
   mount?: MountRoutes;
   /** Each module's scanner for `POST /api/scans`; none by default, as index.ts wires them in this slice. */
   scanners?: Scanners;
@@ -560,7 +562,7 @@ export function testApp(options: {
       behindCloudRun: true,
       checkHealth: options.checkHealth ?? (async () => healthy),
       frontendApiHost: FRONTEND_API_HOST,
-      authorizedParties: [DASHBOARD_ORIGIN],
+      authorizedParties: options.authorizedParties ?? [DASHBOARD_ORIGIN],
       dashboardDir: dashboardDir(),
     },
     options.mount,

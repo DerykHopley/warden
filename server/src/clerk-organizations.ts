@@ -1,12 +1,16 @@
 // The production Clerk seam: Clerk's Backend API sets a person's Clerk role in an Organization (ADR 0008), sends its
 // invitations, and holds the Role an invitation carried.
 import { isClerkAPIResponseError } from "@clerk/backend/errors";
-import type { ClerkOrganizations, InvitationRequest, MembershipRoleChange } from "./members.ts";
+import type {
+  ClerkInvitationRequest,
+  ClerkOrganizations,
+  MembershipRoleChange,
+} from "./members.ts";
 
 /** The calls Warden makes, as `createClerkClient(...).organizations` has them. */
 export type OrganizationApi = {
   updateOrganizationMembership(params: MembershipRoleChange): Promise<unknown>;
-  createOrganizationInvitation(params: InvitationRequest): Promise<{ id: string }>;
+  createOrganizationInvitation(params: ClerkInvitationRequest): Promise<{ id: string }>;
   getOrganizationInvitationList(params: {
     organizationId: string;
     limit?: number;
@@ -19,10 +23,13 @@ export type OrganizationApi = {
 };
 
 /** Clerk's codes for an address it won't invite again: a pending invitation to it, or a member already. */
-const ALREADY = new Set(["organization_invitation_not_unique", "already_a_member_in_organization"]);
+const ALREADY_CODES = new Set([
+  "organization_invitation_not_unique",
+  "already_a_member_in_organization",
+]);
 
-/** Clerk's invitation list, a page at a time, newest first. */
-const PAGE = 100;
+/** Clerk's invitation list, a page at a time: the most its `limit` takes, so a Team's whole list is few calls. */
+const PAGE_SIZE = 500;
 
 /**
  * Answers `not_a_member` when Clerk has no such membership (its 404: the person left the Organization, or it's gone),
@@ -45,28 +52,29 @@ export function clerkOrganizations(api: OrganizationApi): ClerkOrganizations {
         const invitation = await api.createOrganizationInvitation(request);
         return { kind: "invited", id: invitation.id };
       } catch (error) {
-        if (isClerkAPIResponseError(error) && error.errors.some((e) => ALREADY.has(e.code))) {
+        if (isClerkAPIResponseError(error) && error.errors.some((e) => ALREADY_CODES.has(e.code))) {
           return { kind: "already" };
         }
         throw error;
       }
     },
 
-    // Every status counts (pending, accepted, revoked, expired): a revoked invitation was still sent. The list comes
-    // newest first, so paging stops at the first one older than `since`.
-    invitationsSince: async (organizationId, since) => {
+    // Every status counts (pending, accepted, revoked, expired): a revoked invitation was still sent. Clerk's list
+    // takes no order and its docs promise none, so every page is read and filtered by time, until `enough` are found.
+    invitationsSince: async (organizationId, since, enough) => {
       const found: Date[] = [];
-      for (let offset = 0; ; offset += PAGE) {
+      for (let offset = 0; ; offset += PAGE_SIZE) {
         const page = await api.getOrganizationInvitationList({
           organizationId,
-          limit: PAGE,
+          limit: PAGE_SIZE,
           offset,
         });
         for (const invitation of page.data) {
-          if (invitation.createdAt < since.getTime()) return found;
+          if (invitation.createdAt < since.getTime()) continue;
           found.push(new Date(invitation.createdAt));
+          if (found.length >= enough) return found;
         }
-        if (page.data.length < PAGE) return found;
+        if (page.data.length < PAGE_SIZE) return found;
       }
     },
 

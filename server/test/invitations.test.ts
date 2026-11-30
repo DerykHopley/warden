@@ -13,7 +13,7 @@ import {
   INVITATIONS_PER_HOUR,
   type ClerkInvited,
   type ClerkOrganizations,
-  type InvitationRequest,
+  type ClerkInvitationRequest,
 } from "../src/members.ts";
 import { createWithTeam, type WithTeam } from "../src/with-team.ts";
 import { poolAs } from "./databases.ts";
@@ -46,29 +46,34 @@ afterAll(async () => {
 /** An invitation Clerk already holds: its Organization and when it was made. */
 type Earlier = { organizationId: string; at: Date };
 
+type FakeClerkOptions = {
+  earlier?: Earlier[];
+  answer?: (request: ClerkInvitationRequest) => Promise<ClerkInvited | void>;
+  invitationsSince?: ClerkOrganizations["invitationsSince"];
+};
+
 /**
  * A Clerk seam that keeps each invitation it's sent (as `earlier` were), lists them back through `invitationsSince`
- * after a moment's pause (so two sends at once both read before either sends, unless something holds them apart), and
- * answers each `invite` with what `answer` answers ("invited" unless it says otherwise) or throws what it throws.
+ * (at most the `enough` it's asked for) after a moment's pause (so two sends at once both read before either sends,
+ * unless something holds them apart), and answers each `invite` with what `answer` answers ("invited" unless it says
+ * otherwise) or throws what it throws. `invitationsSince`, when given, answers in place of the list.
  */
-function fakeClerk({
-  earlier = [],
-  answer = async () => {},
-}: {
-  earlier?: Earlier[];
-  answer?: (request: InvitationRequest) => Promise<ClerkInvited | void>;
-} = {}) {
+function fakeClerk({ earlier = [], answer = async () => {}, invitationsSince }: FakeClerkOptions) {
   const held = [...earlier];
-  const sent: InvitationRequest[] = [];
+  const sent: ClerkInvitationRequest[] = [];
   const askedSince: string[] = [];
+  const askedEnough: number[] = [];
   const clerk: ClerkOrganizations = {
     ...noClerk,
-    invitationsSince: async (organizationId, since) => {
+    invitationsSince: async (organizationId, since, enough) => {
       askedSince.push(organizationId);
+      askedEnough.push(enough);
+      if (invitationsSince !== undefined) return invitationsSince(organizationId, since, enough);
       // Read before the pause, as Clerk answers what it held when asked.
       const found = held
         .filter((each) => each.organizationId === organizationId && each.at >= since)
-        .map((each) => each.at);
+        .map((each) => each.at)
+        .slice(0, enough);
       await new Promise((resolve) => setTimeout(resolve, 20));
       return found;
     },
@@ -81,7 +86,7 @@ function fakeClerk({
       return answered;
     },
   };
-  return { clerk, sent, askedSince };
+  return { clerk, sent, askedSince, askedEnough };
 }
 
 const PEOPLE: [string, Role][] = [
@@ -90,19 +95,46 @@ const PEOPLE: [string, Role][] = [
   ["user_member", "member"],
 ];
 
-/** A new Team with an Admin, a Lead and a Member, and an app over it with `clerk` as its Clerk seam. */
-async function teamWith(clerk = fakeClerk(), options: { clerkTimeoutMs?: number } = {}) {
+/**
+ * A new Team with an Admin, a Lead and a Member, and an app over it whose Clerk seam is a `fakeClerk` built from
+ * `fake`. `earlier` are when the Team's invitations already in Clerk were made. With `otherTeam`, a second Team with
+ * the same people, on the same app and fake Clerk.
+ */
+async function teamWith({
+  fake = {},
+  earlier = [],
+  otherTeam = false,
+  clerkTimeoutMs,
+  authorizedParties,
+}: {
+  fake?: Omit<FakeClerkOptions, "earlier">;
+  earlier?: Date[];
+  otherTeam?: boolean;
+  clerkTimeoutMs?: number;
+  authorizedParties?: string[];
+} = {}) {
   const team = `org_${randomUUID()}`;
+  const other = `org_${randomUUID()}`;
   await seedTeam(withTeam, team, PEOPLE);
+  if (otherTeam) await seedTeam(withTeam, other, PEOPLE);
+  const clerk = fakeClerk({
+    ...fake,
+    earlier: earlier.map((at) => ({ organizationId: team, at })),
+  });
   const { app, lines } = testApp({
     publicPem,
     withTeam,
     clerkOrganizations: clerk.clerk,
-    clerkTimeoutMs: options.clerkTimeoutMs,
+    clerkTimeoutMs,
+    authorizedParties,
   });
-  /** `body` is sent as JSON, from `origin` when given. */
-  const invite = async (actor: string, body: unknown, origin?: string) => {
-    const token = await sessionToken(key, actor, 60, activeOrganization(team));
+  /** `body` is sent as JSON into `into` (the Team by default), from `origin` when given. */
+  const invite = async (
+    actor: string,
+    body: unknown,
+    { origin, into = team }: { origin?: string; into?: string } = {},
+  ) => {
+    const token = await sessionToken(key, actor, 60, activeOrganization(into));
     const res = await app.request("/api/team/invitations", {
       method: "POST",
       headers: {
@@ -118,7 +150,7 @@ async function teamWith(clerk = fakeClerk(), options: { clerkTimeoutMs?: number 
       body: (await res.json()) as unknown,
     };
   };
-  return { team, invite, lines, ...clerk };
+  return { team, other, invite, lines, ...clerk };
 }
 
 const LEAD_INVITE = { emailAddress: "new@acme.test", role: "lead" };
@@ -198,56 +230,59 @@ describe("POST /api/team/invitations", () => {
   it("sends the request's Origin as the redirect URL when it's an authorized party, and none otherwise", async () => {
     const { invite, sent } = await teamWith();
 
-    await invite("user_admin", LEAD_INVITE, DASHBOARD_ORIGIN);
+    await invite("user_admin", LEAD_INVITE, { origin: DASHBOARD_ORIGIN });
     await invite(
       "user_admin",
       { ...LEAD_INVITE, emailAddress: "other@acme.test" },
-      "https://evil.test",
+      { origin: "https://evil.test" },
     );
 
     expect(sent.map((each) => each.redirectUrl)).toEqual([DASHBOARD_ORIGIN, undefined]);
+  });
+
+  it("matches the Origin to an authorized party by origin, so a party configured with a trailing slash still counts", async () => {
+    const { invite, sent } = await teamWith({
+      authorizedParties: ["https://warden.example/"],
+    });
+
+    await invite("user_admin", LEAD_INVITE, { origin: "https://warden.example" });
+    await invite(
+      "user_admin",
+      { ...LEAD_INVITE, emailAddress: "other@acme.test" },
+      { origin: "https://warden.example.evil.test" },
+    );
+
+    expect(sent.map((each) => each.redirectUrl)).toEqual(["https://warden.example", undefined]);
   });
 });
 
 describe("the hourly invitation limit", () => {
   it(`answers the next past ${INVITATIONS_PER_HOUR} in the last hour 429 with Retry-After, and sends nothing; another Team's don't count`, async () => {
-    const other = `org_${randomUUID()}`;
-    const team = `org_${randomUUID()}`;
     // Made 59 minutes ago down to 40: the oldest ages out of the hour in about a minute.
-    const earlier: Earlier[] = [
-      ...Array.from({ length: INVITATIONS_PER_HOUR }, (_, i) => ({
-        organizationId: team,
-        at: minutesAgo(59 - i),
-      })),
-      { organizationId: team, at: minutesAgo(61) },
-    ];
-    const clerk = fakeClerk({ earlier });
-    await seedTeam(withTeam, team, PEOPLE);
-    const { app } = testApp({ publicPem, withTeam, clerkOrganizations: clerk.clerk });
-    const send = async (teamId: string) => {
-      const token = await sessionToken(key, "user_admin", 60, activeOrganization(teamId));
-      return app.request("/api/team/invitations", {
-        method: "POST",
-        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-        body: JSON.stringify(LEAD_INVITE),
-      });
-    };
-
-    const limited = await send(team);
-
-    expect(limited.status).toBe(429);
-    expect(await limited.json()).toEqual({
-      error: `A Team sends at most ${INVITATIONS_PER_HOUR} invitations an hour`,
+    const { other, invite, sent, askedEnough } = await teamWith({
+      earlier: [
+        ...Array.from({ length: INVITATIONS_PER_HOUR }, (_, i) => minutesAgo(59 - i)),
+        minutesAgo(61),
+      ],
+      otherTeam: true,
     });
-    const retryAfter = Number(limited.headers.get("Retry-After"));
+
+    const limited = await invite("user_admin", LEAD_INVITE);
+
+    expect(limited).toMatchObject({
+      status: 429,
+      body: { error: `A Team sends at most ${INVITATIONS_PER_HOUR} invitations an hour` },
+    });
+    const retryAfter = Number(limited.retryAfter);
     expect(retryAfter).toBeGreaterThan(0);
     expect(retryAfter).toBeLessThanOrEqual(60);
-    expect(clerk.sent).toEqual([]);
+    expect(sent).toEqual([]);
+    // Counting stops at the limit: Clerk's list is read no further than that.
+    expect(askedEnough).toEqual([INVITATIONS_PER_HOUR]);
 
     // Another Team's Admin, with none of its own in the hour, still sends.
-    await seedTeam(withTeam, other, PEOPLE);
-    expect((await send(other)).status).toBe(201);
-    expect(clerk.sent.map((each) => each.organizationId)).toEqual([other]);
+    expect((await invite("user_admin", LEAD_INVITE, { into: other })).status).toBe(201);
+    expect(sent.map((each) => each.organizationId)).toEqual([other]);
   });
 
   it(`sends exactly one of two invitations sent at once at ${INVITATIONS_PER_HOUR - 1}`, async () => {
@@ -270,7 +305,7 @@ describe("the hourly invitation limit", () => {
 
 describe("Clerk refusing an invitation", () => {
   it("answers 409 when Clerk says the address is already invited or already in the Organization", async () => {
-    const { invite } = await teamWith(fakeClerk({ answer: async () => ({ kind: "already" }) }));
+    const { invite } = await teamWith({ fake: { answer: async () => ({ kind: "already" }) } });
 
     expect(await invite("user_admin", LEAD_INVITE)).toMatchObject({
       status: 409,
@@ -279,13 +314,13 @@ describe("Clerk refusing an invitation", () => {
   });
 
   it("answers 502 when Clerk refuses for any other reason, and logs Clerk's error", async () => {
-    const { invite, lines } = await teamWith(
-      fakeClerk({
+    const { invite, lines } = await teamWith({
+      fake: {
         answer: async () => {
           throw new Error("Clerk said no");
         },
-      }),
-    );
+      },
+    });
 
     expect(await invite("user_admin", LEAD_INVITE)).toMatchObject({
       status: 502,
@@ -295,18 +330,21 @@ describe("Clerk refusing an invitation", () => {
   });
 
   it("answers 502 when Clerk can't list the Team's invitations, and sends nothing", async () => {
-    const clerk = fakeClerk();
-    clerk.clerk.invitationsSince = async () => {
-      throw new Error("Clerk is down");
-    };
-    const { invite, sent } = await teamWith(clerk);
+    const { invite, sent } = await teamWith({
+      fake: {
+        invitationsSince: async () => {
+          throw new Error("Clerk is down");
+        },
+      },
+    });
 
     expect((await invite("user_admin", LEAD_INVITE)).status).toBe(502);
     expect(sent).toEqual([]);
   });
 
   it("answers 502 when Clerk doesn't answer in time", async () => {
-    const { invite } = await teamWith(fakeClerk({ answer: () => new Promise(() => {}) }), {
+    const { invite } = await teamWith({
+      fake: { answer: () => new Promise(() => {}) },
       clerkTimeoutMs: 50,
     });
 
@@ -318,7 +356,7 @@ describe("Members.invite", () => {
   it("answers not_admin, sending nothing, when the actor isn't an Admin under the Team's lock", async () => {
     const team = `org_${randomUUID()}`;
     await seedTeam(withTeam, team, PEOPLE);
-    const clerk = fakeClerk();
+    const clerk = fakeClerk({});
     const members = createMembers({
       withTeam,
       clerkOrganizations: clerk.clerk,

@@ -18,7 +18,6 @@ import {
   type FindingsBody,
   type HealthBody,
   type HistoryBody,
-  type InvitationBody,
   type MeBody,
   type MembersBody,
   type OverviewBody,
@@ -140,6 +139,23 @@ const ROLE_TOO_LOW = "Your Role can't do this";
 
 function memberBody(member: TeamMemberRow): TeamMember {
   return { userId: member.userId, role: member.role, joinedAt: member.joinedAt.toISOString() };
+}
+
+/**
+ * The request's Origin, as a URL's origin, when it's the origin of one of `parties` (compared as origins, so a party
+ * configured with a trailing slash still counts); otherwise undefined.
+ */
+function authorizedOrigin(origin: string | undefined, parties: string[]): string | undefined {
+  const asked = originOf(origin);
+  if (asked === undefined) return undefined;
+  return parties.some((party) => originOf(party) === asked) ? asked : undefined;
+}
+
+/** `url`'s origin, or undefined for something that isn't a URL with one (`null` included). */
+function originOf(url: string | undefined): string | undefined {
+  if (url === undefined || !URL.canParse(url)) return undefined;
+  const { origin } = new URL(url);
+  return origin === "null" ? undefined : origin;
 }
 
 export function createApp(deps: AppDeps, mount?: MountRoutes): Hono<AppEnv> {
@@ -313,19 +329,17 @@ export function createApp(deps: AppDeps, mount?: MountRoutes): Hono<AppEnv> {
     if (!parsed.success) return c.json({ error: refusedBody(parsed.error) }, 400);
 
     const team = c.get("team");
-    const origin = c.req.header("Origin");
+    const redirectUrl = authorizedOrigin(c.req.header("Origin"), deps.authorizedParties);
     const result = await deps.members.invite({
       team,
       emailAddress: parsed.data.emailAddress,
       role: parsed.data.role,
       actorId: c.get("session").userId,
-      ...(origin !== undefined && deps.authorizedParties.includes(origin)
-        ? { redirectUrl: origin }
-        : {}),
+      ...(redirectUrl === undefined ? {} : { redirectUrl }),
     });
     switch (result.kind) {
       case "invited":
-        return c.json(result.invitation satisfies InvitationBody, 201);
+        return c.json(result.invitation, 201);
       case "rate_limited":
         c.header("Retry-After", String(result.retryAfterSeconds));
         return c.json(

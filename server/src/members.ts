@@ -5,8 +5,7 @@
 // gives Roles; a Warden Admin is Clerk's org:admin and nobody else is, kept in step through the Clerk seam, and a Team
 // always keeps one Admin (threat A8).
 import { sql, type Transaction } from "kysely";
-import { Role as RoleSchema } from "@warden/contracts";
-import type { Role } from "@warden/contracts";
+import { Role, type InvitationBody } from "@warden/contracts";
 import type { Logger } from "./log.ts";
 import type { Database, RoleChange } from "./schema.ts";
 import type { WithTeam } from "./with-team.ts";
@@ -30,7 +29,7 @@ export type ClerkAnswer = "set" | "not_a_member";
 export type InvitationMetadata = { wardenRole: Role; invitedBy: string };
 
 /** One invitation, as Warden asks Clerk's Backend API to send it. */
-export type InvitationRequest = {
+export type ClerkInvitationRequest = {
   organizationId: string;
   emailAddress: string;
   role: ClerkRole;
@@ -50,9 +49,12 @@ export type ClerkInvited = { kind: "invited"; id: string } | { kind: "already" }
 export type ClerkOrganizations = {
   setMembershipRole(change: MembershipRoleChange): Promise<ClerkAnswer>;
   /** Sends one invitation; Clerk emails it. */
-  invite(request: InvitationRequest): Promise<ClerkInvited>;
-  /** When each of the Organization's invitations made at or after `since` was made, whatever its status now. */
-  invitationsSince(organizationId: string, since: Date): Promise<Date[]>;
+  invite(request: ClerkInvitationRequest): Promise<ClerkInvited>;
+  /**
+   * When each of the Organization's invitations made at or after `since` was made, whatever its status now. It stops
+   * once it has found `enough`, so it answers at most that many, which needn't be the newest.
+   */
+  invitationsSince(organizationId: string, since: Date, enough: number): Promise<Date[]>;
   /**
    * The `publicMetadata` of this person's membership in this Organization, as Clerk holds it (an accepted invitation's
    * lands there), or null when Clerk has no such membership. Read as it is: the members module checks it.
@@ -93,8 +95,8 @@ export type Opened =
   /** The Team has no row yet, and this person isn't the one who may create it. Nothing was written. */
   | { kind: "team_not_created" }
   /**
-   * Their first visit to an existing Team, and Clerk couldn't be read for the Role they were invited with. Nothing was
-   * written, so the next visit still applies it.
+   * Their first visit to an existing Team, and Clerk couldn't be read for the Role they were invited with, or wouldn't
+   * make an invited Admin its org:admin. Nothing was written, so the next visit still applies it.
    */
   | { kind: "clerk_unreachable" };
 
@@ -110,7 +112,7 @@ export type InviteRequest = {
 
 export type Invited =
   /** Clerk sent it. */
-  | { kind: "invited"; invitation: { id: string; emailAddress: string; role: Role } }
+  | { kind: "invited"; invitation: InvitationBody }
   /** The Team sent INVITATIONS_PER_HOUR in the last hour; the oldest of them leaves the hour in `retryAfterSeconds`. */
   | { kind: "rate_limited"; retryAfterSeconds: number }
   /** Clerk says the address is already invited, or already in the Organization. */
@@ -186,22 +188,35 @@ export function createMembers({
     }
   }
 
-  const setClerkRole = (change: MembershipRoleChange) =>
-    askClerk(clerkOrganizations.setMembershipRole(change));
+  /** Clerk's answer to `call`, or a ClerkRefused throw that rolls back the transaction it's asked from. */
+  async function askClerkOrRollBack<T>(call: Promise<T>): Promise<T> {
+    try {
+      return await askClerk(call);
+    } catch (error) {
+      throw new ClerkRefused(error);
+    }
+  }
 
   /**
-   * The Role a person's first visit joins them with, and whose hand the history row names: the Role their invitation
-   * carried, from their membership's metadata in this Team only, by its inviter. With none, they join as a Member by
-   * their own hand, as anyone did before invitations; a `wardenRole` that isn't a Role is logged too.
+   * The Role a person's first visit to an existing Team joins them with, and whose hand the history row names: the Role
+   * their invitation carried, from their membership's metadata in this Team only, by its inviter. It applies only on a
+   * genuine first visit (no Role history in the Team yet, as the metadata stays on the membership for good), and a Lead
+   * or Admin Role only while its inviter is still an Admin of the Team. Otherwise they join as a Member by their own
+   * hand, as anyone did before invitations; a Role that isn't applied is logged.
    */
-  function invitedJoin(
+  async function invitedJoin(
+    tx: Transaction<Database>,
     visitor: Visitor,
-    metadata: Record<string, unknown> | null,
-  ): { role: Role; actorId: string } {
+  ): Promise<{ role: Role; actorId: string }> {
     const asMember = { role: "member" as const, actorId: visitor.userId };
+    if (await hasRoleHistory(tx, visitor.userId)) return asMember;
+
+    const metadata = await askClerkOrRollBack(
+      clerkOrganizations.invitedRole(visitor.team, visitor.userId),
+    );
     const wardenRole = metadata?.wardenRole;
     if (wardenRole === undefined) return asMember;
-    const role = RoleSchema.safeParse(wardenRole);
+    const role = Role.safeParse(wardenRole);
     if (!role.success) {
       logger.warn("an invitation's wardenRole isn't a Role; joining as a Member", {
         team: visitor.team,
@@ -210,54 +225,71 @@ export function createMembers({
       });
       return asMember;
     }
+
     const invitedBy = metadata?.invitedBy;
-    return {
-      role: role.data,
-      actorId:
-        typeof invitedBy === "string" && invitedBy.trim() !== "" ? invitedBy : visitor.userId,
-    };
+    if (typeof invitedBy === "string" && (await roleOf(tx, invitedBy)) === "admin") {
+      return { role: role.data, actorId: invitedBy };
+    }
+    if (role.data !== "member") {
+      logger.warn("an invitation's inviter isn't an Admin of the Team now; joining as a Member", {
+        team: visitor.team,
+        userId: visitor.userId,
+        wardenRole,
+        invitedBy,
+      });
+    }
+    return asMember;
   }
 
   return {
     open: async (visitor) => {
-      const opened = await withTeam(
-        visitor.team,
-        async (tx): Promise<Opened & { joined?: boolean }> => {
-          const known = await roleOf(tx, visitor.userId);
-          if (known !== undefined) return { kind: "in_team", role: known };
+      let opened: Opened & { joined?: boolean };
+      try {
+        opened = await withTeam(
+          visitor.team,
+          async (tx): Promise<Opened & { joined?: boolean }> => {
+            const known = await roleOf(tx, visitor.userId);
+            if (known !== undefined) return { kind: "in_team", role: known };
 
-          // First use, by this person or of this Team: one at a time per Team, so two first visits at once give one
-          // Team and one history row. Read again under the lock, as the other visit may have just written it.
-          await lockTeam(tx, visitor.team);
-          const role = await roleOf(tx, visitor.userId);
-          if (role !== undefined) return { kind: "in_team", role };
+            // First use, by this person or of this Team: one at a time per Team, so two first visits at once give one
+            // Team and one history row. Read again under the lock, as the other visit may have just written it.
+            await lockTeam(tx, visitor.team);
+            const role = await roleOf(tx, visitor.userId);
+            if (role !== undefined) return { kind: "in_team", role };
 
-          const team = await tx.selectFrom("teams").select("id").executeTakeFirst();
-          if (team === undefined) {
-            if (visitor.clerkRole !== CLERK_ADMIN) return { kind: "team_not_created" };
-            await tx.insertInto("teams").values({ id: visitor.team }).execute();
-            await join(tx, visitor, "admin", "created_team", visitor.userId);
-            return { kind: "in_team", role: "admin" };
-          }
-          // Their Clerk role doesn't raise this: a Warden Role above Member comes with an Admin's invitation (in its
-          // metadata, which only Clerk's Backend API sets), or is given in Warden. Clerk not answering writes nothing,
-          // so the invited Role isn't lost by joining them as a Member.
-          let metadata: Record<string, unknown> | null;
-          try {
-            metadata = await askClerk(clerkOrganizations.invitedRole(visitor.team, visitor.userId));
-          } catch (error) {
-            logger.error("couldn't read a joining person's invitation from Clerk", {
-              team: visitor.team,
-              userId: visitor.userId,
-              error,
-            });
-            return { kind: "clerk_unreachable" };
-          }
-          const { role: joinedAs, actorId } = invitedJoin(visitor, metadata);
-          await join(tx, visitor, joinedAs, "joined", actorId);
-          return { kind: "in_team", role: joinedAs, joined: true };
-        },
-      );
+            const team = await tx.selectFrom("teams").select("id").executeTakeFirst();
+            if (team === undefined) {
+              if (visitor.clerkRole !== CLERK_ADMIN) return { kind: "team_not_created" };
+              await tx.insertInto("teams").values({ id: visitor.team }).execute();
+              await join(tx, visitor, "admin", "created_team", visitor.userId);
+              return { kind: "in_team", role: "admin" };
+            }
+            // Their Clerk role doesn't raise this: a Warden Role above Member comes with an Admin's invitation (in its
+            // metadata, which only Clerk's Backend API sets), or is given in Warden. Clerk not answering rolls this
+            // back, so the invited Role isn't lost by joining them as a Member.
+            const { role: joinedAs, actorId } = await invitedJoin(tx, visitor);
+            await join(tx, visitor, joinedAs, "joined", actorId);
+            // A Warden Admin is Clerk's org:admin (ADR 0008). Raised before the commit, as changeRole does: when Clerk
+            // won't, nothing is written.
+            if (joinedAs === "admin" && visitor.clerkRole !== CLERK_ADMIN) {
+              await syncClerk({
+                organizationId: visitor.team,
+                userId: visitor.userId,
+                role: clerkRoleOf("admin"),
+              });
+            }
+            return { kind: "in_team", role: joinedAs, joined: true };
+          },
+        );
+      } catch (error) {
+        if (!(error instanceof ClerkRefused)) throw error;
+        logger.error("couldn't settle a joining person's Role with Clerk; nothing was written", {
+          team: visitor.team,
+          userId: visitor.userId,
+          error: error.cause,
+        });
+        return { kind: "clerk_unreachable" };
+      }
       if (opened.kind !== "in_team") return opened;
 
       // Clerk's org:admin is a Warden Admin and nobody else (ADR 0008): someone Clerk calls org:admin who joins as a
@@ -269,7 +301,7 @@ export function createMembers({
           role: "org:member",
         } as const;
         try {
-          if ((await setClerkRole(change)) === "not_a_member")
+          if ((await askClerk(clerkOrganizations.setMembershipRole(change))) === "not_a_member")
             logger.warn("Clerk has no membership for a person joining their Team", change);
         } catch (error) {
           logger.error("couldn't set a joining person's Clerk role to org:member", {
@@ -315,7 +347,7 @@ export function createMembers({
           // requireRole read the actor's Role before the lock; a change that committed since may have taken it.
           if ((await memberRow(tx, actorId))?.role !== "admin") return { kind: "not_admin" };
 
-          const clerkRole: ClerkRole = role === "admin" ? "org:admin" : "org:member";
+          const clerkRole = clerkRoleOf(role);
           if (row.role === role) {
             // Nothing to write, but Clerk is told again: a retry heals Clerk and Warden disagreeing (A8's leftover).
             await syncClerk({ organizationId: team, userId, role: clerkRole });
@@ -362,17 +394,19 @@ export function createMembers({
           // requireRole read the actor's Role before the lock; a change that committed since may have taken it.
           if ((await roleOf(tx, actorId)) !== "admin") return { kind: "not_admin" };
 
+          // Counting stops at the limit, so a Team with a long invitation history isn't read in full under the lock.
           const now = Date.now();
-          let sent: Date[];
-          try {
-            sent = await askClerk(
-              clerkOrganizations.invitationsSince(team, new Date(now - HOUR_MS)),
-            );
-          } catch (error) {
-            throw new ClerkRefused(error);
-          }
+          const sent = await askClerkOrRollBack(
+            clerkOrganizations.invitationsSince(
+              team,
+              new Date(now - HOUR_MS),
+              INVITATIONS_PER_HOUR,
+            ),
+          );
           if (sent.length >= INVITATIONS_PER_HOUR) {
-            // The hour frees a place when the oldest invitation that keeps the Team at the limit leaves it.
+            // The hour frees a place when the oldest invitation that keeps the Team at the limit leaves it. Warden
+            // sends at most the limit, so those found are the hour's; more, sent outside Warden, can make this early,
+            // and the retry is then refused again with a later time.
             const times = sent.map((d) => d.getTime()).sort((a, b) => a - b);
             const freesAt = times[times.length - INVITATIONS_PER_HOUR]! + HOUR_MS;
             return {
@@ -381,21 +415,16 @@ export function createMembers({
             };
           }
 
-          let answer: ClerkInvited;
-          try {
-            answer = await askClerk(
-              clerkOrganizations.invite({
-                organizationId: team,
-                emailAddress,
-                role: role === "admin" ? "org:admin" : "org:member",
-                inviterUserId: actorId,
-                publicMetadata: { wardenRole: role, invitedBy: actorId },
-                ...(redirectUrl === undefined ? {} : { redirectUrl }),
-              }),
-            );
-          } catch (error) {
-            throw new ClerkRefused(error);
-          }
+          const answer = await askClerkOrRollBack(
+            clerkOrganizations.invite({
+              organizationId: team,
+              emailAddress,
+              role: clerkRoleOf(role),
+              inviterUserId: actorId,
+              publicMetadata: { wardenRole: role, invitedBy: actorId },
+              ...(redirectUrl === undefined ? {} : { redirectUrl }),
+            }),
+          );
           if (answer.kind === "already") return { kind: "already" };
           return { kind: "invited", invitation: { id: answer.id, emailAddress, role } };
         });
@@ -412,18 +441,29 @@ export function createMembers({
    * change to `org:admin` can't.
    */
   async function syncClerk(change: MembershipRoleChange) {
-    let answer: ClerkAnswer;
-    try {
-      answer = await setClerkRole(change);
-    } catch (error) {
-      throw new ClerkRefused(error);
-    }
+    const answer = await askClerkOrRollBack(clerkOrganizations.setMembershipRole(change));
     if (answer === "set") return;
     if (change.role === "org:admin") {
       throw new ClerkRefused(new Error("Clerk has no membership to make org:admin"));
     }
     logger.warn("Clerk has no membership for this person; Warden's Role change is kept", change);
   }
+}
+
+/** A Role's Clerk role: an Admin is Clerk's org:admin, and nobody else is (ADR 0008). */
+function clerkRoleOf(role: Role): ClerkRole {
+  return role === "admin" ? "org:admin" : "org:member";
+}
+
+/** Whether this person has had a Role in the Team before (the history outlives a removed row). */
+async function hasRoleHistory(tx: Transaction<Database>, userId: string): Promise<boolean> {
+  const row = await tx
+    .selectFrom("role_history")
+    .select("id")
+    .where("user_id", "=", userId)
+    .limit(1)
+    .executeTakeFirst();
+  return row !== undefined;
 }
 
 /** Holds the Team's members lock until the transaction ends. */

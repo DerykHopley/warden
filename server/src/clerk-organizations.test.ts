@@ -1,7 +1,7 @@
 import { ClerkAPIResponseError } from "@clerk/backend/errors";
 import { describe, expect, it } from "vitest";
 import { clerkOrganizations, type OrganizationApi } from "./clerk-organizations.ts";
-import type { InvitationRequest } from "./members.ts";
+import type { ClerkInvitationRequest } from "./members.ts";
 
 const change = { organizationId: "org_1", userId: "user_1", role: "org:member" } as const;
 
@@ -60,7 +60,7 @@ describe("clerkOrganizations", () => {
 });
 
 describe("clerkOrganizations' invite", () => {
-  const request: InvitationRequest = {
+  const request: ClerkInvitationRequest = {
     organizationId: "org_1",
     emailAddress: "new@acme.test",
     role: "org:member",
@@ -116,7 +116,7 @@ describe("clerkOrganizations' invitationsSince", () => {
   const since = new Date("2026-11-30T12:00:00Z");
   const at = (iso: string) => ({ createdAt: Date.parse(iso) });
 
-  it("asks for every status, and answers when each invitation since then was made, newest first as Clerk lists them", async () => {
+  it("asks for every status, and answers when each invitation since then was made", async () => {
     const asked: unknown[] = [];
     const seam = clerkOrganizations(
       api({
@@ -134,14 +134,14 @@ describe("clerkOrganizations' invitationsSince", () => {
       }),
     );
 
-    expect(await seam.invitationsSince("org_1", since)).toEqual([
+    expect(await seam.invitationsSince("org_1", since, 20)).toEqual([
       new Date("2026-11-30T12:40:00Z"),
       new Date("2026-11-30T12:00:00Z"),
     ]);
-    expect(asked).toEqual([{ organizationId: "org_1", limit: 100, offset: 0 }]);
+    expect(asked).toEqual([{ organizationId: "org_1", limit: 500, offset: 0 }]);
   });
 
-  it("reads the next page while a full page is all since then, and stops at the first older one", async () => {
+  it("finds each one since then wherever Clerk lists it, oldest first here, reading every page", async () => {
     const offsets: number[] = [];
     const seam = clerkOrganizations(
       api({
@@ -149,15 +149,40 @@ describe("clerkOrganizations' invitationsSince", () => {
           offsets.push(offset);
           const data =
             offset === 0
-              ? Array.from({ length: 100 }, () => at("2026-11-30T12:30:00Z"))
-              : [at("2026-11-30T12:10:00Z"), at("2026-11-30T11:00:00Z")];
-          return { data, totalCount: 102 };
+              ? Array.from({ length: 500 }, () => at("2026-11-30T09:00:00Z"))
+              : [
+                  at("2026-11-30T11:00:00Z"),
+                  at("2026-11-30T12:10:00Z"),
+                  at("2026-11-30T12:30:00Z"),
+                ];
+          return { data, totalCount: 503 };
         },
       }),
     );
 
-    expect(await seam.invitationsSince("org_1", since)).toHaveLength(101);
-    expect(offsets).toEqual([0, 100]);
+    expect(await seam.invitationsSince("org_1", since, 20)).toEqual([
+      new Date("2026-11-30T12:10:00Z"),
+      new Date("2026-11-30T12:30:00Z"),
+    ]);
+    expect(offsets).toEqual([0, 500]);
+  });
+
+  it("stops reading once it has found `enough`, however many pages are left", async () => {
+    const offsets: number[] = [];
+    const seam = clerkOrganizations(
+      api({
+        getOrganizationInvitationList: async ({ offset = 0 }) => {
+          offsets.push(offset);
+          return {
+            data: Array.from({ length: 500 }, () => at("2026-11-30T12:30:00Z")),
+            totalCount: 5000,
+          };
+        },
+      }),
+    );
+
+    expect(await seam.invitationsSince("org_1", since, 20)).toHaveLength(20);
+    expect(offsets).toEqual([0]);
   });
 });
 
