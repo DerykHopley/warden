@@ -368,13 +368,13 @@ button[aria-busy="true"],
   margin-top: 8px;
 }
 
-.laptop-link p {
+.laptop-link p.muted {
   margin: 0 0 8px;
   font-size: 0.875rem;
 }
 
-/* The links read's Retry, above the People table it doesn't hide. */
-.links-retry {
+/* A refused links read's words, and Retry when it has one, above the People table it doesn't hide. */
+.links-refused {
   margin-bottom: 16px;
 }
 

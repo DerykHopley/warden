@@ -80,15 +80,29 @@ const CLEAR_MESSAGES = {
 
 // Said in the page notice: the header asks for the Role again, and the markers go when it's no longer Admin.
 const NOT_ADMIN_CLEARS = "Only an Admin clears laptop links.";
+const NOT_ADMIN_LINKS = "Only an Admin sees laptop links.";
 
-// Said above the table, with Retry: the table itself still shows.
-const LINKS_FAILED = "Couldn't load the laptop links.";
+/** The links read's own refusals worth a Retry, said above the table, which still shows. */
+const LINKS_RETRYABLE = {
+  "not-answering": "Couldn't load the laptop links.",
+  "clerk-unreachable": "Clerk couldn't be reached, so the laptop links weren't listed.",
+};
+
+/** The links read's answers that say nothing above the table: the links, a session that ended, or not an Admin. */
+const LINKS_QUIET: ReadonlySet<string> = new Set<PseudonymLinksResult["kind"]>([
+  "links",
+  "session-ended",
+  "not-admin",
+]);
 
 /** A Lead's or a Member's page never asks for the links: it holds none. */
 const NO_LINKS: PseudonymLinksResult = { kind: "links", links: [] };
 
-/** One person's link clear in flight, or the line its last clear left. */
-type LinkRowState = { busy?: boolean; message?: string };
+/**
+ * One person's link clear in flight, or the line its last clear left. A 404's line (`noLink`) shows while the links
+ * don't list the person; any other, while they do, under Clear link.
+ */
+type LinkRowState = { busy?: boolean; message?: string; noLink?: boolean };
 
 /** The answers every People call can get, which each acts on alike (`sayShared`). */
 type SharedRefusal =
@@ -148,19 +162,29 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
   );
   const links = useWardenCall<PseudonymLinksResult>(listLinks, onSessionEnded);
   const [linkRows, setLinkRows] = useState<Record<string, LinkRowState>>({});
+  // Each person whose link was cleared here, left out of every links answer: a read Clerk answered before the clear
+  // still lists them, and its answer can land after.
+  const [cleared, setCleared] = useState<ReadonlySet<string>>(() => new Set());
+  // The rows' lines and the cleared people belong to the Team and Role the links were read for: a new read starts clean.
+  const [linksReadBy, setLinksReadBy] = useState(() => listLinks);
+  if (linksReadBy !== listLinks) {
+    setLinksReadBy(() => listLinks);
+    setLinkRows({});
+    setCleared(new Set());
+  }
   // State lags a render behind a quick second press; the ref doesn't, so that press sends nothing.
   const clearing = useRef(new Set<string>());
+
+  // A demoted Admin's links read is refused as the invitations read is: the Role is asked for again, so the markers go
+  // with it, and the page notice says why until a write says something else.
+  useEffect(() => {
+    if (links.result !== "loading" && links.result.kind === "not-admin") refreshMe();
+  }, [links.result, refreshMe]);
 
   const setRow = (userId: string, state: RowState) =>
     setRows((all) => ({ ...all, [userId]: state }));
   const setLinkRow = (userId: string, state: LinkRowState) =>
     setLinkRows((all) => ({ ...all, [userId]: state }));
-  const dropLink = (userId: string) =>
-    links.setResult((old) =>
-      old !== "loading" && old.kind === "links"
-        ? { ...old, links: old.links.filter((l) => l.userId !== userId) }
-        : old,
-    );
 
   async function clearLink(userId: string) {
     if (clearing.current.has(userId)) return;
@@ -179,12 +203,17 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
     switch (result.kind) {
       case "cleared":
         setLinkRow(userId, {});
-        dropLink(userId);
+        setCleared((all) => new Set(all).add(userId));
         return;
       case "no-link":
-        // Someone else cleared it first: its marker goes, and the links are read again.
-        setLinkRow(userId, { message: CLEAR_MESSAGES["no-link"] });
-        dropLink(userId);
+        // Someone else cleared it first: its marker goes, and the links are read again (a read asked before is
+        // dropped). The person may have linked again since, so they aren't kept out of that read as a clear's are.
+        setLinkRow(userId, { message: CLEAR_MESSAGES["no-link"], noLink: true });
+        links.setResult((old) =>
+          old !== "loading" && old.kind === "links"
+            ? { ...old, links: old.links.filter((l) => l.userId !== userId) }
+            : old,
+        );
         links.refresh();
         return;
       default:
@@ -237,16 +266,14 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
 
   const members =
     list.result !== "loading" && list.result.kind === "members" ? list.result.members : null;
+  const pageNotice =
+    notice ??
+    (links.result !== "loading" && links.result.kind === "not-admin" ? NOT_ADMIN_LINKS : null);
   const linkedAt = new Map(
     links.result !== "loading" && links.result.kind === "links"
-      ? links.result.links.map((l) => [l.userId, l.linkedAt])
+      ? links.result.links.filter((l) => !cleared.has(l.userId)).map((l) => [l.userId, l.linkedAt])
       : [],
   );
-  // A failed read keeps the table: only the markers are missing. A session that ended ends; a demoted Admin's Role is
-  // asked for again by the invitations read, and the markers go with it.
-  const linksFailed =
-    links.result !== "loading" &&
-    !["links", "session-ended", "not-admin"].includes(links.result.kind);
 
   return (
     <>
@@ -260,25 +287,30 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
           setNotice={setNotice}
         />
       )}
-      {notice !== null && (
+      {pageNotice !== null && (
         <p className="notice" role="alert">
-          {notice}
+          {pageNotice}
         </p>
       )}
       {list.result === "loading" && <p className="muted">Loading the Team's people…</p>}
       {list.result !== "loading" && <CallRefused result={list.result} onRetry={list.retry} />}
       {list.result !== "loading" && <TeamRefused result={list.result} />}
       {members?.length === 0 && <p className="muted">No one in this Team has opened Warden yet.</p>}
-      {members !== null && members.length > 0 && linksFailed && (
-        <>
-          <p className="notice" role="alert">
-            {LINKS_FAILED}
-          </p>
-          <button type="button" className="primary links-retry" onClick={links.retry}>
-            Retry
-          </button>
-        </>
-      )}
+      {/* A refused links read keeps the table: only the markers are missing. */}
+      {members !== null &&
+        members.length > 0 &&
+        links.result !== "loading" &&
+        !LINKS_QUIET.has(links.result.kind) && (
+          <div className="links-refused">
+            <CallRefused
+              result={links.result}
+              onRetry={links.retry}
+              retryable={LINKS_RETRYABLE}
+              retryName="Retry loading the laptop links"
+            />
+            <TeamRefused result={links.result} />
+          </div>
+        )}
       {members !== null && members.length > 0 && (
         <table
           className={me.role === "admin" ? "people with-picker" : "people"}
@@ -641,7 +673,7 @@ function PersonRow(props: {
   state: RowState;
   picker: boolean;
   onChange: (role: Role) => void;
-  /** When the person linked a laptop, on an Admin's page; undefined when unlinked, or for anyone else. */
+  /** When the person linked a laptop, on an Admin's page (`picker`); undefined when unlinked, or for anyone else. */
   linkedAt: string | undefined;
   linkState: LinkRowState;
   onClear: () => void;
@@ -649,6 +681,11 @@ function PersonRow(props: {
   const { member, clerkUser, state, linkState } = props;
   const name = personName(member.userId, clerkUser);
   const busy = state.pending !== undefined;
+  const linkLine = (
+    <p className="row-message" role="alert">
+      {linkState.message}
+    </p>
+  );
 
   return (
     <tr>
@@ -674,13 +711,11 @@ function PersonRow(props: {
             >
               Clear link
             </button>
+            {linkState.message !== undefined && !linkState.noLink && linkLine}
           </div>
         )}
-        {linkState.message !== undefined && (
-          <p className="row-message" role="alert">
-            {linkState.message}
-          </p>
-        )}
+        {/* A 404's line stays once the marker goes, until a fresh read lists the person again. */}
+        {props.picker && props.linkedAt === undefined && linkState.noLink && linkLine}
       </td>
       <td className="role-cell">
         {props.picker ? (

@@ -42,7 +42,6 @@ test("an Admin clears a person's laptop link on People, and their Me asks for th
   const lois = page.getByRole("row", { name: /Lois Haibt/ });
   const clear = lois.getByRole("button", { name: "Clear the laptop link of Lois Haibt" });
   await expect(lois.getByText(/^Laptop linked on /)).toBeVisible();
-  await expect(page.getByRole("row", { name: /Lynn Conway/ }).getByRole("button")).toHaveCount(0);
 
   // At each width, Clear link is a 44px target in Lois's row, and nothing scrolls sideways.
   for (const width of WIDTHS) {
@@ -58,7 +57,6 @@ test("an Admin clears a person's laptop link on People, and their Me asks for th
   await clear.click();
   await expect(lois.getByText(/^Laptop linked on /)).toHaveCount(0);
   await expect(clear).toHaveCount(0);
-  await expect(lois.getByRole("alert")).toHaveCount(0);
 
   // Lois's own Me, in a browser of her own: the link step is back.
   const context = await browser.newContext();

@@ -53,20 +53,26 @@ export function useWardenCall<T extends { kind: string }>(
 export function CallRefused(props: {
   result: { kind: string; retryAfter?: number | null };
   onRetry: () => void;
-  /** The call's own answers worth a Retry, each with the words said for it. */
+  /** The call's own answers worth a Retry, each with the words said for it: "not-answering" here replaces the page's. */
   retryable?: Partial<Record<string, string>>;
+  /** Retry's accessible name, where another Retry on the page would share "Retry". */
+  retryName?: string;
 }) {
   const retryWords =
-    props.result.kind === "not-answering"
-      ? "Warden's server isn't answering"
-      : props.retryable?.[props.result.kind];
+    props.retryable?.[props.result.kind] ??
+    (props.result.kind === "not-answering" ? "Warden's server isn't answering" : undefined);
   if (retryWords !== undefined) {
     return (
       <>
         <p className="notice" role="alert">
           {retryWords}
         </p>
-        <button type="button" className="primary" onClick={props.onRetry}>
+        <button
+          type="button"
+          className="primary"
+          aria-label={props.retryName}
+          onClick={props.onRetry}
+        >
           Retry
         </button>
       </>
