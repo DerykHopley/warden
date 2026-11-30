@@ -182,16 +182,27 @@ export const SOPHIE: Person = {
 };
 
 /**
+ * Hazel's second Member, whom the global setup never opens Warden as: her first visit, her link and her first-day
+ * section are e2e/me.spec.ts's alone (People spec #561, stories 5 to 7).
+ */
+export const MAE: Person = {
+  userId: "user_e2e_mae",
+  firstName: "Mae",
+  lastName: "Jemison",
+  email: "mae@hazel.test",
+};
+
+/**
  * An eighth Team for the Guard spec's story 9 (e2e/agent-session.spec.ts): the global setup issues it a hook token
  * (`E2E_HAZEL_HOOK_TOKEN`) at the Content tier, and points its Judge at its own model, a fake OpenAI-compatible server
  * on 127.0.0.1 that the global setup runs, so a session sent through the hook is judged with no OpenRouter key. Its
- * Judge's Findings are its own, so no other spec's counts move.
+ * Judge's Findings are its own, so no other spec's counts move. Mae's first visit is the Me page's (e2e/me.spec.ts).
  */
 export const HAZEL = {
   id: "org_e2e_hazel",
   name: "Hazel",
   admin: RADIA,
-  people: [RADIA, SOPHIE],
+  people: [RADIA, SOPHIE, MAE],
 };
 
 export const IRENE: Person = {
@@ -246,6 +257,13 @@ export function hazelHookToken(): string {
   if (!token)
     throw new Error("E2E_HAZEL_HOOK_TOKEN is unset: run the browser tests with `pnpm e2e`");
   return token;
+}
+
+/** The run's throwaway database, from the environment the global setup left for the test workers. */
+export function e2eDatabase(): { host: string; port: number; database: string } {
+  const database = process.env.E2E_DATABASE;
+  if (!database) throw new Error("E2E_DATABASE is unset: run the browser tests with `pnpm e2e`");
+  return JSON.parse(database) as { host: string; port: number; database: string };
 }
 
 /** The hook tokens the global setup issued Ginkgo, from the environment it left for the test workers. */

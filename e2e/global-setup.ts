@@ -5,7 +5,9 @@
 // and it and its Scan Jobs reach GitHub only through the fake (`fake-github.ts`, installed by `fake-github-preload.ts`),
 // which logs each of the server's calls to a file in a temporary folder (`E2E_FAKE_GITHUB_LOG`, handed to the server
 // and the test workers; a Scan Job doesn't get it, so the fake refuses its writes). Acme, Bluebird, Cedar, Dahlia, Elm
-// and Fir are opened through the API as their Admins would (each Team's Member joins too); Cedar gets two Repo Assets
+// and Fir are opened through the API as their Admins would (each Team's Member joins too); everyone opened here has
+// their first day read as well, so a test lands by Role, not on Me (spec #561, story 6), and Hazel's Mae is never
+// opened, for Me's own test; Cedar gets two Repo Assets
 // and a stale Guard Scan of them (`seedCedarRepos`); Dahlia gets one Repo Asset, a write grant and an Open Finding for
 // story 6's Fix PR (`seedDahliaFixPr`); Fir gets one Repo Asset and a Guard Scan of it with an Open Finding under
 // 1.3.3 for the Control card (`seedFirControl`); Ginkgo gets two hook tokens, issued 50 and 25 hours before the run
@@ -462,16 +464,20 @@ export default async function globalSetup() {
     });
 
     // Opening Warden as each Team's Admin creates the Team; Grace's first visit joins Acme as a Member, and Margaret's
-    // joins Bluebird as one.
+    // joins Bluebird as one. Each then reads the Me page's first day, as their first visit's Me page would, so their
+    // tests land by Role: only a person never opened here makes a first visit (e2e/me.spec.ts).
     const open = async (person: Person, team: Team, role: "admin" | "member") => {
       if (!teams.includes(team)) {
         throw new Error(`${team.name} isn't in teams: add it, so the Clerk fake lists its people`);
       }
       const token = await sessionToken(privateKey, origin, person, team, role);
-      const res = await fetch(`${origin}/api/me`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (!res.ok) throw new Error(`opening ${team.name} as ${person.userId}: ${res.status}`);
+      for (const path of ["/api/me", "/api/me/first-day"]) {
+        const res = await fetch(`${origin}${path}`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (!res.ok)
+          throw new Error(`opening ${team.name} as ${person.userId}: ${path} ${res.status}`);
+      }
     };
     await open(ACME.admin, ACME, "admin");
     await open(GRACE, ACME, "member");
@@ -519,6 +525,12 @@ export default async function globalSetup() {
     process.env.E2E_SIGNING_JWK = JSON.stringify(await exportJWK(privateKey));
     process.env.E2E_HOOK_TOKENS = JSON.stringify(hookTokens);
     process.env.E2E_HAZEL_HOOK_TOKEN = hazelToken;
+    // For e2e/me.spec.ts, which reads the pseudonym the hook stored, as warden_app inside withTeam.
+    process.env.E2E_DATABASE = JSON.stringify({
+      host: connection.host,
+      port: connection.port,
+      database: database.name,
+    });
   } catch (error) {
     await teardown();
     throw error;

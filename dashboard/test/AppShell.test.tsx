@@ -19,14 +19,20 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 const header = () => within(screen.getByRole("banner"));
-const me = (team: string | null, role: string | null) =>
+const me = (team: string | null, role: string | null, firstVisit = false) =>
   json(200, {
     userId: "user_1",
     team,
     role,
     level: team === null ? null : "quick",
-    firstVisit: false,
+    firstVisit,
   });
+
+/** The Me page's reads (People spec #561): the first day, not hidden, and no link yet. */
+const meReads = {
+  firstDay: () => json(200, { dismissed: false, privacyTier: "details" }),
+  pseudonymLink: () => json(200, { link: null }),
+};
 
 const overview = (team = "org_a") =>
   json(200, {
@@ -68,6 +74,7 @@ describe("the landing page by Role", () => {
       ["Products", "/products"],
       ["People", "/people"],
       ["Setup", "/setup"],
+      ["Me", "/me"],
     ]);
     expect(header().getByRole("link", { name: "Findings" })).toHaveAttribute(
       "aria-current",
@@ -98,6 +105,7 @@ describe("the landing page by Role", () => {
         ["Products", "/products"],
         ["People", "/people"],
         ["Setup", "/setup"],
+        ["Me", "/me"],
       ]);
       expect(header().getByRole("link", { name: "Overview" })).toHaveAttribute(
         "aria-current",
@@ -195,6 +203,95 @@ describe("the landing page by Role", () => {
     await userEvent.click(screen.getByRole("button", { name: "Ask Warden" }));
     const panel = within(screen.getByRole("complementary", { name: "Ask Warden" }));
     expect(panel.getByText(/^Talking about:/)).toHaveTextContent(/^Talking about: view: Products$/);
+  });
+});
+
+describe("a person's first visit to a Team (People spec #561, story 6)", () => {
+  it.each(["member", "lead", "admin"])(
+    "at /, takes a %s on their first visit to Me without a new history entry, its header link current",
+    async (role) => {
+      clerk.auth.orgId = "org_a";
+      serve({ me: () => me("org_a", role, true), ...meReads });
+      const entries = history.length;
+      render(<App />);
+
+      expect(
+        await screen.findByRole("heading", { level: 2, name: "Your first day" }),
+      ).toBeVisible();
+      expect(screen.getByRole("heading", { level: 1, name: "Me" })).toBeInTheDocument();
+      expect(location.pathname).toBe("/me");
+      expect(history.length).toBe(entries);
+      expect(header().getByRole("link", { name: "Me" })).toHaveAttribute("aria-current", "page");
+      expect(callsTo("/api/findings")).toHaveLength(0);
+      expect(callsTo("/api/overview")).toHaveLength(0);
+    },
+  );
+
+  it("keeps a first visit opened at /findings on Findings", async () => {
+    window.history.replaceState(null, "", "/findings");
+    clerk.auth.orgId = "org_a";
+    serve({
+      me: () => me("org_a", "member", true),
+      findings: () => json(200, { team: "org_a", findings: [] }),
+      ...meReads,
+    });
+    render(<App />);
+
+    expect(
+      await screen.findByText("No Findings yet: they appear after the first Scan."),
+    ).toBeInTheDocument();
+    expect(location.pathname).toBe("/findings");
+    expect(callsTo("/api/me/first-day")).toHaveLength(0);
+  });
+
+  it("on a switch to a Team the person never opened, moves them to Me without a new history entry", async () => {
+    window.history.replaceState(null, "", "/people");
+    clerk.auth.orgId = "org_a";
+    serve({ me: () => me("org_a", "admin"), members: () => json(200, { members: [] }) });
+    const { rerender } = render(<App />);
+    await screen.findByText("No one in this Team has opened Warden yet.");
+    const entries = history.length;
+
+    clerk.auth.orgId = "org_b";
+    serve({
+      me: () => me("org_b", "member", true),
+      members: () => json(200, { members: [] }),
+      ...meReads,
+    });
+    rerender(<App />);
+
+    expect(await screen.findByRole("heading", { level: 2, name: "Your first day" })).toBeVisible();
+    expect(location.pathname).toBe("/me");
+    expect(history.length).toBe(entries);
+    expect(header().getByText("Bluebird")).toBeInTheDocument();
+    expect(header().getByRole("link", { name: "Me" })).toHaveAttribute("aria-current", "page");
+  });
+
+  it("on a switch to a Team the person has opened before, keeps the page they were on", async () => {
+    window.history.replaceState(null, "", "/people");
+    clerk.auth.orgId = "org_a";
+    serve({ me: () => me("org_a", "admin"), members: () => json(200, { members: [] }) });
+    const { rerender } = render(<App />);
+    await screen.findByText("No one in this Team has opened Warden yet.");
+
+    clerk.auth.orgId = "org_b";
+    serve({ me: () => me("org_b", "lead"), members: () => json(200, { members: [] }), ...meReads });
+    rerender(<App />);
+
+    expect(await header().findByText("Lead")).toBeInTheDocument();
+    await screen.findByText("No one in this Team has opened Warden yet.");
+    expect(location.pathname).toBe("/people");
+    expect(callsTo("/api/me/first-day")).toHaveLength(0);
+  });
+
+  it("a page reload on the first visit's Me page, once Me has loaded, stays on Me", async () => {
+    window.history.replaceState(null, "", "/me");
+    clerk.auth.orgId = "org_a";
+    serve({ me: () => me("org_a", "member", true), ...meReads });
+    render(<App />);
+
+    expect(await screen.findByRole("heading", { level: 2, name: "Your first day" })).toBeVisible();
+    expect(location.pathname).toBe("/me");
   });
 });
 

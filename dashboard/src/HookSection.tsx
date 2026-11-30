@@ -12,6 +12,7 @@ import {
   setPrivacyTier,
   type HookSettingsResult,
 } from "./hook.ts";
+import { TIER_WORDS } from "./privacy-tier.ts";
 import { useReportAnswered, type SectionProps } from "./setup-section.ts";
 import { CallRefused, TeamRefused, useWardenCall } from "./warden-call.tsx";
 
@@ -25,13 +26,6 @@ const TIER_NAMES: Record<PrivacyTier, string> = {
   metadata: "Metadata",
   details: "Details",
   content: "Content",
-};
-
-/** Each tier and what it adds, in GLOSSARY's words ("Privacy tier"): listed under the picker, where they wrap. */
-const TIER_WORDS: Record<PrivacyTier, string> = {
-  metadata: "Metadata: tool names and outcomes",
-  details: "Details: adds commands, file paths and URLs",
-  content: "Content: adds tool output and prompts",
 };
 
 /** What takes focus once the next render lands: the confirm's Cancel, Rotate, or Copy token. */
