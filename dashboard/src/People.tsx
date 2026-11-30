@@ -5,12 +5,7 @@ import { useCallback, useRef, useState, type FormEvent } from "react";
 import { NOT_ANSWERING, sentence, tryAgainIn } from "./api.ts";
 import type { PageProps } from "./App.tsx";
 import { dayWords } from "./date-words.ts";
-import {
-  changeMemberRole,
-  fetchMembers,
-  sendInvitation,
-  type MembersResult,
-} from "./members.ts";
+import { changeMemberRole, fetchMembers, sendInvitation, type MembersResult } from "./members.ts";
 import { personName, useClerkUsers, type ClerkUser } from "./person-name.ts";
 import { ROLE_WORDS } from "./roles.ts";
 import { CallRefused, TeamRefused, useWardenCall } from "./warden-call.tsx";
@@ -159,7 +154,10 @@ function InviteForm(props: Pick<PageProps, "getToken" | "onSessionEnded" | "refr
         setLine({ kind: "refused", words: tryAgainIn(result.retryAfter, "invitations") });
         return;
       case "refused":
-        setLine({ kind: "refused", words: result.error === null ? REFUSED : sentence(result.error) });
+        setLine({
+          kind: "refused",
+          words: result.error === null ? REFUSED : sentence(result.error),
+        });
         return;
       case "already":
         setLine({ kind: "refused", words: `${sent} is already invited or in the Team.` });
@@ -174,7 +172,7 @@ function InviteForm(props: Pick<PageProps, "getToken" | "onSessionEnded" | "refr
   }
 
   return (
-    <>
+    <div className="invite">
       <form className="invite-form" aria-label="Invite someone" onSubmit={(e) => void send(e)}>
         <label className="field invite-email">
           <span className="field-label">Email address</span>
@@ -218,7 +216,7 @@ function InviteForm(props: Pick<PageProps, "getToken" | "onSessionEnded" | "refr
           {line.words}
         </p>
       )}
-    </>
+    </div>
   );
 }
 

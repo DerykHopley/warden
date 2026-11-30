@@ -4,6 +4,7 @@
 import { test as base, type Page } from "@playwright/test";
 import { Product, ProductsBody, type ProductInput } from "@warden/contracts";
 import { importJWK, SignJWT, type JWK } from "jose";
+import { KAREN } from "./fake-clerk.ts";
 
 /** The Clerk Frontend API host the test publishable key names. Nothing is ever fetched from it. */
 export const FRONTEND_API_HOST = "warden-e2e.clerk.accounts.dev";
@@ -191,6 +192,28 @@ export const HAZEL = {
   name: "Hazel",
   admin: RADIA,
   people: [RADIA, SOPHIE],
+};
+
+export const IRENE: Person = {
+  userId: "user_e2e_irene",
+  firstName: "Irene",
+  lastName: "Greif",
+  email: "irene@ivy.test",
+};
+
+/** The person Ivy's Admin invites (`fake-clerk.ts`): the fake's membership answer carries her invitation's Role. */
+export { KAREN };
+
+/**
+ * A ninth Team for the People spec's stories 1 and 3 (e2e/invite.spec.ts): the global setup opens it as Irene, its
+ * Admin, and never as Karen, so her first visit is the test's. Its invitations and first visits are its own, so no
+ * other spec's People or counts move.
+ */
+export const IVY = {
+  id: "org_e2e_ivy",
+  name: "Ivy",
+  admin: IRENE,
+  people: [IRENE, KAREN],
 };
 
 /** The developer name Hazel's sessions send in `X-Warden-Developer`: stored only as a pseudonym, never shown. */
@@ -412,28 +435,31 @@ export const test = base.extend<{
     await use(process.env.E2E_BASE_URL);
   },
   signIn: async ({ page, baseURL }, use) => {
-    await use(async (person, team = ACME) => {
-      const origin = new URL(baseURL!).origin;
-      const role = person === team.admin ? "admin" : "member";
-      const session = {
-        token: await sessionToken(await signingKey(), origin, person, team, role),
-        userId: person.userId,
-        orgId: team.id,
-        orgName: team.name,
-        memberships: team.people.map((p) => ({
-          userId: p.userId,
-          firstName: p.firstName,
-          lastName: p.lastName,
-          identifier: p.email,
-        })),
-      };
-      await signInPage(page, session);
-    });
+    await use((person, team = ACME) => signInOn(page, baseURL!, person, team));
   },
 });
 
-function signInPage(page: Page, session: object) {
-  return page.addInitScript((value) => {
+/**
+ * Signs `person` in to `team` on `page`, from its next load: their Clerk role `org:admin` for the Team's Admin and
+ * `org:member` for everyone else. The `signIn` fixture's, for a page of another browser context (a second person in
+ * the same test).
+ */
+export async function signInOn(page: Page, baseURL: string, person: Person, team: Team = ACME) {
+  const origin = new URL(baseURL).origin;
+  const role = person === team.admin ? "admin" : "member";
+  const session = {
+    token: await sessionToken(await signingKey(), origin, person, team, role),
+    userId: person.userId,
+    orgId: team.id,
+    orgName: team.name,
+    memberships: team.people.map((p) => ({
+      userId: p.userId,
+      firstName: p.firstName,
+      lastName: p.lastName,
+      identifier: p.email,
+    })),
+  };
+  await page.addInitScript((value) => {
     (window as unknown as { __WARDEN_E2E_SESSION__: object }).__WARDEN_E2E_SESSION__ = value;
   }, session);
 }

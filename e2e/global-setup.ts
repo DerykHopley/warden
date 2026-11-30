@@ -12,9 +12,12 @@
 // (`seedGinkgoHookTokens`, handed to the test workers as `E2E_HOOK_TOKENS`), and the server a pseudonym key made for
 // the run, so the hook endpoint stores events (story 7); Hazel gets a hook token at the Content tier and its Judge
 // on its own model, a fake OpenAI-compatible server on 127.0.0.1 run here (`startHazelModel`), so a session it sends
-// is judged with no OpenRouter key (story 9); Acme and Bluebird are then filled by the demo seed (`server/src/seed.ts`)
-// without its demo Product (`--no-product`), so the Findings their tests count stay the demo ones. Returns the
-// teardown: the server stopped, the database dropped, the build and the fake's log removed.
+// is judged with no OpenRouter key (story 9); Ivy is opened by Irene, its Admin, and never by Karen, whom the invite
+// tests invite and open Warden as (spec #561, stories 1 and 3), the server's Clerk calls answered by the Clerk fake
+// (`fake-clerk.ts`, installed by `fake-clerk-preload.ts`), which logs them to `E2E_FAKE_CLERK_LOG` as the GitHub fake
+// does; Acme and Bluebird are then filled by the demo seed (`server/src/seed.ts`) without its demo Product
+// (`--no-product`), so the Findings their tests count stay the demo ones. Returns the teardown: the server stopped,
+// the database dropped, the build and the fakes' logs removed.
 import { spawn } from "node:child_process";
 import { generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -60,6 +63,7 @@ import {
   HAZEL,
   HAZEL_VERDICT,
   HEDY,
+  IVY,
   JOAN,
   KATHERINE,
   MARGARET,
@@ -378,6 +382,11 @@ export default async function globalSetup() {
     cleanup.push(() => rmSync(fakeGitHub, { recursive: true, force: true }));
     const githubLog = join(fakeGitHub, "calls.jsonl");
     writeFileSync(githubLog, "");
+    // The Clerk fake's log, likewise (`fake-clerk.ts`).
+    const fakeClerk = mkdtempSync(join(tmpdir(), "warden-e2e-clerk-"));
+    cleanup.push(() => rmSync(fakeClerk, { recursive: true, force: true }));
+    const clerkLog = join(fakeClerk, "calls.jsonl");
+    writeFileSync(clerkLog, "");
     // The write app's key for this run: only the fake ever sees what it signs.
     const writeAppKey = generateKeyPairSync("rsa", {
       modulusLength: 2048,
@@ -403,9 +412,10 @@ export default async function globalSetup() {
         server = await startServer({
           ...db,
           PORT: String(port),
-          // Never sent: the stand-in's tokens are checked with CLERK_JWT_KEY, and the Backend API calls a first visit
-          // makes answer from the Clerk stand-in (`fake-clerk-preload.ts`).
+          // Never sent: the stand-in's tokens are checked with CLERK_JWT_KEY, and the Backend API calls (a first visit's,
+          // an invitation's) answer from the Clerk fake (`fake-clerk.ts`, installed by `fake-clerk-preload.ts`).
           CLERK_SECRET_KEY: "sk_test_unused_by_the_browser_tests",
+          E2E_FAKE_CLERK_LOG: clerkLog,
           CLERK_JWT_KEY: jwtKey,
           VITE_CLERK_PUBLISHABLE_KEY: `pk_test_${Buffer.from(`${FRONTEND_API_HOST}$`).toString("base64")}`,
           CLERK_AUTHORIZED_PARTIES: origin,
@@ -474,6 +484,8 @@ export default async function globalSetup() {
     const hazelModel = await startHazelModel();
     cleanup.push(hazelModel.close);
     const hazelToken = await seedHazelHook(connection, database.name, hazelModel.url);
+    // Ivy is stories 1 and 3's alone (e2e/invite.spec.ts): Karen, invited there, opens Warden in the test, not here.
+    await open(IVY.admin, IVY, "admin");
     for (const team of [ACME, BLUEBIRD]) {
       await run(process.execPath, ["server/src/seed.ts", team.id, "--no-product"], {
         ...db,
@@ -483,6 +495,7 @@ export default async function globalSetup() {
 
     process.env.E2E_BASE_URL = origin;
     process.env.E2E_FAKE_GITHUB_LOG = githubLog;
+    process.env.E2E_FAKE_CLERK_LOG = clerkLog;
     process.env.E2E_SIGNING_JWK = JSON.stringify(await exportJWK(privateKey));
     process.env.E2E_HOOK_TOKENS = JSON.stringify(hookTokens);
     process.env.E2E_HAZEL_HOOK_TOKEN = hazelToken;

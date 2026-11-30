@@ -640,12 +640,15 @@ button[aria-busy="true"],
 
 /* An Admin's invite form, above the People table (spec #561, story 1): stacked in a column under 640px; from 640px the
    email field takes the room, with the Role picker and Send beside it, Send level with the fields. Its line (sent, or
-   why not) sits under it in the row message's quiet box. */
+   why not) sits under it in the row message's quiet box, and the table starts 24px below both. */
+.invite {
+  margin: 16px 0 24px;
+}
+
 .invite-form {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  margin: 16px 0 0;
 }
 
 .invite-line {

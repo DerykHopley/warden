@@ -1,0 +1,178 @@
+// Clerk's Backend API as the browser tests' server sees it (spec #561, stories 1 and 3). This module only defines the
+// fake and runs nothing: `fake-clerk-preload.ts`, loaded with `--import` into the server (the global setup's
+// NODE_OPTIONS), installs it there, in place of `globalThis.fetch` for https://api.clerk.com, passing every other
+// address on. No test reaches the real Clerk.
+//
+// It answers the calls the server's Clerk seam (`clerkOrganizations`) makes for invitations, in the wire format
+// Clerk's SDK reads (snake_case, each item naming its `object`):
+// - creating an invitation: an id, and the invitation kept in memory for as long as the process runs;
+// - listing an Organization's invitations: the ones kept, with their created-at times (what the hourly limit counts);
+// - an Organization's membership list for one user: for `KAREN`, one membership carrying the `public_metadata` of the
+//   last invitation sent to her email in that Organization, which stages her accepting it (Clerk copies an accepted
+//   invitation's publicMetadata to the membership); for anyone else, or before she's invited, no memberships, so a
+//   first visit joins as a Member.
+// Any other call answers 501, so a test that starts making one fails loudly rather than reaching Clerk. Each call is
+// appended to the file `E2E_FAKE_CLERK_LOG` names (when set) as one JSON line of its method, path (with its query) and
+// JSON body, never its headers, so never its secret key. Only `node:` modules are imported: Node loads this file as it
+// is, types stripped.
+import { appendFileSync } from "node:fs";
+
+/** One call the fake answered, as it logs it. `body` is the request's JSON body, or null when it had none. */
+export type Logged = { method: string; path: string; body: unknown };
+
+/**
+ * The person the invite tests invite (e2e/invite.spec.ts): in Ivy's people (`session.ts`), but never opened by the
+ * global setup, so her first visit is the test's.
+ */
+export const KAREN = {
+  userId: "user_e2e_karen",
+  firstName: "Karen",
+  lastName: "Spärck Jones",
+  email: "karen@ivy.test",
+};
+
+/** The people whose membership carries an accepted invitation, by user id: their email. */
+const INVITED_PEOPLE = new Map([[KAREN.userId, KAREN]]);
+
+const CLERK_HOST = "api.clerk.com";
+const ON_ORGANIZATION = /^\/v1\/organizations\/([^/]+)\/(invitations|memberships)$/;
+
+type Invitation = {
+  id: string;
+  emailAddress: string;
+  organizationId: string;
+  role: string;
+  publicMetadata: Record<string, unknown>;
+  createdAt: number;
+};
+
+// Clerk's SDK reads a body only when its Content-Type is `application/json`, as `Response.json` sends it.
+const json = (status: number, body: unknown) => Response.json(body, { status });
+
+const refuse = (status: number, code: string, message: string) =>
+  json(status, { errors: [{ code, message, long_message: message }] });
+
+const invitationJson = (invitation: Invitation) => ({
+  object: "organization_invitation",
+  id: invitation.id,
+  email_address: invitation.emailAddress,
+  role: invitation.role,
+  role_name: invitation.role === "org:admin" ? "Admin" : "Member",
+  organization_id: invitation.organizationId,
+  status: "pending",
+  public_metadata: invitation.publicMetadata,
+  private_metadata: {},
+  url: null,
+  created_at: invitation.createdAt,
+  updated_at: invitation.createdAt,
+  expires_at: invitation.createdAt + 30 * 24 * 3600 * 1000,
+});
+
+/** The membership an accepted `invitation` makes for `person`, with the nested objects Clerk's SDK reads. */
+const membershipJson = (invitation: Invitation, person: typeof KAREN) => ({
+  object: "organization_membership",
+  id: `orgmem_${invitation.id}`,
+  role: invitation.role,
+  permissions: [],
+  public_metadata: invitation.publicMetadata,
+  private_metadata: {},
+  created_at: invitation.createdAt,
+  updated_at: invitation.createdAt,
+  organization: {
+    object: "organization",
+    id: invitation.organizationId,
+    name: invitation.organizationId,
+    slug: invitation.organizationId,
+    image_url: "",
+    has_image: false,
+    public_metadata: {},
+    private_metadata: {},
+    max_allowed_memberships: 0,
+    admin_delete_enabled: false,
+    members_count: 0,
+    created_by: "",
+    created_at: invitation.createdAt,
+    updated_at: invitation.createdAt,
+  },
+  public_user_data: {
+    user_id: person.userId,
+    identifier: person.email,
+    first_name: person.firstName,
+    last_name: person.lastName,
+    image_url: "",
+    has_image: false,
+  },
+});
+
+/** The request's JSON body, or null when it has none. */
+async function bodyOf(request: Request): Promise<unknown> {
+  const text = await request.text();
+  return text === "" ? null : (JSON.parse(text) as unknown);
+}
+
+/**
+ * A fake of Clerk's Backend API, as a handler from a request to its answer, with its own invitations. Each request
+ * is logged to the file `log` names, when given, before it's answered.
+ */
+export function createFakeClerk({ log }: { log?: string | undefined } = {}) {
+  const invitations: Invitation[] = [];
+
+  return async (request: Request): Promise<Response> => {
+    const url = new URL(request.url);
+    const body = await bodyOf(request);
+    if (log) {
+      const logged: Logged = { method: request.method, path: url.pathname + url.search, body };
+      appendFileSync(log, `${JSON.stringify(logged)}\n`);
+    }
+    const [, organizationId = "", what] = ON_ORGANIZATION.exec(url.pathname) ?? [];
+
+    if (request.method === "POST" && what === "invitations") {
+      const sent = (body ?? {}) as Record<string, unknown>;
+      const invitation: Invitation = {
+        id: `orginv_e2e_${invitations.length + 1}`,
+        emailAddress: String(sent.email_address),
+        organizationId,
+        role: String(sent.role),
+        publicMetadata: (sent.public_metadata ?? {}) as Record<string, unknown>,
+        createdAt: Date.now(),
+      };
+      invitations.push(invitation);
+      return json(200, invitationJson(invitation));
+    }
+
+    if (request.method === "GET" && what === "invitations") {
+      const mine = invitations.filter((i) => i.organizationId === organizationId);
+      const offset = Number(url.searchParams.get("offset") ?? 0);
+      const limit = Number(url.searchParams.get("limit") ?? 10);
+      return json(200, {
+        data: mine.slice(offset, offset + limit).map(invitationJson),
+        total_count: mine.length,
+      });
+    }
+
+    if (request.method === "GET" && what === "memberships") {
+      const person = INVITED_PEOPLE.get(url.searchParams.get("user_id") ?? "");
+      const last = invitations.findLast(
+        (i) => i.organizationId === organizationId && i.emailAddress === person?.email,
+      );
+      const data = person && last ? [membershipJson(last, person)] : [];
+      return json(200, { data, total_count: data.length });
+    }
+
+    return refuse(501, "e2e_not_faked", `${request.method} ${url.pathname}`);
+  };
+}
+
+/** `globalThis.fetch` with `handle` answering Clerk's Backend API, and every other address passed on. */
+export function fakeFetch(
+  handle: (request: Request) => Promise<Response>,
+  passOn: typeof fetch,
+): typeof fetch {
+  return async (input, init) => {
+    // Read without building a Request: one built from a Request would use up the body passed on.
+    const address = input instanceof Request ? input.url : String(input);
+    return new URL(address).hostname === CLERK_HOST
+      ? handle(new Request(input, init))
+      : passOn(input, init);
+  };
+}

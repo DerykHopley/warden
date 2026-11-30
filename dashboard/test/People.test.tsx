@@ -285,11 +285,11 @@ describe("The invite form", () => {
 
   it("offers an Admin Member, Lead and Admin, with Member chosen, above the table", async () => {
     const { form, role } = await openInviteForm({});
-    expect(within(role).getAllByRole("option").map((o) => o.textContent)).toEqual([
-      "Member",
-      "Lead",
-      "Admin",
-    ]);
+    expect(
+      within(role)
+        .getAllByRole("option")
+        .map((o) => o.textContent),
+    ).toEqual(["Member", "Lead", "Admin"]);
     expect(role).toHaveValue("member");
     const table = await screen.findByRole("table");
     expect(form.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -347,7 +347,11 @@ describe("The invite form", () => {
       () => json(400, { error: "emailAddress: Invalid email address" }),
       "emailAddress: Invalid email address.",
     ],
-    ["a 403", () => json(403, { error: "Your Role can't do this" }), "Only an Admin invites people."],
+    [
+      "a 403",
+      () => json(403, { error: "Your Role can't do this" }),
+      "Only an Admin invites people.",
+    ],
     [
       "a 409",
       () => json(409, { error: "That address is already invited, or already in the Team" }),
@@ -373,25 +377,28 @@ describe("The invite form", () => {
       () => json(201, { id: "orginv_1" }),
       "Warden's server isn't answering. Try again.",
     ],
-  ])("on %s, says so under the form, keeps the email, and sends again", async (_, refusal, line) => {
-    const answers = [refusal, () => invited({ emailAddress: EMAIL, role: "member" })];
-    const { form, email, send } = await openInviteForm({ invite: () => answers.shift()!() });
-    await userEvent.type(email, EMAIL);
-    await userEvent.click(send);
+  ])(
+    "on %s, says so under the form, keeps the email, and sends again",
+    async (_, refusal, line) => {
+      const answers = [refusal, () => invited({ emailAddress: EMAIL, role: "member" })];
+      const { form, email, send } = await openInviteForm({ invite: () => answers.shift()!() });
+      await userEvent.type(email, EMAIL);
+      await userEvent.click(send);
 
-    const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent(line);
-    expect(lineUnder(form)).toBe(alert);
-    expect(email).toHaveValue(EMAIL);
-    expect(send).not.toHaveAttribute("aria-busy");
+      const alert = await screen.findByRole("alert");
+      expect(alert).toHaveTextContent(line);
+      expect(lineUnder(form)).toBe(alert);
+      expect(email).toHaveValue(EMAIL);
+      expect(send).not.toHaveAttribute("aria-busy");
 
-    await userEvent.click(send);
-    expect(await screen.findByRole("status")).toHaveTextContent(
-      "Invitation sent to karen@example.com.",
-    );
-    expect(callsTo("/api/team/invitations")).toHaveLength(2);
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-  });
+      await userEvent.click(send);
+      expect(await screen.findByRole("status")).toHaveTextContent(
+        "Invitation sent to karen@example.com.",
+      );
+      expect(callsTo("/api/team/invitations")).toHaveLength(2);
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    },
+  );
 
   it("on a 403, asks again for the person's Role", async () => {
     const { props, email, send } = await openInviteForm({
