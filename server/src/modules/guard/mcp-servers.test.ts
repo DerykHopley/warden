@@ -568,6 +568,8 @@ describe("serverStart's customRegistry: the runner option or env key that points
       ["pipx run -qi", server("pipx", ["run", "-qi", PRIVATE, "acme-mcp"]), "-i"],
       ["uvx -qq, no index option", server("uvx", ["-qq", "acme-mcp"]), undefined],
       ["uvx -qp, another value option", server("uvx", ["-qp", "3.12", "acme-mcp"]), undefined],
+      // `=` after a letter gives it the rest of the word, so `i` is -q's value, not an -i taking acme-mcp.
+      ["uvx -q=i, the rest of the word -q's value", server("uvx", ["-q=i", "acme-mcp"]), undefined],
     ])("reads acme-mcp, with customRegistry, for %s", (_case, entry, named) => {
       expect(serverStart(entry)).toMatchObject({ target: "acme-mcp", positional: true });
       expect(serverStart(entry)?.customRegistry).toBe(named);
