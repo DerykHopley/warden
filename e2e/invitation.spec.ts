@@ -55,11 +55,12 @@ test("an Admin invites someone as Admin from People, and Warden asks Clerk for t
   await send.click();
 
   await expect(page.getByRole("status")).toHaveText(`Invitation sent to ${address}.`);
-  // Which Clerk role each Role becomes is server/test/invitations.test.ts's: here, that both reach Clerk.
+  // The ticket names this test as story 1's check, Clerk role included (#575 criterion 1).
   const calls = invitationsTo(address);
   expect(calls).toHaveLength(1);
   expect(calls[0]!.body).toMatchObject({
     email_address: address,
+    role: "org:admin",
     public_metadata: { wardenRole: "admin" },
   });
 });
@@ -74,6 +75,10 @@ test("a person invited as Lead opens Warden for the first time as a Lead", async
   await role.selectOption({ label: "Lead" });
   await send.click();
   await expect(page.getByRole("status")).toHaveText(`Invitation sent to ${KAREN.email}.`);
+  expect(invitationsTo(KAREN.email).at(-1)!.body).toMatchObject({
+    role: "org:member",
+    public_metadata: { wardenRole: "lead" },
+  });
 
   // Karen, in her own browser: two sign-ins on one page have no fixed order.
   const karen = await browser.newContext({ baseURL });
