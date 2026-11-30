@@ -27,7 +27,7 @@ import {
   installUrl,
   READ_APP,
   REPOS_ANCHOR,
-  scanRepos,
+  scanReposInTeam,
   startSignIn,
   tooManyTries,
   WRITE_APP,
@@ -595,8 +595,9 @@ function RepoList({ getToken, me, onSessionEnded, refreshMe, onAnswered }: Secti
     startRuns.current = true;
     setStarting(true);
     setRefusal(null);
-    const result = await scanRepos(
+    const result = await scanReposInTeam(
       getToken,
+      me.team,
       repos.slice(0, MAX_SCAN_ASSETS).map((repo) => repo.asset),
     );
     startRuns.current = false;
@@ -617,6 +618,9 @@ function RepoList({ getToken, me, onSessionEnded, refreshMe, onAnswered }: Secti
         return setRefusal(TEAM_NOT_OPENED);
       case "too-many-attempts":
         return setRefusal(tooManyTries(result.retryAfter));
+      // The Team check's 429 counts sign-ins, as a Catalogue switch's does.
+      case "too-many-sign-ins":
+        return setRefusal(tryAgainIn(result.retryAfter));
       case "not-answering":
         return setRefusal(NOT_ANSWERING);
       case "session-ended":
