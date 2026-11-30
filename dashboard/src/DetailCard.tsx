@@ -436,7 +436,8 @@ export function DetailCard(props: {
       : line;
 
   return (
-    <section className="detail-card" aria-labelledby={titleId} ref={cardRef}>
+    // `data-detail-card` tells the panel's `uncover` that focus here goes with the Finding (#492).
+    <section data-detail-card className="detail-card" aria-labelledby={titleId} ref={cardRef}>
       <div className="detail-card-top">
         <code className="detail-ids">
           {shortId(finding.id)} · {MODULE_WORDS[finding.module]} · {finding.rule_id}

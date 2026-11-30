@@ -630,15 +630,47 @@ describe("a Finding the Team no longer has (#452)", () => {
       expect(document.activeElement).toBe(row);
     });
 
-    // The ticket's Check names this test for the pinned panel too, so it asserts it here as well as in panel.test.ts.
-    it("at 1600px the pinned panel stays pinned, and the notice doesn't take focus", async () => {
+    // #492: a pinned panel stays, but the card that had focus goes with its Finding, so focus would fall to <body>.
+    it("at 1600px, with focus in the card, the pinned panel stays pinned and the notice takes focus", async () => {
       await decideOnLodash(1600, "pinned");
       const notice = await screen.findByText(FINDING_GONE, { selector: "p.notice" });
       await vi.waitFor(() => expect(callsTo("/api/findings")).toHaveLength(2));
+      await vi.waitFor(() => expect(screen.queryByRole("region", { name: LODASH })).toBeNull());
       await settle();
       expect(askWarden()?.dataset.shown).toBe("pinned");
-      expect(document.activeElement).not.toBe(notice);
+      expect(document.activeElement).toBe(notice);
+
+      await userEvent.tab();
+      expect(document.activeElement).toBe(
+        await screen.findByRole("link", { name: "see the journey" }),
+      );
     });
+
+    it.each<[string, () => HTMLElement]>([
+      [
+        "the panel's chat input",
+        () => within(askWarden()!).getByRole("textbox", { name: "Message" }),
+      ],
+      ["the page", () => rowButton("minimist 1.2.5 has a known vulnerability")],
+    ])(
+      "at 1600px, pinned, with focus in %s, the notice leaves focus where it was",
+      async (_, target) => {
+        const late = deferred<Response>();
+        await decideOnLodash(1600, "pinned", () => late.promise);
+        await vi.waitFor(() =>
+          expect(callsTo(`/api/findings/${ID.lodash}/false-positive`)).toHaveLength(1),
+        );
+        const focused = target();
+        focused.focus();
+
+        late.resolve(json(404, { error: "No such Finding" }));
+        await screen.findByText(FINDING_GONE, { selector: "p.notice" });
+        await vi.waitFor(() => expect(callsTo("/api/findings")).toHaveLength(2));
+        await settle();
+        expect(askWarden()?.dataset.shown).toBe("pinned");
+        expect(document.activeElement).toBe(focused);
+      },
+    );
   });
 });
 

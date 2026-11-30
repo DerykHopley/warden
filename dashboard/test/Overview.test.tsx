@@ -568,6 +568,21 @@ describe("focusing a Control (spec #341, slice 7a)", () => {
       await vi.waitFor(() => expect(card133()).toBeNull());
     }
 
+    /**
+     * Opens 1.3.3's card with a read newer than its row, which asks the Overview's answer again with nothing pressed in
+     * the card; that answer waits for `late`, so a test can put focus somewhere before the notice shows.
+     */
+    async function openWithLateRefresh() {
+      const late = deferred<Response>();
+      let asked = 0;
+      await openThen(without133(), {
+        overview: () => (++asked === 1 ? answer({ audit: isaOn() }) : late.promise),
+        control: (_, ref) => json(200, controlDetail(ref, { review_state: "reviewed" })),
+      });
+      await vi.waitFor(() => expect(callsTo("/api/overview")).toHaveLength(2));
+      return late;
+    }
+
     it("a confirm stored, then no Catalogue in the answer: the notice says it's stored and the Catalogue is off", async () => {
       await confirmIn(await openThen(NO_CATALOGUE));
       await expectNotice(
@@ -649,7 +664,6 @@ describe("focusing a Control (spec #341, slice 7a)", () => {
       [390, "closes the full-screen panel", "floating", null],
       [1024, "closes the floating panel", "floating", null],
       [1600, "closes the floating panel", "floating", null],
-      [1600, "leaves the panel pinned beside the page", "pinned", "pinned"],
     ])("at %ipx the notice %s, so it can be read", async (width, _, chosen, shownAfter) => {
       window.innerWidth = width;
       onTestFinished(() => {
@@ -661,11 +675,55 @@ describe("focusing a Control (spec #341, slice 7a)", () => {
         "Confirmed. Your review of 1.3.3 is stored, but VDA ISA 2027.1 is off now, so the Overview doesn't show it.";
       await expectNotice(words);
       await vi.waitFor(() => expect(panel()?.dataset.shown ?? null).toBe(shownAfter));
-      if (shownAfter === "pinned") {
-        // #453: a panel the notice doesn't close keeps focus from moving to the notice.
+    });
+
+    // #492: a pinned panel stays, but the card that had focus goes with its Control, so focus would fall to <body>.
+    describe("at 1600px, with the panel pinned (#492)", () => {
+      const PINNED = JSON.stringify({ mode: "pinned", width: 400 });
+      beforeEach(() => {
+        window.innerWidth = 1600;
+        localStorage.setItem("warden.askWardenPanel", PINNED);
+      });
+      afterEach(() => {
+        window.innerWidth = 1024;
+      });
+
+      it("with focus in the card, the panel stays pinned, the notice takes focus, and the stored choice stays", async () => {
+        const card = await openThen(without133());
+        await confirmIn(card);
+        // The card's Done line takes focus, in the panel, before the Overview's answer comes back.
+        await vi.waitFor(() =>
+          expect(card).toContainElement(document.activeElement as HTMLElement),
+        );
+        const words =
+          "Confirmed. Your review of 1.3.3 is stored, but the Overview no longer shows it.";
+        await expectNotice(words);
+        const notice = screen.getByText(words);
+        await vi.waitFor(() => expect(document.activeElement).toBe(notice));
+        expect(panel()?.dataset.shown).toBe("pinned");
+        expect(localStorage.getItem("warden.askWardenPanel")).toBe(PINNED);
+
+        await userEvent.tab();
+        expect(document.activeElement).toBe(await rowButton("1.3.4"));
+      });
+
+      it.each<[string, () => Promise<HTMLElement> | HTMLElement]>([
+        [
+          "the panel's chat input",
+          () => within(panel()!).getByRole("textbox", { name: "Message" }),
+        ],
+        ["the page", () => rowButton("1.3.4")],
+      ])("with focus in %s, the notice leaves focus where it was", async (_, target) => {
+        const late = await openWithLateRefresh();
+        const focused = await target();
+        focused.focus();
+
+        late.resolve(answer({ audit: without133() }));
+        await expectNotice("1.3.3 is no longer on the Overview.");
         await new Promise((resolve) => setTimeout(resolve, 20));
-        expect(document.activeElement).not.toBe(screen.getByText(words));
-      }
+        expect(panel()?.dataset.shown).toBe("pinned");
+        expect(document.activeElement).toBe(focused);
+      });
     });
 
     // #453: focus in a panel the notice closes would fall to <body>, and the first Tab to the closed Ask Warden button.
@@ -696,14 +754,7 @@ describe("focusing a Control (spec #341, slice 7a)", () => {
     });
 
     it("with focus on the page, not in the panel, the notice closes the panel and leaves focus where it was", async () => {
-      const late = deferred<Response>();
-      let asked = 0;
-      await openThen(without133(), {
-        overview: () => (++asked === 1 ? answer({ audit: isaOn() }) : late.promise),
-        // A read newer than the row asks the answer again, with nothing pressed in the card.
-        control: (_, ref) => json(200, controlDetail(ref, { review_state: "reviewed" })),
-      });
-      await vi.waitFor(() => expect(callsTo("/api/overview")).toHaveLength(2));
+      const late = await openWithLateRefresh();
       const row = await rowButton("1.3.4");
       row.focus();
 
