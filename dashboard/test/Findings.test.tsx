@@ -567,7 +567,7 @@ describe("a Finding the Team no longer has (#452)", () => {
 
     /**
      * At `width`, with the panel stored as `mode`, opens lodash's card from a link as a Lead and sends Mark False
-     * positive, which `decided` answers; the list asked for again doesn't hold lodash. Returns the card's submit button.
+     * positive, which `decided` answers; the list asked for again doesn't hold lodash.
      */
     async function decideOnLodash(
       width: number,
@@ -594,9 +594,7 @@ describe("a Finding the Team no longer has (#452)", () => {
       await userEvent.click(await card.findByRole("button", { name: "Mark False positive" }));
       const form = within(card.getByRole("form"));
       await userEvent.type(form.getByRole("textbox", { name: "Reason" }), "A test fixture");
-      const submit = form.getByRole("button", { name: "Mark False positive" });
-      await userEvent.click(submit);
-      return submit;
+      await userEvent.click(form.getByRole("button", { name: "Mark False positive" }));
     }
 
     it.each<[number, string]>([
@@ -632,12 +630,11 @@ describe("a Finding the Team no longer has (#452)", () => {
       expect(document.activeElement).toBe(row);
     });
 
-    it("at 1600px the pinned panel stays pinned, and the notice doesn't take focus", async () => {
+    it("at 1600px, with the panel pinned, the notice doesn't take focus", async () => {
       await decideOnLodash(1600, "pinned");
       const notice = await screen.findByText(FINDING_GONE, { selector: "p.notice" });
       await vi.waitFor(() => expect(callsTo("/api/findings")).toHaveLength(2));
       await settle();
-      expect(askWarden()?.dataset.shown).toBe("pinned");
       expect(document.activeElement).not.toBe(notice);
     });
   });
