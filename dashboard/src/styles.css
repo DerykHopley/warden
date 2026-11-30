@@ -158,8 +158,9 @@ button.secondary {
   border: 1px solid var(--line);
 }
 
-/* Hover moves a button 15% toward the page background: lighter in light, darker in dark, visible in both. */
-button.primary:hover:enabled {
+/* Hover moves a button 15% toward the page background: lighter in light, darker in dark, visible in both. Not while
+   it's busy and aria-disabled (a decision form's submit, which keeps focus): it does nothing then. */
+button.primary:hover:enabled:not([aria-disabled="true"]) {
   background: color-mix(in srgb, var(--accent) 85%, var(--bg));
   border-color: color-mix(in srgb, var(--accent) 85%, var(--bg));
 }

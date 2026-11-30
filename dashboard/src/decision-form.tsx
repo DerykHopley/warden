@@ -29,8 +29,10 @@ export function OpenerButton(props: {
 
 /**
  * A decision form's frame around its fields: the refusal line, then its submit, disabled until it's ready and busy
- * while its call runs, and Cancel. Esc anywhere in it cancels (focus back on its opener); with `holdWhileBusy`, Cancel
- * waits (disabled) and Esc does nothing while the call runs, so the form, and what was typed, stays for its answer.
+ * while its call runs, and Cancel. Busy is `aria-disabled`, not `disabled`, so focus stays on the submit (a browser
+ * drops it from a disabled button to <body>, #491), and the form sends nothing more until it's done. Esc anywhere in it
+ * cancels (focus back on its opener); with `holdWhileBusy`, Cancel waits (disabled) and Esc does nothing while the call
+ * runs, so the form, and what was typed, stays for its answer.
  */
 export function DecisionForm(props: {
   name: string;
@@ -50,6 +52,10 @@ export function DecisionForm(props: {
     event.preventDefault();
     if (!held) props.onCancel();
   }
+  function onSubmit(event: FormEvent) {
+    if (!props.busy) return props.onSubmit(event);
+    event.preventDefault();
+  }
   return (
     // noValidate: the form's own refusal line says what's wrong, never the browser's bubble (a Reopens on day under
     // its `min`, say). `min` stays, so the picker greys out the days before it.
@@ -57,7 +63,7 @@ export function DecisionForm(props: {
       className="decision-form"
       aria-label={props.name}
       noValidate
-      onSubmit={props.onSubmit}
+      onSubmit={onSubmit}
       onKeyDown={onKeyDown}
     >
       {props.children}
@@ -70,7 +76,8 @@ export function DecisionForm(props: {
         <button
           type="submit"
           className="primary"
-          disabled={!props.ready || props.busy}
+          disabled={!props.ready && !props.busy}
+          aria-disabled={props.busy ? "true" : undefined}
           aria-busy={props.busy ? "true" : undefined}
         >
           {props.submitLabel}
