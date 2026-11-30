@@ -22,7 +22,7 @@ import {
 } from "./api.ts";
 import { dayAndTimeWords } from "./date-words.ts";
 import { shownVerdict } from "./overview.ts";
-import { confirmTeam, type TeamCheckRefused } from "./products.ts";
+import { askInTeam, confirmTeam, type TeamCheckRefused } from "./products.ts";
 
 /** Setup's Catalogues heading's id, the anchor the Overview's Setup pointer lands on (`/setup#setup-catalogues`). */
 export const CATALOGUES_ANCHOR = "setup-catalogues";
@@ -147,22 +147,16 @@ export async function fetchControl(
 
 /**
  * Reads as `fetchControl` does, but only once /api/me says the session is in `team`, and with the token that answer was
- * asked with (`confirmTeam`), as the Patch section reads: the answer names no Team, and right after a Team switch Clerk
- * can still hand out a token for the Team just left. Too many sign-ins reads as a 429; a Team not opened, as no answer.
+ * asked with (`askInTeam`), as the Patch section reads: the answer names no Team, and right after a Team switch Clerk
+ * can still hand out a token for the Team just left.
  */
-export async function fetchControlInTeam(
+export const fetchControlInTeam = (
   getToken: GetToken,
   team: string | null,
   catalogue: CatalogueId,
   ref: string,
-): Promise<ControlResult> {
-  const inTeam = await confirmTeam(getToken, team);
-  if (inTeam.kind === "confirmed") return fetchControl(inTeam.getToken, catalogue, ref);
-  if (inTeam.kind === "too-many-sign-ins") {
-    return { kind: "too-many-attempts", retryAfter: inTeam.retryAfter };
-  }
-  return inTeam.kind === "team-not-opened" ? { kind: "not-answering" } : inTeam;
-}
+): Promise<ControlResult> =>
+  askInTeam(getToken, team, (confirmed) => fetchControl(confirmed, catalogue, ref));
 
 export type ReviewResult =
   /** 201: the review is stored; the Control as it reads now, the new review first. */
