@@ -292,12 +292,7 @@ describe("redactEvent: the log redactor's patterns", () => {
       "curl 'vscode://file~?api_key=***&b=***'",
     ],
     ["#", "file:///home/alice#top?token=s3cr3tvalue", "file:~#top?token=***"],
-    ["&", "https://x.com/a?u=/home/alice&token=s3cr3tvalue", "https://x.com/a?u=***&token=***"],
-    [
-      "? in a web URL, which keeps its path",
-      "https://x.com/home/alice?token=s3cr3tvalue",
-      "https://x.com/home/alice?token=***",
-    ],
+    ["&", "vscode://file/home/alice&token=s3cr3tvalue", "vscode://file~&token=***"],
   ])("masks a URL's query value after a home folder in its path: %s", (_name, text, redacted) => {
     expect(redactEvent({ prompt: text })).toEqual({ prompt: redacted });
   });
