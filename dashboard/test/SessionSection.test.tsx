@@ -16,7 +16,15 @@ import { DEMO_OBSERVATIONS } from "@warden/contracts/demo";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { dayAndTimeWords } from "../src/date-words.ts";
 import { SessionSection } from "../src/SessionSection.tsx";
-import { callsTo, deferred, fetchMock, json, serve, type Routes } from "./fake-api.ts";
+import {
+  callsTo,
+  deferred,
+  fetchMock,
+  focusedElsewhere,
+  json,
+  serve,
+  type Routes,
+} from "./fake-api.ts";
 import { finding, TEAM } from "./findings-fixture.ts";
 
 beforeEach(() => {
@@ -97,19 +105,6 @@ type Section = ReturnType<typeof show>["section"];
 
 /** The section's "Session" heading. */
 const heading = () => screen.getByRole("heading", { level: 4, name: "Session" });
-
-/** A button outside the section, as the card's Decisions or the chat would be, focused. */
-function focusedElsewhere() {
-  const elsewhere = document.createElement("button");
-  elsewhere.type = "button";
-  elsewhere.textContent = "Elsewhere";
-  document.body.append(elsewhere);
-  elsewhere.focus();
-  return elsewhere;
-}
-afterEach(() => {
-  for (const button of document.querySelectorAll("body > button")) button.remove();
-});
 
 /** The kept events, one list item each, in the order shown. */
 const items = (section: Section) => within(section.getByRole("list")).getAllByRole("listitem");

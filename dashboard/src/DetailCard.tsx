@@ -10,7 +10,15 @@ import {
   type ProposalDecision,
   type Role,
 } from "@warden/contracts";
-import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 import { sentence, tryAgainIn, type GetToken } from "./api.ts";
 import { AssetRef } from "./AssetRef.tsx";
 import { dayAndTimeWords, dayWords } from "./date-words.ts";
@@ -211,6 +219,27 @@ export function DetailCard(props: {
     }
     if (target !== null) focusInCard(card, target, cardLineElement);
   });
+
+  // Retry Proposals goes as it's pressed: the panel shows them loading, which shows nothing here. Once they're answered,
+  // focus that would sit on <body> goes to the new Retry when they failed again, else to the Pending Proposals heading
+  // when the Finding has some, else to the card's heading (#510). Focus the person moved elsewhere stays there.
+  const proposalsRetried = useRef(false);
+  function retryProposals() {
+    proposalsRetried.current = true;
+    props.onRetryProposals();
+  }
+  useLayoutEffect(() => {
+    const card = cardRef.current;
+    if (props.proposals === "loading" || !proposalsRetried.current || card === null) return;
+    proposalsRetried.current = false;
+    const active = document.activeElement;
+    if (active !== null && active !== document.body) return;
+    // One at a time, in this order: a selector list would find the card's heading first, as it comes first.
+    const target = [".proposals-failed button", ".detail-proposals h4", ":scope > .detail-title"]
+      .map((selector) => card.querySelector<HTMLElement>(selector))
+      .find((element) => element !== null);
+    target?.focus();
+  }, [props.proposals]);
 
   /**
    * Renew acceptance opens with the current acceptance reason, to edit; every other form opens empty. Reopens on stays
@@ -451,7 +480,8 @@ export function DetailCard(props: {
           ✕
         </button>
       </div>
-      <h3 id={titleId} className="detail-title">
+      {/* Takes focus after Retry Proposals, out of the Tab order. */}
+      <h3 id={titleId} className="detail-title" tabIndex={-1}>
         {finding.title}
       </h3>
       <p className="detail-status">
@@ -585,7 +615,7 @@ export function DetailCard(props: {
         findingId={finding.id}
         state={proposalsState}
         pending={pending}
-        onRetry={props.onRetryProposals}
+        onRetry={retryProposals}
       >
         {(proposal) => (
           <ProposalItem
@@ -779,7 +809,9 @@ function Proposals(props: {
   const headingId = `proposals-${props.findingId}`;
   return (
     <section className="detail-proposals" aria-labelledby={headingId}>
-      <h4 id={headingId}>Pending Proposals</h4>
+      <h4 id={headingId} tabIndex={-1}>
+        Pending Proposals
+      </h4>
       <ul className="proposal-list" aria-labelledby={headingId}>
         {props.pending.map(props.children)}
       </ul>

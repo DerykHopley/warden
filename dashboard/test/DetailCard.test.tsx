@@ -19,7 +19,15 @@ import { dayWords } from "../src/date-words.ts";
 import { DetailCard } from "../src/DetailCard.tsx";
 import { earliestUntil } from "../src/decisions.ts";
 import type { ProposalsResult } from "../src/proposals.ts";
-import { callsTo, deferred, fetchMock, json, serve, type Routes } from "./fake-api.ts";
+import {
+  callsTo,
+  deferred,
+  fetchMock,
+  focusedElsewhere,
+  json,
+  serve,
+  type Routes,
+} from "./fake-api.ts";
 import { finding, TEAM } from "./findings-fixture.ts";
 
 beforeEach(() => {
@@ -390,6 +398,71 @@ describe("the detail card's pending Proposals", () => {
     const { card } = show(finding(ID), "loading");
     expect(card.queryByRole("list", { name: "Pending Proposals" })).not.toBeInTheDocument();
     expect(card.queryByText("Couldn't load Proposals")).not.toBeInTheDocument();
+  });
+});
+
+describe("focus after Retry Proposals (#510)", () => {
+  /** The card's own heading, the Finding's title. */
+  const title = () =>
+    screen.getByRole("heading", { level: 3, name: "The agent can read .env files" });
+  const proposalsHeading = () =>
+    screen.getByRole("heading", { level: 4, name: "Pending Proposals" });
+
+  /**
+   * The card after the Proposals couldn't load, its Retry reached and pressed from the keyboard; the panel then shows
+   * them loading, as its `retry` does, and the button goes with the failure.
+   */
+  async function retried(role: Role | null = null) {
+    const shown = show(finding(ID), { kind: "not-answering" }, { role });
+    const retry = shown.card.getByRole("button", { name: "Retry Proposals" });
+    retry.focus();
+    await userEvent.keyboard("{Enter}");
+    expect(shown.onRetry).toHaveBeenCalledOnce();
+    shown.update(finding(ID), "loading");
+    return shown;
+  }
+
+  it("a list holding the Finding's Proposals after Retry moves focus to the Pending Proposals heading", async () => {
+    const { update } = await retried();
+    update(finding(ID), listed([proposal()]));
+    expect(proposalsHeading()).toHaveFocus();
+  });
+
+  it("a list with none of the Finding's after Retry moves focus to the card's heading", async () => {
+    const { update } = await retried("member");
+    update(finding(ID), listed([proposal({ finding_id: OTHER })]));
+    expect(screen.queryByText("Pending Proposals")).toBeNull();
+    expect(title()).toHaveFocus();
+  });
+
+  it.each<[string, ProposalsResult]>([
+    ["not answering", { kind: "not-answering" }],
+    ["too many attempts", { kind: "too-many-attempts", retryAfter: 12 }],
+  ])("%s again after Retry moves focus to the new Retry Proposals", async (_, again) => {
+    const { card, update } = await retried();
+    update(finding(ID), again);
+    expect(card.getByRole("button", { name: "Retry Proposals" })).toHaveFocus();
+  });
+
+  it("the card's heading and the Pending Proposals heading take focus but stay out of the Tab order", () => {
+    show(finding(ID), listed([proposal()]));
+    expect(title()).toHaveAttribute("tabindex", "-1");
+    expect(proposalsHeading()).toHaveAttribute("tabindex", "-1");
+  });
+
+  it("focus moved elsewhere on the page while the Proposals load again stays there when they show", async () => {
+    const { update } = await retried();
+    const elsewhere = focusedElsewhere();
+    update(finding(ID), listed([proposal()]));
+    expect(elsewhere).toHaveFocus();
+  });
+
+  it("Proposals asked again without a Retry (after a decision) move no focus", () => {
+    const { update } = show(finding(ID), listed([]));
+    expect(document.body).toHaveFocus();
+    update(finding(ID), "loading");
+    update(finding(ID), listed([proposal()]));
+    expect(document.body).toHaveFocus();
   });
 });
 

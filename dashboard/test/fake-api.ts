@@ -1,5 +1,5 @@
 // Fakes Warden's server for the dashboard's tests: each route answers what the test gives it.
-import { vi } from "vitest";
+import { onTestFinished, vi } from "vitest";
 
 export const json = (status: number, body: unknown, headers: Record<string, string> = {}) =>
   new Response(JSON.stringify(body), {
@@ -201,4 +201,18 @@ export function deferred<T>() {
     reject = rej;
   });
   return { promise, resolve, reject };
+}
+
+/**
+ * A button outside what the test shows, as the Findings table or the chat would be, focused: for checking that focus
+ * the person moved elsewhere stays there. It's removed when the test ends.
+ */
+export function focusedElsewhere() {
+  const elsewhere = document.createElement("button");
+  elsewhere.type = "button";
+  elsewhere.textContent = "Elsewhere";
+  document.body.append(elsewhere);
+  onTestFinished(() => elsewhere.remove());
+  elsewhere.focus();
+  return elsewhere;
 }
