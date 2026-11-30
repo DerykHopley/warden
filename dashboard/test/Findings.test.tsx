@@ -630,11 +630,13 @@ describe("a Finding the Team no longer has (#452)", () => {
       expect(document.activeElement).toBe(row);
     });
 
-    it("at 1600px, with the panel pinned, the notice doesn't take focus", async () => {
+    // The ticket's Check names this test for the pinned panel too, so it asserts it here as well as in panel.test.ts.
+    it("at 1600px the pinned panel stays pinned, and the notice doesn't take focus", async () => {
       await decideOnLodash(1600, "pinned");
       const notice = await screen.findByText(FINDING_GONE, { selector: "p.notice" });
       await vi.waitFor(() => expect(callsTo("/api/findings")).toHaveLength(2));
       await settle();
+      expect(askWarden()?.dataset.shown).toBe("pinned");
       expect(document.activeElement).not.toBe(notice);
     });
   });
