@@ -35,6 +35,9 @@ import { readVerdict, VERDICT_JSON_SCHEMA } from "./judge-verdict.ts";
 /** The verdict schema's name in the request's `response_format`. */
 const VERDICT_SCHEMA_NAME = "judge_verdict";
 
+/** The events that only open or close a session: a run that reads nothing else has nothing to judge. */
+const SESSION_BOUNDARIES: ReadonlySet<string> = new Set(["SessionStart", "SessionEnd"]);
+
 /** The most model calls one run makes: the call, and one retry when it fails. */
 export const JUDGE_RUN_CALL_BUDGET = 2;
 
@@ -202,6 +205,16 @@ export function createJudge({
   ): Promise<JudgeRunOutcome> {
     const read = await agentSessions.readEnded(team, sessionId);
     if (read === undefined) return { kind: "skipped" };
+
+    // A resumed session's second SessionEnd may be all a run reads (#566): with no command, path or text in it, no Rule
+    // can be found, so the run makes no call and reports no Spot run, and the session is marked clean.
+    if (read.every((event) => SESSION_BOUNDARIES.has(event.name))) {
+      const marked = await agentSessions.markJudged(team, sessionId, claim, {
+        outcome: "clean",
+        rowSeqs: read.map((event) => event.rowSeq),
+      });
+      return { kind: "judged", outcome: marked, eventsRead: read.length, eventsCut: 0, opened: 0 };
+    }
 
     const kept = lastEventsThatFit(read);
     const eventsCut = read.length - kept.length;

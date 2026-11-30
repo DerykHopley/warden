@@ -30,10 +30,12 @@ const NAME = String.raw`(?:(?!%2f|%5c)[^/\\${SEGMENT_END}])+`;
  * A web URL (`http` or `https`, `\/`-escaped too), whole: its host and port, then its path, query and fragment, up to
  * whitespace, a quote, a bracket, a comma, a shell operator or a backslash that doesn't escape a `/` (a JSON-escaped
  * `\n`). Its path names a page, not a person (`https://api.github.com/users/octocat`), so the home folder pattern
- * skips it whole (#440). A colon ends the host unless a port or an IPv6 address goes on after it.
+ * skips it whole (#440). A colon ends the host unless a port or an IPv6 address goes on after it. The host can't be
+ * empty, nor start with a port's colon: with no host (`http:///home/<name>`), the path after it is a plain path
+ * (#579).
  */
 const WEB_URL =
-  String.raw`https?:(?:\\?/){2}(?:[\w.%!$&*+=~@\[\]-]|:+(?=[\w\[]))*` +
+  String.raw`https?:(?:\\?/){2}(?!:)(?:[\w.%!$&*+=~@\[\]-]|:+(?=[\w\[]))+` +
   String.raw`(?:[?#][^\s"'\x60<>()\[\]{}\\/,;|]*)?(?:\\?/[^\s"'\x60<>()\[\]{}\\/,;|]*)*`;
 
 /**
