@@ -294,6 +294,113 @@ describe("SetupPage", () => {
   });
 });
 
+describe("SetupPage: the read-only app's how-to (#407)", () => {
+  const HOW_TO = "How to set up the read-only app";
+  const summary = () => github().getByText(HOW_TO);
+  const howTo = () => summary().closest("details")!;
+  const steps = () => within(howTo()).getAllByRole("heading", { level: 3 });
+  const step = (n: number) => steps()[n - 1]!.closest("li")!;
+  const notSetUp = () => json(503, { error: "GitHub isn't set up here" });
+
+  it("on the read app's 503, shows an Admin the how-to open under the not-set-up line, on this Warden's own URLs", async () => {
+    renderSetup("admin", { githubApp: notSetUp });
+
+    const line = await github().findByText("GitHub isn't set up on this Warden.");
+    expect(howTo()).toHaveAttribute("open");
+    expect(line.compareDocumentPosition(howTo())).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(steps().map((h) => h.textContent)).toEqual([
+      "Register the app on GitHub",
+      "Give Warden the keys",
+      "Install and link it",
+    ]);
+    for (const n of [1, 2, 3]) expect(step(n)).toBeVisible();
+    const origin = location.origin;
+    const register = within(step(1));
+    for (const url of [origin, `${origin}/setup/github/callback`, `${origin}/setup/github`]) {
+      expect(register.getByText(url).tagName).toBe("CODE");
+    }
+    const words = step(1).textContent;
+    for (const part of [
+      `Homepage URL: ${origin}`,
+      `Callback URL: ${origin}/setup/github/callback`,
+      `Setup URL: ${origin}/setup/github`,
+    ]) {
+      expect(words).toContain(part);
+    }
+  });
+
+  it("with the read app answering, shows the install link and the how-to closed", async () => {
+    renderSetup("admin");
+
+    const link = await github().findByRole("link", { name: "Install the GitHub app" });
+    expect(howTo()).not.toHaveAttribute("open");
+    expect(step(1)).not.toBeVisible();
+    expect(link.compareDocumentPosition(howTo())).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
+  it.each<Role>(["lead", "member"])("shows a %s no how-to", async (role) => {
+    renderSetup(role, { githubApp: notSetUp });
+
+    await repos().findByText("No repos linked yet.");
+    expect(screen.queryByText(HOW_TO)).toBeNull();
+  });
+
+  it("step 1 names the read-only permissions the install check requires, the webhook off, and nothing more", async () => {
+    renderSetup("admin", { githubApp: notSetUp });
+    await github().findByText("GitHub isn't set up on this Warden.");
+
+    // The server's read-only check (`READ_ONLY` in Guard's routes): contents and metadata, each read, nothing else.
+    expect(
+      within(step(1))
+        .getAllByRole("strong")
+        .map((permission) => permission.textContent),
+    ).toEqual(["Contents: Read-only", "Metadata: Read-only"]);
+    const words = step(1).textContent;
+    for (const part of [
+      "Settings, Developer settings, GitHub Apps, New GitHub App",
+      'Leave "Request user authorization (OAuth) during installation" cleared',
+      'clear "Active". Warden takes no webhooks.',
+      "these two and nothing else",
+      "No account or organization permissions.",
+      "Warden refuses to link an installation that holds any other permission, or Read and write on either.",
+      "generate a client secret and a private key",
+    ]) {
+      expect(words).toContain(part);
+    }
+  });
+
+  it("step 2 names the server's three variables and where each comes from; step 3 installs and links it", async () => {
+    renderSetup("admin", { githubApp: notSetUp });
+    await github().findByText("GitHub isn't set up on this Warden.");
+
+    const keys = within(step(2));
+    for (const name of [
+      "GITHUB_APP_CLIENT_ID",
+      "GITHUB_APP_CLIENT_SECRET",
+      "GITHUB_APP_PRIVATE_KEY",
+      ".envrc",
+      "WARDEN_GITHUB_APP_CLIENT_ID",
+    ]) {
+      expect(keys.getByText(name).tagName).toBe("CODE");
+    }
+    for (const part of [
+      "all three or none",
+      "Locally they come from the keyring through .envrc.",
+      "On Cloud Run they come from Secret Manager, with the client id as the repository variable WARDEN_GITHUB_APP_CLIENT_ID.",
+      "restart the server",
+    ]) {
+      expect(step(2).textContent).toContain(part);
+    }
+    for (const part of [
+      'Choose "Install the GitHub app" above',
+      'Choose "Sign in with GitHub" there.',
+      "Setup then lists the repos under Repos.",
+    ]) {
+      expect(step(3).textContent).toContain(part);
+    }
+  });
+});
+
 describe("SetupPage: Grant write access (#224, story 5)", () => {
   const write = () => within(screen.getByRole("region", { name: "Grant write access" }));
   const GRANTED_AT = "2026-11-26T09:14:00.000Z";
