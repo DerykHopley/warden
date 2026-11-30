@@ -486,14 +486,14 @@ describe("GET /api/proposals", () => {
     const { team } = await teamWithFinding();
     expect(await listProposals(MEMBER, team, {})).toEqual({
       status: 403,
-      body: { error: "Choose a Team first" },
+      body: { error: "Choose a Team first", code: "no_team" },
     });
   });
 
   it("answers 409 for a Team not yet opened", async () => {
     expect(await listProposals("user_new", `org_${randomUUID()}`)).toEqual({
       status: 409,
-      body: { error: "Your Team's Admin must open Warden first" },
+      body: { error: "Your Team's Admin must open Warden first", code: "team_not_opened" },
     });
   });
 });

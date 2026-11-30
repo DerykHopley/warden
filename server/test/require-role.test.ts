@@ -82,10 +82,11 @@ describe("requireRole", () => {
     );
   });
 
-  it("refuses a token with no active Organization with 403 'Choose a Team first'", async () => {
+  it("refuses a token with no active Organization with 403 'Choose a Team first', coded no_team", async () => {
+    // The code tells it from the 403 for a Role too low, so the dashboard doesn't read it as not an Admin.
     expect(await post("/api/test/needs-member", await sessionToken(key, "user_member"))).toEqual({
       status: 403,
-      body: { error: "Choose a Team first" },
+      body: { error: "Choose a Team first", code: "no_team" },
     });
   });
 
@@ -103,7 +104,7 @@ describe("requireRole", () => {
     const token = await sessionToken(key, "user_x", 60, activeOrganization(`org_${randomUUID()}`));
     expect(await post("/api/test/needs-member", token)).toEqual({
       status: 409,
-      body: { error: "Your Team's Admin must open Warden first" },
+      body: { error: "Your Team's Admin must open Warden first", code: "team_not_opened" },
     });
   });
 });

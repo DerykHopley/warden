@@ -1,9 +1,10 @@
-// The production Clerk seam: Clerk's Backend API sets a person's Clerk role in an Organization (ADR 0008), sends its
-// invitations, holds the Role an invitation carried, and lists who is in each Organization.
+// The production Clerk seam: Clerk's Backend API sets a person's Clerk role in an Organization (ADR 0008), sends,
+// lists and revokes its invitations, holds the Role an invitation carried, and lists who is in each Organization.
 import { isClerkAPIResponseError } from "@clerk/backend/errors";
 import type {
   ClerkInvitationRequest,
   ClerkOrganizations,
+  ClerkPendingInvitation,
   MembershipRoleChange,
 } from "./members.ts";
 
@@ -13,9 +14,23 @@ export type OrganizationApi = {
   createOrganizationInvitation(params: ClerkInvitationRequest): Promise<{ id: string }>;
   getOrganizationInvitationList(params: {
     organizationId: string;
+    status?: "pending"[];
     limit?: number;
     offset?: number;
-  }): Promise<{ data: { createdAt: number }[]; totalCount: number }>;
+  }): Promise<{
+    data: {
+      id: string;
+      emailAddress: string;
+      createdAt: number;
+      publicMetadata: Record<string, unknown> | null;
+    }[];
+    totalCount: number;
+  }>;
+  revokeOrganizationInvitation(params: {
+    organizationId: string;
+    invitationId: string;
+    requestingUserId: string;
+  }): Promise<unknown>;
   getOrganizationMembershipList(params: {
     organizationId: string;
     userId?: string[];
@@ -34,6 +49,16 @@ export type OrganizationApi = {
 const ALREADY_CODES = new Set([
   "organization_invitation_not_unique",
   "already_a_member_in_organization",
+]);
+
+/**
+ * Clerk's codes for an invitation it won't revoke as it's no longer pending: not pending (its 404), already accepted,
+ * or already revoked (its 400s). https://clerk.com/docs/guides/development/errors/backend-api
+ */
+const NOT_PENDING_CODES = new Set([
+  "organization_invitation_not_pending",
+  "organization_invitation_already_accepted",
+  "organization_invitation_revoked_code",
 ]);
 
 /** Clerk's invitation and membership lists, a page at a time: the most their `limit` takes, so a Team's whole list is
@@ -81,6 +106,38 @@ export function clerkOrganizations(api: OrganizationApi): ClerkOrganizations {
         if (found.length >= enough) break;
       }
       return found;
+    },
+
+    pendingInvitations: async (organizationId) => {
+      const found: ClerkPendingInvitation[] = [];
+      const pages = everyPage((page) =>
+        api.getOrganizationInvitationList({ organizationId, status: ["pending"], ...page }),
+      );
+      for await (const invitation of pages) {
+        found.push({
+          id: invitation.id,
+          emailAddress: invitation.emailAddress,
+          invitedAt: new Date(invitation.createdAt),
+          publicMetadata: invitation.publicMetadata ?? {},
+        });
+      }
+      return found;
+    },
+
+    // The call always names the session's Organization, so another Organization's invitation id is Clerk's 404 too.
+    revokeInvitation: async (organizationId, invitationId, requestingUserId) => {
+      try {
+        await api.revokeOrganizationInvitation({ organizationId, invitationId, requestingUserId });
+        return "revoked";
+      } catch (error) {
+        if (
+          isClerkAPIResponseError(error) &&
+          (error.status === 404 || error.errors.some((e) => NOT_PENDING_CODES.has(e.code)))
+        ) {
+          return "no_such_invitation";
+        }
+        throw error;
+      }
     },
 
     // A membership with no user data names nobody, so it's left out.

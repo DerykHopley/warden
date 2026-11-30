@@ -1,19 +1,22 @@
-// Story 1 at the API: an Admin invites someone by email with a Role through POST /api/team/invitations. Clerk sends the
-// invitation, carrying the Warden Role and the inviter in its publicMetadata (ADR 0008), at most INVITATIONS_PER_HOUR a
-// Team. Clerk is a fake that keeps the invitations it was sent; the database is the suite's real one, each case with
-// Teams of its own.
+// Stories 1 and 2 at the API: an Admin invites someone by email with a Role through POST /api/team/invitations. Clerk
+// sends the invitation, carrying the Warden Role and the inviter in its publicMetadata (ADR 0008), at most
+// INVITATIONS_PER_HOUR a Team. An Admin lists the Team's pending invitations (GET) and revokes one (DELETE). Clerk is a
+// fake that keeps the invitations it was sent; the database is the suite's real one, each case with Teams of its own.
 import { randomUUID } from "node:crypto";
+import { sql } from "kysely";
 import type pg from "pg";
 import type { CryptoKey } from "jose";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
-import { InvitationBody, type Role } from "@warden/contracts";
+import { InvitationBody, InvitationsBody, type Role } from "@warden/contracts";
 import { createLogger } from "../src/log.ts";
 import {
   createMembers,
   INVITATIONS_PER_HOUR,
+  teamLockKey,
   type ClerkInvited,
   type ClerkOrganizations,
   type ClerkInvitationRequest,
+  type ClerkPendingInvitation,
 } from "../src/members.ts";
 import { createWithTeam, type WithTeam } from "../src/with-team.ts";
 import { poolAs } from "./databases.ts";
@@ -23,6 +26,7 @@ import {
   leftRow,
   minutesAgo,
   noClerk,
+  queuedBehindLock,
   seedTeam,
   sessionToken,
   testApp,
@@ -32,16 +36,20 @@ import {
 let key: CryptoKey;
 let publicPem: string;
 let pool: pg.Pool;
+/** Its own pool, for reading pg_locks while a test holds the Team's lock. */
+let probe: pg.Pool;
 let withTeam: WithTeam;
 
 beforeAll(async () => {
   ({ privateKey: key, publicPem } = await testKey());
   pool = poolAs("warden_app", inject("testDatabase"));
+  probe = poolAs("warden_app", inject("testDatabase"));
   withTeam = createWithTeam(pool);
 });
 
 afterAll(async () => {
   await pool.end();
+  await probe.end();
 });
 
 /** An invitation Clerk already holds: its Organization and when it was made. */
@@ -52,7 +60,18 @@ type FakeClerkOptions = {
   answer?: (request: ClerkInvitationRequest) => Promise<ClerkInvited | void>;
   invitationsSince?: ClerkOrganizations["invitationsSince"];
   memberIds?: ClerkOrganizations["memberIds"];
+  pendingInvitations?: ClerkOrganizations["pendingInvitations"];
+  revokeInvitation?: ClerkOrganizations["revokeInvitation"];
 };
+
+/** An invitation the fake holds, with its status: pending until it's revoked. */
+type HeldInvitation = ClerkPendingInvitation & {
+  organizationId: string;
+  status: "pending" | "revoked";
+};
+
+/** A revoke the fake was asked for. */
+type RevokeCall = { organizationId: string; invitationId: string; requestingUserId: string };
 
 /**
  * A Clerk seam that keeps each invitation it's sent (as `earlier` were), lists them back through `invitationsSince`
@@ -63,14 +82,38 @@ type FakeClerkOptions = {
  * Every Organization's membership list (`memberIds`, or what it answers when given) holds PEOPLE and each person who
  * `accept`ed, less each who `leave`s. `accept` takes the last invitation sent, so the membership carries its metadata,
  * as Clerk's does (`invitedRole`).
+ *
+ * Each invitation it sends, and each it's told to `hold`, is pending until it's revoked: `pendingInvitations` lists an
+ * Organization's, and `revokeInvitation` revokes one it holds pending in that Organization, or answers
+ * `no_such_invitation`. `pendingInvitations` and `revokeInvitation`, when given, answer in place of these, and every
+ * call is recorded (`askedPending`, `revokes`).
  */
 function fakeClerk({
   earlier = [],
   answer = async () => {},
   invitationsSince,
   memberIds,
+  pendingInvitations,
+  revokeInvitation,
 }: FakeClerkOptions) {
   const held = [...earlier];
+  const invitations: HeldInvitation[] = [];
+  const askedPending: string[] = [];
+  const revokes: RevokeCall[] = [];
+  const hold = (
+    organizationId: string,
+    invitation: Partial<ClerkPendingInvitation> & { id: string },
+  ) => {
+    invitations.push({
+      organizationId,
+      emailAddress: `${invitation.id}@acme.test`,
+      invitedAt: new Date("2026-11-30T12:00:00Z"),
+      publicMetadata: {},
+      status: "pending",
+      ...invitation,
+    });
+  };
+  const statusOf = (id: string) => invitations.find((each) => each.id === id)?.status;
   const sent: ClerkInvitationRequest[] = [];
   const askedSince: string[] = [];
   const askedEnough: number[] = [];
@@ -108,11 +151,52 @@ function fakeClerk({
       sent.push(request);
       if (answered.kind === "invited") {
         held.push({ organizationId: request.organizationId, at: new Date() });
+        hold(request.organizationId, {
+          id: answered.id,
+          emailAddress: request.emailAddress,
+          invitedAt: new Date(),
+          publicMetadata: request.publicMetadata,
+        });
       }
       return answered;
     },
+    pendingInvitations: async (organizationId) => {
+      askedPending.push(organizationId);
+      if (pendingInvitations !== undefined) return pendingInvitations(organizationId);
+      return invitations
+        .filter((each) => each.organizationId === organizationId && each.status === "pending")
+        .map(({ id, emailAddress, invitedAt, publicMetadata }) => ({
+          id,
+          emailAddress,
+          invitedAt,
+          publicMetadata,
+        }));
+    },
+    revokeInvitation: async (organizationId, invitationId, requestingUserId) => {
+      revokes.push({ organizationId, invitationId, requestingUserId });
+      if (revokeInvitation !== undefined) {
+        return revokeInvitation(organizationId, invitationId, requestingUserId);
+      }
+      const invitation = invitations.find(
+        (each) => each.id === invitationId && each.organizationId === organizationId,
+      );
+      if (invitation?.status !== "pending") return "no_such_invitation";
+      invitation.status = "revoked";
+      return "revoked";
+    },
   };
-  return { clerk, sent, askedSince, askedEnough, leave, accept };
+  return {
+    clerk,
+    sent,
+    askedSince,
+    askedEnough,
+    leave,
+    accept,
+    hold,
+    statusOf,
+    askedPending,
+    revokes,
+  };
 }
 
 const PEOPLE: [string, Role][] = [
@@ -182,7 +266,18 @@ async function teamWith({
     const res = await app.request(path, { headers: { Authorization: `Bearer ${token}` } });
     return { status: res.status, body: (await res.json()) as unknown };
   };
-  return { team, other, invite, get, lines, ...clerk };
+  /** `actor`'s `method` at `path`, in `into` (the Team by default); a 204's body is null. */
+  const ask = async (actor: string, method: string, path: string, into = team) => {
+    const token = await sessionToken(key, actor, 60, activeOrganization(into));
+    const res = await app.request(path, { method, headers: { Authorization: `Bearer ${token}` } });
+    const text = await res.text();
+    return { status: res.status, body: (text === "" ? null : JSON.parse(text)) as unknown };
+  };
+  const listInvitations = (actor: string, into = team) =>
+    ask(actor, "GET", "/api/team/invitations", into);
+  const revoke = (actor: string, invitationId: string, into = team) =>
+    ask(actor, "DELETE", `/api/team/invitations/${encodeURIComponent(invitationId)}`, into);
+  return { team, other, invite, get, listInvitations, revoke, lines, ...clerk };
 }
 
 /** The Team's Roles and Role history, read as that Team. */
@@ -357,7 +452,10 @@ describe("Clerk refusing an invitation", () => {
 
     expect(await invite("user_admin", LEAD_INVITE)).toMatchObject({
       status: 409,
-      body: { error: "That address is already invited, or already in the Team" },
+      body: {
+        error: "That address is already invited, or already in the Team",
+        code: "already_invited",
+      },
     });
   });
 
@@ -478,9 +576,11 @@ describe("invited again after leaving the Team (story 4)", () => {
     });
     const before = await stored(team);
 
-    expect(await invite("user_admin", LEAD_INVITE)).toMatchObject({
+    // The code tells it from the 403 for a Role too low, so the form words it as no Team (#597's verifier).
+    expect(await invite("user_admin", LEAD_INVITE)).toEqual({
       status: 403,
-      body: { error: "Choose a Team first" },
+      retryAfter: null,
+      body: { error: "Choose a Team first", code: "no_team" },
     });
     expect(sent).toEqual([]);
     expect(askedSince).toEqual([]);
@@ -510,4 +610,319 @@ describe("Members.invite", () => {
     expect(clerk.sent).toEqual([]);
     expect(clerk.askedSince).toEqual([]);
   });
+});
+
+/** Clerk taking far longer than a test's `clerkTimeoutMs`. */
+const neverAnswers = () => new Promise<never>(() => {});
+
+describe("GET /api/team/invitations", () => {
+  it("story 2: answers only the session's Team's pending invitations, each with its Role and when it was sent", async () => {
+    const { team, other, listInvitations, hold, askedPending } = await teamWith({
+      otherTeam: true,
+    });
+    hold(team, {
+      id: "orginv_a",
+      emailAddress: "karen@acme.test",
+      invitedAt: new Date("2026-11-29T09:30:00Z"),
+      publicMetadata: { wardenRole: "lead", invitedBy: "user_admin" },
+    });
+    hold(other, {
+      id: "orginv_b",
+      emailAddress: "bob@other.test",
+      publicMetadata: { wardenRole: "admin", invitedBy: "user_admin" },
+    });
+
+    const theirs = await listInvitations("user_admin", other);
+    const ours = await listInvitations("user_admin");
+
+    expect(theirs.status).toBe(200);
+    expect(InvitationsBody.parse(theirs.body).invitations.map((each) => each.id)).toEqual([
+      "orginv_b",
+    ]);
+    expect(ours.status).toBe(200);
+    expect(InvitationsBody.parse(ours.body)).toEqual({
+      invitations: [
+        {
+          id: "orginv_a",
+          emailAddress: "karen@acme.test",
+          role: "lead",
+          invitedAt: "2026-11-29T09:30:00.000Z",
+        },
+      ],
+    });
+    expect(askedPending).toEqual([other, team]);
+  });
+
+  it("lists an invitation sent from Warden straight after it's sent", async () => {
+    const { invite, listInvitations } = await teamWith();
+    await invite("user_admin", LEAD_INVITE);
+
+    const answer = await listInvitations("user_admin");
+
+    expect(InvitationsBody.parse(answer.body).invitations).toMatchObject([
+      { emailAddress: "new@acme.test", role: "lead" },
+    ]);
+  });
+
+  it.each([
+    ["no wardenRole (sent outside Warden)", {}],
+    ["a wardenRole that isn't a Role", { wardenRole: "owner" }],
+  ])("lists an invitation with %s as Member", async (_name, publicMetadata) => {
+    const { team, listInvitations, hold } = await teamWith();
+    hold(team, { id: "orginv_odd", publicMetadata });
+
+    const answer = await listInvitations("user_admin");
+
+    expect(InvitationsBody.parse(answer.body).invitations).toMatchObject([
+      { id: "orginv_odd", role: "member" },
+    ]);
+  });
+
+  it.each([
+    [
+      "a Lead invitation whose inviter is no longer an Admin",
+      { wardenRole: "lead", invitedBy: "user_lead" },
+    ],
+    ["an Admin invitation naming no inviter", { wardenRole: "admin" }],
+    [
+      "an Admin invitation whose inviter isn't in the Team",
+      { wardenRole: "admin", invitedBy: "user_gone" },
+    ],
+  ])("lists %s as Member, the Role its first visit would give", async (_name, publicMetadata) => {
+    const { team, listInvitations, hold } = await teamWith();
+    hold(team, { id: "orginv_k", publicMetadata });
+
+    expect(
+      InvitationsBody.parse((await listInvitations("user_admin")).body).invitations,
+    ).toMatchObject([{ id: "orginv_k", role: "member" }]);
+  });
+
+  it("lists an Admin invitation as Member once its inviter, still an Admin in Warden, has left the Organization", async () => {
+    const { team, listInvitations, hold } = await teamWith({
+      fake: { memberIds: async () => ["user_admin", "user_member"] },
+    });
+    // user_lead is made an Admin who has since left Clerk's Organization (the kept Admin of threat A8).
+    await withTeam(team, (tx) =>
+      tx
+        .updateTable("team_members")
+        .set({ role: "admin" })
+        .where("user_id", "=", "user_lead")
+        .execute(),
+    );
+    hold(team, { id: "orginv_k", publicMetadata: { wardenRole: "admin", invitedBy: "user_lead" } });
+    hold(team, { id: "orginv_m", publicMetadata: { wardenRole: "lead", invitedBy: "user_admin" } });
+
+    expect(
+      InvitationsBody.parse((await listInvitations("user_admin")).body).invitations,
+    ).toMatchObject([
+      { id: "orginv_k", role: "member" },
+      { id: "orginv_m", role: "lead" },
+    ]);
+  });
+
+  it("answers an Admin missing from Clerk's list 403 coded no_team, and lists nothing", async () => {
+    const { team, listInvitations, hold, askedPending } = await teamWith({
+      fake: { memberIds: async () => ["user_lead"] },
+    });
+    hold(team, { id: "orginv_k" });
+
+    expect(await listInvitations("user_admin")).toEqual({
+      status: 403,
+      body: { error: "Choose a Team first", code: "no_team" },
+    });
+    expect(askedPending).toEqual([]);
+  });
+
+  it("answers 502, listing nothing, when Clerk refuses its membership list", async () => {
+    const { team, listInvitations, hold, askedPending } = await teamWith({
+      fake: {
+        memberIds: async () => {
+          throw new Error("Clerk is down");
+        },
+      },
+    });
+    hold(team, { id: "orginv_k" });
+
+    expect((await listInvitations("user_admin")).status).toBe(502);
+    expect(askedPending).toEqual([]);
+  });
+
+  it("answers 502, listing nothing, when Clerk refuses", async () => {
+    const { listInvitations, lines } = await teamWith({
+      fake: {
+        pendingInvitations: async () => {
+          throw new Error("Clerk is down");
+        },
+      },
+    });
+
+    expect(await listInvitations("user_admin")).toEqual({
+      status: 502,
+      body: { error: "Clerk couldn't be reached, so no invitations were listed" },
+    });
+    expect(lines.some((line) => line.includes("Clerk is down"))).toBe(true);
+  });
+
+  it("answers 502 when Clerk doesn't answer in time", async () => {
+    const { listInvitations } = await teamWith({
+      clerkTimeoutMs: 50,
+      fake: { pendingInvitations: neverAnswers },
+    });
+
+    expect((await listInvitations("user_admin")).status).toBe(502);
+  });
+});
+
+describe("DELETE /api/team/invitations/:invitationId", () => {
+  it("story 2: an Admin revokes one of the Team's pending invitations; Clerk is asked once, in the session's Team, naming the Admin", async () => {
+    const { team, revoke, hold, revokes, statusOf, listInvitations } = await teamWith();
+    hold(team, { id: "orginv_k" });
+
+    const answer = await revoke("user_admin", "orginv_k");
+
+    expect(answer).toEqual({ status: 204, body: null });
+    expect(revokes).toEqual([
+      { organizationId: team, invitationId: "orginv_k", requestingUserId: "user_admin" },
+    ]);
+    expect(statusOf("orginv_k")).toBe("revoked");
+    expect(InvitationsBody.parse((await listInvitations("user_admin")).body)).toEqual({
+      invitations: [],
+    });
+  });
+
+  it("answers Team B's Admin 404 for Team A's invitation, which stays pending", async () => {
+    const { team, other, revoke, hold, revokes, statusOf } = await teamWith({ otherTeam: true });
+    hold(team, { id: "orginv_a" });
+
+    expect(await revoke("user_admin", "orginv_a", other)).toEqual({
+      status: 404,
+      body: { error: "No such invitation" },
+    });
+    // The call names the session's Organization, never the invitation's.
+    expect(revokes.map((each) => each.organizationId)).toEqual([other]);
+    expect(statusOf("orginv_a")).toBe("pending");
+  });
+
+  it("answers 404 for an invitation no longer pending", async () => {
+    const { team, revoke, hold } = await teamWith();
+    hold(team, { id: "orginv_k" });
+    await revoke("user_admin", "orginv_k");
+
+    expect(await revoke("user_admin", "orginv_k")).toEqual({
+      status: 404,
+      body: { error: "No such invitation" },
+    });
+  });
+
+  it("answers 404, without asking Clerk, for an id that can be no Clerk id", async () => {
+    const { revoke, revokes } = await teamWith();
+
+    expect((await revoke("user_admin", "orginv_k/revoke")).status).toBe(404);
+    expect(revokes).toEqual([]);
+  });
+
+  it("answers 502, revoking nothing, when Clerk refuses for another reason", async () => {
+    const { team, revoke, hold, statusOf, lines } = await teamWith({
+      fake: {
+        revokeInvitation: async () => {
+          throw new Error("Clerk said no");
+        },
+      },
+    });
+    hold(team, { id: "orginv_k" });
+
+    expect(await revoke("user_admin", "orginv_k")).toEqual({
+      status: 502,
+      body: { error: "Clerk couldn't be reached, so the invitation wasn't revoked" },
+    });
+    expect(statusOf("orginv_k")).toBe("pending");
+    expect(lines.some((line) => line.includes("Clerk said no"))).toBe(true);
+  });
+
+  it("answers an Admin missing from Clerk's list 403 coded no_team, and revokes nothing", async () => {
+    const { team, revoke, hold, revokes, statusOf } = await teamWith({
+      fake: { memberIds: async () => ["user_lead"] },
+    });
+    hold(team, { id: "orginv_k" });
+
+    expect(await revoke("user_admin", "orginv_k")).toEqual({
+      status: 403,
+      body: { error: "Choose a Team first", code: "no_team" },
+    });
+    expect(revokes).toEqual([]);
+    expect(statusOf("orginv_k")).toBe("pending");
+  });
+
+  it("answers 502, revoking nothing, when Clerk refuses its membership list", async () => {
+    const { team, revoke, hold, revokes, statusOf } = await teamWith({
+      fake: {
+        memberIds: async () => {
+          throw new Error("Clerk is down");
+        },
+      },
+    });
+    hold(team, { id: "orginv_k" });
+
+    expect((await revoke("user_admin", "orginv_k")).status).toBe(502);
+    expect(revokes).toEqual([]);
+    expect(statusOf("orginv_k")).toBe("pending");
+  });
+
+  it("answers 502 when Clerk doesn't answer in time", async () => {
+    const { team, revoke, hold } = await teamWith({
+      clerkTimeoutMs: 50,
+      fake: { revokeInvitation: neverAnswers },
+    });
+    hold(team, { id: "orginv_k" });
+
+    expect((await revoke("user_admin", "orginv_k")).status).toBe(502);
+  });
+
+  it("rechecks the actor under the Team's lock: an Admin demoted while their revoke waits gets 403, and nothing is revoked", async () => {
+    const { team, revoke, hold, revokes, statusOf } = await teamWith();
+    hold(team, { id: "orginv_k" });
+
+    // Another change holds the Team's lock and demotes the Admin, committing only once the revoke is queued behind
+    // the lock: the revoke passed requireRole as an Admin, and under the lock it's a Lead's.
+    let answer!: ReturnType<typeof revoke>;
+    await withTeam(team, async (tx) => {
+      await sql`select pg_advisory_xact_lock(hashtextextended(${teamLockKey(team)}::text, 0))`.execute(
+        tx,
+      );
+      await tx
+        .updateTable("team_members")
+        .set({ role: "lead" })
+        .where("user_id", "=", "user_admin")
+        .execute();
+      answer = revoke("user_admin", "orginv_k");
+      await queuedBehindLock(probe, teamLockKey(team), "the Team's members lock");
+    });
+
+    expect(await answer).toEqual({ status: 403, body: { error: "Your Role can't do this" } });
+    expect(revokes).toEqual([]);
+    expect(statusOf("orginv_k")).toBe("pending");
+  });
+});
+
+describe("the invitation routes for a Lead or a Member", () => {
+  it.each(["user_lead", "user_member"])(
+    "answer %s 403, and Clerk's list and revoke are never called",
+    async (actor) => {
+      const { team, listInvitations, revoke, hold, askedPending, revokes, statusOf } =
+        await teamWith();
+      hold(team, { id: "orginv_k" });
+
+      expect(await listInvitations(actor)).toEqual({
+        status: 403,
+        body: { error: "Your Role can't do this" },
+      });
+      expect(await revoke(actor, "orginv_k")).toEqual({
+        status: 403,
+        body: { error: "Your Role can't do this" },
+      });
+      expect(askedPending).toEqual([]);
+      expect(revokes).toEqual([]);
+      expect(statusOf("orginv_k")).toBe("pending");
+    },
+  );
 });

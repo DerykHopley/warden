@@ -51,6 +51,10 @@ export type Routes = {
   changeRole?: (userId: string, body: unknown) => Answer;
   /** POST /api/team/invitations, with the parsed body. */
   invite?: (body: unknown) => Answer;
+  /** GET /api/team/invitations: the Team's pending invitations (Admin only). */
+  invitations?: () => Answer;
+  /** DELETE /api/team/invitations/:invitationId, with the invitation id. */
+  revokeInvitation?: (invitationId: string) => Answer;
   /**
    * POST /api/findings/:id/<action> (accept, false-positive, confirm-fix, mark-moved, reopen, proposals), with the
    * Finding id, the action and the parsed body.
@@ -150,6 +154,13 @@ export function serve(routes: Routes) {
     }
     if (url === "/api/team/invitations" && method === "POST" && routes.invite) {
       return routes.invite(sentBody(init));
+    }
+    if (url === "/api/team/invitations" && method === "GET" && routes.invitations) {
+      return routes.invitations();
+    }
+    const invitation = /^\/api\/team\/invitations\/([^/]+)$/.exec(url);
+    if (invitation && method === "DELETE" && routes.revokeInvitation) {
+      return routes.revokeInvitation(decodeURIComponent(invitation[1] ?? ""));
     }
     const onFinding = /^\/api\/findings\/([^/]+)\/([a-z-]+)$/.exec(url);
     if (onFinding && method === "POST" && routes.findingAction) {

@@ -63,6 +63,28 @@ export type ClerkOrganizations = {
   invitedRole(organizationId: string, userId: string): Promise<Record<string, unknown> | null>;
   /** Every person's user id in the Organization, from every page of Clerk's membership list. */
   memberIds(organizationId: string): Promise<string[]>;
+  /** Every invitation of the Organization's not accepted, revoked or expired yet, from every page of Clerk's list. */
+  pendingInvitations(organizationId: string): Promise<ClerkPendingInvitation[]>;
+  /**
+   * Revokes one of the Organization's pending invitations, naming who asked. `no_such_invitation` when Clerk holds no
+   * such invitation in that Organization, or it's no longer pending.
+   */
+  revokeInvitation(
+    organizationId: string,
+    invitationId: string,
+    requestingUserId: string,
+  ): Promise<"revoked" | "no_such_invitation">;
+};
+
+/**
+ * One pending invitation, as Clerk holds it: its `publicMetadata` read as it is (`{}` when it has none), so the members
+ * module checks the Role it carries.
+ */
+export type ClerkPendingInvitation = {
+  id: string;
+  emailAddress: string;
+  invitedAt: Date;
+  publicMetadata: Record<string, unknown>;
 };
 
 /** One person's row in their Team (the API sends it as the contracts' `TeamMember`, `joinedAt` as an ISO string). */
@@ -138,6 +160,31 @@ export type Invited =
   /** Clerk refused for another reason, or didn't answer in time. */
   | { kind: "clerk_refused"; error: unknown };
 
+/** One pending invitation, as the API lists it (`invitedAt` as an ISO string in the contracts' `PendingInvitation`). */
+export type PendingInvitationRow = InvitationBody & { invitedAt: Date };
+
+export type PendingListed =
+  | { kind: "listed"; invitations: PendingInvitationRow[] }
+  /** Clerk's membership list doesn't hold the person asking: they've left the Organization. Nothing listed. */
+  | { kind: "not_in_team" }
+  /** Clerk refused, or didn't answer in time. */
+  | { kind: "clerk_refused"; error: unknown };
+
+/** An Admin (`actorId`) revoking one of `team`'s pending invitations. */
+export type RevokeRequest = { team: string; invitationId: string; actorId: string };
+
+export type Revoked =
+  /** Clerk revoked it. */
+  | { kind: "revoked" }
+  /** Clerk holds no such invitation for the Team (another Team's included), or it's no longer pending. */
+  | { kind: "no_such_invitation" }
+  /** The actor isn't an Admin any more (a change committed while theirs waited for the lock). Clerk not called. */
+  | { kind: "not_admin" }
+  /** Clerk's membership list doesn't hold the actor: they've left the Organization. Nothing revoked. */
+  | { kind: "not_in_team" }
+  /** Clerk refused for another reason, or didn't answer in time. */
+  | { kind: "clerk_refused"; error: unknown };
+
 export type Listed =
   | { kind: "listed"; members: TeamMemberRow[] }
   /** Clerk's membership list doesn't hold the person asking: they've left the Organization. Nothing written. */
@@ -161,6 +208,17 @@ export type Members = {
    * Clerk's membership list can't be read, nothing is sent (`clerk_refused`).
    */
   invite(request: InviteRequest): Promise<Invited>;
+  /**
+   * The Team's invitations not accepted, revoked or expired yet, read from Clerk, for `askedBy` while Clerk's
+   * membership list still holds them (as `invite` checks). Each lists the Role its first visit would give (`open`):
+   * Lead or Admin only while its inviter is still an Admin of the Team and still in the Organization, else Member.
+   */
+  pendingInvitations(team: string, askedBy: string): Promise<PendingListed>;
+  /**
+   * Revokes one of the Team's pending invitations in Clerk, naming the actor, while Clerk's membership list still holds
+   * them (as `invite` checks). The actor must be an Admin, checked under the Team's lock, which the revoke holds too.
+   */
+  revokeInvitation(request: RevokeRequest): Promise<Revoked>;
 };
 
 /** Clerk makes whoever creates an Organization its `org:admin`. */
@@ -198,6 +256,17 @@ type PeopleCheck =
   | { kind: "asker_left" }
   /** Clerk refused or didn't answer in time; the Team's rows as stored. */
   | { kind: "unreadable"; error: unknown; members: TeamMemberRow[] };
+
+/** What an invitation's metadata gives on its first visit, as `invitationGives` reads it. */
+type InvitationGives =
+  /** It carries no Role (sent outside Warden). */
+  | { kind: "none" }
+  /** Its `wardenRole` isn't a Role. */
+  | { kind: "not_a_role" }
+  /** Its Role, by its inviter's hand. */
+  | { kind: "given"; role: Role; invitedBy: string }
+  /** Its inviter can't give it now: not an Admin of the Team, or (for Lead or Admin) not in the Organization. */
+  | { kind: "not_given"; role: Role };
 
 export function createMembers({
   withTeam,
@@ -257,40 +326,52 @@ export function createMembers({
       clerkOrganizations.invitedRole(visitor.team, visitor.userId),
     );
     if (metadata === null && last === "left") return "not_in_team";
-    const wardenRole = metadata?.wardenRole;
-    if (wardenRole === undefined) return asMember;
-    const role = Role.safeParse(wardenRole);
-    if (!role.success) {
-      logger.warn("an invitation's wardenRole isn't a Role; joining as a Member", {
-        team: visitor.team,
-        userId: visitor.userId,
-        wardenRole,
-      });
-      return asMember;
+    const gives = await invitationGives(tx, metadata ?? {}, async (invitedBy) =>
+      (await askClerkOrRollBack(clerkOrganizations.memberIds(visitor.team))).includes(invitedBy),
+    );
+    const about = { team: visitor.team, userId: visitor.userId, wardenRole: metadata?.wardenRole };
+    switch (gives.kind) {
+      case "given":
+        return { role: gives.role, actorId: gives.invitedBy };
+      case "not_a_role":
+        logger.warn("an invitation's wardenRole isn't a Role; joining as a Member", about);
+        return asMember;
+      case "not_given":
+        if (gives.role !== "member") {
+          logger.warn(
+            "an invitation's inviter isn't an Admin of the Team, still in its Organization, now; joining as a Member",
+            { ...about, invitedBy: metadata?.invitedBy },
+          );
+        }
+        return asMember;
+      case "none":
+        return asMember;
     }
+  }
 
-    const invitedBy = metadata?.invitedBy;
-    if (typeof invitedBy === "string" && (await roleOf(tx, invitedBy)) === "admin") {
-      // A kept Admin who has left the Organization (threat A8) gives no Role above Member through an old invitation.
-      if (
-        role.data === "member" ||
-        (await askClerkOrRollBack(clerkOrganizations.memberIds(visitor.team))).includes(invitedBy)
-      ) {
-        return { role: role.data, actorId: invitedBy };
-      }
+  /**
+   * What an invitation's metadata gives on its first visit (`invitedJoin`), so the People page lists the same Role: its
+   * Role, by its inviter's hand, while the inviter is still an Admin of the Team and, for a Lead or Admin Role, still
+   * in the Clerk Organization (`inOrganization`, asked only then). A kept Admin who has left the Organization (threat
+   * A8) gives no Role above Member through an old invitation.
+   */
+  async function invitationGives(
+    tx: Transaction<Database>,
+    metadata: Record<string, unknown>,
+    inOrganization: (userId: string) => Promise<boolean>,
+  ): Promise<InvitationGives> {
+    if (metadata.wardenRole === undefined) return { kind: "none" };
+    const role = Role.safeParse(metadata.wardenRole);
+    if (!role.success) return { kind: "not_a_role" };
+    const invitedBy = metadata.invitedBy;
+    if (
+      typeof invitedBy === "string" &&
+      (await roleOf(tx, invitedBy)) === "admin" &&
+      (role.data === "member" || (await inOrganization(invitedBy)))
+    ) {
+      return { kind: "given", role: role.data, invitedBy };
     }
-    if (role.data !== "member") {
-      logger.warn(
-        "an invitation's inviter isn't an Admin of the Team, still in its Organization, now; joining as a Member",
-        {
-          team: visitor.team,
-          userId: visitor.userId,
-          wardenRole,
-          invitedBy,
-        },
-      );
-    }
-    return asMember;
+    return { kind: "not_given", role: role.data };
   }
 
   /**
@@ -552,6 +633,55 @@ export function createMembers({
           );
           if (answer.kind === "already") return { kind: "already" };
           return { kind: "invited", invitation: { id: answer.id, emailAddress, role } };
+        });
+      } catch (error) {
+        if (error instanceof ClerkRefused) return { kind: "clerk_refused", error: error.cause };
+        throw error;
+      }
+    },
+
+    pendingInvitations: async (team, askedBy) => {
+      // As `invite` checks: an Admin who has left the Organization, on a session token not expired yet, lists nothing.
+      const check = await checkPeople(team, askedBy);
+      if (check.kind === "asker_left") return { kind: "not_in_team" };
+      if (check.kind === "unreadable") return { kind: "clerk_refused", error: check.error };
+      let pending: ClerkPendingInvitation[];
+      try {
+        pending = await askClerk(clerkOrganizations.pendingInvitations(team));
+      } catch (error) {
+        return { kind: "clerk_refused", error };
+      }
+      const inOrganization = async (userId: string) => check.inClerk.has(userId);
+      const invitations = await withTeam(team, async (tx) => {
+        const rows: PendingInvitationRow[] = [];
+        for (const invitation of pending) {
+          const gives = await invitationGives(tx, invitation.publicMetadata, inOrganization);
+          rows.push({
+            id: invitation.id,
+            emailAddress: invitation.emailAddress,
+            role: gives.kind === "given" ? gives.role : "member",
+            invitedAt: invitation.invitedAt,
+          });
+        }
+        return rows;
+      });
+      return { kind: "listed", invitations };
+    },
+
+    revokeInvitation: async ({ team, invitationId, actorId }) => {
+      // As `invite` checks: an Admin who has left the Organization, on a session token not expired yet, revokes nothing.
+      const check = await checkPeople(team, actorId);
+      if (check.kind === "asker_left") return { kind: "not_in_team" };
+      if (check.kind === "unreadable") return { kind: "clerk_refused", error: check.error };
+      try {
+        return await withTeam(team, async (tx): Promise<Revoked> => {
+          await lockTeam(tx, team);
+          // requireRole read the actor's Role before the lock; a change that committed since may have taken it.
+          if ((await roleOf(tx, actorId)) !== "admin") return { kind: "not_admin" };
+          const answer = await askClerkOrRollBack(
+            clerkOrganizations.revokeInvitation(team, invitationId, actorId),
+          );
+          return { kind: answer === "revoked" ? "revoked" : "no_such_invitation" };
         });
       } catch (error) {
         if (error instanceof ClerkRefused) return { kind: "clerk_refused", error: error.cause };

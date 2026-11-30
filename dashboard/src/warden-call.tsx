@@ -1,6 +1,6 @@
 // A page's call to Warden's server, kept as React state, and the notice for the answers every call shares.
 import { useCallback, useEffect, useState } from "react";
-import { TEAM_NOT_OPENED, tryAgainIn } from "./api.ts";
+import { CHOOSE_A_TEAM, TEAM_NOT_OPENED, tryAgainIn } from "./api.ts";
 
 export type WardenCall<T> = {
   result: T | "loading";
@@ -46,16 +46,25 @@ export function useWardenCall<T extends { kind: string }>(
   return { result, setResult, refresh, retry };
 }
 
-/** What a call shows when the server isn't answering (with Retry) or refuses too many sign-in attempts; else nothing. */
+/**
+ * What a call shows when the server isn't answering, or for a call's own answer named in `retryable` (in its words),
+ * each with Retry; or when it refuses too many sign-in attempts; else nothing.
+ */
 export function CallRefused(props: {
   result: { kind: string; retryAfter?: number | null };
   onRetry: () => void;
+  /** The call's own answers worth a Retry, each with the words said for it. */
+  retryable?: Partial<Record<string, string>>;
 }) {
-  if (props.result.kind === "not-answering") {
+  const retryWords =
+    props.result.kind === "not-answering"
+      ? "Warden's server isn't answering"
+      : props.retryable?.[props.result.kind];
+  if (retryWords !== undefined) {
     return (
       <>
         <p className="notice" role="alert">
-          Warden's server isn't answering
+          {retryWords}
         </p>
         <button type="button" className="primary" onClick={props.onRetry}>
           Retry
@@ -79,7 +88,7 @@ export function TeamRefused(props: { result: { kind: string } }) {
   if (props.result.kind === "no-team") {
     return (
       <p className="notice" role="alert">
-        Choose a Team first, from the switcher above.
+        {CHOOSE_A_TEAM}
       </p>
     );
   }

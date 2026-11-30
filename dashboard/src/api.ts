@@ -88,6 +88,9 @@ export async function askAboutTeam<T extends { kind: string }>(
 export const TEAM_NOT_OPENED =
   "Your Team's Admin must open Warden first. Try again once they have.";
 
+/** A 403 for a session with no Team: its active Organization went away, or Clerk no longer lists the person in it. */
+export const CHOOSE_A_TEAM = "Choose a Team first, from the switcher above.";
+
 /** A change's line when the server gave no answer and nothing was changed. */
 export const NOT_ANSWERING = "Warden's server isn't answering. Try again.";
 
@@ -96,7 +99,15 @@ export const NOT_ANSWERING = "Warden's server isn't answering. Try again.";
  * how long to wait.
  */
 export const tryAgainIn = (retryAfter: number | null, tooOften = "sign-in attempts") =>
-  `Too many ${tooOften}. Try again in ${retryAfter === null ? "a minute" : `${retryAfter} seconds`}.`;
+  `Too many ${tooOften}. Try again in ${waitWords(retryAfter)}.`;
+
+/** A wait in words: seconds up to 59, then whole minutes rounded up, so nobody is told to come back too soon. */
+function waitWords(retryAfter: number | null): string {
+  if (retryAfter === null) return "a minute";
+  if (retryAfter < 60) return `${retryAfter} seconds`;
+  const minutes = Math.ceil(retryAfter / 60);
+  return minutes === 1 ? "1 minute" : `${minutes} minutes`;
+}
 
 /** The server's words as one sentence: ending with a full stop, once. */
 export const sentence = (words: string) => `${words.trim().replace(/[.!?]$/, "")}.`;

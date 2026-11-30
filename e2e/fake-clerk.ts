@@ -6,7 +6,10 @@
 // It answers the calls the server's Clerk seam (`clerkOrganizations`) makes for invitations, in the wire format
 // Clerk's SDK reads (snake_case, each item naming its `object`):
 // - creating an invitation: an id, and the invitation kept in memory for as long as the process runs;
-// - listing an Organization's invitations: the ones kept, with their created-at times (what the hourly limit counts);
+// - listing an Organization's invitations: the ones kept, with their created-at times (what the hourly limit counts),
+//   only those with a `status` asked for when the list names any (an Admin's pending invitations, story 2);
+// - revoking an invitation: a pending one becomes revoked; one the Organization doesn't hold answers 404, as Clerk's
+//   `resource_not_found`, and one already revoked 400;
 // - an Organization's membership list for one user: for `KAREN`, one membership carrying the `public_metadata` of the
 //   last invitation sent to her email in that Organization, which stages her accepting it (Clerk copies an accepted
 //   invitation's publicMetadata to the membership); for anyone else, or before she's invited, no memberships, so a
@@ -40,6 +43,7 @@ const INVITED_PEOPLE = new Map([[KAREN.userId, KAREN]]);
 
 const CLERK_HOST = "api.clerk.com";
 const ON_ORGANIZATION = /^\/v1\/organizations\/([^/]+)\/(invitations|memberships)$/;
+const ON_INVITATION_REVOKE = /^\/v1\/organizations\/([^/]+)\/invitations\/([^/]+)\/revoke$/;
 
 type Invitation = {
   id: string;
@@ -48,6 +52,8 @@ type Invitation = {
   role: string;
   publicMetadata: Record<string, unknown>;
   createdAt: number;
+  /** Pending until revoked (accepting is staged by the membership list, and leaves it pending here). */
+  status: "pending" | "revoked";
 };
 
 // Clerk's SDK reads a body only when its Content-Type is `application/json`, as `Response.json` sends it.
@@ -63,7 +69,7 @@ const invitationJson = (invitation: Invitation) => ({
   role: invitation.role,
   role_name: invitation.role === "org:admin" ? "Admin" : "Member",
   organization_id: invitation.organizationId,
-  status: "pending",
+  status: invitation.status,
   public_metadata: invitation.publicMetadata,
   private_metadata: {},
   url: null,
@@ -193,13 +199,33 @@ export function createFakeClerk({
         role: String(sent.role),
         publicMetadata: (sent.public_metadata ?? {}) as Record<string, unknown>,
         createdAt: Date.now(),
+        status: "pending",
       };
       invitations.push(invitation);
       return json(200, invitationJson(invitation));
     }
 
+    const [, revokeOrganization, revokeId] = ON_INVITATION_REVOKE.exec(url.pathname) ?? [];
+    if (request.method === "POST" && revokeOrganization !== undefined) {
+      const invitation = invitations.find(
+        (i) => i.organizationId === revokeOrganization && i.id === revokeId,
+      );
+      if (!invitation) return refuse(404, "resource_not_found", "not found");
+      if (invitation.status !== "pending") {
+        return refuse(400, "organization_invitation_revoked_code", "already revoked");
+      }
+      invitation.status = "revoked";
+      return json(200, invitationJson(invitation));
+    }
+
     if (request.method === "GET" && what === "invitations") {
-      const mine = invitations.filter((i) => i.organizationId === organizationId);
+      // Clerk's SDK writes each status asked for as its own `status` parameter; none asked for lists every status.
+      const statuses = url.searchParams.getAll("status");
+      const mine = invitations.filter(
+        (i) =>
+          i.organizationId === organizationId &&
+          (statuses.length === 0 || statuses.includes(i.status)),
+      );
       return json(200, {
         data: pageOf(url, mine).map(invitationJson),
         total_count: mine.length,

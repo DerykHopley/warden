@@ -100,7 +100,7 @@ describe("a Team's first visit", () => {
 
     expect(await me("user_early", team, "member")).toEqual({
       status: 409,
-      body: { error: "Your Team's Admin must open Warden first" },
+      body: { error: "Your Team's Admin must open Warden first", code: "team_not_opened" },
     });
 
     expect(await stored(team)).toEqual({ teams: [], members: [], history: [] });

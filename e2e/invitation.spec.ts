@@ -31,6 +31,14 @@ const invitationsTo = (emailAddress: string) =>
       (call.body as { email_address?: unknown } | null)?.email_address === emailAddress,
   );
 
+/** The revoke calls the fake logged for invitations in Ivy's Organization. */
+const revokesInIvy = () =>
+  logged().filter(
+    (call) =>
+      call.method === "POST" &&
+      new RegExp(`^/v1/organizations/${IVY.id}/invitations/[^/]+/revoke$`).test(call.path),
+  );
+
 /** People's invitation form, opened as Irene. */
 async function openInvitationForm(page: Page) {
   await page.goto("/people");
@@ -90,6 +98,40 @@ test("a person invited as Lead opens Warden for the first time as a Lead", async
   } finally {
     await karen.close();
   }
+});
+
+test("an Admin sees an invitation not accepted yet under the form, and revokes it (story 2)", async ({
+  page,
+}) => {
+  // A new address each run, so the row found is this test's.
+  const address = `pending-${randomUUID().slice(0, 8)}@ivy.test`;
+  const { email, role, send } = await openInvitationForm(page);
+  await email.fill(address);
+  await role.selectOption({ label: "Lead" });
+  await send.click();
+  await expect(page.getByRole("status")).toHaveText(`Invitation sent to ${address}.`);
+
+  const pending = page.getByRole("table", { name: "Invited, not joined yet" });
+  const row = pending.getByRole("row", { name: new RegExp(address) });
+  await expect(row).toBeVisible();
+  await expect(row).toContainText("Lead");
+  // The day it was sent: Clerk's created-at, a moment ago (the words are date-words' unit tests').
+  const today = new Date().toISOString().slice(0, 10);
+  await expect(row.locator("time")).toHaveAttribute("datetime", new RegExp(`^${today}`));
+
+  const revokesBefore = revokesInIvy().length;
+  await row.getByRole("button", { name: `Revoke the invitation to ${address}` }).click();
+  await expect(row).toHaveCount(0);
+
+  // Warden asked Clerk to revoke one invitation of Ivy's, naming Irene as the requesting user.
+  const revokes = revokesInIvy();
+  expect(revokes).toHaveLength(revokesBefore + 1);
+  expect(revokes.at(-1)!.body).toMatchObject({ requesting_user_id: IRENE.userId });
+
+  // Revoked stays revoked: a fresh read of People doesn't list it.
+  await page.reload();
+  await expect(page.getByRole("form", { name: "Invite someone" })).toBeVisible();
+  await expect(page.getByRole("row", { name: new RegExp(address) })).toHaveCount(0);
 });
 
 test("the invitation form meets the accessibility floor, and People scrolls nothing sideways at each width", async ({

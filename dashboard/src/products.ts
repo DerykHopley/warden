@@ -202,19 +202,31 @@ export async function askInTeam<T>(
 }
 
 /**
+ * Sends `write` only once /api/me says the session is in `team`, and with the token that answer was asked with
+ * (`confirmTeam`), as `askInTeam` does for reads. While /api/me names another Team, or gives no answer, nothing is sent
+ * and the Team check's refusal comes back unchanged, so the write's own words can tell it apart.
+ */
+export async function writeInTeam<T>(
+  getToken: GetToken,
+  team: string | null,
+  write: (getToken: GetToken) => Promise<T>,
+): Promise<T | TeamCheckRefused> {
+  const inTeam = await confirmTeam(getToken, team);
+  return inTeam.kind === "confirmed" ? write(inTeam.getToken) : inTeam;
+}
+
+/**
  * Saves as `saveProduct` does, but only once /api/me says the session is in `team`, the Team the form was opened in,
- * and with the token that answer was asked with (`confirmTeam`); while it names another Team, or gives no answer,
+ * and with the token that answer was asked with (`writeInTeam`); while it names another Team, or gives no answer,
  * nothing is sent.
  */
-export async function saveProductInTeam(
+export function saveProductInTeam(
   getToken: GetToken,
   team: string | null,
   id: string | null,
   input: ProductInput,
 ): Promise<SaveResult | TeamCheckRefused> {
-  const inTeam = await confirmTeam(getToken, team);
-  if (inTeam.kind !== "confirmed") return inTeam;
-  return saveProduct(inTeam.getToken, id, input);
+  return writeInTeam(getToken, team, (confirmed) => saveProduct(confirmed, id, input));
 }
 
 /** A delete's answer: the Product is gone, or why the server refused it. */
@@ -258,17 +270,15 @@ export async function deleteProduct(getToken: GetToken, id: string): Promise<Del
 
 /**
  * Deletes as `deleteProduct` does, but only once /api/me says the session is in `team`, the Team the confirm was
- * opened in, and with the token that answer was asked with (`confirmTeam`); while it names another Team, or gives no
+ * opened in, and with the token that answer was asked with (`writeInTeam`); while it names another Team, or gives no
  * answer, nothing is sent.
  */
-export async function deleteProductInTeam(
+export function deleteProductInTeam(
   getToken: GetToken,
   team: string | null,
   id: string,
 ): Promise<DeleteResult | TeamCheckRefused> {
-  const inTeam = await confirmTeam(getToken, team);
-  if (inTeam.kind !== "confirmed") return inTeam;
-  return deleteProduct(inTeam.getToken, id);
+  return writeInTeam(getToken, team, (confirmed) => deleteProduct(confirmed, id));
 }
 
 /** The id of a Product's entry on the Products page, which a link names to open the page on it (#210). */

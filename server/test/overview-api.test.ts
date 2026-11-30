@@ -170,7 +170,7 @@ describe("GET /api/overview", () => {
   it("answers 403 with no active Team", async () => {
     expect(await getOverview(await as("user_member", {}))).toEqual({
       status: 403,
-      body: { error: "Choose a Team first" },
+      body: { error: "Choose a Team first", code: "no_team" },
     });
   });
 
@@ -178,7 +178,7 @@ describe("GET /api/overview", () => {
     const team = `org_${randomUUID()}`;
     expect(await getOverview(await as("user_member", activeOrganization(team)))).toEqual({
       status: 409,
-      body: { error: "Your Team's Admin must open Warden first" },
+      body: { error: "Your Team's Admin must open Warden first", code: "team_not_opened" },
     });
   });
 });
