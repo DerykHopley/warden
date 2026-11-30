@@ -159,14 +159,15 @@ button.secondary {
 }
 
 /* Hover moves a button 15% toward the page background: lighter in light, darker in dark, visible in both. Not while
-   it's busy and aria-disabled (a decision form's submit, which keeps focus): it does nothing then. */
+   it's busy and aria-disabled (a decision form's submit, or the Patch section's Retry, which keep focus): it does
+   nothing then. */
 button.primary:hover:enabled:not([aria-disabled="true"]) {
   background: color-mix(in srgb, var(--accent) 85%, var(--bg));
   border-color: color-mix(in srgb, var(--accent) 85%, var(--bg));
 }
 
 /* The Button's states also dress the Role picker and the page links, so each control behaves the same way. */
-button.secondary:hover:enabled,
+button.secondary:hover:enabled:not([aria-disabled="true"]),
 .role-picker:hover:enabled {
   background: var(--chip);
 }
@@ -193,6 +194,9 @@ button:focus-visible,
 .product-name:focus-visible,
 h1[data-focus]:focus-visible,
 .session-section h4:focus-visible,
+.patch-section h4:focus-visible,
+.detail-proposals h4:focus-visible,
+.detail-title:focus-visible,
 .card-line:focus-visible,
 .notice:focus-visible {
   outline: 3px solid var(--accent);

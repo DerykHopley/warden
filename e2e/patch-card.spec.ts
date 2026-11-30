@@ -70,6 +70,44 @@ test("Grace opens the @aws-sdk demo Finding in Acme, and its Patch section says 
   await expect(patch.getByRole("button")).toHaveCount(0);
 });
 
+test("#510: a keyboard Retry of the CVE assessment keeps focus on Retry while it waits, then moves it to the Patch heading", async ({
+  page,
+  signIn,
+}) => {
+  const finding = await cedarCveFinding();
+  await signIn(HEDY, CEDAR);
+  // The first ask fails; Retry's ask is held until the test lets it reach the server.
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  let asked = 0;
+  await page.route("**/api/patch/findings/*/assessment", async (route) => {
+    if (++asked === 1) return route.fulfill({ status: 503, json: { error: "Down" } });
+    await held;
+    return route.continue();
+  });
+  await page.goto("/findings");
+  const patch = await selectCveRow(page, finding);
+  const retry = patch.getByRole("button", { name: "Retry the CVE assessment" });
+  await expect(retry).toBeVisible();
+
+  // Reached from the keyboard, from the control before it.
+  await retry.focus();
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Tab");
+  await expect(retry).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect.poll(() => asked).toBe(2);
+  await expect(retry).toBeFocused();
+  await expect(retry).toHaveAttribute("aria-disabled", "true");
+
+  release();
+  await expect(patch.locator("dt", { hasText: "Who acts" })).toBeVisible();
+  const heading = patch.getByRole("heading", { level: 4, name: "Patch" });
+  await expect(heading).toBeFocused();
+  // Reached after a key press, it shows the focus ring.
+  expect(await heading.evaluate((el) => getComputedStyle(el).outlineStyle)).toBe("solid");
+});
+
 test("when the assessment and the Proposals both fail, the Patch section's failed line sits as the Proposals' does", async ({
   page,
   signIn,
