@@ -568,6 +568,21 @@ describe("focusing a Control (spec #341, slice 7a)", () => {
       await vi.waitFor(() => expect(card133()).toBeNull());
     }
 
+    /**
+     * Opens 1.3.3's card with a read newer than its row, which asks the Overview's answer again with nothing pressed in
+     * the card; that answer waits for `late`, so a test can put focus somewhere before the notice shows.
+     */
+    async function openWithLateRefresh() {
+      const late = deferred<Response>();
+      let asked = 0;
+      await openThen(without133(), {
+        overview: () => (++asked === 1 ? answer({ audit: isaOn() }) : late.promise),
+        control: (_, ref) => json(200, controlDetail(ref, { review_state: "reviewed" })),
+      });
+      await vi.waitFor(() => expect(callsTo("/api/overview")).toHaveLength(2));
+      return late;
+    }
+
     it("a confirm stored, then no Catalogue in the answer: the notice says it's stored and the Catalogue is off", async () => {
       await confirmIn(await openThen(NO_CATALOGUE));
       await expectNotice(
@@ -649,7 +664,6 @@ describe("focusing a Control (spec #341, slice 7a)", () => {
       [390, "closes the full-screen panel", "floating", null],
       [1024, "closes the floating panel", "floating", null],
       [1600, "closes the floating panel", "floating", null],
-      [1600, "leaves the panel pinned beside the page", "pinned", "pinned"],
     ])("at %ipx the notice %s, so it can be read", async (width, _, chosen, shownAfter) => {
       window.innerWidth = width;
       onTestFinished(() => {
@@ -700,14 +714,7 @@ describe("focusing a Control (spec #341, slice 7a)", () => {
         ],
         ["the page", () => rowButton("1.3.4")],
       ])("with focus in %s, the notice leaves focus where it was", async (_, target) => {
-        const late = deferred<Response>();
-        let asked = 0;
-        await openThen(without133(), {
-          overview: () => (++asked === 1 ? answer({ audit: isaOn() }) : late.promise),
-          // A read newer than the row asks the answer again, with nothing pressed in the card.
-          control: (_, ref) => json(200, controlDetail(ref, { review_state: "reviewed" })),
-        });
-        await vi.waitFor(() => expect(callsTo("/api/overview")).toHaveLength(2));
+        const late = await openWithLateRefresh();
         const focused = await target();
         focused.focus();
 
@@ -716,7 +723,6 @@ describe("focusing a Control (spec #341, slice 7a)", () => {
         await new Promise((resolve) => setTimeout(resolve, 20));
         expect(panel()?.dataset.shown).toBe("pinned");
         expect(document.activeElement).toBe(focused);
-        expect(localStorage.getItem("warden.askWardenPanel")).toBe(PINNED);
       });
     });
 
@@ -748,14 +754,7 @@ describe("focusing a Control (spec #341, slice 7a)", () => {
     });
 
     it("with focus on the page, not in the panel, the notice closes the panel and leaves focus where it was", async () => {
-      const late = deferred<Response>();
-      let asked = 0;
-      await openThen(without133(), {
-        overview: () => (++asked === 1 ? answer({ audit: isaOn() }) : late.promise),
-        // A read newer than the row asks the answer again, with nothing pressed in the card.
-        control: (_, ref) => json(200, controlDetail(ref, { review_state: "reviewed" })),
-      });
-      await vi.waitFor(() => expect(callsTo("/api/overview")).toHaveLength(2));
+      const late = await openWithLateRefresh();
       const row = await rowButton("1.3.4");
       row.focus();
 

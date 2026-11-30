@@ -87,17 +87,19 @@ export type PanelControls = {
 };
 
 /**
- * Whether focus is somewhere a page's notice takes away: in the panel while it covers the page (the panel `uncover`
- * closes), or in its detail card, which goes with the focus the notice says is gone even when the panel stays pinned
- * (#492). Focus in a pinned panel's chat stays.
+ * Whether focus is in something that goes as a page's notice shows: the panel while it covers the page (`uncover`
+ * closes it), or the panel's detail card of the Control or Finding that's gone, which goes even when the panel stays
+ * pinned (#492). Focus in a pinned panel's chat input stays.
  */
-function focusGoesWithNotice(): boolean {
+function focusInWhatGoes(): boolean {
   const active = document.activeElement;
+  if (active === null) return false;
   // The shell writes `data-shown` from `panelShownAs`.
-  const shownAs = active?.closest<HTMLElement>(".ask-warden")?.dataset.shown as
+  const shownAs = active.closest<HTMLElement>(".ask-warden")?.dataset.shown as
     PanelShownAs | undefined;
   if (shownAs === undefined) return false;
-  return coversPage(shownAs) || active?.closest(".detail-card") != null;
+  // DetailCard (a Finding's) and ControlCard (a Control's) write `data-detail-card` on their root.
+  return coversPage(shownAs) || active.closest("[data-detail-card]") !== null;
 }
 
 /**
@@ -126,7 +128,7 @@ export function usePanelState(): PanelControls {
     notice: RefObject<HTMLElement | null>;
   } | null>(null);
   const uncover = useCallback((notice?: RefObject<HTMLElement | null>) => {
-    setFocusAfterUncover(notice !== undefined && focusGoesWithNotice() ? { notice } : null);
+    setFocusAfterUncover(notice !== undefined && focusInWhatGoes() ? { notice } : null);
     dispatch({ type: "uncover", windowWidth: window.innerWidth });
   }, []);
   useEffect(() => {

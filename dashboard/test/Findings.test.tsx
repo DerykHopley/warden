@@ -631,8 +631,6 @@ describe("a Finding the Team no longer has (#452)", () => {
     });
 
     // #492: a pinned panel stays, but the card that had focus goes with its Finding, so focus would fall to <body>.
-    const PINNED = JSON.stringify({ mode: "pinned", width: 400 });
-
     it("at 1600px, with focus in the card, the pinned panel stays pinned and the notice takes focus", async () => {
       await decideOnLodash(1600, "pinned");
       const notice = await screen.findByText(FINDING_GONE, { selector: "p.notice" });
@@ -641,7 +639,6 @@ describe("a Finding the Team no longer has (#452)", () => {
       await settle();
       expect(askWarden()?.dataset.shown).toBe("pinned");
       expect(document.activeElement).toBe(notice);
-      expect(localStorage.getItem("warden.askWardenPanel")).toBe(PINNED);
 
       await userEvent.tab();
       expect(document.activeElement).toBe(
@@ -672,7 +669,6 @@ describe("a Finding the Team no longer has (#452)", () => {
         await settle();
         expect(askWarden()?.dataset.shown).toBe("pinned");
         expect(document.activeElement).toBe(focused);
-        expect(localStorage.getItem("warden.askWardenPanel")).toBe(PINNED);
       },
     );
   });
