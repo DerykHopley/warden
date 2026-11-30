@@ -99,7 +99,9 @@ Each outside service, what Warden sends it, and when.
   sends the email and holds them until the invitation is accepted or revoked. Warden stores no email address; on a
   person's first visit it reads back only the Role and the inviter, from their membership in that Team.
 - **OpenRouter:** the redacted Agent events and repo text the Judge reads, and nothing else, once per Judge call
-  (built: the call, #443; started on each `SessionEnd` the hook endpoint stores, #444).
+  (built: the call, #443; started on each `SessionEnd` the hook endpoint stores, #444). A run that reads only
+  `SessionStart` and `SessionEnd` events, such as a resumed session's second end, sends nothing: it marks the
+  session `clean` without a call (#566).
   - **Each Judge call asks for it per request,** with `provider: { "zdr": true, "data_collection": "deny",
     "require_parameters": true }`, so the routing doesn't depend on who runs the OpenRouter account or how its privacy
     settings are set (#445: a college provides the owner's account). OpenRouter's docs say a request's `zdr` "can only
