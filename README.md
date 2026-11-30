@@ -245,12 +245,36 @@ owner previews each read their own from Secret Manager ("Setting up Google Cloud
 2. **Pick the Privacy tier.** Metadata sends tool names and outcomes; Details (the default) adds commands, file paths
    and URLs; Content adds tool output and prompts. The tier is the Team's, and Warden applies it to each event it
    stores.
-3. **Copy the block into every laptop's managed settings.** Choose **Copy block**: while Setup still shows the token,
-   the block holds it; otherwise it holds a placeholder for the token you copied. Paste it as Claude Code's managed
-   settings file, which takes precedence over each developer's own settings:
+3. **Add the block to the highest managed source the company already uses.** Choose **Copy block**: while Setup
+   still shows the token, the block holds it; otherwise it holds a placeholder for the token you copied. Managed
+   settings take precedence over each developer's own settings, but by default Claude Code uses only the
+   highest-ranked managed source that sets any policy key and skips the rest, with no warning
+   ([How Claude Code combines managed sources](https://code.claude.com/docs/en/managed-settings#how-claude-code-combines-managed-sources)).
+   So add the block to the highest of these the company already uses, highest first:
+   - its claude.ai admin console's managed settings (Team or Enterprise:
+     [Server-managed settings](https://code.claude.com/docs/en/server-managed-settings#configure-server-managed-settings)).
+     Hooks from the console show each developer a security approval dialog first, and Claude Code exits if they
+     reject it ([Security approval dialogs](https://code.claude.com/docs/en/server-managed-settings#security-approval-dialogs));
+   - its MDM policy for Claude Code (the macOS plist or the Windows HKLM registry key);
+   - its existing `managed-settings.json`.
+
+   If the source already has a `hooks` key, merge the block's `hooks` into it rather than replacing it. Warden ships
+   no managed source of its own. A company that uses none of these pastes the block as the managed settings file:
    - macOS: `/Library/Application Support/ClaudeCode/managed-settings.json`
    - Linux and WSL: `/etc/claude-code/managed-settings.json`
    - Windows: `C:\Program Files\ClaudeCode\managed-settings.json`
+
+   Then pin sign-in to the company's organisation, or a developer can skip the hook by signing in to another
+   organisation whose console delivers managed settings (threat H11). Set `forceLoginOrgUUID` to the company's
+   organisation ID in its MDM policy or managed settings file (the MDM policy, if a laptop has both): Claude Code
+   takes login keys from those ahead of the console's
+   ([Which managed source supplies login keys](https://code.claude.com/docs/en/managed-settings#which-managed-source-supplies-login-keys)).
+   A company whose only managed source is its console needs that file or policy for this one key: the console's
+   settings reach a laptop only after it has signed in to the company's organisation. While any laptop runs Claude
+   Code before v2.1.299, set it in the console's server-managed settings too. With it
+   set, Claude Code refuses a claude.ai login to any other organisation, and blocks sessions that authenticate with
+   `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` or `apiKeyHelper`, so a developer's personal account no longer works
+   on that laptop ([Restrict login to your organization](https://code.claude.com/docs/en/authentication#restrict-login-to-your-organization)).
 
    The block sends the laptop's `USER` as `X-Warden-Developer`: Warden stores only a pseudonym of it, never the name.
    Windows sets `USERNAME`, not `USER`, so a Windows laptop sends no developer unless `USER` is set there, and its
@@ -263,17 +287,24 @@ owner previews each read their own from Secret Manager ("Setting up Google Cloud
 
 ### Who does what
 
-- **The Admin** issues the hook token, picks the Privacy tier and installs the block on every laptop: by hand, or by
-  pushing the managed settings file through the organisation's endpoint management (MDM and the like). Writing the
-  file needs admin rights on the laptop. Leave it readable by every account: when the operating system refuses Claude
-  Code the read, as on a file only root can read, sessions start without it and send nothing
+- **The Admin** issues the hook token, picks the Privacy tier and adds the block to the highest managed source the
+  company already uses (its claude.ai admin console, its MDM policy for Claude Code, or its `managed-settings.json`),
+  merging the block's `hooks` into any already there; with none of them, they install the file on every laptop, by
+  hand or through the organisation's endpoint management (MDM and the like). The Admin also sets
+  `forceLoginOrgUUID` in the MDM policy or file (step 3), so a developer can't sign in to another organisation and
+  skip the hook. Writing the file needs admin rights on the laptop. Leave it readable by every account: when the
+  operating system refuses Claude Code the read, as on a file only root can read, sessions start without it and send
+  nothing
   ([Deploy managed settings: Find entries Claude Code dropped](https://code.claude.com/docs/en/managed-settings#find-entries-claude-code-dropped)).
-  On a laptop, `/status` in Claude Code names the managed source in force
-  ([Check that a policy is in force](https://code.claude.com/docs/en/managed-settings#check-that-a-policy-is-in-force)).
+  To see which source is in force on a laptop, run `/status` in Claude Code: its `Setting sources` line names the
+  managed source in use, and a `Skipped sources` line names any it found and skipped. Claude Code shows no other
+  warning for a skipped source
+  ([Read the source in /status](https://code.claude.com/docs/en/managed-settings#read-the-source-in-/status)).
 - **The developer** installs and runs nothing. Without admin rights they can't switch the hook off: on Linux, none of
   their own settings, flags or the `/hooks` menu stopped a session's events reaching Warden (#416, Claude Code
-  2.1.332; threat H11 lists each try). macOS and Windows are unverified. A developer with admin rights can edit or
-  remove the file, as Claude Code's docs say
+  2.1.332; threat H11 lists each try). macOS and Windows are unverified. Without `forceLoginOrgUUID`, the docs leave
+  them one way round it: signing in to another organisation whose console delivers managed settings (H11; not tried
+  live). A developer with admin rights can edit or remove the file, as Claude Code's docs say
   ([What a developer can change](https://code.claude.com/docs/en/managed-settings#what-a-developer-can-change)): an
   accepted risk (H11).
 - **A Lead** (or a Member) reads the Judge's Findings, and the Overview's Standard card: whether the hook has sent in
@@ -281,9 +312,10 @@ owner previews each read their own from Secret Manager ("Setting up Google Cloud
 
 ### What the hook covers and what it never sees
 
-**What it covers.** Every Claude Code session on a laptop with the file, whichever OS user runs it and whichever
-Claude account is signed in, a developer's personal account included. Tell developers so before turning it on. Each
-claim, as Claude Code's docs state it:
+**What it covers.** Every Claude Code session on a laptop with the block in force, whichever OS user runs it and
+whichever Claude account is signed in, a developer's personal account included (unless `forceLoginOrgUUID`, step 3,
+limits sign-in to the company's organisation). Tell developers so before turning it on. Each claim, as Claude Code's
+docs state it:
 
 - **Every OS user on the laptop.** The file sits in a system directory, and "managed settings apply wherever Claude
   Code runs on this machine"
@@ -296,11 +328,15 @@ claim, as Claude Code's docs state it:
   organisation, above an MDM policy, and both above this file, and by default it uses only the highest source that
   sets any policy key ([How Claude Code combines managed sources](https://code.claude.com/docs/en/managed-settings#how-claude-code-combines-managed-sources)).
   So a session signed in to an organisation whose admin console delivers managed settings, or a laptop with an MDM
-  policy for Claude Code, ignores the file's hooks, and that session sends nothing. Where the organisation uses
-  either, put the block there too, or set `managedSourcesBehavior` to `"merge"` in the highest source, which combines
-  hooks from every source. A personal Pro or Max account receives no server-managed settings (they need a Team or
-  Enterprise plan: [Server-managed settings: Requirements](https://code.claude.com/docs/en/server-managed-settings#requirements)),
-  so the file applies to it.
+  policy for Claude Code, ignores the file's hooks, and that session sends nothing. That is why step 3 puts the block
+  in the highest source the company uses, and pins sign-in with `forceLoginOrgUUID`: the other organisation could be
+  one the developer owns, on a Team plan, whose console the company doesn't control (H11). A personal Pro or Max
+  account receives no server-managed settings (they need a Team or Enterprise plan:
+  [Server-managed settings: Requirements](https://code.claude.com/docs/en/server-managed-settings#requirements)), so
+  the file applies to it. A company that wants every source's hooks combined sets `managedSourcesBehavior` to
+  `"merge"` in its own highest source: Claude Code reads that key only there, so a lower source, such as the file,
+  can't opt itself in
+  ([Compose every managed source](https://code.claude.com/docs/en/managed-settings#compose-every-managed-source)).
 - **Cowork sessions on the laptop, but not in a VM or remote.** Cowork in the Claude desktop app runs its sessions
   on Claude Code. A Cowork session on the user's machine reads the file, so its tool calls are sent. One in a full VM
   sandbox (`requireCoworkFullVmSandbox`) or a remote Cowork session doesn't see the file, and sends nothing
