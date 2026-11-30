@@ -138,7 +138,12 @@ const TEAM_NOT_CREATED = "Your Team's Admin must open Warden first";
 const ROLE_TOO_LOW = "Your Role can't do this";
 
 function memberBody(member: TeamMemberRow): TeamMember {
-  return { userId: member.userId, role: member.role, joinedAt: member.joinedAt.toISOString() };
+  return {
+    userId: member.userId,
+    role: member.role,
+    joinedAt: member.joinedAt.toISOString(),
+    ...(member.left ? { left: true } : {}),
+  };
 }
 
 /**
@@ -278,7 +283,7 @@ export function createApp(deps: AppDeps, mount?: MountRoutes): Hono<AppEnv> {
 
   // The Team is always the session's, never the request's: row-level security through withTeam shows only its rows.
   app.get("/api/team/members", requireRole("member"), async (c) => {
-    const members = await deps.members.list(c.get("team"));
+    const members = await deps.members.list(c.get("team"), c.get("session").userId);
     return c.json({ members: members.map(memberBody) } satisfies MembersBody);
   });
 

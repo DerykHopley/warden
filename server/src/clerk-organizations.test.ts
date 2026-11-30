@@ -186,6 +186,61 @@ describe("clerkOrganizations' invitationsSince", () => {
   });
 });
 
+describe("clerkOrganizations' memberIds", () => {
+  const membership = (userId: string) => ({ publicMetadata: null, publicUserData: { userId } });
+
+  it("asks for that Organization's whole list, every page, and answers each member's user id", async () => {
+    const asked: unknown[] = [];
+    const seam = clerkOrganizations(
+      api({
+        getOrganizationMembershipList: async (params) => {
+          asked.push(params);
+          const data =
+            params.offset === 0
+              ? Array.from({ length: 500 }, (_, i) => membership(`user_${i}`))
+              : [membership("user_500"), membership("user_501")];
+          return { data, totalCount: 502 };
+        },
+      }),
+    );
+
+    const ids = await seam.memberIds("org_b");
+
+    expect(ids).toHaveLength(502);
+    expect(ids.slice(0, 2)).toEqual(["user_0", "user_1"]);
+    expect(ids.slice(-2)).toEqual(["user_500", "user_501"]);
+    expect(asked).toEqual([
+      { organizationId: "org_b", limit: 500, offset: 0 },
+      { organizationId: "org_b", limit: 500, offset: 500 },
+    ]);
+  });
+
+  it("leaves out a membership with no user data", async () => {
+    const seam = clerkOrganizations(
+      api({
+        getOrganizationMembershipList: async () => ({
+          data: [membership("user_1"), { publicMetadata: null, publicUserData: null }],
+          totalCount: 2,
+        }),
+      }),
+    );
+
+    expect(await seam.memberIds("org_b")).toEqual(["user_1"]);
+  });
+
+  it("throws when Clerk refuses", async () => {
+    const seam = clerkOrganizations(
+      api({
+        getOrganizationMembershipList: async () => {
+          throw refusal(500);
+        },
+      }),
+    );
+
+    await expect(seam.memberIds("org_b")).rejects.toThrow(ClerkAPIResponseError);
+  });
+});
+
 describe("clerkOrganizations' invitedRole", () => {
   it("asks for that person's membership in that Organization only, and answers its publicMetadata", async () => {
     const asked: unknown[] = [];

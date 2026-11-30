@@ -37,8 +37,11 @@ export type HistoryActorKind = HistoryCauseKind;
 /** What a write-grant row records: the write app granted on an installation, or the grant gone (slice 2 writes it). */
 export type WriteGrantEvent = "granted" | "revoked";
 
-/** How a Role history row came about: the Team's first visit, an invited person's first visit, or a Role change. */
-export type RoleChange = "created_team" | "joined" | "changed";
+/**
+ * How a Role history row came about: the Team's first visit, an invited person's first visit, a Role change, or the
+ * person leaving the Team's Clerk Organization (`role_after` null).
+ */
+export type RoleChange = "created_team" | "joined" | "changed" | "left";
 
 /** What made a paid model call, as 0021_spending_ledger's check lists it: the Judge, until Scans and chat add theirs. */
 export type SpendingPath = "judge";
@@ -70,7 +73,8 @@ export interface Database {
     id: Generated<string>;
     user_id: string;
     role_before: Role | null;
-    role_after: Role;
+    /** Null exactly when `change` is `left`. */
+    role_after: Role | null;
     change: RoleChange;
     actor_id: string;
     at: Generated<Date>;

@@ -274,8 +274,12 @@ function PersonRow(props: {
 
   return (
     <tr>
-      {/* A user id (no Clerk membership found) shows as code. */}
-      <td>{name === member.userId ? <code>{name}</code> : name}</td>
+      {/* A user id (no Clerk membership found) shows as code. The kept last Admin who left the Clerk Organization is
+          marked beside their name, until another Admin is made (story 4). */}
+      <td>
+        {name === member.userId ? <code>{name}</code> : name}
+        {member.left && <span className="muted"> left the Team</span>}
+      </td>
       <td className="role-cell">
         {props.picker ? (
           <select

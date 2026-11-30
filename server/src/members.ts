@@ -60,10 +60,18 @@ export type ClerkOrganizations = {
    * lands there), or null when Clerk has no such membership. Read as it is: the members module checks it.
    */
   invitedRole(organizationId: string, userId: string): Promise<Record<string, unknown> | null>;
+  /** Every person's user id in the Organization, from every page of Clerk's membership list. */
+  memberIds(organizationId: string): Promise<string[]>;
 };
 
 /** One person's row in their Team (the API sends it as the contracts' `TeamMember`, `joinedAt` as an ISO string). */
-export type TeamMemberRow = { userId: string; role: Role; joinedAt: Date };
+export type TeamMemberRow = {
+  userId: string;
+  role: Role;
+  joinedAt: Date;
+  /** They've left the Clerk Organization, but are kept as the Team's only Admin (threat A8) until another is made. */
+  left?: true;
+};
 
 /** An Admin (`actorId`) giving `userId` the Role `role` in `team`. */
 export type RoleChangeRequest = { team: string; userId: string; role: Role; actorId: string };
@@ -125,13 +133,19 @@ export type Invited =
 export type Members = {
   /** The visitor's Role in their Team, after the first-use steps: create the Team, or join it. */
   open(visitor: Visitor): Promise<Opened>;
-  /** Everyone in `team`, oldest member first. */
-  list(team: string): Promise<TeamMemberRow[]>;
+  /**
+   * Everyone in `team`, oldest member first, after dropping each person who has left the Clerk Organization (a left
+   * history row by their own hand). The Team's only Admin is kept, marked `left`, when every Admin has left. When Clerk
+   * can't be read, or its list doesn't hold `askedBy` (so it isn't whole), nobody is dropped and it's logged.
+   */
+  list(team: string, askedBy: string): Promise<TeamMemberRow[]>;
   /** Gives a person a Role. The actor must be an Admin; it's checked again under the Team's lock. */
   changeRole(request: RoleChangeRequest): Promise<RoleChanged>;
   /**
    * Sends an invitation through Clerk, carrying the Role, unless the Team is at its hourly limit. The actor must be an
-   * Admin, checked under the Team's lock, which the count and the send hold too. Nothing is written to the database.
+   * Admin, checked under the Team's lock, which the count and the send hold too. People who have left the Clerk
+   * Organization are dropped first, as `list` drops them, so someone invited back joins with the Role it carries; when
+   * that check can't trust Clerk, nothing is sent (`clerk_refused`).
    */
   invite(request: InviteRequest): Promise<Invited>;
 };
@@ -199,17 +213,19 @@ export function createMembers({
 
   /**
    * The Role a person's first visit to an existing Team joins them with, and whose hand the history row names: the Role
-   * their invitation carried, from their membership's metadata in this Team only, by its inviter. It applies only on a
-   * genuine first visit (no Role history in the Team yet, as the metadata stays on the membership for good), and a Lead
-   * or Admin Role only while its inviter is still an Admin of the Team. Otherwise they join as a Member by their own
-   * hand, as anyone did before invitations; a Role that isn't applied is logged.
+   * their invitation carried, from their membership's metadata in this Team only, by its inviter. It applies only on
+   * the first visit since they joined the Organization or came back to it (no Role history in the Team yet, or a left
+   * row last: the metadata stays on a membership for good, but a new membership carries the new invitation's), and a
+   * Lead or Admin Role only while its inviter is still an Admin of the Team. Otherwise they join as a Member by their
+   * own hand, as anyone did before invitations; a Role that isn't applied is logged.
    */
   async function invitedJoin(
     tx: Transaction<Database>,
     visitor: Visitor,
   ): Promise<{ role: Role; actorId: string }> {
     const asMember = { role: "member" as const, actorId: visitor.userId };
-    if (await hasRoleHistory(tx, visitor.userId)) return asMember;
+    const last = await lastChange(tx, visitor.userId);
+    if (last !== undefined && last !== "left") return asMember;
 
     const metadata = await askClerkOrRollBack(
       clerkOrganizations.invitedRole(visitor.team, visitor.userId),
@@ -239,6 +255,54 @@ export function createMembers({
       });
     }
     return asMember;
+  }
+
+  /**
+   * Drops each person in the Team's rows that Clerk's membership list doesn't hold, with a left row by their own hand,
+   * and answers the user id of the one kept instead (or undefined). Run under the Team's lock, which first visits take
+   * too: someone joining while Clerk's list is read waits, so a list read before their membership can't drop them.
+   * When no Admin is left in Clerk, the departed Admin who joined first is kept, so the Team keeps one (threat A8).
+   * Throws ClerkRefused when Clerk can't be read, or its list doesn't hold `askedBy`, who is in it as they're asking:
+   * such a list isn't whole, and nobody is dropped on it.
+   */
+  async function dropLeavers(
+    tx: Transaction<Database>,
+    team: string,
+    askedBy: string,
+  ): Promise<string | undefined> {
+    const inClerk = new Set(await askClerkOrRollBack(clerkOrganizations.memberIds(team)));
+    if (!inClerk.has(askedBy)) {
+      throw new ClerkRefused(
+        new Error("Clerk's membership list doesn't hold the person asking, so it isn't whole"),
+      );
+    }
+
+    const rows = await tx
+      .selectFrom("team_members")
+      .select(["user_id", "role"])
+      .orderBy("joined_at")
+      .orderBy("user_id")
+      .execute();
+    const leaving = rows.filter((row) => !inClerk.has(row.user_id));
+    const adminStays = rows.some((row) => row.role === "admin" && inClerk.has(row.user_id));
+    const kept = adminStays ? undefined : leaving.find((row) => row.role === "admin")?.user_id;
+
+    for (const row of leaving) {
+      if (row.user_id === kept) continue;
+      await tx.deleteFrom("team_members").where("user_id", "=", row.user_id).execute();
+      await tx
+        .insertInto("role_history")
+        .values({
+          team_id: team,
+          user_id: row.user_id,
+          role_before: row.role,
+          role_after: null,
+          change: "left",
+          actor_id: row.user_id,
+        })
+        .execute();
+    }
+    return kept;
   }
 
   return {
@@ -313,15 +377,29 @@ export function createMembers({
       return { kind: "in_team", role: opened.role };
     },
 
-    list: (team) =>
+    list: (team, askedBy) =>
       withTeam(team, async (tx) => {
+        await lockTeam(tx, team);
+        let kept: string | undefined;
+        try {
+          kept = await dropLeavers(tx, team, askedBy);
+        } catch (error) {
+          if (!(error instanceof ClerkRefused)) throw error;
+          // dropLeavers throws before it writes, so the transaction carries on and the rows answer as stored.
+          logger.error("couldn't check the Team's people against Clerk; nobody was dropped", {
+            team,
+            error: error.cause,
+          });
+        }
         const rows = await tx
           .selectFrom("team_members")
           .select(MEMBER_COLUMNS)
           .orderBy("joined_at")
           .orderBy("user_id")
           .execute();
-        return rows.map(toRow);
+        return rows.map((row) =>
+          row.user_id === kept ? { ...toRow(row), left: true as const } : toRow(row),
+        );
       }),
 
     changeRole: async ({ team, userId, role, actorId }) => {
@@ -394,6 +472,11 @@ export function createMembers({
           // requireRole read the actor's Role before the lock; a change that committed since may have taken it.
           if ((await roleOf(tx, actorId)) !== "admin") return { kind: "not_admin" };
 
+          // A person who left the Organization but still has a row would join as a Member when they come back, not
+          // with this invitation's Role: drop them now, as listing the People page would. Clerk not answering, or a
+          // list without the inviter, rolls this back and sends nothing.
+          await dropLeavers(tx, team, actorId);
+
           // Counting stops at the limit, so a Team with a long invitation history isn't read in full under the lock.
           const now = Date.now();
           const sent = await askClerkOrRollBack(
@@ -455,15 +538,19 @@ function clerkRoleOf(role: Role): ClerkRole {
   return role === "admin" ? "org:admin" : "org:member";
 }
 
-/** Whether this person has had a Role in the Team before (the history outlives a removed row). */
-async function hasRoleHistory(tx: Transaction<Database>, userId: string): Promise<boolean> {
+/** The latest Role history change for this person in the Team (the history outlives a removed row), if any. */
+async function lastChange(
+  tx: Transaction<Database>,
+  userId: string,
+): Promise<RoleChange | undefined> {
   const row = await tx
     .selectFrom("role_history")
-    .select("id")
+    .select("change")
     .where("user_id", "=", userId)
+    .orderBy("id", "desc")
     .limit(1)
     .executeTakeFirst();
-  return row !== undefined;
+  return row?.change;
 }
 
 /** Holds the Team's members lock until the transaction ends. */
@@ -493,7 +580,7 @@ async function join(
   tx: Transaction<Database>,
   visitor: Visitor,
   role: Role,
-  change: Exclude<RoleChange, "changed">,
+  change: "created_team" | "joined",
   actorId: string,
 ) {
   await tx

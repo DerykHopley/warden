@@ -485,13 +485,15 @@ const clerkRefuses = () =>
 /**
  * A Clerk seam for a test that doesn't look at Clerk: nobody joining was invited with a Role (so a first visit joins
  * as a Member), and every other call is refused (a Role change or an invitation answers 502; a join's org:member reset
- * logs it). A test's fake spreads it and replaces the calls it looks at.
+ * logs it; a People read keeps everyone, and logs that it couldn't check them). A test's fake spreads it and replaces
+ * the calls it looks at.
  */
 export const noClerk: ClerkOrganizations = {
   setMembershipRole: clerkRefuses,
   invite: clerkRefuses,
   invitationsSince: clerkRefuses,
   invitedRole: async () => null,
+  memberIds: clerkRefuses,
 };
 
 /**

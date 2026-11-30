@@ -16,6 +16,15 @@ describe("MembersBody", () => {
   it("refuses a joinedAt that isn't a timestamp", () => {
     expectRefused(TeamMember, { ...member, joinedAt: "yesterday" }, "joinedAt");
   });
+
+  it("accepts the kept Admin who has left the Team, marked left", () => {
+    const kept = { ...member, role: "admin", left: true };
+    expect(TeamMember.parse(kept)).toEqual(kept);
+  });
+
+  it("refuses left as anything but true (it's left out for everyone else)", () => {
+    expectRefused(TeamMember, { ...member, left: false }, "left");
+  });
 });
 
 describe("RoleChangeBody", () => {

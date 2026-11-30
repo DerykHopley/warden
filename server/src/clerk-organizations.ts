@@ -1,5 +1,5 @@
 // The production Clerk seam: Clerk's Backend API sets a person's Clerk role in an Organization (ADR 0008), sends its
-// invitations, and holds the Role an invitation carried.
+// invitations, holds the Role an invitation carried, and lists who is in each Organization.
 import { isClerkAPIResponseError } from "@clerk/backend/errors";
 import type {
   ClerkInvitationRequest,
@@ -19,7 +19,15 @@ export type OrganizationApi = {
   getOrganizationMembershipList(params: {
     organizationId: string;
     userId?: string[];
-  }): Promise<{ data: { publicMetadata: Record<string, unknown> | null }[]; totalCount: number }>;
+    limit?: number;
+    offset?: number;
+  }): Promise<{
+    data: {
+      publicMetadata: Record<string, unknown> | null;
+      publicUserData?: { userId: string } | null;
+    }[];
+    totalCount: number;
+  }>;
 };
 
 /** Clerk's codes for an address it won't invite again: a pending invitation to it, or a member already. */
@@ -28,7 +36,8 @@ const ALREADY_CODES = new Set([
   "already_a_member_in_organization",
 ]);
 
-/** Clerk's invitation list, a page at a time: the most its `limit` takes, so a Team's whole list is few calls. */
+/** Clerk's invitation and membership lists, a page at a time: the most their `limit` takes, so a Team's whole list is
+ * few calls. */
 const PAGE_SIZE = 500;
 
 /**
@@ -75,6 +84,24 @@ export function clerkOrganizations(api: OrganizationApi): ClerkOrganizations {
           if (found.length >= enough) return found;
         }
         if (page.data.length < PAGE_SIZE) return found;
+      }
+    },
+
+    // Every page, until one comes back short. A membership with no user data names nobody, so it's left out: the
+    // members module distrusts a list that doesn't hold the person asking.
+    memberIds: async (organizationId) => {
+      const ids: string[] = [];
+      for (let offset = 0; ; offset += PAGE_SIZE) {
+        const page = await api.getOrganizationMembershipList({
+          organizationId,
+          limit: PAGE_SIZE,
+          offset,
+        });
+        for (const membership of page.data) {
+          const userId = membership.publicUserData?.userId;
+          if (userId !== undefined) ids.push(userId);
+        }
+        if (page.data.length < PAGE_SIZE) return ids;
       }
     },
 

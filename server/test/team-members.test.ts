@@ -430,6 +430,33 @@ describe("GET /api/team/members", () => {
       ["user_member", "member"],
     ]);
   });
+
+  it("story 4: answers without a person who left the Clerk Organization, and marks the kept last Admin left", async () => {
+    const inClerk: ClerkOrganizations["memberIds"] = async () => ["user_member"];
+    const { list } = await teamWith(
+      [
+        ["user_admin", "admin"],
+        ["user_lead", "lead"],
+        ["user_member", "member"],
+      ],
+      { calls: [], clerk: { ...noClerk, memberIds: inClerk } },
+    );
+
+    const answer = await list("user_member");
+
+    expect(answer.status).toBe(200);
+    const body = MembersBody.parse(answer.body);
+    expect(body.members.map(({ userId, role, left }) => ({ userId, role, left }))).toEqual([
+      { userId: "user_admin", role: "admin", left: true },
+      { userId: "user_member", role: "member", left: undefined },
+    ]);
+    expect(answer.body).toEqual({
+      members: [
+        expect.objectContaining({ left: true }),
+        expect.not.objectContaining({ left: expect.anything() }),
+      ],
+    });
+  });
 });
 
 describe("Team B and Team A", () => {

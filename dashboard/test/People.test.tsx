@@ -106,6 +106,30 @@ describe("PeoplePage", () => {
     });
   });
 
+  it("shows 'left the Team' beside the name of a person marked left, and nobody else's (story 4)", async () => {
+    // The kept last Admin has left the Clerk Organization, so Clerk has no name for them: their user id shows.
+    renderPeople("member", {
+      members: () =>
+        json(200, {
+          members: [
+            { userId: "user_3", role: "admin", joinedAt, left: true },
+            { userId: "user_1", role: "member", joinedAt },
+          ],
+        }),
+    });
+    await screen.findByRole("table");
+
+    const nameCells = within(screen.getByRole("table"))
+      .getAllByRole("row")
+      .slice(1)
+      .map((r) => within(r).getAllByRole("cell")[0]);
+    expect(nameCells.map((cell) => cell?.textContent)).toEqual([
+      "user_3 left the Team",
+      "Ada Lovelace",
+    ]);
+    expect(screen.getByText("user_3").tagName).toBe("CODE");
+  });
+
   it.each<[Role, string]>([
     ["member", "Member"],
     ["lead", "Lead"],
