@@ -573,6 +573,28 @@ async function teamJoinedAt(people: [userId: string, role: Role, minute: number]
 
 const ids = (rows: { userId: string }[]) => rows.map((row) => row.userId);
 
+/** The Team's pseudonym links, read as that Team, by person. */
+const links = (team: string) =>
+  withTeam(team, (tx) =>
+    tx
+      .selectFrom("pseudonym_links")
+      .select(["user_id", "pseudonym", "linked_by"])
+      .orderBy("user_id")
+      .execute(),
+  );
+
+describe("Members.claimPseudonym for someone with no team_members row (#610)", () => {
+  it("answers not_in_team and stores nothing: the leave step dropped them before the insert", async () => {
+    const team = await teamJoinedAt([["user_admin", "admin", 0]]);
+    const { members } = leaveCheck(new Set(["user_admin"]));
+
+    expect(
+      await members.claimPseudonym({ team, userId: "user_dropped", pseudonym: "c".repeat(64) }),
+    ).toEqual({ kind: "not_in_team" });
+    expect(await links(team)).toEqual([]);
+  });
+});
+
 describe("Members.list checks the Team's people against Clerk (story 4)", () => {
   it("drops a person who left the Clerk Organization, with one left row by their own hand; a second read adds nothing", async () => {
     const team = await teamJoinedAt([
@@ -625,6 +647,35 @@ describe("Members.list checks the Team's people against Clerk (story 4)", () => 
     // Read again: still kept, still nothing written for them.
     expect((await list(team, "user_member"))[0]).toMatchObject({ left: true });
     expect((await stored(team)).history).toHaveLength(2);
+  });
+
+  it("deletes a dropped person's pseudonym link in the same step, so it can be claimed again; the kept Admin keeps theirs (#610)", async () => {
+    const team = await teamJoinedAt([
+      ["user_admin", "admin", 0],
+      ["user_gone", "lead", 1],
+      ["user_stays", "member", 2],
+    ]);
+    const inClerk = new Set(["user_gone", "user_stays"]);
+    const { members, list } = leaveCheck(inClerk);
+    const [adminLink, goneLink] = ["a".repeat(64), "b".repeat(64)];
+    expect(
+      await members.claimPseudonym({ team, userId: "user_admin", pseudonym: adminLink }),
+    ).toMatchObject({ kind: "linked" });
+    expect(
+      await members.claimPseudonym({ team, userId: "user_gone", pseudonym: goneLink }),
+    ).toMatchObject({ kind: "linked" });
+
+    // user_admin, the only Admin, left too: kept marked left, and keeps the link.
+    inClerk.delete("user_gone");
+    expect(ids(await list(team, "user_stays"))).toEqual(["user_admin", "user_stays"]);
+
+    expect(await links(team)).toEqual([
+      { user_id: "user_admin", pseudonym: adminLink, linked_by: "user_admin" },
+    ]);
+    expect(await members.pseudonymLink(team, "user_gone")).toBeUndefined();
+    expect(
+      await members.claimPseudonym({ team, userId: "user_stays", pseudonym: goneLink }),
+    ).toMatchObject({ kind: "linked", link: { pseudonym: goneLink } });
   });
 
   it("drops the kept Admin, with their left row, at the first read once someone else is Admin", async () => {

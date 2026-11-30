@@ -80,6 +80,20 @@ export interface Database {
     at: Generated<Date>;
   };
 
+  /**
+   * One person's link to their pseudonym in the Team (0024_pseudonym_links), never the user name it came from. Deleted
+   * with their `team_members` row. Written only by the members module.
+   */
+  pseudonym_links: {
+    team_id: string;
+    user_id: string;
+    /** 64 lower-case hex digits, as `agent_sessions.developer`. */
+    pseudonym: string;
+    linked_at: Generated<Date>;
+    /** Who made the link: a Clerk user id, the person themselves for now. */
+    linked_by: string;
+  };
+
   /** One row per Finding, every Finding v1 field (0003_findings). Written only by the Findings module. */
   findings: {
     team_id: string;

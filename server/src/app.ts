@@ -8,6 +8,7 @@ import {
   InviteBody,
   MarkMovedBody,
   ProposeBody,
+  PseudonymClaimBody,
   ReasonBody,
   RoleChangeBody,
   StartScanBody,
@@ -26,6 +27,8 @@ import {
   type OverviewBody,
   type Proposal,
   type ProposalsBody,
+  type PseudonymLinkBody,
+  type PseudonymLinkStatusBody,
   type ScanBody,
   type TeamMember,
   type Role,
@@ -47,6 +50,7 @@ import type { Logger } from "./log.ts";
 import {
   INVITATIONS_PER_HOUR,
   type Members,
+  type PseudonymLinkRow,
   type RoleChanged,
   type TeamMemberRow,
 } from "./members.ts";
@@ -96,6 +100,12 @@ export type AppDeps = {
   authorizedParties: string[];
   /** The built dashboard's folder; without one (in development, where Vite serves it) only the API answers. */
   dashboardDir: string | undefined;
+  /**
+   * The pseudonym a laptop user name gives in a Team, read as the hook reads its header, or none for a user name that
+   * names no developer (empty, or `$USER`). Built by the Guard module from `WARDEN_PSEUDONYM_KEY` (ADR 0005); without
+   * the key, linking answers 503.
+   */
+  pseudonymOf: ((team: string, userName: string) => string | undefined) | undefined;
 };
 
 /**
@@ -144,6 +154,10 @@ const NO_TEAM = { error: "Choose a Team first", code: "no_team" } as const satis
 const NO_SUCH_INVITATION = "No such invitation";
 /** What a Clerk id is made of (an invitation's is `orginv_` and letters and digits). */
 const CLERK_ID = /^[A-Za-z0-9_]+$/;
+
+function linkBody(link: PseudonymLinkRow): PseudonymLinkBody {
+  return { pseudonym: link.pseudonym, linkedAt: link.linkedAt.toISOString() };
+}
 
 function memberBody(member: TeamMemberRow): TeamMember {
   return {
@@ -294,6 +308,58 @@ export function createApp(deps: AppDeps, mount?: MountRoutes): Hono<AppEnv> {
             ...standardFacts(await deps.agentSessions.activity(team, OVERVIEW_PERIOD_DAYS)),
           });
     return c.json({ userId: session.userId, team, role, level } satisfies MeBody);
+  });
+
+  // A person links their laptop user name to their pseudonym, once, first come (People spec #561, story 5). The Team
+  // and the person are always the session's. Only the pseudonym reaches the members module: the user name is never
+  // stored, and never logged (the request line holds no body).
+  app.put("/api/me/pseudonym", requireRole("member"), async (c) => {
+    if (deps.pseudonymOf === undefined) return c.json({ error: "Linking isn't set up here" }, 503);
+    // A body that isn't JSON parses as undefined, which the schema refuses like a missing userName.
+    const parsed = PseudonymClaimBody.safeParse(await c.req.json().catch(() => undefined));
+    const team = c.get("team");
+    const pseudonym = parsed.success ? deps.pseudonymOf(team, parsed.data.userName) : undefined;
+    if (pseudonym === undefined) {
+      return c.json({ error: "Send JSON with your laptop's user name as userName" }, 400);
+    }
+
+    const result = await deps.members.claimPseudonym({
+      team,
+      userId: c.get("session").userId,
+      pseudonym,
+    });
+    switch (result.kind) {
+      case "linked":
+        return c.json(linkBody(result.link), 201);
+      case "already_yours":
+        return c.json(linkBody(result.link));
+      case "already_linked":
+        return c.json(
+          {
+            error: "You've already linked another user name",
+            code: "already_linked",
+          } satisfies ConflictBody,
+          409,
+        );
+      case "pseudonym_taken":
+        return c.json(
+          {
+            error: "Someone else in your Team has linked that user name",
+            code: "pseudonym_taken",
+          } satisfies ConflictBody,
+          409,
+        );
+      case "not_in_team":
+        return c.json(NO_TEAM, 403);
+    }
+  });
+
+  // A person reads their own link in their Team, or none. No route reads another person's.
+  app.get("/api/me/pseudonym", requireRole("member"), async (c) => {
+    const link = await deps.members.pseudonymLink(c.get("team"), c.get("session").userId);
+    return c.json({
+      link: link === undefined ? null : linkBody(link),
+    } satisfies PseudonymLinkStatusBody);
   });
 
   // The Team is always the session's, never the request's: row-level security through withTeam shows only its rows.

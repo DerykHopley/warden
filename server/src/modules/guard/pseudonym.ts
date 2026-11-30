@@ -20,3 +20,15 @@ export function developerOf(header: string | undefined): string | undefined {
   if (header === undefined || header === "" || header === "$USER") return undefined;
   return header.slice(0, MAX_DEVELOPER_LENGTH);
 }
+
+/**
+ * The pseudonym a laptop user name gives in a Team, read exactly as the hook reads its `X-Warden-Developer` header, so
+ * a person linking it gets the pseudonym the hook stores for that laptop (People spec #561, story 5). None when the
+ * header would name no developer. The app's link route reads it through `AppDeps.pseudonymOf` (ADR 0005).
+ */
+export function pseudonymOfUserName(key: Buffer) {
+  return (team: string, userName: string): string | undefined => {
+    const developer = developerOf(userName);
+    return developer === undefined ? undefined : pseudonym(key, team, developer);
+  };
+}

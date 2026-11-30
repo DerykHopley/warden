@@ -22,6 +22,7 @@ import { createHookSettings } from "./modules/guard/hook-settings.ts";
 import { judgeModelRoutes } from "./modules/guard/judge-model-routes.ts";
 import { createJudgeModels } from "./modules/guard/judge-models.ts";
 import { createPackageRegistry } from "./modules/guard/package-registry.ts";
+import { pseudonymOfUserName } from "./modules/guard/pseudonym.ts";
 import { createRepoAssets, guardAssetCheck } from "./modules/guard/repo-assets.ts";
 import { guardRoutes } from "./modules/guard/routes.ts";
 import { createSessionActivity } from "./modules/guard/session-activity.ts";
@@ -207,6 +208,10 @@ const appDeps: AppDeps = {
   frontendApiHost: config.clerk.frontendApiHost,
   authorizedParties: config.clerk.authorizedParties,
   dashboardDir: existsSync(`${dashboardDir}/index.html`) ? dashboardDir : undefined,
+  // Linking a person to their pseudonym, on the hook's key and read as the hook reads its header; without
+  // WARDEN_PSEUDONYM_KEY, a claim answers 503 as the hook endpoint does.
+  pseudonymOf:
+    config.pseudonymKey === undefined ? undefined : pseudonymOfUserName(config.pseudonymKey),
 };
 const app = createApp(appDeps);
 
