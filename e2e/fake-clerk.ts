@@ -12,8 +12,9 @@
 //   `resource_not_found`, and one already revoked 400;
 // - an Organization's membership list for one user: for `KAREN`, one membership carrying the `public_metadata` of the
 //   last invitation sent to her email in that Organization, which stages her accepting it (Clerk copies an accepted
-//   invitation's publicMetadata to the membership); for anyone else, or before she's invited, no memberships, so a
-//   first visit joins as a Member;
+//   invitation's publicMetadata to the membership); for anyone else in that Team's people (below), or for Karen before
+//   she's invited, one `org:member` membership with empty `public_metadata`, so a first visit joins as a Member; for
+//   anyone outside the Team's people, no memberships, so a first visit opens no Team (#612);
 // - an Organization's whole membership list (no user filter, what a People read checks the Team's rows against): one
 //   membership for each of that Team's people, as the global setup hands them over (`E2E_FAKE_CLERK_PEOPLE`, an
 //   Organization id to its people's user ids), so every People read keeps everyone the global setup opened.
@@ -235,30 +236,34 @@ export function createFakeClerk({
     if (request.method === "GET" && what === "memberships") {
       const gone = leftIds(left);
       const userId = url.searchParams.get("user_id");
+      const teamMembership = (id: string) =>
+        membershipJson({
+          id: `orgmem_e2e_${organizationId}_${id}`,
+          organizationId,
+          role: "org:member",
+          publicMetadata: {},
+          createdAt: startedAt,
+          person: { userId: id },
+        });
       if (userId !== null) {
         const person = INVITED_PEOPLE.get(userId);
         const last = invitations.findLast(
           (i) => i.organizationId === organizationId && i.emailAddress === person?.email,
         );
-        const data =
-          person && last && !gone.has(userId)
+        const inTeam = (people[organizationId] ?? []).includes(userId);
+        const data = gone.has(userId)
+          ? []
+          : person && last
             ? [membershipJson(acceptedMembership(last, person))]
-            : [];
+            : inTeam
+              ? [teamMembership(userId)]
+              : [];
         return json(200, { data, total_count: data.length });
       }
 
       const all = (people[organizationId] ?? []).filter((id) => !gone.has(id));
       return json(200, {
-        data: pageOf(url, all).map((id) =>
-          membershipJson({
-            id: `orgmem_e2e_${organizationId}_${id}`,
-            organizationId,
-            role: "org:member",
-            publicMetadata: {},
-            createdAt: startedAt,
-            person: { userId: id },
-          }),
-        ),
+        data: pageOf(url, all).map(teamMembership),
         total_count: all.length,
       });
     }

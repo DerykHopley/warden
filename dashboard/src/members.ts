@@ -65,13 +65,15 @@ async function noTeamOrNotAdmin(res: Response): Promise<{ kind: "no-team" | "not
 
 export type RoleChangeResult =
   | { kind: "changed"; member: TeamMember }
-  /** 403: the person asking isn't an Admin (any more). */
+  /** 403 without `no_team`: the person asking isn't an Admin (any more). */
   | { kind: "not-admin" }
+  /** 403 `no_team`: Clerk's membership list no longer holds the person asking; nothing changed. */
+  | { kind: "no-team" }
   /** 409 `last_admin` (or no code): the change would leave the Team with no Admin. */
   | { kind: "last-admin" }
   /** 409 `team_not_opened`: the Team's Admin hasn't opened Warden yet. */
   | { kind: "team-not-opened" }
-  /** 502: Clerk didn't take the change, so Warden changed nothing. */
+  /** 502: Clerk didn't take the change, or its membership list couldn't be read, so Warden changed nothing. */
   | { kind: "clerk-unreachable" }
   /** 404: the person is no longer in the Team. */
   | { kind: "no-such-member" }
@@ -87,7 +89,7 @@ export async function changeMemberRole(
     body: { role },
   });
   if (!(res instanceof Response)) return res;
-  if (res.status === 403) return { kind: "not-admin" };
+  if (res.status === 403) return noTeamOrNotAdmin(res);
   if (res.status === 409) return teamNotOpenedOr(res, "last-admin");
   if (res.status === 502) return { kind: "clerk-unreachable" };
   if (res.status === 404) return { kind: "no-such-member" };

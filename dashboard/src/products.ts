@@ -147,10 +147,12 @@ export async function saveProduct(
 
 /**
  * Why the Team check didn't confirm the Team: /api/me's own answer, with its 429 told apart as `too-many-sign-ins`,
- * since /api/me counts sign-ins, not changes to Products.
+ * since /api/me counts sign-ins, not changes to Products. Its 503 (`clerk-unreachable`) comes back as not answering:
+ * a change's check runs only once the shell's /api/me has opened the Team, so Clerk isn't asked then, and each
+ * caller's switch keeps the answers it has.
  */
 export type TeamCheckRefused =
-  | Exclude<MeResult, { kind: "signed-in" | "too-many-attempts" }>
+  | Exclude<MeResult, { kind: "signed-in" | "too-many-attempts" | "clerk-unreachable" }>
   | { kind: "too-many-sign-ins"; retryAfter: number | null };
 
 /**
@@ -177,6 +179,7 @@ export async function confirmTeam(
   );
   if (session.kind === "too-many-attempts")
     return { kind: "too-many-sign-ins", retryAfter: session.retryAfter };
+  if (session.kind === "clerk-unreachable") return { kind: "not-answering" };
   if (session.kind !== "signed-in") return session;
   const confirmed = token;
   return { kind: "confirmed", getToken: () => Promise.resolve(confirmed) };

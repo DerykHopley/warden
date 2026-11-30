@@ -298,6 +298,27 @@ describe("AppShell", () => {
     expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
     expect(header().queryByText("Admin")).not.toBeInTheDocument();
   });
+
+  it("on /api/me's 503, says Clerk couldn't be reached with Retry, not that Warden's server isn't answering, and Retry asks again (#612)", async () => {
+    clerk.auth.orgId = "org_a";
+    const answers = [json(503, { error: "Clerk couldn't be reached; try again" })];
+    serve({
+      me: () => answers.shift() ?? me("org_a", "admin"),
+      members: () => json(200, { members: [] }),
+    });
+    render(<App />);
+
+    expect(
+      await screen.findByText("Clerk couldn't be reached, so your Team couldn't be opened."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Warden's server isn't answering")).not.toBeInTheDocument();
+    const asked = callsTo("/api/me").length;
+
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+
+    expect(await header().findByText("Admin")).toBeInTheDocument();
+    expect(callsTo("/api/me").length).toBeGreaterThan(asked);
+  });
 });
 
 // The shell shows its waiting line while /api/me answers about the new Team, so a Team switch mounts a fresh page:

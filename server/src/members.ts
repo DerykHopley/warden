@@ -33,7 +33,11 @@ export type InvitationMetadata = { wardenRole: Role; invitedBy: string };
 export type ClerkInvitationRequest = {
   organizationId: string;
   emailAddress: string;
-  role: ClerkRole;
+  /**
+   * Always org:member, whatever Role it carries: Clerk grants it on acceptance, whatever has happened to the inviter
+   * since. An invited Admin is made org:admin at their first visit, and only while the inviter is still an Admin (#612).
+   */
+  role: "org:member";
   inviterUserId: string;
   publicMetadata: InvitationMetadata;
   /** Where the invitation's link lands; without one, Clerk's own page. */
@@ -111,7 +115,12 @@ export type RoleChanged =
   | { kind: "last_admin" }
   /** The actor isn't an Admin any more (a change committed while theirs waited for the lock). Nothing written. */
   | { kind: "not_admin" }
-  /** Clerk refused, or didn't answer in time, so the transaction rolled back: nothing changed. */
+  /** Clerk's membership list doesn't hold the actor: they've left the Organization. Nothing written, Clerk not told. */
+  | { kind: "not_in_team" }
+  /**
+   * Clerk refused, or didn't answer in time, so the transaction rolled back: nothing changed. Also when Clerk's
+   * membership list can't be read first, whatever the change.
+   */
   | { kind: "clerk_refused"; error: unknown };
 
 /** A person opening Warden in a Team, as their verified session token says. */
@@ -127,8 +136,8 @@ export type Opened =
   /** The Team has no row yet, and this person isn't the one who may create it. Nothing was written. */
   | { kind: "team_not_created" }
   /**
-   * They were dropped as having left the Clerk Organization (a left row last), and Clerk has no membership for them
-   * now: a session token from before they left. Answered as someone with no Team; nothing was written.
+   * Their first visit to an existing Team (or first since a left row), and Clerk has no membership for them: a session
+   * token from before they were removed. Answered as someone with no Team; nothing was written.
    */
   | { kind: "not_in_team" }
   /**
@@ -218,7 +227,11 @@ export type Members = {
    * can't be read, nobody is dropped and it's logged.
    */
   list(team: string, askedBy: string): Promise<Listed>;
-  /** Gives a person a Role. The actor must be an Admin; it's checked again under the Team's lock. */
+  /**
+   * Gives a person a Role. The actor must be an Admin; it's checked again under the Team's lock. People who have left
+   * the Clerk Organization are dropped first, as `list` drops them, so the last-Admin rule counts only Admins still in
+   * it; when Clerk's membership list can't be read, nothing changes (`clerk_refused`).
+   */
   changeRole(request: RoleChangeRequest): Promise<RoleChanged>;
   /**
    * Sends an invitation through Clerk, carrying the Role, unless the Team is at its hourly limit. The actor must be an
@@ -337,8 +350,9 @@ export function createMembers({
    * row last: the metadata stays on a membership for good, but a new membership carries the new invitation's), and a
    * Lead or Admin Role only while its inviter is still an Admin of the Team and still in the Clerk Organization.
    * Otherwise they join as a Member by their own hand, as anyone did before invitations; a Role that isn't applied is
-   * logged. Someone with a left row last whom Clerk has no membership for has left and is visiting on an old session
-   * token: "not_in_team", so they don't join.
+   * logged. Someone Clerk has no membership for isn't in the Organization, whatever their history (removed before a
+   * first visit, after a left row, or with a row removed some other way), and is visiting on an old session token:
+   * "not_in_team", so they don't join.
    */
   async function invitedJoin(
     tx: Transaction<Database>,
@@ -346,13 +360,13 @@ export function createMembers({
   ): Promise<{ role: Role; actorId: string } | "not_in_team"> {
     const asMember = { role: "member" as const, actorId: visitor.userId };
     const last = await lastChange(tx, visitor.userId);
-    if (last !== undefined && last !== "left") return asMember;
-
     const metadata = await askClerkOrRollBack(
       clerkOrganizations.invitedRole(visitor.team, visitor.userId),
     );
-    if (metadata === null && last === "left") return "not_in_team";
-    const gives = await invitationGives(tx, metadata ?? {}, async (invitedBy) =>
+    if (metadata === null) return "not_in_team";
+    // History that isn't a left row: the membership's metadata is an invitation already used.
+    if (last !== undefined && last !== "left") return asMember;
+    const gives = await invitationGives(tx, metadata, async (invitedBy) =>
       (await askClerkOrRollBack(clerkOrganizations.memberIds(visitor.team))).includes(invitedBy),
     );
     const about = { team: visitor.team, userId: visitor.userId, wardenRole: metadata?.wardenRole };
@@ -549,11 +563,19 @@ export function createMembers({
     },
 
     changeRole: async ({ team, userId, role, actorId }) => {
+      // Clerk's list first, as `invite` reads it, so the Admins counted below are those still in the Organization: a
+      // departed Admin isn't the one that keeps the Team from having none. When it can't be read, nothing changes.
+      const check = await checkPeople(team, actorId);
+      if (check.kind === "asker_left") return { kind: "not_in_team" };
+      if (check.kind === "unreadable") return { kind: "clerk_refused", error: check.error };
       try {
         return await withTeam(team, async (tx): Promise<RoleChanged> => {
           // The same lock as a first visit, before anything is read: two Admins demoting each other at once, or a
           // change beside a first visit, run one at a time, so what's read below can't go stale.
           await lockTeam(tx, team);
+          // Kept when the change is then refused (a 404, 409 or 403), as `list` would drop them; rolled back with
+          // the rest only when Clerk refuses the change itself.
+          await dropLeavers(tx, team, check);
           const row = await memberRow(tx, userId);
           if (row === undefined) return { kind: "no_such_member" };
 
@@ -651,7 +673,7 @@ export function createMembers({
             clerkOrganizations.invite({
               organizationId: team,
               emailAddress,
-              role: clerkRoleOf(role),
+              role: "org:member",
               inviterUserId: actorId,
               publicMetadata: { wardenRole: role, invitedBy: actorId },
               ...(redirectUrl === undefined ? {} : { redirectUrl }),

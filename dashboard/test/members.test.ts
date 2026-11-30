@@ -157,6 +157,16 @@ describe("changeMemberRole's 409s, told apart by code", () => {
   });
 });
 
+describe("changeMemberRole's 403s, told apart by code (#612)", () => {
+  it.each<[string, object, string]>([
+    ["no_team as not in the Team", { error: "Choose a Team first", code: "no_team" }, "no-team"],
+    ["no code as not an Admin", { error: "Your Role can't do this" }, "not-admin"],
+  ])("reads a 403 coded %s", async (_, body, kind) => {
+    serve({ changeRole: () => json(403, body) });
+    expect(await changeMemberRole(getToken, "user_b", "lead")).toEqual({ kind });
+  });
+});
+
 const PENDING: PendingInvitation = {
   id: "orginv_1",
   emailAddress: "karen@example.com",

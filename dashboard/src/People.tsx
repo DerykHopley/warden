@@ -24,6 +24,8 @@ type RowState = { pending?: Role; message?: string };
 
 const MESSAGES = {
   "not-admin": "Only an Admin can change Roles.",
+  // As the invitation form's: Clerk no longer lists the person in the Team, so it isn't a Role matter.
+  "no-team": CHOOSE_A_TEAM,
   "last-admin": "A Team needs at least one Admin.",
   "team-not-opened": TEAM_NOT_OPENED,
   "clerk-unreachable": "Clerk couldn't be reached, so nothing changed. Try again.",

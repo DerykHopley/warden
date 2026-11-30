@@ -269,6 +269,19 @@ describe("PeoplePage", () => {
     expect(props.refreshMe).toHaveBeenCalledOnce();
   });
 
+  it("on a 403 coded no_team, keeps the old Role and says to choose a Team in the row, not that only an Admin can (#612)", async () => {
+    const { select } = await openGracePicker({
+      changeRole: () => json(403, { error: "Choose a Team first", code: "no_team" }),
+    });
+    await userEvent.selectOptions(select, "Lead");
+
+    expect(await row("grace@example.com").findByRole("alert")).toHaveTextContent(
+      "Choose a Team first, from the switcher above.",
+    );
+    expect(screen.queryByText("Only an Admin can change Roles.")).not.toBeInTheDocument();
+    expect(select).toHaveValue("member");
+  });
+
   it("on a 404, says the person left, asks again for the list, and the message outlasts their row", async () => {
     const lists = [members(), { members: members().members.filter((m) => m.userId !== "user_2") }];
     const { select } = await openGracePicker({
