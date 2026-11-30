@@ -146,7 +146,7 @@ const SETUP_ROUTES = {
 
 function renderSetup(role: Role, routes: Routes = {}) {
   serve({
-    // The Team check a Catalogue switch asks before its PUT: the session is in Acme, as `props` says.
+    // The Team check Scan now and a Catalogue switch ask before they send: the session is in Acme, as `props` says.
     me: () => json(200, { userId: "user_1", team: "org_a", role, level: "quick" }),
     ...SETUP_ROUTES,
     ...routes,
@@ -1013,6 +1013,25 @@ describe("SetupPage: Scan now (story 2)", () => {
     await userEvent.click(await repos().findByRole("button", { name: "Scan now" }));
 
     await vi.waitFor(() => expect(onSessionEnded).toHaveBeenCalledOnce());
+  });
+
+  // That no POST goes while /api/me names another Team is github-setup.test.ts's (scanReposInTeam); here, what it says.
+  it("asks /api/me before the POST, and on its 429 says so as an alert, sends no POST, and gives the button back (#381)", async () => {
+    renderSetup("lead", {
+      me: () => json(429, { error: "too many" }, { "Retry-After": "30" }),
+      repos: reposOf(repo("web", "done")),
+      startScan: () => json(202, scan("queued")),
+    });
+
+    await userEvent.click(await repos().findByRole("button", { name: "Scan now" }));
+
+    expect(await repos().findByRole("alert")).toHaveTextContent(
+      "Too many sign-in attempts. Try again in 30 seconds.",
+    );
+    expect(callsTo("/api/me")).toHaveLength(1);
+    expect(callsTo("/api/scans")).toEqual([]);
+    expect(scanNow()).toBeEnabled();
+    expect(scanNow()).not.toHaveAttribute("aria-busy", "true");
   });
 
   describe("reading the list again while a Scan is under way", () => {

@@ -1,6 +1,7 @@
 // GitHub's links and the PKCE sign-in attempt, below the pages: the challenge is RFC 7636's S256, a verifier is 43
-// characters, an installation id is a positive whole number, and a kept attempt is read once.
-import { afterEach, describe, expect, it } from "vitest";
+// characters, an installation id is a positive whole number, and a kept attempt is read once. Then Scan now's POST
+// (#381), sent only with a token /api/me says is in the Team Setup was opened in, as a Catalogue switch is.
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ATTEMPT_KEY,
   challengeOf,
@@ -9,14 +10,19 @@ import {
   putBackAttempt,
   randomToken,
   READ_APP,
+  scanReposInTeam,
   startSignIn,
   takeAttempt,
   tooManyTries,
   WRITE_APP,
   WRITE_ATTEMPT_KEY,
 } from "../src/github-setup.ts";
+import { callsTo, fetchMock, json, serve } from "./fake-api.ts";
 
-afterEach(() => sessionStorage.clear());
+afterEach(() => {
+  sessionStorage.clear();
+  vi.unstubAllGlobals();
+});
 
 describe("challengeOf", () => {
   it("answers RFC 7636's own example: the verifier's SHA-256, base64url", async () => {
@@ -132,4 +138,69 @@ it.each([
   [null, "Too many tries: try again later"],
 ])("words a 429 with Retry-After %j as %j", (retryAfter, words) => {
   expect(tooManyTries(retryAfter)).toBe(words);
+});
+
+describe("scanReposInTeam (#381)", () => {
+  const ASSETS = [{ kind: "repo" as const, ref: "https://github.com/acme/web" }];
+  const SCAN = {
+    id: "0b6f1e9c-2d1f-4c55-9a3e-7f1d2c3b4a5e",
+    module: "guard",
+    state: "queued",
+    assets: ASSETS,
+    rules: ["guard/secret-in-repo"],
+    queued_at: "2026-11-25T09:00:00.000Z",
+    started_at: null,
+    ended_at: null,
+  };
+  const getToken = async () => "session-token" as string | null;
+  const inTeam =
+    (team = "org_a") =>
+    () =>
+      json(200, { userId: "user_1", team, role: "lead", level: "quick" });
+
+  beforeEach(() => {
+    fetchMock.mockReset();
+    vi.stubGlobal("fetch", fetchMock);
+  });
+
+  it("sends the POST with the token /api/me confirmed the Team with", async () => {
+    let tokens = 0;
+    const freshTokens = async () => `token-${++tokens}` as string | null;
+    serve({ me: inTeam(), startScan: () => json(202, SCAN) });
+
+    expect(await scanReposInTeam(freshTokens, "org_a", ASSETS)).toEqual({
+      kind: "started",
+      scan: SCAN,
+    });
+    expect(callsTo("/api/scans")).toHaveLength(1);
+    const init = callsTo("/api/scans")[0]?.[1];
+    expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer token-1");
+  });
+
+  it("while /api/me names another Team, sends no POST and counts as not answering", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      serve({ me: inTeam("org_left"), startScan: () => json(202, SCAN) });
+      const answer = scanReposInTeam(getToken, "org_a", ASSETS);
+      await vi.runAllTimersAsync();
+
+      expect(await answer).toEqual({ kind: "not-answering" });
+      expect(callsTo("/api/scans")).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("hands back the Team check's own refusals: too many sign-ins, a Team not opened", async () => {
+    serve({ me: () => json(429, {}, { "Retry-After": "30" }) });
+    expect(await scanReposInTeam(getToken, "org_a", ASSETS)).toEqual({
+      kind: "too-many-sign-ins",
+      retryAfter: 30,
+    });
+    serve({ me: () => json(409, { error: "not opened" }) });
+    expect(await scanReposInTeam(getToken, "org_a", ASSETS)).toEqual({
+      kind: "team-not-opened",
+    });
+    expect(callsTo("/api/scans")).toHaveLength(0);
+  });
 });
