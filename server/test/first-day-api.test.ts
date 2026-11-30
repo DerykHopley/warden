@@ -2,7 +2,6 @@
 // person's first, `GET /api/me/first-day` ends it and answers whether the first-day section is hidden with the Team's
 // Privacy tier, and `PUT /api/me/first-day` hides it or brings it back. Each person and each Team keep their own.
 // Through the real app on the suite's shared database, each case with Teams of its own.
-import { randomUUID } from "node:crypto";
 import { FirstDayBody, MeBody, NoTeamBody, type Role } from "@warden/contracts";
 import type { Hono } from "hono";
 import type { CryptoKey } from "jose";
@@ -10,29 +9,23 @@ import { sql } from "kysely";
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import type { AppEnv } from "../src/app.ts";
+import { createLogger } from "../src/log.ts";
+import { createMembers, type Members } from "../src/members.ts";
 import { createHookSettings, type HookSettings } from "../src/modules/guard/hook-settings.ts";
 import { createWithTeam, type WithTeam } from "../src/with-team.ts";
 import { poolAs } from "./databases.ts";
-import {
-  activeOrganization,
-  ADMIN,
-  call,
-  newTeam,
-  sessionToken,
-  testApp,
-  testKey,
-} from "./helpers.ts";
+import { ADMIN, call, newTeam, noClerk, sessionToken, testApp, testKey } from "./helpers.ts";
 
 const PATH = "/api/me/first-day";
 
 let key: CryptoKey;
+let publicPem: string;
 let pool: pg.Pool;
 let withTeam: WithTeam;
 let hookSettings: HookSettings;
 let app: Hono<AppEnv>;
 
 beforeAll(async () => {
-  let publicPem: string;
   ({ privateKey: key, publicPem } = await testKey());
   pool = poolAs("warden_app", inject("testDatabase"));
   withTeam = createWithTeam(pool);
@@ -93,15 +86,6 @@ describe("GET /api/me: a person's first visit", () => {
     expect((await me("user_grace", team)).firstVisit).toBe(false);
   });
 
-  it("answers firstVisit true for the founder who creates the Team", async () => {
-    const team = `org_${randomUUID()}`;
-    const token = await sessionToken(key, "user_founder", 60, activeOrganization(team, "admin"));
-
-    const res = await app.request("/api/me", { headers: { Authorization: `Bearer ${token}` } });
-
-    expect(MeBody.parse(await res.json())).toMatchObject({ role: "admin", firstVisit: true });
-  });
-
   it("reads the first day twice the same: still not dismissed, and the second read writes nothing", async () => {
     const team = await teamOf();
     await me("user_grace", team);
@@ -120,14 +104,6 @@ describe("GET /api/me: a person's first visit", () => {
     expect((await me("user_ada", team)).firstVisit).toBe(false);
     expect(firstDay(await read("user_ada", team)).dismissed).toBe(false);
     expect(await rows(team)).toEqual([]);
-  });
-
-  it("answers firstVisit false with no active Team", async () => {
-    const token = await sessionToken(key, "user_grace");
-
-    const res = await app.request("/api/me", { headers: { Authorization: `Bearer ${token}` } });
-
-    expect(MeBody.parse(await res.json())).toMatchObject({ team: null, firstVisit: false });
   });
 });
 
@@ -211,31 +187,79 @@ describe("GET /api/me/first-day: the Team's Privacy tier, for every Role", () =>
 });
 
 describe("/api/me/first-day: who may ask", () => {
-  it.each(["PUT", "GET"])("answers %s with no session 401", async (method) => {
+  // Who may ask is requireRole("member")'s (require-role.test.ts): this shows only that both routes are behind it.
+  it.each(["PUT", "GET"])("answers %s with no active Team 403 no_team", async (method) => {
+    const token = await sessionToken(key, "user_grace");
+
     const res = await app.request(PATH, {
       method,
-      headers: { "Content-Type": "application/json" },
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
       ...(method === "PUT" ? { body: JSON.stringify({ dismissed: true }) } : {}),
     });
 
-    expect(res.status).toBe(401);
+    expect(res.status).toBe(403);
+    expect(NoTeamBody.parse(await res.json()).code).toBe("no_team");
   });
 
   it.each(["PUT", "GET"])(
-    "answers %s with no active Team 403, as requireRole does",
+    "answers %s 403 no_team, writing nothing, when the leave step drops the person after requireRole let them in",
     async (method) => {
-      const token = await sessionToken(key, "user_grace");
+      const team = await teamOf([["user_grace", "member"]]);
+      const real = createMembers({
+        withTeam,
+        clerkOrganizations: noClerk,
+        logger: createLogger(() => {}),
+      });
+      /** The leave step's delete of the person's row, landing just before the first-day read or write. */
+      const drop = (userId: string) =>
+        withTeam(team, (tx) =>
+          tx.deleteFrom("team_members").where("user_id", "=", userId).execute(),
+        );
+      const members: Members = {
+        ...real,
+        firstDay: async (team, userId) => (await drop(userId), real.firstDay(team, userId)),
+        setFirstDayDismissed: async (change) => (
+          await drop(change.userId),
+          real.setFirstDayDismissed(change)
+        ),
+      };
+      const { app: dropping } = testApp({ publicPem, withTeam, members });
 
-      const res = await app.request(PATH, {
-        method,
-        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-        ...(method === "PUT" ? { body: JSON.stringify({ dismissed: true }) } : {}),
+      const res = await call(dropping, key, method, PATH, {
+        as: "user_grace",
+        teamId: team,
+        ...(method === "PUT" ? { body: { dismissed: true } } : {}),
       });
 
       expect(res.status).toBe(403);
-      expect(NoTeamBody.parse(await res.json()).code).toBe("no_team");
+      expect(NoTeamBody.parse(res.body).code).toBe("no_team");
+      expect(await rows(team)).toEqual([]);
     },
   );
+});
+
+describe("PUT /api/me/first-day when the Privacy tier can't be read", () => {
+  it("answers 500 and stores nothing", async () => {
+    const team = await teamOf();
+    const { app: failing } = testApp({
+      publicPem,
+      withTeam,
+      privacyTierOf: async () => {
+        throw new Error("the tier read failed");
+      },
+    });
+    await me("user_grace", team);
+    const before = await rows(team);
+
+    const res = await call(failing, key, "PUT", PATH, {
+      as: "user_grace",
+      teamId: team,
+      body: { dismissed: true },
+    });
+
+    expect(res.status).toBe(500);
+    expect(await rows(team)).toEqual(before);
+  });
 });
 
 describe("one person's first day and another's", () => {

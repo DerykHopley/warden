@@ -287,7 +287,7 @@ describe("the audit section with ISA2027 on (spec #341, story 8)", () => {
     const { unmount } = render(
       <OverviewPage
         getToken={async () => "session-token"}
-        me={{ userId: "user_ada", team: TEAM, role: "admin", level: "quick", firstVisit: false }}
+        me={{ userId: "user_ada", team: TEAM, role: "admin", level: "quick" }}
         onSessionEnded={vi.fn()}
         refreshMe={vi.fn()}
         panel={{ setContext, open: vi.fn(), uncover: vi.fn() }}

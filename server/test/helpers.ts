@@ -537,6 +537,8 @@ export function testApp(options: {
   startScanJob?: ScanJobStarter;
   /** The queued Scans, in place of the real ones on `withTeam`. */
   scans?: Scans;
+  /** The members module, in place of the real one on `withTeam`. */
+  members?: Members;
   /** Each module's routes, such as Guard's; none by default. */
   moduleRoutes?: MountRoutes[];
   /** Each module's check of a start's Assets; none by default, so any Assets the body's shape allows are queued. */
@@ -562,14 +564,16 @@ export function testApp(options: {
         jwtKey: options.publicPem,
         authorizedParties: [DASHBOARD_ORIGIN],
       }),
-      members: options.withTeam
-        ? createMembers({
-            withTeam: options.withTeam,
-            clerkOrganizations: options.clerkOrganizations ?? noClerk,
-            logger,
-            clerkTimeoutMs: options.clerkTimeoutMs,
-          })
-        : noMembers,
+      members:
+        options.members ??
+        (options.withTeam
+          ? createMembers({
+              withTeam: options.withTeam,
+              clerkOrganizations: options.clerkOrganizations ?? noClerk,
+              logger,
+              clerkTimeoutMs: options.clerkTimeoutMs,
+            })
+          : noMembers),
       findings: options.withTeam
         ? createFindings({ withTeam: options.withTeam, moveRules: MOVE_RULES })
         : noFindings,
@@ -591,9 +595,7 @@ export function testApp(options: {
       authorizedParties: options.authorizedParties ?? [DASHBOARD_ORIGIN],
       dashboardDir: dashboardDir(),
       pseudonymOf: options.pseudonymOf,
-      privacyTierOf:
-        options.privacyTierOf ??
-        (hookSettings ? async (team) => (await hookSettings.read(team)).privacyTier : noDatabase),
+      privacyTierOf: options.privacyTierOf ?? hookSettings?.privacyTier ?? noDatabase,
     },
     options.mount,
   );

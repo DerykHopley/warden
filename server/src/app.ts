@@ -323,9 +323,11 @@ export function createApp(deps: AppDeps, mount?: MountRoutes): Hono<AppEnv> {
   // Team's Privacy tier it names. Reading it ends their first visit. The person is always the session's.
   app.get("/api/me/first-day", requireRole("member"), async (c) => {
     const team = c.get("team");
-    const { dismissed } = await deps.members.firstDay(team, c.get("session").userId);
+    const firstDay = await deps.members.firstDay(team, c.get("session").userId);
+    // The leave step dropped them while their session token still holds the Team.
+    if (firstDay.kind === "not_in_team") return c.json(NO_TEAM, 403);
     return c.json({
-      dismissed,
+      dismissed: firstDay.dismissed,
       privacyTier: await deps.privacyTierOf(team),
     } satisfies FirstDayBody);
   });
@@ -336,6 +338,8 @@ export function createApp(deps: AppDeps, mount?: MountRoutes): Hono<AppEnv> {
     const parsed = FirstDayChangeBody.safeParse(await c.req.json().catch(() => undefined));
     if (!parsed.success) return c.json({ error: "Send JSON with dismissed as true or false" }, 400);
     const team = c.get("team");
+    // Read before the write, so a failed read leaves nothing stored behind its 500.
+    const privacyTier = await deps.privacyTierOf(team);
     const result = await deps.members.setFirstDayDismissed({
       team,
       userId: c.get("session").userId,
@@ -343,10 +347,7 @@ export function createApp(deps: AppDeps, mount?: MountRoutes): Hono<AppEnv> {
     });
     // The leave step dropped them while their session token still holds the Team.
     if (result.kind === "not_in_team") return c.json(NO_TEAM, 403);
-    return c.json({
-      dismissed: result.dismissed,
-      privacyTier: await deps.privacyTierOf(team),
-    } satisfies FirstDayBody);
+    return c.json({ dismissed: result.dismissed, privacyTier } satisfies FirstDayBody);
   });
 
   // A person links their laptop user name to their pseudonym, once, first come (People spec #561, story 5). The Team

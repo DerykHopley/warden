@@ -72,6 +72,8 @@ export interface HookSettings {
    * its Privacy tier (`details` until an Admin sets one).
    */
   read(team: string): Promise<TeamHookSettings>;
+  /** The Team's Privacy tier alone (`details` until an Admin sets one), for any Role: no hook token row is read. */
+  privacyTier(team: string): Promise<PrivacyTier>;
   /** Stores the Team's Privacy tier, with who set it, replacing the last: tier changes keep no history. */
   setPrivacyTier(team: string, change: { tier: PrivacyTier; setBy: string }): Promise<void>;
 }
@@ -89,6 +91,16 @@ const newest = (tx: Transaction<Database>, count: 1 | 2): Promise<Row[]> =>
     .execute();
 
 const newestTwo = (tx: Transaction<Database>) => newest(tx, 2);
+
+/** The Team's Privacy tier: its settings row's, or `details` with none. */
+const tierOf = async (tx: Transaction<Database>): Promise<PrivacyTier> =>
+  (
+    await tx
+      .$extendTables<HookTables>()
+      .selectFrom("guard_settings")
+      .select("privacy_tier")
+      .executeTakeFirst()
+  )?.privacy_tier ?? DEFAULT_TIER;
 
 /** When the token before a rotation stops working: 24 h after the rotation. */
 const validUntil = (rotation: Date) => new Date(rotation.getTime() + OVERLAP_MS);
@@ -153,20 +165,18 @@ export function createHookSettings({
     async read(team) {
       const { tokens, tier } = await withTeam(team, async (tx) => ({
         tokens: await newestTwo(tx),
-        tier: await tx
-          .$extendTables<HookTables>()
-          .selectFrom("guard_settings")
-          .select("privacy_tier")
-          .executeTakeFirst(),
+        tier: await tierOf(tx),
       }));
       const [current, previous] = tokens;
       const until = previousEnd(current, previous);
       return {
         issuedAt: current?.issued_at ?? null,
         previousValidUntil: until && now() < until.getTime() ? until : null,
-        privacyTier: tier?.privacy_tier ?? DEFAULT_TIER,
+        privacyTier: tier,
       };
     },
+
+    privacyTier: (team) => withTeam(team, tierOf),
 
     async setPrivacyTier(team, { tier, setBy }) {
       await withTeam(team, (tx) =>

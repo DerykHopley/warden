@@ -213,7 +213,7 @@ const appDeps: AppDeps = {
   pseudonymOf:
     config.pseudonymKey === undefined ? undefined : pseudonymOfUserName(config.pseudonymKey),
   // The Team's Privacy tier, from Guard's hook settings, for the Me page's first-day section.
-  privacyTierOf: async (team) => (await hookSettings.read(team)).privacyTier,
+  privacyTierOf: hookSettings.privacyTier,
 };
 const app = createApp(appDeps);
 

@@ -265,14 +265,21 @@ export type Members = {
   /**
    * The person's first-day section: whether they've hidden it. Reading it ends their first visit, so `open` answers
    * `firstVisit: false` from then on; a second read writes nothing. Someone with no first-day row hasn't hidden it.
+   * After the leave step (no `team_members` row) it reads and writes nothing (`not_in_team`).
    */
-  firstDay(team: string, userId: string): Promise<{ dismissed: boolean }>;
+  firstDay(team: string, userId: string): Promise<FirstDay>;
   /**
    * Hides or shows the person's first-day section. Someone with no first-day row gets one, on no first visit. A first
    * day is deleted with the person's `team_members` row, so after the leave step this writes nothing (`not_in_team`).
    */
   setFirstDayDismissed(change: FirstDayChange): Promise<FirstDayChanged>;
 };
+
+export type FirstDay =
+  /** Whether they've hidden their first-day section. */
+  | { kind: "in_team"; dismissed: boolean }
+  /** The person has no `team_members` row (the leave step dropped them); nothing read or written. */
+  | { kind: "not_in_team" };
 
 /** A person (`userId`) hiding (`dismissed: true`) or showing their first-day section in `team`. */
 export type FirstDayChange = { team: string; userId: string; dismissed: boolean };
@@ -790,24 +797,34 @@ export function createMembers({
     },
 
     firstDay: (team, userId) =>
-      withTeam(team, async (tx) => {
-        // Only a row still landing on Me is written, so a second read writes nothing.
-        await tx
-          .updateTable("first_days")
-          .set({ lands_on_me: false })
-          .where("user_id", "=", userId)
-          .where("lands_on_me", "=", true)
-          .execute();
+      withTeam(team, async (tx): Promise<FirstDay> => {
+        // Their `team_members` row, with their first day beside it when they have one.
         const row = await tx
-          .selectFrom("first_days")
-          .select("dismissed_at")
-          .where("user_id", "=", userId)
+          .selectFrom("team_members")
+          .leftJoin("first_days", (on) =>
+            on
+              .onRef("first_days.team_id", "=", "team_members.team_id")
+              .onRef("first_days.user_id", "=", "team_members.user_id"),
+          )
+          .select(["first_days.lands_on_me", "first_days.dismissed_at"])
+          .where("team_members.user_id", "=", userId)
           .executeTakeFirst();
-        return { dismissed: row?.dismissed_at != null };
+        if (row === undefined) return { kind: "not_in_team" };
+        // Only a row still landing on Me is written, so a second read writes nothing.
+        if (row.lands_on_me === true) {
+          await tx
+            .updateTable("first_days")
+            .set({ lands_on_me: false })
+            .where("user_id", "=", userId)
+            .execute();
+        }
+        return { kind: "in_team", dismissed: row.dismissed_at != null };
       }),
 
     setFirstDayDismissed: async ({ team, userId, dismissed }) => {
-      const dismissedAt = dismissed ? new Date() : null;
+      // The database's clock, as `joined_at` and `linked_at` are. Hiding it again keeps the first time.
+      const dismissedAt = dismissed ? sql<Date>`now()` : null;
+      const keptOrNow = dismissed ? sql<Date>`coalesce(first_days.dismissed_at, now())` : null;
       try {
         await withTeam(team, (tx) =>
           tx
@@ -819,7 +836,7 @@ export function createMembers({
               dismissed_at: dismissedAt,
             })
             .onConflict((conflict) =>
-              conflict.columns(["team_id", "user_id"]).doUpdateSet({ dismissed_at: dismissedAt }),
+              conflict.columns(["team_id", "user_id"]).doUpdateSet({ dismissed_at: keptOrNow }),
             )
             .execute(),
         );
