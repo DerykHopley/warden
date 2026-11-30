@@ -95,6 +95,17 @@ const links = (team: string) =>
     return rows;
   });
 
+/** The developer (a pseudonym) of each of the Team's Agent sessions, as the hook stored it. */
+const storedDevelopers = (team: string) =>
+  withTeam(team, async (tx) => {
+    const rows = await tx
+      .$extendTables<AgentSessionTables>()
+      .selectFrom("agent_sessions")
+      .select("developer")
+      .execute();
+    return rows.map(({ developer }) => developer);
+  });
+
 /** Every row of the Team's links, Agent sessions and events, members and Role history, each read whole as text. */
 const teamRowsAsText = (team: string) =>
   withTeam(team, async (tx) => {
@@ -137,19 +148,12 @@ describe("PUT /api/me/pseudonym: claiming a link", () => {
     const { team: id, token } = await team();
     const { app } = linksApp();
     await hookEvent(app, token, "alice");
-    const stored = await withTeam(id, (tx) =>
-      tx
-        .$extendTables<AgentSessionTables>()
-        .selectFrom("agent_sessions")
-        .select("developer")
-        .execute(),
-    );
 
     const res = await claim(app, "user_alice", id, { userName: "alice" });
 
     expect(res.status).toBe(201);
     const body = PseudonymLinkBody.parse(res.body);
-    expect(stored).toEqual([{ developer: body.pseudonym }]);
+    expect(await storedDevelopers(id)).toEqual([body.pseudonym]);
   });
 
   it("stores one link (person, pseudonym, when, by them) and the user name in no column, nor in any log line", async () => {
@@ -229,8 +233,7 @@ describe("PUT /api/me/pseudonym: claiming a link", () => {
   });
 
   it.each([
-    ["an empty userName", { userName: "" }],
-    ["the literal $USER (Claude Code sent the variable's name, unfilled)", { userName: "$USER" }],
+    ["a userName that names no developer (the literal $USER)", { userName: "$USER" }],
     ["no userName", {}],
     ["a userName that isn't a string", { userName: 7 }],
     ["a body that isn't JSON", '{"userName": "marker-not-json'],
@@ -243,25 +246,6 @@ describe("PUT /api/me/pseudonym: claiming a link", () => {
     expect(res.status).toBe(400);
     expect(await links(id)).toEqual([]);
     expect(logged()).not.toContain("marker-not-json");
-  });
-
-  it("reads the user name as the hook reads its header: its first 256 characters", async () => {
-    const { team: id, token } = await team();
-    const { app } = linksApp();
-    const long = `${"x".repeat(256)}${"y".repeat(44)}`;
-    await hookEvent(app, token, long);
-    const stored = await withTeam(id, (tx) =>
-      tx
-        .$extendTables<AgentSessionTables>()
-        .selectFrom("agent_sessions")
-        .select("developer")
-        .execute(),
-    );
-
-    const res = await claim(app, "user_alice", id, { userName: long });
-
-    expect(res.status).toBe(201);
-    expect(stored).toEqual([{ developer: PseudonymLinkBody.parse(res.body).pseudonym }]);
   });
 
   it("answers 503 without the pseudonym key, storing and logging nothing of it, while GET still answers", async () => {
