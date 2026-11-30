@@ -239,9 +239,10 @@ What Warden doesn't protect against, and why. Each names the spec that builds wh
   page (`GET /api/me/sessions`, #621) until an Admin clears it: their times and outcomes, which aren't otherwise
   shown to them, and the Findings on them, which the Team already sees. The real developer notices when their own
   claim is refused. The clear is built (`DELETE /api/team/members/:userId/pseudonym`, #626; People's button comes
-  with slice 6b): it deletes the link, frees the pseudonym for the real developer to claim, and is logged in the
-  append-only `pseudonym_link_clears` (D6). Guard Local's device login
-  replaces the claim with a verified link
+  with slice 6b): it deletes the link and is logged in the append-only `pseudonym_link_clears` (D6). It doesn't
+  hand the pseudonym to the real developer: claims stay first come, so the wrongly linked person can claim it
+  again before the real developer does. The Admin sees that link on People again, and can clear it again. Only
+  Guard Local's device login ends it, by replacing the claim with a verified link
   ([ADR 0010](adr/0010-guard-local-runs-on-the-laptop-for-teams-that-opt-in.md)).
 - **Warden's operator reading data through the admin role** (slice 4 builds the roles). Whoever runs Warden runs
   its database. The admin role is used from one marked place in the code, Google's audit logs record changes to the

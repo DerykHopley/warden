@@ -3,7 +3,7 @@
 // /api/team/pseudonym-links` lists who in the Team is linked, never the pseudonym. Clerk is a fake membership list; the
 // database is the suite's real one, each case with Teams of its own.
 import { randomBytes, randomUUID } from "node:crypto";
-import { MeSessionsBody, PseudonymLinksBody } from "@warden/contracts";
+import { MembersBody, MeSessionsBody, PseudonymLinksBody } from "@warden/contracts";
 import type { Hono } from "hono";
 import type { CryptoKey } from "jose";
 import { sql } from "kysely";
@@ -22,7 +22,16 @@ import { agentSessionRoutes } from "../src/modules/guard/session-routes.ts";
 import { MOVE_RULES } from "../src/wiring.ts";
 import { createWithTeam, type WithTeam } from "../src/with-team.ts";
 import { poolAs } from "./databases.ts";
-import { ADMIN, call, newTeam, noClerk, queuedBehindLock, testApp, testKey } from "./helpers.ts";
+import {
+  ADMIN,
+  call,
+  newTeam,
+  noClerk,
+  queuedBehindLock,
+  seedSessions,
+  testApp,
+  testKey,
+} from "./helpers.ts";
 
 const PSEUDONYM_KEY = randomBytes(32);
 const LEAD = "user_lead";
@@ -133,28 +142,6 @@ const clearRows = (team: string) =>
       .execute(),
   );
 
-/** An Agent session under `userName`'s pseudonym in `team`, written straight into the table. Answers its id. */
-async function seedSession(team: string, userName: string) {
-  const sessionId = `sess-${randomUUID()}`;
-  await withTeam(team, (tx) =>
-    tx
-      .$extendTables<AgentSessionTables>()
-      .insertInto("agent_sessions")
-      .values({
-        team_id: team,
-        session_id: sessionId,
-        developer: pseudonym(PSEUDONYM_KEY, team, userName),
-        agent: "claude-code",
-        started_at: new Date("2026-11-30T09:00:00.000Z"),
-        ended_at: null,
-        judged_at: null,
-        outcome: null,
-      })
-      .execute(),
-  );
-  return sessionId;
-}
-
 describe("DELETE /api/team/members/:userId/pseudonym: an Admin clears a link", () => {
   it("answers 204, deletes the link, and appends one clear row naming the person, the Admin and a time", async () => {
     const { app } = linksApp();
@@ -187,7 +174,7 @@ describe("DELETE /api/team/members/:userId/pseudonym: an Admin clears a link", (
     const id = await team();
     const userName = laptop("alice");
     expect(await claim(app, ALICE, id, userName)).toBe(201);
-    const sessionId = await seedSession(id, userName);
+    const [sessionId] = await seedSessions(withTeam, PSEUDONYM_KEY, id, userName, 1);
     const linked = await call(app, key, "GET", "/api/me/sessions", { as: ALICE, teamId: id });
     expect(MeSessionsBody.parse(linked.body).sessions.map((s) => s.session_id)).toEqual([
       sessionId,
@@ -331,23 +318,54 @@ describe("Members.clearPseudonymLink", () => {
 });
 
 describe("GET /api/team/pseudonym-links: who in the Team is linked", () => {
-  it("lists each linked person's userId and linkedAt, and no pseudonym", async () => {
+  it("lists each linked person's userId and linkedAt, earliest link first, then by user id, and no pseudonym", async () => {
     const { app } = linksApp();
     const id = await team();
     expect(await claim(app, ALICE, id, laptop("alice"))).toBe(201);
+    expect(await claim(app, BOB, id, laptop("bob"))).toBe(201);
     expect(await claim(app, ADMIN, id, laptop("admin"))).toBe(201);
+    // Alice linked first; Bob and the Admin at the same moment, after her.
+    const [first, tied] = ["2026-11-01T09:00:00.000Z", "2026-11-02T09:00:00.000Z"];
+    await withTeam(id, async (tx) => {
+      await tx
+        .updateTable("pseudonym_links")
+        .set({ linked_at: new Date(first) })
+        .where("user_id", "=", ALICE)
+        .execute();
+      await tx
+        .updateTable("pseudonym_links")
+        .set({ linked_at: new Date(tied) })
+        .where("user_id", "in", [BOB, ADMIN])
+        .execute();
+    });
     const stored = await linkRows(id);
 
     const res = await listLinks(app, ADMIN, id);
 
     expect(res.status).toBe(200);
     expect(PseudonymLinksBody.parse(res.body)).toEqual(res.body);
-    const listed = (res.body as PseudonymLinksBody).links;
-    expect([...listed].sort((a, b) => a.userId.localeCompare(b.userId))).toEqual(
-      stored.map((row) => ({ userId: row.user_id, linkedAt: row.linked_at.toISOString() })),
-    );
-    expect(res.text).not.toContain('pseudonym"');
+    expect((res.body as PseudonymLinksBody).links).toEqual([
+      { userId: ALICE, linkedAt: first },
+      { userId: ADMIN, linkedAt: tied },
+      { userId: BOB, linkedAt: tied },
+    ]);
     for (const row of stored) expect(res.text).not.toContain(row.pseudonym);
+  });
+
+  it("lists only the people the members list shows: a linked person Clerk no longer holds isn't listed", async () => {
+    const { app: linking } = linksApp();
+    const id = await team();
+    expect(await claim(linking, ALICE, id, laptop("alice"))).toBe(201);
+    expect(await claim(linking, BOB, id, laptop("bob"))).toBe(201);
+    // Bob has left the Clerk Organization; the leave step hasn't dropped him yet.
+    const { app } = linksApp(inClerk(IN_CLERK.filter((userId) => userId !== BOB)));
+
+    const res = await listLinks(app, ADMIN, id);
+
+    expect(res.status).toBe(200);
+    expect((res.body as PseudonymLinksBody).links.map((link) => link.userId)).toEqual([ALICE]);
+    const members = await call(app, key, "GET", "/api/team/members", { as: ADMIN, teamId: id });
+    expect(MembersBody.parse(members.body).members.map((m) => m.userId)).not.toContain(BOB);
   });
 
   it("answers an empty list to a Team with no links", async () => {
@@ -384,6 +402,35 @@ describe("GET /api/team/pseudonym-links: who in the Team is linked", () => {
 
     expect((await listLinks(app, ADMIN, id)).status).toBe(502);
     expect(lines.some((line) => line.includes("Clerk is down"))).toBe(true);
+  });
+});
+
+describe("Members.pseudonymLinks", () => {
+  it("keeps the link of the Team's only Admin who has left, as the members list keeps them, marked left", async () => {
+    const id = await newTeam(withTeam, [
+      [ADMIN, "admin"],
+      [LEAD, "lead"],
+    ]);
+    const { app } = linksApp();
+    expect(await claim(app, ADMIN, id, laptop("admin"))).toBe(201);
+    expect(await claim(app, LEAD, id, laptop("lead"))).toBe(201);
+    // Every Admin has left the Clerk Organization: the Team keeps its only one, marked left.
+    const members = createMembers({
+      withTeam,
+      clerkOrganizations: inClerk([LEAD]),
+      logger: createLogger(() => {}),
+    });
+
+    const links = await members.pseudonymLinks(id, LEAD);
+
+    expect(links.kind === "listed" && links.links.map((link) => link.userId)).toEqual([
+      ADMIN,
+      LEAD,
+    ]);
+    expect(await members.list(id, LEAD)).toMatchObject({
+      kind: "listed",
+      members: expect.arrayContaining([expect.objectContaining({ userId: ADMIN, left: true })]),
+    });
   });
 });
 

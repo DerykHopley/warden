@@ -289,7 +289,8 @@ export type Members = {
   pseudonymLink(team: string, userId: string): Promise<PseudonymLinkRow | undefined>;
   /**
    * Who in the Team has a link, and when they made it, earliest first, never the pseudonym, for `askedBy` while Clerk's
-   * membership list still holds them (as `pendingInvitations` checks).
+   * membership list still holds them (as `pendingInvitations` checks). People who have left the Clerk Organization are
+   * dropped first, as `list` drops them, so it names only people `list` shows.
    */
   pseudonymLinks(team: string, askedBy: string): Promise<PseudonymLinksListed>;
   /**
@@ -837,14 +838,18 @@ export function createMembers({
       // lists nothing.
       const check = await checkPeople(team, askedBy, refused);
       if (check.kind !== "read") return check;
-      const rows = await withTeam(team, (tx) =>
-        tx
+      // People who have left the Clerk Organization are dropped first, as `list` drops them, and their links go with
+      // their rows: so this lists only people the members list shows, the only Admin kept as left among them.
+      const rows = await withTeam(team, async (tx) => {
+        await lockTeam(tx, team);
+        await dropLeavers(tx, team, check);
+        return tx
           .selectFrom("pseudonym_links")
           .select(["user_id", "linked_at"])
           .orderBy("linked_at")
           .orderBy("user_id")
-          .execute(),
-      );
+          .execute();
+      });
       return {
         kind: "listed",
         links: rows.map((row) => ({ userId: row.user_id, linkedAt: row.linked_at })),

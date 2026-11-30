@@ -39,6 +39,7 @@ import {
   newTeam,
   noClerk,
   seedFinding,
+  seedSessions,
   testApp,
   testKey,
 } from "./helpers.ts";
@@ -182,34 +183,6 @@ const stored = (team: string) =>
     );
   });
 
-/** `count` sessions under `developer`'s pseudonym in `team`, one a minute apart, written straight into the table. */
-async function seedSessions(team: string, developer: string, count: number) {
-  const base = Date.parse("2026-11-01T09:00:00.000Z");
-  const ids = Array.from(
-    { length: count },
-    (_, i) => `sess-${String(i).padStart(3, "0")}-${randomUUID()}`,
-  );
-  await withTeam(team, (tx) =>
-    tx
-      .$extendTables<AgentSessionTables>()
-      .insertInto("agent_sessions")
-      .values(
-        ids.map((session_id, i) => ({
-          team_id: team,
-          session_id,
-          developer: pseudonym(PSEUDONYM_KEY, team, developer),
-          agent: "claude-code" as const,
-          started_at: new Date(base + i * 60_000),
-          ended_at: null,
-          judged_at: null,
-          outcome: null,
-        })),
-      )
-      .execute(),
-  );
-  return ids;
-}
-
 describe("GET /api/me/sessions: a linked person's own sessions", () => {
   it("answers their sessions newest first, as stored, including one stored before they linked", async () => {
     const { team: id, token } = await team();
@@ -299,7 +272,7 @@ describe("GET /api/me/sessions: a linked person's own sessions", () => {
     const { team: id } = await team();
     const app = sessionsApp();
     const alice = laptop("alice");
-    const ids = await seedSessions(id, alice, MY_SESSIONS_LIMIT + 1);
+    const ids = await seedSessions(withTeam, PSEUDONYM_KEY, id, alice, MY_SESSIONS_LIMIT + 1);
     await link(app, ALICE, id, alice);
 
     const body = await mine(app, ALICE, id);
@@ -312,7 +285,7 @@ describe("GET /api/me/sessions: a linked person's own sessions", () => {
     const { team: id } = await team();
     const app = sessionsApp();
     const alice = laptop("alice");
-    const ids = await seedSessions(id, alice, MY_SESSIONS_LIMIT);
+    const ids = await seedSessions(withTeam, PSEUDONYM_KEY, id, alice, MY_SESSIONS_LIMIT);
     await link(app, ALICE, id, alice);
 
     const body = await mine(app, ALICE, id);

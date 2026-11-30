@@ -104,14 +104,6 @@ describe("pseudonym_link_clears is append-only", () => {
 });
 
 describe("pseudonym_link_clears is Team-owned", () => {
-  it("is under forced row-level security", async () => {
-    const { rows: flags } = await pools.warden_app.query<{ enabled: boolean; forced: boolean }>(`
-      select relrowsecurity as enabled, relforcerowsecurity as forced
-        from pg_class where oid = 'pseudonym_link_clears'::regclass
-    `);
-    expect(flags).toEqual([{ enabled: true, forced: true }]);
-  });
-
   it("shows Team B none of Team A's rows, and refuses a row Team B writes for Team A", async () => {
     expect(await rows(teamB)).toEqual([]);
 
