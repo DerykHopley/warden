@@ -239,6 +239,23 @@ describe("PeoplePage", () => {
     expect(select).toHaveValue("member");
   });
 
+  it("once /api/me names another Team, sends no Role change and says the server isn't answering (#603)", async () => {
+    // The page rendered in org_a; then the Team switches, and Clerk's token now names org_left.
+    let team = "org_a";
+    const { select } = await openGracePicker({
+      me: () => json(200, { userId: "user_1", team, role: "admin", level: "quick" }),
+      changeRole: () => json(200, { userId: "user_2", role: "lead", joinedAt }),
+    });
+    team = "org_left";
+    await userEvent.selectOptions(select, "Lead");
+
+    expect(
+      await row("grace@example.com").findByRole("alert", {}, { timeout: 3000 }),
+    ).toHaveTextContent("Warden's server isn't answering. Try again.");
+    expect(callsTo("/api/team/members/user_2/role")).toHaveLength(0);
+    expect(select).toHaveValue("member");
+  });
+
   it("on a 403, keeps the old Role, says only an Admin can, and asks again for the person's Role", async () => {
     const { props, select } = await openGracePicker({
       changeRole: failsWith(403, "Your Role can't do this"),
