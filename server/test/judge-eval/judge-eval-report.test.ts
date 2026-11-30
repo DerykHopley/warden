@@ -370,6 +370,27 @@ describe("ReportRuns: the paragraphs", () => {
     },
   );
 
+  const invisibles: [string, string][] = [
+    ["a zero-width space", "​"],
+    ["zero-width and other format characters among spaces", " ‌‍⁠﻿­‎‮ "],
+    ["control characters", "\u0000\u0007\u007F"],
+  ];
+
+  it.each(invisibles)("refuses a paragraph of only %s, as holding no text", (_, paragraph) => {
+    const parsed = ReportRuns.safeParse({ ...runList(), about: [paragraph] });
+
+    expect(parsed.success).toBe(false);
+    expect(parsed.error!.issues.map((issue) => [issue.path.join("."), issue.message])).toEqual([
+      ["about.0", "holds no text"],
+    ]);
+  });
+
+  it("keeps a paragraph whose text holds a zero-width joiner", () => {
+    const paragraph = "Built by a \u{1F469}‍\u{1F4BB}.";
+
+    expect(ReportRuns.parse({ ...runList(), about: [paragraph] }).about).toEqual([paragraph]);
+  });
+
   it("keeps a paragraph with text as it was written, its spaces and all", () => {
     const paragraph = "  - Indented, with a trailing space. ";
 
