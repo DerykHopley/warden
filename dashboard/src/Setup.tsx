@@ -58,11 +58,14 @@ import { CallRefused, TeamRefused, useWardenCall } from "./warden-call.tsx";
 
 /** How long after each answer the repo list is read again while a listed Scan is queued or running. */
 const READ_AGAIN_MS = 5_000;
-/** The Repos, the Catalogues or the Judge's model heading, when the address's anchor names it. */
-const findLandingHeading = (anchor: string) =>
-  [REPOS_ANCHOR, CATALOGUES_ANCHOR, JUDGE_MODEL_ANCHOR].includes(anchor)
-    ? document.getElementById(anchor)
-    : null;
+/**
+ * The heading of the Setup section the address's anchor names (`#setup-github`, `#setup-repos`, …), or null for an
+ * anchor that names no section's heading: every section lands the same way, so a new one needs no list (#423).
+ */
+function findLandingHeading(anchor: string): HTMLElement | null {
+  const heading = anchor === "" ? null : document.getElementById(anchor);
+  return heading?.matches(".setup-section > h2") ? heading : null;
+}
 
 /**
  * The sections that ask for anyone: only an Admin's GitHub, agent hook and Judge's model sections ask for their
@@ -147,9 +150,9 @@ export function SetupPage(props: PageProps) {
   // ask for the Role (#325), and the agent hook's settings join it. Scan now's 403, and a hook rotation's or tier
   // change's, are later clicks, so the repo list and the hook's changes keep the shell's own refreshMe.
   const roleChanged = useOnce(props.refreshMe);
-  // Opened at `#setup-repos` (Findings' "Scan now" link, #342) or `#setup-catalogues` (the Overview's Setup pointer),
-  // the heading comes into view once every section that asks has answered: one still waiting above it would push it
-  // away when its answer shows.
+  // Opened at a section's anchor (`#setup-repos` from Findings' "Scan now" link, #342; `#setup-catalogues` from the
+  // Overview's Setup pointer; any other section's, #423), its heading comes into view once every section that asks has
+  // answered: one still waiting above it would push it away when its answer shows.
   const [answered, setAnswered] = useState<ReadonlySet<AskingSection>>(() => new Set());
   const onAnswered = useCallback<OnAnswered>(
     (section) => setAnswered((old) => (old.has(section) ? old : new Set(old).add(section))),

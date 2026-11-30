@@ -1502,6 +1502,35 @@ describe("SetupPage: Judge's model (spec #225, slice 6b)", () => {
   );
 });
 
+describe("SetupPage: opened at a section's anchor (#423)", () => {
+  // jsdom lays nothing out, so it has no scrollIntoView: each test gives Element one, and records what it was called on.
+  const scrolled = vi.fn<(this: Element, options?: ScrollIntoViewOptions) => void>();
+  beforeEach(() => {
+    scrolled.mockReset();
+    Element.prototype.scrollIntoView = scrolled;
+  });
+  afterEach(() => {
+    delete (Element.prototype as Partial<Element>).scrollIntoView;
+  });
+
+  it.each([
+    ["#setup-github", "GitHub"],
+    ["#setup-write", "Grant write access"],
+    ["#setup-repos", "Repos"],
+    ["#setup-catalogues", "Catalogues"],
+    ["#setup-hook", "Agent hook"],
+    ["#setup-judge-model", "Judge's model"],
+  ] as const)("opened at %s, brings the %s heading into view", async (anchor, heading) => {
+    window.history.replaceState(null, "", `/setup${anchor}`);
+    renderSetup("admin");
+
+    await vi.waitFor(() => expect(scrolled).toHaveBeenCalledTimes(1));
+    expect(scrolled.mock.contexts[0]).toBe(
+      screen.getByRole("heading", { level: 2, name: heading }),
+    );
+  });
+});
+
 describe("SetupPage: Agent hook (story 7)", () => {
   const hook = () => within(screen.getByRole("region", { name: "Agent hook" }));
   const TOKEN = "org_a.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
