@@ -168,8 +168,9 @@ export type PagePanel = {
   open: () => void;
   /**
    * Closes a panel that covers the page (floating, or full screen), not stored, so a notice on it can be read. When
-   * focus was in that panel, it moves to `notice` once the panel has closed, rather than falling to the page's body;
-   * focus elsewhere stays where it is.
+   * focus was in that panel, or in a pinned panel's detail card (which goes with the focus the notice says is gone),
+   * it moves to `notice` once the panel has closed, rather than falling to the page's body; focus elsewhere stays
+   * where it is.
    */
   uncover: (notice?: RefObject<HTMLElement | null>) => void;
 };

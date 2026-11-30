@@ -121,8 +121,9 @@ export function OverviewPage({ getToken, me, onSessionEnded, panel }: PageProps)
   // As the page goes (a Team switch, sign-out), its context goes with it.
   useEffect(() => () => setContext(null), [setContext]);
   // The notice is on the page: a panel over it (floating, or full screen) closes, without storing that as the person's
-  // choice, so the notice can be read; one pinned beside the page stays. Focus that was in the closed panel moves to
-  // the notice (#453), so the next Tab goes on into the page.
+  // choice, so the notice can be read; one pinned beside the page stays. Focus that was in the closed panel (#453), or
+  // in a pinned panel's card that goes with the Control (#492), moves to the notice, so the next Tab goes on into the
+  // page.
   const noticeRef = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
     if (goneNotice !== null) uncover(noticeRef);

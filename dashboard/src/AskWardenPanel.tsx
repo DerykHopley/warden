@@ -86,12 +86,18 @@ export type PanelControls = {
   uncover: PagePanel["uncover"];
 };
 
-/** Whether focus is in the panel while it covers the page: the panel `uncover` closes. */
-function focusInPanelOverPage(): boolean {
+/**
+ * Whether focus is somewhere a page's notice takes away: in the panel while it covers the page (the panel `uncover`
+ * closes), or in its detail card, which goes with the focus the notice says is gone even when the panel stays pinned
+ * (#492). Focus in a pinned panel's chat stays.
+ */
+function focusGoesWithNotice(): boolean {
+  const active = document.activeElement;
   // The shell writes `data-shown` from `panelShownAs`.
-  const shownAs = document.activeElement?.closest<HTMLElement>(".ask-warden")?.dataset.shown as
+  const shownAs = active?.closest<HTMLElement>(".ask-warden")?.dataset.shown as
     PanelShownAs | undefined;
-  return shownAs !== undefined && coversPage(shownAs);
+  if (shownAs === undefined) return false;
+  return coversPage(shownAs) || active?.closest(".detail-card") != null;
 }
 
 /**
@@ -113,14 +119,14 @@ export function usePanelState(): PanelControls {
   const resize = useCallback((width: number) => dispatch({ type: "resize", width }), []);
   const commit = useCallback(() => dispatch({ type: "commit" }), []);
   const openFloating = useCallback(() => dispatch({ type: "open" }), []);
-  // Focus in a panel that closes would fall to the page's body: it goes to the page's notice once the panel has gone,
-  // which is after the render the close brings (a notice set in the same update has rendered by then too). Each
+  // Focus in a panel that closes, or in a pinned panel's card that goes, would fall to the page's body: it goes to the
+  // page's notice after the render the close brings (a notice set in the same update has rendered by then too). Each
   // uncover that moves focus is a new request, so the effect runs once for it, in the same render as the close.
   const [focusAfterUncover, setFocusAfterUncover] = useState<{
     notice: RefObject<HTMLElement | null>;
   } | null>(null);
   const uncover = useCallback((notice?: RefObject<HTMLElement | null>) => {
-    setFocusAfterUncover(notice !== undefined && focusInPanelOverPage() ? { notice } : null);
+    setFocusAfterUncover(notice !== undefined && focusGoesWithNotice() ? { notice } : null);
     dispatch({ type: "uncover", windowWidth: window.innerWidth });
   }, []);
   useEffect(() => {
