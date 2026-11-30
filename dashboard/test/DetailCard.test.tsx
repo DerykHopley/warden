@@ -19,7 +19,15 @@ import { dayWords } from "../src/date-words.ts";
 import { DetailCard } from "../src/DetailCard.tsx";
 import { earliestUntil } from "../src/decisions.ts";
 import type { ProposalsResult } from "../src/proposals.ts";
-import { callsTo, deferred, fetchMock, json, serve, type Routes } from "./fake-api.ts";
+import {
+  callsTo,
+  deferred,
+  fetchMock,
+  focusedElsewhere,
+  json,
+  serve,
+  type Routes,
+} from "./fake-api.ts";
 import { finding, TEAM } from "./findings-fixture.ts";
 
 beforeEach(() => {
@@ -399,19 +407,6 @@ describe("focus after Retry Proposals (#510)", () => {
     screen.getByRole("heading", { level: 3, name: "The agent can read .env files" });
   const proposalsHeading = () =>
     screen.getByRole("heading", { level: 4, name: "Pending Proposals" });
-
-  /** A button outside the card, as the Findings table or the chat would be, focused. */
-  function focusedElsewhere() {
-    const elsewhere = document.createElement("button");
-    elsewhere.type = "button";
-    elsewhere.textContent = "Elsewhere";
-    document.body.append(elsewhere);
-    elsewhere.focus();
-    return elsewhere;
-  }
-  afterEach(() => {
-    for (const button of document.querySelectorAll("body > button")) button.remove();
-  });
 
   /**
    * The card after the Proposals couldn't load, its Retry reached and pressed from the keyboard; the panel then shows

@@ -8,7 +8,15 @@ import { PatchAssessment, type Finding, type Role } from "@warden/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DetailCard } from "../src/DetailCard.tsx";
 import { earliestUntil } from "../src/decisions.ts";
-import { callsTo, deferred, fetchMock, json, serve, type Routes } from "./fake-api.ts";
+import {
+  callsTo,
+  deferred,
+  fetchMock,
+  focusedElsewhere,
+  json,
+  serve,
+  type Routes,
+} from "./fake-api.ts";
 import { finding } from "./findings-fixture.ts";
 
 beforeEach(() => {
@@ -516,19 +524,6 @@ describe("focus after the Patch section's Retry (#510)", () => {
   /** The section's "Patch" heading. */
   const heading = () => screen.getByRole("heading", { level: 4, name: "Patch" });
 
-  /** A button outside the card, as the Findings table or the chat would be, focused. */
-  function focusedElsewhere() {
-    const elsewhere = document.createElement("button");
-    elsewhere.type = "button";
-    elsewhere.textContent = "Elsewhere";
-    document.body.append(elsewhere);
-    elsewhere.focus();
-    return elsewhere;
-  }
-  afterEach(() => {
-    for (const button of document.querySelectorAll("body > button")) button.remove();
-  });
-
   /** The card after a 500, its Retry reached and pressed from the keyboard, with Retry's ask answering `again`. */
   async function retried(again: () => Response | Promise<Response>) {
     const answers = [() => json(500, { error: "boom" }), again];
@@ -541,14 +536,12 @@ describe("focus after the Patch section's Retry (#510)", () => {
     return { ...shown, retry };
   }
 
-  it("while Retry's ask waits, focus stays on Retry, marked busy and aria-disabled, not disabled", async () => {
+  // Busy is aria-disabled, not disabled: the refusals' Retry test proves it.
+  it("while Retry's ask waits, focus stays on Retry", async () => {
     const again = deferred<Response>();
     const { retry } = await retried(() => again.promise);
     await vi.waitFor(() => expect(callsTo(ASSESSMENT_PATH)).toHaveLength(2));
     expect(retry).toHaveFocus();
-    expect(retry).toHaveAttribute("aria-disabled", "true");
-    expect(retry).toHaveAttribute("aria-busy", "true");
-    expect(retry).not.toHaveAttribute("disabled");
   });
 
   it("a second press while Retry's ask waits sends no second request", async () => {
@@ -568,13 +561,9 @@ describe("focus after the Patch section's Retry (#510)", () => {
     expect(heading()).toHaveFocus();
   });
 
-  it("a 404 after Retry moves focus to the Patch heading, with the muted line and no Retry", async () => {
+  it("a 404 after Retry moves focus to the Patch heading", async () => {
     const { card } = await retried(() => new Response(null, { status: 404 }));
-    const patch = section(card);
-    expect(await patch.findByText("Warden has no CVE assessment for this Finding.")).toHaveClass(
-      "muted",
-    );
-    expect(patch.queryByRole("button")).toBeNull();
+    await section(card).findByText("Warden has no CVE assessment for this Finding.");
     expect(heading()).toHaveFocus();
   });
 

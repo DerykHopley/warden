@@ -56,13 +56,13 @@ export function PatchSection(props: {
   // so focus moves in the commit that removes Retry, with no moment on <body> between. A decision's new ask remounts
   // the section (DetailCard keys it), so its answer moves no focus.
   useLayoutEffect(() => {
-    if (result === "loading" || result === retriedOn || !retried.current) return;
+    if (result === "loading" || busy || !retried.current) return;
     retried.current = false;
     if (result.kind === "session-ended") return;
     const active = document.activeElement;
     if (active !== null && active !== document.body) return;
     (retryRef.current ?? headingRef.current)?.focus();
-  }, [result, retriedOn]);
+  }, [result, busy]);
 
   return (
     <section className="patch-section" aria-labelledby={headingId}>
