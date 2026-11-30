@@ -49,6 +49,8 @@ test("an Admin installs the app, signs in with GitHub and links installation 42 
   });
   const linkCalls: unknown[] = [];
   await page.route("**/api/github/installations", (route) => {
+    // Setup's read of the linked installations (#413) goes on to the server: only the link is faked.
+    if (route.request().method() !== "POST") return route.fallback();
     linkCalls.push(route.request().postDataJSON());
     return route.fulfill({
       status: 201,
