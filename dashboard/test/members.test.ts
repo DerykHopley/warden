@@ -1,15 +1,17 @@
 // The members calls (spec #561, stories 1 and 2): `sendInvitation` posts an InviteBody, `fetchInvitations` reads the
 // Team's pending invitations and `revokeInvitation` revokes one, each reading every answer into the result People
-// shows; the members 409s are told apart by their code. The three `InTeam` writes are sent only once /api/me confirms
-// the page's Team (#603). What People shows for each is People.test.tsx's.
-import type { InvitationBody, PendingInvitation } from "@warden/contracts";
+// shows; the members 409s are told apart by their code. The `InTeam` writes are sent, and the `InTeam` reads asked, only
+// once /api/me confirms the page's Team (#603, #599). What People shows for each is People.test.tsx's.
+import type { InvitationBody, LinkedPerson, PendingInvitation } from "@warden/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   changeMemberRole,
   changeMemberRoleInTeam,
+  clearPseudonymLinkInTeam,
   fetchInvitations,
   fetchInvitationsInTeam,
   fetchMembersInTeam,
+  fetchPseudonymLinksInTeam,
   revokeInvitation,
   revokeInvitationInTeam,
   sendInvitation,
@@ -173,6 +175,8 @@ const PENDING: PendingInvitation = {
   role: "lead",
   invitedAt: "2026-11-28T09:00:00.000Z",
 };
+
+const LINKED: LinkedPerson = { userId: "user_b", linkedAt: "2026-11-29T09:00:00.000Z" };
 
 describe("fetchInvitations", () => {
   it("reads a 200 that parses as the Team's pending invitations, asked with the session token", async () => {
@@ -354,6 +358,13 @@ describe("People's writes confirm the active Team first (#603)", () => {
       (t, team) => revokeInvitationInTeam(t, team, "orginv_1"),
       { kind: "revoked" },
     ],
+    [
+      "clearPseudonymLinkInTeam",
+      { clearPseudonymLink: () => noContent() },
+      "/api/team/members/user_b/pseudonym",
+      (t, team) => clearPseudonymLinkInTeam(t, team, "user_b"),
+      { kind: "cleared" },
+    ],
   ];
 
   const writesTo = (path: string) =>
@@ -429,6 +440,13 @@ describe("People's reads confirm the active Team first (#599)", () => {
       "/api/team/invitations",
       fetchInvitationsInTeam,
       { kind: "invitations", invitations: [PENDING] },
+    ],
+    [
+      "fetchPseudonymLinksInTeam",
+      { pseudonymLinks: () => json(200, { links: [LINKED] }) },
+      "/api/team/pseudonym-links",
+      fetchPseudonymLinksInTeam,
+      { kind: "links", links: [LINKED] },
     ],
   ];
 

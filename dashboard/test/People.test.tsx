@@ -13,6 +13,8 @@ import { clerk, resetClerk } from "./fake-clerk.tsx";
 vi.mock("@clerk/react", () => import("./fake-clerk.tsx"));
 
 const joinedAt = "2026-11-20T09:00:00.000Z";
+/** When Grace linked her laptop, in the tests that give her a link. */
+const linkedAt = "2026-11-25T09:00:00.000Z";
 // Oldest first, as the server sends them. user_1 is the person signed in.
 const members = (roles: Partial<Record<string, Role>> = {}) => ({
   members: [
@@ -65,8 +67,8 @@ const meIn =
     json(200, { userId: "user_1", team, role, level: "quick", firstVisit: false });
 
 /**
- * Renders PeoplePage alone as `role` in org_a, with the members list, /api/me (in org_a) and no pending invitations
- * answered unless `routes` says otherwise. With `roleOnRefresh`, `refreshMe` renders the page again as that Role, as
+ * Renders PeoplePage alone as `role` in org_a, with the members list, /api/me (in org_a), no pending invitations and no
+ * laptop links answered unless `routes` says otherwise. With `roleOnRefresh`, `refreshMe` renders the page again as that Role, as
  * the app does once the server answers: later, never inside the render or effect that asked.
  */
 function renderPeople(role: Role, routes: Routes = {}, roleOnRefresh?: Role) {
@@ -74,6 +76,7 @@ function renderPeople(role: Role, routes: Routes = {}, roleOnRefresh?: Role) {
     members: () => json(200, members({ user_1: role })),
     me: meIn(role),
     invitations: () => json(200, { invitations: [] }),
+    pseudonymLinks: () => json(200, { links: [] }),
     ...routes,
   });
   const me = { userId: "user_1", team: "org_a", role, level: "quick" as const, firstVisit: false };
@@ -89,7 +92,11 @@ function renderPeople(role: Role, routes: Routes = {}, roleOnRefresh?: Role) {
     panel: { setContext: vi.fn(), open: vi.fn(), uncover: vi.fn() },
   };
   const { rerender } = render(<PeoplePage {...props} />);
-  return props;
+  return {
+    ...props,
+    /** Renders the page again as `role`, as the app does once the header's Role changes. */
+    showAs: (role: Role) => rerender(<PeoplePage {...props} me={{ ...me, role }} />),
+  };
 }
 
 /** As renderPeople, once the table shows; then Grace's Role select. */
@@ -931,6 +938,253 @@ describe("Invited, not joined yet (story 2)", () => {
   });
 });
 
+describe("Laptop links (story 9)", () => {
+  const GRACE = "grace@example.com";
+  const MARKER = `Laptop linked on ${dayWords(linkedAt)}`;
+  /** The marker's start: its day is a `<time>` inside it, so a whole-text match finds no element. */
+  const MARKED = /^Laptop linked on/;
+  const graceLinked = () => json(200, { links: [{ userId: "user_2", linkedAt }] });
+  const clearOf = (name: string) =>
+    screen.getByRole("button", { name: `Clear the laptop link of ${name}` });
+  const linkReads = () => callsTo("/api/team/pseudonym-links");
+  const clears = () => callsTo("/api/team/members/user_2/pseudonym");
+
+  /** As renderPeople for an Admin with Grace linked (unless `routes` says otherwise), once her Clear link shows. */
+  async function openLinks(routes: Routes = {}, roleOnRefresh?: Role) {
+    const props = renderPeople("admin", { pseudonymLinks: graceLinked, ...routes }, roleOnRefresh);
+    await screen.findByRole("button", { name: `Clear the laptop link of ${GRACE}` });
+    return props;
+  }
+
+  it.each<Role>(["member", "lead"])(
+    "a %s sees no link marker and no Clear link, and the page never asks for the links",
+    async (role) => {
+      renderPeople(role, { pseudonymLinks: graceLinked });
+      await screen.findByRole("table");
+
+      expect(screen.queryByText(/Laptop linked/)).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: /Clear the laptop link/ }),
+      ).not.toBeInTheDocument();
+      expect(linkReads()).toHaveLength(0);
+    },
+  );
+
+  it("an Admin sees the marker and Clear link in a linked person's row only", async () => {
+    await openLinks();
+
+    expect(row(GRACE).getByText(MARKED)).toHaveTextContent(MARKER);
+    expect(row("Ada Lovelace").queryByText(/Laptop linked/)).not.toBeInTheDocument();
+    expect(row("Ada Lovelace").queryByRole("button")).not.toBeInTheDocument();
+  });
+
+  it("while a clear runs, Clear link is busy, keeps focus, and a second press sends nothing; cleared, the marker goes", async () => {
+    const answer = deferred<Response>();
+    await openLinks({ clearPseudonymLink: () => answer.promise });
+    const clear = clearOf(GRACE);
+    await userEvent.click(clear);
+    await vi.waitFor(() => expect(clears()).toHaveLength(1));
+
+    expect(clear).toHaveAttribute("aria-busy", "true");
+    expect(clear).toHaveAttribute("aria-disabled", "true");
+    expect(clear).toBeEnabled();
+    expect(clear).toHaveFocus();
+    await userEvent.click(clear);
+    await userEvent.keyboard("{Enter}");
+    expect(clears()).toHaveLength(1);
+
+    answer.resolve(noContent());
+    await vi.waitFor(() => expect(screen.queryByText(MARKED)).not.toBeInTheDocument());
+    expect(screen.queryByRole("button", { name: /Clear the laptop link/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(linkReads()).toHaveLength(1);
+  });
+
+  it("on a 404, says in the row the person has no link any more, the marker goes, and the links are read again", async () => {
+    await openLinks({
+      pseudonymLinks: () => (linkReads().length > 1 ? json(200, { links: [] }) : graceLinked()),
+      clearPseudonymLink: () => json(404, { error: "No link to clear" }),
+    });
+    await userEvent.click(clearOf(GRACE));
+
+    expect(await row(GRACE).findByRole("alert")).toHaveTextContent(
+      "This person has no laptop link any more.",
+    );
+    expect(row(GRACE).queryByText(MARKED)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Clear the laptop link/ })).not.toBeInTheDocument();
+    await vi.waitFor(() => expect(linkReads()).toHaveLength(2));
+  });
+
+  it("a link cleared here stays gone when a links read asked before the clear answers after it; a person that read lists again loses their no-link line", async () => {
+    const reread = deferred<Response>();
+    const user3 = { userId: "user_3", linkedAt };
+    await openLinks({
+      pseudonymLinks: () =>
+        linkReads().length > 1
+          ? reread.promise
+          : json(200, { links: [{ userId: "user_2", linkedAt }, user3] }),
+      clearPseudonymLink: (userId) =>
+        userId === "user_3" ? json(404, { error: "No link to clear" }) : noContent(),
+    });
+    // user_3's 404 reads the links again; that read is held while Grace's link is cleared.
+    await userEvent.click(clearOf("user_3"));
+    expect(await row("user_3").findByRole("alert")).toHaveTextContent(
+      "This person has no laptop link any more.",
+    );
+    await vi.waitFor(() => expect(linkReads()).toHaveLength(2));
+    await userEvent.click(clearOf(GRACE));
+    await vi.waitFor(() => expect(row(GRACE).queryByText(MARKED)).not.toBeInTheDocument());
+
+    // Clerk answered the read before Grace's clear, so it still lists her; and user_3 has linked again since.
+    reread.resolve(json(200, { links: [{ userId: "user_2", linkedAt }, user3] }));
+    expect(await row("user_3").findByText(MARKED)).toBeInTheDocument();
+    expect(row("user_3").queryByRole("alert")).not.toBeInTheDocument();
+    expect(row(GRACE).queryByText(MARKED)).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: `Clear the laptop link of ${GRACE}` }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("a refused clear's line goes once the Role isn't Admin, and doesn't come back when it's Admin again", async () => {
+    const props = await openLinks({
+      clearPseudonymLink: () => json(502, { error: "Clerk couldn't be reached" }),
+    });
+    await userEvent.click(clearOf(GRACE));
+    await row(GRACE).findByRole("alert");
+
+    props.showAs("lead");
+    await vi.waitFor(() => expect(screen.queryByText(MARKED)).not.toBeInTheDocument());
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+    props.showAs("admin");
+    expect(await row(GRACE).findByText(MARKED)).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it.each<[string, () => Response | Promise<Response>, string]>([
+    [
+      "a 502",
+      () => json(502, { error: "Clerk couldn't be reached, so the link wasn't cleared" }),
+      "Clerk couldn't be reached, so the link wasn't cleared. Try again.",
+    ],
+    [
+      "a 403 coded no_team",
+      () => json(403, { error: "Choose a Team first", code: "no_team" }),
+      "Choose a Team first, from the switcher above.",
+    ],
+    [
+      "a 429",
+      () => json(429, { error: "limit" }, { "Retry-After": "61" }),
+      "Too many sign-in attempts. Try again in 2 minutes.",
+    ],
+    [
+      "no answer",
+      () => Promise.reject(new TypeError("Failed to fetch")),
+      "Warden's server isn't answering. Try again.",
+    ],
+  ])(
+    "on %s, says so under Clear link, keeps the marker, and Clear link sends again",
+    async (_, refusal, line) => {
+      const answers = [refusal, () => noContent()];
+      await openLinks({ clearPseudonymLink: () => answers.shift()!() });
+      await userEvent.click(clearOf(GRACE));
+
+      const alert = await row(GRACE).findByRole("alert");
+      expect(alert).toHaveTextContent(line);
+      expect(
+        clearOf(GRACE).compareDocumentPosition(alert) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      expect(row(GRACE).getByText(MARKED)).toBeInTheDocument();
+      expect(clearOf(GRACE)).not.toHaveAttribute("aria-busy");
+
+      await userEvent.click(clearOf(GRACE));
+      await vi.waitFor(() => expect(screen.queryByText(MARKED)).not.toBeInTheDocument());
+      expect(clears()).toHaveLength(2);
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    },
+  );
+
+  it("on a 403, says only an Admin clears laptop links in the page notice, and asks again for the person's Role", async () => {
+    const props = await openLinks(
+      { clearPseudonymLink: () => json(403, { error: "Your Role can't do this" }) },
+      "lead",
+    );
+    await userEvent.click(clearOf(GRACE));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Only an Admin clears laptop links.",
+    );
+    expect(props.refreshMe).toHaveBeenCalledOnce();
+    // Asked again, the Role is Lead: the marker and Clear link go with it.
+    await vi.waitFor(() => expect(screen.queryByText(MARKED)).not.toBeInTheDocument());
+    expect(row(GRACE).queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("when the links read fails, the table still shows, with a line and Retry above it; Retry shows the links", async () => {
+    const answers = [() => Promise.reject(new TypeError("Failed to fetch")), graceLinked];
+    renderPeople("admin", { pseudonymLinks: () => answers.shift()!() });
+
+    const failed = await screen.findByText("Couldn't load the laptop links.");
+    const table = screen.getByRole("table", { name: "The Team's people" });
+    expect(failed.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByRole("combobox", { name: `Role for ${GRACE}` })).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Retry loading the laptop links" }));
+    expect(await row(GRACE).findByText(MARKED)).toBeInTheDocument();
+    expect(screen.queryByText("Couldn't load the laptop links.")).not.toBeInTheDocument();
+  });
+
+  it.each<[string, () => Response, string, boolean]>([
+    [
+      "a 502",
+      () => json(502, { error: "Clerk couldn't be reached" }),
+      "Clerk couldn't be reached, so the laptop links weren't listed.",
+      true,
+    ],
+    [
+      "a 429",
+      () => json(429, { error: "limit" }, { "Retry-After": "61" }),
+      "Too many sign-in attempts. Try again in 2 minutes.",
+      false,
+    ],
+    [
+      "a 403 coded no_team",
+      () => json(403, { error: "Choose a Team first", code: "no_team" }),
+      "Choose a Team first, from the switcher above.",
+      false,
+    ],
+    [
+      "a 409 coded team_not_opened",
+      () =>
+        json(409, { error: "Your Team's Admin must open Warden first", code: "team_not_opened" }),
+      "Your Team's Admin must open Warden first. Try again once they have.",
+      false,
+    ],
+  ])(
+    "when the links read gets %s, the table still shows, with its own words above it",
+    async (_, refusal, line, retry) => {
+      renderPeople("admin", { pseudonymLinks: refusal });
+
+      const said = await screen.findByText(line);
+      const table = screen.getByRole("table", { name: "The Team's people" });
+      expect(said.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(
+        screen.queryAllByRole("button", { name: "Retry loading the laptop links" }),
+      ).toHaveLength(retry ? 1 : 0);
+    },
+  );
+
+  it("when the links read is refused for not being an Admin, says so in the page notice and asks again for the Role", async () => {
+    const props = renderPeople("admin", {
+      pseudonymLinks: () => json(403, { error: "Your Role can't do this" }),
+    });
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Only an Admin sees laptop links.");
+    expect(props.refreshMe).toHaveBeenCalledOnce();
+    expect(screen.getByRole("table", { name: "The Team's people" })).toBeInTheDocument();
+  });
+});
+
 describe("People's writes confirm the Team first (#603)", () => {
   const KAREN = {
     id: "orginv_karen",
@@ -974,6 +1228,12 @@ describe("People's writes confirm the Team first (#603)", () => {
     ],
   ];
 
+  /** Clears Grace's laptop link. That it sends nothing past a refused Team check is members.test.ts's. */
+  const clearGrace = () =>
+    userEvent.click(
+      screen.getByRole("button", { name: "Clear the laptop link of grace@example.com" }),
+    );
+
   const writeCalls = () =>
     fetchMock.mock.calls.filter(([, init]) => (init?.method ?? "GET") !== "GET");
 
@@ -986,9 +1246,12 @@ describe("People's writes confirm the Team first (#603)", () => {
       changeRole: () => json(200, { userId: "user_2", role: "lead", joinedAt }),
       invite: (body) => json(201, { id: "orginv_lin", ...(body as object) }),
       revokeInvitation: () => noContent(),
+      pseudonymLinks: () => json(200, { links: [{ userId: "user_2", linkedAt }] }),
+      clearPseudonymLink: () => noContent(),
     });
     await screen.findByRole("table", { name: "The Team's people" });
     await screen.findByRole("button", { name: "Revoke the invitation to karen@example.com" });
+    await screen.findByRole("button", { name: "Clear the laptop link of grace@example.com" });
     refusing = true;
     return props;
   }
@@ -1029,6 +1292,34 @@ describe("People's writes confirm the Team first (#603)", () => {
       expect(writeCalls()).toHaveLength(0);
     },
   );
+
+  it.each<[string, () => Response, string]>([
+    [
+      "409",
+      () => json(409, { error: "Your Team's Admin must open Warden first" }),
+      "Your Team's Admin must open Warden first. Try again once they have.",
+    ],
+    [
+      "429",
+      () => json(429, {}, { "Retry-After": "61" }),
+      "Too many sign-in attempts. Try again in 2 minutes.",
+    ],
+  ])(
+    "the link clear says its line under Clear link for the Team check's %s",
+    async (_, refusal, line) => {
+      await renderWith(refusal);
+      await clearGrace();
+
+      expect(await row("grace@example.com").findByRole("alert")).toHaveTextContent(line);
+    },
+  );
+
+  it("the link clear ends the session for the Team check's 401", async () => {
+    const props = await renderWith(() => json(401, { error: "Not signed in" }));
+    await clearGrace();
+
+    await vi.waitFor(() => expect(props.onSessionEnded).toHaveBeenCalledOnce());
+  });
 });
 
 describe("People in the app", () => {
@@ -1041,6 +1332,7 @@ describe("People in the app", () => {
         json(200, { userId: "user_1", team: "org_a", role, level: "quick", firstVisit: false }),
       members: () => json(200, members({ user_1: role })),
       invitations: () => json(200, { invitations: [] }),
+      pseudonymLinks: () => json(200, { links: [] }),
       ...routes,
     });
     render(<App />);
@@ -1070,9 +1362,9 @@ describe("People in the app", () => {
     );
 
     expect(await header().findByText("Lead")).toBeInTheDocument();
-    // The app's first ask, the Team checks before the people and invitations reads and before the change, and the ask
-    // again after it.
-    expect(callsTo("/api/me")).toHaveLength(5);
+    // The app's first ask, the Team checks before the people, invitations and laptop links reads and before the change,
+    // and the ask again after it.
+    expect(callsTo("/api/me")).toHaveLength(6);
     expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
     expect(row("Ada Lovelace").getByText("Lead")).toBeInTheDocument();
   });

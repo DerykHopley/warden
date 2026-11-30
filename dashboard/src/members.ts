@@ -1,6 +1,7 @@
-// The Team's people as Warden stores them, an Admin giving one of them a Role, and an Admin inviting someone, listing
-// the invitations not accepted yet and revoking one. The members routes' 409s and their no-Team 403s carry a code
-// (`ConflictBody`, `NoTeamBody`), so each cause is told apart by it, never by the server's words.
+// The Team's people as Warden stores them, an Admin giving one of them a Role, an Admin inviting someone, listing
+// the invitations not accepted yet and revoking one, and an Admin listing who has linked a laptop and clearing a link.
+// The members routes' 409s and their no-Team 403s carry a code (`ConflictBody`, `NoTeamBody`), so each cause is told
+// apart by it, never by the server's words.
 import {
   ConflictBody,
   InvitationBody,
@@ -8,9 +9,11 @@ import {
   MembersBody,
   NoTeamBody,
   PendingInvitation,
+  PseudonymLinksBody,
   TeamMember,
   type ConflictCode,
   type InviteBody,
+  type LinkedPerson,
   type Role,
 } from "@warden/contracts";
 import { callWarden, parsed, serverError, type GetToken, type Refused } from "./api.ts";
@@ -189,6 +192,64 @@ export async function revokeInvitation(
   return { kind: "not-answering" };
 }
 
+export type PseudonymLinksResult =
+  /** Who in the Team has linked a laptop, and when: never the pseudonym. */
+  | { kind: "links"; links: LinkedPerson[] }
+  /** 403: the person asking isn't an Admin (any more). */
+  | { kind: "not-admin" }
+  /** 403 `no_team`: the person isn't in the Team any more (Clerk's membership list no longer holds them). */
+  | { kind: "no-team" }
+  /** 409 `team_not_opened`: the Team's Admin hasn't opened Warden yet. */
+  | { kind: "team-not-opened" }
+  /** 502: Clerk's membership list couldn't be read, so nothing was listed. */
+  | { kind: "clerk-unreachable" }
+  | Refused;
+
+/** `GET /api/team/pseudonym-links`: who in the session's Team has linked a laptop (Admin only, story 9). */
+export async function fetchPseudonymLinks(getToken: GetToken): Promise<PseudonymLinksResult> {
+  const res = await callWarden(getToken, "/api/team/pseudonym-links");
+  if (!(res instanceof Response)) return res;
+  if (res.status === 403) return noTeamOrNotAdmin(res);
+  if (res.status === 409) return teamNotOpenedOr(res, "not-answering");
+  if (res.status === 502) return { kind: "clerk-unreachable" };
+  const body = await parsed(res, PseudonymLinksBody);
+  return body === undefined ? { kind: "not-answering" } : { kind: "links", ...body };
+}
+
+export type LinkClearResult =
+  /** 204: the link is gone, and the clear logged. */
+  | { kind: "cleared" }
+  /** 404: the person has no link (any more). */
+  | { kind: "no-link" }
+  /** 403: the person asking isn't an Admin (any more). */
+  | { kind: "not-admin" }
+  /** 403 `no_team`: the person asking isn't in the Team any more (Clerk's membership list no longer holds them). */
+  | { kind: "no-team" }
+  /** 409 `team_not_opened`: the Team's Admin hasn't opened Warden yet. */
+  | { kind: "team-not-opened" }
+  /** 502: Clerk's membership list couldn't be read, so nothing was cleared. */
+  | { kind: "clerk-unreachable" }
+  | Refused;
+
+/** `DELETE /api/team/members/:userId/pseudonym`: clears that person's laptop link in the session's Team (story 9). */
+export async function clearPseudonymLink(
+  getToken: GetToken,
+  userId: string,
+): Promise<LinkClearResult> {
+  const res = await callWarden(
+    getToken,
+    `/api/team/members/${encodeURIComponent(userId)}/pseudonym`,
+    { method: "DELETE" },
+  );
+  if (!(res instanceof Response)) return res;
+  if (res.status === 204) return { kind: "cleared" };
+  if (res.status === 404) return { kind: "no-link" };
+  if (res.status === 403) return noTeamOrNotAdmin(res);
+  if (res.status === 409) return teamNotOpenedOr(res, "not-answering");
+  if (res.status === 502) return { kind: "clerk-unreachable" };
+  return { kind: "not-answering" };
+}
+
 /**
  * Reads the Team's people as `fetchMembers` does, but only once /api/me says the session is in `team`, the Team People
  * was opened in, and with the token that answer was asked with (`askInTeam`): right after a Team switch Clerk can still
@@ -201,6 +262,10 @@ export const fetchMembersInTeam = (getToken: GetToken, team: string | null) =>
 /** Reads the pending invitations as `fetchInvitations` does, only once /api/me confirms `team` (as `fetchMembersInTeam`). */
 export const fetchInvitationsInTeam = (getToken: GetToken, team: string | null) =>
   askInTeam(getToken, team, fetchInvitations);
+
+/** Reads the laptop links as `fetchPseudonymLinks` does, only once /api/me confirms `team` (as `fetchMembersInTeam`). */
+export const fetchPseudonymLinksInTeam = (getToken: GetToken, team: string | null) =>
+  askInTeam(getToken, team, fetchPseudonymLinks);
 
 /**
  * Changes a Role as `changeMemberRole` does, but only once /api/me says the session is in `team`, the Team People was
@@ -232,4 +297,13 @@ export function revokeInvitationInTeam(
   invitationId: string,
 ): Promise<RevokeResult | TeamCheckRefused> {
   return writeInTeam(getToken, team, (confirmed) => revokeInvitation(confirmed, invitationId));
+}
+
+/** Clears a laptop link as `clearPseudonymLink` does, only once /api/me confirms `team` (as `changeMemberRoleInTeam`). */
+export function clearPseudonymLinkInTeam(
+  getToken: GetToken,
+  team: string | null,
+  userId: string,
+): Promise<LinkClearResult | TeamCheckRefused> {
+  return writeInTeam(getToken, team, (confirmed) => clearPseudonymLink(confirmed, userId));
 }

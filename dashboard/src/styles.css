@@ -362,6 +362,22 @@ button[aria-busy="true"],
   }
 }
 
+/* An Admin's mark of a linked laptop (story 9): under the name, so it shows at every width, in --muted, with Clear
+   link (the secondary Button) under it. A refused clear's line sits under Clear link in the row message's quiet box. */
+.laptop-link {
+  margin-top: 8px;
+}
+
+.laptop-link p.muted {
+  margin: 0 0 8px;
+  font-size: 0.875rem;
+}
+
+/* A refused links read's words, and Retry when it has one, above the People table it doesn't hide. */
+.links-refused {
+  margin-bottom: 16px;
+}
+
 /* Products: one entry per Product, its Repo URLs beside its dependencies from a 640px column, stacked below it. Each
    dependency row is the framework, version, usage and "internet-facing"; it wraps rather than scrolling sideways. */
 .products {
