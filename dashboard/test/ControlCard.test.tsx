@@ -27,7 +27,8 @@ const PATH = "/api/vouch/catalogues/vda-isa-2027.1/controls/1.3.3";
 const REVIEWED_AT = "2026-11-25T10:30:00Z";
 const EARLIER = "2026-11-20T08:00:00Z";
 
-const me = () => json(200, { userId: "user_ada", team: TEAM, role: "member", level: "quick" });
+const me = () =>
+  json(200, { userId: "user_ada", team: TEAM, role: "member", level: "quick", firstVisit: false });
 const detailOf = (fields: Partial<ControlDetail> = {}) =>
   controlDetail("1.3.3", { question: "Is AI tool use approved?", ...fields });
 const answer = (fields: Partial<ControlDetail> = {}) => json(200, detailOf(fields));
@@ -355,6 +356,7 @@ describe("the read", () => {
           team: teamOf(init),
           role: "member",
           level: "quick",
+          firstVisit: false,
         });
       },
       control: () => {
@@ -747,7 +749,8 @@ describe("a review's refusals keep the form open with what was typed", () => {
     let team = TEAM;
     const review = vi.fn(confirmed);
     const { form, submit } = await openForm("Confirm", {
-      me: () => json(200, { userId: "user_ada", team, role: "lead", level: "quick" }),
+      me: () =>
+        json(200, { userId: "user_ada", team, role: "lead", level: "quick", firstVisit: false }),
       review,
     });
     team = "org_left";

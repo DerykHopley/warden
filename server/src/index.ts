@@ -212,6 +212,8 @@ const appDeps: AppDeps = {
   // WARDEN_PSEUDONYM_KEY, a claim answers 503 as the hook endpoint does.
   pseudonymOf:
     config.pseudonymKey === undefined ? undefined : pseudonymOfUserName(config.pseudonymKey),
+  // The Team's Privacy tier, from Guard's hook settings, for the Me page's first-day section.
+  privacyTierOf: hookSettings.privacyTier,
 };
 const app = createApp(appDeps);
 

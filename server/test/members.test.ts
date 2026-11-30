@@ -4,7 +4,7 @@
 import { randomUUID } from "node:crypto";
 import type pg from "pg";
 import type { CryptoKey } from "jose";
-import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, inject, it, vi } from "vitest";
 import type { Hono } from "hono";
 import type { Role } from "@warden/contracts";
 import type { AppEnv } from "../src/app.ts";
@@ -77,7 +77,7 @@ describe("a Team's first visit", () => {
 
     expect(await me("user_founder", team, "admin")).toEqual({
       status: 200,
-      body: { userId: "user_founder", team, role: "admin", level: "quick" },
+      body: { userId: "user_founder", team, role: "admin", level: "quick", firstVisit: true },
     });
 
     expect(await stored(team)).toEqual({
@@ -117,7 +117,7 @@ describe("a Team's first visit", () => {
     for (const answer of answers) {
       expect(answer).toEqual({
         status: 200,
-        body: { userId: "user_founder", team, role: "admin", level: "quick" },
+        body: { userId: "user_founder", team, role: "admin", level: "quick", firstVisit: true },
       });
     }
     const { teams, members, history } = await stored(team);
@@ -132,14 +132,10 @@ describe("an invited person's first visit", () => {
     const team = newTeam();
     await me("user_founder", team, "admin");
 
-    expect(await me("user_invited", team, "admin")).toEqual({
-      status: 200,
-      body: { userId: "user_invited", team, role: "member", level: "quick" },
-    });
-    expect(await me("user_invited", team, "admin")).toEqual({
-      status: 200,
-      body: { userId: "user_invited", team, role: "member", level: "quick" },
-    });
+    // Still a first visit the second time: it lasts until the Me page reads the first day.
+    const body = { userId: "user_invited", team, role: "member", level: "quick", firstVisit: true };
+    expect(await me("user_invited", team, "admin")).toEqual({ status: 200, body });
+    expect(await me("user_invited", team, "admin")).toEqual({ status: 200, body });
 
     const { members, history } = await stored(team);
     expect(members).toEqual([
@@ -200,6 +196,7 @@ describe("an invited person's first visit", () => {
         team,
         role: "member",
         level: "quick",
+        firstVisit: true,
       });
       expect(calls).toEqual([
         { organizationId: team, userId: "user_clerk_admin", role: "org:member" },
@@ -243,6 +240,8 @@ describe("an invited person's first visit", () => {
       team,
       role: "lead",
       level: "quick",
+      // Seeded straight into team_members, as someone in the Team before first days were kept.
+      firstVisit: false,
     });
   });
 });
@@ -305,7 +304,7 @@ describe("an invited person's first visit, with the Role their invitation carrie
 
     expect(await open("user_new", team)).toEqual({
       status: 200,
-      body: { userId: "user_new", team, role: "lead", level: "quick" },
+      body: { userId: "user_new", team, role: "lead", level: "quick", firstVisit: true },
     });
     expect((await stored(team)).history.filter((row) => row.user_id === "user_new")).toEqual([
       joined("user_new", "lead", "user_founder"),
@@ -428,7 +427,7 @@ describe("an invited person's first visit, with the Role their invitation carrie
 
     expect(await open("user_gone", team)).toEqual({
       status: 200,
-      body: { userId: "user_gone", team: null, role: null, level: null },
+      body: { userId: "user_gone", team: null, role: null, level: null, firstVisit: false },
     });
     expect(await stored(team)).toEqual(before);
 
@@ -446,7 +445,7 @@ describe("an invited person's first visit, with the Role their invitation carrie
 
     expect(await open("user_removed", team)).toEqual({
       status: 200,
-      body: { userId: "user_removed", team: null, role: null, level: null },
+      body: { userId: "user_removed", team: null, role: null, level: null, firstVisit: false },
     });
     expect(await stored(team)).toEqual(before);
   });
@@ -488,7 +487,7 @@ describe("an invited person's first visit, with the Role their invitation carrie
 
     expect(await open("user_new", team)).toEqual({
       status: 200,
-      body: { userId: "user_new", team: null, role: null, level: null },
+      body: { userId: "user_new", team: null, role: null, level: null, firstVisit: false },
     });
     expect(await stored(team)).toEqual(before);
   });
@@ -633,7 +632,113 @@ describe("Members.claimPseudonym for someone with no team_members row (#610)", (
   });
 });
 
+/** The Team's first-day rows, read as that Team, by person. */
+const firstDays = (team: string) =>
+  withTeam(team, (tx) =>
+    tx
+      .selectFrom("first_days")
+      .select(["user_id", "lands_on_me", "dismissed_at"])
+      .orderBy("user_id")
+      .execute(),
+  );
+
+describe("Members.setFirstDayDismissed for someone with no team_members row (#615)", () => {
+  it("answers not_in_team and stores nothing: the leave step dropped them before the write", async () => {
+    const team = await teamJoinedAt([["user_admin", "admin", 0]]);
+    const { members } = leaveCheck(new Set(["user_admin"]));
+
+    expect(
+      await members.setFirstDayDismissed({ team, userId: "user_dropped", dismissed: true }),
+    ).toEqual({ kind: "not_in_team" });
+    expect(await firstDays(team)).toEqual([]);
+  });
+});
+
+describe("Members.firstDay for someone with no team_members row (#615)", () => {
+  it("answers not_in_team and stores nothing: the leave step dropped them before the read", async () => {
+    const team = await teamJoinedAt([["user_admin", "admin", 0]]);
+    const { members } = leaveCheck(new Set(["user_admin"]));
+
+    expect(await members.firstDay(team, "user_dropped")).toEqual({ kind: "not_in_team" });
+    expect(await firstDays(team)).toEqual([]);
+  });
+});
+
+describe("Members.setFirstDayDismissed: when the section was hidden (#615)", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("keeps the first hiding's time when it's hidden again, and clears it when it's brought back", async () => {
+    const team = await teamJoinedAt([["user_admin", "admin", 0]]);
+    const { members } = leaveCheck(new Set(["user_admin"]));
+    await members.setFirstDayDismissed({ team, userId: "user_admin", dismissed: true });
+    const firstHidden = new Date(Date.UTC(2026, 10, 2, 9, 0));
+    await withTeam(team, (tx) =>
+      tx.updateTable("first_days").set({ dismissed_at: firstHidden }).execute(),
+    );
+
+    await members.setFirstDayDismissed({ team, userId: "user_admin", dismissed: true });
+    expect((await firstDays(team))[0]!.dismissed_at).toEqual(firstHidden);
+
+    await members.setFirstDayDismissed({ team, userId: "user_admin", dismissed: false });
+    expect((await firstDays(team))[0]!.dismissed_at).toBeNull();
+  });
+
+  it("takes the time from the database's clock, not the app's", async () => {
+    const team = await teamJoinedAt([
+      ["user_admin", "admin", 0],
+      ["user_ada", "member", 1],
+    ]);
+    const { members } = leaveCheck(new Set(["user_admin", "user_ada"]));
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(Date.UTC(2001, 0, 1)));
+
+    // One with a first-day row already (the update), one without (the insert).
+    await members.setFirstDayDismissed({ team, userId: "user_admin", dismissed: false });
+    await members.setFirstDayDismissed({ team, userId: "user_admin", dismissed: true });
+    await members.setFirstDayDismissed({ team, userId: "user_ada", dismissed: true });
+
+    vi.useRealTimers();
+    for (const row of await firstDays(team)) {
+      expect(row.dismissed_at!.getTime()).toBeGreaterThan(Date.UTC(2026, 0, 1));
+    }
+  });
+});
+
 describe("Members.list checks the Team's people against Clerk (story 4)", () => {
+  it("deletes a dropped person's first day in the same step, so opening the Team again starts a new one (#615)", async () => {
+    const team = await teamJoinedAt([
+      ["user_admin", "admin", 0],
+      ["user_gone", "member", 1],
+    ]);
+    const inClerk = new Set(["user_admin", "user_gone"]);
+    const { members, list } = leaveCheck(inClerk);
+    expect(
+      await members.setFirstDayDismissed({ team, userId: "user_gone", dismissed: true }),
+    ).toEqual({ kind: "set", dismissed: true });
+
+    inClerk.delete("user_gone");
+    expect(ids(await list(team, "user_admin"))).toEqual(["user_admin"]);
+    expect(await firstDays(team)).toEqual([]);
+
+    // Back in the Organization, with no invitation: they join as a Member, on a first visit again.
+    inClerk.add("user_gone");
+    const visitor = { team, userId: "user_gone", clerkRole: "org:member" };
+    expect(await members.open(visitor)).toEqual({
+      kind: "in_team",
+      role: "member",
+      firstVisit: true,
+    });
+    expect(await members.firstDay(team, "user_gone")).toEqual({
+      kind: "in_team",
+      dismissed: false,
+    });
+    expect(await firstDays(team)).toEqual([
+      { user_id: "user_gone", lands_on_me: false, dismissed_at: null },
+    ]);
+  });
+
   it("drops a person who left the Clerk Organization, with one left row by their own hand; a second read adds nothing", async () => {
     const team = await teamJoinedAt([
       ["user_admin", "admin", 0],
@@ -813,7 +918,7 @@ describe("Members.list checks the Team's people against Clerk (story 4)", () => 
     );
 
     expect(ids(await listing)).toEqual(["user_admin", "user_new"]);
-    expect(await visit).toEqual({ kind: "in_team", role: "member" });
+    expect(await visit).toEqual({ kind: "in_team", role: "member", firstVisit: true });
     expect(order).toEqual(["joined", "Clerk answered"]);
     expect(await stored(team)).toMatchObject({
       members: [
@@ -845,6 +950,7 @@ describe("GET /api/me without an active Organization", () => {
       team: null,
       role: null,
       level: null,
+      firstVisit: false,
     });
     expect(teamsReached).toEqual([]);
   });
@@ -874,12 +980,15 @@ describe("Team B and Team A", () => {
       team: b,
       role: "member",
       level: "quick",
+      firstVisit: true,
     });
+    // Seeded into Team A before first days were kept: B's first visit isn't A's.
     expect((await me("user_both", a, "member")).body).toEqual({
       userId: "user_both",
       team: a,
       role: "admin",
       level: "quick",
+      firstVisit: false,
     });
   });
 });

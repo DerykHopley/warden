@@ -48,7 +48,7 @@ const clerkUsers = new Map([
 const inTeam =
   (team = OPEN.team) =>
   () =>
-    json(200, { userId: ME, team, role: "member", level: "quick" });
+    json(200, { userId: ME, team, role: "member", level: "quick", firstVisit: false });
 
 /** The reads of an Open fixable Finding with no Fix PR yet, in a Team holding a write grant. */
 const fixable = (fields: Partial<{ fix_pr: FixPrBody | null }> = {}): Routes => ({

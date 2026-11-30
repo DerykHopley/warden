@@ -66,7 +66,7 @@ afterEach(() => {
 function props(role: Role) {
   return {
     getToken: vi.fn(async () => "session-token" as string | null),
-    me: { userId: "user_1", team: "org_a", role, level: "quick" as const },
+    me: { userId: "user_1", team: "org_a", role, level: "quick" as const, firstVisit: false },
     onSessionEnded: vi.fn(),
     refreshMe: vi.fn(),
     panel: { setContext: vi.fn(), open: vi.fn(), uncover: vi.fn() },
@@ -147,7 +147,8 @@ const SETUP_ROUTES = {
 function renderSetup(role: Role, routes: Routes = {}) {
   serve({
     // The Team check Scan now and a Catalogue switch ask before they send: the session is in Acme, as `props` says.
-    me: () => json(200, { userId: "user_1", team: "org_a", role, level: "quick" }),
+    me: () =>
+      json(200, { userId: "user_1", team: "org_a", role, level: "quick", firstVisit: false }),
     ...SETUP_ROUTES,
     ...routes,
   });

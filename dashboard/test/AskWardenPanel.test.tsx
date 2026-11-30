@@ -59,7 +59,14 @@ const proposalsAnswer = (proposals: PendingProposal[] = [pending()], team = TEAM
 function open(url = "/findings", routes: Routes = {}) {
   window.history.replaceState(null, "", url);
   serve({
-    me: () => json(200, { userId: "user_grace", team: TEAM, role: "member", level: "quick" }),
+    me: () =>
+      json(200, {
+        userId: "user_grace",
+        team: TEAM,
+        role: "member",
+        level: "quick",
+        firstVisit: false,
+      }),
     findings: () => json(200, { team: TEAM, findings: demoFindings }),
     members: () => json(200, { members: [] }),
     proposals: () => proposalsAnswer(),
@@ -244,7 +251,14 @@ describe("an Organization switch", () => {
     clerk.orgNames.org_b = "Bluebird";
     const bluebird = demoFindings.map((f) => ({ ...f, id: `b-${f.id}`, team: "org_b" }));
     serve({
-      me: () => json(200, { userId: "user_grace", team: "org_b", role: "member", level: "quick" }),
+      me: () =>
+        json(200, {
+          userId: "user_grace",
+          team: "org_b",
+          role: "member",
+          level: "quick",
+          firstVisit: false,
+        }),
       findings: () => json(200, { team: "org_b", findings: bluebird }),
       proposals: () => proposalsAnswer([], "org_b"),
     });
@@ -416,7 +430,14 @@ describe("a Lead's decision in the detail card", () => {
       ),
     ];
     open("/findings?status=all", {
-      me: () => json(200, { userId: "user_ada", team: TEAM, role: "lead", level: "quick" }),
+      me: () =>
+        json(200, {
+          userId: "user_ada",
+          team: TEAM,
+          role: "lead",
+          level: "quick",
+          firstVisit: false,
+        }),
       findings: () =>
         json(200, { team: TEAM, findings: answers.length > 1 ? answers.shift() : answers[0] }),
       findingAction: () =>
@@ -454,7 +475,14 @@ describe("a decision on a Finding the Team no longer has", () => {
   it("says so on the page, where it outlives the card, and the floating panel over the page closes (#452)", async () => {
     const answers = [demoFindings, demoFindings.filter((f) => f.id !== ID.lodash)];
     open("/findings?status=all", {
-      me: () => json(200, { userId: "user_ada", team: TEAM, role: "lead", level: "quick" }),
+      me: () =>
+        json(200, {
+          userId: "user_ada",
+          team: TEAM,
+          role: "lead",
+          level: "quick",
+          firstVisit: false,
+        }),
       findings: () =>
         json(200, { team: TEAM, findings: answers.length > 1 ? answers.shift() : answers[0] }),
       findingAction: () => json(404, { error: "No such Finding" }),

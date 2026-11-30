@@ -20,7 +20,13 @@ afterEach(() => vi.unstubAllGlobals());
 
 const header = () => within(screen.getByRole("banner"));
 const me = (team: string | null, role: string | null) =>
-  json(200, { userId: "user_1", team, role, level: team === null ? null : "quick" });
+  json(200, {
+    userId: "user_1",
+    team,
+    role,
+    level: team === null ? null : "quick",
+    firstVisit: false,
+  });
 
 const overview = (team = "org_a") =>
   json(200, {

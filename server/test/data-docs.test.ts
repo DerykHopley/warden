@@ -35,6 +35,13 @@ describe("docs/data.md", () => {
     }
   });
 
+  it("has a first days row: its table, kept until the person leaves, deleted by the leave step's cascade (#615)", () => {
+    const firstDays = row("Cloud SQL: first days");
+    for (const said of ["`first_days`", "leaves the Team", "on delete cascade"]) {
+      expect(firstDays).toContain(said);
+    }
+  });
+
   it("names the agent hook's local pseudonym key in the keyring row (#185)", () => {
     expect(row("The local keyring (development only)")).toContain("`warden-pseudonym-key`");
   });

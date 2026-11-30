@@ -321,7 +321,7 @@ describe("People's writes confirm the active Team first (#603)", () => {
   const inTeam =
     (team = "org_a") =>
     () =>
-      json(200, { userId: "user_1", team, role: "admin", level: "quick" });
+      json(200, { userId: "user_1", team, role: "admin", level: "quick", firstVisit: false });
 
   const MEMBER = { userId: "user_b", role: "lead", joinedAt: "2026-11-01T09:00:00.000Z" };
 
@@ -404,7 +404,7 @@ describe("People's reads confirm the active Team first (#599)", () => {
   const inTeam =
     (team = "org_a") =>
     () =>
-      json(200, { userId: "user_1", team, role: "admin", level: "quick" });
+      json(200, { userId: "user_1", team, role: "admin", level: "quick", firstVisit: false });
 
   const MEMBER = { userId: "user_b", role: "lead", joinedAt: "2026-11-01T09:00:00.000Z" };
 
