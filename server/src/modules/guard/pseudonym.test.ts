@@ -56,6 +56,8 @@ describe("pseudonymOfUserName: the pseudonym a laptop user name gives, read as t
   it.each([
     ["an empty user name", ""],
     ["the literal $USER, which Claude Code left unfilled", "$USER"],
+    ["a user name of only spaces and tabs, which the header would carry as empty", " \t "],
+    ["the literal $USER with spaces around it, which the header would carry bare", " $USER\t"],
   ])("is none for %s", (_name, userName) => {
     expect(pseudonymOfUserName(key)("org_a", userName)).toBeUndefined();
   });

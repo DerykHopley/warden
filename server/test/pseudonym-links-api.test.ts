@@ -156,6 +156,25 @@ describe("PUT /api/me/pseudonym: claiming a link", () => {
     expect(await storedDevelopers(id)).toEqual([body.pseudonym]);
   });
 
+  // HTTP drops a header value's leading and trailing whitespace, so the hook never sees a user name's outer spaces
+  // and tabs (#619).
+  it.each([
+    ["a trailing space", "alice ", "alice"],
+    ["a leading space", " alice", "alice"],
+    ["a trailing tab", "alice\t", "alice"],
+    ["spaces inside it, which it keeps", "mae smith", "mae smith"],
+  ])("gives the hook's pseudonym for a user name with %s", async (_name, userName, header) => {
+    const { team: id, token } = await team();
+    const { app } = linksApp();
+    await hookEvent(app, token, header);
+
+    const res = await claim(app, "user_alice", id, { userName });
+
+    expect(res.status).toBe(201);
+    const body = PseudonymLinkBody.parse(res.body);
+    expect(await storedDevelopers(id)).toEqual([body.pseudonym]);
+  });
+
   it("stores one link (person, pseudonym, when, by them) and the user name in no column, nor in any log line", async () => {
     const { team: id, token } = await team();
     const { app, logged } = linksApp();
@@ -234,6 +253,7 @@ describe("PUT /api/me/pseudonym: claiming a link", () => {
 
   it.each([
     ["a userName that names no developer (the literal $USER)", { userName: "$USER" }],
+    ["a userName of only spaces", { userName: "   " }],
     ["no userName", {}],
     ["a userName that isn't a string", { userName: 7 }],
     ["a body that isn't JSON", '{"userName": "marker-not-json'],
