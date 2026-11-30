@@ -486,7 +486,7 @@ describe("GET /api/proposals", () => {
     const { team } = await teamWithFinding();
     expect(await listProposals(MEMBER, team, {})).toEqual({
       status: 403,
-      body: { error: "Choose a Team first" },
+      body: { error: "Choose a Team first", code: "no_team" },
     });
   });
 

@@ -170,7 +170,7 @@ describe("GET /api/overview", () => {
   it("answers 403 with no active Team", async () => {
     expect(await getOverview(await as("user_member", {}))).toEqual({
       status: 403,
-      body: { error: "Choose a Team first" },
+      body: { error: "Choose a Team first", code: "no_team" },
     });
   });
 

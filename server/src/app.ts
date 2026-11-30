@@ -139,7 +139,8 @@ export type MountRoutes = (app: Hono<AppEnv>, requireRole: RequireRole) => void;
 
 const TEAM_NOT_CREATED = "Your Team's Admin must open Warden first";
 const ROLE_TOO_LOW = "Your Role can't do this";
-const NO_TEAM = "Choose a Team first";
+/** No Team, or Clerk's list doesn't hold them; coded, so the dashboard tells it from a Role's 403 without matching words. */
+const NO_TEAM = { error: "Choose a Team first", code: "no_team" } as const satisfies NoTeamBody;
 const NO_SUCH_INVITATION = "No such invitation";
 /** What a Clerk id is made of (an invitation's is `orginv_` and letters and digits). */
 const CLERK_ID = /^[A-Za-z0-9_]+$/;
@@ -264,7 +265,7 @@ export function createApp(deps: AppDeps, mount?: MountRoutes): Hono<AppEnv> {
   const requireRole: RequireRole = (needed) => async (c, next) => {
     const opened = await openSession(c);
     if (opened instanceof Response) return opened;
-    if (opened.team === null) return c.json({ error: NO_TEAM }, 403);
+    if (opened.team === null) return c.json(NO_TEAM, 403);
     if (!atLeast(opened.role, needed)) return c.json({ error: ROLE_TOO_LOW }, 403);
     c.set("session", opened.session);
     c.set("team", opened.team);
@@ -299,7 +300,7 @@ export function createApp(deps: AppDeps, mount?: MountRoutes): Hono<AppEnv> {
   app.get("/api/team/members", requireRole("member"), async (c) => {
     const listed = await deps.members.list(c.get("team"), c.get("session").userId);
     // Clerk's list doesn't hold them: they've left the Organization, so they're answered as requireRole answers no Team.
-    if (listed.kind === "not_in_team") return c.json({ error: NO_TEAM }, 403);
+    if (listed.kind === "not_in_team") return c.json(NO_TEAM, 403);
     return c.json({ members: listed.members.map(memberBody) } satisfies MembersBody);
   });
 
@@ -381,8 +382,7 @@ export function createApp(deps: AppDeps, mount?: MountRoutes): Hono<AppEnv> {
       case "not_admin":
         return c.json({ error: ROLE_TOO_LOW }, 403);
       case "not_in_team":
-        // Coded, so the dashboard tells it from the Role's 403 above without matching words.
-        return c.json({ error: NO_TEAM, code: "no_team" } satisfies NoTeamBody, 403);
+        return c.json(NO_TEAM, 403);
       case "clerk_refused":
         // The address isn't logged: Clerk holds it, and the log needn't.
         logger.error("Clerk didn't send an invitation", { team, error: result.error });
@@ -394,7 +394,8 @@ export function createApp(deps: AppDeps, mount?: MountRoutes): Hono<AppEnv> {
   // an Admin, as only an Admin acts on them.
   app.get("/api/team/invitations", requireRole("admin"), async (c) => {
     const team = c.get("team");
-    const listed = await deps.members.pendingInvitations(team);
+    const listed = await deps.members.pendingInvitations(team, c.get("session").userId);
+    if (listed.kind === "not_in_team") return c.json(NO_TEAM, 403);
     if (listed.kind === "clerk_refused") {
       logger.error("Clerk didn't list the Team's invitations", { team, error: listed.error });
       return c.json({ error: "Clerk couldn't be reached, so no invitations were listed" }, 502);
@@ -426,6 +427,8 @@ export function createApp(deps: AppDeps, mount?: MountRoutes): Hono<AppEnv> {
         return c.json({ error: NO_SUCH_INVITATION }, 404);
       case "not_admin":
         return c.json({ error: ROLE_TOO_LOW }, 403);
+      case "not_in_team":
+        return c.json(NO_TEAM, 403);
       case "clerk_refused":
         logger.error("Clerk didn't revoke an invitation", {
           team,

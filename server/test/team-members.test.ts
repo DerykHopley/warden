@@ -465,7 +465,7 @@ describe("GET /api/team/members", () => {
 
     expect(await list("user_member")).toEqual({
       status: 403,
-      body: { error: "Choose a Team first" },
+      body: { error: "Choose a Team first", code: "no_team" },
     });
     expect((await stored(team)).history).toEqual([]);
   });
