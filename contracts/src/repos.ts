@@ -59,6 +59,22 @@ export const LinkedInstallationBody = z.strictObject({
 });
 export type LinkedInstallationBody = z.infer<typeof LinkedInstallationBody>;
 
+/** One of the Team's linked read-only installations (#413): its id, and when an Admin last linked it. */
+export const ReadInstallationBody = z.strictObject({
+  installation_id: InstallationId,
+  linked_at: DateTime,
+});
+export type ReadInstallationBody = z.infer<typeof ReadInstallationBody>;
+
+/**
+ * `GET /api/github/installations` (any person in the Team): its linked read-only installations, by id;
+ * `{ installations: [] }` for none. Who linked each (a Clerk user id) isn't answered.
+ */
+export const ReadInstallationsBody = z.strictObject({
+  installations: z.array(ReadInstallationBody),
+});
+export type ReadInstallationsBody = z.infer<typeof ReadInstallationsBody>;
+
 /**
  * A Team's write grant (#224, story 5): an installation of Warden's write GitHub app, which Fix PRs go through, who
  * granted it (a Clerk user id) and when. `POST /api/github/write-installations` (Admin only) answers one: 201 for a new

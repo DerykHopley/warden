@@ -4,6 +4,7 @@ import {
   FixPrBody,
   GitHubAppBody,
   LinkedInstallationBody,
+  ReadInstallationsBody,
   ReposBody,
   WriteGrantBody,
   WriteGrantsBody,
@@ -116,6 +117,37 @@ describe("WriteGrantsBody", () => {
 
   it("refuses an unknown key", () => {
     expectRefused(WriteGrantsBody, { installations: [], repos: [] }, "repos");
+  });
+});
+
+const readInstallation = { installation_id: 42, linked_at: "2026-11-27T09:14:00.000Z" };
+
+describe("ReadInstallationsBody (#413)", () => {
+  it.each([
+    ["a Team's linked installations", { installations: [readInstallation] }],
+    ["none, for a Team with no installation", { installations: [] }],
+  ])("accepts %s", (_name, body) => {
+    expect(ReadInstallationsBody.parse(body)).toEqual(body);
+  });
+
+  it.each([
+    [
+      "an unknown key",
+      { installations: [{ ...readInstallation, linked_by: "user_a" }] },
+      "linked_by",
+    ],
+    [
+      "an installation id of 0",
+      { installations: [{ ...readInstallation, installation_id: 0 }] },
+      "installation_id",
+    ],
+    [
+      "a linked_at that isn't a time",
+      { installations: [{ ...readInstallation, linked_at: "today" }] },
+      "linked_at",
+    ],
+  ])("refuses %s", (_name, body, field) => {
+    expectRefused(ReadInstallationsBody, body, field);
   });
 });
 

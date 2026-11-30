@@ -20,6 +20,7 @@ import type { PageProps } from "./App.tsx";
 import { calendarDayWords, dayAndTimeWords } from "./date-words.ts";
 import {
   fetchGitHubApp,
+  fetchInstallations,
   fetchRepos,
   fetchWriteGrants,
   installationIdFrom,
@@ -31,6 +32,7 @@ import {
   tooManyTries,
   WRITE_APP,
   type GitHubAppResult,
+  type InstallationsResult,
   type ReposResult,
   type WardenApp,
   type WriteGrantsResult,
@@ -68,7 +70,12 @@ const findLandingHeading = (anchor: string) =>
  * The sections that ask for anyone: only an Admin's GitHub, agent hook and Judge's model sections ask for their
  * settings.
  */
-const ASKING_FOR_ANYONE: readonly AskingSection[] = ["grants", "repos", "catalogues"];
+const ASKING_FOR_ANYONE: readonly AskingSection[] = [
+  "installations",
+  "grants",
+  "repos",
+  "catalogues",
+];
 const ASKING_FOR_AN_ADMIN: readonly AskingSection[] = [
   "github",
   "write",
@@ -167,6 +174,7 @@ export function SetupPage(props: PageProps) {
           words={READ_WORDS}
           HowTo={ReadAppHowTo}
         />
+        <LinkedInstallationList {...sectionProps} />
       </section>
       <section className="setup-section" aria-labelledby="setup-write">
         <h2 id="setup-write">Grant write access</h2>
@@ -441,6 +449,37 @@ function WriteAppHowTo({ notSetUp }: { notSetUp: boolean }) {
         </p>
       </li>
     </HowToSteps>
+  );
+}
+
+/**
+ * The Team's linked read-only installations, shown to every Role as the write grants are (#413); none shows no line,
+ * as the Repos section already says when no repos are linked.
+ */
+function LinkedInstallationList({ getToken, onSessionEnded, onAnswered }: SectionProps) {
+  const ask = useCallback(() => fetchInstallations(getToken), [getToken]);
+  const linked = useWardenCall<InstallationsResult>(ask, onSessionEnded);
+  useReportAnswered(linked.result !== "loading", "installations", onAnswered);
+  if (linked.result === "loading") {
+    return <p className="muted">Loading the Team's GitHub link…</p>;
+  }
+  if (linked.result.kind !== "installations") {
+    return (
+      <>
+        <CallRefused result={linked.result} onRetry={linked.retry} />
+        <TeamRefused result={linked.result} />
+      </>
+    );
+  }
+  return (
+    <>
+      {linked.result.installations.map((installation) => (
+        <p key={installation.installation_id}>
+          GitHub linked: installation {installation.installation_id},{" "}
+          {dayAndTimeWords(installation.linked_at)}
+        </p>
+      ))}
+    </>
   );
 }
 

@@ -135,6 +135,7 @@ const noHookToken = () => json(200, hookSettings());
 /** What Setup's sections ask for when it opens, as `renderSetup` answers each unless a test says otherwise. */
 const SETUP_ROUTES = {
   githubApp: app,
+  installations: () => json(200, { installations: [] }),
   repos: () => json(200, { repos: [] }),
   writeApp,
   writeGrant: noGrants,
@@ -176,6 +177,8 @@ const notSetUp = () => json(503, { error: "This app isn't set up here" });
  */
 const ANSWERED_BY = {
   githubApp: () => github().findByRole("link", { name: "Install the GitHub app" }),
+  installations: () =>
+    vi.waitFor(() => expect(github().queryByText("Loading the Team's GitHub link…")).toBeNull()),
   writeApp: () => grantWrite().findByRole("link", { name: "Install the write app" }),
   writeGrant: () => grantWrite().findByText("No write access granted."),
   repos: () => repos().findByText("No repos linked yet."),
@@ -265,6 +268,7 @@ describe("SetupPage", () => {
     const errors = vi.spyOn(console, "error");
     serve({
       githubApp: () => json(403, { error: "Only an Admin can do this" }),
+      installations: () => json(200, { installations: [] }),
       repos: () => json(200, { repos: [] }),
       ...writeRoutes,
     });
@@ -302,6 +306,59 @@ describe("SetupPage", () => {
     expect(
       await github().findByRole("link", { name: "Install the GitHub app" }),
     ).toBeInTheDocument();
+  });
+});
+
+describe("SetupPage: the linked read-only installation (#413)", () => {
+  const LINKED_AT = "2026-11-27T09:14:00.000Z";
+  const linkedOf =
+    (...ids: number[]) =>
+    () =>
+      json(200, {
+        installations: ids.map((id) => ({ installation_id: id, linked_at: LINKED_AT })),
+      });
+
+  it.each<Role>(["admin", "lead", "member"])(
+    "shows the %s which installation is linked, and when, as the write grant's line does",
+    async (role) => {
+      renderSetup(role, { installations: linkedOf(42) });
+
+      expect(
+        await github().findByText(`GitHub linked: installation 42, ${dayAndTimeWords(LINKED_AT)}`),
+      ).toBeInTheDocument();
+    },
+  );
+
+  it("shows one line per linked installation", async () => {
+    renderSetup("member", { installations: linkedOf(42, 77) });
+
+    expect(await github().findAllByText(/^GitHub linked: installation /)).toHaveLength(2);
+  });
+
+  it.each<Role>(["admin", "member"])(
+    "shows the %s no GitHub linked line for a Team with no installation",
+    async (role) => {
+      renderSetup(role);
+      expect(github().getByText("Loading the Team's GitHub link…")).toBeInTheDocument();
+
+      await vi.waitFor(() =>
+        expect(github().queryByText("Loading the Team's GitHub link…")).toBeNull(),
+      );
+      expect(screen.queryByText(/GitHub linked/)).toBeNull();
+    },
+  );
+
+  it("shows the not-answering line with Retry when the installations can't be read, and the line after Retry", async () => {
+    let answer = (): Response => {
+      throw new TypeError("Failed to fetch");
+    };
+    renderSetup("member", { installations: () => answer() });
+
+    expect(await github().findByText("Warden's server isn't answering")).toBeInTheDocument();
+    answer = linkedOf(42);
+    await userEvent.click(github().getByRole("button", { name: "Retry" }));
+
+    expect(await github().findByText(/^GitHub linked: installation 42, /)).toBeInTheDocument();
   });
 });
 
@@ -1354,6 +1411,7 @@ describe("SetupPage: Catalogues (spec #341, slice 5)", () => {
 
     it.each([
       ["the GitHub app", "githubApp", "/api/github/app"],
+      ["the linked installations", "installations", "/api/github/installations"],
       ["the write app", "writeApp", "/api/github/write-app"],
       ["the write grants", "writeGrant", "/api/github/write-grant"],
       ["the Repos", "repos", "/api/repos"],

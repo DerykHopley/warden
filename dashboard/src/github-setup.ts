@@ -5,6 +5,7 @@
 import {
   GitHubAppBody,
   LinkedInstallationBody,
+  ReadInstallationsBody,
   ReposBody,
   ScanBody,
   WriteGrantBody,
@@ -12,6 +13,7 @@ import {
   type Asset,
   type LinkInstallationBody,
   type ListedRepoBody,
+  type ReadInstallationBody,
   type StartScanBody,
 } from "@warden/contracts";
 import {
@@ -94,6 +96,21 @@ export async function fetchRepos(getToken: GetToken): Promise<ReposResult> {
   if (res.status === 409) return { kind: "team-not-opened" };
   const body = await parsed(res, ReposBody);
   return body === undefined ? { kind: "not-answering" } : { kind: "repos", repos: body.repos };
+}
+
+export type InstallationsResult =
+  { kind: "installations"; installations: ReadInstallationBody[] } | TeamRefusal | Refused;
+
+/** `GET /api/github/installations`: the Team's linked read-only installations, read by anyone in it (#413). */
+export async function fetchInstallations(getToken: GetToken): Promise<InstallationsResult> {
+  const res = await callWarden(getToken, "/api/github/installations");
+  if (!(res instanceof Response)) return res;
+  if (res.status === 403) return { kind: "no-team" };
+  if (res.status === 409) return { kind: "team-not-opened" };
+  const body = await parsed(res, ReadInstallationsBody);
+  return body === undefined
+    ? { kind: "not-answering" }
+    : { kind: "installations", installations: body.installations };
 }
 
 export type LinkResult =
