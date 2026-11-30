@@ -103,7 +103,7 @@ describe("requireRole", () => {
     const token = await sessionToken(key, "user_x", 60, activeOrganization(`org_${randomUUID()}`));
     expect(await post("/api/test/needs-member", token)).toEqual({
       status: 409,
-      body: { error: "Your Team's Admin must open Warden first" },
+      body: { error: "Your Team's Admin must open Warden first", code: "team_not_opened" },
     });
   });
 });

@@ -19,6 +19,7 @@ function api(calls: Partial<OrganizationApi>): OrganizationApi {
     createOrganizationInvitation: unexpected,
     getOrganizationInvitationList: unexpected,
     getOrganizationMembershipList: unexpected,
+    revokeOrganizationInvitation: unexpected,
     ...calls,
   };
 }
@@ -114,7 +115,12 @@ describe("clerkOrganizations' invite", () => {
 
 describe("clerkOrganizations' invitationsSince", () => {
   const since = new Date("2026-11-30T12:00:00Z");
-  const at = (iso: string) => ({ createdAt: Date.parse(iso) });
+  const at = (iso: string) => ({
+    id: "orginv_1",
+    emailAddress: "new@acme.test",
+    createdAt: Date.parse(iso),
+    publicMetadata: null,
+  });
 
   it("asks for every status, and answers when each invitation since then was made", async () => {
     const asked: unknown[] = [];
@@ -183,6 +189,118 @@ describe("clerkOrganizations' invitationsSince", () => {
 
     expect(await seam.invitationsSince("org_1", since, 20)).toHaveLength(20);
     expect(offsets).toEqual([0]);
+  });
+});
+
+describe("clerkOrganizations' pendingInvitations", () => {
+  const invitation = (id: string, publicMetadata: Record<string, unknown> | null = {}) => ({
+    id,
+    emailAddress: `${id}@acme.test`,
+    createdAt: Date.parse("2026-11-30T12:00:00Z"),
+    publicMetadata,
+  });
+
+  it("asks for that Organization's pending invitations only, every page, and answers each as Clerk holds it", async () => {
+    const asked: unknown[] = [];
+    const seam = clerkOrganizations(
+      api({
+        getOrganizationInvitationList: async (params) => {
+          asked.push(params);
+          const data =
+            params.offset === 0
+              ? Array.from({ length: 500 }, (_, i) => invitation(`inv_${i}`))
+              : [invitation("inv_500", { wardenRole: "lead", invitedBy: "user_admin" })];
+          return { data, totalCount: 501 };
+        },
+      }),
+    );
+
+    const pending = await seam.pendingInvitations("org_b");
+
+    expect(pending).toHaveLength(501);
+    expect(pending.at(-1)).toEqual({
+      id: "inv_500",
+      emailAddress: "inv_500@acme.test",
+      invitedAt: new Date("2026-11-30T12:00:00Z"),
+      publicMetadata: { wardenRole: "lead", invitedBy: "user_admin" },
+    });
+    expect(asked).toEqual([
+      { organizationId: "org_b", status: ["pending"], limit: 500, offset: 0 },
+      { organizationId: "org_b", status: ["pending"], limit: 500, offset: 500 },
+    ]);
+  });
+
+  it("answers no metadata for an invitation with none", async () => {
+    const seam = clerkOrganizations(
+      api({
+        getOrganizationInvitationList: async () => ({
+          data: [invitation("inv_1", null)],
+          totalCount: 1,
+        }),
+      }),
+    );
+
+    expect((await seam.pendingInvitations("org_b"))[0]!.publicMetadata).toEqual({});
+  });
+
+  it("throws when Clerk refuses", async () => {
+    const seam = clerkOrganizations(
+      api({
+        getOrganizationInvitationList: async () => {
+          throw refusal(500);
+        },
+      }),
+    );
+
+    await expect(seam.pendingInvitations("org_b")).rejects.toThrow(ClerkAPIResponseError);
+  });
+});
+
+describe("clerkOrganizations' revokeInvitation", () => {
+  const failingWith = (status: number, code?: string) =>
+    clerkOrganizations(
+      api({
+        revokeOrganizationInvitation: async () => {
+          throw refusal(status, code);
+        },
+      }),
+    );
+
+  it("asks Clerk to revoke that invitation in that Organization, naming the requesting user, and answers revoked", async () => {
+    const sent: unknown[] = [];
+    const seam = clerkOrganizations(
+      api({
+        revokeOrganizationInvitation: async (params) => {
+          sent.push(params);
+          return {};
+        },
+      }),
+    );
+
+    expect(await seam.revokeInvitation("org_b", "inv_1", "user_admin")).toBe("revoked");
+    expect(sent).toEqual([
+      { organizationId: "org_b", invitationId: "inv_1", requestingUserId: "user_admin" },
+    ]);
+  });
+
+  it.each([
+    ["an id it doesn't hold in that Organization", 404, "resource_not_found"],
+    ["one no longer pending", 404, "organization_invitation_not_pending"],
+    ["one accepted", 400, "organization_invitation_already_accepted"],
+    ["one revoked", 400, "organization_invitation_revoked_code"],
+  ])("answers no_such_invitation for %s", async (_name, status, code) => {
+    expect(await failingWith(status, code).revokeInvitation("org_b", "inv_1", "user_admin")).toBe(
+      "no_such_invitation",
+    );
+  });
+
+  it.each([
+    [422, "form_param_missing"],
+    [500, "internal_clerk_error"],
+  ])("throws Clerk's %i", async (status, code) => {
+    await expect(
+      failingWith(status, code).revokeInvitation("org_b", "inv_1", "user_admin"),
+    ).rejects.toThrow(ClerkAPIResponseError);
   });
 });
 

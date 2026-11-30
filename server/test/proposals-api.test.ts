@@ -493,7 +493,7 @@ describe("GET /api/proposals", () => {
   it("answers 409 for a Team not yet opened", async () => {
     expect(await listProposals("user_new", `org_${randomUUID()}`)).toEqual({
       status: 409,
-      body: { error: "Your Team's Admin must open Warden first" },
+      body: { error: "Your Team's Admin must open Warden first", code: "team_not_opened" },
     });
   });
 });

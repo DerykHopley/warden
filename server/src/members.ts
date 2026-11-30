@@ -63,6 +63,28 @@ export type ClerkOrganizations = {
   invitedRole(organizationId: string, userId: string): Promise<Record<string, unknown> | null>;
   /** Every person's user id in the Organization, from every page of Clerk's membership list. */
   memberIds(organizationId: string): Promise<string[]>;
+  /** Every invitation of the Organization's not accepted, revoked or expired yet, from every page of Clerk's list. */
+  pendingInvitations(organizationId: string): Promise<ClerkPendingInvitation[]>;
+  /**
+   * Revokes one of the Organization's pending invitations, naming who asked. `no_such_invitation` when Clerk holds no
+   * such invitation in that Organization, or it's no longer pending.
+   */
+  revokeInvitation(
+    organizationId: string,
+    invitationId: string,
+    requestingUserId: string,
+  ): Promise<"revoked" | "no_such_invitation">;
+};
+
+/**
+ * One pending invitation, as Clerk holds it: its `publicMetadata` read as it is (`{}` when it has none), so the members
+ * module checks the Role it carries.
+ */
+export type ClerkPendingInvitation = {
+  id: string;
+  emailAddress: string;
+  invitedAt: Date;
+  publicMetadata: Record<string, unknown>;
 };
 
 /** One person's row in their Team (the API sends it as the contracts' `TeamMember`, `joinedAt` as an ISO string). */
@@ -138,6 +160,27 @@ export type Invited =
   /** Clerk refused for another reason, or didn't answer in time. */
   | { kind: "clerk_refused"; error: unknown };
 
+/** One pending invitation, as the API lists it (`invitedAt` as an ISO string in the contracts' `PendingInvitation`). */
+export type PendingInvitationRow = InvitationBody & { invitedAt: Date };
+
+export type PendingListed =
+  | { kind: "listed"; invitations: PendingInvitationRow[] }
+  /** Clerk refused, or didn't answer in time. */
+  | { kind: "clerk_refused"; error: unknown };
+
+/** An Admin (`actorId`) revoking one of `team`'s pending invitations. */
+export type RevokeRequest = { team: string; invitationId: string; actorId: string };
+
+export type Revoked =
+  /** Clerk revoked it. */
+  | { kind: "revoked" }
+  /** Clerk holds no such invitation for the Team (another Team's included), or it's no longer pending. */
+  | { kind: "no_such_invitation" }
+  /** The actor isn't an Admin any more (a change committed while theirs waited for the lock). Clerk not called. */
+  | { kind: "not_admin" }
+  /** Clerk refused for another reason, or didn't answer in time. */
+  | { kind: "clerk_refused"; error: unknown };
+
 export type Listed =
   | { kind: "listed"; members: TeamMemberRow[] }
   /** Clerk's membership list doesn't hold the person asking: they've left the Organization. Nothing written. */
@@ -161,6 +204,16 @@ export type Members = {
    * Clerk's membership list can't be read, nothing is sent (`clerk_refused`).
    */
   invite(request: InviteRequest): Promise<Invited>;
+  /**
+   * The Team's invitations not accepted, revoked or expired yet, read from Clerk. The Role is the one each carries, or
+   * Member for one without a Role (sent outside Warden), as that's what its first visit gives.
+   */
+  pendingInvitations(team: string): Promise<PendingListed>;
+  /**
+   * Revokes one of the Team's pending invitations in Clerk, naming the actor. The actor must be an Admin, checked under
+   * the Team's lock, which the revoke holds too.
+   */
+  revokeInvitation(request: RevokeRequest): Promise<Revoked>;
 };
 
 /** Clerk makes whoever creates an Organization its `org:admin`. */
@@ -552,6 +605,44 @@ export function createMembers({
           );
           if (answer.kind === "already") return { kind: "already" };
           return { kind: "invited", invitation: { id: answer.id, emailAddress, role } };
+        });
+      } catch (error) {
+        if (error instanceof ClerkRefused) return { kind: "clerk_refused", error: error.cause };
+        throw error;
+      }
+    },
+
+    pendingInvitations: async (team) => {
+      let pending: ClerkPendingInvitation[];
+      try {
+        pending = await askClerk(clerkOrganizations.pendingInvitations(team));
+      } catch (error) {
+        return { kind: "clerk_refused", error };
+      }
+      return {
+        kind: "listed",
+        invitations: pending.map((invitation) => {
+          const role = Role.safeParse(invitation.publicMetadata.wardenRole);
+          return {
+            id: invitation.id,
+            emailAddress: invitation.emailAddress,
+            role: role.success ? role.data : "member",
+            invitedAt: invitation.invitedAt,
+          };
+        }),
+      };
+    },
+
+    revokeInvitation: async ({ team, invitationId, actorId }) => {
+      try {
+        return await withTeam(team, async (tx): Promise<Revoked> => {
+          await lockTeam(tx, team);
+          // requireRole read the actor's Role before the lock; a change that committed since may have taken it.
+          if ((await roleOf(tx, actorId)) !== "admin") return { kind: "not_admin" };
+          const answer = await askClerkOrRollBack(
+            clerkOrganizations.revokeInvitation(team, invitationId, actorId),
+          );
+          return { kind: answer === "revoked" ? "revoked" : "no_such_invitation" };
         });
       } catch (error) {
         if (error instanceof ClerkRefused) return { kind: "clerk_refused", error: error.cause };

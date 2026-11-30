@@ -413,6 +413,8 @@ const noMembers: Members = {
   list: noDatabase,
   changeRole: noDatabase,
   invite: noDatabase,
+  pendingInvitations: noDatabase,
+  revokeInvitation: noDatabase,
 };
 const noFindings: Findings = {
   reconcile: noDatabase,
@@ -503,6 +505,8 @@ export const noClerk: ClerkOrganizations = {
   invitationsSince: clerkRefuses,
   invitedRole: async () => null,
   memberIds: clerkRefuses,
+  pendingInvitations: clerkRefuses,
+  revokeInvitation: clerkRefuses,
 };
 
 /**

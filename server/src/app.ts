@@ -17,8 +17,11 @@ import {
   type Finding,
   type FindingsBody,
   type HealthBody,
+  type ConflictBody,
   type HistoryBody,
+  type InvitationsBody,
   type MeBody,
+  type NoTeamBody,
   type MembersBody,
   type OverviewBody,
   type Proposal,
@@ -137,6 +140,9 @@ export type MountRoutes = (app: Hono<AppEnv>, requireRole: RequireRole) => void;
 const TEAM_NOT_CREATED = "Your Team's Admin must open Warden first";
 const ROLE_TOO_LOW = "Your Role can't do this";
 const NO_TEAM = "Choose a Team first";
+const NO_SUCH_INVITATION = "No such invitation";
+/** What a Clerk id is made of (an invitation's is `orginv_` and letters and digits). */
+const CLERK_ID = /^[A-Za-z0-9_]+$/;
 
 function memberBody(member: TeamMemberRow): TeamMember {
   return {
@@ -240,7 +246,12 @@ export function createApp(deps: AppDeps, mount?: MountRoutes): Hono<AppEnv> {
       userId: session.userId,
       clerkRole: session.team.clerkRole,
     });
-    if (opened.kind === "team_not_created") return c.json({ error: TEAM_NOT_CREATED }, 409);
+    if (opened.kind === "team_not_created") {
+      return c.json(
+        { error: TEAM_NOT_CREATED, code: "team_not_opened" } satisfies ConflictBody,
+        409,
+      );
+    }
     // Dropped as having left the Organization, on a session token from before: no Team, as for anyone outside it.
     if (opened.kind === "not_in_team") return { session, team: null };
     // A first visit reads the Role an invitation carried from Clerk; without it, nothing was written.
@@ -321,7 +332,10 @@ export function createApp(deps: AppDeps, mount?: MountRoutes): Hono<AppEnv> {
       case "not_admin":
         return c.json({ error: ROLE_TOO_LOW }, 403);
       case "last_admin":
-        return c.json({ error: "A Team needs at least one Admin" }, 409);
+        return c.json(
+          { error: "A Team needs at least one Admin", code: "last_admin" } satisfies ConflictBody,
+          409,
+        );
       case "clerk_refused":
         logger.error("Clerk refused a Role change; nothing changed", {
           team,
@@ -357,15 +371,68 @@ export function createApp(deps: AppDeps, mount?: MountRoutes): Hono<AppEnv> {
           429,
         );
       case "already":
-        return c.json({ error: "That address is already invited, or already in the Team" }, 409);
+        return c.json(
+          {
+            error: "That address is already invited, or already in the Team",
+            code: "already_invited",
+          } satisfies ConflictBody,
+          409,
+        );
       case "not_admin":
         return c.json({ error: ROLE_TOO_LOW }, 403);
       case "not_in_team":
-        return c.json({ error: NO_TEAM }, 403);
+        // Coded, so the dashboard tells it from the Role's 403 above without matching words.
+        return c.json({ error: NO_TEAM, code: "no_team" } satisfies NoTeamBody, 403);
       case "clerk_refused":
         // The address isn't logged: Clerk holds it, and the log needn't.
         logger.error("Clerk didn't send an invitation", { team, error: result.error });
         return c.json({ error: "Clerk didn't send the invitation" }, 502);
+    }
+  });
+
+  // An Admin lists the Team's invitations not accepted yet (story 2), read from Clerk, which holds the addresses: only
+  // an Admin, as only an Admin acts on them.
+  app.get("/api/team/invitations", requireRole("admin"), async (c) => {
+    const team = c.get("team");
+    const listed = await deps.members.pendingInvitations(team);
+    if (listed.kind === "clerk_refused") {
+      logger.error("Clerk didn't list the Team's invitations", { team, error: listed.error });
+      return c.json({ error: "Clerk couldn't be reached, so no invitations were listed" }, 502);
+    }
+    return c.json({
+      invitations: listed.invitations.map((invitation) => ({
+        ...invitation,
+        invitedAt: invitation.invitedAt.toISOString(),
+      })),
+    } satisfies InvitationsBody);
+  });
+
+  // An Admin revokes one of the Team's pending invitations (story 2). Clerk is always asked in the session's
+  // Organization, so another Team's invitation id is no such invitation.
+  app.delete("/api/team/invitations/:invitationId", requireRole("admin"), async (c) => {
+    const team = c.get("team");
+    const invitationId = c.req.param("invitationId");
+    // Clerk's ids are letters, digits and underscores; anything else is none of them, and never reaches Clerk's path.
+    if (!CLERK_ID.test(invitationId)) return c.json({ error: NO_SUCH_INVITATION }, 404);
+    const result = await deps.members.revokeInvitation({
+      team,
+      invitationId,
+      actorId: c.get("session").userId,
+    });
+    switch (result.kind) {
+      case "revoked":
+        return c.body(null, 204);
+      case "no_such_invitation":
+        return c.json({ error: NO_SUCH_INVITATION }, 404);
+      case "not_admin":
+        return c.json({ error: ROLE_TOO_LOW }, 403);
+      case "clerk_refused":
+        logger.error("Clerk didn't revoke an invitation", {
+          team,
+          invitationId,
+          error: result.error,
+        });
+        return c.json({ error: "Clerk couldn't be reached, so the invitation wasn't revoked" }, 502);
     }
   });
 

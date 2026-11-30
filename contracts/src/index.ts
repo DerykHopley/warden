@@ -82,6 +82,35 @@ export const InvitationBody = z.object({
 });
 export type InvitationBody = z.infer<typeof InvitationBody>;
 
+/**
+ * One invitation not accepted yet, as `GET /api/team/invitations` lists it: the invitation, and when Clerk made it.
+ * Its Role is the one it carries, or Member for one sent outside Warden (the Role its first visit gives).
+ */
+export const PendingInvitation = InvitationBody.extend({ invitedAt: z.iso.datetime() });
+export type PendingInvitation = z.infer<typeof PendingInvitation>;
+
+/** `GET /api/team/invitations`: the signed-in Admin's Team's pending invitations, read from Clerk. */
+export const InvitationsBody = z.object({ invitations: z.array(PendingInvitation) });
+export type InvitationsBody = z.infer<typeof InvitationsBody>;
+
+/**
+ * What a members route's 409 is about, so the dashboard tells its causes apart without matching words: the Team's
+ * Admin hasn't opened Warden yet, the change would leave no Admin, or the address is already invited or in the Team.
+ */
+export const ConflictCode = z.enum(["team_not_opened", "last_admin", "already_invited"]);
+export type ConflictCode = z.infer<typeof ConflictCode>;
+
+/** A members route's 409 body: the words to show, and the code to tell the cause by. */
+export const ConflictBody = z.object({ error: z.string(), code: ConflictCode });
+export type ConflictBody = z.infer<typeof ConflictBody>;
+
+/**
+ * The invitation route's 403 for someone Clerk's membership list no longer holds (they've left the Organization), so
+ * the dashboard tells it from the 403 for a Role too low without matching words.
+ */
+export const NoTeamBody = z.object({ error: z.string(), code: z.literal("no_team") });
+export type NoTeamBody = z.infer<typeof NoTeamBody>;
+
 export * from "./decisions.ts";
 export * from "./findings-view.ts";
 export * from "./scans.ts";

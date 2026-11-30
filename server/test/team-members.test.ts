@@ -260,7 +260,7 @@ describe("PUT /api/team/members/:userId/role", () => {
 
     expect(await put("user_admin", "user_admin", { role: "lead" })).toEqual({
       status: 409,
-      body: { error: "A Team needs at least one Admin" },
+      body: { error: "A Team needs at least one Admin", code: "last_admin" },
     });
     const { members, history } = await stored(team);
     expect(members).toContainEqual({ user_id: "user_admin", role: "admin" });
