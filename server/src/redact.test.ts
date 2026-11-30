@@ -149,12 +149,18 @@ describe("redact: a JWT", () => {
     expect(redact(input)).toBe(masked);
   });
 
-  it("leaves an eyJ that only follows a word character", () => {
-    expect(redact("a_eyJx.y.z")).toBe("a_eyJx.y.z");
+  // #440: tool output holds names such as `id_token_<jwt>`, so an underscore starts a JWT as a dash does.
+  it("masks one after an underscore", () => {
+    expect(redact(`a_${jwt}`)).toBe("a_***");
+  });
+
+  it("leaves an eyJ that follows a letter or a digit", () => {
+    expect(redact("aeyJx.y.z 1eyJx.y.z")).toBe("aeyJx.y.z 1eyJx.y.z");
   });
 
   it.each([
     ["eyJ-", "eyJ-"],
+    ["eyJ_", "eyJ_"],
     ["eyJ-…eyJ.", "eyJ-eyJ."],
     ["eyJ.eyJ-", "eyJ.eyJ-"],
   ])("redacts 1 MiB of %s in well under a second", (_name, unit) => {
