@@ -133,8 +133,8 @@ export function SessionSection(props: {
   );
 }
 
-/** A record's time as a `<time>` in day and time words, or `none` when it has none. */
-const timeOrNone = (at: string | null, none: string) =>
+/** A record's time as a `<time>` in day and time words, or `none` when it has none. Me's Your sessions says them too. */
+export const timeOrNone = (at: string | null, none: string) =>
   at === null ? none : <time dateTime={at}>{dayAndTimeWords(at)}</time>;
 
 function SessionRecordRows({ record }: { record: AgentSessionBody }) {

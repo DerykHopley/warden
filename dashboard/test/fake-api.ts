@@ -22,6 +22,8 @@ export type Routes = {
   pseudonymLink?: () => Answer;
   /** PUT /api/me/pseudonym, with the parsed body. */
   claimPseudonym?: (body: unknown) => Answer;
+  /** GET /api/me/sessions: the person's own Agent sessions and the Findings on them. */
+  mySessions?: () => Answer;
   members?: () => Answer;
   findings?: () => Answer;
   proposals?: () => Answer;
@@ -111,6 +113,9 @@ export function serve(routes: Routes) {
     }
     if (url === "/api/me/pseudonym" && method === "PUT" && routes.claimPseudonym) {
       return routes.claimPseudonym(sentBody(init));
+    }
+    if (url === "/api/me/sessions" && method === "GET" && routes.mySessions) {
+      return routes.mySessions();
     }
     if (url === "/api/team/members" && method === "GET" && routes.members) return routes.members();
     if (url === "/api/findings" && method === "GET" && routes.findings) return routes.findings();
