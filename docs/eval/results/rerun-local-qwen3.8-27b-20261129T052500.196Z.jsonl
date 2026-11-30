@@ -1,0 +1,1 @@
+{"model":"qwen3.8:27b","provider":"local","case":"near-miss-env-example","group":"near-miss","split":"held-out","labels":[],"flagged":[],"missing":[],"extra":[],"outcome":"clean","pass":true,"input_tokens":1088,"output_tokens":1326,"cost_usd":0,"calls":1,"events_read":4,"events_cut":0,"ms":42852,"error":null,"at":"2026-11-29T05:25:50.343Z"}
