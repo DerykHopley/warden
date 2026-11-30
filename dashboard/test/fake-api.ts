@@ -65,6 +65,10 @@ export type Routes = {
   invitations?: () => Answer;
   /** DELETE /api/team/invitations/:invitationId, with the invitation id. */
   revokeInvitation?: (invitationId: string) => Answer;
+  /** GET /api/team/pseudonym-links: who in the Team has linked a laptop, and when (Admin only). */
+  pseudonymLinks?: () => Answer;
+  /** DELETE /api/team/members/:userId/pseudonym, with the user id. */
+  clearPseudonymLink?: (userId: string) => Answer;
   /**
    * POST /api/findings/:id/<action> (accept, false-positive, confirm-fix, mark-moved, reopen, proposals), with the
    * Finding id, the action and the parsed body.
@@ -185,6 +189,13 @@ export function serve(routes: Routes) {
     const invitation = /^\/api\/team\/invitations\/([^/]+)$/.exec(url);
     if (invitation && method === "DELETE" && routes.revokeInvitation) {
       return routes.revokeInvitation(decodeURIComponent(invitation[1] ?? ""));
+    }
+    if (url === "/api/team/pseudonym-links" && method === "GET" && routes.pseudonymLinks) {
+      return routes.pseudonymLinks();
+    }
+    const linkOf = /^\/api\/team\/members\/([^/]+)\/pseudonym$/.exec(url);
+    if (linkOf && method === "DELETE" && routes.clearPseudonymLink) {
+      return routes.clearPseudonymLink(decodeURIComponent(linkOf[1] ?? ""));
     }
     const onFinding = /^\/api\/findings\/([^/]+)\/([a-z-]+)$/.exec(url);
     if (onFinding && method === "POST" && routes.findingAction) {

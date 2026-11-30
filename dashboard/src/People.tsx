@@ -1,6 +1,6 @@
-// The People page: everyone in the Team who has opened Warden, with their Role. An Admin gives Roles, invites people
-// and revokes the invitations not accepted yet here. Each read and write is sent only once /api/me confirms the Team
-// the page was opened in, with the token that answer was asked with (#603, #599).
+// The People page: everyone in the Team who has opened Warden, with their Role. An Admin gives Roles, invites people,
+// revokes the invitations not accepted yet and clears a person's laptop link here. Each read and write is sent only
+// once /api/me confirms the Team the page was opened in, with the token that answer was asked with (#603, #599).
 import { Role, type PendingInvitation, type TeamMember } from "@warden/contracts";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { CHOOSE_A_TEAM, NOT_ANSWERING, sentence, TEAM_NOT_OPENED, tryAgainIn } from "./api.ts";
@@ -8,12 +8,15 @@ import type { PageProps } from "./App.tsx";
 import { dayWords } from "./date-words.ts";
 import {
   changeMemberRoleInTeam,
+  clearPseudonymLinkInTeam,
   fetchInvitationsInTeam,
   fetchMembersInTeam,
+  fetchPseudonymLinksInTeam,
   revokeInvitationInTeam,
   sendInvitationInTeam,
   type InvitationsResult,
   type MembersResult,
+  type PseudonymLinksResult,
 } from "./members.ts";
 import { personName, useClerkUsers, type ClerkUser } from "./person-name.ts";
 import { ROLE_WORDS } from "./roles.ts";
@@ -65,6 +68,28 @@ const REFUSED = "Warden refused this invitation.";
 // Said above the list, not in the row: the list is asked for again, and the person's row goes with it.
 const LEFT_THE_TEAM = "This person is no longer in the Team.";
 
+/** A laptop link clear's refusals said under its Clear link (story 9). */
+const CLEAR_MESSAGES = {
+  "no-link": "This person has no laptop link any more.",
+  // As the Role change's: Clerk no longer lists the person asking in the Team.
+  "no-team": CHOOSE_A_TEAM,
+  "team-not-opened": TEAM_NOT_OPENED,
+  "clerk-unreachable": "Clerk couldn't be reached, so the link wasn't cleared. Try again.",
+  "not-answering": NOT_ANSWERING,
+} as const;
+
+// Said in the page notice: the header asks for the Role again, and the markers go when it's no longer Admin.
+const NOT_ADMIN_CLEARS = "Only an Admin clears laptop links.";
+
+// Said above the table, with Retry: the table itself still shows.
+const LINKS_FAILED = "Couldn't load the laptop links.";
+
+/** A Lead's or a Member's page never asks for the links: it holds none. */
+const NO_LINKS: PseudonymLinksResult = { kind: "links", links: [] };
+
+/** One person's link clear in flight, or the line its last clear left. */
+type LinkRowState = { busy?: boolean; message?: string };
+
 /** The answers every People call can get, which each acts on alike (`sayShared`). */
 type SharedRefusal =
   | { kind: "session-ended" }
@@ -113,9 +138,59 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
   const list = useWardenCall<MembersResult>(listMembers, onSessionEnded);
   const [rows, setRows] = useState<Record<string, RowState>>({});
   const [notice, setNotice] = useState<string | null>(null);
+  // Only an Admin's page asks who has linked a laptop (story 9); the read runs again when the Role changes.
+  const listLinks = useCallback(
+    () =>
+      me.role === "admin"
+        ? fetchPseudonymLinksInTeam(getToken, me.team)
+        : Promise.resolve(NO_LINKS),
+    [getToken, me.team, me.role],
+  );
+  const links = useWardenCall<PseudonymLinksResult>(listLinks, onSessionEnded);
+  const [linkRows, setLinkRows] = useState<Record<string, LinkRowState>>({});
+  // State lags a render behind a quick second press; the ref doesn't, so that press sends nothing.
+  const clearing = useRef(new Set<string>());
 
   const setRow = (userId: string, state: RowState) =>
     setRows((all) => ({ ...all, [userId]: state }));
+  const setLinkRow = (userId: string, state: LinkRowState) =>
+    setLinkRows((all) => ({ ...all, [userId]: state }));
+  const dropLink = (userId: string) =>
+    links.setResult((old) =>
+      old !== "loading" && old.kind === "links"
+        ? { ...old, links: old.links.filter((l) => l.userId !== userId) }
+        : old,
+    );
+
+  async function clearLink(userId: string) {
+    if (clearing.current.has(userId)) return;
+    clearing.current.add(userId);
+    setLinkRow(userId, { busy: true });
+    setNotice(null);
+    const result = await clearPseudonymLinkInTeam(getToken, me.team, userId);
+    clearing.current.delete(userId);
+    if (isShared(result)) {
+      const words = sayShared(result, { onSessionEnded, refreshMe }, NOT_ADMIN_CLEARS);
+      // Not an Admin goes in the page notice: the markers go once the Role asked for again isn't Admin.
+      if (result.kind === "not-admin") setNotice(words);
+      setLinkRow(userId, words === null || result.kind === "not-admin" ? {} : { message: words });
+      return;
+    }
+    switch (result.kind) {
+      case "cleared":
+        setLinkRow(userId, {});
+        dropLink(userId);
+        return;
+      case "no-link":
+        // Someone else cleared it first: its marker goes, and the links are read again.
+        setLinkRow(userId, { message: CLEAR_MESSAGES["no-link"] });
+        dropLink(userId);
+        links.refresh();
+        return;
+      default:
+        setLinkRow(userId, { message: CLEAR_MESSAGES[result.kind] });
+    }
+  }
 
   async function change(userId: string, role: Role) {
     // A Role the person already has is sent too: the server still asks Clerk, and its answer is shown.
@@ -162,6 +237,16 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
 
   const members =
     list.result !== "loading" && list.result.kind === "members" ? list.result.members : null;
+  const linkedAt = new Map(
+    links.result !== "loading" && links.result.kind === "links"
+      ? links.result.links.map((l) => [l.userId, l.linkedAt])
+      : [],
+  );
+  // A failed read keeps the table: only the markers are missing. A session that ended ends; a demoted Admin's Role is
+  // asked for again by the invitations read, and the markers go with it.
+  const linksFailed =
+    links.result !== "loading" &&
+    !["links", "session-ended", "not-admin"].includes(links.result.kind);
 
   return (
     <>
@@ -184,6 +269,16 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
       {list.result !== "loading" && <CallRefused result={list.result} onRetry={list.retry} />}
       {list.result !== "loading" && <TeamRefused result={list.result} />}
       {members?.length === 0 && <p className="muted">No one in this Team has opened Warden yet.</p>}
+      {members !== null && members.length > 0 && linksFailed && (
+        <>
+          <p className="notice" role="alert">
+            {LINKS_FAILED}
+          </p>
+          <button type="button" className="primary links-retry" onClick={links.retry}>
+            Retry
+          </button>
+        </>
+      )}
       {members !== null && members.length > 0 && (
         <table
           className={me.role === "admin" ? "people with-picker" : "people"}
@@ -207,6 +302,9 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
                 state={rows[member.userId] ?? {}}
                 picker={me.role === "admin"}
                 onChange={(role) => void change(member.userId, role)}
+                linkedAt={linkedAt.get(member.userId)}
+                linkState={linkRows[member.userId] ?? {}}
+                onClear={() => void clearLink(member.userId)}
               />
             ))}
           </tbody>
@@ -543,18 +641,46 @@ function PersonRow(props: {
   state: RowState;
   picker: boolean;
   onChange: (role: Role) => void;
+  /** When the person linked a laptop, on an Admin's page; undefined when unlinked, or for anyone else. */
+  linkedAt: string | undefined;
+  linkState: LinkRowState;
+  onClear: () => void;
 }) {
-  const { member, clerkUser, state } = props;
+  const { member, clerkUser, state, linkState } = props;
   const name = personName(member.userId, clerkUser);
   const busy = state.pending !== undefined;
 
   return (
     <tr>
       {/* A user id (no Clerk membership found) shows as code. The kept last Admin who left the Clerk Organization is
-          marked beside their name, until another Admin is made (story 4). */}
+          marked beside their name, until another Admin is made (story 4). A linked laptop is marked under the name,
+          with Clear link, so it shows at every width (story 9). */}
       <td>
         {name === member.userId ? <code>{name}</code> : name}
         {member.left && <span className="muted"> left the Team</span>}
+        {props.linkedAt !== undefined && (
+          <div className="laptop-link">
+            <p className="muted">
+              Laptop linked on <time dateTime={props.linkedAt}>{dayWords(props.linkedAt)}</time>
+            </p>
+            {/* Busy, not disabled: a disabled button drops focus, and a screen reader loses its place. */}
+            <button
+              type="button"
+              className="secondary"
+              aria-label={`Clear the laptop link of ${name}`}
+              aria-busy={linkState.busy || undefined}
+              aria-disabled={linkState.busy || undefined}
+              onClick={props.onClear}
+            >
+              Clear link
+            </button>
+          </div>
+        )}
+        {linkState.message !== undefined && (
+          <p className="row-message" role="alert">
+            {linkState.message}
+          </p>
+        )}
       </td>
       <td className="role-cell">
         {props.picker ? (

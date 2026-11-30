@@ -245,6 +245,32 @@ export const IVY = {
   people: [IRENE, KAREN, JEAN],
 };
 
+export const LYNN: Person = {
+  userId: "user_e2e_lynn",
+  firstName: "Lynn",
+  lastName: "Conway",
+  email: "lynn@juniper.test",
+};
+
+export const LOIS: Person = {
+  userId: "user_e2e_lois",
+  firstName: "Lois",
+  lastName: "Haibt",
+  email: "lois@juniper.test",
+};
+
+/**
+ * A tenth Team for the People spec's story 9 (e2e/people-link.spec.ts): the global setup opens it as Lynn, its Admin,
+ * and Lois, its Member, whose laptop link the test makes and Lynn clears. Its links are its own, so no other spec's Me
+ * page moves.
+ */
+export const JUNIPER = {
+  id: "org_e2e_juniper",
+  name: "Juniper",
+  admin: LYNN,
+  people: [LYNN, LOIS],
+};
+
 /** The developer name Hazel's sessions send in `X-Warden-Developer`: stored only as a pseudonym, never shown. */
 export const HAZEL_DEVELOPER = "octavia-e2e-laptop";
 
