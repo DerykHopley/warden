@@ -144,10 +144,12 @@ export function FindingsPage({ getToken, me, onSessionEnded, panel }: PageProps)
   // A decision on a Finding the Team no longer has: said on the page, as People says a person who left, since the
   // card goes once the list comes back without it. As on the Overview (#395, #452), a panel over the page (floating,
   // or full screen) closes, without storing that as the person's choice, so the notice can be read; a pinned one stays.
+  // Focus that was in the closed panel moves to the notice (#491, as #453), so the next Tab goes on into the page.
   const [gone, setGone] = useState(false);
+  const noticeRef = useRef<HTMLParagraphElement>(null);
   const onFindingGone = useCallback(() => {
     setGone(true);
-    uncover();
+    uncover(noticeRef);
     refresh();
   }, [uncover, refresh]);
   useEffect(() => {
@@ -195,7 +197,7 @@ export function FindingsPage({ getToken, me, onSessionEnded, panel }: PageProps)
   return (
     <>
       {gone && (
-        <p className="notice" role="alert">
+        <p ref={noticeRef} className="notice" role="alert" tabIndex={-1}>
           {FINDING_GONE}
         </p>
       )}

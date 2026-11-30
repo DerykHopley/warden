@@ -1,15 +1,20 @@
 // The Findings page (story 9): the summary line, the top 5, the table and its filters in the URL, selecting a Finding,
-// and each answer GET /api/findings can get. It renders FindingsPage alone with spy props, Warden's server faked. The
-// counts and orders themselves are tested below the page, in findings.test.ts.
+// and each answer GET /api/findings can get. It renders FindingsPage alone with spy props, Warden's server faked; where
+// focus goes as the gone notice closes the Ask Warden panel (#491) renders the whole App, Clerk faked. The counts and
+// orders themselves are tested below the page, in findings.test.ts.
 import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { Finding, Role } from "@warden/contracts";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { App } from "../src/App.tsx";
 import { FINDING_GONE } from "../src/decisions.ts";
 import { FindingsPage } from "../src/Findings.tsx";
 import type { PanelContext } from "../src/panel.ts";
 import { callsTo, deferred, fetchMock, json, serve, type Routes } from "./fake-api.ts";
+import { clerk, resetClerk } from "./fake-clerk.tsx";
 import { demoFindings, ID, PRODUCT_ID, SHOP_WEB, TEAM } from "./findings-fixture.ts";
+
+vi.mock("@clerk/react", () => import("./fake-clerk.tsx"));
 
 beforeEach(() => {
   fetchMock.mockReset();
@@ -545,6 +550,96 @@ describe("a Finding the Team no longer has (#452)", () => {
     expect(address()).toBe(`/findings?finding=${ID.minimist}`);
     expect(screen.queryByRole("alert")).toBeNull();
     expect(panel.uncover).toHaveBeenCalledTimes(1);
+  });
+
+  // #491: focus in a panel the notice closes would fall to <body>, and the next Tab start again at the top of the page.
+  describe("where focus goes, in the whole App (#491)", () => {
+    beforeEach(() => {
+      resetClerk();
+      clerk.auth.isSignedIn = true;
+      clerk.auth.sessionId = "sess_1";
+      clerk.auth.orgId = TEAM;
+      clerk.orgNames = { [TEAM]: "Acme" };
+    });
+
+    const LODASH = "lodash 4.17.20 has a known vulnerability";
+    const askWarden = () => screen.queryByRole("complementary", { name: "Ask Warden" });
+
+    /**
+     * At `width`, with the panel stored as `mode`, opens lodash's card from a link as a Lead and sends Mark False
+     * positive, which `decided` answers; the list asked for again doesn't hold lodash. Returns the card's submit button.
+     */
+    async function decideOnLodash(
+      width: number,
+      mode: "floating" | "pinned",
+      decided: () => Response | Promise<Response> = () => json(404, { error: "No such Finding" }),
+    ) {
+      window.innerWidth = width;
+      onTestFinished(() => {
+        window.innerWidth = 1024;
+      });
+      localStorage.setItem("warden.askWardenPanel", JSON.stringify({ mode, width: 400 }));
+      let asked = 0;
+      window.history.replaceState(null, "", `/findings?finding=${ID.lodash}`);
+      serve({
+        me: () => json(200, { userId: "user_1", team: TEAM, role: "lead", level: "quick" }),
+        findings: () =>
+          answer(++asked === 1 ? demoFindings : demoFindings.filter((f) => f.id !== ID.lodash)),
+        members: () => json(200, { members: [] }),
+        proposals: () => json(200, { team: TEAM, proposals: [] }),
+        findingAction: decided,
+      });
+      render(<App />);
+      const card = within(await screen.findByRole("region", { name: LODASH }));
+      await userEvent.click(await card.findByRole("button", { name: "Mark False positive" }));
+      const form = within(card.getByRole("form"));
+      await userEvent.type(form.getByRole("textbox", { name: "Reason" }), "A test fixture");
+      const submit = form.getByRole("button", { name: "Mark False positive" });
+      await userEvent.click(submit);
+      return submit;
+    }
+
+    it.each<[number, string]>([
+      [390, "closes the full-screen panel and takes focus"],
+      [1024, "closes the floating panel and takes focus"],
+    ])("at %ipx, with focus in the card, the notice %s", async (width) => {
+      await decideOnLodash(width, "floating");
+      const notice = await screen.findByText(FINDING_GONE, { selector: "p.notice" });
+      await vi.waitFor(() => expect(askWarden()).toBeNull());
+      await vi.waitFor(() => expect(document.activeElement).toBe(notice));
+
+      await userEvent.tab();
+      expect(document.activeElement).toBe(
+        await screen.findByRole("link", { name: "see the journey" }),
+      );
+      // Focusable from script only: the notice isn't in the Tab order.
+      expect(notice).toHaveAttribute("tabindex", "-1");
+    });
+
+    it("with focus on the page, not in the panel, the notice closes the panel and leaves focus where it was", async () => {
+      const late = deferred<Response>();
+      await decideOnLodash(1024, "floating", () => late.promise);
+      await vi.waitFor(() =>
+        expect(callsTo(`/api/findings/${ID.lodash}/false-positive`)).toHaveLength(1),
+      );
+      const row = rowButton("minimist 1.2.5 has a known vulnerability");
+      row.focus();
+
+      late.resolve(json(404, { error: "No such Finding" }));
+      await screen.findByText(FINDING_GONE, { selector: "p.notice" });
+      await vi.waitFor(() => expect(askWarden()).toBeNull());
+      await settle();
+      expect(document.activeElement).toBe(row);
+    });
+
+    it("at 1600px the pinned panel stays pinned, and the notice doesn't take focus", async () => {
+      await decideOnLodash(1600, "pinned");
+      const notice = await screen.findByText(FINDING_GONE, { selector: "p.notice" });
+      await vi.waitFor(() => expect(callsTo("/api/findings")).toHaveLength(2));
+      await settle();
+      expect(askWarden()?.dataset.shown).toBe("pinned");
+      expect(document.activeElement).not.toBe(notice);
+    });
   });
 });
 
