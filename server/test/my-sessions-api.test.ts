@@ -4,7 +4,6 @@
 // `agent-session-api.test.ts` does. On the suite's shared database, with Teams of this file's own per case.
 import { randomBytes, randomUUID } from "node:crypto";
 import {
-  fingerprint,
   FindingsBody,
   MeSessionsBody,
   MY_SESSIONS_LIMIT,
@@ -18,9 +17,7 @@ import type { CryptoKey } from "jose";
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import type { AppEnv } from "../src/app.ts";
-import { judgeSettings } from "../src/config.ts";
 import { createFindings } from "../src/findings/index.ts";
-import { toRow } from "../src/findings/rows.ts";
 import { createLogger } from "../src/log.ts";
 import { createMembers, type ClerkOrganizations } from "../src/members.ts";
 import {
@@ -29,16 +26,22 @@ import {
 } from "../src/modules/guard/agent-sessions.ts";
 import { hookEventRoutes } from "../src/modules/guard/hook-event-routes.ts";
 import { createHookSettings, type HookSettings } from "../src/modules/guard/hook-settings.ts";
-import { AGENT_SENDS_SECRETS } from "../src/modules/guard/judge-rules.ts";
 import { HOOK_EVENTS_PATH } from "../src/modules/guard/managed-settings.ts";
 import { pseudonym, pseudonymOfUserName } from "../src/modules/guard/pseudonym.ts";
 import { agentSessionRoutes } from "../src/modules/guard/session-routes.ts";
-import { runJudgeJob } from "../src/scan-job.ts";
-import { judge, MOVE_RULES } from "../src/wiring.ts";
+import { MOVE_RULES } from "../src/wiring.ts";
 import { createWithTeam, type WithTeam } from "../src/with-team.ts";
 import { poolAs } from "./databases.ts";
-import { fakeOpenRouter, verdict } from "./fake-openrouter.ts";
-import { ADMIN, call, newTeam, noClerk, testApp, testKey } from "./helpers.ts";
+import {
+  ADMIN,
+  call,
+  judgeSession,
+  newTeam,
+  noClerk,
+  seedFinding,
+  testApp,
+  testKey,
+} from "./helpers.ts";
 
 const PATH = "/api/me/sessions";
 const PSEUDONYM_KEY = randomBytes(32);
@@ -144,54 +147,6 @@ async function link(app: App, as: string, team: string, userName: string) {
   expect(res.status).toBe(201);
 }
 
-/** Judges the session with the fake model into one Open Finding, as the Judge Job does. */
-async function judgeSession(team: string, sessionId: string) {
-  const fake = fakeOpenRouter(() =>
-    verdict([{ rule_id: AGENT_SENDS_SECRETS, summary: "The agent read .env", event_seqs: [1] }]),
-  );
-  const code = await runJudgeJob({
-    team,
-    sessionId,
-    judge: judge({
-      withTeam,
-      settings: judgeSettings({
-        OPENROUTER_API_KEY: "sk-or-v1-test",
-        WARDEN_JUDGE_MODEL: "m/judge",
-      }),
-      fetch: fake.fetch,
-      logger: createLogger(() => {}),
-    }),
-    logger: createLogger(() => {}),
-  });
-  expect(code).toBe(0);
-}
-
-/** A Guard Finding from `observation` on `team`, written straight into `findings` with `lifecycle`. Returns it. */
-async function seedFinding(
-  team: string,
-  observation: Observation,
-  lifecycle: Pick<Finding, "status" | "accepted_reason" | "accepted_until"> = {
-    status: "open",
-    accepted_reason: null,
-    accepted_until: null,
-  },
-): Promise<Finding> {
-  const finding: Finding = {
-    ...observation,
-    ...lifecycle,
-    id: randomUUID(),
-    team,
-    module: "guard",
-    fingerprint: fingerprint(observation.rule_id, observation.location),
-    unconfirmed_fix: null,
-    first_seen_scan: "scan-0",
-    last_seen_scan: "scan-0",
-    moved_to: null,
-  };
-  await withTeam(team, (tx) => tx.insertInto("findings").values(toRow(finding)).execute());
-  return finding;
-}
-
 /** The demo's session Finding, moved onto `sessionId`. */
 const onSession = (sessionId: string): Observation => ({
   ...DEMO_OBSERVATIONS.printed,
@@ -263,7 +218,7 @@ describe("GET /api/me/sessions: a linked person's own sessions", () => {
     const before = await postSession(app, token, alice);
     await link(app, ALICE, id, alice);
     const after = await postSession(app, token, alice);
-    await judgeSession(id, after);
+    await judgeSession(withTeam, id, after);
 
     const body = await mine(app, ALICE, id);
 
@@ -305,19 +260,19 @@ describe("GET /api/me/sessions: a linked person's own sessions", () => {
     const acceptedOn = await postSession(app, token, alice);
     const falseOn = await postSession(app, token, alice);
     const bobs = await postSession(app, token, laptop("bob"));
-    await judgeSession(id, judged);
-    const accepted = await seedFinding(id, onSession(acceptedOn), {
+    await judgeSession(withTeam, id, judged);
+    const accepted = await seedFinding(withTeam, id, onSession(acceptedOn), {
       status: "accepted",
       accepted_reason: "A test key, rotated already",
       accepted_until: "2027-01-01T00:00:00.000Z",
     });
-    const falsePositive = await seedFinding(id, onSession(falseOn), {
+    const falsePositive = await seedFinding(withTeam, id, onSession(falseOn), {
       status: "false_positive",
       accepted_reason: null,
       accepted_until: null,
     });
-    const onBobs = await seedFinding(id, onSession(bobs));
-    const onRepo = await seedFinding(id, DEMO_OBSERVATIONS.secret);
+    const onBobs = await seedFinding(withTeam, id, onSession(bobs));
+    const onRepo = await seedFinding(withTeam, id, DEMO_OBSERVATIONS.secret);
     const all = FindingsBody.parse(
       (await call(app, key, "GET", "/api/findings", { as: ALICE, teamId: id })).body,
     ).findings;

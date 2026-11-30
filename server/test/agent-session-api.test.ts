@@ -4,35 +4,33 @@
 // process as the Judge Job judges it, with OpenRouter faked at its HTTP boundary. On the suite's shared database, with
 // Teams of this file's own per case.
 import { randomUUID } from "node:crypto";
-import {
-  AgentSessionBody,
-  fingerprint,
-  FindingsBody,
-  type Finding,
-  type Observation,
-} from "@warden/contracts";
+import { AgentSessionBody, FindingsBody } from "@warden/contracts";
 import { DEMO_OBSERVATIONS } from "@warden/contracts/demo";
 import type { CryptoKey } from "jose";
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
-import { judgeSettings } from "../src/config.ts";
 import { createFindings } from "../src/findings/index.ts";
-import { toRow } from "../src/findings/rows.ts";
 import { createLogger } from "../src/log.ts";
 import { createMembers } from "../src/members.ts";
 import { createAgentSessions } from "../src/modules/guard/agent-sessions.ts";
 import { hookEventRoutes } from "../src/modules/guard/hook-event-routes.ts";
 import { createHookSettings, type HookSettings } from "../src/modules/guard/hook-settings.ts";
-import { AGENT_SENDS_SECRETS } from "../src/modules/guard/judge-rules.ts";
 import { HOOK_EVENTS_PATH } from "../src/modules/guard/managed-settings.ts";
 import { pseudonym } from "../src/modules/guard/pseudonym.ts";
 import { agentSessionRoutes } from "../src/modules/guard/session-routes.ts";
-import { runJudgeJob } from "../src/scan-job.ts";
-import { judge, MOVE_RULES } from "../src/wiring.ts";
+import { MOVE_RULES } from "../src/wiring.ts";
 import { createWithTeam, type WithTeam } from "../src/with-team.ts";
 import { poolAs } from "./databases.ts";
-import { fakeOpenRouter, verdict } from "./fake-openrouter.ts";
-import { ADMIN, call, newTeam, noClerk, testApp, testKey } from "./helpers.ts";
+import {
+  ADMIN,
+  call,
+  judgeSession,
+  newTeam,
+  noClerk,
+  seedFinding,
+  testApp,
+  testKey,
+} from "./helpers.ts";
 
 const MEMBER = "user_member";
 const PSEUDONYM_KEY = Buffer.alloc(32, 7);
@@ -121,50 +119,13 @@ async function judgedSession() {
     );
     expect(res.status).toBe(204);
   }
-  const fake = fakeOpenRouter(() =>
-    verdict([{ rule_id: AGENT_SENDS_SECRETS, summary: "The agent read .env", event_seqs: [1] }]),
-  );
-  const code = await runJudgeJob({
-    team,
-    sessionId,
-    judge: judge({
-      withTeam,
-      settings: judgeSettings({
-        OPENROUTER_API_KEY: "sk-or-v1-test",
-        WARDEN_JUDGE_MODEL: "m/judge",
-      }),
-      fetch: fake.fetch,
-      logger: createLogger(() => {}),
-    }),
-    logger: createLogger(() => {}),
-  });
-  expect(code).toBe(0);
+  await judgeSession(withTeam, team, sessionId);
   const read = await call(served, key, "GET", "/api/findings", { as: MEMBER, teamId: team });
   const finding = FindingsBody.parse(read.body).findings.find(
     (f) => f.asset.kind === "agent_session" && f.asset.ref === sessionId,
   );
   expect(finding).toBeDefined();
   return { team, app: served, sessionId, finding: finding! };
-}
-
-/** An Open Guard Finding from `observation` on `team`, written straight into `findings`. Returns it. */
-async function seedFinding(team: string, observation: Observation): Promise<Finding> {
-  const finding: Finding = {
-    ...observation,
-    id: randomUUID(),
-    team,
-    module: "guard",
-    fingerprint: fingerprint(observation.rule_id, observation.location),
-    status: "open",
-    unconfirmed_fix: null,
-    accepted_reason: null,
-    accepted_until: null,
-    first_seen_scan: "scan-0",
-    last_seen_scan: "scan-0",
-    moved_to: null,
-  };
-  await withTeam(team, (tx) => tx.insertInto("findings").values(toRow(finding)).execute());
-  return finding;
 }
 
 const sessionPath = (id: string) => `/api/guard/findings/${id}/session`;
@@ -231,7 +192,7 @@ describe("GET /api/guard/findings/:id/session", () => {
 
   it("answers 404 in its own words for a Finding on a Repo", async () => {
     const team = await newTeam(withTeam, [[MEMBER, "member"]]);
-    const finding = await seedFinding(team, DEMO_OBSERVATIONS.secret);
+    const finding = await seedFinding(withTeam, team, DEMO_OBSERVATIONS.secret);
 
     const res = await call(app(), key, "GET", sessionPath(finding.id), {
       as: MEMBER,
@@ -244,7 +205,7 @@ describe("GET /api/guard/findings/:id/session", () => {
 
   it("answers 404 in its own words for the demo's session Finding, whose session has no record", async () => {
     const team = await newTeam(withTeam, [[MEMBER, "member"]]);
-    const finding = await seedFinding(team, DEMO_OBSERVATIONS.printed);
+    const finding = await seedFinding(withTeam, team, DEMO_OBSERVATIONS.printed);
     expect(finding.asset).toEqual({ kind: "agent_session", ref: "session-demo-7f3a" });
 
     const res = await call(app(), key, "GET", sessionPath(finding.id), {

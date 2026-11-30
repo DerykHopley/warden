@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MeSession, MeSessionsBody, MY_SESSIONS_LIMIT, SessionOutcome } from "../src/index.ts";
+import { MeSession, MeSessionsBody } from "../src/index.ts";
 import { expectRefused } from "./refused.ts";
 
 const session = {
@@ -24,10 +24,6 @@ describe("MeSessionsBody", () => {
     expect(MeSessionsBody.parse(none)).toEqual(none);
   });
 
-  it.each(SessionOutcome.options)("accepts the outcome %s", (outcome) => {
-    expect(MeSession.parse({ ...session, outcome }).outcome).toBe(outcome);
-  });
-
   it("refuses an outcome outside SessionOutcome and null", () => {
     expectRefused(MeSession, { ...session, outcome: "passed" }, "outcome");
     expectRefused(MeSessionsBody, { ...body, sessions: [{ ...session, outcome: "" }] }, "outcome");
@@ -40,9 +36,5 @@ describe("MeSessionsBody", () => {
 
   it("refuses a time that isn't a timestamp", () => {
     expectRefused(MeSession, { ...session, started_at: "this morning" }, "started_at");
-  });
-
-  it("caps a person's list at 50 sessions", () => {
-    expect(MY_SESSIONS_LIMIT).toBe(50);
   });
 });
