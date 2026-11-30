@@ -22,6 +22,9 @@ export class InstallationLinkedElsewhere extends Error {
 /** One of a Team's Repo Assets: its ref (GitHub's URL for it), GitHub's repo id, its installation and when listed. */
 export type RepoAsset = { ref: string; githubId: number; installationId: number; listedAt: Date };
 
+/** One of a Team's linked installations: its id, and when an Admin last linked it (#413). */
+export type LinkedInstallation = { installationId: number; linkedAt: Date };
+
 export interface RepoAssets {
   /**
    * Records the installation under the Team (a relink by the same Team updates who and when) and replaces that
@@ -37,6 +40,8 @@ export interface RepoAssets {
    * the larger installation id).
    */
   list(team: string): Promise<RepoAsset[]>;
+  /** The Team's linked installations, by id, each with when it was last linked. */
+  installations(team: string): Promise<LinkedInstallation[]>;
   /**
    * The Assets in `assets` that aren't the Team's Repo Assets, in the order given: matched on `ref` exactly, and any
    * Asset not of kind `repo` counts as outside.
@@ -110,6 +115,20 @@ export function createRepoAssets({ withTeam }: { withTeam: WithTeam }): RepoAsse
           .orderBy("installation_id", "desc")
           .execute();
         return rows.map(repoAsset);
+      });
+    },
+
+    installations(team) {
+      return withTeam(team, async (tx) => {
+        const rows = await tx
+          .selectFrom("github_installations")
+          .select(["installation_id", "linked_at"])
+          .orderBy("installation_id")
+          .execute();
+        return rows.map((row) => ({
+          installationId: Number(row.installation_id),
+          linkedAt: row.linked_at,
+        }));
       });
     },
 

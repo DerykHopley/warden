@@ -3,7 +3,12 @@
 // with Guard's routes and the real GitHub client, GitHub faked at `fetch` (spec decision 11), on the suite's shared
 // database, each case with Teams and installation ids of its own.
 import { randomUUID } from "node:crypto";
-import { LinkedInstallationBody, ReposBody, ScanBody } from "@warden/contracts";
+import {
+  LinkedInstallationBody,
+  ReadInstallationsBody,
+  ReposBody,
+  ScanBody,
+} from "@warden/contracts";
 import type { CryptoKey } from "jose";
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
@@ -732,5 +737,48 @@ describe("POST /api/github/installations: the first Scan after a link (story 2)"
     const sorted = names.map((name) => `https://github.com/acme/${name}`).sort();
     expect(body.scan?.assets).toEqual(sorted.slice(0, 100).map((ref) => ({ kind: "repo", ref })));
     expect(await scanCount(team)).toBe(1);
+  });
+});
+
+/** `GET /api/github/installations` as `as`, in `team`. */
+async function installationsOf(app: App, team: string, as: string) {
+  const token = await sessionToken(key, as, 60, activeOrganization(team));
+  const res = await app.request("/api/github/installations", {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  return { status: res.status, body: (await res.json()) as unknown };
+}
+
+describe("GET /api/github/installations: the Team's linked read-only installations (#413)", () => {
+  it("answers a Lead the installation an Admin linked, with its linked_at as stored", async () => {
+    const team = await teamWithLead();
+    const installationId = newInstallation();
+    const { app } = linkApp(fakeGitHub({ installationId }).github);
+    expect((await link(app, team, linkBody(installationId))).status).toBe(201);
+    const row = await withTeam(team, (tx) =>
+      tx
+        .selectFrom("github_installations")
+        .select("linked_at")
+        .where("installation_id", "=", String(installationId))
+        .executeTakeFirstOrThrow(),
+    );
+
+    const res = await installationsOf(app, team, LEAD);
+
+    expect(res.status).toBe(200);
+    expect(ReadInstallationsBody.parse(res.body)).toEqual({
+      installations: [{ installation_id: installationId, linked_at: row.linked_at.toISOString() }],
+    });
+  });
+
+  it("answers { installations: [] } for a Team with none, though another Team has one (story 15)", async () => {
+    const linked = await teamWithLead();
+    const installationId = newInstallation();
+    const { app } = linkApp(fakeGitHub({ installationId }).github);
+    expect((await link(app, linked, linkBody(installationId))).status).toBe(201);
+
+    const res = await installationsOf(app, await teamWithLead(), LEAD);
+
+    expect(res).toEqual({ status: 200, body: { installations: [] } });
   });
 });

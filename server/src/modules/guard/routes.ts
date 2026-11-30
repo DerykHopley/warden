@@ -5,6 +5,7 @@ import {
   MAX_SCAN_ASSETS,
   type Asset,
   type LinkedInstallationBody,
+  type ReadInstallationsBody,
   type RepoAssetBody,
   type ReposBody,
   type ScanBody,
@@ -138,6 +139,16 @@ export function guardRoutes(
         })),
       } satisfies ReposBody);
     });
+
+    // Any person in the Team reads which installations are linked, and when (#413), as the write grant is read.
+    app.get("/api/github/installations", requireRole("member"), async (c) =>
+      c.json({
+        installations: (await repoAssets.installations(c.get("team"))).map((linked) => ({
+          installation_id: linked.installationId,
+          linked_at: linked.linkedAt.toISOString(),
+        })),
+      } satisfies ReadInstallationsBody),
+    );
 
     app.post("/api/github/installations", requireRole("admin"), linkReadApp);
   };
