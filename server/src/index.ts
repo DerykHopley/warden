@@ -120,14 +120,16 @@ const products = createProducts({ withTeam });
 // fails its schema stops start-up with that error, before the server listens. A Control's Verdict reads the Team's
 // Findings, and its Repo Assets and Products handed in here, as Vouch imports neither Guard nor Patch.
 const vouch = createVouchDeps({ withTeam, findings, repoAssets, products });
+// Each person's Role and link, which the app's routes and Guard's own-sessions route read.
+const members = createMembers({
+  withTeam,
+  clerkOrganizations: clerkOrganizations(clerk.organizations),
+  logger,
+});
 const appDeps: AppDeps = {
   logger,
   verifySessionToken: createClerkVerifier(config.clerk),
-  members: createMembers({
-    withTeam,
-    clerkOrganizations: clerkOrganizations(clerk.organizations),
-    logger,
-  }),
+  members,
   findings,
   scans,
   // The Job's own list, so a start names the Rules the Job will run; the server reads no repo, so no RepoReader.
@@ -186,8 +188,9 @@ const appDeps: AppDeps = {
       startJudgeJob: judgeJobStarterFor(config, { logger }),
       logger,
     }),
-    // An Agent session Finding's session record: its pseudonym and times, for the detail card.
-    agentSessionRoutes({ findings, agentSessions }),
+    // An Agent session Finding's session record: its pseudonym and times, for the detail card. A person's own
+    // sessions, through the pseudonym they linked.
+    agentSessionRoutes({ findings, agentSessions, members }),
     patchRoutes({
       products,
       scan: createPatchScan({ findings, logger }),

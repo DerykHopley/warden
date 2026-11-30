@@ -19,6 +19,7 @@ import { judgeSettings } from "../src/config.ts";
 import { createFindings } from "../src/findings/index.ts";
 import { toRow } from "../src/findings/rows.ts";
 import { createLogger } from "../src/log.ts";
+import { createMembers } from "../src/members.ts";
 import { createAgentSessions } from "../src/modules/guard/agent-sessions.ts";
 import { hookEventRoutes } from "../src/modules/guard/hook-event-routes.ts";
 import { createHookSettings, type HookSettings } from "../src/modules/guard/hook-settings.ts";
@@ -31,7 +32,7 @@ import { judge, MOVE_RULES } from "../src/wiring.ts";
 import { createWithTeam, type WithTeam } from "../src/with-team.ts";
 import { poolAs } from "./databases.ts";
 import { fakeOpenRouter, verdict } from "./fake-openrouter.ts";
-import { ADMIN, call, newTeam, testApp, testKey } from "./helpers.ts";
+import { ADMIN, call, newTeam, noClerk, testApp, testKey } from "./helpers.ts";
 
 const MEMBER = "user_member";
 const PSEUDONYM_KEY = Buffer.alloc(32, 7);
@@ -70,6 +71,11 @@ function app() {
       agentSessionRoutes({
         findings: createFindings({ withTeam, moveRules: MOVE_RULES }),
         agentSessions,
+        members: createMembers({
+          withTeam,
+          clerkOrganizations: noClerk,
+          logger: createLogger(() => {}),
+        }),
       }),
     ],
   }).app;
