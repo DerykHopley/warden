@@ -1,5 +1,7 @@
 # Warden collects Agent events through its own hook
 
+Partly superseded by ADR 0010: a Team with a Laptop profile uses Guard Local instead of this hook.
+
 Guard's Judge reads Agent sessions. Warden receives their Agent events itself, through a Claude Code `http` hook
 an admin sets in managed settings, rather than reading them from a Team's Langfuse project as first planned.
 

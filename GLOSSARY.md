@@ -100,7 +100,31 @@ Findings belong to the Product, not to one Repo.
 _Avoid_: app, service
 
 **Device**:
-A developer's laptop, as reported by Guard's laptop script.
+A developer's laptop, as reported by Guard Local. It belongs to one person in one Team, and is either a Company
+device or a Personal device: the developer says which, and an Admin can change it.
+_Avoid_: machine, endpoint
+
+**Company device**:
+A Device the company owns. Guard Local reports every agent installed on it.
+_Avoid_: work laptop, managed device
+
+**Personal device**:
+A Device the developer owns and also uses for the Team's work. Guard Local reports only the agents signed in to an
+allowed org.
+_Avoid_: BYOD, private laptop
+
+**Guard Local**:
+Guard's service on a developer's laptop, for Teams that turn on a Laptop profile. It checks each tool call an agent
+makes before it runs, sends the agent's events to Warden, and tells the developer when something is flagged or
+blocked.
+_Avoid_: daemon, agent, laptop script
+
+**Laptop profile**:
+What a Team's Admin sets for Guard Local on the Devices of the people it's given to: which agents it covers,
+whether it only flags or also blocks, the allowed orgs, its Standing acceptances, where traces go, and whether
+developers get notifications. A Team may have several, such as one for its own staff and a stricter one for
+contractors; each person has exactly one. Off unless the Team turns it on.
+_Avoid_: device policy, config
 
 **Fingerprint**:
 The Rule plus where the problem sits (a file path, a package, a CVE and package), without naming the Asset or a
@@ -138,6 +162,12 @@ is one such reason. An agent may only propose it. A daily job reopens every Acce
 passed, whether or not a Scan sees it. An Accepted Finding a Scan sees again stays Accepted until its expiry. An
 Accepted Finding a Scan no longer sees is Fixed.
 _Avoid_: ignored, waived, suppressed
+
+**Standing acceptance**:
+An Admin's acceptance, set once in a Laptop profile, of one named Rule on one kind of Device, with a reason and a
+review date. Each Finding it covers opens as Accepted, with that Admin as its Actor; when the review date passes,
+they all reopen. Never for agent behaviour the Judge flags.
+_Avoid_: auto-accept, exemption, waiver
 
 **Unconfirmed fix**:
 A Fixed Finding whose Scan also opened a new Finding that may be the same problem moved. Each module says what
