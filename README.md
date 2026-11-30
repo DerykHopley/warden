@@ -43,12 +43,13 @@ You need Node 24, pnpm 10 (`corepack enable pnpm` runs the version `package.json
    ("Setting up Google Cloud"). It's optional: without it the server runs, and only the hook endpoint answers 503.
 
    For the Judge, its OpenRouter key and, optionally, the Langfuse project's two keys it traces with (Langfuse's
-   project settings, API keys; leave both out and no trace is sent):
+   project settings, API keys; leave both out and no trace is sent). These keyring entries are shared with other
+   projects, so skip any that `secret-tool lookup service <name> >/dev/null && echo found` already finds:
 
    ```sh
-   secret-tool store --label "Warden OpenRouter API key" service warden-openrouter-api-key
-   secret-tool store --label "Warden Langfuse public key" service warden-langfuse-public-key
-   secret-tool store --label "Warden Langfuse secret key" service warden-langfuse-secret-key
+   secret-tool store --label "OpenRouter API key" service openrouter
+   secret-tool store --label "Langfuse Cloud public key" service langfuse-cloud-public-key
+   secret-tool store --label "Langfuse Cloud secret key" service langfuse-cloud-secret-key
    ```
 
 2. `direnv allow`: the committed `.envrc` loads the keys from the keyring and points the `PG*` variables at the
@@ -501,11 +502,12 @@ And these, made by hand:
   settings, API keys). Make each in `europe-west1` only, from the keyring so the value is never shown:
 
   ```sh
-  secret-tool lookup service warden-openrouter-api-key | gcloud secrets create warden-openrouter-api-key \
+  secret-tool lookup service openrouter | gcloud secrets create warden-openrouter-api-key \
     --replication-policy=user-managed --locations=europe-west1 --data-file=- --project=<project-id>
   ```
 
-  and the same for the two Langfuse keys. The script grants all three to the Scan Jobs' accounts only
+  and the same for the two Langfuse keys, from the keyring's `langfuse-cloud-public-key` into
+  `warden-langfuse-public-key` and `langfuse-cloud-secret-key` into `warden-langfuse-secret-key`. The script grants all three to the Scan Jobs' accounts only
   (`warden-scan` and `warden-preview-scan`), and prints the `WARDEN_JUDGE_KEYS` variable's line. With that
   repository variable set, each release, rollback and preview pins them on the Scan Jobs as `OPENROUTER_API_KEY`,
   `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY`; unset, as until the three exist, a deploy pins none of them, and a
