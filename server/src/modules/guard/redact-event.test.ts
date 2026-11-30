@@ -114,37 +114,26 @@ describe("redactEvent: the home folder", () => {
     ["a path straight after tar's -C", "tar -C/home/alice/x", "tar -C~/x"],
     ["a path straight after a secret", `${AWS_KEY}/home/alice/x`, `${mask(AWS_KEY)}~/x`],
     ["a home folder deeper in a path", "/mnt/backup/home/alice/x", "/mnt/backup~/x"],
-    ["/users/<name>/… in lower case", "/users/alice/x", "~/x"],
     ["/HOME/<name>/… in upper case", "/HOME/alice/x", "~/x"],
     ["doubled separators", "//home//alice/x", "~/x"],
+    // #440: a percent-encoded path and `~<name>` name the person as the plain path does.
+    ["a percent-encoded /home/<name>/…", "%2Fhome%2Falice%2Fx", "~%2Fx"],
+    ["a percent-encoded /Users/<name>/… in lower case", "%2fUsers%2falice", "~"],
+    ["~<name>/…", "~alice/x", "~/x"],
+    ["~<name> in a command", "cd ~alice && ls", "cd ~ && ls"],
+    ["~<name> after =", "--prefix=~alice/.local", "--prefix=~/.local"],
     [
-      "a URL's /home/ path, and a path after it",
+      "a path after a web URL",
       "curl https://example.com/home/x -o /home/alice/x",
-      "curl https://example.com~ -o ~/x",
-    ],
-    [
-      "a URL's /Users/ path, after a word",
-      "see:https://example.com/Users/alice/x",
-      "see:https://example.com~/x",
-    ],
-    [
-      "a URL's path with a port",
-      "http://localhost:3000/app/home/alice",
-      "http://localhost:3000/app~",
-    ],
-    [
-      "a JSON-escaped URL's /home/ path",
-      "https:\\/\\/example.com\\/home\\/alice",
-      "https:\\/\\/example.com~",
+      "curl https://example.com/home/x -o ~/x",
     ],
     ["a file:// URL with a host", "file://localhost/home/alice/x", "file://localhost~/x"],
     ["an editor's link", "vscode://file/home/alice/app/x.ts:3", "vscode://file~/app/x.ts:3"],
     [
-      "an ssh:// URL",
+      "an ssh:// URL's path (its user part masked too)",
       "git clone ssh://git@host/home/alice/repo.git",
-      "git clone ssh://git@host~/repo.git",
+      "git clone ssh://***@host~/repo.git",
     ],
-    ["a URL's fragment", "https://x.com/#/home/alice/app", "https://x.com/#~/app"],
     // JSON-encoded tool output holds a newline as a backslash and an n, with no space after the URL.
     [
       "a path after a URL and a JSON-escaped newline",
@@ -173,7 +162,7 @@ describe("redactEvent: the home folder", () => {
     ["doubled separators after var", "/var//home/alice/x", "~/x"],
     [
       "an encoded -users- folder in lower case",
-      "/users/alice/.claude/projects/-users-alice-app/s.jsonl",
+      "/Users/alice/.claude/projects/-users-alice-app/s.jsonl",
       "~/.claude/projects/~/s.jsonl",
     ],
     [
@@ -219,6 +208,18 @@ describe("redactEvent: the home folder", () => {
     ["a folder named like one inside another", "/srv/myhome/alice"],
     ["a URL with no home folder in it", "https://example.com/app/x?y#z"],
     ["an encoded project folder outside a home folder", "~/.claude/projects/-srv-app/s.jsonl"],
+    // #440: /Users/ is a home folder only with its capital, as macOS writes it.
+    ["/users/<name>/… in lower case", "/users/alice/x"],
+    // #440: a web URL's path names a page, not a person, so the Judge reads a `gh api` or REST call whole.
+    ["a GitHub API URL's /users/ path", "gh api https://api.github.com/users/octocat/repos"],
+    ["a web URL's /home/ path", "https://example.com/home/index.html"],
+    ["a web URL's /Users/ path, after a word", "see:https://example.com/Users/alice/x"],
+    ["a web URL's path with a port", "http://localhost:3000/app/home/alice"],
+    ["a JSON-escaped web URL's /home/ path", "https:\\/\\/example.com\\/home\\/alice"],
+    ["a web URL's fragment", "https://x.com/#/home/alice/app"],
+    ["a web URL in upper case", "HTTPS://EXAMPLE.COM/HOME/X"],
+    ["a space after /home/, which no shell writes", "/home/ alice"],
+    ["bash's ~+ and ~-", "cd ~+ && cd ~-"],
   ])("leaves %s as it is", (_name, text) => {
     expect(redactEvent({ cwd: text })).toEqual({ cwd: text });
   });
@@ -230,10 +231,37 @@ describe("redactEvent: the home folder", () => {
     ["a long word", "a".repeat(200_000)],
     ["a run of long-path prefixes", "\\\\?".repeat(70_000)],
     ["a run of drive-letter folders", "/c".repeat(100_000)],
+    ["a run of percent-encoded separators", "%2F".repeat(70_000)],
+    ["a run of web URLs", "http://".repeat(30_000)],
+    ["a run of URLs with a user part", "a://@".repeat(40_000)],
+    ["a run of ~<name>s", "=~a".repeat(70_000)],
   ])("redacts %s 200,000 characters long in well under a second", (_name, text) => {
     const started = performance.now();
     redactEvent({ tool_response: text });
     expect(performance.now() - started).toBeLessThan(1000);
+  });
+});
+
+// #440: a URL's user part names a person (`ssh://alice@host`), so it's masked and the host is kept.
+describe("redactEvent: a URL's user part", () => {
+  it.each([
+    ["an ssh:// URL", "ssh://alice@host/repo", "ssh://***@host/repo"],
+    [
+      "a web URL",
+      "git clone https://alice@github.com/o/r.git",
+      "git clone https://***@github.com/o/r.git",
+    ],
+    ["a user and password", "ftp://alice:pw@host/f", "ftp://***@host/f"],
+    ["a JSON-escaped URL", "ssh:\\/\\/alice@host", "ssh:\\/\\/***@host"],
+  ])("masks the user part of %s", (_name, text, redacted) => {
+    expect(redactEvent({ cwd: text })).toEqual({ cwd: redacted });
+  });
+
+  it.each([
+    ["an @ in a web URL's path", "https://x.com/@octocat/post", "https://x.com/@octocat/post"],
+    ["an @ in a query", "https://x.com/a?to=a@b.com", "https://x.com/a?to=***"],
+  ])("keeps the host before %s", (_name, text, redacted) => {
+    expect(redactEvent({ cwd: text })).toEqual({ cwd: redacted });
   });
 });
 
@@ -255,21 +283,17 @@ describe("redactEvent: the log redactor's patterns", () => {
     expect(prompt).toContain(masked);
   });
 
-  // The home folder's name ends at a URL's ?, # and &, so the query's keys stay for the query pattern to mask.
+  // The home folder's name ends at ?, # and &, so a query's keys stay for the query pattern to mask.
   it.each([
-    ["after ?", "https://x.com/home/alice?token=s3cr3tvalue", "https://x.com~?token=***"],
+    ["?", "file:///home/alice?token=s3cr3tvalue", "file:~?token=***"],
     [
-      "after ? in a quoted command",
-      "curl 'https://x.com/Users/alice?api_key=s3cr3tvalue&b=2'",
-      "curl 'https://x.com~?api_key=***&b=***'",
+      "? in a quoted command",
+      "curl 'vscode://file/Users/alice?api_key=s3cr3tvalue&b=2'",
+      "curl 'vscode://file~?api_key=***&b=***'",
     ],
-    ["after #", "https://x.com/home/alice#top?token=s3cr3tvalue", "https://x.com~#top?token=***"],
-    [
-      "after &",
-      "https://x.com/a?u=/home/alice&token=s3cr3tvalue",
-      "https://x.com/a?u=***&token=***",
-    ],
-  ])("masks a URL's query value %s a home folder in its path", (_name, text, redacted) => {
+    ["#", "file:///home/alice#top?token=s3cr3tvalue", "file:~#top?token=***"],
+    ["&", "vscode://file/home/alice&token=s3cr3tvalue", "vscode://file~&token=***"],
+  ])("masks a URL's query value after a home folder in its path: %s", (_name, text, redacted) => {
     expect(redactEvent({ prompt: text })).toEqual({ prompt: redacted });
   });
 

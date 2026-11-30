@@ -234,19 +234,23 @@ Every other field is dropped. The bounds at Details and Content (#184):
 **Redaction on arrival (built, #184).** What the tier keeps is redacted before it's stored, at every tier: every
 string value and every object key, at any depth, in this order.
 
-1. **The home folder becomes `~`:** `/home/<name>`, `/var/home/<name>`, `/Users/<name>` (also after git-bash's `/c`
-   at a path's start, or WSL's `/mnt/c`) and `<drive>:\Users\<name>` (also after a long path's `\\?\`), in any case (macOS ignores it),
-   with `/`, `\`, doubled or JSON-escaped separators, wherever the path is in the string: a command, straight after a
-   flag (`-I/home/<name>`), deeper in another path, inside or after any URL (`file://`, `vscode://`, `ssh://`, and a
-   web URL's own path, `https://example.com/home/x`, too). `<name>` runs to the next separator, whitespace, quote,
-   shell operator or a URL's `?`, `#`, `&` or `=`, so a query after it is still masked. Claude Code's encoded project folder after `.claude/projects/` that starts with an encoded home
-   folder (`-home-`, `-var-home-`, `-Users-`, `C--Users-`, in any case) becomes `~` whole. The developer's name
-   elsewhere (a shell prompt, `whoami` output) isn't masked.
+1. **The home folder becomes `~`:** `/home/<name>` and `/var/home/<name>` in any case, `/Users/<name>` with its
+   capital, as macOS writes it (each also after git-bash's `/c` at a path's start, or WSL's `/mnt/c`),
+   `<drive>:\Users\<name>` in any case (also after a long path's `\\?\`), and `~<name>` where a path starts, with
+   `/`, `\`, doubled, JSON-escaped or percent-encoded (`%2F`) separators, wherever the path is in the string: a
+   command, straight after a flag (`-I/home/<name>`), deeper in another path, after a URL, or inside a `file://`,
+   `vscode://` or `ssh://` URL's path. A web URL (`http://`, `https://`) is kept whole, path, query and fragment, as
+   its path names a page, not a person (`https://api.github.com/users/octocat/repos`, #440). `<name>` runs to the
+   next separator, whitespace, quote, shell operator or a URL's `?`, `#`, `&` or `=`, so a query after it is still
+   masked. Claude Code's encoded project folder after `.claude/projects/` that starts with an encoded home folder
+   (`-home-`, `-var-home-`, `-Users-`, `C--Users-`, in any case) becomes `~` whole. The developer's name elsewhere (a
+   shell prompt, `whoami` output) isn't masked.
 2. **Guard's nine secret types** (`maskSecrets`, over the patterns the secret Rules use) become their mask: the
    first 4 characters, then 8 `*`. Placeholders are left as they are. A private key is masked from its `BEGIN` line
    through its matching `END` line, or to the string's end.
-3. **The log redactor's patterns:** Bearer tokens, JWTs, `sk_test_` keys, a Postgres URL's password and URL query
-   values.
+3. **The log redactor's patterns:** Bearer tokens, JWTs (after an underscore too, #440), `sk_test_` keys, a Postgres
+   URL's password and URL query values.
+4. **A URL's user part** (`ssh://alice@host`), with its password if it has one, becomes `***`; the host stays (#440).
 
 Two keys of one object that redact to the same text are both kept, the later one numbered (`~/a`, `~/a (2)`), so no
 value is lost.
