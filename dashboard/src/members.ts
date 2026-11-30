@@ -1,6 +1,12 @@
-// The Team's people as Warden stores them, and an Admin giving one of them a Role.
-import { MembersBody, TeamMember, type Role } from "@warden/contracts";
-import { callWarden, parsed, type GetToken, type Refused } from "./api.ts";
+// The Team's people as Warden stores them, an Admin giving one of them a Role, and an Admin inviting someone.
+import {
+  InvitationBody,
+  MembersBody,
+  TeamMember,
+  type InviteBody,
+  type Role,
+} from "@warden/contracts";
+import { callWarden, parsed, serverError, type GetToken, type Refused } from "./api.ts";
 
 export type MembersResult =
   | { kind: "members"; members: TeamMember[] }
@@ -47,4 +53,33 @@ export async function changeMemberRole(
   if (res.status === 404) return { kind: "no-such-member" };
   const member = await parsed(res, TeamMember);
   return member === undefined ? { kind: "not-answering" } : { kind: "changed", member };
+}
+
+export type InvitationResult =
+  /** 201: Clerk sent the invitation. */
+  | { kind: "invited"; invitation: InvitationBody }
+  /** 400: the server refused the body, in its words when it gave them. */
+  | { kind: "refused"; error: string | null }
+  /** 403: the person asking isn't an Admin (any more). */
+  | { kind: "not-admin" }
+  /** 409: the address is already invited, or already in the Team. */
+  | { kind: "already" }
+  /** 502: Clerk refused or didn't answer, so no invitation was sent. */
+  | { kind: "clerk-unreachable" }
+  /** 429 (`callWarden` reads every 429 alike): the Team's invitations an hour; seconds to wait, when the server said. */
+  | Refused;
+
+/** `POST /api/team/invitations`: invites `invite.emailAddress` into the session's Team with `invite.role`. */
+export async function sendInvitation(
+  getToken: GetToken,
+  invite: InviteBody,
+): Promise<InvitationResult> {
+  const res = await callWarden(getToken, "/api/team/invitations", { method: "POST", body: invite });
+  if (!(res instanceof Response)) return res;
+  if (res.status === 400) return { kind: "refused", error: await serverError(res) };
+  if (res.status === 403) return { kind: "not-admin" };
+  if (res.status === 409) return { kind: "already" };
+  if (res.status === 502) return { kind: "clerk-unreachable" };
+  const invitation = await parsed(res, InvitationBody);
+  return invitation === undefined ? { kind: "not-answering" } : { kind: "invited", invitation };
 }

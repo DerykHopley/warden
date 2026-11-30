@@ -47,6 +47,8 @@ export type Routes = {
   deleteProduct?: (id: string) => Answer;
   /** PUT /api/team/members/:userId/role, with the user id and the parsed body. */
   changeRole?: (userId: string, body: unknown) => Answer;
+  /** POST /api/team/invitations, with the parsed body. */
+  invite?: (body: unknown) => Answer;
   /**
    * POST /api/findings/:id/<action> (accept, false-positive, confirm-fix, mark-moved, reopen, proposals), with the
    * Finding id, the action and the parsed body.
@@ -140,6 +142,9 @@ export function serve(routes: Routes) {
     const change = /^\/api\/team\/members\/([^/]+)\/role$/.exec(url);
     if (change && method === "PUT" && routes.changeRole) {
       return routes.changeRole(decodeURIComponent(change[1] ?? ""), JSON.parse(String(init?.body)));
+    }
+    if (url === "/api/team/invitations" && method === "POST" && routes.invite) {
+      return routes.invite(sentBody(init));
     }
     const onFinding = /^\/api\/findings\/([^/]+)\/([a-z-]+)$/.exec(url);
     if (onFinding && method === "POST" && routes.findingAction) {

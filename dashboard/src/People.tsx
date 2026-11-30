@@ -1,10 +1,16 @@
-// The People page: everyone in the Team who has opened Warden, with their Role. An Admin gives Roles here.
+// The People page: everyone in the Team who has opened Warden, with their Role. An Admin gives Roles and invites
+// people here.
 import { Role, type TeamMember } from "@warden/contracts";
-import { useCallback, useState } from "react";
-import { NOT_ANSWERING, tryAgainIn } from "./api.ts";
+import { useCallback, useRef, useState, type FormEvent } from "react";
+import { NOT_ANSWERING, sentence, tryAgainIn } from "./api.ts";
 import type { PageProps } from "./App.tsx";
 import { dayWords } from "./date-words.ts";
-import { changeMemberRole, fetchMembers, type MembersResult } from "./members.ts";
+import {
+  changeMemberRole,
+  fetchMembers,
+  sendInvitation,
+  type MembersResult,
+} from "./members.ts";
 import { personName, useClerkUsers, type ClerkUser } from "./person-name.ts";
 import { ROLE_WORDS } from "./roles.ts";
 import { CallRefused, TeamRefused, useWardenCall } from "./warden-call.tsx";
@@ -74,6 +80,9 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
   return (
     <>
       <h1>People</h1>
+      {me.role === "admin" && (
+        <InviteForm getToken={getToken} onSessionEnded={onSessionEnded} refreshMe={refreshMe} />
+      )}
       {notice !== null && (
         <p className="notice" role="alert">
           {notice}
@@ -111,6 +120,116 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
     </>
   );
 }
+
+/** What the invite form's last Send left: who was invited, or why no invitation was sent. */
+type InviteLine = { kind: "sent"; words: string } | { kind: "refused"; words: string };
+
+/**
+ * An Admin invites someone into the Team with a Role (spec #561, story 1). The browser's own email check runs first
+ * (no `noValidate`), so a malformed address is never sent.
+ */
+function InviteForm(props: Pick<PageProps, "getToken" | "onSessionEnded" | "refreshMe">) {
+  const [email, setEmail] = useState("");
+  const [role, setRole] = useState<Role>("member");
+  const [busy, setBusy] = useState(false);
+  const [line, setLine] = useState<InviteLine | null>(null);
+  // State lags a render behind a quick second press; the ref doesn't, so that press sends nothing.
+  const sending = useRef(false);
+
+  async function send(event: FormEvent) {
+    event.preventDefault();
+    if (sending.current) return;
+    sending.current = true;
+    setBusy(true);
+    setLine(null);
+    const sent = email.trim();
+    const result = await sendInvitation(props.getToken, { emailAddress: sent, role });
+    sending.current = false;
+    setBusy(false);
+    switch (result.kind) {
+      case "invited":
+        setEmail("");
+        setRole("member");
+        setLine({ kind: "sent", words: `Invitation sent to ${result.invitation.emailAddress}.` });
+        return;
+      case "session-ended":
+        props.onSessionEnded();
+        return;
+      case "too-many-attempts":
+        setLine({ kind: "refused", words: tryAgainIn(result.retryAfter, "invitations") });
+        return;
+      case "refused":
+        setLine({ kind: "refused", words: result.error === null ? REFUSED : sentence(result.error) });
+        return;
+      case "already":
+        setLine({ kind: "refused", words: `${sent} is already invited or in the Team.` });
+        return;
+      case "not-admin":
+        setLine({ kind: "refused", words: INVITE_MESSAGES["not-admin"] });
+        props.refreshMe();
+        return;
+      default:
+        setLine({ kind: "refused", words: INVITE_MESSAGES[result.kind] });
+    }
+  }
+
+  return (
+    <>
+      <form className="invite-form" aria-label="Invite someone" onSubmit={(e) => void send(e)}>
+        <label className="field invite-email">
+          <span className="field-label">Email address</span>
+          <input
+            type="email"
+            required
+            autoComplete="off"
+            value={email}
+            onChange={(event) => setEmail(event.target.value)}
+          />
+        </label>
+        <label className="field">
+          <span className="field-label">Role</span>
+          <select value={role} onChange={(event) => setRole(Role.parse(event.target.value))}>
+            {Role.options.map((option) => (
+              <option key={option} value={option}>
+                {ROLE_WORDS[option]}
+              </option>
+            ))}
+          </select>
+        </label>
+        <div className="form-actions">
+          {/* Busy, not disabled: a disabled button drops focus, and a screen reader loses its place. */}
+          <button
+            type="submit"
+            className="primary"
+            aria-busy={busy || undefined}
+            aria-disabled={busy || undefined}
+          >
+            Send
+          </button>
+        </div>
+      </form>
+      {line?.kind === "sent" && (
+        <p className="row-message invite-line" role="status">
+          {line.words}
+        </p>
+      )}
+      {line?.kind === "refused" && (
+        <p className="row-message invite-line" role="alert">
+          {line.words}
+        </p>
+      )}
+    </>
+  );
+}
+
+// A 400 with no words of the server's own.
+const REFUSED = "Warden refused this invitation.";
+
+const INVITE_MESSAGES = {
+  "not-admin": "Only an Admin invites people.",
+  "clerk-unreachable": "Clerk couldn't be reached, so no invitation was sent. Try again.",
+  "not-answering": NOT_ANSWERING,
+} as const;
 
 function PersonRow(props: {
   member: TeamMember;
