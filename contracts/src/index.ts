@@ -65,6 +65,21 @@ export type MembersBody = z.infer<typeof MembersBody>;
 export const RoleChangeBody = z.object({ role: Role });
 export type RoleChangeBody = z.infer<typeof RoleChangeBody>;
 
+/**
+ * `POST /api/team/invitations`' body: who to invite, by email, and the Role they join with. The Team is always the
+ * signed-in Admin's; a body naming another is never read.
+ */
+export const InviteBody = z.object({ emailAddress: z.email(), role: Role });
+export type InviteBody = z.infer<typeof InviteBody>;
+
+/** `POST /api/team/invitations`' answer: the invitation Clerk sent, by its Clerk id. */
+export const InvitationBody = z.object({
+  id: z.string().min(1),
+  emailAddress: z.string().min(1),
+  role: Role,
+});
+export type InvitationBody = z.infer<typeof InvitationBody>;
+
 export * from "./decisions.ts";
 export * from "./findings-view.ts";
 export * from "./scans.ts";

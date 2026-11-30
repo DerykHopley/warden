@@ -15,7 +15,14 @@ import {
 } from "../src/members.ts";
 import { createWithTeam, type WithTeam } from "../src/with-team.ts";
 import { poolAs } from "./databases.ts";
-import { activeOrganization, seedTeam, sessionToken, testApp, testKey } from "./helpers.ts";
+import {
+  activeOrganization,
+  noClerk,
+  seedTeam,
+  sessionToken,
+  testApp,
+  testKey,
+} from "./helpers.ts";
 
 let key: CryptoKey;
 let publicPem: string;
@@ -60,6 +67,7 @@ function fakeClerk(
 ) {
   const calls: MembershipRoleChange[] = [];
   const clerk: ClerkOrganizations = {
+    ...noClerk,
     setMembershipRole: async (change) => {
       calls.push(change);
       return (await then(change)) ?? "set";

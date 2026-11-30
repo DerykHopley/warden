@@ -403,7 +403,8 @@ export default async function globalSetup() {
         server = await startServer({
           ...db,
           PORT: String(port),
-          // Never used: the stand-in's tokens are checked with CLERK_JWT_KEY, and no test changes an Admin's Role.
+          // Never sent: the stand-in's tokens are checked with CLERK_JWT_KEY, and the Backend API calls a first visit
+          // makes answer from the Clerk stand-in (`fake-clerk-preload.ts`).
           CLERK_SECRET_KEY: "sk_test_unused_by_the_browser_tests",
           CLERK_JWT_KEY: jwtKey,
           VITE_CLERK_PUBLISHABLE_KEY: `pk_test_${Buffer.from(`${FRONTEND_API_HOST}$`).toString("base64")}`,
@@ -423,6 +424,7 @@ export default async function globalSetup() {
           // lets the server run at once.
           NODE_OPTIONS: [
             preload("e2e/fake-github-preload.ts"),
+            preload("e2e/fake-clerk-preload.ts"),
             preload("e2e/scan-job-start-delay.ts"),
           ].join(" "),
         });

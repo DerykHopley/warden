@@ -5,6 +5,7 @@ import { Hono, type Context, type MiddlewareHandler } from "hono";
 import {
   AcceptBody,
   atLeast,
+  InviteBody,
   MarkMovedBody,
   ProposeBody,
   ReasonBody,
@@ -40,7 +41,12 @@ import {
 } from "./findings/index.ts";
 import { auditReadyOfAnswer, standardFacts, teamLevel } from "./level.ts";
 import type { Logger } from "./log.ts";
-import type { Members, RoleChanged, TeamMemberRow } from "./members.ts";
+import {
+  INVITATIONS_PER_HOUR,
+  type Members,
+  type RoleChanged,
+  type TeamMemberRow,
+} from "./members.ts";
 import { idParam, pathId } from "./path-id.ts";
 import { refusedBody } from "./refused-body.ts";
 import {
@@ -83,6 +89,8 @@ export type AppDeps = {
   checkHealth: () => Promise<HealthBody>;
   /** Clerk's Frontend API host, which the CSP allows. */
   frontendApiHost: string;
+  /** Config's Clerk authorized parties: an invitation's link leads back to the inviting origin only when it's one. */
+  authorizedParties: string[];
   /** The built dashboard's folder; without one (in development, where Vite serves it) only the API answers. */
   dashboardDir: string | undefined;
 };
@@ -131,6 +139,23 @@ const ROLE_TOO_LOW = "Your Role can't do this";
 
 function memberBody(member: TeamMemberRow): TeamMember {
   return { userId: member.userId, role: member.role, joinedAt: member.joinedAt.toISOString() };
+}
+
+/**
+ * The request's Origin, as a URL's origin, when it's the origin of one of `parties` (compared as origins, so a party
+ * configured with a trailing slash still counts); otherwise undefined.
+ */
+function authorizedOrigin(origin: string | undefined, parties: string[]): string | undefined {
+  const asked = originOf(origin);
+  if (asked === undefined) return undefined;
+  return parties.some((party) => originOf(party) === asked) ? asked : undefined;
+}
+
+/** `url`'s origin, or undefined for something that isn't a URL with one (`null` included). */
+function originOf(url: string | undefined): string | undefined {
+  if (url === undefined || !URL.canParse(url)) return undefined;
+  const { origin } = new URL(url);
+  return origin === "null" ? undefined : origin;
 }
 
 export function createApp(deps: AppDeps, mount?: MountRoutes): Hono<AppEnv> {
@@ -210,6 +235,10 @@ export function createApp(deps: AppDeps, mount?: MountRoutes): Hono<AppEnv> {
       clerkRole: session.team.clerkRole,
     });
     if (opened.kind === "team_not_created") return c.json({ error: TEAM_NOT_CREATED }, 409);
+    // A first visit reads the Role an invitation carried from Clerk; without it, nothing was written.
+    if (opened.kind === "clerk_unreachable") {
+      return c.json({ error: "Clerk couldn't be reached; try again" }, 503);
+    }
     return { session, team: session.team.id, role: opened.role };
   }
 
@@ -290,6 +319,41 @@ export function createApp(deps: AppDeps, mount?: MountRoutes): Hono<AppEnv> {
           error: result.error,
         });
         return c.json({ error: "Clerk didn't take the change; nothing changed" }, 502);
+    }
+  });
+
+  // An Admin invites a person by email with a Role (story 1), always into the session's Team. Clerk sends the email and
+  // holds the address; Warden stores none. The invited Role rides in the invitation's metadata until their first visit.
+  app.post("/api/team/invitations", requireRole("admin"), async (c) => {
+    const parsed = InviteBody.safeParse(await c.req.json().catch(() => undefined));
+    if (!parsed.success) return c.json({ error: refusedBody(parsed.error) }, 400);
+
+    const team = c.get("team");
+    const redirectUrl = authorizedOrigin(c.req.header("Origin"), deps.authorizedParties);
+    const result = await deps.members.invite({
+      team,
+      emailAddress: parsed.data.emailAddress,
+      role: parsed.data.role,
+      actorId: c.get("session").userId,
+      ...(redirectUrl === undefined ? {} : { redirectUrl }),
+    });
+    switch (result.kind) {
+      case "invited":
+        return c.json(result.invitation, 201);
+      case "rate_limited":
+        c.header("Retry-After", String(result.retryAfterSeconds));
+        return c.json(
+          { error: `A Team sends at most ${INVITATIONS_PER_HOUR} invitations an hour` },
+          429,
+        );
+      case "already":
+        return c.json({ error: "That address is already invited, or already in the Team" }, 409);
+      case "not_admin":
+        return c.json({ error: ROLE_TOO_LOW }, 403);
+      case "clerk_refused":
+        // The address isn't logged: Clerk holds it, and the log needn't.
+        logger.error("Clerk didn't send an invitation", { team, error: result.error });
+        return c.json({ error: "Clerk didn't send the invitation" }, 502);
     }
   });
 
