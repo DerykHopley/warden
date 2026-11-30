@@ -408,7 +408,12 @@ export async function seedPatchFinding(
 
 /** Members and Findings for a test that never reaches the database: any call fails it. */
 const noDatabase = () => Promise.reject(new Error("this test app has no database: pass withTeam"));
-const noMembers: Members = { open: noDatabase, list: noDatabase, changeRole: noDatabase };
+const noMembers: Members = {
+  open: noDatabase,
+  list: noDatabase,
+  changeRole: noDatabase,
+  invite: noDatabase,
+};
 const noFindings: Findings = {
   reconcile: noDatabase,
   report: noDatabase,
@@ -474,10 +479,19 @@ export function vouchWiring(withTeam: WithTeam): { routes: MountRoutes; audit: A
   return { routes: vouchRoutes(vouch), audit: createAuditReads(vouch) };
 }
 
-/** A Clerk seam for a test that doesn't look at Clerk: every call is refused (a Role change answers 502; a join logs it). */
-const noClerk: ClerkOrganizations = {
-  setMembershipRole: () =>
-    Promise.reject(new Error("this test app has no Clerk: pass clerkOrganizations")),
+const clerkRefuses = () =>
+  Promise.reject(new Error("this test app has no Clerk: pass clerkOrganizations"));
+
+/**
+ * A Clerk seam for a test that doesn't look at Clerk: nobody joining was invited with a Role (so a first visit joins
+ * as a Member), and every other call is refused (a Role change or an invitation answers 502; a join's org:member reset
+ * logs it). A test's fake spreads it and replaces the calls it looks at.
+ */
+export const noClerk: ClerkOrganizations = {
+  setMembershipRole: clerkRefuses,
+  invite: clerkRefuses,
+  invitationsSince: clerkRefuses,
+  invitedRole: async () => null,
 };
 
 /**
@@ -546,6 +560,7 @@ export function testApp(options: {
       behindCloudRun: true,
       checkHealth: options.checkHealth ?? (async () => healthy),
       frontendApiHost: FRONTEND_API_HOST,
+      authorizedParties: [DASHBOARD_ORIGIN],
       dashboardDir: dashboardDir(),
     },
     options.mount,

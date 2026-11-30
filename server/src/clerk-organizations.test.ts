@@ -1,24 +1,46 @@
 import { ClerkAPIResponseError } from "@clerk/backend/errors";
 import { describe, expect, it } from "vitest";
-import { clerkOrganizations } from "./clerk-organizations.ts";
+import { clerkOrganizations, type OrganizationApi } from "./clerk-organizations.ts";
+import type { InvitationRequest } from "./members.ts";
 
 const change = { organizationId: "org_1", userId: "user_1", role: "org:member" } as const;
 
-const failingWith = (status: number) => ({
-  updateOrganizationMembership: async () => {
-    throw new ClerkAPIResponseError("Clerk refused", { data: [], status });
-  },
-});
+const refusal = (status: number, code = "some_error") =>
+  new ClerkAPIResponseError("Clerk refused", {
+    data: [{ code, message: "refused", long_message: "Clerk refused" }],
+    status,
+  });
+
+/** An `OrganizationApi` whose every call fails the test, with `calls` standing in for the ones a case makes. */
+function api(calls: Partial<OrganizationApi>): OrganizationApi {
+  const unexpected = () => Promise.reject(new Error("a call this case doesn't expect"));
+  return {
+    updateOrganizationMembership: unexpected,
+    createOrganizationInvitation: unexpected,
+    getOrganizationInvitationList: unexpected,
+    getOrganizationMembershipList: unexpected,
+    ...calls,
+  };
+}
+
+const failingWith = (status: number) =>
+  api({
+    updateOrganizationMembership: async () => {
+      throw refusal(status);
+    },
+  });
 
 describe("clerkOrganizations", () => {
   it("passes the change to Clerk's updateOrganizationMembership and answers set", async () => {
     const sent: unknown[] = [];
-    const seam = clerkOrganizations({
-      updateOrganizationMembership: async (params) => {
-        sent.push(params);
-        return {};
-      },
-    });
+    const seam = clerkOrganizations(
+      api({
+        updateOrganizationMembership: async (params) => {
+          sent.push(params);
+          return {};
+        },
+      }),
+    );
 
     expect(await seam.setMembershipRole(change)).toBe("set");
     expect(sent).toEqual([change]);
@@ -34,5 +56,145 @@ describe("clerkOrganizations", () => {
     await expect(clerkOrganizations(failingWith(status)).setMembershipRole(change)).rejects.toThrow(
       ClerkAPIResponseError,
     );
+  });
+});
+
+describe("clerkOrganizations' invite", () => {
+  const request: InvitationRequest = {
+    organizationId: "org_1",
+    emailAddress: "new@acme.test",
+    role: "org:member",
+    inviterUserId: "user_admin",
+    publicMetadata: { wardenRole: "lead", invitedBy: "user_admin" },
+    redirectUrl: "https://warden.example",
+  };
+
+  it("passes the invitation, publicMetadata included, to createOrganizationInvitation and answers its id", async () => {
+    const sent: unknown[] = [];
+    const seam = clerkOrganizations(
+      api({
+        createOrganizationInvitation: async (params) => {
+          sent.push(params);
+          return { id: "orginv_1" };
+        },
+      }),
+    );
+
+    expect(await seam.invite(request)).toEqual({ kind: "invited", id: "orginv_1" });
+    expect(sent).toEqual([request]);
+  });
+
+  it.each(["organization_invitation_not_unique", "already_a_member_in_organization"])(
+    "answers already when Clerk refuses with %s",
+    async (code) => {
+      const seam = clerkOrganizations(
+        api({
+          createOrganizationInvitation: async () => {
+            throw refusal(400, code);
+          },
+        }),
+      );
+
+      expect(await seam.invite(request)).toEqual({ kind: "already" });
+    },
+  );
+
+  it("throws any other refusal", async () => {
+    const seam = clerkOrganizations(
+      api({
+        createOrganizationInvitation: async () => {
+          throw refusal(429, "organization_invitation_rate_limit_exceeded");
+        },
+      }),
+    );
+
+    await expect(seam.invite(request)).rejects.toThrow(ClerkAPIResponseError);
+  });
+});
+
+describe("clerkOrganizations' invitationsSince", () => {
+  const since = new Date("2026-11-30T12:00:00Z");
+  const at = (iso: string) => ({ createdAt: Date.parse(iso) });
+
+  it("asks for every status, and answers when each invitation since then was made, newest first as Clerk lists them", async () => {
+    const asked: unknown[] = [];
+    const seam = clerkOrganizations(
+      api({
+        getOrganizationInvitationList: async (params) => {
+          asked.push(params);
+          return {
+            data: [
+              at("2026-11-30T12:40:00Z"),
+              at("2026-11-30T12:00:00Z"),
+              at("2026-11-30T11:59:59Z"),
+            ],
+            totalCount: 3,
+          };
+        },
+      }),
+    );
+
+    expect(await seam.invitationsSince("org_1", since)).toEqual([
+      new Date("2026-11-30T12:40:00Z"),
+      new Date("2026-11-30T12:00:00Z"),
+    ]);
+    expect(asked).toEqual([{ organizationId: "org_1", limit: 100, offset: 0 }]);
+  });
+
+  it("reads the next page while a full page is all since then, and stops at the first older one", async () => {
+    const offsets: number[] = [];
+    const seam = clerkOrganizations(
+      api({
+        getOrganizationInvitationList: async ({ offset = 0 }) => {
+          offsets.push(offset);
+          const data =
+            offset === 0
+              ? Array.from({ length: 100 }, () => at("2026-11-30T12:30:00Z"))
+              : [at("2026-11-30T12:10:00Z"), at("2026-11-30T11:00:00Z")];
+          return { data, totalCount: 102 };
+        },
+      }),
+    );
+
+    expect(await seam.invitationsSince("org_1", since)).toHaveLength(101);
+    expect(offsets).toEqual([0, 100]);
+  });
+});
+
+describe("clerkOrganizations' invitedRole", () => {
+  it("asks for that person's membership in that Organization only, and answers its publicMetadata", async () => {
+    const asked: unknown[] = [];
+    const metadata = { wardenRole: "lead", invitedBy: "user_admin" };
+    const seam = clerkOrganizations(
+      api({
+        getOrganizationMembershipList: async (params) => {
+          asked.push(params);
+          return { data: [{ publicMetadata: metadata }], totalCount: 1 };
+        },
+      }),
+    );
+
+    expect(await seam.invitedRole("org_b", "user_1")).toEqual(metadata);
+    expect(asked).toEqual([{ organizationId: "org_b", userId: ["user_1"] }]);
+  });
+
+  it("answers null when Clerk has no such membership", async () => {
+    const seam = clerkOrganizations(
+      api({ getOrganizationMembershipList: async () => ({ data: [], totalCount: 0 }) }),
+    );
+
+    expect(await seam.invitedRole("org_b", "user_1")).toBeNull();
+  });
+
+  it("throws when Clerk refuses", async () => {
+    const seam = clerkOrganizations(
+      api({
+        getOrganizationMembershipList: async () => {
+          throw refusal(500);
+        },
+      }),
+    );
+
+    await expect(seam.invitedRole("org_b", "user_1")).rejects.toThrow(ClerkAPIResponseError);
   });
 });
