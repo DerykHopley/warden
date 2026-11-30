@@ -14,7 +14,7 @@ import {
   type ScanBody,
   type TeamCatalogue,
 } from "@warden/contracts";
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { NOT_ANSWERING, TEAM_NOT_OPENED, tryAgainIn } from "./api.ts";
 import type { PageProps } from "./App.tsx";
 import { calendarDayWords, dayAndTimeWords } from "./date-words.ts";
@@ -79,9 +79,7 @@ const ASKING_FOR_AN_ADMIN: readonly AskingSection[] = [
 /** Setup's anchor for the Agent hook section. */
 const HOOK_ANCHOR = "setup-hook";
 const NOT_A_LEAD = "Only a Lead or an Admin starts a Scan.";
-/** The write app's Setup URL's path, `WriteAppSetupPage`'s route. */
-const WRITE_SETUP_PATH = "/setup/github/write";
-/** The Connect page's button, which the write app's how-to names too. */
+/** The Connect page's button, which each app's how-to names too. */
 const SIGN_IN = "Sign in with GitHub";
 const CANT_START =
   "This browser couldn't start the GitHub sign-in. Allow this site to store data for this tab, and open Warden over https.";
@@ -163,7 +161,12 @@ export function SetupPage(props: PageProps) {
       <h1>Setup</h1>
       <section className="setup-section" aria-labelledby="setup-github">
         <h2 id="setup-github">GitHub</h2>
-        <AppSection {...sectionProps} refreshMe={roleChanged} words={READ_WORDS} />
+        <AppSection
+          {...sectionProps}
+          refreshMe={roleChanged}
+          words={READ_WORDS}
+          HowTo={ReadAppHowTo}
+        />
       </section>
       <section className="setup-section" aria-labelledby="setup-write">
         <h2 id="setup-write">Grant write access</h2>
@@ -257,92 +260,187 @@ function InstallLink({ HowTo, onAnswered, ...props }: AppSectionProps) {
 }
 
 /**
- * The write app's how-to (#224, story 16): register it on GitHub, give Warden its keys, then install and link it. It
- * starts open on a Warden with no write app, closed otherwise, and stays as the person leaves it until they leave the
- * page. Its URLs are this page's own origin, so a preview's how-to names the preview's.
+ * An app's how-to disclosure: its three numbered steps under `summary`. It starts open on a Warden with no settings
+ * for the app, closed otherwise, and stays as the person leaves it until they leave the page.
  */
-function WriteAppHowTo({ notSetUp }: { notSetUp: boolean }) {
+function HowToSteps({
+  summary,
+  notSetUp,
+  children,
+}: {
+  summary: string;
+  notSetUp: boolean;
+  children: ReactNode;
+}) {
   // null until the person (or the 503 opening it) toggles it; the browser's own toggle is read back, so find-in-page
   // opening it is kept too.
   const [open, setOpen] = useState<boolean | null>(null);
-  const origin = location.origin;
+  // Both apps' steps have the same headings, so the list is named by its summary for a screen reader to tell them apart.
+  const summaryId = useId();
   return (
     <details
       className="how-to"
       open={open ?? notSetUp}
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
-      <summary>How to set up the write app</summary>
-      <ol>
-        <li>
-          <h3>Register the app on GitHub</h3>
-          <p>
-            In GitHub, open Settings, Developer settings, GitHub Apps, New GitHub App. Register it
-            as a second app, apart from the read-only one:
-          </p>
-          <ul>
-            <li>
-              Homepage URL: <code>{origin}</code>
-            </li>
-            <li>
-              Callback URL: <code>{`${origin}${WRITE_APP.callbackPath}`}</code>
-            </li>
-            <li>
-              Setup URL: <code>{`${origin}${WRITE_SETUP_PATH}`}</code>
-            </li>
-            <li>
-              Leave "Request user authorization (OAuth) during installation" cleared, so GitHub
-              sends you to the Setup URL after an install.
-            </li>
-            <li>Webhook: clear "Active". The write app has no webhooks.</li>
-          </ul>
-          <p>Repository permissions, these three and nothing else:</p>
-          <ul>
-            <li>
-              <strong>Contents: Read and write</strong>, to make the Fix PR's branch and commit its
-              edit.
-            </li>
-            <li>
-              <strong>Pull requests: Read and write</strong>, to open the Fix PR and find one
-              already open.
-            </li>
-            <li>
-              <strong>Metadata: Read-only</strong>, which GitHub requires for every app.
-            </li>
-          </ul>
-          <p>
-            No account or organization permissions, and no Workflows. A Fix PR only edits{" "}
-            <code>.claude/settings.json</code> or a <code>.mcp.json</code> file, never{" "}
-            <code>.github/workflows/</code>. Warden refuses to link an installation that holds any
-            other permission, or lacks one of these three.
-          </p>
-          <p>
-            Then generate a client secret and a private key (GitHub downloads the key as a{" "}
-            <code>.pem</code>).
-          </p>
-        </li>
-        <li>
-          <h3>Give Warden the keys</h3>
-          <p>
-            Warden's server reads <code>GITHUB_WRITE_APP_CLIENT_ID</code>,{" "}
-            <code>GITHUB_WRITE_APP_CLIENT_SECRET</code> and{" "}
-            <code>GITHUB_WRITE_APP_PRIVATE_KEY</code> (the <code>.pem</code> as downloaded), all
-            three or none. Locally they come from the keyring through <code>.envrc</code>. On Cloud
-            Run they come from Secret Manager, with the client id as a repository variable. The
-            README's "Granting write access" names each one. Then restart the server: it reads them
-            when it starts.
-          </p>
-        </li>
-        <li>
-          <h3>Install and link it</h3>
-          <p>
-            Choose "{WRITE_WORDS.install}" above, and install it on the account or organization
-            whose repos should get Fix PRs. GitHub sends you to the Grant write access page. Choose
-            "{SIGN_IN}" there. Setup then lists the grant under this section.
-          </p>
-        </li>
-      </ol>
+      <summary id={summaryId}>{summary}</summary>
+      <ol aria-labelledby={summaryId}>{children}</ol>
     </details>
+  );
+}
+
+/**
+ * Step 1 of an app's how-to: register `app` on GitHub with this page's own URLs, so a preview's how-to names the
+ * preview's, then make its keys. `register` ends the opening line, `webhooks` says why there are none, and `children`
+ * are the app's permissions.
+ */
+function RegisterStep({
+  app,
+  register,
+  webhooks,
+  children,
+}: {
+  app: WardenApp;
+  register: string;
+  webhooks: string;
+  children: ReactNode;
+}) {
+  const origin = location.origin;
+  return (
+    <li>
+      <h3>Register the app on GitHub</h3>
+      <p>In GitHub, open Settings, Developer settings, GitHub Apps, New GitHub App{register}</p>
+      <ul>
+        <li>
+          Homepage URL: <code>{origin}</code>
+        </li>
+        <li>
+          Callback URL: <code>{`${origin}${app.callbackPath}`}</code>
+        </li>
+        <li>
+          Setup URL: <code>{`${origin}${app.setupPath}`}</code>
+        </li>
+        <li>
+          Leave "Request user authorization (OAuth) during installation" cleared, so GitHub sends
+          you to the Setup URL after an install.
+        </li>
+        <li>Webhook: clear "Active". {webhooks}</li>
+      </ul>
+      {children}
+      <p>
+        Then generate a client secret and a private key (GitHub downloads the key as a{" "}
+        <code>.pem</code>).
+      </p>
+    </li>
+  );
+}
+
+/**
+ * Step 2 of an app's how-to: the three settings Warden's server reads for the app (`<prefix>_CLIENT_ID` and so on),
+ * where each comes from, and how the server picks them up. `readme` is the README section that names each one.
+ */
+function KeysStep({
+  prefix,
+  readme,
+}: {
+  prefix: "GITHUB_APP" | "GITHUB_WRITE_APP";
+  readme: string;
+}) {
+  return (
+    <li>
+      <h3>Give Warden the keys</h3>
+      <p>
+        Warden's server reads <code>{`${prefix}_CLIENT_ID`}</code>,{" "}
+        <code>{`${prefix}_CLIENT_SECRET`}</code> and <code>{`${prefix}_PRIVATE_KEY`}</code> (the{" "}
+        <code>.pem</code> as downloaded), all three or none. Locally they come from the keyring
+        through <code>.envrc</code>. On Cloud Run they come from Secret Manager, with the client id
+        as the repository variable <code>{`WARDEN_${prefix}_CLIENT_ID`}</code>. The README's "
+        {readme}" names each one. The server reads them when it starts: restart it locally, or run a
+        release on Cloud Run.
+      </p>
+    </li>
+  );
+}
+
+/**
+ * The read-only app's how-to (#407): register it on GitHub, give Warden its keys, then install and link it, as the
+ * write app's. Its permissions are the ones Guard's link check holds an installation to (`READ_ONLY` in the server's
+ * Guard routes).
+ */
+function ReadAppHowTo({ notSetUp }: { notSetUp: boolean }) {
+  return (
+    <HowToSteps summary="How to set up the read-only app" notSetUp={notSetUp}>
+      <RegisterStep app={READ_APP} register=":" webhooks="Warden takes no webhooks.">
+        <p>Repository permissions, these two and nothing else:</p>
+        <ul>
+          <li>
+            <strong>Contents: Read-only</strong>, to read each repo's files for a Scan.
+          </li>
+          <li>
+            <strong>Metadata: Read-only</strong>, to list the repos you can read in the
+            installation; GitHub requires it for every app.
+          </li>
+        </ul>
+        <p>
+          No account or organization permissions. Warden refuses to link an installation that holds
+          any other permission, or Read and write on either.
+        </p>
+      </RegisterStep>
+      <KeysStep prefix="GITHUB_APP" readme="Setting up the read-only app" />
+      <li>
+        <h3>Install and link it</h3>
+        <p>
+          Choose "{READ_WORDS.install}" above, and install it on the account or organization, for
+          all repos or the ones Warden should scan. GitHub sends you to the Connect GitHub page.
+          Choose "{SIGN_IN}" there. Setup then lists the repos under Repos.
+        </p>
+      </li>
+    </HowToSteps>
+  );
+}
+
+/**
+ * The write app's how-to (#224, story 16): register it on GitHub, give Warden its keys, then install and link it.
+ */
+function WriteAppHowTo({ notSetUp }: { notSetUp: boolean }) {
+  return (
+    <HowToSteps summary="How to set up the write app" notSetUp={notSetUp}>
+      <RegisterStep
+        app={WRITE_APP}
+        register=". Register it as a second app, apart from the read-only one:"
+        webhooks="The write app has no webhooks."
+      >
+        <p>Repository permissions, these three and nothing else:</p>
+        <ul>
+          <li>
+            <strong>Contents: Read and write</strong>, to make the Fix PR's branch and commit its
+            edit.
+          </li>
+          <li>
+            <strong>Pull requests: Read and write</strong>, to open the Fix PR and find one already
+            open.
+          </li>
+          <li>
+            <strong>Metadata: Read-only</strong>, which GitHub requires for every app.
+          </li>
+        </ul>
+        <p>
+          No account or organization permissions, and no Workflows. A Fix PR only edits{" "}
+          <code>.claude/settings.json</code> or a <code>.mcp.json</code> file, never{" "}
+          <code>.github/workflows/</code>. Warden refuses to link an installation that holds any
+          other permission, or lacks one of these three.
+        </p>
+      </RegisterStep>
+      <KeysStep prefix="GITHUB_WRITE_APP" readme="Granting write access" />
+      <li>
+        <h3>Install and link it</h3>
+        <p>
+          Choose "{WRITE_WORDS.install}" above, and install it on the account or organization whose
+          repos should get Fix PRs. GitHub sends you to the Grant write access page. Choose "
+          {SIGN_IN}" there. Setup then lists the grant under this section.
+        </p>
+      </li>
+    </HowToSteps>
   );
 }
 
