@@ -5,6 +5,7 @@
 import {
   GitHubAppBody,
   LinkedInstallationBody,
+  ReadInstallationsBody,
   ReposBody,
   ScanBody,
   WriteGrantBody,
@@ -12,6 +13,7 @@ import {
   type Asset,
   type LinkInstallationBody,
   type ListedRepoBody,
+  type ReadInstallationBody,
   type StartScanBody,
 } from "@warden/contracts";
 import {
@@ -20,6 +22,7 @@ import {
   serverError,
   type GetToken,
   type Refused,
+  type Schema,
   type TeamRefusal,
 } from "./api.ts";
 
@@ -84,16 +87,43 @@ export async function fetchGitHubApp(getToken: GetToken, app: WardenApp): Promis
   return body === undefined ? { kind: "not-answering" } : { kind: "app", app: body };
 }
 
-export type ReposResult = { kind: "repos"; repos: ListedRepoBody[] } | TeamRefusal | Refused;
-
-/** `GET /api/repos`: the Team's Repo Assets, each with its last Guard Scan. */
-export async function fetchRepos(getToken: GetToken): Promise<ReposResult> {
-  const res = await callWarden(getToken, "/api/repos");
+/**
+ * A Team's `GET path`, read by anyone in it: 403 and 409 as every page reads them, and a 2xx body parsed by `schema`
+ * and handed to `answer`; a body that doesn't parse, or any other answer, is not answering.
+ */
+async function readForTeam<T, R>(
+  getToken: GetToken,
+  path: string,
+  schema: Schema<T>,
+  answer: (body: T) => R,
+): Promise<R | TeamRefusal | Refused> {
+  const res = await callWarden(getToken, path);
   if (!(res instanceof Response)) return res;
   if (res.status === 403) return { kind: "no-team" };
   if (res.status === 409) return { kind: "team-not-opened" };
-  const body = await parsed(res, ReposBody);
-  return body === undefined ? { kind: "not-answering" } : { kind: "repos", repos: body.repos };
+  const body = await parsed(res, schema);
+  return body === undefined ? { kind: "not-answering" } : answer(body);
+}
+
+export type ReposResult = { kind: "repos"; repos: ListedRepoBody[] } | TeamRefusal | Refused;
+
+/** `GET /api/repos`: the Team's Repo Assets, each with its last Guard Scan. */
+export function fetchRepos(getToken: GetToken): Promise<ReposResult> {
+  return readForTeam(getToken, "/api/repos", ReposBody, (body) => ({
+    kind: "repos" as const,
+    repos: body.repos,
+  }));
+}
+
+export type InstallationsResult =
+  { kind: "installations"; installations: ReadInstallationBody[] } | TeamRefusal | Refused;
+
+/** `GET /api/github/installations`: the Team's linked read-only installations, read by anyone in it (#413). */
+export function fetchInstallations(getToken: GetToken): Promise<InstallationsResult> {
+  return readForTeam(getToken, "/api/github/installations", ReadInstallationsBody, (body) => ({
+    kind: "installations" as const,
+    installations: body.installations,
+  }));
 }
 
 export type LinkResult =
@@ -129,15 +159,11 @@ export type WriteGrantsResult =
   { kind: "grants"; grants: WriteGrantBody[] } | TeamRefusal | Refused;
 
 /** `GET /api/github/write-grant`: the Team's write grants, read by anyone in it (#224, story 5). */
-export async function fetchWriteGrants(getToken: GetToken): Promise<WriteGrantsResult> {
-  const res = await callWarden(getToken, "/api/github/write-grant");
-  if (!(res instanceof Response)) return res;
-  if (res.status === 403) return { kind: "no-team" };
-  if (res.status === 409) return { kind: "team-not-opened" };
-  const body = await parsed(res, WriteGrantsBody);
-  return body === undefined
-    ? { kind: "not-answering" }
-    : { kind: "grants", grants: body.installations };
+export function fetchWriteGrants(getToken: GetToken): Promise<WriteGrantsResult> {
+  return readForTeam(getToken, "/api/github/write-grant", WriteGrantsBody, (body) => ({
+    kind: "grants" as const,
+    grants: body.installations,
+  }));
 }
 
 export type GrantResult =

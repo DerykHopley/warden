@@ -20,6 +20,8 @@ export type Routes = {
   overview?: () => Answer;
   githubApp?: () => Answer;
   repos?: () => Answer;
+  /** GET /api/github/installations: the Team's linked read-only installations (#413). */
+  installations?: () => Answer;
   /** POST /api/github/installations, with the parsed body. */
   linkInstallation?: (body: unknown) => Answer;
   /** GET /api/github/write-app: the write app's slug and client id. */
@@ -95,6 +97,9 @@ export function serve(routes: Routes) {
       return routes.githubApp();
     }
     if (url === "/api/repos" && method === "GET" && routes.repos) return routes.repos();
+    if (url === "/api/github/installations" && method === "GET" && routes.installations) {
+      return routes.installations();
+    }
     if (url === "/api/github/installations" && method === "POST" && routes.linkInstallation) {
       return routes.linkInstallation(sentBody(init));
     }

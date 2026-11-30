@@ -409,6 +409,7 @@ describe("a Catalogue switch on Setup under way across a Team switch", () => {
     serve({
       me: () => me(clerk.auth.orgId, "admin"),
       githubApp: () => json(200, { slug: "warden-reader", client_id: "Iv23li-client" }),
+      installations: () => json(200, { installations: [] }),
       writeApp: () => json(200, { slug: "warden-writer", client_id: "Iv23li-writer" }),
       writeGrant: () => json(200, { installations: [] }),
       repos: () => json(200, { repos: [] }),
