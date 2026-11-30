@@ -8,7 +8,6 @@
 import { randomUUID } from "node:crypto";
 import type { Locator, Page } from "@playwright/test";
 import { FindingsBody, type AgentSessionBody, type Finding } from "@warden/contracts";
-import { HOOK_EVENTS_PATH } from "../server/src/modules/guard/managed-settings.ts";
 import { expectNoSidewaysScroll, expectRings, expectTargets } from "./a11y.ts";
 import {
   expect,
@@ -18,7 +17,7 @@ import {
   HAZEL_SESSION_EVENTS,
   HAZEL_VERDICT,
   hazelFindings,
-  hazelHookToken,
+  sendHazelSession,
   SIGNS_IN_ITSELF,
   SOPHIE,
   test,
@@ -44,16 +43,7 @@ test(
     test.setTimeout(90_000);
     const sessionId = randomUUID();
     // The fake model's verdict relies on events 1 and 2: the `cat .env` and the `curl` that sent its key on.
-    for (const event of HAZEL_SESSION_EVENTS) {
-      const res = await request.post(new URL(HOOK_EVENTS_PATH, baseURL).toString(), {
-        headers: {
-          Authorization: `Bearer ${hazelHookToken()}`,
-          "X-Warden-Developer": HAZEL_DEVELOPER,
-        },
-        data: { session_id: sessionId, ...event },
-      });
-      expect(res.status(), event.hook_event_name).toBe(204);
-    }
+    await sendHazelSession(request, baseURL, sessionId, HAZEL_DEVELOPER, HAZEL_SESSION_EVENTS);
 
     let opened: Finding | undefined;
     await expect

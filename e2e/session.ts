@@ -1,7 +1,7 @@
 // Who the browser tests sign in as, and how: a session token shaped like Clerk's, signed with the key the global
 // setup made (the server trusts its public half through CLERK_JWT_KEY), handed to the dashboard's Clerk stand-in
 // before the page loads.
-import { test as base, type Page } from "@playwright/test";
+import { test as base, expect, type APIRequestContext, type Page } from "@playwright/test";
 import {
   FindingsBody,
   Product,
@@ -10,6 +10,7 @@ import {
   type ProductInput,
 } from "@warden/contracts";
 import { importJWK, SignJWT, type JWK } from "jose";
+import { HOOK_EVENTS_PATH } from "../server/src/modules/guard/managed-settings.ts";
 import { KAREN } from "./fake-clerk.ts";
 
 /** The Clerk Frontend API host the test publishable key names. Nothing is ever fetched from it. */
@@ -286,6 +287,26 @@ export function hazelHookToken(): string {
   if (!token)
     throw new Error("E2E_HAZEL_HOOK_TOKEN is unset: run the browser tests with `pnpm e2e`");
   return token;
+}
+
+/**
+ * Sends each hook body in `events` for `sessionId` through Hazel's hook, as the laptop user name `developer`, as a
+ * laptop's managed hook does; each must answer 204.
+ */
+export async function sendHazelSession(
+  request: APIRequestContext,
+  baseURL: string | undefined,
+  sessionId: string,
+  developer: string,
+  events: readonly { hook_event_name: string }[],
+) {
+  for (const event of events) {
+    const res = await request.post(new URL(HOOK_EVENTS_PATH, baseURL).toString(), {
+      headers: { Authorization: `Bearer ${hazelHookToken()}`, "X-Warden-Developer": developer },
+      data: { session_id: sessionId, ...event },
+    });
+    expect(res.status(), event.hook_event_name).toBe(204);
+  }
 }
 
 /** The run's throwaway database, from the environment the global setup left for the test workers. */

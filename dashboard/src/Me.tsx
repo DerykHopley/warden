@@ -31,10 +31,11 @@ import {
   type Refused,
   type TeamRefusal,
 } from "./api.ts";
-import { NOT_ENDED, NOT_JUDGED } from "./agent-session.ts";
+import { NOT_ENDED, NOT_JUDGED, timeOrNone } from "./agent-session.ts";
 import type { PageProps } from "./App.tsx";
 import { dayAndTimeWords, dayWords } from "./date-words.ts";
 import { FINDING_GONE } from "./decisions.ts";
+import { usePanelFindingFocus } from "./finding-focus.ts";
 import { shortId } from "./findings.ts";
 import {
   claimPseudonym,
@@ -46,7 +47,6 @@ import {
 } from "./me.ts";
 import { TIER_WORDS } from "./privacy-tier.ts";
 import { askInTeam, writeInTeam, type TeamCheckRefused } from "./products.ts";
-import { timeOrNone } from "./SessionSection.tsx";
 import { SeverityPill } from "./SeverityPill.tsx";
 import { CallRefused, TeamRefused, useWardenCall } from "./warden-call.tsx";
 
@@ -220,6 +220,7 @@ export function MePage({ getToken, me, onSessionEnded, refreshMe, panel }: PageP
           team={me.team}
           onSessionEnded={onSessionEnded}
           panel={panel}
+          firstDayShown={!shown.firstDay.dismissed}
         />
       )}
     </>
@@ -417,6 +418,11 @@ const OUTCOME_WORDS: Record<SessionOutcome, string> = {
 };
 const NOT_JUDGED_YET = "Not judged yet";
 
+/** The panel's view words on Me; one array, so the panel is told again only when the focus changes. */
+const ME_VIEW = ["Me"];
+/** Me offers the card no Unconfirmed-fix candidates. */
+const NO_CANDIDATES: Finding[] = [];
+
 /**
  * Your sessions (story 8): the person's own Agent sessions, newest first, each with its times, its outcome and the
  * Findings on it. Pressing a Finding focuses it in the Ask Warden panel's detail card, as the Findings page's selection
@@ -428,7 +434,12 @@ function YourSessions({
   team,
   onSessionEnded,
   panel,
-}: Pick<PageProps, "getToken" | "onSessionEnded" | "panel"> & { team: string | null }) {
+  firstDayShown,
+}: Pick<PageProps, "getToken" | "onSessionEnded" | "panel"> & {
+  team: string | null;
+  /** Whether Your first day, with its link step, shows above: hidden, the way to link starts at Show it again. */
+  firstDayShown: boolean;
+}) {
   const id = useId();
   const read = useCallback(() => askInTeam(getToken, team, fetchMySessions), [getToken, team]);
   const call = useWardenCall<MySessionsResult>(read, onSessionEnded);
@@ -439,35 +450,20 @@ function YourSessions({
   const [focusedId, setFocusedId] = useState<string | null>(null);
   const focused = answer?.findings.find((f) => f.id === focusedId) ?? null;
   const clearFocus = useCallback(() => setFocusedId(null), []);
-  const { setContext, open: openPanel, uncover } = panel;
-  const { refresh } = call;
   // A Finding the Team no longer has: said above the list, as the Findings page says it, since the card goes with it.
-  const [gone, setGone] = useState(false);
-  const noticeRef = useRef<HTMLParagraphElement>(null);
-  const onFindingGone = useCallback(() => {
-    setGone(true);
-    uncover(noticeRef);
-    refresh();
-  }, [uncover, refresh]);
-  useEffect(() => {
-    setContext({
-      view: ["Me"],
-      focus: focused,
-      control: null,
-      clearFocus,
-      onFindingChanged: refresh,
-      onFindingGone,
-      candidates: [],
-      productName: null,
-    });
-  }, [setContext, focused, clearFocus, refresh, onFindingGone]);
-  // As the page goes (a Team switch, sign-out), its context goes with it.
-  useEffect(() => () => setContext(null), [setContext]);
+  const { gone, setGone, noticeRef } = usePanelFindingFocus(panel, call.refresh, {
+    view: ME_VIEW,
+    focus: focused,
+    control: null,
+    clearFocus,
+    candidates: NO_CANDIDATES,
+    productName: null,
+  });
 
   const select = (findingId: string) => {
     setGone(false);
     setFocusedId(findingId);
-    openPanel();
+    panel.open();
   };
 
   return (
@@ -482,7 +478,11 @@ function YourSessions({
       {call.result !== "loading" && <CallRefused result={call.result} onRetry={call.retry} />}
       {call.result !== "loading" && <TeamRefused result={call.result} />}
       {answer !== null && !answer.linked && (
-        <p>Link your laptop in Your first day to see your sessions here.</p>
+        <p>
+          {firstDayShown
+            ? "Link your laptop in Your first day to see your sessions here."
+            : "Show your first day again, then link your laptop there to see your sessions here."}
+        </p>
       )}
       {answer?.linked && answer.sessions.length === 0 && (
         <p>No sessions yet. They show here once the agent hook sends one from your laptop.</p>
@@ -532,10 +532,16 @@ function MySession(props: {
         <dd>{session.outcome === null ? NOT_JUDGED_YET : OUTCOME_WORDS[session.outcome]}</dd>
       </dl>
       {props.findings.length > 0 && (
-        <ul className="my-session-findings" aria-label="Findings on this session">
+        // Named by when the session started, so each session's list is told apart from the next.
+        <ul
+          className="my-session-findings"
+          aria-label={`Findings on your session started ${dayAndTimeWords(session.started_at)}`}
+        >
           {props.findings.map((finding) => (
             <li key={finding.id}>
-              {/* A button: Enter and Space focus it in the panel as a click does. Focused, it's the page's current one. */}
+              {/* A button: Enter and Space focus it in the panel as a click does. Focused, it's the page's current one.
+                  The spaces between its parts keep its name in words ("f1d00000 High The agent…"); the flex gap lays
+                  them out, so they show nothing. */}
               <button
                 type="button"
                 className="my-finding"
@@ -543,8 +549,8 @@ function MySession(props: {
                 aria-current={finding.id === props.focusedId ? "true" : undefined}
                 onClick={() => props.onSelect(finding.id)}
               >
-                <code className="my-finding-id">{shortId(finding.id)}</code>
-                <SeverityPill finding={finding} />
+                <code className="my-finding-id">{shortId(finding.id)}</code>{" "}
+                <SeverityPill finding={finding} />{" "}
                 <span className="my-finding-title">{finding.title}</span>
               </button>
             </li>

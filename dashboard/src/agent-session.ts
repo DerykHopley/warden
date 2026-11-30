@@ -1,7 +1,9 @@
 // One Agent session Finding's session record (GET /api/guard/findings/:id/session, spec #225, slice 9b, story 9), for
 // the detail card's Session section, and the words it shows for it.
 import { AgentSessionBody } from "@warden/contracts";
+import { createElement } from "react";
 import { callWarden, parsed, serverError, type GetToken, type Refused } from "./api.ts";
+import { dayAndTimeWords } from "./date-words.ts";
 import { askInTeam } from "./products.ts";
 
 export type SessionRecordResult =
@@ -56,3 +58,10 @@ export const NO_SESSION_RECORD = "Warden holds no record of this session.";
 export const NOT_NAMED = "Not named";
 export const NOT_ENDED = "Not ended";
 export const NOT_JUDGED = "Not judged";
+
+/**
+ * A session's time as a `<time>` in day and time words, or `none` (`NOT_ENDED`, `NOT_JUDGED`) when it has none: the
+ * detail card's Session section and Me's Your sessions say them alike.
+ */
+export const timeOrNone = (at: string | null, none: string) =>
+  at === null ? none : createElement("time", { dateTime: at }, dayAndTimeWords(at));

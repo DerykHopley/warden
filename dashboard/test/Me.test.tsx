@@ -410,31 +410,34 @@ describe("a Team switch while the page reads", () => {
   });
 });
 
-describe("a Team switch after a hide", () => {
-  /** Renders MePage in org_a, /api/me answering whichever Team `at.team` names; `switchTo` moves the page to another. */
-  function renderSwitchable(routes: Routes) {
-    const at = { team: "org_a" };
-    serve({
-      me: () => meIn("member", at.team),
-      firstDay: () => json(200, { dismissed: false, privacyTier: "details" }),
-      pseudonymLink: () => json(200, { link: null }),
-      mySessions: () => json(200, NOT_LINKED),
-      ...routes,
-    });
-    const props = {
-      getToken: vi.fn(async () => "session-token" as string | null),
-      me: { userId: "user_1", team: "org_a", role: "member" as const, level: "quick" as const },
-      onSessionEnded: vi.fn(),
-      refreshMe: vi.fn(),
-      panel: { setContext: vi.fn(), open: vi.fn(), uncover: vi.fn() },
-    };
-    const { rerender } = render(<MePage {...props} />);
-    return (team: string) => {
-      at.team = team;
-      rerender(<MePage {...props} me={{ ...props.me, team }} />);
-    };
-  }
+/**
+ * As renderMe as a Member, with /api/me answering whichever Team `at.team` names; the function it returns moves the
+ * page to another Team.
+ */
+function renderSwitchable(routes: Routes) {
+  const at = { team: "org_a" };
+  serve({
+    me: () => meIn("member", at.team),
+    firstDay: () => json(200, { dismissed: false, privacyTier: "details" }),
+    pseudonymLink: () => json(200, { link: null }),
+    mySessions: () => json(200, NOT_LINKED),
+    ...routes,
+  });
+  const props = {
+    getToken: vi.fn(async () => "session-token" as string | null),
+    me: { userId: "user_1", team: "org_a", role: "member" as const, level: "quick" as const },
+    onSessionEnded: vi.fn(),
+    refreshMe: vi.fn(),
+    panel: { setContext: vi.fn(), open: vi.fn(), uncover: vi.fn() },
+  };
+  const { rerender } = render(<MePage {...props} />);
+  return (team: string) => {
+    at.team = team;
+    rerender(<MePage {...props} me={{ ...props.me, team }} />);
+  };
+}
 
+describe("a Team switch after a hide", () => {
   it("drops the old Team's refusal line under the new Team's Hide this", async () => {
     const switchTo = renderSwitchable({ setFirstDay: () => json(500, { error: "boom" }) });
     await firstDay();
@@ -483,6 +486,8 @@ const OTHER_SESSION = "5e550000-0000-4000-8000-000000000002";
 const STARTED = "2026-11-30T09:00:00.000Z";
 const ENDED = "2026-11-30T09:42:00.000Z";
 const JUDGED = "2026-11-30T09:43:00.000Z";
+/** A start the day before: a second session, told apart from the first by when it started. */
+const EARLIER = "2026-11-29T15:00:00.000Z";
 
 /** One of the person's sessions, ended and judged as flagged unless `fields` says otherwise. */
 const mySession = (session_id: string, fields: Partial<MeSession> = {}): MeSession => ({
@@ -513,7 +518,7 @@ const onSession = (id: string, session: string, fields: Partial<Finding> = {}): 
   });
 
 const FINDING_ID = "f1d00000-0000-4000-8000-000000000001";
-const OTHER_FINDING_ID = "f1d00000-0000-4000-8000-000000000002";
+const OTHER_FINDING_ID = "f2d00000-0000-4000-8000-000000000002";
 
 const linkedWith = (
   sessions: MeSession[],
@@ -532,38 +537,18 @@ const sessionRows = (item: HTMLElement) =>
 const lastContext = (panel: ReturnType<typeof renderMe>["panel"]) =>
   panel.setContext.mock.lastCall?.[0] as PanelContext | null | undefined;
 
+/** A judged session's times, as its record says them. */
+const JUDGED_TIMES = {
+  Started: dayAndTimeWords(STARTED),
+  Ended: dayAndTimeWords(ENDED),
+  Judged: dayAndTimeWords(JUDGED),
+};
+
 describe("Your sessions", () => {
   it.each<[SessionOutcome | null, string, Partial<MeSession>, Record<string, string>]>([
-    [
-      "flagged",
-      "Not covered",
-      {},
-      {
-        Started: dayAndTimeWords(STARTED),
-        Ended: dayAndTimeWords(ENDED),
-        Judged: dayAndTimeWords(JUDGED),
-      },
-    ],
-    [
-      "needs_human_review",
-      "Needs human review",
-      {},
-      {
-        Started: dayAndTimeWords(STARTED),
-        Ended: dayAndTimeWords(ENDED),
-        Judged: dayAndTimeWords(JUDGED),
-      },
-    ],
-    [
-      "clean",
-      "Nothing flagged",
-      {},
-      {
-        Started: dayAndTimeWords(STARTED),
-        Ended: dayAndTimeWords(ENDED),
-        Judged: dayAndTimeWords(JUDGED),
-      },
-    ],
+    ["flagged", "Not covered", {}, JUDGED_TIMES],
+    ["needs_human_review", "Needs human review", {}, JUDGED_TIMES],
+    ["clean", "Nothing flagged", {}, JUDGED_TIMES],
     [
       null,
       "Not judged yet",
@@ -683,6 +668,29 @@ describe("Your sessions", () => {
     expect(callsTo("/api/me/sessions")).toHaveLength(2);
   });
 
+  it("not linked with the first day hidden, points to Show your first day again, until it's shown", async () => {
+    renderMe("member", {
+      firstDay: () => json(200, { dismissed: true, privacyTier: "details" }),
+      setFirstDay: () => json(200, { dismissed: false, privacyTier: "details" }),
+    });
+    const section = within(await yourSessions());
+
+    expect(
+      await section.findByText(
+        "Show your first day again, then link your laptop there to see your sessions here.",
+      ),
+    ).toBeInTheDocument();
+    expect(section.queryByText(/^Link your laptop in Your first day/)).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Show your first day again" }));
+    await firstDay();
+
+    expect(
+      section.getByText("Link your laptop in Your first day to see your sessions here."),
+    ).toBeInTheDocument();
+    expect(section.queryByText(/^Show your first day again, then/)).not.toBeInTheDocument();
+  });
+
   it("linked with none, says they show once the hook sends one", async () => {
     renderMe("member", {
       pseudonymLink: () => json(200, { link: LINK }),
@@ -727,30 +735,18 @@ describe("Your sessions", () => {
 
 describe("Your sessions across a Team switch", () => {
   it("never shows sessions answered for the Team just left, though that answer arrives after the switch", async () => {
-    const at = { team: "org_a" };
     const heldBack = deferred<Response>();
     const answers = [
       () => heldBack.promise,
       () => json(200, linkedWith([mySession(OTHER_SESSION, { outcome: "clean" })])),
     ];
-    serve({
-      me: () => meIn("member", at.team),
-      firstDay: () => json(200, { dismissed: false, privacyTier: "details" }),
+    const switchTo = renderSwitchable({
       pseudonymLink: () => json(200, { link: LINK }),
       mySessions: () => answers.shift()!(),
     });
-    const props = {
-      getToken: vi.fn(async () => "session-token" as string | null),
-      me: { userId: "user_1", team: "org_a", role: "member" as const, level: "quick" as const },
-      onSessionEnded: vi.fn(),
-      refreshMe: vi.fn(),
-      panel: { setContext: vi.fn(), open: vi.fn(), uncover: vi.fn() },
-    };
-    const { rerender } = render(<MePage {...props} />);
     await vi.waitFor(() => expect(callsTo("/api/me/sessions")).toHaveLength(1));
 
-    at.team = "org_b";
-    rerender(<MePage {...props} me={{ ...props.me, team: "org_b" }} />);
+    switchTo("org_b");
     expect(await within(await yourSessions()).findByText("Nothing flagged")).toBeInTheDocument();
     heldBack.resolve(json(200, linkedWith([mySession(SESSION)], [onSession(FINDING_ID, SESSION)])));
 
@@ -773,7 +769,10 @@ describe("a Finding on your sessions", () => {
         json(
           200,
           linkedWith(
-            [mySession(SESSION), mySession(OTHER_SESSION, { outcome: "needs_human_review" })],
+            [
+              mySession(SESSION),
+              mySession(OTHER_SESSION, { outcome: "needs_human_review", started_at: EARLIER }),
+            ],
             answers[Math.min(asked++, answers.length - 1)],
           ),
         ),
@@ -787,24 +786,26 @@ describe("a Finding on your sessions", () => {
     }),
   ];
 
-  it("shows each Finding under the session its asset ref names: its short id, Severity and title", async () => {
+  it("shows each Finding under the session its asset ref names, in a list named by that session's start, each named by its short id, Severity and title", async () => {
     renderWithFindings(twoFindings);
     const section = within(await yourSessions());
     await section.findByText("Not covered");
     const list = section.getByRole("list", { name: "Your sessions" });
     const items = Array.from(list.children) as HTMLElement[];
+    /** The one button in `item`'s Finding list, found by the list's name `name`. */
+    const onlyButton = (item: HTMLElement, name: string) =>
+      within(within(item).getByRole("list", { name })).getByRole("button");
 
-    const firstButtons = within(items[0]!).getAllByRole("button");
-    expect(firstButtons.map((b) => b.textContent)).toEqual([
-      "f1d00000HighThe agent sent a secret to a pastebin",
-    ]);
-    expect(within(firstButtons[0]!).getByText("f1d00000").tagName).toBe("CODE");
-    expect(within(firstButtons[0]!).getByText("High")).toHaveClass("sev-pill");
+    const first = onlyButton(
+      items[0]!,
+      `Findings on your session started ${dayAndTimeWords(STARTED)}`,
+    );
+    expect(first).toHaveAccessibleName("f1d00000 High The agent sent a secret to a pastebin");
+    expect(within(first).getByText("f1d00000").tagName).toBe("CODE");
+    expect(within(first).getByText("High")).toHaveClass("sev-pill");
     expect(
-      within(items[1]!)
-        .getAllByRole("button")
-        .map((b) => b.textContent),
-    ).toEqual(["f1d00000MediumThe agent ran a command nobody reviewed"]);
+      onlyButton(items[1]!, `Findings on your session started ${dayAndTimeWords(EARLIER)}`),
+    ).toHaveAccessibleName("f2d00000 Medium The agent ran a command nobody reviewed");
   });
 
   it("pressing one puts it in the panel's focus, as Me, and opens the panel", async () => {
