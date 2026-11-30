@@ -31,6 +31,7 @@ import {
   type Proposal,
   type ProposalsBody,
   type PseudonymLinkBody,
+  type PseudonymLinksBody,
   type PseudonymLinkStatusBody,
   type ScanBody,
   type TeamMember,
@@ -52,6 +53,7 @@ import { auditReadyOfAnswer, standardFacts, teamLevel } from "./level.ts";
 import type { Logger } from "./log.ts";
 import {
   INVITATIONS_PER_HOUR,
+  type LinkCleared,
   type Members,
   type PseudonymLinkRow,
   type RoleChanged,
@@ -547,6 +549,60 @@ export function createApp(deps: AppDeps, mount?: MountRoutes): Hono<AppEnv> {
           { error: "Clerk couldn't be reached, so the invitation wasn't revoked" },
           502,
         );
+    }
+  });
+
+  // An Admin lists who in the Team has linked a laptop, and when (story 9): never the pseudonym, as People names people
+  // and a pseudonym beside a name would undo it.
+  app.get("/api/team/pseudonym-links", requireRole("admin"), async (c) => {
+    const team = c.get("team");
+    const listed = await deps.members.pseudonymLinks(team, c.get("session").userId);
+    if (listed.kind === "not_in_team") return c.json(NO_TEAM, 403);
+    if (listed.kind === "clerk_refused") {
+      logger.error("Clerk's membership list couldn't be read; no links listed", {
+        team,
+        error: listed.error,
+      });
+      return c.json({ error: "Clerk couldn't be reached, so no links were listed" }, 502);
+    }
+    return c.json({
+      links: listed.links.map((link) => ({
+        userId: link.userId,
+        linkedAt: link.linkedAt.toISOString(),
+      })),
+    } satisfies PseudonymLinksBody);
+  });
+
+  // An Admin clears a person's link to their pseudonym (story 9), so a wrong link stops showing one developer's
+  // sessions as another's. The link is deleted and the clear logged; the person and the pseudonym can be claimed again.
+  app.delete("/api/team/members/:userId/pseudonym", requireRole("admin"), async (c) => {
+    const team = c.get("team");
+    const userId = c.req.param("userId");
+    // An id that can be no stored one has no link, before Postgres or Clerk sees it.
+    const result: LinkCleared =
+      pathId(userId) === undefined
+        ? { kind: "no_link" }
+        : await deps.members.clearPseudonymLink({
+            team,
+            userId,
+            actorId: c.get("session").userId,
+          });
+    switch (result.kind) {
+      case "cleared":
+        return c.body(null, 204);
+      case "no_link":
+        return c.json({ error: "No link to clear" }, 404);
+      case "not_admin":
+        return c.json({ error: ROLE_TOO_LOW }, 403);
+      case "not_in_team":
+        return c.json(NO_TEAM, 403);
+      case "clerk_refused":
+        logger.error("Clerk's membership list couldn't be read; no link cleared", {
+          team,
+          userId,
+          error: result.error,
+        });
+        return c.json({ error: "Clerk couldn't be reached, so the link wasn't cleared" }, 502);
     }
   });
 

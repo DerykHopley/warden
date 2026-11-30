@@ -38,9 +38,11 @@ import {
 import { toRow } from "../src/findings/rows.ts";
 import { createLogger, type Logger } from "../src/log.ts";
 import { createMembers, type ClerkOrganizations, type Members } from "../src/members.ts";
+import type { AgentSessionTables } from "../src/modules/guard/agent-sessions.ts";
 import { createHookSettings, type HookTables } from "../src/modules/guard/hook-settings.ts";
 import { AGENT_SENDS_SECRETS } from "../src/modules/guard/judge-rules.ts";
 import { guardMoveRule } from "../src/modules/guard/move-rule.ts";
+import { pseudonym } from "../src/modules/guard/pseudonym.ts";
 import { createRepoAssets, type RepoAssets } from "../src/modules/guard/repo-assets.ts";
 import { createSessionActivity } from "../src/modules/guard/session-activity.ts";
 import { createPatchAssessment } from "../src/modules/patch/assessment.ts";
@@ -470,6 +472,43 @@ export async function judgeSession(withTeam: WithTeam, team: string, sessionId: 
   expect(code).toBe(0);
 }
 
+/**
+ * `count` Agent sessions under the pseudonym `pseudonymKey` gives `userName` in `team`, one a minute apart, oldest
+ * first, written straight into the table. Answers their ids in that order.
+ */
+export async function seedSessions(
+  withTeam: WithTeam,
+  pseudonymKey: Buffer,
+  team: string,
+  userName: string,
+  count: number,
+): Promise<string[]> {
+  const base = Date.parse("2026-11-01T09:00:00.000Z");
+  const ids = Array.from(
+    { length: count },
+    (_, i) => `sess-${String(i).padStart(3, "0")}-${randomUUID()}`,
+  );
+  await withTeam(team, (tx) =>
+    tx
+      .$extendTables<AgentSessionTables>()
+      .insertInto("agent_sessions")
+      .values(
+        ids.map((session_id, i) => ({
+          team_id: team,
+          session_id,
+          developer: pseudonym(pseudonymKey, team, userName),
+          agent: "claude-code" as const,
+          started_at: new Date(base + i * 60_000),
+          ended_at: null,
+          judged_at: null,
+          outcome: null,
+        })),
+      )
+      .execute(),
+  );
+  return ids;
+}
+
 /** Members and Findings for a test that never reaches the database: any call fails it. */
 const noDatabase = () => Promise.reject(new Error("this test app has no database: pass withTeam"));
 const noMembers: Members = {
@@ -481,6 +520,8 @@ const noMembers: Members = {
   revokeInvitation: noDatabase,
   claimPseudonym: noDatabase,
   pseudonymLink: noDatabase,
+  pseudonymLinks: noDatabase,
+  clearPseudonymLink: noDatabase,
   firstDay: noDatabase,
   setFirstDayDismissed: noDatabase,
 };

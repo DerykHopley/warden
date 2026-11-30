@@ -136,6 +136,20 @@ export const PseudonymLinkBody = z.object({
 });
 export type PseudonymLinkBody = z.infer<typeof PseudonymLinkBody>;
 
+/**
+ * One person in the Team who has a link, and when they made it, as `GET /api/team/pseudonym-links` lists them. Never
+ * the pseudonym: People names people, and a pseudonym beside a name would undo it for whoever reads People.
+ */
+export const LinkedPerson = z.strictObject({
+  userId: z.string().min(1),
+  linkedAt: z.iso.datetime(),
+});
+export type LinkedPerson = z.infer<typeof LinkedPerson>;
+
+/** `GET /api/team/pseudonym-links` (People spec #561, story 9): who in the signed-in Admin's Team has a link. */
+export const PseudonymLinksBody = z.strictObject({ links: z.array(LinkedPerson) });
+export type PseudonymLinksBody = z.infer<typeof PseudonymLinksBody>;
+
 /** `GET /api/me/pseudonym`: the signed-in person's own link in their Team, or null with none. */
 export const PseudonymLinkStatusBody = z.object({ link: PseudonymLinkBody.nullable() });
 export type PseudonymLinkStatusBody = z.infer<typeof PseudonymLinkStatusBody>;

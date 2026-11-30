@@ -222,6 +222,31 @@ export type PseudonymClaimed =
   /** The person has no `team_members` row (the leave step dropped them); nothing written. */
   | { kind: "not_in_team" };
 
+/** One person in the Team with a link, and when they made it: never the pseudonym (`linkedAt` an ISO string in the API). */
+export type LinkedPersonRow = { userId: string; linkedAt: Date };
+
+export type PseudonymLinksListed =
+  | { kind: "listed"; links: LinkedPersonRow[] }
+  /** Clerk's membership list doesn't hold the person asking: they've left the Organization. Nothing listed. */
+  | { kind: "not_in_team" }
+  /** Clerk refused, or didn't answer in time. */
+  | { kind: "clerk_refused"; error: unknown };
+
+/** An Admin (`actorId`) clearing a person's (`userId`) link to their pseudonym in `team`. */
+export type LinkClear = { team: string; userId: string; actorId: string };
+
+export type LinkCleared =
+  /** The link is deleted, and one clear row appended, in one transaction. */
+  | { kind: "cleared" }
+  /** The person has no link in the Team (no such person included); nothing written. */
+  | { kind: "no_link" }
+  /** The actor isn't an Admin any more (a change committed while theirs waited for the lock). Nothing written. */
+  | { kind: "not_admin" }
+  /** Clerk's membership list doesn't hold the actor: they've left the Organization. Nothing written. */
+  | { kind: "not_in_team" }
+  /** Clerk's membership list couldn't be read. Nothing written. */
+  | { kind: "clerk_refused"; error: unknown };
+
 export type Members = {
   /** The visitor's Role in their Team, after the first-use steps: create the Team, or join it. */
   open(visitor: Visitor): Promise<Opened>;
@@ -262,6 +287,18 @@ export type Members = {
   claimPseudonym(claim: PseudonymClaim): Promise<PseudonymClaimed>;
   /** The person's own link in the Team, if they have one. */
   pseudonymLink(team: string, userId: string): Promise<PseudonymLinkRow | undefined>;
+  /**
+   * Who in the Team has a link, and when they made it, earliest first, never the pseudonym, for `askedBy` while Clerk's
+   * membership list still holds them (as `pendingInvitations` checks). People who have left the Clerk Organization are
+   * dropped first, as `list` drops them, so it names only people `list` shows.
+   */
+  pseudonymLinks(team: string, askedBy: string): Promise<PseudonymLinksListed>;
+  /**
+   * Deletes a person's link and appends one row to the clear log (`pseudonym_link_clears`), in one transaction, while
+   * Clerk's membership list still holds the actor (as `revokeInvitation` checks). The actor must be an Admin, checked
+   * under the Team's lock, which the clear holds too. The person and the pseudonym are both free to claim again.
+   */
+  clearPseudonymLink(request: LinkClear): Promise<LinkCleared>;
   /**
    * The person's first-day section: whether they've hidden it. Reading it ends their first visit, so `open` answers
    * `firstVisit: false` from then on; a second read writes nothing. Someone with no first-day row hasn't hidden it.
@@ -794,6 +831,52 @@ export function createMembers({
     pseudonymLink: async (team, userId) => {
       const row = await withTeam(team, (tx) => linkRow(tx, userId));
       return row === undefined ? undefined : toLink(row);
+    },
+
+    pseudonymLinks: async (team, askedBy) => {
+      // As `pendingInvitations` checks: an Admin who has left the Organization, on a session token not expired yet,
+      // lists nothing.
+      const check = await checkPeople(team, askedBy, refused);
+      if (check.kind !== "read") return check;
+      // People who have left the Clerk Organization are dropped first, as `list` drops them, and their links go with
+      // their rows: so this lists only people the members list shows, the only Admin kept as left among them.
+      const rows = await withTeam(team, async (tx) => {
+        await lockTeam(tx, team);
+        await dropLeavers(tx, team, check);
+        return tx
+          .selectFrom("pseudonym_links")
+          .select(["user_id", "linked_at"])
+          .orderBy("linked_at")
+          .orderBy("user_id")
+          .execute();
+      });
+      return {
+        kind: "listed",
+        links: rows.map((row) => ({ userId: row.user_id, linkedAt: row.linked_at })),
+      };
+    },
+
+    clearPseudonymLink: async ({ team, userId, actorId }) => {
+      // As `revokeInvitation` checks: an Admin who has left the Organization, on a session token not expired yet,
+      // clears nothing.
+      const check = await checkPeople(team, actorId, refused);
+      if (check.kind !== "read") return check;
+      return withTeam(team, async (tx): Promise<LinkCleared> => {
+        await lockTeam(tx, team);
+        // requireRole read the actor's Role before the lock; a change that committed since may have taken it.
+        if ((await roleOf(tx, actorId)) !== "admin") return { kind: "not_admin" };
+        const deleted = await tx
+          .deleteFrom("pseudonym_links")
+          .where("user_id", "=", userId)
+          .returning("user_id")
+          .executeTakeFirst();
+        if (deleted === undefined) return { kind: "no_link" };
+        await tx
+          .insertInto("pseudonym_link_clears")
+          .values({ team_id: team, user_id: userId, cleared_by: actorId })
+          .execute();
+        return { kind: "cleared" };
+      });
     },
 
     firstDay: (team, userId) =>
