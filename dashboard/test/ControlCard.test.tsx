@@ -668,15 +668,16 @@ describe("one review per submit", () => {
     },
   );
 
-  it("pressing Enter twice in Confirm's form sends one POST, the submit disabled and aria-busy while it runs", async () => {
+  it("pressing Enter twice in Confirm's form sends one POST, the submit keeping focus, aria-disabled and aria-busy while it runs", async () => {
     const late = deferred<Response>();
     const { card, submit } = await openForm("Confirm", { review: () => late.promise });
     await userEvent.tab();
     expect(submit()).toHaveFocus();
     await userEvent.keyboard("{Enter}{Enter}");
 
-    expect(submit()).toBeDisabled();
+    expect(submit()).toHaveAttribute("aria-disabled", "true");
     expect(submit()).toHaveAttribute("aria-busy", "true");
+    expect(submit()).toHaveFocus();
     await vi.waitFor(() => expect(callsTo(REVIEWS)).toHaveLength(1));
     await userEvent.keyboard("{Enter}");
     late.resolve(confirmed());
@@ -815,7 +816,7 @@ describe("no answer to a review's POST", () => {
     expect(await form.findByRole("alert")).toHaveTextContent(maybeSaved);
     await vi.waitFor(() => expect(callsTo(PATH)).toHaveLength(2));
 
-    expect(submit()).toBeDisabled();
+    expect(submit()).toHaveAttribute("aria-disabled", "true");
     expect(submit()).toHaveAttribute("aria-busy", "true");
     expect(form.getByRole("button", { name: "Cancel" })).toBeDisabled();
     act(() => submit().click());
