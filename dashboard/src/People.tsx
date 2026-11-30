@@ -1,15 +1,15 @@
 // The People page: everyone in the Team who has opened Warden, with their Role. An Admin gives Roles, invites people
-// and revokes the invitations not accepted yet here. Each write is sent only once /api/me confirms the Team the page
-// was opened in, with the token that answer was asked with (#603).
+// and revokes the invitations not accepted yet here. Each read and write is sent only once /api/me confirms the Team
+// the page was opened in, with the token that answer was asked with (#603, #599).
 import { Role, type PendingInvitation, type TeamMember } from "@warden/contracts";
-import { useCallback, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { CHOOSE_A_TEAM, NOT_ANSWERING, sentence, TEAM_NOT_OPENED, tryAgainIn } from "./api.ts";
 import type { PageProps } from "./App.tsx";
 import { dayWords } from "./date-words.ts";
 import {
   changeMemberRoleInTeam,
-  fetchInvitations,
-  fetchMembers,
+  fetchInvitationsInTeam,
+  fetchMembersInTeam,
   revokeInvitationInTeam,
   sendInvitationInTeam,
   type InvitationsResult,
@@ -43,6 +43,8 @@ const INVITATION_MESSAGES = {
 /** A revoke's refusals said in its row. */
 const REVOKE_MESSAGES = {
   "no-such-invitation": "This invitation was already accepted, revoked or has expired.",
+  // As the form's: Clerk no longer lists the person in the Team.
+  "no-team": CHOOSE_A_TEAM,
   "team-not-opened": TEAM_NOT_OPENED,
   "clerk-unreachable": "Clerk couldn't be reached, so the invitation wasn't revoked. Try again.",
   "not-answering": NOT_ANSWERING,
@@ -50,6 +52,10 @@ const REVOKE_MESSAGES = {
 
 // Said in the page notice: the header asks for the Role again, and the section goes when it's no longer Admin.
 const NOT_ADMIN_REVOKES = "Only an Admin revokes invitations.";
+const NOT_ADMIN_LISTS = "Only an Admin sees invitations.";
+
+// The list's own refusal worth a Retry.
+const CLERK_DIDNT_LIST = "Clerk couldn't be reached, so the invitations weren't listed.";
 
 // A 400 with no words of the server's own.
 const REFUSED = "Warden refused this invitation.";
@@ -57,9 +63,51 @@ const REFUSED = "Warden refused this invitation.";
 // Said above the list, not in the row: the list is asked for again, and the person's row goes with it.
 const LEFT_THE_TEAM = "This person is no longer in the Team.";
 
+/** The answers every People call can get, which each acts on alike (`sayShared`). */
+type SharedRefusal =
+  | { kind: "session-ended" }
+  | { kind: "too-many-attempts" | "too-many-sign-ins"; retryAfter: number | null }
+  | { kind: "not-admin" };
+
+const SHARED_KINDS: ReadonlySet<string> = new Set<SharedRefusal["kind"]>([
+  "session-ended",
+  "too-many-attempts",
+  "too-many-sign-ins",
+  "not-admin",
+]);
+
+const isShared = <T extends { kind: string }>(
+  result: T,
+): result is Extract<T, { kind: SharedRefusal["kind"] }> => SHARED_KINDS.has(result.kind);
+
+/**
+ * Acts on an answer every People call can get, and answers the words to say for it: a session that ended ends, with
+ * none; a 429 says when to try again, counting `tooOften` for the call's own and sign-in attempts for the Team
+ * check's; not an Admin asks again for the person's Role, and says `notAdmin`. Where the words go is the caller's.
+ */
+function sayShared(
+  result: SharedRefusal,
+  page: Pick<PageProps, "onSessionEnded" | "refreshMe">,
+  notAdmin: string,
+  tooOften?: string,
+): string | null {
+  switch (result.kind) {
+    case "session-ended":
+      page.onSessionEnded();
+      return null;
+    case "too-many-attempts":
+      return tryAgainIn(result.retryAfter, tooOften);
+    case "too-many-sign-ins":
+      return tryAgainIn(result.retryAfter);
+    case "not-admin":
+      page.refreshMe();
+      return notAdmin;
+  }
+}
+
 export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProps) {
   const clerkUsers = useClerkUsers();
-  const listMembers = useCallback(() => fetchMembers(getToken), [getToken]);
+  const listMembers = useCallback(() => fetchMembersInTeam(getToken, me.team), [getToken, me.team]);
   const list = useWardenCall<MembersResult>(listMembers, onSessionEnded);
   const [rows, setRows] = useState<Record<string, RowState>>({});
   const [notice, setNotice] = useState<string | null>(null);
@@ -72,6 +120,11 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
     setRow(userId, { pending: role });
     setNotice(null);
     const result = await changeMemberRoleInTeam(getToken, me.team, userId, role);
+    if (isShared(result)) {
+      const words = sayShared(result, { onSessionEnded, refreshMe }, MESSAGES["not-admin"]);
+      setRow(userId, words === null ? {} : { message: words });
+      return;
+    }
     switch (result.kind) {
       case "changed":
         setRow(userId, {});
@@ -90,22 +143,10 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
         if (members?.some((m) => m.left)) list.refresh();
         if (userId === me.userId) refreshMe();
         return;
-      case "session-ended":
-        setRow(userId, {});
-        onSessionEnded();
-        return;
       case "no-such-member":
         setRow(userId, {});
         setNotice(LEFT_THE_TEAM);
         list.refresh();
-        return;
-      case "too-many-attempts":
-      case "too-many-sign-ins":
-        setRow(userId, { message: tryAgainIn(result.retryAfter) });
-        return;
-      case "not-admin":
-        setRow(userId, { message: MESSAGES["not-admin"] });
-        refreshMe();
         return;
       default:
         setRow(userId, { message: MESSAGES[result.kind] });
@@ -179,13 +220,50 @@ type InvitationsProps = Pick<PageProps, "getToken" | "onSessionEnded" | "refresh
  * renders this, so a Lead's or a Member's never asks for the list. A sent invitation reads the list again.
  */
 function Invitations(props: InvitationsProps) {
-  const { getToken, onSessionEnded } = props;
-  const listInvitations = useCallback(() => fetchInvitations(getToken), [getToken]);
+  const { getToken, team, onSessionEnded, refreshMe, setNotice } = props;
+  const listInvitations = useCallback(
+    () => fetchInvitationsInTeam(getToken, team),
+    [getToken, team],
+  );
   const list = useWardenCall<InvitationsResult>(listInvitations, onSessionEnded);
+  // Each invitation revoked here, left out of every answer: a read Clerk answered before the revoke still holds it,
+  // and its answer can land after. Clerk never gives an id twice, so none of these comes back.
+  const [revoked, setRevoked] = useState<ReadonlySet<string>>(() => new Set());
+  // Each invitation a revoke found Clerk no longer holds (a 404): its row stays, without Revoke, so its line can be
+  // read once the list is read again without it, until the list is read fresh (a Send, or Retry).
+  const [gone, setGone] = useState<PendingInvitation[]>([]);
+
+  // A demoted Admin's list is refused as a write is: said in the page notice, and the Role asked for again, so the
+  // section goes rather than silently showing nothing.
+  useEffect(() => {
+    if (list.result !== "loading" && list.result.kind === "not-admin") {
+      setNotice(sayShared(list.result, { onSessionEnded, refreshMe }, NOT_ADMIN_LISTS));
+    }
+  }, [list.result, onSessionEnded, refreshMe, setNotice]);
+
+  const readFresh = (read: () => void) => {
+    setGone([]);
+    read();
+  };
+  const result =
+    list.result !== "loading" && list.result.kind === "invitations"
+      ? { ...list.result, invitations: list.result.invitations.filter((i) => !revoked.has(i.id)) }
+      : list.result;
+
   return (
     <>
-      <InvitationForm {...props} onInvited={list.refresh} />
-      <PendingInvitations {...props} list={list} />
+      <InvitationForm {...props} onInvited={() => readFresh(list.refresh)} />
+      <PendingInvitations
+        {...props}
+        result={result}
+        gone={gone}
+        onRetry={() => readFresh(list.retry)}
+        removeInvitation={(id) => setRevoked((all) => new Set(all).add(id))}
+        markGone={(invitation) => {
+          setGone((all) => [...all.filter((i) => i.id !== invitation.id), invitation]);
+          list.refresh();
+        }}
+      />
     </>
   );
 }
@@ -195,15 +273,22 @@ type InvitationRowState = { busy?: boolean; message?: string };
 
 /**
  * "Invited, not joined yet": each pending invitation with its Role, the day it was sent and Revoke. Nothing shows while
- * the list loads, or when there are none. An invitation Clerk no longer holds (a 404) keeps its row, without Revoke,
- * so its line can be read after the list is read again without it.
+ * the list loads, or when there are none. An invitation Clerk no longer holds (`gone`) keeps its row, without Revoke,
+ * so its line can be read after the list is read again without it, or isn't read at all.
  */
 function PendingInvitations(
-  props: InvitationsProps & { list: ReturnType<typeof useWardenCall<InvitationsResult>> },
+  props: InvitationsProps & {
+    result: InvitationsResult | "loading";
+    gone: PendingInvitation[];
+    onRetry: () => void;
+    /** Drops a revoked invitation from the list, and from any answer still to come. */
+    removeInvitation: (id: string) => void;
+    /** Keeps an invitation Clerk no longer holds on screen, and reads the list again. */
+    markGone: (invitation: PendingInvitation) => void;
+  },
 ) {
-  const { list } = props;
+  const { result, gone } = props;
   const [rows, setRows] = useState<Record<string, InvitationRowState>>({});
-  const [gone, setGone] = useState<PendingInvitation[]>([]);
   // State lags a render behind a quick second press; the ref doesn't, so that press sends nothing.
   const revoking = useRef(new Set<string>());
 
@@ -216,87 +301,72 @@ function PendingInvitations(
     revoking.current.add(id);
     setRow(id, { busy: true });
     props.setNotice(null);
-    const result = await revokeInvitationInTeam(props.getToken, props.team, id);
+    const answer = await revokeInvitationInTeam(props.getToken, props.team, id);
     revoking.current.delete(id);
-    switch (result.kind) {
+    if (isShared(answer)) {
+      const words = sayShared(answer, props, NOT_ADMIN_REVOKES);
+      // Not an Admin goes in the page notice: the section goes once the Role asked for again isn't Admin.
+      if (answer.kind === "not-admin") props.setNotice(words);
+      setRow(id, words === null || answer.kind === "not-admin" ? {} : { message: words });
+      return;
+    }
+    switch (answer.kind) {
       case "revoked":
         setRow(id, {});
-        list.setResult((old) =>
-          old !== "loading" && old.kind === "invitations"
-            ? { ...old, invitations: old.invitations.filter((i) => i.id !== id) }
-            : old,
-        );
-        return;
-      case "session-ended":
-        setRow(id, {});
-        props.onSessionEnded();
-        return;
-      case "not-admin":
-        setRow(id, {});
-        props.setNotice(NOT_ADMIN_REVOKES);
-        props.refreshMe();
+        props.removeInvitation(id);
         return;
       case "no-such-invitation":
         setRow(id, { message: REVOKE_MESSAGES["no-such-invitation"] });
-        setGone((all) => [...all.filter((i) => i.id !== id), invitation]);
-        list.refresh();
-        return;
-      case "too-many-attempts":
-      case "too-many-sign-ins":
-        setRow(id, { message: tryAgainIn(result.retryAfter) });
+        props.markGone(invitation);
         return;
       default:
-        setRow(id, { message: REVOKE_MESSAGES[result.kind] });
+        setRow(id, { message: REVOKE_MESSAGES[answer.kind] });
     }
   }
 
-  if (list.result === "loading") return null;
-  if (list.result.kind === "clerk-unreachable") {
-    return (
-      <>
-        <p className="notice" role="alert">
-          Clerk couldn't be reached, so the invitations weren't listed.
-        </p>
-        <button type="button" className="primary" onClick={list.retry}>
-          Retry
-        </button>
-      </>
-    );
-  }
-  if (list.result.kind !== "invitations") {
-    return <CallRefused result={list.result} onRetry={list.retry} />;
-  }
-  const listed = list.result.invitations;
+  if (result === "loading") return null;
+  const listed = result.kind === "invitations" ? result.invitations : [];
   const shown = [...listed, ...gone.filter((g) => !listed.some((i) => i.id === g.id))];
-  if (shown.length === 0) return null;
 
   return (
-    <section className="pending-invitations" aria-labelledby="pending-invitations-heading">
-      <h2 id="pending-invitations-heading">Invited, not joined yet</h2>
-      <table className="people" aria-labelledby="pending-invitations-heading">
-        <thead>
-          <tr>
-            <th scope="col">Email</th>
-            <th scope="col">Role</th>
-            <th scope="col" className="joined">
-              Sent
-            </th>
-            <th scope="col" aria-label="Revoke" />
-          </tr>
-        </thead>
-        <tbody>
-          {shown.map((invitation) => (
-            <InvitationRow
-              key={invitation.id}
-              invitation={invitation}
-              state={rows[invitation.id] ?? {}}
-              revocable={listed.some((i) => i.id === invitation.id)}
-              onRevoke={() => void revoke(invitation)}
-            />
-          ))}
-        </tbody>
-      </table>
-    </section>
+    <>
+      {/* A refused read keeps the rows Clerk no longer holds, so their lines stay beside its notice. */}
+      {result.kind !== "invitations" && (
+        <CallRefused
+          result={result}
+          onRetry={props.onRetry}
+          retryable={{ "clerk-unreachable": CLERK_DIDNT_LIST }}
+        />
+      )}
+      {shown.length > 0 && (
+        <section className="pending-invitations" aria-labelledby="pending-invitations-heading">
+          <h2 id="pending-invitations-heading">Invited, not joined yet</h2>
+          <table className="people" aria-labelledby="pending-invitations-heading">
+            <thead>
+              <tr>
+                <th scope="col">Email</th>
+                <th scope="col">Role</th>
+                <th scope="col" className="joined">
+                  Sent
+                </th>
+                <th scope="col" aria-label="Revoke" />
+              </tr>
+            </thead>
+            <tbody>
+              {shown.map((invitation) => (
+                <InvitationRow
+                  key={invitation.id}
+                  invitation={invitation}
+                  state={rows[invitation.id] ?? {}}
+                  revocable={listed.some((i) => i.id === invitation.id)}
+                  onRevoke={() => void revoke(invitation)}
+                />
+              ))}
+            </tbody>
+          </table>
+        </section>
+      )}
+    </>
   );
 }
 
@@ -373,22 +443,20 @@ function InvitationForm(props: InvitationsProps & { onInvited: () => void }) {
     });
     sending.current = false;
     setBusy(false);
+    if (isShared(result)) {
+      // The call's own 429 counts invitations; the Team check's, sign-in attempts.
+      const words = sayShared(result, props, INVITATION_MESSAGES["not-admin"], "invitations");
+      // Not an Admin goes in the page notice: the Role asked for again can be Lead, and the form goes with it.
+      if (result.kind === "not-admin") props.setNotice(words);
+      else if (words !== null) setLine({ kind: "refused", words });
+      return;
+    }
     switch (result.kind) {
       case "invited":
         // An address typed while the call ran is the next one to send: only the one sent is cleared.
         setFields((now) => (now.email.trim() === address ? EMPTY_FIELDS : now));
         setLine({ kind: "sent", words: `Invitation sent to ${result.invitation.emailAddress}.` });
         props.onInvited();
-        return;
-      case "session-ended":
-        props.onSessionEnded();
-        return;
-      case "too-many-attempts":
-        setLine({ kind: "refused", words: tryAgainIn(result.retryAfter, "invitations") });
-        return;
-      case "too-many-sign-ins":
-        // The Team check's 429: /api/me counts sign-in attempts, not invitations.
-        setLine({ kind: "refused", words: tryAgainIn(result.retryAfter) });
         return;
       case "refused":
         setLine({
@@ -398,10 +466,6 @@ function InvitationForm(props: InvitationsProps & { onInvited: () => void }) {
         return;
       case "already":
         setLine({ kind: "refused", words: `${address} is already invited or in the Team.` });
-        return;
-      case "not-admin":
-        props.setNotice(INVITATION_MESSAGES["not-admin"]);
-        props.refreshMe();
         return;
       default:
         setLine({ kind: "refused", words: INVITATION_MESSAGES[result.kind] });

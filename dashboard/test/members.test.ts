@@ -8,6 +8,8 @@ import {
   changeMemberRole,
   changeMemberRoleInTeam,
   fetchInvitations,
+  fetchInvitationsInTeam,
+  fetchMembersInTeam,
   revokeInvitation,
   revokeInvitationInTeam,
   sendInvitation,
@@ -184,6 +186,11 @@ describe("fetchInvitations", () => {
       { kind: "not-admin" },
     ],
     [
+      "a 403 coded no_team as no Team",
+      () => json(403, { error: "Choose a Team first", code: "no_team" }),
+      { kind: "no-team" },
+    ],
+    [
       "a 409 coded team_not_opened as the Team not opened",
       () =>
         json(409, { error: "Your Team's Admin must open Warden first", code: "team_not_opened" }),
@@ -255,6 +262,11 @@ describe("revokeInvitation", () => {
       "a 403 as not an Admin",
       () => json(403, { error: "Your Role can't do this" }),
       { kind: "not-admin" },
+    ],
+    [
+      "a 403 coded no_team as no Team",
+      () => json(403, { error: "Choose a Team first", code: "no_team" }),
+      { kind: "no-team" },
     ],
     [
       "a 409 coded team_not_opened as the Team not opened",
@@ -374,6 +386,70 @@ describe("People's writes confirm the active Team first (#603)", () => {
       serve({ me: () => json(429, {}, { "Retry-After": "30" }), ...route });
       expect(await send(getToken, "org_a")).toEqual({ kind: "too-many-sign-ins", retryAfter: 30 });
       expect(writesTo(path)).toHaveLength(0);
+    },
+  );
+});
+
+describe("People's reads confirm the active Team first (#599)", () => {
+  const inTeam =
+    (team = "org_a") =>
+    () =>
+      json(200, { userId: "user_1", team, role: "admin", level: "quick" });
+
+  const MEMBER = { userId: "user_b", role: "lead", joinedAt: "2026-11-01T09:00:00.000Z" };
+
+  // Each read: the route that answers it, the path it's asked at, and the wrapper that asks it in the Team.
+  const reads: [
+    string,
+    Routes,
+    string,
+    (getToken: () => Promise<string | null>, team: string | null) => Promise<unknown>,
+    object,
+  ][] = [
+    [
+      "fetchMembersInTeam",
+      { members: () => json(200, { members: [MEMBER] }) },
+      "/api/team/members",
+      fetchMembersInTeam,
+      { kind: "members", members: [MEMBER] },
+    ],
+    [
+      "fetchInvitationsInTeam",
+      { invitations: () => json(200, { invitations: [PENDING] }) },
+      "/api/team/invitations",
+      fetchInvitationsInTeam,
+      { kind: "invitations", invitations: [PENDING] },
+    ],
+  ];
+
+  it.each(reads)(
+    "%s reads with the token /api/me confirmed the Team with, not a later one",
+    async (_, route, path, read, result) => {
+      let tokens = 0;
+      const freshTokens = async () => `token-${++tokens}` as string | null;
+      serve({ me: inTeam(), ...route });
+
+      expect(await read(freshTokens, "org_a")).toEqual(result);
+      const asked = callsTo(path);
+      expect(asked).toHaveLength(1);
+      expect(new Headers(asked[0]?.[1]?.headers).get("Authorization")).toBe("Bearer token-1");
+    },
+  );
+
+  it.each(reads)(
+    "%s reads nothing while /api/me names another Team, and counts as not answering",
+    async (_, route, path, read) => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        serve({ me: inTeam("org_left"), ...route });
+        const answer = read(getToken, "org_a");
+        await vi.runAllTimersAsync();
+
+        expect(await answer).toEqual({ kind: "not-answering" });
+        expect(callsTo(path)).toHaveLength(0);
+      } finally {
+        vi.useRealTimers();
+      }
     },
   );
 });

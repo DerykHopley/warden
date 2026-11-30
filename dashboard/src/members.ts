@@ -1,17 +1,20 @@
 // The Team's people as Warden stores them, an Admin giving one of them a Role, and an Admin inviting someone, listing
-// the invitations not accepted yet and revoking one. The members routes' 409s carry a code (`ConflictBody`), so each
-// cause is told apart by it, never by the server's words.
+// the invitations not accepted yet and revoking one. The members routes' 409s and their no-Team 403s carry a code
+// (`ConflictBody`, `NoTeamBody`), so each cause is told apart by it, never by the server's words.
 import {
+  ConflictBody,
   InvitationBody,
   InvitationsBody,
   MembersBody,
+  NoTeamBody,
   PendingInvitation,
   TeamMember,
+  type ConflictCode,
   type InviteBody,
   type Role,
 } from "@warden/contracts";
 import { callWarden, parsed, serverError, type GetToken, type Refused } from "./api.ts";
-import { confirmTeam, type TeamCheckRefused } from "./products.ts";
+import { askInTeam, writeInTeam, type TeamCheckRefused } from "./products.ts";
 
 export type MembersResult =
   | { kind: "members"; members: TeamMember[] }
@@ -30,17 +33,34 @@ export async function fetchMembers(getToken: GetToken): Promise<MembersResult> {
   return body === undefined ? { kind: "not-answering" } : { kind: "members", ...body };
 }
 
+/** A refusal's code, read with the contracts' own schemas, so a code renamed there fails `tsc` where it's compared. */
+const CodedBody = ConflictBody.pick({ code: true }).or(NoTeamBody.pick({ code: true }));
+
 /** The `code` a refusal's body carries (`ConflictBody`, `NoTeamBody`), or undefined when it carries none. */
-async function codeOf(res: Response): Promise<string | undefined> {
+async function codeOf(res: Response): Promise<ConflictCode | NoTeamBody["code"] | undefined> {
   try {
-    const body: unknown = await res.json();
-    if (typeof body === "object" && body !== null && "code" in body) {
-      return typeof body.code === "string" ? body.code : undefined;
-    }
+    const body = CodedBody.safeParse(await res.json());
+    return body.success ? body.data.code : undefined;
   } catch {
     // A body that isn't JSON carries no code.
+    return undefined;
   }
-  return undefined;
+}
+
+/** A 409 by its code: `team_not_opened` is the Team not opened; any other code, or none, is `otherwise`. */
+async function teamNotOpenedOr<K extends string>(
+  res: Response,
+  otherwise: K,
+): Promise<{ kind: "team-not-opened" | K }> {
+  return { kind: (await codeOf(res)) === "team_not_opened" ? "team-not-opened" : otherwise };
+}
+
+/**
+ * A 403 by its code: `no_team` is the person no longer in the Team (Clerk's membership list no longer holds them);
+ * anything else is their Role.
+ */
+async function noTeamOrNotAdmin(res: Response): Promise<{ kind: "no-team" | "not-admin" }> {
+  return { kind: (await codeOf(res)) === "no_team" ? "no-team" : "not-admin" };
 }
 
 export type RoleChangeResult =
@@ -68,9 +88,7 @@ export async function changeMemberRole(
   });
   if (!(res instanceof Response)) return res;
   if (res.status === 403) return { kind: "not-admin" };
-  if (res.status === 409) {
-    return { kind: (await codeOf(res)) === "team_not_opened" ? "team-not-opened" : "last-admin" };
-  }
+  if (res.status === 409) return teamNotOpenedOr(res, "last-admin");
   if (res.status === 502) return { kind: "clerk-unreachable" };
   if (res.status === 404) return { kind: "no-such-member" };
   const member = await parsed(res, TeamMember);
@@ -103,12 +121,8 @@ export async function sendInvitation(
   const res = await callWarden(getToken, "/api/team/invitations", { method: "POST", body });
   if (!(res instanceof Response)) return res;
   if (res.status === 400) return { kind: "refused", error: await serverError(res) };
-  if (res.status === 403) {
-    return { kind: (await codeOf(res)) === "no_team" ? "no-team" : "not-admin" };
-  }
-  if (res.status === 409) {
-    return { kind: (await codeOf(res)) === "team_not_opened" ? "team-not-opened" : "already" };
-  }
+  if (res.status === 403) return noTeamOrNotAdmin(res);
+  if (res.status === 409) return teamNotOpenedOr(res, "already");
   if (res.status === 502) return { kind: "clerk-unreachable" };
   const invitation = await parsed(res, InvitationBody);
   return invitation === undefined ? { kind: "not-answering" } : { kind: "invited", invitation };
@@ -118,6 +132,8 @@ export type InvitationsResult =
   | { kind: "invitations"; invitations: PendingInvitation[] }
   /** 403: the person asking isn't an Admin (any more). */
   | { kind: "not-admin" }
+  /** 403 `no_team`: the person isn't in the Team any more (Clerk's membership list no longer holds them). */
+  | { kind: "no-team" }
   /** 409 `team_not_opened`: the Team's Admin hasn't opened Warden yet. */
   | { kind: "team-not-opened" }
   /** 502: Clerk refused or didn't answer, so nothing was listed. */
@@ -128,8 +144,8 @@ export type InvitationsResult =
 export async function fetchInvitations(getToken: GetToken): Promise<InvitationsResult> {
   const res = await callWarden(getToken, "/api/team/invitations");
   if (!(res instanceof Response)) return res;
-  if (res.status === 403) return { kind: "not-admin" };
-  if (res.status === 409) return teamNotOpenedOr(res);
+  if (res.status === 403) return noTeamOrNotAdmin(res);
+  if (res.status === 409) return teamNotOpenedOr(res, "not-answering");
   if (res.status === 502) return { kind: "clerk-unreachable" };
   const body = await parsed(res, InvitationsBody);
   return body === undefined ? { kind: "not-answering" } : { kind: "invitations", ...body };
@@ -142,6 +158,8 @@ export type RevokeResult =
   | { kind: "no-such-invitation" }
   /** 403: the person asking isn't an Admin (any more). */
   | { kind: "not-admin" }
+  /** 403 `no_team`: the person isn't in the Team any more (Clerk's membership list no longer holds them). */
+  | { kind: "no-team" }
   /** 409 `team_not_opened`: the Team's Admin hasn't opened Warden yet. */
   | { kind: "team-not-opened" }
   /** 502: Clerk refused or didn't answer, so nothing was revoked. */
@@ -163,53 +181,53 @@ export async function revokeInvitation(
   if (!(res instanceof Response)) return res;
   if (res.status === 204) return { kind: "revoked" };
   if (res.status === 404) return { kind: "no-such-invitation" };
-  if (res.status === 403) return { kind: "not-admin" };
-  if (res.status === 409) return teamNotOpenedOr(res);
+  if (res.status === 403) return noTeamOrNotAdmin(res);
+  if (res.status === 409) return teamNotOpenedOr(res, "not-answering");
   if (res.status === 502) return { kind: "clerk-unreachable" };
   return { kind: "not-answering" };
 }
 
-/** A 409 these routes answer only for a Team not opened: by its code, and anything else is not answering. */
-async function teamNotOpenedOr(
-  res: Response,
-): Promise<{ kind: "team-not-opened" } | { kind: "not-answering" }> {
-  return { kind: (await codeOf(res)) === "team_not_opened" ? "team-not-opened" : "not-answering" };
-}
+/**
+ * Reads the Team's people as `fetchMembers` does, but only once /api/me says the session is in `team`, the Team People
+ * was opened in, and with the token that answer was asked with (`askInTeam`): right after a Team switch Clerk can still
+ * hand out a token for the Team just left, and the list names no Team. While /api/me names another Team, or gives no
+ * answer, nothing is read.
+ */
+export const fetchMembersInTeam = (getToken: GetToken, team: string | null) =>
+  askInTeam(getToken, team, fetchMembers);
+
+/** Reads the pending invitations as `fetchInvitations` does, only once /api/me confirms `team` (as `fetchMembersInTeam`). */
+export const fetchInvitationsInTeam = (getToken: GetToken, team: string | null) =>
+  askInTeam(getToken, team, fetchInvitations);
 
 /**
  * Changes a Role as `changeMemberRole` does, but only once /api/me says the session is in `team`, the Team People was
- * opened in, and with the token that answer was asked with (`confirmTeam`): right after a Team switch Clerk can still
+ * opened in, and with the token that answer was asked with (`writeInTeam`): right after a Team switch Clerk can still
  * hand out a token for the Team just left. While /api/me names another Team, or gives no answer, nothing is sent.
  */
-export async function changeMemberRoleInTeam(
+export function changeMemberRoleInTeam(
   getToken: GetToken,
   team: string | null,
   userId: string,
   role: Role,
 ): Promise<RoleChangeResult | TeamCheckRefused> {
-  const inTeam = await confirmTeam(getToken, team);
-  if (inTeam.kind !== "confirmed") return inTeam;
-  return changeMemberRole(inTeam.getToken, userId, role);
+  return writeInTeam(getToken, team, (confirmed) => changeMemberRole(confirmed, userId, role));
 }
 
 /** Sends an invitation as `sendInvitation` does, only once /api/me confirms `team` (as `changeMemberRoleInTeam`). */
-export async function sendInvitationInTeam(
+export function sendInvitationInTeam(
   getToken: GetToken,
   team: string | null,
   body: InviteBody,
 ): Promise<InvitationResult | TeamCheckRefused> {
-  const inTeam = await confirmTeam(getToken, team);
-  if (inTeam.kind !== "confirmed") return inTeam;
-  return sendInvitation(inTeam.getToken, body);
+  return writeInTeam(getToken, team, (confirmed) => sendInvitation(confirmed, body));
 }
 
 /** Revokes an invitation as `revokeInvitation` does, only once /api/me confirms `team` (as `changeMemberRoleInTeam`). */
-export async function revokeInvitationInTeam(
+export function revokeInvitationInTeam(
   getToken: GetToken,
   team: string | null,
   invitationId: string,
 ): Promise<RevokeResult | TeamCheckRefused> {
-  const inTeam = await confirmTeam(getToken, team);
-  if (inTeam.kind !== "confirmed") return inTeam;
-  return revokeInvitation(inTeam.getToken, invitationId);
+  return writeInTeam(getToken, team, (confirmed) => revokeInvitation(confirmed, invitationId));
 }

@@ -679,16 +679,22 @@ describe("GET /api/team/invitations", () => {
   });
 
   it.each([
-    ["a Lead invitation whose inviter is no longer an Admin", { wardenRole: "lead", invitedBy: "user_lead" }],
+    [
+      "a Lead invitation whose inviter is no longer an Admin",
+      { wardenRole: "lead", invitedBy: "user_lead" },
+    ],
     ["an Admin invitation naming no inviter", { wardenRole: "admin" }],
-    ["an Admin invitation whose inviter isn't in the Team", { wardenRole: "admin", invitedBy: "user_gone" }],
+    [
+      "an Admin invitation whose inviter isn't in the Team",
+      { wardenRole: "admin", invitedBy: "user_gone" },
+    ],
   ])("lists %s as Member, the Role its first visit would give", async (_name, publicMetadata) => {
     const { team, listInvitations, hold } = await teamWith();
     hold(team, { id: "orginv_k", publicMetadata });
 
-    expect(InvitationsBody.parse((await listInvitations("user_admin")).body).invitations).toMatchObject([
-      { id: "orginv_k", role: "member" },
-    ]);
+    expect(
+      InvitationsBody.parse((await listInvitations("user_admin")).body).invitations,
+    ).toMatchObject([{ id: "orginv_k", role: "member" }]);
   });
 
   it("lists an Admin invitation as Member once its inviter, still an Admin in Warden, has left the Organization", async () => {
@@ -697,12 +703,18 @@ describe("GET /api/team/invitations", () => {
     });
     // user_lead is made an Admin who has since left Clerk's Organization (the kept Admin of threat A8).
     await withTeam(team, (tx) =>
-      tx.updateTable("team_members").set({ role: "admin" }).where("user_id", "=", "user_lead").execute(),
+      tx
+        .updateTable("team_members")
+        .set({ role: "admin" })
+        .where("user_id", "=", "user_lead")
+        .execute(),
     );
     hold(team, { id: "orginv_k", publicMetadata: { wardenRole: "admin", invitedBy: "user_lead" } });
     hold(team, { id: "orginv_m", publicMetadata: { wardenRole: "lead", invitedBy: "user_admin" } });
 
-    expect(InvitationsBody.parse((await listInvitations("user_admin")).body).invitations).toMatchObject([
+    expect(
+      InvitationsBody.parse((await listInvitations("user_admin")).body).invitations,
+    ).toMatchObject([
       { id: "orginv_k", role: "member" },
       { id: "orginv_m", role: "lead" },
     ]);
