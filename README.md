@@ -628,8 +628,9 @@ against the Team's Clerk Organization.
 
 - **Someone who leaves the Clerk Organization drops off People at its next read.** Their Role is deleted, and a
   `left` entry is added to the Team's Role history (their Role before, and their own user id, as Warden can't tell who
-  removed them in Clerk). The history is kept for the life of the Team. When Clerk refuses, doesn't answer, or answers
-  a list that can't be whole, nobody is dropped: People still shows everyone, and the error is logged.
+  removed them in Clerk). The history is kept for the life of the Team. When Clerk refuses or doesn't answer, nobody
+  is dropped: People still shows everyone, and the error is logged. When Clerk's list doesn't hold the person reading
+  People, they have left the Organization themselves: they get no list, and nobody is dropped.
 - **The last Admin stays.** When every Admin has left the Clerk Organization, the one who joined first keeps their row,
   shown "left the Team" beside their name, so the Team always has an Admin. Once someone else is Admin, the next read
   drops them.

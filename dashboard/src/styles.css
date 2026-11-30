@@ -1472,12 +1472,37 @@ button[aria-busy="true"],
 /* The Ask Warden panel (docs/design.md: Side panel, Layout, Motion). Closed, it is a button over the page's bottom
    right; floating, it sits over the page at the right; pinned, beside the page, the window's full height; under 640px
    an open panel fills the screen. */
-.ask-warden-button {
+.ask-warden-dock {
   position: fixed;
   right: 16px;
   bottom: 16px;
   z-index: 20;
+}
+
+.ask-warden-button {
   box-shadow: var(--shadow);
+}
+
+/* Under 640px the page's text runs the window's full width, so the closed button sits in a strip across the window's
+   bottom, which the page scrolls under: no line shows cut off beside the button (#424). The page's bottom padding
+   (above) lets its last line scroll clear of the strip, and the scroll padding keeps a focused control or a landed
+   anchor above it. A media query, not the column's container query: the button is outside the column, and while it
+   shows the panel is closed, so the column is the window's width. */
+@media (max-width: 639px) {
+  html {
+    scroll-padding-bottom: 80px;
+  }
+
+  .ask-warden-dock {
+    left: 0;
+    right: 0;
+    bottom: 0;
+    display: flex;
+    justify-content: flex-end;
+    padding: 16px;
+    background: var(--bg);
+    border-top: 1px solid var(--line);
+  }
 }
 
 .ask-warden {

@@ -191,3 +191,36 @@ for (const tier of PrivacyTier.options) {
     expect(await clippedBy(picker)).toBe(0);
   });
 }
+
+// The closed Ask Warden button floats over every page; at 390px it sits in a strip across the window's bottom, which
+// the page scrolls under, so no line of the managed-settings block shows cut off beside it (#424).
+test("at 390px, with the managed-settings block scrolled to the closed Ask Warden button, none of the page shows beside the button", async ({
+  page,
+  signIn,
+}) => {
+  await signIn(ADA);
+  await page.setViewportSize({ width: 390, height: 900 });
+  await page.goto("/setup");
+  await expect(hookSection(page).locator("pre.hook-block")).toBeVisible();
+  const button = (await page.getByRole("button", { name: /^Ask Warden/ }).boundingBox())!;
+
+  // Scrolls the block's middle to the button's, then reads, across the window's width at the button's top, middle and
+  // bottom, how many points show the page: none should. Null while the block can't cover the button's height.
+  const pageShownBeside = () =>
+    page.evaluate(({ y, height }) => {
+      const block = document.querySelector("pre.hook-block")!;
+      const before = block.getBoundingClientRect();
+      window.scrollBy(0, before.top + before.height / 2 - (y + height / 2));
+      const after = block.getBoundingClientRect();
+      if (after.top > y || after.bottom < y + height) return null;
+      const main = document.querySelector("main")!;
+      let shown = 0;
+      for (const at of [y + 2, y + height / 2, y + height - 2]) {
+        for (let x = 1; x < document.documentElement.clientWidth; x += 8) {
+          if (main.contains(document.elementFromPoint(x, at))) shown++;
+        }
+      }
+      return shown;
+    }, button);
+  await expect.poll(pageShownBeside).toBe(0);
+});

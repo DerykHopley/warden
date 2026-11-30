@@ -220,18 +220,21 @@ export function AskWardenPanel(props: {
   const sent = messages.filter((m) => m.from === "person").length;
 
   if (shownAs === "closed") {
+    // The dock places the button: over the page's bottom right, or under 640px in a strip the page scrolls under.
     return (
-      <button
-        ref={buttonRef}
-        type="button"
-        className="secondary ask-warden-button"
-        onClick={() => {
-          focusNext.current = "input";
-          choose("floating");
-        }}
-      >
-        {askWardenLabel(sent)}
-      </button>
+      <div className="ask-warden-dock">
+        <button
+          ref={buttonRef}
+          type="button"
+          className="secondary ask-warden-button"
+          onClick={() => {
+            focusNext.current = "input";
+            choose("floating");
+          }}
+        >
+          {askWardenLabel(sent)}
+        </button>
+      </div>
     );
   }
 

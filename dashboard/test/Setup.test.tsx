@@ -1479,6 +1479,10 @@ describe("SetupPage: Judge's model (spec #225, slice 6b)", () => {
   it.each([
     ["#setup-judge-model", "Judge's model"],
     ["#setup-repos", "Repos"],
+    // Every section's anchor lands, not only the Repos, the Catalogues and the Judge's model (#423).
+    ["#setup-github", "GitHub"],
+    ["#setup-write", "Grant write access"],
+    ["#setup-hook", "Agent hook"],
   ] as const)(
     "opened at %s, brings the %s heading into view only once the Judge's model has answered too (#464)",
     async (anchor, heading) => {
