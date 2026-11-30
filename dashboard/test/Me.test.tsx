@@ -383,6 +383,11 @@ describe("hiding the first day", () => {
       setFirstDay: () => json(200, { dismissed: true, privacyTier: "details" }),
     });
     await firstDay();
+    // Your sessions checks the Team too, once the page's read has answered: let it settle in org_a first, or on a slow
+    // runner its check sees org_left, gives up first and its own alert is the one found below.
+    await within(await yourSessions()).findByText(
+      "Link your laptop in Your first day to see your sessions here.",
+    );
     team = "org_left";
     await userEvent.click(screen.getByRole("button", { name: "Hide this" }));
 
