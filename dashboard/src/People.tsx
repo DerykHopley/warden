@@ -56,10 +56,15 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
           old !== "loading" && old.kind === "members"
             ? {
                 ...old,
-                members: old.members.map((m) => (m.userId === userId ? result.member : m)),
+                // The answer carries no `left`, so the row keeps its own.
+                members: old.members.map((m) =>
+                  m.userId === userId ? { ...m, ...result.member } : m,
+                ),
               }
             : old,
         );
+        // A person marked left is the Team's kept Admin, whom the server drops once someone else is Admin: ask again.
+        if (members?.some((m) => m.left)) list.refresh();
         if (userId === me.userId) refreshMe();
         return;
       case "session-ended":

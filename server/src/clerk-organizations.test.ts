@@ -266,6 +266,19 @@ describe("clerkOrganizations' invitedRole", () => {
     expect(await seam.invitedRole("org_b", "user_1")).toBeNull();
   });
 
+  it("answers no metadata, not null, for a membership with none, so it still counts as one", async () => {
+    const seam = clerkOrganizations(
+      api({
+        getOrganizationMembershipList: async () => ({
+          data: [{ publicMetadata: null }],
+          totalCount: 1,
+        }),
+      }),
+    );
+
+    expect(await seam.invitedRole("org_b", "user_1")).toEqual({});
+  });
+
   it("throws when Clerk refuses", async () => {
     const seam = clerkOrganizations(
       api({

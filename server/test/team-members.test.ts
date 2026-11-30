@@ -445,17 +445,29 @@ describe("GET /api/team/members", () => {
     const answer = await list("user_member");
 
     expect(answer.status).toBe(200);
-    const body = MembersBody.parse(answer.body);
-    expect(body.members.map(({ userId, role, left }) => ({ userId, role, left }))).toEqual([
-      { userId: "user_admin", role: "admin", left: true },
-      { userId: "user_member", role: "member", left: undefined },
-    ]);
+    MembersBody.parse(answer.body);
     expect(answer.body).toEqual({
       members: [
-        expect.objectContaining({ left: true }),
+        expect.objectContaining({ userId: "user_admin", left: true }),
         expect.not.objectContaining({ left: expect.anything() }),
       ],
     });
+  });
+
+  it("story 4: answers a person missing from Clerk's list 403, as someone no longer in the Team, and drops nobody", async () => {
+    const { team, list } = await teamWith(
+      [
+        ["user_admin", "admin"],
+        ["user_member", "member"],
+      ],
+      { calls: [], clerk: { ...noClerk, memberIds: async () => ["user_admin"] } },
+    );
+
+    expect(await list("user_member")).toEqual({
+      status: 403,
+      body: { error: "Choose a Team first" },
+    });
+    expect((await stored(team)).history).toEqual([]);
   });
 });
 

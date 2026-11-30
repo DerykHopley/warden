@@ -238,6 +238,36 @@ describe("PeoplePage", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("This person is no longer in the Team.");
   });
 
+  it("asks again for a list that holds a person marked left once a Role changes, so the kept Admin goes once there's another (story 4)", async () => {
+    // user_3 left the Clerk Organization and is kept as the Team's Admin until another is made.
+    const lists = [
+      {
+        members: [
+          { userId: "user_3", role: "admin", joinedAt, left: true },
+          { userId: "user_1", role: "admin", joinedAt },
+          { userId: "user_2", role: "member", joinedAt },
+        ],
+      },
+      {
+        members: [
+          { userId: "user_1", role: "admin", joinedAt },
+          { userId: "user_2", role: "admin", joinedAt },
+        ],
+      },
+    ];
+    const { select } = await openGracePicker({
+      members: () => json(200, lists.shift() ?? lists[0]),
+      changeRole: () => json(200, { userId: "user_2", role: "admin", joinedAt }),
+    });
+    expect(screen.getByText("user_3")).toBeInTheDocument();
+
+    await userEvent.selectOptions(select, "Admin");
+
+    await vi.waitFor(() => expect(screen.queryByText("user_3")).not.toBeInTheDocument());
+    expect(callsTo("/api/team/members")).toHaveLength(2);
+    expect(select).toHaveValue("admin");
+  });
+
   it("when the change gets no answer, keeps the old Role and says the server isn't answering", async () => {
     const { select } = await openGracePicker({
       changeRole: () => Promise.reject(new TypeError("Failed to fetch")),

@@ -16,7 +16,8 @@
 // Karen, whom the invitation tests invite and open Warden as (spec #561, stories 1 and 3), the server's Clerk calls
 // answered by the Clerk fake (`fake-clerk.ts`, installed by `fake-clerk-preload.ts`), which logs them to
 // `E2E_FAKE_CLERK_LOG` as the GitHub fake does, answers each Team's membership list from its people here
-// (`E2E_FAKE_CLERK_PEOPLE`), and leaves out whoever a test writes to `E2E_FAKE_CLERK_LEFT` (story 4); Acme and Bluebird are then filled by the demo seed (`server/src/seed.ts`) without its demo Product
+// (`E2E_FAKE_CLERK_PEOPLE`), and leaves out whoever a test writes to `E2E_FAKE_CLERK_LEFT` (story 4);
+// Acme and Bluebird are then filled by the demo seed (`server/src/seed.ts`) without its demo Product
 // (`--no-product`), so the Findings their tests count stay the demo ones. Returns the teardown: the server stopped,
 // the database dropped, the build and the fakes' logs removed.
 import { spawn } from "node:child_process";
@@ -393,11 +394,10 @@ export default async function globalSetup() {
     // membership list (story 4).
     const clerkLeft = join(fakeClerk, "left.txt");
     writeFileSync(clerkLeft, "");
+    // Each Team the setup opens, and so each Organization the Clerk fake lists people for: `open` refuses any other.
+    const teams: Team[] = [ACME, BLUEBIRD, CEDAR, DAHLIA, ELM, FIR, GINKGO, HAZEL, IVY];
     const clerkPeople = Object.fromEntries(
-      [ACME, BLUEBIRD, CEDAR, DAHLIA, ELM, FIR, GINKGO, HAZEL, IVY].map((team) => [
-        team.id,
-        team.people.map((person) => person.userId),
-      ]),
+      teams.map((team) => [team.id, team.people.map((person) => person.userId)]),
     );
     // The write app's key for this run: only the fake ever sees what it signs.
     const writeAppKey = generateKeyPairSync("rsa", {
@@ -464,6 +464,9 @@ export default async function globalSetup() {
     // Opening Warden as each Team's Admin creates the Team; Grace's first visit joins Acme as a Member, and Margaret's
     // joins Bluebird as one.
     const open = async (person: Person, team: Team, role: "admin" | "member") => {
+      if (!teams.includes(team)) {
+        throw new Error(`${team.name} isn't in teams: add it, so the Clerk fake lists its people`);
+      }
       const token = await sessionToken(privateKey, origin, person, team, role);
       const res = await fetch(`${origin}/api/me`, {
         headers: { Authorization: `Bearer ${token}` },

@@ -72,46 +72,53 @@ export function clerkOrganizations(api: OrganizationApi): ClerkOrganizations {
     // takes no order and its docs promise none, so every page is read and filtered by time, until `enough` are found.
     invitationsSince: async (organizationId, since, enough) => {
       const found: Date[] = [];
-      for (let offset = 0; ; offset += PAGE_SIZE) {
-        const page = await api.getOrganizationInvitationList({
-          organizationId,
-          limit: PAGE_SIZE,
-          offset,
-        });
-        for (const invitation of page.data) {
-          if (invitation.createdAt < since.getTime()) continue;
-          found.push(new Date(invitation.createdAt));
-          if (found.length >= enough) return found;
-        }
-        if (page.data.length < PAGE_SIZE) return found;
+      const pages = everyPage((page) =>
+        api.getOrganizationInvitationList({ organizationId, ...page }),
+      );
+      for await (const invitation of pages) {
+        if (invitation.createdAt < since.getTime()) continue;
+        found.push(new Date(invitation.createdAt));
+        if (found.length >= enough) break;
       }
+      return found;
     },
 
-    // Every page, until one comes back short. A membership with no user data names nobody, so it's left out: the
-    // members module distrusts a list that doesn't hold the person asking.
+    // A membership with no user data names nobody, so it's left out.
     memberIds: async (organizationId) => {
       const ids: string[] = [];
-      for (let offset = 0; ; offset += PAGE_SIZE) {
-        const page = await api.getOrganizationMembershipList({
-          organizationId,
-          limit: PAGE_SIZE,
-          offset,
-        });
-        for (const membership of page.data) {
-          const userId = membership.publicUserData?.userId;
-          if (userId !== undefined) ids.push(userId);
-        }
-        if (page.data.length < PAGE_SIZE) return ids;
+      const pages = everyPage((page) =>
+        api.getOrganizationMembershipList({ organizationId, ...page }),
+      );
+      for await (const membership of pages) {
+        const userId = membership.publicUserData?.userId;
+        if (userId !== undefined) ids.push(userId);
       }
+      return ids;
     },
 
-    // An accepted invitation's publicMetadata becomes the membership's, which only the Backend API can set.
+    // An accepted invitation's publicMetadata becomes the membership's, which only the Backend API can set. A
+    // membership without any is still one, so it answers `{}`, and null only when there's none.
     invitedRole: async (organizationId, userId) => {
       const memberships = await api.getOrganizationMembershipList({
         organizationId,
         userId: [userId],
       });
-      return memberships.data[0]?.publicMetadata ?? null;
+      const membership = memberships.data[0];
+      return membership === undefined ? null : (membership.publicMetadata ?? {});
     },
   };
+}
+
+/**
+ * Each item of one of Clerk's lists, a page at a time, until a page comes back short. A caller that stops early reads
+ * no more pages.
+ */
+async function* everyPage<T>(
+  read: (page: { limit: number; offset: number }) => Promise<{ data: T[] }>,
+): AsyncGenerator<T> {
+  for (let offset = 0; ; offset += PAGE_SIZE) {
+    const page = await read({ limit: PAGE_SIZE, offset });
+    yield* page.data;
+    if (page.data.length < PAGE_SIZE) return;
+  }
 }

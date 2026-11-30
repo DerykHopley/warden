@@ -151,6 +151,13 @@ async function bodyOf(request: Request): Promise<unknown> {
   return text === "" ? null : (JSON.parse(text) as unknown);
 }
 
+/** The page of `items` a list request asks for, by its `offset` and `limit` (Clerk's default limit is 10). */
+function pageOf<T>(url: URL, items: T[]): T[] {
+  const offset = Number(url.searchParams.get("offset") ?? 0);
+  const limit = Number(url.searchParams.get("limit") ?? 10);
+  return items.slice(offset, offset + limit);
+}
+
 /**
  * A fake of Clerk's Backend API, as a handler from a request to its answer, with its own invitations. Each request
  * is logged to the file `log` names, when given, before it's answered. `people` is each Organization's people, by
@@ -193,10 +200,8 @@ export function createFakeClerk({
 
     if (request.method === "GET" && what === "invitations") {
       const mine = invitations.filter((i) => i.organizationId === organizationId);
-      const offset = Number(url.searchParams.get("offset") ?? 0);
-      const limit = Number(url.searchParams.get("limit") ?? 10);
       return json(200, {
-        data: mine.slice(offset, offset + limit).map(invitationJson),
+        data: pageOf(url, mine).map(invitationJson),
         total_count: mine.length,
       });
     }
@@ -217,10 +222,8 @@ export function createFakeClerk({
       }
 
       const all = (people[organizationId] ?? []).filter((id) => !gone.has(id));
-      const offset = Number(url.searchParams.get("offset") ?? 0);
-      const limit = Number(url.searchParams.get("limit") ?? 10);
       return json(200, {
-        data: all.slice(offset, offset + limit).map((id) =>
+        data: pageOf(url, all).map((id) =>
           membershipJson({
             id: `orgmem_e2e_${organizationId}_${id}`,
             organizationId,

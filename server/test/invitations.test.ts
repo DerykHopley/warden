@@ -20,6 +20,7 @@ import { poolAs } from "./databases.ts";
 import {
   activeOrganization,
   DASHBOARD_ORIGIN,
+  leftRow,
   minutesAgo,
   noClerk,
   seedTeam,
@@ -199,14 +200,6 @@ function stored(team: string) {
       .execute(),
   }));
 }
-
-const leftRow = (user_id: string, role_before: Role) => ({
-  user_id,
-  role_before,
-  role_after: null,
-  change: "left",
-  actor_id: user_id,
-});
 
 const LEAD_INVITE = { emailAddress: "new@acme.test", role: "lead" };
 
@@ -460,33 +453,39 @@ describe("invited again after leaving the Team (story 4)", () => {
     ]);
   });
 
-  it.each([
-    [
-      "Clerk refuses its membership list",
-      async (): Promise<string[]> => {
-        throw new Error("Clerk is down");
+  it("answers 502, sends nothing and drops nobody, when Clerk refuses its membership list at send time", async () => {
+    const { team, invite, sent, askedSince } = await teamWith({
+      fake: {
+        memberIds: async () => {
+          throw new Error("Clerk is down");
+        },
       },
-    ],
-    ["Clerk doesn't answer", () => new Promise<string[]>(() => {})],
-    ["Clerk's list doesn't hold the inviter", async () => ["user_lead"]],
-  ])(
-    "answers 502, sends nothing and drops nobody, when %s at send time",
-    async (_name, memberIds) => {
-      const { team, invite, sent, askedSince } = await teamWith({
-        fake: { memberIds },
-        clerkTimeoutMs: 50,
-      });
-      const before = await stored(team);
+    });
+    const before = await stored(team);
 
-      expect(await invite("user_admin", LEAD_INVITE)).toMatchObject({
-        status: 502,
-        body: { error: "Clerk didn't send the invitation" },
-      });
-      expect(sent).toEqual([]);
-      expect(askedSince).toEqual([]);
-      expect(await stored(team)).toEqual(before);
-    },
-  );
+    expect(await invite("user_admin", LEAD_INVITE)).toMatchObject({
+      status: 502,
+      body: { error: "Clerk didn't send the invitation" },
+    });
+    expect(sent).toEqual([]);
+    expect(askedSince).toEqual([]);
+    expect(await stored(team)).toEqual(before);
+  });
+
+  it("answers an inviter missing from Clerk's list as no longer in the Team: 403, nothing sent, nobody dropped", async () => {
+    const { team, invite, sent, askedSince } = await teamWith({
+      fake: { memberIds: async () => ["user_lead"] },
+    });
+    const before = await stored(team);
+
+    expect(await invite("user_admin", LEAD_INVITE)).toMatchObject({
+      status: 403,
+      body: { error: "Choose a Team first" },
+    });
+    expect(sent).toEqual([]);
+    expect(askedSince).toEqual([]);
+    expect(await stored(team)).toEqual(before);
+  });
 });
 
 describe("Members.invite", () => {

@@ -479,6 +479,15 @@ export function vouchWiring(withTeam: WithTeam): { routes: MountRoutes; audit: A
   return { routes: vouchRoutes(vouch), audit: createAuditReads(vouch) };
 }
 
+/** The `left` Role history row a People read writes for someone who left the Clerk Organization, as a test reads it. */
+export const leftRow = (user_id: string, role_before: Role) => ({
+  user_id,
+  role_before,
+  role_after: null,
+  change: "left" as const,
+  actor_id: user_id,
+});
+
 const clerkRefuses = () =>
   Promise.reject(new Error("this test app has no Clerk: pass clerkOrganizations"));
 
