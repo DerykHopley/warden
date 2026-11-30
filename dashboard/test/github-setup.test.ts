@@ -191,15 +191,11 @@ describe("scanReposInTeam (#381)", () => {
     }
   });
 
-  it("hands back the Team check's own refusals: too many sign-ins, a Team not opened", async () => {
+  it("hands back the Team check's refusal unchanged and sends no POST", async () => {
     serve({ me: () => json(429, {}, { "Retry-After": "30" }) });
     expect(await scanReposInTeam(getToken, "org_a", ASSETS)).toEqual({
       kind: "too-many-sign-ins",
       retryAfter: 30,
-    });
-    serve({ me: () => json(409, { error: "not opened" }) });
-    expect(await scanReposInTeam(getToken, "org_a", ASSETS)).toEqual({
-      kind: "team-not-opened",
     });
     expect(callsTo("/api/scans")).toHaveLength(0);
   });

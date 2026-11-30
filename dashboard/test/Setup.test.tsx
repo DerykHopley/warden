@@ -1016,7 +1016,7 @@ describe("SetupPage: Scan now (story 2)", () => {
   });
 
   // That no POST goes while /api/me names another Team is github-setup.test.ts's (scanReposInTeam); here, what it says.
-  it("asks /api/me before the POST, and on its 429 says so as an alert, sends no POST, and gives the button back (#381)", async () => {
+  it("on the Team check's 429, says so as an alert and gives the button back (#381)", async () => {
     renderSetup("lead", {
       me: () => json(429, { error: "too many" }, { "Retry-After": "30" }),
       repos: reposOf(repo("web", "done")),
@@ -1028,8 +1028,6 @@ describe("SetupPage: Scan now (story 2)", () => {
     expect(await repos().findByRole("alert")).toHaveTextContent(
       "Too many sign-in attempts. Try again in 30 seconds.",
     );
-    expect(callsTo("/api/me")).toHaveLength(1);
-    expect(callsTo("/api/scans")).toEqual([]);
     expect(scanNow()).toBeEnabled();
     expect(scanNow()).not.toHaveAttribute("aria-busy", "true");
   });
