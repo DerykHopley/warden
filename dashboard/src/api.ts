@@ -47,11 +47,13 @@ export async function callWarden(
   return res;
 }
 
+/** What `parsed` reads a body with: a zod schema, or anything else that answers `safeParse` the same way. */
+export type Schema<T> = {
+  safeParse: (value: unknown) => { success: true; data: T } | { success: false };
+};
+
 /** The body of a 2xx answer parsed by `schema`, or undefined for any other answer or a body that doesn't parse. */
-export async function parsed<T>(
-  res: Response,
-  schema: { safeParse: (value: unknown) => { success: true; data: T } | { success: false } },
-): Promise<T | undefined> {
+export async function parsed<T>(res: Response, schema: Schema<T>): Promise<T | undefined> {
   if (!res.ok) return undefined;
   const body = schema.safeParse(await res.json().catch(() => null));
   return body.success ? body.data : undefined;

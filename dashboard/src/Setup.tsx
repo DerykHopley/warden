@@ -15,11 +15,12 @@ import {
   type TeamCatalogue,
 } from "@warden/contracts";
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { NOT_ANSWERING, TEAM_NOT_OPENED, tryAgainIn } from "./api.ts";
+import { NOT_ANSWERING, TEAM_NOT_OPENED, tryAgainIn, type GetToken } from "./api.ts";
 import type { PageProps } from "./App.tsx";
 import { calendarDayWords, dayAndTimeWords } from "./date-words.ts";
 import {
   fetchGitHubApp,
+  fetchInstallations,
   fetchRepos,
   fetchWriteGrants,
   installationIdFrom,
@@ -33,7 +34,6 @@ import {
   type GitHubAppResult,
   type ReposResult,
   type WardenApp,
-  type WriteGrantsResult,
 } from "./github-setup.ts";
 import { HookSection } from "./HookSection.tsx";
 import { JUDGE_MODEL_ANCHOR } from "./judge-model.ts";
@@ -68,7 +68,12 @@ const findLandingHeading = (anchor: string) =>
  * The sections that ask for anyone: only an Admin's GitHub, agent hook and Judge's model sections ask for their
  * settings.
  */
-const ASKING_FOR_ANYONE: readonly AskingSection[] = ["grants", "repos", "catalogues"];
+const ASKING_FOR_ANYONE: readonly AskingSection[] = [
+  "installations",
+  "grants",
+  "repos",
+  "catalogues",
+];
 const ASKING_FOR_AN_ADMIN: readonly AskingSection[] = [
   "github",
   "write",
@@ -167,6 +172,7 @@ export function SetupPage(props: PageProps) {
           words={READ_WORDS}
           HowTo={ReadAppHowTo}
         />
+        <LinkedInstallationList {...sectionProps} />
       </section>
       <section className="setup-section" aria-labelledby="setup-write">
         <h2 id="setup-write">Grant write access</h2>
@@ -444,32 +450,83 @@ function WriteAppHowTo({ notSetUp }: { notSetUp: boolean }) {
   );
 }
 
+/**
+ * The Team's linked read-only installations, shown to every Role as the write grants are (#413); none shows no line,
+ * as the Repos section already says when no repos are linked.
+ */
+function LinkedInstallationList(props: SectionProps) {
+  return (
+    <InstallationLines
+      {...props}
+      read={fetchInstallations}
+      section="installations"
+      loading="Loading the Team's GitHub link…"
+      linesOf={(result) => (result.kind === "installations" ? result.installations : undefined)}
+      words={(installation) =>
+        `GitHub linked: installation ${installation.installation_id}, ${dayAndTimeWords(installation.linked_at)}`
+      }
+    />
+  );
+}
+
 /** The Team's write grants, shown to every Role; who granted each (a Clerk user id) isn't shown. */
-function WriteGrantList({ getToken, onSessionEnded, onAnswered }: SectionProps) {
-  const ask = useCallback(() => fetchWriteGrants(getToken), [getToken]);
-  const grants = useWardenCall<WriteGrantsResult>(ask, onSessionEnded);
-  useReportAnswered(grants.result !== "loading", "grants", onAnswered);
-  if (grants.result === "loading") {
-    return <p className="muted">Loading the Team's write access…</p>;
-  }
-  if (grants.result.kind !== "grants") {
+function WriteGrantList(props: SectionProps) {
+  return (
+    <InstallationLines
+      {...props}
+      read={fetchWriteGrants}
+      section="grants"
+      loading="Loading the Team's write access…"
+      empty="No write access granted."
+      linesOf={(result) => (result.kind === "grants" ? result.grants : undefined)}
+      words={(grant) =>
+        `Write access granted: installation ${grant.installation_id}, ${dayAndTimeWords(grant.granted_at)}`
+      }
+    />
+  );
+}
+
+/**
+ * One line per installation in a Team's read, in `words`, for every Role: `loading` until it answers, then the
+ * refusals every call shows, or `empty` (when given, else nothing) for none. `linesOf` picks the installations out of
+ * an answer, or undefined for a refusal; `section` tells Setup it has answered.
+ */
+function InstallationLines<R extends { kind: string }, Line extends { installation_id: number }>({
+  getToken,
+  onSessionEnded,
+  onAnswered,
+  read,
+  section,
+  loading,
+  empty,
+  linesOf,
+  words,
+}: SectionProps & {
+  read: (getToken: GetToken) => Promise<R>;
+  section: AskingSection;
+  loading: string;
+  empty?: string;
+  linesOf: (result: R) => Line[] | undefined;
+  words: (line: Line) => string;
+}) {
+  const ask = useCallback(() => read(getToken), [read, getToken]);
+  const call = useWardenCall<R>(ask, onSessionEnded);
+  useReportAnswered(call.result !== "loading", section, onAnswered);
+  if (call.result === "loading") return <p className="muted">{loading}</p>;
+  const lines = linesOf(call.result);
+  if (lines === undefined) {
     return (
       <>
-        <CallRefused result={grants.result} onRetry={grants.retry} />
-        <TeamRefused result={grants.result} />
+        <CallRefused result={call.result} onRetry={call.retry} />
+        <TeamRefused result={call.result} />
       </>
     );
   }
-  if (grants.result.grants.length === 0) {
-    return <p className="muted">No write access granted.</p>;
-  }
+  if (lines.length === 0) return empty === undefined ? null : <p className="muted">{empty}</p>;
   return (
     <>
-      {grants.result.grants.map((grant) => (
-        <p key={grant.installation_id}>
-          Write access granted: installation {grant.installation_id},{" "}
-          {dayAndTimeWords(grant.granted_at)}
-        </p>
+      {lines.map((line) => (
+        <p key={line.installation_id}>{words(line)}</p>
       ))}
     </>
   );
