@@ -6,6 +6,7 @@
 // always keeps one Admin (threat A8).
 import { sql, type Transaction } from "kysely";
 import { Role, type InvitationBody } from "@warden/contracts";
+import { isPgError } from "./database.ts";
 import type { Logger } from "./log.ts";
 import type { Database, RoleChange } from "./schema.ts";
 import type { WithTeam } from "./with-team.ts";
@@ -190,6 +191,24 @@ export type Listed =
   /** Clerk's membership list doesn't hold the person asking: they've left the Organization. Nothing written. */
   | { kind: "not_in_team" };
 
+/** A person's link to their pseudonym in a Team, and when it was made (`linkedAt` as an ISO string in the API). */
+export type PseudonymLinkRow = { pseudonym: string; linkedAt: Date };
+
+/** A person (`userId`) claiming the pseudonym their laptop user name gives. The user name itself is never passed. */
+export type PseudonymClaim = { team: string; userId: string; pseudonym: string };
+
+export type PseudonymClaimed =
+  /** The link is made. */
+  | { kind: "linked"; link: PseudonymLinkRow }
+  /** The person already has this very link; nothing written. */
+  | { kind: "already_yours"; link: PseudonymLinkRow }
+  /** The person already has a link to another pseudonym, which stays; nothing written. */
+  | { kind: "already_linked" }
+  /** Someone else in the Team has this pseudonym; nothing written. */
+  | { kind: "pseudonym_taken" }
+  /** The person has no `team_members` row (the leave step dropped them); nothing written. */
+  | { kind: "not_in_team" };
+
 export type Members = {
   /** The visitor's Role in their Team, after the first-use steps: create the Team, or join it. */
   open(visitor: Visitor): Promise<Opened>;
@@ -219,6 +238,13 @@ export type Members = {
    * them (as `invite` checks). The actor must be an Admin, checked under the Team's lock, which the revoke holds too.
    */
   revokeInvitation(request: RevokeRequest): Promise<Revoked>;
+  /**
+   * Links the person to a pseudonym in their Team, first come: one link per person, one person per pseudonym. A link
+   * is deleted with the person's `team_members` row, so the leave step drops it too.
+   */
+  claimPseudonym(claim: PseudonymClaim): Promise<PseudonymClaimed>;
+  /** The person's own link in the Team, if they have one. */
+  pseudonymLink(team: string, userId: string): Promise<PseudonymLinkRow | undefined>;
 };
 
 /** Clerk makes whoever creates an Organization its `org:admin`. */
@@ -688,6 +714,36 @@ export function createMembers({
         throw error;
       }
     },
+
+    claimPseudonym: async ({ team, userId, pseudonym }) => {
+      try {
+        return await withTeam(team, async (tx): Promise<PseudonymClaimed> => {
+          // Either key taken means nothing is written: a claim racing another waits for it, then sees its row.
+          const inserted = await tx
+            .insertInto("pseudonym_links")
+            .values({ team_id: team, user_id: userId, pseudonym, linked_by: userId })
+            .onConflict((conflict) => conflict.doNothing())
+            .returning(LINK_COLUMNS)
+            .executeTakeFirst();
+          if (inserted !== undefined) return { kind: "linked", link: toLink(inserted) };
+          const own = await linkRow(tx, userId);
+          if (own === undefined) return { kind: "pseudonym_taken" };
+          return own.pseudonym === pseudonym
+            ? { kind: "already_yours", link: toLink(own) }
+            : { kind: "already_linked" };
+        });
+      } catch (error) {
+        if (isPgError(error, "23503") && error.constraint === LINK_MEMBER_KEY) {
+          return { kind: "not_in_team" };
+        }
+        throw error;
+      }
+    },
+
+    pseudonymLink: async (team, userId) => {
+      const row = await withTeam(team, (tx) => linkRow(tx, userId));
+      return row === undefined ? undefined : toLink(row);
+    },
   };
 
   /**
@@ -757,6 +813,25 @@ function stamp(row: MemberColumns): string {
 
 function toRow(row: MemberColumns): TeamMemberRow {
   return { userId: row.user_id, role: row.role, joinedAt: row.joined_at };
+}
+
+const LINK_COLUMNS = ["pseudonym", "linked_at"] as const;
+
+/** The foreign key from a link to its person's `team_members` row (0024_pseudonym_links). */
+const LINK_MEMBER_KEY = "pseudonym_links_member";
+
+type LinkColumns = { pseudonym: string; linked_at: Date };
+
+function linkRow(tx: Transaction<Database>, userId: string): Promise<LinkColumns | undefined> {
+  return tx
+    .selectFrom("pseudonym_links")
+    .select(LINK_COLUMNS)
+    .where("user_id", "=", userId)
+    .executeTakeFirst();
+}
+
+function toLink(row: LinkColumns): PseudonymLinkRow {
+  return { pseudonym: row.pseudonym, linkedAt: row.linked_at };
 }
 
 async function roleOf(tx: Transaction<Database>, userId: string): Promise<Role | undefined> {

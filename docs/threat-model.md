@@ -233,7 +233,11 @@ What Warden doesn't protect against, and why. Each names the spec that builds wh
 - **A developer forging their own Team's events** (H10; Guard spec). The token has to sit on every developer's
   laptop, so any of them can send events as their Team. It costs only their own Team's budget, the limits cap it,
   and it shows in the session records. The developer identifier is whatever the laptop's environment says, so one
-  developer can also claim another's pseudonym.
+  developer can also claim another's pseudonym. Linking a person to a pseudonym (People spec #561, #610) limits
+  that: a claim is first come, and a second claim of the same pseudonym, by anyone else in the Team, is refused, as
+  is a person claiming a second one. An Admin clears a wrong link (People spec slice 6). Guard Local's device login
+  replaces the claim with a verified link
+  ([ADR 0010](adr/0010-guard-local-runs-on-the-laptop-for-teams-that-opt-in.md)).
 - **Warden's operator reading data through the admin role** (slice 4 builds the roles). Whoever runs Warden runs
   its database. The admin role is used from one marked place in the code, Google's audit logs record changes to the
   cloud setup, and Agent events are gone within 15 days, but an operator who wants to read a Team's Findings can.
@@ -324,10 +328,10 @@ Every default in `docs/secure-defaults.md`, and the row that carries it.
 | Outside text as tagged data, never instructions | J1 | Designed: Guard spec |
 | Text that reads like instructions is flagged | J2 | Built: `STEERING_PATTERNS`, and Warden's own `guard/judge-steering-text` Observation (#482) |
 | An injection fixture with a test that the app ignores it | J3 | Built: `injection.json` and its API-level test (#482) |
-| A test that Team B can't read or change Team A's Findings | A6, D1 | Built: slices 4b (#12, the attack cases) and 7 (#22, Findings, history and Scans) |
+| A test that Team B can't read or change Team A's Findings | A6, D1 | Built: slices 4b (#12, the attack cases) and 7 (#22, Findings, history and Scans); pseudonym links (People spec #561, #610), with API tests that a person linked in Team A reads no link in Team B and the same user name gives Team B another pseudonym, a database test that `pseudonym_links` under Team B's `withTeam` holds none of Team A's rows, and no route that reads one person's link for another |
 | Roles kept server-side, never trusted from the client | A4 | Built: `team_members` and `requireRole` (slice 5a, #27); changing a Role, with the Admin's Role read again under the Team's lock (slice 5b, #30); a Lead's decisions on a Finding, with the Lead's Role read again under the Team's Findings lock (slice 8a, #35); an Admin's Catalogue switch behind `requireRole("admin")`, its Role not read again, the race accepted in A4 (#345, #397) |
 | Redaction on output and in logs; secret values never stored, only masked | L1, A3, H8; `data.md`, Data minimisation | Built: logs and 500 bodies (slice 1a, #4); evidence (slice 6, #11); events, redacted on arrival (#184) |
-| A retention period and a way to delete | H9; `data.md`, Retention and deletion | Decided: slice 2 (this document). Designed: the drop job (Guard spec); Team deletion (not yet planned) |
+| A retention period and a way to delete | H9; `data.md`, Retention and deletion | Decided: slice 2 (this document). Built: pseudonym links kept until the person leaves the Team, deleted with their Role row by the leave step, with a test that a dropped person's link goes and the pseudonym can be claimed again (People spec #561, #610). Designed: the drop job (Guard spec); clearing a link (People spec slice 6); Team deletion (not yet planned) |
 | `docs/data.md` lists what leaves the machine | `data.md`, What leaves the machine | Built: slice 2 (this document) |
 | A local-model option for the Judge | J6, J9; `data.md`, What leaves the machine | Built: the Team's own model, set by an Admin on Setup's "Judge's model" section (#464), through `PUT /api/judge/model` (#461) |
 | Append-only history enforced in Postgres, with a test | D6 | Built: Status history (slice 7, #22), Role history (slice 5a, #27) and Vouch's review log (`control_reviews`, Vouch spec #341, #366) |

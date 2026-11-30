@@ -20,6 +20,7 @@ import { sql } from "kysely";
 import {
   createApp,
   type AgentSessionReads,
+  type AppDeps,
   type AppEnv,
   type AuditReads,
   type MountRoutes,
@@ -415,6 +416,8 @@ const noMembers: Members = {
   invite: noDatabase,
   pendingInvitations: noDatabase,
   revokeInvitation: noDatabase,
+  claimPseudonym: noDatabase,
+  pseudonymLink: noDatabase,
 };
 const noFindings: Findings = {
   reconcile: noDatabase,
@@ -540,6 +543,8 @@ export function testApp(options: {
   audit?: AuditReads;
   /** Guard's session counts; by default the real ones on `withTeam`, or none (never Standard) without it. */
   agentSessions?: AgentSessionReads;
+  /** A laptop user name's pseudonym, for linking; none by default, so a claim answers 503. */
+  pseudonymOf?: AppDeps["pseudonymOf"];
 }) {
   const lines: string[] = [];
   const logger = createLogger((line) => lines.push(line));
@@ -579,6 +584,7 @@ export function testApp(options: {
       frontendApiHost: FRONTEND_API_HOST,
       authorizedParties: options.authorizedParties ?? [DASHBOARD_ORIGIN],
       dashboardDir: dashboardDir(),
+      pseudonymOf: options.pseudonymOf,
     },
     options.mount,
   );

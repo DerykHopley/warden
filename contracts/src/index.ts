@@ -95,9 +95,16 @@ export type InvitationsBody = z.infer<typeof InvitationsBody>;
 
 /**
  * What a members route's 409 is about, so the dashboard tells its causes apart without matching words: the Team's
- * Admin hasn't opened Warden yet, the change would leave no Admin, or the address is already invited or in the Team.
+ * Admin hasn't opened Warden yet, the change would leave no Admin, the address is already invited or in the Team, the
+ * person already linked another laptop user name, or the pseudonym is linked to someone else in the Team.
  */
-export const ConflictCode = z.enum(["team_not_opened", "last_admin", "already_invited"]);
+export const ConflictCode = z.enum([
+  "team_not_opened",
+  "last_admin",
+  "already_invited",
+  "already_linked",
+  "pseudonym_taken",
+]);
 export type ConflictCode = z.infer<typeof ConflictCode>;
 
 /** A members route's 409 body: the words to show, and the code to tell the cause by. */
@@ -110,6 +117,25 @@ export type ConflictBody = z.infer<typeof ConflictBody>;
  */
 export const NoTeamBody = z.object({ error: z.string(), code: z.literal("no_team") });
 export type NoTeamBody = z.infer<typeof NoTeamBody>;
+
+/**
+ * `PUT /api/me/pseudonym`'s body (People spec #561, story 5): the laptop user name the hook sends as
+ * `X-Warden-Developer`. Kept as it is: the server reads it as the hook reads its header, so the same name gives the
+ * same pseudonym. It's never stored.
+ */
+export const PseudonymClaimBody = z.object({ userName: z.string() });
+export type PseudonymClaimBody = z.infer<typeof PseudonymClaimBody>;
+
+/** A person's link to their pseudonym in their Team (docs/data.md, "The pseudonym"), and when it was made. */
+export const PseudonymLinkBody = z.object({
+  pseudonym: z.string().regex(/^[0-9a-f]{64}$/),
+  linkedAt: z.iso.datetime(),
+});
+export type PseudonymLinkBody = z.infer<typeof PseudonymLinkBody>;
+
+/** `GET /api/me/pseudonym`: the signed-in person's own link in their Team, or null with none. */
+export const PseudonymLinkStatusBody = z.object({ link: PseudonymLinkBody.nullable() });
+export type PseudonymLinkStatusBody = z.infer<typeof PseudonymLinkStatusBody>;
 
 export * from "./decisions.ts";
 export * from "./findings-view.ts";

@@ -5,6 +5,9 @@ import {
   MembersBody,
   NoTeamBody,
   PendingInvitation,
+  PseudonymClaimBody,
+  PseudonymLinkBody,
+  PseudonymLinkStatusBody,
   RoleChangeBody,
   TeamMember,
 } from "../src/index.ts";
@@ -72,13 +75,54 @@ describe("InvitationsBody", () => {
 });
 
 describe("ConflictBody", () => {
-  it.each(["team_not_opened", "last_admin", "already_invited"])("accepts the code %s", (code) => {
+  it.each([
+    "team_not_opened",
+    "last_admin",
+    "already_invited",
+    "already_linked",
+    "pseudonym_taken",
+  ])("accepts the code %s", (code) => {
     const body = { error: "words", code };
     expect(ConflictBody.parse(body)).toEqual(body);
   });
 
-  it("refuses a code outside the three", () => {
+  it("refuses a code outside the five", () => {
     expectRefused(ConflictBody, { error: "words", code: "conflict" }, "code");
+  });
+});
+
+describe("PseudonymClaimBody", () => {
+  it("accepts a laptop user name, kept as it is (the server reads it as the hook reads its header)", () => {
+    expect(PseudonymClaimBody.parse({ userName: " alice " })).toEqual({ userName: " alice " });
+  });
+
+  it.each([
+    ["no userName", {}],
+    ["a userName that isn't a string", { userName: 7 }],
+  ])("refuses %s", (_name, body) => {
+    expectRefused(PseudonymClaimBody, body, "userName");
+  });
+});
+
+const link = { pseudonym: "a".repeat(64), linkedAt: "2026-11-30T10:00:00.000Z" };
+
+describe("PseudonymLinkBody and PseudonymLinkStatusBody", () => {
+  it("accepts a link, and a status with a link or none", () => {
+    expect(PseudonymLinkBody.parse(link)).toEqual(link);
+    expect(PseudonymLinkStatusBody.parse({ link })).toEqual({ link });
+    expect(PseudonymLinkStatusBody.parse({ link: null })).toEqual({ link: null });
+  });
+
+  it.each([
+    ["upper-case hex", "A".repeat(64)],
+    ["too short", "a".repeat(63)],
+    ["not hex", "g".repeat(64)],
+  ])("refuses a pseudonym that's %s", (_name, pseudonym) => {
+    expectRefused(PseudonymLinkBody, { ...link, pseudonym }, "pseudonym");
+  });
+
+  it("refuses a linkedAt that isn't a timestamp", () => {
+    expectRefused(PseudonymLinkBody, { ...link, linkedAt: "yesterday" }, "linkedAt");
   });
 });
 
