@@ -57,7 +57,7 @@ function open(
   serve({ overview: () => answer(fields), ...routes });
   const props = {
     getToken: vi.fn(async () => "session-token" as string | null),
-    me: { userId: "user_ada", team: TEAM, role, level: "quick" as const },
+    me: { userId: "user_ada", team: TEAM, role, level: "quick" as const, firstVisit: false },
     onSessionEnded: vi.fn(),
     refreshMe: vi.fn(),
     panel: { setContext: vi.fn(), open: vi.fn(), uncover: vi.fn() },
@@ -287,7 +287,7 @@ describe("the audit section with ISA2027 on (spec #341, story 8)", () => {
     const { unmount } = render(
       <OverviewPage
         getToken={async () => "session-token"}
-        me={{ userId: "user_ada", team: TEAM, role: "admin", level: "quick" }}
+        me={{ userId: "user_ada", team: TEAM, role: "admin", level: "quick", firstVisit: false }}
         onSessionEnded={vi.fn()}
         refreshMe={vi.fn()}
         panel={{ setContext, open: vi.fn(), uncover: vi.fn() }}
@@ -316,7 +316,14 @@ describe("focusing a Control (spec #341, slice 7a)", () => {
   function openApp(url: string, control: Routes["control"] = (_, ref) => readOf(ref)) {
     window.history.replaceState(null, "", url);
     serve({
-      me: () => json(200, { userId: "user_ada", team: TEAM, role: "lead", level: "quick" }),
+      me: () =>
+        json(200, {
+          userId: "user_ada",
+          team: TEAM,
+          role: "lead",
+          level: "quick",
+          firstVisit: false,
+        }),
       overview: () => answer({ audit: isaOn() }),
       control,
     });
@@ -386,7 +393,14 @@ describe("focusing a Control (spec #341, slice 7a)", () => {
     clerk.auth.orgId = "org_b";
     clerk.orgNames = { ...clerk.orgNames, org_b: "Bluebird" };
     serve({
-      me: () => json(200, { userId: "user_ada", team: "org_b", role: "lead", level: "quick" }),
+      me: () =>
+        json(200, {
+          userId: "user_ada",
+          team: "org_b",
+          role: "lead",
+          level: "quick",
+          firstVisit: false,
+        }),
       overview: () => json(200, { ...overview({ audit: isaOn() }), team: "org_b" }),
       control: (_, ref) => readOf(ref),
     });
@@ -417,7 +431,14 @@ describe("focusing a Control (spec #341, slice 7a)", () => {
     const answers = [isaOn(), isaOn({ controls: [auditRow("1.3.3", reviewed)] })];
     window.history.replaceState(null, "", "/overview");
     serve({
-      me: () => json(200, { userId: "user_ada", team: TEAM, role: "lead", level: "quick" }),
+      me: () =>
+        json(200, {
+          userId: "user_ada",
+          team: TEAM,
+          role: "lead",
+          level: "quick",
+          firstVisit: false,
+        }),
       overview: () => answer({ audit: answers.shift() ?? isaOn() }),
       control: (_, ref) => json(200, controlDetail(ref, reviewed)),
     });
@@ -488,7 +509,14 @@ describe("focusing a Control (spec #341, slice 7a)", () => {
     const answers = [isaOn(), isaOn({ controls: [reviewedRow("1.3.3", "not_evidenced")] })];
     window.history.replaceState(null, "", "/overview?catalogue=vda-isa-2027.1&control=1.3.3");
     serve({
-      me: () => json(200, { userId: "user_ada", team: TEAM, role: "lead", level: "quick" }),
+      me: () =>
+        json(200, {
+          userId: "user_ada",
+          team: TEAM,
+          role: "lead",
+          level: "quick",
+          firstVisit: false,
+        }),
       overview: () => answer({ audit: answers.shift() ?? isaOn() }),
       control: (_, ref) => readOf(ref),
       review: confirmed133,
@@ -509,7 +537,14 @@ describe("focusing a Control (spec #341, slice 7a)", () => {
     const late = deferred<Response>();
     openApp("/overview?catalogue=vda-isa-2027.1&control=1.3.3");
     serve({
-      me: () => json(200, { userId: "user_ada", team: TEAM, role: "lead", level: "quick" }),
+      me: () =>
+        json(200, {
+          userId: "user_ada",
+          team: TEAM,
+          role: "lead",
+          level: "quick",
+          firstVisit: false,
+        }),
       overview: () => answer({ audit: isaOn() }),
       control: (_, ref) => readOf(ref),
       review: () => late.promise,
@@ -540,7 +575,14 @@ describe("focusing a Control (spec #341, slice 7a)", () => {
       const answers = [isaOn(), next];
       window.history.replaceState(null, "", "/overview?catalogue=vda-isa-2027.1&control=1.3.3");
       serve({
-        me: () => json(200, { userId: "user_ada", team: TEAM, role: "lead", level: "quick" }),
+        me: () =>
+          json(200, {
+            userId: "user_ada",
+            team: TEAM,
+            role: "lead",
+            level: "quick",
+            firstVisit: false,
+          }),
         overview: () => answer({ audit: answers.length > 1 ? answers.shift()! : answers[0]! }),
         control: (_, ref) => readOf(ref),
         review: confirmed133,

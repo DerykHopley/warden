@@ -38,7 +38,7 @@ function open(
   serve({ findings: () => answer(list), ...routes });
   const props = {
     getToken: vi.fn(async () => "session-token" as string | null),
-    me: { userId: "user_1", team: TEAM, role, level: "quick" as const },
+    me: { userId: "user_1", team: TEAM, role, level: "quick" as const, firstVisit: false },
     onSessionEnded: vi.fn(),
     refreshMe: vi.fn(),
     panel: { setContext: vi.fn(), open: vi.fn(), uncover: vi.fn() },
@@ -582,7 +582,14 @@ describe("a Finding the Team no longer has (#452)", () => {
       let asked = 0;
       window.history.replaceState(null, "", `/findings?finding=${ID.lodash}`);
       serve({
-        me: () => json(200, { userId: "user_1", team: TEAM, role: "lead", level: "quick" }),
+        me: () =>
+          json(200, {
+            userId: "user_1",
+            team: TEAM,
+            role: "lead",
+            level: "quick",
+            firstVisit: false,
+          }),
         findings: () =>
           answer(++asked === 1 ? demoFindings : demoFindings.filter((f) => f.id !== ID.lodash)),
         members: () => json(200, { members: [] }),

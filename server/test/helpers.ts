@@ -35,7 +35,7 @@ import {
 import { toRow } from "../src/findings/rows.ts";
 import { createLogger, type Logger } from "../src/log.ts";
 import { createMembers, type ClerkOrganizations, type Members } from "../src/members.ts";
-import type { HookTables } from "../src/modules/guard/hook-settings.ts";
+import { createHookSettings, type HookTables } from "../src/modules/guard/hook-settings.ts";
 import { guardMoveRule } from "../src/modules/guard/move-rule.ts";
 import { createRepoAssets, type RepoAssets } from "../src/modules/guard/repo-assets.ts";
 import { createSessionActivity } from "../src/modules/guard/session-activity.ts";
@@ -418,6 +418,8 @@ const noMembers: Members = {
   revokeInvitation: noDatabase,
   claimPseudonym: noDatabase,
   pseudonymLink: noDatabase,
+  firstDay: noDatabase,
+  setFirstDayDismissed: noDatabase,
 };
 const noFindings: Findings = {
   reconcile: noDatabase,
@@ -545,9 +547,13 @@ export function testApp(options: {
   agentSessions?: AgentSessionReads;
   /** A laptop user name's pseudonym, for linking; none by default, so a claim answers 503. */
   pseudonymOf?: AppDeps["pseudonymOf"];
+  /** The Team's Privacy tier; by default Guard's hook settings on `withTeam`, as index.ts wires it. */
+  privacyTierOf?: AppDeps["privacyTierOf"];
 }) {
   const lines: string[] = [];
   const logger = createLogger((line) => lines.push(line));
+  const { withTeam } = options;
+  const hookSettings = withTeam ? createHookSettings({ withTeam }) : undefined;
   const app = createApp(
     {
       logger,
@@ -585,6 +591,9 @@ export function testApp(options: {
       authorizedParties: options.authorizedParties ?? [DASHBOARD_ORIGIN],
       dashboardDir: dashboardDir(),
       pseudonymOf: options.pseudonymOf,
+      privacyTierOf:
+        options.privacyTierOf ??
+        (hookSettings ? async (team) => (await hookSettings.read(team)).privacyTier : noDatabase),
     },
     options.mount,
   );

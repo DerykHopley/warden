@@ -47,7 +47,13 @@ function renderCallback(search: string | null, routes: Routes = {}, { strict = f
   serve({ linkInstallation: linked(2), ...routes });
   const props = {
     getToken: vi.fn(async () => "session-token" as string | null),
-    me: { userId: "user_1", team: "org_a", role: "admin" as const, level: "quick" as const },
+    me: {
+      userId: "user_1",
+      team: "org_a",
+      role: "admin" as const,
+      level: "quick" as const,
+      firstVisit: false,
+    },
     onSessionEnded: vi.fn(),
     refreshMe: vi.fn(),
     panel: { setContext: vi.fn(), open: vi.fn(), uncover: vi.fn() },
@@ -275,7 +281,13 @@ function renderWriteCallback(search: string | null, routes: Routes = {}) {
   serve({ grantWrite: granted(201), ...routes });
   const props = {
     getToken: vi.fn(async () => "session-token" as string | null),
-    me: { userId: "user_1", team: "org_a", role: "admin" as const, level: "quick" as const },
+    me: {
+      userId: "user_1",
+      team: "org_a",
+      role: "admin" as const,
+      level: "quick" as const,
+      firstVisit: false,
+    },
     onSessionEnded: vi.fn(),
     refreshMe: vi.fn(),
     panel: { setContext: vi.fn(), open: vi.fn(), uncover: vi.fn() },

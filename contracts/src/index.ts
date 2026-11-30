@@ -3,6 +3,7 @@
 // here may touch the file system; the reconcile cases load from `@warden/contracts/reconcile-cases`.
 import { z } from "zod";
 import { Level } from "./findings-view.ts";
+import { PrivacyTier } from "./hook.ts";
 
 export * from "./finding.ts";
 export { fingerprint } from "./fingerprint.ts";
@@ -36,13 +37,15 @@ export function startsScans(role: Role | null): boolean {
 /**
  * `GET /api/me`: the signed-in person, as the server read them from their Clerk session token, with their Team (the
  * token's active Clerk Organization id), their Role in it from Warden's own table, and the Team's Level. Each is null
- * when the token has no active Organization.
+ * when the token has no active Organization. `firstVisit` is true from the person's first visit to the Team (or their
+ * first since they left it) until the Me page has loaded once (`GET /api/me/first-day`); false with no Team.
  */
 export const MeBody = z.object({
   userId: z.string().min(1),
   team: z.string().min(1).nullable(),
   role: Role.nullable(),
   level: Level.nullable(),
+  firstVisit: z.boolean(),
 });
 export type MeBody = z.infer<typeof MeBody>;
 
@@ -136,6 +139,18 @@ export type PseudonymLinkBody = z.infer<typeof PseudonymLinkBody>;
 /** `GET /api/me/pseudonym`: the signed-in person's own link in their Team, or null with none. */
 export const PseudonymLinkStatusBody = z.object({ link: PseudonymLinkBody.nullable() });
 export type PseudonymLinkStatusBody = z.infer<typeof PseudonymLinkStatusBody>;
+
+/**
+ * `GET /api/me/first-day` and `PUT /api/me/first-day`'s answer (People spec #561, stories 6 and 7): whether the
+ * signed-in person has hidden the Me page's first-day section, and their Team's Privacy tier, which it explains. No
+ * other hook setting.
+ */
+export const FirstDayBody = z.object({ dismissed: z.boolean(), privacyTier: PrivacyTier });
+export type FirstDayBody = z.infer<typeof FirstDayBody>;
+
+/** `PUT /api/me/first-day`'s body: hide the first-day section (true) or bring it back (false). */
+export const FirstDayChangeBody = z.object({ dismissed: z.boolean() });
+export type FirstDayChangeBody = z.infer<typeof FirstDayChangeBody>;
 
 export * from "./decisions.ts";
 export * from "./findings-view.ts";

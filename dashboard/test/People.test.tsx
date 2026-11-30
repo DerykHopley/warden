@@ -62,7 +62,7 @@ const row = (name: string) => {
 const meIn =
   (role: Role, team = "org_a") =>
   () =>
-    json(200, { userId: "user_1", team, role, level: "quick" });
+    json(200, { userId: "user_1", team, role, level: "quick", firstVisit: false });
 
 /**
  * Renders PeoplePage alone as `role` in org_a, with the members list, /api/me (in org_a) and no pending invitations
@@ -76,7 +76,7 @@ function renderPeople(role: Role, routes: Routes = {}, roleOnRefresh?: Role) {
     invitations: () => json(200, { invitations: [] }),
     ...routes,
   });
-  const me = { userId: "user_1", team: "org_a", role, level: "quick" as const };
+  const me = { userId: "user_1", team: "org_a", role, level: "quick" as const, firstVisit: false };
   const props = {
     getToken: vi.fn(async () => "session-token" as string | null),
     me,
@@ -265,7 +265,8 @@ describe("PeoplePage", () => {
     // The page rendered in org_a; then the Team switches, and Clerk's token now names org_left.
     let team = "org_a";
     const { select } = await openGracePicker({
-      me: () => json(200, { userId: "user_1", team, role: "admin", level: "quick" }),
+      me: () =>
+        json(200, { userId: "user_1", team, role: "admin", level: "quick", firstVisit: false }),
       changeRole: () => json(200, { userId: "user_2", role: "lead", joinedAt }),
     });
     team = "org_left";
@@ -1036,7 +1037,8 @@ describe("People in the app", () => {
   function start(role: Role, routes: Routes = {}) {
     window.history.replaceState(null, "", "/people");
     serve({
-      me: () => json(200, { userId: "user_1", team: "org_a", role, level: "quick" }),
+      me: () =>
+        json(200, { userId: "user_1", team: "org_a", role, level: "quick", firstVisit: false }),
       members: () => json(200, members({ user_1: role })),
       invitations: () => json(200, { invitations: [] }),
       ...routes,
@@ -1047,7 +1049,14 @@ describe("People in the app", () => {
   it("an Admin who makes themselves Lead sees Lead in the header and loses the pickers", async () => {
     let myRole: Role = "admin";
     start("admin", {
-      me: () => json(200, { userId: "user_1", team: "org_a", role: myRole, level: "quick" }),
+      me: () =>
+        json(200, {
+          userId: "user_1",
+          team: "org_a",
+          role: myRole,
+          level: "quick",
+          firstVisit: false,
+        }),
       changeRole: (_userId, body) => {
         myRole = (body as { role: Role }).role;
         return json(200, { userId: "user_1", role: myRole, joinedAt });

@@ -192,7 +192,13 @@ describe("saveProductInTeam", () => {
   const meNames = (teamFor: (token: string) => string) =>
     serve({
       me: () =>
-        json(200, { userId: "user_1", team: teamFor(meToken()), role: "lead", level: "quick" }),
+        json(200, {
+          userId: "user_1",
+          team: teamFor(meToken()),
+          role: "lead",
+          level: "quick",
+          firstVisit: false,
+        }),
       saveProduct: () => json(201, product),
     });
   const meToken = () => {
@@ -309,6 +315,7 @@ describe("deleteProductInTeam", () => {
           team: meToken() === "Bearer token-2" ? "org_a" : "org_b",
           role: "lead",
           level: "quick",
+          firstVisit: false,
         }),
       deleteProduct: () => noContent(),
     });

@@ -132,7 +132,11 @@ export type Visitor = {
 };
 
 export type Opened =
-  | { kind: "in_team"; role: Role }
+  /**
+   * `firstVisit`: their first-day row says they still land on Me, from the visit that wrote their `team_members` row
+   * until `firstDay` is first read. False for someone with no first-day row (in the Team before first days were kept).
+   */
+  | { kind: "in_team"; role: Role; firstVisit: boolean }
   /** The Team has no row yet, and this person isn't the one who may create it. Nothing was written. */
   | { kind: "team_not_created" }
   /**
@@ -258,7 +262,26 @@ export type Members = {
   claimPseudonym(claim: PseudonymClaim): Promise<PseudonymClaimed>;
   /** The person's own link in the Team, if they have one. */
   pseudonymLink(team: string, userId: string): Promise<PseudonymLinkRow | undefined>;
+  /**
+   * The person's first-day section: whether they've hidden it. Reading it ends their first visit, so `open` answers
+   * `firstVisit: false` from then on; a second read writes nothing. Someone with no first-day row hasn't hidden it.
+   */
+  firstDay(team: string, userId: string): Promise<{ dismissed: boolean }>;
+  /**
+   * Hides or shows the person's first-day section. Someone with no first-day row gets one, on no first visit. A first
+   * day is deleted with the person's `team_members` row, so after the leave step this writes nothing (`not_in_team`).
+   */
+  setFirstDayDismissed(change: FirstDayChange): Promise<FirstDayChanged>;
 };
+
+/** A person (`userId`) hiding (`dismissed: true`) or showing their first-day section in `team`. */
+export type FirstDayChange = { team: string; userId: string; dismissed: boolean };
+
+export type FirstDayChanged =
+  /** Written. */
+  | { kind: "set"; dismissed: boolean }
+  /** The person has no `team_members` row (the leave step dropped them); nothing written. */
+  | { kind: "not_in_team" };
 
 /** Clerk makes whoever creates an Organization its `org:admin`. */
 const CLERK_ADMIN = "org:admin";
@@ -482,21 +505,21 @@ export function createMembers({
         opened = await withTeam(
           visitor.team,
           async (tx): Promise<Opened & { joined?: boolean }> => {
-            const known = await roleOf(tx, visitor.userId);
-            if (known !== undefined) return { kind: "in_team", role: known };
+            const known = await visitOf(tx, visitor.userId);
+            if (known !== undefined) return { kind: "in_team", ...known };
 
             // First use, by this person or of this Team: one at a time per Team, so two first visits at once give one
             // Team and one history row. Read again under the lock, as the other visit may have just written it.
             await lockTeam(tx, visitor.team);
-            const role = await roleOf(tx, visitor.userId);
-            if (role !== undefined) return { kind: "in_team", role };
+            const visit = await visitOf(tx, visitor.userId);
+            if (visit !== undefined) return { kind: "in_team", ...visit };
 
             const team = await tx.selectFrom("teams").select("id").executeTakeFirst();
             if (team === undefined) {
               if (visitor.clerkRole !== CLERK_ADMIN) return { kind: "team_not_created" };
               await tx.insertInto("teams").values({ id: visitor.team }).execute();
               await join(tx, visitor, "admin", "created_team", visitor.userId);
-              return { kind: "in_team", role: "admin" };
+              return { kind: "in_team", role: "admin", firstVisit: true };
             }
             // Their Clerk role doesn't raise this: a Warden Role above Member comes with an Admin's invitation (in its
             // metadata, which only Clerk's Backend API sets), or is given in Warden. Clerk not answering rolls this
@@ -514,7 +537,7 @@ export function createMembers({
                 role: clerkRoleOf("admin"),
               });
             }
-            return { kind: "in_team", role: joinedAs, joined: true };
+            return { kind: "in_team", role: joinedAs, firstVisit: true, joined: true };
           },
         );
       } catch (error) {
@@ -546,7 +569,7 @@ export function createMembers({
           });
         }
       }
-      return { kind: "in_team", role: opened.role };
+      return { kind: "in_team", role: opened.role, firstVisit: opened.firstVisit };
     },
 
     list: async (team, askedBy) => {
@@ -765,6 +788,49 @@ export function createMembers({
       const row = await withTeam(team, (tx) => linkRow(tx, userId));
       return row === undefined ? undefined : toLink(row);
     },
+
+    firstDay: (team, userId) =>
+      withTeam(team, async (tx) => {
+        // Only a row still landing on Me is written, so a second read writes nothing.
+        await tx
+          .updateTable("first_days")
+          .set({ lands_on_me: false })
+          .where("user_id", "=", userId)
+          .where("lands_on_me", "=", true)
+          .execute();
+        const row = await tx
+          .selectFrom("first_days")
+          .select("dismissed_at")
+          .where("user_id", "=", userId)
+          .executeTakeFirst();
+        return { dismissed: row?.dismissed_at != null };
+      }),
+
+    setFirstDayDismissed: async ({ team, userId, dismissed }) => {
+      const dismissedAt = dismissed ? new Date() : null;
+      try {
+        await withTeam(team, (tx) =>
+          tx
+            .insertInto("first_days")
+            .values({
+              team_id: team,
+              user_id: userId,
+              lands_on_me: false,
+              dismissed_at: dismissedAt,
+            })
+            .onConflict((conflict) =>
+              conflict.columns(["team_id", "user_id"]).doUpdateSet({ dismissed_at: dismissedAt }),
+            )
+            .execute(),
+        );
+      } catch (error) {
+        if (isPgError(error, "23503") && error.constraint === FIRST_DAY_MEMBER_KEY) {
+          return { kind: "not_in_team" };
+        }
+        throw error;
+      }
+      return { kind: "set", dismissed };
+    },
   };
 
   /**
@@ -859,6 +925,27 @@ async function roleOf(tx: Transaction<Database>, userId: string): Promise<Role |
   return (await memberRow(tx, userId))?.role;
 }
 
+/** The foreign key from a first day to its person's `team_members` row (0025_first_days). */
+const FIRST_DAY_MEMBER_KEY = "first_days_member";
+
+/** The person's Role, and whether they still land on Me (no first-day row: they don't), when they're in the Team. */
+async function visitOf(
+  tx: Transaction<Database>,
+  userId: string,
+): Promise<{ role: Role; firstVisit: boolean } | undefined> {
+  const row = await tx
+    .selectFrom("team_members")
+    .leftJoin("first_days", (on) =>
+      on
+        .onRef("first_days.team_id", "=", "team_members.team_id")
+        .onRef("first_days.user_id", "=", "team_members.user_id"),
+    )
+    .select(["team_members.role", "first_days.lands_on_me"])
+    .where("team_members.user_id", "=", userId)
+    .executeTakeFirst();
+  return row === undefined ? undefined : { role: row.role, firstVisit: row.lands_on_me === true };
+}
+
 async function join(
   tx: Transaction<Database>,
   visitor: Visitor,
@@ -880,5 +967,11 @@ async function join(
       change,
       actor_id: actorId,
     })
+    .execute();
+  // Their first day: they land on Me until it's read. A rejoin starts a new one, as the leave step's delete took the
+  // last with their row.
+  await tx
+    .insertInto("first_days")
+    .values({ team_id: visitor.team, user_id: visitor.userId, lands_on_me: true })
     .execute();
 }

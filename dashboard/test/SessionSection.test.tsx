@@ -68,7 +68,7 @@ const record = (fields: Partial<AgentSessionBody> = {}): AgentSessionBody =>
 
 /** /api/me's answer: the session is in `team`. */
 const meIn = (team: string) =>
-  json(200, { userId: "user_me", team, role: "member", level: "quick" });
+  json(200, { userId: "user_me", team, role: "member", level: "quick", firstVisit: false });
 
 const onSessionEnded = vi.fn();
 const sessionToken = () => Promise.resolve("session-token" as string | null);

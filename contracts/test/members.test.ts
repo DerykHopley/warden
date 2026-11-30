@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   ConflictBody,
+  FirstDayBody,
+  FirstDayChangeBody,
   InvitationsBody,
+  MeBody,
   MembersBody,
   NoTeamBody,
   PendingInvitation,
@@ -123,6 +126,43 @@ describe("PseudonymLinkBody and PseudonymLinkStatusBody", () => {
 
   it("refuses a linkedAt that isn't a timestamp", () => {
     expectRefused(PseudonymLinkBody, { ...link, linkedAt: "yesterday" }, "linkedAt");
+  });
+});
+
+describe("MeBody.firstVisit (People spec #561, story 6)", () => {
+  const me = { userId: "user_a", team: "org_a", role: "member", level: "quick" };
+
+  it.each([true, false])("accepts firstVisit %s", (firstVisit) => {
+    expect(MeBody.parse({ ...me, firstVisit })).toEqual({ ...me, firstVisit });
+  });
+
+  it.each([
+    ["no firstVisit", undefined],
+    ["a firstVisit that isn't a boolean", "yes"],
+  ])("refuses %s", (_name, firstVisit) => {
+    expectRefused(MeBody, { ...me, firstVisit }, "firstVisit");
+  });
+});
+
+describe("FirstDayBody and FirstDayChangeBody (People spec #561, stories 6 and 7)", () => {
+  it("accepts whether the section is dismissed, with the Team's Privacy tier", () => {
+    const body = { dismissed: false, privacyTier: "details" };
+    expect(FirstDayBody.parse(body)).toEqual(body);
+  });
+
+  it("refuses a Privacy tier outside the three", () => {
+    expectRefused(FirstDayBody, { dismissed: false, privacyTier: "everything" }, "privacyTier");
+  });
+
+  it.each([true, false])("accepts a change to dismissed %s", (dismissed) => {
+    expect(FirstDayChangeBody.parse({ dismissed })).toEqual({ dismissed });
+  });
+
+  it.each([
+    ["no dismissed", {}],
+    ["a dismissed that isn't a boolean", { dismissed: "yes" }],
+  ])("refuses a change with %s", (_name, body) => {
+    expectRefused(FirstDayChangeBody, body, "dismissed");
   });
 });
 

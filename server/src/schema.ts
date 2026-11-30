@@ -94,6 +94,17 @@ export interface Database {
     linked_by: string;
   };
 
+  /**
+   * One person's first day in the Team (0025_first_days): whether they still land on Me, and when they hid its
+   * first-day section. Deleted with their `team_members` row. Written only by the members module.
+   */
+  first_days: {
+    team_id: string;
+    user_id: string;
+    lands_on_me: boolean;
+    dismissed_at: Date | null;
+  };
+
   /** One row per Finding, every Finding v1 field (0003_findings). Written only by the Findings module. */
   findings: {
     team_id: string;

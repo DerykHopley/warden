@@ -5,6 +5,7 @@ import { Hono, type Context, type MiddlewareHandler } from "hono";
 import {
   AcceptBody,
   atLeast,
+  FirstDayChangeBody,
   InviteBody,
   MarkMovedBody,
   ProposeBody,
@@ -17,6 +18,7 @@ import {
   type AuditAnswer,
   type Finding,
   type FindingsBody,
+  type FirstDayBody,
   type HealthBody,
   type ConflictBody,
   type HistoryBody,
@@ -25,6 +27,7 @@ import {
   type NoTeamBody,
   type MembersBody,
   type OverviewBody,
+  type PrivacyTier,
   type Proposal,
   type ProposalsBody,
   type PseudonymLinkBody,
@@ -106,6 +109,8 @@ export type AppDeps = {
    * the key, linking answers 503.
    */
   pseudonymOf: ((team: string, userName: string) => string | undefined) | undefined;
+  /** The Team's Privacy tier, which the Me page's first-day section names; read from the Guard module (ADR 0005). */
+  privacyTierOf: (team: string) => Promise<PrivacyTier>;
 };
 
 /**
@@ -251,7 +256,9 @@ export function createApp(deps: AppDeps, mount?: MountRoutes): Hono<AppEnv> {
   async function openSession(
     c: Context<AppEnv>,
   ): Promise<
-    Response | { session: Session; team: null } | { session: Session; team: string; role: Role }
+    | Response
+    | { session: Session; team: null }
+    | { session: Session; team: string; role: Role; firstVisit: boolean }
   > {
     const session = await signIn(c);
     if (session instanceof Response) return session;
@@ -273,7 +280,7 @@ export function createApp(deps: AppDeps, mount?: MountRoutes): Hono<AppEnv> {
     if (opened.kind === "clerk_unreachable") {
       return c.json({ error: "Clerk couldn't be reached; try again" }, 503);
     }
-    return { session, team: session.team.id, role: opened.role };
+    return { session, team: session.team.id, role: opened.role, firstVisit: opened.firstVisit };
   }
 
   const requireRole: RequireRole = (needed) => async (c, next) => {
@@ -293,12 +300,14 @@ export function createApp(deps: AppDeps, mount?: MountRoutes): Hono<AppEnv> {
   });
 
   // Opening Warden creates or joins the Team, and answers the person's Team, Role and the Team's Level (each null with
-  // no Team). The Findings page's Level line reads it here, so it needs no call of its own.
+  // no Team), and whether this is their first visit (false with no Team). The Findings page's Level line reads it
+  // here, so it needs no call of its own.
   app.get("/api/me", async (c) => {
     const opened = await openSession(c);
     if (opened instanceof Response) return opened;
     const { session, team } = opened;
     const role = team === null ? null : opened.role;
+    const firstVisit = team === null ? false : opened.firstVisit;
     // The same facts the Overview reads, over the same period, so the two never disagree.
     const level =
       team === null
@@ -307,7 +316,37 @@ export function createApp(deps: AppDeps, mount?: MountRoutes): Hono<AppEnv> {
             auditReady: await deps.audit.auditReady(team),
             ...standardFacts(await deps.agentSessions.activity(team, OVERVIEW_PERIOD_DAYS)),
           });
-    return c.json({ userId: session.userId, team, role, level } satisfies MeBody);
+    return c.json({ userId: session.userId, team, role, level, firstVisit } satisfies MeBody);
+  });
+
+  // A person's own first-day section on Me (People spec #561, stories 6 and 7): whether they've hidden it, and the
+  // Team's Privacy tier it names. Reading it ends their first visit. The person is always the session's.
+  app.get("/api/me/first-day", requireRole("member"), async (c) => {
+    const team = c.get("team");
+    const { dismissed } = await deps.members.firstDay(team, c.get("session").userId);
+    return c.json({
+      dismissed,
+      privacyTier: await deps.privacyTierOf(team),
+    } satisfies FirstDayBody);
+  });
+
+  // A person hides or shows their own first-day section. Any other field in the body is ignored.
+  app.put("/api/me/first-day", requireRole("member"), async (c) => {
+    // A body that isn't JSON parses as undefined, which the schema refuses like a missing `dismissed`.
+    const parsed = FirstDayChangeBody.safeParse(await c.req.json().catch(() => undefined));
+    if (!parsed.success) return c.json({ error: "Send JSON with dismissed as true or false" }, 400);
+    const team = c.get("team");
+    const result = await deps.members.setFirstDayDismissed({
+      team,
+      userId: c.get("session").userId,
+      dismissed: parsed.data.dismissed,
+    });
+    // The leave step dropped them while their session token still holds the Team.
+    if (result.kind === "not_in_team") return c.json(NO_TEAM, 403);
+    return c.json({
+      dismissed: result.dismissed,
+      privacyTier: await deps.privacyTierOf(team),
+    } satisfies FirstDayBody);
   });
 
   // A person links their laptop user name to their pseudonym, once, first come (People spec #561, story 5). The Team
