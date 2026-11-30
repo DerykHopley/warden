@@ -56,10 +56,15 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
           old !== "loading" && old.kind === "members"
             ? {
                 ...old,
-                members: old.members.map((m) => (m.userId === userId ? result.member : m)),
+                // The answer carries no `left`, so the row keeps its own.
+                members: old.members.map((m) =>
+                  m.userId === userId ? { ...m, ...result.member } : m,
+                ),
               }
             : old,
         );
+        // A person marked left is the Team's kept Admin, whom the server drops once someone else is Admin: ask again.
+        if (members?.some((m) => m.left)) list.refresh();
         if (userId === me.userId) refreshMe();
         return;
       case "session-ended":
@@ -274,8 +279,12 @@ function PersonRow(props: {
 
   return (
     <tr>
-      {/* A user id (no Clerk membership found) shows as code. */}
-      <td>{name === member.userId ? <code>{name}</code> : name}</td>
+      {/* A user id (no Clerk membership found) shows as code. The kept last Admin who left the Clerk Organization is
+          marked beside their name, until another Admin is made (story 4). */}
+      <td>
+        {name === member.userId ? <code>{name}</code> : name}
+        {member.left && <span className="muted"> left the Team</span>}
+      </td>
       <td className="role-cell">
         {props.picker ? (
           <select

@@ -48,7 +48,8 @@ _Avoid_: owner
 
 **Invitation**:
 An Admin's offer, sent by email through Clerk, for a person to join their Team with a Role. The Role applies on the
-person's first visit, while the Admin who sent it is still an Admin. A Team sends at most 20 an hour.
+person's first visit since they joined or rejoined the Team, while the Admin who sent it is still an Admin. A Team
+sends at most 20 an hour.
 _Avoid_: invite (as a noun)
 
 **Assessor**:

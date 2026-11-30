@@ -6,12 +6,20 @@ import type pg from "pg";
 import type { CryptoKey } from "jose";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import type { Hono } from "hono";
+import type { Role } from "@warden/contracts";
 import type { AppEnv } from "../src/app.ts";
-import type { ClerkAnswer, ClerkOrganizations, MembershipRoleChange } from "../src/members.ts";
+import { createLogger } from "../src/log.ts";
+import {
+  createMembers,
+  type ClerkAnswer,
+  type ClerkOrganizations,
+  type MembershipRoleChange,
+} from "../src/members.ts";
 import { createWithTeam, type WithTeam } from "../src/with-team.ts";
 import { poolAs } from "./databases.ts";
 import {
   activeOrganization,
+  leftRow,
   logEntries,
   noClerk,
   seedTeam,
@@ -242,12 +250,18 @@ describe("an invited person's first visit", () => {
 /**
  * A Clerk seam holding each membership's publicMetadata (`metadata`, keyed `<organization>/<user>`), as Clerk moves an
  * accepted invitation's there. It records each `invitedRole` and `setMembershipRole` call, throws on `invitedRole`
- * while `down.now` is true, and on `setMembershipRole` while `down.setRole` is.
+ * while `down.now` is true, and on `setMembershipRole` while `down.setRole` is. Every Organization's membership list
+ * holds `inClerk`, or by default everyone `metadata` names, as a member or as an inviter.
  */
-function invitingClerk(metadata: Record<string, Record<string, unknown>>) {
+function invitingClerk(metadata: Record<string, Record<string, unknown>>, inClerk?: string[]) {
   const asked: [organizationId: string, userId: string][] = [];
   const roleChanges: MembershipRoleChange[] = [];
   const down = { now: false, setRole: false };
+  const named = () =>
+    Object.entries(metadata).flatMap(([key, { invitedBy }]) => [
+      key.split("/")[1]!,
+      ...(typeof invitedBy === "string" ? [invitedBy] : []),
+    ]);
   const clerk: ClerkOrganizations = {
     ...noClerk,
     invitedRole: async (organizationId, userId) => {
@@ -255,6 +269,7 @@ function invitingClerk(metadata: Record<string, Record<string, unknown>>) {
       if (down.now) throw new Error("Clerk is down");
       return metadata[`${organizationId}/${userId}`] ?? null;
     },
+    memberIds: async () => inClerk ?? named(),
     setMembershipRole: async (change) => {
       roleChanges.push(change);
       if (down.setRole) throw new Error("Clerk won't set the role");
@@ -379,7 +394,49 @@ describe("an invited person's first visit, with the Role their invitation carrie
     },
   );
 
-  it("joins someone whose row was removed as a Member, without asking Clerk, though their invitation's Role is still on the membership", async () => {
+  it("joins someone invited as a Lead by an Admin who has since left the Clerk Organization as a Member by their own hand, and logs a warning (A10)", async () => {
+    // The kept last Admin (threat A8) is still an Admin in Warden, but not in the Organization.
+    const team = newTeam();
+    await me("user_founder", team, "admin");
+    const { open, lines } = invitingClerk(
+      { [`${team}/user_new`]: { wardenRole: "lead", invitedBy: "user_founder" } },
+      ["user_new"],
+    );
+
+    expect((await open("user_new", team)).body).toMatchObject({ role: "member" });
+    expect((await stored(team)).history.filter((row) => row.user_id === "user_new")).toEqual([
+      joined("user_new", "member", "user_new"),
+    ]);
+    const warnings = logEntries(lines.join("\n")).filter((entry) => entry.severity === "WARNING");
+    expect(warnings).toMatchObject([{ wardenRole: "lead", invitedBy: "user_founder", team }]);
+  });
+
+  it("answers someone whose latest row is left, and whom Clerk has no membership for, as someone with no Team, writing nothing; once Clerk has them again, they join as a Member", async () => {
+    // Dropped from People, with a sign-in token for the Organization that's still good.
+    const team = newTeam();
+    await me("user_founder", team, "admin");
+    await withTeam(team, (tx) =>
+      tx
+        .insertInto("role_history")
+        .values({ team_id: team, ...leftRow("user_gone", "lead") })
+        .execute(),
+    );
+    const metadata: Record<string, Record<string, unknown>> = {};
+    const { open } = invitingClerk(metadata);
+    const before = await stored(team);
+
+    expect(await open("user_gone", team)).toEqual({
+      status: 200,
+      body: { userId: "user_gone", team: null, role: null, level: null },
+    });
+    expect(await stored(team)).toEqual(before);
+
+    // The Organization's admin adds them back, with no invitation.
+    metadata[`${team}/user_gone`] = {};
+    expect((await open("user_gone", team)).body).toMatchObject({ team, role: "member" });
+  });
+
+  it("joins someone whose row was removed some other way (history, but no left row) as a Member, without asking Clerk, though their invitation's Role is still on the membership (A10)", async () => {
     const team = newTeam();
     await me("user_founder", team, "admin");
     const { open, asked } = invitingClerk({
@@ -465,6 +522,217 @@ describe("an invited person's first visit, with the Role their invitation carrie
     await open("user_founder", team, "admin");
 
     expect(asked).toEqual([[team, "user_new"]]);
+  });
+});
+
+/**
+ * The members module itself on the suite's database, with a Clerk seam whose membership list holds `inClerk` (edited
+ * as a case goes), or answers what `memberIds` answers in its place. The log's entries are kept.
+ */
+function leaveCheck(
+  inClerk: Set<string>,
+  memberIds?: ClerkOrganizations["memberIds"],
+  clerkTimeoutMs?: number,
+) {
+  const lines: string[] = [];
+  const members = createMembers({
+    withTeam,
+    clerkOrganizations: { ...noClerk, memberIds: memberIds ?? (async () => [...inClerk]) },
+    logger: createLogger((line) => lines.push(line)),
+    clerkTimeoutMs,
+  });
+  const errors = () => logEntries(lines.join("\n")).filter((entry) => entry.severity === "ERROR");
+  /** `askedBy`'s read of the Team's people; a read that doesn't list them fails the test. */
+  const list = async (team: string, askedBy: string) => {
+    const listed = await members.list(team, askedBy);
+    if (listed.kind !== "listed") throw new Error(`${askedBy}'s read answered ${listed.kind}`);
+    return listed.members;
+  };
+  return { members, list, errors };
+}
+
+/** A new Team with these people, each joined at the minute given, so who joined first is plain. */
+async function teamJoinedAt(people: [userId: string, role: Role, minute: number][]) {
+  const team = newTeam();
+  await withTeam(team, async (tx) => {
+    await tx.insertInto("teams").values({ id: team }).execute();
+    for (const [user_id, role, minute] of people) {
+      await tx
+        .insertInto("team_members")
+        .values({
+          team_id: team,
+          user_id,
+          role,
+          joined_at: new Date(Date.UTC(2026, 10, 1, 9, minute)),
+        })
+        .execute();
+    }
+  });
+  return team;
+}
+
+const ids = (rows: { userId: string }[]) => rows.map((row) => row.userId);
+
+describe("Members.list checks the Team's people against Clerk (story 4)", () => {
+  it("drops a person who left the Clerk Organization, with one left row by their own hand; a second read adds nothing", async () => {
+    const team = await teamJoinedAt([
+      ["user_admin", "admin", 0],
+      ["user_gone", "lead", 1],
+      ["user_stays", "member", 2],
+    ]);
+    const { list } = leaveCheck(new Set(["user_admin", "user_stays"]));
+
+    const listed = await list(team, "user_stays");
+
+    expect(ids(listed)).toEqual(["user_admin", "user_stays"]);
+    expect(listed.every((row) => row.left === undefined)).toBe(true);
+    expect(await stored(team)).toMatchObject({
+      members: [
+        { user_id: "user_admin", role: "admin" },
+        { user_id: "user_stays", role: "member" },
+      ],
+      history: [leftRow("user_gone", "lead")],
+    });
+
+    expect(ids(await list(team, "user_stays"))).toEqual(["user_admin", "user_stays"]);
+    expect((await stored(team)).history).toEqual([leftRow("user_gone", "lead")]);
+  });
+
+  it("keeps the departed Admin who joined first when every Admin has left, marked left, with no left row", async () => {
+    // user_z joined first, though user_a sorts first by id.
+    const team = await teamJoinedAt([
+      ["user_z", "admin", 0],
+      ["user_a", "admin", 1],
+      ["user_lead", "lead", 2],
+      ["user_member", "member", 3],
+    ]);
+    const { list } = leaveCheck(new Set(["user_member"]));
+
+    const listed = await list(team, "user_member");
+
+    expect(listed.map(({ userId, role, left }) => ({ userId, role, left }))).toEqual([
+      { userId: "user_z", role: "admin", left: true },
+      { userId: "user_member", role: "member", left: undefined },
+    ]);
+    expect(await stored(team)).toMatchObject({
+      members: [
+        { user_id: "user_member", role: "member" },
+        { user_id: "user_z", role: "admin" },
+      ],
+      history: [leftRow("user_a", "admin"), leftRow("user_lead", "lead")],
+    });
+
+    // Read again: still kept, still nothing written for them.
+    expect((await list(team, "user_member"))[0]).toMatchObject({ left: true });
+    expect((await stored(team)).history).toHaveLength(2);
+  });
+
+  it("drops the kept Admin, with their left row, at the first read once someone else is Admin", async () => {
+    const team = await teamJoinedAt([
+      ["user_admin", "admin", 0],
+      ["user_member", "member", 1],
+    ]);
+    const inClerk = new Set(["user_member"]);
+    const { list } = leaveCheck(inClerk);
+    expect((await list(team, "user_member"))[0]).toMatchObject({
+      userId: "user_admin",
+      left: true,
+    });
+
+    // The README's way: the Organization's admin adds them back, they make someone Admin, and they're removed again.
+    inClerk.add("user_admin");
+    await withTeam(team, (tx) =>
+      tx
+        .updateTable("team_members")
+        .set({ role: "admin" })
+        .where("user_id", "=", "user_member")
+        .execute(),
+    );
+    inClerk.delete("user_admin");
+
+    const listed = await list(team, "user_member");
+
+    expect(listed.map(({ userId, role, left }) => ({ userId, role, left }))).toEqual([
+      { userId: "user_member", role: "admin", left: undefined },
+    ]);
+    expect((await stored(team)).history).toEqual([leftRow("user_admin", "admin")]);
+  });
+
+  it.each([
+    [
+      "Clerk refuses",
+      async (): Promise<string[]> => {
+        throw new Error("Clerk is down");
+      },
+      "Clerk is down",
+    ],
+    ["Clerk doesn't answer", () => new Promise<string[]>(() => {}), "didn't answer"],
+  ])(
+    "drops nobody when %s: the rows answer as stored, and an error is logged",
+    async (_name, memberIds, logged) => {
+      const team = await teamJoinedAt([
+        ["user_admin", "admin", 0],
+        ["user_member", "member", 1],
+      ]);
+      const { list, errors } = leaveCheck(new Set(), memberIds, 50);
+
+      expect(ids(await list(team, "user_member"))).toEqual(["user_admin", "user_member"]);
+      expect((await stored(team)).history).toEqual([]);
+      expect(errors()).toMatchObject([{ team }]);
+      expect(JSON.stringify(errors())).toContain(logged);
+    },
+  );
+
+  it("answers a person missing from Clerk's list as no longer in the Team, and drops nobody", async () => {
+    const team = await teamJoinedAt([
+      ["user_admin", "admin", 0],
+      ["user_member", "member", 1],
+    ]);
+    const { members, errors } = leaveCheck(new Set(["user_admin"]));
+
+    expect(await members.list(team, "user_member")).toEqual({ kind: "not_in_team" });
+    expect((await stored(team)).members).toHaveLength(2);
+    expect((await stored(team)).history).toEqual([]);
+    expect(errors()).toEqual([]);
+  });
+
+  it("reads Clerk's list before taking the Team's lock: a first visit while it's read isn't held up, or dropped", async () => {
+    const team = await teamJoinedAt([["user_admin", "admin", 0]]);
+    let asked!: () => void;
+    const clerkAsked = new Promise<void>((resolve) => (asked = resolve));
+    let visited!: () => void;
+    const visitDone = new Promise<void>((resolve) => (visited = resolve));
+    const order: string[] = [];
+    // Clerk's list, read before the newcomer's membership, is held until their visit has joined them (or a second,
+    // were the read made under the Team's lock, which the visit would wait on).
+    const { list, members } = leaveCheck(new Set(), async () => {
+      asked();
+      await Promise.race([visitDone, new Promise((resolve) => setTimeout(resolve, 1000))]);
+      order.push("Clerk answered");
+      return ["user_admin"];
+    });
+
+    const listing = list(team, "user_admin");
+    await clerkAsked;
+    const visit = members.open({ team, userId: "user_new", clerkRole: "org:member" });
+    void visit.then(
+      () => {
+        order.push("joined");
+        visited();
+      },
+      () => visited(),
+    );
+
+    expect(ids(await listing)).toEqual(["user_admin", "user_new"]);
+    expect(await visit).toEqual({ kind: "in_team", role: "member" });
+    expect(order).toEqual(["joined", "Clerk answered"]);
+    expect(await stored(team)).toMatchObject({
+      members: [
+        { user_id: "user_admin", role: "admin" },
+        { user_id: "user_new", role: "member" },
+      ],
+      history: [joined("user_new", "member", "user_new")],
+    });
   });
 });
 

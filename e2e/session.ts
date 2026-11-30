@@ -205,15 +205,26 @@ export const IRENE: Person = {
 export { KAREN };
 
 /**
- * A ninth Team for the People spec's stories 1 and 3 (e2e/invitation.spec.ts): the global setup opens it as Irene,
- * its Admin, and never as Karen, so her first visit is the test's. Its invitations and first visits are its own, so no
- * other spec's People or counts move.
+ * Ivy's Member, opened by the global setup, who leaves its Clerk Organization in e2e/people-left.spec.ts (story 4):
+ * only that test writes her to the Clerk fake's left file.
+ */
+export const JEAN: Person = {
+  userId: "user_e2e_jean",
+  firstName: "Jean",
+  lastName: "Bartik",
+  email: "jean@ivy.test",
+};
+
+/**
+ * A ninth Team for the People spec (e2e/invitation.spec.ts, e2e/people-left.spec.ts): the global setup opens it as
+ * Irene, its Admin, and Jean, and never as Karen, so her first visit is the test's. Its invitations, first visits and
+ * leavers are its own, so no other spec's People or counts move.
  */
 export const IVY = {
   id: "org_e2e_ivy",
   name: "Ivy",
   admin: IRENE,
-  people: [IRENE, KAREN],
+  people: [IRENE, KAREN, JEAN],
 };
 
 /** The developer name Hazel's sessions send in `X-Warden-Developer`: stored only as a pseudonym, never shown. */

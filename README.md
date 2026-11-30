@@ -621,6 +621,22 @@ are kept for the life of the Team.
 (<https://creativecommons.org/licenses/by-nd/4.0/>). The full credit, the licence and how its text was taken from the
 ISA Excel are in `NOTICE.md` in the Vouch module's `vda-isa-2027.1` folder.
 
+## People
+
+People lists everyone in the Team who has opened Warden, with their Role. Each time it's read, Warden checks the list
+against the Team's Clerk Organization.
+
+- **Someone who leaves the Clerk Organization drops off People at its next read.** Their Role is deleted, and a
+  `left` entry is added to the Team's Role history (their Role before, and their own user id, as Warden can't tell who
+  removed them in Clerk). The history is kept for the life of the Team. When Clerk refuses, doesn't answer, or answers
+  a list that can't be whole, nobody is dropped: People still shows everyone, and the error is logged.
+- **The last Admin stays.** When every Admin has left the Clerk Organization, the one who joined first keeps their row,
+  shown "left the Team" beside their name, so the Team always has an Admin. Once someone else is Admin, the next read
+  drops them.
+- **To make someone else Admin** when the only Admin has left: the Clerk Organization's admin adds that person back to
+  the Organization, they sign in to Warden and give Admin to someone on People, and the Clerk admin removes them
+  again.
+
 ## Checks
 
 The fast lane (`.github/workflows/fast-lane.yml`) runs on every pull request into `main` or `spec/**`, and on push

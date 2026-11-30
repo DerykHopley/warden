@@ -10,12 +10,16 @@
 // - an Organization's membership list for one user: for `KAREN`, one membership carrying the `public_metadata` of the
 //   last invitation sent to her email in that Organization, which stages her accepting it (Clerk copies an accepted
 //   invitation's publicMetadata to the membership); for anyone else, or before she's invited, no memberships, so a
-//   first visit joins as a Member.
-// Any other call answers 501, so a test that starts making one fails loudly rather than reaching Clerk. Each call is
-// appended to the file `E2E_FAKE_CLERK_LOG` names (when set) as one JSON line of its method, path (with its query) and
-// JSON body, never its headers, so never its secret key. Only `node:` modules are imported: Node loads this file as it
-// is, types stripped.
-import { appendFileSync } from "node:fs";
+//   first visit joins as a Member;
+// - an Organization's whole membership list (no user filter, what a People read checks the Team's rows against): one
+//   membership for each of that Team's people, as the global setup hands them over (`E2E_FAKE_CLERK_PEOPLE`, an
+//   Organization id to its people's user ids), so every People read keeps everyone the global setup opened.
+// A user id written to the file `E2E_FAKE_CLERK_LEFT` names (one a line) has left: it's left out of every membership
+// list from then on (story 4). Any other call answers 501, so a test that starts making one fails loudly rather than
+// reaching Clerk. Each call is appended to the file `E2E_FAKE_CLERK_LOG` names (when set) as one JSON line of its
+// method, path (with its query) and JSON body, never its headers, so never its secret key. Only `node:` modules are
+// imported: Node loads this file as it is, types stripped.
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
 
 /** One call the fake answered, as it logs it. `body` is the request's JSON body, or null when it had none. */
 export type Logged = { method: string; path: string; body: unknown };
@@ -68,21 +72,37 @@ const invitationJson = (invitation: Invitation) => ({
   expires_at: invitation.createdAt + 30 * 24 * 3600 * 1000,
 });
 
-/** The membership an accepted `invitation` makes for `person`, with the nested objects Clerk's SDK reads. */
-const membershipJson = (invitation: Invitation, person: typeof KAREN) => ({
+/** One membership, with the nested objects Clerk's SDK reads. */
+type Membership = {
+  id: string;
+  organizationId: string;
+  role: string;
+  publicMetadata: Record<string, unknown>;
+  createdAt: number;
+  person: Pick<typeof KAREN, "userId"> & Partial<typeof KAREN>;
+};
+
+const membershipJson = ({
+  id,
+  organizationId,
+  role,
+  publicMetadata,
+  createdAt,
+  person,
+}: Membership) => ({
   object: "organization_membership",
-  id: `orgmem_${invitation.id}`,
-  role: invitation.role,
+  id,
+  role,
   permissions: [],
-  public_metadata: invitation.publicMetadata,
+  public_metadata: publicMetadata,
   private_metadata: {},
-  created_at: invitation.createdAt,
-  updated_at: invitation.createdAt,
+  created_at: createdAt,
+  updated_at: createdAt,
   organization: {
     object: "organization",
-    id: invitation.organizationId,
-    name: invitation.organizationId,
-    slug: invitation.organizationId,
+    id: organizationId,
+    name: organizationId,
+    slug: organizationId,
     image_url: "",
     has_image: false,
     public_metadata: {},
@@ -91,18 +111,39 @@ const membershipJson = (invitation: Invitation, person: typeof KAREN) => ({
     admin_delete_enabled: false,
     members_count: 0,
     created_by: "",
-    created_at: invitation.createdAt,
-    updated_at: invitation.createdAt,
+    created_at: createdAt,
+    updated_at: createdAt,
   },
   public_user_data: {
     user_id: person.userId,
-    identifier: person.email,
-    first_name: person.firstName,
-    last_name: person.lastName,
+    identifier: person.email ?? "",
+    first_name: person.firstName ?? null,
+    last_name: person.lastName ?? null,
     image_url: "",
     has_image: false,
   },
 });
+
+/** The membership an accepted `invitation` makes for `person`. */
+const acceptedMembership = (invitation: Invitation, person: typeof KAREN): Membership => ({
+  id: `orgmem_${invitation.id}`,
+  organizationId: invitation.organizationId,
+  role: invitation.role,
+  publicMetadata: invitation.publicMetadata,
+  createdAt: invitation.createdAt,
+  person,
+});
+
+/** The user ids written to the file `left` names, one a line: none when there's no such file. */
+function leftIds(left: string | undefined): Set<string> {
+  if (!left || !existsSync(left)) return new Set();
+  return new Set(
+    readFileSync(left, "utf8")
+      .split("\n")
+      .map((line) => line.trim())
+      .filter((line) => line !== ""),
+  );
+}
 
 /** The request's JSON body, or null when it has none. */
 async function bodyOf(request: Request): Promise<unknown> {
@@ -110,12 +151,29 @@ async function bodyOf(request: Request): Promise<unknown> {
   return text === "" ? null : (JSON.parse(text) as unknown);
 }
 
+/** The page of `items` a list request asks for, by its `offset` and `limit` (Clerk's default limit is 10). */
+function pageOf<T>(url: URL, items: T[]): T[] {
+  const offset = Number(url.searchParams.get("offset") ?? 0);
+  const limit = Number(url.searchParams.get("limit") ?? 10);
+  return items.slice(offset, offset + limit);
+}
+
 /**
  * A fake of Clerk's Backend API, as a handler from a request to its answer, with its own invitations. Each request
- * is logged to the file `log` names, when given, before it's answered.
+ * is logged to the file `log` names, when given, before it's answered. `people` is each Organization's people, by
+ * user id, for its whole membership list; each user id in the file `left` names is left out of every list.
  */
-export function createFakeClerk({ log }: { log?: string | undefined } = {}) {
+export function createFakeClerk({
+  log,
+  people = {},
+  left,
+}: {
+  log?: string | undefined;
+  people?: Record<string, string[]>;
+  left?: string | undefined;
+} = {}) {
   const invitations: Invitation[] = [];
+  const startedAt = Date.now();
 
   return async (request: Request): Promise<Response> => {
     const url = new URL(request.url);
@@ -142,21 +200,41 @@ export function createFakeClerk({ log }: { log?: string | undefined } = {}) {
 
     if (request.method === "GET" && what === "invitations") {
       const mine = invitations.filter((i) => i.organizationId === organizationId);
-      const offset = Number(url.searchParams.get("offset") ?? 0);
-      const limit = Number(url.searchParams.get("limit") ?? 10);
       return json(200, {
-        data: mine.slice(offset, offset + limit).map(invitationJson),
+        data: pageOf(url, mine).map(invitationJson),
         total_count: mine.length,
       });
     }
 
     if (request.method === "GET" && what === "memberships") {
-      const person = INVITED_PEOPLE.get(url.searchParams.get("user_id") ?? "");
-      const last = invitations.findLast(
-        (i) => i.organizationId === organizationId && i.emailAddress === person?.email,
-      );
-      const data = person && last ? [membershipJson(last, person)] : [];
-      return json(200, { data, total_count: data.length });
+      const gone = leftIds(left);
+      const userId = url.searchParams.get("user_id");
+      if (userId !== null) {
+        const person = INVITED_PEOPLE.get(userId);
+        const last = invitations.findLast(
+          (i) => i.organizationId === organizationId && i.emailAddress === person?.email,
+        );
+        const data =
+          person && last && !gone.has(userId)
+            ? [membershipJson(acceptedMembership(last, person))]
+            : [];
+        return json(200, { data, total_count: data.length });
+      }
+
+      const all = (people[organizationId] ?? []).filter((id) => !gone.has(id));
+      return json(200, {
+        data: pageOf(url, all).map((id) =>
+          membershipJson({
+            id: `orgmem_e2e_${organizationId}_${id}`,
+            organizationId,
+            role: "org:member",
+            publicMetadata: {},
+            createdAt: startedAt,
+            person: { userId: id },
+          }),
+        ),
+        total_count: all.length,
+      });
     }
 
     return refuse(501, "e2e_not_faked", `${request.method} ${url.pathname}`);

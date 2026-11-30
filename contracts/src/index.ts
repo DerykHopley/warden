@@ -48,12 +48,14 @@ export type MeBody = z.infer<typeof MeBody>;
 
 /**
  * One person in a Team, whatever their Role, as Warden stores them: their Clerk user id, their Role, and when they
- * first opened Warden. (Not "Member", which is the lowest Role.)
+ * first opened Warden. (Not "Member", which is the lowest Role.) `left` is there only for the Team's only Admin when
+ * they've left the Clerk Organization: they're kept until another Admin is made, so the Team keeps one (threat A8).
  */
 export const TeamMember = z.object({
   userId: z.string().min(1),
   role: Role,
   joinedAt: z.iso.datetime(),
+  left: z.literal(true).optional(),
 });
 export type TeamMember = z.infer<typeof TeamMember>;
 

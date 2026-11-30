@@ -12,10 +12,12 @@
 // (`seedGinkgoHookTokens`, handed to the test workers as `E2E_HOOK_TOKENS`), and the server a pseudonym key made for
 // the run, so the hook endpoint stores events (story 7); Hazel gets a hook token at the Content tier and its Judge
 // on its own model, a fake OpenAI-compatible server on 127.0.0.1 run here (`startHazelModel`), so a session it sends
-// is judged with no OpenRouter key (story 9); Ivy is opened by Irene, its Admin, and never by Karen, whom the
-// invitation tests invite and open Warden as (spec #561, stories 1 and 3), the server's Clerk calls answered by the
-// Clerk fake (`fake-clerk.ts`, installed by `fake-clerk-preload.ts`), which logs them to `E2E_FAKE_CLERK_LOG` as the
-// GitHub fake does; Acme and Bluebird are then filled by the demo seed (`server/src/seed.ts`) without its demo Product
+// is judged with no OpenRouter key (story 9); Ivy is opened by Irene, its Admin, and Jean, its Member, and never by
+// Karen, whom the invitation tests invite and open Warden as (spec #561, stories 1 and 3), the server's Clerk calls
+// answered by the Clerk fake (`fake-clerk.ts`, installed by `fake-clerk-preload.ts`), which logs them to
+// `E2E_FAKE_CLERK_LOG` as the GitHub fake does, answers each Team's membership list from its people here
+// (`E2E_FAKE_CLERK_PEOPLE`), and leaves out whoever a test writes to `E2E_FAKE_CLERK_LEFT` (story 4);
+// Acme and Bluebird are then filled by the demo seed (`server/src/seed.ts`) without its demo Product
 // (`--no-product`), so the Findings their tests count stay the demo ones. Returns the teardown: the server stopped,
 // the database dropped, the build and the fakes' logs removed.
 import { spawn } from "node:child_process";
@@ -64,6 +66,7 @@ import {
   HAZEL_VERDICT,
   HEDY,
   IVY,
+  JEAN,
   JOAN,
   KATHERINE,
   MARGARET,
@@ -387,6 +390,15 @@ export default async function globalSetup() {
     cleanup.push(() => rmSync(fakeClerk, { recursive: true, force: true }));
     const clerkLog = join(fakeClerk, "calls.jsonl");
     writeFileSync(clerkLog, "");
+    // Who has left their Clerk Organization, one user id a line: a test appends to it, and the fake reads it on each
+    // membership list (story 4).
+    const clerkLeft = join(fakeClerk, "left.txt");
+    writeFileSync(clerkLeft, "");
+    // Each Team the setup opens, and so each Organization the Clerk fake lists people for: `open` refuses any other.
+    const teams: Team[] = [ACME, BLUEBIRD, CEDAR, DAHLIA, ELM, FIR, GINKGO, HAZEL, IVY];
+    const clerkPeople = Object.fromEntries(
+      teams.map((team) => [team.id, team.people.map((person) => person.userId)]),
+    );
     // The write app's key for this run: only the fake ever sees what it signs.
     const writeAppKey = generateKeyPairSync("rsa", {
       modulusLength: 2048,
@@ -416,6 +428,8 @@ export default async function globalSetup() {
           // an invitation's) answer from the Clerk fake (`fake-clerk.ts`, installed by `fake-clerk-preload.ts`).
           CLERK_SECRET_KEY: "sk_test_unused_by_the_browser_tests",
           E2E_FAKE_CLERK_LOG: clerkLog,
+          E2E_FAKE_CLERK_PEOPLE: JSON.stringify(clerkPeople),
+          E2E_FAKE_CLERK_LEFT: clerkLeft,
           CLERK_JWT_KEY: jwtKey,
           VITE_CLERK_PUBLISHABLE_KEY: `pk_test_${Buffer.from(`${FRONTEND_API_HOST}$`).toString("base64")}`,
           CLERK_AUTHORIZED_PARTIES: origin,
@@ -450,6 +464,9 @@ export default async function globalSetup() {
     // Opening Warden as each Team's Admin creates the Team; Grace's first visit joins Acme as a Member, and Margaret's
     // joins Bluebird as one.
     const open = async (person: Person, team: Team, role: "admin" | "member") => {
+      if (!teams.includes(team)) {
+        throw new Error(`${team.name} isn't in teams: add it, so the Clerk fake lists its people`);
+      }
       const token = await sessionToken(privateKey, origin, person, team, role);
       const res = await fetch(`${origin}/api/me`, {
         headers: { Authorization: `Bearer ${token}` },
@@ -484,8 +501,10 @@ export default async function globalSetup() {
     const hazelModel = await startHazelModel();
     cleanup.push(hazelModel.close);
     const hazelToken = await seedHazelHook(connection, database.name, hazelModel.url);
-    // Ivy is stories 1 and 3's alone (e2e/invitation.spec.ts): Karen, invited there, opens Warden in the test, not here.
+    // Ivy is the People spec's alone: Karen, invited there (e2e/invitation.spec.ts), opens Warden in the test, not here;
+    // Jean, its Member, leaves its Clerk Organization in e2e/people-left.spec.ts.
     await open(IVY.admin, IVY, "admin");
+    await open(JEAN, IVY, "member");
     for (const team of [ACME, BLUEBIRD]) {
       await run(process.execPath, ["server/src/seed.ts", team.id, "--no-product"], {
         ...db,
@@ -496,6 +515,7 @@ export default async function globalSetup() {
     process.env.E2E_BASE_URL = origin;
     process.env.E2E_FAKE_GITHUB_LOG = githubLog;
     process.env.E2E_FAKE_CLERK_LOG = clerkLog;
+    process.env.E2E_FAKE_CLERK_LEFT = clerkLeft;
     process.env.E2E_SIGNING_JWK = JSON.stringify(await exportJWK(privateKey));
     process.env.E2E_HOOK_TOKENS = JSON.stringify(hookTokens);
     process.env.E2E_HAZEL_HOOK_TOKEN = hazelToken;

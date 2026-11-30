@@ -77,7 +77,8 @@ describe("0004_team_members", () => {
       { ...column("role_history", "id", "bigint"), identity: "ALWAYS" },
       column("role_history", "user_id", "text"),
       column("role_history", "role_before", "text", true),
-      column("role_history", "role_after", "text"),
+      // Null exactly for a `left` row (0023_role_history_left).
+      column("role_history", "role_after", "text", true),
       column("role_history", "change", "text"),
       column("role_history", "actor_id", "text"),
       { ...column("role_history", "at", "timestamp with time zone"), default: "now()" },
@@ -133,9 +134,15 @@ describe("0004_team_members", () => {
   it.each([
     ["a role_after outside the three", { role_after: "owner" }],
     ["a role_before outside the three", { role_before: "owner" }],
-    ["a change outside the three", { change: "promoted" }],
+    ["a change outside the four", { change: "promoted" }],
     ["a blank user id", { user_id: " " }],
     ["a blank actor id", { actor_id: "" }],
+    ["a left change with a role_after", { role_before: "member", change: "left" }],
+    ["a joined change with no role_after", { role_after: null }],
+    [
+      "a changed change with no role_after",
+      { role_before: "member", role_after: null, change: "changed" },
+    ],
   ])("refuses a role_history row with %s", async (_name, values) => {
     await expect(
       withTeamAs.warden_app(team, (tx) =>
@@ -212,4 +219,51 @@ describe("role_history is append-only", () => {
 
     expect((await rows()).map((row) => row.change)).toEqual(["created_team", "joined"]);
   });
+});
+
+describe("a left row (0023_role_history_left)", () => {
+  const leftRows = () =>
+    withTeamAs.warden_app(team, (tx) =>
+      tx.selectFrom("role_history").selectAll().where("change", "=", "left").execute(),
+    );
+
+  beforeAll(async () => {
+    await withTeamAs.warden_app(team, (tx) =>
+      tx
+        .insertInto("role_history")
+        .values({
+          team_id: team,
+          user_id: "user_gone",
+          role_before: "lead",
+          role_after: null,
+          change: "left",
+          actor_id: "user_gone",
+        })
+        .execute(),
+    );
+  });
+
+  const aimed = {
+    update: sql`update role_history set role_before = 'member' where change = 'left'`,
+    delete: sql`delete from role_history where change = 'left'`,
+  };
+
+  it.each([
+    ["warden_app", "update", /permission denied for table role_history/],
+    ["warden_app", "delete", /permission denied for table role_history/],
+    ["warden_migrate", "update", /role_history is append-only/],
+    ["warden_migrate", "delete", /role_history is append-only/],
+  ] as const)(
+    "is taken from warden_app, and %s's %s of it is refused",
+    async (as, command, error) => {
+      const before = await leftRows();
+      expect(before).toMatchObject([
+        { user_id: "user_gone", role_before: "lead", role_after: null },
+      ]);
+
+      await expect(withTeamAs[as](team, (tx) => aimed[command].execute(tx))).rejects.toThrow(error);
+
+      expect(await leftRows()).toEqual(before);
+    },
+  );
 });

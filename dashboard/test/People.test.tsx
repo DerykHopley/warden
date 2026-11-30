@@ -106,6 +106,30 @@ describe("PeoplePage", () => {
     });
   });
 
+  it("shows 'left the Team' beside the name of a person marked left, and nobody else's (story 4)", async () => {
+    // The kept last Admin has left the Clerk Organization, so Clerk has no name for them: their user id shows.
+    renderPeople("member", {
+      members: () =>
+        json(200, {
+          members: [
+            { userId: "user_3", role: "admin", joinedAt, left: true },
+            { userId: "user_1", role: "member", joinedAt },
+          ],
+        }),
+    });
+    await screen.findByRole("table");
+
+    const nameCells = within(screen.getByRole("table"))
+      .getAllByRole("row")
+      .slice(1)
+      .map((r) => within(r).getAllByRole("cell")[0]);
+    expect(nameCells.map((cell) => cell?.textContent)).toEqual([
+      "user_3 left the Team",
+      "Ada Lovelace",
+    ]);
+    expect(screen.getByText("user_3").tagName).toBe("CODE");
+  });
+
   it.each<[Role, string]>([
     ["member", "Member"],
     ["lead", "Lead"],
@@ -212,6 +236,36 @@ describe("PeoplePage", () => {
     await vi.waitFor(() => expect(screen.queryByText("grace@example.com")).not.toBeInTheDocument());
     expect(callsTo("/api/team/members")).toHaveLength(2);
     expect(screen.getByRole("alert")).toHaveTextContent("This person is no longer in the Team.");
+  });
+
+  it("asks again for a list that holds a person marked left once a Role changes, so the kept Admin goes once there's another (story 4)", async () => {
+    // user_3 left the Clerk Organization and is kept as the Team's Admin until another is made.
+    const lists = [
+      {
+        members: [
+          { userId: "user_3", role: "admin", joinedAt, left: true },
+          { userId: "user_1", role: "admin", joinedAt },
+          { userId: "user_2", role: "member", joinedAt },
+        ],
+      },
+      {
+        members: [
+          { userId: "user_1", role: "admin", joinedAt },
+          { userId: "user_2", role: "admin", joinedAt },
+        ],
+      },
+    ];
+    const { select } = await openGracePicker({
+      members: () => json(200, lists.shift() ?? lists[0]),
+      changeRole: () => json(200, { userId: "user_2", role: "admin", joinedAt }),
+    });
+    expect(screen.getByText("user_3")).toBeInTheDocument();
+
+    await userEvent.selectOptions(select, "Admin");
+
+    await vi.waitFor(() => expect(screen.queryByText("user_3")).not.toBeInTheDocument());
+    expect(callsTo("/api/team/members")).toHaveLength(2);
+    expect(select).toHaveValue("admin");
   });
 
   it("when the change gets no answer, keeps the old Role and says the server isn't answering", async () => {

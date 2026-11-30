@@ -430,6 +430,45 @@ describe("GET /api/team/members", () => {
       ["user_member", "member"],
     ]);
   });
+
+  it("story 4: answers without a person who left the Clerk Organization, and marks the kept last Admin left", async () => {
+    const inClerk: ClerkOrganizations["memberIds"] = async () => ["user_member"];
+    const { list } = await teamWith(
+      [
+        ["user_admin", "admin"],
+        ["user_lead", "lead"],
+        ["user_member", "member"],
+      ],
+      { calls: [], clerk: { ...noClerk, memberIds: inClerk } },
+    );
+
+    const answer = await list("user_member");
+
+    expect(answer.status).toBe(200);
+    MembersBody.parse(answer.body);
+    expect(answer.body).toEqual({
+      members: [
+        expect.objectContaining({ userId: "user_admin", left: true }),
+        expect.not.objectContaining({ left: expect.anything() }),
+      ],
+    });
+  });
+
+  it("story 4: answers a person missing from Clerk's list 403, as someone no longer in the Team, and drops nobody", async () => {
+    const { team, list } = await teamWith(
+      [
+        ["user_admin", "admin"],
+        ["user_member", "member"],
+      ],
+      { calls: [], clerk: { ...noClerk, memberIds: async () => ["user_admin"] } },
+    );
+
+    expect(await list("user_member")).toEqual({
+      status: 403,
+      body: { error: "Choose a Team first" },
+    });
+    expect((await stored(team)).history).toEqual([]);
+  });
 });
 
 describe("Team B and Team A", () => {

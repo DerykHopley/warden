@@ -20,6 +20,7 @@ import { poolAs } from "./databases.ts";
 import {
   activeOrganization,
   DASHBOARD_ORIGIN,
+  leftRow,
   minutesAgo,
   noClerk,
   seedTeam,
@@ -50,6 +51,7 @@ type FakeClerkOptions = {
   earlier?: Earlier[];
   answer?: (request: ClerkInvitationRequest) => Promise<ClerkInvited | void>;
   invitationsSince?: ClerkOrganizations["invitationsSince"];
+  memberIds?: ClerkOrganizations["memberIds"];
 };
 
 /**
@@ -57,14 +59,38 @@ type FakeClerkOptions = {
  * (at most the `enough` it's asked for) after a moment's pause (so two sends at once both read before either sends,
  * unless something holds them apart), and answers each `invite` with what `answer` answers ("invited" unless it says
  * otherwise) or throws what it throws. `invitationsSince`, when given, answers in place of the list.
+ *
+ * Every Organization's membership list (`memberIds`, or what it answers when given) holds PEOPLE and each person who
+ * `accept`ed, less each who `leave`s. `accept` takes the last invitation sent, so the membership carries its metadata,
+ * as Clerk's does (`invitedRole`).
  */
-function fakeClerk({ earlier = [], answer = async () => {}, invitationsSince }: FakeClerkOptions) {
+function fakeClerk({
+  earlier = [],
+  answer = async () => {},
+  invitationsSince,
+  memberIds,
+}: FakeClerkOptions) {
   const held = [...earlier];
   const sent: ClerkInvitationRequest[] = [];
   const askedSince: string[] = [];
   const askedEnough: number[] = [];
+  const left = new Set<string>();
+  const accepted = new Map<string, ClerkInvitationRequest>();
+  const leave = (userId: string) => left.add(userId);
+  const accept = (userId: string) => {
+    left.delete(userId);
+    accepted.set(userId, sent.at(-1)!);
+  };
   const clerk: ClerkOrganizations = {
     ...noClerk,
+    memberIds:
+      memberIds ??
+      (async () =>
+        [...PEOPLE.map(([userId]) => userId), ...accepted.keys()].filter((id) => !left.has(id))),
+    invitedRole: async (organizationId, userId) => {
+      const invitation = accepted.get(userId);
+      return invitation?.organizationId === organizationId ? invitation.publicMetadata : null;
+    },
     invitationsSince: async (organizationId, since, enough) => {
       askedSince.push(organizationId);
       askedEnough.push(enough);
@@ -86,7 +112,7 @@ function fakeClerk({ earlier = [], answer = async () => {}, invitationsSince }: 
       return answered;
     },
   };
-  return { clerk, sent, askedSince, askedEnough };
+  return { clerk, sent, askedSince, askedEnough, leave, accept };
 }
 
 const PEOPLE: [string, Role][] = [
@@ -150,7 +176,29 @@ async function teamWith({
       body: (await res.json()) as unknown,
     };
   };
-  return { team, other, invite, lines, ...clerk };
+  /** `actor`'s GET at `path`, in the Team: their first visit's join, when it's /api/me. */
+  const get = async (actor: string, path: string) => {
+    const token = await sessionToken(key, actor, 60, activeOrganization(team));
+    const res = await app.request(path, { headers: { Authorization: `Bearer ${token}` } });
+    return { status: res.status, body: (await res.json()) as unknown };
+  };
+  return { team, other, invite, get, lines, ...clerk };
+}
+
+/** The Team's Roles and Role history, read as that Team. */
+function stored(team: string) {
+  return withTeam(team, async (tx) => ({
+    members: await tx
+      .selectFrom("team_members")
+      .select(["user_id", "role"])
+      .orderBy("user_id")
+      .execute(),
+    history: await tx
+      .selectFrom("role_history")
+      .select(["user_id", "role_before", "role_after", "change", "actor_id"])
+      .orderBy("id")
+      .execute(),
+  }));
 }
 
 const LEAD_INVITE = { emailAddress: "new@acme.test", role: "lead" };
@@ -349,6 +397,94 @@ describe("Clerk refusing an invitation", () => {
     });
 
     expect((await invite("user_admin", LEAD_INVITE)).status).toBe(502);
+  });
+});
+
+describe("invited again after leaving the Team (story 4)", () => {
+  const joinedBy = (user_id: string, role_after: Role, actor_id: string) => ({
+    user_id,
+    role_before: null,
+    role_after,
+    change: "joined",
+    actor_id,
+  });
+
+  it("a Member dropped from People as left, then invited again as a Lead, opens Warden as a Lead (#574's verifier's steps)", async () => {
+    const { team, invite, get, leave, accept } = await teamWith();
+    leave("user_member");
+    expect((await get("user_admin", "/api/team/members")).status).toBe(200);
+    expect((await stored(team)).history).toEqual([leftRow("user_member", "member")]);
+
+    expect((await invite("user_admin", LEAD_INVITE)).status).toBe(201);
+    accept("user_member");
+
+    expect(await get("user_member", "/api/me")).toMatchObject({
+      status: 200,
+      body: { role: "lead" },
+    });
+    expect((await stored(team)).history).toEqual([
+      leftRow("user_member", "member"),
+      joinedBy("user_member", "lead", "user_admin"),
+    ]);
+  });
+
+  it("a Member who left only in Clerk, invited again as a Lead, is dropped with a left row as it's sent, and opens Warden as a Lead", async () => {
+    const { team, invite, get, leave, accept, sent } = await teamWith();
+    leave("user_member");
+
+    expect((await invite("user_admin", LEAD_INVITE)).status).toBe(201);
+    expect(sent).toHaveLength(1);
+    expect(await stored(team)).toEqual({
+      members: [
+        { user_id: "user_admin", role: "admin" },
+        { user_id: "user_lead", role: "lead" },
+      ],
+      history: [leftRow("user_member", "member")],
+    });
+
+    accept("user_member");
+    expect(await get("user_member", "/api/me")).toMatchObject({
+      status: 200,
+      body: { role: "lead" },
+    });
+    expect((await stored(team)).history).toEqual([
+      leftRow("user_member", "member"),
+      joinedBy("user_member", "lead", "user_admin"),
+    ]);
+  });
+
+  it("answers 502, sends nothing and drops nobody, when Clerk refuses its membership list at send time", async () => {
+    const { team, invite, sent, askedSince } = await teamWith({
+      fake: {
+        memberIds: async () => {
+          throw new Error("Clerk is down");
+        },
+      },
+    });
+    const before = await stored(team);
+
+    expect(await invite("user_admin", LEAD_INVITE)).toMatchObject({
+      status: 502,
+      body: { error: "Clerk didn't send the invitation" },
+    });
+    expect(sent).toEqual([]);
+    expect(askedSince).toEqual([]);
+    expect(await stored(team)).toEqual(before);
+  });
+
+  it("answers an inviter missing from Clerk's list as no longer in the Team: 403, nothing sent, nobody dropped", async () => {
+    const { team, invite, sent, askedSince } = await teamWith({
+      fake: { memberIds: async () => ["user_lead"] },
+    });
+    const before = await stored(team);
+
+    expect(await invite("user_admin", LEAD_INVITE)).toMatchObject({
+      status: 403,
+      body: { error: "Choose a Team first" },
+    });
+    expect(sent).toEqual([]);
+    expect(askedSince).toEqual([]);
+    expect(await stored(team)).toEqual(before);
   });
 });
 

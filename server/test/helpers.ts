@@ -479,19 +479,30 @@ export function vouchWiring(withTeam: WithTeam): { routes: MountRoutes; audit: A
   return { routes: vouchRoutes(vouch), audit: createAuditReads(vouch) };
 }
 
+/** The `left` Role history row a People read writes for someone who left the Clerk Organization, as a test reads it. */
+export const leftRow = (user_id: string, role_before: Role) => ({
+  user_id,
+  role_before,
+  role_after: null,
+  change: "left" as const,
+  actor_id: user_id,
+});
+
 const clerkRefuses = () =>
   Promise.reject(new Error("this test app has no Clerk: pass clerkOrganizations"));
 
 /**
  * A Clerk seam for a test that doesn't look at Clerk: nobody joining was invited with a Role (so a first visit joins
  * as a Member), and every other call is refused (a Role change or an invitation answers 502; a join's org:member reset
- * logs it). A test's fake spreads it and replaces the calls it looks at.
+ * logs it; a People read keeps everyone, and logs that it couldn't check them). A test's fake spreads it and replaces
+ * the calls it looks at.
  */
 export const noClerk: ClerkOrganizations = {
   setMembershipRole: clerkRefuses,
   invite: clerkRefuses,
   invitationsSince: clerkRefuses,
   invitedRole: async () => null,
+  memberIds: clerkRefuses,
 };
 
 /**

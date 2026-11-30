@@ -136,9 +136,15 @@ export type MountRoutes = (app: Hono<AppEnv>, requireRole: RequireRole) => void;
 
 const TEAM_NOT_CREATED = "Your Team's Admin must open Warden first";
 const ROLE_TOO_LOW = "Your Role can't do this";
+const NO_TEAM = "Choose a Team first";
 
 function memberBody(member: TeamMemberRow): TeamMember {
-  return { userId: member.userId, role: member.role, joinedAt: member.joinedAt.toISOString() };
+  return {
+    userId: member.userId,
+    role: member.role,
+    joinedAt: member.joinedAt.toISOString(),
+    ...(member.left ? { left: true } : {}),
+  };
 }
 
 /**
@@ -235,6 +241,8 @@ export function createApp(deps: AppDeps, mount?: MountRoutes): Hono<AppEnv> {
       clerkRole: session.team.clerkRole,
     });
     if (opened.kind === "team_not_created") return c.json({ error: TEAM_NOT_CREATED }, 409);
+    // Dropped as having left the Organization, on a session token from before: no Team, as for anyone outside it.
+    if (opened.kind === "not_in_team") return { session, team: null };
     // A first visit reads the Role an invitation carried from Clerk; without it, nothing was written.
     if (opened.kind === "clerk_unreachable") {
       return c.json({ error: "Clerk couldn't be reached; try again" }, 503);
@@ -245,7 +253,7 @@ export function createApp(deps: AppDeps, mount?: MountRoutes): Hono<AppEnv> {
   const requireRole: RequireRole = (needed) => async (c, next) => {
     const opened = await openSession(c);
     if (opened instanceof Response) return opened;
-    if (opened.team === null) return c.json({ error: "Choose a Team first" }, 403);
+    if (opened.team === null) return c.json({ error: NO_TEAM }, 403);
     if (!atLeast(opened.role, needed)) return c.json({ error: ROLE_TOO_LOW }, 403);
     c.set("session", opened.session);
     c.set("team", opened.team);
@@ -278,8 +286,10 @@ export function createApp(deps: AppDeps, mount?: MountRoutes): Hono<AppEnv> {
 
   // The Team is always the session's, never the request's: row-level security through withTeam shows only its rows.
   app.get("/api/team/members", requireRole("member"), async (c) => {
-    const members = await deps.members.list(c.get("team"));
-    return c.json({ members: members.map(memberBody) } satisfies MembersBody);
+    const listed = await deps.members.list(c.get("team"), c.get("session").userId);
+    // Clerk's list doesn't hold them: they've left the Organization, so they're answered as requireRole answers no Team.
+    if (listed.kind === "not_in_team") return c.json({ error: NO_TEAM }, 403);
+    return c.json({ members: listed.members.map(memberBody) } satisfies MembersBody);
   });
 
   // An Admin gives a person a Role (story 2). Clerk's org:admin follows a change to or from Admin.
@@ -350,6 +360,8 @@ export function createApp(deps: AppDeps, mount?: MountRoutes): Hono<AppEnv> {
         return c.json({ error: "That address is already invited, or already in the Team" }, 409);
       case "not_admin":
         return c.json({ error: ROLE_TOO_LOW }, 403);
+      case "not_in_team":
+        return c.json({ error: NO_TEAM }, 403);
       case "clerk_refused":
         // The address isn't logged: Clerk holds it, and the log needn't.
         logger.error("Clerk didn't send an invitation", { team, error: result.error });
