@@ -1479,6 +1479,10 @@ describe("SetupPage: Judge's model (spec #225, slice 6b)", () => {
   it.each([
     ["#setup-judge-model", "Judge's model"],
     ["#setup-repos", "Repos"],
+    // Every section's anchor lands, not only the Repos, the Catalogues and the Judge's model (#423).
+    ["#setup-github", "GitHub"],
+    ["#setup-write", "Grant write access"],
+    ["#setup-hook", "Agent hook"],
   ] as const)(
     "opened at %s, brings the %s heading into view only once the Judge's model has answered too (#464)",
     async (anchor, heading) => {
@@ -1500,35 +1504,6 @@ describe("SetupPage: Judge's model (spec #225, slice 6b)", () => {
       );
     },
   );
-});
-
-describe("SetupPage: opened at a section's anchor (#423)", () => {
-  // jsdom lays nothing out, so it has no scrollIntoView: each test gives Element one, and records what it was called on.
-  const scrolled = vi.fn<(this: Element, options?: ScrollIntoViewOptions) => void>();
-  beforeEach(() => {
-    scrolled.mockReset();
-    Element.prototype.scrollIntoView = scrolled;
-  });
-  afterEach(() => {
-    delete (Element.prototype as Partial<Element>).scrollIntoView;
-  });
-
-  it.each([
-    ["#setup-github", "GitHub"],
-    ["#setup-write", "Grant write access"],
-    ["#setup-repos", "Repos"],
-    ["#setup-catalogues", "Catalogues"],
-    ["#setup-hook", "Agent hook"],
-    ["#setup-judge-model", "Judge's model"],
-  ] as const)("opened at %s, brings the %s heading into view", async (anchor, heading) => {
-    window.history.replaceState(null, "", `/setup${anchor}`);
-    renderSetup("admin");
-
-    await vi.waitFor(() => expect(scrolled).toHaveBeenCalledTimes(1));
-    expect(scrolled.mock.contexts[0]).toBe(
-      screen.getByRole("heading", { level: 2, name: heading }),
-    );
-  });
 });
 
 describe("SetupPage: Agent hook (story 7)", () => {

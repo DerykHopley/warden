@@ -63,7 +63,7 @@ const READ_AGAIN_MS = 5_000;
  * anchor that names no section's heading: every section lands the same way, so a new one needs no list (#423).
  */
 function findLandingHeading(anchor: string): HTMLElement | null {
-  const heading = anchor === "" ? null : document.getElementById(anchor);
+  const heading = document.getElementById(anchor);
   return heading?.matches(".setup-section > h2") ? heading : null;
 }
 
