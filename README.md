@@ -301,6 +301,10 @@ claim, as Claude Code's docs state it:
   hooks from every source. A personal Pro or Max account receives no server-managed settings (they need a Team or
   Enterprise plan: [Server-managed settings: Requirements](https://code.claude.com/docs/en/server-managed-settings#requirements)),
   so the file applies to it.
+- **Cowork sessions on the laptop, but not in a VM or remote.** Cowork in the Claude desktop app runs its sessions
+  on Claude Code. A Cowork session on the user's machine reads the file, so its tool calls are sent. One in a full VM
+  sandbox (`requireCoworkFullVmSandbox`) or a remote Cowork session doesn't see the file, and sends nothing
+  ([Where and when a policy applies](https://code.claude.com/docs/en/managed-settings#where-and-when-a-policy-applies)).
 - **Root, and an admin who edits the file.** A session run as root is a session on the laptop, so the same docs
   cover it; no doc page names root, so this is unverified. An admin (root included) can edit or remove the file and
   so stop the hook ([What a developer can change](https://code.claude.com/docs/en/managed-settings#what-a-developer-can-change)):
