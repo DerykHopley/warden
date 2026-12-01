@@ -1029,6 +1029,27 @@ describe("SetupPage: Scan now (story 2)", () => {
     expectReady();
   });
 
+  it("on a 403 that lowers the Role to Member, moves focus from Scan now to the refusal line as the button goes (#740)", async () => {
+    const { rerender, ...given } = renderSetup("lead", {
+      repos: reposOf(repo("web", "done")),
+      startScan: () => json(403, { error: "Only a lead can do this" }),
+    });
+    const button = await repos().findByRole("button", { name: "Scan now" });
+
+    act(() => button.focus());
+    await userEvent.keyboard("{Enter}");
+    const refusal = await repos().findByRole("alert");
+    expect(button).toHaveFocus();
+    // The shell's /api/me answers with the lowered Role.
+    rerender(<SetupPage {...given} me={{ ...given.me, role: "member" }} />);
+
+    expect(repos().queryByRole("button", { name: "Scan now" })).toBeNull();
+    expect(screen.getByRole("region", { name: "Repos" })).toContainElement(
+      document.activeElement as HTMLElement,
+    );
+    expect(refusal).toHaveFocus();
+  });
+
   it("ends the session when the start answers 401", async () => {
     const { onSessionEnded } = renderSetup("lead", {
       repos: reposOf(repo("web", "done")),
@@ -1250,6 +1271,43 @@ describe("SetupPage: Catalogues (spec #341, slice 5)", () => {
     );
     expect(refreshMe).toHaveBeenCalledOnce();
     expect(entry().getByText("Off.")).toBeInTheDocument();
+  });
+
+  it("on a 403 that lowers the Role to Lead, moves focus from Turn on to the refusal line as the button goes (#740)", async () => {
+    const { rerender, ...given } = renderSetup("admin", {
+      switchCatalogue: () => json(403, { error: "Only an Admin can do this" }),
+    });
+    const button = await (await shown()).findByRole("button", { name: "Turn on" });
+
+    act(() => button.focus());
+    await userEvent.keyboard("{Enter}");
+    const refusal = await (await shown()).findByRole("alert");
+    expect(button).toHaveFocus();
+    // The shell's /api/me answers with the lowered Role.
+    rerender(<SetupPage {...given} me={{ ...given.me, role: "lead" }} />);
+
+    expect(entry().queryByRole("button")).toBeNull();
+    expect(entry().getByText(ADMIN_DOES)).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Catalogues" })).toContainElement(
+      document.activeElement as HTMLElement,
+    );
+    expect(refusal).toHaveFocus();
+  });
+
+  it("leaves focus where the person moved it when a 403's lowered Role takes Turn on away (#740)", async () => {
+    const { rerender, ...given } = renderSetup("admin", {
+      switchCatalogue: () => json(403, { error: "Only an Admin can do this" }),
+    });
+    const button = await (await shown()).findByRole("button", { name: "Turn on" });
+
+    act(() => button.focus());
+    await userEvent.keyboard("{Enter}");
+    await (await shown()).findByRole("alert");
+    const licence = entry().getByRole("link", { name: CATALOGUE.licence });
+    act(() => licence.focus());
+    rerender(<SetupPage {...given} me={{ ...given.me, role: "lead" }} />);
+
+    expect(licence).toHaveFocus();
   });
 
   it.each([
