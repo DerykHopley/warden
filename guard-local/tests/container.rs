@@ -1,0 +1,305 @@
+//! Container-only tests: the real binary against a real systemd user manager. Each is `#[ignore]`d and starts by
+//! panicking outside Guard Local's test container, so a plain `cargo test` (or `--ignored`) on a laptop never reaches
+//! its user services. `guard-local/scripts/container-test.sh` runs them, through the in-container script, as the
+//! test user (and `as_root_…` as root), one at a time: they share the one user service.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::time::{Duration, Instant};
+
+/// The sandbox root the image lays out like a home, and the folder the test user's manager reads its units from.
+const ROOT: &str = "/var/tmp/guard-local-root";
+const UNIT: &str = "guard-local.service";
+
+fn require_container() {
+    let inside = Path::new("/run/.containerenv").exists()
+        && Path::new("/etc/guard-local-test-container").exists()
+        && std::fs::read_to_string("/proc/1/comm").is_ok_and(|comm| comm.trim() == "systemd");
+    assert!(
+        inside,
+        "container-only test: it runs only inside Guard Local's test container, with systemd as PID 1. \
+         Run guard-local/scripts/container-test.sh instead."
+    );
+}
+
+/// The binary under test: `GUARD_LOCAL_BIN` in the container (the musl build, mounted read-only), else cargo's.
+fn binary() -> PathBuf {
+    std::env::var_os("GUARD_LOCAL_BIN")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_BIN_EXE_guard-local")))
+}
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+fn guard_local_in(root: &Path, args: &[&str]) -> Output {
+    Command::new(binary())
+        .args(args)
+        .env("GUARD_LOCAL_ROOT", root)
+        .output()
+        .expect("guard-local runs")
+}
+
+fn guard_local(args: &[&str]) -> Output {
+    guard_local_in(Path::new(ROOT), args)
+}
+
+fn succeeds(args: &[&str]) -> String {
+    let out = guard_local(args);
+    assert!(
+        out.status.success(),
+        "{args:?} failed ({}): {}{}",
+        out.status,
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+    text(&out.stdout)
+}
+
+fn install(url: &str) {
+    succeeds(&["service", "install", "--warden-url", url]);
+}
+
+fn systemctl(args: &[&str]) -> Output {
+    Command::new("systemctl")
+        .arg("--user")
+        .args(args)
+        .output()
+        .expect("systemctl runs")
+}
+
+/// `systemctl --user show -p <properties> guard-local.service`, as a map.
+fn show(properties: &str) -> BTreeMap<String, String> {
+    let out = systemctl(&["show", &format!("--property={properties}"), UNIT]);
+    assert!(out.status.success(), "show failed: {}", text(&out.stderr));
+    text(&out.stdout)
+        .lines()
+        .filter_map(|line| line.split_once('='))
+        .map(|(key, value)| (key.to_owned(), value.to_owned()))
+        .collect()
+}
+
+fn property(name: &str) -> String {
+    show(name).remove(name).unwrap_or_default()
+}
+
+fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while !done() {
+        assert!(Instant::now() < deadline, "timed out waiting until {what}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// The service's main process, once it's active and has its SIGTERM handler in place.
+fn running_pid() -> i32 {
+    let mut pid = 0;
+    wait_until("the service is active with its SIGTERM handler", || {
+        let state = show("ActiveState,MainPID");
+        pid = state["MainPID"].parse().unwrap_or(0);
+        state["ActiveState"] == "active" && pid > 0 && catches_sigterm(pid)
+    });
+    pid
+}
+
+/// `SigCgt` in /proc/<pid>/status: a hex mask with bit n-1 set for each signal n the process handles.
+fn catches_sigterm(pid: i32) -> bool {
+    let status = std::fs::read_to_string(format!("/proc/{pid}/status")).unwrap_or_default();
+    status
+        .lines()
+        .find_map(|line| line.strip_prefix("SigCgt:"))
+        .and_then(|mask| u64::from_str_radix(mask.trim(), 16).ok())
+        .is_some_and(|mask| mask & (1 << (libc::SIGTERM - 1)) != 0)
+}
+
+fn send(pid: i32, signal: libc::c_int) {
+    // SAFETY: kill sends a signal to the service's process, which the test user owns; no memory effects.
+    assert_eq!(unsafe { libc::kill(pid, signal) }, 0, "kill {pid} failed");
+}
+
+/// Starts each test from nothing installed.
+fn reset() {
+    require_container();
+    succeeds(&["service", "uninstall"]);
+}
+
+/// Every path under `dir`, with what it is: a folder, a file's contents, or a link's target.
+fn listing(dir: &Path) -> BTreeMap<PathBuf, String> {
+    fn walk(base: &Path, dir: &Path, found: &mut BTreeMap<PathBuf, String>) {
+        let mut entries: Vec<_> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        entries.sort();
+        for path in entries {
+            let meta = std::fs::symlink_metadata(&path).unwrap();
+            let relative = path.strip_prefix(base).unwrap().to_path_buf();
+            if meta.is_symlink() {
+                let target = std::fs::read_link(&path).unwrap();
+                found.insert(relative, format!("link to {}", target.display()));
+            } else if meta.is_dir() {
+                found.insert(relative, "folder".to_owned());
+                walk(base, &path, found);
+            } else {
+                let contents = std::fs::read(&path).unwrap();
+                found.insert(relative, format!("file: {}", text(&contents)));
+            }
+        }
+    }
+    let mut found = BTreeMap::new();
+    walk(dir, dir, &mut found);
+    found
+}
+
+fn real_home() -> PathBuf {
+    PathBuf::from(std::env::var_os("HOME").expect("the test user has a HOME"))
+}
+
+#[test]
+#[ignore = "container-only: guard-local/scripts/container-test.sh"]
+fn install_starts_the_service_enabled_and_status_says_running() {
+    reset();
+    install("http://warden.test");
+
+    running_pid();
+    let status = guard_local(&["status"]);
+    let stdout = text(&status.stdout);
+    assert_eq!(status.status.code(), Some(0), "{stdout}");
+    assert!(stdout.contains("warden: http://warden.test\n"), "{stdout}");
+    assert!(stdout.contains("service: running\n"), "{stdout}");
+    assert!(stdout.contains("linked: no\n"), "{stdout}");
+
+    let enabled = systemctl(&["is-enabled", UNIT]);
+    assert_eq!(text(&enabled.stdout).trim(), "enabled");
+    reset();
+}
+
+#[test]
+#[ignore = "container-only: guard-local/scripts/container-test.sh"]
+fn sigkill_brings_the_service_back_and_sigterm_stops_it_with_exit_0() {
+    reset();
+    install("http://warden.test");
+
+    let first = running_pid();
+    assert_eq!(property("NRestarts"), "0");
+    send(first, libc::SIGKILL);
+    wait_until("systemd restarts the killed service", || {
+        property("NRestarts") == "1"
+    });
+    let second = running_pid();
+    assert_ne!(first, second, "the service wasn't restarted");
+
+    send(second, libc::SIGTERM);
+    wait_until("the service stops on SIGTERM", || {
+        property("ActiveState") == "inactive"
+    });
+    let after = show("NRestarts,ExecMainStatus,Result");
+    assert_eq!(after["ExecMainStatus"], "0", "{after:?}");
+    assert_eq!(after["Result"], "success", "{after:?}");
+    assert_eq!(after["NRestarts"], "1", "SIGTERM restarted it: {after:?}");
+
+    let status = guard_local(&["status"]);
+    assert_eq!(status.status.code(), Some(1));
+    assert!(text(&status.stdout).contains("service: stopped\n"));
+    reset();
+}
+
+#[test]
+#[ignore = "container-only: guard-local/scripts/container-test.sh"]
+fn a_second_install_with_another_url_leaves_one_running_unit_with_the_new_url() {
+    reset();
+    install("http://warden.test");
+    let first = running_pid();
+    install("https://other-warden.test");
+    let second = running_pid();
+    assert_ne!(first, second, "the second install didn't restart it");
+
+    let units: Vec<_> = std::fs::read_dir(Path::new(ROOT).join(".config/systemd/user"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|name| name.starts_with("guard-local"))
+        .collect();
+    assert_eq!(units, [UNIT]);
+
+    let status = guard_local(&["status"]);
+    let stdout = text(&status.stdout);
+    assert_eq!(status.status.code(), Some(0), "{stdout}");
+    assert!(
+        stdout.contains("warden: https://other-warden.test\n"),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("http://warden.test"), "{stdout}");
+    assert!(stdout.contains("service: running\n"), "{stdout}");
+    reset();
+}
+
+#[test]
+#[ignore = "container-only: guard-local/scripts/container-test.sh"]
+fn uninstall_removes_the_service_config_and_state_and_twice_says_nothing_to_remove() {
+    reset();
+    install("http://warden.test");
+    running_pid();
+    let root = Path::new(ROOT);
+    assert!(root.join(".config/guard-local").exists());
+    assert!(root.join(".local/state/guard-local").exists());
+
+    succeeds(&["service", "uninstall"]);
+    assert_eq!(property("ActiveState"), "inactive");
+    assert!(!root.join(".config/systemd/user").join(UNIT).exists());
+    assert!(!root.join(".config/guard-local").exists());
+    assert!(!root.join(".local/state/guard-local").exists());
+    let enabled = systemctl(&["is-enabled", UNIT]);
+    assert_ne!(text(&enabled.stdout).trim(), "enabled");
+
+    let status = guard_local(&["status"]);
+    let stdout = text(&status.stdout);
+    assert_eq!(status.status.code(), Some(1), "{stdout}");
+    assert!(stdout.contains("service: not installed\n"), "{stdout}");
+
+    let again = succeeds(&["service", "uninstall"]);
+    assert!(again.contains("nothing to remove"), "{again}");
+}
+
+#[test]
+#[ignore = "container-only: guard-local/scripts/container-test.sh"]
+fn install_then_uninstall_leave_the_root_and_the_real_home_as_found() {
+    reset();
+    let (root, home) = (Path::new(ROOT), real_home());
+    assert_ne!(root, home);
+    let (root_before, home_before) = (listing(root), listing(&home));
+
+    install("http://warden.test");
+    running_pid();
+    assert_eq!(
+        listing(&home),
+        home_before,
+        "install wrote under the real home"
+    );
+    succeeds(&["service", "uninstall"]);
+
+    assert_eq!(listing(root), root_before);
+    assert_eq!(listing(&home), home_before);
+}
+
+#[test]
+#[ignore = "container-only, as root: guard-local/scripts/container-test.sh"]
+fn as_root_install_is_refused_before_writing_anything() {
+    require_container();
+    // SAFETY: geteuid has no preconditions.
+    assert_eq!(unsafe { libc::geteuid() }, 0, "run this one as root");
+    let root = tempfile::tempdir().unwrap();
+
+    let out = guard_local_in(
+        root.path(),
+        &["service", "install", "--warden-url", "http://warden.test"],
+    );
+    assert!(!out.status.success());
+    let stderr = text(&out.stderr);
+    assert!(stderr.contains("root"), "{stderr}");
+    assert!(
+        std::fs::read_dir(root.path()).unwrap().next().is_none(),
+        "it wrote into the root"
+    );
+}

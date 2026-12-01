@@ -733,6 +733,23 @@ test leaves its trace in `e2e/test-results/`.
 The pre-push hook (`.githooks/pre-push`) runs `pnpm lint`, `pnpm format:check`, `pnpm typecheck` and
 `pnpm design-lint`.
 
+### Guard Local (Rust)
+
+Guard Local, the service that runs on a laptop, is the Rust crate in `guard-local/`, with its toolchain pinned in
+`guard-local/rust-toolchain.toml`. Nothing Rust needs to be on your machine: both commands run under podman.
+
+- `guard-local/scripts/cargo.sh <args>` runs cargo in the pinned Rust image, with the crate mounted and the cargo
+  cache in named podman volumes: `cargo.sh test`, `cargo.sh clippy --all-targets -- -D warnings`, `cargo.sh fmt`,
+  `cargo.sh run -- --version`.
+- `guard-local/scripts/container-test.sh` builds the musl binary and a test image with systemd, D-Bus and a keyring,
+  starts it, and runs the container-only tests there against a real systemd user manager. Those tests are
+  `#[ignore]`d and refuse to run anywhere else, so neither a plain `cargo test` nor `--ignored` reaches your own user
+  services.
+
+The fast lane's `guard-local` job runs `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`,
+`cargo test`, `guard-local/tests/outside-container.sh` (the container tests' guards, checked on the runner) and
+`container-test.sh`, in parallel with the job above. The pre-push hook leaves Rust to CI.
+
 ## Setting up Google Cloud
 
 Warden runs on Cloud Run in `europe-west1`, with Cloud SQL for Postgres 17. `scripts/gcp-setup.sh` sets up the
