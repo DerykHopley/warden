@@ -97,6 +97,12 @@ const LINKS_RETRYABLE = {
   "clerk-unreachable": "Clerk couldn't be reached, so the laptop links weren't listed.",
 };
 
+/** A read of the people again after a write that gets no answer, said above the table it keeps (#647). */
+const PEOPLE_RETRYABLE = { "not-answering": "Couldn't refresh the Team's people." };
+
+/** The people read's answer that lists them. */
+type MembersAnswer = Extract<MembersResult, { kind: "members" }>;
+
 /** The links read's answers that say nothing above the table: the links, a session that ended, or not an Admin. */
 const LINKS_QUIET: ReadonlySet<string> = new Set<PseudonymLinksResult["kind"]>([
   "links",
@@ -159,6 +165,7 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
   const clerkUsers = useClerkUsers();
   const listMembers = useCallback(() => fetchMembersInTeam(getToken, me.team), [getToken, me.team]);
   const list = useWardenCall<MembersResult>(listMembers, onSessionEnded);
+  const [kept, setKept] = useState<MembersAnswer | null>(null);
   const [rows, setRows] = useState<Record<string, RowState>>({});
   const [notice, setNotice] = useState<string | null>(null);
   // Only an Admin's page asks who has linked a laptop (story 9); the read runs again when the Role changes.
@@ -243,17 +250,20 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
     switch (result.kind) {
       case "changed":
         setRow(userId, {});
-        list.setResult((old) =>
-          old !== "loading" && old.kind === "members"
-            ? {
-                ...old,
-                // The answer carries no `left`, so the row keeps its own.
-                members: old.members.map((m) =>
-                  m.userId === userId ? { ...m, ...result.member } : m,
-                ),
-              }
-            : old,
-        );
+        {
+          const withChange = (answer: MembersAnswer): MembersAnswer => ({
+            ...answer,
+            // The answer carries no `left`, so the row keeps its own.
+            members: answer.members.map((m) =>
+              m.userId === userId ? { ...m, ...result.member } : m,
+            ),
+          });
+          list.setResult((old) =>
+            old !== "loading" && old.kind === "members" ? withChange(old) : old,
+          );
+          // After a refused read again the table shows the kept list, so it takes the change too (#647).
+          setKept((old) => old && withChange(old));
+        }
         // A person marked left is the Team's kept Admin, whom the server drops once someone else is Admin: ask again.
         if (members?.some((m) => m.left)) list.refresh();
         if (userId === me.userId) refreshMe();
@@ -273,10 +283,14 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
     }
   }
 
-  const members =
-    list.result !== "loading" && list.result.kind === "members" ? list.result.members : null;
-  const notOpened =
-    list.result !== "loading" && list.result.kind === "members" ? list.result.notOpened : [];
+  // The people on screen: the last list read, kept when a read again after a write is refused, so the table stays
+  // under the refusal (#647). A read from scratch (the first, a new Team's, or Retry with no list) shows loading.
+  const shown: MembersAnswer | null =
+    list.result === "loading" ? null : list.result.kind === "members" ? list.result : kept;
+  if (shown !== kept) setKept(shown);
+  const refreshFailed = shown !== null && list.result !== shown;
+  const members = shown?.members ?? null;
+  const notOpened = shown?.notOpened ?? [];
   const pageNotice =
     notice ??
     (links.result !== "loading" && links.result.kind === "not-admin" ? NOT_ADMIN_LINKS : null);
@@ -314,7 +328,21 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
         </p>
       )}
       {list.result === "loading" && <p className="muted">Loading the Team's people…</p>}
-      {list.result !== "loading" && <CallRefused result={list.result} onRetry={list.retry} />}
+      {list.result !== "loading" &&
+        (refreshFailed ? (
+          // Retry puts the kept list back and asks again, so the table stays while it does.
+          <CallRefused
+            result={list.result}
+            onRetry={() => {
+              list.setResult(() => shown);
+              list.refresh();
+            }}
+            retryable={PEOPLE_RETRYABLE}
+            retryName="Retry loading the Team's people"
+          />
+        ) : (
+          <CallRefused result={list.result} onRetry={list.retry} />
+        ))}
       {list.result !== "loading" && <TeamRefused result={list.result} />}
       {members?.length === 0 && <p className="muted">No one in this Team has opened Warden yet.</p>}
       {/* A refused links read keeps the table: only the markers are missing. */}

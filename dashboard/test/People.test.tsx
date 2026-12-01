@@ -108,6 +108,25 @@ async function openGracePicker(routes: Routes) {
 
 const failsWith = (status: number, error: string) => () => json(status, { error });
 
+/** A call that ends with no answer at all. */
+const noAnswer = () => Promise.reject(new TypeError("Failed to fetch"));
+
+const REFRESH_FAILED = "Couldn't refresh the Team's people.";
+const RETRY_PEOPLE = "Retry loading the Team's people";
+
+/**
+ * A read of the people again after a write got no answer (#647): the table keeps the last list, with a line and its
+ * own Retry above it, and the first load's "isn't answering" never shows.
+ */
+async function expectTableKeptAfterFailedRefresh() {
+  const failed = await screen.findByText(REFRESH_FAILED);
+  const table = screen.getByRole("table", { name: "The Team's people" });
+  expect(failed.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(within(table).getByText("grace@example.com")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: RETRY_PEOPLE })).toBeInTheDocument();
+  expect(screen.queryByText("Warden's server isn't answering")).not.toBeInTheDocument();
+}
+
 describe("PeoplePage", () => {
   it("lists each person with their name from Clerk, else their email, else their user id", async () => {
     renderPeople("member");
@@ -365,6 +384,68 @@ describe("PeoplePage", () => {
     await vi.waitFor(() => expect(screen.queryByText("grace@example.com")).not.toBeInTheDocument());
     expect(callsTo("/api/team/members")).toHaveLength(2);
     expect(screen.getByRole("alert")).toHaveTextContent("This person is no longer in the Team.");
+  });
+
+  it.each<[string, () => Response, string]>([
+    [
+      "a 409 last_admin",
+      () => json(409, { error: "A Team needs at least one Admin", code: "last_admin" }),
+      "A Team needs at least one Admin.",
+    ],
+    ["a 404", failsWith(404, "No such member"), "This person is no longer in the Team."],
+  ])(
+    "on %s whose list read again gets no answer, keeps the table and the change's line, and says the list couldn't be refreshed (#647)",
+    async (_, refusal, line) => {
+      const answers = [() => json(200, members()), noAnswer];
+      const { select } = await openGracePicker({
+        members: () => answers.shift()!(),
+        changeRole: refusal,
+      });
+      await userEvent.selectOptions(select, "Lead");
+
+      await expectTableKeptAfterFailedRefresh();
+      expect(callsTo("/api/team/members")).toHaveLength(2);
+      expect(screen.getByText(line)).toBeInTheDocument();
+    },
+  );
+
+  it("when the list read again after a Role change answers 403 no_team, keeps the table with the Team line above it, not the refresh-failed line (#647)", async () => {
+    const answers = [
+      () => json(200, members()),
+      () => json(403, { error: "Choose a Team first", code: "no_team" }),
+    ];
+    const { select } = await openGracePicker({
+      members: () => answers.shift()!(),
+      changeRole: () => json(409, { error: "A Team needs at least one Admin", code: "last_admin" }),
+    });
+    await userEvent.selectOptions(select, "Lead");
+
+    const said = await screen.findByText("Choose a Team first, from the switcher above.");
+    const table = screen.getByRole("table", { name: "The Team's people" });
+    expect(said.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByText(REFRESH_FAILED)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: RETRY_PEOPLE })).not.toBeInTheDocument();
+  });
+
+  it("after the list read again gets no answer, a Role change that succeeds shows the new Role in the kept table (#647)", async () => {
+    const answers = [() => json(200, members()), noAnswer];
+    const changes = [
+      () => json(409, { error: "A Team needs at least one Admin", code: "last_admin" }),
+      () => json(200, { userId: "user_3", role: "lead", joinedAt }),
+    ];
+    const { select } = await openGracePicker({
+      members: () => answers.shift()!(),
+      changeRole: () => changes.shift()!(),
+    });
+    await userEvent.selectOptions(select, "Admin");
+    await expectTableKeptAfterFailedRefresh();
+
+    const user3 = screen.getByRole("combobox", { name: "Role for user_3" });
+    await userEvent.selectOptions(user3, "Lead");
+    await vi.waitFor(() => expect(user3).toBeEnabled());
+    expect(user3).toHaveValue("lead");
+    // The refresh still failed, so its line stays until a read answers.
+    expect(screen.getByText(REFRESH_FAILED)).toBeInTheDocument();
   });
 
   it("asks again for a list that holds a person marked left once a Role changes, so the kept Admin goes once there's another (story 4)", async () => {
@@ -661,6 +742,34 @@ describe("The invitation form", () => {
     const notOpened = await screen.findByRole("list", { name: "Hasn't opened Warden yet" });
     expect(within(notOpened).getByText("user_4")).toBeInTheDocument();
     expect(callsTo("/api/team/members")).toHaveLength(2);
+  });
+
+  it("on a 409 for an address already in the Team whose people read again gets no answer, keeps the table and the refusal, and Retry reads them again with the table still shown (#647)", async () => {
+    const third = deferred<Response>();
+    const answers = [() => json(200, members()), noAnswer, () => third.promise];
+    const { form, email, send } = await openInvitationForm({
+      members: () => answers.shift()!(),
+      invite: ALREADY_MEMBER,
+    });
+    await screen.findByRole("table", { name: "The Team's people" });
+    await userEvent.type(email, EMAIL);
+    await userEvent.click(send);
+
+    await expectTableKeptAfterFailedRefresh();
+    expect(lineUnder(form)).toHaveTextContent(
+      "karen@example.com is already in the Team. They'll show in the list once they open Warden.",
+    );
+
+    // Retry keeps the table while it asks, rather than showing loading in its place.
+    await userEvent.click(screen.getByRole("button", { name: RETRY_PEOPLE }));
+    expect(screen.queryByText(REFRESH_FAILED)).not.toBeInTheDocument();
+    expect(screen.queryByText("Loading the Team's people…")).not.toBeInTheDocument();
+    expect(screen.getByRole("table", { name: "The Team's people" })).toBeInTheDocument();
+
+    third.resolve(json(200, { ...members(), notOpened: [{ userId: "user_4" }] }));
+    const notOpened = await screen.findByRole("list", { name: "Hasn't opened Warden yet" });
+    expect(within(notOpened).getByText("user_4")).toBeInTheDocument();
+    expect(callsTo("/api/team/members")).toHaveLength(3);
   });
 
   it("on a 409 for the address of someone in the table, says only that they're already in the Team (#634)", async () => {
@@ -1141,6 +1250,25 @@ describe("Laptop links (story 9)", () => {
     expect(row(GRACE).queryByText(MARKED)).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^Clear link for/ })).not.toBeInTheDocument();
     await vi.waitFor(() => expect(linkReads()).toHaveLength(2));
+  });
+
+  it("on a 404 whose links read again gets no answer, keeps the table and the row's line, with the links' line and Retry above it (#647)", async () => {
+    await openLinks({
+      pseudonymLinks: () => (linkReads().length > 1 ? noAnswer() : graceLinked()),
+      clearPseudonymLink: () => json(404, { error: "No link to clear" }),
+    });
+    await userEvent.click(clearOf(GRACE));
+
+    const failed = await screen.findByText("Couldn't load the laptop links.");
+    const table = screen.getByRole("table", { name: "The Team's people" });
+    expect(failed.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(row(GRACE).getByRole("alert")).toHaveTextContent(
+      "This person has no laptop link any more.",
+    );
+    expect(
+      screen.getByRole("button", { name: "Retry loading the laptop links" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/isn't answering/)).not.toBeInTheDocument();
   });
 
   it("a link cleared here stays gone when a links read asked before the clear answers after it; a person that read lists again loses their no-link line", async () => {
