@@ -1183,14 +1183,16 @@ Guard Local's binaries release apart from the app, through `.github/workflows/gu
    merge it.
 2. Tag that commit `guard-local-v<version>` and push the tag. The workflow's first step fails, naming both versions,
    when the tag's version isn't Cargo.toml's.
-3. It builds `x86_64` and `aarch64` for Linux (static musl) and macOS, checks each binary
-   (`guard-local/scripts/check-binary.sh`), runs the macOS smoke on the Apple silicon runner
-   (`guard-local/scripts/macos-smoke.sh`: `service install`, `status` says running, `service uninstall` leaves
-   nothing), archives each as `guard-local-<target>.tar.gz`, writes `SHA256SUMS` over them, and publishes the
-   archives and `SHA256SUMS` as the tag's GitHub release.
+3. It builds `x86_64` and `aarch64` for Linux (static musl), one job per target, and checks each binary
+   (`guard-local/scripts/check-binary.sh`). One macOS job builds both Mac targets on one Apple silicon runner, checks
+   each binary, runs the macOS smoke there on the arm64 binary (`guard-local/scripts/macos-smoke.sh`:
+   `service install`, `status` says running, `service uninstall` leaves nothing), and uploads both archives. Each
+   archive is `guard-local-<target>.tar.gz`; the workflow writes `SHA256SUMS` over them and publishes the archives and
+   `SHA256SUMS` as the tag's GitHub release.
 
-GitHub may cancel a macOS job with "The job was not acquired by Runner of type hosted" when its macOS arm64 runners
-run short. Rerun the run's failed jobs ("Re-run failed jobs"), never re-tag: the cause is on #718.
+GitHub may cancel the macOS job when its macOS runners run short ("The job was not acquired by Runner of type
+hosted"); then rerun the failed jobs of the same run ("Re-run failed jobs"). When a tag's run still can't publish,
+bump to a new patch version and tag that: never re-tag or move a published or pushed tag (#726).
 
 **What Warden serves.** A published, non-pre-release `guard-local-v<major>.<minor>.<patch>` release is what Warden
 serves; a draft, a pre-release and the app's own releases never are. `GET /api/guard-local/install.sh` answers the
@@ -1203,5 +1205,5 @@ step 4). Without them, or without the read-only app's settings, both answer 503.
 
 By hand (`gh workflow run guard-local-release.yml`) and on a PR into `main` or `spec/**` that changes the workflow or
 those three scripts, it builds and checks everything and uploads the files as the run's artifact, publishing nothing.
-Two of its jobs run on macOS, at about ten times a Linux minute's price, so nothing else starts it. The scripts' tests
+One of its jobs runs on macOS, at about ten times a Linux minute's price, so nothing else starts it. The scripts' tests
 (`scripts/test/guard-local-*.test.sh`) run in the fast lane.

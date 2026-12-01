@@ -5,8 +5,8 @@ name: Guard Local release
 # app's deploy, and a guard-local-v* tag doesn't start it (docs/research/guard-local.md, recommendation 4).
 # By hand (workflow_dispatch, once this file is on the default branch) and on a PR that changes this file or its
 # scripts, it builds and checks everything and uploads the five files as the run's artifact, publishing
-# nothing. Two of its jobs run on macOS, at about ten times a Linux minute's price (recommendation 6), so nothing else
-# starts it.
+# nothing. One of its jobs runs on macOS, building both Mac targets on one runner, at about ten times a Linux minute's
+# price (recommendation 6), so nothing else starts it.
 on:
   push:
     tags: ["guard-local-v*"]
@@ -50,7 +50,7 @@ jobs:
     timeout-minutes: 20
     strategy:
       matrix:
-        # Static musl for Linux, one asset per arch for any distribution (recommendation 1); macOS only here.
+        # Static musl for Linux, one asset per arch for any distribution (recommendation 1). macOS is build-macos.
         # `file`: what `file` says of the binary's architecture. `runs`: whether this runner can run it.
         include:
           - target: x86_64-unknown-linux-musl
@@ -61,14 +61,6 @@ jobs:
             runner: ubuntu-24.04-arm
             file: ARM aarch64
             runs: true
-          - target: aarch64-apple-darwin
-            runner: macos-latest
-            file: arm64
-            runs: true
-          - target: x86_64-apple-darwin
-            runner: macos-latest
-            file: x86_64
-            runs: false
     defaults:
       run:
         working-directory: guard-local
@@ -89,16 +81,7 @@ jobs:
           FILE_SAYS: ${{ matrix.file }}
           RUNS: ${{ matrix.runs }}
         run: scripts/check-binary.sh "target/$TARGET/release/guard-local" "$TARGET" "$FILE_SAYS" "$RUNS" "$VERSION"
-      # The spec's "macOS runs natively on CI's throwaway runner": a real LaunchAgent under a temporary root.
-      - name: macOS smoke, service install, status, service uninstall under a temporary root
-        if: matrix.target == 'aarch64-apple-darwin'
-        env:
-          TMPDIR: ${{ runner.temp }}
-        run: scripts/macos-smoke.sh "$PWD/target/$TARGET/release/guard-local"
       - name: Archive, holding one file, guard-local
-        env:
-          # macOS's tar would add ._guard-local beside it for any extended attributes.
-          COPYFILE_DISABLE: "1"
         run: |
           tar -czf "$ARCHIVE" -C "target/$TARGET/release" guard-local
           held=$(tar -tzf "$ARCHIVE")
@@ -116,14 +99,84 @@ jobs:
           compression-level: 0
           retention-days: 1
 
+  # Both Mac targets in one job on one Apple silicon runner (#726): a job per target asked GitHub for two macOS
+  # runners, and a shortage of either stopped the release. The x86_64 binary is checked with `file` only, as Rosetta
+  # isn't assumed; the arm64 one runs, and gets the smoke.
+  build-macos:
+    name: Build macOS (aarch64-apple-darwin, x86_64-apple-darwin)
+    needs: version
+    runs-on: macos-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: guard-local
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Rust toolchain (rust-toolchain.toml), with both Mac targets
+        run: |
+          rustup toolchain install
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - name: cargo build --release aarch64-apple-darwin
+        run: cargo build --locked --release --target aarch64-apple-darwin
+      - name: cargo build --release x86_64-apple-darwin
+        run: cargo build --locked --release --target x86_64-apple-darwin
+      - name: The aarch64-apple-darwin binary is arm64 and prints its version
+        run: |
+          scripts/check-binary.sh target/aarch64-apple-darwin/release/guard-local aarch64-apple-darwin arm64 true \
+            "$VERSION"
+      - name: The x86_64-apple-darwin binary is x86_64 (not run, no Rosetta assumed)
+        run: |
+          scripts/check-binary.sh target/x86_64-apple-darwin/release/guard-local x86_64-apple-darwin x86_64 false \
+            "$VERSION"
+      # The spec's "macOS runs natively on CI's throwaway runner": a real LaunchAgent under a temporary root.
+      - name: macOS smoke on aarch64-apple-darwin, service install, status, service uninstall under a temporary root
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: scripts/macos-smoke.sh "$PWD/target/aarch64-apple-darwin/release/guard-local"
+      - name: Archive each, holding one file, guard-local
+        env:
+          # macOS's tar would add ._guard-local beside it for any extended attributes.
+          COPYFILE_DISABLE: "1"
+        run: |
+          for target in aarch64-apple-darwin x86_64-apple-darwin; do
+            archive="guard-local-$target.tar.gz"
+            tar -czf "$archive" -C "target/$target/release" guard-local
+            held=$(tar -tzf "$archive")
+            if [[ $held != guard-local ]]; then
+              echo "::error::$archive holds more or other than guard-local:"
+              echo "$held"
+              exit 1
+            fi
+            ls -l "$archive"
+          done
+      # One artifact per target, as the Linux matrix uploads, so checksums downloads one archive per target.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: guard-local-aarch64-apple-darwin
+          path: guard-local/guard-local-aarch64-apple-darwin.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+      - uses: actions/upload-artifact@v7
+        with:
+          name: guard-local-x86_64-apple-darwin
+          path: guard-local/guard-local-x86_64-apple-darwin.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
   checksums:
     name: SHA256SUMS over the archives
-    needs: build
+    # Every build job, Linux and macOS: a failed or runner-less one skips this job and publish, so a release never
+    # publishes a partial set.
+    needs: [build, build-macos]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      # Each build job uploads its target's archive, and this job runs only when all of them passed, so what downloads
-      # is one archive per matrix target: a new target is one matrix entry (and a name in Warden's asset route).
+      # Each build job uploads its targets' archives, and this job runs only when all of them passed, so what downloads
+      # is one archive per target: a new Linux target is one matrix entry (and a name in Warden's asset route).
       - uses: actions/download-artifact@v8
         with:
           pattern: guard-local-*
