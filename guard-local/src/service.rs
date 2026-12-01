@@ -9,6 +9,10 @@ use crate::paths::Paths;
 pub mod launchd;
 pub mod systemd;
 
+/// How `run` exits when it isn't set up (no config, or an invalid one): EX_CONFIG from `sysexits.h`, which clap
+/// never uses (it exits 2 on a usage error). The systemd unit neither restarts it nor counts it a failure.
+pub const NOT_SET_UP_EXIT: u8 = 78;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ServiceState {
     Running,
@@ -85,6 +89,8 @@ pub mod fake {
         pub start_error: Option<String>,
         pub state: Cell<ServiceState>,
         pub calls: RefCell<Vec<&'static str>>,
+        /// Run once, inside the next `activate`: another command started while this one is part way through.
+        during_activate: RefCell<Option<Box<dyn FnOnce()>>>,
     }
 
     impl Default for FakeManager {
@@ -100,7 +106,13 @@ pub mod fake {
                 start_error: None,
                 state: Cell::new(ServiceState::NotInstalled),
                 calls: RefCell::new(Vec::new()),
+                during_activate: RefCell::new(None),
             }
+        }
+
+        /// Runs `other` inside the next `activate`, before it starts the service.
+        pub fn during_activate(&self, other: impl FnOnce() + 'static) {
+            *self.during_activate.borrow_mut() = Some(Box::new(other));
         }
 
         pub fn not_answering(reason: &str) -> FakeManager {
@@ -143,6 +155,10 @@ pub mod fake {
 
         fn activate(&self, _paths: &Paths) -> Result<(), String> {
             self.call("activate")?;
+            let other = self.during_activate.borrow_mut().take();
+            if let Some(other) = other {
+                other();
+            }
             if let Some(error) = &self.start_error {
                 self.state.set(ServiceState::Stopped);
                 return Err(error.clone());

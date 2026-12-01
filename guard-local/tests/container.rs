@@ -5,10 +5,12 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
+use guard_local::lock::{ANOTHER_RUN, TEST_HOLD_VAR};
 use guard_local::paths::{Paths, ROOT_VAR, SYSTEMD_UNIT as UNIT};
+use guard_local::service::NOT_SET_UP_EXIT;
 
 /// The sandbox root the image lays out like a home, whose `.config` is the test user's manager's XDG_CONFIG_HOME.
 const ROOT: &str = "/var/tmp/guard-local-root";
@@ -236,6 +238,84 @@ fn a_second_install_with_another_url_leaves_one_running_unit_with_the_new_url() 
         "{stdout}"
     );
     assert!(stdout.contains("service: running\n"), "{stdout}");
+    reset();
+}
+
+#[test]
+#[ignore = "container-only: guard-local/scripts/container-test.sh"]
+fn two_installs_started_together_never_both_say_they_run_for_different_urls() {
+    // Before #684 both said "running for <its URL>" five times out of five; once from nothing, then over an install.
+    // Whichever takes the lock holds it a while longer (a debug build's test hold), so the two surely overlap:
+    // two installs that didn't would both rightly succeed.
+    reset();
+    for attempt in 0..5 {
+        let urls = ["http://warden-a.test", "http://warden-b.test"];
+        let children: Vec<_> = urls
+            .iter()
+            .map(|url| {
+                Command::new(binary())
+                    .args(["service", "install", "--warden-url", url])
+                    .env(ROOT_VAR, ROOT)
+                    .env(TEST_HOLD_VAR, "1500")
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped())
+                    .spawn()
+                    .expect("guard-local runs")
+            })
+            .collect();
+        let outs: Vec<Output> = children
+            .into_iter()
+            .map(|child| child.wait_with_output().unwrap())
+            .collect();
+        let said = |out: &Output| format!("{}{}", text(&out.stdout), text(&out.stderr));
+        let winners: Vec<usize> = (0..2).filter(|&i| outs[i].status.success()).collect();
+        assert_eq!(
+            winners.len(),
+            1,
+            "attempt {attempt}: {:?} / {:?}",
+            said(&outs[0]),
+            said(&outs[1])
+        );
+        let (winner, loser) = (winners[0], 1 - winners[0]);
+        let stdout = text(&outs[winner].stdout);
+        assert!(stdout.contains(urls[winner]), "attempt {attempt}: {stdout}");
+        let stderr = text(&outs[loser].stderr);
+        assert!(stderr.contains(ANOTHER_RUN), "attempt {attempt}: {stderr}");
+
+        running_pid();
+        let status = text(&guard_local(&["status"]).stdout);
+        assert!(
+            status.contains(&format!("warden: {}\n", urls[winner])),
+            "attempt {attempt}: {status}"
+        );
+        if attempt == 0 {
+            continue; // the next attempt installs over this one
+        }
+        reset();
+    }
+}
+
+#[test]
+#[ignore = "container-only: guard-local/scripts/container-test.sh"]
+fn run_with_a_config_without_a_warden_url_is_not_restarted_and_not_failed() {
+    reset();
+    install("http://warden.test");
+    running_pid();
+    std::fs::write(paths().config_file(), "{}").unwrap();
+    let restart = systemctl(&["restart", UNIT]);
+    assert!(restart.status.success(), "{}", text(&restart.stderr));
+
+    wait_until("run stops on the invalid config", || {
+        matches!(property("ActiveState").as_str(), "inactive" | "failed")
+    });
+    let after = show("NRestarts,ActiveState,ExecMainStatus");
+    assert_eq!(
+        after["ExecMainStatus"],
+        NOT_SET_UP_EXIT.to_string(),
+        "{after:?}"
+    );
+    assert_eq!(after["NRestarts"], "0", "systemd restarted it: {after:?}");
+    assert_ne!(after["ActiveState"], "failed", "{after:?}");
     reset();
 }
 

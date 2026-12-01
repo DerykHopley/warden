@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::{ServiceManager, ServiceState, run_command};
+use super::{NOT_SET_UP_EXIT, ServiceManager, ServiceState, run_command};
 use crate::paths::{Paths, ROOT_VAR, SYSTEMD_UNIT};
 
 pub struct SystemdUser;
@@ -43,8 +43,9 @@ pub fn unit_text(exe: &Path, paths: &Paths) -> String {
          Environment={}\n\
          ExecStart={} run\n\
          Restart=on-failure\n\
-         # `run` exits 2 when it isn't set up: starting it again wouldn't help.\n\
-         RestartPreventExitStatus=2\n\
+         # `run` exits {NOT_SET_UP_EXIT} when it isn't set up: starting it again wouldn't help, and it's a stop, not a failure.\n\
+         RestartPreventExitStatus={NOT_SET_UP_EXIT}\n\
+         SuccessExitStatus={NOT_SET_UP_EXIT}\n\
          \n\
          [Install]\n\
          WantedBy=default.target\n",
@@ -202,7 +203,10 @@ mod tests {
     #[test]
     fn the_unit_does_not_restart_run_when_it_is_not_set_up() {
         let text = unit_text(Path::new("/bin/guard-local"), &paths("/home/ada"));
-        assert!(text.contains("\nRestartPreventExitStatus=2\n"), "{text}");
+        assert!(text.contains("\nRestartPreventExitStatus=78\n"), "{text}");
+        // Not set up is a clean stop, so the unit isn't left `failed` (#684). Not 2: clap exits 2 on a usage
+        // error, which is a failure.
+        assert!(text.contains("\nSuccessExitStatus=78\n"), "{text}");
     }
 
     fn unit_path_line(dirs: &[&str]) -> String {

@@ -12,13 +12,18 @@ pub struct Config {
     pub warden_url: Origin,
 }
 
-/// The config, or `None` when there's no config file.
+/// The config, or `None` when there's no config file. Each error names the file.
 pub fn load(paths: &Paths) -> io::Result<Option<Config>> {
     let file = paths.config_file();
     let text = match std::fs::read_to_string(&file) {
         Ok(text) => text,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error),
+        Err(error) => {
+            return Err(io::Error::new(
+                error.kind(),
+                format!("couldn't read {}: {error}", file.display()),
+            ));
+        }
     };
     serde_json::from_str(&text).map(Some).map_err(|error| {
         io::Error::new(
@@ -26,6 +31,15 @@ pub fn load(paths: &Paths) -> io::Result<Option<Config>> {
             format!("{} isn't a Guard Local config: {error}", file.display()),
         )
     })
+}
+
+/// Whether `load`'s error means Guard Local isn't set up (a config that isn't one, or a folder where it goes), so
+/// trying again wouldn't help. Any other error (EIO, too many open files) may pass.
+pub fn means_not_set_up(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::InvalidData | io::ErrorKind::IsADirectory
+    )
 }
 
 /// Writes the config, making its folder first; replaces an older one.
@@ -60,5 +74,35 @@ mod tests {
         std::fs::write(paths.config_file(), "not json").unwrap();
         let error = load(&paths).unwrap_err();
         assert!(error.to_string().contains("config.json"), "{error}");
+        assert!(means_not_set_up(&error), "{error}");
+    }
+
+    #[test]
+    fn a_config_without_a_warden_url_is_not_set_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path().to_path_buf()).unwrap();
+        std::fs::create_dir_all(paths.config_dir()).unwrap();
+        std::fs::write(paths.config_file(), "{}").unwrap();
+        let error = load(&paths).unwrap_err();
+        assert!(means_not_set_up(&error), "{error}");
+    }
+
+    #[test]
+    fn a_config_that_cannot_be_read_is_an_error_naming_the_file() {
+        // A folder where the file goes can't be read even as root, unlike a file without read permission.
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path().to_path_buf()).unwrap();
+        std::fs::create_dir_all(paths.config_file()).unwrap();
+        let error = load(&paths).unwrap_err();
+        assert!(error.to_string().contains("config.json"), "{error}");
+        assert!(means_not_set_up(&error), "{error}");
+    }
+
+    #[test]
+    fn an_error_that_may_pass_is_not_not_set_up() {
+        for code in [libc::EIO, libc::EMFILE] {
+            let error = io::Error::from_raw_os_error(code);
+            assert!(!means_not_set_up(&error), "{error}");
+        }
     }
 }
