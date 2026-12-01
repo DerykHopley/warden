@@ -27,6 +27,11 @@ type Outcome =
   | CallbackAnswer
   /** The Team check before the send didn't confirm the Team: nothing was sent. */
   | TeamCheckRefused
+  /**
+   * The Team check's own not answering (/api/me named another Team, or gave no answer): nothing was sent, but the kept
+   * attempt is used up, so only a sign-in from Setup can finish (#669).
+   */
+  | { kind: "team-unconfirmed" }
   /** No kept attempt, no code or state, or a state that isn't the attempt's: nothing is sent. */
   | { kind: "not-started-here" }
   /** GitHub's `error=access_denied`: the person cancelled on GitHub. */
@@ -93,13 +98,16 @@ async function finishSignIn(props: PageProps, callback: Callback): Promise<Outco
     return { kind: "not-started-here" };
   }
   // Sent only once /api/me names the person's Team, with the token that answer was asked with (#603).
-  const answer = await writeInTeam(props.getToken, props.me.team, (confirmed) =>
-    callback.send(confirmed, {
+  let sent = false;
+  const answer = await writeInTeam(props.getToken, props.me.team, (confirmed) => {
+    sent = true;
+    return callback.send(confirmed, {
       installation_id: attempt.installationId,
       code,
       code_verifier: attempt.verifier,
-    }),
-  );
+    });
+  });
+  if (answer.kind === "not-answering" && !sent) return { kind: "team-unconfirmed" };
   if (answer.kind === "session-ended") {
     putBackAttempt(attempt, app);
     history.replaceState(null, "", `${app.callbackPath}${search}`);
@@ -184,6 +192,12 @@ function Said({ outcome, callback }: { outcome: Outcome | "waiting"; callback: C
     // No Retry: GitHub's code is spent, so a retry can't succeed, and the call may already have been made.
     case "not-answering":
       return <Alert words={callback.notAnswering} />;
+    case "team-unconfirmed":
+      return (
+        <Alert
+          words={`Warden couldn't confirm your Team, so nothing was ${callback.done}. Connect again from Setup.`}
+        />
+      );
     case "not-started-here":
       return <Alert words={callback.notStartedHere} />;
     case "cancelled":

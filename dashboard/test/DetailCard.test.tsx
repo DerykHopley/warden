@@ -1466,6 +1466,28 @@ describe("a Lead's Approve and Reject", () => {
     expect(shown.onProposalsChanged).toHaveBeenCalledOnce();
   });
 
+  // #669: Approve has no reason field, so its line keeps no reason; Reject's does.
+  it.each<["Approve" | "Reject", string]>([
+    ["Approve", "Warden's server isn't answering: try again."],
+    ["Reject", "Warden's server isn't answering. Your reason is kept: try again."],
+  ])("%s with the server not answering says so in its own words", async (button, line) => {
+    serve({
+      proposalAction: () => {
+        throw new TypeError("Failed to fetch");
+      },
+    });
+    const shown = show(OPEN, listed([fresh]), { role: "lead" });
+    if (button === "Approve") {
+      await userEvent.click(shown.card.getByRole("button", { name: "Approve" }));
+    } else {
+      const form = await openForm(shown.card, "Reject");
+      await fill(form);
+      await userEvent.click(form.getByRole("button", { name: "Reject" }));
+    }
+
+    expect(await shown.card.findByRole("alert")).toHaveTextContent(line);
+  });
+
   it("a 409 on approve whose body says why shows the server's words: the Finding changed since it was asked", async () => {
     const why =
       "This Finding changed after the Proposal was asked, so the Proposal can't be approved: ask again.";
