@@ -22,7 +22,13 @@ import {
 import { sentence, tryAgainIn, type GetToken } from "./api.ts";
 import { AssetRef } from "./AssetRef.tsx";
 import { dayAndTimeWords, dayWords } from "./date-words.ts";
-import { DecisionForm, focusInCard, OpenerButton, type FocusTarget } from "./decision-form.tsx";
+import {
+  DecisionForm,
+  focusInCard,
+  focusIsFree,
+  OpenerButton,
+  type FocusTarget,
+} from "./decision-form.tsx";
 import {
   approveProposal,
   decide,
@@ -215,12 +221,13 @@ export function DetailCard(props: {
     // Focus that sat in a form which went away would fall to <body>: it goes to the line, or the first button left.
     if (closedAway !== refocused.current) {
       refocused.current = closedAway;
-      const active = document.activeElement;
-      if (target === null && (active === null || active === document.body)) {
+      if (target === null && focusIsFree(null)) {
         (cardLineElement() ?? card.querySelector<HTMLElement>("[data-opener]"))?.focus();
       }
     }
-    if (target !== null) focusInCard(card, target, cardLineElement);
+    // Only focus still in the card, or fallen to <body> as the form went, moves: a person who went on to the chat or
+    // the page while a form opened, closed or sent stays there (#656).
+    if (target !== null && focusIsFree(card)) focusInCard(card, target, cardLineElement);
   });
 
   // Retry Proposals goes as it's pressed: the panel shows them loading, which shows nothing here. Once they're answered,
@@ -235,8 +242,7 @@ export function DetailCard(props: {
     const card = cardRef.current;
     if (props.proposals === "loading" || !proposalsRetried.current || card === null) return;
     proposalsRetried.current = false;
-    const active = document.activeElement;
-    if (active !== null && active !== document.body) return;
+    if (!focusIsFree(null)) return;
     // One at a time, in this order: a selector list would find the card's heading first, as it comes first.
     const target = [".proposals-failed button", ".detail-proposals h4", ":scope > .detail-title"]
       .map((selector) => card.querySelector<HTMLElement>(selector))

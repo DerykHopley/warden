@@ -28,7 +28,13 @@ import {
 } from "react";
 import { NOT_ANSWERING, sentence, TEAM_NOT_OPENED, tryAgainIn, type GetToken } from "./api.ts";
 import { dayAndTimeWords } from "./date-words.ts";
-import { DecisionForm, focusInCard, OpenerButton, type FocusTarget } from "./decision-form.tsx";
+import {
+  DecisionForm,
+  focusInCard,
+  focusIsFree,
+  OpenerButton,
+  type FocusTarget,
+} from "./decision-form.tsx";
 import { SEVERITY_WORDS } from "./finding-words.ts";
 import { assetLabel } from "./findings.ts";
 import { rowAgrees, shownVerdict } from "./overview.ts";
@@ -160,9 +166,7 @@ export function ControlCard(props: {
     if (target === null || card === null) return;
     // Only focus still in the card, or fallen to <body> as the form went, moves: a person who went on to the chat or
     // the page while a review was sending stays there (#590).
-    const active = document.activeElement;
-    if (active !== null && active !== document.body && !card.contains(active)) return;
-    focusInCard(card, target, doneLine);
+    if (focusIsFree(card)) focusInCard(card, target, doneLine);
   });
 
   function open(next: ReviewForm) {
