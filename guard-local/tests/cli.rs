@@ -5,6 +5,11 @@ use std::io::{BufRead, BufReader};
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
+use guard_local::config::{self, Config};
+use guard_local::origin::parse_origin;
+use guard_local::paths::{Paths, ROOT_VAR};
+use guard_local::service::launchd::UNDER_LAUNCHD_VAR;
+
 fn guard_local() -> Command {
     Command::new(env!("CARGO_BIN_EXE_guard-local"))
 }
@@ -26,7 +31,7 @@ fn without_a_root(args: &[&str]) -> Output {
     let cwd = tempfile::tempdir().unwrap();
     let out = run(guard_local()
         .args(args)
-        .env_remove("GUARD_LOCAL_ROOT")
+        .env_remove(ROOT_VAR)
         .env_remove("HOME")
         .current_dir(cwd.path()));
     assert!(
@@ -54,7 +59,7 @@ fn with_neither_root_nor_home_each_command_stops_naming_both() {
         let out = without_a_root(args);
         assert!(!out.status.success(), "{args:?} exited 0");
         let stderr = text(&out.stderr);
-        assert!(stderr.contains("GUARD_LOCAL_ROOT"), "{args:?}: {stderr}");
+        assert!(stderr.contains(ROOT_VAR), "{args:?}: {stderr}");
         assert!(stderr.contains("HOME"), "{args:?}: {stderr}");
     }
 }
@@ -62,10 +67,23 @@ fn with_neither_root_nor_home_each_command_stops_naming_both() {
 #[test]
 fn run_with_no_config_exits_2_naming_service_install() {
     let root = tempfile::tempdir().unwrap();
+    let out = run(guard_local().arg("run").env(ROOT_VAR, root.path()));
+    assert_eq!(out.status.code(), Some(2));
+    let stderr = text(&out.stderr);
+    assert!(stderr.contains("guard-local service install"), "{stderr}");
+    assert!(is_empty(root.path()));
+}
+
+/// launchd's KeepAlive restarts only a non-zero exit, and has no exit status that stops it, so under launchd a
+/// missing config exits 0 and the agent isn't started again every 10 seconds.
+#[test]
+fn run_under_launchd_with_no_config_exits_0_naming_service_install() {
+    let root = tempfile::tempdir().unwrap();
     let out = run(guard_local()
         .arg("run")
-        .env("GUARD_LOCAL_ROOT", root.path()));
-    assert_eq!(out.status.code(), Some(2));
+        .env(ROOT_VAR, root.path())
+        .env(UNDER_LAUNCHD_VAR, "1"));
+    assert_eq!(out.status.code(), Some(0));
     let stderr = text(&out.stderr);
     assert!(stderr.contains("guard-local service install"), "{stderr}");
     assert!(is_empty(root.path()));
@@ -74,17 +92,15 @@ fn run_with_no_config_exits_2_naming_service_install() {
 /// Starts `run` on a config, waits for its one log line, sends `signal`, and returns how it exited.
 fn run_until(signal: libc::c_int) -> (Option<i32>, String) {
     let root = tempfile::tempdir().unwrap();
-    let config_dir = root.path().join(".config/guard-local");
-    std::fs::create_dir_all(&config_dir).unwrap();
-    std::fs::write(
-        config_dir.join("config.json"),
-        r#"{"warden_url": "http://warden.test"}"#,
-    )
-    .unwrap();
+    let paths = Paths::at(root.path().to_path_buf()).unwrap();
+    let config = Config {
+        warden_url: parse_origin("http://warden.test").unwrap(),
+    };
+    config::save(&paths, &config).unwrap();
 
     let mut child = guard_local()
         .arg("run")
-        .env("GUARD_LOCAL_ROOT", root.path())
+        .env(ROOT_VAR, root.path())
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();

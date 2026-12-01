@@ -43,6 +43,8 @@ pub fn unit_text(exe: &Path, paths: &Paths) -> String {
          Environment={}\n\
          ExecStart={} run\n\
          Restart=on-failure\n\
+         # `run` exits 2 when it isn't set up: starting it again wouldn't help.\n\
+         RestartPreventExitStatus=2\n\
          \n\
          [Install]\n\
          WantedBy=default.target\n",
@@ -60,13 +62,19 @@ impl ServiceManager for SystemdUser {
         unit_text(exe, paths)
     }
 
-    fn probe(&self) -> Result<(), String> {
-        systemctl(&["show", "--property=Version"]).map(|_| ()).map_err(|error| {
-            format!(
-                "the systemd user manager doesn't answer ({error}). Guard Local runs as a user service: run this \
-                 from your own login session (a desktop, or SSH with `loginctl enable-linger $USER`), then run it again."
-            )
-        })
+    fn probe(&self, paths: &Paths) -> Result<(), String> {
+        let shown = systemctl(&["show", "--property=UnitPath"]).map_err(not_answering)?;
+        let unit_dir = unit_dir(paths);
+        if reads_units_from(&shown, &unit_dir) {
+            return Ok(());
+        }
+        Err(format!(
+            "the systemd user manager doesn't read units from {}, where Guard Local would write its unit (under \
+             {}), so it couldn't start it. Your manager's XDG_CONFIG_HOME (or {ROOT_VAR}) points elsewhere: \
+             run it again with {ROOT_VAR} unset and XDG_CONFIG_HOME unset or set to ~/.config.",
+            unit_dir.display(),
+            paths.root().display()
+        ))
     }
 
     fn activate(&self, _paths: &Paths) -> Result<(), String> {
@@ -92,8 +100,58 @@ impl ServiceManager for SystemdUser {
     }
 
     fn state(&self, _paths: &Paths) -> Result<ServiceState, String> {
-        let shown = systemctl(&["show", "--property=LoadState,ActiveState", SYSTEMD_UNIT])?;
+        let shown = systemctl(&["show", "--property=LoadState,ActiveState", SYSTEMD_UNIT])
+            .map_err(not_answering)?;
         Ok(parse_state(&shown))
+    }
+}
+
+/// What to say when `systemctl --user` fails before it can tell us anything.
+fn not_answering(error: String) -> String {
+    format!(
+        "the systemd user manager doesn't answer ({error}). Guard Local runs as a user service: run this from your \
+         own login session (a desktop, or SSH with `loginctl enable-linger $USER`), then run it again."
+    )
+}
+
+fn unit_dir(paths: &Paths) -> PathBuf {
+    let unit = paths.systemd_unit();
+    unit.parent().map_or(unit.clone(), Path::to_path_buf)
+}
+
+/// Whether `systemctl --user show -p UnitPath`'s folders include `dir`, the same folder by another path counted.
+fn reads_units_from(shown: &str, dir: &Path) -> bool {
+    let Some(listed) = shown
+        .lines()
+        .find_map(|line| line.strip_prefix("UnitPath="))
+    else {
+        return false;
+    };
+    // The folders are joined by spaces, unescaped: a whole-word match finds one with a space in it.
+    if format!(" {listed} ").contains(&format!(" {} ", dir.display())) {
+        return true;
+    }
+    let wanted = resolved(dir);
+    listed
+        .split_whitespace()
+        .any(|folder| resolved(Path::new(folder)) == wanted)
+}
+
+/// The path with symlinks resolved as far as it exists; the rest, which install would make, is kept as written.
+fn resolved(path: &Path) -> PathBuf {
+    let mut rest = Vec::new();
+    let mut existing = path;
+    loop {
+        if let Ok(real) = std::fs::canonicalize(existing) {
+            return rest.iter().rev().fold(real, |full, part| full.join(part));
+        }
+        match (existing.parent(), existing.file_name()) {
+            (Some(parent), Some(name)) => {
+                rest.push(name.to_owned());
+                existing = parent;
+            }
+            _ => return path.to_path_buf(),
+        }
     }
 }
 
@@ -139,6 +197,71 @@ mod tests {
             text.contains("\n[Install]\nWantedBy=default.target\n"),
             "{text}"
         );
+    }
+
+    #[test]
+    fn the_unit_does_not_restart_run_when_it_is_not_set_up() {
+        let text = unit_text(Path::new("/bin/guard-local"), &paths("/home/ada"));
+        assert!(text.contains("\nRestartPreventExitStatus=2\n"), "{text}");
+    }
+
+    fn unit_path_line(dirs: &[&str]) -> String {
+        format!("UnitPath={}\n", dirs.join(" "))
+    }
+
+    #[test]
+    fn the_manager_reads_a_unit_folder_it_lists() {
+        let shown = unit_path_line(&[
+            "/home/ada/.config/systemd/user.control",
+            "/home/ada/.config/systemd/user",
+            "/etc/systemd/user",
+        ]);
+        assert!(reads_units_from(
+            &shown,
+            Path::new("/home/ada/.config/systemd/user")
+        ));
+    }
+
+    #[test]
+    fn the_manager_does_not_read_a_unit_folder_it_does_not_list() {
+        // XDG_CONFIG_HOME moved the manager's folder away from the root's `.config`.
+        let shown = unit_path_line(&[
+            "/home/ada/dotfiles/systemd/user.control",
+            "/home/ada/dotfiles/systemd/user",
+            "/etc/systemd/user",
+        ]);
+        assert!(!reads_units_from(
+            &shown,
+            Path::new("/home/ada/.config/systemd/user")
+        ));
+        assert!(!reads_units_from(
+            "",
+            Path::new("/home/ada/.config/systemd/user")
+        ));
+    }
+
+    #[test]
+    fn a_unit_folder_with_a_space_is_found() {
+        let shown = unit_path_line(&["/home/a b/.config/systemd/user", "/etc/systemd/user"]);
+        assert!(reads_units_from(
+            &shown,
+            Path::new("/home/a b/.config/systemd/user")
+        ));
+    }
+
+    #[test]
+    fn a_unit_folder_reached_through_a_symlink_is_the_same_folder() {
+        // Fedora Atomic's /home is a link to /var/home, so HOME and the manager can name one folder two ways.
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("var-home/ada");
+        std::fs::create_dir_all(&real).unwrap();
+        let link = dir.path().join("home");
+        std::os::unix::fs::symlink(dir.path().join("var-home"), &link).unwrap();
+        let shown = unit_path_line(&[&real.join(".config/systemd/user").display().to_string()]);
+        assert!(reads_units_from(
+            &shown,
+            &link.join("ada/.config/systemd/user")
+        ));
     }
 
     #[test]

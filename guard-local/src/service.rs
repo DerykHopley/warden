@@ -32,8 +32,8 @@ pub trait ServiceManager {
     fn unit_path(&self, paths: &Paths) -> PathBuf;
     /// The unit's text: it runs `<exe> run` with `GUARD_LOCAL_ROOT` set to the root.
     fn unit_text(&self, exe: &Path, paths: &Paths) -> String;
-    /// `Ok` when the manager answers.
-    fn probe(&self) -> Result<(), String>;
+    /// `Ok` when the manager answers, and will find the unit where it's written under the root.
+    fn probe(&self, paths: &Paths) -> Result<(), String>;
     /// After the unit is written: load it, enable it at login, and (re)start it.
     fn activate(&self, paths: &Paths) -> Result<(), String>;
     /// Before the unit is removed: stop it and disable it. `Ok` when it isn't loaded.
@@ -78,9 +78,11 @@ pub mod fake {
 
     use super::*;
 
-    /// Records each call; `probe` answers with `probe_error`, and the state follows activate and deactivate.
+    /// Records each call, and the state follows activate and deactivate. With `no_answer` set, every call fails
+    /// with it, as a manager that doesn't answer would; with `start_error` set, `activate` fails with it.
     pub struct FakeManager {
-        pub probe_error: Option<String>,
+        pub no_answer: Option<String>,
+        pub start_error: Option<String>,
         pub state: Cell<ServiceState>,
         pub calls: RefCell<Vec<&'static str>>,
     }
@@ -94,7 +96,8 @@ pub mod fake {
     impl FakeManager {
         pub fn new() -> FakeManager {
             FakeManager {
-                probe_error: None,
+                no_answer: None,
+                start_error: None,
                 state: Cell::new(ServiceState::NotInstalled),
                 calls: RefCell::new(Vec::new()),
             }
@@ -102,13 +105,26 @@ pub mod fake {
 
         pub fn not_answering(reason: &str) -> FakeManager {
             FakeManager {
-                probe_error: Some(reason.to_owned()),
+                no_answer: Some(reason.to_owned()),
+                ..FakeManager::new()
+            }
+        }
+
+        pub fn failing_to_start(reason: &str) -> FakeManager {
+            FakeManager {
+                start_error: Some(reason.to_owned()),
                 ..FakeManager::new()
             }
         }
 
         pub fn calls(&self) -> Vec<&'static str> {
             self.calls.borrow().clone()
+        }
+
+        /// Records the call; `Err` when the manager doesn't answer.
+        fn call(&self, name: &'static str) -> Result<(), String> {
+            self.calls.borrow_mut().push(name);
+            self.no_answer.clone().map_or(Ok(()), Err)
         }
     }
 
@@ -121,31 +137,34 @@ pub mod fake {
             format!("fake unit running {} run\n", exe.display())
         }
 
-        fn probe(&self) -> Result<(), String> {
-            self.calls.borrow_mut().push("probe");
-            self.probe_error.clone().map_or(Ok(()), Err)
+        fn probe(&self, _paths: &Paths) -> Result<(), String> {
+            self.call("probe")
         }
 
         fn activate(&self, _paths: &Paths) -> Result<(), String> {
-            self.calls.borrow_mut().push("activate");
+            self.call("activate")?;
+            if let Some(error) = &self.start_error {
+                self.state.set(ServiceState::Stopped);
+                return Err(error.clone());
+            }
             self.state.set(ServiceState::Running);
             Ok(())
         }
 
         fn deactivate(&self, _paths: &Paths) -> Result<(), String> {
-            self.calls.borrow_mut().push("deactivate");
+            self.call("deactivate")?;
             self.state.set(ServiceState::Stopped);
             Ok(())
         }
 
         fn forget(&self, _paths: &Paths) -> Result<(), String> {
-            self.calls.borrow_mut().push("forget");
+            self.call("forget")?;
             self.state.set(ServiceState::NotInstalled);
             Ok(())
         }
 
         fn state(&self, _paths: &Paths) -> Result<ServiceState, String> {
-            Ok(self.state.get())
+            self.no_answer.clone().map_or(Ok(self.state.get()), Err)
         }
     }
 }

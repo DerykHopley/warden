@@ -2,7 +2,7 @@
 
 use std::fmt;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::config::{self, Config};
 use crate::origin::parse_origin;
@@ -22,11 +22,17 @@ pub struct Failure {
 }
 
 impl Failure {
-    fn new(message: impl Into<String>) -> Failure {
+    /// A failure that exits 1.
+    pub fn new(message: impl Into<String>) -> Failure {
         Failure {
             code: 1,
             message: message.into(),
         }
+    }
+
+    /// The same failure, exiting with `code` instead.
+    pub fn with_code(self, code: i32) -> Failure {
+        Failure { code, ..self }
     }
 }
 
@@ -41,7 +47,8 @@ fn io_failure(what: &str, path: &Path, error: std::io::Error) -> Failure {
 }
 
 /// Checks every precondition before it writes anything: not root, an `http(s)` origin, a manager that answers.
-/// Then it writes the config and the unit and (re)starts the service; run again, it replaces both.
+/// Then it writes the config and the unit and (re)starts the service; run again, it replaces both. When the
+/// service doesn't start, it puts back what this run changed, so a failed install leaves no half install.
 pub fn install(
     paths: &Paths,
     manager: &dyn ServiceManager,
@@ -53,24 +60,34 @@ pub fn install(
     if as_root {
         return Err(Failure::new(
             "guard-local service install runs as your own user, not as root: run it again without sudo. \
-             (The managed install for every user on this machine comes in a later release.)",
+             (The managed install for every user on this laptop comes in a later release.)",
         ));
     }
     let warden_url = parse_origin(warden_url).map_err(|error| Failure::new(error.to_string()))?;
-    manager.probe().map_err(Failure::new)?;
+    manager.probe(paths).map_err(Failure::new)?;
 
     let config = Config { warden_url };
-    config::save(paths, &config)
-        .map_err(|error| io_failure("write", &paths.config_file(), error))?;
-    let state_dir = paths.state_dir();
-    std::fs::create_dir_all(&state_dir).map_err(|error| io_failure("make", &state_dir, error))?;
     let unit = manager.unit_path(paths);
-    if let Some(parent) = unit.parent() {
-        std::fs::create_dir_all(parent).map_err(|error| io_failure("make", parent, error))?;
+    let mut before = Before::default();
+    let was_installed = unit.exists();
+    let started = write_install(paths, manager, &config, exe, &mut before)
+        .and_then(|()| manager.activate(paths).map_err(Failure::new));
+    if let Err(failure) = started {
+        // Best effort: the failure above is what the person needs to see.
+        if !was_installed {
+            let _ = manager.deactivate(paths);
+        }
+        before.put_back();
+        let _ = manager.forget(paths);
+        if was_installed {
+            let _ = manager.activate(paths);
+        }
+        return Err(Failure::new(format!(
+            "{} Guard Local put back the files this install changed; if a service is still left, \
+             `guard-local service uninstall` removes it.",
+            failure.message
+        )));
     }
-    std::fs::write(&unit, manager.unit_text(exe, paths))
-        .map_err(|error| io_failure("write", &unit, error))?;
-    manager.activate(paths).map_err(Failure::new)?;
 
     // A broken pipe on stdout doesn't undo an install that worked.
     let _ = writeln!(
@@ -81,7 +98,77 @@ pub fn install(
     Ok(())
 }
 
-/// Stops and disables the service, then removes the unit, the config and the state. The binary stays.
+/// Writes the config, the state folder and the unit, noting in `before` what was there.
+fn write_install(
+    paths: &Paths,
+    manager: &dyn ServiceManager,
+    config: &Config,
+    exe: &Path,
+    before: &mut Before,
+) -> Result<(), Failure> {
+    let unit = manager.unit_path(paths);
+    before.make_dir(&paths.config_dir())?;
+    before.make_dir(&paths.state_dir())?;
+    if let Some(parent) = unit.parent() {
+        before.make_dir(parent)?;
+    }
+    before.keep(&paths.config_file())?;
+    before.keep(&unit)?;
+    config::save(paths, config)
+        .map_err(|error| io_failure("write", &paths.config_file(), error))?;
+    std::fs::write(&unit, manager.unit_text(exe, paths))
+        .map_err(|error| io_failure("write", &unit, error))
+}
+
+/// What one install run found before it wrote, so a failed start can put it back.
+#[derive(Default)]
+struct Before {
+    /// The folders this run made, outermost first.
+    made: Vec<PathBuf>,
+    /// Each file this run writes, with what it held before (`None`: it wasn't there).
+    files: Vec<(PathBuf, Option<Vec<u8>>)>,
+}
+
+impl Before {
+    /// Makes `dir` and its missing parents, noting each one it made.
+    fn make_dir(&mut self, dir: &Path) -> Result<(), Failure> {
+        let missing: Vec<PathBuf> = dir
+            .ancestors()
+            .take_while(|path| !path.exists())
+            .map(Path::to_path_buf)
+            .collect();
+        std::fs::create_dir_all(dir).map_err(|error| io_failure("make", dir, error))?;
+        self.made.extend(missing.into_iter().rev());
+        Ok(())
+    }
+
+    /// Notes what `file` holds, before this run writes it.
+    fn keep(&mut self, file: &Path) -> Result<(), Failure> {
+        let old = match std::fs::read(file) {
+            Ok(bytes) => Some(bytes),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => return Err(io_failure("read", file, error)),
+        };
+        self.files.push((file.to_path_buf(), old));
+        Ok(())
+    }
+
+    /// Puts back each file as it was, then removes the folders this run made, innermost first.
+    fn put_back(self) {
+        for (file, old) in self.files {
+            let _ = match old {
+                Some(bytes) => std::fs::write(&file, bytes),
+                None => std::fs::remove_file(&file),
+            };
+        }
+        for dir in self.made.iter().rev() {
+            let _ = std::fs::remove_dir(dir);
+        }
+    }
+}
+
+/// Stops and disables the service, then removes the unit, the config and the state. The binary stays. When the
+/// manager doesn't answer, it still removes the files, and says the service may still be running.
 pub fn uninstall(
     paths: &Paths,
     manager: &dyn ServiceManager,
@@ -89,18 +176,24 @@ pub fn uninstall(
 ) -> Result<(), Failure> {
     let unit = manager.unit_path(paths);
     let leftovers = [unit.clone(), paths.config_dir(), paths.state_dir()];
-    let state = manager.state(paths).map_err(Failure::new)?;
-    if state == ServiceState::NotInstalled && !leftovers.iter().any(|path| path.exists()) {
+    let state = manager.state(paths);
+    let known_to_manager = matches!(state, Ok(ServiceState::Running | ServiceState::Stopped));
+    if !known_to_manager && !leftovers.iter().any(|path| path.exists()) {
         let _ = writeln!(out, "Guard Local isn't installed here: nothing to remove.");
         return Ok(());
     }
 
-    manager.deactivate(paths).map_err(Failure::new)?;
+    let stopped = state.and_then(|_| manager.deactivate(paths));
     remove_file(&unit)?;
-    manager.forget(paths).map_err(Failure::new)?;
+    let forgotten = stopped.and_then(|()| manager.forget(paths));
     remove_dir(&paths.config_dir())?;
     remove_dir(&paths.state_dir())?;
 
+    if let Err(error) = forgotten {
+        return Err(Failure::new(format!(
+            "removed Guard Local's unit, config and state, but couldn't stop the service: {error}"
+        )));
+    }
     let _ = writeln!(
         out,
         "Removed Guard Local's user service, its config and its state. The binary stays; the install script's \
@@ -128,20 +221,28 @@ fn remove_dir(path: &Path) -> Result<(), Failure> {
 }
 
 /// Prints the version, the Warden URL, the service's state and whether it's linked; `true` when it's running.
+/// A manager that doesn't answer makes the service `unknown`, with why.
 pub fn status(
     paths: &Paths,
     manager: &dyn ServiceManager,
     out: &mut dyn Write,
 ) -> Result<bool, Failure> {
     let config = config::load(paths).map_err(|error| Failure::new(error.to_string()))?;
-    let state = manager.state(paths).map_err(Failure::new)?;
-    let warden = config.map_or_else(|| NOT_SET_UP.to_owned(), |config| config.warden_url);
+    let state = manager.state(paths);
+    let warden = config.map_or_else(
+        || NOT_SET_UP.to_owned(),
+        |config| config.warden_url.to_string(),
+    );
+    let service = match &state {
+        Ok(state) => state.to_string(),
+        Err(error) => format!("unknown ({error})"),
+    };
     // Linking the Device comes with `guard-local login` (spec #562, slice 5).
     let _ = write!(
         out,
-        "guard-local {VERSION}\nwarden: {warden}\nservice: {state}\nlinked: no\n"
+        "guard-local {VERSION}\nwarden: {warden}\nservice: {service}\nlinked: no\n"
     );
-    Ok(state == ServiceState::Running)
+    Ok(state == Ok(ServiceState::Running))
 }
 
 #[cfg(test)]
@@ -217,7 +318,7 @@ mod tests {
         assert_eq!(
             config::load(&sandbox.paths).unwrap(),
             Some(Config {
-                warden_url: "http://warden.test".into()
+                warden_url: parse_origin("http://warden.test").unwrap()
             })
         );
         let unit = std::fs::read_to_string(sandbox.paths.systemd_unit()).unwrap();
@@ -245,32 +346,64 @@ mod tests {
 
     #[test]
     fn install_refuses_a_url_that_is_not_an_http_origin_and_writes_nothing() {
-        for url in ["ftp://x", "https://x/path", ""] {
-            let sandbox = sandbox();
-            let manager = FakeManager::new();
-            let (result, _) = install_with(&sandbox, &manager, url, false);
-            let failure = result.unwrap_err();
-            assert!(failure.message.contains("--warden-url"), "{url}: {failure}");
-            assert_ne!(failure.code, 0);
-            assert_eq!(entries(&sandbox.paths), Vec::<String>::new(), "{url}");
-            assert!(!manager.calls().contains(&"activate"), "{url}");
-        }
+        // origin.rs's tests cover each kind of bad URL; this one shows install stops on one before writing.
+        let sandbox = sandbox();
+        let manager = FakeManager::new();
+        let (result, _) = install_with(&sandbox, &manager, "ftp://x", false);
+        let failure = result.unwrap_err();
+        assert!(failure.message.contains("--warden-url"), "{failure}");
+        assert_ne!(failure.code, 0);
+        assert_eq!(entries(&sandbox.paths), Vec::<String>::new());
+        assert_eq!(manager.calls(), Vec::<&str>::new());
     }
 
     #[test]
-    fn each_bad_url_gets_its_own_message() {
-        let messages: Vec<String> = ["ftp://x", "https://x/path", ""]
-            .iter()
-            .map(|url| {
-                install_with(&sandbox(), &FakeManager::new(), url, false)
-                    .0
-                    .unwrap_err()
-                    .message
-            })
-            .collect();
-        assert_ne!(messages[0], messages[1]);
-        assert_ne!(messages[1], messages[2]);
-        assert_ne!(messages[0], messages[2]);
+    fn install_that_fails_to_start_takes_back_what_it_wrote() {
+        let sandbox = sandbox();
+        let manager = FakeManager::failing_to_start("`systemctl --user restart` failed");
+        let (result, _) = install_with(&sandbox, &manager, "http://warden.test", false);
+        let failure = result.unwrap_err();
+        assert!(failure.message.contains("restart` failed"), "{failure}");
+        assert!(
+            failure.message.contains("guard-local service uninstall"),
+            "{failure}"
+        );
+        assert_eq!(entries(&sandbox.paths), Vec::<String>::new());
+    }
+
+    #[test]
+    fn install_run_again_that_fails_to_start_puts_back_the_old_config_and_unit() {
+        let sandbox = sandbox();
+        install_with(&sandbox, &FakeManager::new(), "http://warden.test", false)
+            .0
+            .unwrap();
+        let before = entries(&sandbox.paths);
+        let unit_before = std::fs::read_to_string(sandbox.paths.systemd_unit()).unwrap();
+
+        let manager = FakeManager::failing_to_start("restart failed");
+        let mut out = Vec::new();
+        let result = install(
+            &sandbox.paths,
+            &manager,
+            "https://other.test",
+            Path::new("/opt/elsewhere/guard-local"),
+            false,
+            &mut out,
+        );
+        assert!(result.is_err());
+        assert_eq!(entries(&sandbox.paths), before);
+        assert_eq!(
+            config::load(&sandbox.paths)
+                .unwrap()
+                .unwrap()
+                .warden_url
+                .to_string(),
+            "http://warden.test"
+        );
+        assert_eq!(
+            std::fs::read_to_string(sandbox.paths.systemd_unit()).unwrap(),
+            unit_before
+        );
     }
 
     #[test]
@@ -356,6 +489,44 @@ mod tests {
         let (running, status) = status_of(&sandbox, &manager);
         assert!(!running);
         assert!(status.contains("\nservice: not installed\n"), "{status}");
+    }
+
+    const NO_ANSWER: &str =
+        "the systemd user manager doesn't answer (no bus): run this from your own login session";
+
+    #[test]
+    fn status_when_the_manager_does_not_answer_still_prints_the_version_and_url() {
+        let sandbox = sandbox();
+        install_with(&sandbox, &FakeManager::new(), "http://warden.test", false)
+            .0
+            .unwrap();
+        let (running, out) = status_of(&sandbox, &FakeManager::not_answering(NO_ANSWER));
+        assert!(!running);
+        assert_eq!(
+            out,
+            format!(
+                "guard-local {VERSION}\nwarden: http://warden.test\nservice: unknown ({NO_ANSWER})\nlinked: no\n"
+            )
+        );
+    }
+
+    #[test]
+    fn uninstall_when_the_manager_does_not_answer_still_removes_the_files_and_says_so() {
+        let sandbox = sandbox();
+        install_with(&sandbox, &FakeManager::new(), "http://warden.test", false)
+            .0
+            .unwrap();
+        let mut out = Vec::new();
+        let failure = uninstall(
+            &sandbox.paths,
+            &FakeManager::not_answering(NO_ANSWER),
+            &mut out,
+        )
+        .unwrap_err();
+        assert!(failure.message.contains("login session"), "{failure}");
+        assert!(!sandbox.paths.systemd_unit().exists());
+        assert!(!sandbox.paths.config_dir().exists());
+        assert!(!sandbox.paths.state_dir().exists());
     }
 
     #[test]

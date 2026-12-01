@@ -4,11 +4,12 @@ use std::io;
 
 use serde::{Deserialize, Serialize};
 
+use crate::origin::Origin;
 use crate::paths::Paths;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Config {
-    pub warden_url: String,
+    pub warden_url: Origin,
 }
 
 /// The config, or `None` when there's no config file.
@@ -45,7 +46,7 @@ mod tests {
         let paths = Paths::at(dir.path().to_path_buf()).unwrap();
         assert_eq!(load(&paths).unwrap(), None);
         let config = Config {
-            warden_url: "http://warden.test".into(),
+            warden_url: crate::origin::parse_origin("http://warden.test").unwrap(),
         };
         save(&paths, &config).unwrap();
         assert_eq!(load(&paths).unwrap(), Some(config));

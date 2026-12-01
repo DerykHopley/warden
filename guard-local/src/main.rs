@@ -5,6 +5,7 @@ use guard_local::commands::{self, Failure, VERSION};
 use guard_local::config;
 use guard_local::paths::Paths;
 use guard_local::service;
+use guard_local::service::launchd::UNDER_LAUNCHD_VAR;
 
 /// Guard Local: Warden's service on this laptop.
 #[derive(Parser)]
@@ -43,28 +44,18 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     let paths = match Paths::from_env() {
         Ok(paths) => paths,
-        Err(error) => {
-            return fail(&Failure {
-                code: 1,
-                message: error.to_string(),
-            });
-        }
+        Err(error) => return fail(&Failure::new(error.to_string())),
     };
     let manager = service::for_this_os();
     let mut stdout = std::io::stdout();
     let result = match cli.command {
         Command::Run => run(&paths),
         Command::Status => {
-            commands::status(&paths, manager.as_ref(), &mut stdout).and_then(|running| {
-                if running {
-                    Ok(())
-                } else {
-                    Err(Failure {
-                        code: 1,
-                        message: String::new(),
-                    })
-                }
-            })
+            return match commands::status(&paths, manager.as_ref(), &mut stdout) {
+                Ok(true) => ExitCode::SUCCESS,
+                Ok(false) => ExitCode::from(1),
+                Err(failure) => fail(&failure),
+            };
         }
         Command::Service {
             action: ServiceAction::Install { warden_url },
@@ -89,9 +80,7 @@ fn main() -> ExitCode {
 }
 
 fn fail(failure: &Failure) -> ExitCode {
-    if !failure.message.is_empty() {
-        eprintln!("guard-local: {}", failure.message);
-    }
+    eprintln!("guard-local: {}", failure.message);
     ExitCode::from(u8::try_from(failure.code).unwrap_or(1))
 }
 
@@ -100,14 +89,11 @@ fn running_as_root() -> bool {
     unsafe { libc::geteuid() == 0 }
 }
 
-/// The running binary's own path, which the unit runs.
+/// The running binary's own path, which the unit runs. Not resolved through symlinks, so a link the install
+/// script points at a new version keeps working.
 fn current_exe() -> Result<std::path::PathBuf, Failure> {
     std::env::current_exe()
-        .and_then(std::fs::canonicalize)
-        .map_err(|error| Failure {
-            code: 1,
-            message: format!("couldn't find this binary's own path: {error}"),
-        })
+        .map_err(|error| Failure::new(format!("couldn't find this binary's own path: {error}")))
 }
 
 /// Logs one line, then stays up until SIGTERM or SIGINT, and exits 0.
@@ -115,37 +101,28 @@ fn run(paths: &Paths) -> Result<(), Failure> {
     let config = match config::load(paths) {
         Ok(Some(config)) => config,
         Ok(None) => {
-            return Err(Failure {
-                code: 2,
-                message: format!(
-                    "not set up: there's no config at {}. Run `guard-local service install --warden-url <url>` \
-                     (the install command from Warden runs it for you).",
-                    paths.config_file().display()
-                ),
-            });
+            let message = format!(
+                "not set up: there's no config at {}. Run `guard-local service install --warden-url <url>` \
+                 (the install command from Warden runs it for you).",
+                paths.config_file().display()
+            );
+            // launchd's KeepAlive can't skip one exit code the way systemd's RestartPreventExitStatus does, but it
+            // doesn't restart a clean exit: under launchd, exit 0 so it doesn't start `run` again every 10 seconds.
+            if std::env::var_os(UNDER_LAUNCHD_VAR).is_some() {
+                eprintln!("guard-local: {message}");
+                return Ok(());
+            }
+            return Err(Failure::new(message).with_code(2));
         }
-        Err(error) => {
-            return Err(Failure {
-                code: 1,
-                message: error.to_string(),
-            });
-        }
+        Err(error) => return Err(Failure::new(error.to_string())),
     };
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
-        .map_err(|error| Failure {
-            code: 1,
-            message: format!("couldn't start: {error}"),
-        })?;
+        .map_err(|error| Failure::new(format!("couldn't start: {error}")))?;
     runtime.block_on(async {
         use tokio::signal::unix::{SignalKind, signal};
-        let listen = |kind| {
-            signal(kind).map_err(|error| Failure {
-                code: 1,
-                message: format!("{error}"),
-            })
-        };
+        let listen = |kind| signal(kind).map_err(|error| Failure::new(error.to_string()));
         let mut terminate = listen(SignalKind::terminate())?;
         let mut interrupt = listen(SignalKind::interrupt())?;
         // Logged once the handlers are in place, so a stop sent after this line is always a clean one.

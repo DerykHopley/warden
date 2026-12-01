@@ -2,6 +2,8 @@
 
 use std::fmt;
 
+use serde::{Deserialize, Serialize};
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OriginError {
     Empty,
@@ -38,8 +40,25 @@ impl fmt::Display for OriginError {
 
 impl std::error::Error for OriginError {}
 
+/// A checked Warden origin, `scheme://host[:port]` with no trailing slash. Stored as that string in the config.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Origin(String);
+
+impl Origin {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for Origin {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
 /// The origin, as `scheme://host[:port]` with no trailing slash.
-pub fn parse_origin(given: &str) -> Result<String, OriginError> {
+pub fn parse_origin(given: &str) -> Result<Origin, OriginError> {
     let trimmed = given.trim();
     if trimmed.is_empty() {
         return Err(OriginError::Empty);
@@ -56,33 +75,31 @@ pub fn parse_origin(given: &str) -> Result<String, OriginError> {
     if !only_origin {
         return Err(OriginError::NotAnOrigin(given.to_owned()));
     }
-    Ok(url.origin().ascii_serialization())
+    Ok(Origin(url.origin().ascii_serialization()))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn origin(given: &str) -> String {
+        parse_origin(given).unwrap().as_str().to_owned()
+    }
+
     #[test]
     fn http_and_https_origins_are_taken() {
+        assert_eq!(origin("http://warden.test"), "http://warden.test");
         assert_eq!(
-            parse_origin("http://warden.test").unwrap(),
-            "http://warden.test"
-        );
-        assert_eq!(
-            parse_origin("https://warden.example.com").unwrap(),
+            origin("https://warden.example.com"),
             "https://warden.example.com"
         );
-        assert_eq!(
-            parse_origin("http://127.0.0.1:8080").unwrap(),
-            "http://127.0.0.1:8080"
-        );
+        assert_eq!(origin("http://127.0.0.1:8080"), "http://127.0.0.1:8080");
     }
 
     #[test]
     fn a_trailing_slash_and_upper_case_are_normalised() {
         assert_eq!(
-            parse_origin("HTTPS://Warden.Example.com/").unwrap(),
+            origin("HTTPS://Warden.Example.com/"),
             "https://warden.example.com"
         );
     }

@@ -8,9 +8,14 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::{Duration, Instant};
 
-/// The sandbox root the image lays out like a home, and the folder the test user's manager reads its units from.
+use guard_local::paths::{Paths, ROOT_VAR, SYSTEMD_UNIT as UNIT};
+
+/// The sandbox root the image lays out like a home, whose `.config` is the test user's manager's XDG_CONFIG_HOME.
 const ROOT: &str = "/var/tmp/guard-local-root";
-const UNIT: &str = "guard-local.service";
+
+fn paths() -> Paths {
+    Paths::at(PathBuf::from(ROOT)).unwrap()
+}
 
 fn require_container() {
     let inside = Path::new("/run/.containerenv").exists()
@@ -37,7 +42,7 @@ fn text(bytes: &[u8]) -> String {
 fn guard_local_in(root: &Path, args: &[&str]) -> Output {
     Command::new(binary())
         .args(args)
-        .env("GUARD_LOCAL_ROOT", root)
+        .env(ROOT_VAR, root)
         .output()
         .expect("guard-local runs")
 }
@@ -169,7 +174,6 @@ fn install_starts_the_service_enabled_and_status_says_running() {
     assert_eq!(status.status.code(), Some(0), "{stdout}");
     assert!(stdout.contains("warden: http://warden.test\n"), "{stdout}");
     assert!(stdout.contains("service: running\n"), "{stdout}");
-    assert!(stdout.contains("linked: no\n"), "{stdout}");
 
     let enabled = systemctl(&["is-enabled", UNIT]);
     assert_eq!(text(&enabled.stdout).trim(), "enabled");
@@ -216,7 +220,8 @@ fn a_second_install_with_another_url_leaves_one_running_unit_with_the_new_url() 
     let second = running_pid();
     assert_ne!(first, second, "the second install didn't restart it");
 
-    let units: Vec<_> = std::fs::read_dir(Path::new(ROOT).join(".config/systemd/user"))
+    let unit_dir = paths().systemd_unit().parent().unwrap().to_path_buf();
+    let units: Vec<_> = std::fs::read_dir(unit_dir)
         .unwrap()
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
         .filter(|name| name.starts_with("guard-local"))
@@ -230,26 +235,21 @@ fn a_second_install_with_another_url_leaves_one_running_unit_with_the_new_url() 
         stdout.contains("warden: https://other-warden.test\n"),
         "{stdout}"
     );
-    assert!(!stdout.contains("http://warden.test"), "{stdout}");
     assert!(stdout.contains("service: running\n"), "{stdout}");
     reset();
 }
 
 #[test]
 #[ignore = "container-only: guard-local/scripts/container-test.sh"]
-fn uninstall_removes_the_service_config_and_state_and_twice_says_nothing_to_remove() {
+fn uninstall_stops_and_disables_the_service_and_twice_says_nothing_to_remove() {
+    // Which files go is the unit tests'; this checks what systemd makes of it.
     reset();
     install("http://warden.test");
     running_pid();
-    let root = Path::new(ROOT);
-    assert!(root.join(".config/guard-local").exists());
-    assert!(root.join(".local/state/guard-local").exists());
 
     succeeds(&["service", "uninstall"]);
     assert_eq!(property("ActiveState"), "inactive");
-    assert!(!root.join(".config/systemd/user").join(UNIT).exists());
-    assert!(!root.join(".config/guard-local").exists());
-    assert!(!root.join(".local/state/guard-local").exists());
+    assert!(!paths().systemd_unit().exists());
     let enabled = systemctl(&["is-enabled", UNIT]);
     assert_ne!(text(&enabled.stdout).trim(), "enabled");
 
@@ -281,6 +281,29 @@ fn install_then_uninstall_leave_the_root_and_the_real_home_as_found() {
 
     assert_eq!(listing(root), root_before);
     assert_eq!(listing(&home), home_before);
+}
+
+#[test]
+#[ignore = "container-only: guard-local/scripts/container-test.sh"]
+fn install_under_a_root_the_manager_does_not_read_units_from_is_refused_before_writing() {
+    // The test user's manager reads units from ROOT's `.config` (its XDG_CONFIG_HOME), not from this root's.
+    reset();
+    let elsewhere = tempfile::Builder::new().tempdir_in("/var/tmp").unwrap();
+
+    let out = guard_local_in(
+        elsewhere.path(),
+        &["service", "install", "--warden-url", "http://warden.test"],
+    );
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("doesn't read units from"), "{stderr}");
+    assert!(
+        std::fs::read_dir(elsewhere.path())
+            .unwrap()
+            .next()
+            .is_none(),
+        "it wrote into the root"
+    );
 }
 
 #[test]

@@ -73,11 +73,6 @@ impl Paths {
         &self.root
     }
 
-    /// Where the install script (#667) puts the binary.
-    pub fn binary(&self) -> PathBuf {
-        self.root.join(".local/bin/guard-local")
-    }
-
     pub fn config_dir(&self) -> PathBuf {
         self.root.join(".config/guard-local")
     }
@@ -89,6 +84,11 @@ impl Paths {
 
     pub fn state_dir(&self) -> PathBuf {
         self.root.join(".local/state/guard-local")
+    }
+
+    /// The service's log, where launchd writes its output (systemd keeps it in the journal).
+    pub fn log_file(&self) -> PathBuf {
+        self.state_dir().join("guard-local.log")
     }
 
     pub fn systemd_unit(&self) -> PathBuf {
@@ -148,13 +148,16 @@ mod tests {
     #[test]
     fn every_path_is_under_the_root() {
         let paths = Paths::from_vars(os("/r"), None).unwrap();
-        assert_eq!(paths.binary(), Path::new("/r/.local/bin/guard-local"));
         assert_eq!(paths.config_dir(), Path::new("/r/.config/guard-local"));
         assert_eq!(
             paths.config_file(),
             Path::new("/r/.config/guard-local/config.json")
         );
         assert_eq!(paths.state_dir(), Path::new("/r/.local/state/guard-local"));
+        assert_eq!(
+            paths.log_file(),
+            Path::new("/r/.local/state/guard-local/guard-local.log")
+        );
         assert_eq!(
             paths.systemd_unit(),
             Path::new("/r/.config/systemd/user/guard-local.service")

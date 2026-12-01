@@ -64,6 +64,10 @@ for _ in $(seq 1 150); do
   [[ $state == running || $state == degraded ]] && break
   sleep 0.2
 done
+if [[ $state != running && $state != degraded ]]; then
+  echo "container-test.sh: systemd in the container didn't finish booting in 30 seconds (it says \"${state:-nothing}\")." >&2
+  exit 1
+fi
 
 echo "--- as root"
 podman exec "$name" /opt/guard-local/in-container.sh root
