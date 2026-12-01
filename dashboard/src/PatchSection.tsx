@@ -36,11 +36,16 @@ export function PatchSection(props: {
   const { result, refresh } = useWardenCall(call, props.onSessionEnded);
   // Retry is busy while it asks, and once answered, an assessment or a 404 that took its place moves focus to the
   // heading (#510). A decision's new ask remounts the section (DetailCard keys it), so its answer moves no focus.
-  const { retry, retryBusy, retryRef, fallbackRef } = useRetryFocus(call, result, refresh);
+  const {
+    retry,
+    retryBusy,
+    retryRef,
+    fallbackRef: headingRef,
+  } = useRetryFocus(call, result, refresh);
 
   return (
     <section className="patch-section" aria-labelledby={headingId}>
-      <h4 id={headingId} ref={fallbackRef} tabIndex={-1}>
+      <h4 id={headingId} ref={headingRef} tabIndex={-1}>
         Patch
       </h4>
       {result === "loading" ? (

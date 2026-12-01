@@ -9,7 +9,6 @@ import {
   useCallback,
   useEffect,
   useId,
-  useLayoutEffect,
   useRef,
   useState,
   type ReactNode,
@@ -64,13 +63,17 @@ export function FixPrSection(props: {
   );
   const { result, refresh } = useWardenCall(call, props.onSessionEnded);
   // Once a pressed Retry is answered and takes Retry away, focus goes to the section's heading, or to the card's title
-  // when the answer shows nothing here, so the section and its heading go too (#737). Set before useRetryFocus's own
-  // layout effect, which reads it, in the same commit.
-  const headingRef = useRef<HTMLHeadingElement>(null);
+  // when the answer shows nothing here, so the section and its heading go too (#737). One ref holds whichever shows:
+  // the heading's ref sets it to the heading, and to the card's title once the heading goes. React sets refs in the
+  // commit before any layout effect runs, as it does Retry's, so useRetryFocus reads the one that shows.
+  const { cardTitleRef } = props;
   const retryFallback = useRef<HTMLHeadingElement>(null);
-  useLayoutEffect(() => {
-    retryFallback.current = headingRef.current ?? props.cardTitleRef.current;
-  });
+  const headingRef = useCallback(
+    (heading: HTMLHeadingElement | null) => {
+      retryFallback.current = heading ?? cardTitleRef.current;
+    },
+    [cardTitleRef],
+  );
   const { retry, retryBusy, retryRef } = useRetryFocus(call, result, refresh, retryFallback);
   // The Fix PR a POST answered with, kept apart from the read: a read asked before it existed (a Status change's,
   // while the POST ran) answers with none, and mustn't hide it. A read that answers with a Fix PR shows that one.

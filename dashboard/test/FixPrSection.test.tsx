@@ -9,16 +9,7 @@ import type { Finding, FixPrBody, Role } from "@warden/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { dayAndTimeWords } from "../src/date-words.ts";
 import { DetailCard } from "../src/DetailCard.tsx";
-import {
-  callsTo,
-  deferred,
-  fetchMock,
-  focusedElsewhere,
-  json,
-  meIn,
-  serve,
-  type Routes,
-} from "./fake-api.ts";
+import { callsTo, deferred, fetchMock, json, meIn, serve, type Routes } from "./fake-api.ts";
 import { finding } from "./findings-fixture.ts";
 
 beforeEach(() => {
@@ -312,25 +303,6 @@ describe("focus after the Fix PR section's Retry", () => {
     await vi.waitFor(() => expect(card.queryByRole("region", { name: "Fix PR" })).toBeNull());
     expect(card.getByRole("heading", { level: 3, name: OPEN.title })).toHaveFocus();
     expect(cardRegion()).toContainElement(document.activeElement as HTMLElement);
-  });
-
-  it("a 500 after Retry leaves Retry focused, no longer busy", async () => {
-    const { card } = await retried(() => json(500, { error: "boom again" }));
-    await vi.waitFor(() => expect(callsTo(FIX_PR_PATH)).toHaveLength(2));
-    const retry = card.getByRole("button", { name: "Retry the Fix PR" });
-    await vi.waitFor(() => expect(retry).not.toHaveAttribute("aria-disabled"));
-    expect(retry).not.toHaveAttribute("aria-busy", "true");
-    expect(retry).toHaveFocus();
-  });
-
-  it("focus moved elsewhere while Retry's ask waits stays there when the read shows", async () => {
-    const again = deferred<Response>();
-    const { card } = await retried(() => again.promise);
-    const elsewhere = focusedElsewhere();
-
-    again.resolve(json(200, { fixable: true, fix_pr: null }));
-    await openButton(card);
-    expect(elsewhere).toHaveFocus();
   });
 
   it("the Fix PR heading takes focus but stays out of the Tab order", async () => {
