@@ -96,8 +96,8 @@ fn main() -> ExitCode {
 
 /// `guard-local login`, with no async runtime: the keyring is blocking, and mustn't be called from inside one
 /// (docs/research/guard-local.md, recommendation 8).
+/// The HTTP client is made on login's first request, after its local checks.
 fn login(paths: &Paths, team: Option<&str>, kind: Option<&str>) -> Result<(), Failure> {
-    let client = DeviceClient::new().map_err(Failure::new)?;
     let stdin = std::io::stdin();
     let mut terminal = stdin.is_terminal().then(|| stdin.lock());
     let request = login::Request {
@@ -109,7 +109,7 @@ fn login(paths: &Paths, team: Option<&str>, kind: Option<&str>) -> Result<(), Fa
     login::login(
         paths,
         request,
-        &client,
+        &DeviceClient::new(),
         &Keyring::new(),
         &SystemClock::new(),
         &mut std::io::stdout(),

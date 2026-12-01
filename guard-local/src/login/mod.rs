@@ -11,7 +11,7 @@ use crate::device_api::{
     DeviceApiError, DeviceCodePollBody, DeviceCodeStartBody, DeviceCodeStartBodyTeam,
     DeviceCodeStarted, DeviceKind, DeviceTokenIssued,
 };
-use crate::device_client::{DeviceClient, Reply};
+use crate::device_client::{DeviceClient, PostError, Reply};
 use crate::device_file::{LinkedDevice, kind_name};
 use crate::origin::Origin;
 use crate::paths::Paths;
@@ -27,6 +27,8 @@ pub const APPROVE_PATH: &str = "/device";
 pub const KIND_QUESTION: &str = "Is this a Company device or a Personal device?";
 /// What a `slow_down` adds to the interval (RFC 8628 §3.5).
 const SLOW_DOWN_STEP: u64 = 5;
+/// Said when the token may have been issued but this laptop didn't keep it.
+const REGISTERED: &str = "A Device may have been registered on Warden for this laptop";
 
 /// The time, as the poll loop reads and spends it, so a test can run a 10-minute login without waiting.
 pub trait Clock {
@@ -127,25 +129,31 @@ pub fn login(
         .map_err(|unusable| Failure::new(unusable.message()))?
         .warden_url;
     let team = team_of(request.team)?;
-    let kind = match (request.kind, request.terminal) {
-        (Some(given), _) => parse_kind(given).ok_or_else(|| {
+    let flag = match request.kind {
+        Some(given) => Some(parse_kind(given).ok_or_else(|| {
             Failure::new(format!(
                 "--kind takes company or personal, not {given:?}: {KIND_QUESTION}"
             ))
-        })?,
-        (None, Some(terminal)) => ask_kind(terminal, out)?,
-        (None, None) => {
-            return Err(Failure::new(format!(
-                "{KIND_QUESTION} There's no terminal to ask on: say which with --kind company or --kind personal."
-            )));
-        }
+        })?),
+        None => None,
     };
+    if flag.is_none() && request.terminal.is_none() {
+        return Err(Failure::new(format!(
+            "{KIND_QUESTION} There's no terminal to ask on: say which with --kind company or --kind personal."
+        )));
+    }
+    // Before the question, so the person isn't asked anything for a login that can't keep its token.
     keyring.check(&warden).map_err(|why| {
         Failure::new(format!(
             "Guard Local keeps the Device token in the OS keyring, and the keyring doesn't answer ({why}). Unlock \
              it, or start a Secret Service like GNOME Keyring, then run `guard-local login` again."
         ))
     })?;
+    let kind = match (flag, request.terminal) {
+        (Some(kind), _) => kind,
+        (None, Some(terminal)) => ask_kind(terminal, out)?,
+        (None, None) => unreachable!("refused above"),
+    };
 
     let body = DeviceCodeStartBody {
         kind,
@@ -166,7 +174,8 @@ pub fn login(
         .map_err(|why| {
             Failure::new(format!(
                 "Warden issued this laptop a Device token, but Guard Local couldn't keep it in the OS keyring \
-                 ({why}). Nothing is linked: run `guard-local login` again once the keyring answers."
+                 ({why}). {REGISTERED}, without its token here: run `guard-local login` again once the keyring \
+                 answers."
             ))
         })?;
     let linked = LinkedDevice {
@@ -175,10 +184,13 @@ pub fn login(
         team: team.to_string(),
     };
     if let Err(error) = linked.save(paths) {
-        // A token without its device.json would be a secret `status` can't see: take it back out.
+        // The new token has replaced the old one in the keyring, so an older device.json would say linked with a
+        // token that's gone: take out both, and `status` says `linked: no`.
         let _ = keyring.delete(&warden);
+        let _ = std::fs::remove_file(paths.device_file());
         return Err(Failure::new(format!(
-            "couldn't write {}: {error}. Nothing is linked: run `guard-local login` again.",
+            "couldn't write {}: {error}. {REGISTERED}, but this laptop isn't linked: run `guard-local login` \
+             again.",
             paths.device_file().display()
         )));
     }
@@ -288,7 +300,15 @@ fn poll(
         }
         wait = interval;
         let trouble = match client.post(warden, POLL_PATH, &body) {
-            Err(why) => why,
+            Err(PostError::Redirects(why)) => return Err(Failure::new(why)),
+            // The token may have been in the lost body, and Warden issues it once: polling again would only say
+            // the code is used, as if it had expired.
+            Err(PostError::CutOff(201, why)) => {
+                return Err(Failure::new(format!(
+                    "{why}. {REGISTERED}, but its token didn't arrive: run `guard-local login` again."
+                )));
+            }
+            Err(why) => why.to_string(),
             Ok(reply) => match reply.status {
                 202 => continue,
                 201 => {

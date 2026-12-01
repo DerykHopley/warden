@@ -49,6 +49,8 @@ fn refusal(code: &str, error: &str) -> String {
 enum Step {
     /// Answers the next request with this status, these headers and this body.
     Answer(u16, Vec<(&'static str, String)>, String),
+    /// Sends this status and only the first half of this body, then closes: the connection drops mid-answer.
+    CutOff(u16, String),
     /// Stops listening, so every request after this one finds the port closed.
     Refuse,
 }
@@ -136,9 +138,20 @@ fn serve(stream: TcpStream, step: Option<Step>, asked: &Mutex<Vec<Asked>>) {
             .join(" "),
         body: serde_json::from_slice(&body).unwrap_or(serde_json::Value::Null),
     });
-    let (status, headers, body) = match step {
-        Some(Step::Answer(status, headers, body)) => (status, headers, body),
-        _ => (500, Vec::new(), "the stub has no answer left".to_owned()),
+    let (status, headers, body, sent) = match step {
+        Some(Step::Answer(status, headers, body)) => {
+            let sent = body.len();
+            (status, headers, body, sent)
+        }
+        Some(Step::CutOff(status, body)) => {
+            let sent = body.len() / 2;
+            (status, Vec::new(), body, sent)
+        }
+        _ => {
+            let body = "the stub has no answer left".to_owned();
+            let sent = body.len();
+            (500, Vec::new(), body, sent)
+        }
     };
     let mut response = format!(
         "HTTP/1.1 {status} Stub\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n",
@@ -148,7 +161,7 @@ fn serve(stream: TcpStream, step: Option<Step>, asked: &Mutex<Vec<Asked>>) {
         response.push_str(&format!("{name}: {value}\r\n"));
     }
     response.push_str("\r\n");
-    response.push_str(&body);
+    response.push_str(&body[..sent]);
     let mut stream = stream;
     let _ = stream.write_all(response.as_bytes());
 }
@@ -225,7 +238,7 @@ fn login_with(
     keyring: &FakeKeyring,
     clock: &TestClock,
 ) -> Ran {
-    let client = DeviceClient::new().unwrap();
+    let client = DeviceClient::new();
     let (mut out, mut err) = (Vec::new(), Vec::new());
     let result = login(
         &sandbox.paths,
@@ -561,6 +574,113 @@ fn a_keyring_that_fails_to_write_after_the_token_is_issued_keeps_nothing() {
     assert!(!sandbox.paths.device_file().exists());
 }
 
+#[test]
+fn a_keyring_that_fails_to_write_says_a_device_may_be_registered_on_warden() {
+    let stub = Stub::start(vec![
+        answer(201, started(600, 5)),
+        answer(201, issued(DEVICE_ID, TOKEN)),
+    ]);
+    let sandbox = installed(&stub.url);
+    let keyring = FakeKeyring::failing_to_write("the collection is locked");
+    let failure = login_as(&sandbox, &keyring, &TestClock::default())
+        .result
+        .unwrap_err();
+    assert!(
+        failure
+            .message
+            .contains("may have been registered on Warden"),
+        "{failure}"
+    );
+    assert!(!failure.message.contains("Nothing is linked"), "{failure}");
+}
+
+#[test]
+fn a_device_json_that_cannot_be_written_on_a_second_login_leaves_nothing_linked() {
+    let stub = Stub::start(vec![
+        answer(201, started(600, 5)),
+        answer(201, issued("dev_first", "wdt_first")),
+        answer(201, started(600, 5)),
+        answer(201, issued("dev_second", "wdt_second")),
+    ]);
+    let sandbox = installed(&stub.url);
+    let (keyring, clock) = (FakeKeyring::new(), TestClock::default());
+    assert_eq!(login_as(&sandbox, &keyring, &clock).result, Ok(()));
+    // A folder where device.json's new copy goes: the second save can't write it.
+    std::fs::create_dir(sandbox.paths.device_file().with_extension("json.new")).unwrap();
+
+    let failure = login_as(&sandbox, &keyring, &clock).result.unwrap_err();
+
+    assert!(
+        failure
+            .message
+            .contains("may have been registered on Warden"),
+        "{failure}"
+    );
+    // Neither the new token nor the first login's device.json is left: status mustn't say linked with no token.
+    assert_eq!(keyring.token(stub.url.as_str()), None);
+    assert_eq!(LinkedDevice::load(&sandbox.paths), Ok(None));
+}
+
+#[test]
+fn a_token_answer_cut_off_mid_body_stops_saying_a_device_may_be_registered_not_expired() {
+    let stub = Stub::start(vec![
+        answer(201, started(600, 5)),
+        Step::CutOff(201, issued(DEVICE_ID, TOKEN)),
+        answer(404, refusal("no_such_code", "no such code")),
+    ]);
+    let sandbox = installed(&stub.url);
+    let (keyring, clock) = (FakeKeyring::new(), TestClock::default());
+    let failure = login_as(&sandbox, &keyring, &clock).result.unwrap_err();
+    assert!(
+        failure
+            .message
+            .contains("may have been registered on Warden"),
+        "{failure}"
+    );
+    assert!(!failure.message.contains("expired"), "{failure}");
+    assert!(failure.message.contains("guard-local login"), "{failure}");
+    assert_eq!(
+        stub.asked().len(),
+        2,
+        "no poll after the cut-off token answer"
+    );
+    assert_nothing_kept(&sandbox, &keyring, &stub);
+}
+
+#[test]
+fn a_pending_answer_cut_off_mid_body_is_polled_again() {
+    let stub = Stub::start(vec![
+        answer(201, started(600, 5)),
+        Step::CutOff(202, "{\"waiting\":true}".to_owned()),
+        answer(201, issued(DEVICE_ID, TOKEN)),
+    ]);
+    let sandbox = installed(&stub.url);
+    let (keyring, clock) = (FakeKeyring::new(), TestClock::default());
+    let ran = login_as(&sandbox, &keyring, &clock);
+    assert_eq!(ran.result, Ok(()), "{}", ran.err);
+    assert_eq!(keyring.token(stub.url.as_str()), Some(TOKEN.to_owned()));
+}
+
+#[test]
+fn a_redirect_is_not_followed_and_says_the_warden_url_redirects() {
+    let other = Stub::start(vec![answer(201, issued(DEVICE_ID, TOKEN))]);
+    let stub = Stub::start(vec![
+        answer(201, started(600, 5)),
+        Step::Answer(
+            308,
+            vec![("Location", format!("{}{POLL_PATH}", other.url))],
+            String::new(),
+        ),
+    ]);
+    let sandbox = installed(&stub.url);
+    let (keyring, clock) = (FakeKeyring::new(), TestClock::default());
+    let failure = login_as(&sandbox, &keyring, &clock).result.unwrap_err();
+    assert!(failure.message.contains("redirects"), "{failure}");
+    assert!(failure.message.contains("308"), "{failure}");
+    assert!(other.asked().is_empty(), "it followed the redirect");
+    assert_nothing_kept(&sandbox, &keyring, &stub);
+}
+
 /// Runs `login` with `request`, against a stub with no answers, and returns its failure: none of these may
 /// reach Warden.
 fn refused_before_any_request(
@@ -674,6 +794,25 @@ fn a_keyring_that_does_not_answer_is_refused_before_any_request() {
             .message
             .contains("no Secret Service on the session bus"),
         "{failure}"
+    );
+}
+
+#[test]
+fn a_keyring_that_does_not_answer_is_refused_before_the_kind_is_asked() {
+    let keyring = FakeKeyring::not_answering("no Secret Service on the session bus");
+    let mut terminal: &[u8] = b"Personal\n";
+    let failure = refused_before_any_request(
+        None,
+        Request {
+            terminal: Some(&mut terminal),
+            ..request(Some(TEAM), None)
+        },
+        &keyring,
+    );
+    assert!(failure.message.contains("keyring"), "{failure}");
+    assert_eq!(
+        terminal, b"Personal\n",
+        "it read the kind before checking the keyring"
     );
 }
 

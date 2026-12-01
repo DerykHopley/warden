@@ -58,7 +58,7 @@ fn with_neither_root_nor_home_each_command_stops_naming_both() {
     let commands: [&[&str]; 3] = [
         &["status"],
         &["run"],
-        &["service", "install", "--warden-url", "http://warden.test"],
+        &["service", "install", "--warden-url", "https://warden.test"],
     ];
     for args in commands {
         let out = without_a_root(args);
@@ -117,7 +117,7 @@ fn run_until(signal: libc::c_int) -> (Option<i32>, String) {
     let root = tempfile::tempdir().unwrap();
     let paths = Paths::at(root.path().to_path_buf()).unwrap();
     let config = Config {
-        warden_url: parse_origin("http://warden.test").unwrap(),
+        warden_url: parse_origin("https://warden.test").unwrap(),
     };
     config::save(&paths, &config).unwrap();
 
@@ -148,7 +148,7 @@ fn run_with_a_config_logs_its_version_and_url_and_stops_cleanly_on_sigterm() {
         line.contains(concat!("guard-local ", env!("CARGO_PKG_VERSION"))),
         "{line}"
     );
-    assert!(line.contains("http://warden.test"), "{line}");
+    assert!(line.contains("https://warden.test"), "{line}");
 }
 
 #[test]

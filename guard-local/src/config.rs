@@ -97,7 +97,7 @@ mod tests {
         let paths = Paths::at(dir.path().to_path_buf()).unwrap();
         assert_eq!(load(&paths).unwrap(), None);
         let config = Config {
-            warden_url: crate::origin::parse_origin("http://warden.test").unwrap(),
+            warden_url: crate::origin::parse_origin("https://warden.test").unwrap(),
         };
         save(&paths, &config).unwrap();
         assert_eq!(load(&paths).unwrap(), Some(config));

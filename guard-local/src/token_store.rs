@@ -35,6 +35,18 @@ pub fn delete_by_hand(warden: &Origin) -> String {
     }
 }
 
+/// What the person runs to delete every Guard Local entry by hand, when Guard Local can't tell which Warden's it is.
+pub fn delete_any_by_hand() -> String {
+    if cfg!(target_os = "macos") {
+        format!(
+            "open Keychain Access and delete the login keychain's `{KEYRING_SERVICE}` items, or run \
+             `security delete-generic-password -s {KEYRING_SERVICE}` until it finds none"
+        )
+    } else {
+        format!("run `secret-tool clear service {KEYRING_SERVICE}`")
+    }
+}
+
 /// The OS keyring. Its store is opened on first use, so a command that never reaches it never asks for it.
 #[derive(Default)]
 pub struct Keyring {
@@ -213,5 +225,11 @@ mod tests {
         let step = delete_by_hand(&warden);
         assert!(step.contains(KEYRING_SERVICE), "{step}");
         assert!(step.contains("https://warden.test"), "{step}");
+    }
+
+    #[test]
+    fn the_by_hand_step_for_any_warden_names_the_service() {
+        let step = delete_any_by_hand();
+        assert!(step.contains(KEYRING_SERVICE), "{step}");
     }
 }

@@ -176,13 +176,13 @@ fn real_home() -> PathBuf {
 #[ignore = "container-only: guard-local/scripts/container-test.sh"]
 fn install_starts_the_service_enabled_and_status_says_running() {
     reset();
-    install("http://warden.test");
+    install("https://warden.test");
 
     running_pid();
     let status = guard_local(&["status"]);
     let stdout = text(&status.stdout);
     assert_eq!(status.status.code(), Some(0), "{stdout}");
-    assert!(stdout.contains("warden: http://warden.test\n"), "{stdout}");
+    assert!(stdout.contains("warden: https://warden.test\n"), "{stdout}");
     assert!(stdout.contains("service: running\n"), "{stdout}");
 
     let enabled = systemctl(&["is-enabled", UNIT]);
@@ -194,7 +194,7 @@ fn install_starts_the_service_enabled_and_status_says_running() {
 #[ignore = "container-only: guard-local/scripts/container-test.sh"]
 fn sigkill_brings_the_service_back_and_sigterm_stops_it_with_exit_0() {
     reset();
-    install("http://warden.test");
+    install("https://warden.test");
 
     let first = running_pid();
     assert_eq!(property("NRestarts"), "0");
@@ -224,7 +224,7 @@ fn sigkill_brings_the_service_back_and_sigterm_stops_it_with_exit_0() {
 #[ignore = "container-only: guard-local/scripts/container-test.sh"]
 fn a_second_install_with_another_url_leaves_one_running_unit_with_the_new_url() {
     reset();
-    install("http://warden.test");
+    install("https://warden.test");
     let first = running_pid();
     install("https://other-warden.test");
     let second = running_pid();
@@ -257,7 +257,7 @@ fn two_installs_started_together_never_both_say_they_run_for_different_urls() {
     // two installs that didn't would both rightly succeed.
     reset();
     for attempt in 0..5 {
-        let urls = ["http://warden-a.test", "http://warden-b.test"];
+        let urls = ["https://warden-a.test", "https://warden-b.test"];
         let children: Vec<_> = urls
             .iter()
             .map(|url| {
@@ -307,7 +307,7 @@ fn two_installs_started_together_never_both_say_they_run_for_different_urls() {
 #[ignore = "container-only: guard-local/scripts/container-test.sh"]
 fn run_with_a_config_without_a_warden_url_is_not_restarted_and_not_failed() {
     reset();
-    install("http://warden.test");
+    install("https://warden.test");
     running_pid();
     std::fs::write(paths().config_file(), "{}").unwrap();
     let restart = systemctl(&["restart", UNIT]);
@@ -332,7 +332,7 @@ fn run_with_a_config_without_a_warden_url_is_not_restarted_and_not_failed() {
 fn uninstall_stops_and_disables_the_service_and_twice_says_nothing_to_remove() {
     // Which files go is the unit tests'; this checks what systemd makes of it.
     reset();
-    install("http://warden.test");
+    install("https://warden.test");
     running_pid();
 
     succeeds(&["service", "uninstall"]);
@@ -358,7 +358,7 @@ fn install_then_uninstall_leave_the_root_and_the_real_home_as_found() {
     assert_ne!(root, home);
     let (root_before, home_before) = (listing(root), listing(&home));
 
-    install("http://warden.test");
+    install("https://warden.test");
     running_pid();
     assert_eq!(
         listing(&home),
@@ -380,7 +380,7 @@ fn install_under_a_root_the_manager_does_not_read_units_from_is_refused_before_w
 
     let out = guard_local_in(
         elsewhere.path(),
-        &["service", "install", "--warden-url", "http://warden.test"],
+        &["service", "install", "--warden-url", "https://warden.test"],
     );
     let stderr = text(&out.stderr);
     assert_eq!(out.status.code(), Some(1), "{stderr}");
@@ -404,7 +404,7 @@ fn as_root_install_is_refused_before_writing_anything() {
 
     let out = guard_local_in(
         root.path(),
-        &["service", "install", "--warden-url", "http://warden.test"],
+        &["service", "install", "--warden-url", "https://warden.test"],
     );
     assert!(!out.status.success());
     let stderr = text(&out.stderr);

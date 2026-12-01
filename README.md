@@ -705,7 +705,9 @@ The script checks everything it needs before it downloads or writes anything: th
 answers, and on macOS that you're logged in at the Mac (`launchctl print gui/<uid>`). It downloads over `https` only,
 redirects included, your platform's archive and `SHA256SUMS` from the same Warden, checks the
 archive against its line, places the binary, and runs `guard-local service install` and `guard-local status`. Run it
-again to install over what's there: it replaces the binary, the config and the service, and restarts it.
+again to install over what's there: it replaces the binary, the config and the service, and restarts it. A linked
+laptop stays linked; to move it to another Warden, uninstall first (which unlinks it), then install from the new
+one and log in again.
 
 What goes where, under your home folder (or under `GUARD_LOCAL_ROOT` when it's set):
 

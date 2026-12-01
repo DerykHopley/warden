@@ -7,10 +7,10 @@ use std::path::{Path, PathBuf};
 use crate::config::{self, Config};
 use crate::device_file::{LinkedDevice, kind_name};
 use crate::lock::{InstallLock, LockError};
-use crate::origin::parse_origin;
+use crate::origin::{Origin, parse_origin};
 use crate::paths::Paths;
 use crate::service::{ServiceManager, ServiceState};
-use crate::token_store::{TokenStore, delete_by_hand};
+use crate::token_store::{TokenStore, delete_any_by_hand, delete_by_hand};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -49,7 +49,8 @@ fn io_failure(what: &str, path: &Path, error: std::io::Error) -> Failure {
     Failure::new(format!("couldn't {what} {}: {error}", path.display()))
 }
 
-/// Checks every precondition before it writes anything: not root, an `http(s)` origin, a manager that answers.
+/// Checks every precondition before it writes anything: not root, an `http(s)` origin, no other Warden on a linked
+/// laptop, a manager that answers.
 /// Then, holding the install lock (or refusing while another install or uninstall holds it), it writes the config
 /// and the unit and (re)starts the service; run again, it replaces both. When the service doesn't start, it puts
 /// back what this run changed, so a failed install leaves no half install.
@@ -68,6 +69,7 @@ pub fn install(
         ));
     }
     let warden_url = parse_origin(warden_url).map_err(|error| Failure::new(error.to_string()))?;
+    refuse_a_new_warden_while_linked(paths, &warden_url)?;
     manager.probe(paths).map_err(Failure::new)?;
     let mut lock = InstallLock::take(paths).map_err(|error| Failure::new(error.to_string()))?;
 
@@ -102,6 +104,22 @@ pub fn install(
         config.warden_url
     );
     Ok(())
+}
+
+/// A linked laptop's token is the keyring entry of the Warden it linked to: a config naming another Warden would
+/// leave that token where neither `status` nor `uninstall` finds it. So a new Warden URL waits for an unlink.
+fn refuse_a_new_warden_while_linked(paths: &Paths, warden_url: &Origin) -> Result<(), Failure> {
+    let Ok(Some(config)) = config::load(paths) else {
+        return Ok(());
+    };
+    if config.warden_url == *warden_url || !paths.device_file().exists() {
+        return Ok(());
+    }
+    Err(Failure::new(format!(
+        "this laptop is linked to Warden at {}: `guard-local service uninstall` unlinks it (and deletes its \
+         Device token), then install with {warden_url} and run `guard-local login` again.",
+        config.warden_url
+    )))
 }
 
 /// Writes the config, the state folder and the unit, noting in `before` what was there.
@@ -213,21 +231,34 @@ pub fn uninstall(
                 delete_by_hand(&config.warden_url)
             )
         }),
+        // Linked, but which Warden's entry holds the token can't be read: say so rather than nothing.
+        unreadable if paths.device_file().exists() => {
+            let why = match unreadable {
+                Err(error) => error.to_string(),
+                _ => format!("there's no config at {}", paths.config_file().display()),
+            };
+            Some(format!(
+                "Guard Local couldn't read which Warden this laptop is linked to ({why}), so the Device token may \
+                 still be in the OS keyring: to remove it, {}.",
+                delete_any_by_hand()
+            ))
+        }
         _ => None,
     };
-    remove_file(&unit)?;
+    // Each failure below still says where the token may be: the person won't see the line further down.
+    let with_token_left = |failure: Failure| match &token_left {
+        Some(line) => Failure::new(format!("{}. {line}", failure.message)),
+        None => failure,
+    };
+    remove_file(&unit).map_err(with_token_left)?;
     let forgotten = stopped.and_then(|()| manager.forget(paths));
-    remove_dir(&paths.config_dir())?;
-    remove_dir(&paths.state_dir())?;
+    remove_dir(&paths.config_dir()).map_err(with_token_left)?;
+    remove_dir(&paths.state_dir()).map_err(with_token_left)?;
 
     if let Err(error) = forgotten {
-        let mut message = format!(
+        return Err(with_token_left(Failure::new(format!(
             "removed Guard Local's unit, config and state, but couldn't stop the service: {error}"
-        );
-        if let Some(line) = token_left {
-            message.push_str(&format!(". {line}"));
-        }
-        return Err(Failure::new(message));
+        ))));
     }
     let _ = writeln!(
         out,
@@ -316,14 +347,14 @@ mod tests {
     fn status_on_a_linked_laptop_says_which_kind_of_device() {
         let sandbox = sandbox();
         let manager = FakeManager::new();
-        install_with(&sandbox, &manager, "http://warden.test", false)
+        install_with(&sandbox, &manager, "https://warden.test", false)
             .0
             .unwrap();
         for (kind, said) in [
             ("company", "a Company device"),
             ("personal", "a Personal device"),
         ] {
-            link(&sandbox, &FakeKeyring::new(), "http://warden.test", kind);
+            link(&sandbox, &FakeKeyring::new(), "https://warden.test", kind);
             let (_, out) = status_of(&sandbox, &manager);
             assert!(out.ends_with(&format!("\nlinked: yes, {said}\n")), "{out}");
         }
@@ -333,7 +364,7 @@ mod tests {
     fn status_with_a_device_json_that_is_not_json_says_linked_unknown_and_why() {
         let sandbox = sandbox();
         let manager = FakeManager::new();
-        install_with(&sandbox, &manager, "http://warden.test", false)
+        install_with(&sandbox, &manager, "https://warden.test", false)
             .0
             .unwrap();
         std::fs::write(sandbox.paths.device_file(), "not json").unwrap();
@@ -347,19 +378,19 @@ mod tests {
         let sandbox = sandbox();
         let manager = FakeManager::new();
         let keyring = FakeKeyring::new();
-        install_with(&sandbox, &manager, "http://warden.test", false)
+        install_with(&sandbox, &manager, "https://warden.test", false)
             .0
             .unwrap();
-        link(&sandbox, &keyring, "http://warden.test", "company");
+        link(&sandbox, &keyring, "https://warden.test", "company");
         let device = std::fs::read(sandbox.paths.device_file()).unwrap();
 
-        install_with(&sandbox, &manager, "http://warden.test", false)
+        install_with(&sandbox, &manager, "https://warden.test", false)
             .0
             .unwrap();
 
         assert_eq!(std::fs::read(sandbox.paths.device_file()).unwrap(), device);
         assert_eq!(
-            keyring.token("http://warden.test"),
+            keyring.token("https://warden.test"),
             Some("wdt_token".to_owned())
         );
         let (_, out) = status_of(&sandbox, &manager);
@@ -371,14 +402,14 @@ mod tests {
         let sandbox = sandbox();
         let manager = FakeManager::new();
         let keyring = FakeKeyring::new();
-        install_with(&sandbox, &manager, "http://warden.test", false)
+        install_with(&sandbox, &manager, "https://warden.test", false)
             .0
             .unwrap();
-        link(&sandbox, &keyring, "http://warden.test", "company");
+        link(&sandbox, &keyring, "https://warden.test", "company");
 
         uninstall(&sandbox.paths, &manager, &keyring, &mut Vec::new()).unwrap();
 
-        assert_eq!(keyring.token("http://warden.test"), None);
+        assert_eq!(keyring.token("https://warden.test"), None);
         assert!(keyring.entries.borrow().is_empty());
         assert!(!sandbox.paths.state_dir().exists());
     }
@@ -388,13 +419,13 @@ mod tests {
      {
         let sandbox = sandbox();
         let manager = FakeManager::new();
-        install_with(&sandbox, &manager, "http://warden.test", false)
+        install_with(&sandbox, &manager, "https://warden.test", false)
             .0
             .unwrap();
         link(
             &sandbox,
             &FakeKeyring::new(),
-            "http://warden.test",
+            "https://warden.test",
             "company",
         );
         let keyring = FakeKeyring::not_answering("no Secret Service on the session bus");
@@ -414,9 +445,112 @@ mod tests {
         );
         assert!(
             out.contains(&format!(
-                "secret-tool clear service {KEYRING_SERVICE} username http://warden.test"
+                "secret-tool clear service {KEYRING_SERVICE} username https://warden.test"
             )),
             "{out}"
+        );
+    }
+
+    #[test]
+    fn uninstall_with_a_device_json_but_no_config_says_the_token_may_be_left_and_how_to_remove_it()
+    {
+        let sandbox = sandbox();
+        let manager = FakeManager::new();
+        let keyring = FakeKeyring::new();
+        install_with(&sandbox, &manager, "https://warden.test", false)
+            .0
+            .unwrap();
+        link(&sandbox, &keyring, "https://warden.test", "company");
+        std::fs::remove_file(sandbox.paths.config_file()).unwrap();
+        let mut out = Vec::new();
+
+        uninstall(&sandbox.paths, &manager, &keyring, &mut out).unwrap();
+
+        let out = String::from_utf8(out).unwrap();
+        assert!(keyring.calls().iter().all(|call| *call != "delete"));
+        assert!(!sandbox.paths.state_dir().exists());
+        assert!(out.contains("may still be in the OS keyring"), "{out}");
+        assert!(
+            out.contains(&format!("secret-tool clear service {KEYRING_SERVICE}")),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn uninstall_that_cannot_remove_a_file_still_says_the_token_may_be_left() {
+        let sandbox = sandbox();
+        let manager = FakeManager::new();
+        install_with(&sandbox, &manager, "https://warden.test", false)
+            .0
+            .unwrap();
+        link(
+            &sandbox,
+            &FakeKeyring::new(),
+            "https://warden.test",
+            "company",
+        );
+        // A folder where the unit goes: removing it as a file fails, even as root.
+        std::fs::remove_file(sandbox.paths.systemd_unit()).unwrap();
+        std::fs::create_dir(sandbox.paths.systemd_unit()).unwrap();
+        let keyring = FakeKeyring::not_answering("no Secret Service on the session bus");
+
+        let failure = uninstall(&sandbox.paths, &manager, &keyring, &mut Vec::new()).unwrap_err();
+
+        assert!(
+            failure.message.contains("may still be in the OS keyring"),
+            "{failure}"
+        );
+        assert!(
+            failure.message.contains(&format!(
+                "secret-tool clear service {KEYRING_SERVICE} username https://warden.test"
+            )),
+            "{failure}"
+        );
+    }
+
+    #[test]
+    fn install_with_a_new_warden_url_on_a_linked_laptop_is_refused_and_changes_nothing() {
+        let sandbox = sandbox();
+        let manager = FakeManager::new();
+        let keyring = FakeKeyring::new();
+        install_with(&sandbox, &manager, "https://warden.test", false)
+            .0
+            .unwrap();
+        link(&sandbox, &keyring, "https://warden.test", "company");
+        let before: Vec<Vec<u8>> = [
+            sandbox.paths.config_file(),
+            sandbox.paths.device_file(),
+            sandbox.paths.systemd_unit(),
+        ]
+        .iter()
+        .map(|file| std::fs::read(file).unwrap())
+        .collect();
+
+        let (result, _) = install_with(&sandbox, &manager, "https://other.test", false);
+
+        let failure = result.unwrap_err();
+        assert!(failure.message.contains("https://warden.test"), "{failure}");
+        assert!(
+            failure.message.contains("guard-local service uninstall"),
+            "{failure}"
+        );
+        assert_eq!(
+            manager.calls(),
+            ["probe", "activate"],
+            "it went on after the refusal"
+        );
+        let after: Vec<Vec<u8>> = [
+            sandbox.paths.config_file(),
+            sandbox.paths.device_file(),
+            sandbox.paths.systemd_unit(),
+        ]
+        .iter()
+        .map(|file| std::fs::read(file).unwrap())
+        .collect();
+        assert_eq!(after, before);
+        assert_eq!(
+            keyring.token("https://warden.test"),
+            Some("wdt_token".to_owned())
         );
     }
 
@@ -480,26 +614,26 @@ mod tests {
     fn install_writes_the_config_and_the_unit_then_starts_the_service() {
         let sandbox = sandbox();
         let manager = FakeManager::new();
-        let (result, out) = install_with(&sandbox, &manager, "http://warden.test", false);
+        let (result, out) = install_with(&sandbox, &manager, "https://warden.test", false);
         assert_eq!(result, Ok(()));
         assert_eq!(manager.calls(), ["probe", "activate"]);
         assert_eq!(
             config::load(&sandbox.paths).unwrap(),
             Some(Config {
-                warden_url: parse_origin("http://warden.test").unwrap()
+                warden_url: parse_origin("https://warden.test").unwrap()
             })
         );
         let unit = std::fs::read_to_string(sandbox.paths.systemd_unit()).unwrap();
         assert_eq!(unit, format!("fake unit running {EXE} run\n"));
         assert!(sandbox.paths.state_dir().is_dir());
-        assert!(out.contains("http://warden.test"), "{out}");
+        assert!(out.contains("https://warden.test"), "{out}");
     }
 
     #[test]
     fn install_run_again_replaces_the_config_and_restarts() {
         let sandbox = sandbox();
         let manager = FakeManager::new();
-        install_with(&sandbox, &manager, "http://warden.test", false)
+        install_with(&sandbox, &manager, "https://warden.test", false)
             .0
             .unwrap();
         install_with(&sandbox, &manager, "https://other.test", false)
@@ -509,7 +643,7 @@ mod tests {
         let (running, out) = status_of(&sandbox, &manager);
         assert!(running);
         assert!(out.contains("https://other.test"), "{out}");
-        assert!(!out.contains("http://warden.test"), "{out}");
+        assert!(!out.contains("https://warden.test"), "{out}");
     }
 
     #[test]
@@ -529,7 +663,7 @@ mod tests {
     fn install_that_fails_to_start_takes_back_what_it_wrote() {
         let sandbox = sandbox();
         let manager = FakeManager::failing_to_start("`systemctl --user restart` failed");
-        let (result, _) = install_with(&sandbox, &manager, "http://warden.test", false);
+        let (result, _) = install_with(&sandbox, &manager, "https://warden.test", false);
         let failure = result.unwrap_err();
         assert!(failure.message.contains("restart` failed"), "{failure}");
         assert!(
@@ -542,7 +676,7 @@ mod tests {
     #[test]
     fn install_run_again_that_fails_to_start_puts_back_the_old_config_and_unit() {
         let sandbox = sandbox();
-        install_with(&sandbox, &FakeManager::new(), "http://warden.test", false)
+        install_with(&sandbox, &FakeManager::new(), "https://warden.test", false)
             .0
             .unwrap();
         let before = entries(&sandbox.paths);
@@ -566,7 +700,7 @@ mod tests {
                 .unwrap()
                 .warden_url
                 .to_string(),
-            "http://warden.test"
+            "https://warden.test"
         );
         assert_eq!(
             std::fs::read_to_string(sandbox.paths.systemd_unit()).unwrap(),
@@ -579,7 +713,7 @@ mod tests {
         let sandbox = sandbox();
         let manager =
             FakeManager::not_answering("the systemd user manager doesn't answer (no bus)");
-        let (result, _) = install_with(&sandbox, &manager, "http://warden.test", false);
+        let (result, _) = install_with(&sandbox, &manager, "https://warden.test", false);
         let failure = result.unwrap_err();
         assert!(failure.message.contains("doesn't answer"), "{failure}");
         assert_eq!(entries(&sandbox.paths), Vec::<String>::new());
@@ -590,7 +724,7 @@ mod tests {
     fn install_refuses_root_before_anything_else_and_writes_nothing() {
         let sandbox = sandbox();
         let manager = FakeManager::new();
-        let (result, _) = install_with(&sandbox, &manager, "http://warden.test", true);
+        let (result, _) = install_with(&sandbox, &manager, "https://warden.test", true);
         let failure = result.unwrap_err();
         assert!(failure.message.contains("root"), "{failure}");
         assert_eq!(entries(&sandbox.paths), Vec::<String>::new());
@@ -615,7 +749,7 @@ mod tests {
     fn status_with_an_invalid_config_says_not_set_up_why_and_still_shows_the_service() {
         let sandbox = sandbox();
         let manager = FakeManager::new();
-        install_with(&sandbox, &manager, "http://warden.test", false)
+        install_with(&sandbox, &manager, "https://warden.test", false)
             .0
             .unwrap();
         std::fs::write(sandbox.paths.config_file(), "{}").unwrap();
@@ -634,7 +768,7 @@ mod tests {
     fn status_when_running_prints_the_url_and_is_true() {
         let sandbox = sandbox();
         let manager = FakeManager::new();
-        install_with(&sandbox, &manager, "http://warden.test", false)
+        install_with(&sandbox, &manager, "https://warden.test", false)
             .0
             .unwrap();
         let (running, out) = status_of(&sandbox, &manager);
@@ -642,7 +776,7 @@ mod tests {
         assert_eq!(
             out,
             format!(
-                "guard-local {VERSION}\nwarden: http://warden.test\nservice: running\nlinked: no\n"
+                "guard-local {VERSION}\nwarden: https://warden.test\nservice: running\nlinked: no\n"
             )
         );
     }
@@ -651,7 +785,7 @@ mod tests {
     fn status_when_stopped_is_false() {
         let sandbox = sandbox();
         let manager = FakeManager::new();
-        install_with(&sandbox, &manager, "http://warden.test", false)
+        install_with(&sandbox, &manager, "https://warden.test", false)
             .0
             .unwrap();
         manager.state.set(ServiceState::Stopped);
@@ -664,7 +798,7 @@ mod tests {
     fn uninstall_removes_the_unit_the_config_and_the_state() {
         let sandbox = sandbox();
         let manager = FakeManager::new();
-        install_with(&sandbox, &manager, "http://warden.test", false)
+        install_with(&sandbox, &manager, "https://warden.test", false)
             .0
             .unwrap();
         let mut out = Vec::new();
@@ -684,7 +818,7 @@ mod tests {
     #[test]
     fn status_when_the_manager_does_not_answer_still_prints_the_version_and_url() {
         let sandbox = sandbox();
-        install_with(&sandbox, &FakeManager::new(), "http://warden.test", false)
+        install_with(&sandbox, &FakeManager::new(), "https://warden.test", false)
             .0
             .unwrap();
         let (running, out) = status_of(&sandbox, &FakeManager::not_answering(NO_ANSWER));
@@ -692,7 +826,7 @@ mod tests {
         assert_eq!(
             out,
             format!(
-                "guard-local {VERSION}\nwarden: http://warden.test\nservice: unknown ({NO_ANSWER})\nlinked: no\n"
+                "guard-local {VERSION}\nwarden: https://warden.test\nservice: unknown ({NO_ANSWER})\nlinked: no\n"
             )
         );
     }
@@ -700,7 +834,7 @@ mod tests {
     #[test]
     fn uninstall_when_the_manager_does_not_answer_still_removes_the_files_and_says_so() {
         let sandbox = sandbox();
-        install_with(&sandbox, &FakeManager::new(), "http://warden.test", false)
+        install_with(&sandbox, &FakeManager::new(), "https://warden.test", false)
             .0
             .unwrap();
         let mut out = Vec::new();
@@ -738,7 +872,7 @@ mod tests {
         let sandbox = sandbox();
         let manager = FakeManager::new();
         let ((result, out), second) =
-            install_while(&sandbox, &manager, "http://warden.test", |paths| {
+            install_while(&sandbox, &manager, "https://warden.test", |paths| {
                 install(
                     paths,
                     &FakeManager::new(),
@@ -752,10 +886,10 @@ mod tests {
         assert!(refused.message.contains(ANOTHER_RUN), "{refused}");
         assert_ne!(refused.code, 0);
         assert_eq!(result, Ok(()));
-        assert!(out.contains("http://warden.test"), "{out}");
+        assert!(out.contains("https://warden.test"), "{out}");
         let (running, status) = status_of(&sandbox, &manager);
         assert!(running);
-        assert!(status.contains("warden: http://warden.test\n"), "{status}");
+        assert!(status.contains("warden: https://warden.test\n"), "{status}");
     }
 
     #[test]
@@ -763,7 +897,7 @@ mod tests {
         let sandbox = sandbox();
         let manager = FakeManager::new();
         let ((result, _), uninstalled) =
-            install_while(&sandbox, &manager, "http://warden.test", |paths| {
+            install_while(&sandbox, &manager, "https://warden.test", |paths| {
                 uninstall(
                     paths,
                     &FakeManager::new(),
@@ -778,14 +912,14 @@ mod tests {
         assert!(sandbox.paths.state_dir().is_dir());
         let (running, status) = status_of(&sandbox, &manager);
         assert!(running);
-        assert!(status.contains("warden: http://warden.test\n"), "{status}");
+        assert!(status.contains("warden: https://warden.test\n"), "{status}");
     }
 
     #[test]
     fn an_install_after_an_uninstall_after_an_install_succeeds() {
         let sandbox = sandbox();
         let manager = FakeManager::new();
-        install_with(&sandbox, &manager, "http://warden.test", false)
+        install_with(&sandbox, &manager, "https://warden.test", false)
             .0
             .unwrap();
         uninstall(
@@ -795,7 +929,7 @@ mod tests {
             &mut Vec::new(),
         )
         .unwrap();
-        install_with(&sandbox, &manager, "http://warden.test", false)
+        install_with(&sandbox, &manager, "https://warden.test", false)
             .0
             .unwrap();
     }
@@ -805,7 +939,7 @@ mod tests {
         // Not another run holding it: a lock it can't take at all (here a folder where the lock file goes).
         let sandbox = sandbox();
         let manager = FakeManager::new();
-        install_with(&sandbox, &manager, "http://warden.test", false)
+        install_with(&sandbox, &manager, "https://warden.test", false)
             .0
             .unwrap();
         std::fs::create_dir(sandbox.paths.lock_file()).unwrap();
