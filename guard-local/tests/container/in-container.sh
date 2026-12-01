@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs inside Guard Local's test container only (guard-local/scripts/container-test.sh starts it there):
-#   in-container.sh root     the as-root test, run by root
+#   in-container.sh root     the as-root tests (the binary's and the install script's), run by root
 #   in-container.sh tester   the keyring round-trip, then the container-only cargo tests, as the test user
 # Anywhere else it refuses before touching systemctl, so it never reaches a laptop's user services.
 set -euo pipefail
@@ -20,7 +20,10 @@ export GUARD_LOCAL_BIN=/opt/guard-local/guard-local
 case "${1:-}" in
   root)
     [[ "$(id -u)" == 0 ]] || refuse "'root' runs as root"
-    exec "$tests" --ignored --exact --test-threads=1 as_root_install_is_refused_before_writing_anything
+    exec "$tests" --ignored --exact --test-threads=1 \
+      as_root_install_is_refused_before_writing_anything \
+      as_root_the_install_script_stops_before_downloading_or_writing \
+      as_root_uninstall_stops_before_removing_anything
     ;;
   tester)
     [[ "$(id -u)" != 0 ]] || refuse "'tester' runs as the test user"

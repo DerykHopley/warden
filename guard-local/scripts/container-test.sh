@@ -38,6 +38,11 @@ mkdir -p "$stage"
 cp "$crate/target/$target/debug/guard-local" "$stage/guard-local"
 cp "$crate${tests#"$inside"}" "$stage/container-tests"
 cp "$crate/tests/container/in-container.sh" "$stage/in-container.sh"
+# The install script's tests: its template as the repo holds it, and the binary as a release ships it, an archive
+# holding one file, guard-local (as scripts/archive.sh makes it), with its SHA256SUMS line.
+cp "$crate/install.sh" "$stage/install.sh"
+tar -czf "$stage/guard-local-$target.tar.gz" -C "$stage" guard-local
+(cd "$stage" && sha256sum "guard-local-$target.tar.gz" > SHA256SUMS)
 
 echo "--- building the test image"
 podman build --quiet --tag "$image" "$crate/tests/container" >/dev/null

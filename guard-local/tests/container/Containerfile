@@ -5,7 +5,7 @@ FROM docker.io/library/debian:trixie-slim
 
 RUN apt-get update \
  && apt-get install --yes --no-install-recommends \
-      systemd systemd-sysv dbus dbus-user-session gnome-keyring libsecret-tools procps \
+      systemd systemd-sysv dbus dbus-user-session gnome-keyring libsecret-tools procps curl \
  && rm -rf /var/lib/apt/lists/*
 
 # The test user. Linger starts its user manager at boot, with no login session.
