@@ -342,22 +342,13 @@ describe("AppShell", () => {
     expect(header().getByText("ada@example.com")).toBeInTheDocument();
   });
 
-  it("with no active Organization, still names the signed-in person beside Sign out (#633)", async () => {
+  it("with no active Organization, asks the person to create or choose a Team, shows no Role, and still names them beside Sign out (#633)", async () => {
     clerk.user = {
       id: "user_1",
       firstName: "Ada",
       lastName: null,
       primaryEmailAddress: null,
     };
-    serve({ me: () => me(null, null) });
-    render(<App />);
-
-    await screen.findByText("Create a Team, or choose one you've been invited to");
-    expect(header().getByText("Ada")).toBeInTheDocument();
-    expect(header().getByRole("button", { name: "Sign out" })).toBeInTheDocument();
-  });
-
-  it("with no active Organization, asks the person to create or choose a Team, and shows no Role", async () => {
     serve({ me: () => me(null, null) });
     render(<App />);
 
@@ -369,6 +360,8 @@ describe("AppShell", () => {
       expect(screen.queryByText(word)).not.toBeInTheDocument();
     }
     expect(callsTo("/api/team/members")).toHaveLength(0);
+    expect(header().getByText("Ada")).toBeInTheDocument();
+    expect(header().getByRole("button", { name: "Sign out" })).toBeInTheDocument();
   });
 
   it("on an Organization switch, asks again for the person's Role and the Team's people", async () => {
