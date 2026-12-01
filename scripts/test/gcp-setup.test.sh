@@ -438,6 +438,19 @@ check_repository "without WARDEN_GITHUB_REPO_ID" "set WARDEN_GITHUB_REPO" WARDEN
 check_repository "with a repository id that isn't a number" "WARDEN_GITHUB_REPO_ID must be the repository's numeric id" \
   WARDEN_GITHUB_REPO="$repo" WARDEN_GITHUB_REPO_ID=12ab
 
+# The checks run in the C locale whatever the caller's (#765): under en_US.UTF-8, bash's [A-Za-z] also matches é and
+# its [0-9] matches ١ (an Arabic-Indic digit), names GitHub and GCP refuse. An empty LC_ALL and LC_CTYPE leave LANG in
+# charge. Where the locale doesn't widen the ranges (it isn't installed, say), these cases would pass by accident.
+utf8=(LC_ALL= LC_CTYPE= LANG=en_US.UTF-8)
+env "${utf8[@]}" bash -c '[[ é =~ ^[A-Za-z]$ && ١ =~ ^[0-9]$ ]]' ||
+  fail "bash's ranges don't match é and ١ under en_US.UTF-8, so the locale cases can't fail: is it installed (locale -a)?"
+pass "bash's ranges match é and ١ under en_US.UTF-8"
+check_repository "under en_US.UTF-8, with é in the repository" "WARDEN_GITHUB_REPO must be <owner>/<repo>" \
+  "${utf8[@]}" WARDEN_GITHUB_REPO=example-owner/café WARDEN_GITHUB_REPO_ID="$repo_id"
+check_repository "under en_US.UTF-8, with a non-ASCII digit in the repository id" \
+  "WARDEN_GITHUB_REPO_ID must be the repository's numeric id" \
+  "${utf8[@]}" WARDEN_GITHUB_REPO="$repo" WARDEN_GITHUB_REPO_ID=98765١
+
 # Outside DRY_RUN=1: no gcloud, or one that isn't signed in, stops it before any change.
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
