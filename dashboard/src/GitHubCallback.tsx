@@ -12,7 +12,6 @@ import {
   putBackAttempt,
   READ_APP,
   takeAttempt,
-  tooManyTries,
   whenToComeBack,
   WRITE_APP,
   type GrantResult,
@@ -50,7 +49,7 @@ type Outcome =
 const teamCheckLines = (done: string) => ({
   /** No answer, or /api/me kept naming another Team. */
   notAnswering: `Warden couldn't confirm your Team, so nothing was ${done}. Connect again from Setup.`,
-  /** /api/me's 429. */
+  /** /api/me's 429, and the link or grant call's own: its kept attempt is used up too (#742). */
   tooManySignIns: (retryAfter: number | null) =>
     `Too many tries, so nothing was ${done}. Connect again from Setup ${whenToComeBack(retryAfter)}.`,
   /** /api/me's 409. */
@@ -208,7 +207,6 @@ function Said({ outcome, callback }: { outcome: Outcome | "waiting"; callback: C
     case "refused":
       return <Alert words={outcome.words} />;
     case "too-many-attempts":
-      return <Alert words={tooManyTries(outcome.retryAfter)} />;
     case "too-many-sign-ins":
       return <Alert words={callback.teamCheck.tooManySignIns(outcome.retryAfter)} />;
     case "team-not-opened":
