@@ -372,13 +372,20 @@ function NotOpenedPeople(props: { userIds: string[]; clerkUsers: Map<string, Cle
     <section className="not-opened" aria-labelledby="not-opened-heading">
       <h2 id="not-opened-heading">Hasn't opened Warden yet</h2>
       <ul aria-labelledby="not-opened-heading">
-        {props.userIds.map((userId) => {
-          const name = personName(userId, props.clerkUsers.get(userId));
-          return <li key={userId}>{name === userId ? <code>{name}</code> : name}</li>;
-        })}
+        {props.userIds.map((userId) => (
+          <li key={userId}>
+            <PersonName userId={userId} clerkUser={props.clerkUsers.get(userId)} />
+          </li>
+        ))}
       </ul>
     </section>
   );
+}
+
+/** A person as People names them: their Clerk name, or their user id as code when Clerk has no name for them. */
+function PersonName(props: { userId: string; clerkUser: ClerkUser | undefined }) {
+  const name = personName(props.userId, props.clerkUser);
+  return name === props.userId ? <code>{name}</code> : name;
 }
 
 type InvitationsProps = Pick<PageProps, "getToken" | "onSessionEnded" | "refreshMe"> & {
@@ -663,7 +670,7 @@ function InvitationForm(
           words: result.error === null ? REFUSED : sentence(result.error),
         });
         return;
-      case "already":
+      case "already-invited":
         setLine({ kind: "refused", words: `${address} is already invited.` });
         return;
       case "already-member":
@@ -761,7 +768,7 @@ function PersonRow(props: {
           marked beside their name, until another Admin is made (story 4). A linked laptop is marked under the name,
           with Clear link, so it shows at every width (story 9). */}
       <td>
-        {name === member.userId ? <code>{name}</code> : name}
+        <PersonName userId={member.userId} clerkUser={clerkUser} />
         {member.left && <span className="muted"> left the Team</span>}
         {props.linkedAt !== undefined && (
           <div className="laptop-link">

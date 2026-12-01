@@ -114,7 +114,7 @@ export type InvitationResult =
   /** 403 `no_team`: the person isn't in the Team any more (Clerk's membership list no longer holds them). */
   | { kind: "no-team" }
   /** 409 `already_invited` (or no code): the address already has a pending invitation. */
-  | { kind: "already" }
+  | { kind: "already-invited" }
   /** 409 `already_member`: the address is already in the Team's Clerk Organization, opened Warden or not (#634). */
   | { kind: "already-member" }
   /** 409 `team_not_opened`: the Team's Admin hasn't opened Warden yet. */
@@ -125,12 +125,12 @@ export type InvitationResult =
   | Refused;
 
 /** The invitation route's 409 by its code: the Team not opened, already in the Team, or else already invited. */
-async function alreadyOr(
+async function invitationConflict(
   res: Response,
-): Promise<{ kind: "team-not-opened" | "already-member" | "already" }> {
+): Promise<{ kind: "team-not-opened" | "already-member" | "already-invited" }> {
   const code = await codeOf(res);
   if (code === "team_not_opened") return { kind: "team-not-opened" };
-  return { kind: code === "already_member" ? "already-member" : "already" };
+  return { kind: code === "already_member" ? "already-member" : "already-invited" };
 }
 
 /** `POST /api/team/invitations`: invites `body.emailAddress` into the session's Team with `body.role`. */
@@ -142,7 +142,7 @@ export async function sendInvitation(
   if (!(res instanceof Response)) return res;
   if (res.status === 400) return { kind: "refused", error: await serverError(res) };
   if (res.status === 403) return noTeamOrNotAdmin(res);
-  if (res.status === 409) return alreadyOr(res);
+  if (res.status === 409) return invitationConflict(res);
   if (res.status === 502) return { kind: "clerk-unreachable" };
   const invitation = await parsed(res, InvitationBody);
   return invitation === undefined ? { kind: "not-answering" } : { kind: "invited", invitation };

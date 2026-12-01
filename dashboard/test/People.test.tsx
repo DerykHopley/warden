@@ -182,7 +182,7 @@ describe("PeoplePage", () => {
     expect(within(notOpened).queryByRole("combobox")).not.toBeInTheDocument();
   });
 
-  it("shows no not-opened list when everyone in the Clerk Organization has opened Warden, or the server sends none (#634)", async () => {
+  it("shows no not-opened list when everyone in the Clerk Organization has opened Warden (#634)", async () => {
     renderPeople("admin", { members: () => json(200, { ...members(), notOpened: [] }) });
     await screen.findByRole("table", { name: "The Team's people" });
     expect(
@@ -581,11 +581,6 @@ describe("The invitation form", () => {
     [
       "a 409 for an address already invited",
       () => json(409, { error: ALREADY, code: "already_invited" }),
-      "karen@example.com is already invited.",
-    ],
-    [
-      "a 409 with no code, as already invited",
-      () => json(409, { error: ALREADY }),
       "karen@example.com is already invited.",
     ],
     [

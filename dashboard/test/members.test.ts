@@ -70,7 +70,7 @@ describe("sendInvitation", () => {
       "a 409 coded already_invited as already invited",
       409,
       { error: "That address is already invited", code: "already_invited" },
-      "already",
+      "already-invited",
     ],
     [
       "a 409 coded already_member as already in the Team (#634)",
@@ -88,7 +88,7 @@ describe("sendInvitation", () => {
       "a 409 with no code as already invited",
       409,
       { error: "That address is already invited" },
-      "already",
+      "already-invited",
     ],
     [
       "a 502 as Clerk unreachable",
@@ -101,12 +101,12 @@ describe("sendInvitation", () => {
     expect(await sendInvitation(getToken, BODY)).toEqual({ kind });
   });
 
-  it("tells the 409s apart by code, not words: the Team-not-opened words coded already_invited read as already", async () => {
+  it("tells the 409s apart by code, not words: the Team-not-opened words coded already_invited read as already invited", async () => {
     serve({
       invite: () =>
         json(409, { error: "Your Team's Admin must open Warden first", code: "already_invited" }),
     });
-    expect(await sendInvitation(getToken, BODY)).toEqual({ kind: "already" });
+    expect(await sendInvitation(getToken, BODY)).toEqual({ kind: "already-invited" });
 
     serve({ invite: () => json(409, { error: "Something else", code: "team_not_opened" }) });
     expect(await sendInvitation(getToken, BODY)).toEqual({ kind: "team-not-opened" });

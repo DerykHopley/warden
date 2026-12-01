@@ -3,6 +3,7 @@
 import { isClerkAPIResponseError } from "@clerk/backend/errors";
 import type {
   ClerkInvitationRequest,
+  ClerkInvited,
   ClerkOrganizations,
   ClerkPendingInvitation,
   MembershipRoleChange,
@@ -49,7 +50,7 @@ export type OrganizationApi = {
  * Clerk's codes for an address it won't invite again, by what Warden answers: a pending invitation to it, or a member
  * already (#634). https://clerk.com/docs/guides/development/errors/backend-api
  */
-const ALREADY_CODES = new Map<string, "already_invited" | "already_member">([
+const ALREADY_CODES = new Map<string, Exclude<ClerkInvited, { kind: "invited" }>["kind"]>([
   ["organization_invitation_not_unique", "already_invited"],
   ["already_a_member_in_organization", "already_member"],
 ]);
