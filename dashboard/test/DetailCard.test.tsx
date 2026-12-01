@@ -1395,6 +1395,33 @@ describe("a Lead's Approve and Reject", () => {
     expect(callsTo("/api/proposals/p-fresh/approve")).toHaveLength(1);
   });
 
+  // #585: busy is aria-disabled, not disabled, so focus stays on Approve (a real browser drops it from a disabled
+  // button to <body>; jsdom doesn't). Another Proposal's Approve waits, disabled.
+  it("while an approve runs, its Approve keeps focus, reads as busy (aria-disabled), and a second Enter or click sends nothing", async () => {
+    const answer = deferred<Response>();
+    serve({ proposalAction: () => answer.promise });
+    const other = proposal({ id: "p-other", reason: "Another reason" });
+    const { card } = show(OPEN, listed([fresh, other]), { role: "lead" });
+    const [freshItem, otherItem] = proposalItems(card);
+    const approve = within(freshItem!).getByRole("button", { name: "Approve" });
+
+    act(() => approve.focus());
+    await userEvent.keyboard("{Enter}");
+    expect(approve).toHaveAttribute("aria-busy", "true");
+    expect(approve).toHaveAttribute("aria-disabled", "true");
+    expect(approve).toBeEnabled();
+    expect(approve).toHaveFocus();
+    expect(within(otherItem!).getByRole("button", { name: "Approve" })).toBeDisabled();
+    await userEvent.keyboard("{Enter}");
+    await userEvent.click(approve);
+    fireEvent.click(approve, { detail: 0 });
+    expect(callsTo("/api/proposals/p-fresh/approve")).toHaveLength(1);
+
+    answer.resolve((await decided!("p-fresh", "approve", undefined)) as Response);
+    expect(await card.findByRole("status")).toHaveTextContent("Proposal approved.");
+    expect(callsTo("/api/proposals/p-fresh/approve")).toHaveLength(1);
+  });
+
   it("after a reject, says so with focus and asks the Proposals again", async () => {
     serve({ proposalAction: decided });
     const shown = show(OPEN, listed([fresh]), { role: "lead" });
