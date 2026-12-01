@@ -119,6 +119,11 @@ describe("redactEvent: the home folder", () => {
     // #440: a percent-encoded path and `~<name>` name the person as the plain path does.
     ["a percent-encoded /home/<name>/…", "%2Fhome%2Falice%2Fx", "~%2Fx"],
     ["a percent-encoded /Users/<name>/… in lower case", "%2fUsers%2falice", "~"],
+    // #580: a JSON `\u002F`-escaped path names the person as the plain path does.
+    ["a \\u002F-escaped /home/<name>/…", "\\u002Fhome\\u002Falice\\u002Fx", "~\\u002Fx"],
+    ["a \\u002f-escaped /Users/<name> in lower case", "\\u002fUsers\\u002falice", "~"],
+    ["a \\u005C-escaped C:\\Users\\<name>\\…", "C:\\u005CUsers\\u005Calice\\u005Cx", "~\\u005Cx"],
+    ["a doubly escaped \\u002F path", "\\\\u002Fhome\\\\u002Falice", "~"],
     ["~<name>/…", "~alice/x", "~/x"],
     ["~<name> in a command", "cd ~alice && ls", "cd ~ && ls"],
     ["~<name> after =", "--prefix=~alice/.local", "--prefix=~/.local"],
@@ -237,6 +242,7 @@ describe("redactEvent: the home folder", () => {
     ["a run of long-path prefixes", "\\\\?".repeat(70_000)],
     ["a run of drive-letter folders", "/c".repeat(100_000)],
     ["a run of percent-encoded separators", "%2F".repeat(70_000)],
+    ["a run of \\u002F-escaped separators", "\\u002F".repeat(35_000)],
     ["a run of web URLs", "http://".repeat(30_000)],
     ["a run of URLs with a user part", "a://@".repeat(40_000)],
     ["a run of ~<name>s", "=~a".repeat(70_000)],
