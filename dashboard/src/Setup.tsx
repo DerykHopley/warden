@@ -36,6 +36,7 @@ import {
   type WardenApp,
 } from "./github-setup.ts";
 import { HookSection } from "./HookSection.tsx";
+import { HowToDisclosure } from "./HowToDisclosure.tsx";
 import { JUDGE_MODEL_ANCHOR } from "./judge-model.ts";
 import { JudgeModelSection } from "./JudgeModelSection.tsx";
 import { useLandOnAnchor } from "./land-on-anchor.ts";
@@ -281,20 +282,19 @@ function HowToSteps({
   notSetUp: boolean;
   children: ReactNode;
 }) {
-  // null until the person (or the 503 opening it) toggles it; the browser's own toggle is read back, so find-in-page
-  // opening it is kept too.
+  // null until the person (or the 503 opening it) toggles it.
   const [open, setOpen] = useState<boolean | null>(null);
   // Both apps' steps have the same headings, so the list is named by its summary for a screen reader to tell them apart.
   const summaryId = useId();
   return (
-    <details
-      className="how-to"
+    <HowToDisclosure
+      summary={summary}
+      summaryId={summaryId}
       open={open ?? notSetUp}
-      onToggle={(event) => setOpen(event.currentTarget.open)}
+      onToggle={setOpen}
     >
-      <summary id={summaryId}>{summary}</summary>
       <ol aria-labelledby={summaryId}>{children}</ol>
-    </details>
+    </HowToDisclosure>
   );
 }
 
