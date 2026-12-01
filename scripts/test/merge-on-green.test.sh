@@ -256,3 +256,54 @@ assert_line "a spec-branch PR when origin can't be fetched: the note keeps git's
   "does not appear to be a git repository" "$out"
 assert_line "a spec-branch PR when origin can't be fetched: the refusal says the reviews fit only new lines" \
   "Run the reviews below only if these lines are new" "$out"
+
+# Lines only on the spec branch are never "already on main", even where a ticket leaves a file equal to main's (the
+# verifier's probes on #739). The spec branch gains two files main doesn't have.
+fixture_git checkout -q spec/9-people
+commit_lines spec-only.txt 300
+commit_lines big.txt 450
+fixture_git push -q origin spec/9-people
+
+# A ticket rewriting all 300 spec-only lines: GitHub's 600 all count, exit 3.
+fixture_git checkout -q -b 9-rewrite spec/9-people
+seq 1001 1300 >"$fixture/spec-only.txt"
+fixture_git commit -q -a -m rewrite
+publish_head
+run_spec_gate 9-rewrite '[{"path":"spec-only.txt","additions":300,"deletions":300}]'
+assert_equal "a ticket rewriting spec-only lines: the gate exits 3" 3 "$status"
+assert_line "a ticket rewriting spec-only lines: every line counts as new" \
+  "PR #7: 600 new changed lines without lockfiles, 0 left out as already on main, over the 400 target" "$out"
+
+# A ticket deleting a 450-line spec-only file, which main also lacks: all 450 count, exit 3.
+fixture_git checkout -q -b 9-delete spec/9-people
+fixture_git rm -q big.txt
+fixture_git commit -q -m delete
+publish_head
+run_spec_gate 9-delete '[{"path":"big.txt","additions":0,"deletions":450}]'
+assert_equal "a ticket deleting a spec-only file: the gate exits 3" 3 "$status"
+assert_line "a ticket deleting a spec-only file: every line counts as new" \
+  "PR #7: 450 new changed lines without lockfiles, 0 left out as already on main, over the 400 target" "$out"
+
+# A main-merge PR whose merge conflicts (README changed on both sides): the gate can't tell main's lines from the
+# resolution's, so every line counts, with the reason.
+fixture_git checkout -q spec/9-people
+echo spec >"$fixture/README"
+fixture_git commit -q -a -m "README on spec"
+fixture_git checkout -q main
+echo main >"$fixture/README"
+fixture_git commit -q -a -m "README on main"
+fixture_git push -q origin main spec/9-people
+fixture_git checkout -q -b merge-main-conflict spec/9-people
+fixture_git merge -q --no-edit main >/dev/null 2>&1 || true
+printf 'spec\nmain\n' >"$fixture/README"
+fixture_git commit -q -a --no-edit
+publish_head
+run_spec_gate merge-main-conflict \
+  '[{"path":"README","additions":2,"deletions":1},{"path":"fixes.txt","additions":500,"deletions":0}]'
+assert_equal "a main-merge PR with a conflict: the gate exits 3" 3 "$status"
+assert_line "a main-merge PR with a conflict: the note says every line counts" \
+  "could not compare its head with origin/main; counting every line" "$out"
+assert_line "a main-merge PR with a conflict: the note says why" \
+  "merging origin/main into the PR's base conflicts in: README" "$out"
+assert_line "a main-merge PR with a conflict: the size counts every line" \
+  "PR #7: 503 changed lines without lockfiles, over the 400 target" "$out"
