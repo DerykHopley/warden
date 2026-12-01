@@ -19,6 +19,7 @@ import {
   type WardenApp,
 } from "./github-setup.ts";
 import { confirmTeam, type TeamCheckRefused } from "./products.ts";
+import { TeamRefused } from "./warden-call.tsx";
 
 /** What Warden answers the code a callback sends. */
 type CallbackAnswer = LinkResult | GrantResult;
@@ -191,12 +192,34 @@ function CallbackPage(props: PageProps & { callback: Callback }) {
     <>
       <h1>{callback.app.heading}</h1>
       <Said outcome={outcome} callback={callback} />
-      {outcome !== "waiting" && outcome.kind !== "session-ended" && (
-        <p className="setup-link">
-          <a href="/setup">Back to Setup</a>
-        </p>
-      )}
+      {outcome !== "waiting" && outcome.kind !== "session-ended" && <BackToSetup />}
     </>
+  );
+}
+
+/**
+ * The app frame's Team refusal at `path`. The frame's own /api/me answers before a callback page mounts, so on one its
+ * 409 sent nothing: it says that callback's own line with Back to Setup, never to try this page again (#709, #788).
+ * Elsewhere, and for its other refusals, it's the frame's line.
+ */
+export function FrameTeamRefused({ result, path }: { result: { kind: string }; path: string }) {
+  const callback = [READ_CALLBACK, WRITE_CALLBACK].find((c) => c.app.callbackPath === path);
+  if (result.kind !== "team-not-opened" || callback === undefined) {
+    return <TeamRefused result={result} />;
+  }
+  return (
+    <>
+      <Alert words={callback.teamCheck.teamNotOpened} />
+      <BackToSetup />
+    </>
+  );
+}
+
+function BackToSetup() {
+  return (
+    <p className="setup-link">
+      <a href="/setup">Back to Setup</a>
+    </p>
   );
 }
 
