@@ -1103,6 +1103,43 @@ describe("ProductsPage's Product form", () => {
     await vi.waitFor(() => expect(screen.queryByRole("form")).not.toBeInTheDocument());
   });
 
+  // #695: focus went to Save only because the field waited, disabled; once a refusal shows, the field is back, and the
+  // person goes on typing where they pressed Enter.
+  it.each([
+    ["Name", "a 400", refusesWith(400, "name: Too long")],
+    ["Name", "a 409", refusesWith(409, 'Another Product in this Team is already called "Search"')],
+    ["Name", "no answer", () => Promise.reject(new TypeError("Failed to fetch"))],
+    ["Version, LiteLLM", "a 400", refusesWith(400, "dependencies.0.version: has a space")],
+  ])(
+    "Enter in %s, then %s for the save: the refusal shows and focus goes back to that field",
+    async (field, _answer, answer) => {
+      const held = deferred<void>();
+      await openEdit({
+        saveProduct: async () => {
+          await held.promise;
+          return answer();
+        },
+      });
+      const typedIn = form().getByRole("textbox", { name: field });
+      act(() => typedIn.focus());
+      await userEvent.keyboard("{Enter}");
+      expect(form().getByRole("button", { name: "Save" })).toHaveFocus();
+
+      held.resolve();
+      await form().findByRole("alert");
+      expect(form().getByRole("textbox", { name: field })).toHaveFocus();
+    },
+  );
+
+  it("Save pressed itself keeps focus after a refused save", async () => {
+    await openEdit({ saveProduct: refusesWith(409) });
+    act(() => form().getByRole("button", { name: "Save" }).focus());
+    await userEvent.keyboard("{Enter}");
+
+    await form().findByRole("alert");
+    expect(form().getByRole("button", { name: "Save" })).toHaveFocus();
+  });
+
   it("with the frameworks failing, disables Add and Edit and offers Retry, which enables them once the frameworks answer", async () => {
     const failing = [json(500, { error: "Something went wrong" })];
     renderProducts("admin", {

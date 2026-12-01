@@ -1,11 +1,10 @@
 // Setup's Judge's model section (spec #225, slice 6b, story 10): an Admin sees which model judges the Team's sessions,
 // names the Team's own OpenAI-compatible model (a URL and a model name), or puts the Team back on OpenRouter. The
 // server checks the URL against its URL rule and says why it refuses one; the section shows those words as they come.
-import { type JudgeModelChange } from "@warden/contracts";
+import { type JudgeModelBody, type JudgeModelChange } from "@warden/contracts";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { refusalWords } from "./change-refused.ts";
 import { dayAndTimeWords } from "./date-words.ts";
-import { focusIsFree } from "./decision-form.tsx";
 import { fetchJudgeModel, setJudgeModel, type JudgeModelResult } from "./judge-model.ts";
 import { useReportAnswered, type SectionProps } from "./setup-section.ts";
 import { CallRefused, TeamRefused, useWardenCall } from "./warden-call.tsx";
@@ -60,16 +59,27 @@ function JudgeModelSetting({
   // to <body>, #585), and this stops its second press; the other waits, disabled.
   const changeCall = useRef(false);
   const [refusal, setRefusal] = useState<string | null>(null);
-  // Use OpenRouter goes once its clear is set, so focus on it would drop to <body>: it goes to the line that took its
-  // place (#695). Focus the person moved elsewhere stays there. A layout effect, so it moves in the commit that removes
-  // the button, with no moment on <body> between.
+  // Use OpenRouter goes once the setting reads OpenRouter, so focus on it would drop to <body>: it goes to the line
+  // that took its place (#695), only when the button holds focus as the answer comes. Focus the person moved
+  // elsewhere stays there, and a click that never focused the button (Safari's) moves nothing. A layout effect, so it
+  // moves in the commit that removes the button, with no moment on <body> between.
+  const openRouterButton = useRef<HTMLButtonElement>(null);
   const cleared = useRef(false);
   const defaultLine = useRef<HTMLParagraphElement>(null);
   useLayoutEffect(() => {
     if (!cleared.current) return;
     cleared.current = false;
-    if (focusIsFree(null)) defaultLine.current?.focus();
+    defaultLine.current?.focus();
   }, [call.result]);
+
+  /** Shows `body` as the setting; one that reads OpenRouter takes Use OpenRouter away, and its focus with it. */
+  function showSetting(body: JudgeModelBody) {
+    cleared.current =
+      body.local_model === null &&
+      openRouterButton.current !== null &&
+      document.activeElement === openRouterButton.current;
+    setResult(() => ({ kind: "model", body }));
+  }
 
   async function change(what: Changing, localModel: JudgeModelChange["local_model"]) {
     if (changeCall.current) return;
@@ -81,14 +91,12 @@ function JudgeModelSetting({
       // Another Admin may have changed it since it was read, or this PUT may have landed with its answer lost: read it
       // again, busy still, so the shown setting is the server's, as the agent hook's rotation does.
       const reread = await fetchJudgeModel(getToken);
-      if (reread.kind === "model") setResult(() => reread);
+      if (reread.kind === "model") showSetting(reread.body);
     }
     changeCall.current = false;
     setChanging(null);
     if (result.kind === "set") {
-      const body = result.body;
-      cleared.current = what === "clear";
-      setResult(() => ({ kind: "model", body }));
+      showSetting(result.body);
       return;
     }
     if (result.kind === "forbidden") refreshMe();
@@ -141,6 +149,7 @@ function JudgeModelSetting({
           <p className="muted">Set {dayAndTimeWords(own.set_at)}</p>
           <div className="judge-model-actions">
             <button
+              ref={openRouterButton}
               type="button"
               className="secondary"
               disabled={changing === "save"}
