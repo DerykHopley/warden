@@ -633,7 +633,10 @@ export function DetailCard(props: {
                       type="button"
                       className="primary"
                       data-opener={`approve:${proposal.id}`}
-                      disabled={running !== null}
+                      // Busy is `aria-disabled`, not `disabled`, so focus stays on it (a browser drops it from a
+                      // disabled button to <body>, #585), and `run` sends nothing more; another call's wait disables.
+                      disabled={running !== null && running !== `approve:${proposal.id}`}
+                      aria-disabled={running === `approve:${proposal.id}` ? "true" : undefined}
                       aria-busy={running === `approve:${proposal.id}` ? "true" : undefined}
                       // As OpenerButton does (#640): a click with detail 2 or more is the rest of a double click
                       // whose first click approved already (#643).

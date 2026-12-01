@@ -588,7 +588,9 @@ button[aria-busy="true"],
 
 /* The Product form: Add's above the list, Edit's in its Product's place. Each framework row lays its five controls
    side by side from a 640px column and stacks them below it; nothing scrolls sideways. */
-/* The form's controls sit in one fieldset, disabled while a save runs; it draws nothing of its own. */
+/* The form's fields sit in one fieldset, disabled while a save runs; it draws nothing of its own. Its refusal line and
+   Save and Cancel follow it, outside it, so a busy Save keeps focus (#585), spaced as the fields are. */
+.product-form,
 .product-form-fields {
   display: flex;
   flex-direction: column;

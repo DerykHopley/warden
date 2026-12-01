@@ -87,8 +87,11 @@ function HookSettings({
    */
   const [held, setHeld] = useState<{ token: string; issuedAt: string } | null>(null);
   const [issuing, setIssuing] = useState(false);
-  // Set at the click itself, before React renders the disabled button: one POST per click.
+  // Set at the click itself, before React renders the busy button: one POST per click. A busy control is
+  // `aria-disabled`, not `disabled`, so focus stays on it (a browser drops it from a disabled one to <body>, #585), and
+  // these refs stop its second press; a control waiting on the other's call is disabled.
   const issueCall = useRef(false);
+  const tierCall = useRef(false);
   const [issueRefusal, setIssueRefusal] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
   /** The tier a PUT under way is setting: the picker shows it until the answer. */
@@ -139,6 +142,8 @@ function HookSettings({
   async function issue() {
     if (issueCall.current) return;
     issueCall.current = true;
+    // "Rotate again" goes with the confirm: focus moves to Rotate, busy, rather than fall to <body> (#585).
+    if (confirming) setFocusNext("rotate");
     setConfirming(false);
     setIssuing(true);
     setIssueRefusal(null);
@@ -169,9 +174,12 @@ function HookSettings({
   }
 
   async function changeTier(tier: PrivacyTier) {
+    if (tierCall.current) return;
+    tierCall.current = true;
     setPendingTier(tier);
     setTierRefusal(null);
     const result = await setPrivacyTier(getToken, me.team, tier);
+    tierCall.current = false;
     setPendingTier(null);
     if (result.kind === "set") {
       updateSettings(() => result.settings);
@@ -214,8 +222,8 @@ function HookSettings({
   const previousUntil = settings.previous_valid_until;
   // The confirm shows, and keeps Rotate disabled, only while an older token still works.
   const confirmOpen = confirming && previousUntil !== null;
-  // A rotation and a tier change each answer with a block: one at a time, so the block matches the picker.
-  const changing = issuing || pendingTier !== null;
+  // A rotation and a tier change each answer with a block: one at a time, so the block matches the picker. The running
+  // one is busy (`aria-disabled`, its second press stopped), the other disabled.
 
   /** The last copy's line, while what `what` copies is still the text it copied. */
   const copyLine = (what: CopyWhat, text: string) =>
@@ -263,9 +271,11 @@ function HookSettings({
           ref={rotateButton}
           type="button"
           className={settings.token === null ? "primary" : "secondary"}
-          disabled={changing || confirmOpen}
+          disabled={pendingTier !== null || confirmOpen}
+          aria-disabled={issuing ? "true" : undefined}
           aria-busy={issuing}
           onClick={() => {
+            if (issuing) return;
             if (previousUntil !== null && settings.token !== null) {
               setConfirming(true);
               setFocusNext("cancel");
@@ -323,7 +333,8 @@ function HookSettings({
           className="role-picker"
           value={pendingTier ?? settings.privacy_tier}
           // Still while the confirm is open too, so its words and Rotate's state can't change under it.
-          disabled={changing || confirmOpen}
+          disabled={issuing || confirmOpen}
+          aria-disabled={pendingTier !== null ? "true" : undefined}
           aria-busy={pendingTier !== null}
           // The three lines, not the list: a browser reads a described list by its label, not its lines (#436).
           aria-describedby={PrivacyTier.options.map(tierLineId).join(" ")}

@@ -713,7 +713,7 @@ describe("ProductsPage's Product form", () => {
       first.resolve(json(201, DOCS_BOT));
       await new Promise((resolve) => setTimeout(resolve, 50));
     });
-    expect(save).toBeDisabled();
+    expect(save).toHaveAttribute("aria-disabled", "true");
     expect(save).toHaveAttribute("aria-busy", "true");
     expect(form().getByRole("button", { name: "Cancel" })).toBeDisabled();
     expect(screen.queryByRole("heading", { level: 2, name: "Docs bot" })).not.toBeInTheDocument();
@@ -1056,19 +1056,26 @@ describe("ProductsPage's Product form", () => {
     );
   });
 
-  it("Save is busy and every control disabled while its call runs, and a second click sends nothing", async () => {
+  // #585: Save's busy is aria-disabled, not disabled, so focus stays on it (a real browser drops it from a disabled
+  // button to <body>; jsdom doesn't); the form's other controls wait, disabled.
+  it("Save is busy (aria-disabled) and keeps focus, every other control disabled while its call runs, and a second Enter or click sends nothing", async () => {
     const answer = deferred<Response>();
     const saveProduct = vi.fn(() => answer.promise);
     await openEdit({ saveProduct });
     const save = form().getByRole("button", { name: "Save" });
-    await userEvent.click(save);
+    act(() => save.focus());
+    await userEvent.keyboard("{Enter}");
 
     await vi.waitFor(() => expect(saveProduct).toHaveBeenCalled());
-    expect(save).toBeDisabled();
+    expect(save).toHaveAttribute("aria-disabled", "true");
+    expect(save).toBeEnabled();
     expect(save).toHaveAttribute("aria-busy", "true");
+    expect(save).toHaveFocus();
     expect(form().getByRole("textbox", { name: "Name" })).toBeDisabled();
     expect(form().getByRole("combobox", { name: "Usage, Langflow" })).toBeDisabled();
     expect(form().getByRole("button", { name: "Remove Repo URL 1" })).toBeDisabled();
+    expect(form().getByRole("button", { name: "Cancel" })).toBeDisabled();
+    await userEvent.keyboard("{Enter}");
     await userEvent.click(save);
     // A submit that gets past the disabled button (Enter in a field, say) still sends nothing.
     act(() => screen.getByRole<HTMLFormElement>("form").requestSubmit());
@@ -1097,6 +1104,35 @@ describe("ProductsPage's Product form", () => {
     expect(product("Chat assistant").getByRole("button", { name: /^Edit/ })).toBeEnabled();
     expect(screen.queryByText("Couldn't load the frameworks.")).not.toBeInTheDocument();
     expect(dependencyRows("Chat assistant")[0]).toBe("Langflow 1.4.0 Self-hosted internet-facing");
+  });
+
+  // #585: busy is aria-disabled, not disabled, so focus stays on Retry (a real browser drops it from a disabled button
+  // to <body>; jsdom doesn't).
+  it("the frameworks' Retry is busy (aria-disabled) and keeps focus while it asks, and a second press asks nothing more", async () => {
+    const again = deferred<Response>();
+    const answers = [() => json(500, { error: "Something went wrong" }), () => again.promise];
+    renderProducts("admin", { frameworks: () => answers.shift()!() });
+    await screen.findByText("Couldn't load the frameworks.");
+    const retry = screen.getByRole("button", { name: "Retry" });
+    const asks = () => callsTo("/api/patch/frameworks");
+    expect(asks()).toHaveLength(1);
+
+    act(() => retry.focus());
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() => expect(asks()).toHaveLength(2));
+    expect(retry).toHaveAttribute("aria-busy", "true");
+    expect(retry).toHaveAttribute("aria-disabled", "true");
+    expect(retry).toBeEnabled();
+    expect(retry).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await userEvent.click(retry);
+    expect(asks()).toHaveLength(2);
+
+    again.resolve(json(200, { frameworks: FRAMEWORKS }));
+    await vi.waitFor(() =>
+      expect(screen.getByRole("button", { name: "Add a Product" })).toBeEnabled(),
+    );
+    expect(asks()).toHaveLength(2);
   });
 });
 
@@ -1167,16 +1203,22 @@ describe("ProductsPage's delete confirm", () => {
     expect(screen.queryByRole("heading", { level: 2, name: "Chat assistant" })).toBeNull();
   });
 
-  it("while the delete runs, its Delete is busy, both buttons are disabled, Esc does nothing, and a second press sends nothing", async () => {
+  // #585: Delete's busy is aria-disabled, not disabled, so focus stays on it (a real browser drops it from a disabled
+  // button to <body>; jsdom doesn't).
+  it("while the delete runs, its Delete is busy (aria-disabled) and keeps focus, Cancel is disabled, Esc does nothing, and a second press sends nothing", async () => {
     const answer = deferred<Response>();
     await openConfirm({ deleteProduct: () => answer.promise });
     const remove = confirm().getByRole("button", { name: "Delete" });
-    await userEvent.click(remove);
+    act(() => remove.focus());
+    await userEvent.keyboard("{Enter}");
 
     await vi.waitFor(() => expect(deletes()).toHaveLength(1));
-    expect(remove).toBeDisabled();
+    expect(remove).toHaveAttribute("aria-disabled", "true");
+    expect(remove).toBeEnabled();
     expect(remove).toHaveAttribute("aria-busy", "true");
+    expect(remove).toHaveFocus();
     expect(confirm().getByRole("button", { name: "Cancel" })).toBeDisabled();
+    await userEvent.keyboard("{Enter}");
     await userEvent.click(remove);
     act(() => {
       remove.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
@@ -1270,8 +1312,8 @@ describe("ProductsPage's delete confirm", () => {
     await openConfirm({ deleteProduct: () => answer.promise });
     const remove = confirm().getByRole("button", { name: "Delete" });
     await userEvent.click(remove);
-    await vi.waitFor(() => expect(remove).toBeDisabled());
-    // A browser takes focus off a button that turns disabled; jsdom leaves it there, so the test does what a browser does.
+    await vi.waitFor(() => expect(remove).toHaveAttribute("aria-disabled", "true"));
+    // Focus moved off it while it ran (the person tabbed away, say): the refusal still puts it back on Delete.
     act(() => remove.blur());
     answer.resolve(refusesWith(409, "Your Team's Admin must open Warden first")());
 
@@ -1413,7 +1455,7 @@ describe("ProductsPage's delete confirm", () => {
       first.resolve(noContent());
       await new Promise((resolve) => setTimeout(resolve, 50));
     });
-    expect(remove).toBeDisabled();
+    expect(remove).toHaveAttribute("aria-disabled", "true");
     expect(remove).toHaveAttribute("aria-busy", "true");
     expect(bluebirdConfirm.getByRole("button", { name: "Cancel" })).toBeDisabled();
   });

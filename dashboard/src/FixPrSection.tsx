@@ -75,12 +75,15 @@ export function FixPrSection(props: {
   });
 
   const retry = () => {
-    if (result === "loading") return;
+    if (result === "loading" || retriedOn === result) return;
     setRetriedOn(result);
     refresh();
   };
 
-  /** One POST at a time: the button is busy while it runs, and a second press sends nothing. */
+  /**
+   * One POST at a time: the button is busy while it runs, and a second press sends nothing. Busy is `aria-disabled`, not
+   * `disabled`, so focus stays on it (a browser drops it from a disabled button to <body>, #585); Retry's too.
+   */
   async function open() {
     if (openingNow.current) return;
     openingNow.current = true;
@@ -162,7 +165,7 @@ export function FixPrSection(props: {
               <button
                 type="button"
                 className="secondary"
-                disabled={opening}
+                aria-disabled={opening ? "true" : undefined}
                 aria-busy={opening ? "true" : undefined}
                 onClick={() => void open()}
               >
@@ -190,7 +193,7 @@ export function FixPrSection(props: {
             type="button"
             className="secondary"
             onClick={retry}
-            disabled={retriedOn === result}
+            aria-disabled={retriedOn === result ? "true" : undefined}
             aria-busy={retriedOn === result}
             aria-label="Retry the Fix PR"
           >
