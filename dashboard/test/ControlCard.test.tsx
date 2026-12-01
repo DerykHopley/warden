@@ -612,6 +612,21 @@ describe("the review form (story 4)", () => {
     expect(callsTo(PATH)).toHaveLength(1);
   });
 
+  it("a 201 leaves focus where the person moved it outside the card while the review was sending (#590)", async () => {
+    const late = deferred<Response>();
+    const { card, submit } = await openForm("Confirm", { review: () => late.promise });
+    await userEvent.click(submit());
+    await vi.waitFor(() => expect(callsTo(REVIEWS)).toHaveLength(1));
+    // The panel's chat input, outside the card.
+    render(<input aria-label="Ask Warden" />);
+    const chat = screen.getByRole("textbox", { name: "Ask Warden" });
+    await userEvent.click(chat);
+    late.resolve(confirmed());
+
+    expect(await card.findByRole("status")).toHaveTextContent("Confirmed.");
+    expect(chat).toHaveFocus();
+  });
+
   it("an override's Done line names the picked Verdict: Overridden to Not applicable.", async () => {
     const overridden = () =>
       json(
