@@ -28,7 +28,7 @@ jobs:
   checks:
     # The fast lane's own workflow, so its checks live in one file: eslint, prettier, tsc, the vitest suites (the
     # server's against Postgres 17 with pgvector), the design lint, the script tests, Chromium's browser tests and the
-    # image build.
+    # image build, as its parallel jobs (#665).
     name: Fast lane's checks
     uses: ./.github/workflows/fast-lane.yml
 
