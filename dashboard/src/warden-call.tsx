@@ -1,6 +1,8 @@
-// A page's call to Warden's server, kept as React state, and the notice for the answers every call shares.
-import { useCallback, useEffect, useState } from "react";
+// A page's call to Warden's server, kept as React state, a card's Retry for it, and the notice for the answers every
+// call shares.
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { CHOOSE_A_TEAM, INVITE_ONLY, TEAM_NOT_OPENED, tryAgainIn } from "./api.ts";
+import { focusIsFree } from "./decision-form.tsx";
 
 export type WardenCall<T> = {
   result: T | "loading";
@@ -44,6 +46,42 @@ export function useWardenCall<T extends { kind: string }>(
     refresh();
   }, [refresh]);
   return { result, setResult, refresh, retry };
+}
+
+/**
+ * A card's Retry for a `useWardenCall`: it keeps the refusal on screen while it asks again, busy until a new answer
+ * replaces it. Busy is `aria-disabled`, not `disabled`, so focus stays on the button (a browser drops it from a
+ * disabled button to <body>, #695), and a second press asks nothing more. Once a pressed Retry is answered, focus that
+ * would sit on <body> (an answer took Retry's place) goes to Retry when it shows again, else to `fallbackRef`, the
+ * card's heading. Focus the person moved elsewhere stays there, and a new `call`'s answer (a new focus or Team) moves
+ * none.
+ */
+export function useRetryFocus<T extends { kind: string }>(
+  call: unknown,
+  result: T | "loading",
+  refresh: () => void,
+) {
+  const [retriedOn, setRetriedOn] = useState<T | null>(null);
+  const retryBusy = retriedOn !== null && retriedOn === result;
+  // The ask a pressed Retry is waiting on.
+  const retriedFor = useRef<unknown>(null);
+  const retryRef = useRef<HTMLButtonElement>(null);
+  const fallbackRef = useRef<HTMLHeadingElement>(null);
+  const retry = () => {
+    if (result === "loading" || retryBusy) return;
+    setRetriedOn(result);
+    retriedFor.current = call;
+    refresh();
+  };
+  // A layout effect, so focus moves in the commit that removes Retry, with no moment on <body> between.
+  useLayoutEffect(() => {
+    if (result === "loading" || retryBusy) return;
+    const pressed = retriedFor.current === call;
+    retriedFor.current = null;
+    if (!pressed || result.kind === "session-ended" || !focusIsFree(null)) return;
+    (retryRef.current ?? fallbackRef.current)?.focus();
+  }, [result, retryBusy, call]);
+  return { retry, retryBusy, retryRef, fallbackRef };
 }
 
 /**

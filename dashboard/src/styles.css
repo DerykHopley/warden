@@ -197,6 +197,7 @@ h1[data-focus]:focus-visible,
 .detail-proposals h4:focus-visible,
 .detail-title:focus-visible,
 .card-line:focus-visible,
+.judge-model-default:focus-visible,
 .next-steps a:focus-visible,
 .first-day h2:focus-visible,
 .notice:focus-visible {
@@ -213,13 +214,18 @@ h1[data-focus]:focus-visible,
   outline-offset: 2px;
 }
 
+/* Disabled, and waiting: aria-disabled without aria-busy (Setup's Scan now while a Scan is under way, #695) keeps
+   focus but does nothing, so it looks disabled too. */
 button:disabled,
-.role-picker:disabled {
+.role-picker:disabled,
+button[aria-disabled="true"],
+.role-picker[aria-disabled="true"] {
   cursor: not-allowed;
   opacity: 0.5;
 }
 
-/* Busy: the action is running; the control stays readable and says so with aria-busy. */
+/* Busy: the action is running; the control stays readable and says so with aria-busy. After the disabled rule, at
+   the same weight, so a busy control (aria-disabled and aria-busy) looks busy. */
 button[aria-busy="true"],
 .role-picker[aria-busy="true"] {
   cursor: progress;
