@@ -161,10 +161,30 @@ function sayShared(
   }
 }
 
+/**
+ * The Team's people from Warden, and their names from Clerk. Each read of the people again (`refresh` or `retry`)
+ * reads their names again too, so someone who joined since shows by name (#648).
+ */
+function usePeopleWithNames(
+  getToken: PageProps["getToken"],
+  team: PageProps["me"]["team"],
+  onSessionEnded: () => void,
+) {
+  const names = useClerkUsers();
+  const listMembers = useCallback(() => fetchMembersInTeam(getToken, team), [getToken, team]);
+  const call = useWardenCall<MembersResult>(listMembers, onSessionEnded);
+  const withNames = (read: () => void) => () => {
+    names.readAgain();
+    read();
+  };
+  return {
+    clerkUsers: names.byId,
+    list: { ...call, refresh: withNames(call.refresh), retry: withNames(call.retry) },
+  };
+}
+
 export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProps) {
-  const clerkUsers = useClerkUsers();
-  const listMembers = useCallback(() => fetchMembersInTeam(getToken, me.team), [getToken, me.team]);
-  const list = useWardenCall<MembersResult>(listMembers, onSessionEnded);
+  const { clerkUsers, list } = usePeopleWithNames(getToken, me.team, onSessionEnded);
   const [kept, setKept] = useState<MembersAnswer | null>(null);
   const [rows, setRows] = useState<Record<string, RowState>>({});
   const [notice, setNotice] = useState<string | null>(null);

@@ -1,6 +1,7 @@
 // How the dashboard names a person: one rule for People and for who asked for a Proposal. Names live in Clerk, not
 // Warden.
 import { useOrganization } from "@clerk/react";
+import { useEffect } from "react";
 
 /** A person as Clerk's Organization memberships list them; `identifier` is their email, when they have one. */
 export type ClerkUser = {
@@ -17,17 +18,36 @@ export type SignedInUser = {
   primaryEmailAddress: { emailAddress: string } | null;
 };
 
-// A Team past this many people shows the rest by email or user id.
-const MEMBERSHIPS_PAGE = { pageSize: 100 };
+// Clerk's memberships 100 to a page, with every page read in `data` (#648).
+const MEMBERSHIPS = { pageSize: 100, infinite: true } as const;
 
-/** The active Organization's people as Clerk lists them, by user id. */
-export function useClerkUsers(): Map<string, ClerkUser> {
-  const { memberships } = useOrganization({ memberships: MEMBERSHIPS_PAGE });
-  return new Map(
-    (memberships?.data ?? []).flatMap((m) =>
-      m.publicUserData?.userId ? [[m.publicUserData.userId, m.publicUserData] as const] : [],
+export type ClerkUsers = {
+  /** The active Organization's people as Clerk lists them, by user id. */
+  byId: Map<string, ClerkUser>;
+  /** Read every page of the memberships again, so someone who joined since shows by name. */
+  readAgain: () => void;
+};
+
+/**
+ * The active Organization's people as Clerk lists them, every page of them: the next page is asked for while Clerk
+ * says there is one. After a page fails no more are: the people read so far keep their names, the rest show by email
+ * or user id, and a read again tries once more.
+ */
+export function useClerkUsers(): ClerkUsers {
+  const { memberships } = useOrganization({ memberships: MEMBERSHIPS });
+  const askNext =
+    memberships?.hasNextPage && !memberships.isFetching && !memberships.isError
+      ? memberships.fetchNext
+      : undefined;
+  useEffect(() => askNext?.(), [askNext]);
+  return {
+    byId: new Map(
+      (memberships?.data ?? []).flatMap((m) =>
+        m.publicUserData?.userId ? [[m.publicUserData.userId, m.publicUserData] as const] : [],
+      ),
     ),
-  );
+    readAgain: () => void memberships?.revalidate?.(),
+  };
 }
 
 /** Their name in Clerk, else their email, else (no Clerk membership found) their user id. */

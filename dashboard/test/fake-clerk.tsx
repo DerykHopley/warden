@@ -1,6 +1,6 @@
 // A stand-in for @clerk/react's hooks and components, so the dashboard's tests drive sign-in, the active
 // Organization and its memberships without Clerk. A test file mocks the package with this module and changes `clerk`.
-import type { ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { vi } from "vitest";
 
 type Membership = {
@@ -35,7 +35,12 @@ export const clerk = {
   user: null as SignedInUser | null,
   /** Each Organization's name, by id; the active one is `auth.orgId`. */
   orgNames: {} as Record<string, string>,
+  /** The active Organization's memberships as Clerk holds them; a page reads them as they are when it's asked for. */
   memberships: [] as Membership[],
+  /** The memberships pages (from 1) whose read fails. */
+  failingMembershipPages: new Set<number>(),
+  /** Each memberships page read, by number, in the order asked. */
+  membershipPagesAsked: [] as number[],
   /** The props each OrganizationSwitcher was last given. */
   switcherProps: [] as Record<string, unknown>[],
   /** The props each SignIn was given. */
@@ -53,6 +58,8 @@ export function resetClerk() {
   clerk.user = null;
   clerk.orgNames = {};
   clerk.memberships = [];
+  clerk.failingMembershipPages = new Set();
+  clerk.membershipPagesAsked = [];
   clerk.switcherProps = [];
   clerk.signInProps = [];
 }
@@ -65,14 +72,74 @@ export const useUser = () => ({
   user: clerk.user,
 });
 
-export const useOrganization = () => {
+/** How `useClerkUsers` asks for the memberships: every page read, in `data`. */
+type MembershipsConfig = { pageSize: number; infinite: true };
+
+export const useOrganization = (params?: { memberships?: MembershipsConfig }) => {
   const id = clerk.auth.orgId;
   return {
     isLoaded: true,
     organization: id === null ? null : { id, name: clerk.orgNames[id] ?? id },
-    memberships: { data: clerk.memberships },
+    memberships: useMemberships(params?.memberships),
   };
 };
+
+/**
+ * Clerk's infinite memberships as `useOrganization` gives them, every page read in `data`: the first page is read at once (Clerk's own read is
+ * already in when the page's first answer lands), `fetchNext` reads the next one later, and `revalidate` reads every
+ * page read so far again. A page holds the memberships as they were when it was read, so someone added since shows
+ * only after a read again. A failed read keeps the pages read before it. Not asked for, it reads none.
+ */
+function useMemberships(config: MembershipsConfig | undefined) {
+  const pageSize = config?.pageSize ?? 0;
+  const readPage = (page: number) => {
+    clerk.membershipPagesAsked.push(page);
+    if (clerk.failingMembershipPages.has(page)) throw new Error(`page ${page} failed`);
+    return clerk.memberships.slice((page - 1) * pageSize, page * pageSize);
+  };
+  const [state, setState] = useState<{ pages: Membership[][]; total: number; failed: boolean }>(
+    () => {
+      if (config === undefined) return { pages: [], total: 0, failed: false };
+      try {
+        return { pages: [readPage(1)], total: clerk.memberships.length, failed: false };
+      } catch {
+        return { pages: [], total: 0, failed: true };
+      }
+    },
+  );
+  const [fetching, setFetching] = useState(false);
+  // A read under way, for a second ask before the page renders again.
+  const reading = useRef(false);
+
+  /** Reads pages `from`..`to` later, as Clerk's calls answer later, after the pages in `keep`. */
+  const read = (from: number, to: number, keep: Membership[][]) => {
+    reading.current = true;
+    setFetching(true);
+    void Promise.resolve().then(() => {
+      try {
+        const pages = [...keep];
+        for (let page = from; page <= to; page++) pages.push(readPage(page));
+        setState({ pages, total: clerk.memberships.length, failed: false });
+      } catch {
+        setState((old) => ({ ...old, failed: true }));
+      }
+      reading.current = false;
+      setFetching(false);
+    });
+  };
+
+  return {
+    data: state.pages.flat(),
+    isFetching: fetching,
+    isError: state.failed,
+    hasNextPage: state.pages.length * pageSize < state.total,
+    fetchNext: () => {
+      // As Clerk's: a page already being read isn't asked for again.
+      if (!reading.current) read(state.pages.length + 1, state.pages.length + 1, state.pages);
+    },
+    revalidate: async () => read(1, Math.max(state.pages.length, 1), []),
+  };
+}
 
 export const SignIn = (props: Record<string, unknown>) => {
   clerk.signInProps.push(props);
