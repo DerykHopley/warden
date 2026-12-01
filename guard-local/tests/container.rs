@@ -8,7 +8,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
+use guard_local::lock::{ANOTHER_RUN, TEST_HOLD_VAR};
 use guard_local::paths::{Paths, ROOT_VAR, SYSTEMD_UNIT as UNIT};
+use guard_local::service::NOT_SET_UP_EXIT;
 
 /// The sandbox root the image lays out like a home, whose `.config` is the test user's manager's XDG_CONFIG_HOME.
 const ROOT: &str = "/var/tmp/guard-local-root";
@@ -243,6 +245,8 @@ fn a_second_install_with_another_url_leaves_one_running_unit_with_the_new_url() 
 #[ignore = "container-only: guard-local/scripts/container-test.sh"]
 fn two_installs_started_together_never_both_say_they_run_for_different_urls() {
     // Before #684 both said "running for <its URL>" five times out of five; once from nothing, then over an install.
+    // Whichever takes the lock holds it a while longer (a debug build's test hold), so the two surely overlap:
+    // two installs that didn't would both rightly succeed.
     reset();
     for attempt in 0..5 {
         let urls = ["http://warden-a.test", "http://warden-b.test"];
@@ -252,6 +256,7 @@ fn two_installs_started_together_never_both_say_they_run_for_different_urls() {
                 Command::new(binary())
                     .args(["service", "install", "--warden-url", url])
                     .env(ROOT_VAR, ROOT)
+                    .env(TEST_HOLD_VAR, "1500")
                     .stdout(Stdio::piped())
                     .stderr(Stdio::piped())
                     .spawn()
@@ -275,10 +280,7 @@ fn two_installs_started_together_never_both_say_they_run_for_different_urls() {
         let stdout = text(&outs[winner].stdout);
         assert!(stdout.contains(urls[winner]), "attempt {attempt}: {stdout}");
         let stderr = text(&outs[loser].stderr);
-        assert!(
-            stderr.contains("another Guard Local install or uninstall is running"),
-            "attempt {attempt}: {stderr}"
-        );
+        assert!(stderr.contains(ANOTHER_RUN), "attempt {attempt}: {stderr}");
 
         running_pid();
         let status = text(&guard_local(&["status"]).stdout);
@@ -295,7 +297,7 @@ fn two_installs_started_together_never_both_say_they_run_for_different_urls() {
 
 #[test]
 #[ignore = "container-only: guard-local/scripts/container-test.sh"]
-fn run_with_a_config_it_cannot_read_is_not_restarted_and_not_failed() {
+fn run_with_a_config_without_a_warden_url_is_not_restarted_and_not_failed() {
     reset();
     install("http://warden.test");
     running_pid();
@@ -303,11 +305,15 @@ fn run_with_a_config_it_cannot_read_is_not_restarted_and_not_failed() {
     let restart = systemctl(&["restart", UNIT]);
     assert!(restart.status.success(), "{}", text(&restart.stderr));
 
-    wait_until("run stops on the config it can't read", || {
+    wait_until("run stops on the invalid config", || {
         matches!(property("ActiveState").as_str(), "inactive" | "failed")
     });
     let after = show("NRestarts,ActiveState,ExecMainStatus");
-    assert_eq!(after["ExecMainStatus"], "2", "{after:?}");
+    assert_eq!(
+        after["ExecMainStatus"],
+        NOT_SET_UP_EXIT.to_string(),
+        "{after:?}"
+    );
     assert_eq!(after["NRestarts"], "0", "systemd restarted it: {after:?}");
     assert_ne!(after["ActiveState"], "failed", "{after:?}");
     reset();

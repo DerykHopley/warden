@@ -5,7 +5,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use crate::config::{self, Config};
-use crate::lock::InstallLock;
+use crate::lock::{InstallLock, LockError};
 use crate::origin::parse_origin;
 use crate::paths::Paths;
 use crate::service::{ServiceManager, ServiceState};
@@ -67,7 +67,7 @@ pub fn install(
     }
     let warden_url = parse_origin(warden_url).map_err(|error| Failure::new(error.to_string()))?;
     manager.probe(paths).map_err(Failure::new)?;
-    let mut lock = InstallLock::take(paths).map_err(Failure::new)?;
+    let mut lock = InstallLock::take(paths).map_err(|error| Failure::new(error.to_string()))?;
 
     let config = Config { warden_url };
     let unit = manager.unit_path(paths);
@@ -173,19 +173,27 @@ impl Before {
 
 /// Holding the install lock (or refusing while another install or uninstall holds it), stops and disables the
 /// service, then removes the unit, the config and the state. The binary stays. When the manager doesn't answer, it
-/// still removes the files, and says the service may still be running.
+/// still removes the files, and says the service may still be running. A lock it can't take at all (a state
+/// folder it can't make, no `flock`) doesn't stop it: removing Guard Local matters more than the lock.
 pub fn uninstall(
     paths: &Paths,
     manager: &dyn ServiceManager,
     out: &mut dyn Write,
 ) -> Result<(), Failure> {
-    let lock = InstallLock::take(paths).map_err(Failure::new)?;
+    let lock = match InstallLock::take(paths) {
+        Ok(lock) => Some(lock),
+        Err(LockError::AnotherRun) => return Err(Failure::new(LockError::AnotherRun.to_string())),
+        Err(LockError::Failed(_)) => None,
+    };
     let unit = manager.unit_path(paths);
     let leftovers = [unit.clone(), paths.config_dir()];
     let state = manager.state(paths);
     let known_to_manager = matches!(state, Ok(ServiceState::Running | ServiceState::Stopped));
     // A state folder only the lock made isn't a leftover; the lock takes it away again.
-    let state_left = !lock.made(&paths.state_dir());
+    let state_left = match &lock {
+        Some(lock) => !lock.made(&paths.state_dir()),
+        None => paths.state_dir().exists(),
+    };
     if !known_to_manager && !state_left && !leftovers.iter().any(|path| path.exists()) {
         let _ = writeln!(out, "Guard Local isn't installed here: nothing to remove.");
         return Ok(());
@@ -229,18 +237,19 @@ fn remove_dir(path: &Path) -> Result<(), Failure> {
 }
 
 /// Prints the version, the Warden URL, the service's state and whether it's linked; `true` when it's running.
-/// A manager that doesn't answer makes the service `unknown`, with why.
+/// A manager that doesn't answer makes the service `unknown`, with why; a config it can't load makes Warden `not
+/// set up`, with why.
 pub fn status(
     paths: &Paths,
     manager: &dyn ServiceManager,
     out: &mut dyn Write,
 ) -> Result<bool, Failure> {
-    let config = config::load(paths).map_err(|error| Failure::new(error.to_string()))?;
+    let warden = match config::load(paths) {
+        Ok(Some(config)) => config.warden_url.to_string(),
+        Ok(None) => NOT_SET_UP.to_owned(),
+        Err(error) => format!("not set up ({error})"),
+    };
     let state = manager.state(paths);
-    let warden = config.map_or_else(
-        || NOT_SET_UP.to_owned(),
-        |config| config.warden_url.to_string(),
-    );
     let service = match &state {
         Ok(state) => state.to_string(),
         Err(error) => format!("unknown ({error})"),
@@ -256,10 +265,10 @@ pub fn status(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lock::ANOTHER_RUN;
     use crate::service::fake::FakeManager;
 
     const EXE: &str = "/opt/guard-local/guard-local";
-    const ANOTHER_RUN: &str = "another Guard Local install or uninstall is running";
 
     struct Sandbox {
         _dir: tempfile::TempDir,
@@ -453,6 +462,25 @@ mod tests {
     }
 
     #[test]
+    fn status_with_an_invalid_config_says_not_set_up_why_and_still_shows_the_service() {
+        let sandbox = sandbox();
+        let manager = FakeManager::new();
+        install_with(&sandbox, &manager, "http://warden.test", false)
+            .0
+            .unwrap();
+        std::fs::write(sandbox.paths.config_file(), "{}").unwrap();
+        let (running, out) = status_of(&sandbox, &manager);
+        assert!(running);
+        let error = config::load(&sandbox.paths).unwrap_err();
+        assert_eq!(
+            out,
+            format!(
+                "guard-local {VERSION}\nwarden: not set up ({error})\nservice: running\nlinked: no\n"
+            )
+        );
+    }
+
+    #[test]
     fn status_when_running_prints_the_url_and_is_true() {
         let sandbox = sandbox();
         let manager = FakeManager::new();
@@ -598,18 +626,39 @@ mod tests {
     }
 
     #[test]
-    fn install_then_uninstall_take_the_lock_one_after_the_other_and_leave_no_lock_file() {
+    fn an_install_after_an_uninstall_after_an_install_succeeds() {
         let sandbox = sandbox();
         let manager = FakeManager::new();
         install_with(&sandbox, &manager, "http://warden.test", false)
             .0
             .unwrap();
-        assert!(!sandbox.paths.lock_file().exists());
         uninstall(&sandbox.paths, &manager, &mut Vec::new()).unwrap();
         install_with(&sandbox, &manager, "http://warden.test", false)
             .0
             .unwrap();
-        assert!(!sandbox.paths.lock_file().exists());
+    }
+
+    #[test]
+    fn uninstall_that_cannot_take_the_lock_still_removes_everything() {
+        // Not another run holding it: a lock it can't take at all (here a folder where the lock file goes).
+        let sandbox = sandbox();
+        let manager = FakeManager::new();
+        install_with(&sandbox, &manager, "http://warden.test", false)
+            .0
+            .unwrap();
+        std::fs::create_dir(sandbox.paths.lock_file()).unwrap();
+        uninstall(&sandbox.paths, &manager, &mut Vec::new()).unwrap();
+        assert_eq!(manager.calls()[2..], ["deactivate", "forget"]);
+        assert_eq!(
+            entries(&sandbox.paths),
+            [
+                ".config",
+                ".config/systemd",
+                ".config/systemd/user",
+                ".local",
+                ".local/state"
+            ]
+        );
     }
 
     #[test]

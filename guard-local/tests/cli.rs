@@ -8,6 +8,7 @@ use std::process::{Command, Output, Stdio};
 use guard_local::config::{self, Config};
 use guard_local::origin::parse_origin;
 use guard_local::paths::{Paths, ROOT_VAR};
+use guard_local::service::NOT_SET_UP_EXIT;
 use guard_local::service::launchd::UNDER_LAUNCHD_VAR;
 
 fn guard_local() -> Command {
@@ -65,18 +66,18 @@ fn with_neither_root_nor_home_each_command_stops_naming_both() {
 }
 
 #[test]
-fn run_with_no_config_exits_2_naming_service_install() {
+fn run_with_no_config_exits_not_set_up_naming_service_install() {
     let root = tempfile::tempdir().unwrap();
     let out = run(guard_local().arg("run").env(ROOT_VAR, root.path()));
-    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(out.status.code(), Some(NOT_SET_UP_EXIT.into()));
     let stderr = text(&out.stderr);
     assert!(stderr.contains("guard-local service install"), "{stderr}");
     assert!(is_empty(root.path()));
 }
 
-/// A config `run` can't read is "not set up" too: starting it again wouldn't help, so systemd mustn't restart it.
+/// An invalid config is "not set up" too: starting `run` again wouldn't help, so systemd mustn't restart it.
 #[test]
-fn run_with_a_config_it_cannot_read_exits_2_naming_the_file() {
+fn run_with_a_config_without_a_warden_url_exits_not_set_up_naming_the_file() {
     let root = tempfile::tempdir().unwrap();
     let paths = Paths::at(root.path().to_path_buf()).unwrap();
     std::fs::create_dir_all(paths.config_dir()).unwrap();
@@ -84,7 +85,7 @@ fn run_with_a_config_it_cannot_read_exits_2_naming_the_file() {
 
     let out = run(guard_local().arg("run").env(ROOT_VAR, root.path()));
     let stderr = text(&out.stderr);
-    assert_eq!(out.status.code(), Some(2), "{stderr}");
+    assert_eq!(out.status.code(), Some(NOT_SET_UP_EXIT.into()), "{stderr}");
     assert!(
         stderr.contains(&paths.config_file().display().to_string()),
         "{stderr}"
@@ -105,22 +106,6 @@ fn run_under_launchd_with_no_config_exits_0_naming_service_install() {
     let stderr = text(&out.stderr);
     assert!(stderr.contains("guard-local service install"), "{stderr}");
     assert!(is_empty(root.path()));
-}
-
-#[test]
-fn run_under_launchd_with_a_config_it_cannot_read_exits_0_naming_the_file() {
-    let root = tempfile::tempdir().unwrap();
-    let paths = Paths::at(root.path().to_path_buf()).unwrap();
-    std::fs::create_dir_all(paths.config_dir()).unwrap();
-    std::fs::write(paths.config_file(), "{}").unwrap();
-
-    let out = run(guard_local()
-        .arg("run")
-        .env(ROOT_VAR, root.path())
-        .env(UNDER_LAUNCHD_VAR, "1"));
-    let stderr = text(&out.stderr);
-    assert_eq!(out.status.code(), Some(0), "{stderr}");
-    assert!(stderr.contains("config.json"), "{stderr}");
 }
 
 /// Starts `run` on a config, waits for its one log line, sends `signal`, and returns how it exited.

@@ -33,6 +33,15 @@ pub fn load(paths: &Paths) -> io::Result<Option<Config>> {
     })
 }
 
+/// Whether `load`'s error means Guard Local isn't set up (a config that isn't one, or a folder where it goes), so
+/// trying again wouldn't help. Any other error (EIO, too many open files) may pass.
+pub fn means_not_set_up(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::InvalidData | io::ErrorKind::IsADirectory
+    )
+}
+
 /// Writes the config, making its folder first; replaces an older one.
 pub fn save(paths: &Paths, config: &Config) -> io::Result<()> {
     std::fs::create_dir_all(paths.config_dir())?;
@@ -65,6 +74,17 @@ mod tests {
         std::fs::write(paths.config_file(), "not json").unwrap();
         let error = load(&paths).unwrap_err();
         assert!(error.to_string().contains("config.json"), "{error}");
+        assert!(means_not_set_up(&error), "{error}");
+    }
+
+    #[test]
+    fn a_config_without_a_warden_url_is_not_set_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path().to_path_buf()).unwrap();
+        std::fs::create_dir_all(paths.config_dir()).unwrap();
+        std::fs::write(paths.config_file(), "{}").unwrap();
+        let error = load(&paths).unwrap_err();
+        assert!(means_not_set_up(&error), "{error}");
     }
 
     #[test]
@@ -75,5 +95,14 @@ mod tests {
         std::fs::create_dir_all(paths.config_file()).unwrap();
         let error = load(&paths).unwrap_err();
         assert!(error.to_string().contains("config.json"), "{error}");
+        assert!(means_not_set_up(&error), "{error}");
+    }
+
+    #[test]
+    fn an_error_that_may_pass_is_not_not_set_up() {
+        for code in [libc::EIO, libc::EMFILE] {
+            let error = io::Error::from_raw_os_error(code);
+            assert!(!means_not_set_up(&error), "{error}");
+        }
     }
 }

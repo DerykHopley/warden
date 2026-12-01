@@ -9,6 +9,10 @@ use crate::paths::Paths;
 pub mod launchd;
 pub mod systemd;
 
+/// How `run` exits when it isn't set up (no config, or an invalid one): EX_CONFIG from `sysexits.h`, which clap
+/// never uses (it exits 2 on a usage error). The systemd unit neither restarts it nor counts it a failure.
+pub const NOT_SET_UP_EXIT: u8 = 78;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ServiceState {
     Running,

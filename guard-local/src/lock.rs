@@ -6,6 +6,7 @@
 //! a run that opened the file before then may lock a file that's no longer there; `take` sees that and opens the
 //! new one.
 
+use std::fmt;
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io;
 use std::os::unix::fs::MetadataExt;
@@ -16,6 +17,24 @@ use crate::paths::Paths;
 /// What a second run says, while another holds the lock.
 pub const ANOTHER_RUN: &str = "another Guard Local install or uninstall is running: wait for it to finish, then run \
                                this again.";
+
+/// Why `take` didn't take the lock.
+#[derive(Debug, PartialEq, Eq)]
+pub enum LockError {
+    /// Another install or uninstall holds it.
+    AnotherRun,
+    /// It couldn't be taken at all (a folder or file it couldn't make, no `flock`): why, naming the path.
+    Failed(String),
+}
+
+impl fmt::Display for LockError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            LockError::AnotherRun => f.write_str(ANOTHER_RUN),
+            LockError::Failed(why) => f.write_str(why),
+        }
+    }
+}
 
 /// Held until dropped. Dropping it removes the lock file, and, unless `keep_folders` was called, the folders taking
 /// it made, so a run that ends with nothing installed leaves the root as it found it.
@@ -29,51 +48,12 @@ pub struct InstallLock {
 }
 
 impl InstallLock {
-    /// Makes the state folder if it's missing, then locks the lock file in it, or refuses with `ANOTHER_RUN`.
-    pub fn take(paths: &Paths) -> Result<InstallLock, String> {
-        let path = paths.lock_file();
-        let mut made = Vec::new();
-        // A holder that ends removes the file, and an uninstall its folder: each retry opens what's there now.
-        for _ in 0..10 {
-            let dir = paths.state_dir();
-            let missing = dir.ancestors().take_while(|path| !path.exists());
-            let missing: Vec<PathBuf> = missing.map(Path::to_path_buf).collect();
-            std::fs::create_dir_all(&dir)
-                .map_err(|error| failed("make", &dir, &error.to_string()))?;
-            made.extend(missing.into_iter().rev());
-
-            let file = match OpenOptions::new()
-                .read(true)
-                .write(true)
-                .create(true)
-                .truncate(false)
-                .open(&path)
-            {
-                Ok(file) => file,
-                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-                Err(error) => return Err(failed("open", &path, &error.to_string())),
-            };
-            match file.try_lock() {
-                Ok(()) => {}
-                Err(TryLockError::WouldBlock) => return Err(ANOTHER_RUN.to_owned()),
-                Err(TryLockError::Error(error)) => {
-                    return Err(failed("lock", &path, &error.to_string()));
-                }
-            }
-            if is_at(&file, &path) {
-                return Ok(InstallLock {
-                    file,
-                    path,
-                    made,
-                    keep_folders: false,
-                });
-            }
-        }
-        Err(failed(
-            "lock",
-            &path,
-            "it kept being removed and made again",
-        ))
+    /// Makes the state folder if it's missing, then locks the lock file in it, or refuses with `AnotherRun`. When
+    /// it can't, it takes away what it made first, so a run that stops here leaves the root as it found it.
+    pub fn take(paths: &Paths) -> Result<InstallLock, LockError> {
+        let lock = take_with(paths, File::try_lock)?;
+        hold_for_tests();
+        Ok(lock)
     }
 
     /// Whether taking the lock made `dir`: then it wasn't there before this run.
@@ -87,6 +67,109 @@ impl InstallLock {
     }
 }
 
+/// `take`, locking each file it opens with `try_lock`: the unit tests stand in a lock that fails.
+fn take_with(
+    paths: &Paths,
+    try_lock: impl Fn(&File) -> Result<(), TryLockError>,
+) -> Result<InstallLock, LockError> {
+    let path = paths.lock_file();
+    let mut made = Vec::new();
+    match lock_making(paths, &path, &mut made, try_lock) {
+        Ok(file) => Ok(InstallLock {
+            file,
+            path,
+            made,
+            keep_folders: false,
+        }),
+        Err(error) => {
+            remove_folders(&made);
+            Err(error)
+        }
+    }
+}
+
+/// Makes the state folder, noting in `made` each folder it makes, and locks the lock file in it.
+fn lock_making(
+    paths: &Paths,
+    path: &Path,
+    made: &mut Vec<PathBuf>,
+    try_lock: impl Fn(&File) -> Result<(), TryLockError>,
+) -> Result<File, LockError> {
+    // A holder that ends removes the file, and an uninstall its folder: each retry opens what's there now.
+    for _ in 0..10 {
+        let dir = paths.state_dir();
+        // Noted before they're made, so a make that fails partway is taken away too. A folder a retry makes again
+        // is noted once.
+        for folder in dir.ancestors().take_while(|folder| !folder.exists()) {
+            if !made.iter().any(|noted| noted == folder) {
+                made.push(folder.to_path_buf());
+            }
+        }
+        made.sort_by_key(|folder| folder.components().count());
+        std::fs::create_dir_all(&dir).map_err(|error| failed("make", &dir, &error.to_string()))?;
+
+        let Some((file, created)) = open(path)? else {
+            continue;
+        };
+        match try_lock(&file) {
+            Ok(()) => {}
+            Err(TryLockError::WouldBlock) => return Err(LockError::AnotherRun),
+            Err(TryLockError::Error(error)) => {
+                if created {
+                    let _ = std::fs::remove_file(path);
+                }
+                return Err(failed("lock", path, &error.to_string()));
+            }
+        }
+        if is_at(&file, path) {
+            return Ok(file);
+        }
+    }
+    Err(failed("lock", path, "it kept being removed and made again"))
+}
+
+/// Opens the lock file, making it when it's missing, and says whether this call made it. `None` when it, or its
+/// folder, went before it could be opened.
+fn open(path: &Path) -> Result<Option<(File, bool)>, LockError> {
+    for create in [true, false] {
+        let opened = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(create)
+            .open(path);
+        match opened {
+            Ok(file) => return Ok(Some((file, create))),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(failed("open", path, &error.to_string())),
+        }
+    }
+    Ok(None)
+}
+
+/// Removes each folder in `made` that's empty, innermost first. Best effort: a folder another run has since put
+/// something in stays.
+fn remove_folders(made: &[PathBuf]) {
+    for dir in made.iter().rev() {
+        let _ = std::fs::remove_dir(dir);
+    }
+}
+
+/// The container test of two installs started together (#684) sets `TEST_HOLD_VAR` to hold the lock that many
+/// milliseconds, so the second install surely starts while the first holds it. Only in debug builds: a release
+/// binary never reads it.
+pub const TEST_HOLD_VAR: &str = "GUARD_LOCAL_TEST_HOLD_LOCK_MS";
+
+fn hold_for_tests() {
+    #[cfg(debug_assertions)]
+    if let Some(millis) = std::env::var(TEST_HOLD_VAR)
+        .ok()
+        .and_then(|millis| millis.parse().ok())
+    {
+        std::thread::sleep(std::time::Duration::from_millis(millis));
+    }
+}
+
 impl Drop for InstallLock {
     fn drop(&mut self) {
         // Only while it's still this lock's file: an uninstall removes the state folder, and a run after it may
@@ -95,9 +178,7 @@ impl Drop for InstallLock {
             let _ = std::fs::remove_file(&self.path);
         }
         if !self.keep_folders {
-            for dir in self.made.iter().rev() {
-                let _ = std::fs::remove_dir(dir);
-            }
+            remove_folders(&self.made);
         }
     }
 }
@@ -110,8 +191,8 @@ fn is_at(file: &File, path: &Path) -> bool {
     }
 }
 
-fn failed(what: &str, path: &Path, error: &str) -> String {
-    format!("couldn't {what} {}: {error}", path.display())
+fn failed(what: &str, path: &Path, error: &str) -> LockError {
+    LockError::Failed(format!("couldn't {what} {}: {error}", path.display()))
 }
 
 #[cfg(test)]
@@ -132,7 +213,10 @@ mod tests {
     fn a_second_take_while_one_is_held_is_refused() {
         let (_dir, paths) = sandbox();
         let held = InstallLock::take(&paths).unwrap();
-        assert_eq!(InstallLock::take(&paths).unwrap_err(), ANOTHER_RUN);
+        assert_eq!(
+            InstallLock::take(&paths).unwrap_err(),
+            LockError::AnotherRun
+        );
         drop(held);
         InstallLock::take(&paths).unwrap();
     }
@@ -176,8 +260,70 @@ mod tests {
         let second = InstallLock::take(&paths).unwrap();
         drop(first);
         assert!(paths.lock_file().exists(), "the first removed the second's");
-        assert_eq!(InstallLock::take(&paths).unwrap_err(), ANOTHER_RUN);
+        assert_eq!(
+            InstallLock::take(&paths).unwrap_err(),
+            LockError::AnotherRun
+        );
         drop(second);
+    }
+
+    #[test]
+    fn a_lock_that_fails_takes_away_the_file_and_the_folders_it_made() {
+        // flock can fail outright, on a file system without locks (#684 review).
+        let (dir, paths) = sandbox();
+        let failure = take_with(&paths, |_| {
+            Err(TryLockError::Error(io::Error::other("no locks here")))
+        })
+        .unwrap_err();
+        assert!(
+            matches!(&failure, LockError::Failed(why) if why.contains("no locks here")),
+            "{failure:?}"
+        );
+        assert!(is_empty(dir.path()));
+    }
+
+    #[test]
+    fn a_lock_that_fails_leaves_a_state_folder_that_was_there() {
+        let (_dir, paths) = sandbox();
+        std::fs::create_dir_all(paths.state_dir()).unwrap();
+        take_with(&paths, |_| {
+            Err(TryLockError::Error(io::Error::other("no locks here")))
+        })
+        .unwrap_err();
+        assert!(paths.state_dir().is_dir());
+    }
+
+    #[test]
+    fn a_lock_file_that_keeps_being_removed_gives_up_and_takes_away_the_folders_it_made() {
+        let (dir, paths) = sandbox();
+        let lock_file = paths.lock_file();
+        let failure = take_with(&paths, |_| {
+            std::fs::remove_file(&lock_file).unwrap();
+            Ok(())
+        })
+        .unwrap_err();
+        assert!(
+            matches!(&failure, LockError::Failed(why) if why.contains("kept being removed")),
+            "{failure:?}"
+        );
+        assert!(is_empty(dir.path()));
+    }
+
+    #[test]
+    fn folders_made_again_on_a_retry_are_noted_once() {
+        // An uninstall removed the state folder between this run's open and its lock: the retry makes it again.
+        let (_dir, paths) = sandbox();
+        let local = paths.root().join(".local");
+        let removed = std::cell::Cell::new(false);
+        let lock = take_with(&paths, |file| {
+            if !removed.replace(true) {
+                std::fs::remove_dir_all(&local).unwrap();
+            }
+            file.try_lock()
+        })
+        .unwrap();
+        let state = paths.root().join(".local/state");
+        assert_eq!(lock.made, [local, state, paths.state_dir()]);
     }
 
     #[test]
