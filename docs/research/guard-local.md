@@ -77,6 +77,8 @@ Resolved versions (from `Cargo.lock`): clap 4.6.10, tokio 1.54.1, reqwest 0.13.5
 | `cargo build --release`, musl | 25.16 s | 1.14 s |
 | `cargo build --profile small` | 34.9 s gnu, 34.8 s musl | — |
 | `cargo build --profile smallest` | 30.2 s gnu, 29.0 s musl | — |
+
+The two profile rows aren't comparable: `smallest` (one codegen unit) should be the slower, so the runs most likely started from different cache states. The cache state of each run wasn't recorded. Slice 2 measures the release job's time on CI from an empty `target/`.
 | `cargo fmt --check` | 0.04 s | — |
 | `cargo clippy --all-targets -- -D warnings` | 12.26 s | 0.25 s |
 | `cargo test` (after clippy) | 14.40 s (1 test) | 0.34 s |
@@ -160,15 +162,15 @@ The macOS Keychain store (`apple-native-keyring-store`) wasn't run: **Unverified
 
   | OS | Command | Intact | Tampered |
   |---|---|---|---|
-  | Linux | `grep "  $ASSET\$" SHA256SUMS \| sha256sum -c -` | `OK`, exit 0 | `FAILED`, exit 1 |
-  | macOS | `grep "  $ASSET\$" SHA256SUMS \| shasum -a 256 -c -` | `OK`, exit 0 | `FAILED`, exit 1 |
+  | Linux | `awk -v a="$ASSET" '$2==a' SHA256SUMS \| sha256sum -c -` | `OK`, exit 0 | `FAILED`, exit 1 |
+  | macOS | `awk -v a="$ASSET" '$2==a' SHA256SUMS \| shasum -a 256 -c -` | `OK`, exit 0 | `FAILED`, exit 1 |
 
-  `shasum` was run in Debian, not on a Mac: on macOS itself it's **Unverified**, checked in slice 21.
+  The measured run used `grep "  $ASSET\$"`, which reads the asset's dots as "any character"; `awk`'s exact match on the name column is what the script should use. `shasum` was run in Debian, not on a Mac: on macOS itself it's **Unverified**, checked in slice 21.
 - **Private repo, Unverified:** Warden's repo is private, and a release asset of a private repo isn't downloadable with a plain `curl` (it needs a token). The install script, or where the assets are published, is a choice for slice 2, and is flagged for the owner below.
 
 ### Does `release.yml` fire on a `guard-local-v*` tag?
 
-No. **Measured** (read from the file) and **Checked** [GH-wf]:
+No. **Checked**, read from the file and against [GH-wf]:
 
 ```yaml
 on:
@@ -199,7 +201,7 @@ GitHub's docs: "If you define only tags/tags-ignore or only branches/branches-ig
   ANTHROPIC_API_KEY, which cannot be checked against that policy (requests go through
   127.0.0.1:9001, per ANTHROPIC_BASE_URL). To continue: unset ANTHROPIC_API_KEY … then run: claude auth login
   ```
-  So under block mode an API-key session is refused outright; `ANTHROPIC_BASE_URL` through SafeAgents is fine with a claude.ai login. A signed-in claude.ai session in another org isn't measured: **Unverified**, slice 17.
+  So under block mode an API-key session is refused outright. Whether a claude.ai login is accepted with `ANTHROPIC_BASE_URL` pointing at SafeAgents isn't measured (the refusal names the base URL, so it may matter): **Unverified**, slice 17. Neither is a signed-in claude.ai session in another org: **Unverified**, slice 17.
 - Measured in print mode with streamed input, not the interactive TUI: the TUI uses the same settings watcher per [CC-set] (Checked), but its timing is **Unverified**, slice 14.
 
 ## 4. SafeAgents
@@ -214,7 +216,7 @@ uv tool install "git+https://github.com/huggingface/safeagents@be292e11965d86675
 
 - About 5–6 s with a fresh cache. `uv tool list`: `safeagents v0.0.1` (there's no `--version` flag). The installed `safeagents-0.0.1.dist-info/direct_url.json` records `"commit_id": "be292e11965d866756029c875be31fcceef04be4"`.
 - **Two clean installs (fresh tool folder and cache each) are identical:** `uv pip freeze` gives the same 26 packages, e.g. atif-scan 0.8.24, httpx 0.29.0, httpx2 2.17.0, huggingface-hub 2.5.0, rich 15.0.0, starlette 1.10.0, uvicorn 0.55.0. **Measured.**
-- **But it isn't pinned below SafeAgents.** `uv tool install` ignores the repo's `uv.lock`: of its 27 locked packages, 11 matched what was installed and 16 differed (atif-scan locked 0.8.15, installed 0.8.24; httpx 0.28.1 vs 0.29.0; huggingface-hub 2.3.0 vs 2.5.0). **Measured.** The two installs matched only because they ran minutes apart.
+- **But it isn't pinned below SafeAgents.** `uv tool install` ignores the repo's `uv.lock`: of its 27 locked packages, 11 matched what was installed and 16 differed (atif-scan locked 0.8.15, installed 0.8.24; httpx 0.28.1 vs 0.29.0; huggingface-hub 2.3.0 vs 2.5.0). **Measured.** Two of the 16 (colorama, httpx2-jsfetch) are platform-only and absent on Linux, so the version drift among installed packages is 14 of 25. The two installs matched only because they ran minutes apart.
 - **Pinning the lock, Measured:** export it and pass it as constraints:
   ```
   uv export --project <clone at the pin> --frozen --no-dev --no-hashes --no-emit-project --no-header --no-annotate > constraints.txt
@@ -226,7 +228,8 @@ uv tool install "git+https://github.com/huggingface/safeagents@be292e11965d86675
 
 **Measured:** across the two installs, 1607 files in `site-packages` were hashed (`sha256sum`, `__pycache__` left out). Only 10 differ, all `*.dist-info/RECORD`: each lists the `../../../bin/safeagents` entry script, whose shebang holds the install path, and the two installs had different paths.
 
-- Hash the code, not the install: `site-packages/safeagents/**/*.py`, concatenated in path order, gave `eb1d2702…64274` in both installs.
+- Hash the code, not the install. The measured hash (`site-packages/safeagents/**/*.py` concatenated in path order, `eb1d2702…64274` in both installs) depends on the locale's sort order and has no file boundaries, so don't reuse it. Instead hash a manifest: one `<path relative to site-packages>  <sha256>` line per file, sorted with `LC_ALL=C`, then hash the manifest. **Unverified** as a recipe; slice 10 builds and tests it.
+- Cover what makes the verdict, not only SafeAgents: the manifest includes every file of the `safeagents` and `atif_scan` packages (their detectors run the checks), data files included, not just `*.py`. The freeze list records versions only, so an edited detector at the same version shows only in the file hashes.
 - Add the dependency set: the `uv pip freeze` output (or the constraints file) hashed as text.
 - Add Warden's plugin file (slice 16) on its own.
 - Leave out `RECORD` files and `bin/safeagents`, or install at the same path everywhere.
@@ -248,6 +251,8 @@ from atif_scan.data.model import Channel
 from atif_scan.detectors.text import SurfaceDetector
 
 def _seen(surface):
+    # Shortened: the noop.py that ran also had `import sys` and read the channel and text from `surface`;
+    # its exact lines weren't kept, and the log's `?` shows the channel lookup it used didn't match.
     print(f"[guard-local-noop] plugin saw {channel}: {text[:80]!r}", file=sys.stderr, flush=True)
     return None
 
@@ -311,7 +316,7 @@ Only when it's told to. **Checked** in [SA] `src/safeagents/cli.py` lines 117–
   The environment variable, then `~/.claude.json`, and only then a network call with the access token.
 - **Readable without a token or the network:** yes, for the first two. `~/.claude.json` is a plain JSON file in the user's home; the token lives apart, in `~/.claude/.credentials.json` (mode 0600) on Linux or the Keychain on macOS [CC-auth] (Checked).
 - `oauthAccount` holds `accountUuid`, `organizationUuid`, `emailAddress`, `organizationRole`, `billingType` and others. **Measured** from the binary's strings.
-- **A supported way to read it:** `claude auth status --json`. **Measured**, never signed in and offline: `{"loggedIn": false, "authMethod": "none", …}`, exit 1. For a claude.ai login, the source adds `email`, `orgId` (= `organizationUuid`), `orgName`, `subscriptionType`. **Measured** from the binary.
+- **Another way to read it:** `claude auth status --json`. **Measured**, never signed in and offline: `{"loggedIn": false, "authMethod": "none", …}`, exit 1. For a claude.ai login, the source adds `email`, `orgId` (= `organizationUuid`), `orgName`, `subscriptionType`. **Measured** from the binary.
 - A never-signed-in `~/.claude.json` has no `oauthAccount` key (keys: `firstStartTime`, `firstStartVersion`, `machineID`, `migrationVersion`, `userID` and a few flags). **Measured.**
 - **Unverified:** the values in a real signed-in file, and whether `claude auth status --json` needs the network when signed in. Checked in slice 10, on the owner's laptop.
 
@@ -323,20 +328,20 @@ Only when it's told to. **Checked** in [SA] `src/safeagents/cli.py` lines 117–
 | 2 | 2 | Release profile: `strip`, `lto = true`, `opt-level = "z"`, `codegen-units = 1`, `panic = "abort"`: about 4.4 MiB instead of 10.5. | §1 size (Measured) | no |
 | 3 | 2 | Put Rust checks (`fmt --check`, `clippy -D warnings`, `test`) in their own parallel fast-lane job with `Swatinem/rust-cache`; the current job is near its 10-minute limit. | §1 times (Measured), CI estimate (Unverified) | no |
 | 4 | 2 | A new `guard-local-release.yml` on `push: tags: ['guard-local-v*']`; `release.yml` won't fire on tags and must stay the app's deploy. | §2 trigger (Measured, Checked) | no |
-| 5 | 2 | Assets `guard-local-<target triple>.tar.gz` plus `SHA256SUMS`; the install script checks with `grep "  $ASSET\$" SHA256SUMS \| sha256sum -c -` (or `shasum -a 256 -c -` on macOS) and stops on a non-zero exit. | §2 checksums (Measured) | no |
+| 5 | 2 | Assets `guard-local-<target triple>.tar.gz` plus `SHA256SUMS`; the install script checks with `awk -v a="$ASSET" '$2==a' SHA256SUMS \| sha256sum -c -` (or `shasum -a 256 -c -` on macOS) and stops on a non-zero exit. | §2 checksums (Measured) | no |
 | 6 | 2, 21 | Build macOS only in the tag release, on `macos-latest` (about 10× the Linux minute price). | §2 runners, pricing (Checked) | no |
 | 7 | 2 | The repo is private, so a plain `curl` can't download its release assets: decide where the assets are published (a public releases repo, or an install that uses a token). | §2 (Unverified) | **yes**: where the binaries are published |
 | 8 | 2, 5 | Call `keyring-core` through `tokio::task::spawn_blocking`; calling it on an async worker panics. Test it in the container under `dbus-run-session` + `gnome-keyring-daemon`. | §1 keyring (Measured) | no |
-| 9 | 10 | Read the Claude login's org with `claude auth status --json` (`orgId`), falling back to `~/.claude.json` `oauthAccount.organizationUuid`; neither needs the token or the network. Check both against a real signed-in laptop. | Signed-in org (Measured, Unverified when signed in) | no |
-| 10 | 10, 16, 20 | Report a SafeAgents hash over `site-packages/safeagents/**/*.py` plus the freeze list and Warden's plugin file, never over `RECORD` or `bin/safeagents` (they hold the install path). | §4 hashes (Measured) | no |
+| 9 | 10 | Read the Claude login's org from `CLAUDE_CODE_ORGANIZATION_UUID`, then `~/.claude.json` `oauthAccount.organizationUuid`; neither needs the token or the network. `claude auth status --json` (`orgId`) may call the network when signed in (Unverified), so use it only as a check. Check against a real signed-in laptop. | Signed-in org (Measured, Unverified when signed in) | no |
+| 10 | 10, 16, 20 | Report a SafeAgents hash over a `LC_ALL=C`-sorted manifest of `<path>  <sha256>` lines for every file of `safeagents` and `atif_scan`, plus the freeze list and Warden's plugin file, never over `RECORD` or `bin/safeagents` (they hold the install path). | §4 hashes (Measured) | no |
 | 11 | 14 | Write the hook into user settings with no restart: it applies from the running session's next turn. | §3 (Measured) | no |
-| 12 | 15 | Install with the commit pin **and** constraints exported from the pin's `uv.lock`; a commit pin alone drifts 16 of 27 packages. | §4 install (Measured) | **yes**, if the spec's "pinned uv install" means the commit only |
+| 12 | 15 | Install with the commit pin **and** constraints exported from the pin's `uv.lock`; a commit pin alone drifted 14 of the 25 installed packages. | §4 install (Measured) | **yes**, if the spec's "pinned uv install" means the commit only |
 | 13 | 15 | Run SafeAgents on its own port (e.g. 8899, positional argument); 8787 is its default and the owner's dev proxy. | §4 plugin (Measured, Checked) | no |
 | 14 | 15 | No `--judge-url` by default: SafeAgents then calls no model and costs nothing per tool call. | §4 model calls (Checked) | no |
 | 15 | 15 | Turning the flag off: removing `ANTHROPIC_BASE_URL` doesn't unset it in a running session, so the status should say "applies to new sessions" (or keep SafeAgents up until they end). | §3 caveat (Checked, Unverified by experiment) | no |
 | 16 | 16 | Ship Warden's checks as a `--plugin <file>.py:checks` file of atif-scan detectors; send every verdict through a sink, since the journal records flagged calls only. | §4 plugin (Measured) | no |
 | 17 | 17 | Managed env and hooks apply to running sessions, but `forceLoginOrgUUID` only to the next session: block mode needs open sessions restarted (the status, or a notice, should say so). | §3 (Measured) | **yes**: block mode doesn't reach sessions already open |
-| 18 | 17 | Under `forceLoginOrgUUID`, a session with `ANTHROPIC_API_KEY` is refused: block mode is for claude.ai logins only, and SafeAgents must be put in the path with `ANTHROPIC_BASE_URL`, never with a key. | §3 refusal (Measured) | **yes**: API-key users can't use block mode |
+| 18 | 17 | Under `forceLoginOrgUUID`, a session with `ANTHROPIC_API_KEY` is refused: block mode is for claude.ai logins only, and SafeAgents must be put in the path with `ANTHROPIC_BASE_URL`, never with a key. Whether a claude.ai login accepts that base URL is Unverified: slice 17 checks it first. | §3 refusal (Measured; the claude.ai case Unverified) | **yes**: API-key users can't use block mode |
 | 19 | 18 | Send each tool call as an OTLP span (real time) with the verdict as a `langfuse.observation.metadata.*` attribute, and also write the verdict as a categorical score on the trace (filterable, chartable); both are accepted with a write-only key. Reuse the exporter shape in `server/src/langfuse.ts`. | §5 (Measured: 200 and 202) | no |
 | 19a | 18 | The Application key can't read back (403: no `scores:read`/`traces:read`); a test or status that confirms delivery needs a key with read scope, or relies on the 200/202. Langfuse removed the v1 trace and score reads on 2026-11-16. | §5 (Measured) | **yes**: whether to give the dev key read scope |
 | 20 | 20 | Upgrade SafeAgents by reinstalling at a new pin with its new constraints; the hash changes only when the code or freeze list does. | §4 (Measured) | no |
