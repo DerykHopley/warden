@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App.tsx";
-import { callsTo, fetchMock, json, serve } from "./fake-api.ts";
+import { callsTo, fetchMock, json, meIn, serve } from "./fake-api.ts";
 import { clerk, resetClerk } from "./fake-clerk.tsx";
 
 vi.mock("@clerk/react", () => import("./fake-clerk.tsx"));
@@ -90,14 +90,7 @@ describe("App", () => {
   it("asks the server who the person is with their session token, and signs out from the header", async () => {
     signIn();
     serve({
-      me: () =>
-        json(200, {
-          userId: "user_1",
-          team: "org_1",
-          role: "admin",
-          level: "quick",
-          firstVisit: false,
-        }),
+      me: meIn("org_1"),
       findings: () => json(200, { team: "org_1", findings: [] }),
     });
     render(<App />);
@@ -170,13 +163,7 @@ describe("App", () => {
       me: () => {
         answered += 1;
         if (answered === 1) throw new TypeError("Failed to fetch");
-        return json(200, {
-          userId: "user_1",
-          team: "org_1",
-          role: "member",
-          level: "quick",
-          firstVisit: false,
-        });
+        return meIn("org_1", "member")();
       },
       findings: () => json(200, { team: "org_1", findings: [] }),
     });

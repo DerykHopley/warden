@@ -17,7 +17,7 @@ import { ATTEMPT_KEY, WRITE_ATTEMPT_KEY } from "../src/github-setup.ts";
 import { goTo } from "../src/navigate.ts";
 import { GitHubSetupPage, SetupPage, WriteAppSetupPage } from "../src/Setup.tsx";
 import { cataloguesChanged } from "../src/vouch.ts";
-import { callsTo, deferred, fetchMock, json, serve, type Routes } from "./fake-api.ts";
+import { callsTo, deferred, fetchMock, json, meIn, serve, type Routes } from "./fake-api.ts";
 import { clerk, resetClerk } from "./fake-clerk.tsx";
 
 vi.mock("@clerk/react", () => import("./fake-clerk.tsx"));
@@ -147,8 +147,7 @@ const SETUP_ROUTES = {
 function renderSetup(role: Role, routes: Routes = {}) {
   serve({
     // The Team check Scan now and a Catalogue switch ask before they send: the session is in Acme, as `props` says.
-    me: () =>
-      json(200, { userId: "user_1", team: "org_a", role, level: "quick", firstVisit: false }),
+    me: meIn("org_a", role),
     ...SETUP_ROUTES,
     ...routes,
   });
@@ -1532,7 +1531,8 @@ describe("SetupPage: Agent hook (story 7)", () => {
     JSON.parse(hook().getByLabelText("Managed-settings block").textContent) as ReturnType<
       typeof hookBlock
     >;
-  const authorizations = () =>
+  /** The Authorization header each hook in the shown block sends: never a request's. */
+  const blockAuthorizations = () =>
     Object.values(block().hooks).flatMap((groups) =>
       groups.flatMap((group) => group.hooks.map((one) => one.headers.Authorization)),
     );
@@ -1625,7 +1625,7 @@ describe("SetupPage: Agent hook (story 7)", () => {
     expect(hook().getByRole("button", { name: "Copy token" })).toHaveFocus();
     expect(hook().getByText(`Hook token issued ${dayAndTimeWords(ISSUED_AT)}`)).toBeInTheDocument();
     expect(hook().getByRole("button", { name: "Rotate the hook token" })).toBeEnabled();
-    expect(authorizations().every((header) => header === `Bearer ${TOKEN}`)).toBe(true);
+    expect(blockAuthorizations().every((header) => header === `Bearer ${TOKEN}`)).toBe(true);
     expect(tokenPosts()).toHaveLength(1);
   });
 
@@ -1773,8 +1773,8 @@ describe("SetupPage: Agent hook (story 7)", () => {
     await userEvent.selectOptions(picker(), "content");
 
     await vi.waitFor(() => expect(block().hooks).toHaveProperty("UserPromptSubmit"));
-    expect(authorizations()).toHaveLength(4);
-    expect(authorizations().every((header) => header === `Bearer ${TOKEN}`)).toBe(true);
+    expect(blockAuthorizations()).toHaveLength(4);
+    expect(blockAuthorizations().every((header) => header === `Bearer ${TOKEN}`)).toBe(true);
   });
 
   it.each([
@@ -1946,9 +1946,9 @@ describe("SetupPage: Agent hook (story 7)", () => {
     await userEvent.selectOptions(picker(), "content");
 
     await vi.waitFor(() => expect(block().hooks).toHaveProperty("UserPromptSubmit"));
-    expect(authorizations().every((header) => header === `Bearer ${HOOK_TOKEN_PLACEHOLDER}`)).toBe(
-      true,
-    );
+    expect(
+      blockAuthorizations().every((header) => header === `Bearer ${HOOK_TOKEN_PLACEHOLDER}`),
+    ).toBe(true);
   });
 
   it("keeps Rotate and the tier picker from running at once", async () => {

@@ -10,7 +10,7 @@ import { App } from "../src/App.tsx";
 import { FINDING_GONE } from "../src/decisions.ts";
 import { FindingsPage } from "../src/Findings.tsx";
 import type { PanelContext } from "../src/panel.ts";
-import { callsTo, deferred, fetchMock, json, serve, type Routes } from "./fake-api.ts";
+import { callsTo, deferred, fetchMock, json, meIn, serve, type Routes } from "./fake-api.ts";
 import { clerk, resetClerk } from "./fake-clerk.tsx";
 import { demoFindings, ID, PRODUCT_ID, SHOP_WEB, TEAM } from "./findings-fixture.ts";
 
@@ -582,14 +582,7 @@ describe("a Finding the Team no longer has (#452)", () => {
       let asked = 0;
       window.history.replaceState(null, "", `/findings?finding=${ID.lodash}`);
       serve({
-        me: () =>
-          json(200, {
-            userId: "user_1",
-            team: TEAM,
-            role: "lead",
-            level: "quick",
-            firstVisit: false,
-          }),
+        me: meIn(TEAM, "lead"),
         findings: () =>
           answer(++asked === 1 ? demoFindings : demoFindings.filter((f) => f.id !== ID.lodash)),
         members: () => json(200, { members: [] }),
