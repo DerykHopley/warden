@@ -18,6 +18,7 @@ import {
   type LinkResult,
   type WardenApp,
 } from "./github-setup.ts";
+import type { MeResult } from "./me.ts";
 import { confirmTeam, type TeamCheckRefused } from "./products.ts";
 import { TeamRefused } from "./warden-call.tsx";
 
@@ -216,18 +217,20 @@ function CallbackPage(props: PageProps & { callback: Callback }) {
 }
 
 /**
- * The frame's /api/me refusals that keep their wait or Retry (the frame's `CallRefused` shows them): GitHub's code is
- * still unspent while the frame refuses, so asking again can still finish the callback (#793).
- */
-const FRAME_RETRIES = new Set(["too-many-attempts", "clerk-unreachable", "not-answering"]);
-
-/**
  * The app frame's Team refusal at `path`. The frame's own /api/me answers before a callback page mounts, so on one its
  * refusals sent nothing: its 409 says that callback's own line with Back to Setup, never to try this page again (#709,
- * #788), and its 429, 503 and no answer keep the frame's line with Back to Setup under it (#793). Elsewhere, it's the
- * frame's line alone.
+ * #788), and a refusal the frame's `CallRefused` showed (`frameRefused`: its 429, 503 and no answer) keeps its wait or
+ * Retry, as GitHub's code is still unspent, with Back to Setup under it (#793). Elsewhere, it's the frame's line alone.
  */
-export function FrameTeamRefused({ result, path }: { result: { kind: string }; path: string }) {
+export function FrameTeamRefused({
+  result,
+  path,
+  frameRefused,
+}: {
+  result: { kind: MeResult["kind"] };
+  path: string;
+  frameRefused: boolean;
+}) {
   const callback = callbackAt(path);
   if (callback !== undefined && result.kind === "team-not-opened") {
     return (
@@ -237,7 +240,7 @@ export function FrameTeamRefused({ result, path }: { result: { kind: string }; p
       </>
     );
   }
-  if (callback !== undefined && FRAME_RETRIES.has(result.kind)) return <BackToSetup />;
+  if (callback !== undefined && frameRefused) return <BackToSetup />;
   return <TeamRefused result={result} />;
 }
 
