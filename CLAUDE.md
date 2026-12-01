@@ -133,6 +133,7 @@ Whoever files an issue sorts it into one lane straight away, with a label or mil
   - **Script tests:** each `scripts/test/*.test.sh`;
   - **Browser tests (Chromium):** `pnpm e2e`, against its own Postgres 17 with pgvector;
   - **Image build (not pushed):** `docker build`.
+  - **Guard Local (Rust):** in `guard-local/`, `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`, then its container tests in a systemd podman container (`scripts/container-test.sh`) (#659);
   - A new check (a language, a suite) is one more job beside these, not a step in one of them.
 - **Full lane, before each deploy:** every test in every browser (`.github/workflows/full-lane.yml`: the fast lane's checks, called through its `workflow_call`, with the `e2e/` tests in Chromium, Firefox and WebKit alongside, one parallel job each, picked with `--project`; the server's vitest suite runs against Postgres 17 with pgvector). Its triggers: the release workflow (`release.yml`) calls it through `workflow_call` before each deploy, so each merge to `main` runs it once, inside the release; by hand (`workflow_dispatch`); and a PR into `main` or `spec/**` that changes `full-lane.yml` or `e2e/playwright.config.ts`. No nightly run: it stays paused to save GitHub Actions minutes (the owner's budget decision on #1).
 - Split a browser suite across parallel runners once it passes 10 minutes.
