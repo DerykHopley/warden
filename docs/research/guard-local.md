@@ -91,7 +91,7 @@ Slice 2 measures it on the first runs. The fast lane is one job with `timeout-mi
 
 ### The keyring on musl
 
-**Measured**: the Secret Service backend stores and reads on both targets, in the container, under `dbus-run-session` with `gnome-keyring-daemon --unlock --components=secrets`:
+**Measured**: the Secret Service backend stores and reads on both targets, in the container, under `dbus-run-session` with `gnome-keyring-daemon --unlock --components=secrets` (the unlock reads a password on stdin, and it must be non-empty: `echo -n x | gnome-keyring-daemon --unlock …`; an empty one fails, as the verifier found):
 
 ```
 -- x86_64-unknown-linux-musl (static-pie linked)
@@ -275,7 +275,7 @@ POST /v1/messages … stream=True …
 
 ### Does SafeAgents call a model of its own?
 
-Only when it's told to. **Checked** in [SA] `safeagents/cli.py` lines 117–159 and `constants.py`; nothing paid was run.
+Only when it's told to. **Checked** in [SA] `src/safeagents/cli.py` lines 117–159 and `src/safeagents/constants.py`; nothing paid was run.
 
 - A judge is created only `if args.judge_url`. Without `--judge-url`, findings below `--block-severity` (default `high`) are logged, not judged, and nothing calls a model (`guard.py` docstring).
 - With it: an OpenAI-compatible `/chat/completions` endpoint; `--judge-model` defaults to `"judge"` (`constants.py` line 89); the key comes from `SAFEAGENTS_JUDGE_API_KEY`; `max_tokens` 256; the task is cut to 6000 characters and the arguments to 4000.
@@ -352,7 +352,7 @@ Only when it's told to. **Checked** in [SA] `safeagents/cli.py` lines 117–159 
 - https://docs.github.com/en/actions/reference/runners/github-hosted-runners
 - https://docs.github.com/en/billing/reference/actions-runner-pricing
 - https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax
-- https://github.com/huggingface/safeagents/tree/be292e11965d866756029c875be31fcceef04be4 (`safeagents/cli.py`, `safeagents/constants.py`, `safeagents/guard.py`, `uv.lock`)
+- https://github.com/huggingface/safeagents/tree/be292e11965d866756029c875be31fcceef04be4 (`src/safeagents/cli.py`, `src/safeagents/constants.py`, `src/safeagents/guard.py`, `uv.lock`)
 - https://langfuse.com/docs/opentelemetry/get-started
 - https://langfuse.com/docs/evaluation/evaluation-methods/scores-via-sdk
 - https://cloud.langfuse.com/generated/api/openapi.yml
