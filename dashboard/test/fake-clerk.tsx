@@ -72,7 +72,8 @@ export const useUser = () => ({
   user: clerk.user,
 });
 
-type MembershipsConfig = true | { pageSize?: number; infinite?: boolean };
+/** How `useClerkUsers` asks for the memberships: every page read, in `data`. */
+type MembershipsConfig = { pageSize: number; infinite: true };
 
 export const useOrganization = (params?: { memberships?: MembershipsConfig }) => {
   const id = clerk.auth.orgId;
@@ -84,32 +85,28 @@ export const useOrganization = (params?: { memberships?: MembershipsConfig }) =>
 };
 
 /**
- * Clerk's paginated memberships as `useOrganization` gives them: the first page is read at once (Clerk's own read is
+ * Clerk's infinite memberships as `useOrganization` gives them, every page read in `data`: the first page is read at once (Clerk's own read is
  * already in when the page's first answer lands), `fetchNext` reads the next one later, and `revalidate` reads every
  * page read so far again. A page holds the memberships as they were when it was read, so someone added since shows
- * only after a read again. A failed read keeps the pages read before it, with the error. `infinite` gives every page
- * read in `data`, as Clerk's does; without it, only the last.
+ * only after a read again. A failed read keeps the pages read before it. Not asked for, it reads none.
  */
 function useMemberships(config: MembershipsConfig | undefined) {
-  const pageSize = (typeof config === "object" ? config.pageSize : undefined) ?? 10;
-  const infinite = typeof config === "object" && config.infinite === true;
+  const pageSize = config?.pageSize ?? 0;
   const readPage = (page: number) => {
     clerk.membershipPagesAsked.push(page);
     if (clerk.failingMembershipPages.has(page)) throw new Error(`page ${page} failed`);
     return clerk.memberships.slice((page - 1) * pageSize, page * pageSize);
   };
-  const [state, setState] = useState<{
-    pages: Membership[][];
-    total: number;
-    error: Error | null;
-  }>(() => {
-    if (config === undefined) return { pages: [], total: 0, error: null };
-    try {
-      return { pages: [readPage(1)], total: clerk.memberships.length, error: null };
-    } catch (error) {
-      return { pages: [], total: 0, error: error as Error };
-    }
-  });
+  const [state, setState] = useState<{ pages: Membership[][]; total: number; failed: boolean }>(
+    () => {
+      if (config === undefined) return { pages: [], total: 0, failed: false };
+      try {
+        return { pages: [readPage(1)], total: clerk.memberships.length, failed: false };
+      } catch {
+        return { pages: [], total: 0, failed: true };
+      }
+    },
+  );
   const [fetching, setFetching] = useState(false);
   // A read under way, for a second ask before the page renders again.
   const reading = useRef(false);
@@ -122,9 +119,9 @@ function useMemberships(config: MembershipsConfig | undefined) {
       try {
         const pages = [...keep];
         for (let page = from; page <= to; page++) pages.push(readPage(page));
-        setState({ pages, total: clerk.memberships.length, error: null });
-      } catch (error) {
-        setState((old) => ({ ...old, error: error as Error }));
+        setState({ pages, total: clerk.memberships.length, failed: false });
+      } catch {
+        setState((old) => ({ ...old, failed: true }));
       }
       reading.current = false;
       setFetching(false);
@@ -132,12 +129,9 @@ function useMemberships(config: MembershipsConfig | undefined) {
   };
 
   return {
-    data: infinite ? state.pages.flat() : (state.pages.at(-1) ?? []),
-    count: state.total,
-    isLoading: false,
+    data: state.pages.flat(),
     isFetching: fetching,
-    isError: state.error !== null,
-    error: state.error,
+    isError: state.failed,
     hasNextPage: state.pages.length * pageSize < state.total,
     fetchNext: () => {
       // As Clerk's: a page already being read isn't asked for again.

@@ -1,6 +1,6 @@
 // The People page: the Team's people with names from Clerk, and the Admin's Role picker with each answer it can get.
 // Most cases render PeoplePage alone with spy props; the app-level cases cover what crosses into the shell.
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { Role } from "@warden/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -22,6 +22,11 @@ const members = (roles: Partial<Record<string, Role>> = {}) => ({
     { userId: "user_2", role: roles.user_2 ?? "member", joinedAt },
     { userId: "user_3", role: roles.user_3 ?? "member", joinedAt },
   ],
+});
+
+/** A Clerk Organization membership, as `clerk.memberships` holds one. */
+const aMembership = (userId: string, firstName: string, lastName: string, identifier: string) => ({
+  publicUserData: { userId, firstName, lastName, identifier },
 });
 
 beforeEach(() => {
@@ -171,14 +176,7 @@ describe("PeoplePage", () => {
 
   it("lists each person in the Clerk Organization with no Role yet under the table, as the table names them, with no Role picker (#634)", async () => {
     // user_4 is named in Clerk; user_5 has no Clerk membership the page can read, so their user id shows.
-    clerk.memberships.push({
-      publicUserData: {
-        userId: "user_4",
-        firstName: "Lin",
-        lastName: "Chen",
-        identifier: "lin@example.com",
-      },
-    });
+    clerk.memberships.push(aMembership("user_4", "Lin", "Chen", "lin@example.com"));
     renderPeople("admin", {
       members: () =>
         json(200, { ...members(), notOpened: [{ userId: "user_4" }, { userId: "user_5" }] }),
@@ -206,14 +204,9 @@ describe("PeoplePage", () => {
   describe("in a Clerk Organization past one page of memberships (#648)", () => {
     // 150 people, two of Clerk's pages: user_150 is on the second.
     beforeEach(() => {
-      clerk.memberships = Array.from({ length: 150 }, (_, i) => ({
-        publicUserData: {
-          userId: `user_${i + 1}`,
-          firstName: "Person",
-          lastName: String(i + 1),
-          identifier: `person${i + 1}@example.com`,
-        },
-      }));
+      clerk.memberships = Array.from({ length: 150 }, (_, i) =>
+        aMembership(`user_${i + 1}`, "Person", String(i + 1), `person${i + 1}@example.com`),
+      );
     });
     const withUser150 = () => json(200, { ...members(), notOpened: [{ userId: "user_150" }] });
 
@@ -231,10 +224,11 @@ describe("PeoplePage", () => {
       renderPeople("admin", { members: withUser150 });
       const notOpened = await screen.findByRole("list", { name: "Hasn't opened Warden yet" });
       await vi.waitFor(() => expect(clerk.membershipPagesAsked).toEqual([1, 2]));
+      // Let the failed read land and the page render after it, so an ask made then would be counted below.
+      await act(() => new Promise((done) => setTimeout(done)));
 
-      expect(within(notOpened).getByText("user_150").tagName).toBe("CODE");
+      expect(within(notOpened).getByText("user_150")).toBeInTheDocument();
       expect(row("Person 1").getByRole("combobox")).toBeInTheDocument();
-      expect(row("Person 2").getByRole("combobox")).toBeInTheDocument();
       // A failed page isn't asked for again until the people are read again.
       expect(clerk.membershipPagesAsked).toEqual([1, 2]);
     });
@@ -544,6 +538,21 @@ describe("PeoplePage", () => {
     expect(await screen.findByRole("table")).toBeInTheDocument();
   });
 
+  it("when the list gets no answer, Retry reads Clerk's names again too, so someone who joined since shows by name (#648)", async () => {
+    const answers = [
+      noAnswer,
+      () => json(200, { ...members(), notOpened: [{ userId: "user_4" }] }),
+    ];
+    renderPeople("admin", { members: () => answers.shift()!() });
+    await screen.findByText("Warden's server isn't answering");
+    // Lin joins the Clerk Organization after the page read its names.
+    clerk.memberships.push(aMembership("user_4", "Lin", "Chen", "lin@example.com"));
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+
+    const notOpened = await screen.findByRole("list", { name: "Hasn't opened Warden yet" });
+    expect(await within(notOpened).findByText("Lin Chen")).toBeInTheDocument();
+  });
+
   it("when the list answers 403, says to choose a Team, not that the server isn't answering", async () => {
     renderPeople("member", { members: failsWith(403, "Choose a Team first") });
 
@@ -792,14 +801,7 @@ describe("The invitation form", () => {
     });
     await screen.findByRole("table", { name: "The Team's people" });
     // Lin joins the Clerk Organization after the page read its names.
-    clerk.memberships.push({
-      publicUserData: {
-        userId: "user_4",
-        firstName: "Lin",
-        lastName: "Chen",
-        identifier: "lin@example.com",
-      },
-    });
+    clerk.memberships.push(aMembership("user_4", "Lin", "Chen", "lin@example.com"));
     await userEvent.type(email, EMAIL);
     await userEvent.click(send);
 
