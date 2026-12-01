@@ -285,7 +285,7 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
   const shown: MembersAnswer | null =
     list.result === "loading" ? null : list.result.kind === "members" ? list.result : kept;
   if (shown !== kept) setKept(shown);
-  const refreshFailed = shown !== null && list.result !== "loading" && list.result !== shown;
+  const refreshFailed = shown !== null && list.result !== shown;
   const members = shown?.members ?? null;
   const notOpened = shown?.notOpened ?? [];
   const pageNotice =
