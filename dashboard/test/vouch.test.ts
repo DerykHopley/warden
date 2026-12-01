@@ -14,7 +14,7 @@ import {
   verdictReasonLine,
 } from "../src/vouch.ts";
 import { controlDetail } from "./audit-fixture.ts";
-import { callsTo, fetchMock, json, serve } from "./fake-api.ts";
+import { authorizations, callsTo, fetchMock, json, meIn, serve } from "./fake-api.ts";
 
 beforeEach(() => {
   fetchMock.mockReset();
@@ -25,10 +25,6 @@ afterEach(() => vi.unstubAllGlobals());
 const ID = "vda-isa-2027.1";
 const PATH = `/api/vouch/catalogues/${ID}`;
 const getToken = async () => "session-token" as string | null;
-const inTeam =
-  (team = "org_a") =>
-  () =>
-    json(200, { userId: "user_1", team, role: "admin", level: "quick", firstVisit: false });
 const CATALOGUE = {
   id: ID,
   name: "VDA ISA 2027.1",
@@ -46,21 +42,19 @@ describe("switchCatalogueInTeam", () => {
   it("sends the PUT with the token /api/me confirmed the Team with", async () => {
     let tokens = 0;
     const freshTokens = async () => `token-${++tokens}` as string | null;
-    serve({ me: inTeam(), switchCatalogue: () => json(200, CATALOGUE) });
+    serve({ me: meIn("org_a"), switchCatalogue: () => json(200, CATALOGUE) });
 
     expect(await switchCatalogueInTeam(freshTokens, "org_a", ID, true)).toEqual({
       kind: "switched",
       catalogue: CATALOGUE,
     });
-    expect(callsTo(PATH)).toHaveLength(1);
-    const init = callsTo(PATH)[0]?.[1];
-    expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer token-1");
+    expect(authorizations(PATH)).toEqual(["Bearer token-1"]);
   });
 
   it("while /api/me names another Team, sends no PUT and counts as not answering", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
-      serve({ me: inTeam("org_left"), switchCatalogue: () => json(200, CATALOGUE) });
+      serve({ me: meIn("org_left"), switchCatalogue: () => json(200, CATALOGUE) });
       const answer = switchCatalogueInTeam(getToken, "org_a", ID, true);
       await vi.runAllTimersAsync();
 
@@ -96,7 +90,7 @@ describe("reviewControlInTeam (slice 7b)", () => {
     const freshTokens = async () => `token-${++tokens}` as string | null;
     const bodies: unknown[] = [];
     serve({
-      me: inTeam(),
+      me: meIn("org_a"),
       review: (_, __, body) => {
         bodies.push(body);
         return reviewed();
@@ -115,13 +109,13 @@ describe("reviewControlInTeam (slice 7b)", () => {
     ]);
     const [[, init] = []] = callsTo(REVIEWS);
     expect(init?.method).toBe("POST");
-    expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer token-1");
+    expect(authorizations(REVIEWS)).toEqual(["Bearer token-1"]);
   });
 
   it("while /api/me names another Team, sends no POST and counts as not answering", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
-      serve({ me: inTeam("org_left"), review: () => reviewed() });
+      serve({ me: meIn("org_left"), review: () => reviewed() });
       const answer = review(getToken);
       await vi.runAllTimersAsync();
 
@@ -172,7 +166,7 @@ describe("reviewControlInTeam (slice 7b)", () => {
       { kind: "maybe-saved" },
     ],
   ])("maps %s to its result", async (_, answer, result) => {
-    serve({ me: inTeam(), review: answer });
+    serve({ me: meIn("org_a"), review: answer });
     expect(await review(getToken)).toEqual(result);
   });
 });
