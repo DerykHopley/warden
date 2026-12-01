@@ -319,13 +319,14 @@ GITHUB_APP_CLIENT_ID=$github_client_id" \
   "$(gcloud_dict "$(flag set-env-vars "$service_deploy")")"
 service_secrets=$(gcloud_dict "$(flag set-secrets "$service_deploy")")
 # A preview shares the live read-only GitHub app (#275): the same two secrets as a release's revision.
-assert_equal "the revision's secrets: the preview app password, the two Clerk keys, the GitHub app's two and the preview pseudonym key" \
+assert_equal "the revision's secrets: the preview app password, the two Clerk keys, the GitHub app's two and the preview pseudonym and profile secrets keys" \
   "PGPASSWORD=warden-db-preview-app-password
 CLERK_SECRET_KEY=warden-clerk-secret
 CLERK_JWT_KEY=warden-clerk-jwt-key
 GITHUB_APP_CLIENT_SECRET=warden-github-app-client-secret
 GITHUB_APP_PRIVATE_KEY=warden-github-app-private-key
-WARDEN_PSEUDONYM_KEY=warden-preview-pseudonym-key" \
+WARDEN_PSEUDONYM_KEY=warden-preview-pseudonym-key
+WARDEN_PROFILE_SECRETS_KEY=warden-preview-profile-secrets-key" \
   "$(sed 's/:[^:]*$//' <<<"$service_secrets")"
 assert_equal "each of the revision's secrets is pinned to a version number" "" \
   "$(grep -vE '^[A-Z_]+=[a-z-]+:[1-9][0-9]*$' <<<"$service_secrets" || true)"
@@ -336,6 +337,12 @@ assert_no_match "no call of a preview names the live pseudonym key" 'warden-pseu
 assert_no_match "the preview's revision gets neither the Judge's OpenRouter key nor a Langfuse key" \
   'openrouter|OPENROUTER|langfuse|LANGFUSE' "$service_deploy"
 assert_no_match "no job of a preview (migration or Scan) gets a pseudonym key" 'pseudonym|PSEUDONYM' \
+  "$(grep -F 'gcloud run jobs ' <<<"$calls")"
+# The profile secrets key (#807): a preview has its own, so preview code can't open a live profile's Application key.
+assert_equal "the revision's profile secrets key is pinned at version 1" "1" \
+  "$(grep '^WARDEN_PROFILE_SECRETS_KEY=' <<<"$service_secrets" | sed 's/.*://')"
+assert_no_match "no call of a preview names the live profile secrets key" 'warden-profile-secrets-key' "$calls"
+assert_no_match "no job of a preview (migration or Scan) gets a profile secrets key" 'profile-secrets|PROFILE_SECRETS' \
   "$(grep -F 'gcloud run jobs ' <<<"$calls")"
 
 assert_line "the health gate calls /api/health on the tag's URL" \
@@ -508,18 +515,24 @@ WARDEN_SCAN_JOB=projects/$project/locations/europe-west1/jobs/warden-scan
 GITHUB_APP_CLIENT_ID=$github_client_id" \
   "$(gcloud_dict "$(flag set-env-vars "$service_deploy")")"
 service_secrets=$(gcloud_dict "$(flag set-secrets "$service_deploy")")
-assert_equal "release: the revision's secrets: the app password, the two Clerk keys, the GitHub app's two and the pseudonym key" \
+assert_equal "release: the revision's secrets: the app password, the two Clerk keys, the GitHub app's two and the pseudonym and profile secrets keys" \
   "PGPASSWORD=warden-db-app-password
 CLERK_SECRET_KEY=warden-clerk-secret
 CLERK_JWT_KEY=warden-clerk-jwt-key
 GITHUB_APP_CLIENT_SECRET=warden-github-app-client-secret
 GITHUB_APP_PRIVATE_KEY=warden-github-app-private-key
-WARDEN_PSEUDONYM_KEY=warden-pseudonym-key" \
+WARDEN_PSEUDONYM_KEY=warden-pseudonym-key
+WARDEN_PROFILE_SECRETS_KEY=warden-profile-secrets-key" \
   "$(sed 's/:[^:]*$//' <<<"$service_secrets")"
 assert_equal "release: the revision's pseudonym key is pinned at version 1 (#185)" "1" \
   "$(grep '^WARDEN_PSEUDONYM_KEY=' <<<"$service_secrets" | sed 's/.*://')"
 assert_no_match "release: no job (migration, Scan or daily) gets a pseudonym key" 'pseudonym|PSEUDONYM' \
   "$(grep -F 'gcloud run jobs ' <<<"$calls")"
+assert_equal "release: the revision's profile secrets key is pinned at version 1 (#807)" "1" \
+  "$(grep '^WARDEN_PROFILE_SECRETS_KEY=' <<<"$service_secrets" | sed 's/.*://')"
+assert_no_match "release: no job (migration, Scan or daily) gets a profile secrets key" 'profile-secrets|PROFILE_SECRETS' \
+  "$(grep -F 'gcloud run jobs ' <<<"$calls")"
+assert_no_match "release: no call names a preview's profile secrets key" 'warden-preview-profile-secrets-key' "$calls"
 assert_no_match "release: the revision gets neither the Judge's OpenRouter key nor a Langfuse key" \
   'openrouter|OPENROUTER|langfuse|LANGFUSE' "$service_deploy"
 assert_equal "release: the GitHub app's secrets are pinned at version 1, as #132 makes them" \

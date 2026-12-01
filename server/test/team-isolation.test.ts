@@ -6,6 +6,7 @@ import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createPool } from "../src/database.ts";
 import { createLogger } from "../src/log.ts";
+import { createLaptopProfiles } from "../src/modules/guard/laptop-profiles.ts";
 import type { Database } from "../src/schema.ts";
 import { createWithAdmin } from "../src/with-admin.ts";
 import { createWithTeam } from "../src/with-team.ts";
@@ -333,6 +334,49 @@ describe("the attack cases", () => {
   );
 });
 
+// Laptop profiles (Guard Local spec #562, story 1; #807): the store, as the routes call it, never crosses Teams.
+describe("Laptop profiles", () => {
+  const profile = {
+    name: "Contractors",
+    agents: ["claude-code" as const],
+    mode: "flag" as const,
+    allowedOrgs: ["0b5f5a52-4f43-4d1e-9a51-3c2a4b8c2d11"],
+    langfuseHost: "https://cloud.langfuse.com",
+    applicationKey: { publicKey: "pk-lf-team-a", secretKey: "sk-lf-team-a" },
+  };
+
+  it("Team B neither lists nor edits Team A's, and can't write a row in Team A's name", async () => {
+    const profiles = createLaptopProfiles({
+      withTeam: createWithTeam(app),
+      profileSecretsKey: Buffer.alloc(32, 9),
+    });
+    const created = await profiles.create(A, profile, "user_a");
+    if (created.kind !== "created")
+      throw new Error(`Team A's profile wasn't created: ${created.kind}`);
+    const { id } = created.profile;
+    const before = await profiles.list(A);
+
+    expect(await profiles.list(B)).toEqual([]);
+    expect(await profiles.edit(B, id, { ...profile, name: "Taken over" }, "user_b")).toEqual({
+      kind: "no_such_profile",
+    });
+    // The same name in Team B is no clash: the name index is per Team.
+    expect((await profiles.create(B, profile, "user_b")).kind).toBe("created");
+    await expect(
+      createWithTeam(app)(B, (tx) =>
+        sql`insert into laptop_profiles (team_id, id, name, agents, mode, allowed_orgs, langfuse_host,
+              application_key, created_by, updated_by)
+            values (${A}, gen_random_uuid(), 'Planted', '{claude-code}', 'flag', ${profile.allowedOrgs}::uuid[],
+              'https://cloud.langfuse.com', ${Buffer.alloc(64, 1)}, 'user_b', 'user_b')`.execute(
+          tx,
+        ),
+      ),
+    ).rejects.toThrow(/row-level security/);
+
+    expect(await profiles.list(A)).toEqual(before);
+  });
+});
+
 describe("withTeam", () => {
   it("rejects with the driver's error when the database can't be reached", async () => {
     const unreachable = track(
@@ -393,7 +437,14 @@ describe("withAdmin", () => {
     // test_notes was made after the migrations, by warden_migrate: its default privileges grant warden_admin nothing.
     const client = await admin.connect();
     try {
-      for (const table of ["findings", "proposals", "team_members", "role_history", "test_notes"]) {
+      for (const table of [
+        "findings",
+        "proposals",
+        "team_members",
+        "role_history",
+        "laptop_profiles",
+        "test_notes",
+      ]) {
         await client.query("begin read only");
         await client.query("select set_config('warden.team_id', $1, true)", [A]);
         await expect(client.query(`select * from ${table}`), table).rejects.toThrow(
