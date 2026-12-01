@@ -9,12 +9,13 @@ import { maskSecrets } from "./secrets.ts";
 /**
  * A run of path separators: `/` and `\` in any mix, so a doubled one (`//`) and a JSON-escaped one (`\/`, `\\`), as
  * a command holding JSON text has them, are each one separator, and so are their percent-encoded forms (`%2F`,
- * `%5C`, #440). Each branch starts with its own character, so a long run never backtracks more than once.
+ * `%5C`, #440) and their JSON `\u` escapes (`/`, `\`, #580). The escape is tried before a lone `\`, and
+ * each other branch starts with its own character, so a long run never backtracks more than once.
  */
-const SEP = String.raw`(?:[/\\]|%2f|%5c)+`;
+const SEP = String.raw`(?:\\u00(?:2f|5c)|[/\\]|%2f|%5c)+`;
 
 /** Not straight after a separator: a match starts only at a run of separators' first one. */
-const NOT_AFTER_SEP = String.raw`(?<![/\\]|%2f|%5c)`;
+const NOT_AFTER_SEP = String.raw`(?<![/\\]|%2f|%5c|\\u00(?:2f|5c))`;
 
 /** What ends a path segment: whitespace, a quote, a shell operator, and a URL's `?`, `#`, `&` and `=`. */
 const SEGMENT_END = String.raw`\s"'\x60;:,|&<>()\[\]{}=?#`;
