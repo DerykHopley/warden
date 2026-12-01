@@ -189,6 +189,26 @@ describe("App", () => {
     expect(screen.queryByText("Warden's server isn't answering")).not.toBeInTheDocument();
   });
 
+  it("on a 409 not_a_team_creator, says Warden is invite-only, and keeps the person signed in (#723)", async () => {
+    signIn();
+    serve({
+      me: () =>
+        json(409, {
+          error: "Warden is invite-only: ask your Admin for an invitation",
+          code: "not_a_team_creator",
+        }),
+    });
+    render(<App />);
+
+    expect(
+      await screen.findByText("Warden is invite-only. Ask your Admin for an invitation."),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText("Your Team's Admin must open Warden first. Try again once they have."),
+    ).not.toBeInTheDocument();
+    expect(clerk.auth.signOut).not.toHaveBeenCalled();
+  });
+
   it("on a 429, says how long to wait from Retry-After, and keeps the person signed in", async () => {
     signIn();
     serve({

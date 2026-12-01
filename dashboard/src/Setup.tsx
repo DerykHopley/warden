@@ -14,10 +14,19 @@ import {
   type ScanBody,
   type TeamCatalogue,
 } from "@warden/contracts";
-import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { NOT_ANSWERING, TEAM_NOT_OPENED, tryAgainIn, type GetToken } from "./api.ts";
 import type { PageProps } from "./App.tsx";
 import { calendarDayWords, dayAndTimeWords } from "./date-words.ts";
+import { focusIsFree } from "./decision-form.tsx";
 import {
   fetchGitHubApp,
   fetchInstallations,
@@ -55,7 +64,7 @@ import {
   watchCatalogues,
   type CataloguesResult,
 } from "./vouch.ts";
-import { CallRefused, TeamRefused, useWardenCall } from "./warden-call.tsx";
+import { CallRefused, TeamRefused, useLastAnswer, useWardenCall } from "./warden-call.tsx";
 
 /** How long after each answer the repo list is read again while a listed Scan is queued or running. */
 const READ_AGAIN_MS = 5_000;
@@ -144,6 +153,31 @@ function useOnce(call: () => void): () => void {
     called.current = true;
     call();
   }, [call]);
+}
+
+/**
+ * A button a 403 refused, which the shell's /api/me then takes away when it answers with the lowered Role: focus the
+ * button held at the 403 goes to its refusal line once the button is gone (`shown` false), rather than drop to <body>
+ * (#740). Focus the person moved elsewhere stays there. A layout effect, so it moves in the commit that removes the
+ * button, with no moment on <body> between. `notePress` at each press forgets an earlier 403 the Role outlived.
+ */
+function useFocusOnLoweredRole(shown: boolean) {
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const refusalRef = useRef<HTMLParagraphElement>(null);
+  const heldAtForbidden = useRef(false);
+  const notePress = () => {
+    heldAtForbidden.current = false;
+  };
+  const noteForbidden = () => {
+    heldAtForbidden.current =
+      buttonRef.current !== null && document.activeElement === buttonRef.current;
+  };
+  useLayoutEffect(() => {
+    if (shown || !heldAtForbidden.current) return;
+    heldAtForbidden.current = false;
+    if (focusIsFree(null)) refusalRef.current?.focus();
+  }, [shown]);
+  return { buttonRef, refusalRef, notePress, noteForbidden };
 }
 
 export function SetupPage(props: PageProps) {
@@ -554,8 +588,6 @@ function lastScanWords(scan: ScanBody | null): string {
 const isUnderWay = (repo: ListedRepoBody) =>
   repo.last_scan?.state === "queued" || repo.last_scan?.state === "running";
 
-type Listed = Extract<ReposResult, { kind: "repos" }>;
-
 /** The list with `scan` as the last Scan of each repo it names: what a 202 started, before the list is read again. */
 function withScan(list: ReposResult | "loading", scan: ScanBody): ReposResult | "loading" {
   if (list === "loading" || list.kind !== "repos") return list;
@@ -571,17 +603,21 @@ function withScan(list: ReposResult | "loading", scan: ScanBody): ReposResult | 
 function RepoList({ getToken, me, onSessionEnded, refreshMe, onAnswered }: SectionProps) {
   const ask = useCallback(() => fetchRepos(getToken), [getToken]);
   const list = useWardenCall<ReposResult>(ask, onSessionEnded);
-  const { refresh, setResult } = list;
+  const { refresh } = list;
+  // The last list read. While a Scan in it is under way, a read that fails keeps it on screen and the reading goes on.
+  const repos = useLastAnswer(list, "repos");
+  const listed =
+    repos.last !== null && (!repos.kept || repos.last.repos.some(isUnderWay)) ? repos.last : null;
   const [starting, setStarting] = useState(false);
-  // Set at the click itself, before React renders the disabled button: one start per click.
+  // Set at the click itself, before React renders the busy button: one start per click. Busy, and waiting while a Scan
+  // is under way, are `aria-disabled`, not `disabled`, so focus stays on Scan now (a browser drops it from a disabled
+  // button to <body>, #695).
   const startRuns = useRef(false);
   const [refusal, setRefusal] = useState<string | null>(null);
-  const answered = list.result !== "loading" && list.result.kind === "repos" ? list.result : null;
-  // The last list read. While a Scan in it is under way, a read that fails keeps it on screen and the reading goes on.
-  const [lastListed, setLastListed] = useState<Listed | null>(null);
-  if (answered !== null && answered !== lastListed) setLastListed(answered);
-  const listed = answered ?? (lastListed?.repos.some(isUnderWay) ? lastListed : null);
   const underWay = listed?.repos.some(isUnderWay) ?? false;
+  const { buttonRef, refusalRef, notePress, noteForbidden } = useFocusOnLoweredRole(
+    startsScans(me.role),
+  );
 
   // While a listed Scan is queued or running, the list is read again READ_AGAIN_MS after each answer, keeping it on
   // screen; an answer with none under way, an unreadable list with none shown, or leaving the page stops it.
@@ -593,22 +629,23 @@ function RepoList({ getToken, me, onSessionEnded, refreshMe, onAnswered }: Secti
 
   useReportAnswered(list.result !== "loading", "repos", onAnswered);
 
-  async function scanNow(repos: ListedRepoBody[]) {
-    if (startRuns.current) return;
+  async function scanNow(shown: ListedRepoBody[]) {
+    if (startRuns.current || underWay) return;
     startRuns.current = true;
+    notePress();
     setStarting(true);
     setRefusal(null);
     const result = await scanReposInTeam(
       getToken,
       me.team,
-      repos.slice(0, MAX_SCAN_ASSETS).map((repo) => repo.asset),
+      shown.slice(0, MAX_SCAN_ASSETS).map((repo) => repo.asset),
     );
     startRuns.current = false;
     setStarting(false);
     switch (result.kind) {
-      // The started repos read the new Scan at once, so the button stays disabled until the list is read again.
+      // The started repos read the new Scan at once, so the button waits until a list read shows none under way.
       case "started":
-        setResult((old) => withScan(old, result.scan));
+        repos.setResult((old) => withScan(old, result.scan));
         return refresh();
       case "refused":
         setRefusal(result.words);
@@ -616,6 +653,7 @@ function RepoList({ getToken, me, onSessionEnded, refreshMe, onAnswered }: Secti
         return;
       case "forbidden":
         setRefusal(NOT_A_LEAD);
+        noteForbidden();
         return refreshMe();
       case "team-not-opened":
         return setRefusal(TEAM_NOT_OPENED);
@@ -646,9 +684,10 @@ function RepoList({ getToken, me, onSessionEnded, refreshMe, onAnswered }: Secti
       {startsScans(me.role) && (
         <div className="scan-now">
           <button
+            ref={buttonRef}
             type="button"
             className="primary"
-            disabled={starting || underWay}
+            aria-disabled={starting || underWay ? "true" : undefined}
             aria-busy={starting}
             onClick={() => void scanNow(listed.repos)}
           >
@@ -658,7 +697,8 @@ function RepoList({ getToken, me, onSessionEnded, refreshMe, onAnswered }: Secti
         </div>
       )}
       {refusal !== null && (
-        <p className="notice" role="alert">
+        // Takes focus after a 403 takes Scan now away, but stays out of the Tab order.
+        <p ref={refusalRef} className="notice" role="alert" tabIndex={-1}>
           {refusal}
         </p>
       )}
@@ -771,7 +811,8 @@ function CatalogueEntry({
   const [refusal, setRefusal] = useState<string | null>(null);
   /**
    * The switch under way, by an object of its own, set at the click so a second click sends nothing. The page leaving
-   * forgets it (a Team switch unmounts Setup), so its answer never shows on another Team's Setup.
+   * forgets it (a Team switch unmounts Setup), so its answer never shows on another Team's Setup. The button's busy is
+   * `aria-disabled`, not `disabled`, so focus stays on it (a browser drops it from a disabled button to <body>, #695).
    */
   const switchCall = useRef<object | null>(null);
   useEffect(
@@ -780,11 +821,15 @@ function CatalogueEntry({
     },
     [],
   );
+  const { buttonRef, refusalRef, notePress, noteForbidden } = useFocusOnLoweredRole(
+    me.role === "admin",
+  );
 
   async function turn(on: boolean) {
     if (switchCall.current !== null) return;
     const call = {};
     switchCall.current = call;
+    notePress();
     const sentIn = me.team;
     setSwitching(true);
     setRefusal(null);
@@ -807,6 +852,7 @@ function CatalogueEntry({
         return refreshMe();
       case "forbidden":
         setRefusal(ONLY_ADMIN_SWITCHES);
+        noteForbidden();
         return refreshMe();
       case "refused":
         return setRefusal(result.words);
@@ -836,9 +882,10 @@ function CatalogueEntry({
       {me.role === "admin" ? (
         <div className="catalogue-switch">
           <button
+            ref={buttonRef}
             type="button"
             className={catalogue.on ? "secondary" : "primary"}
-            disabled={switching}
+            aria-disabled={switching ? "true" : undefined}
             aria-busy={switching}
             onClick={() => void turn(!catalogue.on)}
           >
@@ -849,7 +896,8 @@ function CatalogueEntry({
         <p className="muted">An Admin turns a Catalogue on or off.</p>
       )}
       {refusal !== null && (
-        <p className="notice" role="alert">
+        // Takes focus after a 403 takes the switch away, but stays out of the Tab order.
+        <p ref={refusalRef} className="notice" role="alert" tabIndex={-1}>
           {refusal}
         </p>
       )}
@@ -895,20 +943,39 @@ function LinkInstallation(props: AppProps) {
     installationIdFrom(new URLSearchParams(location.search).get("installation_id")),
   );
   const [leaving, setLeaving] = useState(false);
+  // Set at the click itself, before React renders the busy button: one sign-in per click. Busy is `aria-disabled`, not
+  // `disabled`, so focus stays on the button until the page leaves (a browser drops it from a disabled one, #695).
+  const leavingNow = useRef(false);
   const [cantStart, setCantStart] = useState(false);
   const teamName = organization?.id === props.me.team ? organization.name : "your Team";
+  const giveButtonBack = useCallback(() => {
+    leavingNow.current = false;
+    setLeaving(false);
+  }, []);
+
+  // Back from GitHub can restore this page from the browser's back/forward cache, still busy from the press that left:
+  // a `pageshow` from that cache gives the button back (#741).
+  useEffect(() => {
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) giveButtonBack();
+    };
+    window.addEventListener("pageshow", onPageShow);
+    return () => window.removeEventListener("pageshow", onPageShow);
+  }, [giveButtonBack]);
   const ready = app.result !== "loading" && app.result.kind === "app" ? app.result.app : null;
 
   // Keeping the attempt needs this tab's `sessionStorage`, and its challenge needs `crypto.subtle`, which a browser
   // gives only over https (or on localhost): without either, the button comes back with a line saying why.
   async function signIn(clientId: string, id: number) {
+    if (leavingNow.current) return;
+    leavingNow.current = true;
     setLeaving(true);
     setCantStart(false);
     let url: string;
     try {
       url = await startSignIn(clientId, id, words.app);
     } catch {
-      setLeaving(false);
+      giveButtonBack();
       setCantStart(true);
       return;
     }
@@ -943,7 +1010,7 @@ function LinkInstallation(props: AppProps) {
         <button
           type="button"
           className="primary"
-          disabled={leaving}
+          aria-disabled={leaving ? "true" : undefined}
           aria-busy={leaving}
           onClick={() => void signIn(ready.client_id, installationId)}
         >

@@ -10,6 +10,7 @@ import {
   useState,
   type Dispatch,
   type FormEvent,
+  type RefObject,
   type SetStateAction,
 } from "react";
 import { CHOOSE_A_TEAM, NOT_ANSWERING, sentence, TEAM_NOT_OPENED, tryAgainIn } from "./api.ts";
@@ -29,7 +30,14 @@ import {
 } from "./members.ts";
 import { personName, useClerkUsers, type ClerkUser } from "./person-name.ts";
 import { ROLE_WORDS } from "./roles.ts";
-import { CallRefused, TeamRefused, useWardenCall } from "./warden-call.tsx";
+import {
+  CallRefused,
+  TeamRefused,
+  useLastAnswer,
+  useRetryFocus,
+  useWardenCall,
+  type RetryFocus,
+} from "./warden-call.tsx";
 
 /** One row's change in flight (the Role chosen) or the message its last change left. */
 type RowState = { pending?: Role; message?: string };
@@ -179,13 +187,51 @@ function usePeopleWithNames(
   };
   return {
     clerkUsers: names.byId,
+    listMembers,
     list: { ...call, refresh: withNames(call.refresh), retry: withNames(call.retry) },
   };
 }
 
+/**
+ * One call at a time for each key (a person, an invitation). State lags a render behind a quick second press; the ref
+ * doesn't, so `run` for a key whose call is still running does nothing and answers `undefined`.
+ */
+function useInFlight() {
+  const running = useRef(new Set<string>());
+  return {
+    async run<T>(key: string, call: () => Promise<T>): Promise<T | undefined> {
+      if (running.current.has(key)) return undefined;
+      running.current.add(key);
+      try {
+        return await call();
+      } finally {
+        running.current.delete(key);
+      }
+    },
+  };
+}
+
+/**
+ * A ref to `first`'s element while it's on screen, else `second`'s: a Retry's fallback (`useRetryFocus`) where what
+ * an answer shows in its place varies, as a table, or a line when there's nothing to list.
+ */
+function useRefToFirstShown(
+  first: RefObject<HTMLElement | null>,
+  second: RefObject<HTMLElement | null>,
+): RefObject<HTMLElement | null> {
+  const [either] = useState(() => ({
+    get current() {
+      return first.current ?? second.current;
+    },
+  }));
+  return either;
+}
+
 export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProps) {
-  const { clerkUsers, list } = usePeopleWithNames(getToken, me.team, onSessionEnded);
-  const [kept, setKept] = useState<MembersAnswer | null>(null);
+  const { clerkUsers, listMembers, list } = usePeopleWithNames(getToken, me.team, onSessionEnded);
+  // The people on screen: the last list read, kept when a read again after a write is refused, so the table stays
+  // under the refusal (#647). A read from scratch (the first, a new Team's, or Retry with no list) shows loading.
+  const people = useLastAnswer(list, "members");
   const [rows, setRows] = useState<Record<string, RowState>>({});
   const [notice, setNotice] = useState<string | null>(null);
   // Only an Admin's page asks who has linked a laptop (story 9); the read runs again when the Role changes.
@@ -208,11 +254,18 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
     setLinkRows({});
     setCleared(new Set());
   }
-  // State lags a render behind a quick second press; the ref doesn't, so that press sends nothing. A busy Role picker
-  // is `aria-disabled`, not `disabled`, so focus stays on it (a browser drops it from a disabled one to <body>, #689),
-  // and `changing` drops a pick while its call runs.
-  const clearing = useRef(new Set<string>());
-  const changing = useRef(new Set<string>());
+  // A second press sends nothing while its call runs. A busy Role picker is `aria-disabled`, not `disabled`, so focus
+  // stays on it (a browser drops it from a disabled one to <body>, #689), and `changing` drops the pick.
+  const clearing = useInFlight();
+  const changing = useInFlight();
+  // The people's Retry (above the kept table, or where a list never loaded, #747) and the links': each keeps its line
+  // while it asks, and once an answer takes the line's place, focus goes to the table rather than <body> (#714), or for
+  // the people, to the line saying no one is in it.
+  const tableRef = useRef<HTMLTableElement>(null);
+  const noOneRef = useRef<HTMLParagraphElement>(null);
+  const peopleShown = useRefToFirstShown(tableRef, noOneRef);
+  const peopleRetry = useRetryFocus(listMembers, list.result, list.refresh, peopleShown);
+  const linksRetry = useRetryFocus(listLinks, links.result, links.refresh, tableRef);
 
   // A demoted Admin's links read is refused as the invitations read is: the Role is asked for again, so the markers go
   // with it, and the page notice says why until a write says something else.
@@ -226,12 +279,12 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
     setLinkRows((all) => ({ ...all, [userId]: state }));
 
   async function clearLink(userId: string) {
-    if (clearing.current.has(userId)) return;
-    clearing.current.add(userId);
-    setLinkRow(userId, { busy: true });
-    setNotice(null);
-    const result = await clearPseudonymLinkInTeam(getToken, me.team, userId);
-    clearing.current.delete(userId);
+    const result = await clearing.run(userId, () => {
+      setLinkRow(userId, { busy: true });
+      setNotice(null);
+      return clearPseudonymLinkInTeam(getToken, me.team, userId);
+    });
+    if (result === undefined) return;
     if (isShared(result)) {
       const words = sayShared(result, { onSessionEnded, refreshMe }, NOT_ADMIN_CLEARS);
       // Not an Admin goes in the page notice: the markers go once the Role asked for again isn't Admin.
@@ -262,12 +315,12 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
 
   async function change(userId: string, role: Role) {
     // A Role the person already has is sent too: the server still asks Clerk, and its answer is shown.
-    if (changing.current.has(userId)) return;
-    changing.current.add(userId);
-    setRow(userId, { pending: role });
-    setNotice(null);
-    const result = await changeMemberRoleInTeam(getToken, me.team, userId, role);
-    changing.current.delete(userId);
+    const result = await changing.run(userId, () => {
+      setRow(userId, { pending: role });
+      setNotice(null);
+      return changeMemberRoleInTeam(getToken, me.team, userId, role);
+    });
+    if (result === undefined) return;
     if (isShared(result)) {
       const words = sayShared(result, { onSessionEnded, refreshMe }, MESSAGES["not-admin"]);
       setRow(userId, words === null ? {} : { message: words });
@@ -284,11 +337,10 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
               m.userId === userId ? { ...m, ...result.member } : m,
             ),
           });
-          list.setResult((old) =>
+          // After a refused read again the table shows the kept list, which takes the change too (#647).
+          people.setResult((old) =>
             old !== "loading" && old.kind === "members" ? withChange(old) : old,
           );
-          // After a refused read again the table shows the kept list, so it takes the change too (#647).
-          setKept((old) => old && withChange(old));
         }
         // A person marked left is the Team's kept Admin, whom the server drops once someone else is Admin: ask again.
         if (members?.some((m) => m.left)) list.refresh();
@@ -309,12 +361,8 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
     }
   }
 
-  // The people on screen: the last list read, kept when a read again after a write is refused, so the table stays
-  // under the refusal (#647). A read from scratch (the first, a new Team's, or Retry with no list) shows loading.
-  const shown: MembersAnswer | null =
-    list.result === "loading" ? null : list.result.kind === "members" ? list.result : kept;
-  if (shown !== kept) setKept(shown);
-  const refreshFailed = shown !== null && list.result !== shown;
+  const shown = people.last;
+  const refreshFailed = people.kept;
   const members = shown?.members ?? null;
   const notOpened = shown?.notOpened ?? [];
   const pageNotice =
@@ -354,17 +402,14 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
         </p>
       )}
       {list.result === "loading" && <p className="muted">Loading the Team's people…</p>}
+      {/* Retry asks again with its line (and any kept table) still shown, busy until the answer. */}
       {list.result !== "loading" &&
         (refreshFailed ? (
           // Above the kept table, spaced from it as the links line is (#702).
           <div className="refused-above-table">
-            {/* Retry puts the kept list back and asks again, so the table stays while it does. */}
             <CallRefused
               result={list.result}
-              onRetry={() => {
-                list.setResult(() => shown);
-                list.refresh();
-              }}
+              retry={peopleRetry}
               retryable={PEOPLE_RETRYABLE}
               retryName="Retry loading the Team's people"
             />
@@ -372,11 +417,16 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
           </div>
         ) : (
           <>
-            <CallRefused result={list.result} onRetry={list.retry} />
+            <CallRefused result={list.result} retry={peopleRetry} />
             <TeamRefused result={list.result} />
           </>
         ))}
-      {members?.length === 0 && <p className="muted">No one in this Team has opened Warden yet.</p>}
+      {members?.length === 0 && (
+        // Focusable but out of the Tab order: a Retry that found no one leaves focus here (#747).
+        <p ref={noOneRef} tabIndex={-1} className="muted">
+          No one in this Team has opened Warden yet.
+        </p>
+      )}
       {/* A refused links read keeps the table: only the markers are missing. */}
       {members !== null &&
         members.length > 0 &&
@@ -385,7 +435,7 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
           <div className="refused-above-table">
             <CallRefused
               result={links.result}
-              onRetry={links.retry}
+              retry={linksRetry}
               retryable={LINKS_RETRYABLE}
               retryName="Retry loading the laptop links"
             />
@@ -393,7 +443,10 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
           </div>
         )}
       {members !== null && members.length > 0 && (
+        // Focusable but out of the Tab order: a Retry above it that an answer took away leaves focus here (#714).
         <table
+          ref={tableRef}
+          tabIndex={-1}
           className={me.role === "admin" ? "people with-picker" : "people"}
           aria-label="The Team's people"
         >
@@ -500,6 +553,17 @@ function Invitations(props: InvitationsProps) {
     setGone([]);
     read();
   };
+  // Retry keeps its line while it asks, busy; once the list takes its place, focus goes to the list's table, or to the
+  // form's address when there's none, rather than <body> (#747).
+  const tableRef = useRef<HTMLTableElement>(null);
+  const emailRef = useRef<HTMLInputElement>(null);
+  const listShown = useRefToFirstShown(tableRef, emailRef);
+  const retry = useRetryFocus(
+    listInvitations,
+    list.result,
+    () => readFresh(list.refresh),
+    listShown,
+  );
   const result =
     list.result !== "loading" && list.result.kind === "invitations"
       ? { ...list.result, invitations: list.result.invitations.filter((i) => !revoked.has(i.id)) }
@@ -511,13 +575,15 @@ function Invitations(props: InvitationsProps) {
         {...props}
         line={line}
         setLine={setLine}
+        emailRef={emailRef}
         onInvited={() => readFresh(list.refresh)}
       />
       <PendingInvitations
         {...props}
         result={result}
         gone={gone}
-        onRetry={() => readFresh(list.retry)}
+        retry={retry}
+        tableRef={tableRef}
         removeInvitation={(invitation) => {
           setRevoked((all) => new Set(all).add(invitation.id));
           setLine((now) => (namesAddress(now, invitation.emailAddress) ? null : now));
@@ -543,29 +609,31 @@ function PendingInvitations(
   props: InvitationsProps & {
     result: InvitationsResult | "loading";
     gone: PendingInvitation[];
-    onRetry: () => void;
+    /** The list's Retry: it asks again, its line staying until the answer. */
+    retry: RetryFocus;
+    tableRef: RefObject<HTMLTableElement | null>;
     /** Drops a revoked invitation from the list, and from any answer still to come. */
     removeInvitation: (invitation: PendingInvitation) => void;
     /** Keeps an invitation Clerk no longer holds on screen, and reads the list again. */
     markGone: (invitation: PendingInvitation) => void;
   },
 ) {
-  const { result, gone } = props;
+  const { result, gone, retry, tableRef } = props;
   const [rows, setRows] = useState<Record<string, InvitationRowState>>({});
-  // State lags a render behind a quick second press; the ref doesn't, so that press sends nothing.
-  const revoking = useRef(new Set<string>());
+  // A second press sends nothing while its call runs.
+  const revoking = useInFlight();
 
   const setRow = (id: string, state: InvitationRowState) =>
     setRows((all) => ({ ...all, [id]: state }));
 
   async function revoke(invitation: PendingInvitation) {
     const { id } = invitation;
-    if (revoking.current.has(id)) return;
-    revoking.current.add(id);
-    setRow(id, { busy: true });
-    props.setNotice(null);
-    const answer = await revokeInvitationInTeam(props.getToken, props.team, id);
-    revoking.current.delete(id);
+    const answer = await revoking.run(id, () => {
+      setRow(id, { busy: true });
+      props.setNotice(null);
+      return revokeInvitationInTeam(props.getToken, props.team, id);
+    });
+    if (answer === undefined) return;
     if (isShared(answer)) {
       const words = sayShared(answer, props, NOT_ADMIN_REVOKES);
       // Not an Admin goes in the page notice: the section goes once the Role asked for again isn't Admin.
@@ -597,14 +665,20 @@ function PendingInvitations(
       {result.kind !== "invitations" && (
         <CallRefused
           result={result}
-          onRetry={props.onRetry}
+          retry={retry}
           retryable={{ "clerk-unreachable": CLERK_DIDNT_LIST }}
         />
       )}
       {shown.length > 0 && (
         <section className="pending-invitations" aria-labelledby="pending-invitations-heading">
           <h2 id="pending-invitations-heading">Invited, not joined yet</h2>
-          <table className="people" aria-labelledby="pending-invitations-heading">
+          {/* Focusable but out of the Tab order: a Retry the list took the place of leaves focus here (#747). */}
+          <table
+            ref={tableRef}
+            tabIndex={-1}
+            className="people"
+            aria-labelledby="pending-invitations-heading"
+          >
             <thead>
               <tr>
                 <th scope="col">Email</th>
@@ -696,10 +770,12 @@ function InvitationForm(
     /** The line under the form; Invitations holds it, so a revoke can clear it. */
     line: InvitationLine | null;
     setLine: Dispatch<SetStateAction<InvitationLine | null>>;
+    /** The address field, where the list's Retry leaves focus when it finds no invitations. */
+    emailRef: RefObject<HTMLInputElement | null>;
     onInvited: () => void;
   },
 ) {
-  const { line, setLine } = props;
+  const { line, setLine, emailRef } = props;
   const [fields, setFields] = useState(EMPTY_FIELDS);
   const [busy, setBusy] = useState(false);
   // State lags a render behind a quick second press; the ref doesn't, so that press sends nothing.
@@ -768,6 +844,7 @@ function InvitationForm(
         <label className="field invitation-email">
           <span className="field-label">Email address</span>
           <input
+            ref={emailRef}
             type="email"
             required
             autoComplete="off"

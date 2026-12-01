@@ -10,6 +10,8 @@
 #                       Over it the PR merges only when its body names both reviews the ticket loop
 #                       gives a big PR, `Reviews: standards <sha>, code-review high <sha>`, or
 #                       `Reviews: waived by owner`. A spec's PR into main (head `spec/...`) is exempt.
+#                       A PR into any other base counts only the lines it brings beyond origin/main; it fetches
+#                       main, the base branch and the PR's head (`refs/pull/<n>/head`) into this checkout's FETCH_HEAD.
 set -euo pipefail
 
 pr=${1:?usage: scripts/merge-on-green.sh <pr-number>}
@@ -24,26 +26,115 @@ echo "PR #$pr at ${head:0:7}: waiting for checks (limit $limit)"
 # bigger PR a deeper review before it gets here, and the size line goes in the report.
 target=${SIZE_TARGET:-400}
 lockfiles='(^|/)(uv\.lock|package-lock\.json|pnpm-lock\.yaml|yarn\.lock|poetry\.lock|Cargo\.lock|bun\.lockb|Gemfile\.lock|composer\.lock|go\.sum)$'
-size=$(gh pr view "$pr" --json files --jq '.files[] | "\(.additions + .deletions) \(.path)"' \
-  | LOCKFILES="$lockfiles" awk '$2 !~ ENVIRON["LOCKFILES"] { n += $1 } END { print n + 0 }')
+pr_files=$(gh pr view "$pr" --json files --jq '.files[] | "\(.additions + .deletions)\t\(.path)"' \
+  | LOCKFILES="$lockfiles" awk -F'\t' '$2 !~ ENVIRON["LOCKFILES"]')
+size=$(awk -F'\t' '{ n += $1 } END { print n + 0 }' <<<"$pr_files")
+note="$size changed lines without lockfiles"
+# A PR into a spec branch that merges main in carries main's own Fixes, each already gated in its own PR (#739), so
+# count only the lines it brings beyond main. GitHub counts the head against the PR's base (the merge-base of the base
+# branch and the head). The gate merges into that base as much of main as the head holds (the merge-base of the head
+# and origin/main), and counts the head's diff from the result: a line counts unless main made the same change, so a
+# ticket that edits, rewrites or deletes lines only the spec branch has counts them all. A head holding no more of main
+# than its base gets the base itself, so it counts as GitHub does. A path main has changed since that merge-base
+# counts as GitHub counts it, as the head's copy of main's lines may be gone from origin/main (#750). Never more than
+# GitHub's count. A PR into main counts as above. When any step fails, or that merge conflicts, every line counts.
+base_ref=$(gh pr view "$pr" --json baseRefName --jq .baseRefName)
+compare_failed=
+# fetch_commit <ref>: fetches the ref from origin into FETCH_HEAD and sets fetched to its commit; on failure, sets
+# compare_failed to git's error.
+fetch_commit() {
+  local err
+  if ! err=$(git fetch --quiet origin "$1" 2>&1); then
+    compare_failed="git fetch origin $1 failed: $err"
+    return 1
+  fi
+  fetched=$(git rev-parse FETCH_HEAD)
+}
+if [[ -n $base_ref && $base_ref != main ]]; then
+  if fetch_commit main && main_sha=$fetched && fetch_commit "refs/heads/$base_ref" && base_sha=$fetched \
+    && fetch_commit "refs/pull/$pr/head"; then
+    if ! git cat-file -e "$head^{commit}" 2>/dev/null; then
+      compare_failed="the PR's head ${head:0:7} isn't in this checkout after fetching refs/pull/$pr/head"
+    elif ! pr_base=$(git merge-base "$base_sha" "$head") || ! main_in_head=$(git merge-base "$main_sha" "$head"); then
+      compare_failed="the PR's head ${head:0:7} shares no commit with $base_ref or origin/main"
+    else
+      # merge-tree prints the merged tree, then on a conflict (exit 1) the conflicted paths.
+      merge_status=0
+      merged=$(git merge-tree --write-tree --name-only --no-messages "$pr_base" "$main_in_head" 2>&1) \
+        || merge_status=$?
+      if ((merge_status == 1)); then
+        compare_failed="merging origin/main into the PR's base conflicts in: $(tail -n +2 <<<"$merged" | paste -sd ' ')"
+      elif ((merge_status != 0)); then
+        compare_failed="git merge-tree of the PR's base and origin/main failed: $merged"
+      elif ! new_numstat=$(git diff --numstat -z --no-renames "$merged" "$head" | tr '\0' '\n'); then
+        compare_failed="git diff of the PR's head against its base with origin/main merged in failed"
+      elif ! main_moved=$(git diff --name-only -z --no-renames "$main_in_head" "$main_sha" | tr '\0' '\n'); then
+        compare_failed="git diff of the PR's head's main against origin/main failed"
+      fi
+    fi
+  fi
+  if [[ -n $compare_failed ]]; then
+    echo "PR #$pr: could not compare its head with origin/main; counting every line" >&2
+    sed 's/^/  /' <<<"$compare_failed" >&2
+  else
+    # A path main has changed since the head's main (#750: a revert, say) may hold lines main no longer has, so it
+    # counts as GitHub counts it. Prints the new lines, a tab, then the paths that counting raised.
+    counted=$(LOCKFILES="$lockfiles" MAIN_MOVED="$main_moved" PR_FILES="$pr_files" awk -F'\t' '
+      BEGIN {
+        n = split(ENVIRON["MAIN_MOVED"], moved_list, "\n")
+        for (i = 1; i <= n; i++) if (moved_list[i] != "") moved[moved_list[i]] = 1
+        files = split(ENVIRON["PR_FILES"], pr_list, "\n")
+        for (i = 1; i <= files; i++) {
+          pr_path[i] = pr_list[i]; sub(/^[^\t]*\t/, "", pr_path[i])
+          pr_lines[pr_path[i]] = pr_list[i] + 0
+        }
+      }
+      { path = $0; sub(/^[^\t]*\t[^\t]*\t/, "", path) }
+      path ~ ENVIRON["LOCKFILES"] { next }
+      { path_new[path] = $1 + $2 }
+      !(path in moved) { new_lines += $1 + $2 }
+      END {
+        for (i = 1; i <= files; i++) {
+          p = pr_path[i]
+          if (p == "" || !(p in moved)) continue
+          new_lines += pr_lines[p]
+          if (pr_lines[p] > path_new[p] + 0) raised = raised (raised == "" ? "" : " ") p
+        }
+        printf "%d\t%s\n", new_lines, raised
+      }' <<<"$new_numstat")
+    new=${counted%%$'\t'*}
+    raised=${counted#*$'\t'}
+    if [[ -n $raised ]]; then
+      echo "PR #$pr: main has changed $raised since the PR's head last merged it, so its lines count as new;" \
+        "merge origin/main in again to leave out main's own lines" >&2
+    fi
+    if ((new > size)); then new=$size; fi
+    note="$new new changed lines without lockfiles, $((size - new)) left out as already on main"
+    size=$new
+  fi
+fi
 if [ "$size" -gt "$target" ]; then
   # A big PR merges only with its two reviews named (rig #129): the rule in prose was skipped when a
   # coordinator was busy. A spec's PR into main carries every ticket, each reviewed on its own.
   head_ref=$(gh pr view "$pr" --json headRefName --jq .headRefName)
   body=$(gh pr view "$pr" --json body --jq .body)
   if [[ $head_ref == spec/* ]]; then
-    echo "PR #$pr: $size changed lines without lockfiles, over the $target target; a spec PR, merging"
+    echo "PR #$pr: $note, over the $target target; a spec PR, merging"
   elif grep -Eq '^Reviews: (standards [0-9a-f]{7,}, code-review high [0-9a-f]{7,}|waived by owner)' <<<"$body"; then
-    echo "PR #$pr: $size changed lines without lockfiles, over the $target target, reviews named; merging (name it in the report)"
+    echo "PR #$pr: $note, over the $target target, reviews named; merging (name it in the report)"
   else
-    echo "PR #$pr: $size changed lines without lockfiles, over the $target target, and its body names no reviews; not merging." >&2
+    echo "PR #$pr: $note, over the $target target, and its body names no reviews; not merging." >&2
+    if [[ -n $compare_failed ]]; then
+      echo "The compare above failed, so this count may hold lines already on main." >&2
+      echo "Run the reviews below only if these lines are new; if they came from main, fix the compare and run this again." >&2
+    fi
     echo "Run the Standards review and /code-review high, fix their findings, then add this line to the PR body:" >&2
     echo "  Reviews: standards <sha>, code-review high <sha>" >&2
     echo "(each the commit the review saw), or 'Reviews: waived by owner' when the owner said so." >&2
     exit 3
   fi
 else
-  echo "PR #$pr: $size changed lines without lockfiles (target $target)"
+  echo "PR #$pr: $note (target $target)"
 fi
 
 # Checks take a few seconds to appear after a push; a PR with no checks never merges.

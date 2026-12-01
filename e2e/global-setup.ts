@@ -448,6 +448,21 @@ export default async function globalSetup() {
           // The Judge's model URL rule lets an Admin name localhost, so Setup can save one (#464), and Hazel's Judge
           // calls its fake model on 127.0.0.1 (story 9).
           WARDEN_JUDGE_LOCALHOST: "1",
+          // The Admins whose first visit below creates their Team: the list fails closed, so nobody else may (#723).
+          WARDEN_TEAM_CREATORS: [
+            ACME.admin,
+            BLUEBIRD.admin,
+            CEDAR.admin,
+            DAHLIA.admin,
+            ELM.admin,
+            FIR.admin,
+            BARBARA,
+            RADIA,
+            IVY.admin,
+            JUNIPER.admin,
+          ]
+            .map((person) => person.userId)
+            .join(","),
           // Handed on to each Scan Job: the fake in both, and the delay, which holds a Scan Job before it runs and
           // lets the server run at once.
           NODE_OPTIONS: [

@@ -1,6 +1,8 @@
-// A page's call to Warden's server, kept as React state, and the notice for the answers every call shares.
-import { useCallback, useEffect, useState } from "react";
-import { CHOOSE_A_TEAM, TEAM_NOT_OPENED, tryAgainIn } from "./api.ts";
+// A page's call to Warden's server, kept as React state, a card's Retry for it, and the notice for the answers every
+// call shares.
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { CHOOSE_A_TEAM, INVITE_ONLY, TEAM_NOT_OPENED, tryAgainIn } from "./api.ts";
+import { focusIsFree } from "./decision-form.tsx";
 
 export type WardenCall<T> = {
   result: T | "loading";
@@ -47,17 +49,104 @@ export function useWardenCall<T extends { kind: string }>(
 }
 
 /**
+ * The last answer of `kind` a `useWardenCall` gave, so a page keeps it on screen when a refresh is refused: `last` is
+ * the call's answer while it is of `kind`, else the one before it; nothing while the call shows loading, which drops
+ * it (a retry from scratch, a new `call`). `kept` says `last` is an answer from before the call's own result (a
+ * refused refresh). Its `setResult` changes the call's result and the kept answer alike, so a write shown at once
+ * stays shown under a refused refresh.
+ */
+export function useLastAnswer<T extends { kind: string }, K extends T["kind"]>(
+  call: Pick<WardenCall<T>, "result" | "setResult">,
+  kind: K,
+): {
+  last: Extract<T, { kind: K }> | null;
+  kept: boolean;
+  setResult: WardenCall<T>["setResult"];
+} {
+  type Answer = Extract<T, { kind: K }>;
+  const { result, setResult } = call;
+  const [saved, setSaved] = useState<Answer | null>(null);
+  const isAnswer = useCallback(
+    (answer: T | "loading"): answer is Answer => answer !== "loading" && answer.kind === kind,
+    [kind],
+  );
+  const last = result === "loading" ? null : isAnswer(result) ? result : saved;
+  if (last !== saved) setSaved(last);
+  const setBoth = useCallback(
+    (update: (old: T | "loading") => T | "loading") => {
+      setResult(update);
+      setSaved((old) => {
+        if (old === null) return null;
+        const changed = update(old);
+        return isAnswer(changed) ? changed : null;
+      });
+    },
+    [setResult, isAnswer],
+  );
+  return { last, kept: last !== null && last !== result, setResult: setBoth };
+}
+
+/**
+ * A card's Retry for a `useWardenCall`: it keeps the refusal on screen while it asks again, busy until a new answer
+ * replaces it. Busy is `aria-disabled`, not `disabled`, so focus stays on the button (a browser drops it from a
+ * disabled button to <body>, #695), and a second press asks nothing more. Once a pressed Retry is answered, focus that
+ * would sit on <body> (an answer took Retry's place) goes to Retry when it shows again, else to `fallbackRef`: the
+ * caller's `fallback` when it names its own element (People's table, #714), else a ref the hook makes for the card's
+ * heading. Focus the person moved elsewhere stays there, and a new `call`'s answer (a new focus or Team) moves none.
+ */
+export function useRetryFocus<
+  T extends { kind: string },
+  E extends HTMLElement = HTMLHeadingElement,
+>(call: unknown, result: T | "loading", refresh: () => void, fallback?: RefObject<E | null>) {
+  const [retriedOn, setRetriedOn] = useState<T | null>(null);
+  const retryBusy = retriedOn !== null && retriedOn === result;
+  // The ask a pressed Retry is waiting on.
+  const retriedFor = useRef<unknown>(null);
+  const retryRef = useRef<HTMLButtonElement>(null);
+  const ownRef = useRef<E>(null);
+  const fallbackRef = fallback ?? ownRef;
+  const retry = () => {
+    if (result === "loading" || retryBusy) return;
+    setRetriedOn(result);
+    retriedFor.current = call;
+    refresh();
+  };
+  // A layout effect, so focus moves in the commit that removes Retry, with no moment on <body> between.
+  useLayoutEffect(() => {
+    if (result === "loading" || retryBusy) return;
+    const pressed = retriedFor.current === call;
+    retriedFor.current = null;
+    if (!pressed || result.kind === "session-ended" || !focusIsFree(null)) return;
+    (retryRef.current ?? fallbackRef.current)?.focus();
+  }, [result, retryBusy, call, fallbackRef]);
+  return { retry, retryBusy, retryRef, fallbackRef };
+}
+
+/** A `useRetryFocus`'s Retry, as `CallRefused` and a Retry's own component take it. */
+export type RetryFocus = ReturnType<typeof useRetryFocus>;
+
+/**
  * What a call shows when the server isn't answering, or for a call's own answer named in `retryable` (in its words),
  * each with Retry; or when it refuses too many sign-in attempts; else nothing.
  */
-export function CallRefused(props: {
+export function CallRefused({
+  retry,
+  ...props
+}: {
   result: { kind: string; retryAfter?: number | null };
-  onRetry: () => void;
   /** The call's own answers worth a Retry, each with the words said for it: "not-answering" here replaces the page's. */
   retryable?: Partial<Record<string, string>>;
   /** Retry's accessible name, where another Retry on the page would share "Retry". */
   retryName?: string;
-}) {
+} & (
+  | { onRetry: () => void; retry?: never }
+  | {
+      /** A `useRetryFocus`'s Retry: it asks again, its button stays, busy while its ask runs. */
+      retry: RetryFocus;
+      onRetry?: never;
+    }
+)) {
+  const onRetry = retry?.retry ?? props.onRetry;
   const retryWords =
     props.retryable?.[props.result.kind] ??
     (props.result.kind === "not-answering" ? "Warden's server isn't answering" : undefined);
@@ -68,10 +157,13 @@ export function CallRefused(props: {
           {retryWords}
         </p>
         <button
+          ref={retry?.retryRef}
           type="button"
           className="primary"
           aria-label={props.retryName}
-          onClick={props.onRetry}
+          aria-busy={retry?.retryBusy || undefined}
+          aria-disabled={retry?.retryBusy || undefined}
+          onClick={onRetry}
         >
           Retry
         </button>
@@ -88,8 +180,8 @@ export function CallRefused(props: {
   return null;
 }
 
-/** What a Team's call shows when the session has no Team (403) or the Team's Admin hasn't opened Warden (409); else
- * nothing. */
+/** What a Team's call shows when the session has no Team (403), the Team's Admin hasn't opened Warden (409), or Warden
+ * won't create their Team as they aren't on its Team creators list (`/api/me`'s 409, #723); else nothing. */
 export function TeamRefused(props: { result: { kind: string } }) {
   if (props.result.kind === "no-team") {
     return (
@@ -102,6 +194,13 @@ export function TeamRefused(props: { result: { kind: string } }) {
     return (
       <p className="notice" role="alert">
         {TEAM_NOT_OPENED}
+      </p>
+    );
+  }
+  if (props.result.kind === "not-a-team-creator") {
+    return (
+      <p className="notice" role="alert">
+        {INVITE_ONLY}
       </p>
     );
   }

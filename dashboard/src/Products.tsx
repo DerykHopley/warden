@@ -14,6 +14,7 @@ import {
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type FormEvent,
@@ -21,6 +22,7 @@ import {
 } from "react";
 import { NOT_ANSWERING, TEAM_NOT_OPENED, tryAgainIn, type GetToken } from "./api.ts";
 import type { PageProps } from "./App.tsx";
+import { focusIsFree } from "./decision-form.tsx";
 import { useLandOnAnchor } from "./land-on-anchor.ts";
 import {
   askProducts,
@@ -218,6 +220,7 @@ export function ProductsPage({ getToken, me, onSessionEnded, refreshMe }: PagePr
   const [askingNames, setAskingNames] = useState(false);
   /** Set at the press itself, before React renders the busy Retry: one ask for the frameworks at a time. */
   const askingNamesNow = useRef(false);
+  const namesRetryRef = useRef<HTMLButtonElement>(null);
   const [confirmOpen, setConfirmOpen] = useState<OpenConfirm | null>(null);
   const [deleting, setDeleting] = useState(false);
   /**
@@ -294,6 +297,20 @@ export function ProductsPage({ getToken, me, onSessionEnded, refreshMe }: PagePr
       );
       if (element !== undefined) return element.focus();
     }
+  });
+
+  /**
+   * Enter in a field hands focus to Save while the field waits (#695). Once a refusal shows, the field takes it back,
+   * so the person goes on typing where they were; focus they moved off Save since stays where they put it. A layout
+   * effect, so the field takes focus in the commit that shows the refusal: the answer lands after an await, and React
+   * runs a plain effect for it a task later, leaving the refusal on screen with focus still on Save between (#758).
+   */
+  const refocusField = useRef<{ field: HTMLElement; submit: HTMLElement } | null>(null);
+  useLayoutEffect(() => {
+    const back = refocusField.current;
+    if (back === null) return;
+    refocusField.current = null;
+    if (document.activeElement === back.submit && back.field.isConnected) back.field.focus();
   });
 
   // Opened at `#product-<id>` (a Product Asset's link on Findings, #210), that Product's entry comes into view and its
@@ -422,6 +439,17 @@ export function ProductsPage({ getToken, me, onSessionEnded, refreshMe }: PagePr
   async function save(event: FormEvent) {
     event.preventDefault();
     if (form === null || saveCall.current !== null || form.draft.name.trim() === "") return;
+    // Enter in a field submits, and that field waits, disabled, while the save runs: a browser would drop its focus to
+    // <body>, so focus goes to Save, busy but focusable, as a click on Save leaves it (#695).
+    const formElement = event.currentTarget;
+    const submit = formElement.querySelector<HTMLButtonElement>('button[type="submit"]');
+    const typedIn = document.activeElement;
+    const handedToSave =
+      submit !== null &&
+      typedIn instanceof HTMLElement &&
+      formElement.contains(typedIn) &&
+      typedIn !== submit;
+    if (handedToSave) submit.focus();
     const { team: savedIn, id, draft } = form;
     const call = {};
     saveCall.current = call;
@@ -435,6 +463,8 @@ export function ProductsPage({ getToken, me, onSessionEnded, refreshMe }: PagePr
     }
     saveCall.current = null;
     setSaving(false);
+    // A refusal keeps the form, its fields enabled again: focus Save took from a field goes back to it.
+    if (handedToSave && result.kind !== "saved") refocusField.current = { field: typedIn, submit };
     switch (result.kind) {
       case "saved":
         list.setResult((old) => withSaved(old, result.product));
@@ -457,7 +487,11 @@ export function ProductsPage({ getToken, me, onSessionEnded, refreshMe }: PagePr
     }
   }
 
-  /** Asks for the frameworks again; once they answer, the list names them and Add and Edit turn on. */
+  /**
+   * Asks for the frameworks again; once they answer, the list names them and Add and Edit turn on. Their answer takes
+   * Retry away, so focus still on it goes to Add, or to the heading while Add waits on an open confirm (#737); focus
+   * the person moved elsewhere stays there. A failed ask keeps Retry, and its focus.
+   */
   async function askNamesAgain() {
     if (askingNamesNow.current) return;
     askingNamesNow.current = true;
@@ -467,6 +501,7 @@ export function ProductsPage({ getToken, me, onSessionEnded, refreshMe }: PagePr
     setAskingNames(false);
     if (names === null) return;
     if ("kind" in names) return onSessionEnded();
+    if (focusIsFree(namesRetryRef.current)) focusNext.current = ["add", "heading"];
     list.setResult((old) =>
       old === "loading" || old.kind !== "products" ? old : { ...old, names },
     );
@@ -517,6 +552,7 @@ export function ProductsPage({ getToken, me, onSessionEnded, refreshMe }: PagePr
             <>
               <p className="form-note">Couldn't load the frameworks.</p>
               <button
+                ref={namesRetryRef}
                 type="button"
                 className="secondary"
                 // Busy is `aria-disabled`, not `disabled`, so focus stays on it (a browser drops it from a disabled

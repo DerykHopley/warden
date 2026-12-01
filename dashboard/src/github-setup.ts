@@ -355,6 +355,10 @@ export function putBackAttempt(attempt: SignInAttempt, app: WardenApp): void {
   }
 }
 
-/** "Too many tries: try again in 2 min", from the 429's Retry-After in seconds; "try again later" without one. */
+/** When a 429 says to come back: "in 2 min", from its Retry-After in seconds; "later" without one. */
+export const whenToComeBack = (retryAfter: number | null) =>
+  retryAfter === null ? "later" : `in ${Math.ceil(retryAfter / 60)} min`;
+
+/** "Too many tries: try again in 2 min", or "try again later" without a Retry-After. */
 export const tooManyTries = (retryAfter: number | null) =>
-  `Too many tries: try again ${retryAfter === null ? "later" : `in ${Math.ceil(retryAfter / 60)} min`}`;
+  `Too many tries: try again ${whenToComeBack(retryAfter)}`;

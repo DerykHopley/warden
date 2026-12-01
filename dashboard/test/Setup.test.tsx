@@ -757,6 +757,16 @@ describe("SetupPage: the write app's how-to (#224, story 16)", () => {
 describe("SetupPage: Scan now (story 2)", () => {
   const scanNow = () => repos().getByRole("button", { name: "Scan now" });
   const UNDER_WAY = "A Scan is under way.";
+  /** Scan now is ready again: neither disabled nor `aria-disabled`, as it is while busy or a Scan is under way. */
+  const expectReady = () => {
+    expect(scanNow()).toBeEnabled();
+    expect(scanNow()).not.toHaveAttribute("aria-disabled");
+  };
+  /** Scan now waits: `aria-disabled`, not `disabled`, so it keeps focus (#695). */
+  const expectWaiting = () => {
+    expect(scanNow()).toBeEnabled();
+    expect(scanNow()).toHaveAttribute("aria-disabled", "true");
+  };
 
   it.each<Role>(["lead", "admin"])("gives a %s Scan now above the repo list", async (role) => {
     renderSetup(role, { repos: reposOf(repo("web", "done")) });
@@ -844,7 +854,7 @@ describe("SetupPage: Scan now (story 2)", () => {
 
     await userEvent.click(await repos().findByRole("button", { name: "Scan now" }));
 
-    expect(scanNow()).toBeDisabled();
+    expectWaiting();
     expect(scanNow()).toHaveAttribute("aria-busy", "true");
     expect(callsTo("/api/scans")).toHaveLength(1);
     expect(JSON.parse(String(callsTo("/api/scans")[0]![1]?.body))).toEqual({
@@ -857,7 +867,7 @@ describe("SetupPage: Scan now (story 2)", () => {
 
     expect(await repos().findByText(UNDER_WAY)).toBeInTheDocument();
     expect(callsTo("/api/repos")).toHaveLength(2);
-    expect(scanNow()).toBeDisabled();
+    expectWaiting();
     expect(scanNow()).not.toHaveAttribute("aria-busy", "true");
   });
 
@@ -875,33 +885,48 @@ describe("SetupPage: Scan now (story 2)", () => {
     expect(await repos().findByText(UNDER_WAY)).toBeInTheDocument();
     expect(repos().getByText("Queued")).toBeInTheDocument();
     expect(repos().getByText(`Done, ${dayAndTimeWords(ENDED)}`)).toBeInTheDocument();
-    expect(scanNow()).toBeDisabled();
+    expectWaiting();
     await userEvent.click(scanNow());
     expect(callsTo("/api/scans")).toHaveLength(1);
     expect(callsTo("/api/repos")).toHaveLength(2);
   });
 
-  it("sends nothing for a second click while the first start runs", async () => {
+  it("keeps focus on Scan now while the first start runs and once it's under way, and a second Enter or click sends nothing", async () => {
     const started = deferred<Response>();
+    let reads = 0;
     renderSetup("admin", {
-      repos: reposOf(repo("web", "done")),
+      // The read after the start finds the Scan queued, so the list stays under way.
+      repos: () =>
+        reads++ === 0 ? reposOf(repo("web", "done"))() : reposOf(repo("web", "queued"))(),
       startScan: () => started.promise,
     });
     const button = await repos().findByRole("button", { name: "Scan now" });
 
-    await userEvent.click(button);
+    act(() => button.focus());
+    await userEvent.keyboard("{Enter}");
+    expectWaiting();
+    expect(button).toHaveAttribute("aria-busy", "true");
+    expect(button).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
     await userEvent.click(button);
 
     expect(callsTo("/api/scans")).toHaveLength(1);
     started.resolve(json(202, scan("queued")));
     await vi.waitFor(() => expect(callsTo("/api/repos")).toHaveLength(2));
+    expect(await repos().findByText("Queued")).toBeInTheDocument();
+    expect(repos().getByText(UNDER_WAY)).toBeInTheDocument();
+    expectWaiting();
+    expect(scanNow()).toHaveFocus();
   });
 
-  it("is disabled with 'A Scan is under way.' while a listed repo's last Scan is queued or running", async () => {
+  it("waits (aria-disabled) with 'A Scan is under way.' while a listed repo's last Scan is queued or running, and a click sends nothing", async () => {
     renderSetup("lead", { repos: reposOf(repo("web", "done"), repo("api", "running")) });
 
     expect(await repos().findByText(UNDER_WAY)).toBeInTheDocument();
-    expect(scanNow()).toBeDisabled();
+    expectWaiting();
+    expect(scanNow()).not.toHaveAttribute("aria-busy", "true");
+    await userEvent.click(scanNow());
+    expect(callsTo("/api/scans")).toHaveLength(0);
   });
 
   // A 400 may answer a list gone stale (a repo the Team no longer holds), so the list is read again after it.
@@ -942,7 +967,7 @@ describe("SetupPage: Scan now (story 2)", () => {
       await userEvent.click(await repos().findByRole("button", { name: "Scan now" }));
 
       expect(await repos().findByRole("alert")).toHaveTextContent(words);
-      expect(scanNow()).toBeEnabled();
+      expectReady();
       expect(scanNow()).not.toHaveAttribute("aria-busy", "true");
       await vi.waitFor(() => expect(callsTo("/api/repos")).toHaveLength(reads));
     },
@@ -968,7 +993,7 @@ describe("SetupPage: Scan now (story 2)", () => {
 
     expect(await repos().findByRole("alert")).toHaveTextContent(words);
     await vi.waitFor(() => expect(callsTo("/api/repos")).toHaveLength(2));
-    expect(scanNow()).toBeEnabled();
+    expectReady();
   });
 
   it("shows a 502's words and reads the list again", async () => {
@@ -986,7 +1011,7 @@ describe("SetupPage: Scan now (story 2)", () => {
     expect(await repos().findByRole("alert")).toHaveTextContent("The Scan couldn't be started");
     await vi.waitFor(() => expect(callsTo("/api/repos")).toHaveLength(2));
     expect(await repos().findByText(`Failed, ${dayAndTimeWords(ENDED)}`)).toBeInTheDocument();
-    expect(scanNow()).toBeEnabled();
+    expectReady();
   });
 
   it("on a 403, says only a Lead or an Admin starts a Scan and asks /api/me again", async () => {
@@ -1001,7 +1026,28 @@ describe("SetupPage: Scan now (story 2)", () => {
       "Only a Lead or an Admin starts a Scan.",
     );
     expect(refreshMe).toHaveBeenCalledOnce();
-    expect(scanNow()).toBeEnabled();
+    expectReady();
+  });
+
+  it("on a 403 that lowers the Role to Member, moves focus from Scan now to the refusal line as the button goes (#740)", async () => {
+    const { rerender, ...given } = renderSetup("lead", {
+      repos: reposOf(repo("web", "done")),
+      startScan: () => json(403, { error: "Only a lead can do this" }),
+    });
+    const button = await repos().findByRole("button", { name: "Scan now" });
+
+    act(() => button.focus());
+    await userEvent.keyboard("{Enter}");
+    const refusal = await repos().findByRole("alert");
+    expect(button).toHaveFocus();
+    // The shell's /api/me answers with the lowered Role.
+    rerender(<SetupPage {...given} me={{ ...given.me, role: "member" }} />);
+
+    expect(repos().queryByRole("button", { name: "Scan now" })).toBeNull();
+    expect(screen.getByRole("region", { name: "Repos" })).toContainElement(
+      document.activeElement as HTMLElement,
+    );
+    expect(refusal).toHaveFocus();
   });
 
   it("ends the session when the start answers 401", async () => {
@@ -1028,7 +1074,7 @@ describe("SetupPage: Scan now (story 2)", () => {
     expect(await repos().findByRole("alert")).toHaveTextContent(
       "Too many sign-in attempts. Try again in 30 seconds.",
     );
-    expect(scanNow()).toBeEnabled();
+    expectReady();
     expect(scanNow()).not.toHaveAttribute("aria-busy", "true");
   });
 
@@ -1182,21 +1228,26 @@ describe("SetupPage: Catalogues (spec #341, slice 5)", () => {
     expect(reads).toBe(3);
   });
 
-  it("is busy and disabled from the click until the answer, and a second click sends no second PUT", async () => {
+  it("is busy (aria-disabled) and keeps focus from the press until the answer, and a second Enter or click sends no second PUT", async () => {
     const answer = deferred<void>();
     renderSetup("admin", storing(answer.promise));
     const button = await (await shown()).findByRole("button", { name: "Turn on" });
 
-    await userEvent.click(button);
+    act(() => button.focus());
+    await userEvent.keyboard("{Enter}");
+    await userEvent.keyboard("{Enter}");
     await userEvent.click(button);
 
-    expect(button).toBeDisabled();
+    expect(button).toHaveAttribute("aria-disabled", "true");
     expect(button).toHaveAttribute("aria-busy", "true");
+    expect(button).toBeEnabled();
+    expect(button).toHaveFocus();
     expect(callsTo(PATH)).toHaveLength(1);
     await act(async () => answer.resolve());
     const turnOff = await (await shown()).findByRole("button", { name: "Turn off" });
-    expect(turnOff).toBeEnabled();
+    expect(turnOff).not.toHaveAttribute("aria-disabled");
     expect(turnOff).not.toHaveAttribute("aria-busy", "true");
+    expect(turnOff).toHaveFocus();
   });
 
   it("asks the shell for /api/me again once after a switched answer", async () => {
@@ -1220,6 +1271,43 @@ describe("SetupPage: Catalogues (spec #341, slice 5)", () => {
     );
     expect(refreshMe).toHaveBeenCalledOnce();
     expect(entry().getByText("Off.")).toBeInTheDocument();
+  });
+
+  it("on a 403 that lowers the Role to Lead, moves focus from Turn on to the refusal line as the button goes (#740)", async () => {
+    const { rerender, ...given } = renderSetup("admin", {
+      switchCatalogue: () => json(403, { error: "Only an Admin can do this" }),
+    });
+    const button = await (await shown()).findByRole("button", { name: "Turn on" });
+
+    act(() => button.focus());
+    await userEvent.keyboard("{Enter}");
+    const refusal = await (await shown()).findByRole("alert");
+    expect(button).toHaveFocus();
+    // The shell's /api/me answers with the lowered Role.
+    rerender(<SetupPage {...given} me={{ ...given.me, role: "lead" }} />);
+
+    expect(entry().queryByRole("button")).toBeNull();
+    expect(entry().getByText(ADMIN_DOES)).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Catalogues" })).toContainElement(
+      document.activeElement as HTMLElement,
+    );
+    expect(refusal).toHaveFocus();
+  });
+
+  it("leaves focus where the person moved it when a 403's lowered Role takes Turn on away (#740)", async () => {
+    const { rerender, ...given } = renderSetup("admin", {
+      switchCatalogue: () => json(403, { error: "Only an Admin can do this" }),
+    });
+    const button = await (await shown()).findByRole("button", { name: "Turn on" });
+
+    act(() => button.focus());
+    await userEvent.keyboard("{Enter}");
+    await (await shown()).findByRole("alert");
+    const licence = entry().getByRole("link", { name: CATALOGUE.licence });
+    act(() => licence.focus());
+    rerender(<SetupPage {...given} me={{ ...given.me, role: "lead" }} />);
+
+    expect(licence).toHaveFocus();
   });
 
   it.each([
@@ -1268,6 +1356,7 @@ describe("SetupPage: Catalogues (spec #341, slice 5)", () => {
       expect(entry().getByText("Off.")).toBeInTheDocument();
       const button = entry().getByRole("button", { name: "Turn on" });
       expect(button).toBeEnabled();
+      expect(button).not.toHaveAttribute("aria-disabled");
       expect(button).not.toHaveAttribute("aria-busy", "true");
       expect(refreshMe).not.toHaveBeenCalled();
 
@@ -1292,7 +1381,7 @@ describe("SetupPage: Catalogues (spec #341, slice 5)", () => {
     );
     expect(callsTo("/api/me")).toHaveLength(1);
     expect(callsTo(PATH)).toEqual([]);
-    expect(entry().getByRole("button", { name: "Turn on" })).toBeEnabled();
+    expect(entry().getByRole("button", { name: "Turn on" })).not.toHaveAttribute("aria-disabled");
   });
 
   it("ends the session when the switch answers 401", async () => {
@@ -2020,6 +2109,52 @@ describe("GitHubSetupPage", () => {
     );
     const kept = JSON.parse(sessionStorage.getItem(ATTEMPT_KEY)!) as Record<string, unknown>;
     expect(kept.installationId).toBe(42);
+  });
+
+  it("keeps Sign in with GitHub busy (aria-disabled) and focused while the sign-in starts, and a second Enter or click starts nothing", async () => {
+    const digest = deferred<ArrayBuffer>();
+    const digests = vi.spyOn(crypto.subtle, "digest").mockReturnValue(digest.promise);
+    renderGitHubSetup("?installation_id=42&setup_action=install");
+    const button = await screen.findByRole("button", { name: "Sign in with GitHub" });
+
+    act(() => button.focus());
+    await userEvent.keyboard("{Enter}");
+    expect(button).toHaveAttribute("aria-busy", "true");
+    expect(button).toHaveAttribute("aria-disabled", "true");
+    expect(button).toBeEnabled();
+    expect(button).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await userEvent.click(button);
+    expect(digests).toHaveBeenCalledOnce();
+
+    digest.resolve(new ArrayBuffer(32));
+    await vi.waitFor(() => expect(goTo).toHaveBeenCalledOnce());
+    // Still busy as the page leaves for GitHub: a press now starts nothing either.
+    await userEvent.click(button);
+    expect(digests).toHaveBeenCalledOnce();
+    expect(goTo).toHaveBeenCalledOnce();
+  });
+
+  it("gives Sign in with GitHub back when Back from GitHub restores the page from the back/forward cache (#741)", async () => {
+    renderGitHubSetup("?installation_id=42&setup_action=install");
+    const button = await screen.findByRole("button", { name: "Sign in with GitHub" });
+    await userEvent.click(button);
+    await vi.waitFor(() => expect(goTo).toHaveBeenCalledOnce());
+
+    // A pageshow that isn't from the cache (the first load) leaves the button busy.
+    act(() => {
+      window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: false }));
+    });
+    expect(button).toHaveAttribute("aria-disabled", "true");
+
+    act(() => {
+      window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+    });
+    expect(button).not.toHaveAttribute("aria-disabled");
+    expect(button).toHaveAttribute("aria-busy", "false");
+
+    await userEvent.click(button);
+    await vi.waitFor(() => expect(goTo).toHaveBeenCalledTimes(2));
   });
 
   it("when this browser can't keep the attempt, says so in an alert and gives the button back", async () => {
