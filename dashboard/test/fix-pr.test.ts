@@ -4,7 +4,7 @@
 import type { Finding, FixPrBody } from "@warden/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fetchFixPr, openFixPr, openFixPrInTeam, readFixPrInTeam } from "../src/fix-pr.ts";
-import { callsTo, fetchMock, json, serve } from "./fake-api.ts";
+import { authorizations, callsTo, fetchMock, json, meIn, serve } from "./fake-api.ts";
 import { TEAM } from "./findings-fixture.ts";
 
 beforeEach(() => {
@@ -30,11 +30,6 @@ const GRANT = {
   granted_by: "user_admin",
   granted_at: "2026-11-20T09:00:00.000Z",
 };
-
-const inTeam =
-  (team = TEAM) =>
-  () =>
-    json(200, { userId: "user_me", team, role: "member", level: "quick", firstVisit: false });
 
 describe("fetchFixPr", () => {
   it("reads a 200 into whether the Finding is fixable and its Fix PR", async () => {
@@ -138,7 +133,7 @@ describe("readFixPrInTeam", () => {
     let tokens = 0;
     const freshTokens = async () => `token-${++tokens}` as string | null;
     serve({
-      me: inTeam(),
+      me: meIn(TEAM, "member"),
       fixPr: () => json(200, { fixable: true, fix_pr: null }),
       writeGrant: () => json(200, { installations: [GRANT] }),
     });
@@ -148,16 +143,14 @@ describe("readFixPrInTeam", () => {
       fixPr: null,
       granted: true,
     });
-    const authorization = (path: string) =>
-      callsTo(path).map(([, init]) => new Headers(init?.headers).get("Authorization"));
-    expect(authorization("/api/me")).toEqual(["Bearer token-1"]);
-    expect(authorization(FIX_PR_PATH)).toEqual(["Bearer token-1"]);
-    expect(authorization("/api/github/write-grant")).toEqual(["Bearer token-1"]);
+    expect(authorizations("/api/me")).toEqual(["Bearer token-1"]);
+    expect(authorizations(FIX_PR_PATH)).toEqual(["Bearer token-1"]);
+    expect(authorizations("/api/github/write-grant")).toEqual(["Bearer token-1"]);
   });
 
   it("reads no installations as no grant", async () => {
     serve({
-      me: inTeam(),
+      me: meIn(TEAM, "member"),
       fixPr: () => json(200, { fixable: true, fix_pr: null }),
       writeGrant: () => json(200, { installations: [] }),
     });
@@ -168,7 +161,7 @@ describe("readFixPrInTeam", () => {
     ["a Finding that isn't fixable", "open", false],
     ["a fixable Finding that isn't Open", "accepted", true],
   ])("on %s, asks no write grant", async (_, status, fixable) => {
-    serve({ me: inTeam(), fixPr: () => json(200, { fixable, fix_pr: FIX_PR }) });
+    serve({ me: meIn(TEAM, "member"), fixPr: () => json(200, { fixable, fix_pr: FIX_PR }) });
     expect(await readFixPrInTeam(getToken, TEAM, ID, status)).toEqual({
       kind: "read",
       fixable,
@@ -184,7 +177,7 @@ describe("readFixPrInTeam", () => {
     ["a body that doesn't parse", () => json(200, { installations: "none" })],
   ])("reads the write grants' %s as not answering", async (_, answer) => {
     serve({
-      me: inTeam(),
+      me: meIn(TEAM, "member"),
       fixPr: () => json(200, { fixable: true, fix_pr: null }),
       writeGrant: answer,
     });
@@ -192,7 +185,7 @@ describe("readFixPrInTeam", () => {
   });
 
   it("reads the Fix PR read's 404 as not found, and asks no write grant", async () => {
-    serve({ me: inTeam(), fixPr: () => json(404, { error: "No such Finding" }) });
+    serve({ me: meIn(TEAM, "member"), fixPr: () => json(404, { error: "No such Finding" }) });
     expect(await readFixPrInTeam(getToken, TEAM, ID, "open")).toEqual({ kind: "not-found" });
     expect(callsTo("/api/github/write-grant")).toHaveLength(0);
   });
@@ -200,7 +193,7 @@ describe("readFixPrInTeam", () => {
   it("while /api/me keeps naming another Team, asks neither read and counts as not answering", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
-      serve({ me: inTeam("org_left"), fixPr: () => json(404, {}) });
+      serve({ me: meIn("org_left", "member"), fixPr: () => json(404, {}) });
       const answer = readFixPrInTeam(getToken, TEAM, ID, "open");
       await vi.runAllTimersAsync();
       expect(await answer).toEqual({ kind: "not-answering" });
@@ -226,20 +219,18 @@ describe("openFixPrInTeam", () => {
   it("sends the POST with the token /api/me confirmed the Team with", async () => {
     let tokens = 0;
     const freshTokens = async () => `token-${++tokens}` as string | null;
-    serve({ me: inTeam(), openFixPr: () => json(201, FIX_PR) });
+    serve({ me: meIn(TEAM, "member"), openFixPr: () => json(201, FIX_PR) });
     expect(await openFixPrInTeam(freshTokens, TEAM, ID)).toEqual({
       kind: "opened",
       fixPr: FIX_PR,
     });
-    expect(callsTo(FIX_PR_PATH)).toHaveLength(1);
-    const init = callsTo(FIX_PR_PATH)[0]?.[1];
-    expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer token-1");
+    expect(authorizations(FIX_PR_PATH)).toEqual(["Bearer token-1"]);
   });
 
   it("while /api/me names another Team, sends no POST and counts as not answering", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
-      serve({ me: inTeam("org_left"), openFixPr: () => json(201, FIX_PR) });
+      serve({ me: meIn("org_left", "member"), openFixPr: () => json(201, FIX_PR) });
       const answer = openFixPrInTeam(getToken, TEAM, ID);
       await vi.runAllTimersAsync();
       expect(await answer).toEqual({ kind: "not-answering" });

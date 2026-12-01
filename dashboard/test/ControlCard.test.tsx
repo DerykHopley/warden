@@ -14,7 +14,16 @@ import { dayAndTimeWords } from "../src/date-words.ts";
 import type { ClerkUser } from "../src/person-name.ts";
 import { judgeRunLine, ruleEvidenceWords, verdictReasonLine } from "../src/vouch.ts";
 import { auditRow, controlDetail, ISA } from "./audit-fixture.ts";
-import { callsTo, deferred, fetchMock, json, serve, type Routes } from "./fake-api.ts";
+import {
+  authorizations,
+  callsTo,
+  deferred,
+  fetchMock,
+  json,
+  meIn,
+  serve,
+  type Routes,
+} from "./fake-api.ts";
 import { PRODUCT_ID, SHOP_WEB, TEAM } from "./findings-fixture.ts";
 
 beforeEach(() => {
@@ -27,13 +36,13 @@ const PATH = "/api/vouch/catalogues/vda-isa-2027.1/controls/1.3.3";
 const REVIEWED_AT = "2026-11-25T10:30:00Z";
 const EARLIER = "2026-11-20T08:00:00Z";
 
-const me = () =>
-  json(200, { userId: "user_ada", team: TEAM, role: "member", level: "quick", firstVisit: false });
 const detailOf = (fields: Partial<ControlDetail> = {}) =>
   controlDetail("1.3.3", { question: "Is AI tool use approved?", ...fields });
 const answer = (fields: Partial<ControlDetail> = {}) => json(200, detailOf(fields));
 
 const GRACE: ClerkUser = { firstName: "Grace", lastName: "Hopper", identifier: "grace@acme.test" };
+/** The signed-in person: the card's `userId`, and the userId /api/me answers. */
+const ME = "user_ada";
 
 /**
  * Renders the card on ISA2027's 1.3.3 for user_ada with `role` (a Member unless said), its read answering `fields`
@@ -44,7 +53,7 @@ function show(
   routes: Routes = {},
   role: Role | null = "member",
 ) {
-  serve({ me, control: () => answer(fields), ...routes });
+  serve({ me: meIn(TEAM, "member", { userId: ME }), control: () => answer(fields), ...routes });
   const props = {
     focus: {
       catalogue: ISA,
@@ -55,7 +64,7 @@ function show(
     },
     team: TEAM,
     getToken: vi.fn(async () => "session-token" as string | null),
-    userId: "user_ada",
+    userId: ME,
     role,
     refreshMe: vi.fn(),
     clerkUsers: new Map([["user_grace", GRACE]]),
@@ -346,23 +355,14 @@ describe("the read", () => {
   it("right after a Team switch, a token for the Team just left reads nothing: the card waits for the Team's own token", async () => {
     let tokens = 0;
     const getTokens = async () => `token-${++tokens}` as string | null;
-    const teamOf = (init: RequestInit | undefined) =>
-      new Headers(init?.headers).get("Authorization") === "Bearer token-1" ? "org_left" : TEAM;
+    const teamOf = (authorization: string | null | undefined) =>
+      authorization === "Bearer token-1" ? "org_left" : TEAM;
     serve({
-      me: () => {
-        const [, init] = callsTo("/api/me").at(-1)!;
-        return json(200, {
-          userId: "user_ada",
-          team: teamOf(init),
-          role: "member",
-          level: "quick",
-          firstVisit: false,
-        });
-      },
-      control: () => {
-        const [, init] = callsTo(PATH).at(-1)!;
-        return teamOf(init) === TEAM ? answer() : json(404, { error: "No such Control" });
-      },
+      me: () => meIn(teamOf(authorizations("/api/me").at(-1)), "member", { userId: ME })(),
+      control: () =>
+        teamOf(authorizations(PATH).at(-1)) === TEAM
+          ? answer()
+          : json(404, { error: "No such Control" }),
     });
     render(
       <ControlCard
@@ -375,7 +375,7 @@ describe("the read", () => {
         }}
         team={TEAM}
         getToken={getTokens}
-        userId="user_ada"
+        userId={ME}
         role="member"
         refreshMe={vi.fn()}
         clerkUsers={new Map()}
@@ -385,7 +385,7 @@ describe("the read", () => {
     );
     expect(await section("Verdict")).toBeTruthy();
     expect(screen.queryByText("No such Control")).toBeNull();
-    expect(callsTo(PATH).map(([, init]) => teamOf(init))).toEqual([TEAM]);
+    expect(authorizations(PATH).map(teamOf)).toEqual([TEAM]);
   });
 });
 
@@ -546,11 +546,10 @@ describe("the review form (story 4)", () => {
 
       await vi.waitFor(() => expect(callsTo(REVIEWS)).toHaveLength(1));
       expect(sentBodies()).toEqual([body]);
-      const [, meInit] = callsTo("/api/me").at(-1)!;
       const [[, init] = []] = callsTo(REVIEWS);
       expect(init?.method).toBe("POST");
-      expect(new Headers(meInit?.headers).get("Authorization")).toBe("Bearer token-1");
-      expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer token-1");
+      expect(authorizations("/api/me").at(-1)).toBe("Bearer token-1");
+      expect(authorizations(REVIEWS)).toEqual(["Bearer token-1"]);
     },
   );
 
@@ -741,7 +740,7 @@ describe("a review's refusals keep the form open with what was typed", () => {
     ["too many sign-ins at /api/me", { me: slowDown }, tryAgainIn(30)],
   ])("%s shows its line in the form", async (_, failing, line) => {
     // /api/me answers the read as usual; `failing` answers from the review on.
-    let meAnswer: () => Response | Promise<Response> = me;
+    let meAnswer: () => Response | Promise<Response> = meIn(TEAM, "member", { userId: ME });
     const { form, submit, focus } = await openForm("Confirm", {
       me: () => meAnswer(),
       review: failing.review ?? confirmed,
@@ -784,8 +783,7 @@ describe("a review's refusals keep the form open with what was typed", () => {
     let team = TEAM;
     const review = vi.fn(confirmed);
     const { form, submit } = await openForm("Confirm", {
-      me: () =>
-        json(200, { userId: "user_ada", team, role: "lead", level: "quick", firstVisit: false }),
+      me: () => meIn(team, "lead", { userId: ME })(),
       review,
     });
     team = "org_left";

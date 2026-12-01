@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NOT_ANSWERING, TEAM_NOT_OPENED } from "../src/api.ts";
 import { dayAndTimeWords } from "../src/date-words.ts";
 import { JudgeModelSection } from "../src/JudgeModelSection.tsx";
-import { callsTo, deferred, fetchMock, json, serve, type Routes } from "./fake-api.ts";
+import { callsTo, deferred, fetchMock, json, meIn, serve, type Routes } from "./fake-api.ts";
 
 const WAITING = "Asking Warden's server about the Judge's model…";
 const DEFAULT = "The Judge calls OpenRouter (the default).";
@@ -38,8 +38,7 @@ afterEach(() => {
 function renderSection(role: Role, routes: Routes = {}) {
   serve({
     // The Team check a change asks before its PUT: the session is in Acme, as `me` says.
-    me: () =>
-      json(200, { userId: "user_1", team: "org_a", role, level: "quick", firstVisit: false }),
+    me: meIn("org_a", role),
     judgeModel: noModel,
     ...routes,
   });

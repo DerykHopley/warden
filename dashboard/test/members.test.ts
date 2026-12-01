@@ -17,7 +17,16 @@ import {
   sendInvitation,
   sendInvitationInTeam,
 } from "../src/members.ts";
-import { callsTo, fetchMock, json, noContent, serve, type Routes } from "./fake-api.ts";
+import {
+  authorizations,
+  callsTo,
+  fetchMock,
+  json,
+  meIn,
+  noContent,
+  serve,
+  type Routes,
+} from "./fake-api.ts";
 
 beforeEach(() => {
   fetchMock.mockReset();
@@ -328,11 +337,6 @@ describe("revokeInvitation", () => {
 });
 
 describe("People's writes confirm the active Team first (#603)", () => {
-  const inTeam =
-    (team = "org_a") =>
-    () =>
-      json(200, { userId: "user_1", team, role: "admin", level: "quick", firstVisit: false });
-
   const MEMBER = { userId: "user_b", role: "lead", joinedAt: "2026-11-01T09:00:00.000Z" };
 
   // Each write: the route that answers it, the path it's sent to, and the wrapper that sends it in the Team.
@@ -381,12 +385,11 @@ describe("People's writes confirm the active Team first (#603)", () => {
     async (_, route, path, send, result) => {
       let tokens = 0;
       const freshTokens = async () => `token-${++tokens}` as string | null;
-      serve({ me: inTeam(), ...route });
+      serve({ me: meIn("org_a"), ...route });
 
       expect(await send(freshTokens, "org_a")).toEqual(result);
       expect(writesTo(path)).toHaveLength(1);
-      const init = writesTo(path)[0]?.[1];
-      expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer token-1");
+      expect(authorizations(path)).toEqual(["Bearer token-1"]);
     },
   );
 
@@ -395,7 +398,7 @@ describe("People's writes confirm the active Team first (#603)", () => {
     async (_, route, path, send) => {
       vi.useFakeTimers({ shouldAdvanceTime: true });
       try {
-        serve({ me: inTeam("org_left"), ...route });
+        serve({ me: meIn("org_left"), ...route });
         const answer = send(getToken, "org_a");
         await vi.runAllTimersAsync();
 
@@ -418,11 +421,6 @@ describe("People's writes confirm the active Team first (#603)", () => {
 });
 
 describe("People's reads confirm the active Team first (#599)", () => {
-  const inTeam =
-    (team = "org_a") =>
-    () =>
-      json(200, { userId: "user_1", team, role: "admin", level: "quick", firstVisit: false });
-
   const MEMBER = { userId: "user_b", role: "lead", joinedAt: "2026-11-01T09:00:00.000Z" };
 
   // Each read: the route that answers it, the path it's asked at, and the wrapper that asks it in the Team.
@@ -462,12 +460,10 @@ describe("People's reads confirm the active Team first (#599)", () => {
     async (_, route, path, read, result) => {
       let tokens = 0;
       const freshTokens = async () => `token-${++tokens}` as string | null;
-      serve({ me: inTeam(), ...route });
+      serve({ me: meIn("org_a"), ...route });
 
       expect(await read(freshTokens, "org_a")).toEqual(result);
-      const asked = callsTo(path);
-      expect(asked).toHaveLength(1);
-      expect(new Headers(asked[0]?.[1]?.headers).get("Authorization")).toBe("Bearer token-1");
+      expect(authorizations(path)).toEqual(["Bearer token-1"]);
     },
   );
 
@@ -476,7 +472,7 @@ describe("People's reads confirm the active Team first (#599)", () => {
     async (_, route, path, read) => {
       vi.useFakeTimers({ shouldAdvanceTime: true });
       try {
-        serve({ me: inTeam("org_left"), ...route });
+        serve({ me: meIn("org_left"), ...route });
         const answer = read(getToken, "org_a");
         await vi.runAllTimersAsync();
 
