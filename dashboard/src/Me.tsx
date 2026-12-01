@@ -18,6 +18,7 @@ import {
   useRef,
   useState,
   type FormEvent,
+  type ReactNode,
   type RefObject,
 } from "react";
 import {
@@ -63,9 +64,16 @@ const ENTER_USER_NAME = `Enter your laptop user name. ${FIND_IT} below says wher
 const ONLY_USER_NAME =
   "Enter only your user name, the last part of your home folder: for example ada, not /home/ada.";
 
-/** The link step's 400 for shell text (#712): the hook sends what the shell fills in. The help opens under it. */
-const SHELL_PRINTS =
-  "Enter the name echo $USER prints, not a variable or ~: for example ada, not $USER.";
+/**
+ * The link step's 400 for shell text (#712): the hook sends what the shell fills in. The help opens under it. Its
+ * command text is in mono, as the help shows it (#719).
+ */
+const SHELL_PRINTS = (
+  <>
+    Enter the name <code>echo $USER</code> prints, not a variable or ~: for example ada, not{" "}
+    <code>$USER</code>.
+  </>
+);
 
 const NOT_SET_UP = "Linking isn't set up here.";
 
@@ -323,7 +331,8 @@ function LinkStep(props: LinkStepProps & { link: PseudonymLinkBody | null }) {
   const id = useId();
   const [userName, setUserName] = useState("");
   const [busy, setBusy] = useState(false);
-  const [line, setLine] = useState<string | null>(null);
+  // A node, not only words: the shell line's command text is code.
+  const [line, setLine] = useState<ReactNode>(null);
   // Closed until the person opens it, or a 400 opens it under the line that points to it.
   const [helpOpen, setHelpOpen] = useState(false);
   // State lags a render behind a quick second press; the ref doesn't, so that press sends nothing.

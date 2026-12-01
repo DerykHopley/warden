@@ -323,6 +323,25 @@ describe("the link step", () => {
     expect(findItSteps()).toBeVisible();
   });
 
+  it("on shell text, shows the line's command text in the help's mono code element (#719)", async () => {
+    renderMe("member", {
+      claimPseudonym: () =>
+        json(400, { error: "Send the user name your shell prints", code: "user_name_is_shell" }),
+    });
+    await firstDay();
+    await userEvent.type(
+      await screen.findByRole("textbox", { name: "Your laptop user name" }),
+      "$HOME",
+    );
+    await userEvent.click(linkButton());
+
+    const line = await screen.findByRole("alert");
+    const helpCommand = within(findIt()).getByText("echo $USER");
+    expect(within(line).getByText("echo $USER").tagName).toBe(helpCommand.tagName);
+    expect(within(line).getByText("$USER").tagName).toBe(helpCommand.tagName);
+    expect(helpCommand.tagName).toBe("CODE");
+  });
+
   it("leaves How do I find it? closed on a refusal that isn't about the name", async () => {
     await linkAda({ claimPseudonym: () => json(500, {}) });
 
