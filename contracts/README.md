@@ -206,3 +206,40 @@ pnpm --filter @warden/contracts json-schema
 ```
 
 A contracts test fails when a committed file differs from what the script would write now.
+
+## Device API
+
+What Guard Local and Warden say to each other (ADR 0010). Every route is under `/api/v1` on Warden's one origin,
+beside the dashboard API, which stays unversioned. Every route requires the Device token as an HTTP bearer token,
+never a Clerk session.
+
+- **The routes:** `deviceApiV1Routes` (in `src/device-api.ts`) lists each route's method, path, request body and
+  answers. Each schema a route names is registered in `contractsRegistry`, and the document names it by that id.
+- **The document:** `openapi/device-api-v1.json`, one OpenAPI 3.0 document built from `deviceApiV1Routes` by zod's
+  `openapi-3.0` target, with `DeviceApiError` and every schema a route names under `components.schemas`.
+- **The Rust types:** Guard Local's `device_api` module (`guard-local/src/device_api.rs`), generated from the
+  committed document with `typify`.
+- **`DeviceApiError`:** the body every refusal answers: `error` (words to show, never only whitespace) and an
+  optional `code` to tell the cause by. The server's 404 for an unknown `/api/v1` path is one.
+
+After changing a Device API schema or route, regenerate both, in this order:
+
+```sh
+pnpm --filter @warden/contracts openapi                  # the document, from the zod schemas
+guard-local/scripts/cargo.sh run --example device-api    # the Rust types, from the document
+```
+
+A contracts test fails when the committed document differs from what the `openapi` script would write now, and a
+Guard Local cargo test fails when the committed `device_api` module differs from what the generator writes from it.
+
+**The rules for `/v1`:**
+
+- **Fields are snake_case,** as Finding v1's are, so serde reads them with no renaming.
+- **Answers tolerate fields they don't know.** The document writes an answer as the server sends it (zod's `output`
+  side, so a `.default()` field is required) and drops its `additionalProperties: false`, a strict schema inside it
+  too, so the Rust types ignore a field they don't know. So the server may add a field to an answer within `/v1`
+  without breaking an installed Guard Local. A request body is written as the server reads it (the `input` side), so
+  it can stay strict. A schema that reads differently as a body and as an answer can't be both: the document refuses
+  it, so register one of each.
+- **A breaking change needs `/v2`,** never an edit to `/v1`: removing or renaming a field, a new required request
+  field, or a changed type.

@@ -1,0 +1,35 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Warden Device API",
+    "version": "1",
+    "description": "What Guard Local and Warden say to each other (ADR 0010). Authenticated by the Device token, never by Clerk."
+  },
+  "servers": [{ "url": "/api/v1" }],
+  "security": [{ "device_token": [] }],
+  "paths": {},
+  "components": {
+    "securitySchemes": {
+      "device_token": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "The Device token Warden issued to this Guard Local."
+      }
+    },
+    "schemas": {
+      "DeviceApiError": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "[^\\u0009-\\u000D\\u0020\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000\\uFEFF]"
+          },
+          "code": { "type": "string" }
+        },
+        "required": ["error"],
+        "description": "The body every Device API refusal answers."
+      }
+    }
+  }
+}
