@@ -1308,7 +1308,8 @@ describe("Laptop links (story 9)", () => {
     });
 
     expect(await screen.findByRole("alert")).toHaveTextContent("Only an Admin sees laptop links.");
-    expect(props.refreshMe).toHaveBeenCalledOnce();
+    // The notice renders from the refused read; the Role is asked for in the effect after that render, so wait (#683).
+    await vi.waitFor(() => expect(props.refreshMe).toHaveBeenCalledOnce());
     expect(screen.getByRole("table", { name: "The Team's people" })).toBeInTheDocument();
   });
 });
