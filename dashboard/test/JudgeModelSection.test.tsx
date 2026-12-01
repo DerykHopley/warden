@@ -1,7 +1,7 @@
 // Setup's Judge's model section (spec #225, slice 6b, story 10): an Admin sees which model judges the Team, sets the
 // Team's own model, or puts it back on OpenRouter; a Lead or a Member reads who sets it. The section renders alone with
 // spy props over the fake API; Setup's own tests place it and land on its anchor.
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { Role } from "@warden/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -165,15 +165,23 @@ describe("JudgeModelSection: an Admin", () => {
     },
   );
 
-  it("keeps Save busy and disabled while a save runs, and a second click sends no second PUT", async () => {
+  // #585: busy is aria-disabled, not disabled, so focus stays on the pressed button (a real browser drops it from a
+  // disabled one to <body>; jsdom doesn't); the other waits, disabled.
+  it("keeps Save busy (aria-disabled) and focused while a save runs, and a second Enter or click sends no second PUT", async () => {
     const held = deferred<Response>();
     renderSection("admin", { setJudgeModel: () => held.promise });
     await screen.findByText(DEFAULT);
 
-    await saveTyped(URL_SET, MODEL_SET);
+    await userEvent.type(urlField(), URL_SET);
+    await userEvent.type(modelField(), MODEL_SET);
+    act(() => save().focus());
+    await userEvent.keyboard("{Enter}");
     await vi.waitFor(() => expect(puts()).toHaveLength(1));
-    expect(save()).toBeDisabled();
     expect(save()).toHaveAttribute("aria-busy", "true");
+    expect(save()).toHaveAttribute("aria-disabled", "true");
+    expect(save()).toBeEnabled();
+    expect(save()).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
     await userEvent.click(save());
     // Enter in a field submits the form too: it sends nothing while the save runs.
     await userEvent.type(modelField(), "{Enter}");
@@ -185,16 +193,20 @@ describe("JudgeModelSection: an Admin", () => {
     expect(save()).toHaveAttribute("aria-busy", "false");
   });
 
-  it("keeps Use OpenRouter busy and disabled while it runs, Save too, and a second click sends nothing", async () => {
+  it("keeps Use OpenRouter busy (aria-disabled) and focused while it runs, Save disabled, and a second press sends nothing", async () => {
     const held = deferred<Response>();
     renderSection("admin", { judgeModel: ownModel, setJudgeModel: () => held.promise });
     await screen.findByText(URL_SET);
 
-    await userEvent.click(useOpenRouter());
+    act(() => useOpenRouter().focus());
+    await userEvent.keyboard("{Enter}");
     await vi.waitFor(() => expect(puts()).toHaveLength(1));
-    expect(useOpenRouter()).toBeDisabled();
     expect(useOpenRouter()).toHaveAttribute("aria-busy", "true");
+    expect(useOpenRouter()).toHaveAttribute("aria-disabled", "true");
+    expect(useOpenRouter()).toBeEnabled();
+    expect(useOpenRouter()).toHaveFocus();
     expect(save()).toBeDisabled();
+    await userEvent.keyboard("{Enter}");
     await userEvent.click(useOpenRouter());
     expect(puts()).toHaveLength(1);
 
@@ -242,7 +254,7 @@ describe("JudgeModelSection: an Admin", () => {
 
     await saveTyped(URL_SET, MODEL_SET);
     await vi.waitFor(() => expect(reads).toBe(2));
-    expect(save()).toBeDisabled();
+    expect(save()).toHaveAttribute("aria-disabled", "true");
     reread.resolve(ownModel());
 
     expect(await screen.findByRole("alert")).toHaveTextContent(NOT_ANSWERING);

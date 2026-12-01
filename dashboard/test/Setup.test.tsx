@@ -1609,8 +1609,14 @@ describe("SetupPage: Agent hook (story 7)", () => {
     await userEvent.dblClick(issue);
 
     await vi.waitFor(() => expect(tokenPosts()).toHaveLength(1));
-    expect(issue).toBeDisabled();
+    // #585: busy is aria-disabled, not disabled, so focus stays on it (a real browser drops it from a disabled button
+    // to <body>; jsdom doesn't), and a further press sends nothing.
+    expect(issue).toHaveAttribute("aria-disabled", "true");
+    expect(issue).toBeEnabled();
     expect(issue).toHaveAttribute("aria-busy", "true");
+    expect(issue).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    expect(tokenPosts()).toHaveLength(1);
     await act(async () => answer.resolve(issued()));
 
     const shownToken = await hook().findByText(TOKEN);
@@ -1654,6 +1660,34 @@ describe("SetupPage: Agent hook (story 7)", () => {
     expect(await hook().findByText(TOKEN)).toBeInTheDocument();
     expect(tokenPosts()).toHaveLength(1);
     expect(hook().queryByRole("group")).toBeNull();
+  });
+
+  // #585: Rotate again goes with the confirm as its POST starts, so focus moves to Rotate, busy (aria-disabled), rather
+  // than fall to <body>.
+  it("on Rotate again, puts focus on Rotate, busy, while its POST runs, and a second press sends nothing", async () => {
+    const answer = deferred<Response>();
+    renderSetup("admin", {
+      hook: () => json(200, hookSettings({ issuedAt: ISSUED_AT, previousUntil: PREVIOUS_UNTIL })),
+      issueHookToken: () => answer.promise,
+    });
+    const rotate = await hook().findByRole("button", { name: "Rotate the hook token" });
+    await userEvent.click(rotate);
+    act(() => hook().getByRole("button", { name: "Rotate again" }).focus());
+
+    await userEvent.keyboard("{Enter}");
+
+    await vi.waitFor(() => expect(rotate).toHaveFocus());
+    expect(rotate).toHaveAttribute("aria-busy", "true");
+    expect(rotate).toHaveAttribute("aria-disabled", "true");
+    expect(rotate).toBeEnabled();
+    await userEvent.keyboard("{Enter}");
+    await userEvent.click(rotate);
+    expect(tokenPosts()).toHaveLength(1);
+    expect(hook().queryByRole("group")).toBeNull();
+
+    await act(async () => answer.resolve(issued(PREVIOUS_UNTIL)));
+    expect(await hook().findByRole("button", { name: "Copy token" })).toHaveFocus();
+    expect(tokenPosts()).toHaveLength(1);
   });
 
   it("rotates with no confirm while no token before the current one works", async () => {
@@ -1700,7 +1734,7 @@ describe("SetupPage: Agent hook (story 7)", () => {
     expect(writeText).toHaveBeenCalledOnce();
   });
 
-  it("sends Content's tier, disabled and busy until the answer, and the block then has UserPromptSubmit", async () => {
+  it("sends Content's tier, busy (aria-disabled) and focused until the answer, a second pick sending nothing, and the block then has UserPromptSubmit", async () => {
     const answer = deferred<void>();
     renderSetup("admin", {
       setPrivacyTier: async (body) => {
@@ -1713,8 +1747,14 @@ describe("SetupPage: Agent hook (story 7)", () => {
     await userEvent.selectOptions(picker(), "content");
 
     await vi.waitFor(() => expect(callsTo("/api/hook/privacy-tier")).toHaveLength(1));
-    expect(picker()).toBeDisabled();
+    // #585: busy is aria-disabled, not disabled, so focus stays on the picker; a pick while it runs is dropped.
+    expect(picker()).toHaveAttribute("aria-disabled", "true");
+    expect(picker()).toBeEnabled();
     expect(picker()).toHaveAttribute("aria-busy", "true");
+    expect(picker()).toHaveFocus();
+    await userEvent.selectOptions(picker(), "metadata");
+    expect(callsTo("/api/hook/privacy-tier")).toHaveLength(1);
+    expect(picker()).toHaveValue("content");
     expect(JSON.parse(String(callsTo("/api/hook/privacy-tier")[0]?.[1]?.body))).toEqual({
       privacy_tier: "content",
     });

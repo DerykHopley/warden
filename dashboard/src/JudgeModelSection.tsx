@@ -54,7 +54,9 @@ function JudgeModelSetting({
   const [url, setUrl] = useState("");
   const [model, setModel] = useState("");
   const [changing, setChanging] = useState<Changing | null>(null);
-  // Set at the click (or the Enter) itself, before React renders the disabled buttons: one PUT per change.
+  // Set at the click (or the Enter) itself, before React renders the busy button: one PUT per change. The pressed
+  // button's busy is `aria-disabled`, not `disabled`, so focus stays on it (a browser drops it from a disabled button
+  // to <body>, #585), and this stops its second press; the other waits, disabled.
   const changeCall = useRef(false);
   const [refusal, setRefusal] = useState<string | null>(null);
 
@@ -126,7 +128,8 @@ function JudgeModelSetting({
             <button
               type="button"
               className="secondary"
-              disabled={changing !== null}
+              disabled={changing === "save"}
+              aria-disabled={changing === "clear" ? "true" : undefined}
               aria-busy={changing === "clear"}
               onClick={() => void change("clear", null)}
             >
@@ -166,7 +169,8 @@ function JudgeModelSetting({
           <button
             type="submit"
             className="primary"
-            disabled={changing !== null}
+            disabled={changing === "clear"}
+            aria-disabled={changing === "save" ? "true" : undefined}
             aria-busy={changing === "save"}
           >
             Save

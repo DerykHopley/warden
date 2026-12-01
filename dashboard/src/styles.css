@@ -159,8 +159,7 @@ button.secondary {
 }
 
 /* Hover moves a button 15% toward the page background: lighter in light, darker in dark, visible in both. Not while
-   it's busy and aria-disabled (a decision form's submit, or the Patch section's Retry, which keep focus): it does
-   nothing then. */
+   it's busy and aria-disabled (a busy control keeps focus, #491 and #585): it does nothing then. */
 button.primary:hover:enabled:not([aria-disabled="true"]) {
   background: color-mix(in srgb, var(--accent) 85%, var(--bg));
   border-color: color-mix(in srgb, var(--accent) 85%, var(--bg));
@@ -168,7 +167,7 @@ button.primary:hover:enabled:not([aria-disabled="true"]) {
 
 /* The Button's states also dress the Role picker and the page links, so each control behaves the same way. */
 button.secondary:hover:enabled:not([aria-disabled="true"]),
-.role-picker:hover:enabled {
+.role-picker:hover:enabled:not([aria-disabled="true"]) {
   background: var(--chip);
 }
 
@@ -588,7 +587,9 @@ button[aria-busy="true"],
 
 /* The Product form: Add's above the list, Edit's in its Product's place. Each framework row lays its five controls
    side by side from a 640px column and stacks them below it; nothing scrolls sideways. */
-/* The form's controls sit in one fieldset, disabled while a save runs; it draws nothing of its own. */
+/* The form's fields sit in one fieldset, disabled while a save runs; it draws nothing of its own. Its refusal line and
+   Save and Cancel follow it, outside it, so a busy Save keeps focus (#585), spaced as the fields are. */
+.product-form,
 .product-form-fields {
   display: flex;
   flex-direction: column;
