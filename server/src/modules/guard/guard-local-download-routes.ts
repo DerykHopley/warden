@@ -5,11 +5,14 @@
 // so no other release, file or path of the repo can be reached; the route reads no database and no Team, person or
 // Device data. Each address may ask 60 times a minute (`createGuardLocalDownloadLimit`, which the install route shares),
 // counted in this instance's memory, as the other limits are (threat A5). Its one line of its own is GitHub failing,
-// naming the step and status only.
+// before the answer or while the bytes stream, naming the step, status and a failure code only. HEAD (which Hono runs
+// through this GET handler) answers the same headers and cancels GitHub's download unread.
 import type { Context } from "hono";
 import type { AppEnv, MountRoutes } from "../../app.ts";
+import { createAttemptLimit } from "../../attempt-limit.ts";
+import { failureCode } from "../../http-call.ts";
 import type { Logger } from "../../log.ts";
-import { clientAddress, createSignInLimit } from "../../sign-in-limit.ts";
+import { limitKey, requestAddress } from "../../sign-in-limit.ts";
 import { GitHubInstallationUnreachable, GitHubUnavailable } from "./github.ts";
 import {
   GUARD_LOCAL_ASSETS,
@@ -34,12 +37,12 @@ export type GuardLocalDownloadLimit = {
 export function createGuardLocalDownloadLimit({
   now = Date.now,
 }: { now?: () => number } = {}): GuardLocalDownloadLimit {
-  const limit = createSignInLimit({
+  const limit = createAttemptLimit({
     max: GUARD_LOCAL_DOWNLOADS_PER_MINUTE,
     windowMs: MINUTE_MS,
     now,
   });
-  return { attempt: limit.attempt };
+  return { attempt: (address) => limit.attempt(limitKey(address)) };
 }
 
 /**
@@ -51,14 +54,7 @@ export function heldBack(
   limit: GuardLocalDownloadLimit,
   behindCloudRun: boolean,
 ): Response | undefined {
-  const address = clientAddress(
-    {
-      forwardedFor: c.req.header("X-Forwarded-For"),
-      socketAddress: c.env?.incoming?.socket.remoteAddress,
-    },
-    behindCloudRun,
-  );
-  const retryAfter = limit.attempt(address);
+  const retryAfter = limit.attempt(requestAddress(c, behindCloudRun));
   if (retryAfter === undefined) return undefined;
   c.header("Retry-After", String(retryAfter));
   return c.json({ error: "Too many downloads" }, 429);
@@ -66,6 +62,15 @@ export function heldBack(
 
 export const NOT_SET_UP = "Guard Local downloads aren't set up here";
 export const GITHUB_DIDNT_ANSWER = "GitHub didn't answer";
+
+const FAILED = "A Guard Local download failed: GitHub didn't answer";
+
+/** What the log says of GitHub failing: the step, GitHub's status and a short code, never the error itself. */
+function failure(error: GitHubUnavailable | GitHubInstallationUnreachable) {
+  return error instanceof GitHubUnavailable
+    ? { step: error.step, status: error.status, code: failureCode(error) }
+    : { step: "GitHub's installation token", status: error.status };
+}
 
 export function guardLocalDownloadRoutes({
   releases,
@@ -97,7 +102,7 @@ export function guardLocalDownloadRoutes({
       } catch (error) {
         if (!(error instanceof GitHubUnavailable || error instanceof GitHubInstallationUnreachable))
           throw error;
-        logger.warn("A Guard Local download failed: GitHub didn't answer", { error });
+        logger.warn(FAILED, failure(error));
         return c.json({ error: GITHUB_DIDNT_ANSWER }, 502);
       }
       if (asset === undefined) return c.json({ error: "Not found" }, 404);
@@ -106,7 +111,16 @@ export function guardLocalDownloadRoutes({
         name === "SHA256SUMS" ? "text/plain; charset=utf-8" : "application/octet-stream",
       );
       if (asset.length !== undefined) c.header("Content-Length", String(asset.length));
-      return c.body(asset.body, 200);
+      if (c.req.method === "HEAD") {
+        await asset.body.cancel();
+        return c.body(null, 200);
+      }
+      // Past the headers, a failure can only cut the answer short: it's logged here, as one before them is.
+      const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
+      asset.body.pipeTo(writable).catch((error: unknown) => {
+        if (error instanceof GitHubUnavailable) logger.warn(FAILED, failure(error));
+      });
+      return c.body(readable, 200);
     });
   };
 }

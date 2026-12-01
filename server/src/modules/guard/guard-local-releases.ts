@@ -3,18 +3,25 @@
 // app's own). It reads through the read-only App's installation token for the one installation it's given, never a
 // person's, scoped to the release repo with contents read only. The token and the release list are each kept for a
 // while (the token until shortly before GitHub expires it, the list for RELEASE_LOOKUP_KEPT_MS), so a burst of installs
-// makes one lookup; a failed answer is never kept. The token and the App's JWT are never logged, returned or put in an
-// error, as in `github.ts`; the URL GitHub redirects a download to, which carries its own token, isn't either.
+// makes one lookup; a failed answer is never kept. A token GitHub answers 401 to, or an asset id it answers 404 to (the
+// asset re-uploaded or removed), is dropped and read again, once. The token and the App's JWT are never logged,
+// returned or put in an error, as in `github.ts`; the URL GitHub redirects a download to, which carries its own token,
+// isn't either. Each failure carries a short code (`timeout`, `over_cap`, fetch's own) as its cause, for the log.
 import { createPrivateKey } from "node:crypto";
 import { z } from "zod";
 import type { Config } from "../../config.ts";
-import { CallFailed, callJson, timedOut, type Answer, type Fetch } from "../../http-call.ts";
+import { failureCode, timedOut, type Fetch } from "../../http-call.ts";
+import { kept } from "../../kept.ts";
 import { signAppJwt } from "./app-jwt.ts";
-import { GitHubInstallationUnreachable, GitHubUnavailable } from "./github.ts";
+import {
+  API,
+  apiHeaders,
+  GitHubUnavailable,
+  gitHubCall,
+  installationToken,
+  read,
+} from "./github.ts";
 
-const API = "https://api.github.com";
-/** The REST API version this reader was written against (GitHub's "API versions"), as `github.ts`'s. */
-const API_VERSION = "2026-03-10";
 /** How long GitHub may take to answer a call, or to send each chunk of a download, as `github.ts`'s calls. */
 const CALL_TIMEOUT_MS = 10_000;
 /** GitHub's largest page of releases. */
@@ -59,7 +66,6 @@ export interface GuardLocalReleases {
   newest(): Promise<string | undefined>;
 }
 
-const InstallationToken = z.object({ token: z.string().min(1), expires_at: z.string() });
 const Releases = z.array(
   z.object({
     tag_name: z.string(),
@@ -71,39 +77,16 @@ const Releases = z.array(
   }),
 );
 
-/** Each published Guard Local release by tag: its assets' ids and sizes by name. */
-type ReleaseList = Map<string, Map<string, { id: number; size: number }>>;
+/** One asset in a release: its id, by which it's downloaded, and its size. */
+type ListedAsset = { id: number; size: number };
 
-const API_HEADERS = { "X-GitHub-Api-Version": API_VERSION, "User-Agent": "Warden" };
-const apiHeaders = (token: string) => ({
-  ...API_HEADERS,
-  Accept: "application/vnd.github+json",
-  Authorization: `Bearer ${token}`,
+/** Each published Guard Local release by tag: its assets by name. */
+type ReleaseList = Map<string, Map<string, ListedAsset>>;
+
+/** A failure's cause, carrying only `code`: a short reason safe to log, as `failureCode` reads it. */
+const because = (code: string): ErrorOptions => ({
+  cause: Object.assign(new Error(code), { code }),
 });
-
-/**
- * What `read` answers, kept until the time it names, by `now`. Calls while a read runs share it; a read that fails
- * isn't kept, so the next call reads again.
- */
-function kept<T>(
-  read: () => Promise<{ value: T; until: number }>,
-  now: () => number,
-): () => Promise<T> {
-  let current: { reading: Promise<{ value: T; until: number }>; until?: number } | undefined;
-  return async () => {
-    if (current === undefined || (current.until !== undefined && now() >= current.until)) {
-      const entry: NonNullable<typeof current> = { reading: read() };
-      entry.reading.then(
-        ({ until }) => (entry.until = until),
-        () => {
-          if (current === entry) current = undefined;
-        },
-      );
-      current = entry;
-    }
-    return (await current.reading).value;
-  };
-}
 
 /**
  * Two GUARD_LOCAL_TAG tags compared by their major, minor and patch numbers, each as a number (so `0.10.0` is after
@@ -135,7 +118,8 @@ async function within<T>(waiting: Promise<T>, download: AbortController, ms: num
 
 /**
  * `body` passed on chunk by chunk, GitHub given `ms` for each; past `max` bytes, or when a chunk doesn't come, it's
- * cancelled and the stream errors with the step's GitHubUnavailable.
+ * cancelled and the stream errors with the step's GitHubUnavailable. Its cause carries only a code: fetch's own error
+ * may name the URL GitHub redirected to.
  */
 function capped(
   body: ReadableStream<Uint8Array>,
@@ -144,9 +128,9 @@ function capped(
 ): ReadableStream<Uint8Array> {
   const reader = body.getReader();
   let total = 0;
-  const fail = (out: ReadableStreamDefaultController<Uint8Array>, why: string) => {
+  const fail = (out: ReadableStreamDefaultController<Uint8Array>, why: string, code: string) => {
     reader.cancel().catch(() => {});
-    out.error(new GitHubUnavailable(step, undefined, `${step} ${why}`));
+    out.error(new GitHubUnavailable(step, undefined, `${step} ${why}`, because(code)));
   };
   return new ReadableStream<Uint8Array>({
     async pull(out) {
@@ -154,7 +138,8 @@ function capped(
       try {
         next = await within(reader.read(), download, ms);
       } catch (error) {
-        fail(out, timedOut(error) ? `stalled for ${ms} ms` : "was cut off");
+        if (timedOut(error)) fail(out, `stalled for ${ms} ms`, "timeout");
+        else fail(out, "was cut off", failureCode(error) ?? "cut_off");
         return;
       }
       if (next.done) {
@@ -163,7 +148,7 @@ function capped(
       }
       total += next.value.byteLength;
       if (total > max) {
-        fail(out, `ran past ${max} bytes`);
+        fail(out, `ran past ${max} bytes`, "over_cap");
         return;
       }
       out.enqueue(next.value);
@@ -201,128 +186,150 @@ export function createGuardLocalReleases({
   maxAssetBytes?: number;
 }): GuardLocalReleases {
   const key = createPrivateKey(privateKey);
+  const call = gitHubCall(fetch, timeoutMs);
   const repoUrl = `${API}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`;
-
-  /** Calls `url` as the named step; a call or body read that throws is GitHubUnavailable, keeping fetch's cause. */
-  async function call(step: string, url: string, init: RequestInit): Promise<Answer> {
-    try {
-      return await callJson(fetch, { step, url, init, timeoutMs });
-    } catch (error) {
-      if (!(error instanceof CallFailed)) throw error;
-      throw new GitHubUnavailable(step, error.status, error.message, { cause: error.cause });
-    }
-  }
-
-  /** The answer's body as `schema` reads it; GitHub's body isn't repeated, as a token's answer holds the token. */
-  function read<T>(schema: z.ZodType<T>, step: string, { status, ok, body }: Answer): T {
-    if (!ok) throw new GitHubUnavailable(step, status, `${step} answered HTTP ${status}`);
-    const parsed = schema.safeParse(body);
-    if (!parsed.success) {
-      throw new GitHubUnavailable(
-        step,
-        status,
-        `${step} answered HTTP ${status} in a shape it doesn't document`,
-      );
-    }
-    return parsed.data;
-  }
 
   /** A token for the release repo alone, contents read only, kept until shortly before GitHub expires it. */
   const token = kept(async () => {
-    const step = `GitHub's installation token for installation ${installationId}`;
-    const answer = await call(step, `${API}/app/installations/${installationId}/access_tokens`, {
-      method: "POST",
-      headers: { ...apiHeaders(signAppJwt(clientId, key)), "Content-Type": "application/json" },
-      body: JSON.stringify({ repositories: [name], permissions: { contents: "read" } }),
+    const granted = await installationToken(call, () => signAppJwt(clientId, key), installationId, {
+      repositories: [name],
+      permissions: { contents: "read" },
     });
-    if (answer.status === 403 || answer.status === 404 || answer.status === 422) {
-      throw new GitHubInstallationUnreachable(installationId, answer.status);
-    }
-    const granted = read(InstallationToken, step, answer);
-    const expiresAt = Date.parse(granted.expires_at);
+    const expiresAt = Date.parse(granted.expires_at ?? "");
     if (Number.isNaN(expiresAt)) {
-      throw new GitHubUnavailable(step, answer.status, `${step} answered with no expiry time`);
+      const step = `GitHub's installation token for installation ${installationId}`;
+      throw new GitHubUnavailable(step, undefined, `${step} answered with no expiry time`);
     }
     return { value: granted.token, until: expiresAt - TOKEN_RENEWED_BEFORE_MS };
   }, now);
+
+  /**
+   * What `use` answers with the kept token. When GitHub answers it 401 (revoked, or expired early), it's dropped and
+   * `use` runs once more with a new one; a second 401 stands.
+   */
+  async function withToken<T>(use: (bearer: string) => Promise<T>): Promise<T> {
+    const bearer = await token.get();
+    try {
+      return await use(bearer);
+    } catch (error) {
+      if (!(error instanceof GitHubUnavailable && error.status === 401)) throw error;
+      token.drop(bearer);
+      return use(await token.get());
+    }
+  }
 
   /** Every published Guard Local release, newest first as GitHub lists them, kept for RELEASE_LOOKUP_KEPT_MS. */
   const releases = kept(async () => {
     const started = now();
     const step = `GitHub's list of ${owner}/${name}'s releases`;
-    const bearer = await token();
-    const list: ReleaseList = new Map();
-    for (let page = 1; page <= MAX_PAGES; page++) {
-      const answer = await call(step, `${repoUrl}/releases?per_page=${PER_PAGE}&page=${page}`, {
-        headers: apiHeaders(bearer),
-      });
-      const items = read(Releases, step, answer);
-      for (const release of items) {
-        if (release.draft || release.prerelease || !GUARD_LOCAL_TAG.test(release.tag_name))
-          continue;
-        list.set(
-          release.tag_name,
-          new Map(release.assets.map(({ id, name: asset, size }) => [asset, { id, size }])),
-        );
+    const list = await withToken(async (bearer) => {
+      const published: ReleaseList = new Map();
+      for (let page = 1; page <= MAX_PAGES; page++) {
+        const answer = await call(step, `${repoUrl}/releases?per_page=${PER_PAGE}&page=${page}`, {
+          headers: apiHeaders(bearer),
+        });
+        const items = read(Releases, step, answer);
+        for (const release of items) {
+          if (release.draft || release.prerelease || !GUARD_LOCAL_TAG.test(release.tag_name))
+            continue;
+          published.set(
+            release.tag_name,
+            new Map(release.assets.map(({ id, name: asset, size }) => [asset, { id, size }])),
+          );
+        }
+        if (items.length < PER_PAGE) break;
       }
-      if (items.length < PER_PAGE) break;
-    }
+      return published;
+    });
     return { value: list, until: started + RELEASE_LOOKUP_KEPT_MS };
   }, now);
 
-  return {
-    async asset(tag, asset) {
-      if (!GUARD_LOCAL_TAG.test(tag) || !GUARD_LOCAL_ASSETS.has(asset)) return undefined;
-      const found = (await releases()).get(tag)?.get(asset);
-      if (found === undefined) return undefined;
-      const step = `GitHub's download of ${tag}'s ${asset}`;
-      const overCap = new GitHubUnavailable(
+  /** The listed asset's bytes from GitHub, as `asset` answers them; a non-2xx answer is GitHubUnavailable. */
+  async function download(tag: string, asset: string, found: ListedAsset) {
+    const step = `GitHub's download of ${tag}'s ${asset}`;
+    const overCap = () =>
+      new GitHubUnavailable(
         step,
         undefined,
         `${step} is over ${maxAssetBytes} bytes`,
+        because("over_cap"),
       );
-      if (found.size > maxAssetBytes) throw overCap;
+    if (found.size > maxAssetBytes) throw overCap();
 
-      const bearer = await token();
-      const download = new AbortController();
-      let response: Response;
+    const aborter = new AbortController();
+    const response = await withToken(async (bearer) => {
+      let answer: Response;
       try {
         // GitHub answers the bytes, or a redirect to them that fetch follows; fetch drops the Authorization header
-        // when the redirect leaves api.github.com.
-        response = await within(
+        // when the redirect leaves api.github.com. `identity` asks for the bytes as stored, so Content-Length is theirs.
+        answer = await within(
           fetch(`${repoUrl}/releases/assets/${found.id}`, {
-            headers: { ...apiHeaders(bearer), Accept: "application/octet-stream" },
-            signal: download.signal,
+            headers: {
+              ...apiHeaders(bearer),
+              Accept: "application/octet-stream",
+              "Accept-Encoding": "identity",
+            },
+            signal: aborter.signal,
           }),
-          download,
+          aborter,
           timeoutMs,
         );
       } catch (error) {
-        // fetch's own error isn't kept: it may name the URL GitHub redirected to, which carries a token.
+        // fetch's own error isn't kept, only its code: it may name the URL GitHub redirected to, which carries a token.
         const why = timedOut(error) ? `timed out after ${timeoutMs} ms` : "failed";
-        throw new GitHubUnavailable(step, undefined, `${step} ${why}`);
-      }
-      if (!response.ok) {
-        await response.body?.cancel().catch(() => {});
         throw new GitHubUnavailable(
           step,
-          response.status,
-          `${step} answered HTTP ${response.status}`,
+          undefined,
+          `${step} ${why}`,
+          because(failureCode(error) ?? "failed"),
         );
       }
-      const header = response.headers.get("Content-Length");
-      const length = header === null || !/^[0-9]+$/.test(header) ? undefined : Number(header);
-      if (length !== undefined && length > maxAssetBytes) {
-        await response.body?.cancel().catch(() => {});
-        throw overCap;
+      if (!answer.ok) {
+        await answer.body?.cancel().catch(() => {});
+        throw new GitHubUnavailable(step, answer.status, `${step} answered HTTP ${answer.status}`);
       }
-      const body = response.body ?? new ReadableStream<Uint8Array>({ start: (out) => out.close() });
-      return { body: capped(body, download, { ms: timeoutMs, max: maxAssetBytes, step }), length };
+      return answer;
+    });
+    // A length GitHub gave for an encoded body is the encoded one's, not the bytes fetch hands on.
+    const encoding = response.headers.get("Content-Encoding");
+    const header =
+      encoding === null || /^identity$/i.test(encoding)
+        ? response.headers.get("Content-Length")
+        : null;
+    const length = header === null || !/^[0-9]+$/.test(header) ? undefined : Number(header);
+    if (length !== undefined && length > maxAssetBytes) {
+      await response.body?.cancel().catch(() => {});
+      throw overCap();
+    }
+    const body = response.body ?? new ReadableStream<Uint8Array>({ start: (out) => out.close() });
+    return { body: capped(body, aborter, { ms: timeoutMs, max: maxAssetBytes, step }), length };
+  }
+
+  return {
+    async asset(tag, asset) {
+      // The route checks these too; the reader keeps its own check so no caller can have it fetch a file the
+      // release's assets don't name (another repo's asset id, a source archive) through the App's token.
+      if (!GUARD_LOCAL_TAG.test(tag) || !GUARD_LOCAL_ASSETS.has(asset)) return undefined;
+      const list = await releases.get();
+      const found = list.get(tag)?.get(asset);
+      if (found === undefined) return undefined;
+      try {
+        return await download(tag, asset, found);
+      } catch (error) {
+        if (!(error instanceof GitHubUnavailable && error.status === 404)) throw error;
+        // The asset was re-uploaded (a new id) or removed since the list was read: the list is read again, once.
+        releases.drop(list);
+        const relisted = (await releases.get()).get(tag)?.get(asset);
+        if (relisted === undefined) return undefined;
+        // Still listed under the id GitHub just answered 404 to: GitHub disagrees with itself, so it stands as a 502.
+        if (relisted.id === found.id) throw error;
+        return download(tag, asset, relisted);
+      }
     },
 
     async newest() {
       let newest: string | undefined;
-      for (const tag of (await releases()).keys()) {
+      for (const tag of (await releases.get()).keys()) {
         if (newest === undefined || compareVersions(tag, newest) > 0) newest = tag;
       }
       return newest;

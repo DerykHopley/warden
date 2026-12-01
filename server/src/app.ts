@@ -70,7 +70,7 @@ import {
   type Scans,
 } from "./scans.ts";
 import { securityHeaders } from "./security-headers.ts";
-import { clientAddress, createSignInLimit } from "./sign-in-limit.ts";
+import { createSignInLimit, requestAddress } from "./sign-in-limit.ts";
 
 export type AppDeps = {
   logger: Logger;
@@ -224,13 +224,7 @@ export function createApp(deps: AppDeps, mount?: MountRoutes): Hono<AppEnv> {
    * the check, so tokens sent at once count too, and taken back unless the token was bad.
    */
   async function signIn(c: Context<AppEnv>): Promise<Session | Response> {
-    const address = clientAddress(
-      {
-        forwardedFor: c.req.header("X-Forwarded-For"),
-        socketAddress: c.env?.incoming?.socket.remoteAddress,
-      },
-      deps.behindCloudRun,
-    );
+    const address = requestAddress(c, deps.behindCloudRun);
     // Clerk not answering throws on: the token wasn't found bad, so it doesn't count.
     const checked = await signInLimit.check(
       address,

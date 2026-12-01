@@ -3,6 +3,7 @@
 import { createPrivateKey } from "node:crypto";
 import { z } from "zod";
 import { DEFAULT_LANGFUSE_BASE_URL, type LangfuseSettings } from "./langfuse.ts";
+import { REPO_FULL_NAME } from "./repo-name.ts";
 
 /** Clerk's Frontend API host, which a publishable key carries as base64 of `<host>$`. */
 function frontendApiHost(publishableKey: string): string | undefined {
@@ -124,12 +125,6 @@ function isOrigin(value: string): boolean {
   }
 }
 
-/**
- * A repo as `owner/name`, as the GitHub reader reads one from its URL: owner names are letters, digits, hyphens and an
- * Enterprise Managed User's `_`, and repo names add `.`, but never are `.` or `..`.
- */
-const RELEASE_REPO = /^([A-Za-z0-9_-]{1,100})\/(?!\.\.?$)([A-Za-z0-9._-]{1,100})$/;
-
 /** Where Guard Local's releases are read: the repo, and the read-only App's installation on it. */
 export type GuardLocalReleaseSettings = { owner: string; name: string; installationId: number };
 
@@ -145,7 +140,7 @@ function readGuardLocalRelease(present: Record<string, string | undefined>): {
   const repo = present.GUARD_LOCAL_RELEASE_REPO;
   const id = present.GUARD_LOCAL_RELEASE_INSTALLATION_ID;
   if (repo === undefined && id === undefined) return { settings: undefined, invalid: [] };
-  const match = RELEASE_REPO.exec(repo ?? "");
+  const match = REPO_FULL_NAME.exec(repo ?? "");
   const installationId = /^[1-9][0-9]*$/.test(id ?? "") ? Number(id) : NaN;
   const invalid = [
     ...(match === null ? ["GUARD_LOCAL_RELEASE_REPO"] : []),

@@ -200,6 +200,10 @@ the read-only app", with this Warden's own URLs.
    `GITHUB_APP_PRIVATE_KEY` (the `.pem` as downloaded), all three or none: with only some, it stops at start-up
    naming the missing or malformed ones. It reads them only when it starts: locally, restart it; on Cloud Run, the
    next release passes them to its new revision ("Releasing" below).
+   - Guard Local's downloads (`/api/guard-local/releases/<tag>/<asset>`) read the release repo through this same app,
+     and need two more settings beside these three: `GUARD_LOCAL_RELEASE_REPO` (the repo's `owner/name`) and
+     `GUARD_LOCAL_RELEASE_INSTALLATION_ID` (the app's installation on it), both or neither; with one alone or malformed,
+     the server stops at start-up naming it. Without them, or without the three above, the download route answers 503.
    - Locally, the committed `.envrc` reads them from the keyring. Store each once, then `direnv reload`. The last
      command reads the key from the `.pem` GitHub downloaded: replace the placeholder path with that file's.
 

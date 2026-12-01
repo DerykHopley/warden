@@ -1,5 +1,6 @@
 // The release reader's choice of the newest Guard Local release (#660), against the fake GitHub: published
-// `guard-local-v<x.y.z>` releases only, never a draft, a pre-release or another tag in the repo.
+// `guard-local-v<x.y.z>` releases only, never a draft, a pre-release or another tag in the repo. And whether the
+// start-up file builds a reader at all.
 import { generateKeyPairSync } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import {
@@ -7,7 +8,7 @@ import {
   RELEASE_REPO,
   type FakeRelease,
 } from "../../../test/fake-github-releases.ts";
-import { createGuardLocalReleases } from "./guard-local-releases.ts";
+import { createGuardLocalReleases, guardLocalReleasesFor } from "./guard-local-releases.ts";
 
 const { privateKey } = generateKeyPairSync("rsa", {
   modulusLength: 2048,
@@ -57,5 +58,21 @@ describe("createGuardLocalReleases's newest()", () => {
       { tag: "guard-local-v0.2.0" },
     ];
     expect(await reader(releases).newest()).toBe("guard-local-v0.2.0");
+  });
+});
+
+describe("guardLocalReleasesFor (the start-up file's choice)", () => {
+  const app = { clientId: "Iv23li-fake-client", clientSecret: "fake-secret", privateKey };
+  const release = { ...RELEASE_REPO };
+
+  it("reads nothing with the settings unset, or with no read-only App", () => {
+    expect(guardLocalReleasesFor({ github: app, guardLocalRelease: undefined })).toBeUndefined();
+    expect(
+      guardLocalReleasesFor({ github: undefined, guardLocalRelease: release }),
+    ).toBeUndefined();
+  });
+
+  it("reads the release repo with both", () => {
+    expect(guardLocalReleasesFor({ github: app, guardLocalRelease: release })).toBeDefined();
   });
 });

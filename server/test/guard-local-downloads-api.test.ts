@@ -3,7 +3,7 @@
 // no token. Through the real app with the route, against a fake GitHub (`fake-github-releases.ts`) and a clock each
 // case moves; each case has an app, so a cache and a limit, of its own.
 import { generateKeyPairSync } from "node:crypto";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { createLogger } from "../src/log.ts";
 import {
   createGuardLocalDownloadLimit,
@@ -12,7 +12,6 @@ import {
 } from "../src/modules/guard/guard-local-download-routes.ts";
 import {
   createGuardLocalReleases,
-  guardLocalReleasesFor,
   RELEASE_LOOKUP_KEPT_MS,
 } from "../src/modules/guard/guard-local-releases.ts";
 import {
@@ -104,10 +103,13 @@ type App = ReturnType<typeof downloadsApp>["app"];
 
 const assetPath = (tag: string, asset: string) => `/api/guard-local/releases/${tag}/${asset}`;
 
-/** A GET of `path` from `address`, as Cloud Run's front end passes it on. No session, no token. */
-const get = (app: App, path: string, address = "198.51.100.7") =>
+/** A GET (or `method`) of `path` from `address`, as Cloud Run's front end passes it on. No session, no token. */
+const get = (app: App, path: string, address = "198.51.100.7", method = "GET") =>
   app.request(
-    new Request(new URL(path, "http://warden.test"), { headers: { "X-Forwarded-For": address } }),
+    new Request(new URL(path, "http://warden.test"), {
+      method,
+      headers: { "X-Forwarded-For": address },
+    }),
   );
 
 const bytesOf = async (res: Response) => new Uint8Array(await res.arrayBuffer());
@@ -115,6 +117,15 @@ const bytesOf = async (res: Response) => new Uint8Array(await res.arrayBuffer())
 /** Every call the fake counted, summed. */
 const callCount = (github: { calls: Record<CallKind, number> }) =>
   github.calls.token + github.calls.list + github.calls.download;
+
+/** A log line's own fields, without the logger's severity, message and time. */
+const fieldsOf = (line: string | undefined) => {
+  const fields = JSON.parse(line ?? "{}") as Record<string, unknown>;
+  for (const own of ["severity", "message", "time"]) delete fields[own];
+  return fields;
+};
+
+const LINUX_STEP = `GitHub's download of guard-local-v0.2.0's ${LINUX}`;
 
 describe("GET /api/guard-local/releases/:tag/:asset", () => {
   it("answers a published release's SHA256SUMS with the fake GitHub's bytes, as text", async () => {
@@ -198,23 +209,106 @@ describe("GET /api/guard-local/releases/:tag/:asset", () => {
     expect(callCount(github)).toBe(0);
   });
 
-  describe("guardLocalReleasesFor (the start-up file's choice)", () => {
-    const app = { clientId: "Iv23li-fake-client", clientSecret: "fake-secret", privateKey };
-    const release = { ...RELEASE_REPO };
+  it("answers HEAD with the asset's headers and no body, leaving no GitHub download open", async () => {
+    const { app, github } = downloadsApp();
+    const res = await get(app, assetPath("guard-local-v0.2.0", LINUX), undefined, "HEAD");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Content-Type")).toBe("application/octet-stream");
+    expect(res.headers.get("Content-Length")).toBe(String(LINUX_BYTES.length));
+    expect(res.body).toBeNull();
+    expect(github.openDownloads()).toBe(0);
+  });
 
-    it("reads nothing with the settings unset, or with no read-only App", () => {
-      expect(guardLocalReleasesFor({ github: app, guardLocalRelease: undefined })).toBeUndefined();
-      expect(
-        guardLocalReleasesFor({ github: undefined, guardLocalRelease: release }),
-      ).toBeUndefined();
+  it("asks GitHub for the asset unencoded, so its Content-Length is the bytes'", async () => {
+    const { app, github } = downloadsApp();
+    await bytesOf(await get(app, assetPath("guard-local-v0.2.0", LINUX)));
+    expect(github.downloadHeaders.map((headers) => headers.get("Accept-Encoding"))).toEqual([
+      "identity",
+    ]);
+  });
+
+  it("passes no Content-Length on when GitHub's answer is encoded anyway", async () => {
+    const { app } = downloadsApp({
+      releases: [
+        {
+          tag: "guard-local-v0.2.0",
+          assets: { [LINUX]: { bytes: LINUX_BYTES, contentLength: 100, contentEncoding: "gzip" } },
+        },
+      ],
+    });
+    const res = await get(app, assetPath("guard-local-v0.2.0", LINUX));
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Content-Length")).toBeNull();
+    expect(await bytesOf(res)).toEqual(LINUX_BYTES);
+  });
+
+  describe("GitHub changing under the caches", () => {
+    it.each(["list", "download"] as const)(
+      "asks for a new token once when GitHub no longer takes the kept one at the %s call (401), and serves the asset",
+      async (kind) => {
+        const { app, github, clock } = downloadsApp();
+        await bytesOf(await get(app, assetPath("guard-local-v0.2.0", "SHA256SUMS")));
+        github.revokeToken();
+        if (kind === "list") clock.advance(RELEASE_LOOKUP_KEPT_MS);
+        const res = await get(app, assetPath("guard-local-v0.2.0", LINUX));
+        expect(res.status).toBe(200);
+        expect(await bytesOf(res)).toEqual(LINUX_BYTES);
+        expect(github.calls.token).toBe(2);
+      },
+    );
+
+    it("gives 502 when GitHub refuses the new token too, asking for one only once", async () => {
+      const { app, github, clock } = downloadsApp();
+      await bytesOf(await get(app, assetPath("guard-local-v0.2.0", "SHA256SUMS")));
+      github.revokeToken();
+      clock.advance(RELEASE_LOOKUP_KEPT_MS);
+      github.failNext("list", 401);
+      expect((await get(app, assetPath("guard-local-v0.2.0", LINUX))).status).toBe(502);
+      expect(github.calls.token).toBe(2);
     });
 
-    it("reads the release repo with both", () => {
-      expect(guardLocalReleasesFor({ github: app, guardLocalRelease: release })).toBeDefined();
+    it("reads the release list again when GitHub no longer has a listed asset's id (re-uploaded), and serves it", async () => {
+      const { app, github } = downloadsApp();
+      await bytesOf(await get(app, assetPath("guard-local-v0.2.0", LINUX)));
+      github.reupload("guard-local-v0.2.0", LINUX);
+      const res = await get(app, assetPath("guard-local-v0.2.0", LINUX));
+      expect(res.status).toBe(200);
+      expect(await bytesOf(res)).toEqual(LINUX_BYTES);
+      expect(github.calls.list).toBe(2);
+    });
+
+    it("answers 404 when a listed asset is gone from GitHub's new list too", async () => {
+      const { app, github } = downloadsApp();
+      await bytesOf(await get(app, assetPath("guard-local-v0.2.0", LINUX)));
+      github.remove("guard-local-v0.2.0", LINUX);
+      expect((await get(app, assetPath("guard-local-v0.2.0", LINUX))).status).toBe(404);
+      expect(github.calls.list).toBe(2);
     });
   });
 
   describe("GitHub failing", () => {
+    it.each<[string, CallKind, "timeout" | number, Record<string, unknown>]>([
+      ["a download answering 500", "download", 500, { step: LINUX_STEP, status: 500 }],
+      [
+        "a list that never answers",
+        "list",
+        "timeout",
+        { step: "GitHub's list of warden-owner/warden's releases", code: "timeout" },
+      ],
+      [
+        "a download that never answers",
+        "download",
+        "timeout",
+        { step: LINUX_STEP, code: "timeout" },
+      ],
+    ])("writes %s as its step, status and a failure code only", async (_name, kind, how, want) => {
+      const { app, github, ownLines } = downloadsApp();
+      github.failNext(kind, how);
+      expect((await get(app, assetPath("guard-local-v0.2.0", LINUX))).status).toBe(502);
+      expect(ownLines).toHaveLength(1);
+      expect(fieldsOf(ownLines[0])).toEqual(want);
+    });
+
     it.each<[CallKind, "timeout" | "unreachable" | number]>([
       ["token", "timeout"],
       ["token", 500],
@@ -272,8 +366,8 @@ describe("GET /api/guard-local/releases/:tag/:asset", () => {
       expect(github.calls.download).toBe(2);
     });
 
-    it("cuts off a download that runs past the cap with no length given", async () => {
-      const { app } = downloadsApp({
+    it("cuts off a download that runs past the cap with no length given, and writes why", async () => {
+      const { app, ownLines } = downloadsApp({
         maxAssetBytes: 1024,
         releases: [
           {
@@ -285,6 +379,8 @@ describe("GET /api/guard-local/releases/:tag/:asset", () => {
       const res = await get(app, assetPath("guard-local-v0.2.0", LINUX));
       // The answer had begun, so the client sees a broken download rather than 502 (and SHA256SUMS fails it too).
       await expect(res.arrayBuffer()).rejects.toThrow();
+      await vi.waitFor(() => expect(ownLines).toHaveLength(1));
+      expect(fieldsOf(ownLines[0])).toEqual({ step: LINUX_STEP, code: "over_cap" });
     });
   });
 
@@ -332,16 +428,6 @@ describe("GET /api/guard-local/releases/:tag/:asset", () => {
       clock.advance(60_000);
       expect((await get(app, path, "203.0.113.9")).status).toBe(200);
     });
-
-    it("counts two IPv6 addresses in one /64 as one", async () => {
-      const { app } = downloadsApp();
-      const path = assetPath("guard-local-v0.2.0", "SHA256SUMS");
-      for (let i = 0; i < GUARD_LOCAL_DOWNLOADS_PER_MINUTE; i++) {
-        expect((await get(app, path, "2001:db8:1:2::1")).status).toBe(200);
-      }
-      expect((await get(app, path, "2001:db8:1:2:ffff::9")).status).toBe(429);
-      expect((await get(app, path, "2001:db8:1:3::1")).status).toBe(200);
-    });
   });
 
   it("keeps the app's security headers on its 200, 404, 429 and 503 answers", async () => {
@@ -378,7 +464,7 @@ describe("GET /api/guard-local/releases/:tag/:asset", () => {
     await record(await get(app, assetPath("guard-local-v0.1.0", LINUX)));
 
     expect(github.jwts).toHaveLength(1);
-    const secrets = [github.token, ...github.jwts];
+    const secrets = [...github.tokens, ...github.jwts];
     const everything = [...seen, ...lines, ...ownLines].join("\n");
     expect(ownLines.length).toBeGreaterThan(0);
     for (const secret of secrets) expect(everything).not.toContain(secret);

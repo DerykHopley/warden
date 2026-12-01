@@ -159,7 +159,8 @@ Each outside service, what Warden sends it, and when.
   streams the one asset asked for from GitHub to the person downloading it. It sends GitHub nothing about who asked.
   The release list is kept in memory for 5 minutes and the token until shortly before it expires; the asset passes
   through and is never kept. The route stores nothing: no database row, and no log line of its own beyond the app's
-  request line (method, path, status, no address) and a warning when GitHub fails (its step and status).
+  request line (method, path, status, no address) and a warning when GitHub fails, before the answer or while the
+  bytes stream (its step, status and a short failure code such as `timeout`).
 - **npm and PyPI:** a package's name only, when a Fix PR for `guard/mcp-server-unpinned` is opened, to read the
   package's latest version from the public registry (`registry.npmjs.org` for an npm runner's package, `pypi.org`
   for a Python runner's), with no key, no repo name and no Team. A name that isn't a valid package name is never
