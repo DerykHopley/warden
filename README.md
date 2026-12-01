@@ -329,6 +329,24 @@ owner previews each read their own from Secret Manager ("Setting up Google Cloud
    `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` or `apiKeyHelper`, so a developer's personal account no longer works
    on that laptop ([Restrict login to your organization](https://code.claude.com/docs/en/authentication#restrict-login-to-your-organization)).
 
+   A block in the console alone also misses every session set up for a third-party provider: one with
+   `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX`, `CLAUDE_CODE_USE_FOUNDRY` or another `CLAUDE_CODE_USE_*`
+   provider variable, or a non-default `ANTHROPIC_BASE_URL`, skips the console's settings, so it runs without the hook
+   and sends nothing (threat H11). A developer can export one in their own shell, with no admin rights
+   ([Server-managed settings: Platform availability](https://code.claude.com/docs/en/server-managed-settings#platform-availability)).
+   So a company whose block is in its console does one of these too, in the same MDM policy or file as
+   `forceLoginOrgUUID`:
+   - **Keep the block there as well**, if developers may use a third-party provider. A session that skips the console
+     falls back to the MDM policy or file, so it sends; a console session still uses the console's block only. After
+     a rotation or a tier change, paste the new block in both places. Under `managedSourcesBehavior: "merge"`, the
+     policy's or file's hooks already reach console sessions, so keep the block there alone.
+   - **Set `allowedProviders`** to the providers the company uses (`["anthropic"]` for claude.ai sign-in only), if
+     developers may not use a third-party one. Claude Code then refuses a session on any other provider at startup,
+     at login, and when it next calls the API (v2.1.285 or later;
+     [`allowedProviders`](https://code.claude.com/docs/en/settings-reference#allowedproviders)). Set it in the MDM
+     policy or file, not in the console only: a list from the console reaches only the sessions that fetch the
+     console's settings, which these don't.
+
    The block sends the laptop's `USER` as `X-Warden-Developer`: Warden stores only a pseudonym of it, never the name.
    Windows sets `USERNAME`, not `USER`, so a Windows laptop sends no developer unless `USER` is set there, and its
    sessions are stored without a pseudonym.
@@ -345,9 +363,10 @@ owner previews each read their own from Secret Manager ("Setting up Google Cloud
   merging the block's `hooks` into any already there; with none of them, they install the file on every laptop, by
   hand or through the organisation's endpoint management (MDM and the like). The Admin also sets
   `forceLoginOrgUUID` in the MDM policy or file (step 3), so a developer can't sign in to another organisation and
-  skip the hook. Writing the file needs admin rights on the laptop. Leave it readable by every account: when the
-  operating system refuses Claude Code the read, as on a file only root can read, sessions start without it and send
-  nothing
+  skip the hook; with the block in the console, they also keep it in that policy or file, or set `allowedProviders`
+  there, so a third-party provider can't skip it (step 3). Writing the file needs admin rights on the laptop. Leave
+  it readable by every account: when the operating system refuses Claude Code the read, as on a file only root can
+  read, sessions start without it and send nothing
   ([Deploy managed settings: Find entries Claude Code dropped](https://code.claude.com/docs/en/managed-settings#find-entries-claude-code-dropped)).
   To see which source is in force on a laptop, run `/status` in Claude Code: its `Setting sources` line names the
   managed source in use, and a `Skipped sources` line names any it found and skipped. Claude Code shows no other
@@ -355,9 +374,10 @@ owner previews each read their own from Secret Manager ("Setting up Google Cloud
   ([Read the source in /status](https://code.claude.com/docs/en/managed-settings#read-the-source-in-/status)).
 - **The developer** installs and runs nothing. Without admin rights they can't switch the hook off: on Linux, none of
   their own settings, flags or the `/hooks` menu stopped a session's events reaching Warden (#416, Claude Code
-  2.1.332; threat H11 lists each try). macOS and Windows are unverified. Without `forceLoginOrgUUID`, the docs leave
-  them one way round it: signing in to another organisation whose console delivers managed settings (H11; not tried
-  live). A developer with admin rights can edit or remove the file, as Claude Code's docs say
+  2.1.332; threat H11 lists each try). macOS and Windows are unverified. The docs leave them two ways round it, each
+  closed in step 3: signing in to another organisation whose console delivers managed settings, without
+  `forceLoginOrgUUID`; and, with the block in the console alone, a third-party provider (H11; neither tried live). A
+  developer with admin rights can edit or remove the file, as Claude Code's docs say
   ([What a developer can change](https://code.claude.com/docs/en/managed-settings#what-a-developer-can-change)): an
   accepted risk (H11).
 - **A Lead** (or a Member) reads the Judge's Findings, and the Overview's Standard card: whether the hook has sent in
