@@ -254,7 +254,7 @@ describe("PeoplePage", () => {
     expect(row("grace@example.com").getByText("Member")).toBeInTheDocument();
   });
 
-  it("lets an Admin give someone a Role, busy while the change runs", async () => {
+  it("lets an Admin give someone a Role, busy (aria-disabled) and focused while the change runs, a second pick sending nothing (#689)", async () => {
     const answer = deferred<Response>();
     const { props, select } = await openGracePicker({ changeRole: () => answer.promise });
     expect(within(screen.getByRole("table")).getAllByRole("combobox")).toHaveLength(3);
@@ -267,13 +267,19 @@ describe("PeoplePage", () => {
       headers: { Authorization: "Bearer session-token", "Content-Type": "application/json" },
     });
     expect(JSON.parse(String(init?.body))).toEqual({ role: "lead" });
-    expect(select).toBeDisabled();
+    // #689, as #585: busy is aria-disabled, not disabled, so focus stays on the picker; a pick while it runs is dropped.
     expect(select).toHaveAttribute("aria-busy", "true");
+    expect(select).toHaveAttribute("aria-disabled", "true");
+    expect(select).toBeEnabled();
+    expect(document.activeElement).toBe(select);
+    await userEvent.selectOptions(select, "Admin");
+    expect(callsTo("/api/team/members/user_2/role")).toHaveLength(1);
+    expect(select).toHaveValue("lead");
 
     answer.resolve(json(200, { userId: "user_2", role: "lead", joinedAt }));
-    await vi.waitFor(() => expect(select).toBeEnabled());
+    await vi.waitFor(() => expect(select).not.toHaveAttribute("aria-busy", "true"));
+    expect(select).not.toHaveAttribute("aria-disabled");
     expect(select).toHaveValue("lead");
-    expect(select).not.toHaveAttribute("aria-busy", "true");
     // Someone else's Role changed, so the Admin's own answer isn't asked for again.
     expect(props.refreshMe).not.toHaveBeenCalled();
   });
@@ -288,7 +294,7 @@ describe("PeoplePage", () => {
       "Clerk couldn't be reached, so nothing changed. Try again.",
     );
     expect(select).toHaveValue("member");
-    expect(select).toBeEnabled();
+    expect(select).not.toHaveAttribute("aria-disabled");
   });
 
   it("on a 502 for the Role the person already has, still says so", async () => {
@@ -473,7 +479,7 @@ describe("PeoplePage", () => {
 
     const user3 = screen.getByRole("combobox", { name: "Role for user_3" });
     await userEvent.selectOptions(user3, "Lead");
-    await vi.waitFor(() => expect(user3).toBeEnabled());
+    await vi.waitFor(() => expect(user3).not.toHaveAttribute("aria-busy", "true"));
     expect(user3).toHaveValue("lead");
     // The refresh still failed, so its line stays until a read answers.
     expect(screen.getByText(REFRESH_FAILED)).toBeInTheDocument();
