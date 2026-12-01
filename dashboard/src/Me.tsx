@@ -21,18 +21,10 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import {
-  CHOOSE_A_TEAM,
-  NOT_ANSWERING,
-  sentence,
-  TEAM_NOT_OPENED,
-  tryAgainIn,
-  type GetToken,
-  type Refused,
-  type TeamRefusal,
-} from "./api.ts";
+import { NOT_ANSWERING, sentence, type GetToken, type Refused, type TeamRefusal } from "./api.ts";
 import { NOT_ENDED, NOT_JUDGED, timeOrNone } from "./agent-session.ts";
 import type { PageProps } from "./App.tsx";
+import { sayRefused } from "./change-refused.ts";
 import { dayAndTimeWords, dayWords } from "./date-words.ts";
 import { FINDING_GONE } from "./decisions.ts";
 import { usePanelFindingFocus } from "./finding-focus.ts";
@@ -47,7 +39,7 @@ import {
   type MySessionsResult,
 } from "./me.ts";
 import { TIER_WORDS } from "./privacy-tier.ts";
-import { askInTeam, writeInTeam, type TeamCheckRefused } from "./products.ts";
+import { askInTeam, writeInTeam } from "./products.ts";
 import { SeverityPill } from "./SeverityPill.tsx";
 import { CallRefused, TeamRefused, useWardenCall } from "./warden-call.tsx";
 
@@ -88,35 +80,6 @@ async function readPage(getToken: GetToken): Promise<MeRead> {
   if (link.kind !== "link") return link;
   const { dismissed, privacyTier } = day;
   return { kind: "page", firstDay: { dismissed, privacyTier }, link: link.link };
-}
-
-/** The answers every Me write can get, which each acts on alike (`sayRefused`). */
-type WriteRefused = TeamCheckRefused | TeamRefusal | Refused;
-
-/**
- * Acts on a refused write and answers the words to say for it: a session that ended ends, with none; a 429 says when
- * to try again; no Team asks /api/me again, as People does for a Role; no answer says `notAnswering`.
- */
-function sayRefused(
-  result: WriteRefused,
-  page: Pick<PageProps, "onSessionEnded" | "refreshMe">,
-  notAnswering: string,
-): string | null {
-  switch (result.kind) {
-    case "session-ended":
-      page.onSessionEnded();
-      return null;
-    case "too-many-attempts":
-    case "too-many-sign-ins":
-      return tryAgainIn(result.retryAfter);
-    case "no-team":
-      page.refreshMe();
-      return CHOOSE_A_TEAM;
-    case "team-not-opened":
-      return TEAM_NOT_OPENED;
-    case "not-answering":
-      return notAnswering;
-  }
 }
 
 /** What takes focus once the next render lands: Show your first day again, or the section's heading. */

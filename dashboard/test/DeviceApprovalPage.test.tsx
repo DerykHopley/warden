@@ -164,12 +164,32 @@ describe("a refused approval", () => {
       () => json(409, { error: "Someone else has approved this code", code: "already_approved" }),
       "Someone else in your Team approved this code. Run guard-local login again on your laptop.",
     ],
+    [
+      "409 team_not_opened",
+      () => json(409, { error: "Not opened", code: "team_not_opened" }),
+      "Your Team's Admin must open Warden first. Try again once they have.",
+    ],
+    [
+      "409 not_a_team_creator",
+      () => json(409, { error: "Invite-only", code: "not_a_team_creator" }),
+      "Your Team's Admin must open Warden first. Try again once they have.",
+    ],
+    [
+      "409 with another code",
+      () => json(409, { error: "Something else", code: "last_admin" }),
+      "Warden's server isn't answering. Try again.",
+    ],
     ["400", () => json(400, { error: "Send JSON" }), ENTER_CODE],
     ["413", () => json(413, { error: "The body is over 4 KiB" }), ENTER_CODE],
     [
       "429 with its wait",
       () => json(429, { error: "Too many", code: "rate_limited" }, { "Retry-After": "600" }),
       "Too many codes that don't match. Try again in 10 minutes.",
+    ],
+    [
+      "429 from the sign-in limit in front of the route",
+      () => json(429, { error: "Too many sign-in attempts" }, { "Retry-After": "30" }),
+      "Too many sign-in attempts. Try again in 30 seconds.",
     ],
     [
       "403 no_team",
@@ -199,8 +219,11 @@ describe("a refused approval", () => {
     },
   );
 
-  it("puts the guard-local login command in the 404's and the 409's lines in mono", async () => {
-    await approve("abcd-efgh", { approveDeviceCode: () => json(404, noSuchCode) });
+  it.each<[string, Routes["approveDeviceCode"]]>([
+    ["404", () => json(404, noSuchCode)],
+    ["409", () => json(409, { error: "Approved already", code: "already_approved" })],
+  ])("puts the guard-local login command in the %s's line in mono", async (_, answer) => {
+    await approve("abcd-efgh", { approveDeviceCode: answer });
 
     const alert = await screen.findByRole("alert");
     expect(alert.querySelector("code")).toHaveTextContent("guard-local login");
@@ -251,33 +274,27 @@ describe("the page's Team", () => {
     expect(codeField()).toHaveValue("abcd-efgh");
   });
 
-  it("never shows an answer for a Team the person has since switched away from", async () => {
-    const late = deferred<Response>();
-    const { switchTo } = await approve("abcd-efgh", { approveDeviceCode: () => late.promise });
-    await vi.waitFor(() => expect(approvals()).toHaveLength(1));
+  it.each<[string, () => Response]>([
+    ["a 404", () => json(404, { error: "No such code", code: "no_such_code" })],
+    ["a 204", () => noContent()],
+  ])(
+    "never shows %s answered for a Team the person has since switched away from",
+    async (_, answer) => {
+      const late = deferred<Response>();
+      const { switchTo } = await approve("abcd-efgh", { approveDeviceCode: () => late.promise });
+      await vi.waitFor(() => expect(approvals()).toHaveLength(1));
 
-    switchTo("org_b");
-    late.resolve(json(404, { error: "No such code", code: "no_such_code" }));
+      switchTo("org_b");
+      late.resolve(answer());
 
-    await vi.waitFor(() => expect(teamLine()).toHaveTextContent(/in Bluebird\.$/));
-    // Let the dropped answer land before looking for what it would have shown.
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-    expect(screen.queryByText(APPROVED)).not.toBeInTheDocument();
-    expect(codeField()).toHaveValue("");
-    expect(approveButton()).not.toHaveAttribute("aria-busy");
-  });
-
-  it("never shows an Approved for a Team the person has since switched away from", async () => {
-    const late = deferred<Response>();
-    const { switchTo } = await approve("abcd-efgh", { approveDeviceCode: () => late.promise });
-    await vi.waitFor(() => expect(approvals()).toHaveLength(1));
-
-    switchTo("org_b");
-    late.resolve(noContent());
-
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(screen.queryByText(APPROVED)).not.toBeInTheDocument();
-    expect(screen.getByRole("form", { name: "Code from your laptop" })).toBeInTheDocument();
-  });
+      await vi.waitFor(() => expect(teamLine()).toHaveTextContent(/in Bluebird\.$/));
+      // Let the dropped answer land before looking for what it would have shown.
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(screen.queryByText(APPROVED)).not.toBeInTheDocument();
+      expect(screen.getByRole("form", { name: "Code from your laptop" })).toBeInTheDocument();
+      expect(codeField()).toHaveValue("");
+      expect(approveButton()).not.toHaveAttribute("aria-busy");
+    },
+  );
 });

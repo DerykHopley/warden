@@ -253,4 +253,74 @@ describe("App", () => {
       window.history.replaceState(null, "", "/");
     }
   });
+
+  // A laptop prints `/device`: signing in (or up) there comes back to it, with its query, not to `/` (#797 review).
+  it("signed out at /device, Clerk's sign-in comes back to /device with its query once signed in or up", () => {
+    window.history.replaceState(null, "", "/device?from=laptop");
+    try {
+      render(<App />);
+
+      expect(screen.getByText("Clerk sign-in")).toBeInTheDocument();
+      expect(clerk.signInProps.at(-1)).toEqual({
+        withSignUp: true,
+        fallbackRedirectUrl: "/device?from=laptop",
+        signUpFallbackRedirectUrl: "/device?from=laptop",
+      });
+    } finally {
+      window.history.replaceState(null, "", "/");
+    }
+  });
+
+  // A new invitee choosing their Team on `/device` is on their first visit, which moves a person to Me elsewhere.
+  it("at /device, a first visit to the Team just chosen keeps the device approval page, not Me", async () => {
+    window.history.replaceState(null, "", "/device");
+    try {
+      signIn("sess_1", null);
+      serve({
+        me: () =>
+          json(200, { userId: "user_1", team: null, role: null, level: null, firstVisit: false }),
+      });
+      const { rerender } = render(<App />);
+      await screen.findByText("Create a Team, or choose one you've been invited to");
+
+      clerk.auth.orgId = "org_1";
+      serve({
+        me: () =>
+          json(200, {
+            userId: "user_1",
+            team: "org_1",
+            role: "member",
+            level: "quick",
+            firstVisit: true,
+          }),
+      });
+      rerender(<App />);
+
+      expect(
+        await screen.findByRole("heading", { level: 1, name: "Approve a laptop" }),
+      ).toBeInTheDocument();
+      expect(location.pathname).toBe("/device");
+    } finally {
+      window.history.replaceState(null, "", "/");
+    }
+  });
+
+  it("at /device, the Ask Warden panel talks about the device approval page, not Me", async () => {
+    window.history.replaceState(null, "", "/device");
+    try {
+      signIn();
+      serve({ me: meIn("org_1", "member") });
+      render(<App />);
+      await screen.findByRole("heading", { level: 1, name: "Approve a laptop" });
+
+      await userEvent.click(screen.getByRole("button", { name: "Ask Warden" }));
+
+      const panel = within(screen.getByRole("complementary", { name: "Ask Warden" }));
+      expect(panel.getByText(/^Talking about:/)).toHaveTextContent(
+        /^Talking about: view: Approve a laptop$/,
+      );
+    } finally {
+      window.history.replaceState(null, "", "/");
+    }
+  });
 });

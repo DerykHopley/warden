@@ -59,8 +59,7 @@ test("Grace approves her laptop's code at /device, and the laptop's next poll ge
   await signIn(GRACE, ACME);
   // Typed as a person might: in lower case, without its hyphen. The server reads it either way.
   await approve(page, started.user_code.replace("-", "").toLowerCase());
-  await expect(page.getByText(APPROVED)).toBeFocused();
-  await expect(page.getByRole("link", { name: "Me" })).toHaveAttribute("aria-current", "page");
+  await expect(page.getByText(APPROVED)).toBeVisible();
 
   const issued = await poll(request, baseURL!, started.device_code);
   expect(issued.status()).toBe(201);

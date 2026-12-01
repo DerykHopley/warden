@@ -1,8 +1,9 @@
 // The device approval page's one call (Guard Local spec #562, story 6): a signed-in person approves the user code
 // `guard-local login` shows on their laptop, for themselves in their active Team. The Team and the approver are always
 // the session's, so the page sends it through `writeInTeam`.
-import { DeviceApiError } from "@warden/contracts";
-import { callWarden, type GetToken, type Refused, type TeamRefusal } from "./api.ts";
+import { ConflictBody, DeviceApiError } from "@warden/contracts";
+import { callWarden, retryAfterOf, type GetToken, type Refused, type TeamRefusal } from "./api.ts";
+import { teamRefusal } from "./me.ts";
 
 export type ApproveResult =
   /** 204: approved, or already approved by this same person. */
@@ -13,6 +14,8 @@ export type ApproveResult =
   | { kind: "already-approved" }
   /** 400 or 413: what was sent isn't a code. */
   | { kind: "not-a-code" }
+  /** 429 `rate_limited`: the route's own limit on refused approvals; seconds to wait, when the server said. */
+  | { kind: "too-many-codes"; retryAfter: number | null }
   | TeamRefusal
   | Refused;
 
@@ -27,6 +30,7 @@ export async function approveDeviceCode(
   const res = await callWarden(getToken, "/api/me/device-codes/approve", {
     method: "POST",
     body: { userCode },
+    ownLimit: true,
   });
   if (!(res instanceof Response)) return res;
   switch (res.status) {
@@ -35,17 +39,35 @@ export async function approveDeviceCode(
     case 400:
     case 413:
       return { kind: "not-a-code" };
-    case 403:
-      return { kind: "no-team" };
     case 404:
       return { kind: "no-such-code" };
-    case 409: {
-      // The route's own 409 is `already_approved`; the Team check in front of it answers `team_not_opened`.
+    case 409:
+      return conflictOf(await res.json().catch(() => null));
+    case 429: {
+      // The route's own limit says `rate_limited`; the sign-in limit in front of every route says no code.
       const body = DeviceApiError.safeParse(await res.json().catch(() => null));
-      return body.success && body.data.code === "team_not_opened"
-        ? { kind: "team-not-opened" }
-        : { kind: "already-approved" };
+      const retryAfter = retryAfterOf(res);
+      return body.success && body.data.code === "rate_limited"
+        ? { kind: "too-many-codes", retryAfter }
+        : { kind: "too-many-attempts", retryAfter };
     }
   }
+  // After the 409s, which name their own conflicts: here it reads only the 403.
+  return teamRefusal(res) ?? { kind: "not-answering" };
+}
+
+/**
+ * A 409 by its code: the route's own `already_approved`, or the Team check's in front of it (`team_not_opened`, or
+ * `not_a_team_creator`, which `confirmTeam` reads as the Team not opened too). Any other is not answering.
+ */
+function conflictOf(body: unknown): ApproveResult {
+  const own = DeviceApiError.safeParse(body);
+  if (own.success && own.data.code === "already_approved") return { kind: "already-approved" };
+  const teamCheck = ConflictBody.safeParse(body);
+  if (
+    teamCheck.success &&
+    (teamCheck.data.code === "team_not_opened" || teamCheck.data.code === "not_a_team_creator")
+  )
+    return { kind: "team-not-opened" };
   return { kind: "not-answering" };
 }

@@ -42,7 +42,7 @@ export async function fetchMe(getToken: GetToken): Promise<MeResult> {
 }
 
 /** A Me route's 403 (no Team: every Role may ask them) and 409 (the Team not opened), as every page reads them. */
-function teamRefusal(res: Response): TeamRefusal | undefined {
+export function teamRefusal(res: Response): TeamRefusal | undefined {
   if (res.status === 403) return { kind: "no-team" };
   if (res.status === 409) return { kind: "team-not-opened" };
   return undefined;

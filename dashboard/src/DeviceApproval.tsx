@@ -5,8 +5,9 @@
 // nothing: a reload, or a Team switch, shows the empty form again.
 import { useOrganization } from "@clerk/react";
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { CHOOSE_A_TEAM, NOT_ANSWERING, TEAM_NOT_OPENED, tryAgainIn, type GetToken } from "./api.ts";
+import { NOT_ANSWERING, tryAgainIn, type GetToken } from "./api.ts";
 import type { PageProps } from "./App.tsx";
+import { sayRefused } from "./change-refused.ts";
 import { approveDeviceCode, type ApproveResult } from "./device-approval.ts";
 import { writeInTeam, type TeamCheckRefused } from "./products.ts";
 
@@ -150,9 +151,8 @@ function Approval(props: {
 }
 
 /**
- * A refused approval's line, acting on it first: a session that ended ends, with none; no Team asks /api/me again, so
- * the header asks for the Team. The route's own 429 counts codes that matched nothing; the Team check's counts
- * sign-ins.
+ * A refused approval's line: the route's own refusals here (its 429 counts codes that matched nothing), and every other
+ * as each write of a person's own says it (`sayRefused`), acting on it first.
  */
 function refusedLine(
   result: Exclude<ApproveResult, { kind: "approved" }> | TeamCheckRefused,
@@ -170,19 +170,9 @@ function refusedLine(
       return <>Someone else in your Team approved this code. Run {LOGIN} again on your laptop.</>;
     case "not-a-code":
       return ENTER_CODE;
-    case "too-many-attempts":
+    case "too-many-codes":
       return tryAgainIn(result.retryAfter, "codes that don't match");
-    case "too-many-sign-ins":
-      return tryAgainIn(result.retryAfter);
-    case "no-team":
-      page.refreshMe();
-      return CHOOSE_A_TEAM;
-    case "team-not-opened":
-      return TEAM_NOT_OPENED;
-    case "not-answering":
-      return NOT_ANSWERING;
-    case "session-ended":
-      page.onSessionEnded();
-      return null;
+    default:
+      return sayRefused(result, page, NOT_ANSWERING);
   }
 }
