@@ -10,6 +10,7 @@ import {
   useState,
   type Dispatch,
   type FormEvent,
+  type RefObject,
   type SetStateAction,
 } from "react";
 import { CHOOSE_A_TEAM, NOT_ANSWERING, sentence, TEAM_NOT_OPENED, tryAgainIn } from "./api.ts";
@@ -209,6 +210,22 @@ function useInFlight() {
   };
 }
 
+/**
+ * A ref to `first`'s element while it's on screen, else `second`'s: a Retry's fallback (`useRetryFocus`) where what
+ * an answer shows in its place varies, as a table, or a line when there's nothing to list.
+ */
+function useFirstOf(
+  first: RefObject<HTMLElement | null>,
+  second: RefObject<HTMLElement | null>,
+): RefObject<HTMLElement | null> {
+  const [either] = useState(() => ({
+    get current() {
+      return first.current ?? second.current;
+    },
+  }));
+  return either;
+}
+
 export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProps) {
   const { clerkUsers, listMembers, list } = usePeopleWithNames(getToken, me.team, onSessionEnded);
   // The people on screen: the last list read, kept when a read again after a write is refused, so the table stays
@@ -240,10 +257,13 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
   // stays on it (a browser drops it from a disabled one to <body>, #689), and `changing` drops the pick.
   const clearing = useInFlight();
   const changing = useInFlight();
-  // The Retry above the kept table, for the people read again and for the links: each keeps its line while it asks,
-  // and once an answer takes the line's place, focus goes to the table rather than <body> (#714).
+  // The people's Retry (above the kept table, or where a list never loaded, #747) and the links': each keeps its line
+  // while it asks, and once an answer takes the line's place, focus goes to the table rather than <body> (#714), or for
+  // the people, to the line saying no one is in it.
   const tableRef = useRef<HTMLTableElement>(null);
-  const peopleRetry = useRetryFocus(listMembers, list.result, list.refresh, tableRef);
+  const noOneRef = useRef<HTMLParagraphElement>(null);
+  const peopleShown = useFirstOf(tableRef, noOneRef);
+  const peopleRetry = useRetryFocus(listMembers, list.result, list.refresh, peopleShown);
   const linksRetry = useRetryFocus(listLinks, links.result, links.refresh, tableRef);
 
   // A demoted Admin's links read is refused as the invitations read is: the Role is asked for again, so the markers go
@@ -381,11 +401,11 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
         </p>
       )}
       {list.result === "loading" && <p className="muted">Loading the Team's people…</p>}
+      {/* Retry asks again with its line (and any kept table) still shown, busy until the answer. */}
       {list.result !== "loading" &&
         (refreshFailed ? (
           // Above the kept table, spaced from it as the links line is (#702).
           <div className="refused-above-table">
-            {/* Retry asks again with the line and the kept table still shown, busy until the answer. */}
             <CallRefused
               result={list.result}
               retry={peopleRetry}
@@ -396,11 +416,16 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
           </div>
         ) : (
           <>
-            <CallRefused result={list.result} onRetry={list.retry} />
+            <CallRefused result={list.result} retry={peopleRetry} />
             <TeamRefused result={list.result} />
           </>
         ))}
-      {members?.length === 0 && <p className="muted">No one in this Team has opened Warden yet.</p>}
+      {members?.length === 0 && (
+        // Focusable but out of the Tab order: a Retry that found no one leaves focus here (#747).
+        <p ref={noOneRef} tabIndex={-1} className="muted">
+          No one in this Team has opened Warden yet.
+        </p>
+      )}
       {/* A refused links read keeps the table: only the markers are missing. */}
       {members !== null &&
         members.length > 0 &&
@@ -527,6 +552,17 @@ function Invitations(props: InvitationsProps) {
     setGone([]);
     read();
   };
+  // Retry keeps its line while it asks, busy; once the list takes its place, focus goes to the list's table, or to the
+  // form's address when there's none, rather than <body> (#747).
+  const tableRef = useRef<HTMLTableElement>(null);
+  const emailRef = useRef<HTMLInputElement>(null);
+  const listShown = useFirstOf(tableRef, emailRef);
+  const retry = useRetryFocus(
+    listInvitations,
+    list.result,
+    () => readFresh(list.refresh),
+    listShown,
+  );
   const result =
     list.result !== "loading" && list.result.kind === "invitations"
       ? { ...list.result, invitations: list.result.invitations.filter((i) => !revoked.has(i.id)) }
@@ -538,13 +574,15 @@ function Invitations(props: InvitationsProps) {
         {...props}
         line={line}
         setLine={setLine}
+        emailRef={emailRef}
         onInvited={() => readFresh(list.refresh)}
       />
       <PendingInvitations
         {...props}
         result={result}
         gone={gone}
-        onRetry={() => readFresh(list.retry)}
+        retry={retry}
+        tableRef={tableRef}
         removeInvitation={(invitation) => {
           setRevoked((all) => new Set(all).add(invitation.id));
           setLine((now) => (namesAddress(now, invitation.emailAddress) ? null : now));
@@ -570,14 +608,16 @@ function PendingInvitations(
   props: InvitationsProps & {
     result: InvitationsResult | "loading";
     gone: PendingInvitation[];
-    onRetry: () => void;
+    /** The list's Retry: it asks again, its line staying until the answer. */
+    retry: ReturnType<typeof useRetryFocus>;
+    tableRef: RefObject<HTMLTableElement | null>;
     /** Drops a revoked invitation from the list, and from any answer still to come. */
     removeInvitation: (invitation: PendingInvitation) => void;
     /** Keeps an invitation Clerk no longer holds on screen, and reads the list again. */
     markGone: (invitation: PendingInvitation) => void;
   },
 ) {
-  const { result, gone } = props;
+  const { result, gone, retry, tableRef } = props;
   const [rows, setRows] = useState<Record<string, InvitationRowState>>({});
   // A second press sends nothing while its call runs.
   const revoking = useInFlight();
@@ -624,14 +664,20 @@ function PendingInvitations(
       {result.kind !== "invitations" && (
         <CallRefused
           result={result}
-          onRetry={props.onRetry}
+          retry={retry}
           retryable={{ "clerk-unreachable": CLERK_DIDNT_LIST }}
         />
       )}
       {shown.length > 0 && (
         <section className="pending-invitations" aria-labelledby="pending-invitations-heading">
           <h2 id="pending-invitations-heading">Invited, not joined yet</h2>
-          <table className="people" aria-labelledby="pending-invitations-heading">
+          {/* Focusable but out of the Tab order: a Retry the list took the place of leaves focus here (#747). */}
+          <table
+            ref={tableRef}
+            tabIndex={-1}
+            className="people"
+            aria-labelledby="pending-invitations-heading"
+          >
             <thead>
               <tr>
                 <th scope="col">Email</th>
@@ -723,10 +769,12 @@ function InvitationForm(
     /** The line under the form; Invitations holds it, so a revoke can clear it. */
     line: InvitationLine | null;
     setLine: Dispatch<SetStateAction<InvitationLine | null>>;
+    /** The address field, where the list's Retry leaves focus when it finds no invitations. */
+    emailRef: RefObject<HTMLInputElement | null>;
     onInvited: () => void;
   },
 ) {
-  const { line, setLine } = props;
+  const { line, setLine, emailRef } = props;
   const [fields, setFields] = useState(EMPTY_FIELDS);
   const [busy, setBusy] = useState(false);
   // State lags a render behind a quick second press; the ref doesn't, so that press sends nothing.
@@ -795,6 +843,7 @@ function InvitationForm(
         <label className="field invitation-email">
           <span className="field-label">Email address</span>
           <input
+            ref={emailRef}
             type="email"
             required
             autoComplete="off"
