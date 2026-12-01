@@ -7,7 +7,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App.tsx";
 import { dayWords } from "../src/date-words.ts";
 import { PeoplePage } from "../src/People.tsx";
-import { callsTo, deferred, fetchMock, json, noContent, serve, type Routes } from "./fake-api.ts";
+import {
+  callsTo,
+  deferred,
+  fetchMock,
+  json,
+  meIn,
+  noContent,
+  serve,
+  type Routes,
+} from "./fake-api.ts";
 import { clerk, resetClerk } from "./fake-clerk.tsx";
 
 vi.mock("@clerk/react", () => import("./fake-clerk.tsx"));
@@ -65,12 +74,6 @@ const row = (name: string) => {
   return within(tr);
 };
 
-/** /api/me's answer for user_1 in `team`: what the Team check before each write asks. */
-const meIn =
-  (role: Role, team = "org_a") =>
-  () =>
-    json(200, { userId: "user_1", team, role, level: "quick", firstVisit: false });
-
 /**
  * Renders PeoplePage alone as `role` in org_a, with the members list, /api/me (in org_a), no pending invitations and no
  * laptop links answered unless `routes` says otherwise. With `roleOnRefresh`, `refreshMe` renders the page again as that Role, as
@@ -79,7 +82,7 @@ const meIn =
 function renderPeople(role: Role, routes: Routes = {}, roleOnRefresh?: Role) {
   serve({
     members: () => json(200, members({ user_1: role })),
-    me: meIn(role),
+    me: meIn("org_a", role),
     invitations: () => json(200, { invitations: [] }),
     pseudonymLinks: () => json(200, { links: [] }),
     ...routes,
@@ -1574,7 +1577,7 @@ describe("People's writes confirm the Team first (#603)", () => {
   async function renderWith(refusal: () => Response) {
     let refusing = false;
     const props = renderPeople("admin", {
-      me: () => (refusing ? refusal() : meIn("admin")()),
+      me: () => (refusing ? refusal() : meIn("org_a")()),
       invitations: () => json(200, { invitations: [KAREN] }),
       changeRole: () => json(200, { userId: "user_2", role: "lead", joinedAt }),
       invite: (body) => json(201, { id: "orginv_lin", ...(body as object) }),
@@ -1661,8 +1664,7 @@ describe("People in the app", () => {
   function start(role: Role, routes: Routes = {}) {
     window.history.replaceState(null, "", "/people");
     serve({
-      me: () =>
-        json(200, { userId: "user_1", team: "org_a", role, level: "quick", firstVisit: false }),
+      me: meIn("org_a", role),
       members: () => json(200, members({ user_1: role })),
       invitations: () => json(200, { invitations: [] }),
       pseudonymLinks: () => json(200, { links: [] }),

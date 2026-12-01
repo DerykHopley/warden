@@ -22,6 +22,7 @@ import {
   fetchMock,
   focusedElsewhere,
   json,
+  meIn,
   serve,
   type Routes,
 } from "./fake-api.ts";
@@ -66,10 +67,6 @@ const record = (fields: Partial<AgentSessionBody> = {}): AgentSessionBody =>
     ...fields,
   });
 
-/** /api/me's answer: the session is in `team`. */
-const meIn = (team: string) =>
-  json(200, { userId: "user_me", team, role: "member", level: "quick", firstVisit: false });
-
 const onSessionEnded = vi.fn();
 const sessionToken = () => Promise.resolve("session-token" as string | null);
 
@@ -83,7 +80,7 @@ function show(
   getToken: () => Promise<string | null> = sessionToken,
 ) {
   onSessionEnded.mockReset();
-  serve({ me: () => meIn(TEAM), sessionRecord: () => json(200, record()), ...routes });
+  serve({ me: meIn(TEAM, "member"), sessionRecord: () => json(200, record()), ...routes });
   const element = (shown: Finding) => (
     <SessionSection
       finding={shown}
@@ -301,7 +298,7 @@ describe("the Session section's record", () => {
         me: () => {
           const [, init] = callsTo("/api/me").at(-1)!;
           const token = new Headers(init?.headers).get("Authorization");
-          return meIn(token === "Bearer token-1" ? "org_left" : TEAM);
+          return meIn(token === "Bearer token-1" ? "org_left" : TEAM, "member")();
         },
       },
       getTokens,

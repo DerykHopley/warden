@@ -17,7 +17,7 @@ import {
   WRITE_APP,
   WRITE_ATTEMPT_KEY,
 } from "../src/github-setup.ts";
-import { callsTo, fetchMock, json, serve } from "./fake-api.ts";
+import { callsTo, fetchMock, json, meIn, serve } from "./fake-api.ts";
 
 afterEach(() => {
   sessionStorage.clear();
@@ -153,10 +153,6 @@ describe("scanReposInTeam (#381)", () => {
     ended_at: null,
   };
   const getToken = async () => "session-token" as string | null;
-  const inTeam =
-    (team = "org_a") =>
-    () =>
-      json(200, { userId: "user_1", team, role: "lead", level: "quick", firstVisit: false });
 
   beforeEach(() => {
     fetchMock.mockReset();
@@ -166,7 +162,7 @@ describe("scanReposInTeam (#381)", () => {
   it("sends the POST with the token /api/me confirmed the Team with", async () => {
     let tokens = 0;
     const freshTokens = async () => `token-${++tokens}` as string | null;
-    serve({ me: inTeam(), startScan: () => json(202, SCAN) });
+    serve({ me: meIn("org_a", "lead"), startScan: () => json(202, SCAN) });
 
     expect(await scanReposInTeam(freshTokens, "org_a", ASSETS)).toEqual({
       kind: "started",
@@ -180,7 +176,7 @@ describe("scanReposInTeam (#381)", () => {
   it("while /api/me names another Team, sends no POST and counts as not answering", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
-      serve({ me: inTeam("org_left"), startScan: () => json(202, SCAN) });
+      serve({ me: meIn("org_left", "lead"), startScan: () => json(202, SCAN) });
       const answer = scanReposInTeam(getToken, "org_a", ASSETS);
       await vi.runAllTimersAsync();
 

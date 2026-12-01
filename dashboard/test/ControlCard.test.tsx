@@ -14,7 +14,7 @@ import { dayAndTimeWords } from "../src/date-words.ts";
 import type { ClerkUser } from "../src/person-name.ts";
 import { judgeRunLine, ruleEvidenceWords, verdictReasonLine } from "../src/vouch.ts";
 import { auditRow, controlDetail, ISA } from "./audit-fixture.ts";
-import { callsTo, deferred, fetchMock, json, serve, type Routes } from "./fake-api.ts";
+import { callsTo, deferred, fetchMock, json, meIn, serve, type Routes } from "./fake-api.ts";
 import { PRODUCT_ID, SHOP_WEB, TEAM } from "./findings-fixture.ts";
 
 beforeEach(() => {
@@ -27,8 +27,6 @@ const PATH = "/api/vouch/catalogues/vda-isa-2027.1/controls/1.3.3";
 const REVIEWED_AT = "2026-11-25T10:30:00Z";
 const EARLIER = "2026-11-20T08:00:00Z";
 
-const me = () =>
-  json(200, { userId: "user_ada", team: TEAM, role: "member", level: "quick", firstVisit: false });
 const detailOf = (fields: Partial<ControlDetail> = {}) =>
   controlDetail("1.3.3", { question: "Is AI tool use approved?", ...fields });
 const answer = (fields: Partial<ControlDetail> = {}) => json(200, detailOf(fields));
@@ -44,7 +42,7 @@ function show(
   routes: Routes = {},
   role: Role | null = "member",
 ) {
-  serve({ me, control: () => answer(fields), ...routes });
+  serve({ me: meIn(TEAM, "member"), control: () => answer(fields), ...routes });
   const props = {
     focus: {
       catalogue: ISA,
@@ -741,7 +739,7 @@ describe("a review's refusals keep the form open with what was typed", () => {
     ["too many sign-ins at /api/me", { me: slowDown }, tryAgainIn(30)],
   ])("%s shows its line in the form", async (_, failing, line) => {
     // /api/me answers the read as usual; `failing` answers from the review on.
-    let meAnswer: () => Response | Promise<Response> = me;
+    let meAnswer: () => Response | Promise<Response> = meIn(TEAM, "member");
     const { form, submit, focus } = await openForm("Confirm", {
       me: () => meAnswer(),
       review: failing.review ?? confirmed,

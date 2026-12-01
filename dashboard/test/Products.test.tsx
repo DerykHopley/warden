@@ -5,7 +5,16 @@ import userEvent from "@testing-library/user-event";
 import type { Role } from "@warden/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FRAMEWORKS_WAIT_MS, ProductsPage } from "../src/Products.tsx";
-import { callsTo, deferred, fetchMock, json, noContent, serve, type Routes } from "./fake-api.ts";
+import {
+  callsTo,
+  deferred,
+  fetchMock,
+  json,
+  meIn,
+  noContent,
+  serve,
+  type Routes,
+} from "./fake-api.ts";
 
 const CHAT = {
   id: "prod_chat",
@@ -57,8 +66,7 @@ afterEach(() => {
  */
 function renderProducts(role: Role, routes: Routes = {}) {
   serve({
-    me: () =>
-      json(200, { userId: "user_1", team: "org_a", role, level: "quick", firstVisit: false }),
+    me: meIn("org_a", role),
     products: () => productsAnswer([CHAT, SEARCH]),
     frameworks: () => json(200, { frameworks: FRAMEWORKS }),
     ...routes,

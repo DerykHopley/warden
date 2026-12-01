@@ -21,24 +21,20 @@ import { DetailCard } from "../src/DetailCard.tsx";
 import { earliestUntil } from "../src/decisions.ts";
 import type { ProposalsResult } from "../src/proposals.ts";
 import {
+  authorizations,
   callsTo,
   deferred,
   fetchMock,
   focusedElsewhere,
   json,
+  meIn,
   serve as serveApi,
   type Routes,
 } from "./fake-api.ts";
 import { finding, TEAM } from "./findings-fixture.ts";
 
-/** /api/me's answer naming `team` as the session's: the Team check each of the card's writes waits on (#603). */
-const inTeam =
-  (team = TEAM) =>
-  () =>
-    json(200, { userId: ME, team, role: "lead", level: "quick", firstVisit: false });
-
 /** The fake server, with /api/me naming the Finding's Team unless the test says otherwise. */
-const serve = (routes: Routes) => serveApi({ me: inTeam(), ...routes });
+const serve = (routes: Routes) => serveApi({ me: meIn(TEAM, "lead"), ...routes });
 
 beforeEach(() => {
   fetchMock.mockReset();
@@ -1545,14 +1541,11 @@ describe("a Lead's Approve and Reject", () => {
 // that answer was asked with. Every write goes through the card's one send, so a decision stands for them all; that
 // nothing is sent while /api/me names another Team is members.test.ts's (writeInTeam).
 describe("the card's writes confirm the Finding's Team first (#603)", () => {
-  const authorizations = (path: string) =>
-    callsTo(path).map(([, init]) => new Headers(init?.headers).get("Authorization"));
-
   it("a decision goes once /api/me names the Finding's Team, with the token that answer was asked with", async () => {
     // What /api/me names next, one answer each; the Finding's Team once they run out.
     const named: string[] = [];
     serve({
-      me: () => inTeam(named.shift() ?? TEAM)(),
+      me: () => meIn(named.shift() ?? TEAM, "lead")(),
       fixPr: () => json(200, { fixable: false, fix_pr: null }),
       findingAction: () => json(200, FALSE_POSITIVE),
     });
@@ -1606,8 +1599,7 @@ describe("the card's Fix PR section", () => {
   const GRANT_PATH = "/api/github/write-grant";
   /** The reads of an Open, fixable Guard Finding with no Fix PR yet, in a Team holding a write grant. */
   const fixable: Routes = {
-    me: () =>
-      json(200, { userId: ME, team: OPEN.team, role: "lead", level: "quick", firstVisit: false }),
+    me: meIn(OPEN.team, "lead"),
     fixPr: () => json(200, { fixable: true, fix_pr: null }),
     writeGrant: () =>
       json(200, {

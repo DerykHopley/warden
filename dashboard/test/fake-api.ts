@@ -241,9 +241,22 @@ export function serve(routes: Routes) {
   });
 }
 
+/**
+ * The /api/me route for user_1 in `team`, as `role`: a fresh answer each time it's asked. The Team check before a
+ * write or a Team-less read (`confirmTeam`) reads only the Team.
+ */
+export const meIn =
+  (team: string, role = "admin") =>
+  () =>
+    json(200, { userId: "user_1", team, role, level: "quick", firstVisit: false });
+
 /** The requests made to one path, as [url, init] pairs. */
 export const callsTo = (path: string) =>
   fetchMock.mock.calls.filter(([input]) => String(input) === path);
+
+/** The Authorization header each request to one path was sent with, in order. */
+export const authorizations = (path: string) =>
+  callsTo(path).map(([, init]) => new Headers(init?.headers).get("Authorization"));
 
 /**
  * A promise the test resolves when it chooses, for an answer that arrives late; or rejects, for a call that ends with

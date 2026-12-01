@@ -6,7 +6,16 @@ import { StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ATTEMPT_KEY, WRITE_ATTEMPT_KEY, type SignInAttempt } from "../src/github-setup.ts";
 import { GitHubCallbackPage, WriteAppCallbackPage } from "../src/GitHubCallback.tsx";
-import { callsTo, deferred, fetchMock, json, serve, type Routes } from "./fake-api.ts";
+import {
+  authorizations,
+  callsTo,
+  deferred,
+  fetchMock,
+  json,
+  meIn,
+  serve,
+  type Routes,
+} from "./fake-api.ts";
 import { resetClerk } from "./fake-clerk.tsx";
 
 vi.mock("@clerk/react", () => import("./fake-clerk.tsx"));
@@ -44,12 +53,6 @@ const keepWrite = (attempt: SignInAttempt = ATTEMPT) =>
 /** The Team the person's session is in, as the shell's /api/me last named it. */
 const TEAM = "org_a";
 
-/** /api/me's answer naming `team` as the session's: the Team check each callback's write waits on (#603). */
-const inTeam =
-  (team = TEAM) =>
-  () =>
-    json(200, { userId: "user_1", team, role: "admin", level: "quick", firstVisit: false });
-
 type Rendered = { strict?: boolean; getToken?: () => Promise<string | null> };
 const sessionToken = async () => "session-token" as string | null;
 
@@ -60,7 +63,7 @@ function renderCallback(
   { strict = false, getToken = sessionToken }: Rendered = {},
 ) {
   if (search !== null) window.history.replaceState(null, "", `/setup/github/callback${search}`);
-  serve({ me: inTeam(), linkInstallation: linked(2), ...routes });
+  serve({ me: meIn(TEAM), linkInstallation: linked(2), ...routes });
   const props = {
     getToken: vi.fn(getToken),
     me: {
@@ -294,7 +297,7 @@ const granted = (status: 200 | 201) => () =>
 /** Opens the write app's callback at `search` (null: the address as it is), over the fake API. */
 function renderWriteCallback(search: string | null, routes: Routes = {}) {
   if (search !== null) window.history.replaceState(null, "", `${WRITE_CALLBACK}${search}`);
-  serve({ me: inTeam(), grantWrite: granted(201), ...routes });
+  serve({ me: meIn(TEAM), grantWrite: granted(201), ...routes });
   const props = {
     getToken: vi.fn(async () => "session-token" as string | null),
     me: {
@@ -433,23 +436,20 @@ describe("WriteAppCallbackPage (#224, story 5)", () => {
 // that answer was asked with. Both callbacks send through one finishSignIn, so the read app's stands for both; the
 // Team check's retries are members.test.ts's (confirmTeam, through writeInTeam).
 describe("each callback confirms the person's Team before it sends (#603)", () => {
-  const authorizations = (calls: ReturnType<typeof callsTo>) =>
-    calls.map(([, init]) => new Headers(init?.headers).get("Authorization"));
-
   it("sends GitHub's code once /api/me names the Team, with the token that answer was asked with", async () => {
     keep();
     let asked = 0;
     let tokens = 0;
     renderCallback(
       "?code=the-code&state=the-state",
-      { me: () => (++asked === 1 ? inTeam("org_left")() : inTeam()()) },
+      { me: () => (++asked === 1 ? meIn("org_left")() : meIn(TEAM)()) },
       { getToken: async () => `token-${++tokens}` },
     );
 
     expect(await screen.findByText("Linked installation 42: 2 repos.")).toBeInTheDocument();
-    const meAsked = authorizations(callsTo("/api/me"));
+    const meAsked = authorizations("/api/me");
     expect(meAsked).toHaveLength(2);
-    expect(authorizations(links())).toEqual([meAsked[1]]);
+    expect(authorizations("/api/github/installations")).toEqual([meAsked[1]]);
   });
 
   it.each<[string, () => Response, string]>([
@@ -477,7 +477,7 @@ describe("each callback confirms the person's Team before it sends (#603)", () =
     "the %s callback, while /api/me names another Team, says nothing was %s and to connect again",
     async (_app, done, render, kept) => {
       kept();
-      render("?code=the-code&state=the-state", { me: inTeam("org_left") });
+      render("?code=the-code&state=the-state", { me: meIn("org_left") });
 
       const alert = await screen.findByRole("alert", {}, { timeout: 3000 });
       expect(alert).toHaveTextContent(

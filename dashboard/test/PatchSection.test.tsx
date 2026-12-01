@@ -14,6 +14,7 @@ import {
   fetchMock,
   focusedElsewhere,
   json,
+  meIn,
   serve,
   type Routes,
 } from "./fake-api.ts";
@@ -86,16 +87,6 @@ const onSessionEnded = vi.fn();
 const onFindingChanged = vi.fn();
 const sessionToken = () => Promise.resolve("session-token" as string | null);
 
-/** /api/me's answer: the session is in the Patch Finding's Team. */
-const inTeam = () =>
-  json(200, {
-    userId: "user_me",
-    team: PATCH.team,
-    role: "member",
-    level: "quick",
-    firstVisit: false,
-  });
-
 /**
  * Renders the card for `focused`, as a person with `role`, with the server's routes `routes` (/api/me says the session
  * is in the Finding's Team, unless `routes` says otherwise).
@@ -108,7 +99,7 @@ function show(
 ) {
   onSessionEnded.mockReset();
   onFindingChanged.mockReset();
-  serve({ me: inTeam, ...routes });
+  serve({ me: meIn(PATCH.team, "member"), ...routes });
   const element = (shown: Finding) => (
     <DetailCard
       finding={shown}
