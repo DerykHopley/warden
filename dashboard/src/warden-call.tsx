@@ -49,6 +49,44 @@ export function useWardenCall<T extends { kind: string }>(
 }
 
 /**
+ * The last answer of `kind` a `useWardenCall` gave, so a page keeps it on screen when a refresh is refused: `last` is
+ * the call's answer while it is of `kind`, else the one before it; nothing while the call shows loading, which drops
+ * it (a retry from scratch, a new `call`). `kept` says `last` is an answer from before the call's own result (a
+ * refused refresh). Its `setResult` changes the call's result and the kept answer alike, so a write shown at once
+ * stays shown under a refused refresh.
+ */
+export function useLastAnswer<T extends { kind: string }, K extends T["kind"]>(
+  call: Pick<WardenCall<T>, "result" | "setResult">,
+  kind: K,
+): {
+  last: Extract<T, { kind: K }> | null;
+  kept: boolean;
+  setResult: WardenCall<T>["setResult"];
+} {
+  type Answer = Extract<T, { kind: K }>;
+  const { result, setResult } = call;
+  const [saved, setSaved] = useState<Answer | null>(null);
+  const isAnswer = useCallback(
+    (answer: T | "loading"): answer is Answer => answer !== "loading" && answer.kind === kind,
+    [kind],
+  );
+  const last = result === "loading" ? null : isAnswer(result) ? result : saved;
+  if (last !== saved) setSaved(last);
+  const setBoth = useCallback(
+    (update: (old: T | "loading") => T | "loading") => {
+      setResult(update);
+      setSaved((old) => {
+        if (old === null) return null;
+        const changed = update(old);
+        return isAnswer(changed) ? changed : null;
+      });
+    },
+    [setResult, isAnswer],
+  );
+  return { last, kept: last !== null && last !== result, setResult: setBoth };
+}
+
+/**
  * A card's Retry for a `useWardenCall`: it keeps the refusal on screen while it asks again, busy until a new answer
  * replaces it. Busy is `aria-disabled`, not `disabled`, so focus stays on the button (a browser drops it from a
  * disabled button to <body>, #695), and a second press asks nothing more. Once a pressed Retry is answered, focus that
