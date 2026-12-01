@@ -106,5 +106,9 @@ jobs:
           WARDEN_GITHUB_WRITE_APP_CLIENT_ID: ${{ vars.WARDEN_GITHUB_WRITE_APP_CLIENT_ID }}
           # The Judge's keys (#482): optional; a preview's Scan Job shares the live keys once they're switched on.
           WARDEN_JUDGE_KEYS: ${{ vars.WARDEN_JUDGE_KEYS }}
+          # Guard Local's release repo and the read-only app's installation on it (#704): optional; a preview reads the
+          # same releases as the live service, and its Guard Local routes answer 503 while they're unset.
+          WARDEN_GUARD_LOCAL_RELEASE_REPO: ${{ vars.WARDEN_GUARD_LOCAL_RELEASE_REPO }}
+          WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID: ${{ vars.WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID }}
           PREVIEW_NAME: ${{ needs.check.outputs.name }}
         run: scripts/cloud-run-deploy.sh "$IMAGE" preview "$PREVIEW_NAME"

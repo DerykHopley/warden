@@ -72,6 +72,22 @@ function failure(error: GitHubUnavailable | GitHubInstallationUnreachable) {
     : { step: "GitHub's installation token", status: error.status };
 }
 
+/**
+ * A Guard Local route's answer to `error`, thrown while it asked GitHub before answering: when GitHub failed
+ * (unreachable, timed out, 5xx, or no installation token), the 502, logged as `message`; anything else is rethrown.
+ */
+export function gitHubFailed(
+  c: Context<AppEnv>,
+  error: unknown,
+  logger: Logger,
+  message: string,
+): Response {
+  if (!(error instanceof GitHubUnavailable || error instanceof GitHubInstallationUnreachable))
+    throw error;
+  logger.warn(message, failure(error));
+  return c.json({ error: GITHUB_DIDNT_ANSWER }, 502);
+}
+
 export function guardLocalDownloadRoutes({
   releases,
   limit,
@@ -100,10 +116,7 @@ export function guardLocalDownloadRoutes({
       try {
         asset = await releases.asset(tag, name);
       } catch (error) {
-        if (!(error instanceof GitHubUnavailable || error instanceof GitHubInstallationUnreachable))
-          throw error;
-        logger.warn(FAILED, failure(error));
-        return c.json({ error: GITHUB_DIDNT_ANSWER }, 502);
+        return gitHubFailed(c, error, logger, FAILED);
       }
       if (asset === undefined) return c.json({ error: "Not found" }, 404);
       c.header(

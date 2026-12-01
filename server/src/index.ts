@@ -20,6 +20,10 @@ import {
   createGuardLocalDownloadLimit,
   guardLocalDownloadRoutes,
 } from "./modules/guard/guard-local-download-routes.ts";
+import {
+  GUARD_LOCAL_INSTALL_TEMPLATE,
+  guardLocalInstallRoutes,
+} from "./modules/guard/guard-local-install-routes.ts";
 import { guardLocalReleasesFor } from "./modules/guard/guard-local-releases.ts";
 import { hookEventRoutes } from "./modules/guard/hook-event-routes.ts";
 import { hookRoutes } from "./modules/guard/hook-routes.ts";
@@ -203,6 +207,15 @@ const appDeps: AppDeps = {
       limit: guardLocalDownloadLimit,
       behindCloudRun: config.behindCloudRun,
       logger,
+    }),
+    // Guard Local's install script, public too, sharing the asset route's reader and limit. Its template is read here,
+    // once: a missing one stops start-up, naming its path.
+    guardLocalInstallRoutes({
+      releases: guardLocalReleases,
+      limit: guardLocalDownloadLimit,
+      behindCloudRun: config.behindCloudRun,
+      logger,
+      templatePath: GUARD_LOCAL_INSTALL_TEMPLATE,
     }),
     // An Agent session Finding's session record: its pseudonym and times, for the detail card. A person's own
     // sessions, through the pseudonym they linked.
