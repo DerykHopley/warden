@@ -2,8 +2,20 @@
 // Warden.
 import { useOrganization } from "@clerk/react";
 
-/** A person as Clerk's Organization memberships list them. */
-export type ClerkUser = { firstName: string | null; lastName: string | null; identifier: string };
+/** A person as Clerk's Organization memberships list them; `identifier` is their email, when they have one. */
+export type ClerkUser = {
+  firstName: string | null;
+  lastName: string | null;
+  identifier: string | undefined;
+};
+
+/** The fields of Clerk's signed-in user (`useUser`'s `UserResource`) that name them. */
+export type SignedInUser = {
+  id: string;
+  firstName: string | null;
+  lastName: string | null;
+  primaryEmailAddress: { emailAddress: string } | null;
+};
 
 // A Team past this many people shows the rest by email or user id.
 const MEMBERSHIPS_PAGE = { pageSize: 100 };
@@ -24,4 +36,14 @@ export function personName(userId: string, clerkUser: ClerkUser | undefined): st
     .filter((part) => part?.trim())
     .join(" ");
   return fullName || clerkUser?.identifier || userId;
+}
+
+/** Whose account this is (#633), by the same rule as `personName`; null while Clerk has no signed-in user. */
+export function signedInPersonName(user: SignedInUser | null | undefined): string | null {
+  if (user == null) return null;
+  return personName(user.id, {
+    firstName: user.firstName,
+    lastName: user.lastName,
+    identifier: user.primaryEmailAddress?.emailAddress,
+  });
 }
