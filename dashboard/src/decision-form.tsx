@@ -5,7 +5,9 @@ import type { FormEvent, KeyboardEvent, ReactNode } from "react";
 
 /**
  * A secondary button that opens its form; Cancel puts focus back on it, found by `data-opener`. It waits (disabled)
- * while any of the card's calls runs.
+ * while any of the card's calls runs. A double click's second click (`detail` 2 or more) opens nothing: it belongs to
+ * the button that was there at the first, a submit whose answer has since put this button in its place (#640). Keys
+ * and assistive tech click with `detail` 0, and a person's first click is 1, so each still opens it.
  */
 export function OpenerButton(props: {
   /** Its key: what `focusInCard` finds it by. */
@@ -20,7 +22,9 @@ export function OpenerButton(props: {
       className="secondary"
       data-opener={props.opener}
       disabled={props.waiting}
-      onClick={props.onOpen}
+      onClick={(event) => {
+        if (event.detail < 2) props.onOpen();
+      }}
     >
       {props.label}
     </button>
