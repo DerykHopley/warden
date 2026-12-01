@@ -56,6 +56,9 @@ function renderMe(role: Role = "member", routes: Routes = {}) {
 const firstDay = () => screen.findByRole("region", { name: "Your first day" });
 const userNameField = () => screen.getByRole("textbox", { name: "Your laptop user name" });
 const linkButton = () => screen.getByRole("button", { name: "Link" });
+/** The link step's How do I find it? disclosure, and its list of ways. */
+const findIt = () => screen.getByText("How do I find it?").closest("details")!;
+const findItSteps = () => within(findIt()).getByRole("list");
 
 /** As renderMe, then types "ada" into the link step's field and presses Link. */
 async function linkAda(routes: Routes, role: Role = "member") {
@@ -167,8 +170,40 @@ describe("the link step", () => {
     expect(screen.getByRole("heading", { level: 3, name: "Link your laptop" })).toBeInTheDocument();
     expect(
       await screen.findByRole("textbox", { name: "Your laptop user name" }),
-    ).toHaveAccessibleDescription("What echo $USER prints on the laptop you code on.");
+    ).toHaveAccessibleDescription("Your home folder's name on the laptop you code on.");
     expect(linkButton()).toBeInTheDocument();
+  });
+
+  it("puts the ways to find the user name behind How do I find it?, under the field: the home folder, a terminal, and why Windows has none", async () => {
+    renderMe();
+    await firstDay();
+    const field = await screen.findByRole("textbox", { name: "Your laptop user name" });
+
+    expect(findIt()).not.toHaveAttribute("open");
+    expect(findItSteps()).not.toBeVisible();
+    expect(field.compareDocumentPosition(findIt())).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+
+    await userEvent.click(screen.getByText("How do I find it?"));
+
+    expect(findIt()).toHaveAttribute("open");
+    expect(findItSteps()).toBeVisible();
+    // The hook sends Claude Code's `$USER` (managedSettings' X-Warden-Developer), set on macOS and Linux, not Windows.
+    expect(findIt()).toHaveTextContent(
+      "The agent hook sends your laptop's USER name, which is also your home folder's name.",
+    );
+    expect(
+      within(findItSteps())
+        .getAllByRole("listitem")
+        .map((li) => li.textContent),
+    ).toEqual([
+      "On a Mac: in Finder, choose Go, then Home. The folder that opens has your user name.",
+      "On Linux: your home folder is /home/ followed by your user name, as in /home/ada.",
+      "In a terminal, on either: type echo $USER and press Enter. It prints your user name.",
+    ]);
+    expect(within(findIt()).getByText("echo $USER").tagName).toBe("CODE");
+    expect(findIt()).toHaveTextContent(
+      "On Windows: Windows doesn't set USER, so the hook sends no user name, and there's nothing to link until USER is set on your laptop.",
+    );
   });
 
   it("links the user name as typed, then says when and the pseudonym's first 8 hex digits, with no field", async () => {
@@ -224,7 +259,7 @@ describe("the link step", () => {
     [
       "400",
       () => json(400, { error: "Send JSON with your laptop's user name as userName" }),
-      "Enter the user name echo $USER prints.",
+      "Enter your laptop user name. How do I find it? below says where to look.",
     ],
     ["503", () => json(503, { error: "Linking isn't set up here" }), "Linking isn't set up here."],
     ["not answering", () => json(500, {}), "Warden's server isn't answering. Try again."],
@@ -244,6 +279,22 @@ describe("the link step", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(words);
     expect(userNameField()).toHaveValue("ada");
     expect(linkButton()).not.toHaveAttribute("aria-busy");
+  });
+
+  it("on a 400, opens How do I find it? under the line that points to it", async () => {
+    await linkAda({ claimPseudonym: () => json(400, { error: "x" }) });
+
+    const line = await screen.findByRole("alert");
+    expect(findIt()).toHaveAttribute("open");
+    expect(findItSteps()).toBeVisible();
+    expect(line.compareDocumentPosition(findIt())).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
+  it("leaves How do I find it? closed on a refusal that isn't about the name", async () => {
+    await linkAda({ claimPseudonym: () => json(500, {}) });
+
+    await screen.findByRole("alert");
+    expect(findIt()).not.toHaveAttribute("open");
   });
 
   it("is busy while it sends, and a second press sends nothing", async () => {
