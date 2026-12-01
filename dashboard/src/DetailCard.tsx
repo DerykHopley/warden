@@ -49,7 +49,6 @@ import { shortId } from "./findings.ts";
 import { FixPrSection } from "./FixPrSection.tsx";
 import { PatchSection } from "./PatchSection.tsx";
 import { personName, type ClerkUser } from "./person-name.ts";
-import { teamCheckWords, writeInTeam, type TeamCheckRefused } from "./products.ts";
 import type { ProposalsResult } from "./proposals.ts";
 import { SessionSection } from "./SessionSection.tsx";
 import { SeverityPill } from "./SeverityPill.tsx";
@@ -271,22 +270,14 @@ export function DetailCard(props: {
     focusNext.current = "line";
   }
 
-  /**
-   * One call at a time: its control is busy while it runs, and a second press sends nothing. It's sent only once
-   * /api/me names the Finding's Team, with the token that answer was asked with (`writeInTeam`): right after a Team
-   * switch Clerk can still hand out a token for the Team just left (#603).
-   */
-  async function run<T>(
-    action: Action,
-    call: (confirmed: GetToken) => Promise<ActionResult<T>>,
-    onDone: () => void,
-  ) {
+  /** One call at a time: its control is busy while it runs, and a second press sends nothing. */
+  async function run<T>(action: Action, call: () => Promise<ActionResult<T>>, onDone: () => void) {
     if (runningNow.current) return;
     const key = keyOf(action);
     runningNow.current = true;
     setRunning(key);
     setLine(null);
-    const result = await writeInTeam(getToken, finding.team, call);
+    const result = await call();
     runningNow.current = false;
     setRunning(null);
     if (result.kind === "done") {
@@ -298,10 +289,7 @@ export function DetailCard(props: {
     }
   }
 
-  function refused(
-    result: Exclude<ActionResult<unknown>, { kind: "done" }> | TeamCheckRefused,
-    action: Action,
-  ) {
+  function refused(result: Exclude<ActionResult<unknown>, { kind: "done" }>, action: Action) {
     const onProposal = action.kind === "approve" || action.kind === "reject";
     let text: string;
     switch (result.kind) {
@@ -345,10 +333,6 @@ export function DetailCard(props: {
       case "too-many-attempts":
         text = tryAgainIn(result.retryAfter);
         break;
-      case "too-many-sign-ins":
-      case "team-not-opened":
-        text = teamCheckWords(result);
-        break;
     }
     setLine({ kind: "refused", text, at: keyOf(action) });
   }
@@ -368,7 +352,7 @@ export function DetailCard(props: {
         const call = decisionCall(form.decision, reason);
         void run(
           form,
-          (confirmed) => decide(confirmed, finding.id, call),
+          () => decide(getToken, finding.id, call),
           () => {
             done(doneWords(call));
             props.onFindingChanged();
@@ -380,9 +364,9 @@ export function DetailCard(props: {
       case "propose":
         void run(
           form,
-          (confirmed) =>
+          () =>
             propose(
-              confirmed,
+              getToken,
               finding.id,
               form.decision === "accept"
                 ? { decision: "accept", reason, until: startOfDay(draft.until) }
@@ -397,7 +381,7 @@ export function DetailCard(props: {
       case "reject":
         void run(
           form,
-          (confirmed) => rejectProposal(confirmed, form.proposal, { reason }),
+          () => rejectProposal(getToken, form.proposal, { reason }),
           () => {
             done("Proposal rejected.");
             props.onProposalsChanged();
@@ -421,7 +405,7 @@ export function DetailCard(props: {
   function approve(proposal: PendingProposal) {
     void run(
       { kind: "approve", proposal: proposal.id },
-      (confirmed) => approveProposal(confirmed, proposal.id),
+      () => approveProposal(getToken, proposal.id),
       () => {
         done("Proposal approved.");
         props.onProposalsChanged();
