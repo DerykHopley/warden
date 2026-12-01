@@ -133,6 +133,11 @@ export type Visitor = {
   userId: string;
   /** Their Clerk role in the Team, `org:admin` or `org:member`; it decides only who may create the Team. */
   clerkRole: string | null;
+  /**
+   * Whether their Clerk user id is on the Team creators list (WARDEN_TEAM_CREATORS, #723): a Clerk org:admin creates
+   * a Team only when it is. Absent counts as not, so the list fails closed.
+   */
+  teamCreator?: boolean;
 };
 
 export type Opened =
@@ -143,6 +148,11 @@ export type Opened =
   | { kind: "in_team"; role: Role; firstVisit: boolean }
   /** The Team has no row yet, and this person isn't the one who may create it. Nothing was written. */
   | { kind: "team_not_created" }
+  /**
+   * The Team has no row yet, and this person is its Clerk org:admin but not on the Team creators list: Warden is
+   * invite-only. Nothing was written.
+   */
+  | { kind: "not_a_team_creator" }
   /**
    * Their first visit to an existing Team (or first since a left row), and Clerk has no membership for them: a session
    * token from before they were removed. Answered as someone with no Team; nothing was written.
@@ -576,6 +586,14 @@ export function createMembers({
             const team = await tx.selectFrom("teams").select("id").executeTakeFirst();
             if (team === undefined) {
               if (visitor.clerkRole !== CLERK_ADMIN) return { kind: "team_not_created" };
+              if (visitor.teamCreator !== true) {
+                // Logged with their Clerk user id, so the owner can add it to the list.
+                logger.warn("refused to create a Team for someone not on the Team creators list", {
+                  team: visitor.team,
+                  userId: visitor.userId,
+                });
+                return { kind: "not_a_team_creator" };
+              }
               await tx.insertInto("teams").values({ id: visitor.team }).execute();
               await join(tx, visitor, "admin", "created_team", visitor.userId);
               return { kind: "in_team", role: "admin", firstVisit: true };

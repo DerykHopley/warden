@@ -8,6 +8,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, inject, it, vi } from
 import type { Hono } from "hono";
 import type { Role } from "@warden/contracts";
 import type { AppEnv } from "../src/app.ts";
+import { loadConfig } from "../src/config.ts";
 import { createLogger } from "../src/log.ts";
 import {
   createMembers,
@@ -26,6 +27,7 @@ import {
   sessionToken,
   testApp,
   testKey,
+  testPublishableKey,
 } from "./helpers.ts";
 
 let key: CryptoKey;
@@ -124,6 +126,101 @@ describe("a Team's first visit", () => {
     expect(teams).toHaveLength(1);
     expect(members).toEqual([{ user_id: "user_founder", role: "admin" }]);
     expect(history.map((row) => row.change)).toEqual(["created_team"]);
+  });
+});
+
+describe("a Team's first visit, with the Team creators list (#723)", () => {
+  /** The required settings alone, so WARDEN_TEAM_CREATORS is whatever a case adds. */
+  const required = {
+    CLERK_SECRET_KEY: "clerk-secret-value",
+    VITE_CLERK_PUBLISHABLE_KEY: testPublishableKey,
+    PGHOST: "127.0.0.1",
+    PGUSER: "warden",
+    PGDATABASE: "warden",
+  };
+
+  /** Opening Warden on an app whose Team creators are `teamCreators`, as config reads them. */
+  function withCreators(teamCreators: string[]) {
+    const { app: listing, lines } = testApp({ publicPem, withTeam, teamCreators });
+    const open = async (userId: string, team: string, clerkRole: "admin" | "member") => {
+      const token = await sessionToken(key, userId, 60, activeOrganization(team, clerkRole));
+      const res = await listing.request("/api/me", {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      return { status: res.status, body: await res.json() };
+    };
+    return { open, lines };
+  }
+
+  const refused = {
+    status: 409,
+    body: {
+      error: "Warden is invite-only: ask your Admin for an invitation",
+      code: "not_a_team_creator",
+    },
+  };
+
+  it("refuses a Clerk org:admin not on the list with its own code, creates no Team, and logs who asked", async () => {
+    const team = newTeam();
+    const { open, lines } = withCreators(["user_listed"]);
+
+    expect(await open("user_stranger", team, "admin")).toEqual(refused);
+
+    expect(await stored(team)).toEqual({ teams: [], members: [], history: [] });
+    expect(logEntries(lines.join("\n"))).toContainEqual(
+      expect.objectContaining({
+        severity: "WARNING",
+        message: "refused to create a Team for someone not on the Team creators list",
+        team,
+        userId: "user_stranger",
+      }),
+    );
+  });
+
+  it("creates the Team for a Clerk org:admin on the list, as before", async () => {
+    const team = newTeam();
+    const { open } = withCreators(["user_other", "user_listed"]);
+
+    expect(await open("user_listed", team, "admin")).toEqual({
+      status: 200,
+      body: { userId: "user_listed", team, role: "admin", level: "quick", firstVisit: true },
+    });
+    expect(await stored(team)).toMatchObject({
+      teams: [{ id: team }],
+      members: [{ user_id: "user_listed", role: "admin" }],
+    });
+  });
+
+  it.each([
+    ["unset", required],
+    ["empty", { ...required, WARDEN_TEAM_CREATORS: "" }],
+  ])("creates no Team for anyone with WARDEN_TEAM_CREATORS %s", async (_name, env) => {
+    const team = newTeam();
+    const { open } = withCreators(loadConfig(env).teamCreators);
+
+    expect(await open("user_founder", team, "admin")).toEqual(refused);
+    expect(await stored(team)).toEqual({ teams: [], members: [], history: [] });
+  });
+
+  it("still answers someone Clerk doesn't call org:admin that the Team's Admin must open Warden first", async () => {
+    const team = newTeam();
+    const { open } = withCreators([]);
+
+    expect(await open("user_early", team, "member")).toEqual({
+      status: 409,
+      body: { error: "Your Team's Admin must open Warden first", code: "team_not_opened" },
+    });
+  });
+
+  it("leaves joining an existing Team as it was, for someone not on the list", async () => {
+    const team = newTeam();
+    await seedTeam(withTeam, team, [["user_founder", "admin"]]);
+    const { open } = withCreators([]);
+
+    expect(await open("user_joining", team, "member")).toEqual({
+      status: 200,
+      body: { userId: "user_joining", team, role: "member", level: "quick", firstVisit: true },
+    });
   });
 });
 

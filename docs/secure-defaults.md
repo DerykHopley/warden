@@ -7,7 +7,7 @@ Each of the others goes to the first ticket that brings its trait in.
 | Trait | Why Warden has it | Default | Answer |
 |---|---|---|---|
 | Public URL | Cloud Run web app | Security headers on every response: CSP, `frame-ancestors 'none'`, `X-Content-Type-Options: nosniff` (**skeleton**). The CSP's `img-src` allows `data:` images, because Clerk's sign-in shows a `data:` SVG; an image can't run script (#73) | yes |
-| | | Rate limits on sign-in and on every paid or slow path. The repo is public (since 2026-12-01, below), so anyone can read the code and find the live and preview URLs. The Clerk development instance takes new accounts by invitation only (set by the owner, 2026-11-24): a preview's URL can't be used to sign up. That rests on the Clerk setting, not on the repo, and Warden's code doesn't check it: a person Clerk lets in can create a Team. Behind it, in the code: the sign-in rate limit (from an address's 21st failed session token in a minute, 429), the per-Team daily spending limit (every paid path counted), each Team kept to its own rows by row-level security, and Roles read from Warden's own table, never from the token | yes |
+| | | Rate limits on sign-in and on every paid or slow path. The repo is public (since 2026-12-01, below), so anyone can read the code and find the live and preview URLs. The Clerk development instance takes new accounts by invitation only (set by the owner, 2026-11-24): a preview's URL can't be used to sign up. That rests on the Clerk setting, not on the repo, and Warden checks it too (#723): only the Clerk user ids on `WARDEN_TEAM_CREATORS` may create a new Team, and the list fails closed, so unset or empty nobody may; anyone else who is a new Organization's Clerk Admin gets a 409 `not_a_team_creator` ("Warden is invite-only") and nothing is written. Joining a Team that exists is unchanged. Behind it, in the code: the sign-in rate limit (from an address's 21st failed session token in a minute, 429), the per-Team daily spending limit (every paid path counted), each Team kept to its own rows by row-level security, and Roles read from Warden's own table, never from the token | yes |
 | | | Cloud Run runs as its own least-privilege service account, never the default one (**skeleton**) | yes |
 | Paid model calls | Judge, chat and assessments through OpenRouter | A spending cap set at OpenRouter (**skeleton**) | yes |
 | | | Per-Team limits that count every spending path (chat, judge, retries, Scans), with a test for each path | yes |
@@ -31,7 +31,7 @@ decided on 2026-12-01 that it stays that way (owner, word for word: "CI will rem
 won't wait until januarry").
 
 No default above rests on the repo being hidden. The one that leaned on it, invite-only sign-up, rests on the Clerk
-setting and the app's own checks named in its row. Anyone can read the code, the issues, the PRs and the CI logs, so
+setting and the app's own checks named in its row, `WARDEN_TEAM_CREATORS` (failing closed) among them. Anyone can read the code, the issues, the PRs and the CI logs, so
 these never go into any of them:
 
 - **Secrets:** keys, tokens and passwords, and their values in a log or a test fixture. They live in the keyring and

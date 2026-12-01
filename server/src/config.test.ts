@@ -356,6 +356,29 @@ describe("loadConfig", () => {
     });
   });
 
+  describe("the Team creators list (WARDEN_TEAM_CREATORS)", () => {
+    it("is empty, so nobody may create a Team, when unset or empty", () => {
+      expect(loadConfig(env).teamCreators).toEqual([]);
+      expect(loadConfig({ ...env, WARDEN_TEAM_CREATORS: "" }).teamCreators).toEqual([]);
+    });
+
+    it("reads Clerk user ids, comma-separated, trimming spaces", () => {
+      expect(
+        loadConfig({ ...env, WARDEN_TEAM_CREATORS: "user_2abc, user_e2e_ada" }).teamCreators,
+      ).toEqual(["user_2abc", "user_e2e_ada"]);
+    });
+
+    it.each([
+      ["an email address", "owner@example.com"],
+      ["an empty entry", "user_2abc,,user_3def"],
+      ["an organization id", "org_2abc"],
+    ])("refuses %s, naming the variable and never its value", (_name, value) => {
+      const error = configError(() => loadConfig({ ...env, WARDEN_TEAM_CREATORS: value }));
+      expect(error.variables).toEqual(["WARDEN_TEAM_CREATORS"]);
+      expect(error.message).not.toContain(value);
+    });
+  });
+
   it.each([
     ["a path", "https://warden.example/app"],
     ["no scheme", "warden.example"],

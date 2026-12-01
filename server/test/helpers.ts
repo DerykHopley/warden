@@ -643,6 +643,8 @@ export function testApp(options: {
   scans?: Scans;
   /** The members module, in place of the real one on `withTeam`. */
   members?: Members;
+  /** Config's Team creators list (#723); by default anyone may create a Team, as the other tests' first visits do. */
+  teamCreators?: string[];
   /** Each module's routes, such as Guard's; none by default. */
   moduleRoutes?: MountRoutes[];
   /** Each module's check of a start's Assets; none by default, so any Assets the body's shape allows are queued. */
@@ -678,6 +680,7 @@ export function testApp(options: {
               clerkTimeoutMs: options.clerkTimeoutMs,
             })
           : noMembers),
+      isTeamCreator: (userId) => options.teamCreators?.includes(userId) ?? true,
       findings: options.withTeam
         ? createFindings({ withTeam: options.withTeam, moveRules: MOVE_RULES })
         : noFindings,
