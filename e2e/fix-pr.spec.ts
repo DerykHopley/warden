@@ -189,6 +189,42 @@ test("a Member opens a Fix PR from the Finding's detail card, and a second click
   await expect(reloaded.locator(".fix-pr-opened")).toContainText("Opened by you");
 });
 
+// #585: at 1024px, Enter on "Open a Fix PR" keeps focus on the busy button while the POST waits (a disabled one would
+// drop it to <body>, which jsdom doesn't show), and a second Enter sends nothing. After story 6 the PR is open, so the
+// held POST, let through once looked at, answers "still open" and writes nothing.
+test("at 1024px, Enter on Open a Fix PR keeps focus on the busy button while it runs, and a second Enter sends nothing (#585)", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1024, height: 900 });
+  let posts = 0;
+  let letThrough!: () => void;
+  const held = new Promise<void>((resolve) => (letThrough = resolve));
+  await page.route("**/api/guard/findings/*/fix-pr", async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    posts += 1;
+    await held;
+    await route.fallback();
+  });
+  const fixPr = await openFixPrSection(page);
+  const button = fixPr.getByRole("button", { name: "Open a Fix PR" });
+  await button.focus();
+  await page.keyboard.press("Enter");
+
+  await expect.poll(() => posts).toBe(1);
+  // Chromium moves focus off a control that turned disabled only when it next renders: two frames, then look.
+  await page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+  );
+  await expect(button).toBeFocused();
+  await expect(button).toHaveAttribute("aria-busy", "true");
+  await expect(button).toHaveAttribute("aria-disabled", "true");
+  await page.keyboard.press("Enter");
+  letThrough();
+
+  await expect(fixPr.getByRole("status")).toHaveText(/^Fix PR #\d+ is still open\.$/);
+  expect(posts).toBe(1);
+});
+
 const WIDTHS = [390, 1024, 1600] as const;
 const SCHEMES = ["light", "dark"] as const;
 

@@ -3,7 +3,7 @@
 // grant (`GET /api/github/write-grant`), which sends `POST /api/guard/findings/:id/fix-pr`. It renders DetailCard,
 // Warden's server faked; what each call is read into is fix-pr.test.ts's, and the card's other parts are
 // DetailCard.test.tsx's.
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { Finding, FixPrBody, Role } from "@warden/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -236,9 +236,15 @@ describe("the Fix PR section's reads", () => {
     const retry = fixPr.getByRole("button", { name: "Retry the Fix PR" });
     expect(retry).toHaveTextContent(/^Retry$/);
     expect(retry).toHaveClass("secondary");
-    await userEvent.click(retry);
+    act(() => retry.focus());
+    await userEvent.keyboard("{Enter}");
+    // #585: busy is aria-disabled, not disabled, so focus stays on Retry; a second press asks nothing more.
     expect(retry).toHaveAttribute("aria-busy", "true");
-    expect(retry).toBeDisabled();
+    expect(retry).toHaveAttribute("aria-disabled", "true");
+    expect(retry).toBeEnabled();
+    expect(retry).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await userEvent.click(retry);
     expect(callsTo(FIX_PR_PATH)).toHaveLength(2);
 
     again.resolve(json(200, { fixable: true, fix_pr: null }));
@@ -289,13 +295,19 @@ describe("opening a Fix PR", () => {
     expect(card.getByRole("link", { name: "Fix PR #12" })).toBeVisible();
   });
 
-  it("while the POST runs, the button is disabled and busy, and a second click sends nothing", async () => {
+  // #585: busy is aria-disabled, not disabled, so focus stays on the button (a real browser drops it from a disabled
+  // one to <body>, which e2e/fix-pr.spec.ts shows; jsdom doesn't).
+  it("while the POST runs, the button keeps focus, reads as busy (aria-disabled), and a second Enter or click sends nothing", async () => {
     const held = deferred<Response>();
     const { card } = show(OPEN, { ...fixable(), openFixPr: () => held.promise });
     const button = await openButton(card);
-    await userEvent.click(button);
+    act(() => button.focus());
+    await userEvent.keyboard("{Enter}");
     await vi.waitFor(() => expect(button).toHaveAttribute("aria-busy", "true"));
-    expect(button).toBeDisabled();
+    expect(button).toHaveAttribute("aria-disabled", "true");
+    expect(button).toBeEnabled();
+    expect(button).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
     await userEvent.click(button);
     const posts = () => callsTo(FIX_PR_PATH).filter(([, init]) => init?.method === "POST");
     expect(posts()).toHaveLength(1);
