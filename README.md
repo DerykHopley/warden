@@ -998,7 +998,9 @@ replace the preview.
    `WARDEN_GUARD_LOCAL_RELEASE_REPO` and `WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID` are optional too, but go
    together, both or neither: the repo as `<owner>/<name>` (no `https://github.com/`, no trailing `/` or `.git`) and
    the installation a positive whole number. The deploy script checks them before it migrates (step 4): with one
-   alone, or either in another form, the run fails naming that variable, after the build and before anything changes.
+   alone, the run fails naming the missing one; with either in another form, it fails naming that one. It also checks
+   that `VITE_CLERK_PUBLISHABLE_KEY` holds a Clerk host (`pk_test_` or `pk_live_`, then the host in base64, as
+   Clerk's dashboard gives it), without printing the key. Each fails after the build and before anything is migrated.
 2. **Build** the image, with no Google credentials.
 3. Sign in to Google Cloud through Workload Identity Federation (no key) as `warden-preview-deploy`, and push the
    image to the `warden-preview` repository, tagged with the commit.
@@ -1096,8 +1098,10 @@ PRs on (step 4); unset or empty, the release runs with Fix PRs off. `WARDEN_GUAR
 `WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID` are optional too: set, a release serves Guard Local's install script
 and binaries (step 4, and "Releasing Guard Local"); unset or empty, those routes answer 503. They go together, both
 or neither, the repo as `<owner>/<name>` (no `https://github.com/`, no trailing `/` or `.git`) and the installation a
-positive whole number: with one alone, or either in another form, the release fails naming that variable after the
-image is pushed, before anything is migrated or deployed.
+positive whole number: with one alone, the release fails naming the missing one, and with either in another form,
+naming that one. `VITE_CLERK_PUBLISHABLE_KEY` must hold a Clerk host (`pk_test_` or `pk_live_`, then the host in
+base64, as Clerk's dashboard gives it): otherwise the release fails naming it, without printing the key. Each of these
+fails after the image is pushed, before anything is migrated or deployed.
 
 **What a release does** (`.github/workflows/release.yml`, then `scripts/cloud-run-deploy.sh <image> release`):
 

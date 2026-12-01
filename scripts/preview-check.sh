@@ -19,8 +19,15 @@ readonly NAME_RULE="1 to 20 lowercase letters, digits and hyphens, starting with
 readonly VARIABLES=(GCP_PROJECT_ID GCP_PREVIEW_DEPLOY_SA GCP_WIF_PROVIDER CLOUD_SQL_CONNECTION VITE_CLERK_PUBLISHABLE_KEY
   WARDEN_GITHUB_APP_CLIENT_ID)
 
+# <name>: whether it's a Cloud Run tag, checked in the C locale whatever the caller's, so the ranges hold ASCII only,
+# as Cloud Run's do: under en_US.UTF-8, bash's [a-z] also matches é (#744).
+is_tag() {
+  local LC_ALL=C
+  [[ $1 =~ ^[a-z]([a-z0-9-]{0,18}[a-z0-9])?$ ]]
+}
+
 name=${1#preview/}
-if [[ ! $name =~ ^[a-z]([a-z0-9-]{0,18}[a-z0-9])?$ ]]; then
+if ! is_tag "$name"; then
   echo "::error::The preview name '$name' must be $NAME_RULE"
   exit 1
 fi

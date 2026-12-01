@@ -879,4 +879,57 @@ for value in abc 0 012 -5 1.5 9007199254740992; do
     -- "$release_image" release
 done
 
+# The publishable key, in the form loadConfig's frontendApiHost reads (#744): pk_test_ or pk_live_, then base64 of
+# <host>$. A key the server refuses would stop the revision at its start, after the database was migrated, so the run
+# stops first, naming the variable, without printing the key.
+clerk_form="VITE_CLERK_PUBLISHABLE_KEY holds no Clerk Frontend API host"
+# b64 <text>: the text in unpadded base64, as Clerk issues a key.
+b64() { printf '%s' "$1" | base64 -w0 | tr -d '='; }
+# bad_key <what> <key> [VAR=value...]: a release and a preview with that key both stop, naming the form, never the key.
+bad_key() {
+  local what=$1 key=$2
+  shift 2
+  bad_input "a release with the publishable key $what" "$clerk_form" VITE_CLERK_PUBLISHABLE_KEY="$key" "$@" \
+    -- "$release_image" release
+  # A bare prefix is no key to leak, and the message names both prefixes.
+  if [[ $key != pk_test_ ]]; then
+    [[ $out != *"$key"* ]] || fail "a release with the publishable key $what: the output holds the key"
+    pass "a release with the publishable key $what: the output doesn't hold the key"
+  fi
+  bad_input "a preview with the publishable key $what" "$clerk_form" VITE_CLERK_PUBLISHABLE_KEY="$key" "$@" \
+    -- "$image" preview demo
+}
+bad_key "of a host in another form (config.test.ts's)" pk_test_bm90LWEtaG9zdA
+bad_key "with a secret key's prefix" "sk_test_${publishable#pk_test_}"
+bad_key "with nothing after its prefix" pk_test_
+bad_key "that isn't base64" 'pk_test_!!!'
+bad_key "with no trailing \$" "pk_test_$(b64 clerk.example.com)"
+bad_key "of a host with no dot" "pk_test_$(b64 'localhost$')"
+# The fixture's host as a live key, padded, still deploys, with the key on the revision as it was given.
+live_key="pk_live_$(printf '%s' 'ci-placeholder.clerk.accounts.dev$' | base64 -w0)"
+run_deploy 200 ok VITE_CLERK_PUBLISHABLE_KEY="$live_key" -- "$release_image" release
+assert_equal "a release with a pk_live_ key: exit 0" 0 "$code"
+assert_line "a release with a pk_live_ key: the revision gets it" "VITE_CLERK_PUBLISHABLE_KEY=$live_key" \
+  "$(gcloud_dict "$(flag set-env-vars "$(call_of "gcloud run deploy warden ")")")"
+
+# --- The checks hold ASCII only, as the server's do, whatever the caller's locale (#744) ---
+# Bash's ranges follow the locale: under en_US.UTF-8, [a-z] matches é. The cases below pass by accident where it
+# doesn't (the locale isn't installed, say), so the test stops first.
+locale=en_US.UTF-8
+env -i LANG=$locale bash -c '[[ é =~ ^[a-z]$ ]]' ||
+  fail "bash's [a-z] doesn't match é under $locale, so the locale cases can't fail: is $locale installed (locale -a)?"
+pass "bash's [a-z] matches é under $locale"
+bad_input "under $locale, a preview named démo" "$name_rule" LANG=$locale -- "$image" preview démo
+for value in Ówner/name owner/ñ; do
+  bad_input "under $locale, a release with Guard Local's release repo '$value'" "$repo_form" LANG=$locale \
+    WARDEN_GUARD_LOCAL_RELEASE_REPO="$value" WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID=12345678 \
+    -- "$release_image" release
+done
+for value in １ ٣; do
+  bad_input "under $locale, a release with Guard Local's installation '$value'" "$id_form" LANG=$locale \
+    WARDEN_GUARD_LOCAL_RELEASE_REPO=warden-owner/warden WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID="$value" \
+    -- "$release_image" release
+done
+bad_key "of the host clérk.example.com, under $locale" "pk_test_$(b64 'clérk.example.com$')" LANG=$locale
+
 echo "cloud-run-deploy: all passed"

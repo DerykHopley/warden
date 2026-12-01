@@ -53,6 +53,14 @@ usage_error() {
   exit 1
 }
 
+# <value> <extended regex>: whether the value matches, in the C locale whatever the caller's, so the pattern's ranges
+# ([a-z], [0-9]) hold ASCII only, as the server's and Cloud Run's checks do. Under en_US.UTF-8, bash's [a-z] also
+# matches é and its [0-9] matches ١ (#744).
+ascii_match() {
+  local LC_ALL=C
+  [[ $1 =~ $2 ]]
+}
+
 # <message>: the message, then exit 1.
 fail() {
   echo "$PROGRAM: $1" >&2
