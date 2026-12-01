@@ -157,7 +157,12 @@ export function ControlCard(props: {
     const target = focusNext.current;
     const card = cardRef.current;
     focusNext.current = null;
-    if (target !== null && card !== null) focusInCard(card, target, doneLine);
+    if (target === null || card === null) return;
+    // Only focus still in the card, or fallen to <body> as the form went, moves: a person who went on to the chat or
+    // the page while a review was sending stays there (#590).
+    const active = document.activeElement;
+    if (active !== null && active !== document.body && !card.contains(active)) return;
+    focusInCard(card, target, doneLine);
   });
 
   function open(next: ReviewForm) {
