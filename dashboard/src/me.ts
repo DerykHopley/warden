@@ -123,8 +123,8 @@ export async function claimPseudonym(getToken: GetToken, userName: string): Prom
   });
   if (!(res instanceof Response)) return res;
   if (res.status === 400) {
-    const path = UserNameIsPathBody.safeParse(await res.json().catch(() => null));
-    return { kind: path.success ? "user-name-is-path" : "refused" };
+    const pathRefusal = UserNameIsPathBody.safeParse(await res.json().catch(() => null));
+    return { kind: pathRefusal.success ? "user-name-is-path" : "refused" };
   }
   if (res.status === 503) return { kind: "not-set-up" };
   if (res.status === 409) {
