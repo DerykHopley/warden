@@ -1157,3 +1157,23 @@ that trigger now.
 executions (`gcloud run jobs executions list --job warden-migrate --region europe-west1`, and the same with
 `--job warden-daily-expiry` or `--job warden-scan`) and their logs; and the service's own logs in Cloud Logging
 (`gcloud logging read 'resource.type="cloud_run_revision" AND resource.labels.service_name="warden"'`).
+
+## Releasing Guard Local
+
+Guard Local's binaries release apart from the app, through `.github/workflows/guard-local-release.yml`; a
+`guard-local-v*` tag never starts `release.yml`. To release:
+
+1. Set the version in `guard-local/Cargo.toml` (and `Cargo.lock`, with `guard-local/scripts/cargo.sh check`), and
+   merge it.
+2. Tag that commit `guard-local-v<version>` and push the tag. The workflow's first step fails, naming both versions,
+   when the tag's version isn't Cargo.toml's.
+3. It builds `x86_64` and `aarch64` for Linux (static musl) and macOS, checks each binary
+   (`guard-local/scripts/check-binary.sh`), runs the macOS smoke on the Apple silicon runner
+   (`guard-local/scripts/macos-smoke.sh`: `service install`, `status` says running, `service uninstall` leaves
+   nothing), archives each as `guard-local-<target>.tar.gz`, writes `SHA256SUMS` over them, and publishes the
+   archives and `SHA256SUMS` as the tag's GitHub release.
+
+By hand (`gh workflow run guard-local-release.yml`) and on a PR into `main` or `spec/**` that changes the workflow or
+those three scripts, it builds and checks everything and uploads the files as the run's artifact, publishing nothing.
+Two of its jobs run on macOS, at about ten times a Linux minute's price, so nothing else starts it. The scripts' tests
+(`scripts/test/guard-local-*.test.sh`) run in the fast lane.
