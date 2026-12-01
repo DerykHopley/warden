@@ -9,13 +9,25 @@ publish = false
 
 [dependencies]
 clap = { version = "4.6", features = ["derive"] }
+# The Device token's keyring (docs/research/guard-local.md, "The keyring on musl"): blocking, so it's called from no
+# async runtime (recommendation 8).
+keyring-core = "1.1"
 libc = "0.2"
+# The Device API's client: blocking, so `guard-local login` needs no async runtime of its own; rustls, so the static
+# musl binary needs no system OpenSSL.
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "blocking"] }
 # The generated Device API types (src/device_api.rs) check a string's pattern with it, as JSON Schema reads one.
 regress = "0.12"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1.54", features = ["rt", "macros", "signal"] }
 url = "2"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus-secret-service-keyring-store = { version = "1.0", features = ["rt-tokio-crypto-rust"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+apple-native-keyring-store = { version = "1.0", features = ["keychain"] }
 
 [dev-dependencies]
 tempfile = "3"

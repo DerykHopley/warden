@@ -47,10 +47,8 @@ done
 systemctl --user is-system-running --wait >/dev/null || true
 systemctl --user show --property=Version >/dev/null
 
-# The container-only cargo tests, before the keyring writes under the real home they list.
-"$tests" --ignored --test-threads=1 --skip as_root
-
-# The keyring round-trip slice 5 builds on: store a secret, then look it up, under this D-Bus session.
+# The keyring, before the cargo tests: `guard-local login` keeps its token there and `service uninstall` deletes it,
+# so it's unlocked first, and the keyring files it writes under the real home are there before any test lists it.
 # --unlock creates the login keyring with this throwaway password, so storing needs no prompt (there's no display).
 echo -n "container-test" | gnome-keyring-daemon --unlock --components=secrets >/dev/null
 expected="guard-local-keyring-check-$RANDOM"
@@ -61,3 +59,6 @@ if [[ "$actual" != "$expected" ]]; then
   exit 1
 fi
 echo "keyring: secret-tool store then lookup round-tripped under the container's D-Bus session"
+
+# The container-only cargo tests.
+"$tests" --ignored --test-threads=1 --skip as_root

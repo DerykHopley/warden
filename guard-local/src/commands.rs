@@ -6,14 +6,20 @@ use std::path::{Path, PathBuf};
 
 use crate::config::{self, Config};
 use crate::lock::{InstallLock, LockError};
+use crate::login::{LinkedDevice, kind_name};
 use crate::origin::parse_origin;
 use crate::paths::Paths;
 use crate::service::{ServiceManager, ServiceState};
+use crate::token_store::{TokenStore, delete_by_hand};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// What `status` prints when there's no config.
 pub const NOT_SET_UP: &str = "not set up: run the install command from Warden";
+
+/// What `run` and `login` say to do when there's no config.
+pub const INSTALL_HINT: &str = "Run `guard-local service install --warden-url <url>` (the install command from \
+                                Warden runs it for you).";
 
 /// A command that stopped: the message for stderr, and the exit code.
 #[derive(Debug, PartialEq, Eq)]
@@ -172,12 +178,14 @@ impl Before {
 }
 
 /// Holding the install lock (or refusing while another install or uninstall holds it), stops and disables the
-/// service, then removes the unit, the config and the state. The binary stays. When the manager doesn't answer, it
-/// still removes the files, and says the service may still be running. A lock it can't take at all (a state
+/// service, deletes the Device token from the keyring, then removes the unit, the config and the state. The binary
+/// stays. When the manager doesn't answer, it still removes the files, and says the service may still be running;
+/// when the keyring doesn't answer, it says the token may still be there, and how to delete it. A lock it can't take at all (a state
 /// folder it can't make, no `flock`) doesn't stop it: removing Guard Local matters more than the lock.
 pub fn uninstall(
     paths: &Paths,
     manager: &dyn ServiceManager,
+    keyring: &dyn TokenStore,
     out: &mut dyn Write,
 ) -> Result<(), Failure> {
     let lock = match InstallLock::take(paths) {
@@ -200,21 +208,39 @@ pub fn uninstall(
     }
 
     let stopped = state.and_then(|_| manager.deactivate(paths));
+    // Before the config goes, while it still names the Warden whose token to delete. Best effort: a keyring that
+    // doesn't answer doesn't keep the rest from going.
+    let token_left = match config::load(paths) {
+        Ok(Some(config)) => keyring.delete(&config.warden_url).err().map(|why| {
+            format!(
+                "The Device token may still be in the OS keyring ({why}): to remove it, {}.",
+                delete_by_hand(&config.warden_url)
+            )
+        }),
+        _ => None,
+    };
     remove_file(&unit)?;
     let forgotten = stopped.and_then(|()| manager.forget(paths));
     remove_dir(&paths.config_dir())?;
     remove_dir(&paths.state_dir())?;
 
     if let Err(error) = forgotten {
-        return Err(Failure::new(format!(
+        let mut message = format!(
             "removed Guard Local's unit, config and state, but couldn't stop the service: {error}"
-        )));
+        );
+        if let Some(line) = token_left {
+            message.push_str(&format!(". {line}"));
+        }
+        return Err(Failure::new(message));
     }
     let _ = writeln!(
         out,
         "Removed Guard Local's user service, its config and its state. The binary stays; the install script's \
          uninstall removes it."
     );
+    if let Some(line) = token_left {
+        let _ = writeln!(out, "{line}");
+    }
     Ok(())
 }
 
@@ -254,10 +280,15 @@ pub fn status(
         Ok(state) => state.to_string(),
         Err(error) => format!("unknown ({error})"),
     };
-    // Linking the Device comes with `guard-local login` (spec #562, slice 5).
+    // device.json only: no keyring (no unlock prompt) and no network.
+    let linked = match LinkedDevice::load(paths) {
+        Ok(Some(device)) => format!("yes, a {} device", kind_name(device.kind)),
+        Ok(None) => "no".to_owned(),
+        Err(error) => format!("unknown ({error})"),
+    };
     let _ = write!(
         out,
-        "guard-local {VERSION}\nwarden: {warden}\nservice: {service}\nlinked: no\n"
+        "guard-local {VERSION}\nwarden: {warden}\nservice: {service}\nlinked: {linked}\n"
     );
     Ok(state == Ok(ServiceState::Running))
 }
@@ -267,8 +298,131 @@ mod tests {
     use super::*;
     use crate::lock::ANOTHER_RUN;
     use crate::service::fake::FakeManager;
+    use crate::token_store::fake::FakeKeyring;
+    use crate::token_store::{KEYRING_SERVICE, TokenStore};
 
     const EXE: &str = "/opt/guard-local/guard-local";
+
+    /// Links the sandbox as `login` would: `device.json` of `kind`, and a token in `keyring` for `url`.
+    fn link(sandbox: &Sandbox, keyring: &FakeKeyring, url: &str, kind: &str) {
+        std::fs::create_dir_all(sandbox.paths.state_dir()).unwrap();
+        std::fs::write(
+            sandbox.paths.device_file(),
+            format!(r#"{{"device_id":"dev_1","kind":"{kind}","team":"org_test"}}"#),
+        )
+        .unwrap();
+        keyring
+            .save(&parse_origin(url).unwrap(), "wdt_token")
+            .unwrap();
+    }
+
+    #[test]
+    fn status_on_a_linked_laptop_says_which_kind_of_device() {
+        let sandbox = sandbox();
+        let manager = FakeManager::new();
+        install_with(&sandbox, &manager, "http://warden.test", false)
+            .0
+            .unwrap();
+        for (kind, said) in [
+            ("company", "a Company device"),
+            ("personal", "a Personal device"),
+        ] {
+            link(&sandbox, &FakeKeyring::new(), "http://warden.test", kind);
+            let (_, out) = status_of(&sandbox, &manager);
+            assert!(out.ends_with(&format!("\nlinked: yes, {said}\n")), "{out}");
+        }
+    }
+
+    #[test]
+    fn status_with_a_device_json_that_is_not_json_says_linked_unknown_and_why() {
+        let sandbox = sandbox();
+        let manager = FakeManager::new();
+        install_with(&sandbox, &manager, "http://warden.test", false)
+            .0
+            .unwrap();
+        std::fs::write(sandbox.paths.device_file(), "not json").unwrap();
+        let (_, out) = status_of(&sandbox, &manager);
+        assert!(out.contains("\nlinked: unknown ("), "{out}");
+        assert!(out.contains("device.json"), "{out}");
+    }
+
+    #[test]
+    fn install_run_again_on_a_linked_laptop_keeps_it_linked() {
+        let sandbox = sandbox();
+        let manager = FakeManager::new();
+        let keyring = FakeKeyring::new();
+        install_with(&sandbox, &manager, "http://warden.test", false)
+            .0
+            .unwrap();
+        link(&sandbox, &keyring, "http://warden.test", "company");
+        let device = std::fs::read(sandbox.paths.device_file()).unwrap();
+
+        install_with(&sandbox, &manager, "http://warden.test", false)
+            .0
+            .unwrap();
+
+        assert_eq!(std::fs::read(sandbox.paths.device_file()).unwrap(), device);
+        assert_eq!(
+            keyring.token("http://warden.test"),
+            Some("wdt_token".to_owned())
+        );
+        let (_, out) = status_of(&sandbox, &manager);
+        assert!(out.ends_with("\nlinked: yes, a Company device\n"), "{out}");
+    }
+
+    #[test]
+    fn uninstall_deletes_the_device_token_from_the_keyring() {
+        let sandbox = sandbox();
+        let manager = FakeManager::new();
+        let keyring = FakeKeyring::new();
+        install_with(&sandbox, &manager, "http://warden.test", false)
+            .0
+            .unwrap();
+        link(&sandbox, &keyring, "http://warden.test", "company");
+
+        uninstall(&sandbox.paths, &manager, &keyring, &mut Vec::new()).unwrap();
+
+        assert_eq!(keyring.token("http://warden.test"), None);
+        assert!(keyring.entries.borrow().is_empty());
+        assert!(!sandbox.paths.state_dir().exists());
+    }
+
+    #[test]
+    fn uninstall_with_a_keyring_that_does_not_answer_removes_the_rest_and_says_the_token_may_be_left()
+     {
+        let sandbox = sandbox();
+        let manager = FakeManager::new();
+        install_with(&sandbox, &manager, "http://warden.test", false)
+            .0
+            .unwrap();
+        link(
+            &sandbox,
+            &FakeKeyring::new(),
+            "http://warden.test",
+            "company",
+        );
+        let keyring = FakeKeyring::not_answering("no Secret Service on the session bus");
+        let mut out = Vec::new();
+
+        uninstall(&sandbox.paths, &manager, &keyring, &mut out).unwrap();
+
+        let out = String::from_utf8(out).unwrap();
+        assert_eq!(keyring.calls(), ["delete"]);
+        assert!(!sandbox.paths.systemd_unit().exists());
+        assert!(!sandbox.paths.config_dir().exists());
+        assert!(!sandbox.paths.state_dir().exists());
+        assert!(out.contains("may still be in the OS keyring"), "{out}");
+        assert!(
+            out.contains("no Secret Service on the session bus"),
+            "{out}"
+        );
+        assert!(
+            out.contains(&format!(
+                "secret-tool clear service {KEYRING_SERVICE} username http://warden.test"
+            )),
+            "{out}"
+        );
+    }
 
     struct Sandbox {
         _dir: tempfile::TempDir,
@@ -518,7 +672,7 @@ mod tests {
             .0
             .unwrap();
         let mut out = Vec::new();
-        uninstall(&sandbox.paths, &manager, &mut out).unwrap();
+        uninstall(&sandbox.paths, &manager, &FakeKeyring::new(), &mut out).unwrap();
         assert_eq!(manager.calls()[2..], ["deactivate", "forget"]);
         assert!(!sandbox.paths.systemd_unit().exists());
         assert!(!sandbox.paths.config_dir().exists());
@@ -557,6 +711,7 @@ mod tests {
         let failure = uninstall(
             &sandbox.paths,
             &FakeManager::not_answering(NO_ANSWER),
+            &FakeKeyring::new(),
             &mut out,
         )
         .unwrap_err();
@@ -613,7 +768,12 @@ mod tests {
         let manager = FakeManager::new();
         let ((result, _), uninstalled) =
             install_while(&sandbox, &manager, "http://warden.test", |paths| {
-                uninstall(paths, &FakeManager::new(), &mut Vec::new())
+                uninstall(
+                    paths,
+                    &FakeManager::new(),
+                    &FakeKeyring::new(),
+                    &mut Vec::new(),
+                )
             });
         let refused = uninstalled.unwrap_err();
         assert!(refused.message.contains(ANOTHER_RUN), "{refused}");
@@ -632,7 +792,13 @@ mod tests {
         install_with(&sandbox, &manager, "http://warden.test", false)
             .0
             .unwrap();
-        uninstall(&sandbox.paths, &manager, &mut Vec::new()).unwrap();
+        uninstall(
+            &sandbox.paths,
+            &manager,
+            &FakeKeyring::new(),
+            &mut Vec::new(),
+        )
+        .unwrap();
         install_with(&sandbox, &manager, "http://warden.test", false)
             .0
             .unwrap();
@@ -647,7 +813,13 @@ mod tests {
             .0
             .unwrap();
         std::fs::create_dir(sandbox.paths.lock_file()).unwrap();
-        uninstall(&sandbox.paths, &manager, &mut Vec::new()).unwrap();
+        uninstall(
+            &sandbox.paths,
+            &manager,
+            &FakeKeyring::new(),
+            &mut Vec::new(),
+        )
+        .unwrap();
         assert_eq!(manager.calls()[2..], ["deactivate", "forget"]);
         assert_eq!(
             entries(&sandbox.paths),
@@ -665,10 +837,12 @@ mod tests {
     fn uninstall_with_nothing_installed_says_so_and_succeeds() {
         let sandbox = sandbox();
         let manager = FakeManager::new();
+        let keyring = FakeKeyring::new();
         let mut out = Vec::new();
-        uninstall(&sandbox.paths, &manager, &mut out).unwrap();
+        uninstall(&sandbox.paths, &manager, &keyring, &mut out).unwrap();
         let out = String::from_utf8(out).unwrap();
         assert!(out.contains("nothing to remove"), "{out}");
+        assert!(keyring.calls().is_empty());
         assert!(!manager.calls().contains(&"deactivate"));
         assert_eq!(entries(&sandbox.paths), Vec::<String>::new());
     }

@@ -1,12 +1,16 @@
+use std::io::{BufRead, IsTerminal};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
-use guard_local::commands::{self, Failure, VERSION};
+use guard_local::commands::{self, Failure, INSTALL_HINT, VERSION};
 use guard_local::config;
+use guard_local::device_client::DeviceClient;
+use guard_local::login::{self, SystemClock};
 use guard_local::paths::Paths;
 use guard_local::service;
 use guard_local::service::NOT_SET_UP_EXIT;
 use guard_local::service::launchd::UNDER_LAUNCHD_VAR;
+use guard_local::token_store::Keyring;
 
 /// Guard Local: Warden's service on this laptop.
 #[derive(Parser)]
@@ -22,6 +26,15 @@ enum Command {
     Run,
     /// Shows the version, the Warden URL, the service and whether this Device is linked; exits 0 only when running.
     Status,
+    /// Links this laptop to your Team: you approve a code on Warden, and the Device token goes in the OS keyring.
+    Login {
+        /// Your Team's id.
+        #[arg(long, value_name = "Team id")]
+        team: Option<String>,
+        /// company or personal; asked on the terminal when it's left out.
+        #[arg(long, value_name = "company|personal")]
+        kind: Option<String>,
+    },
     /// Installs or removes the user service.
     Service {
         #[command(subcommand)]
@@ -58,6 +71,7 @@ fn main() -> ExitCode {
                 Err(failure) => fail(&failure),
             };
         }
+        Command::Login { team, kind } => login(&paths, team.as_deref(), kind.as_deref()),
         Command::Service {
             action: ServiceAction::Install { warden_url },
         } => current_exe().and_then(|exe| {
@@ -72,12 +86,35 @@ fn main() -> ExitCode {
         }),
         Command::Service {
             action: ServiceAction::Uninstall,
-        } => commands::uninstall(&paths, manager.as_ref(), &mut stdout),
+        } => commands::uninstall(&paths, manager.as_ref(), &Keyring::new(), &mut stdout),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(failure) => fail(&failure),
     }
+}
+
+/// `guard-local login`, with no async runtime: the keyring is blocking, and mustn't be called from inside one
+/// (docs/research/guard-local.md, recommendation 8).
+fn login(paths: &Paths, team: Option<&str>, kind: Option<&str>) -> Result<(), Failure> {
+    let client = DeviceClient::new().map_err(Failure::new)?;
+    let stdin = std::io::stdin();
+    let mut terminal = stdin.is_terminal().then(|| stdin.lock());
+    let request = login::Request {
+        team,
+        kind,
+        as_root: running_as_root(),
+        terminal: terminal.as_mut().map(|lock| lock as &mut dyn BufRead),
+    };
+    login::login(
+        paths,
+        request,
+        &client,
+        &Keyring::new(),
+        &SystemClock::new(),
+        &mut std::io::stdout(),
+        &mut std::io::stderr(),
+    )
 }
 
 fn fail(failure: &Failure) -> ExitCode {
@@ -101,18 +138,16 @@ fn current_exe() -> Result<std::path::PathBuf, Failure> {
 /// set up: starting it again wouldn't help, so it exits in a way the service manager doesn't restart. A config it
 /// couldn't read for another reason (EIO, too many open files) exits 1, which systemd restarts.
 fn run(paths: &Paths) -> Result<(), Failure> {
-    const INSTALL: &str = "Run `guard-local service install --warden-url <url>` (the install command from Warden \
-                           runs it for you).";
     let config = match config::load(paths) {
         Ok(Some(config)) => config,
         Ok(None) => {
             return not_set_up(format!(
-                "not set up: there's no config at {}. {INSTALL}",
+                "not set up: there's no config at {}. {INSTALL_HINT}",
                 paths.config_file().display()
             ));
         }
         Err(error) if config::means_not_set_up(&error) => {
-            return not_set_up(format!("not set up: {error}. {INSTALL}"));
+            return not_set_up(format!("not set up: {error}. {INSTALL_HINT}"));
         }
         Err(error) => return Err(Failure::new(error.to_string())),
     };

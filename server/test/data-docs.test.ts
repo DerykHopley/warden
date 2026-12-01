@@ -61,6 +61,27 @@ describe("docs/data.md", () => {
     expect(guardLocal).toMatch(/Device token[^.]*once[^.]*laptop that polled/);
   });
 
+  it("has Guard Local's device.json and its keyring entry in the laptop row, both deleted by uninstall (#796)", () => {
+    const laptop = row("The developer's laptop: Guard Local's config and state");
+    for (const said of [
+      "`device.json`",
+      "Device id",
+      "kind",
+      "Team id",
+      "never the Device token",
+      "OS keyring",
+      "service `guard-local`",
+    ]) {
+      expect(laptop).toContain(said);
+    }
+    expect(laptop).toMatch(/`guard-local service uninstall`[^|]*keyring entry/);
+    expect(laptop).toMatch(/Built: [^|]*#796/);
+    const retention = /^## Retention and deletion\n([\s\S]*?)(?=^## )/m.exec(data)?.[1] ?? "";
+    const guardLocal =
+      /^- \*\*Guard Local on a developer's laptop\*\*[\s\S]*?(?=^- )/m.exec(retention)?.[0] ?? "";
+    expect(guardLocal).toMatch(/Device token[^.]*keyring[^.]*uninstall/);
+  });
+
   it("names the agent hook's local pseudonym key in the keyring row (#185)", () => {
     expect(row("The local keyring (development only)")).toContain("`warden-pseudonym-key`");
   });
