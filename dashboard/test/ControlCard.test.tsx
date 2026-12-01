@@ -682,6 +682,14 @@ describe("one review per submit", () => {
     expect(callsTo(REVIEWS)).toHaveLength(1);
   });
 
+  it("a keyboard's or assistive tech's click on Override (detail 0) still opens its form (#640)", async () => {
+    show({}, {}, "lead");
+    const reviews = await section("Reviews");
+    fireEvent.click(reviews.getByRole("button", { name: "Override" }), { detail: 0 });
+
+    expect(screen.getByRole("form", { name: "Override the Verdict" })).toBeVisible();
+  });
+
   it("pressing Enter twice in Confirm's form sends one POST, the submit keeping focus, aria-disabled and aria-busy while it runs", async () => {
     const late = deferred<Response>();
     const { card, submit } = await openForm("Confirm", { review: () => late.promise });
