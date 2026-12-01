@@ -210,8 +210,15 @@ A contracts test fails when a committed file differs from what the script would 
 ## Device API
 
 What Guard Local and Warden say to each other (ADR 0010). Every route is under `/api/v1` on Warden's one origin,
-beside the dashboard API, which stays unversioned. Every route requires the Device token as an HTTP bearer token,
-never a Clerk session.
+beside the dashboard API, which stays unversioned. No route takes a Clerk session.
+
+- **The Device token:** every route requires it as an HTTP bearer token, except device-code login's start
+  (`POST /device-codes`) and poll (`POST /device-codes/token`), which take none: they're how a laptop gets its token.
+  Such a route carries `noToken: true`, and the document writes it as `security: []` on that operation, overriding the
+  document's top-level bearer requirement.
+- **Device-code login:** Guard Local starts a login for its Team and kind, and shows its person the `user_code`. The
+  person approves it in Warden while signed in (`POST /api/me/device-codes/approve`, a dashboard route outside this
+  document, with `DeviceCodeApproveBody`). The poll answers 202 until then, and 201 with the Device token once, after.
 
 - **The routes:** `deviceApiV1Routes` (in `src/device-api.ts`) lists each route's method, path, request body and
   answers. Each schema a route names is registered in `contractsRegistry`, and the document names it by that id.

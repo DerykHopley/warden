@@ -1,0 +1,253 @@
+// Devices and device-code login (Guard Local spec #562, stories 6 and 18; 0027_devices): a laptop starts a login for
+// its Team, a person in the Team approves its user code, and the laptop's poll then gets its own Device token. Postgres
+// holds only the SHA-256 of each code and token. The device code and the Device token take the hook token's form (the
+// Team id, a dot, 32 random bytes in base64url), so each finds its Team before any read: every call runs inside
+// `withTeam`, never across Teams (ADR 0006). A leaver's Devices and the requests they approved go with their
+// `team_members` row, by cascading foreign keys.
+import { createHash, randomBytes, randomInt } from "node:crypto";
+import type { DeviceKind } from "@warden/contracts";
+import type { Generated, Transaction } from "kysely";
+import { isPgError } from "../../database.ts";
+import type { Database } from "../../schema.ts";
+import type { WithTeam } from "../../with-team.ts";
+
+/** Guard's Devices tables, added to `withTeam`'s transaction with `$extendTables`, so `schema.ts` stays as it is. */
+export type DeviceTables = {
+  devices: {
+    team_id: string;
+    id: Generated<string>;
+    user_id: string;
+    kind: DeviceKind;
+    token_hash: string;
+    created_at: Generated<Date>;
+  };
+  device_code_requests: {
+    team_id: string;
+    device_code_hash: string;
+    user_code_hash: string;
+    kind: DeviceKind;
+    expires_at: Date;
+    approved_by: string | null;
+    last_polled_at: Date | null;
+  };
+};
+
+/** How long a started login lives, in seconds. */
+export const DEVICE_CODE_SECONDS = 600;
+
+/** How often the laptop may poll one code, in seconds. */
+export const POLL_INTERVAL_SECONDS = 5;
+
+/** The user code's alphabet: capitals and digits with no look-alikes (no 0 or O, no 1, I or L). */
+export const USER_CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+
+const USER_CODE_LENGTH = 8;
+
+/** A user code, as typed: its characters without hyphens or spaces, in capitals, when it's 8 of the alphabet's. */
+const USER_CODE = new RegExp(`^[${USER_CODE_ALPHABET}]{${USER_CODE_LENGTH}}$`);
+
+/** A device code or a Device token: the Team's id, a dot, and 32 random bytes in base64url (as a hook token). */
+const SECRET = /^([A-Za-z0-9_-]{1,128})\.([A-Za-z0-9_-]{43})$/;
+
+/** Draws of a user code before giving up on a Team's clashes; with 30^8 codes, a second draw is already rare. */
+const USER_CODE_DRAWS = 10;
+
+/** The constraints a write can break that the store answers rather than throws. */
+const ONE_USER_CODE = "device_code_requests_one_user_code";
+const APPROVER_KEY = "device_code_requests_approver";
+
+const hashOf = (value: string) => createHash("sha256").update(value).digest("hex");
+
+/** A new secret for `team`: the only time it exists outside the caller. */
+const newSecret = (team: string) => `${team}.${randomBytes(32).toString("base64url")}`;
+
+const newUserCode = () =>
+  Array.from(
+    { length: USER_CODE_LENGTH },
+    () => USER_CODE_ALPHABET[randomInt(USER_CODE_ALPHABET.length)],
+  ).join("");
+
+/** A user code as the person typed it, read as stored, or undefined when it can't be one. */
+function readUserCode(typed: string): string | undefined {
+  const plain = typed.replace(/[\s-]/g, "").toUpperCase();
+  return USER_CODE.test(plain) ? plain : undefined;
+}
+
+export type Started =
+  { kind: "started"; deviceCode: string; userCode: string } | { kind: "no_such_team" };
+
+export type Approved =
+  "approved" | "already_yours" | "already_approved" | "no_such_code" | "not_in_team";
+
+export type Polled =
+  | { kind: "pending" }
+  | { kind: "slow_down"; retryAfter: number }
+  | { kind: "no_such_code" }
+  | { kind: "issued"; deviceId: string; deviceToken: string };
+
+/** A Device a token belongs to. */
+export type Device = { team: string; id: string; userId: string; kind: DeviceKind };
+
+export interface Devices {
+  /**
+   * Starts a login for `team` and `kind`, first deleting the Team's expired requests. Its user code is shown
+   * `XXXX-XXXX`, drawn again on a clash with one of the Team's live requests. No such Team writes nothing.
+   */
+  start(team: string, kind: DeviceKind): Promise<Started>;
+  /**
+   * Records `userId` as the approver of the Team's live request with this user code (typed with or without its hyphen,
+   * in any case). Approved by them already writes nothing; by another person, it stays theirs.
+   */
+  approve(team: string, userId: string, userCode: string): Promise<Approved>;
+  /**
+   * The laptop's poll. Unapproved: pending. Approved: one transaction makes the Device, stores its token's hash and
+   * deletes the request, and this is the only time the token leaves the store. Sooner than the interval after the last
+   * poll: slow down. Expired: deleted. A malformed code is no such code.
+   */
+  poll(deviceCode: string): Promise<Polled>;
+  /** The Device a Device token belongs to, or undefined; never throws for a malformed token. */
+  deviceFor(token: string): Promise<Device | undefined>;
+}
+
+const requests = (tx: Transaction<Database>) =>
+  tx.$extendTables<DeviceTables>().selectFrom("device_code_requests");
+
+/** `now` is the store's clock, in milliseconds: a test moves it past a code's expiry or the poll interval. */
+export function createDevices({
+  withTeam,
+  now = Date.now,
+}: {
+  withTeam: WithTeam;
+  now?: () => number;
+}): Devices {
+  return {
+    start: (team, kind) =>
+      withTeam(team, async (tx): Promise<Started> => {
+        const exists = await tx.selectFrom("teams").select("id").executeTakeFirst();
+        if (exists === undefined) return { kind: "no_such_team" };
+        const at = new Date(now());
+        const tables = tx.$extendTables<DeviceTables>();
+        await tables.deleteFrom("device_code_requests").where("expires_at", "<=", at).execute();
+        const deviceCode = newSecret(team);
+        for (let draw = 0; draw < USER_CODE_DRAWS; draw++) {
+          const userCode = newUserCode();
+          // A clash on the user code inserts nothing, and is drawn again; any other conflict throws.
+          const inserted = await tables
+            .insertInto("device_code_requests")
+            .values({
+              team_id: team,
+              device_code_hash: hashOf(deviceCode),
+              user_code_hash: hashOf(userCode),
+              kind,
+              expires_at: new Date(at.getTime() + DEVICE_CODE_SECONDS * 1000),
+            })
+            .onConflict((conflict) => conflict.constraint(ONE_USER_CODE).doNothing())
+            .returning("team_id")
+            .executeTakeFirst();
+          if (inserted !== undefined) {
+            return {
+              kind: "started",
+              deviceCode,
+              userCode: `${userCode.slice(0, 4)}-${userCode.slice(4)}`,
+            };
+          }
+        }
+        throw new Error(`No free user code for a device-code login after ${USER_CODE_DRAWS} draws`);
+      }),
+
+    async approve(team, userId, typed) {
+      const userCode = readUserCode(typed);
+      if (userCode === undefined) return "no_such_code";
+      try {
+        return await withTeam(team, async (tx): Promise<Approved> => {
+          // Locked, so two approvals at once take turns: the second sees the first's approver.
+          const request = await requests(tx)
+            .select(["device_code_hash", "expires_at", "approved_by"])
+            .where("user_code_hash", "=", hashOf(userCode))
+            .forUpdate()
+            .executeTakeFirst();
+          if (request === undefined || request.expires_at.getTime() <= now()) return "no_such_code";
+          if (request.approved_by === userId) return "already_yours";
+          if (request.approved_by !== null) return "already_approved";
+          await tx
+            .$extendTables<DeviceTables>()
+            .updateTable("device_code_requests")
+            .set({ approved_by: userId })
+            .where("device_code_hash", "=", request.device_code_hash)
+            .execute();
+          return "approved";
+        });
+      } catch (error) {
+        // The leave step dropped them while their session token still holds the Team.
+        if (isPgError(error, "23503") && error.constraint === APPROVER_KEY) return "not_in_team";
+        throw error;
+      }
+    },
+
+    async poll(deviceCode) {
+      const team = SECRET.exec(deviceCode)?.[1];
+      if (team === undefined) return { kind: "no_such_code" };
+      return withTeam(team, async (tx): Promise<Polled> => {
+        const tables = tx.$extendTables<DeviceTables>();
+        const hash = hashOf(deviceCode);
+        // Locked, so two polls at once take turns: the second finds the request gone, or polled just now.
+        const request = await requests(tx)
+          .selectAll()
+          .where("device_code_hash", "=", hash)
+          .forUpdate()
+          .executeTakeFirst();
+        if (request === undefined) return { kind: "no_such_code" };
+        const at = now();
+        const byCode = tables
+          .deleteFrom("device_code_requests")
+          .where("device_code_hash", "=", hash);
+        if (request.expires_at.getTime() <= at) {
+          await byCode.execute();
+          return { kind: "no_such_code" };
+        }
+        const nextPoll =
+          (request.last_polled_at?.getTime() ?? -Infinity) + POLL_INTERVAL_SECONDS * 1000;
+        if (at < nextPoll)
+          return { kind: "slow_down", retryAfter: Math.ceil((nextPoll - at) / 1000) };
+        if (request.approved_by === null) {
+          await tables
+            .updateTable("device_code_requests")
+            .set({ last_polled_at: new Date(at) })
+            .where("device_code_hash", "=", hash)
+            .execute();
+          return { kind: "pending" };
+        }
+        const deviceToken = newSecret(team);
+        const { id } = await tables
+          .insertInto("devices")
+          .values({
+            team_id: team,
+            user_id: request.approved_by,
+            kind: request.kind,
+            token_hash: hashOf(deviceToken),
+            created_at: new Date(at),
+          })
+          .returning("id")
+          .executeTakeFirstOrThrow();
+        await byCode.execute();
+        return { kind: "issued", deviceId: id, deviceToken };
+      });
+    },
+
+    async deviceFor(token) {
+      const team = SECRET.exec(token)?.[1];
+      if (team === undefined) return undefined;
+      const row = await withTeam(team, (tx) =>
+        tx
+          .$extendTables<DeviceTables>()
+          .selectFrom("devices")
+          .select(["id", "user_id", "kind"])
+          .where("token_hash", "=", hashOf(token))
+          .executeTakeFirst(),
+      );
+      return row === undefined
+        ? undefined
+        : { team, id: row.id, userId: row.user_id, kind: row.kind };
+    },
+  };
+}

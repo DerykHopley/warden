@@ -42,6 +42,25 @@ describe("docs/data.md", () => {
     }
   });
 
+  it("has a Devices row, retention by the leave step's cascade, and the Device token sent once (#790)", () => {
+    const devices = row("Cloud SQL: Devices");
+    for (const said of [
+      "`devices`",
+      "`device_code_requests`",
+      "hashes",
+      "never a code or a token",
+      "until the person leaves the Team",
+      "10 minutes",
+    ]) {
+      expect(devices).toContain(said);
+    }
+    const retention = /^## Retention and deletion\n([\s\S]*?)(?=^## )/m.exec(data)?.[1] ?? "";
+    const leaving = /^- \*\*A person leaving:\*\*[\s\S]*?(?=^- )/m.exec(retention)?.[0] ?? "";
+    expect(leaving).toMatch(/Devices[^.]*on delete cascade/);
+    const guardLocal = /^- \*\*Guard Local:\*\*[\s\S]*?(?=^- )/m.exec(leaves)?.[0] ?? "";
+    expect(guardLocal).toMatch(/Device token[^.]*once[^.]*laptop that polled/);
+  });
+
   it("names the agent hook's local pseudonym key in the keyring row (#185)", () => {
     expect(row("The local keyring (development only)")).toContain("`warden-pseudonym-key`");
   });

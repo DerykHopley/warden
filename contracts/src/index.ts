@@ -197,6 +197,14 @@ export type FirstDayBody = z.infer<typeof FirstDayBody>;
 export const FirstDayChangeBody = z.object({ dismissed: z.boolean() });
 export type FirstDayChangeBody = z.infer<typeof FirstDayChangeBody>;
 
+/**
+ * `POST /api/me/device-codes/approve`'s body (Guard Local spec #562, story 6): the code Guard Local showed, as the
+ * person typed it. The server reads it with or without the hyphen, in any case. The answer is 204, or a
+ * `DeviceApiError` with a code (`no_such_code`, `already_approved`, `rate_limited`).
+ */
+export const DeviceCodeApproveBody = z.object({ userCode: z.string().max(64) });
+export type DeviceCodeApproveBody = z.infer<typeof DeviceCodeApproveBody>;
+
 export * from "./decisions.ts";
 export * from "./findings-view.ts";
 export * from "./scans.ts";
