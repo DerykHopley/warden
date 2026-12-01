@@ -190,6 +190,25 @@ function usePeopleWithNames(
   };
 }
 
+/**
+ * One call at a time for each key (a person, an invitation). State lags a render behind a quick second press; the ref
+ * doesn't, so `run` for a key whose call is still running does nothing and answers `undefined`.
+ */
+function useInFlight() {
+  const running = useRef(new Set<string>());
+  return {
+    async run<T>(key: string, call: () => Promise<T>): Promise<T | undefined> {
+      if (running.current.has(key)) return undefined;
+      running.current.add(key);
+      try {
+        return await call();
+      } finally {
+        running.current.delete(key);
+      }
+    },
+  };
+}
+
 export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProps) {
   const { clerkUsers, listMembers, list } = usePeopleWithNames(getToken, me.team, onSessionEnded);
   // The people on screen: the last list read, kept when a read again after a write is refused, so the table stays
@@ -217,11 +236,10 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
     setLinkRows({});
     setCleared(new Set());
   }
-  // State lags a render behind a quick second press; the ref doesn't, so that press sends nothing. A busy Role picker
-  // is `aria-disabled`, not `disabled`, so focus stays on it (a browser drops it from a disabled one to <body>, #689),
-  // and `changing` drops a pick while its call runs.
-  const clearing = useRef(new Set<string>());
-  const changing = useRef(new Set<string>());
+  // A second press sends nothing while its call runs. A busy Role picker is `aria-disabled`, not `disabled`, so focus
+  // stays on it (a browser drops it from a disabled one to <body>, #689), and `changing` drops the pick.
+  const clearing = useInFlight();
+  const changing = useInFlight();
   // The Retry above the kept table, for the people read again and for the links: each keeps its line while it asks,
   // and once an answer takes the line's place, focus goes to the table rather than <body> (#714).
   const tableRef = useRef<HTMLTableElement>(null);
@@ -240,12 +258,12 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
     setLinkRows((all) => ({ ...all, [userId]: state }));
 
   async function clearLink(userId: string) {
-    if (clearing.current.has(userId)) return;
-    clearing.current.add(userId);
-    setLinkRow(userId, { busy: true });
-    setNotice(null);
-    const result = await clearPseudonymLinkInTeam(getToken, me.team, userId);
-    clearing.current.delete(userId);
+    const result = await clearing.run(userId, () => {
+      setLinkRow(userId, { busy: true });
+      setNotice(null);
+      return clearPseudonymLinkInTeam(getToken, me.team, userId);
+    });
+    if (result === undefined) return;
     if (isShared(result)) {
       const words = sayShared(result, { onSessionEnded, refreshMe }, NOT_ADMIN_CLEARS);
       // Not an Admin goes in the page notice: the markers go once the Role asked for again isn't Admin.
@@ -276,12 +294,12 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
 
   async function change(userId: string, role: Role) {
     // A Role the person already has is sent too: the server still asks Clerk, and its answer is shown.
-    if (changing.current.has(userId)) return;
-    changing.current.add(userId);
-    setRow(userId, { pending: role });
-    setNotice(null);
-    const result = await changeMemberRoleInTeam(getToken, me.team, userId, role);
-    changing.current.delete(userId);
+    const result = await changing.run(userId, () => {
+      setRow(userId, { pending: role });
+      setNotice(null);
+      return changeMemberRoleInTeam(getToken, me.team, userId, role);
+    });
+    if (result === undefined) return;
     if (isShared(result)) {
       const words = sayShared(result, { onSessionEnded, refreshMe }, MESSAGES["not-admin"]);
       setRow(userId, words === null ? {} : { message: words });
@@ -561,20 +579,20 @@ function PendingInvitations(
 ) {
   const { result, gone } = props;
   const [rows, setRows] = useState<Record<string, InvitationRowState>>({});
-  // State lags a render behind a quick second press; the ref doesn't, so that press sends nothing.
-  const revoking = useRef(new Set<string>());
+  // A second press sends nothing while its call runs.
+  const revoking = useInFlight();
 
   const setRow = (id: string, state: InvitationRowState) =>
     setRows((all) => ({ ...all, [id]: state }));
 
   async function revoke(invitation: PendingInvitation) {
     const { id } = invitation;
-    if (revoking.current.has(id)) return;
-    revoking.current.add(id);
-    setRow(id, { busy: true });
-    props.setNotice(null);
-    const answer = await revokeInvitationInTeam(props.getToken, props.team, id);
-    revoking.current.delete(id);
+    const answer = await revoking.run(id, () => {
+      setRow(id, { busy: true });
+      props.setNotice(null);
+      return revokeInvitationInTeam(props.getToken, props.team, id);
+    });
+    if (answer === undefined) return;
     if (isShared(answer)) {
       const words = sayShared(answer, props, NOT_ADMIN_REVOKES);
       // Not an Admin goes in the page notice: the section goes once the Role asked for again isn't Admin.
