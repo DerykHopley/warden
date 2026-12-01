@@ -427,6 +427,27 @@ describe("PeoplePage", () => {
     expect(screen.queryByRole("button", { name: RETRY_PEOPLE })).not.toBeInTheDocument();
   });
 
+  it("after the list read again gets no answer, a Role change that succeeds shows the new Role in the kept table (#647)", async () => {
+    const answers = [() => json(200, members()), noAnswer];
+    const changes = [
+      () => json(409, { error: "A Team needs at least one Admin", code: "last_admin" }),
+      () => json(200, { userId: "user_3", role: "lead", joinedAt }),
+    ];
+    const { select } = await openGracePicker({
+      members: () => answers.shift()!(),
+      changeRole: () => changes.shift()!(),
+    });
+    await userEvent.selectOptions(select, "Admin");
+    await expectTableKeptAfterFailedRefresh();
+
+    const user3 = screen.getByRole("combobox", { name: "Role for user_3" });
+    await userEvent.selectOptions(user3, "Lead");
+    await vi.waitFor(() => expect(user3).toBeEnabled());
+    expect(user3).toHaveValue("lead");
+    // The refresh still failed, so its line stays until a read answers.
+    expect(screen.getByText(REFRESH_FAILED)).toBeInTheDocument();
+  });
+
   it("asks again for a list that holds a person marked left once a Role changes, so the kept Admin goes once there's another (story 4)", async () => {
     // user_3 left the Clerk Organization and is kept as the Team's Admin until another is made.
     const lists = [

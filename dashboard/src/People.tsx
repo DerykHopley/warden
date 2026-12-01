@@ -250,17 +250,20 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
     switch (result.kind) {
       case "changed":
         setRow(userId, {});
-        list.setResult((old) =>
-          old !== "loading" && old.kind === "members"
-            ? {
-                ...old,
-                // The answer carries no `left`, so the row keeps its own.
-                members: old.members.map((m) =>
-                  m.userId === userId ? { ...m, ...result.member } : m,
-                ),
-              }
-            : old,
-        );
+        {
+          const withChange = (answer: MembersAnswer): MembersAnswer => ({
+            ...answer,
+            // The answer carries no `left`, so the row keeps its own.
+            members: answer.members.map((m) =>
+              m.userId === userId ? { ...m, ...result.member } : m,
+            ),
+          });
+          list.setResult((old) =>
+            old !== "loading" && old.kind === "members" ? withChange(old) : old,
+          );
+          // After a refused read again the table shows the kept list, so it takes the change too (#647).
+          setKept((old) => old && withChange(old));
+        }
         // A person marked left is the Team's kept Admin, whom the server drops once someone else is Admin: ask again.
         if (members?.some((m) => m.left)) list.refresh();
         if (userId === me.userId) refreshMe();
