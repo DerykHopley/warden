@@ -1351,7 +1351,7 @@ describe("a Lead's Approve and Reject", () => {
 
   it("Approve sends its route with no body; Reject sends the reason, and can't be sent blank", async () => {
     serve({ proposalAction: decided });
-    const { card } = show(OPEN, listed([fresh, stale]), { role: "lead" });
+    const { card, update } = show(OPEN, listed([fresh, stale]), { role: "lead" });
 
     await userEvent.click(within(proposalItems(card)[0]!).getByRole("button", { name: "Approve" }));
     await card.findByRole("status");
@@ -1361,8 +1361,10 @@ describe("a Lead's Approve and Reject", () => {
         { method: "POST", headers: { Authorization: "Bearer session-token" } },
       ],
     ]);
+    // The refreshes the approve asked for land, as the page hands them: Reject waits until then (#687).
+    update({ ...OPEN }, listed([stale]));
 
-    await userEvent.click(within(proposalItems(card)[1]!).getByRole("button", { name: "Reject" }));
+    await userEvent.click(within(proposalItems(card)[0]!).getByRole("button", { name: "Reject" }));
     const form = formNamed(card, "Reject");
     const submit = form.getByRole("button", { name: "Reject" });
     expect(submit).toBeDisabled();
@@ -1432,6 +1434,51 @@ describe("a Lead's Approve and Reject", () => {
     answer.resolve((await decided!("p-fresh", "approve", undefined)) as Response);
     expect(await card.findByRole("status")).toHaveTextContent("Proposal approved.");
     expect(callsTo("/api/proposals/p-fresh/approve")).toHaveLength(1);
+  });
+
+  // #687: the browser test (e2e/decisions.spec.ts) clicks in the gap; these say when the gap ends.
+  it("after an approve, Approve stays busy and the rest wait until both the Proposals and the Finding it asked for land", async () => {
+    serve({ proposalAction: decided });
+    const other = proposal({ id: "p-other", reason: "Another reason" });
+    const { card, update } = show(OPEN, listed([fresh, other]), { role: "lead" });
+    /** The Approve of the Proposal asked for `reason`. */
+    const approveOf = ({ reason }: PendingProposal) =>
+      within(
+        proposalItems(card).find((item) => item.textContent?.includes(reason) === true)!,
+      ).getByRole("button", { name: "Approve" });
+    await userEvent.click(approveOf(fresh));
+    expect(await card.findByRole("status")).toHaveTextContent("Proposal approved.");
+
+    expect(approveOf(fresh)).toHaveAttribute("aria-busy", "true");
+    expect(approveOf(other)).toBeDisabled();
+    fireEvent.click(approveOf(fresh), { detail: 1 });
+    await act(async () => {});
+    expect(callsTo("/api/proposals/p-fresh/approve")).toHaveLength(1);
+    expect(card.getByRole("status")).toHaveTextContent("Proposal approved.");
+
+    // The Proposals land first: the Finding the approve changed is still the old one.
+    update(OPEN, listed([other]));
+    expect(approveOf(other)).toBeDisabled();
+    update({ ...OPEN }, listed([other]));
+    expect(approveOf(other)).toBeEnabled();
+    expect(approveOf(other)).not.toHaveAttribute("aria-disabled");
+  });
+
+  it("after a reject, Approve and Reject wait until the Proposals land, and only them", async () => {
+    serve({ proposalAction: decided });
+    const shown = show(OPEN, listed([fresh]), { role: "lead" });
+    const form = await openForm(shown.card, "Reject");
+    await fill(form, "Still in the build");
+    await userEvent.click(form.getByRole("button", { name: "Reject" }));
+    expect(await shown.card.findByRole("status")).toHaveTextContent("Proposal rejected.");
+
+    for (const name of ["Approve", "Reject"]) {
+      expect(shown.card.getByRole("button", { name })).toBeDisabled();
+    }
+    shown.update(OPEN, listed([fresh]));
+    for (const name of ["Approve", "Reject"]) {
+      expect(shown.card.getByRole("button", { name })).toBeEnabled();
+    }
   });
 
   it("after a reject, says so with focus and asks the Proposals again", async () => {
