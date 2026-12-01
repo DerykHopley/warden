@@ -12,8 +12,11 @@ import {
 import {
   askAboutTeam,
   callWarden,
+  NOT_ANSWERING,
   parsed,
   serverError,
+  TEAM_NOT_OPENED,
+  tryAgainIn,
   type GetToken,
   type Refused,
 } from "./api.ts";
@@ -154,6 +157,23 @@ export async function saveProduct(
 export type TeamCheckRefused =
   | Exclude<MeResult, { kind: "signed-in" | "too-many-attempts" | "clerk-unreachable" }>
   | { kind: "too-many-sign-ins"; retryAfter: number | null };
+
+/**
+ * A refused Team check in the words every change says for it. A session that ended has none: each page ends it its own
+ * way. A page with its own words for a refusal (a 429, no answer) keeps them.
+ */
+export function teamCheckWords(
+  result: Exclude<TeamCheckRefused, { kind: "session-ended" }>,
+): string {
+  switch (result.kind) {
+    case "team-not-opened":
+      return TEAM_NOT_OPENED;
+    case "too-many-sign-ins":
+      return tryAgainIn(result.retryAfter);
+    case "not-answering":
+      return NOT_ANSWERING;
+  }
+}
 
 /**
  * Asks /api/me as reads ask (`askAboutTeam`) until it says the session is in `team`, and hands back the token that
