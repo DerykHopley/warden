@@ -660,6 +660,10 @@ against the Team's Clerk Organization.
 - **A Role change checks Clerk's list first.** People who have left are dropped before the change is made, so the
   last-Admin rule counts only Admins still in the Organization. An Admin who has left gets no change; when Clerk can't
   be read, nothing changes.
+- **People also lists, under the table, who hasn't opened Warden yet:** each person in the Clerk Organization with no
+  Role yet, joined through Clerk or invited and not visited since. They have no Role to show or change until their
+  first visit, when they move into the table with their Role. Every Role sees the list; it's empty when Clerk's list
+  can't be read.
 
 ### Invitations
 
@@ -671,6 +675,9 @@ against the Team's Clerk Organization.
   is refused and nothing is written: they open Warden again once Clerk answers.
 - **A Team sends at most 20 invitations in any hour.** Past that, People says how long to wait.
 - **People lists the invitations not accepted yet,** and an Admin can revoke one there.
+- **An address already in the Clerk Organization gets its own line,** apart from one already invited: "<email> is
+  already in the Team." People reads its list again, so someone who joined since shows under "Hasn't opened Warden
+  yet"; the line adds "They'll show in the list once they open Warden." unless the address is someone in the table.
 - **Where the email's link lands, and where a new person signs up:** on the dashboard when its origin is in
   `CLERK_AUTHORIZED_PARTIES`. Someone with no Clerk account yet signs up on Warden's sign-in page there, which offers
   sign-up as well as sign-in, and then opens the invited Team on Me with the Role they were given. Someone who already

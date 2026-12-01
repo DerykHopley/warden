@@ -280,6 +280,14 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
   const pageNotice =
     notice ??
     (links.result !== "loading" && links.result.kind === "not-admin" ? NOT_ADMIN_LINKS : null);
+  // The table's people by the address Clerk knows them by, lower-cased: the invitation form's "already in the Team"
+  // line drops "once they open Warden" for one of them, who already has a Role.
+  const tableAddresses = new Set(
+    (members ?? []).flatMap((m) => {
+      const identifier = clerkUsers.get(m.userId)?.identifier;
+      return identifier ? [identifier.toLowerCase()] : [];
+    }),
+  );
   const linkedAt = new Map(
     links.result !== "loading" && links.result.kind === "links"
       ? links.result.links.filter((l) => !cleared.has(l.userId)).map((l) => [l.userId, l.linkedAt])
@@ -296,6 +304,8 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
           onSessionEnded={onSessionEnded}
           refreshMe={refreshMe}
           setNotice={setNotice}
+          hasRole={(address) => tableAddresses.has(address.toLowerCase())}
+          onAlreadyMember={list.refresh}
         />
       )}
       {pageNotice !== null && (
@@ -369,7 +379,7 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
  */
 function NotOpenedPeople(props: { userIds: string[]; clerkUsers: Map<string, ClerkUser> }) {
   return (
-    <section className="not-opened" aria-labelledby="not-opened-heading">
+    <section className="not-opened">
       <h2 id="not-opened-heading">Hasn't opened Warden yet</h2>
       <ul aria-labelledby="not-opened-heading">
         {props.userIds.map((userId) => (
@@ -392,6 +402,10 @@ type InvitationsProps = Pick<PageProps, "getToken" | "onSessionEnded" | "refresh
   /** The Team the page was opened in: each write is sent only once /api/me confirms it. */
   team: string | null;
   setNotice: (notice: string | null) => void;
+  /** True when the address is a person in the table, who has a Role: matched to Clerk's address, in any case. */
+  hasRole: (address: string) => boolean;
+  /** Reads the people again: Clerk counts the address in the Team, though the page may not list them yet. */
+  onAlreadyMember: () => void;
 };
 
 /**
@@ -674,10 +688,14 @@ function InvitationForm(
         setLine({ kind: "refused", words: `${address} is already invited.` });
         return;
       case "already-member":
+        // Someone already in the table has opened Warden; anyone else shows under it once the people are read again.
         setLine({
           kind: "refused",
-          words: `${address} is already in the Team. They'll show in the list once they open Warden.`,
+          words: props.hasRole(address)
+            ? `${address} is already in the Team.`
+            : `${address} is already in the Team. They'll show in the list once they open Warden.`,
         });
+        props.onAlreadyMember();
         return;
       default:
         setLine({ kind: "refused", words: INVITATION_MESSAGES[result.kind] });
