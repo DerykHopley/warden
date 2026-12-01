@@ -43,8 +43,9 @@ pub fn unit_text(exe: &Path, paths: &Paths) -> String {
          Environment={}\n\
          ExecStart={} run\n\
          Restart=on-failure\n\
-         # `run` exits 2 when it isn't set up: starting it again wouldn't help.\n\
+         # `run` exits 2 when it isn't set up: starting it again wouldn't help, and it's a stop, not a failure.\n\
          RestartPreventExitStatus=2\n\
+         SuccessExitStatus=2\n\
          \n\
          [Install]\n\
          WantedBy=default.target\n",
@@ -203,6 +204,8 @@ mod tests {
     fn the_unit_does_not_restart_run_when_it_is_not_set_up() {
         let text = unit_text(Path::new("/bin/guard-local"), &paths("/home/ada"));
         assert!(text.contains("\nRestartPreventExitStatus=2\n"), "{text}");
+        // Exit 2 is a clean stop, so the unit isn't left `failed` (#684).
+        assert!(text.contains("\nSuccessExitStatus=2\n"), "{text}");
     }
 
     fn unit_path_line(dirs: &[&str]) -> String {

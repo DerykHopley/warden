@@ -96,25 +96,20 @@ fn current_exe() -> Result<std::path::PathBuf, Failure> {
         .map_err(|error| Failure::new(format!("couldn't find this binary's own path: {error}")))
 }
 
-/// Logs one line, then stays up until SIGTERM or SIGINT, and exits 0.
+/// Logs one line, then stays up until SIGTERM or SIGINT, and exits 0. With no config, or one it can't read, it
+/// isn't set up: starting it again wouldn't help, so it exits in a way the service manager doesn't restart.
 fn run(paths: &Paths) -> Result<(), Failure> {
+    const INSTALL: &str = "Run `guard-local service install --warden-url <url>` (the install command from Warden \
+                           runs it for you).";
     let config = match config::load(paths) {
         Ok(Some(config)) => config,
         Ok(None) => {
-            let message = format!(
-                "not set up: there's no config at {}. Run `guard-local service install --warden-url <url>` \
-                 (the install command from Warden runs it for you).",
+            return not_set_up(format!(
+                "not set up: there's no config at {}. {INSTALL}",
                 paths.config_file().display()
-            );
-            // launchd's KeepAlive can't skip one exit code the way systemd's RestartPreventExitStatus does, but it
-            // doesn't restart a clean exit: under launchd, exit 0 so it doesn't start `run` again every 10 seconds.
-            if std::env::var_os(UNDER_LAUNCHD_VAR).is_some() {
-                eprintln!("guard-local: {message}");
-                return Ok(());
-            }
-            return Err(Failure::new(message).with_code(2));
+            ));
         }
-        Err(error) => return Err(Failure::new(error.to_string())),
+        Err(error) => return not_set_up(format!("not set up: {error}. {INSTALL}")),
     };
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -136,4 +131,15 @@ fn run(paths: &Paths) -> Result<(), Failure> {
         }
         Ok(())
     })
+}
+
+/// `run` isn't set up: exit 2, which the systemd unit's RestartPreventExitStatus doesn't restart.
+fn not_set_up(message: String) -> Result<(), Failure> {
+    // launchd's KeepAlive can't skip one exit code the way systemd's RestartPreventExitStatus does, but it doesn't
+    // restart a clean exit: under launchd, exit 0 so it doesn't start `run` again every 10 seconds.
+    if std::env::var_os(UNDER_LAUNCHD_VAR).is_some() {
+        eprintln!("guard-local: {message}");
+        return Ok(());
+    }
+    Err(Failure::new(message).with_code(2))
 }

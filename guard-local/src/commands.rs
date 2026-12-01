@@ -5,6 +5,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use crate::config::{self, Config};
+use crate::lock::InstallLock;
 use crate::origin::parse_origin;
 use crate::paths::Paths;
 use crate::service::{ServiceManager, ServiceState};
@@ -47,8 +48,9 @@ fn io_failure(what: &str, path: &Path, error: std::io::Error) -> Failure {
 }
 
 /// Checks every precondition before it writes anything: not root, an `http(s)` origin, a manager that answers.
-/// Then it writes the config and the unit and (re)starts the service; run again, it replaces both. When the
-/// service doesn't start, it puts back what this run changed, so a failed install leaves no half install.
+/// Then, holding the install lock (or refusing while another install or uninstall holds it), it writes the config
+/// and the unit and (re)starts the service; run again, it replaces both. When the service doesn't start, it puts
+/// back what this run changed, so a failed install leaves no half install.
 pub fn install(
     paths: &Paths,
     manager: &dyn ServiceManager,
@@ -65,6 +67,7 @@ pub fn install(
     }
     let warden_url = parse_origin(warden_url).map_err(|error| Failure::new(error.to_string()))?;
     manager.probe(paths).map_err(Failure::new)?;
+    let mut lock = InstallLock::take(paths).map_err(Failure::new)?;
 
     let config = Config { warden_url };
     let unit = manager.unit_path(paths);
@@ -88,6 +91,7 @@ pub fn install(
             failure.message
         )));
     }
+    lock.keep_folders();
 
     // A broken pipe on stdout doesn't undo an install that worked.
     let _ = writeln!(
@@ -167,18 +171,22 @@ impl Before {
     }
 }
 
-/// Stops and disables the service, then removes the unit, the config and the state. The binary stays. When the
-/// manager doesn't answer, it still removes the files, and says the service may still be running.
+/// Holding the install lock (or refusing while another install or uninstall holds it), stops and disables the
+/// service, then removes the unit, the config and the state. The binary stays. When the manager doesn't answer, it
+/// still removes the files, and says the service may still be running.
 pub fn uninstall(
     paths: &Paths,
     manager: &dyn ServiceManager,
     out: &mut dyn Write,
 ) -> Result<(), Failure> {
+    let lock = InstallLock::take(paths).map_err(Failure::new)?;
     let unit = manager.unit_path(paths);
-    let leftovers = [unit.clone(), paths.config_dir(), paths.state_dir()];
+    let leftovers = [unit.clone(), paths.config_dir()];
     let state = manager.state(paths);
     let known_to_manager = matches!(state, Ok(ServiceState::Running | ServiceState::Stopped));
-    if !known_to_manager && !leftovers.iter().any(|path| path.exists()) {
+    // A state folder only the lock made isn't a leftover; the lock takes it away again.
+    let state_left = !lock.made(&paths.state_dir());
+    if !known_to_manager && !state_left && !leftovers.iter().any(|path| path.exists()) {
         let _ = writeln!(out, "Guard Local isn't installed here: nothing to remove.");
         return Ok(());
     }
@@ -251,6 +259,7 @@ mod tests {
     use crate::service::fake::FakeManager;
 
     const EXE: &str = "/opt/guard-local/guard-local";
+    const ANOTHER_RUN: &str = "another Guard Local install or uninstall is running";
 
     struct Sandbox {
         _dir: tempfile::TempDir,
@@ -527,6 +536,80 @@ mod tests {
         assert!(!sandbox.paths.systemd_unit().exists());
         assert!(!sandbox.paths.config_dir().exists());
         assert!(!sandbox.paths.state_dir().exists());
+    }
+
+    /// Runs `during` while the install's service starts, that is, while the install holds its lock.
+    fn install_while(
+        sandbox: &Sandbox,
+        manager: &FakeManager,
+        url: &str,
+        during: impl FnOnce(&Paths) -> Result<(), Failure> + 'static,
+    ) -> ((Result<(), Failure>, String), Result<(), Failure>) {
+        let paths = sandbox.paths.clone();
+        let other = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let slot = other.clone();
+        manager.during_activate(move || *slot.borrow_mut() = Some(during(&paths)));
+        let install = install_with(sandbox, manager, url, false);
+        let other = other.take().expect("the other run ran during activate");
+        (install, other)
+    }
+
+    #[test]
+    fn an_install_started_during_an_install_is_refused_and_the_first_url_stays() {
+        let sandbox = sandbox();
+        let manager = FakeManager::new();
+        let ((result, out), second) =
+            install_while(&sandbox, &manager, "http://warden.test", |paths| {
+                install(
+                    paths,
+                    &FakeManager::new(),
+                    "https://other.test",
+                    Path::new(EXE),
+                    false,
+                    &mut Vec::new(),
+                )
+            });
+        let refused = second.unwrap_err();
+        assert!(refused.message.contains(ANOTHER_RUN), "{refused}");
+        assert_ne!(refused.code, 0);
+        assert_eq!(result, Ok(()));
+        assert!(out.contains("http://warden.test"), "{out}");
+        let (running, status) = status_of(&sandbox, &manager);
+        assert!(running);
+        assert!(status.contains("warden: http://warden.test\n"), "{status}");
+    }
+
+    #[test]
+    fn an_uninstall_started_during_an_install_is_refused_and_leaves_the_install_whole() {
+        let sandbox = sandbox();
+        let manager = FakeManager::new();
+        let ((result, _), uninstalled) =
+            install_while(&sandbox, &manager, "http://warden.test", |paths| {
+                uninstall(paths, &FakeManager::new(), &mut Vec::new())
+            });
+        let refused = uninstalled.unwrap_err();
+        assert!(refused.message.contains(ANOTHER_RUN), "{refused}");
+        assert_eq!(result, Ok(()));
+        assert!(sandbox.paths.systemd_unit().exists());
+        assert!(sandbox.paths.state_dir().is_dir());
+        let (running, status) = status_of(&sandbox, &manager);
+        assert!(running);
+        assert!(status.contains("warden: http://warden.test\n"), "{status}");
+    }
+
+    #[test]
+    fn install_then_uninstall_take_the_lock_one_after_the_other_and_leave_no_lock_file() {
+        let sandbox = sandbox();
+        let manager = FakeManager::new();
+        install_with(&sandbox, &manager, "http://warden.test", false)
+            .0
+            .unwrap();
+        assert!(!sandbox.paths.lock_file().exists());
+        uninstall(&sandbox.paths, &manager, &mut Vec::new()).unwrap();
+        install_with(&sandbox, &manager, "http://warden.test", false)
+            .0
+            .unwrap();
+        assert!(!sandbox.paths.lock_file().exists());
     }
 
     #[test]

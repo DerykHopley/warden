@@ -74,6 +74,24 @@ fn run_with_no_config_exits_2_naming_service_install() {
     assert!(is_empty(root.path()));
 }
 
+/// A config `run` can't read is "not set up" too: starting it again wouldn't help, so systemd mustn't restart it.
+#[test]
+fn run_with_a_config_it_cannot_read_exits_2_naming_the_file() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = Paths::at(root.path().to_path_buf()).unwrap();
+    std::fs::create_dir_all(paths.config_dir()).unwrap();
+    std::fs::write(paths.config_file(), "{}").unwrap();
+
+    let out = run(guard_local().arg("run").env(ROOT_VAR, root.path()));
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "{stderr}");
+    assert!(
+        stderr.contains(&paths.config_file().display().to_string()),
+        "{stderr}"
+    );
+    assert!(stderr.contains("guard-local service install"), "{stderr}");
+}
+
 /// launchd's KeepAlive restarts only a non-zero exit, and has no exit status that stops it, so under launchd a
 /// missing config exits 0 and the agent isn't started again every 10 seconds.
 #[test]
@@ -87,6 +105,22 @@ fn run_under_launchd_with_no_config_exits_0_naming_service_install() {
     let stderr = text(&out.stderr);
     assert!(stderr.contains("guard-local service install"), "{stderr}");
     assert!(is_empty(root.path()));
+}
+
+#[test]
+fn run_under_launchd_with_a_config_it_cannot_read_exits_0_naming_the_file() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = Paths::at(root.path().to_path_buf()).unwrap();
+    std::fs::create_dir_all(paths.config_dir()).unwrap();
+    std::fs::write(paths.config_file(), "{}").unwrap();
+
+    let out = run(guard_local()
+        .arg("run")
+        .env(ROOT_VAR, root.path())
+        .env(UNDER_LAUNCHD_VAR, "1"));
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert!(stderr.contains("config.json"), "{stderr}");
 }
 
 /// Starts `run` on a config, waits for its one log line, sends `signal`, and returns how it exited.

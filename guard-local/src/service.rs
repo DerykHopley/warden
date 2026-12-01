@@ -85,6 +85,8 @@ pub mod fake {
         pub start_error: Option<String>,
         pub state: Cell<ServiceState>,
         pub calls: RefCell<Vec<&'static str>>,
+        /// Run once, inside the next `activate`: another command started while this one is part way through.
+        during_activate: RefCell<Option<Box<dyn FnOnce()>>>,
     }
 
     impl Default for FakeManager {
@@ -100,7 +102,13 @@ pub mod fake {
                 start_error: None,
                 state: Cell::new(ServiceState::NotInstalled),
                 calls: RefCell::new(Vec::new()),
+                during_activate: RefCell::new(None),
             }
+        }
+
+        /// Runs `other` inside the next `activate`, before it starts the service.
+        pub fn during_activate(&self, other: impl FnOnce() + 'static) {
+            *self.during_activate.borrow_mut() = Some(Box::new(other));
         }
 
         pub fn not_answering(reason: &str) -> FakeManager {
@@ -143,6 +151,10 @@ pub mod fake {
 
         fn activate(&self, _paths: &Paths) -> Result<(), String> {
             self.call("activate")?;
+            let other = self.during_activate.borrow_mut().take();
+            if let Some(other) = other {
+                other();
+            }
             if let Some(error) = &self.start_error {
                 self.state.set(ServiceState::Stopped);
                 return Err(error.clone());

@@ -86,6 +86,11 @@ impl Paths {
         self.root.join(".local/state/guard-local")
     }
 
+    /// The lock `service install` and `service uninstall` hold while they run, so two can't run at once.
+    pub fn lock_file(&self) -> PathBuf {
+        self.state_dir().join("install.lock")
+    }
+
     /// The service's log, where launchd writes its output (systemd keeps it in the journal).
     pub fn log_file(&self) -> PathBuf {
         self.state_dir().join("guard-local.log")
@@ -154,6 +159,10 @@ mod tests {
             Path::new("/r/.config/guard-local/config.json")
         );
         assert_eq!(paths.state_dir(), Path::new("/r/.local/state/guard-local"));
+        assert_eq!(
+            paths.lock_file(),
+            Path::new("/r/.local/state/guard-local/install.lock")
+        );
         assert_eq!(
             paths.log_file(),
             Path::new("/r/.local/state/guard-local/guard-local.log")
