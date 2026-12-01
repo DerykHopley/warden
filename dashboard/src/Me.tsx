@@ -36,6 +36,7 @@ import { dayAndTimeWords, dayWords } from "./date-words.ts";
 import { FINDING_GONE } from "./decisions.ts";
 import { usePanelFindingFocus } from "./finding-focus.ts";
 import { shortId } from "./findings.ts";
+import { HowToDisclosure } from "./HowToDisclosure.tsx";
 import {
   claimPseudonym,
   fetchFirstDay,
@@ -315,8 +316,7 @@ function LinkStep(props: LinkStepProps & { link: PseudonymLinkBody | null }) {
   const [userName, setUserName] = useState("");
   const [busy, setBusy] = useState(false);
   const [line, setLine] = useState<string | null>(null);
-  // Closed until the person opens it, or a 400 opens it under the line that points to it; the browser's own toggle is
-  // read back, so find-in-page opening it is kept too.
+  // Closed until the person opens it, or a 400 opens it under the line that points to it.
   const [helpOpen, setHelpOpen] = useState(false);
   // State lags a render behind a quick second press; the ref doesn't, so that press sends nothing.
   const sending = useRef(false);
@@ -406,14 +406,15 @@ function LinkStep(props: LinkStepProps & { link: PseudonymLinkBody | null }) {
               {line}
             </p>
           )}
-          <details
-            className="how-to link-help"
+          <HowToDisclosure
+            className="link-help"
+            summary={FIND_IT}
+            summaryId={`${id}-find-it`}
             open={helpOpen}
-            onToggle={(event) => setHelpOpen(event.currentTarget.open)}
+            onToggle={setHelpOpen}
           >
-            <summary>{FIND_IT}</summary>
-            <FindUserName />
-          </details>
+            <FindUserName labelledBy={`${id}-find-it`} />
+          </HowToDisclosure>
         </>
       )}
     </>
@@ -423,16 +424,17 @@ function LinkStep(props: LinkStepProps & { link: PseudonymLinkBody | null }) {
 /**
  * The ways to find the laptop user name, in the words of what the hook reads: the managed-settings block sends Claude
  * Code's `$USER` as `X-Warden-Developer`. macOS and Linux set it to the home folder's name; Windows sets `USERNAME`
- * instead, so a Windows laptop sends none unless `USER` is set there (README, "Turn on the agent hook").
+ * instead, so a Windows laptop sends none unless `USER` is set there (README, "Turning on the agent hook"). The list
+ * is named by `labelledBy`, the disclosure's summary.
  */
-function FindUserName() {
+function FindUserName({ labelledBy }: { labelledBy: string }) {
   return (
     <div className="link-help-body">
       <p>
         The agent hook sends your laptop's <code>USER</code> name, which is also your home folder's
         name.
       </p>
-      <ul>
+      <ul aria-labelledby={labelledBy}>
         <li>
           On a Mac: in Finder, choose Go, then Home. The folder that opens has your user name.
         </li>

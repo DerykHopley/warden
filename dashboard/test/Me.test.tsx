@@ -56,9 +56,9 @@ function renderMe(role: Role = "member", routes: Routes = {}) {
 const firstDay = () => screen.findByRole("region", { name: "Your first day" });
 const userNameField = () => screen.getByRole("textbox", { name: "Your laptop user name" });
 const linkButton = () => screen.getByRole("button", { name: "Link" });
-/** The link step's How do I find it? disclosure, and its list of ways. */
+/** The link step's How do I find it? disclosure, and its list of ways, named by the summary. */
 const findIt = () => screen.getByText("How do I find it?").closest("details")!;
-const findItSteps = () => within(findIt()).getByRole("list");
+const findItSteps = () => within(findIt()).getByRole("list", { name: "How do I find it?" });
 
 /** As renderMe, then types "ada" into the link step's field and presses Link. */
 async function linkAda(routes: Routes, role: Role = "member") {
@@ -179,13 +179,11 @@ describe("the link step", () => {
     await firstDay();
     const field = await screen.findByRole("textbox", { name: "Your laptop user name" });
 
-    expect(findIt()).not.toHaveAttribute("open");
     expect(findItSteps()).not.toBeVisible();
     expect(field.compareDocumentPosition(findIt())).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
 
     await userEvent.click(screen.getByText("How do I find it?"));
 
-    expect(findIt()).toHaveAttribute("open");
     expect(findItSteps()).toBeVisible();
     // The hook sends Claude Code's `$USER` (managedSettings' X-Warden-Developer), set on macOS and Linux, not Windows.
     expect(findIt()).toHaveTextContent(
@@ -285,7 +283,6 @@ describe("the link step", () => {
     await linkAda({ claimPseudonym: () => json(400, { error: "x" }) });
 
     const line = await screen.findByRole("alert");
-    expect(findIt()).toHaveAttribute("open");
     expect(findItSteps()).toBeVisible();
     expect(line.compareDocumentPosition(findIt())).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });

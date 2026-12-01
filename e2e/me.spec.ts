@@ -93,7 +93,7 @@ test("a first visit opens Me; the link shows the hook's pseudonym; hiding and sh
   await expectTargets(controls);
   await expectRings(page, controls);
   await findIt.click();
-  await expect(firstDay.getByText(/^In a terminal, on either/)).toBeVisible();
+  await expect(firstDay.locator("details.link-help")).toHaveAttribute("open", "");
   expect(await footUnderAskWarden(page)).toBeLessThanOrEqual(0);
   for (const width of WIDTHS) {
     await page.setViewportSize({ width, height: 900 });
