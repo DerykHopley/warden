@@ -428,6 +428,18 @@ describe("GET /api/guard-local/releases/:tag/:asset", () => {
       clock.advance(60_000);
       expect((await get(app, path, "203.0.113.9")).status).toBe(200);
     });
+
+    // The ticket's Done when names this check at the route; the limit helper's own /64 test doesn't show the route
+    // keys by it.
+    it("counts two IPv6 addresses in one /64 as one", async () => {
+      const { app } = downloadsApp();
+      const path = assetPath("guard-local-v0.2.0", "SHA256SUMS");
+      for (let i = 0; i < GUARD_LOCAL_DOWNLOADS_PER_MINUTE; i++) {
+        expect((await get(app, path, "2001:db8:1:2::1")).status).toBe(200);
+      }
+      expect((await get(app, path, "2001:db8:1:2:ffff::9")).status).toBe(429);
+      expect((await get(app, path, "2001:db8:1:3::1")).status).toBe(200);
+    });
   });
 
   it("keeps the app's security headers on its 200, 404, 429 and 503 answers", async () => {
