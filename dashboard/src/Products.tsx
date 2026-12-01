@@ -296,6 +296,18 @@ export function ProductsPage({ getToken, me, onSessionEnded, refreshMe }: PagePr
     }
   });
 
+  /**
+   * Enter in a field hands focus to Save while the field waits (#695). Once a refusal shows, the field takes it back,
+   * so the person goes on typing where they were; focus they moved off Save since stays where they put it.
+   */
+  const refocusField = useRef<{ field: HTMLElement; submit: HTMLElement } | null>(null);
+  useEffect(() => {
+    const back = refocusField.current;
+    if (back === null) return;
+    refocusField.current = null;
+    if (document.activeElement === back.submit && back.field.isConnected) back.field.focus();
+  });
+
   // Opened at `#product-<id>` (a Product Asset's link on Findings, #210), that Product's entry comes into view and its
   // name takes focus once the list first shows, and on each anchor change as useLandOnAnchor says (#353). An anchor no
   // listed Product has moves nothing.
@@ -422,6 +434,17 @@ export function ProductsPage({ getToken, me, onSessionEnded, refreshMe }: PagePr
   async function save(event: FormEvent) {
     event.preventDefault();
     if (form === null || saveCall.current !== null || form.draft.name.trim() === "") return;
+    // Enter in a field submits, and that field waits, disabled, while the save runs: a browser would drop its focus to
+    // <body>, so focus goes to Save, busy but focusable, as a click on Save leaves it (#695).
+    const formElement = event.currentTarget;
+    const submit = formElement.querySelector<HTMLButtonElement>('button[type="submit"]');
+    const typedIn = document.activeElement;
+    const handedToSave =
+      submit !== null &&
+      typedIn instanceof HTMLElement &&
+      formElement.contains(typedIn) &&
+      typedIn !== submit;
+    if (handedToSave) submit.focus();
     const { team: savedIn, id, draft } = form;
     const call = {};
     saveCall.current = call;
@@ -435,6 +458,8 @@ export function ProductsPage({ getToken, me, onSessionEnded, refreshMe }: PagePr
     }
     saveCall.current = null;
     setSaving(false);
+    // A refusal keeps the form, its fields enabled again: focus Save took from a field goes back to it.
+    if (handedToSave && result.kind !== "saved") refocusField.current = { field: typedIn, submit };
     switch (result.kind) {
       case "saved":
         list.setResult((old) => withSaved(old, result.product));

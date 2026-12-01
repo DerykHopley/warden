@@ -63,7 +63,7 @@ import {
   VOUCH_VERDICT_WORDS,
   type ControlResult,
 } from "./vouch.ts";
-import { useWardenCall } from "./warden-call.tsx";
+import { useRetryFocus, useWardenCall } from "./warden-call.tsx";
 
 /** The review form that is open: Confirm's or Override's. */
 type ReviewForm = "confirm" | "override";
@@ -127,13 +127,13 @@ export function ControlCard(props: {
     productsCall.result !== "loading" && productsCall.result.kind === "products"
       ? productsCall.result.products
       : null;
-  // Retry keeps the refusal on screen while it asks again, its button busy until a new answer replaces it.
-  const [retriedOn, setRetriedOn] = useState<ControlResult | null>(null);
-  const retry = () => {
-    if (result === "loading") return;
-    setRetriedOn(result);
-    refresh();
-  };
+  // Retry, busy while it asks again; once the Control or a 404 takes its place, focus goes to the card's title.
+  const {
+    retry,
+    retryBusy,
+    retryRef,
+    fallbackRef: titleRef,
+  } = useRetryFocus(call, result, refresh);
 
   // The review form: a Lead's or an Admin's, one open at a time, in place of the row of buttons that opens it.
   const canReview = props.role !== null && atLeast(props.role, "lead");
@@ -330,7 +330,8 @@ export function ControlCard(props: {
           ✕
         </button>
       </div>
-      <h3 id={titleId} className="detail-title">
+      {/* Takes focus after a Retry whose answer took the button away, but stays out of the Tab order. */}
+      <h3 id={titleId} ref={titleRef} className="detail-title" tabIndex={-1}>
         {control.question}
       </h3>
       <p className="muted">{catalogue.credit}</p>
@@ -358,11 +359,12 @@ export function ControlCard(props: {
             {result.kind === "too-many-attempts" ? tryAgainIn(result.retryAfter) : CONTROL_FAILED}
           </span>
           <button
+            ref={retryRef}
             type="button"
             className="secondary"
             onClick={retry}
-            disabled={retriedOn === result}
-            aria-busy={retriedOn === result}
+            aria-disabled={retryBusy ? "true" : undefined}
+            aria-busy={retryBusy}
             aria-label="Retry the Control"
           >
             Retry

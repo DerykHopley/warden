@@ -1,7 +1,7 @@
 // Setup's Judge's model section (spec #225, slice 6b, story 10): an Admin sees which model judges the Team, sets the
 // Team's own model, or puts it back on OpenRouter; a Lead or a Member reads who sets it. The section renders alone with
 // spy props over the fake API; Setup's own tests place it and land on its anchor.
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { Role } from "@warden/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -210,7 +210,70 @@ describe("JudgeModelSection: an Admin", () => {
     expect(puts()).toHaveLength(1);
 
     held.resolve(noModel());
-    expect(await screen.findByText(DEFAULT)).toBeInTheDocument();
+    // The answer takes the button away: focus moves to the line saying the Judge calls OpenRouter, not to the page.
+    expect(await screen.findByText(DEFAULT)).toHaveFocus();
+  });
+
+  it("a refused Use OpenRouter keeps the button, focused and ready again", async () => {
+    renderSection("admin", {
+      judgeModel: ownModel,
+      setJudgeModel: () => json(409, {}),
+    });
+    await screen.findByText(URL_SET);
+
+    act(() => useOpenRouter().focus());
+    await userEvent.keyboard("{Enter}");
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(TEAM_NOT_OPENED);
+    expect(useOpenRouter()).toHaveFocus();
+    expect(useOpenRouter()).not.toHaveAttribute("aria-disabled");
+  });
+
+  // The PUT may land with its answer refused or lost; the re-read then shows the default, and the button still goes.
+  it.each([
+    ["a 409", () => json(409, {}), TEAM_NOT_OPENED],
+    ["no answer", () => Promise.reject(new TypeError("Failed to fetch")), NOT_ANSWERING],
+  ] as const)(
+    "on %s for Use OpenRouter whose re-read finds OpenRouter, focus moves to the default line",
+    async (_case, answer, words) => {
+      let reads = 0;
+      renderSection("admin", {
+        judgeModel: () => (++reads === 1 ? ownModel() : noModel()),
+        setJudgeModel: answer,
+      });
+      await screen.findByText(URL_SET);
+
+      act(() => useOpenRouter().focus());
+      await userEvent.keyboard("{Enter}");
+
+      expect(await screen.findByRole("alert")).toHaveTextContent(words);
+      expect(screen.getByText(DEFAULT)).toHaveFocus();
+      expect(reads).toBe(2);
+    },
+  );
+
+  // A mouse click that never focused the button (Safari's) leaves focus where it was: on the page, not the line.
+  it("a click on Use OpenRouter that didn't focus it moves no focus when the default shows", async () => {
+    renderSection("admin", { judgeModel: ownModel, setJudgeModel: noModel });
+    await screen.findByText(URL_SET);
+    expect(document.body).toHaveFocus();
+
+    fireEvent.click(useOpenRouter());
+
+    expect(await screen.findByText(DEFAULT)).not.toHaveFocus();
+    expect(document.body).toHaveFocus();
+  });
+
+  it("focus moved elsewhere while Use OpenRouter runs stays there when the answer comes", async () => {
+    const held = deferred<Response>();
+    renderSection("admin", { judgeModel: ownModel, setJudgeModel: () => held.promise });
+    await screen.findByText(URL_SET);
+
+    await userEvent.click(useOpenRouter());
+    act(() => urlField().focus());
+    held.resolve(noModel());
+    await screen.findByText(DEFAULT);
+    expect(urlField()).toHaveFocus();
   });
 
   it("on a 403 for a save, says only an Admin sets it and asks for the Role again once", async () => {
