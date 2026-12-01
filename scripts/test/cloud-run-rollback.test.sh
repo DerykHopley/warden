@@ -20,6 +20,8 @@ fail() {
   exit 1
 }
 pass() { printf 'ok: %s\n' "$1"; }
+# shellcheck source-path=SCRIPTDIR source=lib/locale.sh
+source "$root/scripts/test/lib/locale.sh"
 
 # assert_equal <what> <expected> <actual>
 assert_equal() {
@@ -304,9 +306,7 @@ bad_input "a revision name with a space" "usage:" -- "warden rel"
 bad_input "a ROLLBACK_FROM that isn't a revision name" "usage:" "ROLLBACK_FROM=--to-latest" --
 # Revision names are ASCII only, whatever the caller's locale (#744): under en_US.UTF-8, bash's [a-z] matches é, so
 # the cases stop first where it doesn't, rather than pass by accident.
-locale=en_US.UTF-8
-env -i LANG=$locale bash -c '[[ é =~ ^[a-z]$ ]]' ||
-  fail "bash's [a-z] doesn't match é under $locale, so the locale cases can't fail: is $locale installed (locale -a)?"
+assert_locale_widens_ranges
 bad_input "under $locale, the revision warden-rel-é" "isn't a revision name" LANG=$locale -- warden-rel-é
 bad_input "under $locale, ROLLBACK_FROM=warden-rel-é" "isn't a revision name" LANG=$locale ROLLBACK_FROM=warden-rel-é --
 bad_input "an unset GCP_PROJECT_ID" "GCP_PROJECT_ID" GCP_PROJECT_ID= --

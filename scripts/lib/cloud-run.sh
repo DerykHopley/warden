@@ -1,7 +1,8 @@
 # shellcheck shell=bash
 # What the Cloud Run deploy and rollback scripts share: the region, the daily Job and the Scan Job and how each is
-# configured, the pinned secret versions, the service's URLs and serving revision, and the health check. Sourced,
-# never run; the script sets PROGRAM (its name, for messages) and USAGE first, GCP_PROJECT_ID and
+# configured, the pinned secret versions, the service's URLs and serving revision, and the health check; and, with
+# scripts/preview-check.sh too, the preview name's rule and the C-locale match. Sourced, never run; the script sets
+# PROGRAM (its name, for messages) and USAGE first, GCP_PROJECT_ID and
 # CLOUD_SQL_CONNECTION before calling anything that reaches gcloud, and WARDEN_GITHUB_APP_CLIENT_ID (and, once the
 # Judge's three secrets exist, WARDEN_JUDGE_KEYS) before update_scan_job.
 #
@@ -52,6 +53,13 @@ usage_error() {
   echo "$USAGE" >&2
   exit 1
 }
+
+# A preview's name, which becomes its revision's Cloud Run tag: the deploy's preview mode and scripts/preview-check.sh
+# both hold it to this, with ascii_match. 20 keeps the revision name short.
+# shellcheck disable=SC2034 # read by the scripts that source this
+readonly PREVIEW_NAME_PATTERN='^[a-z]([a-z0-9-]{0,18}[a-z0-9])?$'
+# shellcheck disable=SC2034 # read by the scripts that source this
+readonly PREVIEW_NAME_RULE="1 to 20 lowercase letters, digits and hyphens, starting with a letter and not ending in a hyphen"
 
 # <value> <extended regex>: whether the value matches, in the C locale whatever the caller's, so the pattern's ranges
 # ([a-z], [0-9]) hold ASCII only, as the server's and Cloud Run's checks do. Under en_US.UTF-8, bash's [a-z] also

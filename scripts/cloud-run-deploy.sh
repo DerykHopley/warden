@@ -45,11 +45,11 @@ set -euo pipefail
 
 readonly PROGRAM=cloud-run-deploy
 readonly USAGE="usage: scripts/cloud-run-deploy.sh <image> preview <name> | <image> release"
-readonly NAME_RULE="1 to 20 lowercase letters, digits and hyphens, starting with a letter and not ending in a hyphen"
 # Guard Local's release values, in the form loadConfig reads (#733): server/src/repo-name.ts's REPO_FULL_NAME, whose
-# name is never . or .. (main checks that apart), and a positive safe integer.
+# name is never . or .. (main checks that apart), and a positive safe integer (main checks its size apart).
 readonly REPO_PATTERN='^[A-Za-z0-9_-]{1,100}/[A-Za-z0-9._-]{1,100}$'
 readonly REPO_RULE="<owner>/<name> only: owner 1-100 of A-Za-z0-9_-, name 1-100 of A-Za-z0-9._- (not . or ..)"
+readonly INSTALLATION_PATTERN='^[1-9][0-9]{0,15}$'
 readonly INSTALLATION_RULE="a positive whole number with no leading zero, at most 9007199254740991"
 # The publishable key, as loadConfig's frontendApiHost reads it (#744), checked by publishable_key_ok.
 readonly CLERK_KEY_RULE="pk_test_ or pk_live_, then base64 of <host>\$ (the key as Clerk's dashboard gives it)"
@@ -248,8 +248,8 @@ main() {
     preview)
       [[ $# -eq 3 ]] || usage_error "preview takes one name"
       TAG=$3
-      ascii_match "$TAG" '^[a-z]([a-z0-9-]{0,18}[a-z0-9])?$' ||
-        usage_error "the preview name '$TAG' must be $NAME_RULE"
+      ascii_match "$TAG" "$PREVIEW_NAME_PATTERN" ||
+        usage_error "the preview name '$TAG' must be $PREVIEW_NAME_RULE"
       ;;
     release)
       [[ $# -eq 2 ]] || usage_error "release takes no name"
@@ -276,7 +276,7 @@ main() {
     usage_error "WARDEN_GUARD_LOCAL_RELEASE_REPO must be $REPO_RULE"
   fi
   # 9007199254740991 is the largest safe integer, 16 digits; bash's arithmetic holds 18 digits.
-  if [[ -n $id ]] && { ! ascii_match "$id" '^[1-9][0-9]{0,15}$' || ((id > 9007199254740991)); }; then
+  if [[ -n $id ]] && { ! ascii_match "$id" "$INSTALLATION_PATTERN" || ((id > 9007199254740991)); }; then
     usage_error "WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID must be $INSTALLATION_RULE"
   fi
   # The publishable key too, the same way, without printing it (#744).

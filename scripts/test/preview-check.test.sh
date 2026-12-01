@@ -13,6 +13,8 @@ fail() {
   exit 1
 }
 pass() { printf 'ok: %s\n' "$1"; }
+# shellcheck source-path=SCRIPTDIR source=lib/locale.sh
+source "$root/scripts/test/lib/locale.sh"
 
 # assert_equal <what> <expected> <actual>
 assert_equal() {
@@ -61,9 +63,7 @@ run_check preview/a234567890123456789z
 assert_equal "a 20-character name: exit 0" 0 "$code"
 # The rule holds ASCII only, as Cloud Run's tags do, whatever the caller's locale (#744): under en_US.UTF-8, bash's
 # [a-z] matches é, so the case stops first where it doesn't, rather than pass by accident.
-locale=en_US.UTF-8
-env -i LANG=$locale bash -c '[[ é =~ ^[a-z]$ ]]' ||
-  fail "bash's [a-z] doesn't match é under $locale, so the locale case can't fail: is $locale installed (locale -a)?"
+assert_locale_widens_ranges
 run_check preview/démo LANG=$locale
 assert_equal "under $locale, preview/démo: exit 1" 1 "$code"
 assert_line "under $locale, preview/démo: names the rule" "$name_rule" "$out"

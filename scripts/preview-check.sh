@@ -15,20 +15,16 @@
 # Writes name=<name> and configured=true|false to GITHUB_OUTPUT.
 set -euo pipefail
 
-readonly NAME_RULE="1 to 20 lowercase letters, digits and hyphens, starting with a letter and not ending in a hyphen"
 readonly VARIABLES=(GCP_PROJECT_ID GCP_PREVIEW_DEPLOY_SA GCP_WIF_PROVIDER CLOUD_SQL_CONNECTION VITE_CLERK_PUBLISHABLE_KEY
   WARDEN_GITHUB_APP_CLIENT_ID)
-
-# <name>: whether it's a Cloud Run tag, checked in the C locale whatever the caller's, so the ranges hold ASCII only,
-# as Cloud Run's do: under en_US.UTF-8, bash's [a-z] also matches é (#744).
-is_tag() {
-  local LC_ALL=C
-  [[ $1 =~ ^[a-z]([a-z0-9-]{0,18}[a-z0-9])?$ ]]
-}
+# The preview name's rule, PREVIEW_NAME_PATTERN, and ascii_match, which checks it in the C locale whatever the
+# caller's, so it holds ASCII only, as Cloud Run's tags do (#744).
+# shellcheck source-path=SCRIPTDIR source=lib/cloud-run.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/cloud-run.sh"
 
 name=${1#preview/}
-if ! is_tag "$name"; then
-  echo "::error::The preview name '$name' must be $NAME_RULE"
+if ! ascii_match "$name" "$PREVIEW_NAME_PATTERN"; then
+  echo "::error::The preview name '$name' must be $PREVIEW_NAME_RULE"
   exit 1
 fi
 
