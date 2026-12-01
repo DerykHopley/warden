@@ -10,6 +10,8 @@
 #                       Over it the PR merges only when its body names both reviews the ticket loop
 #                       gives a big PR, `Reviews: standards <sha>, code-review high <sha>`, or
 #                       `Reviews: waived by owner`. A spec's PR into main (head `spec/...`) is exempt.
+#                       A PR into any other base counts only the lines not already on origin/main, which it
+#                       fetches into this checkout's FETCH_HEAD with the PR's head (`refs/pull/<n>/head`).
 set -euo pipefail
 
 pr=${1:?usage: scripts/merge-on-green.sh <pr-number>}
@@ -24,26 +26,46 @@ echo "PR #$pr at ${head:0:7}: waiting for checks (limit $limit)"
 # bigger PR a deeper review before it gets here, and the size line goes in the report.
 target=${SIZE_TARGET:-400}
 lockfiles='(^|/)(uv\.lock|package-lock\.json|pnpm-lock\.yaml|yarn\.lock|poetry\.lock|Cargo\.lock|bun\.lockb|Gemfile\.lock|composer\.lock|go\.sum)$'
-size=$(gh pr view "$pr" --json files --jq '.files[] | "\(.additions + .deletions) \(.path)"' \
-  | LOCKFILES="$lockfiles" awk '$2 !~ ENVIRON["LOCKFILES"] { n += $1 } END { print n + 0 }')
+pr_files=$(gh pr view "$pr" --json files --jq '.files[] | "\(.additions + .deletions)\t\(.path)"' \
+  | LOCKFILES="$lockfiles" awk -F'\t' '$2 !~ ENVIRON["LOCKFILES"]')
+size=$(awk -F'\t' '{ n += $1 } END { print n + 0 }' <<<"$pr_files")
+note="$size changed lines without lockfiles"
+# A PR into a spec branch that merges main in carries main's own Fixes, each already gated in its own PR (#739), so
+# count only the lines that aren't on origin/main: per file, the smaller of the PR's lines and the lines its head still
+# differs from main by. A PR into main counts as above. When the head can't be compared, every line counts.
+base_ref=$(gh pr view "$pr" --json baseRefName --jq .baseRefName)
+if [[ -n $base_ref && $base_ref != main ]]; then
+  if git fetch --quiet origin main 2>/dev/null && main_sha=$(git rev-parse FETCH_HEAD) \
+    && git fetch --quiet origin "refs/pull/$pr/head" 2>/dev/null && git cat-file -e "$head^{commit}" 2>/dev/null \
+    && from_main=$(git diff --numstat -z --no-renames "$main_sha" "$head" | tr '\0' '\n'); then
+    new=$(awk -F'\t' '
+      NR == FNR { p = $0; sub(/^[^\t]*\t[^\t]*\t/, "", p); main[p] = $1 + $2; next }
+      { p = $0; sub(/^[^\t]*\t/, "", p); m = (p in main) ? main[p] : 0; n += ($1 < m ? $1 : m) }
+      END { print n + 0 }' <(printf '%s\n' "$from_main") - <<<"$pr_files")
+    note="$new new changed lines without lockfiles, $((size - new)) left out as already on main"
+    size=$new
+  else
+    echo "PR #$pr: could not compare its head with origin/main; counting every line" >&2
+  fi
+fi
 if [ "$size" -gt "$target" ]; then
   # A big PR merges only with its two reviews named (rig #129): the rule in prose was skipped when a
   # coordinator was busy. A spec's PR into main carries every ticket, each reviewed on its own.
   head_ref=$(gh pr view "$pr" --json headRefName --jq .headRefName)
   body=$(gh pr view "$pr" --json body --jq .body)
   if [[ $head_ref == spec/* ]]; then
-    echo "PR #$pr: $size changed lines without lockfiles, over the $target target; a spec PR, merging"
+    echo "PR #$pr: $note, over the $target target; a spec PR, merging"
   elif grep -Eq '^Reviews: (standards [0-9a-f]{7,}, code-review high [0-9a-f]{7,}|waived by owner)' <<<"$body"; then
-    echo "PR #$pr: $size changed lines without lockfiles, over the $target target, reviews named; merging (name it in the report)"
+    echo "PR #$pr: $note, over the $target target, reviews named; merging (name it in the report)"
   else
-    echo "PR #$pr: $size changed lines without lockfiles, over the $target target, and its body names no reviews; not merging." >&2
+    echo "PR #$pr: $note, over the $target target, and its body names no reviews; not merging." >&2
     echo "Run the Standards review and /code-review high, fix their findings, then add this line to the PR body:" >&2
     echo "  Reviews: standards <sha>, code-review high <sha>" >&2
     echo "(each the commit the review saw), or 'Reviews: waived by owner' when the owner said so." >&2
     exit 3
   fi
 else
-  echo "PR #$pr: $size changed lines without lockfiles (target $target)"
+  echo "PR #$pr: $note (target $target)"
 fi
 
 # Checks take a few seconds to appear after a push; a PR with no checks never merges.
