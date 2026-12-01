@@ -55,4 +55,11 @@ describe("fetchAssessmentInTeam", () => {
     expect(await fetchAssessmentInTeam(getToken, "org_a", ID)).toEqual({ kind: "not-answering" });
     expect(callsTo(ASSESSMENT_PATH)).toHaveLength(0);
   });
+
+  it("reads /api/me's 401 as the session ended, and asks no assessment", async () => {
+    serve({ me: () => json(401, { error: "signed out" }), assessment: noSuchFinding });
+
+    expect(await fetchAssessmentInTeam(getToken, "org_a", ID)).toEqual({ kind: "session-ended" });
+    expect(callsTo(ASSESSMENT_PATH)).toHaveLength(0);
+  });
 });

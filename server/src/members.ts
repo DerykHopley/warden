@@ -44,8 +44,12 @@ export type ClerkInvitationRequest = {
   redirectUrl?: string;
 };
 
-/** Clerk sent the invitation, or refused it as the address is already invited or already in the Organization. */
-export type ClerkInvited = { kind: "invited"; id: string } | { kind: "already" };
+/**
+ * Clerk sent the invitation, or refused it as the address is already invited (`already_invited`) or already in the
+ * Organization (`already_member`).
+ */
+export type ClerkInvited =
+  { kind: "invited"; id: string } | { kind: "already_invited" } | { kind: "already_member" };
 
 /**
  * The Clerk seam: production calls Clerk's Backend API (`clerkOrganizations`); tests pass a fake. Each call throws when
@@ -165,8 +169,10 @@ export type Invited =
   | { kind: "invited"; invitation: InvitationBody }
   /** The Team sent INVITATIONS_PER_HOUR in the last hour; the oldest of them leaves the hour in `retryAfterSeconds`. */
   | { kind: "rate_limited"; retryAfterSeconds: number }
-  /** Clerk says the address is already invited, or already in the Organization. */
-  | { kind: "already" }
+  /** Clerk says the address already has a pending invitation. */
+  | { kind: "already_invited" }
+  /** Clerk says the address is already in the Organization: in the People list, or not opened Warden yet (#634). */
+  | { kind: "already_member" }
   /** The actor isn't an Admin any more (a change committed while theirs waited for the lock). */
   | { kind: "not_admin" }
   /** Clerk's membership list doesn't hold the actor: they've left the Organization. Nothing sent or written. */
@@ -200,7 +206,15 @@ export type Revoked =
   | { kind: "clerk_refused"; error: unknown };
 
 export type Listed =
-  | { kind: "listed"; members: TeamMemberRow[] }
+  | {
+      kind: "listed";
+      members: TeamMemberRow[];
+      /**
+       * The user id of each person Clerk's membership list holds with no `team_members` row: they haven't opened
+       * Warden yet (#634). In Clerk's order; empty when its list couldn't be read.
+       */
+      notOpened: string[];
+    }
   /** Clerk's membership list doesn't hold the person asking: they've left the Organization. Nothing written. */
   | { kind: "not_in_team" };
 
@@ -252,8 +266,9 @@ export type Members = {
   open(visitor: Visitor): Promise<Opened>;
   /**
    * Everyone in `team`, oldest member first, after dropping each person who has left the Clerk Organization (a left
-   * history row by their own hand). The Team's only Admin is kept, marked `left`, when every Admin has left. When Clerk
-   * can't be read, nobody is dropped and it's logged.
+   * history row by their own hand). The Team's only Admin is kept, marked `left`, when every Admin has left. Beside
+   * them, everyone in the Clerk Organization who hasn't opened Warden yet. When Clerk can't be read, nobody is dropped,
+   * nobody is listed as not opened, and it's logged.
    */
   list(team: string, askedBy: string): Promise<Listed>;
   /**
@@ -622,14 +637,17 @@ export function createMembers({
           team,
           error,
         });
-        return { kind: "listed" as const, members };
+        return { kind: "listed" as const, members, notOpened: [] };
       });
       if (check.kind !== "read") return check;
       const members = await withTeam(team, async (tx) => {
         await lockTeam(tx, team);
         return dropLeavers(tx, team, check);
       });
-      return { kind: "listed", members };
+      // Judged against the rows as they stand under the lock, so someone who opened Warden meanwhile is a member only.
+      const opened = new Set(members.map((member) => member.userId));
+      const notOpened = [...check.inClerk].filter((userId) => !opened.has(userId));
+      return { kind: "listed", members, notOpened };
     },
 
     changeRole: async ({ team, userId, role, actorId }) => {
@@ -747,7 +765,7 @@ export function createMembers({
               ...(redirectUrl === undefined ? {} : { redirectUrl }),
             }),
           );
-          if (answer.kind === "already") return { kind: "already" };
+          if (answer.kind !== "invited") return answer;
           return { kind: "invited", invitation: { id: answer.id, emailAddress, role } };
         });
       } catch (error) {

@@ -52,6 +52,12 @@ person's first visit since they joined or rejoined the Team, while the Admin who
 sends at most 20 an hour.
 _Avoid_: invite (as a noun)
 
+**Not opened yet**:
+A person in the Team's Clerk Organization who has no Role yet, because they haven't visited Warden since they joined
+or rejoined it. People lists them under its table, as "Hasn't opened Warden yet", with no Role, until their first
+visit gives them one. Not the same as a Team not opened, where the Team's Admin hasn't opened Warden yet, so no Role can be given.
+_Avoid_: pending member, inactive member
+
 **Assessor**:
 A person outside the Team who may read its evidence for a limited time, such as a TISAX assessor. Not built yet.
 _Avoid_: auditor (for this), guest

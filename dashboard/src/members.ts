@@ -14,13 +14,15 @@ import {
   type ConflictCode,
   type InviteBody,
   type LinkedPerson,
+  type NotOpenedPerson,
   type Role,
 } from "@warden/contracts";
 import { callWarden, parsed, serverError, type GetToken, type Refused } from "./api.ts";
 import { askInTeam, writeInTeam, type TeamCheckRefused } from "./products.ts";
 
 export type MembersResult =
-  | { kind: "members"; members: TeamMember[] }
+  /** `notOpened`: the people in the Clerk Organization with no Role yet (#634); none from a server that sends none. */
+  | { kind: "members"; members: TeamMember[]; notOpened: NotOpenedPerson[] }
   /** 403: the session has no Team (its active Organization went away). */
   | { kind: "no-team" }
   /** 409: the Team's Admin hasn't opened Warden yet. */
@@ -33,7 +35,9 @@ export async function fetchMembers(getToken: GetToken): Promise<MembersResult> {
   if (res.status === 403) return { kind: "no-team" };
   if (res.status === 409) return { kind: "team-not-opened" };
   const body = await parsed(res, MembersBody);
-  return body === undefined ? { kind: "not-answering" } : { kind: "members", ...body };
+  return body === undefined
+    ? { kind: "not-answering" }
+    : { kind: "members", members: body.members, notOpened: body.notOpened ?? [] };
 }
 
 /** A refusal's code, read with the contracts' own schemas, so a code renamed there fails `tsc` where it's compared. */
@@ -109,14 +113,25 @@ export type InvitationResult =
   | { kind: "not-admin" }
   /** 403 `no_team`: the person isn't in the Team any more (Clerk's membership list no longer holds them). */
   | { kind: "no-team" }
-  /** 409 `already_invited` (or no code): the address is already invited, or already in the Team. */
-  | { kind: "already" }
+  /** 409 `already_invited` (or no code): the address already has a pending invitation. */
+  | { kind: "already-invited" }
+  /** 409 `already_member`: the address is already in the Team's Clerk Organization, opened Warden or not (#634). */
+  | { kind: "already-member" }
   /** 409 `team_not_opened`: the Team's Admin hasn't opened Warden yet. */
   | { kind: "team-not-opened" }
   /** 502: Clerk refused or didn't answer, so no invitation was sent. */
   | { kind: "clerk-unreachable" }
   /** 429 (`callWarden` reads every 429 alike): the Team's invitations an hour; seconds to wait, when the server said. */
   | Refused;
+
+/** The invitation route's 409 by its code: the Team not opened, already in the Team, or else already invited. */
+async function invitationConflict(
+  res: Response,
+): Promise<{ kind: "team-not-opened" | "already-member" | "already-invited" }> {
+  const code = await codeOf(res);
+  if (code === "team_not_opened") return { kind: "team-not-opened" };
+  return { kind: code === "already_member" ? "already-member" : "already-invited" };
+}
 
 /** `POST /api/team/invitations`: invites `body.emailAddress` into the session's Team with `body.role`. */
 export async function sendInvitation(
@@ -127,7 +142,7 @@ export async function sendInvitation(
   if (!(res instanceof Response)) return res;
   if (res.status === 400) return { kind: "refused", error: await serverError(res) };
   if (res.status === 403) return noTeamOrNotAdmin(res);
-  if (res.status === 409) return teamNotOpenedOr(res, "already");
+  if (res.status === 409) return invitationConflict(res);
   if (res.status === 502) return { kind: "clerk-unreachable" };
   const invitation = await parsed(res, InvitationBody);
   return invitation === undefined ? { kind: "not-answering" } : { kind: "invited", invitation };
