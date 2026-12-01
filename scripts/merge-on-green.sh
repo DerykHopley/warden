@@ -34,18 +34,34 @@ note="$size changed lines without lockfiles"
 # count only the lines that aren't on origin/main: per file, the smaller of the PR's lines and the lines its head still
 # differs from main by. A PR into main counts as above. When the head can't be compared, every line counts.
 base_ref=$(gh pr view "$pr" --json baseRefName --jq .baseRefName)
+compare_failed=
 if [[ -n $base_ref && $base_ref != main ]]; then
-  if git fetch --quiet origin main 2>/dev/null && main_sha=$(git rev-parse FETCH_HEAD) \
-    && git fetch --quiet origin "refs/pull/$pr/head" 2>/dev/null && git cat-file -e "$head^{commit}" 2>/dev/null \
-    && from_main=$(git diff --numstat -z --no-renames "$main_sha" "$head" | tr '\0' '\n'); then
+  if ! err=$(git fetch --quiet origin main 2>&1); then
+    compare_failed="git fetch origin main failed: $err"
+  else
+    main_sha=$(git rev-parse FETCH_HEAD)
+    if ! err=$(git fetch --quiet origin "refs/pull/$pr/head" 2>&1); then
+      compare_failed="git fetch origin refs/pull/$pr/head failed: $err"
+    elif ! git cat-file -e "$head^{commit}" 2>/dev/null; then
+      compare_failed="the PR's head ${head:0:7} isn't in this checkout after fetching refs/pull/$pr/head"
+    elif ! from_main=$(git diff --numstat -z --no-renames "$main_sha" "$head" | tr '\0' '\n'); then
+      compare_failed="git diff of the PR's head against origin/main failed"
+    fi
+  fi
+  if [[ -n $compare_failed ]]; then
+    echo "PR #$pr: could not compare its head with origin/main; counting every line" >&2
+    sed 's/^/  /' <<<"$compare_failed" >&2
+  else
     new=$(awk -F'\t' '
-      NR == FNR { p = $0; sub(/^[^\t]*\t[^\t]*\t/, "", p); main[p] = $1 + $2; next }
-      { p = $0; sub(/^[^\t]*\t/, "", p); m = (p in main) ? main[p] : 0; n += ($1 < m ? $1 : m) }
-      END { print n + 0 }' <(printf '%s\n' "$from_main") - <<<"$pr_files")
+      NR == FNR { path = $0; sub(/^[^\t]*\t[^\t]*\t/, "", path); differs_from_main[path] = $1 + $2; next }
+      {
+        path = $0; sub(/^[^\t]*\t/, "", path); pr_lines = $1
+        from_main_lines = (path in differs_from_main) ? differs_from_main[path] : 0
+        new_lines += (pr_lines < from_main_lines ? pr_lines : from_main_lines)
+      }
+      END { print new_lines + 0 }' <(printf '%s\n' "$from_main") - <<<"$pr_files")
     note="$new new changed lines without lockfiles, $((size - new)) left out as already on main"
     size=$new
-  else
-    echo "PR #$pr: could not compare its head with origin/main; counting every line" >&2
   fi
 fi
 if [ "$size" -gt "$target" ]; then
@@ -59,6 +75,10 @@ if [ "$size" -gt "$target" ]; then
     echo "PR #$pr: $note, over the $target target, reviews named; merging (name it in the report)"
   else
     echo "PR #$pr: $note, over the $target target, and its body names no reviews; not merging." >&2
+    if [[ -n $compare_failed ]]; then
+      echo "The compare above failed, so this count may hold lines already on main." >&2
+      echo "Run the reviews below only if these lines are new; if they came from main, fix the compare and run this again." >&2
+    fi
     echo "Run the Standards review and /code-review high, fix their findings, then add this line to the PR body:" >&2
     echo "  Reviews: standards <sha>, code-review high <sha>" >&2
     echo "(each the commit the review saw), or 'Reviews: waived by owner' when the owner said so." >&2
