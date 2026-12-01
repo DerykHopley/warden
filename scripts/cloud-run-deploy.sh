@@ -32,10 +32,10 @@
 #        empty, as until those three secrets exist, it gets none, and a Judge run stops naming OPENROUTER_API_KEY. A
 #        preview shares the live keys; no revision gets them. WARDEN_GUARD_LOCAL_RELEASE_REPO (<owner>/<name>) and
 #        WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID (the read-only app's installation on it, a positive whole number;
-#        optional, but both or neither, and each in the form the server reads, checked before anything changes):
-#        set, they reach the revision as GUARD_LOCAL_RELEASE_REPO and
-#        GUARD_LOCAL_RELEASE_INSTALLATION_ID, which switch Guard Local's install and download routes on; unset or empty,
-#        they answer 503. No Scan Job gets them. HEALTH_ATTEMPTS and HEALTH_INTERVAL (seconds) bound the health gate.
+#        optional, but both or neither, and each in the form the server reads, checked before anything changes): set,
+#        they reach the revision as GUARD_LOCAL_RELEASE_REPO and GUARD_LOCAL_RELEASE_INSTALLATION_ID, which switch
+#        Guard Local's install and download routes on; unset or empty, they answer 503. No Scan Job gets them.
+#        HEALTH_ATTEMPTS and HEALTH_INTERVAL (seconds) bound the health gate.
 # Needs: gcloud signed in as an account that may deploy the mode's job and service and act as its accounts; curl; jq;
 #        git, for a release.
 # The secret versions it pins, and what it shares with the rollback, are in scripts/lib/cloud-run.sh.
@@ -44,6 +44,11 @@ set -euo pipefail
 readonly PROGRAM=cloud-run-deploy
 readonly USAGE="usage: scripts/cloud-run-deploy.sh <image> preview <name> | <image> release"
 readonly NAME_RULE="1 to 20 lowercase letters, digits and hyphens, starting with a letter and not ending in a hyphen"
+# Guard Local's release values, in the form loadConfig reads (#733): server/src/repo-name.ts's REPO_FULL_NAME, whose
+# name is never . or .. (main checks that apart), and a positive safe integer.
+readonly REPO_PATTERN='^[A-Za-z0-9_-]{1,100}/[A-Za-z0-9._-]{1,100}$'
+readonly REPO_RULE="<owner>/<name> only: owner 1-100 of A-Za-z0-9_-, name 1-100 of A-Za-z0-9._- (not . or ..)"
+readonly INSTALLATION_RULE="a positive whole number with no leading zero, at most 9007199254740991"
 # shellcheck source-path=SCRIPTDIR source=lib/cloud-run.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/cloud-run.sh"
 
@@ -241,18 +246,14 @@ main() {
   if [[ -z ${WARDEN_GUARD_LOCAL_RELEASE_REPO:-} && -n ${WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID:-} ]]; then
     usage_error "set WARDEN_GUARD_LOCAL_RELEASE_REPO too, or unset WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID"
   fi
-  # And each in the form loadConfig reads (server/src/repo-name.ts's REPO_FULL_NAME, and a safe whole number), for the
-  # same reason (#733).
+  # And each in the form loadConfig reads (REPO_RULE, INSTALLATION_RULE), for the same reason (#733).
   local repo=${WARDEN_GUARD_LOCAL_RELEASE_REPO:-} id=${WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID:-}
-  local repo_form='^[A-Za-z0-9_-]{1,100}/[A-Za-z0-9._-]{1,100}$'
-  if [[ -n $repo ]] && { ! [[ $repo =~ $repo_form ]] || [[ ${repo#*/} == . || ${repo#*/} == .. ]]; }; then
-    usage_error "WARDEN_GUARD_LOCAL_RELEASE_REPO must be <owner>/<name>, as in warden-owner/warden: the owner 1 to\
- 100 letters, digits, _ or -, the name 1 to 100 letters, digits, ., _ or - (never . or ..), and nothing else"
+  if [[ -n $repo ]] && { ! [[ $repo =~ $REPO_PATTERN ]] || [[ ${repo#*/} == . || ${repo#*/} == .. ]]; }; then
+    usage_error "WARDEN_GUARD_LOCAL_RELEASE_REPO must be $REPO_RULE"
   fi
   # 9007199254740991 is the largest safe integer, 16 digits; bash's arithmetic holds 18 digits.
   if [[ -n $id ]] && { ! [[ $id =~ ^[1-9][0-9]{0,15}$ ]] || ((id > 9007199254740991)); }; then
-    usage_error "WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID must be a positive whole number with no leading zero, at\
- most 9007199254740991"
+    usage_error "WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID must be $INSTALLATION_RULE"
   fi
   names_for "$mode"
   SUFFIX="$SUFFIX_START-${GITHUB_SHA:0:7}-$GITHUB_RUN_NUMBER-${GITHUB_RUN_ATTEMPT:-1}"
