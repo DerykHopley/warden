@@ -22,7 +22,8 @@
 #        checkout with main's whole history: it releases only a commit on main that is newer than the serving
 #        release's (release_order).
 #        Each mode's revision names its Scan Job in WARDEN_SCAN_JOB.
-# Env:   GCP_PROJECT_ID, CLOUD_SQL_CONNECTION (<project>:<region>:<instance>), VITE_CLERK_PUBLISHABLE_KEY (public) and
+# Env:   GCP_PROJECT_ID, CLOUD_SQL_CONNECTION (<project>:<region>:<instance>), VITE_CLERK_PUBLISHABLE_KEY (public, and
+#        holding a Clerk Frontend API host in the form the server reads, checked before anything changes) and
 #        WARDEN_GITHUB_APP_CLIENT_ID (the read-only GitHub app's client id, public; a preview shares the live app),
 #        all required; GITHUB_SHA and GITHUB_RUN_NUMBER (required) and GITHUB_RUN_ATTEMPT (default 1), which GitHub
 #        Actions sets, name the revision. WARDEN_GITHUB_WRITE_APP_CLIENT_ID (the write GitHub app's client id, public;
@@ -35,7 +36,8 @@
 #        optional, but both or neither, and each in the form the server reads, checked before anything changes): set,
 #        they reach the revision as GUARD_LOCAL_RELEASE_REPO and GUARD_LOCAL_RELEASE_INSTALLATION_ID, which switch
 #        Guard Local's install and download routes on; unset or empty, they answer 503. No Scan Job gets them.
-#        HEALTH_ATTEMPTS and HEALTH_INTERVAL (seconds) bound the health gate.
+#        HEALTH_ATTEMPTS and HEALTH_INTERVAL (seconds) bound the health gate. Every check on a value runs in the C
+#        locale, whatever the caller's, so it holds ASCII only, as the server's do.
 # Needs: gcloud signed in as an account that may deploy the mode's job and service and act as its accounts; curl; jq;
 #        git, for a release.
 # The secret versions it pins, and what it shares with the rollback, are in scripts/lib/cloud-run.sh.
@@ -43,12 +45,15 @@ set -euo pipefail
 
 readonly PROGRAM=cloud-run-deploy
 readonly USAGE="usage: scripts/cloud-run-deploy.sh <image> preview <name> | <image> release"
-readonly NAME_RULE="1 to 20 lowercase letters, digits and hyphens, starting with a letter and not ending in a hyphen"
 # Guard Local's release values, in the form loadConfig reads (#733): server/src/repo-name.ts's REPO_FULL_NAME, whose
-# name is never . or .. (main checks that apart), and a positive safe integer.
+# name is never . or .. (main checks that apart), and a positive safe integer (main checks its size apart).
 readonly REPO_PATTERN='^[A-Za-z0-9_-]{1,100}/[A-Za-z0-9._-]{1,100}$'
 readonly REPO_RULE="<owner>/<name> only: owner 1-100 of A-Za-z0-9_-, name 1-100 of A-Za-z0-9._- (not . or ..)"
+readonly INSTALLATION_PATTERN='^[1-9][0-9]{0,15}$'
 readonly INSTALLATION_RULE="a positive whole number with no leading zero, at most 9007199254740991"
+# The publishable key, as loadConfig's frontendApiHost reads it (#744), checked by publishable_key_ok.
+readonly CLERK_KEY_RULE="pk_test_ or pk_live_, then base64 of <host>\$ (the key as Clerk's dashboard gives it)"
+readonly CLERK_HOST_PATTERN='^[A-Za-z0-9.-]+\.[A-Za-z]{2,}$'
 # shellcheck source-path=SCRIPTDIR source=lib/cloud-run.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/cloud-run.sh"
 
@@ -106,6 +111,25 @@ readonly GITHUB_WRITE_APP_PRIVATE_KEY=warden-github-write-app-private-key
 # The migration job's one execution: the migrations, then Patch's CVE snapshot (README.md's "CVE data"). A failure in
 # either fails the job, so no revision is deployed. gcloud splits --args at commas, so this holds none.
 readonly MIGRATE_COMMAND="node server/src/migrate.ts && node server/src/modules/patch/cve-snapshot.ts"
+
+# <key>: whether the publishable key holds a Clerk Frontend API host, the way loadConfig's frontendApiHost reads it:
+# pk_test_ or pk_live_, then base64, padded or not (Clerk issues it unpadded), of <host>$, the host matching
+# CLERK_HOST_PATTERN. Base64url's - and _, which Node's decoder skips, are refused: Clerk keys hold none.
+publishable_key_ok() {
+  local rest decoded
+  ascii_match "$1" '^pk_(test|live)_[A-Za-z0-9+/]+={0,2}$' || return 1
+  rest=${1#pk_*_}
+  rest=${rest%%=*}
+  case $((${#rest} % 4)) in
+    1) return 1 ;;
+    2) rest+='==' ;;
+    3) rest+='=' ;;
+  esac
+  # A NUL, which bash would drop, becomes a newline, which no host holds; the x keeps a trailing newline.
+  decoded=$(base64 -d <<<"$rest" 2>/dev/null | tr '\0' '\n' && echo x) || return 1
+  decoded=${decoded%x}
+  [[ $decoded == *'$' ]] && ascii_match "${decoded%'$'}" "$CLERK_HOST_PATTERN"
+}
 
 migrate() {
   local password
@@ -224,8 +248,8 @@ main() {
     preview)
       [[ $# -eq 3 ]] || usage_error "preview takes one name"
       TAG=$3
-      [[ $TAG =~ ^[a-z]([a-z0-9-]{0,18}[a-z0-9])?$ ]] ||
-        usage_error "the preview name '$TAG' must be $NAME_RULE"
+      ascii_match "$TAG" "$PREVIEW_NAME_PATTERN" ||
+        usage_error "the preview name '$TAG' must be $PREVIEW_NAME_RULE"
       ;;
     release)
       [[ $# -eq 2 ]] || usage_error "release takes no name"
@@ -248,13 +272,16 @@ main() {
   fi
   # And each in the form loadConfig reads (REPO_RULE, INSTALLATION_RULE), for the same reason (#733).
   local repo=${WARDEN_GUARD_LOCAL_RELEASE_REPO:-} id=${WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID:-}
-  if [[ -n $repo ]] && { ! [[ $repo =~ $REPO_PATTERN ]] || [[ ${repo#*/} == . || ${repo#*/} == .. ]]; }; then
+  if [[ -n $repo ]] && { ! ascii_match "$repo" "$REPO_PATTERN" || [[ ${repo#*/} == . || ${repo#*/} == .. ]]; }; then
     usage_error "WARDEN_GUARD_LOCAL_RELEASE_REPO must be $REPO_RULE"
   fi
   # 9007199254740991 is the largest safe integer, 16 digits; bash's arithmetic holds 18 digits.
-  if [[ -n $id ]] && { ! [[ $id =~ ^[1-9][0-9]{0,15}$ ]] || ((id > 9007199254740991)); }; then
+  if [[ -n $id ]] && { ! ascii_match "$id" "$INSTALLATION_PATTERN" || ((id > 9007199254740991)); }; then
     usage_error "WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID must be $INSTALLATION_RULE"
   fi
+  # The publishable key too, the same way, without printing it (#744).
+  publishable_key_ok "$VITE_CLERK_PUBLISHABLE_KEY" ||
+    usage_error "VITE_CLERK_PUBLISHABLE_KEY holds no Clerk Frontend API host: it must be $CLERK_KEY_RULE"
   names_for "$mode"
   SUFFIX="$SUFFIX_START-${GITHUB_SHA:0:7}-$GITHUB_RUN_NUMBER-${GITHUB_RUN_ATTEMPT:-1}"
 

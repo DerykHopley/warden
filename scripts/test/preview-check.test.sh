@@ -13,6 +13,8 @@ fail() {
   exit 1
 }
 pass() { printf 'ok: %s\n' "$1"; }
+# shellcheck source-path=SCRIPTDIR source=lib/locale.sh
+source "$root/scripts/test/lib/locale.sh"
 
 # assert_equal <what> <expected> <actual>
 assert_equal() {
@@ -59,6 +61,12 @@ for bad in Bad_Name a2345678901234567890z 1demo demo- ""; do
 done
 run_check preview/a234567890123456789z
 assert_equal "a 20-character name: exit 0" 0 "$code"
+# The rule holds ASCII only, as Cloud Run's tags do, whatever the caller's locale (#744): under en_US.UTF-8, bash's
+# [a-z] matches é, so the case stops first where it doesn't, rather than pass by accident.
+assert_locale_widens_ranges
+run_check preview/démo LANG=$locale
+assert_equal "under $locale, preview/démo: exit 1" 1 "$code"
+assert_line "under $locale, preview/démo: names the rule" "$name_rule" "$out"
 
 # Not configured (a fork, or before the setup script): a notice naming every missing variable, and a green run.
 run_check preview/demo GCP_PROJECT_ID= CLOUD_SQL_CONNECTION=

@@ -23,6 +23,8 @@ fail() {
   exit 1
 }
 pass() { printf 'ok: %s\n' "$1"; }
+# shellcheck source-path=SCRIPTDIR source=lib/locale.sh
+source "$root/scripts/test/lib/locale.sh"
 
 # assert_equal <what> <expected> <actual>
 assert_equal() {
@@ -878,5 +880,60 @@ for value in abc 0 012 -5 1.5 9007199254740992; do
     WARDEN_GUARD_LOCAL_RELEASE_REPO=warden-owner/warden WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID="$value" \
     -- "$release_image" release
 done
+
+# The publishable key, in the form loadConfig's frontendApiHost reads (#744): pk_test_ or pk_live_, then base64 of
+# <host>$. A key the server refuses would stop the revision at its start, after the database was migrated, so the run
+# stops first, naming the variable, without printing the key.
+clerk_form="VITE_CLERK_PUBLISHABLE_KEY holds no Clerk Frontend API host"
+# b64 <text>: the text in unpadded base64, as Clerk issues a key.
+b64() { printf '%s' "$1" | base64 -w0 | tr -d '='; }
+# bad_key <what> <key> [VAR=value...] -- <arguments>: the run with that key stops, naming the form, never the key. Both
+# modes check the key in the same place, after the mode's own checks, so a preview runs only for the ticket's case.
+bad_key() {
+  local what=$1 key=$2
+  shift 2
+  bad_input "$what" "$clerk_form" VITE_CLERK_PUBLISHABLE_KEY="$key" "$@"
+  # A bare prefix is no key to leak, and the message names both prefixes.
+  if [[ $key != pk_test_ ]]; then
+    [[ $out != *"$key"* ]] || fail "$what: the output holds the key"
+    pass "$what: the output doesn't hold the key"
+  fi
+}
+bad_key "a release with the publishable key of a host in another form (config.test.ts's)" pk_test_bm90LWEtaG9zdA \
+  -- "$release_image" release
+bad_key "a preview with the publishable key of a host in another form (config.test.ts's)" pk_test_bm90LWEtaG9zdA \
+  -- "$image" preview demo
+bad_key "a release with the publishable key with a secret key's prefix" "sk_test_${publishable#pk_test_}" \
+  -- "$release_image" release
+bad_key "a release with the publishable key with nothing after its prefix" pk_test_ -- "$release_image" release
+bad_key "a release with the publishable key that isn't base64" 'pk_test_!!!' -- "$release_image" release
+bad_key "a release with the publishable key with no trailing \$" "pk_test_$(b64 clerk.example.com)" \
+  -- "$release_image" release
+bad_key "a release with the publishable key of a host with no dot" "pk_test_$(b64 'localhost$')" \
+  -- "$release_image" release
+# The fixture's host as a live key, padded, still deploys, with the key on the revision as it was given.
+live_key="pk_live_$(printf '%s' 'ci-placeholder.clerk.accounts.dev$' | base64 -w0)"
+run_deploy 200 ok VITE_CLERK_PUBLISHABLE_KEY="$live_key" -- "$release_image" release
+assert_equal "a release with a pk_live_ key: exit 0" 0 "$code"
+assert_line "a release with a pk_live_ key: the revision gets it" "VITE_CLERK_PUBLISHABLE_KEY=$live_key" \
+  "$(gcloud_dict "$(flag set-env-vars "$(call_of "gcloud run deploy warden ")")")"
+
+# --- The checks hold ASCII only, as the server's do, whatever the caller's locale (#744) ---
+# Bash's ranges follow the locale: under en_US.UTF-8, [a-z] matches é. The cases below pass by accident where it
+# doesn't (the locale isn't installed, say), so the test stops first.
+assert_locale_widens_ranges
+bad_input "under $locale, a preview named démo" "$name_rule" LANG=$locale -- "$image" preview démo
+for value in Ówner/name owner/ñ; do
+  bad_input "under $locale, a release with Guard Local's release repo '$value'" "$repo_form" LANG=$locale \
+    WARDEN_GUARD_LOCAL_RELEASE_REPO="$value" WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID=12345678 \
+    -- "$release_image" release
+done
+for value in １ ٣; do
+  bad_input "under $locale, a release with Guard Local's installation '$value'" "$id_form" LANG=$locale \
+    WARDEN_GUARD_LOCAL_RELEASE_REPO=warden-owner/warden WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID="$value" \
+    -- "$release_image" release
+done
+bad_key "under $locale, a release with the publishable key of the host clérk.example.com" \
+  "pk_test_$(b64 'clérk.example.com$')" LANG=$locale -- "$release_image" release
 
 echo "cloud-run-deploy: all passed"
