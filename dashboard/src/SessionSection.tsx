@@ -5,7 +5,7 @@
 // then each event it relied on, in `seq` order: its place, time, name, tool and text. Every event's text is shown as
 // text, never as markup, with its line breaks kept.
 import type { AgentSessionBody, Finding, SessionEvidence } from "@warden/contracts";
-import { useCallback, useId, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useId } from "react";
 import {
   fetchSessionRecordInTeam,
   NO_SESSION_RECORD,
@@ -16,12 +16,10 @@ import {
   SESSION_LOADING,
   shortPseudonym,
   timeOrNone,
-  type SessionRecordResult,
 } from "./agent-session.ts";
 import { sentence, tryAgainIn, type GetToken } from "./api.ts";
 import { dayAndTimeWords } from "./date-words.ts";
-import { focusIsFree } from "./decision-form.tsx";
-import { useWardenCall } from "./warden-call.tsx";
+import { useRetryFocus, useWardenCall } from "./warden-call.tsx";
 
 /** "The Judge read 42 events and relied on these 2.", in the singular for one of either. */
 export function readAndReliedWords(read: number, kept: number): string {
@@ -44,32 +42,13 @@ export function SessionSection(props: {
     [getToken, finding.team, finding.id],
   );
   const { result, refresh } = useWardenCall(call, props.onSessionEnded);
-  // Retry keeps the refusal on screen while it asks again, its button busy until a new answer replaces it. Busy is
-  // `aria-disabled`, not `disabled`, so focus stays on it (a browser drops it from a disabled button to <body>, #695),
-  // and a second press asks nothing more.
-  const [retriedOn, setRetriedOn] = useState<SessionRecordResult | null>(null);
-  const retryBusy = retriedOn !== null && retriedOn === result;
-  // The ask a pressed Retry is waiting on: a new focus's ask is another, so its answer moves no focus.
-  const retriedFor = useRef<typeof call | null>(null);
-  const headingRef = useRef<HTMLHeadingElement>(null);
-  const retryRef = useRef<HTMLButtonElement>(null);
-  const retry = () => {
-    if (result === "loading" || retryBusy) return;
-    setRetriedOn(result);
-    retriedFor.current = call;
-    refresh();
-  };
-
-  // Once a pressed Retry is answered, focus that would sit on <body> (the record or a 404 took Retry's place) goes to
-  // Retry when it shows again, else to the heading. Focus the person moved elsewhere stays there.
-  // A layout effect, so focus moves in the commit that removes Retry, with no moment on <body> between.
-  useLayoutEffect(() => {
-    if (result === "loading" || result === retriedOn) return;
-    const pressed = retriedFor.current === call;
-    retriedFor.current = null;
-    if (!pressed || result.kind === "session-ended" || !focusIsFree(null)) return;
-    (retryRef.current ?? headingRef.current)?.focus();
-  }, [result, retriedOn, call]);
+  // Retry, busy while it asks again; once the record or a 404 takes its place, focus goes to the heading.
+  const {
+    retry,
+    retryBusy,
+    retryRef,
+    fallbackRef: headingRef,
+  } = useRetryFocus(call, result, refresh);
 
   return (
     <section className="session-section" aria-labelledby={headingId}>
