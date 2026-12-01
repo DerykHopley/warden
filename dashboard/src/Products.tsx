@@ -14,6 +14,7 @@ import {
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type FormEvent,
@@ -300,10 +301,12 @@ export function ProductsPage({ getToken, me, onSessionEnded, refreshMe }: PagePr
 
   /**
    * Enter in a field hands focus to Save while the field waits (#695). Once a refusal shows, the field takes it back,
-   * so the person goes on typing where they were; focus they moved off Save since stays where they put it.
+   * so the person goes on typing where they were; focus they moved off Save since stays where they put it. A layout
+   * effect, so the field takes focus in the commit that shows the refusal: the answer lands after an await, and React
+   * runs a plain effect for it a task later, leaving the refusal on screen with focus still on Save between (#758).
    */
   const refocusField = useRef<{ field: HTMLElement; submit: HTMLElement } | null>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const back = refocusField.current;
     if (back === null) return;
     refocusField.current = null;
