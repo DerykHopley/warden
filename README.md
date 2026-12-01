@@ -1187,7 +1187,7 @@ Guard Local's binaries release apart from the app, through `.github/workflows/gu
    (`guard-local/scripts/check-binary.sh`). One macOS job builds both Mac targets on one Apple silicon runner, checks
    each binary, runs the macOS smoke there on the arm64 binary (`guard-local/scripts/macos-smoke.sh`:
    `service install`, `status` says running, `service uninstall` leaves nothing), and uploads both archives. Each
-   archive is `guard-local-<target>.tar.gz`; the workflow writes `SHA256SUMS` over them and publishes the archives and
+   archive is `guard-local-<target>.tar.gz`, holding only the binary (`guard-local/scripts/archive.sh`); the workflow writes `SHA256SUMS` over them and publishes the archives and
    `SHA256SUMS` as the tag's GitHub release.
 
 GitHub may cancel the macOS job when its macOS runners run short ("The job was not acquired by Runner of type
@@ -1204,6 +1204,6 @@ variables `WARDEN_GUARD_LOCAL_RELEASE_REPO` and `WARDEN_GUARD_LOCAL_RELEASE_INST
 step 4). Without them, or without the read-only app's settings, both answer 503.
 
 By hand (`gh workflow run guard-local-release.yml`) and on a PR into `main` or `spec/**` that changes the workflow or
-those three scripts, it builds and checks everything and uploads the files as the run's artifact, publishing nothing.
+its scripts (`guard-local/scripts/tag-version.sh`, `check-binary.sh`, `macos-smoke.sh`, `archive.sh`), it builds and checks everything and uploads the files as the run's artifact, publishing nothing.
 One of its jobs runs on macOS, at about ten times a Linux minute's price, so nothing else starts it. The scripts' tests
 (`scripts/test/guard-local-*.test.sh`) run in the fast lane.
