@@ -210,6 +210,7 @@ test("a slow double click on Approve sends one approve, and its second click doe
   const linus = await apiAs(baseURL, LINUS);
   const target = await linus.finding("@aws-sdk/client-cognito-identity");
   const reason = "Asked so a double click has a Proposal to approve";
+  let answerProposals = () => {};
   try {
     await proposeAsMargaret(baseURL, target.id, reason);
     await signIn(LINUS, BLUEBIRD);
@@ -217,19 +218,14 @@ test("a slow double click on Approve sends one approve, and its second click doe
     const c = card(page);
     const item = c.getByRole("listitem").filter({ hasText: reason });
     const approve = item.getByRole("button", { name: "Approve" });
-    // A first press Warden doesn't answer leaves a refusal line in the card. The next press clears it and the Done
-    // line takes its place, so Approve is back under the pointer when the double click's second click lands. (With no
-    // line before it, the Done line pushes Approve down and the second click falls on the Proposal's text.)
-    await page.route("**/api/proposals/*/approve", (route) => route.abort(), { times: 1 });
-    await approve.click();
-    await expect(c.getByRole("alert")).toBeVisible();
-    // The Proposals' refresh answers late, as on a loaded runner: until it does, Approve stays, enabled.
+    // The Proposals' refresh answers late, as on a loaded runner: until the second click is in, Approve stays, enabled.
+    const proposalsHeld = new Promise<void>((resolve) => (answerProposals = resolve));
     await page.route("**/api/proposals", async (route) => {
-      await new Promise((resolve) => setTimeout(resolve, 500));
+      await proposalsHeld;
       await route.continue();
     });
-    // The first click's approve answers at once, so Approve is enabled again well inside the 150 ms gap: Linus
-    // approves through the API now, and the browser's approve gets that answer. A second approve goes to Warden.
+    // The first click's approve answers at once, so Approve is enabled again before the second click: Linus approves
+    // through the API now, and the browser's approve gets that answer. A second approve goes to Warden.
     const { proposals } = (await (await linus.call("/api/proposals")).json()) as {
       proposals: { id: string; finding_id: string }[];
     };
@@ -256,7 +252,17 @@ test("a slow double click on Approve sends one approve, and its second click doe
       button.addEventListener("click", (event) => details.push(event.detail), { capture: true });
     });
 
-    await approve.dblclick({ delay: 150 });
+    // The double click's two halves, the second after the first's approve is answered. The Done line that answer adds
+    // above the Proposal moves Approve, as the panel's scroll follows focus to the line, by an amount each browser
+    // differs on (#694: Firefox moved it off a pointer that stayed put, Chromium didn't), so the second half is aimed
+    // at Approve where it is now: the pointer is on it, as in #643.
+    await approve.click({ delay: 150 });
+    await expect(c.getByRole("status")).toHaveText("Proposal approved.");
+    await expect(approve).toBeEnabled();
+    await approve.hover();
+    await page.mouse.down({ clickCount: 2 });
+    await page.mouse.up({ clickCount: 2 });
+    answerProposals();
     await expect(item).toHaveCount(0);
     expect(
       await page.evaluate(() => (window as unknown as { approveClicks: number[] }).approveClicks),
@@ -267,6 +273,7 @@ test("a slow double click on Approve sends one approve, and its second click doe
     await expect(c.getByRole("heading", { level: 3 })).toHaveText(target.title);
     expect(approves).toHaveLength(1);
   } finally {
+    answerProposals();
     await linus.restore(target.id);
   }
 });
