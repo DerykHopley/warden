@@ -55,3 +55,52 @@ describe("the Button's disabled and busy looks", () => {
     ).toEqual({ opacity: "0.75", cursor: "progress" });
   });
 });
+
+// Opacity fades an element's outline with it, so a focused waiting or busy button would draw its focus ring faded
+// too, under the 3:1 a ring needs (#736). Focused, it keeps full opacity, so the ring is at full strength, and its
+// cursor still says it waits or is busy.
+describe("a focused waiting or busy control's focus ring", () => {
+  beforeEach(() => {
+    const style = document.createElement("style");
+    style.textContent = css;
+    document.head.append(style);
+  });
+
+  afterEach(() => {
+    document.head.innerHTML = "";
+    document.body.innerHTML = "";
+  });
+
+  function focused(tag: "button" | "select", attributes: Record<string, string>) {
+    const element = document.createElement(tag);
+    for (const [name, value] of Object.entries(attributes)) element.setAttribute(name, value);
+    document.body.append(element);
+    element.focus();
+    const style = getComputedStyle(element);
+    return {
+      opacity: style.opacity,
+      outline: `${style.outlineWidth} ${style.outlineStyle}`,
+      cursor: style.cursor,
+    };
+  }
+
+  const controls = [
+    ["a primary button", "button", "primary"],
+    ["a secondary button", "button", "secondary"],
+    ["the Role picker", "select", "role-picker"],
+  ] as const;
+
+  it.each(controls)("draws the ring of %s that waits (aria-disabled) unfaded", (_, tag, kind) => {
+    expect(focused(tag, { class: kind, "aria-disabled": "true" })).toMatchObject({
+      opacity: "1",
+      outline: "3px solid",
+      cursor: "not-allowed",
+    });
+  });
+
+  it.each(controls)("draws the ring of %s that is busy (aria-busy) unfaded", (_, tag, kind) => {
+    expect(
+      focused(tag, { class: kind, "aria-disabled": "true", "aria-busy": "true" }),
+    ).toMatchObject({ opacity: "1", outline: "3px solid", cursor: "progress" });
+  });
+});
