@@ -284,6 +284,31 @@ assert_equal "a ticket deleting a spec-only file: the gate exits 3" 3 "$status"
 assert_line "a ticket deleting a spec-only file: every line counts as new" \
   "PR #7: 450 new changed lines without lockfiles, 0 left out as already on main, over the 400 target" "$out"
 
+# Lines from a main commit that main later reverted (#750, probe G on #739): the head merged main while it held a
+# 450-line bad.txt, then main deleted it. Those lines aren't on origin/main's tip, so they count as new, exit 3, while
+# fixes.txt, still on main, stays left out.
+fixture_git checkout -q main
+commit_lines bad.txt 450
+stale_main=$(fixture_git rev-parse HEAD)
+fixture_git push -q origin main
+fixture_git checkout -q -b 9-stale spec/9-people
+fixture_git merge -q --no-edit "$stale_main"
+fixture_git checkout -q main
+fixture_git rm -q bad.txt
+fixture_git commit -q -m "revert bad.txt"
+fixture_git push -q origin main
+fixture_git checkout -q 9-stale
+publish_head
+run_spec_gate 9-stale \
+  '[{"path":"bad.txt","additions":450,"deletions":0},{"path":"fixes.txt","additions":500,"deletions":0}]'
+assert_equal "a spec-branch PR holding lines main later reverted, no reviews named: the gate exits 3" 3 "$status"
+assert_no_match "a spec-branch PR holding lines main later reverted: no merge called" '^gh pr merge' "$calls"
+assert_line "a spec-branch PR holding lines main later reverted: they count as new, main's other lines left out" \
+  "PR #7: 450 new changed lines without lockfiles, 500 left out as already on main, over the 400 target" "$out"
+assert_line "a spec-branch PR holding lines main later reverted: the note names the path and the remedy" \
+  "main has changed bad.txt since the PR's head last merged it, so its lines count as new; merge origin/main in again to leave out main's own lines" \
+  "$out"
+
 # A main-merge PR whose merge conflicts (README changed on both sides): the gate can't tell main's lines from the
 # resolution's, so every line counts, with the reason.
 fixture_git checkout -q spec/9-people

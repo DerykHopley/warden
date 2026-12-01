@@ -35,8 +35,9 @@ note="$size changed lines without lockfiles"
 # branch and the head). The gate merges into that base as much of main as the head holds (the merge-base of the head
 # and origin/main), and counts the head's diff from the result: a line counts unless main made the same change, so a
 # ticket that edits, rewrites or deletes lines only the spec branch has counts them all. A head holding no more of main
-# than its base gets the base itself, so it counts as GitHub does. Never more than GitHub's count. A PR into main
-# counts as above. When any step fails, or that merge conflicts, every line counts.
+# than its base gets the base itself, so it counts as GitHub does. A path main has changed since that merge-base
+# counts as GitHub counts it, as the head's copy of main's lines may be gone from origin/main (#750). Never more than
+# GitHub's count. A PR into main counts as above. When any step fails, or that merge conflicts, every line counts.
 base_ref=$(gh pr view "$pr" --json baseRefName --jq .baseRefName)
 compare_failed=
 # fetch_commit <ref>: fetches the ref from origin into FETCH_HEAD and sets fetched to its commit; on failure, sets
@@ -67,6 +68,8 @@ if [[ -n $base_ref && $base_ref != main ]]; then
         compare_failed="git merge-tree of the PR's base and origin/main failed: $merged"
       elif ! new_numstat=$(git diff --numstat -z --no-renames "$merged" "$head" | tr '\0' '\n'); then
         compare_failed="git diff of the PR's head against its base with origin/main merged in failed"
+      elif ! main_moved=$(git diff --name-only -z --no-renames "$main_in_head" "$main_sha" | tr '\0' '\n'); then
+        compare_failed="git diff of the PR's head's main against origin/main failed"
       fi
     fi
   fi
@@ -74,10 +77,37 @@ if [[ -n $base_ref && $base_ref != main ]]; then
     echo "PR #$pr: could not compare its head with origin/main; counting every line" >&2
     sed 's/^/  /' <<<"$compare_failed" >&2
   else
-    new=$(LOCKFILES="$lockfiles" awk -F'\t' '
+    # A path main has changed since the head's main (#750: a revert, say) may hold lines main no longer has, so it
+    # counts as GitHub counts it. Prints the new lines, a tab, then the paths that counting raised.
+    counted=$(LOCKFILES="$lockfiles" MAIN_MOVED="$main_moved" PR_FILES="$pr_files" awk -F'\t' '
+      BEGIN {
+        n = split(ENVIRON["MAIN_MOVED"], moved_list, "\n")
+        for (i = 1; i <= n; i++) if (moved_list[i] != "") moved[moved_list[i]] = 1
+        files = split(ENVIRON["PR_FILES"], pr_list, "\n")
+        for (i = 1; i <= files; i++) {
+          pr_path[i] = pr_list[i]; sub(/^[^\t]*\t/, "", pr_path[i])
+          pr_lines[pr_path[i]] = pr_list[i] + 0
+        }
+      }
       { path = $0; sub(/^[^\t]*\t[^\t]*\t/, "", path) }
-      path !~ ENVIRON["LOCKFILES"] { new_lines += $1 + $2 }
-      END { print new_lines + 0 }' <<<"$new_numstat")
+      path ~ ENVIRON["LOCKFILES"] { next }
+      { path_new[path] = $1 + $2 }
+      !(path in moved) { new_lines += $1 + $2 }
+      END {
+        for (i = 1; i <= files; i++) {
+          p = pr_path[i]
+          if (p == "" || !(p in moved)) continue
+          new_lines += pr_lines[p]
+          if (pr_lines[p] > path_new[p] + 0) raised = raised (raised == "" ? "" : " ") p
+        }
+        printf "%d\t%s\n", new_lines, raised
+      }' <<<"$new_numstat")
+    new=${counted%%$'\t'*}
+    raised=${counted#*$'\t'}
+    if [[ -n $raised ]]; then
+      echo "PR #$pr: main has changed $raised since the PR's head last merged it, so its lines count as new;" \
+        "merge origin/main in again to leave out main's own lines" >&2
+    fi
     if ((new > size)); then new=$size; fi
     note="$new new changed lines without lockfiles, $((size - new)) left out as already on main"
     size=$new
