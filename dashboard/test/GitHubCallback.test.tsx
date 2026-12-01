@@ -430,8 +430,8 @@ describe("WriteAppCallbackPage (#224, story 5)", () => {
 
 // #603: right after a Team switch Clerk can still hand out a token for the Team just left, and the server takes the
 // Team from the token. Each callback sends GitHub's code only once /api/me names the person's Team, and with the token
-// that answer was asked with. Both callbacks send through one finishSignIn, so the read app's stands for both; that
-// nothing is sent while /api/me names another Team is members.test.ts's (writeInTeam).
+// that answer was asked with. Both callbacks send through one finishSignIn, so the read app's stands for both; the
+// Team check's retries are members.test.ts's (confirmTeam, through writeInTeam).
 describe("each callback confirms the person's Team before it sends (#603)", () => {
   const authorizations = (calls: ReturnType<typeof callsTo>) =>
     calls.map(([, init]) => new Headers(init?.headers).get("Authorization"));
@@ -467,4 +467,26 @@ describe("each callback confirms the person's Team before it sends (#603)", () =
     expect(backToSetup()).toHaveAttribute("href", "/setup");
     expect(links()).toEqual([]);
   });
+
+  // #669: GitHub's code was never sent, but the kept attempt is used up, so only a new sign-in from Setup can finish.
+  // The Team check gives up after its retries (about 750 ms), past findBy's 1 s default only on a slow runner.
+  it.each([
+    ["write", "granted", renderWriteCallback, keepWrite],
+    ["read", "linked", (search: string, routes: Routes) => renderCallback(search, routes), keep],
+  ] as const)(
+    "the %s callback, while /api/me names another Team, says nothing was %s and to connect again",
+    async (_app, done, render, kept) => {
+      kept();
+      render("?code=the-code&state=the-state", { me: inTeam("org_left") });
+
+      const alert = await screen.findByRole("alert", {}, { timeout: 3000 });
+      expect(alert).toHaveTextContent(
+        `Warden couldn't confirm your Team, so nothing was ${done}. Connect again from Setup.`,
+      );
+      expect(alert).not.toHaveTextContent(/may/);
+      expect(backToSetup()).toHaveAttribute("href", "/setup");
+      expect(grants()).toEqual([]);
+      expect(links()).toEqual([]);
+    },
+  );
 });

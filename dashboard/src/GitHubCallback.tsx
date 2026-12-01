@@ -18,7 +18,7 @@ import {
   type LinkResult,
   type WardenApp,
 } from "./github-setup.ts";
-import { teamCheckWords, writeInTeam, type TeamCheckRefused } from "./products.ts";
+import { confirmTeam, teamCheckWords, type TeamCheckRefused } from "./products.ts";
 
 /** What Warden answers the code a callback sends. */
 type CallbackAnswer = LinkResult | GrantResult;
@@ -27,6 +27,11 @@ type Outcome =
   | CallbackAnswer
   /** The Team check before the send didn't confirm the Team: nothing was sent. */
   | TeamCheckRefused
+  /**
+   * The Team check got no answer, or /api/me kept naming another Team: nothing was sent, but the kept attempt is used
+   * up, so only a new sign-in from Setup can finish (#669).
+   */
+  | { kind: "team-check-not-answering" }
   /** No kept attempt, no code or state, or a state that isn't the attempt's: nothing is sent. */
   | { kind: "not-started-here" }
   /** GitHub's `error=access_denied`: the person cancelled on GitHub. */
@@ -41,6 +46,8 @@ type Callback = {
   /** What a refusal says wasn't done: "linked" or "granted". */
   done: string;
   notAnswering: string;
+  /** The Team check before the send got no answer, so nothing was sent. */
+  teamCheckNotAnswering: string;
   /** A sign-in that didn't start here: no kept attempt of this app's, no code or state, or another state. */
   notStartedHere: string;
   send: (getToken: PageProps["getToken"], body: LinkInstallationBody) => Promise<CallbackAnswer>;
@@ -51,6 +58,8 @@ const READ_CALLBACK: Callback = {
   waiting: "Linking the installation…",
   done: "linked",
   notAnswering: "Warden didn't answer; the link may not have been made.",
+  teamCheckNotAnswering:
+    "Warden couldn't confirm your Team, so nothing was linked. Connect again from Setup.",
   notStartedHere: "This GitHub sign-in didn't start here. Connect again from Setup.",
   send: linkInstallation,
 };
@@ -60,6 +69,8 @@ const WRITE_CALLBACK: Callback = {
   waiting: "Granting write access…",
   done: "granted",
   notAnswering: "Warden didn't answer; write access may not have been granted.",
+  teamCheckNotAnswering:
+    "Warden couldn't confirm your Team, so nothing was granted. Connect again from Setup.",
   notStartedHere: "This GitHub sign-in didn't start here. Grant write access again from Setup.",
   send: grantWriteAccess,
 };
@@ -93,13 +104,17 @@ async function finishSignIn(props: PageProps, callback: Callback): Promise<Outco
     return { kind: "not-started-here" };
   }
   // Sent only once /api/me names the person's Team, with the token that answer was asked with (#603).
-  const answer = await writeInTeam(props.getToken, props.me.team, (confirmed) =>
-    callback.send(confirmed, {
-      installation_id: attempt.installationId,
-      code,
-      code_verifier: attempt.verifier,
-    }),
-  );
+  const inTeam = await confirmTeam(props.getToken, props.me.team);
+  if (inTeam.kind === "not-answering") return { kind: "team-check-not-answering" };
+  const answer =
+    inTeam.kind === "confirmed"
+      ? await callback.send(inTeam.getToken, {
+          installation_id: attempt.installationId,
+          code,
+          code_verifier: attempt.verifier,
+        })
+      : inTeam;
+  // An ended session, at the Team check or at the send, never got the code to Warden.
   if (answer.kind === "session-ended") {
     putBackAttempt(attempt, app);
     history.replaceState(null, "", `${app.callbackPath}${search}`);
@@ -184,6 +199,8 @@ function Said({ outcome, callback }: { outcome: Outcome | "waiting"; callback: C
     // No Retry: GitHub's code is spent, so a retry can't succeed, and the call may already have been made.
     case "not-answering":
       return <Alert words={callback.notAnswering} />;
+    case "team-check-not-answering":
+      return <Alert words={callback.teamCheckNotAnswering} />;
     case "not-started-here":
       return <Alert words={callback.notStartedHere} />;
     case "cancelled":

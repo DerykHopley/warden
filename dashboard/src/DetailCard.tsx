@@ -120,6 +120,8 @@ const REFUSED = {
   proposalChanged:
     "This Proposal was decided already, or its Finding changed. The list is refreshed.",
   notAnswering: "Warden's server isn't answering. Your reason is kept: try again.",
+  /** Approve has no form, so there's no reason to keep (#669). */
+  approveNotAnswering: "Warden's server isn't answering: try again.",
   untilPassed: "Reopens on must be a later day. Pick tomorrow or later.",
 };
 
@@ -346,7 +348,7 @@ export function DetailCard(props: {
         props.onFindingChanged();
         break;
       case "not-answering":
-        text = REFUSED.notAnswering;
+        text = action.kind === "approve" ? REFUSED.approveNotAnswering : REFUSED.notAnswering;
         break;
       case "too-many-attempts":
         text = tryAgainIn(result.retryAfter);
