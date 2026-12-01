@@ -25,6 +25,9 @@ const optional = z
   .optional()
   .transform((value) => (value === "" ? undefined : value));
 
+/** A Clerk user id, as a session token's `sub` holds it. */
+const CLERK_USER_ID = /^user_[A-Za-z0-9_]+$/;
+
 const Env = z.object({
   CLERK_SECRET_KEY: required,
   CLERK_JWT_KEY: optional,
@@ -62,6 +65,19 @@ const Env = z.object({
       message: "isn't 64 hex digits",
     })
     .transform((value) => (value === undefined ? undefined : Buffer.from(value, "hex"))),
+  /**
+   * Who may create a new Team (#723): Clerk user ids, comma-separated. Unset or empty, nobody may: the list fails
+   * closed, so invite-only doesn't rest on the Clerk Dashboard's sign-up setting alone.
+   */
+  WARDEN_TEAM_CREATORS: optional.transform((value, ctx) => {
+    if (value === undefined) return [];
+    const ids = value.split(",").map((id) => id.trim());
+    if (!ids.every((id) => CLERK_USER_ID.test(id))) {
+      ctx.addIssue({ code: "custom", message: "holds something that isn't a Clerk user id" });
+      return z.NEVER;
+    }
+    return ids;
+  }),
 });
 
 /** The App's private key as GitHub downloads it (PKCS#1 PEM): it signs the App's JWTs, so it must be RSA. */
@@ -148,6 +164,8 @@ export type Config = {
   pseudonymKey: Buffer | undefined;
   /** WARDEN_JUDGE_LOCALHOST: an Admin may name a local Judge model on localhost (local development only). */
   judgeLocalhost: boolean;
+  /** WARDEN_TEAM_CREATORS: the Clerk user ids who may create a new Team; empty, nobody may. */
+  teamCreators: string[];
 };
 
 /**
@@ -210,6 +228,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     githubWrite: githubWrite.settings,
     pseudonymKey: data.WARDEN_PSEUDONYM_KEY,
     judgeLocalhost,
+    teamCreators: data.WARDEN_TEAM_CREATORS,
   };
 }
 

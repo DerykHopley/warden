@@ -1,6 +1,6 @@
 // A page's call to Warden's server, kept as React state, and the notice for the answers every call shares.
 import { useCallback, useEffect, useState } from "react";
-import { CHOOSE_A_TEAM, TEAM_NOT_OPENED, tryAgainIn } from "./api.ts";
+import { CHOOSE_A_TEAM, INVITE_ONLY, TEAM_NOT_OPENED, tryAgainIn } from "./api.ts";
 
 export type WardenCall<T> = {
   result: T | "loading";
@@ -88,8 +88,8 @@ export function CallRefused(props: {
   return null;
 }
 
-/** What a Team's call shows when the session has no Team (403) or the Team's Admin hasn't opened Warden (409); else
- * nothing. */
+/** What a Team's call shows when the session has no Team (403), the Team's Admin hasn't opened Warden (409), or Warden
+ * won't create their Team as they aren't on its Team creators list (`/api/me`'s 409, #723); else nothing. */
 export function TeamRefused(props: { result: { kind: string } }) {
   if (props.result.kind === "no-team") {
     return (
@@ -102,6 +102,13 @@ export function TeamRefused(props: { result: { kind: string } }) {
     return (
       <p className="notice" role="alert">
         {TEAM_NOT_OPENED}
+      </p>
+    );
+  }
+  if (props.result.kind === "not-a-team-creator") {
+    return (
+      <p className="notice" role="alert">
+        {INVITE_ONLY}
       </p>
     );
   }

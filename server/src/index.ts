@@ -130,6 +130,8 @@ const appDeps: AppDeps = {
   logger,
   verifySessionToken: createClerkVerifier(config.clerk),
   members,
+  // Only these Clerk user ids may create a new Team; with none set, nobody may (#723).
+  isTeamCreator: (userId) => config.teamCreators.includes(userId),
   findings,
   scans,
   // The Job's own list, so a start names the Rules the Job will run; the server reads no repo, so no RepoReader.
