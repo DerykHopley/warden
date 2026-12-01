@@ -241,8 +241,11 @@ with_secret_reads_logged() {
 }
 
 # The one GitHub repository that may deploy, from WARDEN_GITHUB_REPO and WARDEN_GITHUB_REPO_ID: both required, with
-# no default, so a fork can't set up a project that trusts another repository by mistake.
+# no default, so a fork can't set up a project that trusts another repository by mistake. The checks run in the C
+# locale whatever the caller's, so their ranges hold ASCII only: under en_US.UTF-8, bash's [A-Za-z] also matches é and
+# its [0-9] matches ١ (#765).
 github_repository() {
+  local LC_ALL=C
   if [[ -z "${WARDEN_GITHUB_REPO:-}" || -z "${WARDEN_GITHUB_REPO_ID:-}" ]]; then
     echo "gcp-setup: set WARDEN_GITHUB_REPO (<owner>/<repo>) and WARDEN_GITHUB_REPO_ID" \
       "(gh api repos/<owner>/<repo> --jq .id): the GitHub repository that may deploy" >&2
