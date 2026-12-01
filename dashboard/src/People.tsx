@@ -162,9 +162,17 @@ function sayShared(
 }
 
 export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProps) {
-  const clerkUsers = useClerkUsers();
+  const { byId: clerkUsers, readAgain: readNamesAgain } = useClerkUsers();
   const listMembers = useCallback(() => fetchMembersInTeam(getToken, me.team), [getToken, me.team]);
-  const list = useWardenCall<MembersResult>(listMembers, onSessionEnded);
+  const membersCall = useWardenCall<MembersResult>(listMembers, onSessionEnded);
+  // Each read of the people again reads their names from Clerk again too, so someone who joined since shows by name.
+  const list = {
+    ...membersCall,
+    refresh: () => {
+      readNamesAgain();
+      membersCall.refresh();
+    },
+  };
   const [kept, setKept] = useState<MembersAnswer | null>(null);
   const [rows, setRows] = useState<Record<string, RowState>>({});
   const [notice, setNotice] = useState<string | null>(null);

@@ -203,6 +203,43 @@ describe("PeoplePage", () => {
     expect(within(notOpened).queryByRole("combobox")).not.toBeInTheDocument();
   });
 
+  describe("in a Clerk Organization past one page of memberships (#648)", () => {
+    // 150 people, two of Clerk's pages: user_150 is on the second.
+    beforeEach(() => {
+      clerk.memberships = Array.from({ length: 150 }, (_, i) => ({
+        publicUserData: {
+          userId: `user_${i + 1}`,
+          firstName: "Person",
+          lastName: String(i + 1),
+          identifier: `person${i + 1}@example.com`,
+        },
+      }));
+    });
+    const withUser150 = () => json(200, { ...members(), notOpened: [{ userId: "user_150" }] });
+
+    it("names a person on Clerk's second page", async () => {
+      renderPeople("admin", { members: withUser150 });
+      const notOpened = await screen.findByRole("list", { name: "Hasn't opened Warden yet" });
+
+      expect(await within(notOpened).findByText("Person 150")).toBeInTheDocument();
+      expect(row("Person 1").getByRole("combobox")).toBeInTheDocument();
+      expect(clerk.membershipPagesAsked).toEqual([1, 2]);
+    });
+
+    it("when the second page fails, keeps the first page's names and shows the rest by user id", async () => {
+      clerk.failingMembershipPages = new Set([2]);
+      renderPeople("admin", { members: withUser150 });
+      const notOpened = await screen.findByRole("list", { name: "Hasn't opened Warden yet" });
+      await vi.waitFor(() => expect(clerk.membershipPagesAsked).toEqual([1, 2]));
+
+      expect(within(notOpened).getByText("user_150").tagName).toBe("CODE");
+      expect(row("Person 1").getByRole("combobox")).toBeInTheDocument();
+      expect(row("Person 2").getByRole("combobox")).toBeInTheDocument();
+      // A failed page isn't asked for again until the people are read again.
+      expect(clerk.membershipPagesAsked).toEqual([1, 2]);
+    });
+  });
+
   it("shows no not-opened list when everyone in the Clerk Organization has opened Warden (#634)", async () => {
     renderPeople("admin", { members: () => json(200, { ...members(), notOpened: [] }) });
     await screen.findByRole("table", { name: "The Team's people" });
@@ -742,6 +779,32 @@ describe("The invitation form", () => {
     const notOpened = await screen.findByRole("list", { name: "Hasn't opened Warden yet" });
     expect(within(notOpened).getByText("user_4")).toBeInTheDocument();
     expect(callsTo("/api/team/members")).toHaveLength(2);
+  });
+
+  it("on a 409 for an address already in the Team, reads Clerk's names again too, so someone who joined since shows by name (#648)", async () => {
+    const answers = [
+      () => json(200, members()),
+      () => json(200, { ...members(), notOpened: [{ userId: "user_4" }] }),
+    ];
+    const { email, send } = await openInvitationForm({
+      members: () => answers.shift()!(),
+      invite: ALREADY_MEMBER,
+    });
+    await screen.findByRole("table", { name: "The Team's people" });
+    // Lin joins the Clerk Organization after the page read its names.
+    clerk.memberships.push({
+      publicUserData: {
+        userId: "user_4",
+        firstName: "Lin",
+        lastName: "Chen",
+        identifier: "lin@example.com",
+      },
+    });
+    await userEvent.type(email, EMAIL);
+    await userEvent.click(send);
+
+    const notOpened = await screen.findByRole("list", { name: "Hasn't opened Warden yet" });
+    expect(await within(notOpened).findByText("Lin Chen")).toBeInTheDocument();
   });
 
   it("on a 409 for an address already in the Team whose people read again gets no answer, keeps the table and the refusal, and Retry reads them again with the table still shown (#647)", async () => {
