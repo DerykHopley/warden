@@ -233,6 +233,43 @@ button[aria-busy="true"],
   opacity: 0.75;
 }
 
+/* Focused, a waiting or busy control fades its colours instead of itself (#736): opacity fades the outline with the
+   element, which would take the focus ring under 3:1. The fill and border mix toward transparent by the same amount,
+   so the page shows through them as it does through opacity. The text mixes toward the page background instead:
+   see-through text would show the fill under it too, and read fainter than it does unfocused. */
+button[aria-disabled="true"]:focus-visible,
+button[aria-busy="true"]:focus-visible,
+.role-picker[aria-disabled="true"]:focus-visible,
+.role-picker[aria-busy="true"]:focus-visible {
+  opacity: 1;
+}
+
+button.primary[aria-disabled="true"]:focus-visible {
+  color: color-mix(in srgb, var(--accent-fg) 50%, var(--bg));
+  background: color-mix(in srgb, var(--accent) 50%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 50%, transparent);
+}
+
+button.secondary[aria-disabled="true"]:focus-visible,
+.role-picker[aria-disabled="true"]:focus-visible {
+  color: color-mix(in srgb, var(--fg) 50%, var(--bg));
+  background: color-mix(in srgb, var(--surface) 50%, transparent);
+  border-color: color-mix(in srgb, var(--line) 50%, transparent);
+}
+
+button.primary[aria-busy="true"]:focus-visible {
+  color: color-mix(in srgb, var(--accent-fg) 75%, var(--bg));
+  background: color-mix(in srgb, var(--accent) 75%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 75%, transparent);
+}
+
+button.secondary[aria-busy="true"]:focus-visible,
+.role-picker[aria-busy="true"]:focus-visible {
+  color: color-mix(in srgb, var(--fg) 75%, var(--bg));
+  background: color-mix(in srgb, var(--surface) 75%, transparent);
+  border-color: color-mix(in srgb, var(--line) 75%, transparent);
+}
+
 /* The app header: Warden, the Team and Role, the page links, the Organization switcher, the person and Sign out. Its
    content lines up with the page's 1480px column and wraps onto a second line on a phone. */
 .app-header {
