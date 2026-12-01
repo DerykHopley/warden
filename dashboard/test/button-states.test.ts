@@ -103,4 +103,24 @@ describe("a focused waiting or busy control's focus ring", () => {
       focused(tag, { class: kind, "aria-disabled": "true", "aria-busy": "true" }),
     ).toMatchObject({ opacity: "1", outline: "3px solid", cursor: "progress" });
   });
+
+  // A button with no variant class has no colour fade of its own, so it would lose its disabled look at full opacity
+  // (#754). A veil of the page background over it fades it instead, by the amount its opacity would.
+  it.each([
+    ["waits (aria-disabled)", { "aria-disabled": "true" }, "not-allowed", "0.5"],
+    ["is busy (aria-busy)", { "aria-disabled": "true", "aria-busy": "true" }, "progress", "0.25"],
+  ])(
+    "keeps a focused button with no variant class that %s faded, with its ring unfaded",
+    (_, attributes, cursor, veil) => {
+      expect(focused("button", attributes)).toMatchObject({
+        opacity: "1",
+        outline: "3px solid",
+        cursor,
+      });
+      const after = getComputedStyle(document.activeElement!, "::after");
+      expect(after.content).toBe('""');
+      expect(after.position).toBe("absolute");
+      expect(after.backgroundColor).toMatch(new RegExp(` / ${veil}\\)$`));
+    },
+  );
 });
