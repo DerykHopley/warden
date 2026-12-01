@@ -1456,53 +1456,11 @@ describe("a Lead's Approve and Reject", () => {
 
 // #603: right after a Team switch Clerk can still hand out a token for the Team just left, and the server takes the
 // Team from the token. Each of the card's writes waits until /api/me names the Finding's Team, and goes with the token
-// that answer was asked with; how the Team check itself asks is products.test.ts's.
+// that answer was asked with. Every write goes through the card's one send, so a decision stands for them all; that
+// nothing is sent while /api/me names another Team is members.test.ts's (writeInTeam).
 describe("the card's writes confirm the Finding's Team first (#603)", () => {
-  const fresh = proposal({ id: "p-fresh" });
   const authorizations = (path: string) =>
     callsTo(path).map(([, init]) => new Headers(init?.headers).get("Authorization"));
-  /** The Team check gives up after a few tries a quarter-second apart: longer than findBy's own wait. */
-  const checkGivesUp = { timeout: 3000 };
-
-  /** Each of the card's writes, sent from its button with what its form needs. */
-  const writes: [string, Role, ProposalsResult, (card: Card) => Promise<void>][] = [
-    [
-      "a Lead's decision",
-      "lead",
-      listed([]),
-      async (card) => {
-        const form = await openForm(card, "Mark False positive");
-        await fill(form);
-        await userEvent.click(form.getByRole("button", { name: "Mark False positive" }));
-      },
-    ],
-    [
-      "a Member's Proposal",
-      "member",
-      listed([]),
-      async (card) => {
-        const form = await openForm(card, "Propose False positive");
-        await fill(form);
-        await userEvent.click(form.getByRole("button", { name: "Propose" }));
-      },
-    ],
-    [
-      "a Lead's Approve",
-      "lead",
-      listed([fresh]),
-      (card) => userEvent.click(card.getByRole("button", { name: "Approve" })),
-    ],
-    [
-      "a Lead's Reject",
-      "lead",
-      listed([fresh]),
-      async (card) => {
-        const form = await openForm(card, "Reject");
-        await fill(form);
-        await userEvent.click(form.getByRole("button", { name: "Reject" }));
-      },
-    ],
-  ];
 
   it("a decision goes once /api/me names the Finding's Team, with the token that answer was asked with", async () => {
     // What /api/me names next, one answer each; the Finding's Team once they run out.
@@ -1526,29 +1484,11 @@ describe("the card's writes confirm the Finding's Team first (#603)", () => {
     await fill(form);
     await userEvent.click(form.getByRole("button", { name: "Mark False positive" }));
 
-    await card.findByRole("status", {}, checkGivesUp);
+    await card.findByRole("status");
     const asked = authorizations("/api/me").slice(before);
     expect(asked).toHaveLength(2);
     expect(authorizations(`/api/findings/${ID}/false-positive`)).toEqual([asked[1]]);
   });
-
-  it.each(writes)(
-    "%s sends nothing while /api/me names another Team, and says the server isn't answering",
-    async (_write, role, proposals, send) => {
-      serve({
-        me: inTeam("org_left"),
-        findingAction: () => json(200, OPEN),
-        proposalAction: () => json(200, answeredProposal()),
-      });
-      const { card } = show(OPEN, proposals, { role });
-      await send(card);
-
-      expect(await card.findByRole("alert", {}, checkGivesUp)).toHaveTextContent(
-        "Warden's server isn't answering. Your reason is kept: try again.",
-      );
-      expect(changesSent()).toEqual([]);
-    },
-  );
 
   it.each<[string, () => Response, string]>([
     [

@@ -5,7 +5,6 @@
 // same steps with its own kept attempt, granting write access instead of linking.
 import type { LinkInstallationBody } from "@warden/contracts";
 import { useEffect, useState } from "react";
-import { TEAM_NOT_OPENED } from "./api.ts";
 import type { PageProps } from "./App.tsx";
 import {
   grantWriteAccess,
@@ -19,7 +18,7 @@ import {
   type LinkResult,
   type WardenApp,
 } from "./github-setup.ts";
-import { writeInTeam, type TeamCheckRefused } from "./products.ts";
+import { teamCheckWords, writeInTeam, type TeamCheckRefused } from "./products.ts";
 
 /** What Warden answers the code a callback sends. */
 type CallbackAnswer = LinkResult | GrantResult;
@@ -181,7 +180,7 @@ function Said({ outcome, callback }: { outcome: Outcome | "waiting"; callback: C
     case "too-many-sign-ins":
       return <Alert words={tooManyTries(outcome.retryAfter)} />;
     case "team-not-opened":
-      return <Alert words={TEAM_NOT_OPENED} />;
+      return <Alert words={teamCheckWords(outcome)} />;
     // No Retry: GitHub's code is spent, so a retry can't succeed, and the call may already have been made.
     case "not-answering":
       return <Alert words={callback.notAnswering} />;

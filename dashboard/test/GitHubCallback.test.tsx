@@ -292,15 +292,11 @@ const granted = (status: 200 | 201) => () =>
   });
 
 /** Opens the write app's callback at `search` (null: the address as it is), over the fake API. */
-function renderWriteCallback(
-  search: string | null,
-  routes: Routes = {},
-  { getToken = sessionToken }: Rendered = {},
-) {
+function renderWriteCallback(search: string | null, routes: Routes = {}) {
   if (search !== null) window.history.replaceState(null, "", `${WRITE_CALLBACK}${search}`);
   serve({ me: inTeam(), grantWrite: granted(201), ...routes });
   const props = {
-    getToken: vi.fn(getToken),
+    getToken: vi.fn(async () => "session-token" as string | null),
     me: {
       userId: "user_1",
       team: TEAM,
@@ -434,62 +430,27 @@ describe("WriteAppCallbackPage (#224, story 5)", () => {
 
 // #603: right after a Team switch Clerk can still hand out a token for the Team just left, and the server takes the
 // Team from the token. Each callback sends GitHub's code only once /api/me names the person's Team, and with the token
-// that answer was asked with; how the Team check itself asks is products.test.ts's.
+// that answer was asked with. Both callbacks send through one finishSignIn, so the read app's stands for both; that
+// nothing is sent while /api/me names another Team is members.test.ts's (writeInTeam).
 describe("each callback confirms the person's Team before it sends (#603)", () => {
   const authorizations = (calls: ReturnType<typeof callsTo>) =>
     calls.map(([, init]) => new Headers(init?.headers).get("Authorization"));
-  /** The Team check gives up after a few tries a quarter-second apart: longer than findBy's own wait. */
-  const checkGivesUp = { timeout: 3000 };
 
-  const pages = [
-    {
-      name: "the read app's callback",
-      keepAttempt: keep,
-      open: renderCallback,
-      sends: links,
-      done: "Linked installation 42: 2 repos.",
-      notAnswering: "Warden didn't answer; the link may not have been made.",
-    },
-    {
-      name: "the write app's callback",
-      keepAttempt: keepWrite,
-      open: renderWriteCallback,
-      sends: grants,
-      done: GRANTED,
-      notAnswering: "Warden didn't answer; write access may not have been granted.",
-    },
-  ];
+  it("sends GitHub's code once /api/me names the Team, with the token that answer was asked with", async () => {
+    keep();
+    let asked = 0;
+    let tokens = 0;
+    renderCallback(
+      "?code=the-code&state=the-state",
+      { me: () => (++asked === 1 ? inTeam("org_left")() : inTeam()()) },
+      { getToken: async () => `token-${++tokens}` },
+    );
 
-  it.each(pages)(
-    "$name sends GitHub's code once /api/me names the Team, with the token that answer was asked with",
-    async ({ keepAttempt, open, sends, done }) => {
-      keepAttempt();
-      let asked = 0;
-      let tokens = 0;
-      open(
-        "?code=the-code&state=the-state",
-        { me: () => (++asked === 1 ? inTeam("org_left")() : inTeam()()) },
-        { getToken: async () => `token-${++tokens}` },
-      );
-
-      expect(await screen.findByText(done, {}, checkGivesUp)).toBeInTheDocument();
-      const meAsked = authorizations(callsTo("/api/me"));
-      expect(meAsked).toHaveLength(2);
-      expect(authorizations(sends())).toEqual([meAsked[1]]);
-    },
-  );
-
-  it.each(pages)(
-    "$name sends nothing while /api/me names another Team, and says Warden didn't answer",
-    async ({ keepAttempt, open, sends, notAnswering }) => {
-      keepAttempt();
-      open("?code=the-code&state=the-state", { me: inTeam("org_left") });
-
-      expect(await screen.findByText(notAnswering, {}, checkGivesUp)).toBeInTheDocument();
-      expect(backToSetup()).toHaveAttribute("href", "/setup");
-      expect(sends()).toEqual([]);
-    },
-  );
+    expect(await screen.findByText("Linked installation 42: 2 repos.")).toBeInTheDocument();
+    const meAsked = authorizations(callsTo("/api/me"));
+    expect(meAsked).toHaveLength(2);
+    expect(authorizations(links())).toEqual([meAsked[1]]);
+  });
 
   it.each<[string, () => Response, string]>([
     [

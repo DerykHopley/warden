@@ -19,7 +19,7 @@ import {
   type FormEvent,
   type ReactNode,
 } from "react";
-import { sentence, TEAM_NOT_OPENED, tryAgainIn, type GetToken } from "./api.ts";
+import { sentence, tryAgainIn, type GetToken } from "./api.ts";
 import { AssetRef } from "./AssetRef.tsx";
 import { dayAndTimeWords, dayWords } from "./date-words.ts";
 import { DecisionForm, focusInCard, OpenerButton, type FocusTarget } from "./decision-form.tsx";
@@ -49,7 +49,7 @@ import { shortId } from "./findings.ts";
 import { FixPrSection } from "./FixPrSection.tsx";
 import { PatchSection } from "./PatchSection.tsx";
 import { personName, type ClerkUser } from "./person-name.ts";
-import { writeInTeam, type TeamCheckRefused } from "./products.ts";
+import { teamCheckWords, writeInTeam, type TeamCheckRefused } from "./products.ts";
 import type { ProposalsResult } from "./proposals.ts";
 import { SessionSection } from "./SessionSection.tsx";
 import { SeverityPill } from "./SeverityPill.tsx";
@@ -343,11 +343,11 @@ export function DetailCard(props: {
         text = REFUSED.notAnswering;
         break;
       case "too-many-attempts":
-      case "too-many-sign-ins":
         text = tryAgainIn(result.retryAfter);
         break;
+      case "too-many-sign-ins":
       case "team-not-opened":
-        text = TEAM_NOT_OPENED;
+        text = teamCheckWords(result);
         break;
     }
     setLine({ kind: "refused", text, at: keyOf(action) });
