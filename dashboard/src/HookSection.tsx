@@ -222,8 +222,6 @@ function HookSettings({
   const previousUntil = settings.previous_valid_until;
   // The confirm shows, and keeps Rotate disabled, only while an older token still works.
   const confirmOpen = confirming && previousUntil !== null;
-  // A rotation and a tier change each answer with a block: one at a time, so the block matches the picker. The running
-  // one is busy (`aria-disabled`, its second press stopped), the other disabled.
 
   /** The last copy's line, while what `what` copies is still the text it copied. */
   const copyLine = (what: CopyWhat, text: string) =>
@@ -267,6 +265,8 @@ function HookSettings({
         </div>
       )}
       <div className="hook-actions">
+        {/* A rotation and a tier change each answer with a block: one at a time, so the block matches the picker. The
+            running one is busy (`aria-disabled`, its second press stopped), the other disabled. */}
         <button
           ref={rotateButton}
           type="button"
