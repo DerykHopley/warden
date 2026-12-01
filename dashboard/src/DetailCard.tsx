@@ -132,6 +132,16 @@ const EMPTY_DRAFT: Draft = { reason: "", until: "", candidate: null };
 /** The card's one line: what was done (focused), or why a call was refused, at the action it answers. */
 type Line = { kind: "done"; text: string } | { kind: "refused"; text: string; at: string };
 
+/**
+ * A call that was done, still waiting on the refreshes it asked for: what the page showed as it answered. The Proposals
+ * always (every call asks for them again); the Finding too after a decision or an approve, which change it.
+ */
+type Settling = {
+  key: string;
+  proposals: ProposalsResult | "loading";
+  finding: Finding | null;
+};
+
 export function DetailCard(props: {
   finding: Finding;
   /** The Team's pending Proposals, or loading. Only the focused Finding's show. */
@@ -188,6 +198,7 @@ export function DetailCard(props: {
   const [form, setForm] = useState<Action | null>(null);
   const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT);
   const [running, setRunning] = useState<string | null>(null);
+  const [settling, setSettling] = useState<Settling | null>(null);
   const [line, setLine] = useState<Line | null>(null);
   /** Counts the forms that closed because their action went away; each moves focus once, in the effect below. */
   const [closedAway, setClosedAway] = useState(0);
@@ -210,6 +221,24 @@ export function DetailCard(props: {
     setForm(null);
     setClosedAway((n) => n + 1);
   }
+
+  // A done call's buttons stay busy until the refreshes it asked for land: until then they still show what the call
+  // changed (a decided Proposal, the Finding's old Status), and a second click would send it again (#687). Each answer
+  // is a new value from the page, a failed one too.
+  if (
+    settling !== null &&
+    settling.proposals !== props.proposals &&
+    (settling.finding === null || settling.finding !== finding)
+  ) {
+    setSettling(null);
+  }
+  /** The call whose control is busy: running, or done and waiting on its refreshes. */
+  const busy = running ?? settling?.key ?? null;
+  /** What the page shows now, for a call's answer to compare its refreshes with. */
+  const shownNow = useRef({ proposals: props.proposals, finding });
+  useLayoutEffect(() => {
+    shownNow.current = { proposals: props.proposals, finding };
+  });
 
   useEffect(() => {
     const target = focusNext.current;
@@ -280,16 +309,17 @@ export function DetailCard(props: {
   }
 
   /**
-   * One call at a time: its control is busy while it runs, and a second press sends nothing. It's sent only once
-   * /api/me names the Finding's Team, with the token that answer was asked with (`writeInTeam`): right after a Team
-   * switch Clerk can still hand out a token for the Team just left (#603).
+   * One call at a time: its control is busy while it runs, and, once it's done, until the refreshes it asks for land;
+   * a second press sends nothing. It's sent only once /api/me names the Finding's Team, with the token that answer was
+   * asked with (`writeInTeam`): right after a Team switch Clerk can still hand out a token for the Team just left
+   * (#603).
    */
   async function run<T>(
     action: Action,
     call: (confirmed: GetToken) => Promise<ActionResult<T>>,
     onDone: () => void,
   ) {
-    if (runningNow.current) return;
+    if (runningNow.current || settling !== null) return;
     const key = keyOf(action);
     runningNow.current = true;
     setRunning(key);
@@ -300,6 +330,12 @@ export function DetailCard(props: {
     if (result.kind === "done") {
       // Only its own form closes: another one the person opened stays, with what they typed.
       setForm((open) => (open !== null && keyOf(open) === key ? null : open));
+      const changesFinding = action.kind === "decide" || action.kind === "approve";
+      setSettling({
+        key,
+        proposals: shownNow.current.proposals,
+        finding: changesFinding ? shownNow.current.finding : null,
+      });
       onDone();
     } else {
       refused(result, action);
@@ -468,7 +504,7 @@ export function DetailCard(props: {
         draft={draft}
         onDraft={(change) => setDraft((old) => ({ ...old, ...change }))}
         ready={ready(action)}
-        busy={running === key}
+        busy={busy === key}
         refusal={line?.kind === "refused" && line.at === key ? line.text : null}
         onSubmit={submit}
         onCancel={cancel}
@@ -620,7 +656,7 @@ export function DetailCard(props: {
                 key={decision}
                 action={{ kind: "decide", decision }}
                 label={decisionLabel(decision, finding)}
-                waiting={running !== null}
+                waiting={busy !== null}
                 onOpen={open}
               />
             ))}
@@ -629,7 +665,7 @@ export function DetailCard(props: {
                 key={decision}
                 action={{ kind: "propose", decision }}
                 label={PROPOSE_LABELS[decision]}
-                waiting={running !== null}
+                waiting={busy !== null}
                 onOpen={open}
               />
             ))}
@@ -658,10 +694,11 @@ export function DetailCard(props: {
                       className="primary"
                       data-opener={`approve:${proposal.id}`}
                       // Busy is `aria-disabled`, not `disabled`, so focus stays on it (a browser drops it from a
-                      // disabled button to <body>, #585), and `run` sends nothing more; another call's wait disables.
-                      disabled={running !== null && running !== `approve:${proposal.id}`}
-                      aria-disabled={running === `approve:${proposal.id}` ? "true" : undefined}
-                      aria-busy={running === `approve:${proposal.id}` ? "true" : undefined}
+                      // disabled button to <body>, #585), and `run` sends nothing more, until the Proposals'
+                      // refresh lands (#687); another call's wait disables.
+                      disabled={busy !== null && busy !== `approve:${proposal.id}`}
+                      aria-disabled={busy === `approve:${proposal.id}` ? "true" : undefined}
+                      aria-busy={busy === `approve:${proposal.id}` ? "true" : undefined}
                       // As OpenerButton does (#640): a click with detail 2 or more is the rest of a double click
                       // whose first click approved already (#643).
                       onClick={(event) => {
@@ -674,7 +711,7 @@ export function DetailCard(props: {
                   <ActionOpener
                     action={{ kind: "reject", proposal: proposal.id }}
                     label="Reject"
-                    waiting={running !== null}
+                    waiting={busy !== null}
                     onOpen={open}
                   />
                 </div>

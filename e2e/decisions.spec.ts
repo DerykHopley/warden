@@ -258,7 +258,8 @@ test("a slow double click on Approve sends one approve, and its second click doe
     // at Approve where it is now: the pointer is on it, as in #643.
     await approve.click({ delay: 150 });
     await expect(c.getByRole("status")).toHaveText("Proposal approved.");
-    await expect(approve).toBeEnabled();
+    // Busy until the Proposals' refresh lands (#687), as `aria-disabled`: a click still reaches it.
+    await expect(approve).not.toHaveAttribute("disabled");
     await approve.hover();
     await page.mouse.down({ clickCount: 2 });
     await page.mouse.up({ clickCount: 2 });
@@ -276,6 +277,134 @@ test("a slow double click on Approve sends one approve, and its second click doe
     answerProposals();
     await linus.restore(target.id);
   }
+});
+
+/**
+ * Holds the page's GET of `path` (`/api/proposals`, `/api/findings`) from now until `release`: the refresh a card's call
+ * asks for answers late, as on a slow connection.
+ */
+async function holdRefresh(page: Page, path: string) {
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route(`**${path}`, async (route) => {
+    if (route.request().method() === "GET") await held;
+    await route.fallback();
+  });
+  return release;
+}
+
+/** The POSTs the page sends from now whose path ends in `ending` ("/approve", "/reject", "/false-positive"). */
+function postsEndingIn(page: Page, ending: string): string[] {
+  const sent: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST" && new URL(request.url()).pathname.endsWith(ending)) {
+      sent.push(request.url());
+    }
+  });
+  return sent;
+}
+
+test.describe("once a call is answered, until the refresh it asked for lands (#687)", () => {
+  // A second, separate click (not the rest of a double click, #643) in the gap. The buttons are busy then
+  // (`aria-disabled`, or disabled for another call's), so Playwright's click waits on them: `force` clicks where they
+  // are, as a person would.
+  for (const first of ["Approve", "Reject"] as const) {
+    test(`after ${first}, a second click on Approve or Reject sends nothing, and the done line stays`, async ({
+      page,
+      signIn,
+      baseURL,
+    }) => {
+      const linus = await apiAs(baseURL, LINUS);
+      const target = await linus.finding("@aws-sdk/client-cognito-identity");
+      const reason = `Asked so a second click after ${first} has a Proposal to land on`;
+      let release = () => {};
+      try {
+        await proposeAsMargaret(baseURL, target.id, reason);
+        await signIn(LINUS, BLUEBIRD);
+        await focus(page, target);
+        const c = card(page);
+        const item = c.getByRole("listitem").filter({ hasText: reason });
+        const approves = postsEndingIn(page, "/approve");
+        const rejects = postsEndingIn(page, "/reject");
+        release = await holdRefresh(page, "/api/proposals");
+
+        let done: string;
+        if (first === "Approve") {
+          await item.getByRole("button", { name: "Approve" }).click();
+          done = "Proposal approved.";
+        } else {
+          await item.getByRole("button", { name: "Reject" }).click();
+          const form = c.getByRole("form", { name: "Reject" });
+          await form.getByRole("textbox", { name: "Reason" }).fill("Not a test fixture after all");
+          await form.getByRole("button", { name: "Reject" }).click();
+          done = "Proposal rejected.";
+        }
+        await expect(c.getByRole("status")).toHaveText(done);
+        // The Proposal still shows: its refresh is held.
+        await expect(item).toHaveCount(1);
+        await item.getByRole("button", { name: "Approve" }).click({ force: true });
+        await item.getByRole("button", { name: "Reject" }).click({ force: true });
+        await expect(c.getByRole("form")).toHaveCount(0);
+        await expect(c.getByRole("status")).toHaveText(done);
+
+        release();
+        await expect(item).toHaveCount(0);
+        await expect(c.getByRole("status")).toHaveText(done);
+        await expect(c.getByRole("alert")).toHaveCount(0);
+        expect(approves).toHaveLength(first === "Approve" ? 1 : 0);
+        expect(rejects).toHaveLength(first === "Reject" ? 1 : 0);
+      } finally {
+        release();
+        await linus.restore(target.id);
+      }
+    });
+  }
+
+  test("after a decision, a second click on a decision button opens and sends nothing, and the done line stays", async ({
+    page,
+    signIn,
+    baseURL,
+  }) => {
+    const linus = await apiAs(baseURL, LINUS);
+    const target = await linus.finding("lodash 4.17.20");
+    let releaseFindings = () => {};
+    let releaseProposals = () => {};
+    try {
+      await signIn(LINUS, BLUEBIRD);
+      await focus(page, target);
+      const c = card(page);
+      const decided = postsEndingIn(page, "/false-positive");
+      releaseFindings = await holdRefresh(page, "/api/findings");
+      releaseProposals = await holdRefresh(page, "/api/proposals");
+
+      await c.getByRole("button", { name: "Mark False positive" }).click();
+      const form = c.getByRole("form", { name: "Mark False positive" });
+      await form
+        .getByRole("textbox", { name: "Reason" })
+        .fill("A fixture's lockfile, never shipped");
+      await form.getByRole("button", { name: "Mark False positive" }).click();
+      await expect(c.getByRole("status")).toHaveText("Marked a False positive.");
+      // The card still shows the Finding as it was, Open, with its decisions: the list's refresh is held.
+      await expect(c.locator(".detail-status")).toContainText("Open");
+      for (const decision of ["Mark False positive", "Accept"]) {
+        await c.getByRole("button", { name: decision }).click({ force: true });
+        await expect(c.getByRole("form")).toHaveCount(0);
+        await expect(c.getByRole("status")).toHaveText("Marked a False positive.");
+      }
+
+      releaseFindings();
+      releaseProposals();
+      await expect(c.locator(".detail-status")).toContainText("False positive");
+      await expect(c.getByRole("button", { name: "Reopen" })).toBeEnabled();
+      await expect(c.getByRole("status")).toHaveText("Marked a False positive.");
+      await expect(c.getByRole("alert")).toHaveCount(0);
+      expect(decided).toHaveLength(1);
+    } finally {
+      releaseFindings();
+      releaseProposals();
+      await linus.restore(target.id);
+    }
+  });
 });
 
 /** Presses Tab until `target` has focus, at most 80 times: the keyboard reaches it. */
