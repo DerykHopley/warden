@@ -2,6 +2,7 @@
 
 pub mod commands;
 pub mod config;
+pub mod device_api;
 pub mod lock;
 pub mod origin;
 pub mod paths;

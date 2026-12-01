@@ -10,6 +10,8 @@ publish = false
 [dependencies]
 clap = { version = "4.6", features = ["derive"] }
 libc = "0.2"
+# The generated Device API types (src/device_api.rs) check a string's pattern with it, as JSON Schema reads one.
+regress = "0.12"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1.54", features = ["rt", "macros", "signal"] }
@@ -17,6 +19,10 @@ url = "2"
 
 [dev-dependencies]
 tempfile = "3"
+# Generate the Device API's Rust types (src/device_api.rs) from the OpenAPI document: the drift test and
+# `cargo run --example device-api` only, so the release binary carries neither.
+schemars = "0.8"
+typify = { version = "0.10", default-features = false }
 
 # About 4.4 MiB instead of 10.5 for a static musl build (docs/research/guard-local.md, recommendation 2).
 [profile.release]

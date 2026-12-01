@@ -10,7 +10,8 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "json-schema": "node json-schema/write.ts"
+    "json-schema": "node json-schema/write.ts",
+    "openapi": "node openapi/write.ts"
   },
   "dependencies": {
     "zod": "^4.6.7"

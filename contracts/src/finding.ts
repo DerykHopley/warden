@@ -63,7 +63,7 @@ const escape = (codePoint: number) => `\\u${codePoint.toString(16).toUpperCase()
 export const NOT_BLANK = new RegExp(
   `[^${BLANK_CODE_POINTS.map((range) => range.map(escape).join("-")).join("")}]`,
 );
-const NOT_BLANK_MESSAGE = "holds at least one character that isn't whitespace";
+export const NOT_BLANK_MESSAGE = "holds at least one character that isn't whitespace";
 
 /** Free text a person reads, of at most `max` characters, never only whitespace. */
 export const Text = (max: number) => z.string().min(1).max(max).regex(NOT_BLANK, NOT_BLANK_MESSAGE);
