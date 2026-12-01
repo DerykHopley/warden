@@ -63,6 +63,10 @@ const ENTER_USER_NAME = `Enter your laptop user name. ${FIND_IT} below says wher
 const ONLY_USER_NAME =
   "Enter only your user name, the last part of your home folder: for example ada, not /home/ada.";
 
+/** The link step's 400 for shell text (#712): the hook sends what the shell fills in. The help opens under it. */
+const SHELL_PRINTS =
+  "Enter the name echo $USER prints, not a variable or ~: for example ada, not $USER.";
+
 const NOT_SET_UP = "Linking isn't set up here.";
 
 /** The page's one read: the first day and the person's link, or why they couldn't be read. */
@@ -352,6 +356,10 @@ function LinkStep(props: LinkStepProps & { link: PseudonymLinkBody | null }) {
         return;
       case "user-name-is-path":
         setLine(ONLY_USER_NAME);
+        setHelpOpen(true);
+        return;
+      case "user-name-is-shell":
+        setLine(SHELL_PRINTS);
         setHelpOpen(true);
         return;
       case "not-set-up":
