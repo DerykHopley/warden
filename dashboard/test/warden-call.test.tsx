@@ -1,0 +1,64 @@
+// `useLastAnswer`, the one place a page keeps the last good answer of a `useWardenCall` through a failed refresh (#698).
+// Its pages' own tests (Setup's repo list, People's members list) show it on screen; these pin the rule itself.
+import { act, renderHook } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+import { useLastAnswer, type WardenCall } from "../src/warden-call.tsx";
+
+type Answer = { kind: "items"; items: string[] } | { kind: "not-answering" };
+
+const ITEMS: Answer = { kind: "items", items: ["a"] };
+const REFUSED: Answer = { kind: "not-answering" };
+
+/** A call whose result the test sets, as `useWardenCall`'s would change. */
+function renderLastAnswer(first: Answer | "loading") {
+  let result = first;
+  const call: Pick<WardenCall<Answer>, "result" | "setResult"> = {
+    get result() {
+      return result;
+    },
+    setResult: (update) => {
+      result = update(result);
+    },
+  };
+  const hook = renderHook(() => useLastAnswer({ ...call }, "items"));
+  const answer = (next: Answer | "loading") => {
+    result = next;
+    hook.rerender();
+  };
+  return { hook, answer, read: () => result };
+}
+
+describe("useLastAnswer", () => {
+  it("is the call's answer of its kind, and nothing while the call loads", () => {
+    const { hook, answer } = renderLastAnswer("loading");
+    expect(hook.result.current.last).toBeNull();
+    answer(ITEMS);
+    expect(hook.result.current.last).toBe(ITEMS);
+  });
+
+  it("keeps the last answer of its kind through a refresh that's refused", () => {
+    const { hook, answer } = renderLastAnswer(ITEMS);
+    answer(REFUSED);
+    expect(hook.result.current.last).toBe(ITEMS);
+  });
+
+  it("drops the kept answer once the call loads again (a Retry from scratch, a new ask)", () => {
+    const { hook, answer } = renderLastAnswer(ITEMS);
+    answer("loading");
+    answer(REFUSED);
+    expect(hook.result.current.last).toBeNull();
+  });
+
+  it("gives a change made with its setResult to the kept answer too, so it shows under a refusal", () => {
+    const { hook, answer, read } = renderLastAnswer(ITEMS);
+    answer(REFUSED);
+    act(() =>
+      hook.result.current.setResult((old) =>
+        old !== "loading" && old.kind === "items" ? { ...old, items: ["b"] } : old,
+      ),
+    );
+    hook.rerender();
+    expect(read()).toBe(REFUSED);
+    expect(hook.result.current.last).toEqual({ kind: "items", items: ["b"] });
+  });
+});

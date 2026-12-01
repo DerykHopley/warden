@@ -55,7 +55,7 @@ import {
   watchCatalogues,
   type CataloguesResult,
 } from "./vouch.ts";
-import { CallRefused, TeamRefused, useWardenCall } from "./warden-call.tsx";
+import { CallRefused, TeamRefused, useLastAnswer, useWardenCall } from "./warden-call.tsx";
 
 /** How long after each answer the repo list is read again while a listed Scan is queued or running. */
 const READ_AGAIN_MS = 5_000;
@@ -554,8 +554,6 @@ function lastScanWords(scan: ScanBody | null): string {
 const isUnderWay = (repo: ListedRepoBody) =>
   repo.last_scan?.state === "queued" || repo.last_scan?.state === "running";
 
-type Listed = Extract<ReposResult, { kind: "repos" }>;
-
 /** The list with `scan` as the last Scan of each repo it names: what a 202 started, before the list is read again. */
 function withScan(list: ReposResult | "loading", scan: ScanBody): ReposResult | "loading" {
   if (list === "loading" || list.kind !== "repos") return list;
@@ -571,18 +569,17 @@ function withScan(list: ReposResult | "loading", scan: ScanBody): ReposResult | 
 function RepoList({ getToken, me, onSessionEnded, refreshMe, onAnswered }: SectionProps) {
   const ask = useCallback(() => fetchRepos(getToken), [getToken]);
   const list = useWardenCall<ReposResult>(ask, onSessionEnded);
-  const { refresh, setResult } = list;
+  const { refresh } = list;
+  // The last list read. While a Scan in it is under way, a read that fails keeps it on screen and the reading goes on.
+  const { last, setResult } = useLastAnswer(list, "repos");
+  const listed =
+    last !== null && (last === list.result || last.repos.some(isUnderWay)) ? last : null;
   const [starting, setStarting] = useState(false);
   // Set at the click itself, before React renders the busy button: one start per click. Busy, and waiting while a Scan
   // is under way, are `aria-disabled`, not `disabled`, so focus stays on Scan now (a browser drops it from a disabled
   // button to <body>, #695).
   const startRuns = useRef(false);
   const [refusal, setRefusal] = useState<string | null>(null);
-  const answered = list.result !== "loading" && list.result.kind === "repos" ? list.result : null;
-  // The last list read. While a Scan in it is under way, a read that fails keeps it on screen and the reading goes on.
-  const [lastListed, setLastListed] = useState<Listed | null>(null);
-  if (answered !== null && answered !== lastListed) setLastListed(answered);
-  const listed = answered ?? (lastListed?.repos.some(isUnderWay) ? lastListed : null);
   const underWay = listed?.repos.some(isUnderWay) ?? false;
 
   // While a listed Scan is queued or running, the list is read again READ_AGAIN_MS after each answer, keeping it on

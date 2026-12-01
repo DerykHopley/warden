@@ -29,7 +29,13 @@ import {
 } from "./members.ts";
 import { personName, useClerkUsers, type ClerkUser } from "./person-name.ts";
 import { ROLE_WORDS } from "./roles.ts";
-import { CallRefused, TeamRefused, useRetryFocus, useWardenCall } from "./warden-call.tsx";
+import {
+  CallRefused,
+  TeamRefused,
+  useLastAnswer,
+  useRetryFocus,
+  useWardenCall,
+} from "./warden-call.tsx";
 
 /** One row's change in flight (the Role chosen) or the message its last change left. */
 type RowState = { pending?: Role; message?: string };
@@ -186,7 +192,9 @@ function usePeopleWithNames(
 
 export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProps) {
   const { clerkUsers, listMembers, list } = usePeopleWithNames(getToken, me.team, onSessionEnded);
-  const [kept, setKept] = useState<MembersAnswer | null>(null);
+  // The people on screen: the last list read, kept when a read again after a write is refused, so the table stays
+  // under the refusal (#647). A read from scratch (the first, a new Team's, or Retry with no list) shows loading.
+  const people = useLastAnswer(list, "members");
   const [rows, setRows] = useState<Record<string, RowState>>({});
   const [notice, setNotice] = useState<string | null>(null);
   // Only an Admin's page asks who has linked a laptop (story 9); the read runs again when the Role changes.
@@ -290,11 +298,10 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
               m.userId === userId ? { ...m, ...result.member } : m,
             ),
           });
-          list.setResult((old) =>
+          // After a refused read again the table shows the kept list, which takes the change too (#647).
+          people.setResult((old) =>
             old !== "loading" && old.kind === "members" ? withChange(old) : old,
           );
-          // After a refused read again the table shows the kept list, so it takes the change too (#647).
-          setKept((old) => old && withChange(old));
         }
         // A person marked left is the Team's kept Admin, whom the server drops once someone else is Admin: ask again.
         if (members?.some((m) => m.left)) list.refresh();
@@ -315,11 +322,7 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
     }
   }
 
-  // The people on screen: the last list read, kept when a read again after a write is refused, so the table stays
-  // under the refusal (#647). A read from scratch (the first, a new Team's, or Retry with no list) shows loading.
-  const shown: MembersAnswer | null =
-    list.result === "loading" ? null : list.result.kind === "members" ? list.result : kept;
-  if (shown !== kept) setKept(shown);
+  const shown = people.last;
   const refreshFailed = shown !== null && list.result !== shown;
   const members = shown?.members ?? null;
   const notOpened = shown?.notOpened ?? [];
