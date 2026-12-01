@@ -761,6 +761,45 @@ describe("Invited, not joined yet (story 2)", () => {
     expect(deletes()).toEqual([`/api/team/invitations/${KAREN.id}`]);
   });
 
+  const SENT_TO_KAREN = `Invitation sent to ${KAREN.emailAddress}.`;
+
+  /** As openInvitations with Lin invited, once the form has sent Karen's invitation and both rows show; then its line. */
+  async function sendKarensInvitation() {
+    const lists = [pending(LIN), pending(KAREN, LIN)];
+    await openInvitations({
+      invitations: () => (lists.shift() ?? pending(KAREN, LIN))(),
+      invite: (body) => json(201, { id: KAREN.id, ...(body as object) }),
+      revokeInvitation: () => noContent(),
+    });
+    const form = screen.getByRole("form", { name: "Invite someone" });
+    await userEvent.type(
+      within(form).getByRole("textbox", { name: "Email address" }),
+      KAREN.emailAddress,
+    );
+    await userEvent.click(within(form).getByRole("button", { name: "Send" }));
+    const line = form.nextElementSibling!;
+    await vi.waitFor(() => expect(line).toHaveTextContent(SENT_TO_KAREN));
+    await screen.findByText(KAREN.emailAddress);
+    return line;
+  }
+
+  it("revoking the invitation the form just sent clears its 'Invitation sent to' line, without a reload (#632)", async () => {
+    const line = await sendKarensInvitation();
+    await userEvent.click(revokeOf(KAREN.emailAddress));
+
+    await vi.waitFor(() => expect(screen.queryByText(KAREN.emailAddress)).not.toBeInTheDocument());
+    expect(line).toBeEmptyDOMElement();
+    expect(reads()).toHaveLength(2);
+  });
+
+  it("revoking another invitation leaves the form's 'Invitation sent to' line (#632)", async () => {
+    const line = await sendKarensInvitation();
+    await userEvent.click(revokeOf(LIN.emailAddress));
+
+    await vi.waitFor(() => expect(screen.queryByText(LIN.emailAddress)).not.toBeInTheDocument());
+    expect(line).toHaveTextContent(SENT_TO_KAREN);
+  });
+
   it("a list read already under way when a revoke lands can't bring the revoked row back", async () => {
     const NEW = { ...LIN, id: "orginv_new", emailAddress: "new@example.com" };
     const stale = deferred<Response>();
