@@ -1,19 +1,12 @@
-import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { openApiFile, renderOpenApi } from "../openapi/render.ts";
+import { z } from "zod";
+import { openApiDocument, openApiFile, renderOpenApi } from "../openapi/render.ts";
+import { DeviceApiError, type DeviceApiRoute } from "../src/index.ts";
+import { expectCommitted } from "./committed.ts";
 
 describe("the committed Device API document", () => {
   it("matches what the openapi script writes now", async () => {
-    let committed = "";
-    try {
-      committed = readFileSync(openApiFile, "utf8");
-    } catch {
-      // A missing file reads as empty, so the message below names the script.
-    }
-    expect(
-      committed,
-      "openapi/device-api-v1.json is out of date: run `pnpm --filter @warden/contracts openapi`",
-    ).toBe(await renderOpenApi());
+    expectCommitted(openApiFile, await renderOpenApi(), "openapi/device-api-v1.json", "openapi");
   });
 
   it("is OpenAPI 3.0 for /api/v1, version 1", async () => {
@@ -38,5 +31,118 @@ describe("the committed Device API document", () => {
     expect(Object.keys(error.properties)).toEqual(["error", "code"]);
     // A Rust generator reads `additionalProperties: false` as deny-unknown-fields.
     expect(error).not.toHaveProperty("additionalProperties");
+  });
+});
+
+// Stub routes and schemas, in a registry of their own: no real route lands before slice 4.
+describe("a route in the document", () => {
+  const registry = z.registry<{ id: string; description?: string }>();
+  registry.add(DeviceApiError, { id: "DeviceApiError" });
+  const StubActor = z.strictObject({ name: z.string() }).register(registry, { id: "StubActor" });
+  const StubAnswer = z
+    .object({ actor: StubActor, state: z.string().default("new") })
+    .register(registry, { id: "StubAnswer" });
+  const StubBody = z
+    .strictObject({ note: z.string().default("") })
+    .register(registry, { id: "StubBody" });
+  const stubRoute: DeviceApiRoute = {
+    method: "post",
+    path: "/stubs/{id}",
+    summary: "Make a stub",
+    body: StubBody,
+    answers: [
+      { status: 201, description: "Made", schema: StubAnswer },
+      { status: 202, description: "Queued" },
+      { status: 404, description: "No such stub", schema: DeviceApiError },
+    ],
+  };
+  type Schema = { required?: string[]; additionalProperties?: unknown };
+  const render = (routes: DeviceApiRoute[]) => openApiDocument(routes, registry);
+  const schemas = (routes: DeviceApiRoute[]) =>
+    render(routes).components as { schemas: Record<string, Schema> };
+
+  it("carries its method, path, body and answers, each schema by its registered name", () => {
+    expect(render([stubRoute]).paths).toEqual({
+      "/stubs/{id}": {
+        post: {
+          summary: "Make a stub",
+          requestBody: {
+            required: true,
+            content: { "application/json": { schema: { $ref: "#/components/schemas/StubBody" } } },
+          },
+          responses: {
+            "201": {
+              description: "Made",
+              content: {
+                "application/json": { schema: { $ref: "#/components/schemas/StubAnswer" } },
+              },
+            },
+            "202": { description: "Queued" },
+            "404": {
+              description: "No such stub",
+              content: {
+                "application/json": { schema: { $ref: "#/components/schemas/DeviceApiError" } },
+              },
+            },
+          },
+        },
+      },
+    });
+    expect(Object.keys(schemas([stubRoute]).schemas).sort()).toEqual([
+      "DeviceApiError",
+      "StubActor",
+      "StubAnswer",
+      "StubBody",
+    ]);
+  });
+
+  it("keeps every answer tolerant of fields it doesn't know, a strict schema inside one too", () => {
+    const { StubAnswer, StubActor } = schemas([stubRoute]).schemas;
+    expect(StubAnswer).not.toHaveProperty("additionalProperties");
+    expect(StubActor).not.toHaveProperty("additionalProperties");
+  });
+
+  it("writes an answer's defaulted field as required, since the server always sends it", () => {
+    expect(schemas([stubRoute]).schemas.StubAnswer!.required).toEqual(["actor", "state"]);
+  });
+
+  it("keeps a request body as the server reads it: strict, a defaulted field optional", () => {
+    const { StubBody } = schemas([stubRoute]).schemas;
+    expect(StubBody!.additionalProperties).toBe(false);
+    expect(StubBody!.required).toBeUndefined();
+  });
+
+  it("refuses a schema that reads differently as a body and as an answer, naming both", () => {
+    const echo: DeviceApiRoute = {
+      method: "put",
+      path: "/stubs/{id}/note",
+      summary: "Echo a body",
+      body: StubBody,
+      answers: [{ status: 200, description: "The body back", schema: StubBody }],
+    };
+    expect(() => render([echo])).toThrow(
+      "StubBody reads differently as PUT /stubs/{id}/note's body and as PUT /stubs/{id}/note's 200 answer",
+    );
+  });
+
+  it("refuses a method and path listed twice, naming them", () => {
+    expect(() => render([stubRoute, { ...stubRoute, summary: "Again" }])).toThrow(
+      "POST /stubs/{id} is listed twice",
+    );
+  });
+
+  it("refuses a status listed twice in one route, naming the route", () => {
+    const twice = {
+      ...stubRoute,
+      answers: [...stubRoute.answers, { status: 202, description: "Again" }],
+    };
+    expect(() => render([twice])).toThrow("POST /stubs/{id} lists status 202 twice");
+  });
+
+  it("refuses a schema that isn't registered, naming the route", () => {
+    const unnamed = { ...stubRoute, body: z.object({ note: z.string() }) };
+    expect(() => render([unnamed])).toThrow(
+      "POST /stubs/{id}'s body is a schema with no registered id",
+    );
   });
 });

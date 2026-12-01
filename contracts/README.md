@@ -235,9 +235,11 @@ Guard Local cargo test fails when the committed `device_api` module differs from
 **The rules for `/v1`:**
 
 - **Fields are snake_case,** as Finding v1's are, so serde reads them with no renaming.
-- **Answers tolerate fields they don't know.** An answer's schema is a `z.object`, never strict, and the document
-  describes what a reader accepts (zod's `input` side), so it carries no `additionalProperties: false` and the Rust
-  types ignore a field they don't know. So the server may add a field to an answer within `/v1` without breaking
-  an installed Guard Local.
+- **Answers tolerate fields they don't know.** The document writes an answer as the server sends it (zod's `output`
+  side, so a `.default()` field is required) and drops its `additionalProperties: false`, a strict schema inside it
+  too, so the Rust types ignore a field they don't know. So the server may add a field to an answer within `/v1`
+  without breaking an installed Guard Local. A request body is written as the server reads it (the `input` side), so
+  it can stay strict. A schema that reads differently as a body and as an answer can't be both: the document refuses
+  it, so register one of each.
 - **A breaking change needs `/v2`,** never an edit to `/v1`: removing or renaming a field, a new required request
   field, or a changed type.

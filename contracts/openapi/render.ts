@@ -1,10 +1,15 @@
 // Renders the Device API v1 OpenAPI document from `deviceApiV1Routes` and the zod schemas they name, formatted as
 // prettier would write it. `write.ts` writes it; a contracts test fails when the committed file differs, and Guard
 // Local's Rust types are generated from the committed file.
-import { fileURLToPath } from "node:url";
-import * as prettier from "prettier";
+import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
-import { contractsRegistry, DeviceApiError, deviceApiV1Routes } from "../src/index.ts";
+import { formatJson } from "../format-json.ts";
+import {
+  contractsRegistry,
+  DeviceApiError,
+  type DeviceApiRoute,
+  deviceApiV1Routes,
+} from "../src/index.ts";
 
 export const openApiFile = new URL("./device-api-v1.json", import.meta.url);
 
@@ -12,17 +17,7 @@ export const openApiFile = new URL("./device-api-v1.json", import.meta.url);
 const DEVICE_TOKEN = "device_token";
 
 type JsonSchema = { [key: string]: unknown };
-
-/**
- * A registered schema's name, which zod's `openapi-3.0` target writes as `$ref: "#/definitions/<name>"` and the
- * document as `#/components/schemas/<name>`.
- */
-function registeredName(schema: z.ZodType): string {
-  const id = contractsRegistry.get(schema)?.id;
-  if (id === undefined)
-    throw new Error("a Device API route names a schema not registered in contractsRegistry");
-  return id;
-}
+type Registry = typeof contractsRegistry;
 
 /** Moves zod's `definitions` refs to the document's `components.schemas`. */
 function toComponentRefs(value: unknown): unknown {
@@ -38,55 +33,101 @@ function toComponentRefs(value: unknown): unknown {
   );
 }
 
-/**
- * Every schema the document names, by its registered name, with the registered schemas they hold. As an answer's
- * reader sees it (zod's `input` side), so an object that tolerates unknown fields carries no `additionalProperties`.
- */
-function componentSchemas(roots: z.ZodType[]): Record<string, JsonSchema> {
-  const schemas: Record<string, JsonSchema> = {};
-  for (const root of roots) {
-    const json = z.toJSONSchema(root, {
-      target: "openapi-3.0",
-      metadata: contractsRegistry,
-      io: "input",
-    }) as JsonSchema & { definitions?: Record<string, JsonSchema> };
-    for (const [name, schema] of Object.entries(json.definitions ?? {})) {
-      schemas[name] = toComponentRefs(schema) as JsonSchema;
-    }
-  }
-  return schemas;
+/** `value` without any `additionalProperties: false`, so a reader of it ignores a field it doesn't know. */
+function tolerant(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(tolerant);
+  if (value === null || typeof value !== "object") return value;
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(([key, inner]) => !(key === "additionalProperties" && inner === false))
+      .map(([key, inner]) => [key, tolerant(inner)]),
+  );
 }
 
-const ref = (schema: z.ZodType) => ({ $ref: `#/components/schemas/${registeredName(schema)}` });
+/**
+ * The document's `components.schemas`, filled as the routes name their schemas. A request body is written as the
+ * server reads it (zod's `input` side: a defaulted field optional, a strict object refusing unknown fields). An answer
+ * is written as the server sends it (the `output` side: a defaulted field required), and tolerant of fields its reader
+ * doesn't know, so the server may add one within `/v1`. A schema that reads differently in two places is refused,
+ * since the document holds one schema per name.
+ */
+function components(registry: Registry) {
+  const schemas: Record<string, JsonSchema> = {};
+  const firstSeen: Record<string, string> = {};
 
-/** The document's content: the routes, the security scheme and the schemas. */
-export function openApiDocument(): JsonSchema {
-  const roots: z.ZodType[] = [DeviceApiError];
-  const paths: Record<string, Record<string, unknown>> = {};
-  for (const route of deviceApiV1Routes) {
-    const responses: Record<string, unknown> = {};
-    for (const answer of route.answers) {
-      if (answer.schema !== undefined) roots.push(answer.schema);
-      responses[String(answer.status)] = {
-        description: answer.description,
-        ...(answer.schema === undefined
-          ? {}
-          : { content: { "application/json": { schema: ref(answer.schema) } } }),
-      };
+  /** Adds `schema` and the registered schemas it holds; `where` names it in an error. */
+  function add(schema: z.ZodType, side: "body" | "answer", where: string): void {
+    const json = z.toJSONSchema(schema, {
+      target: "openapi-3.0",
+      metadata: registry,
+      io: side === "body" ? "input" : "output",
+    }) as JsonSchema & { definitions?: Record<string, JsonSchema> };
+    for (const [name, definition] of Object.entries(json.definitions ?? {})) {
+      const component = toComponentRefs(
+        side === "body" ? definition : tolerant(definition),
+      ) as JsonSchema;
+      const before = schemas[name];
+      if (before !== undefined && !isDeepStrictEqual(before, component)) {
+        throw new Error(
+          `${name} reads differently as ${firstSeen[name]} and as ${where}: register a schema for each`,
+        );
+      }
+      schemas[name] = component;
+      firstSeen[name] ??= where;
     }
-    if (route.body !== undefined) roots.push(route.body);
-    (paths[route.path] ??= {})[route.method] = {
-      summary: route.summary,
-      ...(route.body === undefined
+  }
+
+  /** A `$ref` to `schema`'s component, adding it first. */
+  function ref(schema: z.ZodType, side: "body" | "answer", where: string) {
+    const id = registry.get(schema)?.id;
+    if (id === undefined) {
+      throw new Error(
+        `${where} is a schema with no registered id: register it in contractsRegistry`,
+      );
+    }
+    add(schema, side, where);
+    return { $ref: `#/components/schemas/${id}` };
+  }
+
+  return { schemas, ref };
+}
+
+/** The document's content: the routes, the security scheme and the schemas. Tests pass stub routes and a registry. */
+export function openApiDocument(
+  routes: readonly DeviceApiRoute[] = deviceApiV1Routes,
+  registry: Registry = contractsRegistry,
+): JsonSchema {
+  const { schemas, ref } = components(registry);
+  ref(DeviceApiError, "answer", "every refusal");
+  const paths: Record<string, Record<string, unknown>> = {};
+  for (const route of routes) {
+    const name = `${route.method.toUpperCase()} ${route.path}`;
+    const operations = (paths[route.path] ??= {});
+    if (route.method in operations) throw new Error(`${name} is listed twice`);
+    const requestBody =
+      route.body === undefined
         ? {}
         : {
             requestBody: {
               required: true,
-              content: { "application/json": { schema: ref(route.body) } },
+              content: {
+                "application/json": { schema: ref(route.body, "body", `${name}'s body`) },
+              },
             },
-          }),
-      responses,
-    };
+          };
+    const responses: Record<string, unknown> = {};
+    for (const answer of route.answers) {
+      const status = String(answer.status);
+      if (status in responses) throw new Error(`${name} lists status ${status} twice`);
+      const where = `${name}'s ${status} answer`;
+      responses[status] = {
+        description: answer.description,
+        ...(answer.schema === undefined
+          ? {}
+          : { content: { "application/json": { schema: ref(answer.schema, "answer", where) } } }),
+      };
+    }
+    operations[route.method] = { summary: route.summary, ...requestBody, responses };
   }
   return {
     openapi: "3.0.3",
@@ -107,14 +148,12 @@ export function openApiDocument(): JsonSchema {
           description: "The Device token Warden issued to this Guard Local.",
         },
       },
-      schemas: componentSchemas(roots),
+      schemas,
     },
   };
 }
 
 /** The document as the `openapi` script writes it. */
-export async function renderOpenApi(): Promise<string> {
-  const filepath = fileURLToPath(openApiFile);
-  const options = (await prettier.resolveConfig(filepath)) ?? {};
-  return prettier.format(JSON.stringify(openApiDocument()), { ...options, filepath });
+export function renderOpenApi(): Promise<string> {
+  return formatJson(openApiDocument(), openApiFile);
 }
