@@ -52,6 +52,12 @@ function JudgeModelSetting({
     if (notAdmin) roleChanged();
   }, [notAdmin, roleChanged]);
 
+  // Use OpenRouter is on screen while the setting reads a local model.
+  const openRouterButtonShown =
+    call.result !== "loading" &&
+    call.result.kind === "model" &&
+    call.result.body.local_model !== null;
+
   const [url, setUrl] = useState("");
   const [model, setModel] = useState("");
   const [changing, setChanging] = useState<Changing | null>(null);
@@ -67,11 +73,7 @@ function JudgeModelSetting({
     lineRef: defaultLine,
     noteHeld,
     forget,
-  } = useFocusLineWhenButtonGoes(
-    call.result !== "loading" &&
-      call.result.kind === "model" &&
-      call.result.body.local_model !== null,
-  );
+  } = useFocusLineWhenButtonGoes(openRouterButtonShown);
 
   /** Shows `body` as the setting; one that reads OpenRouter takes Use OpenRouter away, and its focus with it. */
   function showSetting(body: JudgeModelBody) {
