@@ -25,6 +25,8 @@ import {
   guardLocalInstallRoutes,
 } from "./modules/guard/guard-local-install-routes.ts";
 import { guardLocalReleasesFor } from "./modules/guard/guard-local-releases.ts";
+import { deviceRoutes } from "./modules/guard/device-routes.ts";
+import { createDevices } from "./modules/guard/devices.ts";
 import { hookEventRoutes } from "./modules/guard/hook-event-routes.ts";
 import { hookRoutes } from "./modules/guard/hook-routes.ts";
 import { createHookSettings } from "./modules/guard/hook-settings.ts";
@@ -218,6 +220,12 @@ const appDeps: AppDeps = {
       behindCloudRun: config.behindCloudRun,
       logger,
       templatePath: GUARD_LOCAL_INSTALL_TEMPLATE,
+    }),
+    // Device-code login: the Device API's start and poll (no token) and GET /api/v1/device (the Device token), and a
+    // signed-in person's approval of a code. Its limits count in this instance's memory.
+    deviceRoutes({
+      devices: createDevices({ withTeam }),
+      behindCloudRun: config.behindCloudRun,
     }),
     // An Agent session Finding's session record: its pseudonym and times, for the detail card. A person's own
     // sessions, through the pseudonym they linked.

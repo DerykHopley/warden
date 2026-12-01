@@ -3,11 +3,126 @@
   "info": {
     "title": "Warden Device API",
     "version": "1",
-    "description": "What Guard Local and Warden say to each other (ADR 0010). Authenticated by the Device token, never by Clerk."
+    "description": "What Guard Local and Warden say to each other (ADR 0010). Authenticated by the Device token, never by Clerk; device-code login's start and poll take none."
   },
   "servers": [{ "url": "/api/v1" }],
   "security": [{ "device_token": [] }],
-  "paths": {},
+  "paths": {
+    "/device-codes": {
+      "post": {
+        "summary": "Start a device-code login",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": { "schema": { "$ref": "#/components/schemas/DeviceCodeStartBody" } }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Started",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/DeviceCodeStarted" } }
+            }
+          },
+          "400": {
+            "description": "The body isn't a start",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/DeviceApiError" } }
+            }
+          },
+          "404": {
+            "description": "No such Team (code no_such_team)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/DeviceApiError" } }
+            }
+          },
+          "413": {
+            "description": "The body is over 4 KiB",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/DeviceApiError" } }
+            }
+          },
+          "429": {
+            "description": "Too many starts from this address or for this Team (code rate_limited)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/DeviceApiError" } }
+            }
+          }
+        }
+      }
+    },
+    "/device-codes/token": {
+      "post": {
+        "summary": "Poll a device-code login for its Device token",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": { "schema": { "$ref": "#/components/schemas/DeviceCodePollBody" } }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Approved: the Device and its token",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/DeviceTokenIssued" } }
+            }
+          },
+          "202": { "description": "Not approved yet: poll again after interval" },
+          "400": {
+            "description": "The body isn't a poll",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/DeviceApiError" } }
+            }
+          },
+          "404": {
+            "description": "An unknown, expired or used code (code no_such_code)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/DeviceApiError" } }
+            }
+          },
+          "413": {
+            "description": "The body is over 4 KiB",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/DeviceApiError" } }
+            }
+          },
+          "429": {
+            "description": "Polled sooner than interval (slow_down), or too often from this address (rate_limited)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/DeviceApiError" } }
+            }
+          }
+        }
+      }
+    },
+    "/device": {
+      "get": {
+        "summary": "The Device this token belongs to",
+        "responses": {
+          "200": {
+            "description": "The Device",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/DeviceBody" } }
+            }
+          },
+          "401": {
+            "description": "No Device token, or one that's no longer valid (code bad_token)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/DeviceApiError" } }
+            }
+          },
+          "429": {
+            "description": "Too many refused Device tokens from this address (code rate_limited)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/DeviceApiError" } }
+            }
+          }
+        }
+      }
+    }
+  },
   "components": {
     "securitySchemes": {
       "device_token": {
@@ -29,6 +144,67 @@
         },
         "required": ["error"],
         "description": "The body every Device API refusal answers."
+      },
+      "DeviceCodeStartBody": {
+        "type": "object",
+        "properties": {
+          "team": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,128}$" },
+          "kind": { "$ref": "#/components/schemas/DeviceKind" }
+        },
+        "required": ["team", "kind"],
+        "additionalProperties": false,
+        "description": "Starts a device-code login for a Team."
+      },
+      "DeviceKind": {
+        "type": "string",
+        "enum": ["company", "personal"],
+        "description": "A Company device or a Personal device."
+      },
+      "DeviceCodeStarted": {
+        "type": "object",
+        "properties": {
+          "device_code": { "type": "string", "minLength": 1 },
+          "user_code": { "type": "string", "minLength": 1 },
+          "expires_in": {
+            "type": "integer",
+            "minimum": 0,
+            "exclusiveMinimum": true,
+            "maximum": 9007199254740991
+          },
+          "interval": {
+            "type": "integer",
+            "minimum": 0,
+            "exclusiveMinimum": true,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": ["device_code", "user_code", "expires_in", "interval"],
+        "description": "A device-code login, started: poll with device_code; the person approves user_code."
+      },
+      "DeviceCodePollBody": {
+        "type": "object",
+        "properties": { "device_code": { "type": "string" } },
+        "required": ["device_code"],
+        "additionalProperties": false,
+        "description": "Asks whether a device-code login was approved."
+      },
+      "DeviceTokenIssued": {
+        "type": "object",
+        "properties": {
+          "device_id": { "type": "string", "minLength": 1 },
+          "device_token": { "type": "string", "minLength": 1 }
+        },
+        "required": ["device_id", "device_token"],
+        "description": "The new Device and its Device token, sent only this once."
+      },
+      "DeviceBody": {
+        "type": "object",
+        "properties": {
+          "device_id": { "type": "string", "minLength": 1 },
+          "kind": { "$ref": "#/components/schemas/DeviceKind" }
+        },
+        "required": ["device_id", "kind"],
+        "description": "The Device the Device token belongs to."
       }
     }
   }

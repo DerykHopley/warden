@@ -10,6 +10,7 @@ import type { Context } from "hono";
 import { z } from "zod";
 import type { AppEnv, MountRoutes } from "../../app.ts";
 import { createAttemptLimit } from "../../attempt-limit.ts";
+import { boundedBody, TOO_LARGE } from "../../bounded-body.ts";
 import { setNewest } from "../../capped-map.ts";
 import type { Logger } from "../../log.ts";
 import { refusedBody } from "../../refused-body.ts";
@@ -47,31 +48,6 @@ const EventShape = z.object({
   session_id: z.string().regex(SESSION_ID_PATTERN, SESSION_ID_RULE),
   hook_event_name: z.string(),
 });
-
-/** A body that couldn't be read whole within the limit. */
-const TOO_LARGE = Symbol("too large");
-
-/** The request's body as text, reading no more than the limit; `TOO_LARGE` past it, whatever Content-Length says. */
-async function boundedBody(c: Context<AppEnv>): Promise<string | typeof TOO_LARGE> {
-  const declared = Number(c.req.header("Content-Length"));
-  if (Number.isFinite(declared) && declared > HOOK_BODY_LIMIT_BYTES) return TOO_LARGE;
-  const stream = c.req.raw.body;
-  if (stream === null) return "";
-  const reader = stream.getReader();
-  const chunks: Uint8Array[] = [];
-  let length = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    length += value.byteLength;
-    if (length > HOOK_BODY_LIMIT_BYTES) {
-      await reader.cancel();
-      return TOO_LARGE;
-    }
-    chunks.push(value);
-  }
-  return Buffer.concat(chunks).toString("utf8");
-}
 
 /** The body as a JSON object, or undefined when it isn't one. */
 function jsonObject(text: string): Record<string, unknown> | undefined {
@@ -168,7 +144,7 @@ export function hookEventRoutes({
       const retryAfter = teamEvents.attempt(team);
       if (retryAfter !== undefined) {
         // Counted on its session when, read within the size limit, it's an event that would have been stored.
-        const body = await boundedBody(c);
+        const body = await boundedBody(c, HOOK_BODY_LIMIT_BYTES);
         const shape = EventShape.safeParse(body === TOO_LARGE ? undefined : jsonObject(body));
         if (shape.success && STORED_EVENTS.has(shape.data.hook_event_name)) {
           refused.add(team, shape.data.session_id);
@@ -177,7 +153,7 @@ export function hookEventRoutes({
         return error(c, "Too many hook events", 429);
       }
 
-      const body = await boundedBody(c);
+      const body = await boundedBody(c, HOOK_BODY_LIMIT_BYTES);
       if (body === TOO_LARGE) return error(c, "The event is over 1 MiB", 413);
       if (pseudonymKey === undefined) return error(c, "The hook isn't set up here", 503);
 

@@ -13,7 +13,10 @@ import {
 
 export const openApiFile = new URL("./device-api-v1.json", import.meta.url);
 
-/** The security scheme every route requires: the Device token Guard Local holds, sent as a bearer token. */
+/**
+ * The security scheme every route requires but a `noToken` one: the Device token Guard Local holds, sent as a bearer
+ * token.
+ */
 const DEVICE_TOKEN = "device_token";
 
 type JsonSchema = { [key: string]: unknown };
@@ -127,7 +130,13 @@ export function openApiDocument(
           : { content: { "application/json": { schema: ref(answer.schema, "answer", where) } } }),
       };
     }
-    operations[route.method] = { summary: route.summary, ...requestBody, responses };
+    operations[route.method] = {
+      summary: route.summary,
+      // An empty requirement overrides the document's: the route takes no Device token.
+      ...(route.noToken ? { security: [] } : {}),
+      ...requestBody,
+      responses,
+    };
   }
   return {
     openapi: "3.0.3",
@@ -135,7 +144,7 @@ export function openApiDocument(
       title: "Warden Device API",
       version: "1",
       description:
-        "What Guard Local and Warden say to each other (ADR 0010). Authenticated by the Device token, never by Clerk.",
+        "What Guard Local and Warden say to each other (ADR 0010). Authenticated by the Device token, never by Clerk; device-code login's start and poll take none.",
     },
     servers: [{ url: "/api/v1" }],
     security: [{ [DEVICE_TOKEN]: [] }],

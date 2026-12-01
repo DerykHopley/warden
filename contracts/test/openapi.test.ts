@@ -16,12 +16,41 @@ describe("the committed Device API document", () => {
     expect(document.servers).toEqual([{ url: "/api/v1" }]);
   });
 
-  it("requires the Device token, as an HTTP bearer scheme, on every route", async () => {
+  it("requires the Device token, as an HTTP bearer scheme, on every route that doesn't opt out", async () => {
     const document = JSON.parse(await renderOpenApi());
     expect(document.components.securitySchemes).toEqual({
       device_token: expect.objectContaining({ type: "http", scheme: "bearer" }),
     });
     expect(document.security).toEqual([{ device_token: [] }]);
+  });
+
+  it("lists device-code login's start and poll with no token, and GET /device under the bearer", async () => {
+    const document = JSON.parse(await renderOpenApi());
+    expect(Object.keys(document.paths).sort()).toEqual([
+      "/device",
+      "/device-codes",
+      "/device-codes/token",
+    ]);
+    expect(document.paths["/device-codes"].post.security).toEqual([]);
+    expect(document.paths["/device-codes/token"].post.security).toEqual([]);
+    expect(Object.keys(document.paths["/device"])).toEqual(["get"]);
+    expect(document.paths["/device"].get).not.toHaveProperty("security");
+    expect(Object.keys(document.components.schemas)).toEqual(
+      expect.arrayContaining([
+        "DeviceCodeStartBody",
+        "DeviceCodeStarted",
+        "DeviceCodePollBody",
+        "DeviceTokenIssued",
+        "DeviceBody",
+      ]),
+    );
+  });
+
+  it("lists the 413 for an oversized body on start and poll, and the 429 for refused tokens on GET /device", async () => {
+    const { paths } = JSON.parse(await renderOpenApi());
+    expect(Object.keys(paths["/device-codes"].post.responses)).toContain("413");
+    expect(Object.keys(paths["/device-codes/token"].post.responses)).toContain("413");
+    expect(Object.keys(paths["/device"].get.responses)).toContain("429");
   });
 
   it("names DeviceApiError under components.schemas, tolerant of fields it doesn't know", async () => {
@@ -34,7 +63,7 @@ describe("the committed Device API document", () => {
   });
 });
 
-// Stub routes and schemas, in a registry of their own: no real route lands before slice 4.
+// Stub routes and schemas, in a registry of their own, so these cases don't move with the real routes.
 describe("a route in the document", () => {
   const registry = z.registry<{ id: string; description?: string }>();
   registry.add(DeviceApiError, { id: "DeviceApiError" });
@@ -94,6 +123,13 @@ describe("a route in the document", () => {
       "StubAnswer",
       "StubBody",
     ]);
+  });
+
+  it("writes a route with noToken as security: [], so it takes no Device token", () => {
+    const paths = render([stubRoute, { ...stubRoute, path: "/open-stubs", noToken: true }])
+      .paths as Record<string, Record<string, Record<string, unknown>>>;
+    expect(paths["/open-stubs"]!.post!.security).toEqual([]);
+    expect(paths["/stubs/{id}"]!.post).not.toHaveProperty("security");
   });
 
   it("keeps every answer tolerant of fields it doesn't know, a strict schema inside one too", () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DeviceApiError, deviceApiV1Routes } from "../src/index.ts";
+import { DeviceApiError, deviceApiV1Routes, DeviceCodeStartBody } from "../src/index.ts";
 
 describe("DeviceApiError", () => {
   it.each([
@@ -24,7 +24,33 @@ describe("DeviceApiError", () => {
 });
 
 describe("deviceApiV1Routes", () => {
-  it("is empty until the first route lands", () => {
-    expect(deviceApiV1Routes).toEqual([]);
+  it("lists device-code login's start and poll, with no token, and the token check's first route", () => {
+    expect(
+      deviceApiV1Routes.map(({ method, path, noToken }) => ({ method, path, noToken })),
+    ).toEqual([
+      { method: "post", path: "/device-codes", noToken: true },
+      { method: "post", path: "/device-codes/token", noToken: true },
+      { method: "get", path: "/device", noToken: undefined },
+    ]);
+  });
+});
+
+describe("DeviceCodeStartBody", () => {
+  it.each([
+    ["a company device", { team: "org_2abc", kind: "company" }],
+    ["a personal device", { team: "org_2abc", kind: "personal" }],
+  ])("accepts %s", (_name, body) => {
+    expect(DeviceCodeStartBody.parse(body)).toEqual(body);
+  });
+
+  it.each([
+    ["an unknown kind", { team: "org_2abc", kind: "work" }],
+    ["a team with a dot, which the codes use to part it", { team: "org.2abc", kind: "company" }],
+    ["a team with a space", { team: "org 2abc", kind: "company" }],
+    ["an empty team", { team: "", kind: "company" }],
+    ["a missing kind", { team: "org_2abc" }],
+    ["a field it doesn't read", { team: "org_2abc", kind: "company", extra: 1 }],
+  ])("refuses %s", (_name, body) => {
+    expect(DeviceCodeStartBody.safeParse(body).success).toBe(false);
   });
 });
