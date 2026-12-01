@@ -6,6 +6,9 @@ import { expect } from "./session.ts";
 
 /** Focuses `target` from the keyboard (from the control before it), and reads its outline. */
 async function ring(page: Page, target: Locator) {
+  // Blur first, so focus() always moves focus. In WebKit, a button a click just focused keeps that focus, focus() on it
+  // is then a no-op, and Shift+Tab from it doesn't move, so the Tab after it lands on the next control (#670).
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   await target.focus();
   await page.keyboard.press("Shift+Tab");
   await page.keyboard.press("Tab");
