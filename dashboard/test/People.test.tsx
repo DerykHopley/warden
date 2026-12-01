@@ -119,16 +119,22 @@ const noAnswer = () => Promise.reject(new TypeError("Failed to fetch"));
 const REFRESH_FAILED = "Couldn't refresh the Team's people.";
 const RETRY_PEOPLE = "Retry loading the Team's people";
 
+/** The wrapper that gives every refused read's line above the People table its gap above the table (#702). */
+const ABOVE_TABLE = "refused-above-table";
+
 /**
  * A read of the people again after a write got no answer (#647): the table keeps the last list, with a line and its
- * own Retry above it, and the first load's "isn't answering" never shows.
+ * own Retry above it, in the wrapper that spaces them from the table (#702), and the first load's "isn't answering"
+ * never shows.
  */
 async function expectTableKeptAfterFailedRefresh() {
   const failed = await screen.findByText(REFRESH_FAILED);
   const table = screen.getByRole("table", { name: "The Team's people" });
   expect(failed.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(within(table).getByText("grace@example.com")).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: RETRY_PEOPLE })).toBeInTheDocument();
+  const retry = screen.getByRole("button", { name: RETRY_PEOPLE });
+  expect(retry.parentElement).toHaveClass(ABOVE_TABLE);
+  expect(failed.parentElement).toBe(retry.parentElement);
   expect(screen.queryByText("Warden's server isn't answering")).not.toBeInTheDocument();
 }
 
@@ -460,6 +466,7 @@ describe("PeoplePage", () => {
     const said = await screen.findByText("Choose a Team first, from the switcher above.");
     const table = screen.getByRole("table", { name: "The Team's people" });
     expect(said.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(said.parentElement).toHaveClass(ABOVE_TABLE);
     expect(screen.queryByText(REFRESH_FAILED)).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: RETRY_PEOPLE })).not.toBeInTheDocument();
   });
@@ -1337,8 +1344,8 @@ describe("Laptop links (story 9)", () => {
       "This person has no laptop link any more.",
     );
     expect(
-      screen.getByRole("button", { name: "Retry loading the laptop links" }),
-    ).toBeInTheDocument();
+      screen.getByRole("button", { name: "Retry loading the laptop links" }).parentElement,
+    ).toHaveClass(ABOVE_TABLE);
     expect(screen.queryByText(/isn't answering/)).not.toBeInTheDocument();
   });
 

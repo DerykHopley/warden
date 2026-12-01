@@ -356,27 +356,33 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
       {list.result === "loading" && <p className="muted">Loading the Team's people…</p>}
       {list.result !== "loading" &&
         (refreshFailed ? (
-          // Retry puts the kept list back and asks again, so the table stays while it does.
-          <CallRefused
-            result={list.result}
-            onRetry={() => {
-              list.setResult(() => shown);
-              list.refresh();
-            }}
-            retryable={PEOPLE_RETRYABLE}
-            retryName="Retry loading the Team's people"
-          />
+          // Above the kept table, spaced from it as the links line is (#702).
+          <div className="refused-above-table">
+            {/* Retry puts the kept list back and asks again, so the table stays while it does. */}
+            <CallRefused
+              result={list.result}
+              onRetry={() => {
+                list.setResult(() => shown);
+                list.refresh();
+              }}
+              retryable={PEOPLE_RETRYABLE}
+              retryName="Retry loading the Team's people"
+            />
+            <TeamRefused result={list.result} />
+          </div>
         ) : (
-          <CallRefused result={list.result} onRetry={list.retry} />
+          <>
+            <CallRefused result={list.result} onRetry={list.retry} />
+            <TeamRefused result={list.result} />
+          </>
         ))}
-      {list.result !== "loading" && <TeamRefused result={list.result} />}
       {members?.length === 0 && <p className="muted">No one in this Team has opened Warden yet.</p>}
       {/* A refused links read keeps the table: only the markers are missing. */}
       {members !== null &&
         members.length > 0 &&
         links.result !== "loading" &&
         !LINKS_QUIET.has(links.result.kind) && (
-          <div className="links-refused">
+          <div className="refused-above-table">
             <CallRefused
               result={links.result}
               onRetry={links.retry}
