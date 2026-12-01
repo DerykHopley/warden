@@ -239,9 +239,18 @@ describe("GitHubCallbackPage", () => {
     },
   );
 
+  // #742: the kept attempt is used up once the code is sent, so a 429 says to connect again from Setup, not this page.
   it.each([
-    ["Retry-After: 120", { "Retry-After": "120" }, "Too many tries: try again in 2 min"],
-    ["no Retry-After", {}, "Too many tries: try again later"],
+    [
+      "Retry-After: 120",
+      { "Retry-After": "120" },
+      "Too many tries, so nothing was linked. Connect again from Setup in 2 min.",
+    ],
+    [
+      "no Retry-After",
+      {},
+      "Too many tries, so nothing was linked. Connect again from Setup later.",
+    ],
   ])("words a 429 with %s", async (_name, headers, words) => {
     keep();
     renderCallback("?code=the-code&state=the-state", {
@@ -362,7 +371,13 @@ describe("WriteAppCallbackPage (#224, story 5)", () => {
       "too many tries",
       "?code=the-code&state=the-state",
       () => json(429, { error: "too many" }, { "Retry-After": "120" }),
-      "Too many tries: try again in 2 min",
+      "Too many tries, so nothing was granted. Connect again from Setup in 2 min.",
+    ],
+    [
+      "too many tries with no Retry-After",
+      "?code=the-code&state=the-state",
+      () => json(429, { error: "too many" }),
+      "Too many tries, so nothing was granted. Connect again from Setup later.",
     ],
     [
       "no answer",
