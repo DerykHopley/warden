@@ -14,10 +14,19 @@ import {
   type ScanBody,
   type TeamCatalogue,
 } from "@warden/contracts";
-import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { NOT_ANSWERING, TEAM_NOT_OPENED, tryAgainIn, type GetToken } from "./api.ts";
 import type { PageProps } from "./App.tsx";
 import { calendarDayWords, dayAndTimeWords } from "./date-words.ts";
+import { focusIsFree } from "./decision-form.tsx";
 import {
   fetchGitHubApp,
   fetchInstallations,
@@ -144,6 +153,31 @@ function useOnce(call: () => void): () => void {
     called.current = true;
     call();
   }, [call]);
+}
+
+/**
+ * A button a 403 refused, which the shell's /api/me then takes away when it answers with the lowered Role: focus the
+ * button held at the 403 goes to its refusal line once the button is gone (`shown` false), rather than drop to <body>
+ * (#740). Focus the person moved elsewhere stays there. A layout effect, so it moves in the commit that removes the
+ * button, with no moment on <body> between. `notePress` at each press forgets an earlier 403 the Role outlived.
+ */
+function useFocusOnLoweredRole(shown: boolean) {
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const refusalRef = useRef<HTMLParagraphElement>(null);
+  const heldAtForbidden = useRef(false);
+  const notePress = () => {
+    heldAtForbidden.current = false;
+  };
+  const noteForbidden = () => {
+    heldAtForbidden.current =
+      buttonRef.current !== null && document.activeElement === buttonRef.current;
+  };
+  useLayoutEffect(() => {
+    if (shown || !heldAtForbidden.current) return;
+    heldAtForbidden.current = false;
+    if (focusIsFree(null)) refusalRef.current?.focus();
+  }, [shown]);
+  return { buttonRef, refusalRef, notePress, noteForbidden };
 }
 
 export function SetupPage(props: PageProps) {
@@ -581,6 +615,9 @@ function RepoList({ getToken, me, onSessionEnded, refreshMe, onAnswered }: Secti
   const startRuns = useRef(false);
   const [refusal, setRefusal] = useState<string | null>(null);
   const underWay = listed?.repos.some(isUnderWay) ?? false;
+  const { buttonRef, refusalRef, notePress, noteForbidden } = useFocusOnLoweredRole(
+    startsScans(me.role),
+  );
 
   // While a listed Scan is queued or running, the list is read again READ_AGAIN_MS after each answer, keeping it on
   // screen; an answer with none under way, an unreadable list with none shown, or leaving the page stops it.
@@ -595,6 +632,7 @@ function RepoList({ getToken, me, onSessionEnded, refreshMe, onAnswered }: Secti
   async function scanNow(shown: ListedRepoBody[]) {
     if (startRuns.current || underWay) return;
     startRuns.current = true;
+    notePress();
     setStarting(true);
     setRefusal(null);
     const result = await scanReposInTeam(
@@ -615,6 +653,7 @@ function RepoList({ getToken, me, onSessionEnded, refreshMe, onAnswered }: Secti
         return;
       case "forbidden":
         setRefusal(NOT_A_LEAD);
+        noteForbidden();
         return refreshMe();
       case "team-not-opened":
         return setRefusal(TEAM_NOT_OPENED);
@@ -645,6 +684,7 @@ function RepoList({ getToken, me, onSessionEnded, refreshMe, onAnswered }: Secti
       {startsScans(me.role) && (
         <div className="scan-now">
           <button
+            ref={buttonRef}
             type="button"
             className="primary"
             aria-disabled={starting || underWay ? "true" : undefined}
@@ -657,7 +697,8 @@ function RepoList({ getToken, me, onSessionEnded, refreshMe, onAnswered }: Secti
         </div>
       )}
       {refusal !== null && (
-        <p className="notice" role="alert">
+        // Takes focus after a 403 takes Scan now away, but stays out of the Tab order.
+        <p ref={refusalRef} className="notice" role="alert" tabIndex={-1}>
           {refusal}
         </p>
       )}
@@ -780,11 +821,15 @@ function CatalogueEntry({
     },
     [],
   );
+  const { buttonRef, refusalRef, notePress, noteForbidden } = useFocusOnLoweredRole(
+    me.role === "admin",
+  );
 
   async function turn(on: boolean) {
     if (switchCall.current !== null) return;
     const call = {};
     switchCall.current = call;
+    notePress();
     const sentIn = me.team;
     setSwitching(true);
     setRefusal(null);
@@ -807,6 +852,7 @@ function CatalogueEntry({
         return refreshMe();
       case "forbidden":
         setRefusal(ONLY_ADMIN_SWITCHES);
+        noteForbidden();
         return refreshMe();
       case "refused":
         return setRefusal(result.words);
@@ -836,6 +882,7 @@ function CatalogueEntry({
       {me.role === "admin" ? (
         <div className="catalogue-switch">
           <button
+            ref={buttonRef}
             type="button"
             className={catalogue.on ? "secondary" : "primary"}
             aria-disabled={switching ? "true" : undefined}
@@ -849,7 +896,8 @@ function CatalogueEntry({
         <p className="muted">An Admin turns a Catalogue on or off.</p>
       )}
       {refusal !== null && (
-        <p className="notice" role="alert">
+        // Takes focus after a 403 takes the switch away, but stays out of the Tab order.
+        <p ref={refusalRef} className="notice" role="alert" tabIndex={-1}>
           {refusal}
         </p>
       )}
