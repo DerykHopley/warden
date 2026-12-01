@@ -416,7 +416,8 @@ fn as_root_install_is_refused_before_writing_anything() {
 
 /// Where container-test.sh stages the template, the archive of the musl binary and its SHA256SUMS.
 const STAGE: &str = "/opt/guard-local";
-const TAG: &str = "guard-local-v0.1.1";
+/// The tag of the release being built, read from Cargo so a version bump needs no edit here.
+const TAG: &str = concat!("guard-local-v", env!("CARGO_PKG_VERSION"));
 /// The archive this container's arch installs; the stub serves its bytes under every target's name.
 const LINUX_ASSET: &str = "guard-local-x86_64-unknown-linux-musl.tar.gz";
 const TARGETS: [&str; 4] = [

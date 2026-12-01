@@ -46,7 +46,10 @@ fn without_a_root(args: &[&str]) -> Output {
 fn version_prints_the_crate_version() {
     let out = run(guard_local().arg("--version"));
     assert!(out.status.success());
-    assert_eq!(text(&out.stdout), "guard-local 0.1.1\n");
+    assert_eq!(
+        text(&out.stdout),
+        concat!("guard-local ", env!("CARGO_PKG_VERSION"), "\n")
+    );
 }
 
 #[test]
@@ -140,7 +143,10 @@ fn run_until(signal: libc::c_int) -> (Option<i32>, String) {
 fn run_with_a_config_logs_its_version_and_url_and_stops_cleanly_on_sigterm() {
     let (code, line) = run_until(libc::SIGTERM);
     assert_eq!(code, Some(0));
-    assert!(line.contains("guard-local 0.1.1"), "{line}");
+    assert!(
+        line.contains(concat!("guard-local ", env!("CARGO_PKG_VERSION"))),
+        "{line}"
+    );
     assert!(line.contains("http://warden.test"), "{line}");
 }
 
