@@ -2,9 +2,10 @@
 // names the Team's own OpenAI-compatible model (a URL and a model name), or puts the Team back on OpenRouter. The
 // server checks the URL against its URL rule and says why it refuses one; the section shows those words as they come.
 import { type JudgeModelChange } from "@warden/contracts";
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { refusalWords } from "./change-refused.ts";
 import { dayAndTimeWords } from "./date-words.ts";
+import { focusIsFree } from "./decision-form.tsx";
 import { fetchJudgeModel, setJudgeModel, type JudgeModelResult } from "./judge-model.ts";
 import { useReportAnswered, type SectionProps } from "./setup-section.ts";
 import { CallRefused, TeamRefused, useWardenCall } from "./warden-call.tsx";
@@ -59,6 +60,16 @@ function JudgeModelSetting({
   // to <body>, #585), and this stops its second press; the other waits, disabled.
   const changeCall = useRef(false);
   const [refusal, setRefusal] = useState<string | null>(null);
+  // Use OpenRouter goes once its clear is set, so focus on it would drop to <body>: it goes to the line that took its
+  // place (#695). Focus the person moved elsewhere stays there. A layout effect, so it moves in the commit that removes
+  // the button, with no moment on <body> between.
+  const cleared = useRef(false);
+  const defaultLine = useRef<HTMLParagraphElement>(null);
+  useLayoutEffect(() => {
+    if (!cleared.current) return;
+    cleared.current = false;
+    if (focusIsFree(null)) defaultLine.current?.focus();
+  }, [call.result]);
 
   async function change(what: Changing, localModel: JudgeModelChange["local_model"]) {
     if (changeCall.current) return;
@@ -76,6 +87,7 @@ function JudgeModelSetting({
     setChanging(null);
     if (result.kind === "set") {
       const body = result.body;
+      cleared.current = what === "clear";
       setResult(() => ({ kind: "model", body }));
       return;
     }
@@ -109,7 +121,10 @@ function JudgeModelSetting({
   return (
     <div className="judge-model">
       {own === null ? (
-        <p>The Judge calls OpenRouter (the default).</p>
+        // Takes focus after Use OpenRouter, but stays out of the Tab order.
+        <p ref={defaultLine} className="judge-model-default" tabIndex={-1}>
+          The Judge calls OpenRouter (the default).
+        </p>
       ) : (
         <>
           <p>The Judge calls the Team's own model:</p>

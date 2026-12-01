@@ -573,7 +573,9 @@ function RepoList({ getToken, me, onSessionEnded, refreshMe, onAnswered }: Secti
   const list = useWardenCall<ReposResult>(ask, onSessionEnded);
   const { refresh, setResult } = list;
   const [starting, setStarting] = useState(false);
-  // Set at the click itself, before React renders the disabled button: one start per click.
+  // Set at the click itself, before React renders the busy button: one start per click. Busy, and waiting while a Scan
+  // is under way, are `aria-disabled`, not `disabled`, so focus stays on Scan now (a browser drops it from a disabled
+  // button to <body>, #695).
   const startRuns = useRef(false);
   const [refusal, setRefusal] = useState<string | null>(null);
   const answered = list.result !== "loading" && list.result.kind === "repos" ? list.result : null;
@@ -594,7 +596,7 @@ function RepoList({ getToken, me, onSessionEnded, refreshMe, onAnswered }: Secti
   useReportAnswered(list.result !== "loading", "repos", onAnswered);
 
   async function scanNow(repos: ListedRepoBody[]) {
-    if (startRuns.current) return;
+    if (startRuns.current || underWay) return;
     startRuns.current = true;
     setStarting(true);
     setRefusal(null);
@@ -606,7 +608,7 @@ function RepoList({ getToken, me, onSessionEnded, refreshMe, onAnswered }: Secti
     startRuns.current = false;
     setStarting(false);
     switch (result.kind) {
-      // The started repos read the new Scan at once, so the button stays disabled until the list is read again.
+      // The started repos read the new Scan at once, so the button waits until a list read shows none under way.
       case "started":
         setResult((old) => withScan(old, result.scan));
         return refresh();
@@ -648,7 +650,7 @@ function RepoList({ getToken, me, onSessionEnded, refreshMe, onAnswered }: Secti
           <button
             type="button"
             className="primary"
-            disabled={starting || underWay}
+            aria-disabled={starting || underWay ? "true" : undefined}
             aria-busy={starting}
             onClick={() => void scanNow(listed.repos)}
           >
@@ -771,7 +773,8 @@ function CatalogueEntry({
   const [refusal, setRefusal] = useState<string | null>(null);
   /**
    * The switch under way, by an object of its own, set at the click so a second click sends nothing. The page leaving
-   * forgets it (a Team switch unmounts Setup), so its answer never shows on another Team's Setup.
+   * forgets it (a Team switch unmounts Setup), so its answer never shows on another Team's Setup. The button's busy is
+   * `aria-disabled`, not `disabled`, so focus stays on it (a browser drops it from a disabled button to <body>, #695).
    */
   const switchCall = useRef<object | null>(null);
   useEffect(
@@ -838,7 +841,7 @@ function CatalogueEntry({
           <button
             type="button"
             className={catalogue.on ? "secondary" : "primary"}
-            disabled={switching}
+            aria-disabled={switching ? "true" : undefined}
             aria-busy={switching}
             onClick={() => void turn(!catalogue.on)}
           >
@@ -895,6 +898,9 @@ function LinkInstallation(props: AppProps) {
     installationIdFrom(new URLSearchParams(location.search).get("installation_id")),
   );
   const [leaving, setLeaving] = useState(false);
+  // Set at the click itself, before React renders the busy button: one sign-in per click. Busy is `aria-disabled`, not
+  // `disabled`, so focus stays on the button until the page leaves (a browser drops it from a disabled one, #695).
+  const leavingNow = useRef(false);
   const [cantStart, setCantStart] = useState(false);
   const teamName = organization?.id === props.me.team ? organization.name : "your Team";
   const ready = app.result !== "loading" && app.result.kind === "app" ? app.result.app : null;
@@ -902,12 +908,15 @@ function LinkInstallation(props: AppProps) {
   // Keeping the attempt needs this tab's `sessionStorage`, and its challenge needs `crypto.subtle`, which a browser
   // gives only over https (or on localhost): without either, the button comes back with a line saying why.
   async function signIn(clientId: string, id: number) {
+    if (leavingNow.current) return;
+    leavingNow.current = true;
     setLeaving(true);
     setCantStart(false);
     let url: string;
     try {
       url = await startSignIn(clientId, id, words.app);
     } catch {
+      leavingNow.current = false;
       setLeaving(false);
       setCantStart(true);
       return;
@@ -943,7 +952,7 @@ function LinkInstallation(props: AppProps) {
         <button
           type="button"
           className="primary"
-          disabled={leaving}
+          aria-disabled={leaving ? "true" : undefined}
           aria-busy={leaving}
           onClick={() => void signIn(ready.client_id, installationId)}
         >

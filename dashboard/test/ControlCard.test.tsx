@@ -19,6 +19,7 @@ import {
   callsTo,
   deferred,
   fetchMock,
+  focusedElsewhere,
   json,
   meIn,
   serve,
@@ -323,16 +324,51 @@ describe("the read", () => {
       const retry = card.getByRole("button", { name: "Retry the Control" });
       expect(retry).toHaveTextContent(/^Retry$/);
       expect(retry).toHaveClass("secondary");
-      await userEvent.click(retry);
+      act(() => retry.focus());
+      await userEvent.keyboard("{Enter}");
+      // Busy is `aria-disabled`, not `disabled`, so focus stays on it (#695), and a second press asks nothing more.
       expect(retry).toHaveAttribute("aria-busy", "true");
-      expect(retry).toBeDisabled();
+      expect(retry).toHaveAttribute("aria-disabled", "true");
+      expect(retry).toBeEnabled();
+      expect(retry).toHaveFocus();
+      await userEvent.keyboard("{Enter}");
+      await userEvent.click(retry);
       expect(callsTo(PATH)).toHaveLength(2);
 
       again.resolve(answer());
       expect(await section("Verdict")).toBeTruthy();
       expect(card.queryByText("Couldn't load the Control.")).toBeNull();
+      // The button went with the refusal: focus is on the card's title, not left on the page.
+      expect(
+        card.getByRole("heading", { level: 3, name: "Is AI tool use approved?" }),
+      ).toHaveFocus();
     },
   );
+
+  it("a 500 after Retry leaves Retry enabled, not busy, and focused", async () => {
+    const answers = [() => json(500, { error: "boom" }), () => json(500, { error: "boom again" })];
+    const { card } = show({}, { control: () => answers.shift()!() });
+    const first = await card.findByRole("button", { name: "Retry the Control" });
+    act(() => first.focus());
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() => expect(callsTo(PATH)).toHaveLength(2));
+    const retry = card.getByRole("button", { name: "Retry the Control" });
+    await vi.waitFor(() => expect(retry).not.toHaveAttribute("aria-disabled"));
+    expect(retry).toHaveAttribute("aria-busy", "false");
+    expect(retry).toHaveFocus();
+  });
+
+  it("focus moved outside the card while Retry's ask runs stays there when the Control shows", async () => {
+    const again = deferred<Response>();
+    const answers = [() => json(500, { error: "boom" }), () => again.promise];
+    const { card } = show({}, { control: () => answers.shift()!() });
+    await userEvent.click(await card.findByRole("button", { name: "Retry the Control" }));
+    const elsewhere = focusedElsewhere();
+
+    again.resolve(answer());
+    expect(await section("Verdict")).toBeTruthy();
+    expect(elsewhere).toHaveFocus();
+  });
 
   it("a 429 with Retry-After 30 says to try again in 30 seconds, with Retry", async () => {
     const { card } = show(

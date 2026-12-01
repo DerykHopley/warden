@@ -44,21 +44,24 @@ export function SessionSection(props: {
     [getToken, finding.team, finding.id],
   );
   const { result, refresh } = useWardenCall(call, props.onSessionEnded);
-  // Retry keeps the refusal on screen while it asks again, its button busy until a new answer replaces it.
+  // Retry keeps the refusal on screen while it asks again, its button busy until a new answer replaces it. Busy is
+  // `aria-disabled`, not `disabled`, so focus stays on it (a browser drops it from a disabled button to <body>, #695),
+  // and a second press asks nothing more.
   const [retriedOn, setRetriedOn] = useState<SessionRecordResult | null>(null);
+  const retryBusy = retriedOn !== null && retriedOn === result;
   // The ask a pressed Retry is waiting on: a new focus's ask is another, so its answer moves no focus.
   const retriedFor = useRef<typeof call | null>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const retryRef = useRef<HTMLButtonElement>(null);
   const retry = () => {
-    if (result === "loading") return;
+    if (result === "loading" || retryBusy) return;
     setRetriedOn(result);
     retriedFor.current = call;
     refresh();
   };
 
-  // Once a pressed Retry is answered, focus that would sit on <body> (the button went, or was disabled while it ran)
-  // goes to Retry when it shows again, else to the heading. Focus the person moved elsewhere stays there.
+  // Once a pressed Retry is answered, focus that would sit on <body> (the record or a 404 took Retry's place) goes to
+  // Retry when it shows again, else to the heading. Focus the person moved elsewhere stays there.
   // A layout effect, so focus moves in the commit that removes Retry, with no moment on <body> between.
   useLayoutEffect(() => {
     if (result === "loading" || result === retriedOn) return;
@@ -90,8 +93,8 @@ export function SessionSection(props: {
             type="button"
             className="secondary"
             onClick={retry}
-            disabled={retriedOn === result}
-            aria-busy={retriedOn === result}
+            aria-disabled={retryBusy ? "true" : undefined}
+            aria-busy={retryBusy}
             aria-label="Retry the session"
           >
             Retry

@@ -4,7 +4,7 @@
 // `GET /api/guard/findings/:id/session` once /api/me says the session is in the Finding's Team: the developer's
 // pseudonym and when the session started, ended and was judged. It renders SessionSection alone, Warden's server faked;
 // that only an Agent session's card holds it is DetailCard.test.tsx's.
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
   AgentSessionBody,
@@ -260,9 +260,15 @@ describe("the Session section's record", () => {
       const retry = section.getByRole("button", { name: "Retry the session" });
       expect(retry).toHaveTextContent(/^Retry$/);
       expect(retry).toHaveClass("secondary");
-      await userEvent.click(retry);
+      act(() => retry.focus());
+      await userEvent.keyboard("{Enter}");
+      // Busy is `aria-disabled`, not `disabled`, so focus stays on it (#695), and a second press asks nothing more.
       expect(retry).toHaveAttribute("aria-busy", "true");
-      expect(retry).toBeDisabled();
+      expect(retry).toHaveAttribute("aria-disabled", "true");
+      expect(retry).toBeEnabled();
+      expect(retry).toHaveFocus();
+      await userEvent.keyboard("{Enter}");
+      await userEvent.click(retry);
       expect(callsTo(SESSION_PATH)).toHaveLength(2);
 
       again.resolve(json(200, record()));
@@ -379,7 +385,8 @@ describe("focus after the Session section's Retry", () => {
     const { section } = await retried(again);
     await vi.waitFor(() => expect(callsTo(SESSION_PATH)).toHaveLength(2));
     const retry = section.getByRole("button", { name: "Retry the session" });
-    await vi.waitFor(() => expect(retry).toBeEnabled());
+    await vi.waitFor(() => expect(retry).not.toHaveAttribute("aria-disabled"));
+    expect(retry).toBeEnabled();
     expect(retry).toHaveAttribute("aria-busy", "false");
     expect(retry).toHaveFocus();
   });

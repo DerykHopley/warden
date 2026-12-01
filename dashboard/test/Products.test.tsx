@@ -1080,6 +1080,29 @@ describe("ProductsPage's Product form", () => {
     expect(saveProduct).toHaveBeenCalledTimes(1);
   });
 
+  // #695: Name waits, disabled, while the save runs, and a real browser drops focus from a disabled field to <body>
+  // (jsdom doesn't), so Enter in Name hands focus to Save, which keeps it while busy.
+  it("Enter in Name keeps focus in the form on an enabled control (Save, busy) while the save runs", async () => {
+    const answer = deferred<Response>();
+    const saveProduct = vi.fn(() => answer.promise);
+    await openEdit({ saveProduct });
+    const name = form().getByRole("textbox", { name: "Name" });
+    act(() => name.focus());
+    await userEvent.keyboard("{Enter}");
+
+    await vi.waitFor(() => expect(saveProduct).toHaveBeenCalled());
+    expect(name).toBeDisabled();
+    const focused = document.activeElement as HTMLElement;
+    expect(screen.getByRole("form")).toContainElement(focused);
+    expect(focused).toBeEnabled();
+    expect(form().getByRole("button", { name: "Save" })).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    expect(saveProduct).toHaveBeenCalledTimes(1);
+
+    answer.resolve(json(200, CHAT));
+    await vi.waitFor(() => expect(screen.queryByRole("form")).not.toBeInTheDocument());
+  });
+
   it("with the frameworks failing, disables Add and Edit and offers Retry, which enables them once the frameworks answer", async () => {
     const failing = [json(500, { error: "Something went wrong" })];
     renderProducts("admin", {

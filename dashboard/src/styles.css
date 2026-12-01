@@ -197,6 +197,7 @@ h1[data-focus]:focus-visible,
 .detail-proposals h4:focus-visible,
 .detail-title:focus-visible,
 .card-line:focus-visible,
+.judge-model-default:focus-visible,
 .next-steps a:focus-visible,
 .first-day h2:focus-visible,
 .notice:focus-visible {

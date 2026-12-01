@@ -21,6 +21,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type FormEvent,
@@ -127,13 +128,31 @@ export function ControlCard(props: {
     productsCall.result !== "loading" && productsCall.result.kind === "products"
       ? productsCall.result.products
       : null;
-  // Retry keeps the refusal on screen while it asks again, its button busy until a new answer replaces it.
+  // Retry keeps the refusal on screen while it asks again, its button busy until a new answer replaces it. Busy is
+  // `aria-disabled`, not `disabled`, so focus stays on it (a browser drops it from a disabled button to <body>, #695),
+  // and a second press asks nothing more.
   const [retriedOn, setRetriedOn] = useState<ControlResult | null>(null);
+  const retryBusy = retriedOn !== null && retriedOn === result;
+  // The ask a pressed Retry is waiting on: a new Team's ask is another, so its answer moves no focus.
+  const retriedFor = useRef<typeof call | null>(null);
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const retryRef = useRef<HTMLButtonElement>(null);
   const retry = () => {
-    if (result === "loading") return;
+    if (result === "loading" || retryBusy) return;
     setRetriedOn(result);
+    retriedFor.current = call;
     refresh();
   };
+  // Once a pressed Retry is answered, focus that would sit on <body> (the Control or a 404 took Retry's place) goes to
+  // Retry when it shows again, else to the card's title. Focus the person moved elsewhere stays there. A layout effect,
+  // so focus moves in the commit that removes Retry, with no moment on <body> between.
+  useLayoutEffect(() => {
+    if (result === "loading" || retryBusy) return;
+    const pressed = retriedFor.current === call;
+    retriedFor.current = null;
+    if (!pressed || result.kind === "session-ended" || !focusIsFree(null)) return;
+    (retryRef.current ?? titleRef.current)?.focus();
+  }, [result, retryBusy, call]);
 
   // The review form: a Lead's or an Admin's, one open at a time, in place of the row of buttons that opens it.
   const canReview = props.role !== null && atLeast(props.role, "lead");
@@ -330,7 +349,8 @@ export function ControlCard(props: {
           ✕
         </button>
       </div>
-      <h3 id={titleId} className="detail-title">
+      {/* Takes focus after a Retry whose answer took the button away, but stays out of the Tab order. */}
+      <h3 id={titleId} ref={titleRef} className="detail-title" tabIndex={-1}>
         {control.question}
       </h3>
       <p className="muted">{catalogue.credit}</p>
@@ -358,11 +378,12 @@ export function ControlCard(props: {
             {result.kind === "too-many-attempts" ? tryAgainIn(result.retryAfter) : CONTROL_FAILED}
           </span>
           <button
+            ref={retryRef}
             type="button"
             className="secondary"
             onClick={retry}
-            disabled={retriedOn === result}
-            aria-busy={retriedOn === result}
+            aria-disabled={retryBusy ? "true" : undefined}
+            aria-busy={retryBusy}
             aria-label="Retry the Control"
           >
             Retry

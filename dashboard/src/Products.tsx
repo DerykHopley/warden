@@ -422,6 +422,16 @@ export function ProductsPage({ getToken, me, onSessionEnded, refreshMe }: PagePr
   async function save(event: FormEvent) {
     event.preventDefault();
     if (form === null || saveCall.current !== null || form.draft.name.trim() === "") return;
+    // Enter in a field submits, and that field waits, disabled, while the save runs: a browser would drop its focus to
+    // <body>, so focus goes to Save, busy but focusable, as a click on Save leaves it (#695).
+    const shown = event.currentTarget;
+    const submit = shown.querySelector<HTMLButtonElement>('button[type="submit"]');
+    if (
+      submit !== null &&
+      shown.contains(document.activeElement) &&
+      document.activeElement !== submit
+    )
+      submit.focus();
     const { team: savedIn, id, draft } = form;
     const call = {};
     saveCall.current = call;

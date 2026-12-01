@@ -210,7 +210,35 @@ describe("JudgeModelSection: an Admin", () => {
     expect(puts()).toHaveLength(1);
 
     held.resolve(noModel());
-    expect(await screen.findByText(DEFAULT)).toBeInTheDocument();
+    // The answer takes the button away: focus moves to the line saying the Judge calls OpenRouter, not to the page.
+    expect(await screen.findByText(DEFAULT)).toHaveFocus();
+  });
+
+  it("a refused Use OpenRouter keeps the button, focused and ready again", async () => {
+    renderSection("admin", {
+      judgeModel: ownModel,
+      setJudgeModel: () => json(409, {}),
+    });
+    await screen.findByText(URL_SET);
+
+    act(() => useOpenRouter().focus());
+    await userEvent.keyboard("{Enter}");
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(TEAM_NOT_OPENED);
+    expect(useOpenRouter()).toHaveFocus();
+    expect(useOpenRouter()).not.toHaveAttribute("aria-disabled");
+  });
+
+  it("focus moved elsewhere while Use OpenRouter runs stays there when the answer comes", async () => {
+    const held = deferred<Response>();
+    renderSection("admin", { judgeModel: ownModel, setJudgeModel: () => held.promise });
+    await screen.findByText(URL_SET);
+
+    await userEvent.click(useOpenRouter());
+    act(() => urlField().focus());
+    held.resolve(noModel());
+    await screen.findByText(DEFAULT);
+    expect(urlField()).toHaveFocus();
   });
 
   it("on a 403 for a save, says only an Admin sets it and asks for the Role again once", async () => {
