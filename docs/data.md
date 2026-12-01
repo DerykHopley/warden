@@ -154,6 +154,13 @@ Each outside service, what Warden sends it, and when.
   Finding's one file at the default branch, and creates a branch `warden/fix-<Finding id>` from the default branch's
   head, one commit of the fixed file on that branch, and one PR into the default branch. It never writes to the
   default branch. The token is dropped after the request; only the PR's URL, number and branch are stored.
+  Guard Local's downloads (built, #660): the server signs as the read-only app and asks for an installation token
+  on `GUARD_LOCAL_RELEASE_REPO`, scoped to that repo and to contents read, then reads the repo's release list and
+  streams the one asset asked for from GitHub to the person downloading it. It sends GitHub nothing about who asked.
+  The release list is kept in memory for 5 minutes and the token until shortly before it expires; the asset passes
+  through and is never kept. The route stores nothing: no database row, and no log line of its own beyond the app's
+  request line (method, path, status, no address) and a warning when GitHub fails, before the answer or while the
+  bytes stream (its step, status and a short failure code such as `timeout`).
 - **npm and PyPI:** a package's name only, when a Fix PR for `guard/mcp-server-unpinned` is opened, to read the
   package's latest version from the public registry (`registry.npmjs.org` for an npm runner's package, `pypi.org`
   for a Python runner's), with no key, no repo name and no Team. A name that isn't a valid package name is never

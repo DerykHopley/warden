@@ -9,10 +9,11 @@
 import { createPrivateKey } from "node:crypto";
 import { z } from "zod";
 import { CallFailed, callJson, type Answer, type Fetch } from "../../http-call.ts";
+import { kept } from "../../kept.ts";
 import { signAppJwt } from "./app-jwt.ts";
 
 const TOKEN_URL = "https://github.com/login/oauth/access_token";
-const API = "https://api.github.com";
+export const API = "https://api.github.com";
 /** The REST API version this client was written against (GitHub's "API versions"). */
 const API_VERSION = "2026-03-10";
 /** GitHub asks every request to name its client. */
@@ -118,6 +119,8 @@ const Installations = z
 const InstallationToken = z.object({
   token: z.string().min(1),
   permissions: z.record(z.string(), z.string()).optional(),
+  /** When GitHub stops taking the token, an ISO 8601 time; read only by a caller that keeps the token. */
+  expires_at: z.string().optional(),
 });
 /** GitHub documents `slug` as optional on `GET /app`; an answer without one can't name the App's page or bot. */
 const AuthenticatedApp = z.object({ slug: z.string().min(1) });
@@ -156,7 +159,7 @@ function reason(body: unknown): string {
  * The answer's body as `schema` reads it, or the step's error naming what was missing. With `quiet`, a non-2xx answer's
  * own reason isn't repeated: for the token exchange, whose answer may repeat the request, secret and code included.
  */
-function read<T>(
+export function read<T>(
   schema: z.ZodType<T>,
   step: string,
   { status, ok, body }: Answer,
@@ -184,12 +187,31 @@ const API_HEADERS = {
   ...USER_AGENT,
 };
 
-const apiHeaders = (token: string) => ({ ...API_HEADERS, Authorization: `Bearer ${token}` });
+/** The headers a REST API call sends with `token` as its bearer. */
+export const apiHeaders = (token: string) => ({
+  ...API_HEADERS,
+  Authorization: `Bearer ${token}`,
+});
 
 const pageUrl = (path: string, page: number) => `${API}${path}?per_page=${PER_PAGE}&page=${page}`;
 
 /** One call to GitHub as the named step, as each client makes it. */
-type Call = (step: string, url: string, init: RequestInit) => Promise<Answer>;
+export type Call = (step: string, url: string, init: RequestInit) => Promise<Answer>;
+
+/**
+ * Calls through `fetch` as the named step, each within `timeoutMs`; a call or body read that throws is
+ * GitHubUnavailable, keeping fetch's cause.
+ */
+export function gitHubCall(fetch: Fetch, timeoutMs: number): Call {
+  return async (step, url, init) => {
+    try {
+      return await callJson(fetch, { step, url, init, timeoutMs });
+    } catch (error) {
+      if (!(error instanceof CallFailed)) throw error;
+      throw new GitHubUnavailable(step, error.status, error.message, { cause: error.cause });
+    }
+  };
+}
 
 /**
  * An App's slug from GitHub's "get the authenticated app" (`GET /app`, with the App's `jwt`), through `call`. Throws
@@ -209,26 +231,52 @@ export const SLUG_KEPT_MS = 3_600_000;
  * the next call asks again, and calls while a read runs share it.
  */
 export function keptSlug(read: () => Promise<string>, now: () => number): () => Promise<string> {
-  let slug: { read: Promise<string>; at: number } | undefined;
-  return () => {
-    if (slug === undefined || now() - slug.at >= SLUG_KEPT_MS) {
-      const reading = {
-        at: now(),
-        read: read().catch((error: unknown) => {
-          if (slug === reading) slug = undefined;
-          throw error;
-        }),
-      };
-      slug = reading;
-    }
-    return slug.read;
-  };
+  return kept(async () => {
+    const at = now();
+    return { value: await read(), until: at + SLUG_KEPT_MS };
+  }, now).get;
 }
 
 function checkInstallationId(id: number) {
   if (!(Number.isSafeInteger(id) && id > 0)) {
     throw new RangeError(`${id} isn't an installation id (a positive integer)`);
   }
+}
+
+/** What an installation token may reach: the repos named, with the permissions named. */
+export type TokenScope = { repositories: string[]; permissions: Record<string, string> };
+
+/**
+ * GitHub's answer granting the App, by its `jwt`, a token for the installation, through `call`: with every repo and
+ * permission the installation holds, or only those `scope` names. 403 and 404 are GitHubInstallationUnreachable, and
+ * so is 422 for a scope, GitHub's answer for a repo outside the installation. An id that isn't a positive integer is
+ * refused with a RangeError before any call.
+ */
+export async function installationToken(
+  call: Call,
+  jwt: () => string,
+  installationId: number,
+  scope?: TokenScope,
+) {
+  checkInstallationId(installationId);
+  const step = `GitHub's installation token for installation ${installationId}`;
+  const answer = await call(step, `${API}/app/installations/${installationId}/access_tokens`, {
+    method: "POST",
+    ...(scope === undefined
+      ? { headers: apiHeaders(jwt()) }
+      : {
+          headers: { ...apiHeaders(jwt()), "Content-Type": "application/json" },
+          body: JSON.stringify(scope),
+        }),
+  });
+  if (
+    answer.status === 403 ||
+    answer.status === 404 ||
+    (scope !== undefined && answer.status === 422)
+  ) {
+    throw new GitHubInstallationUnreachable(installationId, answer.status);
+  }
+  return read(InstallationToken, step, answer);
 }
 
 const userRepo = (repo: {
@@ -256,16 +304,8 @@ export function createGitHub({
   timeoutMs?: number;
 }): GitHub {
   const key = createPrivateKey(privateKey);
-
-  /** Calls `url` as the named step; a call or body read that throws is GitHubUnavailable, keeping fetch's cause. */
-  async function call(step: string, url: string, init: RequestInit): Promise<Answer> {
-    try {
-      return await callJson(fetch, { step, url, init, timeoutMs });
-    } catch (error) {
-      if (!(error instanceof CallFailed)) throw error;
-      throw new GitHubUnavailable(step, error.status, error.message, { cause: error.cause });
-    }
-  }
+  const call = gitHubCall(fetch, timeoutMs);
+  const appJwt = () => signAppJwt(clientId, key);
 
   /**
    * Every page of a list, 100 at a time, until a short page or as many as GitHub counts. A list that ends short of its
@@ -366,20 +406,6 @@ export function createGitHub({
     }
   }
 
-  /** GitHub's answer granting the App a token for the installation; 403 and 404 are GitHubInstallationUnreachable. */
-  async function installationToken(installationId: number) {
-    checkInstallationId(installationId);
-    const step = `GitHub's installation token for installation ${installationId}`;
-    const answer = await call(step, `${API}/app/installations/${installationId}/access_tokens`, {
-      method: "POST",
-      headers: apiHeaders(signAppJwt(clientId, key)),
-    });
-    if (answer.status === 403 || answer.status === 404) {
-      throw new GitHubInstallationUnreachable(installationId, answer.status);
-    }
-    return read(InstallationToken, step, answer);
-  }
-
   return {
     async userInstallationRepos(code, codeVerifier, installationId, onRevokeFailed) {
       checkInstallationId(installationId);
@@ -407,11 +433,11 @@ export function createGitHub({
 
     async installationPermissions(installationId) {
       // None named is `{}`, which the link refuses as not read-only (threat G1).
-      return (await installationToken(installationId)).permissions ?? {};
+      return (await installationToken(call, appJwt, installationId)).permissions ?? {};
     },
 
     async installationRepoCount(installationId) {
-      const { token } = await installationToken(installationId);
+      const { token } = await installationToken(call, appJwt, installationId);
       const step = `GitHub's count of installation ${installationId}'s repositories`;
       // One repo a page: only GitHub's count of them all is read. The token isn't kept.
       const answer = await call(step, `${API}/installation/repositories?per_page=1`, {
@@ -421,7 +447,7 @@ export function createGitHub({
     },
 
     appSlug() {
-      return readAppSlug(call, signAppJwt(clientId, key));
+      return readAppSlug(call, appJwt());
     },
 
     clientId,

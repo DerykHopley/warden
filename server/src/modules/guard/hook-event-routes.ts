@@ -14,7 +14,7 @@ import { setNewest } from "../../capped-map.ts";
 import type { Logger } from "../../log.ts";
 import { refusedBody } from "../../refused-body.ts";
 import { type JudgeJobStarter, SESSION_ID_PATTERN, SESSION_ID_RULE } from "../../scans.ts";
-import { clientAddress, createSignInLimit } from "../../sign-in-limit.ts";
+import { createSignInLimit, requestAddress } from "../../sign-in-limit.ts";
 import type { AgentSessions } from "./agent-sessions.ts";
 import type { HookSettings } from "./hook-settings.ts";
 import { HOOK_EVENTS, HOOK_EVENTS_PATH } from "./managed-settings.ts";
@@ -147,13 +147,7 @@ export function hookEventRoutes({
 
   /** The Team the request's hook token names, or the answer that refuses it: 429 held back, 401 for a bad token. */
   async function teamOf(c: Context<AppEnv>): Promise<string | Response> {
-    const address = clientAddress(
-      {
-        forwardedFor: c.req.header("X-Forwarded-For"),
-        socketAddress: c.env?.incoming?.socket.remoteAddress,
-      },
-      behindCloudRun,
-    );
+    const address = requestAddress(c, behindCloudRun);
     // Held back, the token reaches no database. Only the Authorization header, never a query string.
     const checked = await refusedTokens.check(address, c.req.header("Authorization"), (token) =>
       hookSettings.teamFor(token),

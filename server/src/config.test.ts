@@ -330,6 +330,84 @@ describe("loadConfig", () => {
     });
   });
 
+  describe("Guard Local's release repo (GUARD_LOCAL_RELEASE_REPO, _INSTALLATION_ID)", () => {
+    const release = {
+      GUARD_LOCAL_RELEASE_REPO: "DerykHopley/warden",
+      GUARD_LOCAL_RELEASE_INSTALLATION_ID: "12345678",
+    };
+
+    it("leaves guardLocalRelease undefined when both are unset or empty", () => {
+      expect(loadConfig(env).guardLocalRelease).toBeUndefined();
+      expect(
+        loadConfig({
+          ...env,
+          GUARD_LOCAL_RELEASE_REPO: "",
+          GUARD_LOCAL_RELEASE_INSTALLATION_ID: "",
+        }).guardLocalRelease,
+      ).toBeUndefined();
+    });
+
+    it("reads the repo's owner and name, and the installation id", () => {
+      expect(loadConfig({ ...env, ...release }).guardLocalRelease).toEqual({
+        owner: "DerykHopley",
+        name: "warden",
+        installationId: 12345678,
+      });
+    });
+
+    it.each([
+      [
+        "the repo alone",
+        { GUARD_LOCAL_RELEASE_REPO: "DerykHopley/warden" },
+        "GUARD_LOCAL_RELEASE_INSTALLATION_ID",
+      ],
+      [
+        "the id alone",
+        { GUARD_LOCAL_RELEASE_INSTALLATION_ID: "12345678" },
+        "GUARD_LOCAL_RELEASE_REPO",
+      ],
+    ])("refuses %s, naming the one missing", (_name, set, missing) => {
+      const error = configError(() => loadConfig({ ...env, ...set }));
+      expect(error.variables).toEqual([missing]);
+    });
+
+    it.each([
+      ["no slash", "warden-repo-value"],
+      ["two slashes", "owner-value/warden/extra"],
+      ["an empty owner", "/warden-value"],
+      ["a dot-dot name", "owner-value/.."],
+      ["a space", "owner-value/war den"],
+      ["a URL", "https://github.com/owner-value/warden"],
+    ])(
+      "refuses a repo with %s, naming only GUARD_LOCAL_RELEASE_REPO and never its value",
+      (_name, value) => {
+        const error = configError(() =>
+          loadConfig({ ...env, ...release, GUARD_LOCAL_RELEASE_REPO: value }),
+        );
+        expect(error.variables).toEqual(["GUARD_LOCAL_RELEASE_REPO"]);
+        expect(error.message).not.toContain(value);
+      },
+    );
+
+    it.each([
+      ["zero", "0"],
+      ["a negative number", "-4242"],
+      ["a decimal", "4242.5"],
+      ["a word", "four-two-four-two"],
+      ["a leading zero", "04242"],
+      ["one past the safe integers", "9007199254740993"],
+    ])(
+      "refuses an id that's %s, naming only GUARD_LOCAL_RELEASE_INSTALLATION_ID and never its value",
+      (_name, value) => {
+        const error = configError(() =>
+          loadConfig({ ...env, ...release, GUARD_LOCAL_RELEASE_INSTALLATION_ID: value }),
+        );
+        expect(error.variables).toEqual(["GUARD_LOCAL_RELEASE_INSTALLATION_ID"]);
+        expect(error.message).not.toContain(value);
+      },
+    );
+  });
+
   describe("the Judge's localhost setting (WARDEN_JUDGE_LOCALHOST)", () => {
     const onCloudRun = { K_SERVICE: "warden", CLERK_AUTHORIZED_PARTIES: "https://w.example" };
 

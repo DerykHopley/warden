@@ -16,6 +16,11 @@ import { fixPrRoutes } from "./modules/guard/fix-pr-routes.ts";
 import { createFixPrs } from "./modules/guard/fix-prs.ts";
 import { createGitHubWriter } from "./modules/guard/github-writer.ts";
 import { createGitHub } from "./modules/guard/github.ts";
+import {
+  createGuardLocalDownloadLimit,
+  guardLocalDownloadRoutes,
+} from "./modules/guard/guard-local-download-routes.ts";
+import { guardLocalReleasesFor } from "./modules/guard/guard-local-releases.ts";
 import { hookEventRoutes } from "./modules/guard/hook-event-routes.ts";
 import { hookRoutes } from "./modules/guard/hook-routes.ts";
 import { createHookSettings } from "./modules/guard/hook-settings.ts";
@@ -126,6 +131,10 @@ const members = createMembers({
   clerkOrganizations: clerkOrganizations(clerk.organizations),
   logger,
 });
+// Guard Local's releases, read through the read-only App on GUARD_LOCAL_RELEASE_REPO; without either, the download
+// routes answer 503. The routes share one per-address limit, kept in this instance's memory.
+const guardLocalReleases = guardLocalReleasesFor(config);
+const guardLocalDownloadLimit = createGuardLocalDownloadLimit();
 const appDeps: AppDeps = {
   logger,
   verifySessionToken: createClerkVerifier(config.clerk),
@@ -186,6 +195,13 @@ const appDeps: AppDeps = {
       pseudonymKey: config.pseudonymKey,
       behindCloudRun: config.behindCloudRun,
       startJudgeJob: judgeJobStarterFor(config, { logger }),
+      logger,
+    }),
+    // Guard Local's release assets, public: no session and no token.
+    guardLocalDownloadRoutes({
+      releases: guardLocalReleases,
+      limit: guardLocalDownloadLimit,
+      behindCloudRun: config.behindCloudRun,
       logger,
     }),
     // An Agent session Finding's session record: its pseudonym and times, for the detail card. A person's own
