@@ -405,8 +405,9 @@ button[aria-busy="true"],
   list-style: none;
 }
 
-/* A refused links read's words, and Retry when it has one, above the People table it doesn't hide. */
-.links-refused {
+/* A refused read's words (the people read again, or the links), and Retry when it has one, above the People table it
+   doesn't hide: the gap a line's own .notice margin gives, under Retry too (#702). */
+.refused-above-table {
   margin-bottom: 16px;
 }
 
