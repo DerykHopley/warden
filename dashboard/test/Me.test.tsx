@@ -10,7 +10,7 @@ import { dayAndTimeWords, dayWords } from "../src/date-words.ts";
 import { FINDING_GONE } from "../src/decisions.ts";
 import { MePage } from "../src/Me.tsx";
 import type { PanelContext } from "../src/panel.ts";
-import { callsTo, deferred, fetchMock, json, serve, type Routes } from "./fake-api.ts";
+import { callsTo, deferred, fetchMock, json, meIn, serve, type Routes } from "./fake-api.ts";
 import { finding } from "./findings-fixture.ts";
 
 beforeEach(() => {
@@ -23,10 +23,6 @@ const PSEUDONYM = "ab12cd34".repeat(8);
 const LINK = { pseudonym: PSEUDONYM, linkedAt: "2026-11-30T09:00:00.000Z" };
 const NO_TEAM = { error: "Choose a Team first", code: "no_team" };
 
-/** /api/me's answer for user_1 in `team`: what the Team check before each read and write asks. */
-const meIn = (role: Role, team = "org_a") =>
-  json(200, { userId: "user_1", team, role, level: "quick", firstVisit: false });
-
 /** GET /api/me/sessions with no link: nothing of the person's to list. */
 const NOT_LINKED: MeSessionsBody = { linked: false, sessions: [], more: false, findings: [] };
 
@@ -36,7 +32,7 @@ const NOT_LINKED: MeSessionsBody = { linked: false, sessions: [], more: false, f
  */
 function renderMe(role: Role = "member", routes: Routes = {}) {
   serve({
-    me: () => meIn(role),
+    me: meIn("org_a", role),
     firstDay: () => json(200, { dismissed: false, privacyTier: "details" }),
     pseudonymLink: () => json(200, { link: null }),
     mySessions: () => json(200, NOT_LINKED),
@@ -359,7 +355,7 @@ describe("the link step", () => {
   it("once /api/me names another Team, sends no link and says the server isn't answering", async () => {
     let team = "org_a";
     renderMe("member", {
-      me: () => meIn("member", team),
+      me: () => meIn(team, "member")(),
       claimPseudonym: () => json(201, LINK),
     });
     await firstDay();
@@ -467,7 +463,7 @@ describe("hiding the first day", () => {
   it("once /api/me names another Team, sends no hide and says Warden couldn't save it", async () => {
     let team = "org_a";
     renderMe("member", {
-      me: () => meIn("member", team),
+      me: () => meIn(team, "member")(),
       setFirstDay: () => json(200, { dismissed: true, privacyTier: "details" }),
     });
     await firstDay();
@@ -490,7 +486,7 @@ describe("hiding the first day", () => {
 describe("a Team switch while the page reads", () => {
   it("never shows a first day answered for the Team just left: nothing is read until /api/me names the page's Team", async () => {
     renderMe("member", {
-      me: () => meIn("member", "org_left"),
+      me: meIn("org_left", "member"),
       firstDay: () => json(200, { dismissed: false, privacyTier: "content" }),
     });
 
@@ -510,7 +506,7 @@ describe("a Team switch while the page reads", () => {
 function renderSwitchable(routes: Routes) {
   const at = { team: "org_a" };
   serve({
-    me: () => meIn("member", at.team),
+    me: () => meIn(at.team, "member")(),
     firstDay: () => json(200, { dismissed: false, privacyTier: "details" }),
     pseudonymLink: () => json(200, { link: null }),
     mySessions: () => json(200, NOT_LINKED),

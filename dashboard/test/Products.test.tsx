@@ -5,7 +5,16 @@ import userEvent from "@testing-library/user-event";
 import type { Role } from "@warden/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FRAMEWORKS_WAIT_MS, ProductsPage } from "../src/Products.tsx";
-import { callsTo, deferred, fetchMock, json, noContent, serve, type Routes } from "./fake-api.ts";
+import {
+  callsTo,
+  deferred,
+  fetchMock,
+  json,
+  meIn,
+  noContent,
+  serve,
+  type Routes,
+} from "./fake-api.ts";
 
 const CHAT = {
   id: "prod_chat",
@@ -57,8 +66,7 @@ afterEach(() => {
  */
 function renderProducts(role: Role, routes: Routes = {}) {
   serve({
-    me: () =>
-      json(200, { userId: "user_1", team: "org_a", role, level: "quick", firstVisit: false }),
+    me: meIn("org_a", role),
     products: () => productsAnswer([CHAT, SEARCH]),
     frameworks: () => json(200, { frameworks: FRAMEWORKS }),
     ...routes,
@@ -595,14 +603,7 @@ describe("ProductsPage's Product form", () => {
   it("checks the session is still in the form's Team before it saves, and sends nothing while it names another", async () => {
     const saveProduct = vi.fn(() => json(201, CHAT));
     await openAdd({
-      me: () =>
-        json(200, {
-          userId: "user_1",
-          team: "org_b",
-          role: "admin",
-          level: "quick",
-          firstVisit: false,
-        }),
+      me: meIn("org_b"),
       saveProduct,
     });
     await userEvent.type(form().getByRole("textbox", { name: "Name" }), "Docs bot");
@@ -622,13 +623,7 @@ describe("ProductsPage's Product form", () => {
       me: () => {
         const team = teams.shift() ?? "org_a";
         order.push(`me:${team}`);
-        return json(200, {
-          userId: "user_1",
-          team,
-          role: "admin",
-          level: "quick",
-          firstVisit: false,
-        });
+        return meIn(team)();
       },
       saveProduct: () => {
         order.push("save");
@@ -686,8 +681,7 @@ describe("ProductsPage's Product form", () => {
     const bluebird = { ...SEARCH, id: "prod_b", name: "Bluebird" };
     const saveProduct = vi.fn(() => (saveProduct.mock.calls.length === 1 ? first : second).promise);
     const props = await openAdd({
-      me: () =>
-        json(200, { userId: "user_1", team, role: "admin", level: "quick", firstVisit: false }),
+      me: () => meIn(team)(),
       products: () =>
         team === "org_a" ? productsAnswer([CHAT, SEARCH]) : productsAnswer([bluebird], "org_b"),
       saveProduct,
@@ -1377,14 +1371,7 @@ describe("ProductsPage's delete confirm", () => {
   it("sends no DELETE while /api/me names another Team, and says the server isn't answering", async () => {
     const deleteProduct = vi.fn(noContent);
     await openConfirm({
-      me: () =>
-        json(200, {
-          userId: "user_1",
-          team: "org_b",
-          role: "admin",
-          level: "quick",
-          firstVisit: false,
-        }),
+      me: meIn("org_b"),
       deleteProduct,
     });
     await confirmDelete();
@@ -1428,8 +1415,7 @@ describe("ProductsPage's delete confirm", () => {
     let team = "org_a";
     const bluebird = { ...SEARCH, id: "prod_b", name: "Bluebird" };
     const props = await openConfirm({
-      me: () =>
-        json(200, { userId: "user_1", team, role: "admin", level: "quick", firstVisit: false }),
+      me: () => meIn(team)(),
       products: () =>
         team === "org_a" ? productsAnswer([CHAT, SEARCH]) : productsAnswer([bluebird], "org_b"),
       deleteProduct: (id) => (id === "prod_chat" ? first.promise : second.promise),
