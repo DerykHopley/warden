@@ -19,7 +19,7 @@ import {
 import { askAboutTeam, type GetToken } from "./api.ts";
 import { AskWardenPanel, usePanelState } from "./AskWardenPanel.tsx";
 import { FindingsPage } from "./Findings.tsx";
-import { GitHubCallbackPage, WriteAppCallbackPage } from "./GitHubCallback.tsx";
+import { CALLBACK_PAGES, FrameTeamRefused } from "./GitHubCallback.tsx";
 import { READ_APP, WRITE_APP } from "./github-setup.ts";
 import { DeviceApprovalPage } from "./DeviceApproval.tsx";
 import { DEVICE_APPROVAL_PAGE, landingPage, ME_PAGE } from "./landing.ts";
@@ -32,7 +32,7 @@ import { signedInPersonName } from "./person-name.ts";
 import { ProductsPage } from "./Products.tsx";
 import { ROLE_WORDS } from "./roles.ts";
 import { GitHubSetupPage, SetupPage, WriteAppSetupPage } from "./Setup.tsx";
-import { CallRefused, TeamRefused, useWardenCall } from "./warden-call.tsx";
+import { CallRefused, callRefusalShown, useWardenCall } from "./warden-call.tsx";
 
 export function App() {
   const { isLoaded, isSignedIn, sessionId, signOut } = useAuth();
@@ -168,9 +168,9 @@ const PAGES: (Page & {
     Page: SetupPage,
     alsoAt: {
       [READ_APP.setupPath]: { Page: GitHubSetupPage },
-      [READ_APP.callbackPath]: { Page: GitHubCallbackPage },
       [WRITE_APP.setupPath]: { Page: WriteAppSetupPage },
-      [WRITE_APP.callbackPath]: { Page: WriteAppCallbackPage },
+      // From the callbacks' own table, which the frame's Team refusal reads too (#788).
+      ...Object.fromEntries(Object.entries(CALLBACK_PAGES).map(([path, Page]) => [path, { Page }])),
     },
   },
   {
@@ -347,7 +347,13 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
           {me.result !== "loading" && (
             <CallRefused result={me.result} onRetry={me.retry} retryable={ME_RETRYABLE} />
           )}
-          {me.result !== "loading" && <TeamRefused result={me.result} />}
+          {me.result !== "loading" && (
+            <FrameTeamRefused
+              result={me.result}
+              path={path}
+              frameRefused={callRefusalShown(me.result.kind, ME_RETRYABLE)}
+            />
+          )}
           {noTeam && (
             <div className="card">
               <p>Create a Team, or choose one you've been invited to</p>

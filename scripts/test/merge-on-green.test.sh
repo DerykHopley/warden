@@ -309,8 +309,9 @@ assert_line "a spec-branch PR holding lines main later reverted: the note names 
   "main has changed bad.txt since the PR's head last merged it, so its lines count as new; merge origin/main in again to leave out main's own lines" \
   "$out"
 
-# A main-merge PR whose merge conflicts (README changed on both sides): the gate can't tell main's lines from the
-# resolution's, so every line counts, with the reason.
+# A main-merge PR whose merge resolved a conflict (README changed on both sides, #803): the PR's head is the merge of
+# its base and origin/main, so only the resolution counts, against git's own remerge (`git show --remerge-diff`): the
+# 3 conflict-marker lines it took out. Main's 500 lines are left out, and it merges with no Reviews: line.
 fixture_git checkout -q spec/9-people
 echo spec >"$fixture/README"
 fixture_git commit -q -a -m "README on spec"
@@ -323,8 +324,20 @@ fixture_git merge -q --no-edit main >/dev/null 2>&1 || true
 printf 'spec\nmain\n' >"$fixture/README"
 fixture_git commit -q -a --no-edit
 publish_head
-run_spec_gate merge-main-conflict \
-  '[{"path":"README","additions":2,"deletions":1},{"path":"fixes.txt","additions":500,"deletions":0}]'
+conflict_files='[{"path":"README","additions":2,"deletions":1},{"path":"fixes.txt","additions":500,"deletions":0}]'
+run_spec_gate merge-main-conflict "$conflict_files"
+assert_merged "a main-merge PR with a resolved conflict, no reviews named"
+assert_line "a main-merge PR with a resolved conflict: only the resolution's lines count" \
+  "PR #7: 3 new changed lines without lockfiles, 500 left out as already on main (target 400)" "$out"
+assert_line "a main-merge PR with a resolved conflict: the note says why" \
+  "merging origin/main into the PR's base conflicts in: README; the PR's head is that merge, so only its resolution counts" \
+  "$out"
+
+# A conflict in any other shape, here a commit after that merge (empty, so GitHub's count stays the same): the gate
+# can't tell main's lines from the PR's own, so every line counts, with the reason.
+fixture_git commit -q --allow-empty -m "after the merge"
+publish_head
+run_spec_gate merge-main-conflict "$conflict_files"
 assert_equal "a main-merge PR with a conflict: the gate exits 3" 3 "$status"
 assert_line "a main-merge PR with a conflict: the note says every line counts" \
   "could not compare its head with origin/main; counting every line" "$out"

@@ -106,6 +106,21 @@ const refusesWith =
   () =>
     json(status, error === undefined ? {} : { error }, headers);
 
+/**
+ * The element `find()` first finds as the DOM changes, and the element focused at that moment, seen before anything
+ * after that commit runs: focus a plain effect moves a task later, as one after an await does, isn't there yet (#772).
+ */
+const focusWhenShown = (find: () => Element | null) =>
+  new Promise<{ shown: Element; focused: Element | null }>((resolve) => {
+    const observer = new MutationObserver(() => {
+      const shown = find();
+      if (shown === null) return;
+      observer.disconnect();
+      resolve({ shown, focused: document.activeElement });
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+  });
+
 describe("ProductsPage", () => {
   it.each<Role>(["member", "admin"])(
     "shows a %s each Product with its Repo URLs and dependencies",
@@ -1051,6 +1066,18 @@ describe("ProductsPage's Product form", () => {
     );
   });
 
+  it("puts focus on the saved Product's name in the commit that shows it, never on the page body between (#772)", async () => {
+    await openAdd({ saveProduct: () => json(201, DOCS_BOT) });
+    await userEvent.type(form().getByRole("textbox", { name: "Name" }), "Docs bot");
+    const named = focusWhenShown(() =>
+      screen.queryByRole("heading", { level: 2, name: "Docs bot" }),
+    );
+    await userEvent.click(form().getByRole("button", { name: "Save" }));
+
+    const { shown, focused } = await named;
+    expect(focused).toBe(shown);
+  });
+
   // #585: Save's busy is aria-disabled, not disabled, so focus stays on it (a real browser drops it from a disabled
   // button to <body>; jsdom doesn't); the form's other controls wait, disabled.
   it("Save is busy (aria-disabled) and keeps focus, every other control disabled while its call runs, and a second Enter or click sends nothing", async () => {
@@ -1422,6 +1449,19 @@ describe("ProductsPage's delete confirm", () => {
     await userEvent.keyboard("{Escape}");
     expect(screen.queryByRole("group", { name: CONFIRM })).not.toBeInTheDocument();
     expect(deleteOf("Chat assistant")).toHaveFocus();
+  });
+
+  it("puts focus back on the confirm's Delete in the commit that shows the refusal (#772)", async () => {
+    const answer = deferred<Response>();
+    await openConfirm({ deleteProduct: () => answer.promise });
+    const remove = confirm().getByRole("button", { name: "Delete" });
+    await userEvent.click(remove);
+    await vi.waitFor(() => expect(remove).toHaveAttribute("aria-disabled", "true"));
+    act(() => remove.blur());
+    const refused = focusWhenShown(() => confirm().queryByRole("alert"));
+    answer.resolve(refusesWith(409, "Your Team's Admin must open Warden first")());
+
+    expect((await refused).focused).toBe(remove);
   });
 
   it("a 429 from the Team check says too many sign-in attempts, never the Products change limit", async () => {

@@ -2,9 +2,10 @@
 // names the Team's own OpenAI-compatible model (a URL and a model name), or puts the Team back on OpenRouter. The
 // server checks the URL against its URL rule and says why it refuses one; the section shows those words as they come.
 import { type JudgeModelBody, type JudgeModelChange } from "@warden/contracts";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { refusalWords } from "./change-refused.ts";
 import { dayAndTimeWords } from "./date-words.ts";
+import { useFocusLineWhenButtonGoes } from "./decision-form.tsx";
 import { fetchJudgeModel, setJudgeModel, type JudgeModelResult } from "./judge-model.ts";
 import { useReportAnswered, type SectionProps } from "./setup-section.ts";
 import { CallRefused, TeamRefused, useWardenCall } from "./warden-call.tsx";
@@ -51,6 +52,12 @@ function JudgeModelSetting({
     if (notAdmin) roleChanged();
   }, [notAdmin, roleChanged]);
 
+  // Use OpenRouter is on screen while the setting reads a local model.
+  const openRouterButtonShown =
+    call.result !== "loading" &&
+    call.result.kind === "model" &&
+    call.result.body.local_model !== null;
+
   const [url, setUrl] = useState("");
   const [model, setModel] = useState("");
   const [changing, setChanging] = useState<Changing | null>(null);
@@ -60,24 +67,18 @@ function JudgeModelSetting({
   const changeCall = useRef(false);
   const [refusal, setRefusal] = useState<string | null>(null);
   // Use OpenRouter goes once the setting reads OpenRouter, so focus on it would drop to <body>: it goes to the line
-  // that took its place (#695), only when the button holds focus as the answer comes. Focus the person moved
-  // elsewhere stays there, and a click that never focused the button (Safari's) moves nothing. A layout effect, so it
-  // moves in the commit that removes the button, with no moment on <body> between.
-  const openRouterButton = useRef<HTMLButtonElement>(null);
-  const cleared = useRef(false);
-  const defaultLine = useRef<HTMLParagraphElement>(null);
-  useLayoutEffect(() => {
-    if (!cleared.current) return;
-    cleared.current = false;
-    defaultLine.current?.focus();
-  }, [call.result]);
+  // that took its place (#695).
+  const {
+    buttonRef: openRouterButton,
+    lineRef: defaultLine,
+    noteHeld,
+    forget,
+  } = useFocusLineWhenButtonGoes(openRouterButtonShown);
 
   /** Shows `body` as the setting; one that reads OpenRouter takes Use OpenRouter away, and its focus with it. */
   function showSetting(body: JudgeModelBody) {
-    cleared.current =
-      body.local_model === null &&
-      openRouterButton.current !== null &&
-      document.activeElement === openRouterButton.current;
+    if (body.local_model === null) noteHeld();
+    else forget();
     setResult(() => ({ kind: "model", body }));
   }
 
