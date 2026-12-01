@@ -1,10 +1,11 @@
 // Device-code login's routes (Guard Local spec #562, story 6; #790), mounted by the app through `moduleRoutes` (ADR
 // 0005). On the Device API (ADR 0010): the start (`POST /api/v1/device-codes`) and the poll (`POST
 // /api/v1/device-codes/token`) take no token; `GET /api/v1/device` is the first route behind the Device token check,
-// `requireDevice`, which later routes reuse. On the dashboard API: a signed-in person, at any Role, approves a user code
-// for their own Team (`POST /api/me/device-codes/approve`). Every refusal is a `DeviceApiError`. The app's request line
-// is the only line these write, and it holds no body, so no code or token is logged.
+// which `createRequireDevice` makes and later routes reuse. On the dashboard API: a signed-in person, at any Role,
+// approves a user code for their own Team (`POST /api/me/device-codes/approve`). Every refusal is a `DeviceApiError`.
+// The app's request line is the only line these write, and it holds no body, so no code or token is logged.
 import {
+  DEVICE_CODE_BODY_LIMIT_BYTES,
   type DeviceApiError,
   type DeviceBody,
   DeviceCodeApproveBody,
@@ -16,9 +17,10 @@ import {
 } from "@warden/contracts";
 import type { Context } from "hono";
 import type { AppEnv, MountRoutes } from "../../app.ts";
+import { boundedBody, TOO_LARGE } from "../../bounded-body.ts";
 import { refusedBody } from "../../refused-body.ts";
-import { requestAddress } from "../../sign-in-limit.ts";
-import { createDeviceLimits } from "./device-limits.ts";
+import { createSignInLimit, requestAddress } from "../../sign-in-limit.ts";
+import { createDeviceLimits, DEVICE_TOKEN_REFUSALS_PER_MINUTE } from "./device-limits.ts";
 import {
   DEVICE_CODE_SECONDS,
   type Device,
@@ -26,10 +28,7 @@ import {
   POLL_INTERVAL_SECONDS,
 } from "./devices.ts";
 
-/** The bearer token in an Authorization header. */
-const BEARER = /^Bearer (\S+)$/i;
-
-type RefusalStatus = 400 | 401 | 403 | 404 | 409 | 429;
+type RefusalStatus = 400 | 401 | 403 | 404 | 409 | 413 | 429;
 
 const refuse = (c: Context<AppEnv>, status: RefusalStatus, error: string, code?: string) =>
   c.json({ error, ...(code === undefined ? {} : { code }) } satisfies DeviceApiError, status);
@@ -40,20 +39,66 @@ function held(c: Context<AppEnv>, retryAfter: number, error: string, code = "rat
   return refuse(c, 429, error, code);
 }
 
-/** The request's body as JSON, or undefined when it isn't JSON, which a schema refuses like a missing field. */
-const jsonBody = (c: Context<AppEnv>) => c.req.json().catch(() => undefined) as Promise<unknown>;
+/**
+ * The request's body as JSON, read within `DEVICE_CODE_BODY_LIMIT_BYTES`; undefined when it isn't JSON, which a schema
+ * refuses like a missing field; `TOO_LARGE` past the limit.
+ */
+async function jsonBody(c: Context<AppEnv>): Promise<unknown> {
+  const text = await boundedBody(c, DEVICE_CODE_BODY_LIMIT_BYTES);
+  if (text === TOO_LARGE) return TOO_LARGE;
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return undefined;
+  }
+}
+
+const tooLarge = (c: Context<AppEnv>) =>
+  refuse(c, 413, `The body is over ${DEVICE_CODE_BODY_LIMIT_BYTES / 1024} KiB`);
+
+/** The Device a request's bearer token belongs to, or the answer that refuses it. */
+export type RequireDevice = (c: Context<AppEnv>) => Promise<Device | Response>;
 
 /**
  * The token check for a Device API route that needs the Device token: the Device the request's bearer token belongs
- * to, or the 401 `bad_token` that refuses it. Only the Authorization header is read, never a query string.
+ * to, or the 401 `bad_token` that refuses it. Only the Authorization header is read, never a query string. Refused
+ * tokens are counted per address, as hook tokens are: past `DEVICE_TOKEN_REFUSALS_PER_MINUTE`, the address is held
+ * back with a 429 before its token reaches the database. Every route behind the token shares one check.
  */
-export async function requireDevice(
-  c: Context<AppEnv>,
-  devices: Pick<Devices, "deviceFor">,
-): Promise<Device | Response> {
-  const token = BEARER.exec(c.req.header("Authorization") ?? "")?.[1];
-  const device = token === undefined ? undefined : await devices.deviceFor(token);
-  return device ?? refuse(c, 401, "Not a valid Device token", "bad_token");
+export function createRequireDevice({
+  devices,
+  behindCloudRun,
+  now = Date.now,
+}: {
+  devices: Pick<Devices, "deviceFor">;
+  behindCloudRun: boolean;
+  now?: () => number;
+}): RequireDevice {
+  const refusedTokens = createSignInLimit({
+    max: DEVICE_TOKEN_REFUSALS_PER_MINUTE,
+    windowMs: 60_000,
+    now,
+  });
+  return async (c) => {
+    const checked = await refusedTokens.check(
+      requestAddress(c, behindCloudRun),
+      c.req.header("Authorization"),
+      (token) => devices.deviceFor(token),
+    );
+    if ("heldFor" in checked) return held(c, checked.heldFor, "Too many refused Device tokens");
+    if ("refused" in checked) return refuse(c, 401, "Not a valid Device token", "bad_token");
+    return checked.found;
+  };
+}
+
+/** Runs `call`, taking back the count `uncount` gives back when it throws: a store that failed refused nothing. */
+async function uncountingOnThrow<T>(call: () => Promise<T>, uncount: () => void): Promise<T> {
+  try {
+    return await call();
+  } catch (error) {
+    uncount();
+    throw error;
+  }
 }
 
 export function deviceRoutes({
@@ -67,18 +112,24 @@ export function deviceRoutes({
   now?: () => number;
 }): MountRoutes {
   const limits = createDeviceLimits({ now });
+  const requireDevice = createRequireDevice({ devices, behindCloudRun, now });
 
   return (app, requireRole) => {
     app.post("/api/v1/device-codes", async (c) => {
       const fromAddress = limits.startFrom(requestAddress(c, behindCloudRun));
       if (fromAddress !== undefined)
         return held(c, fromAddress, "Too many starts from this address");
-      const parsed = DeviceCodeStartBody.safeParse(await jsonBody(c));
+      const body = await jsonBody(c);
+      if (body === TOO_LARGE) return tooLarge(c);
+      const parsed = DeviceCodeStartBody.safeParse(body);
       if (!parsed.success) return refuse(c, 400, refusedBody(parsed.error));
       const { team, kind } = parsed.data;
       const forTeam = limits.startFor(team);
       if (forTeam !== undefined) return held(c, forTeam, "Too many starts for this Team");
-      const started = await devices.start(team, kind);
+      const started = await uncountingOnThrow(
+        () => devices.start(team, kind),
+        () => limits.takeBackStart(team),
+      );
       if (started.kind === "no_such_team") {
         limits.takeBackStart(team);
         return refuse(c, 404, "No such Team", "no_such_team");
@@ -98,7 +149,9 @@ export function deviceRoutes({
       const fromAddress = limits.pollFrom(requestAddress(c, behindCloudRun));
       if (fromAddress !== undefined)
         return held(c, fromAddress, "Too many polls from this address");
-      const parsed = DeviceCodePollBody.safeParse(await jsonBody(c));
+      const body = await jsonBody(c);
+      if (body === TOO_LARGE) return tooLarge(c);
+      const parsed = DeviceCodePollBody.safeParse(body);
       if (!parsed.success) return refuse(c, 400, refusedBody(parsed.error));
       const polled = await devices.poll(parsed.data.device_code);
       switch (polled.kind) {
@@ -125,7 +178,7 @@ export function deviceRoutes({
     });
 
     app.get("/api/v1/device", async (c) => {
-      const device = await requireDevice(c, devices);
+      const device = await requireDevice(c);
       if (device instanceof Response) return device;
       return c.json({ device_id: device.id, kind: device.kind } satisfies DeviceBody);
     });
@@ -133,16 +186,24 @@ export function deviceRoutes({
     // The Team and the approver are always the session's, never the body's.
     app.post("/api/me/device-codes/approve", requireRole("member"), async (c) => {
       const userId = c.get("session").userId;
-      const wait = limits.approval(userId);
+      const wait = limits.countRefusal(userId);
       if (wait !== undefined) return held(c, wait, "Too many approvals of codes that don't match");
-      const parsed = DeviceCodeApproveBody.safeParse(await jsonBody(c));
+      const body = await jsonBody(c);
+      if (body === TOO_LARGE) {
+        limits.uncountRefusal(userId);
+        return tooLarge(c);
+      }
+      const parsed = DeviceCodeApproveBody.safeParse(body);
       if (!parsed.success) {
-        limits.notRefused(userId);
+        limits.uncountRefusal(userId);
         return refuse(c, 400, "Send JSON with the code your laptop shows as userCode");
       }
-      const approved = await devices.approve(c.get("team"), userId, parsed.data.userCode);
+      const approved = await uncountingOnThrow(
+        () => devices.approve(c.get("team"), userId, parsed.data.userCode),
+        () => limits.uncountRefusal(userId),
+      );
       // Only a code that matches nothing live counts toward the limit.
-      if (approved !== "no_such_code") limits.notRefused(userId);
+      if (approved !== "no_such_code") limits.uncountRefusal(userId);
       switch (approved) {
         case "approved":
         case "already_yours":

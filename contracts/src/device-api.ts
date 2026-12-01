@@ -40,6 +40,11 @@ export interface DeviceApiRoute {
   answers: readonly DeviceApiAnswer[];
 }
 
+/** The largest body device-code login's routes read; a longer one answers 413. Their fields are a few dozen bytes. */
+export const DEVICE_CODE_BODY_LIMIT_BYTES = 4 * 1024;
+
+const OVER_BODY_LIMIT = `The body is over ${DEVICE_CODE_BODY_LIMIT_BYTES / 1024} KiB`;
+
 /** A Team id as the codes carry it before the dot: letters, digits, `_` and `-` (a Clerk Organization id). */
 export const TEAM_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
 
@@ -125,6 +130,7 @@ export const deviceApiV1Routes: readonly DeviceApiRoute[] = [
       { status: 201, description: "Started", schema: DeviceCodeStarted },
       refusal(400, "The body isn't a start"),
       refusal(404, "No such Team (code no_such_team)"),
+      refusal(413, OVER_BODY_LIMIT),
       refusal(429, "Too many starts from this address or for this Team (code rate_limited)"),
     ],
   },
@@ -139,6 +145,7 @@ export const deviceApiV1Routes: readonly DeviceApiRoute[] = [
       { status: 202, description: "Not approved yet: poll again after interval" },
       refusal(400, "The body isn't a poll"),
       refusal(404, "An unknown, expired or used code (code no_such_code)"),
+      refusal(413, OVER_BODY_LIMIT),
       refusal(
         429,
         "Polled sooner than interval (slow_down), or too often from this address (rate_limited)",
@@ -152,6 +159,7 @@ export const deviceApiV1Routes: readonly DeviceApiRoute[] = [
     answers: [
       { status: 200, description: "The Device", schema: DeviceBody },
       refusal(401, "No Device token, or one that's no longer valid (code bad_token)"),
+      refusal(429, "Too many refused Device tokens from this address (code rate_limited)"),
     ],
   },
 ];

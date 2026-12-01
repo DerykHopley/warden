@@ -199,8 +199,10 @@ export type FirstDayChangeBody = z.infer<typeof FirstDayChangeBody>;
 
 /**
  * `POST /api/me/device-codes/approve`'s body (Guard Local spec #562, story 6): the code Guard Local showed, as the
- * person typed it. The server reads it with or without the hyphen, in any case. The answer is 204, or a
- * `DeviceApiError` with a code (`no_such_code`, `already_approved`, `rate_limited`).
+ * person typed it. The server reads it with or without the hyphen, in any case. The answer is 204; a 400
+ * `DeviceApiError` for a body that isn't this, or a 413 for one over `DEVICE_CODE_BODY_LIMIT_BYTES`; a `DeviceApiError`
+ * with a code (`no_such_code`, `already_approved`, `rate_limited`); or a 403 `NoTeamBody` (`no_team`) when the person
+ * has left the Team their session still names.
  */
 export const DeviceCodeApproveBody = z.object({ userCode: z.string().max(64) });
 export type DeviceCodeApproveBody = z.infer<typeof DeviceCodeApproveBody>;

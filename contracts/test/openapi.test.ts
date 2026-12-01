@@ -46,6 +46,13 @@ describe("the committed Device API document", () => {
     );
   });
 
+  it("lists the 413 for an oversized body on start and poll, and the 429 for refused tokens on GET /device", async () => {
+    const { paths } = JSON.parse(await renderOpenApi());
+    expect(Object.keys(paths["/device-codes"].post.responses)).toContain("413");
+    expect(Object.keys(paths["/device-codes/token"].post.responses)).toContain("413");
+    expect(Object.keys(paths["/device"].get.responses)).toContain("429");
+  });
+
   it("names DeviceApiError under components.schemas, tolerant of fields it doesn't know", async () => {
     const error = JSON.parse(await renderOpenApi()).components.schemas.DeviceApiError;
     expect(error.type).toBe("object");

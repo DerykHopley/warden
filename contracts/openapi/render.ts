@@ -144,7 +144,7 @@ export function openApiDocument(
       title: "Warden Device API",
       version: "1",
       description:
-        "What Guard Local and Warden say to each other (ADR 0010). Authenticated by the Device token, never by Clerk.",
+        "What Guard Local and Warden say to each other (ADR 0010). Authenticated by the Device token, never by Clerk; device-code login's start and poll take none.",
     },
     servers: [{ url: "/api/v1" }],
     security: [{ [DEVICE_TOKEN]: [] }],

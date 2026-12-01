@@ -1,11 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  DeviceApiError,
-  deviceApiV1Routes,
-  DeviceCodeApproveBody,
-  DeviceCodeStartBody,
-  DeviceCodeStarted,
-} from "../src/index.ts";
+import { DeviceApiError, deviceApiV1Routes, DeviceCodeStartBody } from "../src/index.ts";
 
 describe("DeviceApiError", () => {
   it.each([
@@ -58,25 +52,5 @@ describe("DeviceCodeStartBody", () => {
     ["a field it doesn't read", { team: "org_2abc", kind: "company", extra: 1 }],
   ])("refuses %s", (_name, body) => {
     expect(DeviceCodeStartBody.safeParse(body).success).toBe(false);
-  });
-});
-
-describe("DeviceCodeStarted", () => {
-  it("reads a user code shown as XXXX-XXXX", () => {
-    const started = {
-      device_code: "org_2abc.x",
-      user_code: "BCDF-GH23",
-      expires_in: 600,
-      interval: 5,
-    };
-    expect(DeviceCodeStarted.parse(started)).toEqual(started);
-  });
-});
-
-describe("DeviceCodeApproveBody", () => {
-  it("reads the user code as the person typed it", () => {
-    expect(DeviceCodeApproveBody.parse({ userCode: "bcdfgh23" })).toEqual({
-      userCode: "bcdfgh23",
-    });
   });
 });

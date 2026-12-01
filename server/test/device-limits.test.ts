@@ -76,12 +76,12 @@ describe("the refused-approval limit per person", () => {
     const { clock, limits } = onTestClock();
     expect(APPROVAL_REFUSALS_PER_10_MINUTES).toBe(10);
     // An approval that wasn't refused is taken back, so it doesn't count.
-    expect(limits.approval("user_a")).toBeUndefined();
-    limits.notRefused("user_a");
-    allow(10, () => limits.approval("user_a"));
-    expect(limits.approval("user_a")).toBe(600);
-    expect(limits.approval("user_b")).toBeUndefined();
+    expect(limits.countRefusal("user_a")).toBeUndefined();
+    limits.uncountRefusal("user_a");
+    allow(10, () => limits.countRefusal("user_a"));
+    expect(limits.countRefusal("user_a")).toBe(600);
+    expect(limits.countRefusal("user_b")).toBeUndefined();
     clock.at += 10 * MINUTE;
-    expect(limits.approval("user_a")).toBeUndefined();
+    expect(limits.countRefusal("user_a")).toBeUndefined();
   });
 });

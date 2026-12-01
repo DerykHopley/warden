@@ -4,6 +4,7 @@
 // the suite's real one, each case with Teams of its own; one test clock drives the store and the limits.
 import { randomUUID } from "node:crypto";
 import {
+  DEVICE_CODE_BODY_LIMIT_BYTES,
   DeviceApiError,
   DeviceBody,
   DeviceCodeStarted,
@@ -16,7 +17,7 @@ import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import type { AppEnv } from "../src/app.ts";
 import type { ClerkOrganizations } from "../src/members.ts";
 import { deviceRoutes } from "../src/modules/guard/device-routes.ts";
-import { createDevices, type DeviceTables } from "../src/modules/guard/devices.ts";
+import { createDevices, type Devices, type DeviceTables } from "../src/modules/guard/devices.ts";
 import { createWithTeam, type WithTeam } from "../src/with-team.ts";
 import { poolAs } from "./databases.ts";
 import { ADMIN, call, newTeam, noClerk, testApp, testKey } from "./helpers.ts";
@@ -48,9 +49,10 @@ type App = Hono<AppEnv>;
 
 /**
  * The app with the Devices routes on one test clock, and Clerk's membership list as `inClerk` holds it, so a case can
- * drop a person and let the leave step run. Each app counts its limits afresh.
+ * drop a person and let the leave step run. Each app counts its limits afresh. `wrap` swaps parts of the store, so a
+ * case can make a call throw.
  */
-function devicesApp() {
+function devicesApp(wrap: (devices: Devices) => Devices = (devices) => devices) {
   const clock = { at: Date.parse("2026-12-01T09:00:00Z") };
   const now = () => clock.at;
   const inClerk = new Set([ADMIN, ALICE, BOB, CAROL]);
@@ -60,11 +62,15 @@ function devicesApp() {
     withTeam,
     clerkOrganizations: clerk,
     moduleRoutes: [
-      deviceRoutes({ devices: createDevices({ withTeam, now }), behindCloudRun: true, now }),
+      deviceRoutes({ devices: wrap(createDevices({ withTeam, now })), behindCloudRun: true, now }),
     ],
   });
   return { app, lines, clock, inClerk };
 }
+
+/** Throws while `down.on` holds, as a store call does when the database is unreachable. */
+const unlessDown = <T>(down: { on: boolean }, call: () => Promise<T>) =>
+  down.on ? Promise.reject(new Error("The database is down")) : call();
 
 /** A Team with its Admin, Alice, Bob and Carol, all Members but the Admin. */
 const team = () =>
@@ -432,6 +438,70 @@ describe("the limits, each a 429 DeviceApiError with Retry-After", () => {
     expect(held.retryAfter).toBe("600");
     expect((await approve(app, ALICE, t, codes.user_code)).status).toBe(204);
   });
+
+  it("holds an address after 20 refused Device tokens in a minute, a good token too, before any database read", async () => {
+    const { app, clock } = devicesApp();
+    const t = await team();
+    const { device_token } = await issued(app, clock, ALICE, t);
+    const unknown = `${t}.${"D".repeat(43)}`;
+    for (let i = 0; i < 20; i++) {
+      expect((await whoAmI(app, unknown)).status).toBe(401);
+    }
+    const held = await device(app, "GET", "/device", { token: device_token });
+    expect(held.status).toBe(429);
+    expect(codeOf(held)).toBe("rate_limited");
+    expect(held.retryAfter).toBe("60");
+    const elsewhere = await device(app, "GET", "/device", {
+      token: device_token,
+      from: "198.51.100.9",
+    });
+    expect(elsewhere.status).toBe(200);
+  });
+
+  it("gives a Team's start back when the store throws, so 30 failed starts hold no count", async () => {
+    const down = { on: true };
+    const { app } = devicesApp((devices) => ({
+      ...devices,
+      start: (team, kind) => unlessDown(down, () => devices.start(team, kind)),
+    }));
+    const t = await team();
+    for (let i = 0; i < 30; i++) {
+      expect((await start(app, t, "company", `198.51.100.${i}`)).status).toBe(500);
+    }
+    down.on = false;
+    expect((await start(app, t, "company", "198.51.100.200")).status).toBe(201);
+  });
+
+  it("gives a person's approval back when the store throws, so 10 failed approvals hold no count", async () => {
+    const down = { on: true };
+    const { app } = devicesApp((devices) => ({
+      ...devices,
+      approve: (team, userId, userCode) =>
+        unlessDown(down, () => devices.approve(team, userId, userCode)),
+    }));
+    const t = await team();
+    const codes = await started(app, t);
+    for (let i = 0; i < 10; i++) {
+      expect((await approve(app, CAROL, t, codes.user_code)).status).toBe(500);
+    }
+    down.on = false;
+    expect((await approve(app, CAROL, t, codes.user_code)).status).toBe(204);
+  });
+});
+
+describe("a body over the limit", () => {
+  const padded = (fields: Record<string, unknown>) =>
+    JSON.stringify({ ...fields, pad: "x".repeat(DEVICE_CODE_BODY_LIMIT_BYTES) });
+
+  it.each([
+    ["the start", "/device-codes", (t: string) => padded({ team: t, kind: "company" })],
+    ["the poll", "/device-codes/token", (t: string) => padded({ device_code: `${t}.x` })],
+  ])("answers 413 DeviceApiError on %s", async (_name, path, body) => {
+    const { app } = devicesApp();
+    const answer = await device(app, "POST", path, { body: body(await team()) });
+    expect(answer.status).toBe(413);
+    expect(DeviceApiError.safeParse(answer.body).success).toBe(true);
+  });
 });
 
 describe("GET /api/v1/device's token check", () => {
@@ -486,7 +556,59 @@ describe("a person leaving the Team (story 18)", () => {
     expect(codeOf(answer)).toBe("no_such_code");
     expect(await deviceRows(t)).toEqual([]);
   });
+
+  it("takes turns with a poll on a code they approved, never a deadlock: the poll answers 404 no_such_code", async () => {
+    const { app, clock } = devicesApp();
+    const t = await team();
+    const codes = await started(app, t);
+    expect((await approve(app, ALICE, t, codes.user_code)).status).toBe(204);
+    clock.at += 5_000;
+
+    // The leave step's delete, in two steps: it locks Alice's member row, then deletes it, and its cascade reaches the
+    // request. A poll arriving between the two must wait for the member row before it locks the request.
+    const leaver = poolAs("warden_app", inject("testDatabase"));
+    const client = await leaver.connect();
+    try {
+      await client.query("begin");
+      await client.query("select set_config('warden.team_id', $1, true)", [t]);
+      await client.query(
+        "select 1 from team_members where team_id = $1 and user_id = $2 for update",
+        [t, ALICE],
+      );
+      const { rows } = await client.query<{ pid: number }>("select pg_backend_pid() as pid");
+      const polled = poll(app, codes.device_code);
+      await waitUntil(async () => {
+        const blocked = await client.query<{ n: number }>(
+          "select count(*)::int as n from pg_stat_activity where $1 = any(pg_blocking_pids(pid))",
+          [rows[0]!.pid],
+        );
+        return blocked.rows[0]!.n > 0;
+      });
+      await client.query("delete from team_members where team_id = $1 and user_id = $2", [
+        t,
+        ALICE,
+      ]);
+      await client.query("commit");
+      const answer = await polled;
+      expect(answer.status).toBe(404);
+      expect(codeOf(answer)).toBe("no_such_code");
+      expect(await deviceRows(t)).toEqual([]);
+      expect(await requestRows(t)).toEqual([]);
+    } finally {
+      client.release();
+      await leaver.end();
+    }
+  });
 });
+
+/** Resolves once `check` holds, checking every 10 ms for up to 5 s. */
+async function waitUntil(check: () => Promise<boolean>): Promise<void> {
+  for (let tries = 0; tries < 500; tries++) {
+    if (await check()) return;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  throw new Error("Gave up waiting after 5 s");
+}
 
 it("keeps each Team to its own Devices and requests (ADR 0006)", async () => {
   const { app, clock } = devicesApp();

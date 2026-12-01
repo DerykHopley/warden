@@ -4,12 +4,13 @@
 // Team id, a dot, 32 random bytes in base64url), so each finds its Team before any read: every call runs inside
 // `withTeam`, never across Teams (ADR 0006). A leaver's Devices and the requests they approved go with their
 // `team_members` row, by cascading foreign keys.
-import { createHash, randomBytes, randomInt } from "node:crypto";
+import { randomInt } from "node:crypto";
 import type { DeviceKind } from "@warden/contracts";
 import type { Generated, Transaction } from "kysely";
 import { isPgError } from "../../database.ts";
 import type { Database } from "../../schema.ts";
 import type { WithTeam } from "../../with-team.ts";
+import { hashOfSecret, newTeamSecret, teamOfSecret } from "./team-secret.ts";
 
 /** Guard's Devices tables, added to `withTeam`'s transaction with `$extendTables`, so `schema.ts` stays as it is. */
 export type DeviceTables = {
@@ -46,20 +47,12 @@ const USER_CODE_LENGTH = 8;
 /** A user code, as typed: its characters without hyphens or spaces, in capitals, when it's 8 of the alphabet's. */
 const USER_CODE = new RegExp(`^[${USER_CODE_ALPHABET}]{${USER_CODE_LENGTH}}$`);
 
-/** A device code or a Device token: the Team's id, a dot, and 32 random bytes in base64url (as a hook token). */
-const SECRET = /^([A-Za-z0-9_-]{1,128})\.([A-Za-z0-9_-]{43})$/;
-
-/** Draws of a user code before giving up on a Team's clashes; with 30^8 codes, a second draw is already rare. */
+/** Draws of a user code before giving up on a Team's clashes; with 31^8 codes, a second draw is already rare. */
 const USER_CODE_DRAWS = 10;
 
 /** The constraints a write can break that the store answers rather than throws. */
 const ONE_USER_CODE = "device_code_requests_one_user_code";
 const APPROVER_KEY = "device_code_requests_approver";
-
-const hashOf = (value: string) => createHash("sha256").update(value).digest("hex");
-
-/** A new secret for `team`: the only time it exists outside the caller. */
-const newSecret = (team: string) => `${team}.${randomBytes(32).toString("base64url")}`;
 
 const newUserCode = () =>
   Array.from(
@@ -128,7 +121,7 @@ export function createDevices({
         const at = new Date(now());
         const tables = tx.$extendTables<DeviceTables>();
         await tables.deleteFrom("device_code_requests").where("expires_at", "<=", at).execute();
-        const deviceCode = newSecret(team);
+        const deviceCode = newTeamSecret(team);
         for (let draw = 0; draw < USER_CODE_DRAWS; draw++) {
           const userCode = newUserCode();
           // A clash on the user code inserts nothing, and is drawn again; any other conflict throws.
@@ -136,8 +129,8 @@ export function createDevices({
             .insertInto("device_code_requests")
             .values({
               team_id: team,
-              device_code_hash: hashOf(deviceCode),
-              user_code_hash: hashOf(userCode),
+              device_code_hash: hashOfSecret(deviceCode),
+              user_code_hash: hashOfSecret(userCode),
               kind,
               expires_at: new Date(at.getTime() + DEVICE_CODE_SECONDS * 1000),
             })
@@ -163,7 +156,7 @@ export function createDevices({
           // Locked, so two approvals at once take turns: the second sees the first's approver.
           const request = await requests(tx)
             .select(["device_code_hash", "expires_at", "approved_by"])
-            .where("user_code_hash", "=", hashOf(userCode))
+            .where("user_code_hash", "=", hashOfSecret(userCode))
             .forUpdate()
             .executeTakeFirst();
           if (request === undefined || request.expires_at.getTime() <= now()) return "no_such_code";
@@ -185,11 +178,28 @@ export function createDevices({
     },
 
     async poll(deviceCode) {
-      const team = SECRET.exec(deviceCode)?.[1];
+      const team = teamOfSecret(deviceCode);
       if (team === undefined) return { kind: "no_such_code" };
       return withTeam(team, async (tx): Promise<Polled> => {
         const tables = tx.$extendTables<DeviceTables>();
-        const hash = hashOf(deviceCode);
+        const hash = hashOfSecret(deviceCode);
+        // The approver's member row is locked before the request, in the leave step's order: its delete locks the
+        // member row, then its cascade reaches the request. Taken the other way round, a poll and a leave deadlock.
+        const seen = await requests(tx)
+          .select("approved_by")
+          .where("device_code_hash", "=", hash)
+          .executeTakeFirst();
+        if (seen === undefined) return { kind: "no_such_code" };
+        if (seen.approved_by !== null) {
+          const approver = await tx
+            .selectFrom("team_members")
+            .select("user_id")
+            .where("user_id", "=", seen.approved_by)
+            .forKeyShare()
+            .executeTakeFirst();
+          // They left while this poll waited: the cascade took the request with them.
+          if (approver === undefined) return { kind: "no_such_code" };
+        }
         // Locked, so two polls at once take turns: the second finds the request gone, or polled just now.
         const request = await requests(tx)
           .selectAll()
@@ -209,7 +219,8 @@ export function createDevices({
           (request.last_polled_at?.getTime() ?? -Infinity) + POLL_INTERVAL_SECONDS * 1000;
         if (at < nextPoll)
           return { kind: "slow_down", retryAfter: Math.ceil((nextPoll - at) / 1000) };
-        if (request.approved_by === null) {
+        // Approved since the first read, its approver's row isn't locked: still pending to this poll, issued at the next.
+        if (request.approved_by === null || request.approved_by !== seen.approved_by) {
           await tables
             .updateTable("device_code_requests")
             .set({ last_polled_at: new Date(at) })
@@ -217,14 +228,14 @@ export function createDevices({
             .execute();
           return { kind: "pending" };
         }
-        const deviceToken = newSecret(team);
+        const deviceToken = newTeamSecret(team);
         const { id } = await tables
           .insertInto("devices")
           .values({
             team_id: team,
             user_id: request.approved_by,
             kind: request.kind,
-            token_hash: hashOf(deviceToken),
+            token_hash: hashOfSecret(deviceToken),
             created_at: new Date(at),
           })
           .returning("id")
@@ -235,14 +246,14 @@ export function createDevices({
     },
 
     async deviceFor(token) {
-      const team = SECRET.exec(token)?.[1];
+      const team = teamOfSecret(token);
       if (team === undefined) return undefined;
       const row = await withTeam(team, (tx) =>
         tx
           .$extendTables<DeviceTables>()
           .selectFrom("devices")
           .select(["id", "user_id", "kind"])
-          .where("token_hash", "=", hashOf(token))
+          .where("token_hash", "=", hashOfSecret(token))
           .executeTakeFirst(),
       );
       return row === undefined

@@ -3,7 +3,7 @@
   "info": {
     "title": "Warden Device API",
     "version": "1",
-    "description": "What Guard Local and Warden say to each other (ADR 0010). Authenticated by the Device token, never by Clerk."
+    "description": "What Guard Local and Warden say to each other (ADR 0010). Authenticated by the Device token, never by Clerk; device-code login's start and poll take none."
   },
   "servers": [{ "url": "/api/v1" }],
   "security": [{ "device_token": [] }],
@@ -33,6 +33,12 @@
           },
           "404": {
             "description": "No such Team (code no_such_team)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/DeviceApiError" } }
+            }
+          },
+          "413": {
+            "description": "The body is over 4 KiB",
             "content": {
               "application/json": { "schema": { "$ref": "#/components/schemas/DeviceApiError" } }
             }
@@ -76,6 +82,12 @@
               "application/json": { "schema": { "$ref": "#/components/schemas/DeviceApiError" } }
             }
           },
+          "413": {
+            "description": "The body is over 4 KiB",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/DeviceApiError" } }
+            }
+          },
           "429": {
             "description": "Polled sooner than interval (slow_down), or too often from this address (rate_limited)",
             "content": {
@@ -97,6 +109,12 @@
           },
           "401": {
             "description": "No Device token, or one that's no longer valid (code bad_token)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/DeviceApiError" } }
+            }
+          },
+          "429": {
+            "description": "Too many refused Device tokens from this address (code rate_limited)",
             "content": {
               "application/json": { "schema": { "$ref": "#/components/schemas/DeviceApiError" } }
             }
