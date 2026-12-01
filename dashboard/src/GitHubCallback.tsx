@@ -4,7 +4,7 @@
 // code leaves the address bar as it's read. `/setup/github/write/callback` is the write app's (#224, story 5): the
 // same steps with its own kept attempt, granting write access instead of linking.
 import type { LinkInstallationBody } from "@warden/contracts";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ComponentType } from "react";
 import type { PageProps } from "./App.tsx";
 import {
   grantWriteAccess,
@@ -170,6 +170,24 @@ export function WriteAppCallbackPage(props: PageProps) {
   return <CallbackPage {...props} callback={WRITE_CALLBACK} />;
 }
 
+/**
+ * Each callback with its page: the one table App's routing (`CALLBACK_PAGES`) and the frame's Team refusal
+ * (`FrameTeamRefused`) both read, so a callback the app shows always gets its own refusal line (#788).
+ */
+const CALLBACKS: { callback: Callback; Page: ComponentType<PageProps> }[] = [
+  { callback: READ_CALLBACK, Page: GitHubCallbackPage },
+  { callback: WRITE_CALLBACK, Page: WriteAppCallbackPage },
+];
+
+/** Each callback's page, by its path, for App's routing. */
+export const CALLBACK_PAGES: Record<string, ComponentType<PageProps>> = Object.fromEntries(
+  CALLBACKS.map(({ callback, Page }) => [callback.app.callbackPath, Page]),
+);
+
+/** The callback at `path`, if one is. */
+const callbackAt = (path: string) =>
+  CALLBACKS.find(({ callback }) => callback.app.callbackPath === path)?.callback;
+
 function CallbackPage(props: PageProps & { callback: Callback }) {
   const { callback, onSessionEnded } = props;
   const [outcome, setOutcome] = useState<Outcome | "waiting">("waiting");
@@ -203,7 +221,7 @@ function CallbackPage(props: PageProps & { callback: Callback }) {
  * Elsewhere, and for its other refusals, it's the frame's line.
  */
 export function FrameTeamRefused({ result, path }: { result: { kind: string }; path: string }) {
-  const callback = [READ_CALLBACK, WRITE_CALLBACK].find((c) => c.app.callbackPath === path);
+  const callback = callbackAt(path);
   if (result.kind !== "team-not-opened" || callback === undefined) {
     return <TeamRefused result={result} />;
   }

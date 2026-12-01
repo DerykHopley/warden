@@ -19,7 +19,7 @@ import {
 import { askAboutTeam, type GetToken } from "./api.ts";
 import { AskWardenPanel, usePanelState } from "./AskWardenPanel.tsx";
 import { FindingsPage } from "./Findings.tsx";
-import { FrameTeamRefused, GitHubCallbackPage, WriteAppCallbackPage } from "./GitHubCallback.tsx";
+import { CALLBACK_PAGES, FrameTeamRefused } from "./GitHubCallback.tsx";
 import { READ_APP, WRITE_APP } from "./github-setup.ts";
 import { landingPage, ME_PAGE } from "./landing.ts";
 import { MePage } from "./Me.tsx";
@@ -154,9 +154,9 @@ const PAGES: (Page & { alsoAt?: Record<string, ComponentType<PageProps>> })[] = 
     Page: SetupPage,
     alsoAt: {
       [READ_APP.setupPath]: GitHubSetupPage,
-      [READ_APP.callbackPath]: GitHubCallbackPage,
       [WRITE_APP.setupPath]: WriteAppSetupPage,
-      [WRITE_APP.callbackPath]: WriteAppCallbackPage,
+      // From the callbacks' own table, which the frame's Team refusal reads too (#788).
+      ...CALLBACK_PAGES,
     },
   },
   { path: ME_PAGE, label: "Me", Page: MePage },
