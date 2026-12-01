@@ -204,6 +204,7 @@ export function DetailCard(props: {
   const [closedAway, setClosedAway] = useState(0);
   const runningNow = useRef(false);
   const cardRef = useRef<HTMLElement>(null);
+  const titleRef = useRef<HTMLHeadingElement>(null);
   /** What takes focus once the next render lands: the line, the open form's Reason, or an opener (by its key). */
   const focusNext = useRef<FocusTarget | null>(null);
   const refocused = useRef(0);
@@ -540,8 +541,8 @@ export function DetailCard(props: {
           ✕
         </button>
       </div>
-      {/* Takes focus after Retry Proposals, out of the Tab order. */}
-      <h3 id={titleId} className="detail-title" tabIndex={-1}>
+      {/* Takes focus after Retry Proposals, and after the Fix PR's Retry when the section goes, out of the Tab order. */}
+      <h3 id={titleId} className="detail-title" tabIndex={-1} ref={titleRef}>
         {finding.title}
       </h3>
       <p className="detail-status">
@@ -631,6 +632,7 @@ export function DetailCard(props: {
           onFindingChanged={props.onFindingChanged}
           onFindingGone={props.onFindingGone}
           onSessionEnded={props.onSessionEnded}
+          cardTitleRef={titleRef}
         />
       )}
       {cardLine?.kind === "done" && (

@@ -5,13 +5,22 @@
 // page's read after a 409) asks again and drops the earlier ask's answer; it drops the line too, but for a 409's. The
 // Fix PR an open answered with stays shown through any read, until a read answers with a Fix PR of its own.
 import type { Finding, FixPrBody, Role } from "@warden/contracts";
-import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import { NOT_ANSWERING, sentence, TEAM_NOT_OPENED, tryAgainIn, type GetToken } from "./api.ts";
 import { dayAndTimeWords } from "./date-words.ts";
 import { FINDING_GONE } from "./decisions.ts";
-import { openFixPrInTeam, readFixPrInTeam, type FixPrRead } from "./fix-pr.ts";
+import { openFixPrInTeam, readFixPrInTeam } from "./fix-pr.ts";
 import { personName, type ClerkUser } from "./person-name.ts";
-import { useWardenCall } from "./warden-call.tsx";
+import { useRetryFocus, useWardenCall } from "./warden-call.tsx";
 
 export const FIX_PR_FAILED = "Couldn't load the Fix PR.";
 export const NO_WRITE_GRANT = "An Admin grants write access on Setup to open Fix PRs.";
@@ -43,6 +52,8 @@ export function FixPrSection(props: {
   /** A 404: the Team has no such Finding. */
   onFindingGone: () => void;
   onSessionEnded: () => void;
+  /** The card's title (focusable, out of the Tab order): Retry's answer moves focus there when it shows nothing here. */
+  cardTitleRef: RefObject<HTMLHeadingElement | null>;
 }) {
   const { finding, getToken } = props;
   const { id, team, status } = finding;
@@ -52,11 +63,18 @@ export function FixPrSection(props: {
     [getToken, id, team, status],
   );
   const { result, refresh } = useWardenCall(call, props.onSessionEnded);
+  // Once a pressed Retry is answered and takes Retry away, focus goes to the section's heading, or to the card's title
+  // when the answer shows nothing here, so the section and its heading go too (#737). Set before useRetryFocus's own
+  // layout effect, which reads it, in the same commit.
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const retryFallback = useRef<HTMLHeadingElement>(null);
+  useLayoutEffect(() => {
+    retryFallback.current = headingRef.current ?? props.cardTitleRef.current;
+  });
+  const { retry, retryBusy, retryRef } = useRetryFocus(call, result, refresh, retryFallback);
   // The Fix PR a POST answered with, kept apart from the read: a read asked before it existed (a Status change's,
   // while the POST ran) answers with none, and mustn't hide it. A read that answers with a Fix PR shows that one.
   const [opened, setOpened] = useState<FixPrBody | null>(null);
-  // Retry keeps the refusal on screen while it asks again, its button busy until a new answer replaces it.
-  const [retriedOn, setRetriedOn] = useState<FixPrRead | null>(null);
   const [opening, setOpening] = useState(false);
   const openingNow = useRef(false);
   const [line, setLine] = useState<Line | null>(null);
@@ -73,12 +91,6 @@ export function FixPrSection(props: {
     focusLine.current = false;
     lineRef.current?.focus();
   });
-
-  const retry = () => {
-    if (result === "loading" || retriedOn === result) return;
-    setRetriedOn(result);
-    refresh();
-  };
 
   /**
    * One POST at a time: the button is busy while it runs, and a second press sends nothing. Busy is `aria-disabled`, not
@@ -190,11 +202,12 @@ export function FixPrSection(props: {
           </span>
           {/* Named apart from the Proposals' Retry, which can show in the same card. */}
           <button
+            ref={retryRef}
             type="button"
             className="secondary"
             onClick={retry}
-            aria-disabled={retriedOn === result ? "true" : undefined}
-            aria-busy={retriedOn === result}
+            aria-disabled={retryBusy ? "true" : undefined}
+            aria-busy={retryBusy}
             aria-label="Retry the Fix PR"
           >
             Retry
@@ -211,7 +224,10 @@ export function FixPrSection(props: {
 
   return (
     <section className="fix-pr-section" aria-labelledby={headingId}>
-      <h4 id={headingId}>Fix PR</h4>
+      {/* Takes focus after Retry, out of the Tab order. */}
+      <h4 id={headingId} ref={headingRef} tabIndex={-1}>
+        Fix PR
+      </h4>
       {shown}
       {line !== null && (
         <p

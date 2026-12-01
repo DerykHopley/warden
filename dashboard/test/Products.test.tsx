@@ -9,6 +9,7 @@ import {
   callsTo,
   deferred,
   fetchMock,
+  focusedElsewhere,
   json,
   meIn,
   noContent,
@@ -1187,6 +1188,49 @@ describe("ProductsPage's Product form", () => {
       expect(screen.getByRole("button", { name: "Add a Product" })).toBeEnabled(),
     );
     expect(asks()).toHaveLength(2);
+  });
+
+  /** The page after the frameworks failed once, its Retry pressed from the keyboard, Retry's ask answering `again`. */
+  async function retriedNames(again: () => Response | Promise<Response>) {
+    const answers = [() => json(500, { error: "Something went wrong" }), again];
+    renderProducts("admin", { frameworks: () => answers.shift()!() });
+    await screen.findByText("Couldn't load the frameworks.");
+    const retry = screen.getByRole("button", { name: "Retry" });
+    act(() => retry.focus());
+    await userEvent.keyboard("{Enter}");
+    return retry;
+  }
+
+  // #737: the answer takes Retry away, so focus would fall to <body>; it goes to Add, beside where Retry was.
+  it("once the frameworks answer Retry, focus moves from the gone Retry to Add a Product", async () => {
+    await retriedNames(() => json(200, { frameworks: FRAMEWORKS }));
+    const add = screen.getByRole("button", { name: "Add a Product" });
+    await vi.waitFor(() => expect(add).toBeEnabled());
+    expect(screen.queryByText("Couldn't load the frameworks.")).not.toBeInTheDocument();
+    expect(add).toHaveFocus();
+    expect(add.closest(".products-toolbar")).toContainElement(
+      document.activeElement as HTMLElement,
+    );
+  });
+
+  it("frameworks failing again after Retry leave Retry focused, no longer busy", async () => {
+    const retry = await retriedNames(() => json(500, { error: "Something went wrong" }));
+    await vi.waitFor(() => expect(callsTo("/api/patch/frameworks")).toHaveLength(2));
+    await vi.waitFor(() => expect(retry).not.toHaveAttribute("aria-busy"));
+    expect(retry).not.toHaveAttribute("aria-disabled");
+    expect(retry).toHaveFocus();
+  });
+
+  it("focus moved elsewhere while the frameworks' Retry asks stays there when they answer", async () => {
+    const again = deferred<Response>();
+    await retriedNames(() => again.promise);
+    const elsewhere = focusedElsewhere();
+
+    again.resolve(json(200, { frameworks: FRAMEWORKS }));
+    await vi.waitFor(() =>
+      expect(screen.getByRole("button", { name: "Add a Product" })).toBeEnabled(),
+    );
+    expect(elsewhere).toHaveFocus();
   });
 });
 
