@@ -225,20 +225,42 @@ test("a slow double click on Approve sends one approve, and its second click doe
     await expect(c.getByRole("alert")).toBeVisible();
     // The Proposals' refresh answers late, as on a loaded runner: until it does, Approve stays, enabled.
     await page.route("**/api/proposals", async (route) => {
-      await new Promise((resolve) => setTimeout(resolve, 1000));
+      await new Promise((resolve) => setTimeout(resolve, 500));
       await route.continue();
     });
+    // The first click's approve answers at once, so Approve is enabled again well inside the 150 ms gap: Linus
+    // approves through the API now, and the browser's approve gets that answer. A second approve goes to Warden.
+    const { proposals } = (await (await linus.call("/api/proposals")).json()) as {
+      proposals: { id: string; finding_id: string }[];
+    };
+    const proposal = proposals.find((p) => p.finding_id === target.id)!;
+    const approved = await linus.call(`/api/proposals/${proposal.id}/approve`, {});
+    expect(approved.status).toBe(200);
+    const answer = await approved.text();
+    await page.route(
+      "**/api/proposals/*/approve",
+      (route) => route.fulfill({ status: 200, contentType: "application/json", body: answer }),
+      { times: 1 },
+    );
     const approves: string[] = [];
     page.on("request", (request) => {
       if (request.method() === "POST" && request.url().endsWith("/approve")) {
         approves.push(request.url());
       }
     });
+    // Each click that reaches Approve, by its detail: a disabled button gets none, so [1, 2] says the second click
+    // landed on Approve while it could act, and the test can't pass on a swallowed click.
+    await approve.evaluate((button: HTMLElement) => {
+      const details: number[] = [];
+      (window as unknown as { approveClicks: number[] }).approveClicks = details;
+      button.addEventListener("click", (event) => details.push(event.detail), { capture: true });
+    });
 
     await approve.dblclick({ delay: 150 });
     await expect(item).toHaveCount(0);
-    await expect(c.getByRole("status")).toHaveText("Proposal approved.");
-    await expect(c.locator(".detail-status")).toContainText("False positive");
+    expect(
+      await page.evaluate(() => (window as unknown as { approveClicks: number[] }).approveClicks),
+    ).toEqual([1, 2]);
     // The second click sent nothing and opened nothing: no refusal line, no form, and the card still shows this Finding.
     await expect(c.getByRole("alert")).toHaveCount(0);
     await expect(c.getByRole("form")).toHaveCount(0);

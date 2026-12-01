@@ -1359,6 +1359,25 @@ describe("a Lead's Approve and Reject", () => {
     expect(shown.onFindingChanged).toHaveBeenCalledOnce();
   });
 
+  it("a double click's second click on Approve (detail 2) sends no approve (#643)", async () => {
+    serve({ proposalAction: decided });
+    const { card } = show(OPEN, listed([fresh]), { role: "lead" });
+    fireEvent.click(card.getByRole("button", { name: "Approve" }), { detail: 2 });
+
+    await act(async () => {});
+    expect(callsTo("/api/proposals/p-fresh/approve")).toHaveLength(0);
+    expect(card.queryByRole("status")).toBeNull();
+  });
+
+  it("a keyboard's or assistive tech's click on Approve (detail 0) still approves (#643)", async () => {
+    serve({ proposalAction: decided });
+    const { card } = show(OPEN, listed([fresh]), { role: "lead" });
+    fireEvent.click(card.getByRole("button", { name: "Approve" }), { detail: 0 });
+
+    expect(await card.findByRole("status")).toHaveTextContent("Proposal approved.");
+    expect(callsTo("/api/proposals/p-fresh/approve")).toHaveLength(1);
+  });
+
   it("after a reject, says so with focus and asks the Proposals again", async () => {
     serve({ proposalAction: decided });
     const shown = show(OPEN, listed([fresh]), { role: "lead" });
