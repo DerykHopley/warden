@@ -453,21 +453,79 @@ describe("each callback confirms the person's Team before it sends (#603)", () =
     expect(authorizations(LINK_PATH)).toEqual([meAsked[1]]);
   });
 
-  it.each<[string, () => Response, string]>([
-    [
-      "409",
-      () => json(409, { error: "Team not opened" }),
-      "Your Team's Admin must open Warden first. Try again once they have.",
-    ],
-    ["429", () => json(429, {}, { "Retry-After": "120" }), "Too many tries: try again in 2 min"],
-  ])("/api/me's %s stops the link in its own words", async (_status, me, words) => {
-    keep();
-    renderCallback("?code=the-code&state=the-state", { me });
+  // #709: a Team check that refuses has used up the kept attempt, so this page can't be tried again: each line says
+  // nothing was done and to connect again from Setup, as #669's does.
+  const callbacks = [
+    { app: "write", done: "granted", render: renderWriteCallback, kept: keepWrite },
+    {
+      app: "read",
+      done: "linked",
+      render: (search: string, routes: Routes) => renderCallback(search, routes),
+      kept: keep,
+    },
+  ] as const;
+  type Me = NonNullable<Routes["me"]>;
+  const forEachCallback = <Row extends readonly unknown[]>(rows: Row[]) =>
+    callbacks.flatMap((callback) => rows.map((row) => [callback.app, ...row, callback] as const));
 
-    expect(await screen.findByRole("alert")).toHaveTextContent(words);
-    expect(backToSetup()).toHaveAttribute("href", "/setup");
-    expect(links()).toEqual([]);
-  });
+  it.each(
+    forEachCallback<[string, Me, (done: string) => string]>([
+      [
+        "409",
+        () => json(409, { error: "Team not opened" }),
+        (done) =>
+          `Your Team's Admin must open Warden first, so nothing was ${done}. Connect again from Setup once they have.`,
+      ],
+      [
+        "429",
+        () => json(429, {}, { "Retry-After": "120" }),
+        (done) => `Too many tries, so nothing was ${done}. Connect again from Setup in 2 min.`,
+      ],
+      [
+        "429 with no Retry-After",
+        () => json(429, {}),
+        (done) => `Too many tries, so nothing was ${done}. Connect again from Setup later.`,
+      ],
+    ]),
+  )(
+    "the %s callback, on /api/me's %s, says nothing was done and to connect again from Setup",
+    async (_app, _status, me, words, { done, render, kept }) => {
+      kept();
+      render("?code=the-code&state=the-state", { me });
+
+      expect(await screen.findByRole("alert")).toHaveTextContent(words(done));
+      expect(backToSetup()).toHaveAttribute("href", "/setup");
+      expect(grants()).toEqual([]);
+      expect(links()).toEqual([]);
+    },
+  );
+
+  it.each(
+    forEachCallback<[string, Me]>([
+      ["409", () => json(409, { error: "Team not opened" })],
+      [
+        "409 not_a_team_creator",
+        () => json(409, { error: "Warden is invite-only", code: "not_a_team_creator" }),
+      ],
+      ["429", () => json(429, {}, { "Retry-After": "120" })],
+      ["429 with no Retry-After", () => json(429, {})],
+      ["503", () => json(503, { error: "Clerk isn't answering" })],
+      ["no answer", () => Promise.reject(new TypeError("Failed to fetch"))],
+      ["another Team", meIn("org_left")],
+    ]),
+  )(
+    "the %s callback's line for /api/me's %s never says to try this page again",
+    async (_app, _refusal, me, { render, kept }) => {
+      kept();
+      render("?code=the-code&state=the-state", { me });
+
+      // Another Team is asked again a few times (about 750 ms) before the check gives up.
+      const alert = await screen.findByRole("alert", {}, { timeout: 3000 });
+      expect(alert).toHaveTextContent(/from Setup/);
+      expect(alert).not.toHaveTextContent(/try again/i);
+      expect(backToSetup()).toHaveAttribute("href", "/setup");
+    },
+  );
 
   // #669: GitHub's code was never sent, but the kept attempt is used up, so only a new sign-in from Setup can finish.
   // The Team check gives up after its retries (about 750 ms), past findBy's 1 s default only on a slow runner.
