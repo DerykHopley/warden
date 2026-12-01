@@ -227,8 +227,8 @@ button[aria-busy="true"],
   opacity: 0.75;
 }
 
-/* The app header: Warden, the Team and Role, the page links, the Organization switcher and Sign out. Its content
-   lines up with the page's 1480px column and wraps onto a second line on a phone. */
+/* The app header: Warden, the Team and Role, the page links, the Organization switcher, the person and Sign out. Its
+   content lines up with the page's 1480px column and wraps onto a second line on a phone. */
 .app-header {
   background: var(--surface);
   border-bottom: 1px solid var(--line);
@@ -276,6 +276,8 @@ button[aria-busy="true"],
   align-items: center;
   justify-content: flex-end;
   gap: 8px 16px;
+  min-width: 0;
+  max-width: 100%;
   margin-left: auto;
 }
 
@@ -316,6 +318,17 @@ button[aria-busy="true"],
   display: flex;
   align-items: center;
   min-height: 44px;
+}
+
+/* Whose account this is (#633): quiet, beside Sign out. A long name or email shortens with an ellipsis before the
+   switcher or Sign out would, so the header never scrolls sideways; the full name is its title. */
+.person {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
 }
 
 /* People: one row per person. Under 640px a row shows the name and Role only. */

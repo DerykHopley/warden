@@ -70,6 +70,23 @@ export function useOrganization() {
   };
 }
 
+/** The signed-in person as Clerk's `useUser` gives them, named from their entry in the Organization's people. */
+export function useUser() {
+  const signedIn = session();
+  if (signedIn === undefined) return { isLoaded: true, isSignedIn: false, user: null };
+  const own = signedIn.memberships.find((m) => m.userId === signedIn.userId);
+  return {
+    isLoaded: true,
+    isSignedIn: true,
+    user: {
+      id: signedIn.userId,
+      firstName: own?.firstName ?? null,
+      lastName: own?.lastName ?? null,
+      primaryEmailAddress: own ? { emailAddress: own.identifier } : null,
+    },
+  };
+}
+
 /** Says whether it was given Clerk's sign-in-or-up flow (`withSignUp`), so a test can read it. */
 export function SignIn({ withSignUp = false }: { withSignUp?: boolean }) {
   return (
