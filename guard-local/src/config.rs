@@ -1,0 +1,64 @@
+//! The config file `service install` writes: for now, only the Warden URL.
+
+use std::io;
+
+use serde::{Deserialize, Serialize};
+
+use crate::origin::Origin;
+use crate::paths::Paths;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Config {
+    pub warden_url: Origin,
+}
+
+/// The config, or `None` when there's no config file.
+pub fn load(paths: &Paths) -> io::Result<Option<Config>> {
+    let file = paths.config_file();
+    let text = match std::fs::read_to_string(&file) {
+        Ok(text) => text,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    serde_json::from_str(&text).map(Some).map_err(|error| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("{} isn't a Guard Local config: {error}", file.display()),
+        )
+    })
+}
+
+/// Writes the config, making its folder first; replaces an older one.
+pub fn save(paths: &Paths, config: &Config) -> io::Result<()> {
+    std::fs::create_dir_all(paths.config_dir())?;
+    let mut text = serde_json::to_string_pretty(config).map_err(io::Error::other)?;
+    text.push('\n');
+    std::fs::write(paths.config_file(), text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_saved_config_loads_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path().to_path_buf()).unwrap();
+        assert_eq!(load(&paths).unwrap(), None);
+        let config = Config {
+            warden_url: crate::origin::parse_origin("http://warden.test").unwrap(),
+        };
+        save(&paths, &config).unwrap();
+        assert_eq!(load(&paths).unwrap(), Some(config));
+    }
+
+    #[test]
+    fn a_config_that_is_not_json_is_an_error_naming_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path().to_path_buf()).unwrap();
+        std::fs::create_dir_all(paths.config_dir()).unwrap();
+        std::fs::write(paths.config_file(), "not json").unwrap();
+        let error = load(&paths).unwrap_err();
+        assert!(error.to_string().contains("config.json"), "{error}");
+    }
+}
