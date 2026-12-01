@@ -2402,7 +2402,8 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible::after {
   font-weight: 600;
 }
 
-.device-code-field input {
+/* As specific as .field input[type="text"]'s `font: inherit`, and after it, so the typed code stays mono. */
+.field.device-code-field input[type="text"] {
   font-family: var(--font-mono);
 }
 

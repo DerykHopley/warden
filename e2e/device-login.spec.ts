@@ -113,6 +113,11 @@ for (const width of WIDTHS) {
     await expectTargets(targets);
     await expectRings(page, targets);
 
+    // The typed code is in the mono font, as docs/design.md's row says (#797's verify).
+    expect(await codeField(page).evaluate((el) => getComputedStyle(el).fontFamily)).toContain(
+      "JetBrains Mono",
+    );
+
     const field = (await codeField(page).boundingBox())!;
     const button = (await approveButton(page).boundingBox())!;
     if (width === 390) {
