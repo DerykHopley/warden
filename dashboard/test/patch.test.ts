@@ -3,7 +3,7 @@
 // when /api/me doesn't confirm the Team.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fetchAssessmentInTeam } from "../src/patch.ts";
-import { callsTo, fetchMock, json, serve } from "./fake-api.ts";
+import { callsTo, fetchMock, json, meIn, serve } from "./fake-api.ts";
 
 beforeEach(() => {
   fetchMock.mockReset();
@@ -21,14 +21,7 @@ describe("fetchAssessmentInTeam", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
       serve({
-        me: () =>
-          json(200, {
-            userId: "user_1",
-            team: "org_left",
-            role: "member",
-            level: "quick",
-            firstVisit: false,
-          }),
+        me: meIn("org_left", "member"),
         assessment: noSuchFinding,
       });
       const answer = fetchAssessmentInTeam(getToken, "org_a", ID);
