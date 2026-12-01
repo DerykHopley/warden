@@ -16,6 +16,19 @@ describe("Clerk localization", () => {
     expect(localization.organizationProfile.navbar.title).toBe("Team");
   });
 
+  // A new invitee's sign-up can end on Clerk's choose-organization task, inside Warden's sign-in (#636).
+  it("names the choose-organization task's screens for a Team", () => {
+    const task = localization.taskChooseOrganization;
+    expect(task.chooseOrganization.title).toBe("Choose a Team");
+    expect(task.chooseOrganization.subtitle).toBe("Join an existing Team or create a new one");
+    expect(task.chooseOrganization.action__createOrganization).toBe("Create new Team");
+    expect(task.createOrganization.title).toBe("Set up your Team");
+    expect(task.createOrganization.subtitle).toBe("Enter your Team's details to continue");
+    expect(strings(task).filter((s) => /organi[sz]ation/i.test(s.replace(/{{\w+}}/g, "")))).toEqual(
+      [],
+    );
+  });
+
   it("never says organization, outside Clerk's own {{placeholders}}", () => {
     const all = strings(localization).map((s) => s.replace(/{{\w+}}/g, ""));
     expect(all.length).toBeGreaterThan(10);

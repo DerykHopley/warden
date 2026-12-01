@@ -78,9 +78,12 @@ describe("while Clerk loads", () => {
 });
 
 describe("App", () => {
-  it("shows Clerk's sign-in when signed out", () => {
+  // An invitation's link brings a new person back with `__clerk_status=sign_up` (#636): Clerk's sign-in-or-up flow
+  // signs them up on this page, on Warden's origin, instead of sending them to the Account Portal's sign-up.
+  it("shows Clerk's sign-in, with its sign-in-or-up flow, when signed out", () => {
     render(<App />);
     expect(screen.getByText("Clerk sign-in")).toBeInTheDocument();
+    expect(clerk.signInProps.at(-1)).toEqual({ withSignUp: true });
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
@@ -124,6 +127,7 @@ describe("App", () => {
 
     expect(screen.getByText("Your session has ended: sign in again")).toBeInTheDocument();
     expect(screen.getByText("Clerk sign-in")).toBeInTheDocument();
+    expect(clerk.signInProps.at(-1)).toEqual({ withSignUp: true });
   });
 
   it("forgets the ended session once a new one signs in", async () => {
