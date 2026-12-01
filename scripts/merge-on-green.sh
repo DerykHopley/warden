@@ -37,9 +37,13 @@ note="$size changed lines without lockfiles"
 # ticket that edits, rewrites or deletes lines only the spec branch has counts them all. A head holding no more of main
 # than its base gets the base itself, so it counts as GitHub does. A path main has changed since that merge-base
 # counts as GitHub counts it, as the head's copy of main's lines may be gone from origin/main (#750). Never more than
-# GitHub's count. A PR into main counts as above. When any step fails, or that merge conflicts, every line counts.
+# GitHub's count. A PR into main counts as above. When that merge conflicts and the head is itself that merge (its
+# parents the PR's base and a main commit), only its resolution counts: the head against git's own remerge of its
+# parents, as `git show --remerge-diff` shows it (#803). When any step fails, or the merge conflicts in any other shape,
+# every line counts.
 base_ref=$(gh pr view "$pr" --json baseRefName --jq .baseRefName)
 compare_failed=
+remerge_note=
 # fetch_commit <ref>: fetches the ref from origin into FETCH_HEAD and sets fetched to its commit; on failure, sets
 # compare_failed to git's error.
 fetch_commit() {
@@ -62,14 +66,28 @@ if [[ -n $base_ref && $base_ref != main ]]; then
       merge_status=0
       merged=$(git merge-tree --write-tree --name-only --no-messages "$pr_base" "$main_in_head" 2>&1) \
         || merge_status=$?
+      # The head's own commit and its parents, to tell a head that is itself that merge.
+      head_parents=$(git rev-list --parents -n 1 "$head")
+      # The head against that merge: its diff from the merged tree, or, when the head resolved the merge's conflict,
+      # its diff from git's own remerge of its parents.
+      new_diff=(git diff --numstat -z --no-renames "$merged" "$head")
       if ((merge_status == 1)); then
-        compare_failed="merging origin/main into the PR's base conflicts in: $(tail -n +2 <<<"$merged" | paste -sd ' ')"
+        conflicted="merging origin/main into the PR's base conflicts in: $(tail -n +2 <<<"$merged" | paste -sd ' ')"
+        if [[ $head_parents == "$head $pr_base $main_in_head" || $head_parents == "$head $main_in_head $pr_base" ]]; then
+          new_diff=(git show --remerge-diff --numstat -z --no-renames --format= "$head")
+          remerge_note="$conflicted; the PR's head is that merge, so only its resolution counts (git show --remerge-diff)"
+        else
+          compare_failed=$conflicted
+        fi
       elif ((merge_status != 0)); then
         compare_failed="git merge-tree of the PR's base and origin/main failed: $merged"
-      elif ! new_numstat=$(git diff --numstat -z --no-renames "$merged" "$head" | tr '\0' '\n'); then
-        compare_failed="git diff of the PR's head against its base with origin/main merged in failed"
-      elif ! main_moved=$(git diff --name-only -z --no-renames "$main_in_head" "$main_sha" | tr '\0' '\n'); then
-        compare_failed="git diff of the PR's head's main against origin/main failed"
+      fi
+      if [[ -z $compare_failed ]]; then
+        if ! new_numstat=$("${new_diff[@]}" | tr '\0' '\n'); then
+          compare_failed="${new_diff[*]:0:2} of the PR's head against its base with origin/main merged in failed"
+        elif ! main_moved=$(git diff --name-only -z --no-renames "$main_in_head" "$main_sha" | tr '\0' '\n'); then
+          compare_failed="git diff of the PR's head's main against origin/main failed"
+        fi
       fi
     fi
   fi
@@ -77,6 +95,7 @@ if [[ -n $base_ref && $base_ref != main ]]; then
     echo "PR #$pr: could not compare its head with origin/main; counting every line" >&2
     sed 's/^/  /' <<<"$compare_failed" >&2
   else
+    if [[ -n $remerge_note ]]; then echo "PR #$pr: $remerge_note" >&2; fi
     # A path main has changed since the head's main (#750: a revert, say) may hold lines main no longer has, so it
     # counts as GitHub counts it. Prints the new lines, a tab, then the paths that counting raised.
     counted=$(LOCKFILES="$lockfiles" MAIN_MOVED="$main_moved" PR_FILES="$pr_files" awk -F'\t' '
