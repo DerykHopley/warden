@@ -189,6 +189,39 @@ describe("App", () => {
     expect(screen.queryByText("Warden's server isn't answering")).not.toBeInTheDocument();
   });
 
+  // The frame's check answers before a callback page mounts, so the callback sent nothing: its line sends the person
+  // back to Setup in the callback's own words, never to try this page again (#709, #788).
+  describe("on a 409 on a GitHub callback page (#788)", () => {
+    afterEach(() => window.history.replaceState(null, "", "/"));
+
+    it.each([
+      [
+        "/setup/github/callback",
+        "Your Team's Admin must open Warden first, so nothing was linked. Connect again from Setup once they have.",
+      ],
+      [
+        "/setup/github/write/callback",
+        "Your Team's Admin must open Warden first, so nothing was granted. Grant write access again from Setup once they have.",
+      ],
+    ])(
+      "at %s, says the callback's line with Back to Setup, and no Try again",
+      async (path, line) => {
+        signIn();
+        serve({ me: () => json(409, { error: "Your Team's Admin must open Warden first" }) });
+        window.history.replaceState(null, "", `${path}?code=the-code&state=the-state`);
+        render(<App />);
+
+        expect((await screen.findByRole("alert")).textContent).toBe(line);
+        expect(screen.getByRole("link", { name: "Back to Setup" })).toHaveAttribute(
+          "href",
+          "/setup",
+        );
+        expect(screen.queryByText(/Try again/)).not.toBeInTheDocument();
+        expect(clerk.auth.signOut).not.toHaveBeenCalled();
+      },
+    );
+  });
+
   it("on a 409 not_a_team_creator, says Warden is invite-only, and keeps the person signed in (#723)", async () => {
     signIn();
     serve({

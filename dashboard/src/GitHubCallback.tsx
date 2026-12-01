@@ -4,7 +4,7 @@
 // code leaves the address bar as it's read. `/setup/github/write/callback` is the write app's (#224, story 5): the
 // same steps with its own kept attempt, granting write access instead of linking.
 import type { LinkInstallationBody } from "@warden/contracts";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ComponentType } from "react";
 import type { PageProps } from "./App.tsx";
 import {
   grantWriteAccess,
@@ -19,6 +19,7 @@ import {
   type WardenApp,
 } from "./github-setup.ts";
 import { confirmTeam, type TeamCheckRefused } from "./products.ts";
+import { TeamRefused } from "./warden-call.tsx";
 
 /** What Warden answers the code a callback sends. */
 type CallbackAnswer = LinkResult | GrantResult;
@@ -169,6 +170,24 @@ export function WriteAppCallbackPage(props: PageProps) {
   return <CallbackPage {...props} callback={WRITE_CALLBACK} />;
 }
 
+/**
+ * Each callback with its page: the one table App's routing (`CALLBACK_PAGES`) and the frame's Team refusal
+ * (`FrameTeamRefused`) both read, so a callback the app shows always gets its own refusal line (#788).
+ */
+const CALLBACKS: { callback: Callback; Page: ComponentType<PageProps> }[] = [
+  { callback: READ_CALLBACK, Page: GitHubCallbackPage },
+  { callback: WRITE_CALLBACK, Page: WriteAppCallbackPage },
+];
+
+/** Each callback's page, by its path, for App's routing. */
+export const CALLBACK_PAGES: Record<string, ComponentType<PageProps>> = Object.fromEntries(
+  CALLBACKS.map(({ callback, Page }) => [callback.app.callbackPath, Page]),
+);
+
+/** The callback at `path`, if one is. */
+const callbackAt = (path: string) =>
+  CALLBACKS.find(({ callback }) => callback.app.callbackPath === path)?.callback;
+
 function CallbackPage(props: PageProps & { callback: Callback }) {
   const { callback, onSessionEnded } = props;
   const [outcome, setOutcome] = useState<Outcome | "waiting">("waiting");
@@ -191,12 +210,34 @@ function CallbackPage(props: PageProps & { callback: Callback }) {
     <>
       <h1>{callback.app.heading}</h1>
       <Said outcome={outcome} callback={callback} />
-      {outcome !== "waiting" && outcome.kind !== "session-ended" && (
-        <p className="setup-link">
-          <a href="/setup">Back to Setup</a>
-        </p>
-      )}
+      {outcome !== "waiting" && outcome.kind !== "session-ended" && <BackToSetup />}
     </>
+  );
+}
+
+/**
+ * The app frame's Team refusal at `path`. The frame's own /api/me answers before a callback page mounts, so on one its
+ * 409 sent nothing: it says that callback's own line with Back to Setup, never to try this page again (#709, #788).
+ * Elsewhere, and for its other refusals, it's the frame's line.
+ */
+export function FrameTeamRefused({ result, path }: { result: { kind: string }; path: string }) {
+  const callback = callbackAt(path);
+  if (result.kind !== "team-not-opened" || callback === undefined) {
+    return <TeamRefused result={result} />;
+  }
+  return (
+    <>
+      <Alert words={callback.teamCheck.teamNotOpened} />
+      <BackToSetup />
+    </>
+  );
+}
+
+function BackToSetup() {
+  return (
+    <p className="setup-link">
+      <a href="/setup">Back to Setup</a>
+    </p>
   );
 }
 

@@ -19,7 +19,7 @@ import {
 import { askAboutTeam, type GetToken } from "./api.ts";
 import { AskWardenPanel, usePanelState } from "./AskWardenPanel.tsx";
 import { FindingsPage } from "./Findings.tsx";
-import { GitHubCallbackPage, WriteAppCallbackPage } from "./GitHubCallback.tsx";
+import { CALLBACK_PAGES, FrameTeamRefused } from "./GitHubCallback.tsx";
 import { READ_APP, WRITE_APP } from "./github-setup.ts";
 import { landingPage, ME_PAGE } from "./landing.ts";
 import { MePage } from "./Me.tsx";
@@ -31,7 +31,7 @@ import { signedInPersonName } from "./person-name.ts";
 import { ProductsPage } from "./Products.tsx";
 import { ROLE_WORDS } from "./roles.ts";
 import { GitHubSetupPage, SetupPage, WriteAppSetupPage } from "./Setup.tsx";
-import { CallRefused, TeamRefused, useWardenCall } from "./warden-call.tsx";
+import { CallRefused, useWardenCall } from "./warden-call.tsx";
 
 export function App() {
   const { isLoaded, isSignedIn, sessionId, signOut } = useAuth();
@@ -154,9 +154,9 @@ const PAGES: (Page & { alsoAt?: Record<string, ComponentType<PageProps>> })[] = 
     Page: SetupPage,
     alsoAt: {
       [READ_APP.setupPath]: GitHubSetupPage,
-      [READ_APP.callbackPath]: GitHubCallbackPage,
       [WRITE_APP.setupPath]: WriteAppSetupPage,
-      [WRITE_APP.callbackPath]: WriteAppCallbackPage,
+      // From the callbacks' own table, which the frame's Team refusal reads too (#788).
+      ...CALLBACK_PAGES,
     },
   },
   { path: ME_PAGE, label: "Me", Page: MePage },
@@ -321,7 +321,7 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
           {me.result !== "loading" && (
             <CallRefused result={me.result} onRetry={me.retry} retryable={ME_RETRYABLE} />
           )}
-          {me.result !== "loading" && <TeamRefused result={me.result} />}
+          {me.result !== "loading" && <FrameTeamRefused result={me.result} path={path} />}
           {noTeam && (
             <div className="card">
               <p>Create a Team, or choose one you've been invited to</p>
