@@ -208,8 +208,11 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
     setLinkRows({});
     setCleared(new Set());
   }
-  // State lags a render behind a quick second press; the ref doesn't, so that press sends nothing.
+  // State lags a render behind a quick second press; the ref doesn't, so that press sends nothing. A busy Role picker
+  // is `aria-disabled`, not `disabled`, so focus stays on it (a browser drops it from a disabled one to <body>, #689),
+  // and `changing` drops a pick while its call runs.
   const clearing = useRef(new Set<string>());
+  const changing = useRef(new Set<string>());
 
   // A demoted Admin's links read is refused as the invitations read is: the Role is asked for again, so the markers go
   // with it, and the page notice says why until a write says something else.
@@ -259,9 +262,12 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
 
   async function change(userId: string, role: Role) {
     // A Role the person already has is sent too: the server still asks Clerk, and its answer is shown.
+    if (changing.current.has(userId)) return;
+    changing.current.add(userId);
     setRow(userId, { pending: role });
     setNotice(null);
     const result = await changeMemberRoleInTeam(getToken, me.team, userId, role);
+    changing.current.delete(userId);
     if (isShared(result)) {
       const words = sayShared(result, { onSessionEnded, refreshMe }, MESSAGES["not-admin"]);
       setRow(userId, words === null ? {} : { message: words });
@@ -865,8 +871,8 @@ function PersonRow(props: {
             className="role-picker"
             aria-label={`Role for ${name}`}
             value={state.pending ?? member.role}
-            disabled={busy}
             aria-busy={busy}
+            aria-disabled={busy || undefined}
             onChange={(event) => props.onChange(Role.parse(event.target.value))}
           >
             {Role.options.map((role) => (
