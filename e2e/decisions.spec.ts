@@ -202,6 +202,53 @@ test("with a detail card showing at 1600 by 600px, each send keeps Warden's newe
   }
 });
 
+test("a slow double click on Approve sends one approve, and its second click does nothing (#643)", async ({
+  page,
+  signIn,
+  baseURL,
+}) => {
+  const linus = await apiAs(baseURL, LINUS);
+  const target = await linus.finding("@aws-sdk/client-cognito-identity");
+  const reason = "Asked so a double click has a Proposal to approve";
+  try {
+    await proposeAsMargaret(baseURL, target.id, reason);
+    await signIn(LINUS, BLUEBIRD);
+    await focus(page, target);
+    const c = card(page);
+    const item = c.getByRole("listitem").filter({ hasText: reason });
+    const approve = item.getByRole("button", { name: "Approve" });
+    // A first press Warden doesn't answer leaves a refusal line in the card. The next press clears it and the Done
+    // line takes its place, so Approve is back under the pointer when the double click's second click lands. (With no
+    // line before it, the Done line pushes Approve down and the second click falls on the Proposal's text.)
+    await page.route("**/api/proposals/*/approve", (route) => route.abort(), { times: 1 });
+    await approve.click();
+    await expect(c.getByRole("alert")).toBeVisible();
+    // The Proposals' refresh answers late, as on a loaded runner: until it does, Approve stays, enabled.
+    await page.route("**/api/proposals", async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      await route.continue();
+    });
+    const approves: string[] = [];
+    page.on("request", (request) => {
+      if (request.method() === "POST" && request.url().endsWith("/approve")) {
+        approves.push(request.url());
+      }
+    });
+
+    await approve.dblclick({ delay: 150 });
+    await expect(item).toHaveCount(0);
+    await expect(c.getByRole("status")).toHaveText("Proposal approved.");
+    await expect(c.locator(".detail-status")).toContainText("False positive");
+    // The second click sent nothing and opened nothing: no refusal line, no form, and the card still shows this Finding.
+    await expect(c.getByRole("alert")).toHaveCount(0);
+    await expect(c.getByRole("form")).toHaveCount(0);
+    await expect(c.getByRole("heading", { level: 3 })).toHaveText(target.title);
+    expect(approves).toHaveLength(1);
+  } finally {
+    await linus.restore(target.id);
+  }
+});
+
 /** Presses Tab until `target` has focus, at most 80 times: the keyboard reaches it. */
 async function tabTo(page: Page, target: Locator) {
   for (let i = 0; i < 80; i++) {
