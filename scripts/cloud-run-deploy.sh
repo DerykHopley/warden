@@ -30,9 +30,10 @@
 #        Fix PRs stay off. A preview shares the live write app; no Scan Job gets it. WARDEN_JUDGE_KEYS (optional, any
 #        non-empty value): set, the Scan Job also gets the Judge's OpenRouter and Langfuse keys (#482); unset or
 #        empty, as until those three secrets exist, it gets none, and a Judge run stops naming OPENROUTER_API_KEY. A
-#        preview shares the live keys; no revision gets them. WARDEN_GUARD_LOCAL_RELEASE_REPO (<owner>/<repo>) and
-#        WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID (the read-only app's installation on it; optional, but both or
-#        neither, checked before anything changes): set, they reach the revision as GUARD_LOCAL_RELEASE_REPO and
+#        preview shares the live keys; no revision gets them. WARDEN_GUARD_LOCAL_RELEASE_REPO (<owner>/<name>) and
+#        WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID (the read-only app's installation on it, a positive whole number;
+#        optional, but both or neither, and each in the form the server reads, checked before anything changes):
+#        set, they reach the revision as GUARD_LOCAL_RELEASE_REPO and
 #        GUARD_LOCAL_RELEASE_INSTALLATION_ID, which switch Guard Local's install and download routes on; unset or empty,
 #        they answer 503. No Scan Job gets them. HEALTH_ATTEMPTS and HEALTH_INTERVAL (seconds) bound the health gate.
 # Needs: gcloud signed in as an account that may deploy the mode's job and service and act as its accounts; curl; jq;
@@ -239,6 +240,19 @@ main() {
   fi
   if [[ -z ${WARDEN_GUARD_LOCAL_RELEASE_REPO:-} && -n ${WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID:-} ]]; then
     usage_error "set WARDEN_GUARD_LOCAL_RELEASE_REPO too, or unset WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID"
+  fi
+  # And each in the form loadConfig reads (server/src/repo-name.ts's REPO_FULL_NAME, and a safe whole number), for the
+  # same reason (#733).
+  local repo=${WARDEN_GUARD_LOCAL_RELEASE_REPO:-} id=${WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID:-}
+  local repo_form='^[A-Za-z0-9_-]{1,100}/[A-Za-z0-9._-]{1,100}$'
+  if [[ -n $repo ]] && { ! [[ $repo =~ $repo_form ]] || [[ ${repo#*/} == . || ${repo#*/} == .. ]]; }; then
+    usage_error "WARDEN_GUARD_LOCAL_RELEASE_REPO must be <owner>/<name>, as in warden-owner/warden: the owner 1 to\
+ 100 letters, digits, _ or -, the name 1 to 100 letters, digits, ., _ or - (never . or ..), and nothing else"
+  fi
+  # 9007199254740991 is the largest safe integer, 16 digits; bash's arithmetic holds 18 digits.
+  if [[ -n $id ]] && { ! [[ $id =~ ^[1-9][0-9]{0,15}$ ]] || ((id > 9007199254740991)); }; then
+    usage_error "WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID must be a positive whole number with no leading zero, at\
+ most 9007199254740991"
   fi
   names_for "$mode"
   SUFFIX="$SUFFIX_START-${GITHUB_SHA:0:7}-$GITHUB_RUN_NUMBER-${GITHUB_RUN_ATTEMPT:-1}"

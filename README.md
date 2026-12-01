@@ -948,8 +948,11 @@ replace the preview.
    repository variables `GCP_PROJECT_ID`, `GCP_PREVIEW_DEPLOY_SA`, `GCP_WIF_PROVIDER`, `CLOUD_SQL_CONNECTION`,
    `VITE_CLERK_PUBLISHABLE_KEY` and `WARDEN_GITHUB_APP_CLIENT_ID` must be set. Without `GCP_PROJECT_ID` or `GCP_PREVIEW_DEPLOY_SA`, the run deploys
    nothing and stays green, with a notice naming every missing variable. With those two but another missing, it
-   fails, naming each. `WARDEN_GITHUB_WRITE_APP_CLIENT_ID`, `WARDEN_GUARD_LOCAL_RELEASE_REPO` and
-   `WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID` are optional, and not checked: see step 6.
+   fails, naming each. `WARDEN_GITHUB_WRITE_APP_CLIENT_ID` is optional, and not checked: see step 6.
+   `WARDEN_GUARD_LOCAL_RELEASE_REPO` and `WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID` are optional too, but go
+   together, both or neither: the repo as `<owner>/<name>` (no `https://github.com/`, no trailing `/` or `.git`) and
+   the installation a positive whole number. The deploy script checks them before it migrates (step 4): with one
+   alone, or either in another form, the run fails naming that variable, after the build and before anything changes.
 2. **Build** the image, with no Google credentials.
 3. Sign in to Google Cloud through Workload Identity Federation (no key) as `warden-preview-deploy`, and push the
    image to the `warden-preview` repository, tagged with the commit.
@@ -1045,7 +1048,10 @@ before anything is migrated or deployed. A rollback needs it too, for the Scan J
 naming it before it changes anything. `WARDEN_GITHUB_WRITE_APP_CLIENT_ID` is optional: set, a release switches Fix
 PRs on (step 4); unset or empty, the release runs with Fix PRs off. `WARDEN_GUARD_LOCAL_RELEASE_REPO` and
 `WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID` are optional too: set, a release serves Guard Local's install script
-and binaries (step 4, and "Releasing Guard Local"); unset or empty, those routes answer 503.
+and binaries (step 4, and "Releasing Guard Local"); unset or empty, those routes answer 503. They go together, both
+or neither, the repo as `<owner>/<name>` (no `https://github.com/`, no trailing `/` or `.git`) and the installation a
+positive whole number: with one alone, or either in another form, the release fails naming that variable after the
+image is pushed, before anything is migrated or deployed.
 
 **What a release does** (`.github/workflows/release.yml`, then `scripts/cloud-run-deploy.sh <image> release`):
 
