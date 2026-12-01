@@ -200,6 +200,7 @@ h1[data-focus]:focus-visible,
 .judge-model-default:focus-visible,
 .next-steps a:focus-visible,
 .first-day h2:focus-visible,
+table.people:focus-visible,
 .notice:focus-visible {
   outline: 3px solid var(--accent);
   outline-offset: 2px;

@@ -840,16 +840,42 @@ describe("The invitation form", () => {
       "karen@example.com is already in the Team. They'll show in the list once they open Warden.",
     );
 
-    // Retry keeps the table while it asks, rather than showing loading in its place.
-    await userEvent.click(screen.getByRole("button", { name: RETRY_PEOPLE }));
-    expect(screen.queryByText(REFRESH_FAILED)).not.toBeInTheDocument();
+    // Retry keeps the table and its line while it asks, rather than showing loading in their place: busy, not disabled,
+    // so focus stays on it (#714), and a second press asks nothing more.
+    const retry = screen.getByRole("button", { name: RETRY_PEOPLE });
+    await userEvent.click(retry);
+    expect(retry).toHaveAttribute("aria-busy", "true");
+    expect(retry).toHaveAttribute("aria-disabled", "true");
+    await userEvent.click(retry);
     expect(screen.queryByText("Loading the Team's people…")).not.toBeInTheDocument();
     expect(screen.getByRole("table", { name: "The Team's people" })).toBeInTheDocument();
 
     third.resolve(json(200, { ...members(), notOpened: [{ userId: "user_4" }] }));
     const notOpened = await screen.findByRole("list", { name: "Hasn't opened Warden yet" });
     expect(within(notOpened).getByText("user_4")).toBeInTheDocument();
+    expect(screen.queryByText(REFRESH_FAILED)).not.toBeInTheDocument();
     expect(callsTo("/api/team/members")).toHaveLength(3);
+  });
+
+  it("when the people read again after a refused one gets no answer again, Retry pressed from the keyboard keeps focus (#714)", async () => {
+    const answers = [() => json(200, members()), noAnswer, noAnswer];
+    const { email, send } = await openInvitationForm({
+      members: () => answers.shift()!(),
+      invite: ALREADY_MEMBER,
+    });
+    await screen.findByRole("table", { name: "The Team's people" });
+    await userEvent.type(email, EMAIL);
+    await userEvent.click(send);
+    await expectTableKeptAfterFailedRefresh();
+
+    act(() => screen.getByRole("button", { name: RETRY_PEOPLE }).focus());
+    await userEvent.keyboard("{Enter}");
+
+    await vi.waitFor(() => expect(callsTo("/api/team/members")).toHaveLength(3));
+    const retry = await screen.findByRole("button", { name: RETRY_PEOPLE });
+    await vi.waitFor(() => expect(retry).not.toHaveAttribute("aria-busy"));
+    expect(screen.getByText(REFRESH_FAILED)).toBeInTheDocument();
+    expect(document.activeElement).toBe(retry);
   });
 
   it("on a 409 for the address of someone in the table, says only that they're already in the Team (#634)", async () => {
@@ -1468,6 +1494,20 @@ describe("Laptop links (story 9)", () => {
     await userEvent.click(screen.getByRole("button", { name: "Retry loading the laptop links" }));
     expect(await row(GRACE).findByText(MARKED)).toBeInTheDocument();
     expect(screen.queryByText("Couldn't load the laptop links.")).not.toBeInTheDocument();
+  });
+
+  it("when the links read again after Retry gets no answer again, Retry pressed from the keyboard keeps focus (#714)", async () => {
+    renderPeople("admin", { pseudonymLinks: noAnswer });
+    await screen.findByText("Couldn't load the laptop links.");
+
+    act(() => screen.getByRole("button", { name: "Retry loading the laptop links" }).focus());
+    await userEvent.keyboard("{Enter}");
+
+    await vi.waitFor(() => expect(linkReads()).toHaveLength(2));
+    const retry = await screen.findByRole("button", { name: "Retry loading the laptop links" });
+    await vi.waitFor(() => expect(retry).not.toHaveAttribute("aria-busy"));
+    expect(screen.getByText("Couldn't load the laptop links.")).toBeInTheDocument();
+    expect(document.activeElement).toBe(retry);
   });
 
   it.each<[string, () => Response, string, boolean]>([
