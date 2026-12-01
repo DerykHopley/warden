@@ -326,6 +326,34 @@ describe("loadConfig", () => {
     });
   });
 
+  describe("the Laptop profiles' secrets key (WARDEN_PROFILE_SECRETS_KEY)", () => {
+    const hex = "fedcba9876543210FEDCBA9876543210".repeat(2);
+
+    it("leaves profileSecretsKey undefined when unset or empty", () => {
+      expect(loadConfig(env).profileSecretsKey).toBeUndefined();
+      expect(
+        loadConfig({ ...env, WARDEN_PROFILE_SECRETS_KEY: "" }).profileSecretsKey,
+      ).toBeUndefined();
+    });
+
+    it("reads 64 hex digits as the key's 32 bytes", () => {
+      const key = loadConfig({ ...env, WARDEN_PROFILE_SECRETS_KEY: hex }).profileSecretsKey;
+      expect(key).toEqual(Buffer.from(hex, "hex"));
+      expect(key?.length).toBe(32);
+    });
+
+    it.each([
+      ["63 hex digits", hex.slice(1)],
+      ["65 hex digits", `${hex}0`],
+      ["a digit that isn't hex", `${hex.slice(1)}g`],
+      ["spaces around it", ` ${hex} `],
+    ])("refuses %s, naming only WARDEN_PROFILE_SECRETS_KEY and never its value", (_name, value) => {
+      const error = configError(() => loadConfig({ ...env, WARDEN_PROFILE_SECRETS_KEY: value }));
+      expect(error.variables).toEqual(["WARDEN_PROFILE_SECRETS_KEY"]);
+      expect(error.message).not.toContain(value.trim());
+    });
+  });
+
   describe("Guard Local's release repo (GUARD_LOCAL_RELEASE_REPO, _INSTALLATION_ID)", () => {
     const release = {
       GUARD_LOCAL_RELEASE_REPO: "DerykHopley/warden",

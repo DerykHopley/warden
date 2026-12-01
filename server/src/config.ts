@@ -66,6 +66,12 @@ const Env = z.object({
       message: "isn't 64 hex digits",
     })
     .transform((value) => (value === undefined ? undefined : Buffer.from(value, "hex"))),
+  /** The key Laptop profiles' Application keys are sealed with (docs/data.md, "Laptop profiles"): 64 hex digits. */
+  WARDEN_PROFILE_SECRETS_KEY: optional
+    .refine((value) => value === undefined || /^[0-9a-f]{64}$/i.test(value), {
+      message: "isn't 64 hex digits",
+    })
+    .transform((value) => (value === undefined ? undefined : Buffer.from(value, "hex"))),
   /**
    * Who may create a new Team (#723): Clerk user ids, comma-separated. Unset or empty, nobody may: the list fails
    * closed, so invite-only doesn't rest on the Clerk Dashboard's sign-up setting alone.
@@ -196,6 +202,11 @@ export type Config = {
   guardLocalRelease: GuardLocalReleaseSettings | undefined;
   /** The pseudonym key's 32 bytes, which the hook endpoint derives each Team's key from; unset, it answers 503. */
   pseudonymKey: Buffer | undefined;
+  /**
+   * The Laptop profiles' secrets key's 32 bytes, which seal each profile's Application key; unset, creating or editing
+   * a Laptop profile answers 503 and listing them still answers.
+   */
+  profileSecretsKey: Buffer | undefined;
   /** WARDEN_JUDGE_LOCALHOST: an Admin may name a local Judge model on localhost (local development only). */
   judgeLocalhost: boolean;
   /** WARDEN_TEAM_CREATORS: the Clerk user ids who may create a new Team; empty, nobody may. */
@@ -264,6 +275,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     githubWrite: githubWrite.settings,
     guardLocalRelease: guardLocalRelease.settings,
     pseudonymKey: data.WARDEN_PSEUDONYM_KEY,
+    profileSecretsKey: data.WARDEN_PROFILE_SECRETS_KEY,
     judgeLocalhost,
     teamCreators: data.WARDEN_TEAM_CREATORS,
   };

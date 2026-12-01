@@ -32,6 +32,8 @@ import { hookRoutes } from "./modules/guard/hook-routes.ts";
 import { createHookSettings } from "./modules/guard/hook-settings.ts";
 import { judgeModelRoutes } from "./modules/guard/judge-model-routes.ts";
 import { createJudgeModels } from "./modules/guard/judge-models.ts";
+import { laptopProfileRoutes } from "./modules/guard/laptop-profile-routes.ts";
+import { createLaptopProfiles } from "./modules/guard/laptop-profiles.ts";
 import { createPackageRegistry } from "./modules/guard/package-registry.ts";
 import { pseudonymOfUserName } from "./modules/guard/pseudonym.ts";
 import { createRepoAssets, guardAssetCheck } from "./modules/guard/repo-assets.ts";
@@ -226,6 +228,14 @@ const appDeps: AppDeps = {
     deviceRoutes({
       devices: createDevices({ withTeam }),
       behindCloudRun: config.behindCloudRun,
+    }),
+    // An Admin's Laptop profiles, each Application key sealed with WARDEN_PROFILE_SECRETS_KEY. Without it, creates and
+    // edits answer 503 and the list still answers.
+    laptopProfileRoutes({
+      laptopProfiles: createLaptopProfiles({
+        withTeam,
+        profileSecretsKey: config.profileSecretsKey,
+      }),
     }),
     // An Agent session Finding's session record: its pseudonym and times, for the detail card. A person's own
     // sessions, through the pseudonym they linked.

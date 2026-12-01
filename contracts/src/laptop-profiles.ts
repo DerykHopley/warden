@@ -1,0 +1,120 @@
+// A Team's Laptop profiles, as the API answers and takes them (Guard Local spec #562, story 1; #807). A Laptop profile
+// is what an Admin gives a laptop: which agents Guard Local watches, whether it flags or blocks, the GitHub orgs it
+// allows, and where it sends traces (a Langfuse host and an Application key). The Application key is write-only: the
+// server seals it at rest and no answer carries it, not even its public half. The Team comes from the session.
+import { z } from "zod";
+import { Text } from "./finding.ts";
+
+/** The most Laptop profiles a Team holds. */
+export const LAPTOP_PROFILES_MAX = 20;
+
+/** The longest a Laptop profile's name is, in characters, once trimmed. */
+export const LAPTOP_PROFILE_NAME_MAX = 80;
+
+/** The most GitHub orgs a Laptop profile allows. */
+export const LAPTOP_PROFILE_ORGS_MAX = 20;
+
+/** The longest each half of an Application key is, in characters. */
+export const APPLICATION_KEY_MAX = 256;
+
+/** An agent Guard Local watches. Claude Code only, for now. */
+export const LaptopProfileAgent = z.enum(["claude-code"]);
+export type LaptopProfileAgent = z.infer<typeof LaptopProfileAgent>;
+
+/** What Guard Local does when a Guard Rule matches: flag it, or block it. */
+export const LaptopProfileMode = z.enum(["flag", "block"]);
+export type LaptopProfileMode = z.infer<typeof LaptopProfileMode>;
+
+/** A Laptop profile's name: 1 to 80 characters once trimmed, which the stored name then is. Unique in the Team. */
+const LaptopProfileName = z.string().trim().pipe(Text(LAPTOP_PROFILE_NAME_MAX));
+
+/** The agents a Laptop profile watches: at least one, each listed once. */
+const Agents = z
+  .array(LaptopProfileAgent)
+  .min(1)
+  .refine((agents) => new Set(agents).size === agents.length, {
+    message: "each agent is listed once",
+  });
+
+/** The GitHub orgs a Laptop profile allows, by their Warden ids: 1 to 20 UUIDs. */
+const AllowedOrgs = z.array(z.uuid()).min(1).max(LAPTOP_PROFILE_ORGS_MAX);
+
+/**
+ * The Langfuse host traces go to: an `https://` origin, with no path, query, fragment or user name. A trailing `/` is
+ * taken, and the origin is what's kept, so `https://Cloud.Langfuse.com/` is stored as `https://cloud.langfuse.com`.
+ */
+const LangfuseHost = z
+  .url({ protocol: /^https$/ })
+  .max(2000)
+  .refine(
+    (value) => {
+      const url = new URL(value);
+      return url.href === `${url.origin}/`;
+    },
+    { message: "must be an https:// origin, with no path, query or user name" },
+  )
+  .transform((value) => new URL(value).origin);
+
+/** A Langfuse Application key: its public key (`pk-lf-…`) and secret key (`sk-lf-…`), each at most 256 characters. */
+export const ApplicationKey = z.strictObject({
+  publicKey: z
+    .string()
+    .max(APPLICATION_KEY_MAX)
+    .regex(/^pk-lf-\S+$/, "must start pk-lf- with no spaces"),
+  secretKey: z
+    .string()
+    .max(APPLICATION_KEY_MAX)
+    .regex(/^sk-lf-\S+$/, "must start sk-lf- with no spaces"),
+});
+export type ApplicationKey = z.infer<typeof ApplicationKey>;
+
+const LaptopProfileFields = {
+  name: LaptopProfileName,
+  agents: Agents,
+  mode: LaptopProfileMode,
+  allowedOrgs: AllowedOrgs,
+  langfuseHost: LangfuseHost,
+};
+
+/** `POST /api/team/laptop-profiles`'s body: a new Laptop profile, its Application key required. */
+export const LaptopProfileCreateBody = z.strictObject({
+  ...LaptopProfileFields,
+  applicationKey: ApplicationKey,
+});
+export type LaptopProfileCreateBody = z.infer<typeof LaptopProfileCreateBody>;
+
+/**
+ * `PUT /api/team/laptop-profiles/:id`'s body: the whole Laptop profile again. Its Application key is optional: left
+ * out, the stored pair is kept; given, it replaces it.
+ */
+export const LaptopProfileEditBody = z.strictObject({
+  ...LaptopProfileFields,
+  applicationKey: ApplicationKey.optional(),
+});
+export type LaptopProfileEditBody = z.infer<typeof LaptopProfileEditBody>;
+
+/** A stored Laptop profile as an answer carries it: never its Application key. */
+export const LaptopProfile = z.strictObject({ id: z.uuid(), ...LaptopProfileFields });
+export type LaptopProfile = z.infer<typeof LaptopProfile>;
+
+/** `GET /api/team/laptop-profiles`: every Laptop profile of the session's Team, oldest first. */
+export const LaptopProfilesBody = z.strictObject({ profiles: z.array(LaptopProfile) });
+export type LaptopProfilesBody = z.infer<typeof LaptopProfilesBody>;
+
+/**
+ * What a Laptop profiles route's coded refusal is about: a name the Team already uses (409), a Team at its 20 (409),
+ * or a server with no `WARDEN_PROFILE_SECRETS_KEY` to seal Application keys with (503).
+ */
+export const LaptopProfileRefusalCode = z.enum([
+  "name_taken",
+  "too_many_profiles",
+  "profiles_not_set_up",
+]);
+export type LaptopProfileRefusalCode = z.infer<typeof LaptopProfileRefusalCode>;
+
+/** A Laptop profiles route's coded refusal body: the words to show, and the code to tell the cause by. */
+export const LaptopProfileRefusalBody = z.object({
+  error: z.string(),
+  code: LaptopProfileRefusalCode,
+});
+export type LaptopProfileRefusalBody = z.infer<typeof LaptopProfileRefusalBody>;

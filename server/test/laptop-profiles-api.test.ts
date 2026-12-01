@@ -1,0 +1,395 @@
+// A Team's Laptop profiles at the API (Guard Local spec #562, story 1; #807): an Admin creates, edits and lists them
+// through `/api/team/laptop-profiles`, with the Application key sealed at rest and never answered. Leads and Members
+// can't, another Team's profile is a 404, and with no WARDEN_PROFILE_SECRETS_KEY writes answer 503 while the list
+// still answers. On the suite's shared database, each case with a Team of its own.
+import { randomBytes, randomUUID } from "node:crypto";
+import {
+  LaptopProfile,
+  LaptopProfileRefusalBody,
+  LaptopProfilesBody,
+  type LaptopProfileCreateBody,
+} from "@warden/contracts";
+import type { CryptoKey } from "jose";
+import type pg from "pg";
+import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
+import {
+  LAPTOP_PROFILES_PATH,
+  laptopProfileRoutes,
+} from "../src/modules/guard/laptop-profile-routes.ts";
+import {
+  createLaptopProfiles,
+  type LaptopProfileTables,
+} from "../src/modules/guard/laptop-profiles.ts";
+import { openApplicationKey } from "../src/modules/guard/profile-secrets.ts";
+import { createWithTeam, type WithTeam } from "../src/with-team.ts";
+import { poolAs } from "./databases.ts";
+import { ADMIN, call, newTeam, testApp, testKey } from "./helpers.ts";
+
+const LEAD = "user_lead";
+const MEMBER = "user_member";
+const SECRETS_KEY = randomBytes(32);
+
+let key: CryptoKey;
+let publicPem: string;
+let pool: pg.Pool;
+let withTeam: WithTeam;
+
+beforeAll(async () => {
+  ({ privateKey: key, publicPem } = await testKey());
+  pool = poolAs("warden_app", inject("testDatabase"));
+  withTeam = createWithTeam(pool);
+});
+
+afterAll(() => pool.end());
+
+/** The app with the Laptop profiles routes, sealing with `profileSecretsKey` (undefined: not set up). */
+const profilesApp = (
+  { profileSecretsKey }: { profileSecretsKey: Buffer | undefined } = {
+    profileSecretsKey: SECRETS_KEY,
+  },
+) =>
+  testApp({
+    publicPem,
+    withTeam,
+    moduleRoutes: [
+      laptopProfileRoutes({
+        laptopProfiles: createLaptopProfiles({ withTeam, profileSecretsKey }),
+      }),
+    ],
+  }).app;
+
+const newProfilesTeam = () =>
+  newTeam(withTeam, [
+    [ADMIN, "admin"],
+    [LEAD, "lead"],
+    [MEMBER, "member"],
+  ]);
+
+/** A fresh Application key pair, each half unique to the case. */
+const applicationKey = () => ({
+  publicKey: `pk-lf-${randomUUID()}`,
+  secretKey: `sk-lf-${randomUUID()}`,
+});
+
+/** A Laptop profile an Admin would send, with a name unique to the case unless given. */
+const profileBody = (over: Partial<LaptopProfileCreateBody> = {}): LaptopProfileCreateBody => ({
+  name: `Laptops ${randomUUID()}`,
+  agents: ["claude-code"],
+  mode: "flag",
+  allowedOrgs: [randomUUID()],
+  langfuseHost: "https://cloud.langfuse.com",
+  applicationKey: applicationKey(),
+  ...over,
+});
+
+/** The Team's laptop_profiles rows, oldest first, read as that Team. */
+const profileRows = (team: string) =>
+  withTeam(team, (tx) =>
+    tx
+      .$extendTables<LaptopProfileTables>()
+      .selectFrom("laptop_profiles")
+      .selectAll()
+      .orderBy("created_at")
+      .orderBy("id")
+      .execute(),
+  );
+
+async function create(
+  app: ReturnType<typeof profilesApp>,
+  team: string,
+  body: unknown = profileBody(),
+) {
+  return call(app, key, "POST", LAPTOP_PROFILES_PATH, { as: ADMIN, teamId: team, body });
+}
+
+describe("an Admin's Laptop profiles", () => {
+  it("are created, listed oldest first and edited, and no answer or stored row holds the Application key", async () => {
+    const app = profilesApp();
+    const team = await newProfilesTeam();
+    const first = profileBody({ name: "  Contractors  ", mode: "block" });
+    const second = profileBody({
+      name: "Staff",
+      allowedOrgs: [randomUUID(), randomUUID()],
+      langfuseHost: "https://langfuse.example.com",
+    });
+
+    const created = await create(app, team, first);
+    expect(created.status).toBe(201);
+    const one = LaptopProfile.parse(created.body);
+    expect(one).toEqual({
+      id: one.id,
+      name: "Contractors",
+      agents: ["claude-code"],
+      mode: "block",
+      allowedOrgs: first.allowedOrgs,
+      langfuseHost: "https://cloud.langfuse.com",
+    });
+    const two = LaptopProfile.parse((await create(app, team, second)).body);
+
+    const listed = await call(app, key, "GET", LAPTOP_PROFILES_PATH, { as: ADMIN, teamId: team });
+    expect(listed.status).toBe(200);
+    expect(LaptopProfilesBody.parse(listed.body).profiles).toEqual([one, two]);
+
+    const edited = await call(app, key, "PUT", `${LAPTOP_PROFILES_PATH}/${one.id}`, {
+      as: ADMIN,
+      teamId: team,
+      body: { ...first, name: "Contractors (EU)", mode: "flag", applicationKey: undefined },
+    });
+    expect(edited.status).toBe(200);
+    expect(LaptopProfile.parse(edited.body)).toEqual({
+      ...one,
+      name: "Contractors (EU)",
+      mode: "flag",
+    });
+
+    const answers = [created.text, listed.text, edited.text];
+    for (const text of answers) {
+      for (const secret of ["pk-lf-", "sk-lf-", "applicationKey", "application_key"]) {
+        expect(text).not.toContain(secret);
+      }
+    }
+
+    const rows = await profileRows(team);
+    expect(rows.map((row) => row.name)).toEqual(["Contractors (EU)", "Staff"]);
+    for (const [row, body] of [
+      [rows[0], first],
+      [rows[1], second],
+    ] as const) {
+      const stored = row?.application_key.toString("latin1") ?? "";
+      expect(stored).not.toContain(body.applicationKey.publicKey);
+      expect(stored).not.toContain(body.applicationKey.secretKey);
+      for (const text of answers) {
+        expect(text).not.toContain(row?.application_key.toString("base64"));
+        expect(text).not.toContain(row?.application_key.toString("hex"));
+      }
+    }
+    expect(rows[0]?.created_by).toBe(ADMIN);
+    expect(rows[0]?.updated_by).toBe(ADMIN);
+  });
+
+  it("keep the stored pair when an edit leaves the Application key out, and seal a new one when it's given", async () => {
+    const app = profilesApp();
+    const team = await newProfilesTeam();
+    const body = profileBody();
+    const { id } = LaptopProfile.parse((await create(app, team, body)).body);
+    const [before] = await profileRows(team);
+    const edit = (applicationKey?: LaptopProfileCreateBody["applicationKey"]) =>
+      call(app, key, "PUT", `${LAPTOP_PROFILES_PATH}/${id}`, {
+        as: ADMIN,
+        teamId: team,
+        body: { ...body, name: `${body.name} renamed`, applicationKey },
+      });
+
+    expect((await edit()).status).toBe(200);
+    const [kept] = await profileRows(team);
+    expect(kept?.application_key.equals(before?.application_key ?? Buffer.alloc(0))).toBe(true);
+    expect(
+      openApplicationKey(
+        SECRETS_KEY,
+        { team, profile: id },
+        kept?.application_key ?? Buffer.alloc(0),
+      ),
+    ).toEqual(body.applicationKey);
+
+    const fresh = applicationKey();
+    expect((await edit(fresh)).status).toBe(200);
+    const [replaced] = await profileRows(team);
+    expect(
+      openApplicationKey(
+        SECRETS_KEY,
+        { team, profile: id },
+        replaced?.application_key ?? Buffer.alloc(0),
+      ),
+    ).toEqual(fresh);
+  });
+
+  it.each<[string, Record<string, unknown>, string]>([
+    ["an empty name", { name: "   " }, "name"],
+    ["a name over 80 characters", { name: "n".repeat(81) }, "name"],
+    ["an agent Guard Local doesn't watch", { agents: ["cursor"] }, "agents"],
+    ["no agents", { agents: [] }, "agents"],
+    ["a mode that isn't flag or block", { mode: "warn" }, "mode"],
+    ["no allowed orgs", { allowedOrgs: [] }, "allowedOrgs"],
+    [
+      "21 allowed orgs",
+      { allowedOrgs: Array.from({ length: 21 }, () => randomUUID()) },
+      "allowedOrgs",
+    ],
+    ["an allowed org that isn't a UUID", { allowedOrgs: ["acme"] }, "allowedOrgs"],
+    ["an http:// Langfuse host", { langfuseHost: "http://cloud.langfuse.com" }, "langfuseHost"],
+    [
+      "a Langfuse host with a path",
+      { langfuseHost: "https://cloud.langfuse.com/api" },
+      "langfuseHost",
+    ],
+    [
+      "a public key without its prefix",
+      { applicationKey: { publicKey: "lf-1", secretKey: "sk-lf-1" } },
+      "applicationKey.publicKey",
+    ],
+    [
+      "a secret key without its prefix",
+      { applicationKey: { publicKey: "pk-lf-1", secretKey: "lf-1" } },
+      "applicationKey.secretKey",
+    ],
+    [
+      "a public key over 256 characters",
+      { applicationKey: { publicKey: `pk-lf-${"a".repeat(251)}`, secretKey: "sk-lf-1" } },
+      "applicationKey.publicKey",
+    ],
+    [
+      "a secret key over 256 characters",
+      { applicationKey: { publicKey: "pk-lf-1", secretKey: `sk-lf-${"a".repeat(251)}` } },
+      "applicationKey.secretKey",
+    ],
+    ["no Application key on a create", { applicationKey: undefined }, "applicationKey"],
+  ])("refuse %s with a 400 naming the field, and write nothing", async (_name, over, field) => {
+    const app = profilesApp();
+    const team = await newProfilesTeam();
+
+    const res = await create(app, team, { ...profileBody(), ...over });
+
+    expect(res.status).toBe(400);
+    // The field, or one item of it (`allowedOrgs.0`).
+    expect((res.body as { error: string }).error).toMatch(
+      new RegExp(`^${field.replace(".", "\\.")}(\\.\\d+)?: `),
+    );
+    expect(await profileRows(team)).toEqual([]);
+  });
+
+  it("refuse a bad field on an edit with a 400 naming it, and leave the profile as it was", async () => {
+    const app = profilesApp();
+    const team = await newProfilesTeam();
+    const body = profileBody();
+    const { id } = LaptopProfile.parse((await create(app, team, body)).body);
+    const [before] = await profileRows(team);
+
+    const res = await call(app, key, "PUT", `${LAPTOP_PROFILES_PATH}/${id}`, {
+      as: ADMIN,
+      teamId: team,
+      body: { ...body, langfuseHost: "http://cloud.langfuse.com" },
+    });
+
+    expect(res.status).toBe(400);
+    expect((res.body as { error: string }).error).toMatch(/^langfuseHost: /);
+    expect(await profileRows(team)).toEqual([before]);
+  });
+
+  it("refuse a name the Team already uses, on a create or an edit, with a 409 name_taken", async () => {
+    const app = profilesApp();
+    const team = await newProfilesTeam();
+    await create(app, team, profileBody({ name: "Contractors" }));
+    const staff = profileBody({ name: "Staff" });
+    const { id } = LaptopProfile.parse((await create(app, team, staff)).body);
+
+    const taken = await create(app, team, profileBody({ name: " contractors " }));
+    const renamed = await call(app, key, "PUT", `${LAPTOP_PROFILES_PATH}/${id}`, {
+      as: ADMIN,
+      teamId: team,
+      body: { ...staff, name: "Contractors" },
+    });
+
+    for (const res of [taken, renamed]) {
+      expect(res.status).toBe(409);
+      expect(LaptopProfileRefusalBody.parse(res.body).code).toBe("name_taken");
+    }
+    expect((await profileRows(team)).map((row) => row.name)).toEqual(["Contractors", "Staff"]);
+  });
+
+  it("let another Team use the same name", async () => {
+    const app = profilesApp();
+    const [teamA, teamB] = [await newProfilesTeam(), await newProfilesTeam()];
+
+    expect((await create(app, teamA, profileBody({ name: "Contractors" }))).status).toBe(201);
+    expect((await create(app, teamB, profileBody({ name: "Contractors" }))).status).toBe(201);
+  });
+
+  it("stop at 20 in a Team: the 21st is a 409 too_many_profiles", async () => {
+    const app = profilesApp();
+    const team = await newProfilesTeam();
+    for (let i = 0; i < 20; i++) expect((await create(app, team)).status).toBe(201);
+
+    const res = await create(app, team);
+
+    expect(res.status).toBe(409);
+    expect(LaptopProfileRefusalBody.parse(res.body).code).toBe("too_many_profiles");
+    expect(await profileRows(team)).toHaveLength(20);
+  });
+
+  it("answer 404 to an edit of an unknown id, a malformed one, or another Team's, and change nothing", async () => {
+    const app = profilesApp();
+    const [teamA, teamB] = [await newProfilesTeam(), await newProfilesTeam()];
+    const body = profileBody();
+    const { id } = LaptopProfile.parse((await create(app, teamA, body)).body);
+    const before = await profileRows(teamA);
+
+    for (const target of [id, randomUUID(), "not-a-uuid"]) {
+      const res = await call(app, key, "PUT", `${LAPTOP_PROFILES_PATH}/${target}`, {
+        as: ADMIN,
+        teamId: teamB,
+        body: { ...body, name: "Taken over" },
+      });
+      expect(res.status).toBe(404);
+    }
+
+    expect(await profileRows(teamA)).toEqual(before);
+    expect(await profileRows(teamB)).toEqual([]);
+  });
+
+  it("are the Admin's alone: a Lead or a Member gets 403 on every route, and nothing is written", async () => {
+    const app = profilesApp();
+    const team = await newProfilesTeam();
+    const body = profileBody();
+    const { id } = LaptopProfile.parse((await create(app, team, body)).body);
+    const before = await profileRows(team);
+
+    for (const as of [LEAD, MEMBER]) {
+      const list = await call(app, key, "GET", LAPTOP_PROFILES_PATH, { as, teamId: team });
+      const made = await call(app, key, "POST", LAPTOP_PROFILES_PATH, {
+        as,
+        teamId: team,
+        body: profileBody(),
+      });
+      const edited = await call(app, key, "PUT", `${LAPTOP_PROFILES_PATH}/${id}`, {
+        as,
+        teamId: team,
+        body: { ...body, name: "Mine now" },
+      });
+      expect([list.status, made.status, edited.status]).toEqual([403, 403, 403]);
+      expect(list.text).not.toContain(body.name);
+    }
+
+    expect(await profileRows(team)).toEqual(before);
+  });
+});
+
+describe("a server with no WARDEN_PROFILE_SECRETS_KEY", () => {
+  it("answers 503 profiles_not_set_up to a create or an edit, writes nothing, and still lists", async () => {
+    const team = await newProfilesTeam();
+    const body = profileBody();
+    const { id } = LaptopProfile.parse((await create(profilesApp(), team, body)).body);
+    const before = await profileRows(team);
+    const app = profilesApp({ profileSecretsKey: undefined });
+
+    const made = await create(app, team);
+    const edited = await call(app, key, "PUT", `${LAPTOP_PROFILES_PATH}/${id}`, {
+      as: ADMIN,
+      teamId: team,
+      body: { ...body, name: "Renamed", applicationKey: undefined },
+    });
+    for (const res of [made, edited]) {
+      expect(res.status).toBe(503);
+      expect(res.body).toEqual({
+        error: "Laptop profiles aren't set up here",
+        code: "profiles_not_set_up",
+      });
+    }
+    expect(await profileRows(team)).toEqual(before);
+
+    const listed = await call(app, key, "GET", LAPTOP_PROFILES_PATH, { as: ADMIN, teamId: team });
+    expect(listed.status).toBe(200);
+    expect(LaptopProfilesBody.parse(listed.body).profiles.map((profile) => profile.id)).toEqual([
+      id,
+    ]);
+  });
+});
