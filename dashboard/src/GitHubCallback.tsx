@@ -5,6 +5,7 @@
 // same steps with its own kept attempt, granting write access instead of linking.
 import type { LinkInstallationBody } from "@warden/contracts";
 import { useEffect, useState } from "react";
+import { TEAM_NOT_OPENED } from "./api.ts";
 import type { PageProps } from "./App.tsx";
 import {
   grantWriteAccess,
@@ -18,12 +19,15 @@ import {
   type LinkResult,
   type WardenApp,
 } from "./github-setup.ts";
+import { writeInTeam, type TeamCheckRefused } from "./products.ts";
 
 /** What Warden answers the code a callback sends. */
 type CallbackAnswer = LinkResult | GrantResult;
 
 type Outcome =
   | CallbackAnswer
+  /** The Team check before the send didn't confirm the Team: nothing was sent. */
+  | TeamCheckRefused
   /** No kept attempt, no code or state, or a state that isn't the attempt's: nothing is sent. */
   | { kind: "not-started-here" }
   /** GitHub's `error=access_denied`: the person cancelled on GitHub. */
@@ -89,11 +93,14 @@ async function finishSignIn(props: PageProps, callback: Callback): Promise<Outco
   ) {
     return { kind: "not-started-here" };
   }
-  const answer = await callback.send(props.getToken, {
-    installation_id: attempt.installationId,
-    code,
-    code_verifier: attempt.verifier,
-  });
+  // Sent only once /api/me names the person's Team, with the token that answer was asked with (#603).
+  const answer = await writeInTeam(props.getToken, props.me.team, (confirmed) =>
+    callback.send(confirmed, {
+      installation_id: attempt.installationId,
+      code,
+      code_verifier: attempt.verifier,
+    }),
+  );
   if (answer.kind === "session-ended") {
     putBackAttempt(attempt, app);
     history.replaceState(null, "", `${app.callbackPath}${search}`);
@@ -171,7 +178,10 @@ function Said({ outcome, callback }: { outcome: Outcome | "waiting"; callback: C
     case "refused":
       return <Alert words={outcome.words} />;
     case "too-many-attempts":
+    case "too-many-sign-ins":
       return <Alert words={tooManyTries(outcome.retryAfter)} />;
+    case "team-not-opened":
+      return <Alert words={TEAM_NOT_OPENED} />;
     // No Retry: GitHub's code is spent, so a retry can't succeed, and the call may already have been made.
     case "not-answering":
       return <Alert words={callback.notAnswering} />;
