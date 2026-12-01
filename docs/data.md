@@ -198,7 +198,9 @@ An Agent session names a pseudonymous developer, not a person (built, #183).
   Team. Someone with database access but without the key can't reverse it by guessing names and hashing them.
 - **Linking a person (built, #610):** a person in the Team sends their laptop user name once (`PUT
   /api/me/pseudonym`). A user name holding a `/` or a `\` (a home folder's path, which the hook never sends) is
-  refused with 400 `user_name_is_path` and nothing is stored (#673). Any other name is read as the hook reads its
+  refused with 400 `user_name_is_path` and nothing is stored (#673). So is one holding a `$` or starting with a `~`
+  (a shell variable, the home shorthand or `echo $USER` itself, where the hook sends what the shell fills in), with
+  400 `user_name_is_shell` (#712). Any other name is read as the hook reads its
   header, and only the pseudonym it gives is stored, in the pseudonym links row above; the user name is never stored
   or logged. A claim is first come: a second person
   claiming the same pseudonym, or the person claiming another, is refused. Without the key, a claim answers 503.

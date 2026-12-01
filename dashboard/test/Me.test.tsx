@@ -307,6 +307,26 @@ describe("the link step", () => {
     expect(findItSteps()).toBeVisible();
   });
 
+  it("on shell text (400 user_name_is_shell), keeps the form and asks for what echo $USER prints, help open", async () => {
+    renderMe("member", {
+      claimPseudonym: () =>
+        json(400, { error: "Send the user name your shell prints", code: "user_name_is_shell" }),
+    });
+    await firstDay();
+    await userEvent.type(
+      await screen.findByRole("textbox", { name: "Your laptop user name" }),
+      "$HOME",
+    );
+    await userEvent.click(linkButton());
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Enter the name echo $USER prints, not a variable or ~: for example ada, not $USER.",
+    );
+    expect(userNameField()).toHaveValue("$HOME");
+    expect(linkButton()).not.toHaveAttribute("aria-busy");
+    expect(findItSteps()).toBeVisible();
+  });
+
   it("leaves How do I find it? closed on a refusal that isn't about the name", async () => {
     await linkAda({ claimPseudonym: () => json(500, {}) });
 
