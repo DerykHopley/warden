@@ -651,8 +651,11 @@ against the Team's Clerk Organization.
   is refused and nothing is written: they open Warden again once Clerk answers.
 - **A Team sends at most 20 invitations in any hour.** Past that, People says how long to wait.
 - **People lists the invitations not accepted yet,** and an Admin can revoke one there.
-- **Where the email's link lands:** on the dashboard when its origin is in `CLERK_AUTHORIZED_PARTIES`, and otherwise on
-  Clerk's own sign-in page.
+- **Where the email's link lands, and where a new person signs up:** on the dashboard when its origin is in
+  `CLERK_AUTHORIZED_PARTIES`. Someone with no Clerk account yet signs up on Warden's sign-in page there, which offers
+  sign-up as well as sign-in, and then opens the invited Team on Me with the Role they were given. Someone who already
+  has an account signs in on the same page. Without an authorized origin, the link lands on Clerk's own sign-in page,
+  and a new person signs up on Clerk's pages. Who may sign up at all is still the Clerk instance's sign-up mode.
 
 ## Checks
 

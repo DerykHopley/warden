@@ -70,8 +70,14 @@ export function useOrganization() {
   };
 }
 
-export function SignIn() {
-  return <p>Signed out (the browser tests' stand-in for Clerk's sign-in)</p>;
+/** Says whether it was given Clerk's sign-in-or-up flow (`withSignUp`), so a test can read it. */
+export function SignIn({ withSignUp = false }: { withSignUp?: boolean }) {
+  return (
+    <p>
+      Signed out (the browser tests' stand-in for Clerk's
+      {withSignUp ? " sign-in, with sign-up)" : " sign-in)"}
+    </p>
+  );
 }
 
 export function OrganizationSwitcher() {

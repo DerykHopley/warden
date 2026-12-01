@@ -8,9 +8,25 @@ import { readFileSync } from "node:fs";
 import type { Page } from "@playwright/test";
 import { expectNoSidewaysScroll, expectRings, expectTargets } from "./a11y.ts";
 import type { Logged } from "./fake-clerk.ts";
-import { expect, IRENE, IVY, KAREN, signInEachTest, signInOn, test } from "./session.ts";
+import {
+  expect,
+  IRENE,
+  IVY,
+  KAREN,
+  signInEachTest,
+  signInOn,
+  SIGNS_IN_ITSELF,
+  test,
+} from "./session.ts";
 
 signInEachTest(IRENE, IVY);
+
+/**
+ * Where Clerk sends a person who opens an invitation's email with no Clerk account yet: the invitation's redirect URL
+ * (the dashboard's origin) with the ticket and its verification outcome. The ticket here is any value: the stand-in
+ * never reads it.
+ */
+const SIGN_UP_LANDING = "/?__clerk_ticket=e2e-ticket&__clerk_status=sign_up";
 
 /** Every call the server's Clerk fake has logged so far, in the order it answered them. */
 function logged(): Logged[] {
@@ -54,6 +70,7 @@ async function openInvitationForm(page: Page) {
 
 test("an Admin invites someone as Admin from People, and Warden asks Clerk for that address and Role", async ({
   page,
+  baseURL,
 }) => {
   // A new address each run, so the create call found is this test's.
   const address = `invitee-${randomUUID().slice(0, 8)}@ivy.test`;
@@ -72,8 +89,21 @@ test("an Admin invites someone as Admin from People, and Warden asks Clerk for t
     email_address: address,
     role: "org:member",
     public_metadata: { wardenRole: "admin" },
+    // The email's link comes back to the dashboard, where Warden's sign-in signs a new person up (#636).
+    redirect_url: new URL(baseURL!).origin,
   });
 });
+
+test(
+  "a new person opening the invitation's link gets Warden's sign-in, on Warden's origin, with sign-up offered",
+  SIGNS_IN_ITSELF,
+  async ({ page, baseURL }) => {
+    await page.goto(SIGN_UP_LANDING);
+    expect(new URL(page.url()).origin).toBe(new URL(baseURL!).origin);
+    await expect(page.getByRole("heading", { name: "Warden" })).toBeVisible();
+    await expect(page.getByText("sign-in, with sign-up")).toBeVisible();
+  },
+);
 
 test("a person invited as Lead opens Warden for the first time as a Lead", async ({
   page,
@@ -95,7 +125,9 @@ test("a person invited as Lead opens Warden for the first time as a Lead", async
   try {
     const karenPage = await karen.newPage();
     await signInOn(karenPage, baseURL!, KAREN, IVY);
-    await karenPage.goto("/");
+    // The invitation's link, once Clerk has signed her up there: her first visit to Ivy opens Me.
+    await karenPage.goto(SIGN_UP_LANDING);
+    await expect(karenPage).toHaveURL(new URL("/me", baseURL).href);
     await expect(karenPage.getByRole("banner")).toContainText("Lead");
   } finally {
     await karen.close();

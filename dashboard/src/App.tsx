@@ -98,12 +98,17 @@ function ClerkLoadFailed() {
   );
 }
 
+/**
+ * Clerk's sign-in, in its sign-in-or-up flow (`withSignUp`): a new person who opens an invitation's link comes back
+ * here with `__clerk_status=sign_up` and signs up on this page, on Warden's origin, rather than on the Account Portal
+ * (#636). Who may sign up is still the Clerk instance's sign-up mode.
+ */
 function SignInPage({ sessionEnded }: { sessionEnded: boolean }) {
   return (
     <main className="page">
       <h1>Warden</h1>
       {sessionEnded && <p className="notice">Your session has ended: sign in again</p>}
-      <SignIn />
+      <SignIn withSignUp />
     </main>
   );
 }

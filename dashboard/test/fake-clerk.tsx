@@ -28,6 +28,8 @@ export const clerk = {
   memberships: [] as Membership[],
   /** The props each OrganizationSwitcher was last given. */
   switcherProps: [] as Record<string, unknown>[],
+  /** The props each SignIn was given. */
+  signInProps: [] as Record<string, unknown>[],
 };
 
 export function resetClerk() {
@@ -41,6 +43,7 @@ export function resetClerk() {
   clerk.orgNames = {};
   clerk.memberships = [];
   clerk.switcherProps = [];
+  clerk.signInProps = [];
 }
 
 export const useAuth = () => clerk.auth;
@@ -54,7 +57,10 @@ export const useOrganization = () => {
   };
 };
 
-export const SignIn = () => <div>Clerk sign-in</div>;
+export const SignIn = (props: Record<string, unknown>) => {
+  clerk.signInProps.push(props);
+  return <div>Clerk sign-in</div>;
+};
 
 /** As Clerk's: its children only once Clerk reports that it failed to load. */
 export const ClerkFailed = ({ children }: { children?: ReactNode }) =>
