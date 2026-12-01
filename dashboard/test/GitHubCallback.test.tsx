@@ -84,7 +84,8 @@ function renderCallback(
 
 const address = () => location.pathname + location.search;
 
-const links = () => callsTo("/api/github/installations");
+const LINK_PATH = "/api/github/installations";
+const links = () => callsTo(LINK_PATH);
 const grants = () => callsTo("/api/github/write-installations");
 const backToSetup = () => screen.getByRole("link", { name: "Back to Setup" });
 
@@ -449,7 +450,7 @@ describe("each callback confirms the person's Team before it sends (#603)", () =
     expect(await screen.findByText("Linked installation 42: 2 repos.")).toBeInTheDocument();
     const meAsked = authorizations("/api/me");
     expect(meAsked).toHaveLength(2);
-    expect(authorizations("/api/github/installations")).toEqual([meAsked[1]]);
+    expect(authorizations(LINK_PATH)).toEqual([meAsked[1]]);
   });
 
   it.each<[string, () => Response, string]>([

@@ -17,7 +17,16 @@ import {
   sendInvitation,
   sendInvitationInTeam,
 } from "../src/members.ts";
-import { callsTo, fetchMock, json, meIn, noContent, serve, type Routes } from "./fake-api.ts";
+import {
+  authorizations,
+  callsTo,
+  fetchMock,
+  json,
+  meIn,
+  noContent,
+  serve,
+  type Routes,
+} from "./fake-api.ts";
 
 beforeEach(() => {
   fetchMock.mockReset();
@@ -380,8 +389,7 @@ describe("People's writes confirm the active Team first (#603)", () => {
 
       expect(await send(freshTokens, "org_a")).toEqual(result);
       expect(writesTo(path)).toHaveLength(1);
-      const init = writesTo(path)[0]?.[1];
-      expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer token-1");
+      expect(authorizations(path)).toEqual(["Bearer token-1"]);
     },
   );
 
@@ -455,9 +463,7 @@ describe("People's reads confirm the active Team first (#599)", () => {
       serve({ me: meIn("org_a"), ...route });
 
       expect(await read(freshTokens, "org_a")).toEqual(result);
-      const asked = callsTo(path);
-      expect(asked).toHaveLength(1);
-      expect(new Headers(asked[0]?.[1]?.headers).get("Authorization")).toBe("Bearer token-1");
+      expect(authorizations(path)).toEqual(["Bearer token-1"]);
     },
   );
 

@@ -17,7 +17,7 @@ import {
   WRITE_APP,
   WRITE_ATTEMPT_KEY,
 } from "../src/github-setup.ts";
-import { callsTo, fetchMock, json, meIn, serve } from "./fake-api.ts";
+import { authorizations, callsTo, fetchMock, json, meIn, serve } from "./fake-api.ts";
 
 afterEach(() => {
   sessionStorage.clear();
@@ -168,9 +168,7 @@ describe("scanReposInTeam (#381)", () => {
       kind: "started",
       scan: SCAN,
     });
-    expect(callsTo("/api/scans")).toHaveLength(1);
-    const init = callsTo("/api/scans")[0]?.[1];
-    expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer token-1");
+    expect(authorizations("/api/scans")).toEqual(["Bearer token-1"]);
   });
 
   it("while /api/me names another Team, sends no POST and counts as not answering", async () => {

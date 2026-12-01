@@ -224,9 +224,7 @@ describe("openFixPrInTeam", () => {
       kind: "opened",
       fixPr: FIX_PR,
     });
-    expect(callsTo(FIX_PR_PATH)).toHaveLength(1);
-    const init = callsTo(FIX_PR_PATH)[0]?.[1];
-    expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer token-1");
+    expect(authorizations(FIX_PR_PATH)).toEqual(["Bearer token-1"]);
   });
 
   it("while /api/me names another Team, sends no POST and counts as not answering", async () => {

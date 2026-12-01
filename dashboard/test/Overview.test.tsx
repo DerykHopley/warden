@@ -316,7 +316,7 @@ describe("focusing a Control (spec #341, slice 7a)", () => {
   function openApp(url: string, control: Routes["control"] = (_, ref) => readOf(ref)) {
     window.history.replaceState(null, "", url);
     serve({
-      me: meIn(TEAM, "lead"),
+      me: meIn(TEAM, "lead", { userId: "user_ada" }),
       overview: () => answer({ audit: isaOn() }),
       control,
     });
@@ -386,7 +386,7 @@ describe("focusing a Control (spec #341, slice 7a)", () => {
     clerk.auth.orgId = "org_b";
     clerk.orgNames = { ...clerk.orgNames, org_b: "Bluebird" };
     serve({
-      me: meIn("org_b", "lead"),
+      me: meIn("org_b", "lead", { userId: "user_ada" }),
       overview: () => json(200, { ...overview({ audit: isaOn() }), team: "org_b" }),
       control: (_, ref) => readOf(ref),
     });
@@ -417,7 +417,7 @@ describe("focusing a Control (spec #341, slice 7a)", () => {
     const answers = [isaOn(), isaOn({ controls: [auditRow("1.3.3", reviewed)] })];
     window.history.replaceState(null, "", "/overview");
     serve({
-      me: meIn(TEAM, "lead"),
+      me: meIn(TEAM, "lead", { userId: "user_ada" }),
       overview: () => answer({ audit: answers.shift() ?? isaOn() }),
       control: (_, ref) => json(200, controlDetail(ref, reviewed)),
     });
@@ -488,7 +488,7 @@ describe("focusing a Control (spec #341, slice 7a)", () => {
     const answers = [isaOn(), isaOn({ controls: [reviewedRow("1.3.3", "not_evidenced")] })];
     window.history.replaceState(null, "", "/overview?catalogue=vda-isa-2027.1&control=1.3.3");
     serve({
-      me: meIn(TEAM, "lead"),
+      me: meIn(TEAM, "lead", { userId: "user_ada" }),
       overview: () => answer({ audit: answers.shift() ?? isaOn() }),
       control: (_, ref) => readOf(ref),
       review: confirmed133,
@@ -499,6 +499,8 @@ describe("focusing a Control (spec #341, slice 7a)", () => {
     await confirmIn(await vi.waitFor(() => cardOf("1.3.3")!));
 
     expect(await within(cardOf("1.3.3")!).findByRole("status")).toHaveTextContent("Confirmed.");
+    // The App hands the card the session's userId, so the signed-in Lead's own review reads "By you".
+    expect(within(cardOf("1.3.3")!).getByText(/^By you,/)).toBeVisible();
     expect(await row.findByText("Reviewed")).toBeVisible();
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(callsTo(REVIEWS_133)).toHaveLength(1);
@@ -509,7 +511,7 @@ describe("focusing a Control (spec #341, slice 7a)", () => {
     const late = deferred<Response>();
     openApp("/overview?catalogue=vda-isa-2027.1&control=1.3.3");
     serve({
-      me: meIn(TEAM, "lead"),
+      me: meIn(TEAM, "lead", { userId: "user_ada" }),
       overview: () => answer({ audit: isaOn() }),
       control: (_, ref) => readOf(ref),
       review: () => late.promise,
@@ -540,7 +542,7 @@ describe("focusing a Control (spec #341, slice 7a)", () => {
       const answers = [isaOn(), next];
       window.history.replaceState(null, "", "/overview?catalogue=vda-isa-2027.1&control=1.3.3");
       serve({
-        me: meIn(TEAM, "lead"),
+        me: meIn(TEAM, "lead", { userId: "user_ada" }),
         overview: () => answer({ audit: answers.length > 1 ? answers.shift()! : answers[0]! }),
         control: (_, ref) => readOf(ref),
         review: confirmed133,

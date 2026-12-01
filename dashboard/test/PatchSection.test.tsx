@@ -87,6 +87,8 @@ const priority = (fields: Partial<PatchAssessment["priority"]>) => ({
 const onSessionEnded = vi.fn();
 const onFindingChanged = vi.fn();
 const sessionToken = () => Promise.resolve("session-token" as string | null);
+/** The signed-in person: the card's `userId`, and the userId /api/me answers. */
+const ME = "user_me";
 
 /**
  * Renders the card for `focused`, as a person with `role`, with the server's routes `routes` (/api/me says the session
@@ -100,14 +102,14 @@ function show(
 ) {
   onSessionEnded.mockReset();
   onFindingChanged.mockReset();
-  serve({ me: meIn(PATCH.team, "member"), ...routes });
+  serve({ me: meIn(PATCH.team, "member", { userId: ME }), ...routes });
   const element = (shown: Finding) => (
     <DetailCard
       finding={shown}
       proposals={{ kind: "proposals", team: shown.team, proposals: [] }}
       clerkUsers={new Map()}
       role={role}
-      userId="user_me"
+      userId={ME}
       getToken={getToken}
       candidates={[]}
       productName={null}
@@ -433,7 +435,7 @@ describe("the Patch section's refusals", () => {
     const { card } = show(
       PATCH,
       {
-        me: () => meIn(teamOf(authorizations("/api/me").at(-1)), "member")(),
+        me: () => meIn(teamOf(authorizations("/api/me").at(-1)), "member", { userId: ME })(),
         assessment: () =>
           teamOf(authorizations(ASSESSMENT_PATH).at(-1)) === PATCH.team
             ? json(200, assessment())

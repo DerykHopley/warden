@@ -243,13 +243,14 @@ export function serve(routes: Routes) {
 }
 
 /**
- * The /api/me route for user_1 in `team`, as `role`: a fresh answer each time it's asked. The Team check before a
- * write or a Team-less read (`confirmTeam`) reads only the Team.
+ * The /api/me route for `userId` (user_1 unless named) in `team`, as `role`: a fresh answer each time it's asked. The
+ * Team check before a write or a Team-less read (`confirmTeam`) reads only the Team; the App reads the userId too, for
+ * the "you" on the signed-in person's own Proposals and reviews.
  */
 export const meIn =
-  (team: string, role: Role = "admin") =>
+  (team: string, role: Role = "admin", { userId = "user_1" }: { userId?: string } = {}) =>
   () =>
-    json(200, { userId: "user_1", team, role, level: "quick", firstVisit: false });
+    json(200, { userId, team, role, level: "quick", firstVisit: false });
 
 /** The requests made to one path, as [url, init] pairs. */
 export const callsTo = (path: string) =>

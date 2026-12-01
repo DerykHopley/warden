@@ -41,6 +41,8 @@ const detailOf = (fields: Partial<ControlDetail> = {}) =>
 const answer = (fields: Partial<ControlDetail> = {}) => json(200, detailOf(fields));
 
 const GRACE: ClerkUser = { firstName: "Grace", lastName: "Hopper", identifier: "grace@acme.test" };
+/** The signed-in person: the card's `userId`, and the userId /api/me answers. */
+const ME = "user_ada";
 
 /**
  * Renders the card on ISA2027's 1.3.3 for user_ada with `role` (a Member unless said), its read answering `fields`
@@ -51,7 +53,7 @@ function show(
   routes: Routes = {},
   role: Role | null = "member",
 ) {
-  serve({ me: meIn(TEAM, "member"), control: () => answer(fields), ...routes });
+  serve({ me: meIn(TEAM, "member", { userId: ME }), control: () => answer(fields), ...routes });
   const props = {
     focus: {
       catalogue: ISA,
@@ -62,7 +64,7 @@ function show(
     },
     team: TEAM,
     getToken: vi.fn(async () => "session-token" as string | null),
-    userId: "user_ada",
+    userId: ME,
     role,
     refreshMe: vi.fn(),
     clerkUsers: new Map([["user_grace", GRACE]]),
@@ -356,7 +358,7 @@ describe("the read", () => {
     const teamOf = (authorization: string | null | undefined) =>
       authorization === "Bearer token-1" ? "org_left" : TEAM;
     serve({
-      me: () => meIn(teamOf(authorizations("/api/me").at(-1)), "member")(),
+      me: () => meIn(teamOf(authorizations("/api/me").at(-1)), "member", { userId: ME })(),
       control: () =>
         teamOf(authorizations(PATH).at(-1)) === TEAM
           ? answer()
@@ -373,7 +375,7 @@ describe("the read", () => {
         }}
         team={TEAM}
         getToken={getTokens}
-        userId="user_ada"
+        userId={ME}
         role="member"
         refreshMe={vi.fn()}
         clerkUsers={new Map()}
@@ -738,7 +740,7 @@ describe("a review's refusals keep the form open with what was typed", () => {
     ["too many sign-ins at /api/me", { me: slowDown }, tryAgainIn(30)],
   ])("%s shows its line in the form", async (_, failing, line) => {
     // /api/me answers the read as usual; `failing` answers from the review on.
-    let meAnswer: () => Response | Promise<Response> = meIn(TEAM, "member");
+    let meAnswer: () => Response | Promise<Response> = meIn(TEAM, "member", { userId: ME });
     const { form, submit, focus } = await openForm("Confirm", {
       me: () => meAnswer(),
       review: failing.review ?? confirmed,
@@ -781,7 +783,7 @@ describe("a review's refusals keep the form open with what was typed", () => {
     let team = TEAM;
     const review = vi.fn(confirmed);
     const { form, submit } = await openForm("Confirm", {
-      me: () => meIn(team, "lead")(),
+      me: () => meIn(team, "lead", { userId: ME })(),
       review,
     });
     team = "org_left";

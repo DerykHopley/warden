@@ -33,8 +33,11 @@ import {
 } from "./fake-api.ts";
 import { finding, TEAM } from "./findings-fixture.ts";
 
+/** The signed-in person's user id: the card's `userId`, and the userId /api/me answers. */
+const ME = "user_me";
+
 /** The fake server, with /api/me naming the Finding's Team unless the test says otherwise. */
-const serve = (routes: Routes) => serveApi({ me: meIn(TEAM, "lead"), ...routes });
+const serve = (routes: Routes) => serveApi({ me: meIn(TEAM, "lead", { userId: ME }), ...routes });
 
 beforeEach(() => {
   fetchMock.mockReset();
@@ -80,9 +83,6 @@ const clerkUsers = new Map([
   ["user_grace", { firstName: "Grace", lastName: "Hopper", identifier: "grace@acme.test" }],
   ["user_ada", { firstName: null, lastName: null, identifier: "ada@acme.test" }],
 ]);
-
-/** The signed-in person's user id. */
-const ME = "user_me";
 
 type Shown = {
   role?: Role | null;
@@ -1543,7 +1543,7 @@ describe("the card's writes confirm the Finding's Team first (#603)", () => {
     // What /api/me names next, one answer each; the Finding's Team once they run out.
     const named: string[] = [];
     serve({
-      me: () => meIn(named.shift() ?? TEAM, "lead")(),
+      me: () => meIn(named.shift() ?? TEAM, "lead", { userId: ME })(),
       fixPr: () => json(200, { fixable: false, fix_pr: null }),
       findingAction: () => json(200, FALSE_POSITIVE),
     });
@@ -1597,7 +1597,7 @@ describe("the card's Fix PR section", () => {
   const GRANT_PATH = "/api/github/write-grant";
   /** The reads of an Open, fixable Guard Finding with no Fix PR yet, in a Team holding a write grant. */
   const fixable: Routes = {
-    me: meIn(OPEN.team, "lead"),
+    me: meIn(OPEN.team, "lead", { userId: ME }),
     fixPr: () => json(200, { fixable: true, fix_pr: null }),
     writeGrant: () =>
       json(200, {

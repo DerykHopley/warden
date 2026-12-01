@@ -60,7 +60,7 @@ const calls = {
 /** Renders the card for `focused`, as a person with `role` (null: not loaded yet), with the server's routes `routes`. */
 function show(focused: Finding, routes: Routes, role: Role | null = "member") {
   for (const call of Object.values(calls)) call.mockReset();
-  serve({ me: meIn(OPEN.team, "member"), ...routes });
+  serve({ me: meIn(OPEN.team, "member", { userId: ME }), ...routes });
   const element = (shown: Finding) => (
     <DetailCard
       finding={shown}
@@ -397,7 +397,7 @@ describe("opening a Fix PR", () => {
       let team = OPEN.team;
       const { card } = show(OPEN, {
         ...fixable(),
-        me: () => meIn(team, "member")(),
+        me: () => meIn(team, "member", { userId: ME })(),
         openFixPr: () => json(201, FIX_PR),
       });
       const button = await openButton(card);
@@ -424,7 +424,7 @@ describe("opening a Fix PR", () => {
       "Too many sign-in attempts. Try again in 30 seconds.",
     ],
   ])("the Team check's %s before the POST says so", async (_, me, words) => {
-    const answers = [meIn(OPEN.team, "member"), me];
+    const answers = [meIn(OPEN.team, "member", { userId: ME }), me];
     const { card } = show(OPEN, {
       ...fixable(),
       me: () => answers.shift()!(),

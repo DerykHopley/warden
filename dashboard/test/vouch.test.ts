@@ -14,7 +14,7 @@ import {
   verdictReasonLine,
 } from "../src/vouch.ts";
 import { controlDetail } from "./audit-fixture.ts";
-import { callsTo, fetchMock, json, meIn, serve } from "./fake-api.ts";
+import { authorizations, callsTo, fetchMock, json, meIn, serve } from "./fake-api.ts";
 
 beforeEach(() => {
   fetchMock.mockReset();
@@ -48,9 +48,7 @@ describe("switchCatalogueInTeam", () => {
       kind: "switched",
       catalogue: CATALOGUE,
     });
-    expect(callsTo(PATH)).toHaveLength(1);
-    const init = callsTo(PATH)[0]?.[1];
-    expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer token-1");
+    expect(authorizations(PATH)).toEqual(["Bearer token-1"]);
   });
 
   it("while /api/me names another Team, sends no PUT and counts as not answering", async () => {
@@ -111,7 +109,7 @@ describe("reviewControlInTeam (slice 7b)", () => {
     ]);
     const [[, init] = []] = callsTo(REVIEWS);
     expect(init?.method).toBe("POST");
-    expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer token-1");
+    expect(authorizations(REVIEWS)).toEqual(["Bearer token-1"]);
   });
 
   it("while /api/me names another Team, sends no POST and counts as not answering", async () => {

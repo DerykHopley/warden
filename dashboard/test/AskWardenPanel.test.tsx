@@ -59,7 +59,7 @@ const proposalsAnswer = (proposals: PendingProposal[] = [pending()], team = TEAM
 function open(url = "/findings", routes: Routes = {}) {
   window.history.replaceState(null, "", url);
   serve({
-    me: meIn(TEAM, "member"),
+    me: meIn(TEAM, "member", { userId: "user_grace" }),
     findings: () => json(200, { team: TEAM, findings: demoFindings }),
     members: () => json(200, { members: [] }),
     proposals: () => proposalsAnswer(),
@@ -244,7 +244,7 @@ describe("an Organization switch", () => {
     clerk.orgNames.org_b = "Bluebird";
     const bluebird = demoFindings.map((f) => ({ ...f, id: `b-${f.id}`, team: "org_b" }));
     serve({
-      me: meIn("org_b", "member"),
+      me: meIn("org_b", "member", { userId: "user_grace" }),
       findings: () => json(200, { team: "org_b", findings: bluebird }),
       proposals: () => proposalsAnswer([], "org_b"),
     });
@@ -324,6 +324,8 @@ describe("the detail card's Proposals, from GET /api/proposals", () => {
 
     const list = await within(card()).findByRole("list", { name: "Pending Proposals" });
     expect(list).toHaveTextContent("Only a dev dependency");
+    // The shell hands the card the session's userId, so the signed-in person's own Proposal reads "you".
+    expect(list).toHaveTextContent("Asked by you");
   });
 
   it("asks when the card first shows, with the session token, and again for each Finding focused after", async () => {
@@ -416,7 +418,7 @@ describe("a Lead's decision in the detail card", () => {
       ),
     ];
     open("/findings?status=all", {
-      me: meIn(TEAM, "lead"),
+      me: meIn(TEAM, "lead", { userId: "user_ada" }),
       findings: () =>
         json(200, { team: TEAM, findings: answers.length > 1 ? answers.shift() : answers[0] }),
       findingAction: () =>
@@ -454,7 +456,7 @@ describe("a decision on a Finding the Team no longer has", () => {
   it("says so on the page, where it outlives the card, and the floating panel over the page closes (#452)", async () => {
     const answers = [demoFindings, demoFindings.filter((f) => f.id !== ID.lodash)];
     open("/findings?status=all", {
-      me: meIn(TEAM, "lead"),
+      me: meIn(TEAM, "lead", { userId: "user_ada" }),
       findings: () =>
         json(200, { team: TEAM, findings: answers.length > 1 ? answers.shift() : answers[0] }),
       findingAction: () => json(404, { error: "No such Finding" }),
