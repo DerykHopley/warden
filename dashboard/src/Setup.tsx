@@ -948,6 +948,20 @@ function LinkInstallation(props: AppProps) {
   const leavingNow = useRef(false);
   const [cantStart, setCantStart] = useState(false);
   const teamName = organization?.id === props.me.team ? organization.name : "your Team";
+  const giveButtonBack = useCallback(() => {
+    leavingNow.current = false;
+    setLeaving(false);
+  }, []);
+
+  // Back from GitHub can restore this page from the browser's back/forward cache, still busy from the press that left:
+  // a `pageshow` from that cache gives the button back (#741).
+  useEffect(() => {
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) giveButtonBack();
+    };
+    window.addEventListener("pageshow", onPageShow);
+    return () => window.removeEventListener("pageshow", onPageShow);
+  }, [giveButtonBack]);
   const ready = app.result !== "loading" && app.result.kind === "app" ? app.result.app : null;
 
   // Keeping the attempt needs this tab's `sessionStorage`, and its challenge needs `crypto.subtle`, which a browser
@@ -961,8 +975,7 @@ function LinkInstallation(props: AppProps) {
     try {
       url = await startSignIn(clientId, id, words.app);
     } catch {
-      leavingNow.current = false;
-      setLeaving(false);
+      giveButtonBack();
       setCantStart(true);
       return;
     }

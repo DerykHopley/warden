@@ -2135,6 +2135,28 @@ describe("GitHubSetupPage", () => {
     expect(goTo).toHaveBeenCalledOnce();
   });
 
+  it("gives Sign in with GitHub back when Back from GitHub restores the page from the back/forward cache (#741)", async () => {
+    renderGitHubSetup("?installation_id=42&setup_action=install");
+    const button = await screen.findByRole("button", { name: "Sign in with GitHub" });
+    await userEvent.click(button);
+    await vi.waitFor(() => expect(goTo).toHaveBeenCalledOnce());
+
+    // A pageshow that isn't from the cache (the first load) leaves the button busy.
+    act(() => {
+      window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: false }));
+    });
+    expect(button).toHaveAttribute("aria-disabled", "true");
+
+    act(() => {
+      window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+    });
+    expect(button).not.toHaveAttribute("aria-disabled");
+    expect(button).toHaveAttribute("aria-busy", "false");
+
+    await userEvent.click(button);
+    await vi.waitFor(() => expect(goTo).toHaveBeenCalledTimes(2));
+  });
+
   it("when this browser can't keep the attempt, says so in an alert and gives the button back", async () => {
     vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
       throw new DOMException("The storage is blocked", "SecurityError");
