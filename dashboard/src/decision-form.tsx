@@ -101,11 +101,11 @@ export function DecisionForm(props: {
 export type FocusTarget = "line" | "field" | (string & {});
 
 /**
- * Whether focus is still free for the card's next render to move: on nothing, fallen to <body> (the button or form that
- * held it went), or, given `within`, still in it. Focus the person moved anywhere else, the chat input say, stays
- * there (#590, #656).
+ * Whether focus is still free for the next render to move: on nothing, fallen to <body> (the button or form that held
+ * it went), or, when `within` is given, still in it. Pass `null` when focus inside the card or section must stay where
+ * it is. Focus the person moved anywhere else, the chat input say, stays there (#590, #656).
  */
-export function focusIsFree(within?: HTMLElement): boolean {
+export function focusIsFree(within: HTMLElement | null): boolean {
   const active = document.activeElement;
   return active === null || active === document.body || within?.contains(active) === true;
 }

@@ -59,7 +59,7 @@ export function PatchSection(props: {
   useLayoutEffect(() => {
     if (result === "loading" || busy || !retried.current) return;
     retried.current = false;
-    if (result.kind === "session-ended" || !focusIsFree()) return;
+    if (result.kind === "session-ended" || !focusIsFree(null)) return;
     (retryRef.current ?? headingRef.current)?.focus();
   }, [result, busy]);
 

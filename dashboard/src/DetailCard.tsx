@@ -219,12 +219,12 @@ export function DetailCard(props: {
     // Focus that sat in a form which went away would fall to <body>: it goes to the line, or the first button left.
     if (closedAway !== refocused.current) {
       refocused.current = closedAway;
-      if (target === null && focusIsFree()) {
+      if (target === null && focusIsFree(null)) {
         (cardLineElement() ?? card.querySelector<HTMLElement>("[data-opener]"))?.focus();
       }
     }
     // Only focus still in the card, or fallen to <body> as the form went, moves: a person who went on to the chat or
-    // the page while a decision was sending stays there (#656).
+    // the page while a form opened, closed or sent stays there (#656).
     if (target !== null && focusIsFree(card)) focusInCard(card, target, cardLineElement);
   });
 
@@ -240,7 +240,7 @@ export function DetailCard(props: {
     const card = cardRef.current;
     if (props.proposals === "loading" || !proposalsRetried.current || card === null) return;
     proposalsRetried.current = false;
-    if (!focusIsFree()) return;
+    if (!focusIsFree(null)) return;
     // One at a time, in this order: a selector list would find the card's heading first, as it comes first.
     const target = [".proposals-failed button", ".detail-proposals h4", ":scope > .detail-title"]
       .map((selector) => card.querySelector<HTMLElement>(selector))

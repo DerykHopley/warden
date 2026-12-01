@@ -64,7 +64,7 @@ export function SessionSection(props: {
     if (result === "loading" || result === retriedOn) return;
     const pressed = retriedFor.current === call;
     retriedFor.current = null;
-    if (!pressed || result.kind === "session-ended" || !focusIsFree()) return;
+    if (!pressed || result.kind === "session-ended" || !focusIsFree(null)) return;
     (retryRef.current ?? headingRef.current)?.focus();
   }, [result, retriedOn, call]);
 
