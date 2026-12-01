@@ -287,6 +287,26 @@ describe("the link step", () => {
     expect(line.compareDocumentPosition(findIt())).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });
 
+  it("on a home folder path (400 user_name_is_path), keeps the form and asks for only its last part, help open", async () => {
+    renderMe("member", {
+      claimPseudonym: () =>
+        json(400, { error: "Send only your user name", code: "user_name_is_path" }),
+    });
+    await firstDay();
+    await userEvent.type(
+      await screen.findByRole("textbox", { name: "Your laptop user name" }),
+      "/home/ada",
+    );
+    await userEvent.click(linkButton());
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Enter only your user name, the last part of your home folder: for example ada, not /home/ada.",
+    );
+    expect(userNameField()).toHaveValue("/home/ada");
+    expect(linkButton()).not.toHaveAttribute("aria-busy");
+    expect(findItSteps()).toBeVisible();
+  });
+
   it("leaves How do I find it? closed on a refusal that isn't about the name", async () => {
     await linkAda({ claimPseudonym: () => json(500, {}) });
 

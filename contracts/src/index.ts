@@ -145,6 +145,16 @@ export type NoTeamBody = z.infer<typeof NoTeamBody>;
 export const PseudonymClaimBody = z.object({ userName: z.string() });
 export type PseudonymClaimBody = z.infer<typeof PseudonymClaimBody>;
 
+/**
+ * `PUT /api/me/pseudonym`'s 400 for a user name that holds a `/` or a `\` (#673): a home folder's path, which the hook
+ * never sends, so the dashboard asks for its last part by this code.
+ */
+export const UserNameIsPathBody = z.object({
+  error: z.string(),
+  code: z.literal("user_name_is_path"),
+});
+export type UserNameIsPathBody = z.infer<typeof UserNameIsPathBody>;
+
 /** A person's link to their pseudonym in their Team (docs/data.md, "The pseudonym"), and when it was made. */
 export const PseudonymLinkBody = z.object({
   pseudonym: z.string().regex(/^[0-9a-f]{64}$/),
