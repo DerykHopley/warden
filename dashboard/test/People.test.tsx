@@ -983,15 +983,14 @@ describe("Laptop links (story 9)", () => {
   /** The marker's start: its day is a `<time>` inside it, so a whole-text match finds no element. */
   const MARKED = /^Laptop linked on/;
   const graceLinked = () => json(200, { links: [{ userId: "user_2", linkedAt }] });
-  const clearOf = (name: string) =>
-    screen.getByRole("button", { name: `Clear the laptop link of ${name}` });
+  const clearOf = (name: string) => screen.getByRole("button", { name: `Clear link for ${name}` });
   const linkReads = () => callsTo("/api/team/pseudonym-links");
   const clears = () => callsTo("/api/team/members/user_2/pseudonym");
 
   /** As renderPeople for an Admin with Grace linked (unless `routes` says otherwise), once her Clear link shows. */
   async function openLinks(routes: Routes = {}, roleOnRefresh?: Role) {
     const props = renderPeople("admin", { pseudonymLinks: graceLinked, ...routes }, roleOnRefresh);
-    await screen.findByRole("button", { name: `Clear the laptop link of ${GRACE}` });
+    await screen.findByRole("button", { name: `Clear link for ${GRACE}` });
     return props;
   }
 
@@ -1002,9 +1001,7 @@ describe("Laptop links (story 9)", () => {
       await screen.findByRole("table");
 
       expect(screen.queryByText(/Laptop linked/)).not.toBeInTheDocument();
-      expect(
-        screen.queryByRole("button", { name: /Clear the laptop link/ }),
-      ).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /^Clear link for/ })).not.toBeInTheDocument();
       expect(linkReads()).toHaveLength(0);
     },
   );
@@ -1015,6 +1012,15 @@ describe("Laptop links (story 9)", () => {
     expect(row(GRACE).getByText(MARKED)).toHaveTextContent(MARKER);
     expect(row("Ada Lovelace").queryByText(/Laptop linked/)).not.toBeInTheDocument();
     expect(row("Ada Lovelace").queryByRole("button")).not.toBeInTheDocument();
+  });
+
+  it("Clear link's accessible name starts with its visible words, so a speech-input user reaches it (WCAG 2.5.3)", async () => {
+    renderPeople("admin", { pseudonymLinks: graceLinked });
+    await screen.findByText(MARKED);
+    const clear = row(GRACE).getByRole("button");
+
+    expect(clear).toHaveTextContent(/^Clear link$/);
+    expect(clear).toHaveAccessibleName(`Clear link for ${GRACE}`);
   });
 
   it("while a clear runs, Clear link is busy, keeps focus, and a second press sends nothing; cleared, the marker goes", async () => {
@@ -1034,7 +1040,7 @@ describe("Laptop links (story 9)", () => {
 
     answer.resolve(noContent());
     await vi.waitFor(() => expect(screen.queryByText(MARKED)).not.toBeInTheDocument());
-    expect(screen.queryByRole("button", { name: /Clear the laptop link/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Clear link for/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(linkReads()).toHaveLength(1);
   });
@@ -1050,7 +1056,7 @@ describe("Laptop links (story 9)", () => {
       "This person has no laptop link any more.",
     );
     expect(row(GRACE).queryByText(MARKED)).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Clear the laptop link/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Clear link for/ })).not.toBeInTheDocument();
     await vi.waitFor(() => expect(linkReads()).toHaveLength(2));
   });
 
@@ -1080,7 +1086,7 @@ describe("Laptop links (story 9)", () => {
     expect(row("user_3").queryByRole("alert")).not.toBeInTheDocument();
     expect(row(GRACE).queryByText(MARKED)).not.toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: `Clear the laptop link of ${GRACE}` }),
+      screen.queryByRole("button", { name: `Clear link for ${GRACE}` }),
     ).not.toBeInTheDocument();
   });
 
@@ -1269,9 +1275,7 @@ describe("People's writes confirm the Team first (#603)", () => {
 
   /** Clears Grace's laptop link. That it sends nothing past a refused Team check is members.test.ts's. */
   const clearGrace = () =>
-    userEvent.click(
-      screen.getByRole("button", { name: "Clear the laptop link of grace@example.com" }),
-    );
+    userEvent.click(screen.getByRole("button", { name: "Clear link for grace@example.com" }));
 
   const writeCalls = () =>
     fetchMock.mock.calls.filter(([, init]) => (init?.method ?? "GET") !== "GET");
@@ -1290,7 +1294,7 @@ describe("People's writes confirm the Team first (#603)", () => {
     });
     await screen.findByRole("table", { name: "The Team's people" });
     await screen.findByRole("button", { name: "Revoke the invitation to karen@example.com" });
-    await screen.findByRole("button", { name: "Clear the laptop link of grace@example.com" });
+    await screen.findByRole("button", { name: "Clear link for grace@example.com" });
     refusing = true;
     return props;
   }

@@ -735,11 +735,12 @@ function PersonRow(props: {
             <p className="muted">
               Laptop linked on <time dateTime={props.linkedAt}>{dayWords(props.linkedAt)}</time>
             </p>
-            {/* Busy, not disabled: a disabled button drops focus, and a screen reader loses its place. */}
+            {/* Busy, not disabled: a disabled button drops focus, and a screen reader loses its place. Its name starts
+                with its visible words, so a speech-input user's "click Clear link" reaches it (WCAG 2.5.3). */}
             <button
               type="button"
               className="secondary"
-              aria-label={`Clear the laptop link of ${name}`}
+              aria-label={`Clear link for ${name}`}
               aria-busy={linkState.busy || undefined}
               aria-disabled={linkState.busy || undefined}
               onClick={props.onClear}
