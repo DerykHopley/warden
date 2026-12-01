@@ -87,9 +87,13 @@ test("a first visit opens Me; the link shows the hook's pseudonym; hiding and sh
   const field = firstDay.getByRole("textbox", { name: "Your laptop user name" });
   const link = firstDay.getByRole("button", { name: "Link" });
   const hide = page.getByRole("button", { name: "Hide this" });
-  const controls = [field, link, hide, ...(await nextSteps.all())];
+  // How do I find it? (#635), opened so its steps are measured too; its words are Me.test.tsx's.
+  const findIt = firstDay.locator("summary", { hasText: "How do I find it?" });
+  const controls = [field, link, findIt, hide, ...(await nextSteps.all())];
   await expectTargets(controls);
   await expectRings(page, controls);
+  await findIt.click();
+  await expect(firstDay.locator("details.link-help")).toHaveAttribute("open", "");
   expect(await footUnderAskWarden(page)).toBeLessThanOrEqual(0);
   for (const width of WIDTHS) {
     await page.setViewportSize({ width, height: 900 });

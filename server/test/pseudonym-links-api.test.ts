@@ -7,6 +7,7 @@ import {
   NoTeamBody,
   PseudonymLinkBody,
   PseudonymLinkStatusBody,
+  UserNameIsPathBody,
 } from "@warden/contracts";
 import type { Hono } from "hono";
 import type { CryptoKey } from "jose";
@@ -267,6 +268,21 @@ describe("PUT /api/me/pseudonym: claiming a link", () => {
     expect(await links(id)).toEqual([]);
     expect(logged()).not.toContain("marker-not-json");
   });
+
+  // #673: the hook sends the bare user name, so a linked path would never match a session.
+  it.each([["/home/ada"], ["/Users/ada"], ["C:\\Users\\ada"]])(
+    "answers 400 user_name_is_path for the home folder path %s, storing nothing",
+    async (userName) => {
+      const { team: id } = await team();
+      const { app } = linksApp();
+
+      const res = await claim(app, "user_alice", id, { userName });
+
+      expect(res.status).toBe(400);
+      expect(UserNameIsPathBody.parse(res.body).code).toBe("user_name_is_path");
+      expect(await links(id)).toEqual([]);
+    },
+  );
 
   it("answers 503 without the pseudonym key, storing and logging nothing of it, while GET still answers", async () => {
     const { team: id } = await team();

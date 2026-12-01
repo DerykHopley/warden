@@ -18,7 +18,6 @@ import {
   useRef,
   useState,
   type FormEvent,
-  type ReactNode,
   type RefObject,
 } from "react";
 import {
@@ -37,6 +36,7 @@ import { dayAndTimeWords, dayWords } from "./date-words.ts";
 import { FINDING_GONE } from "./decisions.ts";
 import { usePanelFindingFocus } from "./finding-focus.ts";
 import { shortId } from "./findings.ts";
+import { HowToDisclosure } from "./HowToDisclosure.tsx";
 import {
   claimPseudonym,
   fetchFirstDay,
@@ -53,12 +53,15 @@ import { CallRefused, TeamRefused, useWardenCall } from "./warden-call.tsx";
 /** A hide or a show the server didn't take. */
 const NOT_SAVED = "Warden couldn't save that. Try again.";
 
-/** The link step's 400: the server couldn't make a pseudonym from what was typed. */
-const ENTER_USER_NAME = (
-  <>
-    Enter the user name <code>echo $USER</code> prints.
-  </>
-);
+/** How the link step names its help: the disclosure's summary, and the 400's line that points to it. */
+const FIND_IT = "How do I find it?";
+
+/** The link step's 400: the server couldn't make a pseudonym from what was typed. The help opens under it. */
+const ENTER_USER_NAME = `Enter your laptop user name. ${FIND_IT} below says where to look.`;
+
+/** The link step's 400 for a home folder's path (#673): the hook sends only its last part. The help opens under it. */
+const ONLY_USER_NAME =
+  "Enter only your user name, the last part of your home folder: for example ada, not /home/ada.";
 
 const NOT_SET_UP = "Linking isn't set up here.";
 
@@ -316,7 +319,9 @@ function LinkStep(props: LinkStepProps & { link: PseudonymLinkBody | null }) {
   const id = useId();
   const [userName, setUserName] = useState("");
   const [busy, setBusy] = useState(false);
-  const [line, setLine] = useState<ReactNode>(null);
+  const [line, setLine] = useState<string | null>(null);
+  // Closed until the person opens it, or a 400 opens it under the line that points to it.
+  const [helpOpen, setHelpOpen] = useState(false);
   // State lags a render behind a quick second press; the ref doesn't, so that press sends nothing.
   const sending = useRef(false);
 
@@ -343,6 +348,11 @@ function LinkStep(props: LinkStepProps & { link: PseudonymLinkBody | null }) {
         return;
       case "refused":
         setLine(ENTER_USER_NAME);
+        setHelpOpen(true);
+        return;
+      case "user-name-is-path":
+        setLine(ONLY_USER_NAME);
+        setHelpOpen(true);
         return;
       case "not-set-up":
         setLine(NOT_SET_UP);
@@ -372,7 +382,7 @@ function LinkStep(props: LinkStepProps & { link: PseudonymLinkBody | null }) {
                 Your laptop user name
               </label>
               <p className="field-hint muted" id={`${id}-hint`}>
-                What <code>echo $USER</code> prints on the laptop you code on.
+                Your home folder's name on the laptop you code on.
               </p>
               <input
                 id={`${id}-user-name`}
@@ -404,9 +414,52 @@ function LinkStep(props: LinkStepProps & { link: PseudonymLinkBody | null }) {
               {line}
             </p>
           )}
+          <HowToDisclosure
+            className="link-help"
+            summary={FIND_IT}
+            summaryId={`${id}-find-it`}
+            open={helpOpen}
+            onToggle={setHelpOpen}
+          >
+            <FindUserName labelledBy={`${id}-find-it`} />
+          </HowToDisclosure>
         </>
       )}
     </>
+  );
+}
+
+/**
+ * The ways to find the laptop user name, in the words of what the hook reads: the managed-settings block sends Claude
+ * Code's `$USER` as `X-Warden-Developer`. macOS and Linux set it to the home folder's name; Windows sets `USERNAME`
+ * instead, so a Windows laptop sends none unless `USER` is set there (README, "Turning on the agent hook"). The list
+ * is named by `labelledBy`, the disclosure's summary.
+ */
+function FindUserName({ labelledBy }: { labelledBy: string }) {
+  return (
+    <div className="link-help-body">
+      <p>
+        The agent hook sends your laptop's <code>USER</code> name, which is also your home folder's
+        name.
+      </p>
+      <ul aria-labelledby={labelledBy}>
+        <li>
+          On a Mac: in Finder, choose Go, then Home. The folder that opens has your user name.
+        </li>
+        <li>
+          On Linux: your home folder is <code>/home/</code> followed by your user name, as in{" "}
+          <code>/home/ada</code>.
+        </li>
+        <li>
+          In a terminal, on either: type <code>echo $USER</code> and press Enter. It prints your
+          user name.
+        </li>
+      </ul>
+      <p>
+        On Windows: Windows doesn't set <code>USER</code>, so the hook sends no user name, and
+        there's nothing to link until <code>USER</code> is set on your laptop.
+      </p>
+    </div>
   );
 }
 

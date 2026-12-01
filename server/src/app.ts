@@ -36,6 +36,7 @@ import {
   type ScanBody,
   type TeamMember,
   type Role,
+  type UserNameIsPathBody,
 } from "@warden/contracts";
 import type { z } from "zod";
 import type { Session, VerifySessionToken } from "./auth.ts";
@@ -353,6 +354,16 @@ export function createApp(deps: AppDeps, mount?: MountRoutes): Hono<AppEnv> {
     if (deps.pseudonymOf === undefined) return c.json({ error: "Linking isn't set up here" }, 503);
     // A body that isn't JSON parses as undefined, which the schema refuses like a missing userName.
     const parsed = PseudonymClaimBody.safeParse(await c.req.json().catch(() => undefined));
+    // A home folder's path (#673): the hook sends the bare user name, so a path would link a pseudonym no session has.
+    if (parsed.success && /[/\\]/.test(parsed.data.userName)) {
+      return c.json(
+        {
+          error: "Send only your user name, the last part of your home folder",
+          code: "user_name_is_path",
+        } satisfies UserNameIsPathBody,
+        400,
+      );
+    }
     const team = c.get("team");
     const pseudonym = parsed.success ? deps.pseudonymOf(team, parsed.data.userName) : undefined;
     if (pseudonym === undefined) {

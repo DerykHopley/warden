@@ -97,6 +97,12 @@ const LINKS_RETRYABLE = {
   "clerk-unreachable": "Clerk couldn't be reached, so the laptop links weren't listed.",
 };
 
+/** A read of the people again after a write that gets no answer, said above the table it keeps (#647). */
+const PEOPLE_RETRYABLE = { "not-answering": "Couldn't refresh the Team's people." };
+
+/** The people read's answer that lists them. */
+type MembersAnswer = Extract<MembersResult, { kind: "members" }>;
+
 /** The links read's answers that say nothing above the table: the links, a session that ended, or not an Admin. */
 const LINKS_QUIET: ReadonlySet<string> = new Set<PseudonymLinksResult["kind"]>([
   "links",
@@ -155,10 +161,31 @@ function sayShared(
   }
 }
 
+/**
+ * The Team's people from Warden, and their names from Clerk. Each read of the people again (`refresh` or `retry`)
+ * reads their names again too, so someone who joined since shows by name (#648).
+ */
+function usePeopleWithNames(
+  getToken: PageProps["getToken"],
+  team: PageProps["me"]["team"],
+  onSessionEnded: () => void,
+) {
+  const names = useClerkUsers();
+  const listMembers = useCallback(() => fetchMembersInTeam(getToken, team), [getToken, team]);
+  const call = useWardenCall<MembersResult>(listMembers, onSessionEnded);
+  const withNames = (read: () => void) => () => {
+    names.readAgain();
+    read();
+  };
+  return {
+    clerkUsers: names.byId,
+    list: { ...call, refresh: withNames(call.refresh), retry: withNames(call.retry) },
+  };
+}
+
 export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProps) {
-  const clerkUsers = useClerkUsers();
-  const listMembers = useCallback(() => fetchMembersInTeam(getToken, me.team), [getToken, me.team]);
-  const list = useWardenCall<MembersResult>(listMembers, onSessionEnded);
+  const { clerkUsers, list } = usePeopleWithNames(getToken, me.team, onSessionEnded);
+  const [kept, setKept] = useState<MembersAnswer | null>(null);
   const [rows, setRows] = useState<Record<string, RowState>>({});
   const [notice, setNotice] = useState<string | null>(null);
   // Only an Admin's page asks who has linked a laptop (story 9); the read runs again when the Role changes.
@@ -181,8 +208,11 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
     setLinkRows({});
     setCleared(new Set());
   }
-  // State lags a render behind a quick second press; the ref doesn't, so that press sends nothing.
+  // State lags a render behind a quick second press; the ref doesn't, so that press sends nothing. A busy Role picker
+  // is `aria-disabled`, not `disabled`, so focus stays on it (a browser drops it from a disabled one to <body>, #689),
+  // and `changing` drops a pick while its call runs.
   const clearing = useRef(new Set<string>());
+  const changing = useRef(new Set<string>());
 
   // A demoted Admin's links read is refused as the invitations read is: the Role is asked for again, so the markers go
   // with it, and the page notice says why until a write says something else.
@@ -232,9 +262,12 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
 
   async function change(userId: string, role: Role) {
     // A Role the person already has is sent too: the server still asks Clerk, and its answer is shown.
+    if (changing.current.has(userId)) return;
+    changing.current.add(userId);
     setRow(userId, { pending: role });
     setNotice(null);
     const result = await changeMemberRoleInTeam(getToken, me.team, userId, role);
+    changing.current.delete(userId);
     if (isShared(result)) {
       const words = sayShared(result, { onSessionEnded, refreshMe }, MESSAGES["not-admin"]);
       setRow(userId, words === null ? {} : { message: words });
@@ -243,17 +276,20 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
     switch (result.kind) {
       case "changed":
         setRow(userId, {});
-        list.setResult((old) =>
-          old !== "loading" && old.kind === "members"
-            ? {
-                ...old,
-                // The answer carries no `left`, so the row keeps its own.
-                members: old.members.map((m) =>
-                  m.userId === userId ? { ...m, ...result.member } : m,
-                ),
-              }
-            : old,
-        );
+        {
+          const withChange = (answer: MembersAnswer): MembersAnswer => ({
+            ...answer,
+            // The answer carries no `left`, so the row keeps its own.
+            members: answer.members.map((m) =>
+              m.userId === userId ? { ...m, ...result.member } : m,
+            ),
+          });
+          list.setResult((old) =>
+            old !== "loading" && old.kind === "members" ? withChange(old) : old,
+          );
+          // After a refused read again the table shows the kept list, so it takes the change too (#647).
+          setKept((old) => old && withChange(old));
+        }
         // A person marked left is the Team's kept Admin, whom the server drops once someone else is Admin: ask again.
         if (members?.some((m) => m.left)) list.refresh();
         if (userId === me.userId) refreshMe();
@@ -273,10 +309,14 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
     }
   }
 
-  const members =
-    list.result !== "loading" && list.result.kind === "members" ? list.result.members : null;
-  const notOpened =
-    list.result !== "loading" && list.result.kind === "members" ? list.result.notOpened : [];
+  // The people on screen: the last list read, kept when a read again after a write is refused, so the table stays
+  // under the refusal (#647). A read from scratch (the first, a new Team's, or Retry with no list) shows loading.
+  const shown: MembersAnswer | null =
+    list.result === "loading" ? null : list.result.kind === "members" ? list.result : kept;
+  if (shown !== kept) setKept(shown);
+  const refreshFailed = shown !== null && list.result !== shown;
+  const members = shown?.members ?? null;
+  const notOpened = shown?.notOpened ?? [];
   const pageNotice =
     notice ??
     (links.result !== "loading" && links.result.kind === "not-admin" ? NOT_ADMIN_LINKS : null);
@@ -314,15 +354,35 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
         </p>
       )}
       {list.result === "loading" && <p className="muted">Loading the Team's people…</p>}
-      {list.result !== "loading" && <CallRefused result={list.result} onRetry={list.retry} />}
-      {list.result !== "loading" && <TeamRefused result={list.result} />}
+      {list.result !== "loading" &&
+        (refreshFailed ? (
+          // Above the kept table, spaced from it as the links line is (#702).
+          <div className="refused-above-table">
+            {/* Retry puts the kept list back and asks again, so the table stays while it does. */}
+            <CallRefused
+              result={list.result}
+              onRetry={() => {
+                list.setResult(() => shown);
+                list.refresh();
+              }}
+              retryable={PEOPLE_RETRYABLE}
+              retryName="Retry loading the Team's people"
+            />
+            <TeamRefused result={list.result} />
+          </div>
+        ) : (
+          <>
+            <CallRefused result={list.result} onRetry={list.retry} />
+            <TeamRefused result={list.result} />
+          </>
+        ))}
       {members?.length === 0 && <p className="muted">No one in this Team has opened Warden yet.</p>}
       {/* A refused links read keeps the table: only the markers are missing. */}
       {members !== null &&
         members.length > 0 &&
         links.result !== "loading" &&
         !LINKS_QUIET.has(links.result.kind) && (
-          <div className="links-refused">
+          <div className="refused-above-table">
             <CallRefused
               result={links.result}
               onRetry={links.retry}
@@ -817,8 +877,8 @@ function PersonRow(props: {
             className="role-picker"
             aria-label={`Role for ${name}`}
             value={state.pending ?? member.role}
-            disabled={busy}
             aria-busy={busy}
+            aria-disabled={busy || undefined}
             onChange={(event) => props.onChange(Role.parse(event.target.value))}
           >
             {Role.options.map((role) => (

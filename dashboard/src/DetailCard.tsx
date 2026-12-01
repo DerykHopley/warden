@@ -22,7 +22,13 @@ import {
 import { sentence, tryAgainIn, type GetToken } from "./api.ts";
 import { AssetRef } from "./AssetRef.tsx";
 import { dayAndTimeWords, dayWords } from "./date-words.ts";
-import { DecisionForm, focusInCard, OpenerButton, type FocusTarget } from "./decision-form.tsx";
+import {
+  DecisionForm,
+  focusInCard,
+  focusIsFree,
+  OpenerButton,
+  type FocusTarget,
+} from "./decision-form.tsx";
 import {
   approveProposal,
   decide,
@@ -49,6 +55,7 @@ import { shortId } from "./findings.ts";
 import { FixPrSection } from "./FixPrSection.tsx";
 import { PatchSection } from "./PatchSection.tsx";
 import { personName, type ClerkUser } from "./person-name.ts";
+import { teamCheckWords, writeInTeam, type TeamCheckRefused } from "./products.ts";
 import type { ProposalsResult } from "./proposals.ts";
 import { SessionSection } from "./SessionSection.tsx";
 import { SeverityPill } from "./SeverityPill.tsx";
@@ -113,6 +120,8 @@ const REFUSED = {
   proposalChanged:
     "This Proposal was decided already, or its Finding changed. The list is refreshed.",
   notAnswering: "Warden's server isn't answering. Your reason is kept: try again.",
+  /** Approve has no form, so there's no reason to keep (#669). */
+  approveNotAnswering: "Warden's server isn't answering: try again.",
   untilPassed: "Reopens on must be a later day. Pick tomorrow or later.",
 };
 
@@ -212,12 +221,13 @@ export function DetailCard(props: {
     // Focus that sat in a form which went away would fall to <body>: it goes to the line, or the first button left.
     if (closedAway !== refocused.current) {
       refocused.current = closedAway;
-      const active = document.activeElement;
-      if (target === null && (active === null || active === document.body)) {
+      if (target === null && focusIsFree(null)) {
         (cardLineElement() ?? card.querySelector<HTMLElement>("[data-opener]"))?.focus();
       }
     }
-    if (target !== null) focusInCard(card, target, cardLineElement);
+    // Only focus still in the card, or fallen to <body> as the form went, moves: a person who went on to the chat or
+    // the page while a form opened, closed or sent stays there (#656).
+    if (target !== null && focusIsFree(card)) focusInCard(card, target, cardLineElement);
   });
 
   // Retry Proposals goes as it's pressed: the panel shows them loading, which shows nothing here. Once they're answered,
@@ -232,8 +242,7 @@ export function DetailCard(props: {
     const card = cardRef.current;
     if (props.proposals === "loading" || !proposalsRetried.current || card === null) return;
     proposalsRetried.current = false;
-    const active = document.activeElement;
-    if (active !== null && active !== document.body) return;
+    if (!focusIsFree(null)) return;
     // One at a time, in this order: a selector list would find the card's heading first, as it comes first.
     const target = [".proposals-failed button", ".detail-proposals h4", ":scope > .detail-title"]
       .map((selector) => card.querySelector<HTMLElement>(selector))
@@ -270,14 +279,22 @@ export function DetailCard(props: {
     focusNext.current = "line";
   }
 
-  /** One call at a time: its control is busy while it runs, and a second press sends nothing. */
-  async function run<T>(action: Action, call: () => Promise<ActionResult<T>>, onDone: () => void) {
+  /**
+   * One call at a time: its control is busy while it runs, and a second press sends nothing. It's sent only once
+   * /api/me names the Finding's Team, with the token that answer was asked with (`writeInTeam`): right after a Team
+   * switch Clerk can still hand out a token for the Team just left (#603).
+   */
+  async function run<T>(
+    action: Action,
+    call: (confirmed: GetToken) => Promise<ActionResult<T>>,
+    onDone: () => void,
+  ) {
     if (runningNow.current) return;
     const key = keyOf(action);
     runningNow.current = true;
     setRunning(key);
     setLine(null);
-    const result = await call();
+    const result = await writeInTeam(getToken, finding.team, call);
     runningNow.current = false;
     setRunning(null);
     if (result.kind === "done") {
@@ -289,7 +306,10 @@ export function DetailCard(props: {
     }
   }
 
-  function refused(result: Exclude<ActionResult<unknown>, { kind: "done" }>, action: Action) {
+  function refused(
+    result: Exclude<ActionResult<unknown>, { kind: "done" }> | TeamCheckRefused,
+    action: Action,
+  ) {
     const onProposal = action.kind === "approve" || action.kind === "reject";
     let text: string;
     switch (result.kind) {
@@ -328,10 +348,14 @@ export function DetailCard(props: {
         props.onFindingChanged();
         break;
       case "not-answering":
-        text = REFUSED.notAnswering;
+        text = action.kind === "approve" ? REFUSED.approveNotAnswering : REFUSED.notAnswering;
         break;
       case "too-many-attempts":
         text = tryAgainIn(result.retryAfter);
+        break;
+      case "too-many-sign-ins":
+      case "team-not-opened":
+        text = teamCheckWords(result);
         break;
     }
     setLine({ kind: "refused", text, at: keyOf(action) });
@@ -352,7 +376,7 @@ export function DetailCard(props: {
         const call = decisionCall(form.decision, reason);
         void run(
           form,
-          () => decide(getToken, finding.id, call),
+          (confirmed) => decide(confirmed, finding.id, call),
           () => {
             done(doneWords(call));
             props.onFindingChanged();
@@ -364,9 +388,9 @@ export function DetailCard(props: {
       case "propose":
         void run(
           form,
-          () =>
+          (confirmed) =>
             propose(
-              getToken,
+              confirmed,
               finding.id,
               form.decision === "accept"
                 ? { decision: "accept", reason, until: startOfDay(draft.until) }
@@ -381,7 +405,7 @@ export function DetailCard(props: {
       case "reject":
         void run(
           form,
-          () => rejectProposal(getToken, form.proposal, { reason }),
+          (confirmed) => rejectProposal(confirmed, form.proposal, { reason }),
           () => {
             done("Proposal rejected.");
             props.onProposalsChanged();
@@ -405,7 +429,7 @@ export function DetailCard(props: {
   function approve(proposal: PendingProposal) {
     void run(
       { kind: "approve", proposal: proposal.id },
-      () => approveProposal(getToken, proposal.id),
+      (confirmed) => approveProposal(confirmed, proposal.id),
       () => {
         done("Proposal approved.");
         props.onProposalsChanged();
@@ -633,9 +657,16 @@ export function DetailCard(props: {
                       type="button"
                       className="primary"
                       data-opener={`approve:${proposal.id}`}
-                      disabled={running !== null}
+                      // Busy is `aria-disabled`, not `disabled`, so focus stays on it (a browser drops it from a
+                      // disabled button to <body>, #585), and `run` sends nothing more; another call's wait disables.
+                      disabled={running !== null && running !== `approve:${proposal.id}`}
+                      aria-disabled={running === `approve:${proposal.id}` ? "true" : undefined}
                       aria-busy={running === `approve:${proposal.id}` ? "true" : undefined}
-                      onClick={() => approve(proposal)}
+                      // As OpenerButton does (#640): a click with detail 2 or more is the rest of a double click
+                      // whose first click approved already (#643).
+                      onClick={(event) => {
+                        if (event.detail < 2) approve(proposal);
+                      }}
                     >
                       Approve
                     </button>

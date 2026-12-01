@@ -202,6 +202,82 @@ test("with a detail card showing at 1600 by 600px, each send keeps Warden's newe
   }
 });
 
+test("a slow double click on Approve sends one approve, and its second click does nothing (#643)", async ({
+  page,
+  signIn,
+  baseURL,
+}) => {
+  const linus = await apiAs(baseURL, LINUS);
+  const target = await linus.finding("@aws-sdk/client-cognito-identity");
+  const reason = "Asked so a double click has a Proposal to approve";
+  let answerProposals = () => {};
+  try {
+    await proposeAsMargaret(baseURL, target.id, reason);
+    await signIn(LINUS, BLUEBIRD);
+    await focus(page, target);
+    const c = card(page);
+    const item = c.getByRole("listitem").filter({ hasText: reason });
+    const approve = item.getByRole("button", { name: "Approve" });
+    // The Proposals' refresh answers late, as on a loaded runner: until the second click is in, Approve stays, enabled.
+    const proposalsHeld = new Promise<void>((resolve) => (answerProposals = resolve));
+    await page.route("**/api/proposals", async (route) => {
+      await proposalsHeld;
+      await route.continue();
+    });
+    // The first click's approve answers at once, so Approve is enabled again before the second click: Linus approves
+    // through the API now, and the browser's approve gets that answer. A second approve goes to Warden.
+    const { proposals } = (await (await linus.call("/api/proposals")).json()) as {
+      proposals: { id: string; finding_id: string }[];
+    };
+    const proposal = proposals.find((p) => p.finding_id === target.id)!;
+    const approved = await linus.call(`/api/proposals/${proposal.id}/approve`, {});
+    expect(approved.status).toBe(200);
+    const answer = await approved.text();
+    await page.route(
+      "**/api/proposals/*/approve",
+      (route) => route.fulfill({ status: 200, contentType: "application/json", body: answer }),
+      { times: 1 },
+    );
+    const approves: string[] = [];
+    page.on("request", (request) => {
+      if (request.method() === "POST" && request.url().endsWith("/approve")) {
+        approves.push(request.url());
+      }
+    });
+    // Each click that reaches Approve, by its detail: a disabled button gets none, so [1, 2] says the second click
+    // landed on Approve while it could act, and the test can't pass on a swallowed click.
+    await approve.evaluate((button: HTMLElement) => {
+      const details: number[] = [];
+      (window as unknown as { approveClicks: number[] }).approveClicks = details;
+      button.addEventListener("click", (event) => details.push(event.detail), { capture: true });
+    });
+
+    // The double click's two halves, the second after the first's approve is answered. The Done line that answer adds
+    // above the Proposal moves Approve, as the panel's scroll follows focus to the line, by an amount each browser
+    // differs on (#694: Firefox moved it off a pointer that stayed put, Chromium didn't), so the second half is aimed
+    // at Approve where it is now: the pointer is on it, as in #643.
+    await approve.click({ delay: 150 });
+    await expect(c.getByRole("status")).toHaveText("Proposal approved.");
+    await expect(approve).toBeEnabled();
+    await approve.hover();
+    await page.mouse.down({ clickCount: 2 });
+    await page.mouse.up({ clickCount: 2 });
+    answerProposals();
+    await expect(item).toHaveCount(0);
+    expect(
+      await page.evaluate(() => (window as unknown as { approveClicks: number[] }).approveClicks),
+    ).toEqual([1, 2]);
+    // The second click sent nothing and opened nothing: no refusal line, no form, and the card still shows this Finding.
+    await expect(c.getByRole("alert")).toHaveCount(0);
+    await expect(c.getByRole("form")).toHaveCount(0);
+    await expect(c.getByRole("heading", { level: 3 })).toHaveText(target.title);
+    expect(approves).toHaveLength(1);
+  } finally {
+    answerProposals();
+    await linus.restore(target.id);
+  }
+});
+
 /** Presses Tab until `target` has focus, at most 80 times: the keyboard reaches it. */
 async function tabTo(page: Page, target: Locator) {
   for (let i = 0; i < 80; i++) {

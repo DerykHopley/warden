@@ -15,6 +15,7 @@ import {
 } from "@warden/contracts";
 import { DEMO_OBSERVATIONS } from "@warden/contracts/demo";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { GetToken } from "../src/api.ts";
 import { dayWords } from "../src/date-words.ts";
 import { DetailCard } from "../src/DetailCard.tsx";
 import { earliestUntil } from "../src/decisions.ts";
@@ -25,10 +26,19 @@ import {
   fetchMock,
   focusedElsewhere,
   json,
-  serve,
+  serve as serveApi,
   type Routes,
 } from "./fake-api.ts";
 import { finding, TEAM } from "./findings-fixture.ts";
+
+/** /api/me's answer naming `team` as the session's: the Team check each of the card's writes waits on (#603). */
+const inTeam =
+  (team = TEAM) =>
+  () =>
+    json(200, { userId: ME, team, role: "lead", level: "quick", firstVisit: false });
+
+/** The fake server, with /api/me naming the Finding's Team unless the test says otherwise. */
+const serve = (routes: Routes) => serveApi({ me: inTeam(), ...routes });
 
 beforeEach(() => {
   fetchMock.mockReset();
@@ -78,13 +88,22 @@ const clerkUsers = new Map([
 /** The signed-in person's user id. */
 const ME = "user_me";
 
-type Shown = { role?: Role | null; candidates?: Finding[]; productName?: string | null };
+type Shown = {
+  role?: Role | null;
+  candidates?: Finding[];
+  productName?: string | null;
+  /** Clerk's token for each call; one token throughout unless the test says otherwise. */
+  getToken?: GetToken;
+};
+
+/** One function across rerenders, as Clerk's is: a new one would make every read ask again. */
+const sessionToken: GetToken = () => Promise.resolve("session-token");
 
 /** Renders the card for `focused`, as a person with `role` (null: not loaded yet). */
 function show(
   focused: Finding,
   proposals: ProposalsResult | "loading" = listed([]),
-  { role = null, candidates = [], productName = null }: Shown = {},
+  { role = null, candidates = [], productName = null, getToken = sessionToken }: Shown = {},
 ) {
   const calls = {
     onClear: vi.fn(),
@@ -95,8 +114,6 @@ function show(
     refreshMe: vi.fn(),
     onSessionEnded: vi.fn(),
   };
-  // One function across rerenders, as Clerk's is: a new one would make every read ask again.
-  const getToken = () => Promise.resolve("session-token");
   const element = (shown: Finding, listedNow: ProposalsResult | "loading") => (
     <DetailCard
       finding={shown}
@@ -1046,6 +1063,24 @@ describe("a Lead's decision", () => {
     expect(await card.findByRole("status")).toHaveTextContent("Marked a False positive.");
   });
 
+  it("after a 200, leaves focus where the person moved it outside the card while the decision was sending (#656)", async () => {
+    const answer = deferred<Response>();
+    serve({ findingAction: () => answer.promise });
+    const { card } = show(OPEN, listed([]), { role: "lead" });
+    const form = await openForm(card, "Mark False positive");
+    await fill(form);
+    await userEvent.click(form.getByRole("button", { name: "Mark False positive" }));
+    await vi.waitFor(() => expect(callsTo(`/api/findings/${ID}/false-positive`)).toHaveLength(1));
+    // The panel's chat input, outside the card.
+    render(<input aria-label="Ask Warden" />);
+    const chat = screen.getByRole("textbox", { name: "Ask Warden" });
+    await userEvent.click(chat);
+    answer.resolve(json(200, FALSE_POSITIVE));
+
+    expect(await card.findByRole("status")).toHaveTextContent("Marked a False positive.");
+    expect(chat).toHaveFocus();
+  });
+
   it("Cancel closes the form, sends nothing, and puts focus back on the button that opened it", async () => {
     serve({});
     const { card } = show(ACCEPTED, listed([]), { role: "lead" });
@@ -1359,6 +1394,52 @@ describe("a Lead's Approve and Reject", () => {
     expect(shown.onFindingChanged).toHaveBeenCalledOnce();
   });
 
+  it("a double click's second click on Approve (detail 2) sends no approve (#643)", async () => {
+    serve({ proposalAction: decided });
+    const { card } = show(OPEN, listed([fresh]), { role: "lead" });
+    fireEvent.click(card.getByRole("button", { name: "Approve" }), { detail: 2 });
+
+    await act(async () => {});
+    expect(callsTo("/api/proposals/p-fresh/approve")).toHaveLength(0);
+    expect(card.queryByRole("status")).toBeNull();
+  });
+
+  it("a keyboard's or assistive tech's click on Approve (detail 0) still approves (#643)", async () => {
+    serve({ proposalAction: decided });
+    const { card } = show(OPEN, listed([fresh]), { role: "lead" });
+    fireEvent.click(card.getByRole("button", { name: "Approve" }), { detail: 0 });
+
+    expect(await card.findByRole("status")).toHaveTextContent("Proposal approved.");
+    expect(callsTo("/api/proposals/p-fresh/approve")).toHaveLength(1);
+  });
+
+  // #585: busy is aria-disabled, not disabled, so focus stays on Approve (a real browser drops it from a disabled
+  // button to <body>; jsdom doesn't). Another Proposal's Approve waits, disabled.
+  it("while an approve runs, its Approve keeps focus, reads as busy (aria-disabled), and a second Enter or click sends nothing", async () => {
+    const answer = deferred<Response>();
+    serve({ proposalAction: () => answer.promise });
+    const other = proposal({ id: "p-other", reason: "Another reason" });
+    const { card } = show(OPEN, listed([fresh, other]), { role: "lead" });
+    const [freshItem, otherItem] = proposalItems(card);
+    const approve = within(freshItem!).getByRole("button", { name: "Approve" });
+
+    act(() => approve.focus());
+    await userEvent.keyboard("{Enter}");
+    expect(approve).toHaveAttribute("aria-busy", "true");
+    expect(approve).toHaveAttribute("aria-disabled", "true");
+    expect(approve).toBeEnabled();
+    expect(approve).toHaveFocus();
+    expect(within(otherItem!).getByRole("button", { name: "Approve" })).toBeDisabled();
+    await userEvent.keyboard("{Enter}");
+    await userEvent.click(approve);
+    fireEvent.click(approve, { detail: 0 });
+    expect(callsTo("/api/proposals/p-fresh/approve")).toHaveLength(1);
+
+    answer.resolve((await decided!("p-fresh", "approve", undefined)) as Response);
+    expect(await card.findByRole("status")).toHaveTextContent("Proposal approved.");
+    expect(callsTo("/api/proposals/p-fresh/approve")).toHaveLength(1);
+  });
+
   it("after a reject, says so with focus and asks the Proposals again", async () => {
     serve({ proposalAction: decided });
     const shown = show(OPEN, listed([fresh]), { role: "lead" });
@@ -1403,6 +1484,28 @@ describe("a Lead's Approve and Reject", () => {
     expect(shown.onProposalsChanged).toHaveBeenCalledOnce();
   });
 
+  // #669: Approve has no reason field, so its line keeps no reason; Reject's does.
+  it.each<["Approve" | "Reject", string]>([
+    ["Approve", "Warden's server isn't answering: try again."],
+    ["Reject", "Warden's server isn't answering. Your reason is kept: try again."],
+  ])("%s with the server not answering says so in its own words", async (button, line) => {
+    serve({
+      proposalAction: () => {
+        throw new TypeError("Failed to fetch");
+      },
+    });
+    const shown = show(OPEN, listed([fresh]), { role: "lead" });
+    if (button === "Approve") {
+      await userEvent.click(shown.card.getByRole("button", { name: "Approve" }));
+    } else {
+      const form = await openForm(shown.card, "Reject");
+      await fill(form);
+      await userEvent.click(form.getByRole("button", { name: "Reject" }));
+    }
+
+    expect(await shown.card.findByRole("alert")).toHaveTextContent(line);
+  });
+
   it("a 409 on approve whose body says why shows the server's words: the Finding changed since it was asked", async () => {
     const why =
       "This Finding changed after the Proposal was asked, so the Proposal can't be approved: ask again.";
@@ -1434,6 +1537,66 @@ describe("a Lead's Approve and Reject", () => {
 
     expect(await card.findByRole("status")).toHaveTextContent("Proposal approved.");
     expect(reasonField(formNamed(card, "Reject"))).toHaveValue("Half typed");
+  });
+});
+
+// #603: right after a Team switch Clerk can still hand out a token for the Team just left, and the server takes the
+// Team from the token. Each of the card's writes waits until /api/me names the Finding's Team, and goes with the token
+// that answer was asked with. Every write goes through the card's one send, so a decision stands for them all; that
+// nothing is sent while /api/me names another Team is members.test.ts's (writeInTeam).
+describe("the card's writes confirm the Finding's Team first (#603)", () => {
+  const authorizations = (path: string) =>
+    callsTo(path).map(([, init]) => new Headers(init?.headers).get("Authorization"));
+
+  it("a decision goes once /api/me names the Finding's Team, with the token that answer was asked with", async () => {
+    // What /api/me names next, one answer each; the Finding's Team once they run out.
+    const named: string[] = [];
+    serve({
+      me: () => inTeam(named.shift() ?? TEAM)(),
+      fixPr: () => json(200, { fixable: false, fix_pr: null }),
+      findingAction: () => json(200, FALSE_POSITIVE),
+    });
+    let tokens = 0;
+    const { card } = show(OPEN, listed([]), {
+      role: "lead",
+      getToken: () => Promise.resolve(`token-${++tokens}`),
+    });
+    // The card's Fix PR read asks /api/me too: the switch below comes after it.
+    await vi.waitFor(() => expect(callsTo(`/api/guard/findings/${ID}/fix-pr`)).toHaveLength(1));
+    const before = callsTo("/api/me").length;
+    named.push("org_left");
+
+    const form = await openForm(card, "Mark False positive");
+    await fill(form);
+    await userEvent.click(form.getByRole("button", { name: "Mark False positive" }));
+
+    await card.findByRole("status");
+    const asked = authorizations("/api/me").slice(before);
+    expect(asked).toHaveLength(2);
+    expect(authorizations(`/api/findings/${ID}/false-positive`)).toEqual([asked[1]]);
+  });
+
+  it.each<[string, () => Response, string]>([
+    [
+      "409",
+      () => json(409, { error: "Team not opened" }),
+      "Your Team's Admin must open Warden first. Try again once they have.",
+    ],
+    [
+      "429",
+      () => json(429, {}, { "Retry-After": "30" }),
+      "Too many sign-in attempts. Try again in 30 seconds.",
+    ],
+  ])("/api/me's %s stops a decision in its own words, keeping the reason", async (_s, me, line) => {
+    serve({ me, findingAction: () => json(200, FALSE_POSITIVE) });
+    const { card } = show(OPEN, listed([]), { role: "lead" });
+    const form = await openForm(card, "Mark False positive");
+    await fill(form, "A test fixture");
+    await userEvent.click(form.getByRole("button", { name: "Mark False positive" }));
+
+    expect(await form.findByRole("alert")).toHaveTextContent(line);
+    expect(reasonField(form)).toHaveValue("A test fixture");
+    expect(changesSent()).toEqual([]);
   });
 });
 

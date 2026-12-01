@@ -216,6 +216,8 @@ export function ProductsPage({ getToken, me, onSessionEnded, refreshMe }: PagePr
    */
   const saveCall = useRef<object | null>(null);
   const [askingNames, setAskingNames] = useState(false);
+  /** Set at the press itself, before React renders the busy Retry: one ask for the frameworks at a time. */
+  const askingNamesNow = useRef(false);
   const [confirmOpen, setConfirmOpen] = useState<OpenConfirm | null>(null);
   const [deleting, setDeleting] = useState(false);
   /**
@@ -373,8 +375,8 @@ export function ProductsPage({ getToken, me, onSessionEnded, refreshMe }: PagePr
   }
 
   /**
-   * Shows a delete's refusal in the confirm, focus back on its Delete: the button turned disabled while the call ran,
-   * which took focus off it, and Esc and Tab need focus in the confirm.
+   * Shows a delete's refusal in the confirm, focus back on its Delete, should it have moved while the call ran: Esc and
+   * Tab need focus in the confirm.
    */
   function refuseDelete(refusal: string) {
     focusNext.current = "confirm-delete";
@@ -457,8 +459,11 @@ export function ProductsPage({ getToken, me, onSessionEnded, refreshMe }: PagePr
 
   /** Asks for the frameworks again; once they answer, the list names them and Add and Edit turn on. */
   async function askNamesAgain() {
+    if (askingNamesNow.current) return;
+    askingNamesNow.current = true;
     setAskingNames(true);
     const names = await frameworkNames(getToken);
+    askingNamesNow.current = false;
     setAskingNames(false);
     if (names === null) return;
     if ("kind" in names) return onSessionEnded();
@@ -514,7 +519,9 @@ export function ProductsPage({ getToken, me, onSessionEnded, refreshMe }: PagePr
               <button
                 type="button"
                 className="secondary"
-                disabled={askingNames}
+                // Busy is `aria-disabled`, not `disabled`, so focus stays on it (a browser drops it from a disabled
+                // button to <body>, #585).
+                aria-disabled={askingNames ? "true" : undefined}
                 aria-busy={askingNames ? "true" : undefined}
                 onClick={() => void askNamesAgain()}
               >
@@ -669,7 +676,8 @@ type ConfirmProps = {
 /**
  * Delete's confirm, in its Product's entry: the question, its refusal line, and Delete (primary, busy while its call
  * runs) and Cancel. It opens with focus on Cancel, the safe choice; Esc anywhere in it cancels, as Cancel does, but
- * not while the delete runs, when both buttons wait.
+ * not while the delete runs, when both buttons wait. Delete's busy is `aria-disabled`, not `disabled`, so focus stays
+ * on it (a browser drops it from a disabled button to <body>, #585); `remove` sends nothing more.
  */
 function DeleteConfirm({
   product,
@@ -699,7 +707,7 @@ function DeleteConfirm({
           type="button"
           className="primary"
           data-focus="confirm-delete"
-          disabled={busy}
+          aria-disabled={busy ? "true" : undefined}
           aria-busy={busy ? "true" : undefined}
           onClick={onConfirm}
         >
@@ -1003,25 +1011,28 @@ function ProductForm(props: {
             </button>
           )}
         </fieldset>
-        {props.refusal !== null && (
-          <p className="card-line refused" role="alert">
-            {props.refusal}
-          </p>
-        )}
-        <div className="form-actions">
-          <button
-            type="submit"
-            className="primary"
-            disabled={draft.name.trim() === "" || busy}
-            aria-busy={busy ? "true" : undefined}
-          >
-            Save
-          </button>
-          <button type="button" className="secondary" disabled={busy} onClick={props.onCancel}>
-            Cancel
-          </button>
-        </div>
       </fieldset>
+      {props.refusal !== null && (
+        <p className="card-line refused" role="alert">
+          {props.refusal}
+        </p>
+      )}
+      {/* Outside the fieldset, so Save's busy is `aria-disabled`, not `disabled`, and focus stays on it (a browser
+          drops it from a disabled button to <body>, #585); `save` sends nothing more. Cancel waits, disabled. */}
+      <div className="form-actions">
+        <button
+          type="submit"
+          className="primary"
+          disabled={draft.name.trim() === "" && !busy}
+          aria-disabled={busy ? "true" : undefined}
+          aria-busy={busy ? "true" : undefined}
+        >
+          Save
+        </button>
+        <button type="button" className="secondary" disabled={busy} onClick={props.onCancel}>
+          Cancel
+        </button>
+      </div>
     </form>
   );
 }
