@@ -371,13 +371,13 @@ describe("WriteAppCallbackPage (#224, story 5)", () => {
       "too many tries",
       "?code=the-code&state=the-state",
       () => json(429, { error: "too many" }, { "Retry-After": "120" }),
-      "Too many tries, so nothing was granted. Connect again from Setup in 2 min.",
+      "Too many tries, so nothing was granted. Grant write access again from Setup in 2 min.",
     ],
     [
       "too many tries with no Retry-After",
       "?code=the-code&state=the-state",
       () => json(429, { error: "too many" }),
-      "Too many tries, so nothing was granted. Connect again from Setup later.",
+      "Too many tries, so nothing was granted. Grant write access again from Setup later.",
     ],
     [
       "no answer",
@@ -398,7 +398,7 @@ describe("WriteAppCallbackPage (#224, story 5)", () => {
       "GitHub refused the sign-in (redirect_uri_mismatch); nothing was granted.",
     ],
   ])(
-    "words %s as the read callback does, with granted for linked",
+    "words %s as the read callback does, with granted for linked and its own step (#766)",
     async (_name, search, answer, words) => {
       keepWrite();
       renderWriteCallback(search, { grantWrite: answer });
@@ -469,46 +469,56 @@ describe("each callback confirms the person's Team before it sends (#603)", () =
   });
 
   // #709: a Team check that refuses has used up the kept attempt, so this page can't be tried again: each line says
-  // nothing was done and to connect again from Setup, as #669's does.
+  // nothing was done and to take the step again from Setup, as #669's does. Each callback names that step the way its
+  // sign-in-didn't-start-here line does (#766): the read app's "Connect", the write app's "Grant write access".
   const callbacks = [
-    { app: "write", done: "granted", render: renderWriteCallback, kept: keepWrite },
+    {
+      app: "write",
+      done: "granted",
+      step: "Grant write access",
+      render: renderWriteCallback,
+      kept: keepWrite,
+    },
     {
       app: "read",
       done: "linked",
+      step: "Connect",
       render: (search: string, routes: Routes) => renderCallback(search, routes),
       kept: keep,
     },
   ] as const;
   type Me = NonNullable<Routes["me"]>;
+  type Words = (done: string, step: string) => string;
   const forEachCallback = <Row extends readonly unknown[]>(rows: Row[]) =>
     callbacks.flatMap((callback) => rows.map((row) => [callback.app, ...row, callback] as const));
 
   it.each(
-    forEachCallback<[string, Me, (done: string) => string]>([
+    forEachCallback<[string, Me, Words]>([
       [
         "409",
         () => json(409, { error: "Team not opened" }),
-        (done) =>
-          `Your Team's Admin must open Warden first, so nothing was ${done}. Connect again from Setup once they have.`,
+        (done, step) =>
+          `Your Team's Admin must open Warden first, so nothing was ${done}. ${step} again from Setup once they have.`,
       ],
       [
         "429",
         () => json(429, {}, { "Retry-After": "120" }),
-        (done) => `Too many tries, so nothing was ${done}. Connect again from Setup in 2 min.`,
+        (done, step) =>
+          `Too many tries, so nothing was ${done}. ${step} again from Setup in 2 min.`,
       ],
       [
         "429 with no Retry-After",
         () => json(429, {}),
-        (done) => `Too many tries, so nothing was ${done}. Connect again from Setup later.`,
+        (done, step) => `Too many tries, so nothing was ${done}. ${step} again from Setup later.`,
       ],
     ]),
   )(
-    "the %s callback, on /api/me's %s, says nothing was done and to connect again from Setup",
-    async (_app, _status, me, words, { done, render, kept }) => {
+    "the %s callback, on /api/me's %s, says nothing was done and to take its step again from Setup",
+    async (_app, _status, me, words, { done, step, render, kept }) => {
       kept();
       render("?code=the-code&state=the-state", { me });
 
-      expect(await screen.findByRole("alert")).toHaveTextContent(words(done));
+      expect(await screen.findByRole("alert")).toHaveTextContent(words(done, step));
       expect(backToSetup()).toHaveAttribute("href", "/setup");
       expect(grants()).toEqual([]);
       expect(links()).toEqual([]);
@@ -545,17 +555,23 @@ describe("each callback confirms the person's Team before it sends (#603)", () =
   // #669: GitHub's code was never sent, but the kept attempt is used up, so only a new sign-in from Setup can finish.
   // The Team check gives up after its retries (about 750 ms), past findBy's 1 s default only on a slow runner.
   it.each([
-    ["write", "granted", renderWriteCallback, keepWrite],
-    ["read", "linked", (search: string, routes: Routes) => renderCallback(search, routes), keep],
+    ["write", "granted", "Grant write access", renderWriteCallback, keepWrite],
+    [
+      "read",
+      "linked",
+      "Connect",
+      (search: string, routes: Routes) => renderCallback(search, routes),
+      keep,
+    ],
   ] as const)(
-    "the %s callback, while /api/me names another Team, says nothing was %s and to connect again",
-    async (_app, done, render, kept) => {
+    "the %s callback, while /api/me names another Team, says nothing was %s and to %s again",
+    async (_app, done, step, render, kept) => {
       kept();
       render("?code=the-code&state=the-state", { me: meIn("org_left") });
 
       const alert = await screen.findByRole("alert", {}, { timeout: 3000 });
       expect(alert).toHaveTextContent(
-        `Warden couldn't confirm your Team, so nothing was ${done}. Connect again from Setup.`,
+        `Warden couldn't confirm your Team, so nothing was ${done}. ${step} again from Setup.`,
       );
       expect(alert).not.toHaveTextContent(/may/);
       expect(backToSetup()).toHaveAttribute("href", "/setup");

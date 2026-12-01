@@ -203,6 +203,7 @@ h1[data-focus]:focus-visible,
 .first-day h2:focus-visible,
 .device-approved:focus-visible,
 table.people:focus-visible,
+.people-empty:focus-visible,
 .notice:focus-visible {
   outline: 3px solid var(--accent);
   outline-offset: 2px;
@@ -272,27 +273,24 @@ button.secondary[aria-busy="true"]:focus-visible,
   border-color: color-mix(in srgb, var(--line) 75%, transparent);
 }
 
-/* Any other button (no variant class, so no colour fade above) is veiled instead (#754): a sheet of the page
-   background over it, at the share its opacity would let through, fades its fill, border and text alike, as opacity
-   does over the page. It reaches 2px past the padding box, over a border up to the browser's own 2px; past a thinner
-   one it lies in the gap under the ring, over the page. The ring, 2px further out, stays at full strength. */
-button[aria-disabled="true"]:not(.primary):not(.secondary):focus-visible,
+/* Any other button (no variant class, so no colour fade above) is masked instead (#754, #780): inside its border box
+   the mask lets through the share its opacity would, so its fill, border and text fade over whatever is behind it, the
+   page or a card, as they do unfocused; outside it, the ring is let through whole. Bottom to top, the layers: all of it
+   (no-clip), less the border box (exclude), plus the border box at the faded share (add). A mask reads only alpha, so
+   `--fg` here is just an opaque colour. Nothing moves and no pseudo-element is taken, so a class may still position
+   the button or draw its own ::before and ::after. */
+button[aria-disabled="true"]:not(.primary):not(.secondary):focus-visible {
+  mask:
+    linear-gradient(color-mix(in srgb, var(--fg) 50%, transparent) 0 0) border-box add,
+    linear-gradient(var(--fg) 0 0) border-box exclude,
+    linear-gradient(var(--fg) 0 0) no-clip;
+}
+
 button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
-  position: relative;
-}
-
-button[aria-disabled="true"]:not(.primary):not(.secondary):focus-visible::after,
-button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible::after {
-  position: absolute;
-  inset: -2px;
-  content: "";
-  background: color-mix(in srgb, var(--bg) 50%, transparent);
-  border-radius: inherit;
-  pointer-events: none;
-}
-
-button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible::after {
-  background: color-mix(in srgb, var(--bg) 25%, transparent);
+  mask:
+    linear-gradient(color-mix(in srgb, var(--fg) 75%, transparent) 0 0) border-box add,
+    linear-gradient(var(--fg) 0 0) border-box exclude,
+    linear-gradient(var(--fg) 0 0) no-clip;
 }
 
 /* The app header: Warden, the Team and Role, the page links, the Organization switcher, the person and Sign out. Its

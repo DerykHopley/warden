@@ -4,7 +4,7 @@
 // code leaves the address bar as it's read. `/setup/github/write/callback` is the write app's (#224, story 5): the
 // same steps with its own kept attempt, granting write access instead of linking.
 import type { LinkInstallationBody } from "@warden/contracts";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ComponentType } from "react";
 import type { PageProps } from "./App.tsx";
 import {
   grantWriteAccess,
@@ -18,7 +18,9 @@ import {
   type LinkResult,
   type WardenApp,
 } from "./github-setup.ts";
+import type { MeResult } from "./me.ts";
 import { confirmTeam, type TeamCheckRefused } from "./products.ts";
+import { TeamRefused } from "./warden-call.tsx";
 
 /** What Warden answers the code a callback sends. */
 type CallbackAnswer = LinkResult | GrantResult;
@@ -44,16 +46,17 @@ type Outcome =
 
 /**
  * The lines for a Team check before the send that didn't confirm the Team. Nothing was sent, but the kept attempt is
- * used up, so each says what wasn't `done` and to connect again from Setup, never to try this page again (#669, #709).
+ * used up, so each says what wasn't `done` and to take the app's `step` again from Setup, never to try this page again
+ * (#669, #709). `step` is the name the page's sign-in-didn't-start-here line gives it, so one page names it once (#766).
  */
-const teamCheckLines = (done: string) => ({
+const teamCheckLines = (done: string, step: string) => ({
   /** No answer, or /api/me kept naming another Team. */
-  notAnswering: `Warden couldn't confirm your Team, so nothing was ${done}. Connect again from Setup.`,
+  notAnswering: `Warden couldn't confirm your Team, so nothing was ${done}. ${step} again from Setup.`,
   /** /api/me's 429, and the link or grant call's own: its kept attempt is used up too (#742). */
   tooManySignIns: (retryAfter: number | null) =>
-    `Too many tries, so nothing was ${done}. Connect again from Setup ${whenToComeBack(retryAfter)}.`,
+    `Too many tries, so nothing was ${done}. ${step} again from Setup ${whenToComeBack(retryAfter)}.`,
   /** /api/me's 409. */
-  teamNotOpened: `Your Team's Admin must open Warden first, so nothing was ${done}. Connect again from Setup once they have.`,
+  teamNotOpened: `Your Team's Admin must open Warden first, so nothing was ${done}. ${step} again from Setup once they have.`,
 });
 
 /** What one app's callback sends, and the words that differ between the two apps. */
@@ -62,33 +65,40 @@ type Callback = {
   waiting: string;
   /** What a refusal says wasn't done: "linked" or "granted". */
   done: string;
+  /** The step a refusal sends the person back to Setup for: "Connect" or "Grant write access" (#766). */
+  step: string;
   notAnswering: string;
-  /** The Team check's refusals, in this app's `done`. */
+  /** The Team check's refusals, in this app's `done` and `step`. */
   teamCheck: ReturnType<typeof teamCheckLines>;
   /** A sign-in that didn't start here: no kept attempt of this app's, no code or state, or another state. */
   notStartedHere: string;
   send: (getToken: PageProps["getToken"], body: LinkInstallationBody) => Promise<CallbackAnswer>;
 };
 
-const READ_CALLBACK: Callback = {
+/** A callback whose refusal lines are built from its one `done` and `step`, so its lines can't name them two ways. */
+const callbackFor = (callback: Omit<Callback, "teamCheck" | "notStartedHere">): Callback => ({
+  ...callback,
+  teamCheck: teamCheckLines(callback.done, callback.step),
+  notStartedHere: `This GitHub sign-in didn't start here. ${callback.step} again from Setup.`,
+});
+
+const READ_CALLBACK = callbackFor({
   app: READ_APP,
   waiting: "Linking the installation…",
   done: "linked",
+  step: "Connect",
   notAnswering: "Warden didn't answer; the link may not have been made.",
-  teamCheck: teamCheckLines("linked"),
-  notStartedHere: "This GitHub sign-in didn't start here. Connect again from Setup.",
   send: linkInstallation,
-};
+});
 
-const WRITE_CALLBACK: Callback = {
+const WRITE_CALLBACK = callbackFor({
   app: WRITE_APP,
   waiting: "Granting write access…",
   done: "granted",
+  step: "Grant write access",
   notAnswering: "Warden didn't answer; write access may not have been granted.",
-  teamCheck: teamCheckLines("granted"),
-  notStartedHere: "This GitHub sign-in didn't start here. Grant write access again from Setup.",
   send: grantWriteAccess,
-};
+});
 
 /** An OAuth error code as GitHub sends one; anything else in `error` isn't shown, as it could be anyone's words. */
 const ERROR_CODE = /^[a-z_]{1,64}$/;
@@ -161,6 +171,24 @@ export function WriteAppCallbackPage(props: PageProps) {
   return <CallbackPage {...props} callback={WRITE_CALLBACK} />;
 }
 
+/**
+ * Each callback with its page: the one table App's routing (`CALLBACK_PAGES`) and the frame's Team refusal
+ * (`FrameTeamRefused`) both read, so a callback the app shows always gets its own refusal line (#788).
+ */
+const CALLBACKS: { callback: Callback; Page: ComponentType<PageProps> }[] = [
+  { callback: READ_CALLBACK, Page: GitHubCallbackPage },
+  { callback: WRITE_CALLBACK, Page: WriteAppCallbackPage },
+];
+
+/** Each callback's page, by its path, for App's routing. */
+export const CALLBACK_PAGES: Record<string, ComponentType<PageProps>> = Object.fromEntries(
+  CALLBACKS.map(({ callback, Page }) => [callback.app.callbackPath, Page]),
+);
+
+/** The callback at `path`, if one is. */
+const callbackAt = (path: string) =>
+  CALLBACKS.find(({ callback }) => callback.app.callbackPath === path)?.callback;
+
 function CallbackPage(props: PageProps & { callback: Callback }) {
   const { callback, onSessionEnded } = props;
   const [outcome, setOutcome] = useState<Outcome | "waiting">("waiting");
@@ -183,12 +211,44 @@ function CallbackPage(props: PageProps & { callback: Callback }) {
     <>
       <h1>{callback.app.heading}</h1>
       <Said outcome={outcome} callback={callback} />
-      {outcome !== "waiting" && outcome.kind !== "session-ended" && (
-        <p className="setup-link">
-          <a href="/setup">Back to Setup</a>
-        </p>
-      )}
+      {outcome !== "waiting" && outcome.kind !== "session-ended" && <BackToSetup />}
     </>
+  );
+}
+
+/**
+ * The app frame's Team refusal at `path`. The frame's own /api/me answers before a callback page mounts, so on one its
+ * refusals sent nothing: its 409 says that callback's own line with Back to Setup, never to try this page again (#709,
+ * #788), and a refusal the frame's `CallRefused` showed (`frameRefused`: its 429, 503 and no answer) keeps its wait or
+ * Retry, as GitHub's code is still unspent, with Back to Setup under it (#793). Elsewhere, it's the frame's line alone.
+ */
+export function FrameTeamRefused({
+  result,
+  path,
+  frameRefused,
+}: {
+  result: { kind: MeResult["kind"] };
+  path: string;
+  frameRefused: boolean;
+}) {
+  const callback = callbackAt(path);
+  if (callback !== undefined && result.kind === "team-not-opened") {
+    return (
+      <>
+        <Alert words={callback.teamCheck.teamNotOpened} />
+        <BackToSetup />
+      </>
+    );
+  }
+  if (callback !== undefined && frameRefused) return <BackToSetup />;
+  return <TeamRefused result={result} />;
+}
+
+function BackToSetup() {
+  return (
+    <p className="setup-link">
+      <a href="/setup">Back to Setup</a>
+    </p>
   );
 }
 

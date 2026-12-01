@@ -283,10 +283,12 @@ export function ProductsPage({ getToken, me, onSessionEnded, refreshMe }: PagePr
 
   /**
    * What takes focus once the next render lands, by its `data-focus`: an opener, the form's name, a Product's name,
-   * one of the confirm's buttons, or the page's heading. Given several, the first that's there and enabled then.
+   * one of the confirm's buttons, or the page's heading. Given several, the first that's there and enabled then. A
+   * layout effect, so focus moves in the commit that shows the new state: a save's or a delete's answer lands after an
+   * await, and React runs a plain effect for it a task later, leaving focus on the page body between (#772).
    */
   const focusNext = useRef<string | readonly string[] | null>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const target = focusNext.current;
     if (target === null) return;
     focusNext.current = null;
