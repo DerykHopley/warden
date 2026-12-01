@@ -423,7 +423,7 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
         ))}
       {members?.length === 0 && (
         // Focusable but out of the Tab order: a Retry that found no one leaves focus here (#747).
-        <p ref={noOneRef} tabIndex={-1} className="muted">
+        <p ref={noOneRef} tabIndex={-1} className="muted people-empty">
           No one in this Team has opened Warden yet.
         </p>
       )}

@@ -125,6 +125,24 @@ export function useRetryFocus<
 /** A `useRetryFocus`'s Retry, as `CallRefused` and a Retry's own component take it. */
 export type RetryFocus = ReturnType<typeof useRetryFocus>;
 
+/** The words `CallRefused` says with Retry for `kind`: the call's own in `retryable`, or not answering's; else none. */
+function retryWordsFor(
+  kind: string,
+  retryable: Partial<Record<string, string>> | undefined,
+): string | undefined {
+  return (
+    retryable?.[kind] ?? (kind === "not-answering" ? "Warden's server isn't answering" : undefined)
+  );
+}
+
+/** Whether `CallRefused` shows a line for `kind` with this `retryable`: its Retry, or too many attempts' wait (#793). */
+export function callRefusalShown(
+  kind: string,
+  retryable?: Partial<Record<string, string>>,
+): boolean {
+  return retryWordsFor(kind, retryable) !== undefined || kind === "too-many-attempts";
+}
+
 /**
  * What a call shows when the server isn't answering, or for a call's own answer named in `retryable` (in its words),
  * each with Retry; or when it refuses too many sign-in attempts; else nothing.
@@ -147,9 +165,7 @@ export function CallRefused({
     }
 )) {
   const onRetry = retry?.retry ?? props.onRetry;
-  const retryWords =
-    props.retryable?.[props.result.kind] ??
-    (props.result.kind === "not-answering" ? "Warden's server isn't answering" : undefined);
+  const retryWords = retryWordsFor(props.result.kind, props.retryable);
   if (retryWords !== undefined) {
     return (
       <>
