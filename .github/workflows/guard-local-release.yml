@@ -92,13 +92,14 @@ jobs:
           compression-level: 0
           retention-days: 1
 
-  # Both Mac targets in one job on one Apple silicon runner (#726): a job per target asked GitHub for two macOS
-  # runners, and a shortage of either stopped the release. The x86_64 binary is checked with `file` only, as Rosetta
-  # isn't assumed; the arm64 one runs, and gets the smoke.
+  # Both Mac targets in one job on one Intel Mac runner (#726): a job per target asked GitHub for two macOS runners,
+  # and a shortage of either stopped the release; then the Apple silicon pool itself ran short (the owner: "intel
+  # runner"). x86_64 builds natively, runs, and gets the smoke. arm64 is cross-built here and checked with `file`
+  # only: the Apple silicon binary is built but not smoke-tested in CI.
   build-macos:
     name: Build macOS (aarch64-apple-darwin, x86_64-apple-darwin)
     needs: version
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     timeout-minutes: 20
     defaults:
       run:
@@ -118,15 +119,16 @@ jobs:
         run: cargo build --locked --release --target "$ARM_TARGET"
       - name: cargo build --release ${{ env.X86_TARGET }}
         run: cargo build --locked --release --target "$X86_TARGET"
-      - name: The ${{ env.ARM_TARGET }} binary is arm64 and prints its version
-        run: scripts/check-binary.sh "target/$ARM_TARGET/release/guard-local" "$ARM_TARGET" arm64 true "$VERSION"
-      - name: The ${{ env.X86_TARGET }} binary is x86_64 (not run, no Rosetta assumed)
-        run: scripts/check-binary.sh "target/$X86_TARGET/release/guard-local" "$X86_TARGET" x86_64 false "$VERSION"
-      # The spec's "macOS runs natively on CI's throwaway runner": a real LaunchAgent under a temporary root.
-      - name: macOS smoke on ${{ env.ARM_TARGET }}, service install, status, service uninstall under a temporary root
+      - name: The ${{ env.X86_TARGET }} binary is x86_64 and prints its version
+        run: scripts/check-binary.sh "target/$X86_TARGET/release/guard-local" "$X86_TARGET" x86_64 true "$VERSION"
+      - name: The ${{ env.ARM_TARGET }} binary is arm64 (cross-built, not run on this Intel runner)
+        run: scripts/check-binary.sh "target/$ARM_TARGET/release/guard-local" "$ARM_TARGET" arm64 false "$VERSION"
+      # The spec's "macOS runs natively on CI's throwaway runner": a real LaunchAgent under a temporary root. Only the
+      # x86_64 binary runs here, so only it gets the smoke.
+      - name: macOS smoke on ${{ env.X86_TARGET }}, service install, status, service uninstall under a temporary root
         env:
           TMPDIR: ${{ runner.temp }}
-        run: scripts/macos-smoke.sh "$PWD/target/$ARM_TARGET/release/guard-local"
+        run: scripts/macos-smoke.sh "$PWD/target/$X86_TARGET/release/guard-local"
       - name: Archive each, holding one file, guard-local
         env:
           # macOS's tar would add ._guard-local beside it for any extended attributes.

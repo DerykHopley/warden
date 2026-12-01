@@ -1184,9 +1184,11 @@ Guard Local's binaries release apart from the app, through `.github/workflows/gu
 2. Tag that commit `guard-local-v<version>` and push the tag. The workflow's first step fails, naming both versions,
    when the tag's version isn't Cargo.toml's.
 3. It builds `x86_64` and `aarch64` for Linux (static musl), one job per target, and checks each binary
-   (`guard-local/scripts/check-binary.sh`). One macOS job builds both Mac targets on one Apple silicon runner, checks
-   each binary, runs the macOS smoke there on the arm64 binary (`guard-local/scripts/macos-smoke.sh`:
-   `service install`, `status` says running, `service uninstall` leaves nothing), and uploads both archives. Each
+   (`guard-local/scripts/check-binary.sh`). One macOS job builds both Mac targets on one Intel Mac runner
+   (`macos-15-intel`): `x86_64` natively and `aarch64` (Apple silicon) cross-built. It checks each binary, runs the
+   macOS smoke on the `x86_64` binary only (`guard-local/scripts/macos-smoke.sh`: `service install`, `status` says
+   running, `service uninstall` leaves nothing), and uploads both archives. The Apple silicon binary is built and
+   checked with `file`, but not run or smoke-tested in CI. Each
    archive is `guard-local-<target>.tar.gz`, holding only the binary (`guard-local/scripts/archive.sh`); the workflow writes `SHA256SUMS` over them and publishes the archives and
    `SHA256SUMS` as the tag's GitHub release.
 
