@@ -270,6 +270,48 @@ describe("the Fix PR section's reads", () => {
   });
 });
 
+// #737: an answer that takes Retry away would drop focus to <body>; it stays in the card.
+describe("focus after the Fix PR section's Retry", () => {
+  /** The card's region, which focus must stay in. */
+  const cardRegion = () => screen.getByRole("region", { name: OPEN.title });
+  const heading = () => screen.getByRole("heading", { level: 4, name: "Fix PR" });
+
+  /** The card after a 500, its Retry reached and pressed from the keyboard, with Retry's ask answering `again`. */
+  async function retried(again: () => Response | Promise<Response>) {
+    const answers = [() => json(500, { error: "boom" }), again];
+    const shown = show(OPEN, { ...fixable(), fixPr: () => answers.shift()!() });
+    const retry = await (
+      await section(shown.card)
+    ).findByRole("button", {
+      name: "Retry the Fix PR",
+    });
+    act(() => retry.focus());
+    await userEvent.keyboard("{Enter}");
+    return { ...shown, retry };
+  }
+
+  it("a read that shows Open a Fix PR moves focus to the Fix PR heading, in the card", async () => {
+    const { card } = await retried(() => json(200, { fixable: true, fix_pr: null }));
+    await openButton(card);
+    expect(card.queryByRole("button", { name: "Retry the Fix PR" })).toBeNull();
+    expect(heading()).toHaveFocus();
+    expect(cardRegion()).toContainElement(document.activeElement as HTMLElement);
+  });
+
+  it("a read that shows nothing (not fixable) moves focus to the card's title", async () => {
+    const { card } = await retried(() => json(200, { fixable: false, fix_pr: null }));
+    await vi.waitFor(() => expect(card.queryByRole("region", { name: "Fix PR" })).toBeNull());
+    expect(card.getByRole("heading", { level: 3, name: OPEN.title })).toHaveFocus();
+    expect(cardRegion()).toContainElement(document.activeElement as HTMLElement);
+  });
+
+  it("the Fix PR heading takes focus but stays out of the Tab order", async () => {
+    const { card } = show(OPEN, fixable());
+    await openButton(card);
+    expect(heading()).toHaveAttribute("tabindex", "-1");
+  });
+});
+
 describe("opening a Fix PR", () => {
   it("a 201 shows Fix PR #12 opened. with focus on it, and the link from the answer", async () => {
     const { card } = show(OPEN, { ...fixable(), openFixPr: () => json(201, FIX_PR) });

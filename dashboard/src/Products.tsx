@@ -21,6 +21,7 @@ import {
 } from "react";
 import { NOT_ANSWERING, TEAM_NOT_OPENED, tryAgainIn, type GetToken } from "./api.ts";
 import type { PageProps } from "./App.tsx";
+import { focusIsFree } from "./decision-form.tsx";
 import { useLandOnAnchor } from "./land-on-anchor.ts";
 import {
   askProducts,
@@ -218,6 +219,7 @@ export function ProductsPage({ getToken, me, onSessionEnded, refreshMe }: PagePr
   const [askingNames, setAskingNames] = useState(false);
   /** Set at the press itself, before React renders the busy Retry: one ask for the frameworks at a time. */
   const askingNamesNow = useRef(false);
+  const namesRetryRef = useRef<HTMLButtonElement>(null);
   const [confirmOpen, setConfirmOpen] = useState<OpenConfirm | null>(null);
   const [deleting, setDeleting] = useState(false);
   /**
@@ -482,7 +484,11 @@ export function ProductsPage({ getToken, me, onSessionEnded, refreshMe }: PagePr
     }
   }
 
-  /** Asks for the frameworks again; once they answer, the list names them and Add and Edit turn on. */
+  /**
+   * Asks for the frameworks again; once they answer, the list names them and Add and Edit turn on. Their answer takes
+   * Retry away, so focus still on it goes to Add, or to the heading while Add waits on an open confirm (#737); focus
+   * the person moved elsewhere stays there. A failed ask keeps Retry, and its focus.
+   */
   async function askNamesAgain() {
     if (askingNamesNow.current) return;
     askingNamesNow.current = true;
@@ -492,6 +498,7 @@ export function ProductsPage({ getToken, me, onSessionEnded, refreshMe }: PagePr
     setAskingNames(false);
     if (names === null) return;
     if ("kind" in names) return onSessionEnded();
+    if (focusIsFree(namesRetryRef.current)) focusNext.current = ["add", "heading"];
     list.setResult((old) =>
       old === "loading" || old.kind !== "products" ? old : { ...old, names },
     );
@@ -542,6 +549,7 @@ export function ProductsPage({ getToken, me, onSessionEnded, refreshMe }: PagePr
             <>
               <p className="form-note">Couldn't load the frameworks.</p>
               <button
+                ref={namesRetryRef}
                 type="button"
                 className="secondary"
                 // Busy is `aria-disabled`, not `disabled`, so focus stays on it (a browser drops it from a disabled
