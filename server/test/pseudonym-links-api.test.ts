@@ -7,8 +7,7 @@ import {
   NoTeamBody,
   PseudonymLinkBody,
   PseudonymLinkStatusBody,
-  UserNameIsPathBody,
-  UserNameIsShellBody,
+  PseudonymRefusalBody,
 } from "@warden/contracts";
 import type { Hono } from "hono";
 import type { CryptoKey } from "jose";
@@ -280,7 +279,7 @@ describe("PUT /api/me/pseudonym: claiming a link", () => {
       const res = await claim(app, "user_alice", id, { userName });
 
       expect(res.status).toBe(400);
-      expect(UserNameIsPathBody.parse(res.body).code).toBe("user_name_is_path");
+      expect(PseudonymRefusalBody.parse(res.body).code).toBe("user_name_is_path");
       expect(await links(id)).toEqual([]);
     },
   );
@@ -295,7 +294,7 @@ describe("PUT /api/me/pseudonym: claiming a link", () => {
       const res = await claim(app, "user_alice", id, { userName });
 
       expect(res.status).toBe(400);
-      expect(UserNameIsShellBody.parse(res.body).code).toBe("user_name_is_shell");
+      expect(PseudonymRefusalBody.parse(res.body).code).toBe("user_name_is_shell");
       expect(await links(id)).toEqual([]);
     },
   );

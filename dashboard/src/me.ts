@@ -9,8 +9,7 @@ import {
   MeSessionsBody,
   PseudonymLinkBody,
   PseudonymLinkStatusBody,
-  UserNameIsPathBody,
-  UserNameIsShellBody,
+  PseudonymRefusalBody,
 } from "@warden/contracts";
 import { callWarden, parsed, type GetToken, type Refused, type TeamRefusal } from "./api.ts";
 
@@ -126,10 +125,10 @@ export async function claimPseudonym(getToken: GetToken, userName: string): Prom
   });
   if (!(res instanceof Response)) return res;
   if (res.status === 400) {
-    const refusal: unknown = await res.json().catch(() => null);
-    if (UserNameIsPathBody.safeParse(refusal).success) return { kind: "user-name-is-path" };
-    if (UserNameIsShellBody.safeParse(refusal).success) return { kind: "user-name-is-shell" };
-    return { kind: "refused" };
+    const body = PseudonymRefusalBody.safeParse(await res.json().catch(() => null));
+    if (!body.success) return { kind: "refused" };
+    if (body.data.code === "user_name_is_path") return { kind: "user-name-is-path" };
+    return { kind: "user-name-is-shell" };
   }
   if (res.status === 503) return { kind: "not-set-up" };
   if (res.status === 409) {
