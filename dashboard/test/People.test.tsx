@@ -409,6 +409,24 @@ describe("PeoplePage", () => {
     },
   );
 
+  it("when the list read again after a Role change answers 403 no_team, keeps the table with the Team line above it, not the refresh-failed line (#647)", async () => {
+    const answers = [
+      () => json(200, members()),
+      () => json(403, { error: "Choose a Team first", code: "no_team" }),
+    ];
+    const { select } = await openGracePicker({
+      members: () => answers.shift()!(),
+      changeRole: () => json(409, { error: "A Team needs at least one Admin", code: "last_admin" }),
+    });
+    await userEvent.selectOptions(select, "Lead");
+
+    const said = await screen.findByText("Choose a Team first, from the switcher above.");
+    const table = screen.getByRole("table", { name: "The Team's people" });
+    expect(said.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByText(REFRESH_FAILED)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: RETRY_PEOPLE })).not.toBeInTheDocument();
+  });
+
   it("asks again for a list that holds a person marked left once a Role changes, so the kept Admin goes once there's another (story 4)", async () => {
     // user_3 left the Clerk Organization and is kept as the Team's Admin until another is made.
     const lists = [
