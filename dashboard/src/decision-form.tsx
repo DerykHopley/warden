@@ -1,7 +1,7 @@
 // The parts a detail card's decision forms share (docs/design.md: Detail card's Decisions, Control detail card): the
 // secondary button that opens a form, the form's frame (its refusal line, its submit and Cancel, Esc to cancel), and
-// where focus goes once the card's next render lands.
-import type { FormEvent, KeyboardEvent, ReactNode } from "react";
+// where focus goes once the card's next render lands, or once an answer takes a button away.
+import { useLayoutEffect, useRef, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 
 /**
  * A secondary button that opens its form; Cancel puts focus back on it, found by `data-opener`. It waits (disabled)
@@ -108,6 +108,33 @@ export type FocusTarget = "line" | "field" | (string & {});
 export function focusIsFree(within: HTMLElement | null): boolean {
   const active = document.activeElement;
   return active === null || active === document.body || within?.contains(active) === true;
+}
+
+/**
+ * A button an answer takes away, whose focus then goes to the line in its place rather than drop to <body>: Setup's
+ * Scan now and Catalogue switch when a 403 lowers the Role (#740), and Judge's model's Use OpenRouter when the setting
+ * reads OpenRouter (#695). `noteHeld`, as that answer comes, notes whether the button holds focus; once the button is
+ * gone (`shown` false), focus goes to `lineRef` only if it did, and only while focus is free: focus the person moved
+ * elsewhere stays there, and a click that never focused the button (Safari's) moves nothing. `forget` drops an earlier
+ * note the button outlived. A layout effect, so focus moves in the commit that removes the button, with no moment on
+ * <body> between.
+ */
+export function useFocusLineWhenButtonGoes(shown: boolean) {
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const lineRef = useRef<HTMLParagraphElement>(null);
+  const held = useRef(false);
+  const noteHeld = () => {
+    held.current = buttonRef.current !== null && document.activeElement === buttonRef.current;
+  };
+  const forget = () => {
+    held.current = false;
+  };
+  useLayoutEffect(() => {
+    if (shown || !held.current) return;
+    held.current = false;
+    if (focusIsFree(null)) lineRef.current?.focus();
+  }, [shown]);
+  return { buttonRef, lineRef, noteHeld, forget };
 }
 
 /** Focuses `target` in `card`; `line` finds the card's own line. Nothing found, nothing moves. */
