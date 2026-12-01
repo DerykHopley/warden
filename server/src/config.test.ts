@@ -355,6 +355,17 @@ describe("loadConfig", () => {
       });
     });
 
+    // The edges of the form scripts/cloud-run-deploy.sh lets through (#733): what it accepts, this accepts too.
+    it("reads a repo with `_`, `.` and `-`, and the largest safe installation id", () => {
+      expect(
+        loadConfig({
+          ...env,
+          GUARD_LOCAL_RELEASE_REPO: "Some_Org/repo.name-2",
+          GUARD_LOCAL_RELEASE_INSTALLATION_ID: "9007199254740991",
+        }).guardLocalRelease,
+      ).toEqual({ owner: "Some_Org", name: "repo.name-2", installationId: 9007199254740991 });
+    });
+
     it.each([
       [
         "the repo alone",

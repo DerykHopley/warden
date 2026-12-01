@@ -629,14 +629,15 @@ done
 
 # --- Guard Local's release repo (#704): optional, two plain values for the service alone ---
 # Set, the revision's Guard Local routes read the release repo through the read-only app; unset or empty, they answer
-# 503. No job (migration, Scan or daily) ever gets either.
-release_repo=warden-owner/warden
-release_installation=12345678
+# 503. No job (migration, Scan or daily) ever gets either. Between them the two modes take the edges of the form the
+# script checks and loadConfig reads (#733): `_`, `.` and `-` in a repo, and the largest safe installation id.
 for mode in preview release; do
   if [[ $mode == preview ]]; then
     args=("$image" preview demo) service=warden-preview
+    release_repo=Some_Org/repo.name-2 release_installation=9007199254740991
   else
     args=("$release_image" release) service=warden
+    release_repo=warden-owner/warden release_installation=12345678
   fi
 
   run_deploy 200 ok WARDEN_GUARD_LOCAL_RELEASE_REPO="$release_repo" \
@@ -858,5 +859,24 @@ bad_input "a release with Guard Local's installation alone" "set WARDEN_GUARD_LO
 bad_input "a preview with Guard Local's release repo alone, the installation empty" \
   "set WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID" WARDEN_GUARD_LOCAL_RELEASE_REPO=warden-owner/warden \
   WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID= -- "$image" preview demo
+# And each in the form loadConfig reads (#733): a value the server refuses would stop the revision at its start, after
+# the database was migrated, so the run stops first, naming the variable and its form.
+repo_form="WARDEN_GUARD_LOCAL_RELEASE_REPO must be <owner>/<name>"
+bad_input "a release with Guard Local's release repo as a URL" "$repo_form" \
+  WARDEN_GUARD_LOCAL_RELEASE_REPO=https://github.com/example/none WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID=12345678 \
+  -- "$release_image" release
+bad_input "a preview with Guard Local's release repo with no slash" "$repo_form" \
+  WARDEN_GUARD_LOCAL_RELEASE_REPO=owner WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID=12345678 -- "$image" preview demo
+for value in owner/name/extra owner/.. owner/name.git/ " owner/name"; do
+  bad_input "a release with Guard Local's release repo '$value'" "$repo_form" \
+    WARDEN_GUARD_LOCAL_RELEASE_REPO="$value" WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID=12345678 \
+    -- "$release_image" release
+done
+id_form="WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID must be a positive whole number"
+for value in abc 0 012 -5 1.5 9007199254740992; do
+  bad_input "a release with Guard Local's installation '$value'" "$id_form" \
+    WARDEN_GUARD_LOCAL_RELEASE_REPO=warden-owner/warden WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID="$value" \
+    -- "$release_image" release
+done
 
 echo "cloud-run-deploy: all passed"
