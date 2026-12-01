@@ -12,6 +12,14 @@ type Membership = {
   };
 };
 
+/** The fields of Clerk's `UserResource` the dashboard reads. */
+type SignedInUser = {
+  id: string;
+  firstName: string | null;
+  lastName: string | null;
+  primaryEmailAddress: { emailAddress: string } | null;
+};
+
 export const clerk = {
   /** Clerk's load status, as `<ClerkFailed>` reads it: `error` when Clerk reported that it failed to load. */
   status: "ready" as "loading" | "error" | "ready",
@@ -23,6 +31,8 @@ export const clerk = {
     getToken: async () => "session-token" as string | null,
     signOut: async () => {},
   },
+  /** The signed-in person, as `useUser` gives them; `null` when Clerk has no user. */
+  user: null as SignedInUser | null,
   /** Each Organization's name, by id; the active one is `auth.orgId`. */
   orgNames: {} as Record<string, string>,
   memberships: [] as Membership[],
@@ -40,6 +50,7 @@ export function resetClerk() {
   clerk.auth.orgId = null;
   clerk.auth.getToken = async () => "session-token";
   clerk.auth.signOut = vi.fn(async () => {});
+  clerk.user = null;
   clerk.orgNames = {};
   clerk.memberships = [];
   clerk.switcherProps = [];
@@ -47,6 +58,12 @@ export function resetClerk() {
 }
 
 export const useAuth = () => clerk.auth;
+
+export const useUser = () => ({
+  isLoaded: clerk.auth.isLoaded,
+  isSignedIn: clerk.user !== null,
+  user: clerk.user,
+});
 
 export const useOrganization = () => {
   const id = clerk.auth.orgId;

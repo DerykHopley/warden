@@ -1,4 +1,11 @@
-import { ClerkFailed, OrganizationSwitcher, SignIn, useAuth, useOrganization } from "@clerk/react";
+import {
+  ClerkFailed,
+  OrganizationSwitcher,
+  SignIn,
+  useAuth,
+  useOrganization,
+  useUser,
+} from "@clerk/react";
 import type { Level, Role } from "@warden/contracts";
 import {
   useCallback,
@@ -20,6 +27,7 @@ import { fetchMe, type MeResult } from "./me.ts";
 import { OverviewPage } from "./Overview.tsx";
 import { nothingToDo, type PagePanel, type PanelContext } from "./panel.ts";
 import { PeoplePage } from "./People.tsx";
+import { personName } from "./person-name.ts";
 import { ProductsPage } from "./Products.tsx";
 import { ROLE_WORDS } from "./roles.ts";
 import { GitHubSetupPage, SetupPage, WriteAppSetupPage } from "./Setup.tsx";
@@ -179,6 +187,16 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
   const { getToken, orgId: activeOrg } = useAuth();
   const orgId = activeOrg ?? null;
   const { organization } = useOrganization();
+  const { user } = useUser();
+  // Whose account this is (#633): their name in Clerk, else their email, as People names them.
+  const person =
+    user == null
+      ? null
+      : personName(user.id, {
+          firstName: user.firstName,
+          lastName: user.lastName,
+          identifier: user.primaryEmailAddress?.emailAddress ?? "",
+        });
   const { onSessionEnded } = props;
 
   // A new active Organization is a new call: the last Team's answer goes at once, and a late one is dropped. An
@@ -292,6 +310,11 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
                   </nav>
                   <div className="switcher">{switcher}</div>
                 </>
+              )}
+              {person !== null && (
+                <span className="person" title={person}>
+                  {person}
+                </span>
               )}
               <button type="button" className="secondary" onClick={props.onSignOut}>
                 Sign out
