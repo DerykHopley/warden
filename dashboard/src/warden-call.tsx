@@ -1,14 +1,6 @@
 // A page's call to Warden's server, kept as React state, a card's Retry for it, and the notice for the answers every
 // call shares.
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type Ref,
-  type RefObject,
-} from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { CHOOSE_A_TEAM, INVITE_ONLY, TEAM_NOT_OPENED, tryAgainIn } from "./api.ts";
 import { focusIsFree } from "./decision-form.tsx";
 
@@ -60,22 +52,21 @@ export function useWardenCall<T extends { kind: string }>(
  * A card's Retry for a `useWardenCall`: it keeps the refusal on screen while it asks again, busy until a new answer
  * replaces it. Busy is `aria-disabled`, not `disabled`, so focus stays on the button (a browser drops it from a
  * disabled button to <body>, #695), and a second press asks nothing more. Once a pressed Retry is answered, focus that
- * would sit on <body> (an answer took Retry's place) goes to Retry when it shows again, else to `fallbackRef`, the
- * card's heading, or to `fallback` when the caller names its own element (People's table, #714). Focus the person
- * moved elsewhere stays there, and a new `call`'s answer (a new focus or Team) moves none.
+ * would sit on <body> (an answer took Retry's place) goes to Retry when it shows again, else to `fallbackRef`: the
+ * caller's `fallback` when it names its own element (People's table, #714), else a ref the hook makes for the card's
+ * heading. Focus the person moved elsewhere stays there, and a new `call`'s answer (a new focus or Team) moves none.
  */
-export function useRetryFocus<T extends { kind: string }>(
-  call: unknown,
-  result: T | "loading",
-  refresh: () => void,
-  fallback?: RefObject<HTMLElement | null>,
-) {
+export function useRetryFocus<
+  T extends { kind: string },
+  E extends HTMLElement = HTMLHeadingElement,
+>(call: unknown, result: T | "loading", refresh: () => void, fallback?: RefObject<E | null>) {
   const [retriedOn, setRetriedOn] = useState<T | null>(null);
   const retryBusy = retriedOn !== null && retriedOn === result;
   // The ask a pressed Retry is waiting on.
   const retriedFor = useRef<unknown>(null);
   const retryRef = useRef<HTMLButtonElement>(null);
-  const fallbackRef = useRef<HTMLHeadingElement>(null);
+  const ownRef = useRef<E>(null);
+  const fallbackRef = fallback ?? ownRef;
   const retry = () => {
     if (result === "loading" || retryBusy) return;
     setRetriedOn(result);
@@ -88,8 +79,8 @@ export function useRetryFocus<T extends { kind: string }>(
     const pressed = retriedFor.current === call;
     retriedFor.current = null;
     if (!pressed || result.kind === "session-ended" || !focusIsFree(null)) return;
-    (retryRef.current ?? (fallback ?? fallbackRef).current)?.focus();
-  }, [result, retryBusy, call, fallback]);
+    (retryRef.current ?? fallbackRef.current)?.focus();
+  }, [result, retryBusy, call, fallbackRef]);
   return { retry, retryBusy, retryRef, fallbackRef };
 }
 
@@ -98,19 +89,23 @@ export function useRetryFocus<T extends { kind: string }>(
  * each with Retry; or when it refuses too many sign-in attempts; else nothing.
  */
 export function CallRefused({
-  retryRef,
+  retry,
   ...props
 }: {
   result: { kind: string; retryAfter?: number | null };
-  onRetry: () => void;
   /** The call's own answers worth a Retry, each with the words said for it: "not-answering" here replaces the page's. */
   retryable?: Partial<Record<string, string>>;
   /** Retry's accessible name, where another Retry on the page would share "Retry". */
   retryName?: string;
-  /** A `useRetryFocus`'s Retry: its button, and busy while its ask runs. */
-  retryRef?: Ref<HTMLButtonElement>;
-  retryBusy?: boolean;
-}) {
+} & (
+  | { onRetry: () => void; retry?: never }
+  | {
+      /** A `useRetryFocus`'s Retry: it asks again, its button stays, busy while its ask runs. */
+      retry: ReturnType<typeof useRetryFocus>;
+      onRetry?: never;
+    }
+)) {
+  const onRetry = retry?.retry ?? props.onRetry;
   const retryWords =
     props.retryable?.[props.result.kind] ??
     (props.result.kind === "not-answering" ? "Warden's server isn't answering" : undefined);
@@ -121,13 +116,13 @@ export function CallRefused({
           {retryWords}
         </p>
         <button
-          ref={retryRef}
+          ref={retry?.retryRef}
           type="button"
           className="primary"
           aria-label={props.retryName}
-          aria-busy={props.retryBusy || undefined}
-          aria-disabled={props.retryBusy || undefined}
-          onClick={props.onRetry}
+          aria-busy={retry?.retryBusy || undefined}
+          aria-disabled={retry?.retryBusy || undefined}
+          onClick={onRetry}
         >
           Retry
         </button>

@@ -367,9 +367,7 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
             {/* Retry asks again with the line and the kept table still shown, busy until the answer. */}
             <CallRefused
               result={list.result}
-              onRetry={peopleRetry.retry}
-              retryRef={peopleRetry.retryRef}
-              retryBusy={peopleRetry.retryBusy}
+              retry={peopleRetry}
               retryable={PEOPLE_RETRYABLE}
               retryName="Retry loading the Team's people"
             />
@@ -390,9 +388,7 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
           <div className="refused-above-table">
             <CallRefused
               result={links.result}
-              onRetry={linksRetry.retry}
-              retryRef={linksRetry.retryRef}
-              retryBusy={linksRetry.retryBusy}
+              retry={linksRetry}
               retryable={LINKS_RETRYABLE}
               retryName="Retry loading the laptop links"
             />
