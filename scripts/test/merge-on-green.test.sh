@@ -80,28 +80,28 @@ run_gate() {
   calls=$(cat "$scratch/calls")
 }
 
+# assert_refused <what>: the last run exited non-zero and called no merge.
+assert_refused() {
+  [[ $status -ne 0 ]] || fail "$1 refuses the merge: the gate exited 0"$'\n'"$out"
+  pass "$1 refuses the merge, exiting $status"
+  assert_no_match "$1: no merge called" '^gh pr merge' "$calls"
+}
+
 # A check cancelled (the fast lane's timeout-minutes, as on #655), with the watch exiting 0: refused.
 run_gate "[$(check fast-lane CANCELLED cancel),$(check docker SUCCESS pass)]"
-[[ $status -ne 0 ]] || fail "a cancelled check refuses the merge: the gate exited 0"$'\n'"$out"
-pass "a cancelled check refuses the merge, exiting $status"
-assert_no_match "a cancelled check: no merge called" '^gh pr merge' "$calls"
+assert_refused "a cancelled check"
 assert_line "a cancelled check: the refusal names the check and its state" "fast-lane: CANCELLED" "$out"
 assert_line "a cancelled check: the refusal gives its link" "$link/fast-lane" "$out"
 assert_no_match "a cancelled check: the refusal leaves out the check that passed" 'docker' "$out"
 
 # A check failed: refused.
 run_gate "[$(check docker SUCCESS pass),$(check fast-lane FAILURE fail)]"
-[[ $status -ne 0 ]] || fail "a failed check refuses the merge: the gate exited 0"$'\n'"$out"
-pass "a failed check refuses the merge, exiting $status"
-assert_no_match "a failed check: no merge called" '^gh pr merge' "$calls"
+assert_refused "a failed check"
 assert_line "a failed check: the refusal names the check and its state" "fast-lane: FAILURE" "$out"
-assert_line "a failed check: the refusal gives its link" "$link/fast-lane" "$out"
 
 # A check still pending when the wait ends: refused.
 run_gate "[$(check fast-lane IN_PROGRESS pending)]"
-[[ $status -ne 0 ]] || fail "a pending check refuses the merge: the gate exited 0"$'\n'"$out"
-pass "a pending check refuses the merge, exiting $status"
-assert_no_match "a pending check: no merge called" '^gh pr merge' "$calls"
+assert_refused "a pending check"
 assert_line "a pending check: the refusal names the check" "fast-lane: IN_PROGRESS" "$out"
 
 # Every check passed (one skipped, as the gate allowed before): merged with a merge commit, pinned to the head.

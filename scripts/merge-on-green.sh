@@ -54,14 +54,14 @@ timeout "$limit" gh pr checks "$pr" --watch --fail-fast --interval 15 >/dev/null
 # Decide from each check's own state on the PR's head. gh sorts each state into a bucket: pass, skipping, fail, cancel
 # or pending. Only pass and skipping merge; anything else, or checks that can't be read, refuses.
 checks=$(gh pr checks "$pr" --json name,state,bucket,link \
-  --jq '.[] | [.bucket, .name, .state, .link] | @tsv' 2>/dev/null) || true
+  --jq '.[] | [.bucket, .name, .state, .link] | @tsv') || true
 if [ -z "$checks" ]; then
   echo "PR #$pr: could not read its checks; not merging." >&2
   exit 1
 fi
 blocking=$(awk -F'\t' '$1 != "pass" && $1 != "skipping" { printf "  %s: %s %s\n", $2, $3, $4 }' <<<"$checks")
 if [ -n "$blocking" ]; then
-  echo "PR #$pr: not every check passed within $limit; not merging. Checks that didn't pass:" >&2
+  echo "PR #$pr: not every check passed; not merging. Checks that didn't pass:" >&2
   printf '%s\n' "$blocking" >&2
   exit 1
 fi
