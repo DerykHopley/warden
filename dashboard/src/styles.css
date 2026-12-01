@@ -271,6 +271,29 @@ button.secondary[aria-busy="true"]:focus-visible,
   border-color: color-mix(in srgb, var(--line) 75%, transparent);
 }
 
+/* Any other button (no variant class, so no colour fade above) is veiled instead (#754): a sheet of the page
+   background over it, at the share its opacity would let through, fades its fill, border and text alike, as opacity
+   does over the page. It reaches 2px past the padding box, over a border up to the browser's own 2px; past a thinner
+   one it lies in the gap under the ring, over the page. The ring, 2px further out, stays at full strength. */
+button[aria-disabled="true"]:not(.primary):not(.secondary):focus-visible,
+button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
+  position: relative;
+}
+
+button[aria-disabled="true"]:not(.primary):not(.secondary):focus-visible::after,
+button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible::after {
+  position: absolute;
+  inset: -2px;
+  content: "";
+  background: color-mix(in srgb, var(--bg) 50%, transparent);
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible::after {
+  background: color-mix(in srgb, var(--bg) 25%, transparent);
+}
+
 /* The app header: Warden, the Team and Role, the page links, the Organization switcher, the person and Sign out. Its
    content lines up with the page's 1480px column and wraps onto a second line on a phone. */
 .app-header {
