@@ -635,7 +635,11 @@ export function DetailCard(props: {
                       data-opener={`approve:${proposal.id}`}
                       disabled={running !== null}
                       aria-busy={running === `approve:${proposal.id}` ? "true" : undefined}
-                      onClick={() => approve(proposal)}
+                      // As OpenerButton does (#640): a click with detail 2 or more is the rest of a double click
+                      // whose first click approved already (#643).
+                      onClick={(event) => {
+                        if (event.detail < 2) approve(proposal);
+                      }}
                     >
                       Approve
                     </button>
