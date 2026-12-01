@@ -67,10 +67,16 @@ describe("sendInvitation", () => {
       "no-team",
     ],
     [
-      "a 409 coded already_invited as already invited or in the Team",
+      "a 409 coded already_invited as already invited",
       409,
-      { error: "That address is already invited, or already in the Team", code: "already_invited" },
-      "already",
+      { error: "That address is already invited", code: "already_invited" },
+      "already-invited",
+    ],
+    [
+      "a 409 coded already_member as already in the Team (#634)",
+      409,
+      { error: "That address is already in the Team", code: "already_member" },
+      "already-member",
     ],
     [
       "a 409 coded team_not_opened as the Team not opened",
@@ -81,8 +87,8 @@ describe("sendInvitation", () => {
     [
       "a 409 with no code as already invited",
       409,
-      { error: "That address is already invited, or already in the Team" },
-      "already",
+      { error: "That address is already invited" },
+      "already-invited",
     ],
     [
       "a 502 as Clerk unreachable",
@@ -95,12 +101,12 @@ describe("sendInvitation", () => {
     expect(await sendInvitation(getToken, BODY)).toEqual({ kind });
   });
 
-  it("tells the 409s apart by code, not words: the Team-not-opened words coded already_invited read as already", async () => {
+  it("tells the 409s apart by code, not words: the Team-not-opened words coded already_invited read as already invited", async () => {
     serve({
       invite: () =>
         json(409, { error: "Your Team's Admin must open Warden first", code: "already_invited" }),
     });
-    expect(await sendInvitation(getToken, BODY)).toEqual({ kind: "already" });
+    expect(await sendInvitation(getToken, BODY)).toEqual({ kind: "already-invited" });
 
     serve({ invite: () => json(409, { error: "Something else", code: "team_not_opened" }) });
     expect(await sendInvitation(getToken, BODY)).toEqual({ kind: "team-not-opened" });
@@ -432,7 +438,8 @@ describe("People's reads confirm the active Team first (#599)", () => {
       { members: () => json(200, { members: [MEMBER] }) },
       "/api/team/members",
       fetchMembersInTeam,
-      { kind: "members", members: [MEMBER] },
+      // A body with no `notOpened` (a server older than #634) reads as none.
+      { kind: "members", members: [MEMBER], notOpened: [] },
     ],
     [
       "fetchInvitationsInTeam",

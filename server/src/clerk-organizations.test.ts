@@ -85,20 +85,21 @@ describe("clerkOrganizations' invite", () => {
     expect(sent).toEqual([request]);
   });
 
-  it.each(["organization_invitation_not_unique", "already_a_member_in_organization"])(
-    "answers already when Clerk refuses with %s",
-    async (code) => {
-      const seam = clerkOrganizations(
-        api({
-          createOrganizationInvitation: async () => {
-            throw refusal(400, code);
-          },
-        }),
-      );
+  // Clerk's codes, both 400s: https://clerk.com/docs/guides/development/errors/backend-api (#634).
+  it.each([
+    ["organization_invitation_not_unique", "already_invited"],
+    ["already_a_member_in_organization", "already_member"],
+  ])("answers %s as %s", async (code, kind) => {
+    const seam = clerkOrganizations(
+      api({
+        createOrganizationInvitation: async () => {
+          throw refusal(400, code);
+        },
+      }),
+    );
 
-      expect(await seam.invite(request)).toEqual({ kind: "already" });
-    },
-  );
+    expect(await seam.invite(request)).toEqual({ kind });
+  });
 
   it("throws any other refusal", async () => {
     const seam = clerkOrganizations(

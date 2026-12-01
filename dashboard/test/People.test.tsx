@@ -150,6 +150,48 @@ describe("PeoplePage", () => {
     expect(screen.getByText("user_3").tagName).toBe("CODE");
   });
 
+  it("lists each person in the Clerk Organization with no Role yet under the table, as the table names them, with no Role picker (#634)", async () => {
+    // user_4 is named in Clerk; user_5 has no Clerk membership the page can read, so their user id shows.
+    clerk.memberships.push({
+      publicUserData: {
+        userId: "user_4",
+        firstName: "Lin",
+        lastName: "Chen",
+        identifier: "lin@example.com",
+      },
+    });
+    renderPeople("admin", {
+      members: () =>
+        json(200, { ...members(), notOpened: [{ userId: "user_4" }, { userId: "user_5" }] }),
+    });
+    const table = await screen.findByRole("table", { name: "The Team's people" });
+
+    const notOpened = screen.getByRole("list", { name: "Hasn't opened Warden yet" });
+    expect(
+      within(notOpened)
+        .getAllByRole("listitem")
+        .map((item) => item.textContent),
+    ).toEqual(["Lin Chen", "user_5"]);
+    expect(within(notOpened).getByText("user_5").tagName).toBe("CODE");
+    // Only the list carries the heading's name: a section named too would be read out twice.
+    expect(screen.getAllByLabelText("Hasn't opened Warden yet")).toEqual([notOpened]);
+    expect(
+      table.compareDocumentPosition(notOpened) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    // On an Admin's page the table's people have pickers; these have none, and aren't in the table.
+    expect(screen.getAllByRole("combobox", { name: /^Role for / })).toHaveLength(3);
+    expect(within(table).queryByText("Lin Chen")).not.toBeInTheDocument();
+    expect(within(notOpened).queryByRole("combobox")).not.toBeInTheDocument();
+  });
+
+  it("shows no not-opened list when everyone in the Clerk Organization has opened Warden (#634)", async () => {
+    renderPeople("admin", { members: () => json(200, { ...members(), notOpened: [] }) });
+    await screen.findByRole("table", { name: "The Team's people" });
+    expect(
+      screen.queryByRole("list", { name: "Hasn't opened Warden yet" }),
+    ).not.toBeInTheDocument();
+  });
+
   it.each<[Role, string]>([
     ["member", "Member"],
     ["lead", "Lead"],
@@ -424,7 +466,7 @@ describe("The invitation form", () => {
   /** The line under the form, outside the form itself: in the page from the start, empty until a Send answers. */
   const lineUnder = (form: HTMLElement) => form.nextElementSibling;
   const SENT = "Invitation sent to karen@example.com.";
-  const ALREADY = "That address is already invited, or already in the Team";
+  const ALREADY = "That address is already invited";
   /** Each Send that reached the server; the pending list's reads share the path. */
   const sends = () => callsTo("/api/team/invitations").filter(([, i]) => i?.method === "POST");
 
@@ -540,8 +582,13 @@ describe("The invitation form", () => {
     ],
     [
       "a 409 for an address already invited",
-      () => json(409, { error: ALREADY }),
-      "karen@example.com is already invited or in the Team.",
+      () => json(409, { error: ALREADY, code: "already_invited" }),
+      "karen@example.com is already invited.",
+    ],
+    [
+      "a 409 for an address already in the Team (#634)",
+      () => json(409, { error: "That address is already in the Team", code: "already_member" }),
+      "karen@example.com is already in the Team. They'll show in the list once they open Warden.",
     ],
     [
       "a 409 for a Team not opened",
@@ -591,6 +638,42 @@ describe("The invitation form", () => {
       expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     },
   );
+
+  const ALREADY_MEMBER = () =>
+    json(409, { error: "That address is already in the Team", code: "already_member" });
+
+  it("on a 409 for an address already in the Team, reads the people again, so someone who joined Clerk since shows as not opened (#634)", async () => {
+    const answers = [
+      () => json(200, members()),
+      () => json(200, { ...members(), notOpened: [{ userId: "user_4" }] }),
+    ];
+    const { email, send } = await openInvitationForm({
+      members: () => answers.shift()!(),
+      invite: ALREADY_MEMBER,
+    });
+    await screen.findByRole("table", { name: "The Team's people" });
+    expect(
+      screen.queryByRole("list", { name: "Hasn't opened Warden yet" }),
+    ).not.toBeInTheDocument();
+    await userEvent.type(email, EMAIL);
+    await userEvent.click(send);
+
+    const notOpened = await screen.findByRole("list", { name: "Hasn't opened Warden yet" });
+    expect(within(notOpened).getByText("user_4")).toBeInTheDocument();
+    expect(callsTo("/api/team/members")).toHaveLength(2);
+  });
+
+  it("on a 409 for the address of someone in the table, says only that they're already in the Team (#634)", async () => {
+    // grace@example.com is user_2's address in Clerk, and user_2 has a Role: no "once they open Warden".
+    const { form, email, send } = await openInvitationForm({ invite: ALREADY_MEMBER });
+    await screen.findByRole("table", { name: "The Team's people" });
+    await userEvent.type(email, "Grace@Example.com");
+    await userEvent.click(send);
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(/^Grace@Example\.com is already in the Team\.$/);
+    expect(lineUnder(form)).toBe(alert);
+  });
 
   const NOT_AN_ADMIN = () => json(403, { error: "Your Role can't do this" });
 

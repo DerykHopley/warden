@@ -1,4 +1,5 @@
-// The People page: everyone in the Team who has opened Warden, with their Role. An Admin gives Roles, invites people,
+// The People page: everyone in the Team who has opened Warden, with their Role, and under them the people in the Clerk
+// Organization who haven't yet (#634). An Admin gives Roles, invites people,
 // revokes the invitations not accepted yet and clears a person's laptop link here. Each read and write is sent only
 // once /api/me confirms the Team the page was opened in, with the token that answer was asked with (#603, #599).
 import { Role, type PendingInvitation, type TeamMember } from "@warden/contracts";
@@ -274,9 +275,19 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
 
   const members =
     list.result !== "loading" && list.result.kind === "members" ? list.result.members : null;
+  const notOpened =
+    list.result !== "loading" && list.result.kind === "members" ? list.result.notOpened : [];
   const pageNotice =
     notice ??
     (links.result !== "loading" && links.result.kind === "not-admin" ? NOT_ADMIN_LINKS : null);
+  // The table's people by the address Clerk knows them by, lower-cased: the invitation form's "already in the Team"
+  // line drops "once they open Warden" for one of them, who already has a Role.
+  const tableAddresses = new Set(
+    (members ?? []).flatMap((m) => {
+      const identifier = clerkUsers.get(m.userId)?.identifier;
+      return identifier ? [identifier.toLowerCase()] : [];
+    }),
+  );
   const linkedAt = new Map(
     links.result !== "loading" && links.result.kind === "links"
       ? links.result.links.filter((l) => !cleared.has(l.userId)).map((l) => [l.userId, l.linkedAt])
@@ -293,6 +304,8 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
           onSessionEnded={onSessionEnded}
           refreshMe={refreshMe}
           setNotice={setNotice}
+          hasRole={(address) => tableAddresses.has(address.toLowerCase())}
+          onAlreadyMember={list.refresh}
         />
       )}
       {pageNotice !== null && (
@@ -350,14 +363,49 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
           </tbody>
         </table>
       )}
+      {notOpened.length > 0 && (
+        <NotOpenedPeople
+          userIds={notOpened.map((person) => person.userId)}
+          clerkUsers={clerkUsers}
+        />
+      )}
     </>
   );
+}
+
+/**
+ * The people in the Team's Clerk Organization with no Role yet, under the table (#634): joined through Clerk, or
+ * invited and not visited since. Named as the table names people; no Role to show or pick until they open Warden.
+ */
+function NotOpenedPeople(props: { userIds: string[]; clerkUsers: Map<string, ClerkUser> }) {
+  return (
+    <section className="not-opened">
+      <h2 id="not-opened-heading">Hasn't opened Warden yet</h2>
+      <ul aria-labelledby="not-opened-heading">
+        {props.userIds.map((userId) => (
+          <li key={userId}>
+            <PersonName userId={userId} clerkUser={props.clerkUsers.get(userId)} />
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/** A person as People names them: their Clerk name, or their user id as code when Clerk has no name for them. */
+function PersonName(props: { userId: string; clerkUser: ClerkUser | undefined }) {
+  const name = personName(props.userId, props.clerkUser);
+  return name === props.userId ? <code>{name}</code> : name;
 }
 
 type InvitationsProps = Pick<PageProps, "getToken" | "onSessionEnded" | "refreshMe"> & {
   /** The Team the page was opened in: each write is sent only once /api/me confirms it. */
   team: string | null;
   setNotice: (notice: string | null) => void;
+  /** True when the address is a person in the table, who has a Role: matched to Clerk's address, in any case. */
+  hasRole: (address: string) => boolean;
+  /** Reads the people again: Clerk counts the address in the Team, though the page may not list them yet. */
+  onAlreadyMember: () => void;
 };
 
 /**
@@ -636,8 +684,18 @@ function InvitationForm(
           words: result.error === null ? REFUSED : sentence(result.error),
         });
         return;
-      case "already":
-        setLine({ kind: "refused", words: `${address} is already invited or in the Team.` });
+      case "already-invited":
+        setLine({ kind: "refused", words: `${address} is already invited.` });
+        return;
+      case "already-member":
+        // Someone already in the table has opened Warden; anyone else shows under it once the people are read again.
+        setLine({
+          kind: "refused",
+          words: props.hasRole(address)
+            ? `${address} is already in the Team.`
+            : `${address} is already in the Team. They'll show in the list once they open Warden.`,
+        });
+        props.onAlreadyMember();
         return;
       default:
         setLine({ kind: "refused", words: INVITATION_MESSAGES[result.kind] });
@@ -728,7 +786,7 @@ function PersonRow(props: {
           marked beside their name, until another Admin is made (story 4). A linked laptop is marked under the name,
           with Clear link, so it shows at every width (story 9). */}
       <td>
-        {name === member.userId ? <code>{name}</code> : name}
+        <PersonName userId={member.userId} clerkUser={clerkUser} />
         {member.left && <span className="muted"> left the Team</span>}
         {props.linkedAt !== undefined && (
           <div className="laptop-link">

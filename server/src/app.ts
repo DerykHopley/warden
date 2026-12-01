@@ -409,7 +409,10 @@ export function createApp(deps: AppDeps, mount?: MountRoutes): Hono<AppEnv> {
     const listed = await deps.members.list(c.get("team"), c.get("session").userId);
     // Clerk's list doesn't hold them: they've left the Organization, so they're answered as requireRole answers no Team.
     if (listed.kind === "not_in_team") return c.json(NO_TEAM, 403);
-    return c.json({ members: listed.members.map(memberBody) } satisfies MembersBody);
+    return c.json({
+      members: listed.members.map(memberBody),
+      notOpened: listed.notOpened.map((userId) => ({ userId })),
+    } satisfies MembersBody);
   });
 
   // An Admin gives a person a Role (story 2). Clerk's org:admin follows a change to or from Admin.
@@ -481,11 +484,20 @@ export function createApp(deps: AppDeps, mount?: MountRoutes): Hono<AppEnv> {
           { error: `A Team sends at most ${INVITATIONS_PER_HOUR} invitations an hour` },
           429,
         );
-      case "already":
+      case "already_invited":
         return c.json(
           {
-            error: "That address is already invited, or already in the Team",
+            error: "That address is already invited",
             code: "already_invited",
+          } satisfies ConflictBody,
+          409,
+        );
+      // In the Clerk Organization, whether or not they've opened Warden yet (#634).
+      case "already_member":
+        return c.json(
+          {
+            error: "That address is already in the Team",
+            code: "already_member",
           } satisfies ConflictBody,
           409,
         );
