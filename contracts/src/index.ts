@@ -155,6 +155,17 @@ export const UserNameIsPathBody = z.object({
 });
 export type UserNameIsPathBody = z.infer<typeof UserNameIsPathBody>;
 
+/**
+ * `PUT /api/me/pseudonym`'s 400 for a user name that holds a `$` or starts with `~` (#712): a shell variable, the home
+ * shorthand or a command such as `echo $USER`, where the hook sends what the shell fills in, so the dashboard asks for
+ * that by this code.
+ */
+export const UserNameIsShellBody = z.object({
+  error: z.string(),
+  code: z.literal("user_name_is_shell"),
+});
+export type UserNameIsShellBody = z.infer<typeof UserNameIsShellBody>;
+
 /** A person's link to their pseudonym in their Team (docs/data.md, "The pseudonym"), and when it was made. */
 export const PseudonymLinkBody = z.object({
   pseudonym: z.string().regex(/^[0-9a-f]{64}$/),

@@ -8,6 +8,7 @@ import {
   PseudonymLinkBody,
   PseudonymLinkStatusBody,
   UserNameIsPathBody,
+  UserNameIsShellBody,
 } from "@warden/contracts";
 import type { Hono } from "hono";
 import type { CryptoKey } from "jose";
@@ -280,6 +281,21 @@ describe("PUT /api/me/pseudonym: claiming a link", () => {
 
       expect(res.status).toBe(400);
       expect(UserNameIsPathBody.parse(res.body).code).toBe("user_name_is_path");
+      expect(await links(id)).toEqual([]);
+    },
+  );
+
+  // #712: the hook sends what the shell fills in, so a variable, `~` or the command itself would never match a session.
+  it.each([["$HOME"], ["$USER"], ["~"], ["echo $USER"], [" ~ada"]])(
+    "answers 400 user_name_is_shell for the shell text %s, storing nothing",
+    async (userName) => {
+      const { team: id } = await team();
+      const { app } = linksApp();
+
+      const res = await claim(app, "user_alice", id, { userName });
+
+      expect(res.status).toBe(400);
+      expect(UserNameIsShellBody.parse(res.body).code).toBe("user_name_is_shell");
       expect(await links(id)).toEqual([]);
     },
   );

@@ -10,6 +10,7 @@ import {
   PseudonymLinkBody,
   PseudonymLinkStatusBody,
   UserNameIsPathBody,
+  UserNameIsShellBody,
 } from "@warden/contracts";
 import { callWarden, parsed, type GetToken, type Refused, type TeamRefusal } from "./api.ts";
 
@@ -102,6 +103,8 @@ export type ClaimResult =
   | { kind: "refused" }
   /** 400 `user_name_is_path`: a home folder's path, not its last part (#673). */
   | { kind: "user-name-is-path" }
+  /** 400 `user_name_is_shell`: a shell variable, `~` or a command, not what the shell prints (#712). */
+  | { kind: "user-name-is-shell" }
   /** 409 `already_linked` or `pseudonym_taken` (or no code): in the server's words. */
   | { kind: "conflict"; error: string }
   /** 503: the server has no pseudonym key, so nothing can be linked. */
@@ -123,8 +126,10 @@ export async function claimPseudonym(getToken: GetToken, userName: string): Prom
   });
   if (!(res instanceof Response)) return res;
   if (res.status === 400) {
-    const pathRefusal = UserNameIsPathBody.safeParse(await res.json().catch(() => null));
-    return { kind: pathRefusal.success ? "user-name-is-path" : "refused" };
+    const refusal: unknown = await res.json().catch(() => null);
+    if (UserNameIsPathBody.safeParse(refusal).success) return { kind: "user-name-is-path" };
+    if (UserNameIsShellBody.safeParse(refusal).success) return { kind: "user-name-is-shell" };
+    return { kind: "refused" };
   }
   if (res.status === 503) return { kind: "not-set-up" };
   if (res.status === 409) {

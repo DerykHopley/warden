@@ -37,6 +37,7 @@ import {
   type TeamMember,
   type Role,
   type UserNameIsPathBody,
+  type UserNameIsShellBody,
 } from "@warden/contracts";
 import type { z } from "zod";
 import type { Session, VerifySessionToken } from "./auth.ts";
@@ -367,6 +368,16 @@ export function createApp(deps: AppDeps, mount?: MountRoutes): Hono<AppEnv> {
           error: "Send only your user name, the last part of your home folder",
           code: "user_name_is_path",
         } satisfies UserNameIsPathBody,
+        400,
+      );
+    }
+    // Shell text (#712): a variable, `~` or `echo $USER` itself, where the hook sends what the shell fills in.
+    if (parsed.success && /\$|^[ \t]*~/.test(parsed.data.userName)) {
+      return c.json(
+        {
+          error: "Send the user name your shell prints, not a variable or ~",
+          code: "user_name_is_shell",
+        } satisfies UserNameIsShellBody,
         400,
       );
     }
