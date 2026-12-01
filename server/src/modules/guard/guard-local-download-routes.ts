@@ -66,7 +66,7 @@ export const GITHUB_DIDNT_ANSWER = "GitHub didn't answer";
 const FAILED = "A Guard Local download failed: GitHub didn't answer";
 
 /** What the log says of GitHub failing: the step, GitHub's status and a short code, never the error itself. */
-function failure(error: GitHubUnavailable | GitHubInstallationUnreachable) {
+export function failure(error: GitHubUnavailable | GitHubInstallationUnreachable) {
   return error instanceof GitHubUnavailable
     ? { step: error.step, status: error.status, code: failureCode(error) }
     : { step: "GitHub's installation token", status: error.status };

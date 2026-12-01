@@ -948,7 +948,8 @@ replace the preview.
    repository variables `GCP_PROJECT_ID`, `GCP_PREVIEW_DEPLOY_SA`, `GCP_WIF_PROVIDER`, `CLOUD_SQL_CONNECTION`,
    `VITE_CLERK_PUBLISHABLE_KEY` and `WARDEN_GITHUB_APP_CLIENT_ID` must be set. Without `GCP_PROJECT_ID` or `GCP_PREVIEW_DEPLOY_SA`, the run deploys
    nothing and stays green, with a notice naming every missing variable. With those two but another missing, it
-   fails, naming each. `WARDEN_GITHUB_WRITE_APP_CLIENT_ID` is optional, and not checked: see step 6.
+   fails, naming each. `WARDEN_GITHUB_WRITE_APP_CLIENT_ID`, `WARDEN_GUARD_LOCAL_RELEASE_REPO` and
+   `WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID` are optional, and not checked: see step 6.
 2. **Build** the image, with no Google credentials.
 3. Sign in to Google Cloud through Workload Identity Federation (no key) as `warden-preview-deploy`, and push the
    image to the `warden-preview` repository, tagged with the commit.
@@ -974,7 +975,12 @@ replace the preview.
    repository variable `WARDEN_GITHUB_WRITE_APP_CLIENT_ID` is set, it also gets the write app's, which switch Fix PRs
    on: `GITHUB_WRITE_APP_CLIENT_ID` from it, and the secrets `GITHUB_WRITE_APP_CLIENT_SECRET` and
    `GITHUB_WRITE_APP_PRIVATE_KEY`, pinned (previews share the live write app). Unset or empty, it gets none of the
-   three and runs with Fix PRs off. The Scan Job (step 5) never gets the write app's.
+   three and runs with Fix PRs off. The Scan Job (step 5) never gets the write app's. With the optional repository
+   variables `WARDEN_GUARD_LOCAL_RELEASE_REPO` (`<owner>/<repo>`) and `WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID` (the
+   read-only app's installation on that repo) set, it also gets `GUARD_LOCAL_RELEASE_REPO` and
+   `GUARD_LOCAL_RELEASE_INSTALLATION_ID` from them, which switch Guard Local's install and download routes on (see
+   "Releasing Guard Local"; a preview reads the same releases as the live service). Unset or empty, it gets neither,
+   and those routes answer 503. The Scan Job never gets them.
 7. **Health gate:** call `/api/health` on the tag's URL for up to about 90 seconds (a cold start) until it answers
    200, or fail the run. When the deploy (step 6) or the health gate fails, `warden-scan-preview` already runs this
    image (step 5), and the run says so: every preview's Scans run it until you push a working preview again.
@@ -1037,7 +1043,9 @@ notice naming each missing variable (a rollback needs the first four). A release
 `WARDEN_GITHUB_APP_CLIENT_ID`: without it, the release fails naming it after the image is pushed to Artifact Registry,
 before anything is migrated or deployed. A rollback needs it too, for the Scan Job: without it, the rollback fails
 naming it before it changes anything. `WARDEN_GITHUB_WRITE_APP_CLIENT_ID` is optional: set, a release switches Fix
-PRs on (step 4); unset or empty, the release runs with Fix PRs off.
+PRs on (step 4); unset or empty, the release runs with Fix PRs off. `WARDEN_GUARD_LOCAL_RELEASE_REPO` and
+`WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID` are optional too: set, a release serves Guard Local's install script
+and binaries (step 4, and "Releasing Guard Local"); unset or empty, those routes answer 503.
 
 **What a release does** (`.github/workflows/release.yml`, then `scripts/cloud-run-deploy.sh <image> release`):
 
@@ -1063,6 +1071,10 @@ PRs on (step 4); unset or empty, the release runs with Fix PRs off.
    gets the write app's, for Fix PRs: `GITHUB_WRITE_APP_CLIENT_ID` from it, and the secrets
    `GITHUB_WRITE_APP_CLIENT_SECRET` and `GITHUB_WRITE_APP_PRIVATE_KEY`, pinned; without it, none of the three. A
    preview's revision gets the same, naming `warden-scan-preview` instead (see "Owner previews"). A revision with no Scan Job starts no Scan when an installation is linked.
+   With the optional repository variables `WARDEN_GUARD_LOCAL_RELEASE_REPO` and
+   `WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID` set, it also gets `GUARD_LOCAL_RELEASE_REPO` and
+   `GUARD_LOCAL_RELEASE_INSTALLATION_ID` from them, for Guard Local's install and download routes; without them,
+   neither, and those routes answer 503. No job gets them.
 5. **Health gate:** call `/api/health` on the tag's URL (`https://candidate---warden-<project-number>.europe-west1.run.app`)
    for up to about 90 seconds until it answers 200. If it never does, the release fails and the revision gets no
    traffic.
@@ -1176,6 +1188,18 @@ Guard Local's binaries release apart from the app, through `.github/workflows/gu
    (`guard-local/scripts/macos-smoke.sh`: `service install`, `status` says running, `service uninstall` leaves
    nothing), archives each as `guard-local-<target>.tar.gz`, writes `SHA256SUMS` over them, and publishes the
    archives and `SHA256SUMS` as the tag's GitHub release.
+
+GitHub may cancel a macOS job with "The job was not acquired by Runner of type hosted" when its macOS arm64 runners
+run short. Rerun the run's failed jobs ("Re-run failed jobs"), never re-tag: the cause is on #718.
+
+**What Warden serves.** A published, non-pre-release `guard-local-v<major>.<minor>.<patch>` release is what Warden
+serves; a draft, a pre-release and the app's own releases never are. `GET /api/guard-local/install.sh` answers the
+install script for the newest one, with Warden's own address and the release's tag written in, so a developer runs
+`curl -fsSL <warden>/api/guard-local/install.sh | sh`. `GET /api/guard-local/releases/<tag>/<asset>` answers one of a
+release's archives or its `SHA256SUMS`. Both are public (no sign-in), limited to 60 requests a minute per address
+between them, and read the release repo through the read-only GitHub app installed on it, as the repository
+variables `WARDEN_GUARD_LOCAL_RELEASE_REPO` and `WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID` name it ("Releasing",
+step 4). Without them, or without the read-only app's settings, both answer 503.
 
 By hand (`gh workflow run guard-local-release.yml`) and on a PR into `main` or `spec/**` that changes the workflow or
 those three scripts, it builds and checks everything and uploads the files as the run's artifact, publishing nothing.

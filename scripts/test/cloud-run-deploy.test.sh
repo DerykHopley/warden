@@ -627,6 +627,41 @@ GITHUB_WRITE_APP_PRIVATE_KEY=warden-github-write-app-private-key:1" \
   done
 done
 
+# --- Guard Local's release repo (#704): optional, two plain values for the service alone ---
+# Set, the revision's Guard Local routes read the release repo through the read-only app; unset or empty, they answer
+# 503. No job (migration, Scan or daily) ever gets either.
+release_repo=warden-owner/warden
+release_installation=12345678
+for mode in preview release; do
+  if [[ $mode == preview ]]; then
+    args=("$image" preview demo) service=warden-preview
+  else
+    args=("$release_image" release) service=warden
+  fi
+
+  run_deploy 200 ok WARDEN_GUARD_LOCAL_RELEASE_REPO="$release_repo" \
+    WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID="$release_installation" -- "${args[@]}"
+  [[ $code == 0 ]] || fail "$mode with Guard Local's release repo against the stubs failed (exit $code): $out"
+  pass "$mode with Guard Local's release repo: exits 0"
+  assert_equal "$mode with Guard Local's release repo: the revision's plain values gain both" \
+    "GUARD_LOCAL_RELEASE_INSTALLATION_ID=$release_installation
+GUARD_LOCAL_RELEASE_REPO=$release_repo" \
+    "$(gcloud_dict "$(flag set-env-vars "$(call_of "gcloud run deploy $service ")")" | grep '^GUARD_LOCAL_' | sort)"
+  assert_no_match "$mode with Guard Local's release repo: no job (migration, Scan or daily) gets it" \
+    'GUARD_LOCAL' "$(grep -F 'gcloud run jobs ' <<<"$calls")"
+
+  for setting in unset empty; do
+    if [[ $setting == unset ]]; then
+      run_deploy 200 ok -- "${args[@]}"
+    else
+      run_deploy 200 ok WARDEN_GUARD_LOCAL_RELEASE_REPO= WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID= -- "${args[@]}"
+    fi
+    [[ $code == 0 ]] || fail "$mode with Guard Local's release repo $setting failed (exit $code): $out"
+    pass "$mode with Guard Local's release repo $setting: exits 0"
+    assert_no_match "$mode with Guard Local's release repo $setting: no call names it" 'GUARD_LOCAL' "$calls"
+  done
+done
+
 # --- The Judge's keys (#482): optional, switched on by WARDEN_JUDGE_KEYS, for the Scan Job alone ---
 # Until the owner has made the three secrets, a deploy that pinned them would fail; unset, the Scan Job runs without
 # them, and a Judge run stops on its own ConfigError naming OPENROUTER_API_KEY.

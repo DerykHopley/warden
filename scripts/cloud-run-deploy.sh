@@ -30,7 +30,10 @@
 #        Fix PRs stay off. A preview shares the live write app; no Scan Job gets it. WARDEN_JUDGE_KEYS (optional, any
 #        non-empty value): set, the Scan Job also gets the Judge's OpenRouter and Langfuse keys (#482); unset or
 #        empty, as until those three secrets exist, it gets none, and a Judge run stops naming OPENROUTER_API_KEY. A
-#        preview shares the live keys; no revision gets them. HEALTH_ATTEMPTS and HEALTH_INTERVAL (seconds) bound the
+#        preview shares the live keys; no revision gets them. WARDEN_GUARD_LOCAL_RELEASE_REPO (<owner>/<repo>) and
+#        WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID (the read-only app's installation on it; both optional): each set
+#        reaches the revision as GUARD_LOCAL_RELEASE_REPO and GUARD_LOCAL_RELEASE_INSTALLATION_ID, which switch Guard
+#        Local's install and download routes on; unset or empty, they answer 503. No Scan Job gets them. HEALTH_ATTEMPTS and HEALTH_INTERVAL (seconds) bound the
 #        health gate.
 # Needs: gcloud signed in as an account that may deploy the mode's job and service and act as its accounts; curl; jq;
 #        git, for a release.
@@ -142,6 +145,15 @@ deploy_revision() {
     write_key=$(pinned "$GITHUB_WRITE_APP_PRIVATE_KEY") || exit 1
     env+=("GITHUB_WRITE_APP_CLIENT_ID=$WARDEN_GITHUB_WRITE_APP_CLIENT_ID")
     secrets+=("GITHUB_WRITE_APP_CLIENT_SECRET=$write_secret" "GITHUB_WRITE_APP_PRIVATE_KEY=$write_key")
+  fi
+  # Guard Local's release repo and the read-only App's installation on it, each only when set (empty is unset): with
+  # neither, the revision's Guard Local download routes answer 503; with one alone, its start names the other. The
+  # Scan Jobs never get them (update_scan_job).
+  if [[ -n ${WARDEN_GUARD_LOCAL_RELEASE_REPO:-} ]]; then
+    env+=("GUARD_LOCAL_RELEASE_REPO=$WARDEN_GUARD_LOCAL_RELEASE_REPO")
+  fi
+  if [[ -n ${WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID:-} ]]; then
+    env+=("GUARD_LOCAL_RELEASE_INSTALLATION_ID=$WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID")
   fi
   gcloud run deploy "$SERVICE" \
     --image="$IMAGE" \
