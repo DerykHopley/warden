@@ -42,6 +42,17 @@ describe("useLastAnswer", () => {
     expect(hook.result.current.last).toBe(ITEMS);
   });
 
+  it("says it's kept only while the call's own result is something else", () => {
+    const { hook, answer } = renderLastAnswer("loading");
+    expect(hook.result.current.kept).toBe(false);
+    answer(ITEMS);
+    expect(hook.result.current.kept).toBe(false);
+    answer(REFUSED);
+    expect(hook.result.current.kept).toBe(true);
+    answer(ITEMS);
+    expect(hook.result.current.kept).toBe(false);
+  });
+
   it("drops the kept answer once the call loads again (a Retry from scratch, a new ask)", () => {
     const { hook, answer } = renderLastAnswer(ITEMS);
     answer("loading");

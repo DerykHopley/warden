@@ -323,7 +323,7 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
   }
 
   const shown = people.last;
-  const refreshFailed = shown !== null && list.result !== shown;
+  const refreshFailed = people.kept;
   const members = shown?.members ?? null;
   const notOpened = shown?.notOpened ?? [];
   const pageNotice =

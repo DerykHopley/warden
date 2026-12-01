@@ -571,9 +571,9 @@ function RepoList({ getToken, me, onSessionEnded, refreshMe, onAnswered }: Secti
   const list = useWardenCall<ReposResult>(ask, onSessionEnded);
   const { refresh } = list;
   // The last list read. While a Scan in it is under way, a read that fails keeps it on screen and the reading goes on.
-  const { last, setResult } = useLastAnswer(list, "repos");
+  const repos = useLastAnswer(list, "repos");
   const listed =
-    last !== null && (last === list.result || last.repos.some(isUnderWay)) ? last : null;
+    repos.last !== null && (!repos.kept || repos.last.repos.some(isUnderWay)) ? repos.last : null;
   const [starting, setStarting] = useState(false);
   // Set at the click itself, before React renders the busy button: one start per click. Busy, and waiting while a Scan
   // is under way, are `aria-disabled`, not `disabled`, so focus stays on Scan now (a browser drops it from a disabled
@@ -592,7 +592,7 @@ function RepoList({ getToken, me, onSessionEnded, refreshMe, onAnswered }: Secti
 
   useReportAnswered(list.result !== "loading", "repos", onAnswered);
 
-  async function scanNow(repos: ListedRepoBody[]) {
+  async function scanNow(shown: ListedRepoBody[]) {
     if (startRuns.current || underWay) return;
     startRuns.current = true;
     setStarting(true);
@@ -600,14 +600,14 @@ function RepoList({ getToken, me, onSessionEnded, refreshMe, onAnswered }: Secti
     const result = await scanReposInTeam(
       getToken,
       me.team,
-      repos.slice(0, MAX_SCAN_ASSETS).map((repo) => repo.asset),
+      shown.slice(0, MAX_SCAN_ASSETS).map((repo) => repo.asset),
     );
     startRuns.current = false;
     setStarting(false);
     switch (result.kind) {
       // The started repos read the new Scan at once, so the button waits until a list read shows none under way.
       case "started":
-        setResult((old) => withScan(old, result.scan));
+        repos.setResult((old) => withScan(old, result.scan));
         return refresh();
       case "refused":
         setRefusal(result.words);
