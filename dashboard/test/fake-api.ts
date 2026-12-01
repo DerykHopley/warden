@@ -25,6 +25,8 @@ export type Routes = {
   claimPseudonym?: (body: unknown) => Answer;
   /** GET /api/me/sessions: the person's own Agent sessions and the Findings on them. */
   mySessions?: () => Answer;
+  /** POST /api/me/device-codes/approve, with the parsed body: a laptop's user code, approved by the person. */
+  approveDeviceCode?: (body: unknown) => Answer;
   members?: () => Answer;
   findings?: () => Answer;
   proposals?: () => Answer;
@@ -121,6 +123,9 @@ export function serve(routes: Routes) {
     }
     if (url === "/api/me/sessions" && method === "GET" && routes.mySessions) {
       return routes.mySessions();
+    }
+    if (url === "/api/me/device-codes/approve" && method === "POST" && routes.approveDeviceCode) {
+      return routes.approveDeviceCode(sentBody(init));
     }
     if (url === "/api/team/members" && method === "GET" && routes.members) return routes.members();
     if (url === "/api/findings" && method === "GET" && routes.findings) return routes.findings();

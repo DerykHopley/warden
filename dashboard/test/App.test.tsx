@@ -231,4 +231,26 @@ describe("App", () => {
       await screen.findByText("Too many sign-in attempts. Try again in a minute."),
     ).toBeInTheDocument();
   });
+
+  it("at /device, shows the device approval page under Me's header link, with the header's six page links", async () => {
+    window.history.replaceState(null, "", "/device");
+    try {
+      signIn();
+      serve({ me: meIn("org_1", "member") });
+      render(<App />);
+
+      expect(
+        await screen.findByRole("heading", { level: 1, name: "Approve a laptop" }),
+      ).toBeInTheDocument();
+      expect(location.pathname).toBe("/device");
+      expect(header().getByRole("link", { name: "Me" })).toHaveAttribute("aria-current", "page");
+      expect(
+        header()
+          .getAllByRole("link")
+          .map((link) => link.textContent),
+      ).toEqual(["Findings", "Overview", "Products", "People", "Setup", "Me"]);
+    } finally {
+      window.history.replaceState(null, "", "/");
+    }
+  });
 });

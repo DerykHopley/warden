@@ -201,6 +201,7 @@ h1[data-focus]:focus-visible,
 .judge-model-default:focus-visible,
 .next-steps a:focus-visible,
 .first-day h2:focus-visible,
+.device-approved:focus-visible,
 table.people:focus-visible,
 .notice:focus-visible {
   outline: 3px solid var(--accent);
@@ -2385,6 +2386,29 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible::after {
 
 .me-line {
   margin: 12px 0 0;
+}
+
+/* The device approval page (Guard Local spec #562, story 6): Me's card width, the Link step's form, the code in mono,
+   and the warning a step heavier than the line naming the Team. Approved, its one line takes focus where the form was. */
+.device-approval {
+  max-width: 640px;
+}
+
+.device-approval > p:first-child {
+  margin-top: 0;
+}
+
+.device-warning {
+  font-weight: 600;
+}
+
+.device-code-field input {
+  font-family: var(--font-mono);
+}
+
+.device-approved {
+  margin: 0;
+  border-radius: var(--radius);
 }
 
 /* Your sessions (Me): the person's own sessions, newest first, a line between each. Under each session's times, a

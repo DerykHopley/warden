@@ -21,7 +21,8 @@ import { AskWardenPanel, usePanelState } from "./AskWardenPanel.tsx";
 import { FindingsPage } from "./Findings.tsx";
 import { GitHubCallbackPage, WriteAppCallbackPage } from "./GitHubCallback.tsx";
 import { READ_APP, WRITE_APP } from "./github-setup.ts";
-import { landingPage, ME_PAGE } from "./landing.ts";
+import { DeviceApprovalPage } from "./DeviceApproval.tsx";
+import { DEVICE_APPROVAL_PAGE, landingPage, ME_PAGE } from "./landing.ts";
 import { MePage } from "./Me.tsx";
 import { fetchMe, type MeResult } from "./me.ts";
 import { OverviewPage } from "./Overview.tsx";
@@ -141,7 +142,8 @@ type Page = { path: string; label: string; Page: ComponentType<PageProps> };
 /**
  * Warden's pages, in the header's order. The main area shows the one whose path is the address bar's; `/` shows the
  * person's landing page (`landingPage`). A page's `alsoAt` are pages at other paths that keep its header link current
- * (Setup's GitHub pages, where GitHub sends the person back). Each later slice adds its page here.
+ * (Setup's GitHub pages, where GitHub sends the person back; Me's device approval page, where a laptop sends them).
+ * Each later slice adds its page here.
  */
 const PAGES: (Page & { alsoAt?: Record<string, ComponentType<PageProps>> })[] = [
   { path: "/findings", label: "Findings", Page: FindingsPage },
@@ -159,7 +161,12 @@ const PAGES: (Page & { alsoAt?: Record<string, ComponentType<PageProps>> })[] = 
       [WRITE_APP.callbackPath]: WriteAppCallbackPage,
     },
   },
-  { path: ME_PAGE, label: "Me", Page: MePage },
+  {
+    path: ME_PAGE,
+    label: "Me",
+    Page: MePage,
+    alsoAt: { [DEVICE_APPROVAL_PAGE]: DeviceApprovalPage },
+  },
 ];
 
 /** The address bar's path without a trailing slash; `/` stays `/`. */
