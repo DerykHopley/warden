@@ -1,6 +1,10 @@
 import { generateKeyPairSync } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { FRONTEND_API_HOST, testPublishableKey as publishableKey } from "../test/helpers.ts";
+import {
+  FRONTEND_API_HOST,
+  minimalEnv as env,
+  testPublishableKey as publishableKey,
+} from "../test/helpers.ts";
 import {
   ConfigError,
   DEFAULT_JUDGE_MODEL,
@@ -20,14 +24,6 @@ const ecKey = generateKeyPairSync("ec", {
   privateKeyEncoding: { type: "pkcs8", format: "pem" },
   publicKeyEncoding: { type: "spki", format: "pem" },
 }).privateKey;
-
-const env = {
-  CLERK_SECRET_KEY: "clerk-secret-value",
-  VITE_CLERK_PUBLISHABLE_KEY: publishableKey,
-  PGHOST: "127.0.0.1",
-  PGUSER: "warden",
-  PGDATABASE: "warden",
-};
 
 /** The write GitHub app's three settings, all set. */
 const githubWrite = {
@@ -353,6 +349,29 @@ describe("loadConfig", () => {
       );
       expect(error.variables).toEqual(["WARDEN_JUDGE_LOCALHOST"]);
       expect(loadConfig({ ...env, ...cloudRun }).judgeLocalhost).toBe(false);
+    });
+  });
+
+  describe("the Team creators list (WARDEN_TEAM_CREATORS)", () => {
+    it("is empty, so nobody may create a Team, when unset or empty", () => {
+      expect(loadConfig(env).teamCreators).toEqual([]);
+      expect(loadConfig({ ...env, WARDEN_TEAM_CREATORS: "" }).teamCreators).toEqual([]);
+    });
+
+    it("reads Clerk user ids, comma-separated, trimming spaces", () => {
+      expect(
+        loadConfig({ ...env, WARDEN_TEAM_CREATORS: "user_2abc, user_e2e_ada" }).teamCreators,
+      ).toEqual(["user_2abc", "user_e2e_ada"]);
+    });
+
+    it.each([
+      ["an email address", "owner@example.com"],
+      ["an empty entry", "user_2abc,,user_3def"],
+      ["an organization id", "org_2abc"],
+    ])("refuses %s, naming the variable and never its value", (_name, value) => {
+      const error = configError(() => loadConfig({ ...env, WARDEN_TEAM_CREATORS: value }));
+      expect(error.variables).toEqual(["WARDEN_TEAM_CREATORS"]);
+      expect(error.message).not.toContain(value);
     });
   });
 
