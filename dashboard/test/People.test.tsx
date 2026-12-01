@@ -3,6 +3,8 @@
 import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { Role } from "@warden/contracts";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App.tsx";
 import { dayWords } from "../src/date-words.ts";
@@ -573,6 +575,41 @@ describe("PeoplePage", () => {
 
     const empty = await screen.findByText("No one in this Team has opened Warden yet.");
     expect(document.activeElement).toBe(empty);
+  });
+
+  // The line a Retry that found no one focuses draws the People table's focus ring, not the browser's 1px outline
+  // (#759): the main stylesheet, as the browser computes it, gives both the same ring.
+  it("draws the focused line that says no one is in the Team with the People table's focus ring (#759)", async () => {
+    const style = document.createElement("style");
+    style.textContent = readFileSync(join(import.meta.dirname, "../src/styles.css"), "utf8");
+    document.head.append(style);
+    try {
+      const ring = (element: Element) => {
+        const { outlineWidth, outlineStyle, outlineColor, outlineOffset } =
+          getComputedStyle(element);
+        return { outlineWidth, outlineStyle, outlineColor, outlineOffset };
+      };
+      const answers = [noAnswer, () => json(200, { members: [] })];
+      renderPeople("member", { members: () => answers.shift()!() });
+      await screen.findByText("Warden's server isn't answering");
+      act(() => screen.getByRole("button", { name: "Retry" }).focus());
+      await userEvent.keyboard("{Enter}");
+      const empty = await screen.findByText("No one in this Team has opened Warden yet.");
+      expect(document.activeElement).toBe(empty);
+      const emptyRing = ring(empty);
+
+      // The table's ring, focused the same way.
+      const table = document.createElement("table");
+      table.className = "people";
+      table.tabIndex = -1;
+      document.body.append(table);
+      act(() => table.focus());
+      expect(emptyRing).toEqual(ring(table));
+      expect(emptyRing).toMatchObject({ outlineWidth: "3px", outlineStyle: "solid" });
+      table.remove();
+    } finally {
+      style.remove();
+    }
   });
 
   it("when the list never loaded and Retry gets no answer again, Retry pressed from the keyboard keeps focus (#747)", async () => {
