@@ -688,6 +688,48 @@ against the Team's Clerk Organization.
   has an account signs in on the same page. Without an authorized origin, the link lands on Clerk's own sign-in page,
   and a new person signs up on Clerk's pages. Who may sign up at all is still the Clerk instance's sign-up mode.
 
+## Guard Local
+
+Guard Local is Warden's service on a developer's laptop. It installs for your own user, as a user service, with one
+command from your Warden. It runs on Linux (`x86_64` and `aarch64`, with a systemd user manager) and macOS (`arm64`
+and `x86_64`).
+
+```sh
+curl -fsSL https://<your Warden>/api/guard-local/install.sh | sh
+```
+
+The script checks everything it needs before it downloads or writes anything: that you aren't root (run it without
+`sudo`), your OS and arch, `curl`, `tar`, `awk` and `sha256sum` (`shasum` on macOS), and on Linux that
+`systemctl --user` answers. It downloads your platform's archive and `SHA256SUMS` from the same Warden, checks the
+archive against its line, places the binary, and runs `guard-local service install` and `guard-local status`. Run it
+again to install over what's there: it replaces the binary, the config and the service, and restarts it.
+
+What goes where, under your home folder (or under `GUARD_LOCAL_ROOT` when it's set):
+
+| What | Where |
+|---|---|
+| The binary | `~/.local/bin/guard-local` |
+| The config (the Warden URL) | `~/.config/guard-local/config.json` |
+| The state, and on macOS the service's log | `~/.local/state/guard-local/` |
+| The user service on Linux (`journalctl --user -u guard-local` shows its log) | `~/.config/systemd/user/guard-local.service` |
+| The user service on macOS | `~/Library/LaunchAgents/dev.warden.guard-local.plist` |
+
+When `~/.local/bin` isn't on your `PATH`, the script prints the line that adds it, for your shell's profile (with
+your home folder written out):
+
+```sh
+export PATH="/home/you/.local/bin:$PATH"
+```
+
+`guard-local status` shows the version, the Warden URL, whether the service is running, and whether this laptop is
+linked. To remove Guard Local (its service, config, state and binary):
+
+```sh
+curl -fsSL https://<your Warden>/api/guard-local/install.sh | sh -s -- --uninstall
+```
+
+With nothing installed, it says there's nothing to remove.
+
 ## Checks
 
 The fast lane (`.github/workflows/fast-lane.yml`) runs on every pull request into `main` or `spec/**`, and on push
@@ -746,7 +788,8 @@ Guard Local, the service that runs on a laptop, is the Rust crate in `guard-loca
   cache in named podman volumes: `cargo.sh test`, `cargo.sh clippy --all-targets -- -D warnings`, `cargo.sh fmt`,
   `cargo.sh run -- --version`.
 - `guard-local/scripts/container-test.sh` builds the musl binary and a test image with systemd, D-Bus and a keyring,
-  starts it, and runs the container-only tests there against a real systemd user manager. Those tests are
+  starts it, and runs the container-only tests there against a real systemd user manager, among them the install
+  script's (`guard-local/install.sh`, run against a stub Warden serving an archive of that binary). Those tests are
   `#[ignore]`d and refuse to run anywhere else, so neither a plain `cargo test` nor `--ignored` reaches your own user
   services.
 
