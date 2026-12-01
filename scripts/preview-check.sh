@@ -14,7 +14,7 @@
 # - With those two but another missing: an error naming every missing one, exit 1, so a half-set-up repository fails
 #   here rather than after the build.
 # - With all six set, the deploy's own form checks, from scripts/lib/cloud-run.sh, before the build rather than after
-#   it (#774): a publishable key holding no Clerk Frontend API host (publishable_key_ok) is an error naming the
+#   it (#774): a publishable key holding no Clerk Frontend API host (publishable_key_problem) is an error naming the
 #   variable and its rule, never the key; Guard Local's pair set one alone, or either in another form, is an error
 #   naming what to fix (guard_local_release_problem). Each problem gets its error, then exit 1. The deploy still
 #   checks both itself.
@@ -55,15 +55,13 @@ elif [[ ${#missing[@]} -gt 0 ]]; then
 else
   # The deploy's own form checks, with its messages: a bad value would otherwise fail only after the build.
   bad=false
-  if ! publishable_key_ok "$VITE_CLERK_PUBLISHABLE_KEY"; then
-    echo "::error::The preview can't deploy: VITE_CLERK_PUBLISHABLE_KEY holds no Clerk Frontend API host: it must be $CLERK_KEY_RULE"
-    bad=true
-  fi
-  problem=$(guard_local_release_problem)
-  if [[ -n $problem ]]; then
-    echo "::error::The preview can't deploy: $problem"
-    bad=true
-  fi
+  for check in publishable_key_problem guard_local_release_problem; do
+    problem=$("$check")
+    if [[ -n $problem ]]; then
+      echo "::error::The preview can't deploy: $problem"
+      bad=true
+    fi
+  done
   [[ $bad == false ]] || exit 1
 fi
 

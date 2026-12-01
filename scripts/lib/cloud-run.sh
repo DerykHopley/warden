@@ -95,6 +95,13 @@ publishable_key_ok() {
   [[ $decoded == *'$' ]] && ascii_match "${decoded%'$'}" "$CLERK_HOST_PATTERN"
 }
 
+# Prints the problem with VITE_CLERK_PUBLISHABLE_KEY, or nothing when publishable_key_ok accepts it. The key itself is
+# never printed.
+publishable_key_problem() {
+  publishable_key_ok "${VITE_CLERK_PUBLISHABLE_KEY:-}" ||
+    echo "VITE_CLERK_PUBLISHABLE_KEY holds no Clerk Frontend API host: it must be $CLERK_KEY_RULE"
+}
+
 # Guard Local's release values, in the form loadConfig reads (#733): server/src/repo-name.ts's REPO_FULL_NAME, whose
 # name is never . or .. (checked apart), and a positive safe integer (its size checked apart).
 readonly REPO_PATTERN='^[A-Za-z0-9_-]{1,100}/[A-Za-z0-9._-]{1,100}$'

@@ -243,8 +243,8 @@ main() {
   problem=$(guard_local_release_problem)
   [[ -z $problem ]] || usage_error "$problem"
   # The publishable key too, the same way, without printing it (#744).
-  publishable_key_ok "$VITE_CLERK_PUBLISHABLE_KEY" ||
-    usage_error "VITE_CLERK_PUBLISHABLE_KEY holds no Clerk Frontend API host: it must be $CLERK_KEY_RULE"
+  problem=$(publishable_key_problem)
+  [[ -z $problem ]] || usage_error "$problem"
   names_for "$mode"
   SUFFIX="$SUFFIX_START-${GITHUB_SHA:0:7}-$GITHUB_RUN_NUMBER-${GITHUB_RUN_ATTEMPT:-1}"
 
