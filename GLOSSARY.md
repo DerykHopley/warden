@@ -46,6 +46,12 @@ grant, the Privacy tier, the Baseline, the Catalogues, retention, deleting data,
 Team always has at least one Admin.
 _Avoid_: owner
 
+**Invitation**:
+An Admin's offer, sent by email through Clerk, for a person to join their Team with a Role. The Role applies on the
+person's first visit since they joined or rejoined the Team, while the Admin who sent it is still an Admin. A Team
+sends at most 20 an hour.
+_Avoid_: invite (as a noun)
+
 **Assessor**:
 A person outside the Team who may read its evidence for a limited time, such as a TISAX assessor. Not built yet.
 _Avoid_: auditor (for this), guest

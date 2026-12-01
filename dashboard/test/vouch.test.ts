@@ -28,7 +28,7 @@ const getToken = async () => "session-token" as string | null;
 const inTeam =
   (team = "org_a") =>
   () =>
-    json(200, { userId: "user_1", team, role: "admin", level: "quick" });
+    json(200, { userId: "user_1", team, role: "admin", level: "quick", firstVisit: false });
 const CATALOGUE = {
   id: ID,
   name: "VDA ISA 2027.1",

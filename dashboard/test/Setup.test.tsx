@@ -66,7 +66,7 @@ afterEach(() => {
 function props(role: Role) {
   return {
     getToken: vi.fn(async () => "session-token" as string | null),
-    me: { userId: "user_1", team: "org_a", role, level: "quick" as const },
+    me: { userId: "user_1", team: "org_a", role, level: "quick" as const, firstVisit: false },
     onSessionEnded: vi.fn(),
     refreshMe: vi.fn(),
     panel: { setContext: vi.fn(), open: vi.fn(), uncover: vi.fn() },
@@ -147,7 +147,8 @@ const SETUP_ROUTES = {
 function renderSetup(role: Role, routes: Routes = {}) {
   serve({
     // The Team check Scan now and a Catalogue switch ask before they send: the session is in Acme, as `props` says.
-    me: () => json(200, { userId: "user_1", team: "org_a", role, level: "quick" }),
+    me: () =>
+      json(200, { userId: "user_1", team: "org_a", role, level: "quick", firstVisit: false }),
     ...SETUP_ROUTES,
     ...routes,
   });
@@ -580,7 +581,7 @@ describe("SetupPage: Grant write access (#224, story 5)", () => {
     [
       "too many attempts",
       () => json(429, { error: "too many" }, { "Retry-After": "120" }),
-      "Too many sign-in attempts. Try again in 120 seconds.",
+      "Too many sign-in attempts. Try again in 2 minutes.",
     ],
   ])("shows the grant's refusal when it can't be read: %s", async (_name, answer, words) => {
     renderSetup("member", { writeGrant: answer });
@@ -1243,7 +1244,7 @@ describe("SetupPage: Catalogues (spec #341, slice 5)", () => {
     [
       "a 429 with Retry-After: 120",
       () => json(429, { error: "too many" }, { "Retry-After": "120" }),
-      "Too many sign-in attempts. Try again in 120 seconds.",
+      "Too many sign-in attempts. Try again in 2 minutes.",
     ],
     [
       "no answer",
@@ -1366,7 +1367,7 @@ describe("SetupPage: Catalogues (spec #341, slice 5)", () => {
     [
       "too many attempts",
       () => json(429, { error: "too many" }, { "Retry-After": "120" }),
-      "Too many sign-in attempts. Try again in 120 seconds.",
+      "Too many sign-in attempts. Try again in 2 minutes.",
     ],
   ])(
     "shows the list's refusal, with the other sections there: %s",

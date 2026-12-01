@@ -15,6 +15,7 @@ import {
   SESSION_FAILED,
   SESSION_LOADING,
   shortPseudonym,
+  timeOrNone,
   type SessionRecordResult,
 } from "./agent-session.ts";
 import { sentence, tryAgainIn, type GetToken } from "./api.ts";
@@ -132,10 +133,6 @@ export function SessionSection(props: {
     </section>
   );
 }
-
-/** A record's time as a `<time>` in day and time words, or `none` when it has none. */
-const timeOrNone = (at: string | null, none: string) =>
-  at === null ? none : <time dateTime={at}>{dayAndTimeWords(at)}</time>;
 
 function SessionRecordRows({ record }: { record: AgentSessionBody }) {
   return (

@@ -4,6 +4,7 @@
 // 8a, #499), and one session's record, which the detail card reads (slice 9b, #505). Every call runs inside
 // `withTeam`, so row-level security keeps each Team's rows to itself (ADR 0006); the Team is always the hook token's or
 // the Job's, never the event's.
+import type { SessionOutcome } from "@warden/contracts";
 import { sql, type Generated } from "kysely";
 import type { WithTeam } from "../../with-team.ts";
 
@@ -71,6 +72,16 @@ export type SessionRecord = {
   judgedAt: Date | null;
 };
 
+/** One of a developer's sessions (People spec #561, story 8), as the Me page lists it: its id, times and outcome. */
+export type DeveloperSession = {
+  sessionId: string;
+  startedAt: Date;
+  endedAt: Date | null;
+  judgedAt: Date | null;
+  /** Null until the Judge has judged it. */
+  outcome: SessionOutcome | null;
+};
+
 /** One stored event as the Judge reads it. */
 export type ReadAgentEvent = {
   /**
@@ -84,8 +95,8 @@ export type ReadAgentEvent = {
   fields: Record<string, JsonValue>;
 };
 
-/** What the Judge found in a session: one Finding or more, none, or an answer a person must read. */
-export type SessionOutcome = "flagged" | "clean" | "needs_human_review";
+/** What the Judge found in a session: the contract's, which `GET /api/me/sessions` answers. */
+export type { SessionOutcome };
 
 /**
  * The outcomes, lowest first. A session's outcome never moves down: a later run over its late events can't make a
@@ -119,6 +130,11 @@ export interface AgentSessions {
   store(team: string, event: StoredEvent): Promise<void>;
   /** The session's record, from `agent_sessions` alone; undefined when the Team holds no such session. */
   record(team: string, sessionId: string): Promise<SessionRecord | undefined>;
+  /**
+   * The Team's sessions under the pseudonym `developer`, at most `limit`, newest start first, from `agent_sessions`
+   * alone (People spec #561, slice 5a, #621).
+   */
+  listByDeveloper(team: string, developer: string, limit: number): Promise<DeveloperSession[]>;
   /**
    * An ended session's events, in stored order: undefined when the Team holds no such session, it hasn't ended, or it
    * holds no events (none sent, or the Judge already dropped them).
@@ -217,6 +233,28 @@ export function createAgentSessions({ withTeam }: { withTeam: WithTeam }): Agent
             judgedAt: row.judged_at,
           }
         );
+      });
+    },
+
+    listByDeveloper(team, developer, limit) {
+      return withTeam(team, async (tx) => {
+        const rows = await tx
+          .$extendTables<AgentSessionTables>()
+          .selectFrom("agent_sessions")
+          .select(["session_id", "started_at", "ended_at", "judged_at", "outcome"])
+          .where("developer", "=", developer)
+          // The id breaks a tie in start times, so the newest `limit` are always the same ones.
+          .orderBy("started_at", "desc")
+          .orderBy("session_id", "desc")
+          .limit(limit)
+          .execute();
+        return rows.map((row) => ({
+          sessionId: row.session_id,
+          startedAt: row.started_at,
+          endedAt: row.ended_at,
+          judgedAt: row.judged_at,
+          outcome: row.outcome as SessionOutcome | null,
+        }));
       });
     },
 

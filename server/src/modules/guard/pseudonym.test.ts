@@ -2,7 +2,7 @@
 // one pseudonym key with the Team id.
 import { createHash, randomBytes } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { developerOf, pseudonym } from "./pseudonym.ts";
+import { developerOf, pseudonym, pseudonymOfUserName } from "./pseudonym.ts";
 
 const key = randomBytes(32);
 
@@ -42,5 +42,23 @@ describe("developerOf: the developer an X-Warden-Developer header names", () => 
   it("is the header's first 256 characters", () => {
     expect(developerOf("alice")).toBe("alice");
     expect(developerOf("a".repeat(300))).toBe("a".repeat(256));
+  });
+});
+
+describe("pseudonymOfUserName: the pseudonym a laptop user name gives, read as the hook reads its header", () => {
+  it("is the pseudonym of the developer the header would name, a long name cut to its first 256 characters", () => {
+    const long = `${"x".repeat(256)}${"y".repeat(44)}`;
+    expect(pseudonymOfUserName(key)("org_a", long)).toBe(
+      pseudonym(key, "org_a", developerOf(long)!),
+    );
+  });
+
+  it.each([
+    ["an empty user name", ""],
+    ["the literal $USER, which Claude Code left unfilled", "$USER"],
+    ["a user name of only spaces and tabs, which the header would carry as empty", " \t "],
+    ["the literal $USER with spaces around it, which the header would carry bare", " $USER\t"],
+  ])("is none for %s", (_name, userName) => {
+    expect(pseudonymOfUserName(key)("org_a", userName)).toBeUndefined();
   });
 });

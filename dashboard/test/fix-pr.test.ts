@@ -34,7 +34,7 @@ const GRANT = {
 const inTeam =
   (team = TEAM) =>
   () =>
-    json(200, { userId: "user_me", team, role: "member", level: "quick" });
+    json(200, { userId: "user_me", team, role: "member", level: "quick", firstVisit: false });
 
 describe("fetchFixPr", () => {
   it("reads a 200 into whether the Finding is fixable and its Fix PR", async () => {

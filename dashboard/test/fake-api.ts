@@ -14,6 +14,16 @@ type Answer = Response | Promise<Response>;
 
 export type Routes = {
   me?: () => Answer;
+  /** GET /api/me/first-day: whether the first-day section is hidden, and the Team's Privacy tier. */
+  firstDay?: () => Answer;
+  /** PUT /api/me/first-day, with the parsed body. */
+  setFirstDay?: (body: unknown) => Answer;
+  /** GET /api/me/pseudonym: the person's own link in their Team, or null. */
+  pseudonymLink?: () => Answer;
+  /** PUT /api/me/pseudonym, with the parsed body. */
+  claimPseudonym?: (body: unknown) => Answer;
+  /** GET /api/me/sessions: the person's own Agent sessions and the Findings on them. */
+  mySessions?: () => Answer;
   members?: () => Answer;
   findings?: () => Answer;
   proposals?: () => Answer;
@@ -49,6 +59,16 @@ export type Routes = {
   deleteProduct?: (id: string) => Answer;
   /** PUT /api/team/members/:userId/role, with the user id and the parsed body. */
   changeRole?: (userId: string, body: unknown) => Answer;
+  /** POST /api/team/invitations, with the parsed body. */
+  invite?: (body: unknown) => Answer;
+  /** GET /api/team/invitations: the Team's pending invitations (Admin only). */
+  invitations?: () => Answer;
+  /** DELETE /api/team/invitations/:invitationId, with the invitation id. */
+  revokeInvitation?: (invitationId: string) => Answer;
+  /** GET /api/team/pseudonym-links: who in the Team has linked a laptop, and when (Admin only). */
+  pseudonymLinks?: () => Answer;
+  /** DELETE /api/team/members/:userId/pseudonym, with the user id. */
+  clearPseudonymLink?: (userId: string) => Answer;
   /**
    * POST /api/findings/:id/<action> (accept, false-positive, confirm-fix, mark-moved, reopen, proposals), with the
    * Finding id, the action and the parsed body.
@@ -87,6 +107,20 @@ export function serve(routes: Routes) {
     const url = String(input);
     const method = init?.method ?? "GET";
     if (url === "/api/me" && method === "GET" && routes.me) return routes.me();
+    if (url === "/api/me/first-day" && method === "GET" && routes.firstDay)
+      return routes.firstDay();
+    if (url === "/api/me/first-day" && method === "PUT" && routes.setFirstDay) {
+      return routes.setFirstDay(sentBody(init));
+    }
+    if (url === "/api/me/pseudonym" && method === "GET" && routes.pseudonymLink) {
+      return routes.pseudonymLink();
+    }
+    if (url === "/api/me/pseudonym" && method === "PUT" && routes.claimPseudonym) {
+      return routes.claimPseudonym(sentBody(init));
+    }
+    if (url === "/api/me/sessions" && method === "GET" && routes.mySessions) {
+      return routes.mySessions();
+    }
     if (url === "/api/team/members" && method === "GET" && routes.members) return routes.members();
     if (url === "/api/findings" && method === "GET" && routes.findings) return routes.findings();
     if (url === "/api/proposals" && method === "GET" && routes.proposals) return routes.proposals();
@@ -145,6 +179,23 @@ export function serve(routes: Routes) {
     const change = /^\/api\/team\/members\/([^/]+)\/role$/.exec(url);
     if (change && method === "PUT" && routes.changeRole) {
       return routes.changeRole(decodeURIComponent(change[1] ?? ""), JSON.parse(String(init?.body)));
+    }
+    if (url === "/api/team/invitations" && method === "POST" && routes.invite) {
+      return routes.invite(sentBody(init));
+    }
+    if (url === "/api/team/invitations" && method === "GET" && routes.invitations) {
+      return routes.invitations();
+    }
+    const invitation = /^\/api\/team\/invitations\/([^/]+)$/.exec(url);
+    if (invitation && method === "DELETE" && routes.revokeInvitation) {
+      return routes.revokeInvitation(decodeURIComponent(invitation[1] ?? ""));
+    }
+    if (url === "/api/team/pseudonym-links" && method === "GET" && routes.pseudonymLinks) {
+      return routes.pseudonymLinks();
+    }
+    const linkOf = /^\/api\/team\/members\/([^/]+)\/pseudonym$/.exec(url);
+    if (linkOf && method === "DELETE" && routes.clearPseudonymLink) {
+      return routes.clearPseudonymLink(decodeURIComponent(linkOf[1] ?? ""));
     }
     const onFinding = /^\/api\/findings\/([^/]+)\/([a-z-]+)$/.exec(url);
     if (onFinding && method === "POST" && routes.findingAction) {

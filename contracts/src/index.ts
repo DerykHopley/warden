@@ -3,6 +3,7 @@
 // here may touch the file system; the reconcile cases load from `@warden/contracts/reconcile-cases`.
 import { z } from "zod";
 import { Level } from "./findings-view.ts";
+import { PrivacyTier } from "./hook.ts";
 
 export * from "./finding.ts";
 export { fingerprint } from "./fingerprint.ts";
@@ -36,24 +37,28 @@ export function startsScans(role: Role | null): boolean {
 /**
  * `GET /api/me`: the signed-in person, as the server read them from their Clerk session token, with their Team (the
  * token's active Clerk Organization id), their Role in it from Warden's own table, and the Team's Level. Each is null
- * when the token has no active Organization.
+ * when the token has no active Organization. `firstVisit` is true from the person's first visit to the Team (or their
+ * first since they left it) until the Me page has loaded once (`GET /api/me/first-day`); false with no Team.
  */
 export const MeBody = z.object({
   userId: z.string().min(1),
   team: z.string().min(1).nullable(),
   role: Role.nullable(),
   level: Level.nullable(),
+  firstVisit: z.boolean(),
 });
 export type MeBody = z.infer<typeof MeBody>;
 
 /**
  * One person in a Team, whatever their Role, as Warden stores them: their Clerk user id, their Role, and when they
- * first opened Warden. (Not "Member", which is the lowest Role.)
+ * first opened Warden. (Not "Member", which is the lowest Role.) `left` is there only for the Team's only Admin when
+ * they've left the Clerk Organization: they're kept until another Admin is made, so the Team keeps one (threat A8).
  */
 export const TeamMember = z.object({
   userId: z.string().min(1),
   role: Role,
   joinedAt: z.iso.datetime(),
+  left: z.literal(true).optional(),
 });
 export type TeamMember = z.infer<typeof TeamMember>;
 
@@ -64,6 +69,102 @@ export type MembersBody = z.infer<typeof MembersBody>;
 /** `PUT /api/team/members/:userId/role`'s body: the Role to give. The answer is the person's `TeamMember`. */
 export const RoleChangeBody = z.object({ role: Role });
 export type RoleChangeBody = z.infer<typeof RoleChangeBody>;
+
+/**
+ * `POST /api/team/invitations`' body: who to invite, by email, and the Role they join with. The Team is always the
+ * signed-in Admin's; a body naming another is never read.
+ */
+export const InviteBody = z.object({ emailAddress: z.email(), role: Role });
+export type InviteBody = z.infer<typeof InviteBody>;
+
+/** `POST /api/team/invitations`' answer: the invitation Clerk sent, by its Clerk id. */
+export const InvitationBody = z.object({
+  id: z.string().min(1),
+  emailAddress: z.string().min(1),
+  role: Role,
+});
+export type InvitationBody = z.infer<typeof InvitationBody>;
+
+/**
+ * One invitation not accepted yet, as `GET /api/team/invitations` lists it: the invitation, and when Clerk made it.
+ * Its Role is the one it carries, or Member for one sent outside Warden (the Role its first visit gives).
+ */
+export const PendingInvitation = InvitationBody.extend({ invitedAt: z.iso.datetime() });
+export type PendingInvitation = z.infer<typeof PendingInvitation>;
+
+/** `GET /api/team/invitations`: the signed-in Admin's Team's pending invitations, read from Clerk. */
+export const InvitationsBody = z.object({ invitations: z.array(PendingInvitation) });
+export type InvitationsBody = z.infer<typeof InvitationsBody>;
+
+/**
+ * What a members route's 409 is about, so the dashboard tells its causes apart without matching words: the Team's
+ * Admin hasn't opened Warden yet, the change would leave no Admin, the address is already invited or in the Team, the
+ * person already linked another laptop user name, or the pseudonym is linked to someone else in the Team.
+ */
+export const ConflictCode = z.enum([
+  "team_not_opened",
+  "last_admin",
+  "already_invited",
+  "already_linked",
+  "pseudonym_taken",
+]);
+export type ConflictCode = z.infer<typeof ConflictCode>;
+
+/** A members route's 409 body: the words to show, and the code to tell the cause by. */
+export const ConflictBody = z.object({ error: z.string(), code: ConflictCode });
+export type ConflictBody = z.infer<typeof ConflictBody>;
+
+/**
+ * The invitation route's 403 for someone Clerk's membership list no longer holds (they've left the Organization), so
+ * the dashboard tells it from the 403 for a Role too low without matching words.
+ */
+export const NoTeamBody = z.object({ error: z.string(), code: z.literal("no_team") });
+export type NoTeamBody = z.infer<typeof NoTeamBody>;
+
+/**
+ * `PUT /api/me/pseudonym`'s body (People spec #561, story 5): the laptop user name the hook sends as
+ * `X-Warden-Developer`. Kept as it is: the server reads it as the hook reads its header, so the same name gives the
+ * same pseudonym. It's never stored.
+ */
+export const PseudonymClaimBody = z.object({ userName: z.string() });
+export type PseudonymClaimBody = z.infer<typeof PseudonymClaimBody>;
+
+/** A person's link to their pseudonym in their Team (docs/data.md, "The pseudonym"), and when it was made. */
+export const PseudonymLinkBody = z.object({
+  pseudonym: z.string().regex(/^[0-9a-f]{64}$/),
+  linkedAt: z.iso.datetime(),
+});
+export type PseudonymLinkBody = z.infer<typeof PseudonymLinkBody>;
+
+/**
+ * One person in the Team who has a link, and when they made it, as `GET /api/team/pseudonym-links` lists them. Never
+ * the pseudonym: People names people, and a pseudonym beside a name would undo it for whoever reads People.
+ */
+export const LinkedPerson = z.strictObject({
+  userId: z.string().min(1),
+  linkedAt: z.iso.datetime(),
+});
+export type LinkedPerson = z.infer<typeof LinkedPerson>;
+
+/** `GET /api/team/pseudonym-links` (People spec #561, story 9): who in the signed-in Admin's Team has a link. */
+export const PseudonymLinksBody = z.strictObject({ links: z.array(LinkedPerson) });
+export type PseudonymLinksBody = z.infer<typeof PseudonymLinksBody>;
+
+/** `GET /api/me/pseudonym`: the signed-in person's own link in their Team, or null with none. */
+export const PseudonymLinkStatusBody = z.object({ link: PseudonymLinkBody.nullable() });
+export type PseudonymLinkStatusBody = z.infer<typeof PseudonymLinkStatusBody>;
+
+/**
+ * `GET /api/me/first-day` and `PUT /api/me/first-day`'s answer (People spec #561, stories 6 and 7): whether the
+ * signed-in person has hidden the Me page's first-day section, and their Team's Privacy tier, which it explains. No
+ * other hook setting.
+ */
+export const FirstDayBody = z.object({ dismissed: z.boolean(), privacyTier: PrivacyTier });
+export type FirstDayBody = z.infer<typeof FirstDayBody>;
+
+/** `PUT /api/me/first-day`'s body: hide the first-day section (true) or bring it back (false). */
+export const FirstDayChangeBody = z.object({ dismissed: z.boolean() });
+export type FirstDayChangeBody = z.infer<typeof FirstDayChangeBody>;
 
 export * from "./decisions.ts";
 export * from "./findings-view.ts";

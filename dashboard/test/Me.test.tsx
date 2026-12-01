@@ -1,0 +1,905 @@
+// The Me page (People spec #561, stories 5 to 8): the first-day section with what Warden collects, the link step and
+// where to go next, hidden and brought back; and Your sessions, each Finding on them opening the detail card. Each case
+// renders MePage alone with spy props, as People's do; where a first visit lands is AppShell.test.tsx's, and the card
+// itself in the panel is DetailCard.test.tsx's.
+import { act, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import type { Finding, MeSession, MeSessionsBody, Role, SessionOutcome } from "@warden/contracts";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { dayAndTimeWords, dayWords } from "../src/date-words.ts";
+import { FINDING_GONE } from "../src/decisions.ts";
+import { MePage } from "../src/Me.tsx";
+import type { PanelContext } from "../src/panel.ts";
+import { callsTo, deferred, fetchMock, json, serve, type Routes } from "./fake-api.ts";
+import { finding } from "./findings-fixture.ts";
+
+beforeEach(() => {
+  fetchMock.mockReset();
+  vi.stubGlobal("fetch", fetchMock);
+});
+afterEach(() => vi.unstubAllGlobals());
+
+const PSEUDONYM = "ab12cd34".repeat(8);
+const LINK = { pseudonym: PSEUDONYM, linkedAt: "2026-11-30T09:00:00.000Z" };
+const NO_TEAM = { error: "Choose a Team first", code: "no_team" };
+
+/** /api/me's answer for user_1 in `team`: what the Team check before each read and write asks. */
+const meIn = (role: Role, team = "org_a") =>
+  json(200, { userId: "user_1", team, role, level: "quick", firstVisit: false });
+
+/** GET /api/me/sessions with no link: nothing of the person's to list. */
+const NOT_LINKED: MeSessionsBody = { linked: false, sessions: [], more: false, findings: [] };
+
+/**
+ * Renders MePage alone as `role` in org_a, with /api/me (in org_a), the first day (shown, at the Details tier), no
+ * link and so no sessions answered unless `routes` says otherwise.
+ */
+function renderMe(role: Role = "member", routes: Routes = {}) {
+  serve({
+    me: () => meIn(role),
+    firstDay: () => json(200, { dismissed: false, privacyTier: "details" }),
+    pseudonymLink: () => json(200, { link: null }),
+    mySessions: () => json(200, NOT_LINKED),
+    ...routes,
+  });
+  const props = {
+    getToken: vi.fn(async () => "session-token" as string | null),
+    me: { userId: "user_1", team: "org_a", role, level: "quick" as const },
+    onSessionEnded: vi.fn(),
+    refreshMe: vi.fn(),
+    panel: { setContext: vi.fn(), open: vi.fn(), uncover: vi.fn() },
+  };
+  const { unmount } = render(<MePage {...props} />);
+  return { ...props, unmount };
+}
+
+const firstDay = () => screen.findByRole("region", { name: "Your first day" });
+const userNameField = () => screen.getByRole("textbox", { name: "Your laptop user name" });
+const linkButton = () => screen.getByRole("button", { name: "Link" });
+
+/** As renderMe, then types "ada" into the link step's field and presses Link. */
+async function linkAda(routes: Routes, role: Role = "member") {
+  const props = renderMe(role, routes);
+  await firstDay();
+  await userEvent.type(
+    await screen.findByRole("textbox", { name: "Your laptop user name" }),
+    "ada",
+  );
+  await userEvent.click(linkButton());
+  return props;
+}
+
+describe("MePage", () => {
+  it("says it's loading, then shows Me, the first day and what Warden collects, at the Team's tier in Setup's words", async () => {
+    renderMe();
+
+    expect(screen.getByRole("heading", { level: 1, name: "Me" })).toBeInTheDocument();
+    expect(screen.getByText("Loading your page…")).toBeInTheDocument();
+    const section = within(await firstDay());
+
+    expect(section.getByRole("heading", { level: 2, name: "Your first day" })).toBeInTheDocument();
+    const collects = section.getByRole("heading", {
+      level: 3,
+      name: "What Warden collects about you",
+    });
+    expect(collects).toBeInTheDocument();
+    const lines = within(section.getByRole("list", { name: "What Warden collects about you" }))
+      .getAllByRole("listitem")
+      .map((item) => item.textContent);
+    expect(lines).toEqual([
+      "When the agent hook is on, it sends what your coding agent does, at your Team's Privacy tier: Details: adds commands, file paths and URLs",
+      "Warden redacts what arrives, whatever the tier.",
+      "Your laptop user name is never stored. Warden keeps a pseudonym made from it, and other people in your Team see only the pseudonym.",
+      "A flag on a session means your agent's setup didn't cover something, not that you did wrong.",
+    ]);
+    expect(screen.queryByText("Loading your page…")).not.toBeInTheDocument();
+    expect(callsTo("/api/me/first-day")).toHaveLength(1);
+  });
+
+  it.each<[Role, string[][]]>([
+    [
+      "member",
+      [
+        ["Findings: what's open in your Team's code", "/findings"],
+        ["Overview: where your Team is on the journey", "/overview"],
+      ],
+    ],
+    [
+      "lead",
+      [
+        ["Findings: what's open in your Team's code", "/findings"],
+        ["Overview: where your Team is on the journey", "/overview"],
+      ],
+    ],
+    [
+      "admin",
+      [
+        ["Findings: what's open in your Team's code", "/findings"],
+        ["Overview: where your Team is on the journey", "/overview"],
+        ["Setup: connect GitHub and turn on the agent hook", "/setup"],
+      ],
+    ],
+  ])("shows a %s where to go next, Setup to an Admin only", async (role, links) => {
+    renderMe(role);
+    await firstDay();
+
+    const next = within(screen.getByRole("list", { name: "Where to go next" }));
+    expect(next.getAllByRole("link").map((a) => [a.textContent, a.getAttribute("href")])).toEqual(
+      links,
+    );
+  });
+
+  it.each<[string, Routes["firstDay"], string]>([
+    ["not answering, with Retry", () => json(500, {}), "Warden's server isn't answering"],
+    [
+      "too many attempts",
+      () => json(429, {}, { "Retry-After": "30" }),
+      "Too many sign-in attempts. Try again in 30 seconds.",
+    ],
+    ["no Team", () => json(403, NO_TEAM), "Choose a Team first, from the switcher above."],
+    [
+      "the Team not opened",
+      () => json(409, { error: "x", code: "team_not_opened" }),
+      "Your Team's Admin must open Warden first. Try again once they have.",
+    ],
+  ])("says a refused first-day read as People does: %s", async (_, answer, words) => {
+    renderMe("member", { firstDay: answer });
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(words);
+    expect(screen.queryByRole("region", { name: "Your first day" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Loading your page…")).not.toBeInTheDocument();
+  });
+
+  it("asks the first day again on Retry", async () => {
+    const answers = [json(500, {}), json(200, { dismissed: false, privacyTier: "metadata" })];
+    renderMe("member", { firstDay: () => answers.shift() ?? json(500, {}) });
+    await userEvent.click(await screen.findByRole("button", { name: "Retry" }));
+
+    expect(await firstDay()).toHaveTextContent("Metadata: tool names and outcomes");
+  });
+});
+
+describe("the link step", () => {
+  it("shows the field with its hint and Link, until the person links", async () => {
+    renderMe();
+    await firstDay();
+
+    expect(screen.getByRole("heading", { level: 3, name: "Link your laptop" })).toBeInTheDocument();
+    expect(
+      await screen.findByRole("textbox", { name: "Your laptop user name" }),
+    ).toHaveAccessibleDescription("What echo $USER prints on the laptop you code on.");
+    expect(linkButton()).toBeInTheDocument();
+  });
+
+  it("links the user name as typed, then says when and the pseudonym's first 8 hex digits, with no field", async () => {
+    await linkAda({ claimPseudonym: () => json(201, LINK) });
+
+    expect(
+      await screen.findByText(
+        (_, el) =>
+          el?.tagName === "P" &&
+          el.textContent ===
+            `Linked on ${dayWords(LINK.linkedAt)}. Your sessions show under the pseudonym ab12cd34.`,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByText("ab12cd34").tagName).toBe("CODE");
+    expect(
+      screen.queryByRole("textbox", { name: "Your laptop user name" }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Link" })).not.toBeInTheDocument();
+    const [init] = callsTo("/api/me/pseudonym")
+      .filter(([, i]) => i?.method === "PUT")
+      .map(([, i]) => i);
+    expect(JSON.parse(String(init?.body))).toEqual({ userName: "ada" });
+    // The user name is never shown back.
+    expect(screen.queryByText(/ada/)).not.toBeInTheDocument();
+  });
+
+  it("shows a link the server already holds, with no field", async () => {
+    renderMe("member", { pseudonymLink: () => json(200, { link: LINK }) });
+
+    expect(
+      await screen.findByText(/^Linked on .*\. Your sessions show under the pseudonym/),
+    ).toHaveTextContent("ab12cd34");
+    expect(
+      screen.queryByRole("textbox", { name: "Your laptop user name" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it.each<[string, () => Response, string]>([
+    [
+      "409 already_linked",
+      () => json(409, { error: "You've already linked another user name", code: "already_linked" }),
+      "You've already linked another user name.",
+    ],
+    [
+      "409 pseudonym_taken",
+      () =>
+        json(409, {
+          error: "Someone else in your Team has linked that user name",
+          code: "pseudonym_taken",
+        }),
+      "Someone else in your Team has linked that user name.",
+    ],
+    [
+      "400",
+      () => json(400, { error: "Send JSON with your laptop's user name as userName" }),
+      "Enter the user name echo $USER prints.",
+    ],
+    ["503", () => json(503, { error: "Linking isn't set up here" }), "Linking isn't set up here."],
+    ["not answering", () => json(500, {}), "Warden's server isn't answering. Try again."],
+    [
+      "too many attempts",
+      () => json(429, {}, { "Retry-After": "120" }),
+      "Too many sign-in attempts. Try again in 2 minutes.",
+    ],
+    [
+      "the Team not opened",
+      () => json(409, { error: "x", code: "team_not_opened" }),
+      "Your Team's Admin must open Warden first. Try again once they have.",
+    ],
+  ])("on a %s, says why under the field and keeps what was typed", async (_, answer, words) => {
+    await linkAda({ claimPseudonym: answer });
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(words);
+    expect(userNameField()).toHaveValue("ada");
+    expect(linkButton()).not.toHaveAttribute("aria-busy");
+  });
+
+  it("is busy while it sends, and a second press sends nothing", async () => {
+    const late = deferred<Response>();
+    await linkAda({ claimPseudonym: () => late.promise });
+
+    expect(linkButton()).toHaveAttribute("aria-busy", "true");
+    expect(linkButton()).toHaveAttribute("aria-disabled", "true");
+    await userEvent.click(linkButton());
+    late.resolve(json(201, LINK));
+
+    expect(await screen.findByText(/^Linked on/)).toBeInTheDocument();
+    expect(callsTo("/api/me/pseudonym").filter(([, i]) => i?.method === "PUT")).toHaveLength(1);
+  });
+
+  it("on a 403, says to choose a Team and asks /api/me again", async () => {
+    const props = await linkAda({ claimPseudonym: () => json(403, NO_TEAM) });
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Choose a Team first, from the switcher above.",
+    );
+    expect(props.refreshMe).toHaveBeenCalled();
+  });
+
+  it("once /api/me names another Team, sends no link and says the server isn't answering", async () => {
+    let team = "org_a";
+    renderMe("member", {
+      me: () => meIn("member", team),
+      claimPseudonym: () => json(201, LINK),
+    });
+    await firstDay();
+    await userEvent.type(
+      await screen.findByRole("textbox", { name: "Your laptop user name" }),
+      "ada",
+    );
+    team = "org_left";
+    await userEvent.click(linkButton());
+
+    expect(await screen.findByRole("alert", {}, { timeout: 3000 })).toHaveTextContent(
+      "Warden's server isn't answering. Try again.",
+    );
+    expect(callsTo("/api/me/pseudonym").filter(([, i]) => i?.method === "PUT")).toHaveLength(0);
+    expect(userNameField()).toHaveValue("ada");
+  });
+});
+
+describe("hiding the first day", () => {
+  it("Hide this gives way to Show your first day again, with focus on it; that brings the section back, with focus on its heading", async () => {
+    renderMe("member", {
+      setFirstDay: (body) =>
+        json(200, {
+          dismissed: (body as { dismissed: boolean }).dismissed,
+          privacyTier: "details",
+        }),
+    });
+    await firstDay();
+    await userEvent.click(screen.getByRole("button", { name: "Hide this" }));
+
+    const show = await screen.findByRole("button", { name: "Show your first day again" });
+    expect(show).toHaveFocus();
+    expect(screen.queryByRole("region", { name: "Your first day" })).not.toBeInTheDocument();
+    expect(JSON.parse(String(callsTo("/api/me/first-day").at(-1)?.[1]?.body))).toEqual({
+      dismissed: true,
+    });
+
+    await userEvent.click(show);
+    expect(await screen.findByRole("heading", { level: 2, name: "Your first day" })).toHaveFocus();
+    expect(
+      screen.queryByRole("button", { name: "Show your first day again" }),
+    ).not.toBeInTheDocument();
+    expect(JSON.parse(String(callsTo("/api/me/first-day").at(-1)?.[1]?.body))).toEqual({
+      dismissed: false,
+    });
+  });
+
+  it("shows only Show your first day again when the server says it's hidden", async () => {
+    renderMe("member", { firstDay: () => json(200, { dismissed: true, privacyTier: "details" }) });
+
+    expect(
+      await screen.findByRole("button", { name: "Show your first day again" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Your first day" })).not.toBeInTheDocument();
+  });
+
+  it("a hide the server refuses (500) leaves the section showing, and says Warden couldn't save it", async () => {
+    renderMe("member", { setFirstDay: () => json(500, { error: "boom" }) });
+    await firstDay();
+    await userEvent.click(screen.getByRole("button", { name: "Hide this" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Warden couldn't save that. Try again.",
+    );
+    expect(screen.getByRole("region", { name: "Your first day" })).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Show your first day again" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("is busy while a hide sends, and a second press sends nothing", async () => {
+    const late = deferred<Response>();
+    renderMe("member", { setFirstDay: () => late.promise });
+    await firstDay();
+    const hide = screen.getByRole("button", { name: "Hide this" });
+    await userEvent.click(hide);
+
+    expect(hide).toHaveAttribute("aria-busy", "true");
+    await userEvent.click(hide);
+    late.resolve(json(200, { dismissed: true, privacyTier: "details" }));
+
+    expect(
+      await screen.findByRole("button", { name: "Show your first day again" }),
+    ).toBeInTheDocument();
+    expect(callsTo("/api/me/first-day").filter(([, i]) => i?.method === "PUT")).toHaveLength(1);
+  });
+
+  it.each([
+    ["Hide this", false],
+    ["Show your first day again", true],
+  ])("on a 403 from %s, asks /api/me again", async (button, dismissed) => {
+    const props = renderMe("member", {
+      firstDay: () => json(200, { dismissed, privacyTier: "details" }),
+      setFirstDay: () => json(403, NO_TEAM),
+    });
+    await userEvent.click(await screen.findByRole("button", { name: button }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Choose a Team first, from the switcher above.",
+    );
+    expect(props.refreshMe).toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: button })).toBeInTheDocument();
+  });
+
+  it("once /api/me names another Team, sends no hide and says Warden couldn't save it", async () => {
+    let team = "org_a";
+    renderMe("member", {
+      me: () => meIn("member", team),
+      setFirstDay: () => json(200, { dismissed: true, privacyTier: "details" }),
+    });
+    await firstDay();
+    // Your sessions checks the Team too, once the page's read has answered: let it settle in org_a first, or on a slow
+    // runner its check sees org_left, gives up first and its own alert is the one found below.
+    await within(await yourSessions()).findByText(
+      "Link your laptop in Your first day to see your sessions here.",
+    );
+    team = "org_left";
+    await userEvent.click(screen.getByRole("button", { name: "Hide this" }));
+
+    expect(await screen.findByRole("alert", {}, { timeout: 3000 })).toHaveTextContent(
+      "Warden couldn't save that. Try again.",
+    );
+    expect(callsTo("/api/me/first-day").filter(([, i]) => i?.method === "PUT")).toHaveLength(0);
+    expect(screen.getByRole("region", { name: "Your first day" })).toBeInTheDocument();
+  });
+});
+
+describe("a Team switch while the page reads", () => {
+  it("never shows a first day answered for the Team just left: nothing is read until /api/me names the page's Team", async () => {
+    renderMe("member", {
+      me: () => meIn("member", "org_left"),
+      firstDay: () => json(200, { dismissed: false, privacyTier: "content" }),
+    });
+
+    expect(await screen.findByRole("alert", {}, { timeout: 3000 })).toHaveTextContent(
+      "Warden's server isn't answering",
+    );
+    expect(callsTo("/api/me/first-day")).toHaveLength(0);
+    expect(callsTo("/api/me/pseudonym")).toHaveLength(0);
+    expect(screen.queryByText(/Content: adds tool output/)).not.toBeInTheDocument();
+  });
+});
+
+/**
+ * As renderMe as a Member, with /api/me answering whichever Team `at.team` names; the function it returns moves the
+ * page to another Team.
+ */
+function renderSwitchable(routes: Routes) {
+  const at = { team: "org_a" };
+  serve({
+    me: () => meIn("member", at.team),
+    firstDay: () => json(200, { dismissed: false, privacyTier: "details" }),
+    pseudonymLink: () => json(200, { link: null }),
+    mySessions: () => json(200, NOT_LINKED),
+    ...routes,
+  });
+  const props = {
+    getToken: vi.fn(async () => "session-token" as string | null),
+    me: { userId: "user_1", team: "org_a", role: "member" as const, level: "quick" as const },
+    onSessionEnded: vi.fn(),
+    refreshMe: vi.fn(),
+    panel: { setContext: vi.fn(), open: vi.fn(), uncover: vi.fn() },
+  };
+  const { rerender } = render(<MePage {...props} />);
+  return (team: string) => {
+    at.team = team;
+    rerender(<MePage {...props} me={{ ...props.me, team }} />);
+  };
+}
+
+describe("a Team switch after a hide", () => {
+  it("drops the old Team's refusal line under the new Team's Hide this", async () => {
+    const switchTo = renderSwitchable({ setFirstDay: () => json(500, { error: "boom" }) });
+    await firstDay();
+    await userEvent.click(screen.getByRole("button", { name: "Hide this" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Warden couldn't save that. Try again.",
+    );
+
+    switchTo("org_b");
+
+    await firstDay();
+    expect(screen.queryByText("Warden couldn't save that. Try again.")).not.toBeInTheDocument();
+  });
+
+  it("an old Team's hide still sending neither shows the new Team's Hide this busy nor stops it sending", async () => {
+    const late = deferred<Response>();
+    const answers = [
+      () => late.promise,
+      () => json(200, { dismissed: true, privacyTier: "details" }),
+    ];
+    const switchTo = renderSwitchable({ setFirstDay: () => answers.shift()!() });
+    await firstDay();
+    await userEvent.click(screen.getByRole("button", { name: "Hide this" }));
+    await vi.waitFor(() =>
+      expect(callsTo("/api/me/first-day").filter(([, i]) => i?.method === "PUT")).toHaveLength(1),
+    );
+
+    switchTo("org_b");
+    await firstDay();
+    const hide = screen.getByRole("button", { name: "Hide this" });
+    expect(hide).not.toHaveAttribute("aria-busy");
+    await userEvent.click(hide);
+
+    expect(
+      await screen.findByRole("button", { name: "Show your first day again" }),
+    ).toBeInTheDocument();
+    expect(callsTo("/api/me/first-day").filter(([, i]) => i?.method === "PUT")).toHaveLength(2);
+    late.resolve(json(500, {}));
+  });
+});
+
+// Story 8: Your sessions, under the first day.
+
+const SESSION = "5e550000-0000-4000-8000-000000000001";
+const OTHER_SESSION = "5e550000-0000-4000-8000-000000000002";
+const STARTED = "2026-11-30T09:00:00.000Z";
+const ENDED = "2026-11-30T09:42:00.000Z";
+const JUDGED = "2026-11-30T09:43:00.000Z";
+/** A start the day before: a second session, told apart from the first by when it started. */
+const EARLIER = "2026-11-29T15:00:00.000Z";
+
+/** One of the person's sessions, ended and judged as flagged unless `fields` says otherwise. */
+const mySession = (session_id: string, fields: Partial<MeSession> = {}): MeSession => ({
+  session_id,
+  started_at: STARTED,
+  ended_at: ENDED,
+  judged_at: JUDGED,
+  outcome: "flagged",
+  ...fields,
+});
+
+/** A valid Open Guard Finding on the Agent session `session`. */
+const onSession = (id: string, session: string, fields: Partial<Finding> = {}): Finding =>
+  finding(id, {
+    asset: { kind: "agent_session", ref: session },
+    location: { kind: "session" },
+    rule_id: "guard/agent-sends-secrets",
+    title: "The agent sent a secret to a pastebin",
+    evidence: {
+      summary: "The agent read .env and posted its key",
+      session: {
+        events: [{ seq: 1, at: STARTED, name: "PostToolUse", text: "cat .env" }],
+        events_read: 2,
+        events_hash: `sha256:${"0".repeat(64)}`,
+      },
+    },
+    ...fields,
+  });
+
+const FINDING_ID = "f1d00000-0000-4000-8000-000000000001";
+const OTHER_FINDING_ID = "f2d00000-0000-4000-8000-000000000002";
+
+const linkedWith = (
+  sessions: MeSession[],
+  findings: Finding[] = [],
+  more = false,
+): MeSessionsBody => ({ linked: true, sessions, more, findings });
+
+const yourSessions = () => screen.findByRole("region", { name: "Your sessions" });
+/** Each listed session's record, as its term and value pairs. */
+const sessionRows = (item: HTMLElement) =>
+  Object.fromEntries(
+    within(item)
+      .getAllByRole("term")
+      .map((term) => [term.textContent, term.nextElementSibling?.textContent]),
+  );
+const lastContext = (panel: ReturnType<typeof renderMe>["panel"]) =>
+  panel.setContext.mock.lastCall?.[0] as PanelContext | null | undefined;
+
+/** A judged session's times, as its record says them. */
+const JUDGED_TIMES = {
+  Started: dayAndTimeWords(STARTED),
+  Ended: dayAndTimeWords(ENDED),
+  Judged: dayAndTimeWords(JUDGED),
+};
+
+describe("Your sessions", () => {
+  it.each<[SessionOutcome | null, string, Partial<MeSession>, Record<string, string>]>([
+    ["flagged", "Not covered", {}, JUDGED_TIMES],
+    ["needs_human_review", "Needs human review", {}, JUDGED_TIMES],
+    ["clean", "Nothing flagged", {}, JUDGED_TIMES],
+    [
+      null,
+      "Not judged yet",
+      { ended_at: null, judged_at: null },
+      { Started: dayAndTimeWords(STARTED), Ended: "Not ended", Judged: "Not judged" },
+    ],
+  ])(
+    "lists a session judged %s as %s, with its started, ended and judged times",
+    async (outcome, words, fields, times) => {
+      renderMe("member", {
+        mySessions: () => json(200, linkedWith([mySession(SESSION, { ...fields, outcome })])),
+      });
+      const section = within(await yourSessions());
+
+      expect(section.getByRole("heading", { level: 2, name: "Your sessions" })).toBeInTheDocument();
+      const list = await section.findByRole("list", { name: "Your sessions" });
+      const [item] = within(list).getAllByRole("listitem");
+      expect(sessionRows(item!)).toEqual({ ...times, Outcome: words });
+      // Each time a <time> with its instant; a time not yet reached is words alone.
+      const stamped = Object.entries(times).filter(([, said]) => !said.startsWith("Not "));
+      expect(
+        within(item!)
+          .queryAllByText((_, el) => el?.tagName === "TIME")
+          .map((el) => el.getAttribute("datetime")),
+      ).toEqual(
+        stamped.map(([term]) => ({ Started: STARTED, Ended: ENDED, Judged: JUDGED })[term]),
+      );
+    },
+  );
+
+  it("lists sessions in the answer's order, newest first", async () => {
+    const later = "2026-11-30T11:00:00.000Z";
+    renderMe("member", {
+      mySessions: () =>
+        json(
+          200,
+          linkedWith([
+            mySession(OTHER_SESSION, { started_at: later }),
+            mySession(SESSION, { outcome: "clean" }),
+          ]),
+        ),
+    });
+    const list = await within(await yourSessions()).findByRole("list", { name: "Your sessions" });
+
+    expect(
+      within(list)
+        .getAllByRole("listitem")
+        .map((item) => sessionRows(item).Started),
+    ).toEqual([dayAndTimeWords(later), dayAndTimeWords(STARTED)]);
+  });
+
+  it("says it's loading your sessions while it waits", async () => {
+    const late = deferred<Response>();
+    renderMe("member", { mySessions: () => late.promise });
+
+    const section = await yourSessions();
+    expect(within(section).getByText("Loading your sessions…")).toHaveClass("muted");
+    late.resolve(json(200, linkedWith([])));
+    expect(await within(section).findByText(/^No sessions yet/)).toBeInTheDocument();
+    expect(within(section).queryByText("Loading your sessions…")).not.toBeInTheDocument();
+  });
+
+  it.each<[string, () => Response, string]>([
+    ["not answering, with Retry", () => json(500, {}), "Warden's server isn't answering"],
+    [
+      "too many attempts",
+      () => json(429, {}, { "Retry-After": "30" }),
+      "Too many sign-in attempts. Try again in 30 seconds.",
+    ],
+    ["no Team", () => json(403, NO_TEAM), "Choose a Team first, from the switcher above."],
+    [
+      "the Team not opened",
+      () => json(409, { error: "x", code: "team_not_opened" }),
+      "Your Team's Admin must open Warden first. Try again once they have.",
+    ],
+  ])("says a refused read as the page's own read does: %s", async (_, answer, words) => {
+    renderMe("member", { mySessions: answer });
+    const section = within(await yourSessions());
+
+    expect(await section.findByRole("alert")).toHaveTextContent(words);
+    expect(section.queryByText("Loading your sessions…")).not.toBeInTheDocument();
+    expect(section.queryByRole("list", { name: "Your sessions" })).not.toBeInTheDocument();
+    // The first day still shows above it.
+    expect(screen.getByRole("region", { name: "Your first day" })).toBeInTheDocument();
+  });
+
+  it("asks again on Retry", async () => {
+    const answers = [json(500, {}), json(200, linkedWith([mySession(SESSION)]))];
+    renderMe("member", { mySessions: () => answers.shift() ?? json(500, {}) });
+    const section = within(await yourSessions());
+    await userEvent.click(await section.findByRole("button", { name: "Retry" }));
+
+    expect(await section.findByText("Not covered")).toBeInTheDocument();
+    expect(callsTo("/api/me/sessions")).toHaveLength(2);
+  });
+
+  it("not linked, says where to link; linking in the link step lists the sessions, with no reload", async () => {
+    const answers = [json(200, NOT_LINKED), json(200, linkedWith([mySession(SESSION)]))];
+    renderMe("member", {
+      mySessions: () => answers.shift() ?? json(500, {}),
+      claimPseudonym: () => json(201, LINK),
+    });
+    const section = within(await yourSessions());
+
+    expect(
+      await section.findByText("Link your laptop in Your first day to see your sessions here."),
+    ).toBeInTheDocument();
+    await userEvent.type(userNameField(), "ada");
+    await userEvent.click(linkButton());
+
+    // A new link is a new list: the section is asked again, so it is found again.
+    const relisted = within(await yourSessions());
+    expect(await relisted.findByText("Not covered")).toBeInTheDocument();
+    expect(
+      relisted.queryByText("Link your laptop in Your first day to see your sessions here."),
+    ).not.toBeInTheDocument();
+    expect(callsTo("/api/me/sessions")).toHaveLength(2);
+  });
+
+  it("not linked with the first day hidden, points to Show your first day again, until it's shown", async () => {
+    renderMe("member", {
+      firstDay: () => json(200, { dismissed: true, privacyTier: "details" }),
+      setFirstDay: () => json(200, { dismissed: false, privacyTier: "details" }),
+    });
+    const section = within(await yourSessions());
+
+    expect(
+      await section.findByText(
+        "Show your first day again, then link your laptop there to see your sessions here.",
+      ),
+    ).toBeInTheDocument();
+    expect(section.queryByText(/^Link your laptop in Your first day/)).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Show your first day again" }));
+    await firstDay();
+
+    expect(
+      section.getByText("Link your laptop in Your first day to see your sessions here."),
+    ).toBeInTheDocument();
+    expect(section.queryByText(/^Show your first day again, then/)).not.toBeInTheDocument();
+  });
+
+  it("linked with none, says they show once the hook sends one", async () => {
+    renderMe("member", {
+      pseudonymLink: () => json(200, { link: LINK }),
+      mySessions: () => json(200, linkedWith([])),
+    });
+
+    expect(
+      await within(await yourSessions()).findByText(
+        "No sessions yet. They show here once the agent hook sends one from your laptop.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("with more than it lists, says it shows the newest 50, under the list", async () => {
+    renderMe("member", { mySessions: () => json(200, linkedWith([mySession(SESSION)], [], true)) });
+    const section = await yourSessions();
+    const line = await within(section).findByText("Your 50 newest sessions.");
+
+    expect(line).toHaveClass("muted");
+    const list = within(section).getByRole("list", { name: "Your sessions" });
+    expect(list.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("says nothing of more when the answer has no more", async () => {
+    renderMe("member", { mySessions: () => json(200, linkedWith([mySession(SESSION)])) });
+    await within(await yourSessions()).findByText("Not covered");
+
+    expect(screen.queryByText("Your 50 newest sessions.")).not.toBeInTheDocument();
+  });
+
+  it("is shown with the first day hidden, under Show your first day again", async () => {
+    renderMe("member", {
+      firstDay: () => json(200, { dismissed: true, privacyTier: "details" }),
+      mySessions: () => json(200, linkedWith([mySession(SESSION)])),
+    });
+    const section = await yourSessions();
+    const show = screen.getByRole("button", { name: "Show your first day again" });
+
+    expect(show.compareDocumentPosition(section) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+});
+
+describe("Your sessions across a Team switch", () => {
+  it("never shows sessions answered for the Team just left, though that answer arrives after the switch", async () => {
+    const heldBack = deferred<Response>();
+    const answers = [
+      () => heldBack.promise,
+      () => json(200, linkedWith([mySession(OTHER_SESSION, { outcome: "clean" })])),
+    ];
+    const switchTo = renderSwitchable({
+      pseudonymLink: () => json(200, { link: LINK }),
+      mySessions: () => answers.shift()!(),
+    });
+    await vi.waitFor(() => expect(callsTo("/api/me/sessions")).toHaveLength(1));
+
+    switchTo("org_b");
+    expect(await within(await yourSessions()).findByText("Nothing flagged")).toBeInTheDocument();
+    heldBack.resolve(json(200, linkedWith([mySession(SESSION)], [onSession(FINDING_ID, SESSION)])));
+
+    await act(() => Promise.resolve());
+    expect(screen.queryByText("Not covered")).not.toBeInTheDocument();
+    expect(screen.queryByText("The agent sent a secret to a pastebin")).not.toBeInTheDocument();
+    expect(screen.getByText("Nothing flagged")).toBeInTheDocument();
+  });
+});
+
+describe("a Finding on your sessions", () => {
+  const findingButton = (title: string) => screen.getByRole("button", { name: new RegExp(title) });
+
+  /** Two sessions, one Finding on each; `findings` answers each ask in turn, the last one again. */
+  function renderWithFindings(...answers: Finding[][]) {
+    let asked = 0;
+    return renderMe("member", {
+      pseudonymLink: () => json(200, { link: LINK }),
+      mySessions: () =>
+        json(
+          200,
+          linkedWith(
+            [
+              mySession(SESSION),
+              mySession(OTHER_SESSION, { outcome: "needs_human_review", started_at: EARLIER }),
+            ],
+            answers[Math.min(asked++, answers.length - 1)],
+          ),
+        ),
+    });
+  }
+  const twoFindings = [
+    onSession(FINDING_ID, SESSION),
+    onSession(OTHER_FINDING_ID, OTHER_SESSION, {
+      title: "The agent ran a command nobody reviewed",
+      severity: "medium",
+    }),
+  ];
+
+  it("shows each Finding under the session its asset ref names, in a list named by that session's start, each named by its short id, Severity and title", async () => {
+    renderWithFindings(twoFindings);
+    const section = within(await yourSessions());
+    await section.findByText("Not covered");
+    const list = section.getByRole("list", { name: "Your sessions" });
+    const items = Array.from(list.children) as HTMLElement[];
+    /** The one button in `item`'s Finding list, found by the list's name `name`. */
+    const onlyButton = (item: HTMLElement, name: string) =>
+      within(within(item).getByRole("list", { name })).getByRole("button");
+
+    const first = onlyButton(
+      items[0]!,
+      `Findings on your session started ${dayAndTimeWords(STARTED)}`,
+    );
+    expect(first).toHaveAccessibleName("f1d00000 High The agent sent a secret to a pastebin");
+    expect(within(first).getByText("f1d00000").tagName).toBe("CODE");
+    expect(within(first).getByText("High")).toHaveClass("sev-pill");
+    expect(
+      onlyButton(items[1]!, `Findings on your session started ${dayAndTimeWords(EARLIER)}`),
+    ).toHaveAccessibleName("f2d00000 Medium The agent ran a command nobody reviewed");
+  });
+
+  it("pressing one puts it in the panel's focus, as Me, and opens the panel", async () => {
+    const { panel } = renderWithFindings(twoFindings);
+    await within(await yourSessions()).findByText("Not covered");
+    expect(lastContext(panel)?.focus ?? null).toBeNull();
+
+    await userEvent.click(findingButton("The agent sent a secret"));
+
+    expect(panel.open).toHaveBeenCalledTimes(1);
+    expect(lastContext(panel)).toMatchObject({
+      view: ["Me"],
+      focus: twoFindings[0],
+      control: null,
+      candidates: [],
+      productName: null,
+    });
+    expect(findingButton("The agent sent a secret")).toHaveAttribute("aria-current", "true");
+    expect(findingButton("nobody reviewed")).not.toHaveAttribute("aria-current");
+  });
+
+  it("the card's ✕ clears the focus", async () => {
+    const { panel } = renderWithFindings(twoFindings);
+    await within(await yourSessions()).findByText("Not covered");
+    await userEvent.click(findingButton("The agent sent a secret"));
+
+    act(() => lastContext(panel)!.clearFocus());
+
+    expect(lastContext(panel)?.focus).toBeNull();
+  });
+
+  it("a decision in the card asks again, and the focus follows the Finding in the new answer", async () => {
+    const lowered = twoFindings.map((f) =>
+      f.id === FINDING_ID ? { ...f, severity: "low" as const } : f,
+    );
+    const { panel } = renderWithFindings(twoFindings, lowered);
+    await within(await yourSessions()).findByText("Not covered");
+    await userEvent.click(findingButton("The agent sent a secret"));
+
+    act(() => lastContext(panel)!.onFindingChanged());
+
+    await vi.waitFor(() => expect(callsTo("/api/me/sessions")).toHaveLength(2));
+    await vi.waitFor(() => expect(lastContext(panel)?.focus?.severity).toBe("low"));
+    expect(lastContext(panel)?.focus?.id).toBe(FINDING_ID);
+    expect(findingButton("The agent sent a secret")).toHaveAttribute("aria-current", "true");
+  });
+
+  it("a Finding gone says so above the list, uncovers the panel and asks again", async () => {
+    const { panel } = renderWithFindings(twoFindings, [twoFindings[1]!]);
+    const section = within(await yourSessions());
+    await section.findByText("Not covered");
+    await userEvent.click(findingButton("The agent sent a secret"));
+
+    act(() => lastContext(panel)!.onFindingGone());
+
+    const notice = section.getByRole("alert");
+    expect(notice).toHaveTextContent(FINDING_GONE);
+    expect(panel.uncover).toHaveBeenCalledTimes(1);
+    expect(panel.uncover.mock.lastCall?.[0]).toEqual({ current: notice });
+    const list = section.getByRole("list", { name: "Your sessions" });
+    expect(notice.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await vi.waitFor(() => expect(callsTo("/api/me/sessions")).toHaveLength(2));
+    await vi.waitFor(() => expect(lastContext(panel)?.focus).toBeNull());
+    expect(section.queryByText("The agent sent a secret to a pastebin")).not.toBeInTheDocument();
+    expect(section.getByRole("alert")).toHaveTextContent(FINDING_GONE);
+  });
+
+  it("pressing another Finding after the notice drops the notice", async () => {
+    const { panel } = renderWithFindings(twoFindings, [twoFindings[1]!]);
+    const section = within(await yourSessions());
+    await section.findByText("Not covered");
+    await userEvent.click(findingButton("The agent sent a secret"));
+    act(() => lastContext(panel)!.onFindingGone());
+    await vi.waitFor(() => expect(callsTo("/api/me/sessions")).toHaveLength(2));
+
+    await userEvent.click(findingButton("nobody reviewed"));
+
+    expect(section.queryByRole("alert")).not.toBeInTheDocument();
+    expect(lastContext(panel)?.focus?.id).toBe(OTHER_FINDING_ID);
+  });
+
+  it("takes its context with it as the page goes", async () => {
+    const { panel, unmount } = renderWithFindings(twoFindings);
+    await within(await yourSessions()).findByText("Not covered");
+    await userEvent.click(findingButton("The agent sent a secret"));
+    panel.setContext.mockClear();
+
+    unmount();
+
+    expect(panel.setContext).toHaveBeenLastCalledWith(null);
+  });
+});

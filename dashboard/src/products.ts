@@ -147,10 +147,12 @@ export async function saveProduct(
 
 /**
  * Why the Team check didn't confirm the Team: /api/me's own answer, with its 429 told apart as `too-many-sign-ins`,
- * since /api/me counts sign-ins, not changes to Products.
+ * since /api/me counts sign-ins, not changes to Products. Its 503 (`clerk-unreachable`) comes back as not answering:
+ * a change's check runs only once the shell's /api/me has opened the Team, so Clerk isn't asked then, and each
+ * caller's switch keeps the answers it has.
  */
 export type TeamCheckRefused =
-  | Exclude<MeResult, { kind: "signed-in" | "too-many-attempts" }>
+  | Exclude<MeResult, { kind: "signed-in" | "too-many-attempts" | "clerk-unreachable" }>
   | { kind: "too-many-sign-ins"; retryAfter: number | null };
 
 /**
@@ -177,6 +179,7 @@ export async function confirmTeam(
   );
   if (session.kind === "too-many-attempts")
     return { kind: "too-many-sign-ins", retryAfter: session.retryAfter };
+  if (session.kind === "clerk-unreachable") return { kind: "not-answering" };
   if (session.kind !== "signed-in") return session;
   const confirmed = token;
   return { kind: "confirmed", getToken: () => Promise.resolve(confirmed) };
@@ -202,19 +205,31 @@ export async function askInTeam<T>(
 }
 
 /**
+ * Sends `write` only once /api/me says the session is in `team`, and with the token that answer was asked with
+ * (`confirmTeam`), as `askInTeam` does for reads. While /api/me names another Team, or gives no answer, nothing is sent
+ * and the Team check's refusal comes back unchanged, so the write's own words can tell it apart.
+ */
+export async function writeInTeam<T>(
+  getToken: GetToken,
+  team: string | null,
+  write: (getToken: GetToken) => Promise<T>,
+): Promise<T | TeamCheckRefused> {
+  const inTeam = await confirmTeam(getToken, team);
+  return inTeam.kind === "confirmed" ? write(inTeam.getToken) : inTeam;
+}
+
+/**
  * Saves as `saveProduct` does, but only once /api/me says the session is in `team`, the Team the form was opened in,
- * and with the token that answer was asked with (`confirmTeam`); while it names another Team, or gives no answer,
+ * and with the token that answer was asked with (`writeInTeam`); while it names another Team, or gives no answer,
  * nothing is sent.
  */
-export async function saveProductInTeam(
+export function saveProductInTeam(
   getToken: GetToken,
   team: string | null,
   id: string | null,
   input: ProductInput,
 ): Promise<SaveResult | TeamCheckRefused> {
-  const inTeam = await confirmTeam(getToken, team);
-  if (inTeam.kind !== "confirmed") return inTeam;
-  return saveProduct(inTeam.getToken, id, input);
+  return writeInTeam(getToken, team, (confirmed) => saveProduct(confirmed, id, input));
 }
 
 /** A delete's answer: the Product is gone, or why the server refused it. */
@@ -258,17 +273,15 @@ export async function deleteProduct(getToken: GetToken, id: string): Promise<Del
 
 /**
  * Deletes as `deleteProduct` does, but only once /api/me says the session is in `team`, the Team the confirm was
- * opened in, and with the token that answer was asked with (`confirmTeam`); while it names another Team, or gives no
+ * opened in, and with the token that answer was asked with (`writeInTeam`); while it names another Team, or gives no
  * answer, nothing is sent.
  */
-export async function deleteProductInTeam(
+export function deleteProductInTeam(
   getToken: GetToken,
   team: string | null,
   id: string,
 ): Promise<DeleteResult | TeamCheckRefused> {
-  const inTeam = await confirmTeam(getToken, team);
-  if (inTeam.kind !== "confirmed") return inTeam;
-  return deleteProduct(inTeam.getToken, id);
+  return writeInTeam(getToken, team, (confirmed) => deleteProduct(confirmed, id));
 }
 
 /** The id of a Product's entry on the Products page, which a link names to open the page on it (#210). */

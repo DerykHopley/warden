@@ -621,6 +621,42 @@ are kept for the life of the Team.
 (<https://creativecommons.org/licenses/by-nd/4.0/>). The full credit, the licence and how its text was taken from the
 ISA Excel are in `NOTICE.md` in the Vouch module's `vda-isa-2027.1` folder.
 
+## People
+
+People lists everyone in the Team who has opened Warden, with their Role. Each time it's read, Warden checks the list
+against the Team's Clerk Organization.
+
+- **Someone who leaves the Clerk Organization drops off People at its next read.** Their Role is deleted, and a
+  `left` entry is added to the Team's Role history (their Role before, and their own user id, as Warden can't tell who
+  removed them in Clerk). The history is kept for the life of the Team. When Clerk refuses or doesn't answer, nobody
+  is dropped: People still shows everyone, and the error is logged. When Clerk's list doesn't hold the person reading
+  People, they have left the Organization themselves: they get no list, and nobody is dropped.
+- **The last Admin stays.** When every Admin has left the Clerk Organization, the one who joined first keeps their row,
+  shown "left the Team" beside their name, so the Team always has an Admin. Once someone else is Admin, the next read
+  drops them.
+- **To make someone else Admin** when the only Admin has left: the Clerk Organization's admin adds that person back to
+  the Organization, they sign in to Warden and give Admin to someone on People, and the Clerk admin removes them
+  again.
+- **A Role change checks Clerk's list first.** People who have left are dropped before the change is made, so the
+  last-Admin rule counts only Admins still in the Organization. An Admin who has left gets no change; when Clerk can't
+  be read, nothing changes.
+
+### Invitations
+
+- **Only an Admin invites,** from People, by email address, with the Role the person will have: Member, Lead or Admin.
+- **An invited Lead or Admin gets that Role at their first visit only while the inviter is still an Admin** in the
+  Organization. When the inviter has left or lost Admin since, the person joins as a Member.
+- **Every invitation goes to Clerk as `org:member`,** whatever its Role; the Role travels in the invitation's metadata.
+  An invited Admin becomes Clerk's `org:admin` at their first visit. When Clerk won't make them `org:admin`, the visit
+  is refused and nothing is written: they open Warden again once Clerk answers.
+- **A Team sends at most 20 invitations in any hour.** Past that, People says how long to wait.
+- **People lists the invitations not accepted yet,** and an Admin can revoke one there.
+- **Where the email's link lands, and where a new person signs up:** on the dashboard when its origin is in
+  `CLERK_AUTHORIZED_PARTIES`. Someone with no Clerk account yet signs up on Warden's sign-in page there, which offers
+  sign-up as well as sign-in, and then opens the invited Team on Me with the Role they were given. Someone who already
+  has an account signs in on the same page. Without an authorized origin, the link lands on Clerk's own sign-in page,
+  and a new person signs up on Clerk's pages. Who may sign up at all is still the Clerk instance's sign-up mode.
+
 ## Checks
 
 The fast lane (`.github/workflows/fast-lane.yml`) runs on every pull request into `main` or `spec/**`, and on push

@@ -292,7 +292,8 @@ describe("the card's Session section", () => {
 
   it("isn't asked for on a Finding that isn't an Agent session's: its card reads only what its own sections ask", async () => {
     serve({
-      me: () => json(200, { userId: ME, team: TEAM, role: "lead", level: "quick" }),
+      me: () =>
+        json(200, { userId: ME, team: TEAM, role: "lead", level: "quick", firstVisit: false }),
       fixPr: () => json(200, { fixable: false, fix_pr: null }),
       sessionRecord: () => json(200, {}),
     });
@@ -1442,7 +1443,8 @@ describe("the card's Fix PR section", () => {
   const GRANT_PATH = "/api/github/write-grant";
   /** The reads of an Open, fixable Guard Finding with no Fix PR yet, in a Team holding a write grant. */
   const fixable: Routes = {
-    me: () => json(200, { userId: ME, team: OPEN.team, role: "lead", level: "quick" }),
+    me: () =>
+      json(200, { userId: ME, team: OPEN.team, role: "lead", level: "quick", firstVisit: false }),
     fixPr: () => json(200, { fixable: true, fix_pr: null }),
     writeGrant: () =>
       json(200, {

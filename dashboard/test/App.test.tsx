@@ -78,16 +78,26 @@ describe("while Clerk loads", () => {
 });
 
 describe("App", () => {
-  it("shows Clerk's sign-in when signed out", () => {
+  // An invitation's link brings a new person back with `__clerk_status=sign_up` (#636): Clerk's sign-in-or-up flow
+  // signs them up on this page, on Warden's origin, instead of sending them to the Account Portal's sign-up.
+  it("shows Clerk's sign-in, with its sign-in-or-up flow, when signed out", () => {
     render(<App />);
     expect(screen.getByText("Clerk sign-in")).toBeInTheDocument();
+    expect(clerk.signInProps.at(-1)).toEqual({ withSignUp: true });
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("asks the server who the person is with their session token, and signs out from the header", async () => {
     signIn();
     serve({
-      me: () => json(200, { userId: "user_1", team: "org_1", role: "admin", level: "quick" }),
+      me: () =>
+        json(200, {
+          userId: "user_1",
+          team: "org_1",
+          role: "admin",
+          level: "quick",
+          firstVisit: false,
+        }),
       findings: () => json(200, { team: "org_1", findings: [] }),
     });
     render(<App />);
@@ -117,6 +127,7 @@ describe("App", () => {
 
     expect(screen.getByText("Your session has ended: sign in again")).toBeInTheDocument();
     expect(screen.getByText("Clerk sign-in")).toBeInTheDocument();
+    expect(clerk.signInProps.at(-1)).toEqual({ withSignUp: true });
   });
 
   it("forgets the ended session once a new one signs in", async () => {
@@ -127,7 +138,10 @@ describe("App", () => {
     signOut();
     rerender(<App />);
 
-    serve({ me: () => json(200, { userId: "user_again", team: null, role: null, level: null }) });
+    serve({
+      me: () =>
+        json(200, { userId: "user_again", team: null, role: null, level: null, firstVisit: false }),
+    });
     signIn("sess_2", null);
     rerender(<App />);
     expect(
@@ -156,7 +170,13 @@ describe("App", () => {
       me: () => {
         answered += 1;
         if (answered === 1) throw new TypeError("Failed to fetch");
-        return json(200, { userId: "user_1", team: "org_1", role: "member", level: "quick" });
+        return json(200, {
+          userId: "user_1",
+          team: "org_1",
+          role: "member",
+          level: "quick",
+          firstVisit: false,
+        });
       },
       findings: () => json(200, { team: "org_1", findings: [] }),
     });

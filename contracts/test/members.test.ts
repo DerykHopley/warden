@@ -1,5 +1,20 @@
 import { describe, expect, it } from "vitest";
-import { MembersBody, RoleChangeBody, TeamMember } from "../src/index.ts";
+import {
+  ConflictBody,
+  FirstDayBody,
+  FirstDayChangeBody,
+  InvitationsBody,
+  MeBody,
+  MembersBody,
+  NoTeamBody,
+  PendingInvitation,
+  PseudonymClaimBody,
+  PseudonymLinkBody,
+  PseudonymLinksBody,
+  PseudonymLinkStatusBody,
+  RoleChangeBody,
+  TeamMember,
+} from "../src/index.ts";
 import { expectRefused } from "./refused.ts";
 
 const member = { userId: "user_a", role: "lead", joinedAt: "2026-11-24T10:00:00.000Z" };
@@ -16,6 +31,15 @@ describe("MembersBody", () => {
   it("refuses a joinedAt that isn't a timestamp", () => {
     expectRefused(TeamMember, { ...member, joinedAt: "yesterday" }, "joinedAt");
   });
+
+  it("accepts the kept Admin who has left the Team, marked left", () => {
+    const kept = { ...member, role: "admin", left: true };
+    expect(TeamMember.parse(kept)).toEqual(kept);
+  });
+
+  it("refuses left as anything but true (it's left out for everyone else)", () => {
+    expectRefused(TeamMember, { ...member, left: false }, "left");
+  });
 });
 
 describe("RoleChangeBody", () => {
@@ -30,5 +54,137 @@ describe("RoleChangeBody", () => {
     ["no Role", {}],
   ])("refuses %s", (_name, body) => {
     expectRefused(RoleChangeBody, body, "role");
+  });
+});
+
+const pending = {
+  id: "orginv_1",
+  emailAddress: "karen@ivy.test",
+  role: "lead",
+  invitedAt: "2026-11-24T10:00:00.000Z",
+};
+
+describe("InvitationsBody", () => {
+  it("accepts a Team's pending invitations", () => {
+    expect(InvitationsBody.parse({ invitations: [pending] })).toEqual({ invitations: [pending] });
+  });
+
+  it("refuses an invitedAt that isn't a timestamp", () => {
+    expectRefused(PendingInvitation, { ...pending, invitedAt: "yesterday" }, "invitedAt");
+  });
+
+  it("refuses a Role outside the three", () => {
+    expectRefused(PendingInvitation, { ...pending, role: "owner" }, "role");
+  });
+});
+
+describe("ConflictBody", () => {
+  it.each([
+    "team_not_opened",
+    "last_admin",
+    "already_invited",
+    "already_linked",
+    "pseudonym_taken",
+  ])("accepts the code %s", (code) => {
+    const body = { error: "words", code };
+    expect(ConflictBody.parse(body)).toEqual(body);
+  });
+
+  it("refuses a code outside the five", () => {
+    expectRefused(ConflictBody, { error: "words", code: "conflict" }, "code");
+  });
+});
+
+describe("PseudonymClaimBody", () => {
+  it("accepts a laptop user name, kept as it is (the server reads it as the hook reads its header)", () => {
+    expect(PseudonymClaimBody.parse({ userName: " alice " })).toEqual({ userName: " alice " });
+  });
+
+  it.each([
+    ["no userName", {}],
+    ["a userName that isn't a string", { userName: 7 }],
+  ])("refuses %s", (_name, body) => {
+    expectRefused(PseudonymClaimBody, body, "userName");
+  });
+});
+
+const link = { pseudonym: "a".repeat(64), linkedAt: "2026-11-30T10:00:00.000Z" };
+
+describe("PseudonymLinkBody and PseudonymLinkStatusBody", () => {
+  it("accepts a link, and a status with a link or none", () => {
+    expect(PseudonymLinkBody.parse(link)).toEqual(link);
+    expect(PseudonymLinkStatusBody.parse({ link })).toEqual({ link });
+    expect(PseudonymLinkStatusBody.parse({ link: null })).toEqual({ link: null });
+  });
+
+  it.each([
+    ["upper-case hex", "A".repeat(64)],
+    ["too short", "a".repeat(63)],
+    ["not hex", "g".repeat(64)],
+  ])("refuses a pseudonym that's %s", (_name, pseudonym) => {
+    expectRefused(PseudonymLinkBody, { ...link, pseudonym }, "pseudonym");
+  });
+
+  it("refuses a linkedAt that isn't a timestamp", () => {
+    expectRefused(PseudonymLinkBody, { ...link, linkedAt: "yesterday" }, "linkedAt");
+  });
+});
+
+describe("PseudonymLinksBody (People spec #561, story 9)", () => {
+  it("refuses an entry that carries the pseudonym", () => {
+    const linked = { userId: "user_a", linkedAt: "2026-11-30T10:00:00.000Z" };
+    expectRefused(
+      PseudonymLinksBody,
+      { links: [{ ...linked, pseudonym: "a".repeat(64) }] },
+      "pseudonym",
+    );
+  });
+});
+
+describe("MeBody.firstVisit (People spec #561, story 6)", () => {
+  const me = { userId: "user_a", team: "org_a", role: "member", level: "quick" };
+
+  it.each([true, false])("accepts firstVisit %s", (firstVisit) => {
+    expect(MeBody.parse({ ...me, firstVisit })).toEqual({ ...me, firstVisit });
+  });
+
+  it.each([
+    ["no firstVisit", undefined],
+    ["a firstVisit that isn't a boolean", "yes"],
+  ])("refuses %s", (_name, firstVisit) => {
+    expectRefused(MeBody, { ...me, firstVisit }, "firstVisit");
+  });
+});
+
+describe("FirstDayBody and FirstDayChangeBody (People spec #561, stories 6 and 7)", () => {
+  it("accepts whether the section is dismissed, with the Team's Privacy tier", () => {
+    const body = { dismissed: false, privacyTier: "details" };
+    expect(FirstDayBody.parse(body)).toEqual(body);
+  });
+
+  it("refuses a Privacy tier outside the three", () => {
+    expectRefused(FirstDayBody, { dismissed: false, privacyTier: "everything" }, "privacyTier");
+  });
+
+  it.each([true, false])("accepts a change to dismissed %s", (dismissed) => {
+    expect(FirstDayChangeBody.parse({ dismissed })).toEqual({ dismissed });
+  });
+
+  it.each([
+    ["no dismissed", {}],
+    ["a dismissed that isn't a boolean", { dismissed: "yes" }],
+  ])("refuses a change with %s", (_name, body) => {
+    expectRefused(FirstDayChangeBody, body, "dismissed");
+  });
+});
+
+describe("NoTeamBody", () => {
+  it("accepts the no_team code", () => {
+    const body = { error: "Choose a Team first", code: "no_team" };
+    expect(NoTeamBody.parse(body)).toEqual(body);
+  });
+
+  it("refuses another code", () => {
+    expectRefused(NoTeamBody, { error: "words", code: "role_too_low" }, "code");
   });
 });

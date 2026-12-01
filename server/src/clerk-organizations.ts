@@ -1,15 +1,73 @@
-// The production Clerk seam: Clerk's Backend API sets a person's Clerk role in an Organization (ADR 0008).
+// The production Clerk seam: Clerk's Backend API sets a person's Clerk role in an Organization (ADR 0008), sends,
+// lists and revokes its invitations, holds the Role an invitation carried, and lists who is in each Organization.
 import { isClerkAPIResponseError } from "@clerk/backend/errors";
-import type { ClerkOrganizations, MembershipRoleChange } from "./members.ts";
+import type {
+  ClerkInvitationRequest,
+  ClerkOrganizations,
+  ClerkPendingInvitation,
+  MembershipRoleChange,
+} from "./members.ts";
 
-/** The one call Warden makes, as `createClerkClient(...).organizations` has it. */
-type OrganizationApi = {
+/** The calls Warden makes, as `createClerkClient(...).organizations` has them. */
+export type OrganizationApi = {
   updateOrganizationMembership(params: MembershipRoleChange): Promise<unknown>;
+  createOrganizationInvitation(params: ClerkInvitationRequest): Promise<{ id: string }>;
+  getOrganizationInvitationList(params: {
+    organizationId: string;
+    status?: "pending"[];
+    limit?: number;
+    offset?: number;
+  }): Promise<{
+    data: {
+      id: string;
+      emailAddress: string;
+      createdAt: number;
+      publicMetadata: Record<string, unknown> | null;
+    }[];
+    totalCount: number;
+  }>;
+  revokeOrganizationInvitation(params: {
+    organizationId: string;
+    invitationId: string;
+    requestingUserId: string;
+  }): Promise<unknown>;
+  getOrganizationMembershipList(params: {
+    organizationId: string;
+    userId?: string[];
+    limit?: number;
+    offset?: number;
+  }): Promise<{
+    data: {
+      publicMetadata: Record<string, unknown> | null;
+      publicUserData?: { userId: string } | null;
+    }[];
+    totalCount: number;
+  }>;
 };
+
+/** Clerk's codes for an address it won't invite again: a pending invitation to it, or a member already. */
+const ALREADY_CODES = new Set([
+  "organization_invitation_not_unique",
+  "already_a_member_in_organization",
+]);
+
+/**
+ * Clerk's codes for an invitation it won't revoke as it's no longer pending: not pending (its 404), already accepted,
+ * or already revoked (its 400s). https://clerk.com/docs/guides/development/errors/backend-api
+ */
+const NOT_PENDING_CODES = new Set([
+  "organization_invitation_not_pending",
+  "organization_invitation_already_accepted",
+  "organization_invitation_revoked_code",
+]);
+
+/** Clerk's invitation and membership lists, a page at a time: the most their `limit` takes, so a Team's whole list is
+ * few calls. */
+const PAGE_SIZE = 500;
 
 /**
  * Answers `not_a_member` when Clerk has no such membership (its 404: the person left the Organization, or it's gone),
- * and throws any other refusal.
+ * `already` when an address can't be invited again, and throws any other refusal.
  */
 export function clerkOrganizations(api: OrganizationApi): ClerkOrganizations {
   return {
@@ -22,5 +80,102 @@ export function clerkOrganizations(api: OrganizationApi): ClerkOrganizations {
         throw error;
       }
     },
+
+    invite: async (request) => {
+      try {
+        const invitation = await api.createOrganizationInvitation(request);
+        return { kind: "invited", id: invitation.id };
+      } catch (error) {
+        if (isClerkAPIResponseError(error) && error.errors.some((e) => ALREADY_CODES.has(e.code))) {
+          return { kind: "already" };
+        }
+        throw error;
+      }
+    },
+
+    // Every status counts (pending, accepted, revoked, expired): a revoked invitation was still sent. Clerk's list
+    // takes no order and its docs promise none, so every page is read and filtered by time, until `enough` are found.
+    invitationsSince: async (organizationId, since, enough) => {
+      const found: Date[] = [];
+      const pages = everyPage((page) =>
+        api.getOrganizationInvitationList({ organizationId, ...page }),
+      );
+      for await (const invitation of pages) {
+        if (invitation.createdAt < since.getTime()) continue;
+        found.push(new Date(invitation.createdAt));
+        if (found.length >= enough) break;
+      }
+      return found;
+    },
+
+    pendingInvitations: async (organizationId) => {
+      const found: ClerkPendingInvitation[] = [];
+      const pages = everyPage((page) =>
+        api.getOrganizationInvitationList({ organizationId, status: ["pending"], ...page }),
+      );
+      for await (const invitation of pages) {
+        found.push({
+          id: invitation.id,
+          emailAddress: invitation.emailAddress,
+          invitedAt: new Date(invitation.createdAt),
+          publicMetadata: invitation.publicMetadata ?? {},
+        });
+      }
+      return found;
+    },
+
+    // The call always names the session's Organization, so another Organization's invitation id is Clerk's 404 too.
+    revokeInvitation: async (organizationId, invitationId, requestingUserId) => {
+      try {
+        await api.revokeOrganizationInvitation({ organizationId, invitationId, requestingUserId });
+        return "revoked";
+      } catch (error) {
+        if (
+          isClerkAPIResponseError(error) &&
+          (error.status === 404 || error.errors.some((e) => NOT_PENDING_CODES.has(e.code)))
+        ) {
+          return "no_such_invitation";
+        }
+        throw error;
+      }
+    },
+
+    // A membership with no user data names nobody, so it's left out.
+    memberIds: async (organizationId) => {
+      const ids: string[] = [];
+      const pages = everyPage((page) =>
+        api.getOrganizationMembershipList({ organizationId, ...page }),
+      );
+      for await (const membership of pages) {
+        const userId = membership.publicUserData?.userId;
+        if (userId !== undefined) ids.push(userId);
+      }
+      return ids;
+    },
+
+    // An accepted invitation's publicMetadata becomes the membership's, which only the Backend API can set. A
+    // membership without any is still one, so it answers `{}`, and null only when there's none.
+    invitedRole: async (organizationId, userId) => {
+      const memberships = await api.getOrganizationMembershipList({
+        organizationId,
+        userId: [userId],
+      });
+      const membership = memberships.data[0];
+      return membership === undefined ? null : (membership.publicMetadata ?? {});
+    },
   };
+}
+
+/**
+ * Each item of one of Clerk's lists, a page at a time, until a page comes back short. A caller that stops early reads
+ * no more pages.
+ */
+async function* everyPage<T>(
+  read: (page: { limit: number; offset: number }) => Promise<{ data: T[] }>,
+): AsyncGenerator<T> {
+  for (let offset = 0; ; offset += PAGE_SIZE) {
+    const page = await read({ limit: PAGE_SIZE, offset });
+    yield* page.data;
+    if (page.data.length < PAGE_SIZE) return;
+  }
 }

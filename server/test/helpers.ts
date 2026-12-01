@@ -12,19 +12,23 @@ import {
   type Finding,
   type HealthBody,
   type Module,
+  type Observation,
   type ProductInput,
   type Role,
 } from "@warden/contracts";
 import type { Hono } from "hono";
 import { sql } from "kysely";
+import { expect } from "vitest";
 import {
   createApp,
   type AgentSessionReads,
+  type AppDeps,
   type AppEnv,
   type AuditReads,
   type MountRoutes,
 } from "../src/app.ts";
 import { createClerkVerifier } from "../src/auth.ts";
+import { judgeSettings } from "../src/config.ts";
 import {
   createFindings,
   DAILY_JOB_LIMITS,
@@ -34,8 +38,11 @@ import {
 import { toRow } from "../src/findings/rows.ts";
 import { createLogger, type Logger } from "../src/log.ts";
 import { createMembers, type ClerkOrganizations, type Members } from "../src/members.ts";
-import type { HookTables } from "../src/modules/guard/hook-settings.ts";
+import type { AgentSessionTables } from "../src/modules/guard/agent-sessions.ts";
+import { createHookSettings, type HookTables } from "../src/modules/guard/hook-settings.ts";
+import { AGENT_SENDS_SECRETS } from "../src/modules/guard/judge-rules.ts";
 import { guardMoveRule } from "../src/modules/guard/move-rule.ts";
+import { pseudonym } from "../src/modules/guard/pseudonym.ts";
 import { createRepoAssets, type RepoAssets } from "../src/modules/guard/repo-assets.ts";
 import { createSessionActivity } from "../src/modules/guard/session-activity.ts";
 import { createPatchAssessment } from "../src/modules/patch/assessment.ts";
@@ -48,6 +55,7 @@ import { createPatchScan, PATCH_RULE, type PatchScan } from "../src/modules/patc
 import { createAuditReads } from "../src/modules/vouch/audit.ts";
 import { createVouchDeps } from "../src/modules/vouch/deps.ts";
 import { vouchRoutes } from "../src/modules/vouch/routes.ts";
+import { runJudgeJob } from "../src/scan-job.ts";
 import {
   createScans,
   type AssetChecks,
@@ -55,7 +63,9 @@ import {
   type Scanners,
   type Scans,
 } from "../src/scans.ts";
+import { judge } from "../src/wiring.ts";
 import type { WithTeam } from "../src/with-team.ts";
+import { fakeOpenRouter, verdict } from "./fake-openrouter.ts";
 
 /** Each module's move rule, as the start-up file wires them. */
 const MOVE_RULES = { guard: guardMoveRule, patch: patchMoveRule };
@@ -406,9 +416,115 @@ export async function seedPatchFinding(
   return finding;
 }
 
+/** A Finding's lifecycle fields, as `seedFinding` writes them. */
+export type FindingLifecycle = Pick<Finding, "status" | "accepted_reason" | "accepted_until">;
+
+const OPEN: FindingLifecycle = { status: "open", accepted_reason: null, accepted_until: null };
+
+/**
+ * A Guard Finding from `observation` on `team`, written straight into `findings` through `withTeam` with `lifecycle`
+ * (Open by default). Returns it.
+ */
+export async function seedFinding(
+  withTeam: WithTeam,
+  team: string,
+  observation: Observation,
+  lifecycle: FindingLifecycle = OPEN,
+): Promise<Finding> {
+  const finding: Finding = {
+    ...observation,
+    ...lifecycle,
+    id: randomUUID(),
+    team,
+    module: "guard",
+    fingerprint: fingerprint(observation.rule_id, observation.location),
+    unconfirmed_fix: null,
+    first_seen_scan: "scan-0",
+    last_seen_scan: "scan-0",
+    moved_to: null,
+  };
+  await withTeam(team, (tx) => tx.insertInto("findings").values(toRow(finding)).execute());
+  return finding;
+}
+
+/**
+ * Judges `team`'s ended session `sessionId` as the Judge Job does, on `withTeam`, with OpenRouter faked to break
+ * AGENT_SENDS_SECRETS on its first event: one Open Finding on the session.
+ */
+export async function judgeSession(withTeam: WithTeam, team: string, sessionId: string) {
+  const fake = fakeOpenRouter(() =>
+    verdict([{ rule_id: AGENT_SENDS_SECRETS, summary: "The agent read .env", event_seqs: [1] }]),
+  );
+  const code = await runJudgeJob({
+    team,
+    sessionId,
+    judge: judge({
+      withTeam,
+      settings: judgeSettings({
+        OPENROUTER_API_KEY: "sk-or-v1-test",
+        WARDEN_JUDGE_MODEL: "m/judge",
+      }),
+      fetch: fake.fetch,
+      logger: silent(),
+    }),
+    logger: silent(),
+  });
+  expect(code).toBe(0);
+}
+
+/**
+ * `count` Agent sessions under the pseudonym `pseudonymKey` gives `userName` in `team`, one a minute apart, oldest
+ * first, written straight into the table. Answers their ids in that order.
+ */
+export async function seedSessions(
+  withTeam: WithTeam,
+  pseudonymKey: Buffer,
+  team: string,
+  userName: string,
+  count: number,
+): Promise<string[]> {
+  const base = Date.parse("2026-11-01T09:00:00.000Z");
+  const ids = Array.from(
+    { length: count },
+    (_, i) => `sess-${String(i).padStart(3, "0")}-${randomUUID()}`,
+  );
+  await withTeam(team, (tx) =>
+    tx
+      .$extendTables<AgentSessionTables>()
+      .insertInto("agent_sessions")
+      .values(
+        ids.map((session_id, i) => ({
+          team_id: team,
+          session_id,
+          developer: pseudonym(pseudonymKey, team, userName),
+          agent: "claude-code" as const,
+          started_at: new Date(base + i * 60_000),
+          ended_at: null,
+          judged_at: null,
+          outcome: null,
+        })),
+      )
+      .execute(),
+  );
+  return ids;
+}
+
 /** Members and Findings for a test that never reaches the database: any call fails it. */
 const noDatabase = () => Promise.reject(new Error("this test app has no database: pass withTeam"));
-const noMembers: Members = { open: noDatabase, list: noDatabase, changeRole: noDatabase };
+const noMembers: Members = {
+  open: noDatabase,
+  list: noDatabase,
+  changeRole: noDatabase,
+  invite: noDatabase,
+  pendingInvitations: noDatabase,
+  revokeInvitation: noDatabase,
+  claimPseudonym: noDatabase,
+  pseudonymLink: noDatabase,
+  pseudonymLinks: noDatabase,
+  clearPseudonymLink: noDatabase,
+  firstDay: noDatabase,
+  setFirstDayDismissed: noDatabase,
+};
 const noFindings: Findings = {
   reconcile: noDatabase,
   report: noDatabase,
@@ -474,10 +590,32 @@ export function vouchWiring(withTeam: WithTeam): { routes: MountRoutes; audit: A
   return { routes: vouchRoutes(vouch), audit: createAuditReads(vouch) };
 }
 
-/** A Clerk seam for a test that doesn't look at Clerk: every call is refused (a Role change answers 502; a join logs it). */
-const noClerk: ClerkOrganizations = {
-  setMembershipRole: () =>
-    Promise.reject(new Error("this test app has no Clerk: pass clerkOrganizations")),
+/** The `left` Role history row a People read writes for someone who left the Clerk Organization, as a test reads it. */
+export const leftRow = (user_id: string, role_before: Role) => ({
+  user_id,
+  role_before,
+  role_after: null,
+  change: "left" as const,
+  actor_id: user_id,
+});
+
+const clerkRefuses = () =>
+  Promise.reject(new Error("this test app has no Clerk: pass clerkOrganizations"));
+
+/**
+ * A Clerk seam for a test that doesn't look at Clerk: everyone joining holds a membership with no invitation metadata
+ * (so a first visit joins as a Member), and every other call is refused (a Role change or an invitation answers 502; a
+ * join's org:member reset logs it; a People read keeps everyone, and logs that it couldn't check them). A test's fake
+ * spreads it and replaces the calls it looks at.
+ */
+export const noClerk: ClerkOrganizations = {
+  setMembershipRole: clerkRefuses,
+  invite: clerkRefuses,
+  invitationsSince: clerkRefuses,
+  invitedRole: async () => ({}),
+  memberIds: clerkRefuses,
+  pendingInvitations: clerkRefuses,
+  revokeInvitation: clerkRefuses,
 };
 
 /**
@@ -494,6 +632,8 @@ export function testApp(options: {
   clerkOrganizations?: ClerkOrganizations;
   /** How long the members module waits for Clerk; short in a test of Clerk not answering. */
   clerkTimeoutMs?: number;
+  /** Config's authorized parties, as the invitation route reads them; the dashboard's origin by default. */
+  authorizedParties?: string[];
   mount?: MountRoutes;
   /** Each module's scanner for `POST /api/scans`; none by default, as index.ts wires them in this slice. */
   scanners?: Scanners;
@@ -501,6 +641,8 @@ export function testApp(options: {
   startScanJob?: ScanJobStarter;
   /** The queued Scans, in place of the real ones on `withTeam`. */
   scans?: Scans;
+  /** The members module, in place of the real one on `withTeam`. */
+  members?: Members;
   /** Each module's routes, such as Guard's; none by default. */
   moduleRoutes?: MountRoutes[];
   /** Each module's check of a start's Assets; none by default, so any Assets the body's shape allows are queued. */
@@ -509,9 +651,15 @@ export function testApp(options: {
   audit?: AuditReads;
   /** Guard's session counts; by default the real ones on `withTeam`, or none (never Standard) without it. */
   agentSessions?: AgentSessionReads;
+  /** A laptop user name's pseudonym, for linking; none by default, so a claim answers 503. */
+  pseudonymOf?: AppDeps["pseudonymOf"];
+  /** The Team's Privacy tier; by default Guard's hook settings on `withTeam`, as index.ts wires it. */
+  privacyTierOf?: AppDeps["privacyTierOf"];
 }) {
   const lines: string[] = [];
   const logger = createLogger((line) => lines.push(line));
+  const { withTeam } = options;
+  const hookSettings = withTeam ? createHookSettings({ withTeam }) : undefined;
   const app = createApp(
     {
       logger,
@@ -520,14 +668,16 @@ export function testApp(options: {
         jwtKey: options.publicPem,
         authorizedParties: [DASHBOARD_ORIGIN],
       }),
-      members: options.withTeam
-        ? createMembers({
-            withTeam: options.withTeam,
-            clerkOrganizations: options.clerkOrganizations ?? noClerk,
-            logger,
-            clerkTimeoutMs: options.clerkTimeoutMs,
-          })
-        : noMembers,
+      members:
+        options.members ??
+        (options.withTeam
+          ? createMembers({
+              withTeam: options.withTeam,
+              clerkOrganizations: options.clerkOrganizations ?? noClerk,
+              logger,
+              clerkTimeoutMs: options.clerkTimeoutMs,
+            })
+          : noMembers),
       findings: options.withTeam
         ? createFindings({ withTeam: options.withTeam, moveRules: MOVE_RULES })
         : noFindings,
@@ -546,7 +696,10 @@ export function testApp(options: {
       behindCloudRun: true,
       checkHealth: options.checkHealth ?? (async () => healthy),
       frontendApiHost: FRONTEND_API_HOST,
+      authorizedParties: options.authorizedParties ?? [DASHBOARD_ORIGIN],
       dashboardDir: dashboardDir(),
+      pseudonymOf: options.pseudonymOf,
+      privacyTierOf: options.privacyTierOf ?? hookSettings?.privacyTier ?? noDatabase,
     },
     options.mount,
   );

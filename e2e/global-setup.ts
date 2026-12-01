@@ -5,16 +5,23 @@
 // and it and its Scan Jobs reach GitHub only through the fake (`fake-github.ts`, installed by `fake-github-preload.ts`),
 // which logs each of the server's calls to a file in a temporary folder (`E2E_FAKE_GITHUB_LOG`, handed to the server
 // and the test workers; a Scan Job doesn't get it, so the fake refuses its writes). Acme, Bluebird, Cedar, Dahlia, Elm
-// and Fir are opened through the API as their Admins would (each Team's Member joins too); Cedar gets two Repo Assets
+// and Fir are opened through the API as their Admins would (each Team's Member joins too); everyone opened here has
+// their first day read as well, so a test lands by Role, not on Me (spec #561, story 6), and Hazel's Mae is never
+// opened, for Me's own test; Cedar gets two Repo Assets
 // and a stale Guard Scan of them (`seedCedarRepos`); Dahlia gets one Repo Asset, a write grant and an Open Finding for
 // story 6's Fix PR (`seedDahliaFixPr`); Fir gets one Repo Asset and a Guard Scan of it with an Open Finding under
 // 1.3.3 for the Control card (`seedFirControl`); Ginkgo gets two hook tokens, issued 50 and 25 hours before the run
 // (`seedGinkgoHookTokens`, handed to the test workers as `E2E_HOOK_TOKENS`), and the server a pseudonym key made for
 // the run, so the hook endpoint stores events (story 7); Hazel gets a hook token at the Content tier and its Judge
 // on its own model, a fake OpenAI-compatible server on 127.0.0.1 run here (`startHazelModel`), so a session it sends
-// is judged with no OpenRouter key (story 9); Acme and Bluebird are then filled by the demo seed (`server/src/seed.ts`)
-// without its demo Product (`--no-product`), so the Findings their tests count stay the demo ones. Returns the
-// teardown: the server stopped, the database dropped, the build and the fake's log removed.
+// is judged with no OpenRouter key (story 9); Ivy is opened by Irene, its Admin, and Jean, its Member, and never by
+// Karen, whom the invitation tests invite and open Warden as (spec #561, stories 1 and 3), the server's Clerk calls
+// answered by the Clerk fake (`fake-clerk.ts`, installed by `fake-clerk-preload.ts`), which logs them to
+// `E2E_FAKE_CLERK_LOG` as the GitHub fake does, answers each Team's membership list from its people here
+// (`E2E_FAKE_CLERK_PEOPLE`), and leaves out whoever a test writes to `E2E_FAKE_CLERK_LEFT` (story 4);
+// Acme and Bluebird are then filled by the demo seed (`server/src/seed.ts`) without its demo Product
+// (`--no-product`), so the Findings their tests count stay the demo ones. Returns the teardown: the server stopped,
+// the database dropped, the build and the fakes' logs removed.
 import { spawn } from "node:child_process";
 import { generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -60,8 +67,12 @@ import {
   HAZEL,
   HAZEL_VERDICT,
   HEDY,
+  IVY,
+  JEAN,
   JOAN,
+  JUNIPER,
   KATHERINE,
+  LOIS,
   MARGARET,
   RADIA,
   sessionToken,
@@ -378,6 +389,20 @@ export default async function globalSetup() {
     cleanup.push(() => rmSync(fakeGitHub, { recursive: true, force: true }));
     const githubLog = join(fakeGitHub, "calls.jsonl");
     writeFileSync(githubLog, "");
+    // The Clerk fake's log, likewise (`fake-clerk.ts`).
+    const fakeClerk = mkdtempSync(join(tmpdir(), "warden-e2e-clerk-"));
+    cleanup.push(() => rmSync(fakeClerk, { recursive: true, force: true }));
+    const clerkLog = join(fakeClerk, "calls.jsonl");
+    writeFileSync(clerkLog, "");
+    // Who has left their Clerk Organization, one user id a line: a test appends to it, and the fake reads it on each
+    // membership list (story 4).
+    const clerkLeft = join(fakeClerk, "left.txt");
+    writeFileSync(clerkLeft, "");
+    // Each Team the setup opens, and so each Organization the Clerk fake lists people for: `open` refuses any other.
+    const teams: Team[] = [ACME, BLUEBIRD, CEDAR, DAHLIA, ELM, FIR, GINKGO, HAZEL, IVY, JUNIPER];
+    const clerkPeople = Object.fromEntries(
+      teams.map((team) => [team.id, team.people.map((person) => person.userId)]),
+    );
     // The write app's key for this run: only the fake ever sees what it signs.
     const writeAppKey = generateKeyPairSync("rsa", {
       modulusLength: 2048,
@@ -403,8 +428,12 @@ export default async function globalSetup() {
         server = await startServer({
           ...db,
           PORT: String(port),
-          // Never used: the stand-in's tokens are checked with CLERK_JWT_KEY, and no test changes an Admin's Role.
+          // Never sent: the stand-in's tokens are checked with CLERK_JWT_KEY, and the Backend API calls (a first visit's,
+          // an invitation's) answer from the Clerk fake (`fake-clerk.ts`, installed by `fake-clerk-preload.ts`).
           CLERK_SECRET_KEY: "sk_test_unused_by_the_browser_tests",
+          E2E_FAKE_CLERK_LOG: clerkLog,
+          E2E_FAKE_CLERK_PEOPLE: JSON.stringify(clerkPeople),
+          E2E_FAKE_CLERK_LEFT: clerkLeft,
           CLERK_JWT_KEY: jwtKey,
           VITE_CLERK_PUBLISHABLE_KEY: `pk_test_${Buffer.from(`${FRONTEND_API_HOST}$`).toString("base64")}`,
           CLERK_AUTHORIZED_PARTIES: origin,
@@ -423,6 +452,7 @@ export default async function globalSetup() {
           // lets the server run at once.
           NODE_OPTIONS: [
             preload("e2e/fake-github-preload.ts"),
+            preload("e2e/fake-clerk-preload.ts"),
             preload("e2e/scan-job-start-delay.ts"),
           ].join(" "),
         });
@@ -436,13 +466,20 @@ export default async function globalSetup() {
     });
 
     // Opening Warden as each Team's Admin creates the Team; Grace's first visit joins Acme as a Member, and Margaret's
-    // joins Bluebird as one.
+    // joins Bluebird as one. Each then reads the Me page's first day, as their first visit's Me page would, so their
+    // tests land by Role: only a person never opened here makes a first visit (e2e/me.spec.ts).
     const open = async (person: Person, team: Team, role: "admin" | "member") => {
+      if (!teams.includes(team)) {
+        throw new Error(`${team.name} isn't in teams: add it, so the Clerk fake lists its people`);
+      }
       const token = await sessionToken(privateKey, origin, person, team, role);
-      const res = await fetch(`${origin}/api/me`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (!res.ok) throw new Error(`opening ${team.name} as ${person.userId}: ${res.status}`);
+      for (const path of ["/api/me", "/api/me/first-day"]) {
+        const res = await fetch(`${origin}${path}`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (!res.ok)
+          throw new Error(`opening ${team.name} as ${person.userId}: ${path} ${res.status}`);
+      }
     };
     await open(ACME.admin, ACME, "admin");
     await open(GRACE, ACME, "member");
@@ -472,6 +509,13 @@ export default async function globalSetup() {
     const hazelModel = await startHazelModel();
     cleanup.push(hazelModel.close);
     const hazelToken = await seedHazelHook(connection, database.name, hazelModel.url);
+    // Ivy is the People spec's alone: Karen, invited there (e2e/invitation.spec.ts), opens Warden in the test, not here;
+    // Jean, its Member, leaves its Clerk Organization in e2e/people-left.spec.ts.
+    await open(IVY.admin, IVY, "admin");
+    await open(JEAN, IVY, "member");
+    // Juniper is story 9's alone (e2e/people-link.spec.ts): Lois links her laptop there, and Lynn clears it.
+    await open(JUNIPER.admin, JUNIPER, "admin");
+    await open(LOIS, JUNIPER, "member");
     for (const team of [ACME, BLUEBIRD]) {
       await run(process.execPath, ["server/src/seed.ts", team.id, "--no-product"], {
         ...db,
@@ -481,9 +525,17 @@ export default async function globalSetup() {
 
     process.env.E2E_BASE_URL = origin;
     process.env.E2E_FAKE_GITHUB_LOG = githubLog;
+    process.env.E2E_FAKE_CLERK_LOG = clerkLog;
+    process.env.E2E_FAKE_CLERK_LEFT = clerkLeft;
     process.env.E2E_SIGNING_JWK = JSON.stringify(await exportJWK(privateKey));
     process.env.E2E_HOOK_TOKENS = JSON.stringify(hookTokens);
     process.env.E2E_HAZEL_HOOK_TOKEN = hazelToken;
+    // For e2e/me.spec.ts, which reads the pseudonym the hook stored, as warden_app inside withTeam.
+    process.env.E2E_DATABASE = JSON.stringify({
+      host: connection.host,
+      port: connection.port,
+      database: database.name,
+    });
   } catch (error) {
     await teardown();
     throw error;

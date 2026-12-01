@@ -37,8 +37,11 @@ export type HistoryActorKind = HistoryCauseKind;
 /** What a write-grant row records: the write app granted on an installation, or the grant gone (slice 2 writes it). */
 export type WriteGrantEvent = "granted" | "revoked";
 
-/** How a Role history row came about: the Team's first visit, an invited person's first visit, or a Role change. */
-export type RoleChange = "created_team" | "joined" | "changed";
+/**
+ * How a Role history row came about: the Team's first visit, an invited person's first visit, a Role change, or the
+ * person leaving the Team's Clerk Organization (`role_after` null).
+ */
+export type RoleChange = "created_team" | "joined" | "changed" | "left";
 
 /** What made a paid model call, as 0021_spending_ledger's check lists it: the Judge, until Scans and chat add theirs. */
 export type SpendingPath = "judge";
@@ -70,10 +73,50 @@ export interface Database {
     id: Generated<string>;
     user_id: string;
     role_before: Role | null;
-    role_after: Role;
+    /** Null exactly when `change` is `left`. */
+    role_after: Role | null;
     change: RoleChange;
     actor_id: string;
     at: Generated<Date>;
+  };
+
+  /**
+   * One person's link to their pseudonym in the Team (0024_pseudonym_links), never the user name it came from. Deleted
+   * with their `team_members` row. Written only by the members module.
+   */
+  pseudonym_links: {
+    team_id: string;
+    user_id: string;
+    /** 64 lower-case hex digits, as `agent_sessions.developer`. */
+    pseudonym: string;
+    linked_at: Generated<Date>;
+    /** Who made the link: a Clerk user id, the person themselves for now. */
+    linked_by: string;
+  };
+
+  /**
+   * One row each time an Admin clears a person's link (0026_pseudonym_link_clears). Append-only, and never the
+   * pseudonym: the clear deletes the link, and a pseudonym kept here would keep it. Written only by the members module.
+   */
+  pseudonym_link_clears: {
+    team_id: string;
+    id: Generated<string>;
+    /** The person whose link was cleared: a Clerk user id. */
+    user_id: string;
+    /** The Admin who cleared it: a Clerk user id. */
+    cleared_by: string;
+    cleared_at: Generated<Date>;
+  };
+
+  /**
+   * One person's first day in the Team (0025_first_days): whether they still land on Me, and when they hid its
+   * first-day section. Deleted with their `team_members` row. Written only by the members module.
+   */
+  first_days: {
+    team_id: string;
+    user_id: string;
+    lands_on_me: boolean;
+    dismissed_at: Date | null;
   };
 
   /** One row per Finding, every Finding v1 field (0003_findings). Written only by the Findings module. */

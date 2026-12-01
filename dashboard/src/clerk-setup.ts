@@ -47,6 +47,30 @@ export const localization = {
     createOrganization: "Create Team",
     action__createOrganization: "Create Team",
   },
+  // The choose-organization session task, which Clerk shows inside Warden's sign-in when a session needs a Team
+  // (#636). Its other words (Join, Cancel, Name, Sign out) keep Clerk's English.
+  taskChooseOrganization: {
+    chooseOrganization: {
+      title: "Choose a Team",
+      subtitle: "Join an existing Team or create a new one",
+      subtitle__createOrganizationDisabled: "Join an existing Team",
+      action__createOrganization: "Create new Team",
+    },
+    createOrganization: {
+      title: "Set up your Team",
+      subtitle: "Enter your Team's details to continue",
+      formFieldInputPlaceholder__name: "My Team",
+      formFieldInputPlaceholder__slug: "my-team",
+    },
+    organizationCreationDisabled: {
+      title: "You must belong to a Team",
+      subtitle: "Ask your Team's Admin for an invitation.",
+    },
+    alerts: {
+      organizationAlreadyExists:
+        "A Team already exists for the detected company name ({{organizationName}}) and {{organizationDomain}}. Join by invitation.",
+    },
+  },
   organizationProfile: {
     navbar: {
       title: "Team",

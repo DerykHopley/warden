@@ -5,13 +5,16 @@ import userEvent from "@testing-library/user-event";
 import type { Role } from "@warden/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App.tsx";
+import { dayWords } from "../src/date-words.ts";
 import { PeoplePage } from "../src/People.tsx";
-import { callsTo, deferred, fetchMock, json, serve, type Routes } from "./fake-api.ts";
+import { callsTo, deferred, fetchMock, json, noContent, serve, type Routes } from "./fake-api.ts";
 import { clerk, resetClerk } from "./fake-clerk.tsx";
 
 vi.mock("@clerk/react", () => import("./fake-clerk.tsx"));
 
 const joinedAt = "2026-11-20T09:00:00.000Z";
+/** When Grace linked her laptop, in the tests that give her a link. */
+const linkedAt = "2026-11-25T09:00:00.000Z";
 // Oldest first, as the server sends them. user_1 is the person signed in.
 const members = (roles: Partial<Record<string, Role>> = {}) => ({
   members: [
@@ -57,18 +60,43 @@ const row = (name: string) => {
   return within(tr);
 };
 
-/** Renders PeoplePage alone as `role`, with the members list answered unless `routes` says otherwise. */
-function renderPeople(role: Role, routes: Routes = {}) {
-  serve({ members: () => json(200, members({ user_1: role })), ...routes });
+/** /api/me's answer for user_1 in `team`: what the Team check before each write asks. */
+const meIn =
+  (role: Role, team = "org_a") =>
+  () =>
+    json(200, { userId: "user_1", team, role, level: "quick", firstVisit: false });
+
+/**
+ * Renders PeoplePage alone as `role` in org_a, with the members list, /api/me (in org_a), no pending invitations and no
+ * laptop links answered unless `routes` says otherwise. With `roleOnRefresh`, `refreshMe` renders the page again as that Role, as
+ * the app does once the server answers: later, never inside the render or effect that asked.
+ */
+function renderPeople(role: Role, routes: Routes = {}, roleOnRefresh?: Role) {
+  serve({
+    members: () => json(200, members({ user_1: role })),
+    me: meIn(role),
+    invitations: () => json(200, { invitations: [] }),
+    pseudonymLinks: () => json(200, { links: [] }),
+    ...routes,
+  });
+  const me = { userId: "user_1", team: "org_a", role, level: "quick" as const, firstVisit: false };
   const props = {
     getToken: vi.fn(async () => "session-token" as string | null),
-    me: { userId: "user_1", team: "org_a", role, level: "quick" as const },
+    me,
     onSessionEnded: vi.fn(),
-    refreshMe: vi.fn(),
+    refreshMe: vi.fn(() => {
+      if (roleOnRefresh !== undefined) {
+        setTimeout(() => rerender(<PeoplePage {...props} me={{ ...me, role: roleOnRefresh }} />));
+      }
+    }),
     panel: { setContext: vi.fn(), open: vi.fn(), uncover: vi.fn() },
   };
-  render(<PeoplePage {...props} />);
-  return props;
+  const { rerender } = render(<PeoplePage {...props} />);
+  return {
+    ...props,
+    /** Renders the page again as `role`, as the app does once the header's Role changes. */
+    showAs: (role: Role) => rerender(<PeoplePage {...props} me={{ ...me, role }} />),
+  };
 }
 
 /** As renderPeople, once the table shows; then Grace's Role select. */
@@ -98,6 +126,30 @@ describe("PeoplePage", () => {
     });
   });
 
+  it("shows 'left the Team' beside the name of a person marked left, and nobody else's (story 4)", async () => {
+    // The kept last Admin has left the Clerk Organization, so Clerk has no name for them: their user id shows.
+    renderPeople("member", {
+      members: () =>
+        json(200, {
+          members: [
+            { userId: "user_3", role: "admin", joinedAt, left: true },
+            { userId: "user_1", role: "member", joinedAt },
+          ],
+        }),
+    });
+    await screen.findByRole("table");
+
+    const nameCells = within(screen.getByRole("table"))
+      .getAllByRole("row")
+      .slice(1)
+      .map((r) => within(r).getAllByRole("cell")[0]);
+    expect(nameCells.map((cell) => cell?.textContent)).toEqual([
+      "user_3 left the Team",
+      "Ada Lovelace",
+    ]);
+    expect(screen.getByText("user_3").tagName).toBe("CODE");
+  });
+
   it.each<[Role, string]>([
     ["member", "Member"],
     ["lead", "Lead"],
@@ -113,7 +165,7 @@ describe("PeoplePage", () => {
   it("lets an Admin give someone a Role, busy while the change runs", async () => {
     const answer = deferred<Response>();
     const { props, select } = await openGracePicker({ changeRole: () => answer.promise });
-    expect(screen.getAllByRole("combobox")).toHaveLength(3);
+    expect(within(screen.getByRole("table")).getAllByRole("combobox")).toHaveLength(3);
     await userEvent.selectOptions(select, "Lead");
 
     const [url, init] = callsTo("/api/team/members/user_2/role")[0] ?? [];
@@ -180,6 +232,60 @@ describe("PeoplePage", () => {
     expect(row("grace@example.com").queryByRole("alert")).not.toBeInTheDocument();
   });
 
+  it("on a 409 last_admin, asks again for the list, so an Admin the server dropped as departed goes (#612)", async () => {
+    // Grace, an Admin, has left the Clerk Organization: the change drops her, then refuses Ada's own demotion.
+    const lists = [
+      members({ user_2: "admin" }),
+      { members: members().members.filter((m) => m.userId !== "user_2") },
+    ];
+    renderPeople("admin", {
+      members: () => json(200, lists.shift() ?? lists[0]),
+      changeRole: () => json(409, { error: "A Team needs at least one Admin", code: "last_admin" }),
+    });
+    await screen.findByRole("table");
+    const select = screen.getByRole("combobox", { name: "Role for Ada Lovelace" });
+    await userEvent.selectOptions(select, "Lead");
+
+    await vi.waitFor(() => expect(screen.queryByText("grace@example.com")).not.toBeInTheDocument());
+    expect(callsTo("/api/team/members")).toHaveLength(2);
+    expect(row("Ada Lovelace").getByRole("alert")).toHaveTextContent(
+      "A Team needs at least one Admin.",
+    );
+    expect(select).toHaveValue("admin");
+  });
+
+  it("on a 409 coded team_not_opened, says the Team's Admin must open Warden first, not the last-Admin line", async () => {
+    const { select } = await openGracePicker({
+      changeRole: () =>
+        json(409, { error: "Your Team's Admin must open Warden first", code: "team_not_opened" }),
+    });
+    await userEvent.selectOptions(select, "Lead");
+
+    expect(await row("grace@example.com").findByRole("alert")).toHaveTextContent(
+      "Your Team's Admin must open Warden first. Try again once they have.",
+    );
+    expect(screen.queryByText("A Team needs at least one Admin.")).not.toBeInTheDocument();
+    expect(select).toHaveValue("member");
+  });
+
+  it("once /api/me names another Team, sends no Role change and says the server isn't answering (#603)", async () => {
+    // The page rendered in org_a; then the Team switches, and Clerk's token now names org_left.
+    let team = "org_a";
+    const { select } = await openGracePicker({
+      me: () =>
+        json(200, { userId: "user_1", team, role: "admin", level: "quick", firstVisit: false }),
+      changeRole: () => json(200, { userId: "user_2", role: "lead", joinedAt }),
+    });
+    team = "org_left";
+    await userEvent.selectOptions(select, "Lead");
+
+    expect(
+      await row("grace@example.com").findByRole("alert", {}, { timeout: 3000 }),
+    ).toHaveTextContent("Warden's server isn't answering. Try again.");
+    expect(callsTo("/api/team/members/user_2/role")).toHaveLength(0);
+    expect(select).toHaveValue("member");
+  });
+
   it("on a 403, keeps the old Role, says only an Admin can, and asks again for the person's Role", async () => {
     const { props, select } = await openGracePicker({
       changeRole: failsWith(403, "Your Role can't do this"),
@@ -193,6 +299,19 @@ describe("PeoplePage", () => {
     expect(props.refreshMe).toHaveBeenCalledOnce();
   });
 
+  it("on a 403 coded no_team, keeps the old Role and says to choose a Team in the row, not that only an Admin can (#612)", async () => {
+    const { select } = await openGracePicker({
+      changeRole: () => json(403, { error: "Choose a Team first", code: "no_team" }),
+    });
+    await userEvent.selectOptions(select, "Lead");
+
+    expect(await row("grace@example.com").findByRole("alert")).toHaveTextContent(
+      "Choose a Team first, from the switcher above.",
+    );
+    expect(screen.queryByText("Only an Admin can change Roles.")).not.toBeInTheDocument();
+    expect(select).toHaveValue("member");
+  });
+
   it("on a 404, says the person left, asks again for the list, and the message outlasts their row", async () => {
     const lists = [members(), { members: members().members.filter((m) => m.userId !== "user_2") }];
     const { select } = await openGracePicker({
@@ -204,6 +323,36 @@ describe("PeoplePage", () => {
     await vi.waitFor(() => expect(screen.queryByText("grace@example.com")).not.toBeInTheDocument());
     expect(callsTo("/api/team/members")).toHaveLength(2);
     expect(screen.getByRole("alert")).toHaveTextContent("This person is no longer in the Team.");
+  });
+
+  it("asks again for a list that holds a person marked left once a Role changes, so the kept Admin goes once there's another (story 4)", async () => {
+    // user_3 left the Clerk Organization and is kept as the Team's Admin until another is made.
+    const lists = [
+      {
+        members: [
+          { userId: "user_3", role: "admin", joinedAt, left: true },
+          { userId: "user_1", role: "admin", joinedAt },
+          { userId: "user_2", role: "member", joinedAt },
+        ],
+      },
+      {
+        members: [
+          { userId: "user_1", role: "admin", joinedAt },
+          { userId: "user_2", role: "admin", joinedAt },
+        ],
+      },
+    ];
+    const { select } = await openGracePicker({
+      members: () => json(200, lists.shift() ?? lists[0]),
+      changeRole: () => json(200, { userId: "user_2", role: "admin", joinedAt }),
+    });
+    expect(screen.getByText("user_3")).toBeInTheDocument();
+
+    await userEvent.selectOptions(select, "Admin");
+
+    await vi.waitFor(() => expect(screen.queryByText("user_3")).not.toBeInTheDocument());
+    expect(callsTo("/api/team/members")).toHaveLength(2);
+    expect(select).toHaveValue("admin");
   });
 
   it("when the change gets no answer, keeps the old Role and says the server isn't answering", async () => {
@@ -254,14 +403,936 @@ describe("PeoplePage", () => {
   });
 });
 
+describe("The invitation form", () => {
+  const EMAIL = "karen@example.com";
+  const invited = (body: unknown) => json(201, { id: "orginv_1", ...(body as object) });
+
+  /** As renderPeople for an Admin, once the form shows; then its parts. */
+  async function openInvitationForm(routes: Routes, roleOnRefresh?: Role) {
+    const props = renderPeople("admin", routes, roleOnRefresh);
+    const form = await screen.findByRole("form", { name: "Invite someone" });
+    const parts = within(form);
+    return {
+      props,
+      form,
+      email: parts.getByRole("textbox", { name: "Email address" }),
+      role: parts.getByRole("combobox", { name: "Role" }),
+      send: parts.getByRole("button", { name: "Send" }),
+    };
+  }
+
+  /** The line under the form, outside the form itself: in the page from the start, empty until a Send answers. */
+  const lineUnder = (form: HTMLElement) => form.nextElementSibling;
+  const SENT = "Invitation sent to karen@example.com.";
+  const ALREADY = "That address is already invited, or already in the Team";
+  /** Each Send that reached the server; the pending list's reads share the path. */
+  const sends = () => callsTo("/api/team/invitations").filter(([, i]) => i?.method === "POST");
+
+  it.each<Role>(["member", "lead"])("isn't shown to a %s", async (role) => {
+    renderPeople(role);
+    await screen.findByRole("table");
+
+    expect(screen.queryByRole("form", { name: "Invite someone" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Send" })).not.toBeInTheDocument();
+  });
+
+  it("offers an Admin Member, Lead and Admin, with Member chosen, above the table", async () => {
+    const { form, role } = await openInvitationForm({});
+    expect(
+      within(role)
+        .getAllByRole("option")
+        .map((o) => o.textContent),
+    ).toEqual(["Member", "Lead", "Admin"]);
+    expect(role).toHaveValue("member");
+    const table = await screen.findByRole("table");
+    expect(form.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("sends the email and Role, then clears the form and says the invitation was sent", async () => {
+    const sent: unknown[] = [];
+    const { form, email, role, send } = await openInvitationForm({
+      invite: (body) => (sent.push(body), invited(body)),
+    });
+    await userEvent.type(email, EMAIL);
+    await userEvent.selectOptions(role, "Lead");
+    await userEvent.click(send);
+
+    await vi.waitFor(() => expect(lineUnder(form)).toHaveTextContent(SENT));
+    expect(lineUnder(form)).toHaveAttribute("role", "status");
+    expect(sent).toEqual([{ emailAddress: EMAIL, role: "lead" }]);
+    expect(email).toHaveValue("");
+    expect(role).toHaveValue("member");
+  });
+
+  it("keeps its status line in the page before any Send, and changes only that line's words", async () => {
+    const { form, email, send } = await openInvitationForm({ invite: invited });
+    const line = within(form.parentElement!).getByRole("status");
+    expect(line).toBeEmptyDOMElement();
+
+    await userEvent.type(email, EMAIL);
+    await userEvent.click(send);
+    await vi.waitFor(() => expect(line).toHaveTextContent(SENT));
+    expect(lineUnder(form)).toBe(line);
+  });
+
+  it("on success, keeps an address typed while the call ran, and its Role", async () => {
+    const answer = deferred<Response>();
+    const { form, email, role, send } = await openInvitationForm({ invite: () => answer.promise });
+    await userEvent.type(email, EMAIL);
+    await userEvent.selectOptions(role, "Lead");
+    await userEvent.click(send);
+    await userEvent.clear(email);
+    await userEvent.type(email, "lin@example.com");
+
+    answer.resolve(invited({ emailAddress: EMAIL, role: "lead" }));
+    await vi.waitFor(() => expect(lineUnder(form)).toHaveTextContent(SENT));
+    expect(email).toHaveValue("lin@example.com");
+    expect(role).toHaveValue("lead");
+  });
+
+  it("clears a refused line once the address is edited", async () => {
+    const { form, email, send } = await openInvitationForm({
+      invite: () => json(409, { error: ALREADY }),
+    });
+    await userEvent.type(email, EMAIL);
+    await userEvent.click(send);
+    expect(await screen.findByRole("alert")).toBe(lineUnder(form));
+
+    await userEvent.type(email, "m");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(lineUnder(form)).toBeEmptyDOMElement();
+  });
+
+  it("sends nothing for an address the browser's own email check refuses", async () => {
+    const { email, send } = await openInvitationForm({ invite: invited });
+    await userEvent.type(email, "not-an-address");
+    await userEvent.click(send);
+
+    expect(sends()).toHaveLength(0);
+    expect(email).toBeInvalid();
+  });
+
+  it("while the call runs, Send is busy and keeps focus, and a second press sends nothing", async () => {
+    const answer = deferred<Response>();
+    const { email, send } = await openInvitationForm({ invite: () => answer.promise });
+    await userEvent.type(email, EMAIL);
+    await userEvent.click(send);
+
+    expect(send).toHaveAttribute("aria-busy", "true");
+    expect(send).toHaveAttribute("aria-disabled", "true");
+    expect(send).toBeEnabled();
+    expect(send).toHaveFocus();
+    await userEvent.click(send);
+    await userEvent.keyboard("{Enter}");
+    expect(sends()).toHaveLength(1);
+
+    answer.resolve(invited({ emailAddress: EMAIL, role: "member" }));
+    await vi.waitFor(() => expect(send).not.toHaveAttribute("aria-busy"));
+    expect(send).not.toHaveAttribute("aria-disabled");
+    expect(send).toHaveFocus();
+  });
+
+  it.each<[string, () => Response | Promise<Response>, string]>([
+    [
+      "a 400, in the server's words",
+      () => json(400, { error: "emailAddress: Invalid email address" }),
+      "emailAddress: Invalid email address.",
+    ],
+    [
+      "a 409 for an address already invited",
+      () => json(409, { error: ALREADY }),
+      "karen@example.com is already invited or in the Team.",
+    ],
+    [
+      "a 409 for a Team not opened",
+      () =>
+        json(409, { error: "Your Team's Admin must open Warden first", code: "team_not_opened" }),
+      "Your Team's Admin must open Warden first. Try again once they have.",
+    ],
+    [
+      "a 403 for someone Clerk no longer lists in the Team",
+      () => json(403, { error: "Choose a Team first", code: "no_team" }),
+      "Choose a Team first, from the switcher above.",
+    ],
+    [
+      "a 429",
+      () => json(429, { error: "limit" }, { "Retry-After": "90" }),
+      "Too many invitations. Try again in 2 minutes.",
+    ],
+    [
+      "a 502",
+      () => json(502, { error: "Clerk didn't send the invitation" }),
+      "Clerk couldn't be reached, so no invitation was sent. Try again.",
+    ],
+    [
+      "no answer",
+      () => Promise.reject(new TypeError("Failed to fetch")),
+      "Warden's server isn't answering. Try again.",
+    ],
+  ])(
+    "on %s, says so under the form, keeps the email, and sends again",
+    async (_, refusal, line) => {
+      const answers = [refusal, () => invited({ emailAddress: EMAIL, role: "member" })];
+      const { form, email, send } = await openInvitationForm({
+        invite: () => answers.shift()!(),
+      });
+      await userEvent.type(email, EMAIL);
+      await userEvent.click(send);
+
+      const alert = await screen.findByRole("alert");
+      expect(alert).toHaveTextContent(line);
+      expect(lineUnder(form)).toBe(alert);
+      expect(email).toHaveValue(EMAIL);
+      expect(send).not.toHaveAttribute("aria-busy");
+
+      await userEvent.click(send);
+      await vi.waitFor(() => expect(lineUnder(form)).toHaveTextContent(SENT));
+      expect(sends()).toHaveLength(2);
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    },
+  );
+
+  const NOT_AN_ADMIN = () => json(403, { error: "Your Role can't do this" });
+
+  it("on a 403, asks again for the person's Role, and says only an Admin invites people once the form has gone", async () => {
+    const { props, email, send } = await openInvitationForm({ invite: NOT_AN_ADMIN }, "lead");
+    await userEvent.type(email, EMAIL);
+    await userEvent.click(send);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Only an Admin invites people.");
+    expect(props.refreshMe).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("form", { name: "Invite someone" })).not.toBeInTheDocument();
+  });
+
+  it("on a 403 while still an Admin, says so under the form, keeps the email, and sends again", async () => {
+    const answers = [NOT_AN_ADMIN, () => invited({ emailAddress: EMAIL, role: "member" })];
+    const { form, email, send } = await openInvitationForm({ invite: () => answers.shift()!() });
+    await userEvent.type(email, EMAIL);
+    await userEvent.click(send);
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Only an Admin invites people.");
+    expect(form.compareDocumentPosition(alert) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(email).toHaveValue(EMAIL);
+
+    await userEvent.click(send);
+    await vi.waitFor(() => expect(lineUnder(form)).toHaveTextContent(SENT));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("when the session ended, ends it", async () => {
+    const { props, email, send } = await openInvitationForm({
+      invite: () => json(401, { error: "Not signed in" }),
+    });
+    await userEvent.type(email, EMAIL);
+    await userEvent.click(send);
+
+    await vi.waitFor(() => expect(props.onSessionEnded).toHaveBeenCalledOnce());
+    expect(props.refreshMe).not.toHaveBeenCalled();
+  });
+});
+
+describe("Invited, not joined yet (story 2)", () => {
+  const KAREN = {
+    id: "orginv_karen",
+    emailAddress: "karen@example.com",
+    role: "lead",
+    invitedAt: "2026-11-27T09:00:00.000Z",
+  } as const;
+  const LIN = {
+    id: "orginv_lin",
+    emailAddress: "lin@example.com",
+    role: "member",
+    invitedAt: "2026-11-28T09:00:00.000Z",
+  } as const;
+  const pending =
+    (...invitations: object[]) =>
+    () =>
+      json(200, { invitations });
+  const HEADING = { name: "Invited, not joined yet" };
+  const revokeOf = (email: string) =>
+    screen.getByRole("button", { name: `Revoke the invitation to ${email}` });
+  const invitationRow = (email: string) => {
+    const tr = screen.getByText(email).closest("tr");
+    if (tr === null) throw new Error(`${email} isn't in a table row`);
+    return within(tr);
+  };
+  const reads = () => callsTo("/api/team/invitations").filter(([, i]) => i?.method === "GET");
+  const deletes = () =>
+    fetchMock.mock.calls.filter(([, init]) => init?.method === "DELETE").map(([url]) => url);
+
+  /** As renderPeople for an Admin with Karen and Lin invited, once their rows show. */
+  async function openInvitations(routes: Routes = {}) {
+    const props = renderPeople("admin", { invitations: pending(KAREN, LIN), ...routes });
+    await screen.findByRole("heading", HEADING);
+    return props;
+  }
+
+  it.each<Role>(["member", "lead"])(
+    "a %s sees no section, and the page never asks for the list",
+    async (role) => {
+      renderPeople(role, { invitations: pending(KAREN) });
+      await screen.findByRole("table");
+
+      expect(screen.queryByRole("heading", HEADING)).not.toBeInTheDocument();
+      expect(screen.queryByText(KAREN.emailAddress)).not.toBeInTheDocument();
+      expect(callsTo("/api/team/invitations")).toHaveLength(0);
+    },
+  );
+
+  it("an Admin sees each pending invitation's email, Role, day sent and Revoke, under the form and above the table", async () => {
+    await openInvitations();
+
+    expect(invitationRow(KAREN.emailAddress).getByText("Lead")).toBeInTheDocument();
+    expect(
+      invitationRow(KAREN.emailAddress).getByText(dayWords(KAREN.invitedAt)),
+    ).toBeInTheDocument();
+    expect(invitationRow(LIN.emailAddress).getByText("Member")).toBeInTheDocument();
+    expect(revokeOf(KAREN.emailAddress)).toBeInTheDocument();
+    expect(revokeOf(LIN.emailAddress)).toBeInTheDocument();
+
+    const heading = screen.getByRole("heading", HEADING);
+    const form = screen.getByRole("form", { name: "Invite someone" });
+    const people = await screen.findByRole("table", { name: "The Team's people" });
+    expect(form.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(heading.compareDocumentPosition(people) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("shows nothing while the list loads, and no section when there are none", async () => {
+    const answer = deferred<Response>();
+    renderPeople("admin", { invitations: () => answer.promise });
+    await screen.findByRole("table");
+    expect(screen.queryByRole("heading", HEADING)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Loading/)).not.toBeInTheDocument();
+
+    answer.resolve(json(200, { invitations: [] }));
+    await vi.waitFor(() => expect(reads()).toHaveLength(1));
+    expect(screen.queryByRole("heading", HEADING)).not.toBeInTheDocument();
+  });
+
+  it("when the list gets no answer, says so with Retry, and Retry shows the list", async () => {
+    const answers = [() => Promise.reject(new TypeError("Failed to fetch")), pending(KAREN)];
+    renderPeople("admin", { invitations: () => answers.shift()!() });
+
+    expect(await screen.findByText("Warden's server isn't answering")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByRole("heading", HEADING)).toBeInTheDocument();
+    expect(screen.queryByText("Warden's server isn't answering")).not.toBeInTheDocument();
+  });
+
+  it("when Clerk can't be reached for the list, says so with Retry", async () => {
+    const answers = [
+      () => json(502, { error: "Clerk couldn't be reached, so no invitations were listed" }),
+      pending(KAREN),
+    ];
+    renderPeople("admin", { invitations: () => answers.shift()!() });
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Clerk couldn't be reached, so the invitations weren't listed.",
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByRole("heading", HEADING)).toBeInTheDocument();
+  });
+
+  it("a sent invitation reads the list again, so it shows without a reload", async () => {
+    const lists = [pending(), pending(KAREN)];
+    renderPeople("admin", {
+      invitations: () => (lists.shift() ?? pending(KAREN))(),
+      invite: (body) => json(201, { id: KAREN.id, ...(body as object) }),
+    });
+    const form = await screen.findByRole("form", { name: "Invite someone" });
+    await userEvent.type(
+      within(form).getByRole("textbox", { name: "Email address" }),
+      KAREN.emailAddress,
+    );
+    await userEvent.click(within(form).getByRole("button", { name: "Send" }));
+
+    expect(await screen.findByRole("heading", HEADING)).toBeInTheDocument();
+    expect(revokeOf(KAREN.emailAddress)).toBeInTheDocument();
+    expect(reads()).toHaveLength(2);
+  });
+
+  it("Revoke sends the DELETE, and the row goes", async () => {
+    await openInvitations({ revokeInvitation: () => noContent() });
+    await userEvent.click(revokeOf(KAREN.emailAddress));
+
+    await vi.waitFor(() => expect(screen.queryByText(KAREN.emailAddress)).not.toBeInTheDocument());
+    expect(screen.getByText(LIN.emailAddress)).toBeInTheDocument();
+    expect(deletes()).toEqual([`/api/team/invitations/${KAREN.id}`]);
+  });
+
+  it("a list read already under way when a revoke lands can't bring the revoked row back", async () => {
+    const NEW = { ...LIN, id: "orginv_new", emailAddress: "new@example.com" };
+    const stale = deferred<Response>();
+    const lists = [pending(KAREN, LIN), () => stale.promise];
+    await openInvitations({
+      invitations: () => (lists.shift() ?? pending(LIN, NEW))(),
+      invite: (body) => json(201, { id: NEW.id, ...(body as object) }),
+      revokeInvitation: () => noContent(),
+    });
+    // A sent invitation reads the list again; that read is still out when Karen's revoke lands.
+    const form = screen.getByRole("form", { name: "Invite someone" });
+    await userEvent.type(
+      within(form).getByRole("textbox", { name: "Email address" }),
+      NEW.emailAddress,
+    );
+    await userEvent.click(within(form).getByRole("button", { name: "Send" }));
+    await vi.waitFor(() => expect(reads()).toHaveLength(2));
+    await userEvent.click(revokeOf(KAREN.emailAddress));
+    await vi.waitFor(() => expect(screen.queryByText(KAREN.emailAddress)).not.toBeInTheDocument());
+
+    // Clerk read the list before the revoke, so its answer still holds Karen.
+    stale.resolve(json(200, { invitations: [KAREN, LIN, NEW] }));
+
+    expect(await screen.findByText(NEW.emailAddress)).toBeInTheDocument();
+    expect(screen.queryByText(KAREN.emailAddress)).not.toBeInTheDocument();
+  });
+
+  it("while its call runs, Revoke is busy, keeps focus, and a second press sends nothing", async () => {
+    const answer = deferred<Response>();
+    await openInvitations({ revokeInvitation: () => answer.promise });
+    const revoke = revokeOf(KAREN.emailAddress);
+    await userEvent.click(revoke);
+    await vi.waitFor(() => expect(deletes()).toHaveLength(1));
+
+    expect(revoke).toHaveAttribute("aria-busy", "true");
+    expect(revoke).toHaveAttribute("aria-disabled", "true");
+    expect(revoke).toBeEnabled();
+    expect(revoke).toHaveFocus();
+    await userEvent.click(revoke);
+    await userEvent.keyboard("{Enter}");
+    expect(deletes()).toHaveLength(1);
+
+    answer.resolve(noContent());
+    await vi.waitFor(() => expect(screen.queryByText(KAREN.emailAddress)).not.toBeInTheDocument());
+  });
+
+  it("on a 404, says in the row that it was already accepted, revoked or expired, and reads the list again", async () => {
+    const lists = [pending(KAREN, LIN), pending(LIN)];
+    await openInvitations({
+      invitations: () => (lists.shift() ?? pending(LIN))(),
+      revokeInvitation: () => json(404, { error: "No such invitation" }),
+    });
+    await userEvent.click(revokeOf(KAREN.emailAddress));
+
+    // Clerk no longer lists it, so once the list read again answers, it has nothing left to revoke.
+    await vi.waitFor(() =>
+      expect(
+        screen.queryByRole("button", { name: `Revoke the invitation to ${KAREN.emailAddress}` }),
+      ).not.toBeInTheDocument(),
+    );
+    expect(reads()).toHaveLength(2);
+    // Its line stays to be read.
+    expect(invitationRow(KAREN.emailAddress).getByRole("alert")).toHaveTextContent(
+      "This invitation was already accepted, revoked or has expired.",
+    );
+  });
+
+  it("on a 404 whose list read again can't reach Clerk, keeps the row's line beside Clerk's notice", async () => {
+    const lists = [
+      pending(KAREN, LIN),
+      () => json(502, { error: "Clerk couldn't be reached, so no invitations were listed" }),
+    ];
+    await openInvitations({
+      invitations: () => (lists.shift() ?? pending(LIN))(),
+      revokeInvitation: () => json(404, { error: "No such invitation" }),
+    });
+    await userEvent.click(revokeOf(KAREN.emailAddress));
+
+    expect(
+      await screen.findByText("Clerk couldn't be reached, so the invitations weren't listed."),
+    ).toBeInTheDocument();
+    expect(invitationRow(KAREN.emailAddress).getByRole("alert")).toHaveTextContent(
+      "This invitation was already accepted, revoked or has expired.",
+    );
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+  });
+
+  it("an address invited again after its invitation was gone shows once, with Revoke", async () => {
+    const AGAIN = { ...KAREN, id: "orginv_karen_again" };
+    const lists = [pending(KAREN, LIN), pending(LIN), pending(AGAIN, LIN)];
+    await openInvitations({
+      invitations: () => (lists.shift() ?? pending(AGAIN, LIN))(),
+      invite: (body) => json(201, { id: AGAIN.id, ...(body as object) }),
+      revokeInvitation: () => json(404, { error: "No such invitation" }),
+    });
+    await userEvent.click(revokeOf(KAREN.emailAddress));
+    await vi.waitFor(() => expect(reads()).toHaveLength(2));
+
+    const form = screen.getByRole("form", { name: "Invite someone" });
+    await userEvent.type(
+      within(form).getByRole("textbox", { name: "Email address" }),
+      KAREN.emailAddress,
+    );
+    await userEvent.click(within(form).getByRole("button", { name: "Send" }));
+    await vi.waitFor(() => expect(reads()).toHaveLength(3));
+
+    await vi.waitFor(() =>
+      expect(screen.getAllByRole("cell", { name: KAREN.emailAddress })).toHaveLength(1),
+    );
+    expect(revokeOf(KAREN.emailAddress)).toBeInTheDocument();
+  });
+
+  it("when the list answers 403, says only an Admin sees invitations, and asks again for the person's Role", async () => {
+    const props = renderPeople(
+      "admin",
+      { invitations: () => json(403, { error: "Your Role can't do this" }) },
+      "lead",
+    );
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Only an Admin sees invitations.");
+    expect(props.refreshMe).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("form", { name: "Invite someone" })).not.toBeInTheDocument();
+  });
+
+  it.each<[string, () => Response | Promise<Response>, string]>([
+    [
+      "a 403 coded no_team",
+      () => json(403, { error: "Choose a Team first", code: "no_team" }),
+      "Choose a Team first, from the switcher above.",
+    ],
+    [
+      "a 502",
+      () => json(502, { error: "Clerk couldn't be reached, so the invitation wasn't revoked" }),
+      "Clerk couldn't be reached, so the invitation wasn't revoked. Try again.",
+    ],
+    [
+      "no answer",
+      () => Promise.reject(new TypeError("Failed to fetch")),
+      "Warden's server isn't answering. Try again.",
+    ],
+  ])("on %s, says so in the row, keeps it, and Revoke sends again", async (_, refusal, line) => {
+    const answers = [refusal, () => noContent()];
+    await openInvitations({ revokeInvitation: () => answers.shift()!() });
+    await userEvent.click(revokeOf(KAREN.emailAddress));
+
+    expect(await invitationRow(KAREN.emailAddress).findByRole("alert")).toHaveTextContent(line);
+    expect(revokeOf(KAREN.emailAddress)).not.toHaveAttribute("aria-busy");
+
+    await userEvent.click(revokeOf(KAREN.emailAddress));
+    await vi.waitFor(() => expect(screen.queryByText(KAREN.emailAddress)).not.toBeInTheDocument());
+    expect(deletes()).toHaveLength(2);
+  });
+
+  it("on a 403, says only an Admin revokes invitations in the page notice, and asks again for the person's Role", async () => {
+    const props = await openInvitations({
+      revokeInvitation: () => json(403, { error: "Your Role can't do this" }),
+    });
+    await userEvent.click(revokeOf(KAREN.emailAddress));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Only an Admin revokes invitations.",
+    );
+    expect(invitationRow(KAREN.emailAddress).queryByRole("alert")).not.toBeInTheDocument();
+    expect(props.refreshMe).toHaveBeenCalledOnce();
+  });
+
+  it("when the session ended, ends it", async () => {
+    const props = await openInvitations({
+      revokeInvitation: () => json(401, { error: "Not signed in" }),
+    });
+    await userEvent.click(revokeOf(KAREN.emailAddress));
+
+    await vi.waitFor(() => expect(props.onSessionEnded).toHaveBeenCalledOnce());
+    expect(props.refreshMe).not.toHaveBeenCalled();
+  });
+});
+
+describe("Laptop links (story 9)", () => {
+  const GRACE = "grace@example.com";
+  const MARKER = `Laptop linked on ${dayWords(linkedAt)}`;
+  /** The marker's start: its day is a `<time>` inside it, so a whole-text match finds no element. */
+  const MARKED = /^Laptop linked on/;
+  const graceLinked = () => json(200, { links: [{ userId: "user_2", linkedAt }] });
+  const clearOf = (name: string) =>
+    screen.getByRole("button", { name: `Clear the laptop link of ${name}` });
+  const linkReads = () => callsTo("/api/team/pseudonym-links");
+  const clears = () => callsTo("/api/team/members/user_2/pseudonym");
+
+  /** As renderPeople for an Admin with Grace linked (unless `routes` says otherwise), once her Clear link shows. */
+  async function openLinks(routes: Routes = {}, roleOnRefresh?: Role) {
+    const props = renderPeople("admin", { pseudonymLinks: graceLinked, ...routes }, roleOnRefresh);
+    await screen.findByRole("button", { name: `Clear the laptop link of ${GRACE}` });
+    return props;
+  }
+
+  it.each<Role>(["member", "lead"])(
+    "a %s sees no link marker and no Clear link, and the page never asks for the links",
+    async (role) => {
+      renderPeople(role, { pseudonymLinks: graceLinked });
+      await screen.findByRole("table");
+
+      expect(screen.queryByText(/Laptop linked/)).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: /Clear the laptop link/ }),
+      ).not.toBeInTheDocument();
+      expect(linkReads()).toHaveLength(0);
+    },
+  );
+
+  it("an Admin sees the marker and Clear link in a linked person's row only", async () => {
+    await openLinks();
+
+    expect(row(GRACE).getByText(MARKED)).toHaveTextContent(MARKER);
+    expect(row("Ada Lovelace").queryByText(/Laptop linked/)).not.toBeInTheDocument();
+    expect(row("Ada Lovelace").queryByRole("button")).not.toBeInTheDocument();
+  });
+
+  it("while a clear runs, Clear link is busy, keeps focus, and a second press sends nothing; cleared, the marker goes", async () => {
+    const answer = deferred<Response>();
+    await openLinks({ clearPseudonymLink: () => answer.promise });
+    const clear = clearOf(GRACE);
+    await userEvent.click(clear);
+    await vi.waitFor(() => expect(clears()).toHaveLength(1));
+
+    expect(clear).toHaveAttribute("aria-busy", "true");
+    expect(clear).toHaveAttribute("aria-disabled", "true");
+    expect(clear).toBeEnabled();
+    expect(clear).toHaveFocus();
+    await userEvent.click(clear);
+    await userEvent.keyboard("{Enter}");
+    expect(clears()).toHaveLength(1);
+
+    answer.resolve(noContent());
+    await vi.waitFor(() => expect(screen.queryByText(MARKED)).not.toBeInTheDocument());
+    expect(screen.queryByRole("button", { name: /Clear the laptop link/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(linkReads()).toHaveLength(1);
+  });
+
+  it("on a 404, says in the row the person has no link any more, the marker goes, and the links are read again", async () => {
+    await openLinks({
+      pseudonymLinks: () => (linkReads().length > 1 ? json(200, { links: [] }) : graceLinked()),
+      clearPseudonymLink: () => json(404, { error: "No link to clear" }),
+    });
+    await userEvent.click(clearOf(GRACE));
+
+    expect(await row(GRACE).findByRole("alert")).toHaveTextContent(
+      "This person has no laptop link any more.",
+    );
+    expect(row(GRACE).queryByText(MARKED)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Clear the laptop link/ })).not.toBeInTheDocument();
+    await vi.waitFor(() => expect(linkReads()).toHaveLength(2));
+  });
+
+  it("a link cleared here stays gone when a links read asked before the clear answers after it; a person that read lists again loses their no-link line", async () => {
+    const reread = deferred<Response>();
+    const user3 = { userId: "user_3", linkedAt };
+    await openLinks({
+      pseudonymLinks: () =>
+        linkReads().length > 1
+          ? reread.promise
+          : json(200, { links: [{ userId: "user_2", linkedAt }, user3] }),
+      clearPseudonymLink: (userId) =>
+        userId === "user_3" ? json(404, { error: "No link to clear" }) : noContent(),
+    });
+    // user_3's 404 reads the links again; that read is held while Grace's link is cleared.
+    await userEvent.click(clearOf("user_3"));
+    expect(await row("user_3").findByRole("alert")).toHaveTextContent(
+      "This person has no laptop link any more.",
+    );
+    await vi.waitFor(() => expect(linkReads()).toHaveLength(2));
+    await userEvent.click(clearOf(GRACE));
+    await vi.waitFor(() => expect(row(GRACE).queryByText(MARKED)).not.toBeInTheDocument());
+
+    // Clerk answered the read before Grace's clear, so it still lists her; and user_3 has linked again since.
+    reread.resolve(json(200, { links: [{ userId: "user_2", linkedAt }, user3] }));
+    expect(await row("user_3").findByText(MARKED)).toBeInTheDocument();
+    expect(row("user_3").queryByRole("alert")).not.toBeInTheDocument();
+    expect(row(GRACE).queryByText(MARKED)).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: `Clear the laptop link of ${GRACE}` }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("a refused clear's line goes once the Role isn't Admin, and doesn't come back when it's Admin again", async () => {
+    const props = await openLinks({
+      clearPseudonymLink: () => json(502, { error: "Clerk couldn't be reached" }),
+    });
+    await userEvent.click(clearOf(GRACE));
+    await row(GRACE).findByRole("alert");
+
+    props.showAs("lead");
+    await vi.waitFor(() => expect(screen.queryByText(MARKED)).not.toBeInTheDocument());
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+    props.showAs("admin");
+    expect(await row(GRACE).findByText(MARKED)).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it.each<[string, () => Response | Promise<Response>, string]>([
+    [
+      "a 502",
+      () => json(502, { error: "Clerk couldn't be reached, so the link wasn't cleared" }),
+      "Clerk couldn't be reached, so the link wasn't cleared. Try again.",
+    ],
+    [
+      "a 403 coded no_team",
+      () => json(403, { error: "Choose a Team first", code: "no_team" }),
+      "Choose a Team first, from the switcher above.",
+    ],
+    [
+      "a 429",
+      () => json(429, { error: "limit" }, { "Retry-After": "61" }),
+      "Too many sign-in attempts. Try again in 2 minutes.",
+    ],
+    [
+      "no answer",
+      () => Promise.reject(new TypeError("Failed to fetch")),
+      "Warden's server isn't answering. Try again.",
+    ],
+  ])(
+    "on %s, says so under Clear link, keeps the marker, and Clear link sends again",
+    async (_, refusal, line) => {
+      const answers = [refusal, () => noContent()];
+      await openLinks({ clearPseudonymLink: () => answers.shift()!() });
+      await userEvent.click(clearOf(GRACE));
+
+      const alert = await row(GRACE).findByRole("alert");
+      expect(alert).toHaveTextContent(line);
+      expect(
+        clearOf(GRACE).compareDocumentPosition(alert) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      expect(row(GRACE).getByText(MARKED)).toBeInTheDocument();
+      expect(clearOf(GRACE)).not.toHaveAttribute("aria-busy");
+
+      await userEvent.click(clearOf(GRACE));
+      await vi.waitFor(() => expect(screen.queryByText(MARKED)).not.toBeInTheDocument());
+      expect(clears()).toHaveLength(2);
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    },
+  );
+
+  it("on a 403, says only an Admin clears laptop links in the page notice, and asks again for the person's Role", async () => {
+    const props = await openLinks(
+      { clearPseudonymLink: () => json(403, { error: "Your Role can't do this" }) },
+      "lead",
+    );
+    await userEvent.click(clearOf(GRACE));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Only an Admin clears laptop links.",
+    );
+    expect(props.refreshMe).toHaveBeenCalledOnce();
+    // Asked again, the Role is Lead: the marker and Clear link go with it.
+    await vi.waitFor(() => expect(screen.queryByText(MARKED)).not.toBeInTheDocument());
+    expect(row(GRACE).queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("when the links read fails, the table still shows, with a line and Retry above it; Retry shows the links", async () => {
+    const answers = [() => Promise.reject(new TypeError("Failed to fetch")), graceLinked];
+    renderPeople("admin", { pseudonymLinks: () => answers.shift()!() });
+
+    const failed = await screen.findByText("Couldn't load the laptop links.");
+    const table = screen.getByRole("table", { name: "The Team's people" });
+    expect(failed.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByRole("combobox", { name: `Role for ${GRACE}` })).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Retry loading the laptop links" }));
+    expect(await row(GRACE).findByText(MARKED)).toBeInTheDocument();
+    expect(screen.queryByText("Couldn't load the laptop links.")).not.toBeInTheDocument();
+  });
+
+  it.each<[string, () => Response, string, boolean]>([
+    [
+      "a 502",
+      () => json(502, { error: "Clerk couldn't be reached" }),
+      "Clerk couldn't be reached, so the laptop links weren't listed.",
+      true,
+    ],
+    [
+      "a 429",
+      () => json(429, { error: "limit" }, { "Retry-After": "61" }),
+      "Too many sign-in attempts. Try again in 2 minutes.",
+      false,
+    ],
+    [
+      "a 403 coded no_team",
+      () => json(403, { error: "Choose a Team first", code: "no_team" }),
+      "Choose a Team first, from the switcher above.",
+      false,
+    ],
+    [
+      "a 409 coded team_not_opened",
+      () =>
+        json(409, { error: "Your Team's Admin must open Warden first", code: "team_not_opened" }),
+      "Your Team's Admin must open Warden first. Try again once they have.",
+      false,
+    ],
+  ])(
+    "when the links read gets %s, the table still shows, with its own words above it",
+    async (_, refusal, line, retry) => {
+      renderPeople("admin", { pseudonymLinks: refusal });
+
+      const said = await screen.findByText(line);
+      const table = screen.getByRole("table", { name: "The Team's people" });
+      expect(said.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(
+        screen.queryAllByRole("button", { name: "Retry loading the laptop links" }),
+      ).toHaveLength(retry ? 1 : 0);
+    },
+  );
+
+  it("when the links read is refused for not being an Admin, says so in the page notice and asks again for the Role", async () => {
+    const props = renderPeople("admin", {
+      pseudonymLinks: () => json(403, { error: "Your Role can't do this" }),
+    });
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Only an Admin sees laptop links.");
+    expect(props.refreshMe).toHaveBeenCalledOnce();
+    expect(screen.getByRole("table", { name: "The Team's people" })).toBeInTheDocument();
+  });
+});
+
+describe("People's writes confirm the Team first (#603)", () => {
+  const KAREN = {
+    id: "orginv_karen",
+    emailAddress: "karen@example.com",
+    role: "lead",
+    invitedAt: "2026-11-27T09:00:00.000Z",
+  };
+
+  // Each write: how to make it on the page, and where its refusal line shows.
+  const writes: [string, () => Promise<HTMLElement>][] = [
+    [
+      "the Role change",
+      async () => {
+        await userEvent.selectOptions(
+          await screen.findByRole("combobox", { name: "Role for grace@example.com" }),
+          "Lead",
+        );
+        return screen.getByText("grace@example.com").closest("tr")!;
+      },
+    ],
+    [
+      "the invitation send",
+      async () => {
+        const form = await screen.findByRole("form", { name: "Invite someone" });
+        await userEvent.type(
+          within(form).getByRole("textbox", { name: "Email address" }),
+          "lin@example.com",
+        );
+        await userEvent.click(within(form).getByRole("button", { name: "Send" }));
+        return form.parentElement!;
+      },
+    ],
+    [
+      "the revoke",
+      async () => {
+        await userEvent.click(
+          await screen.findByRole("button", { name: "Revoke the invitation to karen@example.com" }),
+        );
+        return screen.getByText("karen@example.com").closest("tr")!;
+      },
+    ],
+  ];
+
+  /** Clears Grace's laptop link. That it sends nothing past a refused Team check is members.test.ts's. */
+  const clearGrace = () =>
+    userEvent.click(
+      screen.getByRole("button", { name: "Clear the laptop link of grace@example.com" }),
+    );
+
+  const writeCalls = () =>
+    fetchMock.mock.calls.filter(([, init]) => (init?.method ?? "GET") !== "GET");
+
+  /** As renderPeople for an Admin; the Team check answers `refusal` once People's own reads, checked too, have shown. */
+  async function renderWith(refusal: () => Response) {
+    let refusing = false;
+    const props = renderPeople("admin", {
+      me: () => (refusing ? refusal() : meIn("admin")()),
+      invitations: () => json(200, { invitations: [KAREN] }),
+      changeRole: () => json(200, { userId: "user_2", role: "lead", joinedAt }),
+      invite: (body) => json(201, { id: "orginv_lin", ...(body as object) }),
+      revokeInvitation: () => noContent(),
+      pseudonymLinks: () => json(200, { links: [{ userId: "user_2", linkedAt }] }),
+      clearPseudonymLink: () => noContent(),
+    });
+    await screen.findByRole("table", { name: "The Team's people" });
+    await screen.findByRole("button", { name: "Revoke the invitation to karen@example.com" });
+    await screen.findByRole("button", { name: "Clear the laptop link of grace@example.com" });
+    refusing = true;
+    return props;
+  }
+
+  it.each(writes)(
+    "%s shows the Team-not-opened words for the Team check's 409, and sends nothing",
+    async (_, write) => {
+      await renderWith(() => json(409, { error: "Your Team's Admin must open Warden first" }));
+      const where = await write();
+
+      expect(await within(where).findByRole("alert")).toHaveTextContent(
+        "Your Team's Admin must open Warden first. Try again once they have.",
+      );
+      expect(writeCalls()).toHaveLength(0);
+    },
+  );
+
+  it.each(writes)(
+    "%s shows the wait for the Team check's 429, as too many sign-in attempts, and sends nothing",
+    async (_, write) => {
+      await renderWith(() => json(429, {}, { "Retry-After": "61" }));
+      const where = await write();
+
+      expect(await within(where).findByRole("alert")).toHaveTextContent(
+        "Too many sign-in attempts. Try again in 2 minutes.",
+      );
+      expect(writeCalls()).toHaveLength(0);
+    },
+  );
+
+  it.each(writes)(
+    "%s ends the session for the Team check's 401, and sends nothing",
+    async (_, write) => {
+      const props = await renderWith(() => json(401, { error: "Not signed in" }));
+      await write();
+
+      await vi.waitFor(() => expect(props.onSessionEnded).toHaveBeenCalledOnce());
+      expect(writeCalls()).toHaveLength(0);
+    },
+  );
+
+  it.each<[string, () => Response, string]>([
+    [
+      "409",
+      () => json(409, { error: "Your Team's Admin must open Warden first" }),
+      "Your Team's Admin must open Warden first. Try again once they have.",
+    ],
+    [
+      "429",
+      () => json(429, {}, { "Retry-After": "61" }),
+      "Too many sign-in attempts. Try again in 2 minutes.",
+    ],
+  ])(
+    "the link clear says its line under Clear link for the Team check's %s",
+    async (_, refusal, line) => {
+      await renderWith(refusal);
+      await clearGrace();
+
+      expect(await row("grace@example.com").findByRole("alert")).toHaveTextContent(line);
+    },
+  );
+
+  it("the link clear ends the session for the Team check's 401", async () => {
+    const props = await renderWith(() => json(401, { error: "Not signed in" }));
+    await clearGrace();
+
+    await vi.waitFor(() => expect(props.onSessionEnded).toHaveBeenCalledOnce());
+  });
+});
+
 describe("People in the app", () => {
   const header = () => within(screen.getByRole("banner"));
 
   function start(role: Role, routes: Routes = {}) {
     window.history.replaceState(null, "", "/people");
     serve({
-      me: () => json(200, { userId: "user_1", team: "org_a", role, level: "quick" }),
+      me: () =>
+        json(200, { userId: "user_1", team: "org_a", role, level: "quick", firstVisit: false }),
       members: () => json(200, members({ user_1: role })),
+      invitations: () => json(200, { invitations: [] }),
+      pseudonymLinks: () => json(200, { links: [] }),
       ...routes,
     });
     render(<App />);
@@ -270,7 +1341,14 @@ describe("People in the app", () => {
   it("an Admin who makes themselves Lead sees Lead in the header and loses the pickers", async () => {
     let myRole: Role = "admin";
     start("admin", {
-      me: () => json(200, { userId: "user_1", team: "org_a", role: myRole, level: "quick" }),
+      me: () =>
+        json(200, {
+          userId: "user_1",
+          team: "org_a",
+          role: myRole,
+          level: "quick",
+          firstVisit: false,
+        }),
       changeRole: (_userId, body) => {
         myRole = (body as { role: Role }).role;
         return json(200, { userId: "user_1", role: myRole, joinedAt });
@@ -284,7 +1362,9 @@ describe("People in the app", () => {
     );
 
     expect(await header().findByText("Lead")).toBeInTheDocument();
-    expect(callsTo("/api/me")).toHaveLength(2);
+    // The app's first ask, the Team checks before the people, invitations and laptop links reads and before the change,
+    // and the ask again after it.
+    expect(callsTo("/api/me")).toHaveLength(6);
     expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
     expect(row("Ada Lovelace").getByText("Lead")).toBeInTheDocument();
   });

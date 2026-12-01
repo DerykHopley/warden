@@ -14,7 +14,8 @@ import { AskWardenPanel, usePanelState } from "./AskWardenPanel.tsx";
 import { FindingsPage } from "./Findings.tsx";
 import { GitHubCallbackPage, WriteAppCallbackPage } from "./GitHubCallback.tsx";
 import { READ_APP, WRITE_APP } from "./github-setup.ts";
-import { landingPage } from "./landing.ts";
+import { landingPage, ME_PAGE } from "./landing.ts";
+import { MePage } from "./Me.tsx";
 import { fetchMe, type MeResult } from "./me.ts";
 import { OverviewPage } from "./Overview.tsx";
 import { nothingToDo, type PagePanel, type PanelContext } from "./panel.ts";
@@ -97,12 +98,17 @@ function ClerkLoadFailed() {
   );
 }
 
+/**
+ * Clerk's sign-in, in its sign-in-or-up flow (`withSignUp`): a new person who opens an invitation's link comes back
+ * here with `__clerk_status=sign_up` and signs up on this page, on Warden's origin, rather than on the Account Portal
+ * (#636). Who may sign up is still the Clerk instance's sign-up mode.
+ */
 function SignInPage({ sessionEnded }: { sessionEnded: boolean }) {
   return (
     <main className="page">
       <h1>Warden</h1>
       {sessionEnded && <p className="notice">Your session has ended: sign in again</p>}
-      <SignIn />
+      <SignIn withSignUp />
     </main>
   );
 }
@@ -145,6 +151,7 @@ const PAGES: (Page & { alsoAt?: Record<string, ComponentType<PageProps>> })[] = 
       [WRITE_APP.callbackPath]: WriteAppCallbackPage,
     },
   },
+  { path: ME_PAGE, label: "Me", Page: MePage },
 ];
 
 /** The address bar's path without a trailing slash; `/` stays `/`. */
@@ -162,6 +169,11 @@ function pageAt(path: string): Page | undefined {
 
 // "Personal account" is never a choice: Warden works only inside a Team.
 const switcher = <OrganizationSwitcher hidePersonal />;
+
+/** /api/me's own answers worth a Retry: Clerk not reached on a first visit is Clerk's, not Warden's server's. */
+const ME_RETRYABLE = {
+  "clerk-unreachable": "Clerk couldn't be reached, so your Team couldn't be opened.",
+};
 
 function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) {
   const { getToken, orgId: activeOrg } = useAuth();
@@ -185,12 +197,27 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
 
   const signedIn = me.result !== "loading" && me.result.kind === "signed-in" ? me.result : null;
   const noTeam = signedIn !== null && signedIn.team === null;
-  // At `/`, the person's Role picks the page, once /api/me has answered; until then no page shows.
+  // A switch to a Team the person has never opened moves them to Me (People spec #561, story 6), as `/` would. The
+  // Team /api/me last answered with is kept apart from its loading in between, so the switch is seen once it answers.
+  const [seenTeam, setSeenTeam] = useState<string | null | undefined>(undefined);
+  const [movedToMe, setMovedToMe] = useState(false);
+  if (signedIn !== null && signedIn.team !== seenTeam) {
+    setSeenTeam(signedIn.team);
+    setMovedToMe(seenTeam !== undefined && signedIn.team !== null && signedIn.firstVisit);
+  }
+  // At `/`, a first visit or the person's Role picks the page, once /api/me has answered; until then no page shows.
   const path = currentPath();
-  const landing = path === "/" && signedIn?.role ? landingPage(signedIn.role) : null;
+  const landing = !signedIn?.role
+    ? null
+    : path === "/"
+      ? landingPage(signedIn.role, signedIn.firstVisit)
+      : movedToMe
+        ? ME_PAGE
+        : null;
   const page = pageAt(landing ?? path);
+  // Replaced, not pushed: the shell doesn't follow Back within the app, so a pushed entry would go back to nothing.
   useEffect(() => {
-    if (landing !== null && currentPath() === "/") history.replaceState(null, "", landing);
+    if (landing !== null && currentPath() !== landing) history.replaceState(null, "", landing);
   }, [landing]);
 
   // The panel is on every page; a page tells it what it's talking about. Until it does, the context is the page. A
@@ -276,7 +303,9 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
           {me.result === "loading" && (
             <p className="muted">Checking your session with Warden's server…</p>
           )}
-          {me.result !== "loading" && <CallRefused result={me.result} onRetry={me.retry} />}
+          {me.result !== "loading" && (
+            <CallRefused result={me.result} onRetry={me.retry} retryable={ME_RETRYABLE} />
+          )}
           {me.result !== "loading" && <TeamRefused result={me.result} />}
           {noTeam && (
             <div className="card">

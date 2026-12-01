@@ -156,7 +156,7 @@ describe("scanReposInTeam (#381)", () => {
   const inTeam =
     (team = "org_a") =>
     () =>
-      json(200, { userId: "user_1", team, role: "lead", level: "quick" });
+      json(200, { userId: "user_1", team, role: "lead", level: "quick", firstVisit: false });
 
   beforeEach(() => {
     fetchMock.mockReset();

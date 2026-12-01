@@ -21,7 +21,14 @@ describe("fetchAssessmentInTeam", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
       serve({
-        me: () => json(200, { userId: "user_1", team: "org_left", role: "member", level: "quick" }),
+        me: () =>
+          json(200, {
+            userId: "user_1",
+            team: "org_left",
+            role: "member",
+            level: "quick",
+            firstVisit: false,
+          }),
         assessment: noSuchFinding,
       });
       const answer = fetchAssessmentInTeam(getToken, "org_a", ID);

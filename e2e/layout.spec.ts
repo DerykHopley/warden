@@ -370,7 +370,7 @@ test("at 390px with the header's text a tenth of an em wider per letter, the hea
   await page.addStyleTag({ content: ".app-header { letter-spacing: 0.1em; }" });
   const clientWidth = await expectNoSidewaysScroll(page);
   const links = page.getByRole("navigation", { name: "Pages" }).getByRole("link");
-  await expect(links).toHaveCount(5);
+  await expect(links).toHaveCount(6);
   for (const box of await links.evaluateAll((all) => all.map((a) => a.getBoundingClientRect()))) {
     expect(box.width).toBeGreaterThanOrEqual(44);
     expect(box.height).toBeGreaterThanOrEqual(44);

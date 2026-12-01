@@ -178,6 +178,17 @@ describe("read: the Team's token settings, never a token", () => {
   });
 });
 
+describe("privacyTier: the Team's Privacy tier alone", () => {
+  it("answers details until an Admin sets one, then the tier set", async () => {
+    const team = await newTeam(withTeam);
+    expect(await hookSettings.privacyTier(team)).toBe("details");
+
+    await hookSettings.setPrivacyTier(team, { tier: "content", setBy: ADMIN });
+
+    expect(await hookSettings.privacyTier(team)).toBe("content");
+  });
+});
+
 const attempts = {
   update: sql`update hook_tokens set issued_by = 'user_other'`,
   delete: sql`delete from hook_tokens`,

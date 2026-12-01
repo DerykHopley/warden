@@ -22,6 +22,7 @@ import { createHookSettings } from "./modules/guard/hook-settings.ts";
 import { judgeModelRoutes } from "./modules/guard/judge-model-routes.ts";
 import { createJudgeModels } from "./modules/guard/judge-models.ts";
 import { createPackageRegistry } from "./modules/guard/package-registry.ts";
+import { pseudonymOfUserName } from "./modules/guard/pseudonym.ts";
 import { createRepoAssets, guardAssetCheck } from "./modules/guard/repo-assets.ts";
 import { guardRoutes } from "./modules/guard/routes.ts";
 import { createSessionActivity } from "./modules/guard/session-activity.ts";
@@ -119,14 +120,16 @@ const products = createProducts({ withTeam });
 // fails its schema stops start-up with that error, before the server listens. A Control's Verdict reads the Team's
 // Findings, and its Repo Assets and Products handed in here, as Vouch imports neither Guard nor Patch.
 const vouch = createVouchDeps({ withTeam, findings, repoAssets, products });
+// Each person's Role and link, which the app's routes and Guard's own-sessions route read.
+const members = createMembers({
+  withTeam,
+  clerkOrganizations: clerkOrganizations(clerk.organizations),
+  logger,
+});
 const appDeps: AppDeps = {
   logger,
   verifySessionToken: createClerkVerifier(config.clerk),
-  members: createMembers({
-    withTeam,
-    clerkOrganizations: clerkOrganizations(clerk.organizations),
-    logger,
-  }),
+  members,
   findings,
   scans,
   // The Job's own list, so a start names the Rules the Job will run; the server reads no repo, so no RepoReader.
@@ -185,8 +188,9 @@ const appDeps: AppDeps = {
       startJudgeJob: judgeJobStarterFor(config, { logger }),
       logger,
     }),
-    // An Agent session Finding's session record: its pseudonym and times, for the detail card.
-    agentSessionRoutes({ findings, agentSessions }),
+    // An Agent session Finding's session record: its pseudonym and times, for the detail card. A person's own
+    // sessions, through the pseudonym they linked.
+    agentSessionRoutes({ findings, agentSessions, members }),
     patchRoutes({
       products,
       scan: createPatchScan({ findings, logger }),
@@ -205,7 +209,14 @@ const appDeps: AppDeps = {
   behindCloudRun: config.behindCloudRun,
   checkHealth: createHealthCheck(pool, logger),
   frontendApiHost: config.clerk.frontendApiHost,
+  authorizedParties: config.clerk.authorizedParties,
   dashboardDir: existsSync(`${dashboardDir}/index.html`) ? dashboardDir : undefined,
+  // Linking a person to their pseudonym, on the hook's key and read as the hook reads its header; without
+  // WARDEN_PSEUDONYM_KEY, a claim answers 503 as the hook endpoint does.
+  pseudonymOf:
+    config.pseudonymKey === undefined ? undefined : pseudonymOfUserName(config.pseudonymKey),
+  // The Team's Privacy tier, from Guard's hook settings, for the Me page's first-day section.
+  privacyTierOf: hookSettings.privacyTier,
 };
 const app = createApp(appDeps);
 

@@ -198,6 +198,8 @@ h1[data-focus]:focus-visible,
 .detail-proposals h4:focus-visible,
 .detail-title:focus-visible,
 .card-line:focus-visible,
+.next-steps a:focus-visible,
+.first-day h2:focus-visible,
 .notice:focus-visible {
   outline: 3px solid var(--accent);
   outline-offset: 2px;
@@ -358,6 +360,22 @@ button[aria-busy="true"],
   .people .joined {
     display: none;
   }
+}
+
+/* An Admin's mark of a linked laptop (story 9): under the name, so it shows at every width, in --muted, with Clear
+   link (the secondary Button) under it. A refused clear's line sits under Clear link in the row message's quiet box. */
+.laptop-link {
+  margin-top: 8px;
+}
+
+.laptop-link p.muted {
+  margin: 0 0 8px;
+  font-size: 0.875rem;
+}
+
+/* A refused links read's words, and Retry when it has one, above the People table it doesn't hide. */
+.links-refused {
+  margin-bottom: 16px;
 }
 
 /* Products: one entry per Product, its Repo URLs beside its dependencies from a 640px column, stacked below it. Each
@@ -640,6 +658,61 @@ button[aria-busy="true"],
   padding: 8px 12px;
   background: var(--chip);
   border-radius: var(--radius);
+}
+
+/* An Admin's invitation form, above the People table (spec #561, story 1): stacked in a column under 640px; from 640px
+   the email field takes the room, with the Role picker and Send beside it, Send level with the fields. Its line (sent,
+   or why not) sits under it in the row message's quiet box, and the table starts 24px below both. The line stays in
+   the page while empty, so a screen reader hears its words change, but takes no room until it has some. */
+.invitation {
+  margin: 16px 0 24px;
+}
+
+.invitation-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.invitation-line {
+  margin: 8px 0 0;
+}
+
+.invitation-line:empty {
+  margin: 0;
+  padding: 0;
+}
+
+@container app-column (min-width: 640px) {
+  .invitation-form {
+    flex-direction: row;
+    align-items: flex-end;
+  }
+
+  .invitation-email {
+    flex: 1;
+  }
+}
+
+/* An Admin's invitations not accepted yet (spec #561, story 2): under the invitation form, above the People table,
+   each row the People table row's look (email, Role, day sent, Revoke), the day sent hidden under 640px like Joined.
+   A refused revoke's line sits under Revoke in the row message's quiet box. */
+.pending-invitations {
+  margin: 0 0 24px;
+}
+
+.pending-invitations h2 {
+  margin: 0 0 12px;
+  font-family: var(--font-head);
+  font-size: 1.125rem;
+}
+
+.pending-invitations td {
+  vertical-align: middle;
+}
+
+.pending-invitations .revoke-cell {
+  text-align: right;
 }
 
 /* The Findings page: the summary line, "Start here" (the top 5 as cards), then "All Findings" with its filter tabs.
@@ -2055,6 +2128,7 @@ button[aria-busy="true"],
 
 .field textarea,
 .field input[type="date"],
+.field input[type="email"],
 .field input[type="text"],
 .field select {
   width: 100%;
@@ -2116,6 +2190,143 @@ button[aria-busy="true"],
 
 .decision-form .card-line {
   margin: 0;
+}
+
+/* The Me page (People spec #561): the first-day section as one card, its three parts under h3s, Hide this at its end.
+   Hidden, only Show your first day again stays. Each line a refusal gets sits under the control it answers. */
+.first-day {
+  max-width: 640px;
+}
+
+.first-day h2 {
+  margin: 0 0 12px;
+  font-family: var(--font-head);
+  font-weight: 600;
+  font-size: 1.25rem;
+  border-radius: var(--radius);
+}
+
+.first-day h3 {
+  margin: 24px 0 8px;
+  font-size: 1rem;
+}
+
+.first-day-lines {
+  margin: 0;
+  padding-left: 20px;
+}
+
+.first-day-lines li + li {
+  margin-top: 6px;
+}
+
+/* The link step: the field grows, Link sits beside it at its foot, and drops under it when the row is too narrow. */
+.link-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px 12px;
+}
+
+.link-field {
+  flex: 1 1 240px;
+}
+
+.field-hint {
+  margin: 0;
+}
+
+.linked-line {
+  margin: 0;
+}
+
+.next-steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.next-steps a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--accent);
+  border-radius: var(--radius);
+}
+
+.first-day-end {
+  margin-top: 24px;
+}
+
+.me-line {
+  margin: 12px 0 0;
+}
+
+/* Your sessions (Me): the person's own sessions, newest first, a line between each. Under each session's times, a
+   button per Finding on it: short id, Severity and title, wrapping on a narrow screen; pressed, it's the panel's focus
+   and takes the Findings table's selected look (the quiet fill and an accent bar at its start). */
+.your-sessions {
+  max-width: 640px;
+  margin-top: 32px;
+}
+
+.your-sessions h2 {
+  margin: 0 0 12px;
+  font-family: var(--font-head);
+  font-weight: 600;
+  font-size: 1.25rem;
+}
+
+.my-sessions {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.my-session {
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+
+.my-session:last-child {
+  border-bottom: 1px solid var(--line);
+}
+
+.my-session-findings {
+  display: grid;
+  gap: 8px;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.my-finding {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  color: var(--fg);
+  text-align: left;
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+
+.my-finding:hover,
+.my-finding[aria-current="true"] {
+  background: var(--chip);
+}
+
+.my-finding[aria-current="true"] {
+  box-shadow: inset 4px 0 0 var(--accent);
+}
+
+.my-finding-title {
+  flex: 1 1 12em;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 @media (prefers-reduced-motion: reduce) {

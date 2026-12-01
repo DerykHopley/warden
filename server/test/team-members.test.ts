@@ -15,7 +15,15 @@ import {
 } from "../src/members.ts";
 import { createWithTeam, type WithTeam } from "../src/with-team.ts";
 import { poolAs } from "./databases.ts";
-import { activeOrganization, seedTeam, sessionToken, testApp, testKey } from "./helpers.ts";
+import {
+  activeOrganization,
+  leftRow,
+  noClerk,
+  seedTeam,
+  sessionToken,
+  testApp,
+  testKey,
+} from "./helpers.ts";
 
 let key: CryptoKey;
 let publicPem: string;
@@ -60,6 +68,7 @@ function fakeClerk(
 ) {
   const calls: MembershipRoleChange[] = [];
   const clerk: ClerkOrganizations = {
+    ...noClerk,
     setMembershipRole: async (change) => {
       calls.push(change);
       return (await then(change)) ?? "set";
@@ -68,18 +77,24 @@ function fakeClerk(
   return { calls, clerk };
 }
 
-/** A new Team with these people, and an app over it with `clerk` as its Clerk seam. */
+/**
+ * A new Team with these people, and an app over it with `clerk` as its Clerk seam. Clerk's membership list holds the
+ * people seeded, unless `memberIds` answers in its place.
+ */
 async function teamWith(
   people: [string, Role][],
   clerk = fakeClerk(),
-  options: { clerkTimeoutMs?: number } = {},
+  options: { clerkTimeoutMs?: number; memberIds?: ClerkOrganizations["memberIds"] } = {},
 ) {
   const team = `org_${randomUUID()}`;
   await seedTeam(withTeam, team, people);
   const { app, lines } = testApp({
     publicPem,
     withTeam,
-    clerkOrganizations: clerk.clerk,
+    clerkOrganizations: {
+      ...clerk.clerk,
+      memberIds: options.memberIds ?? (async () => people.map(([userId]) => userId)),
+    },
     clerkTimeoutMs: options.clerkTimeoutMs,
   });
 
@@ -213,7 +228,28 @@ describe("PUT /api/team/members/:userId/role", () => {
     expect((await put("user_admin", "user_member", { role: "lead" })).status).toBe(200);
   });
 
-  it("still takes Admin away when Clerk has no such membership (the person left), and logs a warning", async () => {
+  it("answers 404 for a target who has left the Clerk Organization, and drops them with their left row (#612)", async () => {
+    const { team, put, calls } = await teamWith(
+      [
+        ["user_admin", "admin"],
+        ["user_gone", "admin"],
+      ],
+      fakeClerk(),
+      { memberIds: async () => ["user_admin"] },
+    );
+
+    expect(await put("user_admin", "user_gone", { role: "member" })).toEqual({
+      status: 404,
+      body: { error: "No such member" },
+    });
+    expect(await stored(team)).toEqual({
+      members: [{ user_id: "user_admin", role: "admin" }],
+      history: [leftRow("user_gone", "admin")],
+    });
+    expect(calls).toEqual([]);
+  });
+
+  it("still takes Admin away when Clerk's list held the person but their membership is gone by the call, and logs a warning", async () => {
     const { team, put, lines } = await teamWith(
       [
         ["user_admin", "admin"],
@@ -229,6 +265,69 @@ describe("PUT /api/team/members/:userId/role", () => {
     expect(lines.some((line) => line.includes('"WARNING"') && line.includes("no membership"))).toBe(
       true,
     );
+  });
+
+  it("counts only Admins still in the Clerk Organization: the other demoting themselves gets 409, the departed one dropped (#612)", async () => {
+    const { team, put, calls } = await teamWith(
+      [
+        ["user_admin", "admin"],
+        ["user_gone", "admin"],
+      ],
+      fakeClerk(),
+      { memberIds: async () => ["user_admin"] },
+    );
+
+    expect(await put("user_admin", "user_admin", { role: "lead" })).toEqual({
+      status: 409,
+      body: { error: "A Team needs at least one Admin", code: "last_admin" },
+    });
+    expect(await stored(team)).toEqual({
+      members: [{ user_id: "user_admin", role: "admin" }],
+      history: [leftRow("user_gone", "admin")],
+    });
+    expect(calls).toEqual([]);
+  });
+
+  it("answers an Admin missing from Clerk's list 403 no_team: nothing written, Clerk not told (#612)", async () => {
+    const { team, put, calls } = await teamWith(
+      [
+        ["user_admin", "admin"],
+        ["user_other_admin", "admin"],
+      ],
+      fakeClerk(),
+      { memberIds: async () => ["user_other_admin"] },
+    );
+    const before = await stored(team);
+
+    expect(await put("user_admin", "user_other_admin", { role: "member" })).toEqual({
+      status: 403,
+      body: { error: "Choose a Team first", code: "no_team" },
+    });
+    expect(await stored(team)).toEqual(before);
+    expect(calls).toEqual([]);
+  });
+
+  it("answers 502 and writes nothing when Clerk's membership list can't be read, Member to Lead included (#612)", async () => {
+    const { team, put, calls } = await teamWith(
+      [
+        ["user_admin", "admin"],
+        ["user_member", "member"],
+      ],
+      fakeClerk(),
+      {
+        memberIds: async () => {
+          throw new Error("Clerk is down");
+        },
+      },
+    );
+    const before = await stored(team);
+
+    expect(await put("user_admin", "user_member", { role: "lead" })).toEqual({
+      status: 502,
+      body: { error: "Clerk didn't take the change; nothing changed" },
+    });
+    expect(await stored(team)).toEqual(before);
+    expect(calls).toEqual([]);
   });
 
   it("refuses to make someone Admin when Clerk has no such membership: 502, nothing changed", async () => {
@@ -252,7 +351,7 @@ describe("PUT /api/team/members/:userId/role", () => {
 
     expect(await put("user_admin", "user_admin", { role: "lead" })).toEqual({
       status: 409,
-      body: { error: "A Team needs at least one Admin" },
+      body: { error: "A Team needs at least one Admin", code: "last_admin" },
     });
     const { members, history } = await stored(team);
     expect(members).toContainEqual({ user_id: "user_admin", role: "admin" });
@@ -421,6 +520,46 @@ describe("GET /api/team/members", () => {
       ["user_lead", "lead"],
       ["user_member", "member"],
     ]);
+  });
+
+  it("story 4: answers without a person who left the Clerk Organization, and marks the kept last Admin left", async () => {
+    const { list } = await teamWith(
+      [
+        ["user_admin", "admin"],
+        ["user_lead", "lead"],
+        ["user_member", "member"],
+      ],
+      fakeClerk(),
+      { memberIds: async () => ["user_member"] },
+    );
+
+    const answer = await list("user_member");
+
+    expect(answer.status).toBe(200);
+    MembersBody.parse(answer.body);
+    expect(answer.body).toEqual({
+      members: [
+        expect.objectContaining({ userId: "user_admin", left: true }),
+        expect.not.objectContaining({ left: expect.anything() }),
+      ],
+    });
+  });
+
+  it("story 4: answers a person missing from Clerk's list 403, as someone no longer in the Team, and drops nobody", async () => {
+    const { team, list } = await teamWith(
+      [
+        ["user_admin", "admin"],
+        ["user_member", "member"],
+      ],
+      fakeClerk(),
+      { memberIds: async () => ["user_admin"] },
+    );
+
+    expect(await list("user_member")).toEqual({
+      status: 403,
+      body: { error: "Choose a Team first", code: "no_team" },
+    });
+    expect((await stored(team)).history).toEqual([]);
   });
 });
 

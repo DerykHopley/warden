@@ -88,7 +88,13 @@ const sessionToken = () => Promise.resolve("session-token" as string | null);
 
 /** /api/me's answer: the session is in the Patch Finding's Team. */
 const inTeam = () =>
-  json(200, { userId: "user_me", team: PATCH.team, role: "member", level: "quick" });
+  json(200, {
+    userId: "user_me",
+    team: PATCH.team,
+    role: "member",
+    level: "quick",
+    firstVisit: false,
+  });
 
 /**
  * Renders the card for `focused`, as a person with `role`, with the server's routes `routes` (/api/me says the session
@@ -444,6 +450,7 @@ describe("the Patch section's refusals", () => {
             team: teamOf(init),
             role: "member",
             level: "quick",
+            firstVisit: false,
           });
         },
         assessment: () => {

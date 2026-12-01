@@ -192,7 +192,13 @@ describe("saveProductInTeam", () => {
   const meNames = (teamFor: (token: string) => string) =>
     serve({
       me: () =>
-        json(200, { userId: "user_1", team: teamFor(meToken()), role: "lead", level: "quick" }),
+        json(200, {
+          userId: "user_1",
+          team: teamFor(meToken()),
+          role: "lead",
+          level: "quick",
+          firstVisit: false,
+        }),
       saveProduct: () => json(201, product),
     });
   const meToken = () => {
@@ -309,6 +315,7 @@ describe("deleteProductInTeam", () => {
           team: meToken() === "Bearer token-2" ? "org_a" : "org_b",
           role: "lead",
           level: "quick",
+          firstVisit: false,
         }),
       deleteProduct: () => noContent(),
     });
@@ -331,6 +338,12 @@ describe("confirmTeam", () => {
     });
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
+
+  it("answers /api/me's 503, Clerk unreachable, as not answering (#612)", async () => {
+    answers(json(503, { error: "Clerk couldn't be reached; try again" }));
+
+    expect(await confirmTeam(getToken, "org_a")).toEqual({ kind: "not-answering" });
+  });
 });
 
 describe("tryAgainIn", () => {
@@ -345,5 +358,16 @@ describe("tryAgainIn", () => {
 
   it("says sign-in attempts when not told", () => {
     expect(tryAgainIn(30)).toBe("Too many sign-in attempts. Try again in 30 seconds.");
+  });
+
+  it.each([
+    [45, "45 seconds"],
+    [59, "59 seconds"],
+    [60, "1 minute"],
+    [61, "2 minutes"],
+    [3596, "60 minutes"],
+    [null, "a minute"],
+  ])("reads a wait of %s as %s: seconds up to 59, then whole minutes rounded up", (wait, words) => {
+    expect(tryAgainIn(wait, "invitations")).toBe(`Too many invitations. Try again in ${words}.`);
   });
 });

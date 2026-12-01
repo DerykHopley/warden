@@ -1,6 +1,23 @@
-// The Team's people as Warden stores them, and an Admin giving one of them a Role.
-import { MembersBody, TeamMember, type Role } from "@warden/contracts";
-import { callWarden, parsed, type GetToken, type Refused } from "./api.ts";
+// The Team's people as Warden stores them, an Admin giving one of them a Role, an Admin inviting someone, listing
+// the invitations not accepted yet and revoking one, and an Admin listing who has linked a laptop and clearing a link.
+// The members routes' 409s and their no-Team 403s carry a code (`ConflictBody`, `NoTeamBody`), so each cause is told
+// apart by it, never by the server's words.
+import {
+  ConflictBody,
+  InvitationBody,
+  InvitationsBody,
+  MembersBody,
+  NoTeamBody,
+  PendingInvitation,
+  PseudonymLinksBody,
+  TeamMember,
+  type ConflictCode,
+  type InviteBody,
+  type LinkedPerson,
+  type Role,
+} from "@warden/contracts";
+import { callWarden, parsed, serverError, type GetToken, type Refused } from "./api.ts";
+import { askInTeam, writeInTeam, type TeamCheckRefused } from "./products.ts";
 
 export type MembersResult =
   | { kind: "members"; members: TeamMember[] }
@@ -19,13 +36,47 @@ export async function fetchMembers(getToken: GetToken): Promise<MembersResult> {
   return body === undefined ? { kind: "not-answering" } : { kind: "members", ...body };
 }
 
+/** A refusal's code, read with the contracts' own schemas, so a code renamed there fails `tsc` where it's compared. */
+const CodedBody = ConflictBody.pick({ code: true }).or(NoTeamBody.pick({ code: true }));
+
+/** The `code` a refusal's body carries (`ConflictBody`, `NoTeamBody`), or undefined when it carries none. */
+async function codeOf(res: Response): Promise<ConflictCode | NoTeamBody["code"] | undefined> {
+  try {
+    const body = CodedBody.safeParse(await res.json());
+    return body.success ? body.data.code : undefined;
+  } catch {
+    // A body that isn't JSON carries no code.
+    return undefined;
+  }
+}
+
+/** A 409 by its code: `team_not_opened` is the Team not opened; any other code, or none, is `otherwise`. */
+async function teamNotOpenedOr<K extends string>(
+  res: Response,
+  otherwise: K,
+): Promise<{ kind: "team-not-opened" | K }> {
+  return { kind: (await codeOf(res)) === "team_not_opened" ? "team-not-opened" : otherwise };
+}
+
+/**
+ * A 403 by its code: `no_team` is the person no longer in the Team (Clerk's membership list no longer holds them);
+ * anything else is their Role.
+ */
+async function noTeamOrNotAdmin(res: Response): Promise<{ kind: "no-team" | "not-admin" }> {
+  return { kind: (await codeOf(res)) === "no_team" ? "no-team" : "not-admin" };
+}
+
 export type RoleChangeResult =
   | { kind: "changed"; member: TeamMember }
-  /** 403: the person asking isn't an Admin (any more). */
+  /** 403 without `no_team`: the person asking isn't an Admin (any more). */
   | { kind: "not-admin" }
-  /** 409: the change would leave the Team with no Admin. */
+  /** 403 `no_team`: Clerk's membership list no longer holds the person asking; nothing changed. */
+  | { kind: "no-team" }
+  /** 409 `last_admin` (or no code): the change would leave the Team with no Admin. */
   | { kind: "last-admin" }
-  /** 502: Clerk didn't take the change, so Warden changed nothing. */
+  /** 409 `team_not_opened`: the Team's Admin hasn't opened Warden yet. */
+  | { kind: "team-not-opened" }
+  /** 502: Clerk didn't take the change, or its membership list couldn't be read, so Warden changed nothing. */
   | { kind: "clerk-unreachable" }
   /** 404: the person is no longer in the Team. */
   | { kind: "no-such-member" }
@@ -41,10 +92,218 @@ export async function changeMemberRole(
     body: { role },
   });
   if (!(res instanceof Response)) return res;
-  if (res.status === 403) return { kind: "not-admin" };
-  if (res.status === 409) return { kind: "last-admin" };
+  if (res.status === 403) return noTeamOrNotAdmin(res);
+  if (res.status === 409) return teamNotOpenedOr(res, "last-admin");
   if (res.status === 502) return { kind: "clerk-unreachable" };
   if (res.status === 404) return { kind: "no-such-member" };
   const member = await parsed(res, TeamMember);
   return member === undefined ? { kind: "not-answering" } : { kind: "changed", member };
+}
+
+export type InvitationResult =
+  /** 201: Clerk sent the invitation. */
+  | { kind: "invited"; invitation: InvitationBody }
+  /** 400: the server refused the body, in its words when it gave them. */
+  | { kind: "refused"; error: string | null }
+  /** 403: the person asking isn't an Admin (any more). */
+  | { kind: "not-admin" }
+  /** 403 `no_team`: the person isn't in the Team any more (Clerk's membership list no longer holds them). */
+  | { kind: "no-team" }
+  /** 409 `already_invited` (or no code): the address is already invited, or already in the Team. */
+  | { kind: "already" }
+  /** 409 `team_not_opened`: the Team's Admin hasn't opened Warden yet. */
+  | { kind: "team-not-opened" }
+  /** 502: Clerk refused or didn't answer, so no invitation was sent. */
+  | { kind: "clerk-unreachable" }
+  /** 429 (`callWarden` reads every 429 alike): the Team's invitations an hour; seconds to wait, when the server said. */
+  | Refused;
+
+/** `POST /api/team/invitations`: invites `body.emailAddress` into the session's Team with `body.role`. */
+export async function sendInvitation(
+  getToken: GetToken,
+  body: InviteBody,
+): Promise<InvitationResult> {
+  const res = await callWarden(getToken, "/api/team/invitations", { method: "POST", body });
+  if (!(res instanceof Response)) return res;
+  if (res.status === 400) return { kind: "refused", error: await serverError(res) };
+  if (res.status === 403) return noTeamOrNotAdmin(res);
+  if (res.status === 409) return teamNotOpenedOr(res, "already");
+  if (res.status === 502) return { kind: "clerk-unreachable" };
+  const invitation = await parsed(res, InvitationBody);
+  return invitation === undefined ? { kind: "not-answering" } : { kind: "invited", invitation };
+}
+
+export type InvitationsResult =
+  | { kind: "invitations"; invitations: PendingInvitation[] }
+  /** 403: the person asking isn't an Admin (any more). */
+  | { kind: "not-admin" }
+  /** 403 `no_team`: the person isn't in the Team any more (Clerk's membership list no longer holds them). */
+  | { kind: "no-team" }
+  /** 409 `team_not_opened`: the Team's Admin hasn't opened Warden yet. */
+  | { kind: "team-not-opened" }
+  /** 502: Clerk refused or didn't answer, so nothing was listed. */
+  | { kind: "clerk-unreachable" }
+  | Refused;
+
+/** `GET /api/team/invitations`: the session's Team's invitations not accepted yet (Admin only). */
+export async function fetchInvitations(getToken: GetToken): Promise<InvitationsResult> {
+  const res = await callWarden(getToken, "/api/team/invitations");
+  if (!(res instanceof Response)) return res;
+  if (res.status === 403) return noTeamOrNotAdmin(res);
+  if (res.status === 409) return teamNotOpenedOr(res, "not-answering");
+  if (res.status === 502) return { kind: "clerk-unreachable" };
+  const body = await parsed(res, InvitationsBody);
+  return body === undefined ? { kind: "not-answering" } : { kind: "invitations", ...body };
+}
+
+export type RevokeResult =
+  /** 204: Clerk revoked it. */
+  | { kind: "revoked" }
+  /** 404: Clerk holds no pending invitation with that id for this Team (accepted, revoked or expired). */
+  | { kind: "no-such-invitation" }
+  /** 403: the person asking isn't an Admin (any more). */
+  | { kind: "not-admin" }
+  /** 403 `no_team`: the person isn't in the Team any more (Clerk's membership list no longer holds them). */
+  | { kind: "no-team" }
+  /** 409 `team_not_opened`: the Team's Admin hasn't opened Warden yet. */
+  | { kind: "team-not-opened" }
+  /** 502: Clerk refused or didn't answer, so nothing was revoked. */
+  | { kind: "clerk-unreachable" }
+  | Refused;
+
+/** `DELETE /api/team/invitations/:invitationId`: revokes one of the session's Team's pending invitations. */
+export async function revokeInvitation(
+  getToken: GetToken,
+  invitationId: string,
+): Promise<RevokeResult> {
+  const res = await callWarden(
+    getToken,
+    `/api/team/invitations/${encodeURIComponent(invitationId)}`,
+    {
+      method: "DELETE",
+    },
+  );
+  if (!(res instanceof Response)) return res;
+  if (res.status === 204) return { kind: "revoked" };
+  if (res.status === 404) return { kind: "no-such-invitation" };
+  if (res.status === 403) return noTeamOrNotAdmin(res);
+  if (res.status === 409) return teamNotOpenedOr(res, "not-answering");
+  if (res.status === 502) return { kind: "clerk-unreachable" };
+  return { kind: "not-answering" };
+}
+
+export type PseudonymLinksResult =
+  /** Who in the Team has linked a laptop, and when: never the pseudonym. */
+  | { kind: "links"; links: LinkedPerson[] }
+  /** 403: the person asking isn't an Admin (any more). */
+  | { kind: "not-admin" }
+  /** 403 `no_team`: the person isn't in the Team any more (Clerk's membership list no longer holds them). */
+  | { kind: "no-team" }
+  /** 409 `team_not_opened`: the Team's Admin hasn't opened Warden yet. */
+  | { kind: "team-not-opened" }
+  /** 502: Clerk's membership list couldn't be read, so nothing was listed. */
+  | { kind: "clerk-unreachable" }
+  | Refused;
+
+/** `GET /api/team/pseudonym-links`: who in the session's Team has linked a laptop (Admin only, story 9). */
+export async function fetchPseudonymLinks(getToken: GetToken): Promise<PseudonymLinksResult> {
+  const res = await callWarden(getToken, "/api/team/pseudonym-links");
+  if (!(res instanceof Response)) return res;
+  if (res.status === 403) return noTeamOrNotAdmin(res);
+  if (res.status === 409) return teamNotOpenedOr(res, "not-answering");
+  if (res.status === 502) return { kind: "clerk-unreachable" };
+  const body = await parsed(res, PseudonymLinksBody);
+  return body === undefined ? { kind: "not-answering" } : { kind: "links", ...body };
+}
+
+export type LinkClearResult =
+  /** 204: the link is gone, and the clear logged. */
+  | { kind: "cleared" }
+  /** 404: the person has no link (any more). */
+  | { kind: "no-link" }
+  /** 403: the person asking isn't an Admin (any more). */
+  | { kind: "not-admin" }
+  /** 403 `no_team`: the person asking isn't in the Team any more (Clerk's membership list no longer holds them). */
+  | { kind: "no-team" }
+  /** 409 `team_not_opened`: the Team's Admin hasn't opened Warden yet. */
+  | { kind: "team-not-opened" }
+  /** 502: Clerk's membership list couldn't be read, so nothing was cleared. */
+  | { kind: "clerk-unreachable" }
+  | Refused;
+
+/** `DELETE /api/team/members/:userId/pseudonym`: clears that person's laptop link in the session's Team (story 9). */
+export async function clearPseudonymLink(
+  getToken: GetToken,
+  userId: string,
+): Promise<LinkClearResult> {
+  const res = await callWarden(
+    getToken,
+    `/api/team/members/${encodeURIComponent(userId)}/pseudonym`,
+    { method: "DELETE" },
+  );
+  if (!(res instanceof Response)) return res;
+  if (res.status === 204) return { kind: "cleared" };
+  if (res.status === 404) return { kind: "no-link" };
+  if (res.status === 403) return noTeamOrNotAdmin(res);
+  if (res.status === 409) return teamNotOpenedOr(res, "not-answering");
+  if (res.status === 502) return { kind: "clerk-unreachable" };
+  return { kind: "not-answering" };
+}
+
+/**
+ * Reads the Team's people as `fetchMembers` does, but only once /api/me says the session is in `team`, the Team People
+ * was opened in, and with the token that answer was asked with (`askInTeam`): right after a Team switch Clerk can still
+ * hand out a token for the Team just left, and the list names no Team. While /api/me names another Team, or gives no
+ * answer, nothing is read.
+ */
+export const fetchMembersInTeam = (getToken: GetToken, team: string | null) =>
+  askInTeam(getToken, team, fetchMembers);
+
+/** Reads the pending invitations as `fetchInvitations` does, only once /api/me confirms `team` (as `fetchMembersInTeam`). */
+export const fetchInvitationsInTeam = (getToken: GetToken, team: string | null) =>
+  askInTeam(getToken, team, fetchInvitations);
+
+/** Reads the laptop links as `fetchPseudonymLinks` does, only once /api/me confirms `team` (as `fetchMembersInTeam`). */
+export const fetchPseudonymLinksInTeam = (getToken: GetToken, team: string | null) =>
+  askInTeam(getToken, team, fetchPseudonymLinks);
+
+/**
+ * Changes a Role as `changeMemberRole` does, but only once /api/me says the session is in `team`, the Team People was
+ * opened in, and with the token that answer was asked with (`writeInTeam`): right after a Team switch Clerk can still
+ * hand out a token for the Team just left. While /api/me names another Team, or gives no answer, nothing is sent.
+ */
+export function changeMemberRoleInTeam(
+  getToken: GetToken,
+  team: string | null,
+  userId: string,
+  role: Role,
+): Promise<RoleChangeResult | TeamCheckRefused> {
+  return writeInTeam(getToken, team, (confirmed) => changeMemberRole(confirmed, userId, role));
+}
+
+/** Sends an invitation as `sendInvitation` does, only once /api/me confirms `team` (as `changeMemberRoleInTeam`). */
+export function sendInvitationInTeam(
+  getToken: GetToken,
+  team: string | null,
+  body: InviteBody,
+): Promise<InvitationResult | TeamCheckRefused> {
+  return writeInTeam(getToken, team, (confirmed) => sendInvitation(confirmed, body));
+}
+
+/** Revokes an invitation as `revokeInvitation` does, only once /api/me confirms `team` (as `changeMemberRoleInTeam`). */
+export function revokeInvitationInTeam(
+  getToken: GetToken,
+  team: string | null,
+  invitationId: string,
+): Promise<RevokeResult | TeamCheckRefused> {
+  return writeInTeam(getToken, team, (confirmed) => revokeInvitation(confirmed, invitationId));
+}
+
+/** Clears a laptop link as `clearPseudonymLink` does, only once /api/me confirms `team` (as `changeMemberRoleInTeam`). */
+export function clearPseudonymLinkInTeam(
+  getToken: GetToken,
+  team: string | null,
+  userId: string,
+): Promise<LinkClearResult | TeamCheckRefused> {
+  return writeInTeam(getToken, team, (confirmed) => clearPseudonymLink(confirmed, userId));
 }

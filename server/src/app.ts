@@ -5,8 +5,11 @@ import { Hono, type Context, type MiddlewareHandler } from "hono";
 import {
   AcceptBody,
   atLeast,
+  FirstDayChangeBody,
+  InviteBody,
   MarkMovedBody,
   ProposeBody,
+  PseudonymClaimBody,
   ReasonBody,
   RoleChangeBody,
   StartScanBody,
@@ -15,13 +18,21 @@ import {
   type AuditAnswer,
   type Finding,
   type FindingsBody,
+  type FirstDayBody,
   type HealthBody,
+  type ConflictBody,
   type HistoryBody,
+  type InvitationsBody,
   type MeBody,
+  type NoTeamBody,
   type MembersBody,
   type OverviewBody,
+  type PrivacyTier,
   type Proposal,
   type ProposalsBody,
+  type PseudonymLinkBody,
+  type PseudonymLinksBody,
+  type PseudonymLinkStatusBody,
   type ScanBody,
   type TeamMember,
   type Role,
@@ -40,7 +51,14 @@ import {
 } from "./findings/index.ts";
 import { auditReadyOfAnswer, standardFacts, teamLevel } from "./level.ts";
 import type { Logger } from "./log.ts";
-import type { Members, RoleChanged, TeamMemberRow } from "./members.ts";
+import {
+  INVITATIONS_PER_HOUR,
+  type LinkCleared,
+  type Members,
+  type PseudonymLinkRow,
+  type RoleChanged,
+  type TeamMemberRow,
+} from "./members.ts";
 import { idParam, pathId } from "./path-id.ts";
 import { refusedBody } from "./refused-body.ts";
 import {
@@ -83,8 +101,18 @@ export type AppDeps = {
   checkHealth: () => Promise<HealthBody>;
   /** Clerk's Frontend API host, which the CSP allows. */
   frontendApiHost: string;
+  /** Config's Clerk authorized parties: an invitation's link leads back to the inviting origin only when it's one. */
+  authorizedParties: string[];
   /** The built dashboard's folder; without one (in development, where Vite serves it) only the API answers. */
   dashboardDir: string | undefined;
+  /**
+   * The pseudonym a laptop user name gives in a Team, read as the hook reads its header, or none for a user name that
+   * names no developer (empty, or `$USER`). Built by the Guard module from `WARDEN_PSEUDONYM_KEY` (ADR 0005); without
+   * the key, linking answers 503.
+   */
+  pseudonymOf: ((team: string, userName: string) => string | undefined) | undefined;
+  /** The Team's Privacy tier, which the Me page's first-day section names; read from the Guard module (ADR 0005). */
+  privacyTierOf: (team: string) => Promise<PrivacyTier>;
 };
 
 /**
@@ -128,9 +156,40 @@ export type MountRoutes = (app: Hono<AppEnv>, requireRole: RequireRole) => void;
 
 const TEAM_NOT_CREATED = "Your Team's Admin must open Warden first";
 const ROLE_TOO_LOW = "Your Role can't do this";
+/** No Team, or Clerk's list doesn't hold them; coded, so the dashboard tells it from a Role's 403 without matching words. */
+const NO_TEAM = { error: "Choose a Team first", code: "no_team" } as const satisfies NoTeamBody;
+const NO_SUCH_INVITATION = "No such invitation";
+/** What a Clerk id is made of (an invitation's is `orginv_` and letters and digits). */
+const CLERK_ID = /^[A-Za-z0-9_]+$/;
+
+function linkBody(link: PseudonymLinkRow): PseudonymLinkBody {
+  return { pseudonym: link.pseudonym, linkedAt: link.linkedAt.toISOString() };
+}
 
 function memberBody(member: TeamMemberRow): TeamMember {
-  return { userId: member.userId, role: member.role, joinedAt: member.joinedAt.toISOString() };
+  return {
+    userId: member.userId,
+    role: member.role,
+    joinedAt: member.joinedAt.toISOString(),
+    ...(member.left ? { left: true } : {}),
+  };
+}
+
+/**
+ * The request's Origin, as a URL's origin, when it's the origin of one of `parties` (compared as origins, so a party
+ * configured with a trailing slash still counts); otherwise undefined.
+ */
+function authorizedOrigin(origin: string | undefined, parties: string[]): string | undefined {
+  const asked = originOf(origin);
+  if (asked === undefined) return undefined;
+  return parties.some((party) => originOf(party) === asked) ? asked : undefined;
+}
+
+/** `url`'s origin, or undefined for something that isn't a URL with one (`null` included). */
+function originOf(url: string | undefined): string | undefined {
+  if (url === undefined || !URL.canParse(url)) return undefined;
+  const { origin } = new URL(url);
+  return origin === "null" ? undefined : origin;
 }
 
 export function createApp(deps: AppDeps, mount?: MountRoutes): Hono<AppEnv> {
@@ -199,7 +258,9 @@ export function createApp(deps: AppDeps, mount?: MountRoutes): Hono<AppEnv> {
   async function openSession(
     c: Context<AppEnv>,
   ): Promise<
-    Response | { session: Session; team: null } | { session: Session; team: string; role: Role }
+    | Response
+    | { session: Session; team: null }
+    | { session: Session; team: string; role: Role; firstVisit: boolean }
   > {
     const session = await signIn(c);
     if (session instanceof Response) return session;
@@ -209,14 +270,25 @@ export function createApp(deps: AppDeps, mount?: MountRoutes): Hono<AppEnv> {
       userId: session.userId,
       clerkRole: session.team.clerkRole,
     });
-    if (opened.kind === "team_not_created") return c.json({ error: TEAM_NOT_CREATED }, 409);
-    return { session, team: session.team.id, role: opened.role };
+    if (opened.kind === "team_not_created") {
+      return c.json(
+        { error: TEAM_NOT_CREATED, code: "team_not_opened" } satisfies ConflictBody,
+        409,
+      );
+    }
+    // Dropped as having left the Organization, on a session token from before: no Team, as for anyone outside it.
+    if (opened.kind === "not_in_team") return { session, team: null };
+    // A first visit reads the Role an invitation carried from Clerk; without it, nothing was written.
+    if (opened.kind === "clerk_unreachable") {
+      return c.json({ error: "Clerk couldn't be reached; try again" }, 503);
+    }
+    return { session, team: session.team.id, role: opened.role, firstVisit: opened.firstVisit };
   }
 
   const requireRole: RequireRole = (needed) => async (c, next) => {
     const opened = await openSession(c);
     if (opened instanceof Response) return opened;
-    if (opened.team === null) return c.json({ error: "Choose a Team first" }, 403);
+    if (opened.team === null) return c.json(NO_TEAM, 403);
     if (!atLeast(opened.role, needed)) return c.json({ error: ROLE_TOO_LOW }, 403);
     c.set("session", opened.session);
     c.set("team", opened.team);
@@ -230,12 +302,14 @@ export function createApp(deps: AppDeps, mount?: MountRoutes): Hono<AppEnv> {
   });
 
   // Opening Warden creates or joins the Team, and answers the person's Team, Role and the Team's Level (each null with
-  // no Team). The Findings page's Level line reads it here, so it needs no call of its own.
+  // no Team), and whether this is their first visit (false with no Team). The Findings page's Level line reads it
+  // here, so it needs no call of its own.
   app.get("/api/me", async (c) => {
     const opened = await openSession(c);
     if (opened instanceof Response) return opened;
     const { session, team } = opened;
     const role = team === null ? null : opened.role;
+    const firstVisit = team === null ? false : opened.firstVisit;
     // The same facts the Overview reads, over the same period, so the two never disagree.
     const level =
       team === null
@@ -244,13 +318,98 @@ export function createApp(deps: AppDeps, mount?: MountRoutes): Hono<AppEnv> {
             auditReady: await deps.audit.auditReady(team),
             ...standardFacts(await deps.agentSessions.activity(team, OVERVIEW_PERIOD_DAYS)),
           });
-    return c.json({ userId: session.userId, team, role, level } satisfies MeBody);
+    return c.json({ userId: session.userId, team, role, level, firstVisit } satisfies MeBody);
+  });
+
+  // A person's own first-day section on Me (People spec #561, stories 6 and 7): whether they've hidden it, and the
+  // Team's Privacy tier it names. Reading it ends their first visit. The person is always the session's.
+  app.get("/api/me/first-day", requireRole("member"), async (c) => {
+    const team = c.get("team");
+    const firstDay = await deps.members.firstDay(team, c.get("session").userId);
+    // The leave step dropped them while their session token still holds the Team.
+    if (firstDay.kind === "not_in_team") return c.json(NO_TEAM, 403);
+    return c.json({
+      dismissed: firstDay.dismissed,
+      privacyTier: await deps.privacyTierOf(team),
+    } satisfies FirstDayBody);
+  });
+
+  // A person hides or shows their own first-day section. Any other field in the body is ignored.
+  app.put("/api/me/first-day", requireRole("member"), async (c) => {
+    // A body that isn't JSON parses as undefined, which the schema refuses like a missing `dismissed`.
+    const parsed = FirstDayChangeBody.safeParse(await c.req.json().catch(() => undefined));
+    if (!parsed.success) return c.json({ error: "Send JSON with dismissed as true or false" }, 400);
+    const team = c.get("team");
+    // Read before the write, so a failed read leaves nothing stored behind its 500.
+    const privacyTier = await deps.privacyTierOf(team);
+    const result = await deps.members.setFirstDayDismissed({
+      team,
+      userId: c.get("session").userId,
+      dismissed: parsed.data.dismissed,
+    });
+    // The leave step dropped them while their session token still holds the Team.
+    if (result.kind === "not_in_team") return c.json(NO_TEAM, 403);
+    return c.json({ dismissed: result.dismissed, privacyTier } satisfies FirstDayBody);
+  });
+
+  // A person links their laptop user name to their pseudonym, once, first come (People spec #561, story 5). The Team
+  // and the person are always the session's. Only the pseudonym reaches the members module: the user name is never
+  // stored, and never logged (the request line holds no body).
+  app.put("/api/me/pseudonym", requireRole("member"), async (c) => {
+    if (deps.pseudonymOf === undefined) return c.json({ error: "Linking isn't set up here" }, 503);
+    // A body that isn't JSON parses as undefined, which the schema refuses like a missing userName.
+    const parsed = PseudonymClaimBody.safeParse(await c.req.json().catch(() => undefined));
+    const team = c.get("team");
+    const pseudonym = parsed.success ? deps.pseudonymOf(team, parsed.data.userName) : undefined;
+    if (pseudonym === undefined) {
+      return c.json({ error: "Send JSON with your laptop's user name as userName" }, 400);
+    }
+
+    const result = await deps.members.claimPseudonym({
+      team,
+      userId: c.get("session").userId,
+      pseudonym,
+    });
+    switch (result.kind) {
+      case "linked":
+        return c.json(linkBody(result.link), 201);
+      case "already_yours":
+        return c.json(linkBody(result.link));
+      case "already_linked":
+        return c.json(
+          {
+            error: "You've already linked another user name",
+            code: "already_linked",
+          } satisfies ConflictBody,
+          409,
+        );
+      case "pseudonym_taken":
+        return c.json(
+          {
+            error: "Someone else in your Team has linked that user name",
+            code: "pseudonym_taken",
+          } satisfies ConflictBody,
+          409,
+        );
+      case "not_in_team":
+        return c.json(NO_TEAM, 403);
+    }
+  });
+
+  // A person reads their own link in their Team, or none. No route reads another person's.
+  app.get("/api/me/pseudonym", requireRole("member"), async (c) => {
+    const link = await deps.members.pseudonymLink(c.get("team"), c.get("session").userId);
+    return c.json({
+      link: link === undefined ? null : linkBody(link),
+    } satisfies PseudonymLinkStatusBody);
   });
 
   // The Team is always the session's, never the request's: row-level security through withTeam shows only its rows.
   app.get("/api/team/members", requireRole("member"), async (c) => {
-    const members = await deps.members.list(c.get("team"));
-    return c.json({ members: members.map(memberBody) } satisfies MembersBody);
+    const listed = await deps.members.list(c.get("team"), c.get("session").userId);
+    // Clerk's list doesn't hold them: they've left the Organization, so they're answered as requireRole answers no Team.
+    if (listed.kind === "not_in_team") return c.json(NO_TEAM, 403);
+    return c.json({ members: listed.members.map(memberBody) } satisfies MembersBody);
   });
 
   // An Admin gives a person a Role (story 2). Clerk's org:admin follows a change to or from Admin.
@@ -281,8 +440,13 @@ export function createApp(deps: AppDeps, mount?: MountRoutes): Hono<AppEnv> {
         return c.json({ error: "No such member" }, 404);
       case "not_admin":
         return c.json({ error: ROLE_TOO_LOW }, 403);
+      case "not_in_team":
+        return c.json(NO_TEAM, 403);
       case "last_admin":
-        return c.json({ error: "A Team needs at least one Admin" }, 409);
+        return c.json(
+          { error: "A Team needs at least one Admin", code: "last_admin" } satisfies ConflictBody,
+          409,
+        );
       case "clerk_refused":
         logger.error("Clerk refused a Role change; nothing changed", {
           team,
@@ -290,6 +454,155 @@ export function createApp(deps: AppDeps, mount?: MountRoutes): Hono<AppEnv> {
           error: result.error,
         });
         return c.json({ error: "Clerk didn't take the change; nothing changed" }, 502);
+    }
+  });
+
+  // An Admin invites a person by email with a Role (story 1), always into the session's Team. Clerk sends the email and
+  // holds the address; Warden stores none. The invited Role rides in the invitation's metadata until their first visit.
+  app.post("/api/team/invitations", requireRole("admin"), async (c) => {
+    const parsed = InviteBody.safeParse(await c.req.json().catch(() => undefined));
+    if (!parsed.success) return c.json({ error: refusedBody(parsed.error) }, 400);
+
+    const team = c.get("team");
+    const redirectUrl = authorizedOrigin(c.req.header("Origin"), deps.authorizedParties);
+    const result = await deps.members.invite({
+      team,
+      emailAddress: parsed.data.emailAddress,
+      role: parsed.data.role,
+      actorId: c.get("session").userId,
+      ...(redirectUrl === undefined ? {} : { redirectUrl }),
+    });
+    switch (result.kind) {
+      case "invited":
+        return c.json(result.invitation, 201);
+      case "rate_limited":
+        c.header("Retry-After", String(result.retryAfterSeconds));
+        return c.json(
+          { error: `A Team sends at most ${INVITATIONS_PER_HOUR} invitations an hour` },
+          429,
+        );
+      case "already":
+        return c.json(
+          {
+            error: "That address is already invited, or already in the Team",
+            code: "already_invited",
+          } satisfies ConflictBody,
+          409,
+        );
+      case "not_admin":
+        return c.json({ error: ROLE_TOO_LOW }, 403);
+      case "not_in_team":
+        return c.json(NO_TEAM, 403);
+      case "clerk_refused":
+        // The address isn't logged: Clerk holds it, and the log needn't.
+        logger.error("Clerk didn't send an invitation", { team, error: result.error });
+        return c.json({ error: "Clerk didn't send the invitation" }, 502);
+    }
+  });
+
+  // An Admin lists the Team's invitations not accepted yet (story 2), read from Clerk, which holds the addresses: only
+  // an Admin, as only an Admin acts on them.
+  app.get("/api/team/invitations", requireRole("admin"), async (c) => {
+    const team = c.get("team");
+    const listed = await deps.members.pendingInvitations(team, c.get("session").userId);
+    if (listed.kind === "not_in_team") return c.json(NO_TEAM, 403);
+    if (listed.kind === "clerk_refused") {
+      logger.error("Clerk didn't list the Team's invitations", { team, error: listed.error });
+      return c.json({ error: "Clerk couldn't be reached, so no invitations were listed" }, 502);
+    }
+    return c.json({
+      invitations: listed.invitations.map((invitation) => ({
+        ...invitation,
+        invitedAt: invitation.invitedAt.toISOString(),
+      })),
+    } satisfies InvitationsBody);
+  });
+
+  // An Admin revokes one of the Team's pending invitations (story 2). Clerk is always asked in the session's
+  // Organization, so another Team's invitation id is no such invitation.
+  app.delete("/api/team/invitations/:invitationId", requireRole("admin"), async (c) => {
+    const team = c.get("team");
+    const invitationId = c.req.param("invitationId");
+    // Clerk's ids are letters, digits and underscores; anything else is none of them, and never reaches Clerk's path.
+    if (!CLERK_ID.test(invitationId)) return c.json({ error: NO_SUCH_INVITATION }, 404);
+    const result = await deps.members.revokeInvitation({
+      team,
+      invitationId,
+      actorId: c.get("session").userId,
+    });
+    switch (result.kind) {
+      case "revoked":
+        return c.body(null, 204);
+      case "no_such_invitation":
+        return c.json({ error: NO_SUCH_INVITATION }, 404);
+      case "not_admin":
+        return c.json({ error: ROLE_TOO_LOW }, 403);
+      case "not_in_team":
+        return c.json(NO_TEAM, 403);
+      case "clerk_refused":
+        logger.error("Clerk didn't revoke an invitation", {
+          team,
+          invitationId,
+          error: result.error,
+        });
+        return c.json(
+          { error: "Clerk couldn't be reached, so the invitation wasn't revoked" },
+          502,
+        );
+    }
+  });
+
+  // An Admin lists who in the Team has linked a laptop, and when (story 9): never the pseudonym, as People names people
+  // and a pseudonym beside a name would undo it.
+  app.get("/api/team/pseudonym-links", requireRole("admin"), async (c) => {
+    const team = c.get("team");
+    const listed = await deps.members.pseudonymLinks(team, c.get("session").userId);
+    if (listed.kind === "not_in_team") return c.json(NO_TEAM, 403);
+    if (listed.kind === "clerk_refused") {
+      logger.error("Clerk's membership list couldn't be read; no links listed", {
+        team,
+        error: listed.error,
+      });
+      return c.json({ error: "Clerk couldn't be reached, so no links were listed" }, 502);
+    }
+    return c.json({
+      links: listed.links.map((link) => ({
+        userId: link.userId,
+        linkedAt: link.linkedAt.toISOString(),
+      })),
+    } satisfies PseudonymLinksBody);
+  });
+
+  // An Admin clears a person's link to their pseudonym (story 9), so a wrong link stops showing one developer's
+  // sessions as another's. The link is deleted and the clear logged; the person and the pseudonym can be claimed again.
+  app.delete("/api/team/members/:userId/pseudonym", requireRole("admin"), async (c) => {
+    const team = c.get("team");
+    const userId = c.req.param("userId");
+    // An id that can be no stored one has no link, before Postgres or Clerk sees it.
+    const result: LinkCleared =
+      pathId(userId) === undefined
+        ? { kind: "no_link" }
+        : await deps.members.clearPseudonymLink({
+            team,
+            userId,
+            actorId: c.get("session").userId,
+          });
+    switch (result.kind) {
+      case "cleared":
+        return c.body(null, 204);
+      case "no_link":
+        return c.json({ error: "No link to clear" }, 404);
+      case "not_admin":
+        return c.json({ error: ROLE_TOO_LOW }, 403);
+      case "not_in_team":
+        return c.json(NO_TEAM, 403);
+      case "clerk_refused":
+        logger.error("Clerk's membership list couldn't be read; no link cleared", {
+          team,
+          userId,
+          error: result.error,
+        });
+        return c.json({ error: "Clerk couldn't be reached, so the link wasn't cleared" }, 502);
     }
   });
 
