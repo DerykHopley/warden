@@ -63,33 +63,40 @@ type Callback = {
   waiting: string;
   /** What a refusal says wasn't done: "linked" or "granted". */
   done: string;
+  /** The step a refusal sends the person back to Setup for: "Connect" or "Grant write access" (#766). */
+  step: string;
   notAnswering: string;
-  /** The Team check's refusals, in this app's `done`. */
+  /** The Team check's refusals, in this app's `done` and `step`. */
   teamCheck: ReturnType<typeof teamCheckLines>;
   /** A sign-in that didn't start here: no kept attempt of this app's, no code or state, or another state. */
   notStartedHere: string;
   send: (getToken: PageProps["getToken"], body: LinkInstallationBody) => Promise<CallbackAnswer>;
 };
 
-const READ_CALLBACK: Callback = {
+/** A callback whose refusal lines are built from its one `done` and `step`, so its lines can't name them two ways. */
+const callbackFor = (callback: Omit<Callback, "teamCheck" | "notStartedHere">): Callback => ({
+  ...callback,
+  teamCheck: teamCheckLines(callback.done, callback.step),
+  notStartedHere: `This GitHub sign-in didn't start here. ${callback.step} again from Setup.`,
+});
+
+const READ_CALLBACK = callbackFor({
   app: READ_APP,
   waiting: "Linking the installation…",
   done: "linked",
+  step: "Connect",
   notAnswering: "Warden didn't answer; the link may not have been made.",
-  teamCheck: teamCheckLines("linked", "Connect"),
-  notStartedHere: "This GitHub sign-in didn't start here. Connect again from Setup.",
   send: linkInstallation,
-};
+});
 
-const WRITE_CALLBACK: Callback = {
+const WRITE_CALLBACK = callbackFor({
   app: WRITE_APP,
   waiting: "Granting write access…",
   done: "granted",
+  step: "Grant write access",
   notAnswering: "Warden didn't answer; write access may not have been granted.",
-  teamCheck: teamCheckLines("granted", "Grant write access"),
-  notStartedHere: "This GitHub sign-in didn't start here. Grant write access again from Setup.",
   send: grantWriteAccess,
-};
+});
 
 /** An OAuth error code as GitHub sends one; anything else in `error` isn't shown, as it could be anyone's words. */
 const ERROR_CODE = /^[a-z_]{1,64}$/;
