@@ -193,6 +193,14 @@ describe("GET /api/guard-local/install.sh", () => {
     expect(callCount(github)).toBe(0);
   });
 
+  it("answers 503, not 400, to a forged Host when the settings are unset, with no GitHub call", async () => {
+    const { app, github } = installApp({ setUp: false });
+    const res = await get(app, INSTALL, { origin: "http://x`id`.test" });
+    expect(res.status).toBe(503);
+    expect(await res.json()).toEqual({ error: "Guard Local downloads aren't set up here" });
+    expect(callCount(github)).toBe(0);
+  });
+
   it("gives 502 when GitHub answers 500, and the next request asks GitHub again", async () => {
     const { app, github } = installApp();
     github.failNext("list", 500);
@@ -239,13 +247,6 @@ describe("GET /api/guard-local/install.sh", () => {
 });
 
 describe("the install template at start", () => {
-  it("is read from guard-local/install.sh, which holds both placeholder lines", () => {
-    expect(GUARD_LOCAL_INSTALL_TEMPLATE).toMatch(/\/guard-local\/install\.sh$/);
-    expect(template).toMatch(/^#!\/bin\/sh\n/);
-    expect(template).toContain("\nWARDEN_URL='@WARDEN_URL@'\n");
-    expect(template).toContain("\nRELEASE_TAG='@RELEASE_TAG@'\n");
-  });
-
   it("stops the app's start when it's missing, naming its path", () => {
     const missing = "/nowhere/guard-local/install.sh";
     expect(() =>

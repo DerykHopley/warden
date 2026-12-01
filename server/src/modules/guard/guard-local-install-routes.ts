@@ -7,12 +7,11 @@
 // and per-address limit (`guardLocalDownloadRoutes`), and answers its 503 and 502 the same way.
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import type { MountRoutes } from "../../app.ts";
+import type { Context } from "hono";
+import type { AppEnv, MountRoutes } from "../../app.ts";
 import type { Logger } from "../../log.ts";
-import { GitHubInstallationUnreachable, GitHubUnavailable } from "./github.ts";
 import {
-  failure,
-  GITHUB_DIDNT_ANSWER,
+  gitHubFailed,
   heldBack,
   NOT_SET_UP,
   type GuardLocalDownloadLimit,
@@ -63,6 +62,15 @@ function readTemplate(path: string): string {
   return template;
 }
 
+/** This Warden's origin as the request reached it, or undefined when it can't be read from the request. */
+function readOrigin(c: Context<AppEnv>): string | undefined {
+  try {
+    return ownOrigin(c);
+  } catch {
+    return undefined;
+  }
+}
+
 export function guardLocalInstallRoutes({
   releases,
   limit,
@@ -87,25 +95,17 @@ export function guardLocalInstallRoutes({
       c.header("Cache-Control", "no-store");
       const held = heldBack(c, limit, behindCloudRun);
       if (held !== undefined) return held;
-      let origin: string | undefined;
-      try {
-        origin = ownOrigin(c);
-      } catch {
-        origin = undefined;
-      }
+      if (releases === undefined) return c.json({ error: NOT_SET_UP }, 503);
+      const origin = readOrigin(c);
       if (origin === undefined || !PLAIN_ORIGIN.test(origin)) {
         return c.json({ error: "This Warden's address can't be read from the request" }, 400);
       }
-      if (releases === undefined) return c.json({ error: NOT_SET_UP }, 503);
 
       let tag;
       try {
         tag = await releases.newest();
       } catch (error) {
-        if (!(error instanceof GitHubUnavailable || error instanceof GitHubInstallationUnreachable))
-          throw error;
-        logger.warn(FAILED, failure(error));
-        return c.json({ error: GITHUB_DIDNT_ANSWER }, 502);
+        return gitHubFailed(c, error, logger, FAILED);
       }
       if (tag === undefined) return c.json({ error: NO_RELEASE }, 503);
 

@@ -849,5 +849,14 @@ bad_input "a release with an unset WARDEN_GITHUB_APP_CLIENT_ID" "set WARDEN_GITH
 # A preview's revision and Scan Job read the GitHub app too (#275).
 bad_input "a preview with an unset WARDEN_GITHUB_APP_CLIENT_ID" "set WARDEN_GITHUB_APP_CLIENT_ID" \
   WARDEN_GITHUB_APP_CLIENT_ID= -- "$image" preview demo
+# Guard Local's two values go together (#704): with one alone, the revision would fail at start after the live database
+# was migrated, so the run stops first, naming the one that's missing.
+bad_input "a release with Guard Local's release repo alone" "set WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID" \
+  WARDEN_GUARD_LOCAL_RELEASE_REPO=warden-owner/warden -- "$release_image" release
+bad_input "a release with Guard Local's installation alone" "set WARDEN_GUARD_LOCAL_RELEASE_REPO" \
+  WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID=12345678 -- "$release_image" release
+bad_input "a preview with Guard Local's release repo alone, the installation empty" \
+  "set WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID" WARDEN_GUARD_LOCAL_RELEASE_REPO=warden-owner/warden \
+  WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID= -- "$image" preview demo
 
 echo "cloud-run-deploy: all passed"
