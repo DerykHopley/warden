@@ -1004,10 +1004,12 @@ replace the preview.
    fails, naming each. `WARDEN_GITHUB_WRITE_APP_CLIENT_ID` is optional, and not checked: see step 6.
    `WARDEN_GUARD_LOCAL_RELEASE_REPO` and `WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID` are optional too, but go
    together, both or neither: the repo as `<owner>/<name>` (no `https://github.com/`, no trailing `/` or `.git`) and
-   the installation a positive whole number. The deploy script checks them before it migrates (step 4): with one
-   alone, the run fails naming the missing one; with either in another form, it fails naming that one. It also checks
-   that `VITE_CLERK_PUBLISHABLE_KEY` holds a Clerk host (`pk_test_` or `pk_live_`, then the host in base64, as
-   Clerk's dashboard gives it), without printing the key. Each fails after the build and before anything is migrated.
+   the installation a positive whole number. With all six set, the check also holds these to the deploy's own rules,
+   before the build: with one alone, the run fails naming the missing one; with either in another form, it fails
+   naming that one. It checks too that `VITE_CLERK_PUBLISHABLE_KEY` holds a Clerk host (`pk_test_` or `pk_live_`,
+   then the host in base64, as Clerk's dashboard gives it), without printing the key. With both a bad key and a bad
+   Guard Local value, it names both. The deploy script checks the same values again before it migrates (step 4), as
+   a second line of defence.
 2. **Build** the image, with no Google credentials.
 3. Sign in to Google Cloud through Workload Identity Federation (no key) as `warden-preview-deploy`, and push the
    image to the `warden-preview` repository, tagged with the commit.

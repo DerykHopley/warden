@@ -1,7 +1,9 @@
 # shellcheck shell=bash
 # What the Cloud Run deploy and rollback scripts share: the region, the daily Job and the Scan Job and how each is
 # configured, the pinned secret versions, the service's URLs and serving revision, and the health check; and, with
-# scripts/preview-check.sh too, the preview name's rule and the C-locale match. Sourced, never run; the script sets
+# scripts/preview-check.sh too, the preview name's rule, the C-locale match, the publishable key's rule
+# (publishable_key_ok) and Guard Local's release pair's checks (guard_local_release_problem), so a preview refuses
+# before its build what the deploy would refuse after it (#774). Sourced, never run; the script sets
 # PROGRAM (its name, for messages) and USAGE first, GCP_PROJECT_ID and
 # CLOUD_SQL_CONNECTION before calling anything that reaches gcloud, and WARDEN_GITHUB_APP_CLIENT_ID (and, once the
 # Judge's three secrets exist, WARDEN_JUDGE_KEYS) before update_scan_job.
@@ -67,6 +69,62 @@ readonly PREVIEW_NAME_RULE="1 to 20 lowercase letters, digits and hyphens, start
 ascii_match() {
   local LC_ALL=C
   [[ $1 =~ $2 ]]
+}
+
+# The publishable key, as loadConfig's frontendApiHost reads it (#744), checked by publishable_key_ok.
+# shellcheck disable=SC2034 # read by the scripts that source this
+readonly CLERK_KEY_RULE="pk_test_ or pk_live_, then base64 of <host>\$ (the key as Clerk's dashboard gives it)"
+readonly CLERK_HOST_PATTERN='^[A-Za-z0-9.-]+\.[A-Za-z]{2,}$'
+
+# <key>: whether the publishable key holds a Clerk Frontend API host, the way loadConfig's frontendApiHost reads it:
+# pk_test_ or pk_live_, then base64, padded or not (Clerk issues it unpadded), of <host>$, the host matching
+# CLERK_HOST_PATTERN. Base64url's - and _, which Node's decoder skips, are refused: Clerk keys hold none.
+publishable_key_ok() {
+  local rest decoded
+  ascii_match "$1" '^pk_(test|live)_[A-Za-z0-9+/]+={0,2}$' || return 1
+  rest=${1#pk_*_}
+  rest=${rest%%=*}
+  case $((${#rest} % 4)) in
+    1) return 1 ;;
+    2) rest+='==' ;;
+    3) rest+='=' ;;
+  esac
+  # A NUL, which bash would drop, becomes a newline, which no host holds; the x keeps a trailing newline.
+  decoded=$(base64 -d <<<"$rest" 2>/dev/null | tr '\0' '\n' && echo x) || return 1
+  decoded=${decoded%x}
+  [[ $decoded == *'$' ]] && ascii_match "${decoded%'$'}" "$CLERK_HOST_PATTERN"
+}
+
+# Prints the problem with VITE_CLERK_PUBLISHABLE_KEY, or nothing when publishable_key_ok accepts it. The key itself is
+# never printed.
+publishable_key_problem() {
+  publishable_key_ok "${VITE_CLERK_PUBLISHABLE_KEY:-}" ||
+    echo "VITE_CLERK_PUBLISHABLE_KEY holds no Clerk Frontend API host: it must be $CLERK_KEY_RULE"
+}
+
+# Guard Local's release values, in the form loadConfig reads (#733): server/src/repo-name.ts's REPO_FULL_NAME, whose
+# name is never . or .. (checked apart), and a positive safe integer (its size checked apart).
+readonly REPO_PATTERN='^[A-Za-z0-9_-]{1,100}/[A-Za-z0-9._-]{1,100}$'
+readonly REPO_RULE="<owner>/<name> only: owner 1-100 of A-Za-z0-9_-, name 1-100 of A-Za-z0-9._- (not . or ..)"
+readonly INSTALLATION_PATTERN='^[1-9][0-9]{0,15}$'
+readonly INSTALLATION_RULE="a positive whole number with no leading zero, at most 9007199254740991"
+
+# Prints the first problem with WARDEN_GUARD_LOCAL_RELEASE_REPO and WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID, or
+# nothing when both are fine or both unset (empty is unset). They go together: with one alone, the revision would stop
+# at its start after the database was migrated. Then each must be in the form loadConfig reads (REPO_RULE,
+# INSTALLATION_RULE), for the same reason.
+guard_local_release_problem() {
+  local repo=${WARDEN_GUARD_LOCAL_RELEASE_REPO:-} id=${WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID:-}
+  if [[ -n $repo && -z $id ]]; then
+    echo "set WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID too, or unset WARDEN_GUARD_LOCAL_RELEASE_REPO"
+  elif [[ -z $repo && -n $id ]]; then
+    echo "set WARDEN_GUARD_LOCAL_RELEASE_REPO too, or unset WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID"
+  elif [[ -n $repo ]] && { ! ascii_match "$repo" "$REPO_PATTERN" || [[ ${repo#*/} == . || ${repo#*/} == .. ]]; }; then
+    echo "WARDEN_GUARD_LOCAL_RELEASE_REPO must be $REPO_RULE"
+  # 9007199254740991 is the largest safe integer, 16 digits; bash's arithmetic holds 18 digits.
+  elif [[ -n $id ]] && { ! ascii_match "$id" "$INSTALLATION_PATTERN" || ((id > 9007199254740991)); }; then
+    echo "WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID must be $INSTALLATION_RULE"
+  fi
 }
 
 # <message>: the message, then exit 1.
