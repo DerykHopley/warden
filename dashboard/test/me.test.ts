@@ -123,6 +123,12 @@ describe("claimPseudonym", () => {
       { error: "Send JSON with your laptop's user name as userName" },
       "refused",
     ],
+    [
+      "a 400 user_name_is_path as a path",
+      400,
+      { error: "Send only your user name", code: "user_name_is_path" },
+      "user-name-is-path",
+    ],
     ["a 503 as linking not set up", 503, { error: "Linking isn't set up here" }, "not-set-up"],
     ["a 403 as no Team", 403, NO_TEAM, "no-team"],
     ["a 409 team_not_opened as the Team not opened", 409, NOT_OPENED, "team-not-opened"],

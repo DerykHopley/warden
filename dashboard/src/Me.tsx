@@ -59,6 +59,10 @@ const FIND_IT = "How do I find it?";
 /** The link step's 400: the server couldn't make a pseudonym from what was typed. The help opens under it. */
 const ENTER_USER_NAME = `Enter your laptop user name. ${FIND_IT} below says where to look.`;
 
+/** The link step's 400 for a home folder's path (#673): the hook sends only its last part. The help opens under it. */
+const ONLY_USER_NAME =
+  "Enter only your user name, the last part of your home folder: for example ada, not /home/ada.";
+
 const NOT_SET_UP = "Linking isn't set up here.";
 
 /** The page's one read: the first day and the person's link, or why they couldn't be read. */
@@ -344,6 +348,10 @@ function LinkStep(props: LinkStepProps & { link: PseudonymLinkBody | null }) {
         return;
       case "refused":
         setLine(ENTER_USER_NAME);
+        setHelpOpen(true);
+        return;
+      case "user-name-is-path":
+        setLine(ONLY_USER_NAME);
         setHelpOpen(true);
         return;
       case "not-set-up":
