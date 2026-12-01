@@ -33,12 +33,12 @@ pub fn load(paths: &Paths) -> io::Result<Option<Config>> {
     })
 }
 
-/// Whether `load`'s error means Guard Local isn't set up (a config that isn't one, or a folder where it goes), so
-/// trying again wouldn't help. Any other error (EIO, too many open files) may pass.
+/// Whether `load`'s error means Guard Local isn't set up (a config that isn't one, a folder where it goes, or a
+/// file it may not read), so trying again wouldn't help. Any other error (EIO, too many open files) may pass.
 pub fn means_not_set_up(error: &io::Error) -> bool {
     matches!(
         error.kind(),
-        io::ErrorKind::InvalidData | io::ErrorKind::IsADirectory
+        io::ErrorKind::InvalidData | io::ErrorKind::IsADirectory | io::ErrorKind::PermissionDenied
     )
 }
 
@@ -95,6 +95,13 @@ mod tests {
         std::fs::create_dir_all(paths.config_file()).unwrap();
         let error = load(&paths).unwrap_err();
         assert!(error.to_string().contains("config.json"), "{error}");
+        assert!(means_not_set_up(&error), "{error}");
+    }
+
+    #[test]
+    fn a_config_without_read_permission_is_not_set_up() {
+        // EACCES stays until someone changes the file's mode: restarting the service wouldn't help (#684 verify).
+        let error = io::Error::from_raw_os_error(libc::EACCES);
         assert!(means_not_set_up(&error), "{error}");
     }
 
