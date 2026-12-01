@@ -29,7 +29,7 @@ import {
 } from "./members.ts";
 import { personName, useClerkUsers, type ClerkUser } from "./person-name.ts";
 import { ROLE_WORDS } from "./roles.ts";
-import { CallRefused, TeamRefused, useWardenCall } from "./warden-call.tsx";
+import { CallRefused, TeamRefused, useRetryFocus, useWardenCall } from "./warden-call.tsx";
 
 /** One row's change in flight (the Role chosen) or the message its last change left. */
 type RowState = { pending?: Role; message?: string };
@@ -179,12 +179,13 @@ function usePeopleWithNames(
   };
   return {
     clerkUsers: names.byId,
+    listMembers,
     list: { ...call, refresh: withNames(call.refresh), retry: withNames(call.retry) },
   };
 }
 
 export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProps) {
-  const { clerkUsers, list } = usePeopleWithNames(getToken, me.team, onSessionEnded);
+  const { clerkUsers, listMembers, list } = usePeopleWithNames(getToken, me.team, onSessionEnded);
   const [kept, setKept] = useState<MembersAnswer | null>(null);
   const [rows, setRows] = useState<Record<string, RowState>>({});
   const [notice, setNotice] = useState<string | null>(null);
@@ -213,6 +214,11 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
   // and `changing` drops a pick while its call runs.
   const clearing = useRef(new Set<string>());
   const changing = useRef(new Set<string>());
+  // The Retry above the kept table, for the people read again and for the links: each keeps its line while it asks,
+  // and once an answer takes the line's place, focus goes to the table rather than <body> (#714).
+  const tableRef = useRef<HTMLTableElement>(null);
+  const peopleRetry = useRetryFocus(listMembers, list.result, list.refresh, tableRef);
+  const linksRetry = useRetryFocus(listLinks, links.result, links.refresh, tableRef);
 
   // A demoted Admin's links read is refused as the invitations read is: the Role is asked for again, so the markers go
   // with it, and the page notice says why until a write says something else.
@@ -358,13 +364,10 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
         (refreshFailed ? (
           // Above the kept table, spaced from it as the links line is (#702).
           <div className="refused-above-table">
-            {/* Retry puts the kept list back and asks again, so the table stays while it does. */}
+            {/* Retry asks again with the line and the kept table still shown, busy until the answer. */}
             <CallRefused
               result={list.result}
-              onRetry={() => {
-                list.setResult(() => shown);
-                list.refresh();
-              }}
+              retry={peopleRetry}
               retryable={PEOPLE_RETRYABLE}
               retryName="Retry loading the Team's people"
             />
@@ -385,7 +388,7 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
           <div className="refused-above-table">
             <CallRefused
               result={links.result}
-              onRetry={links.retry}
+              retry={linksRetry}
               retryable={LINKS_RETRYABLE}
               retryName="Retry loading the laptop links"
             />
@@ -393,7 +396,10 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
           </div>
         )}
       {members !== null && members.length > 0 && (
+        // Focusable but out of the Tab order: a Retry above it that an answer took away leaves focus here (#714).
         <table
+          ref={tableRef}
+          tabIndex={-1}
           className={me.role === "admin" ? "people with-picker" : "people"}
           aria-label="The Team's people"
         >
