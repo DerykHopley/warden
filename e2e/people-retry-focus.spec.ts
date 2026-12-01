@@ -40,7 +40,13 @@ test("Retry on the people's refresh-failed line, pressed from the keyboard, leav
 
   const retry = page.getByRole("button", { name: "Retry loading the Team's people" });
   await expect(page.getByText("Couldn't refresh the Team's people.")).toBeVisible();
+  // Reached from the keyboard, from the control before it, as a keyboard user does. A script's focus() after the
+  // mouse's Send isn't keyboard focus: Firefox then draws no ring on Retry, nor on the table its Enter moves focus to
+  // (Chromium does, after the key press), so focus() alone failed this in Firefox (#757).
   await retry.focus();
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Tab");
+  await expect(retry).toBeFocused();
   await page.keyboard.press("Enter");
 
   await expect(retry).toHaveCount(0);
