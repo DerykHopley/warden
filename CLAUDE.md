@@ -126,7 +126,14 @@ Whoever files an issue sorts it into one lane straight away, with a label or mil
 
 ### CI
 
-- **Fast lane, on every PR, under 10 minutes:** `vitest`, `tsc --noEmit` and `eslint` for the server, the dashboard and the shared schemas (`.github/workflows/fast-lane.yml`: `pnpm install --frozen-lockfile`, `pnpm lint`, `pnpm format:check`, `pnpm typecheck`, `pnpm --filter @warden/contracts test`, `pnpm --filter @warden/server test` against Postgres 17 with pgvector, `pnpm --filter @warden/dashboard test`, `pnpm design-lint`, and `docker build`, not pushed), plus every browser test, in Chromium (`pnpm e2e`, locally too, runs Chromium only).
+- **Fast lane, on every PR, under 10 minutes:** `vitest`, `tsc --noEmit` and `eslint` for the server, the dashboard and the shared schemas, plus every browser test, in Chromium (`pnpm e2e`, locally too, runs Chromium only). `.github/workflows/fast-lane.yml` runs them as parallel jobs, none waiting on another, each its own check on a PR with its own 10-minute limit, and each Node job starting with `pnpm install --frozen-lockfile` (#665):
+  - **eslint, prettier, tsc:** `pnpm lint`, `pnpm format:check`, `pnpm typecheck`;
+  - **Server tests:** `pnpm --filter @warden/server test`, against Postgres 17 with pgvector;
+  - **Contracts and dashboard tests, design lint:** `pnpm --filter @warden/contracts test`, `pnpm --filter @warden/dashboard test`, `pnpm design-lint`;
+  - **Script tests:** each `scripts/test/*.test.sh`;
+  - **Browser tests (Chromium):** `pnpm e2e`, against its own Postgres 17 with pgvector;
+  - **Image build:** `docker build`, not pushed.
+  - A new check (a language, a suite) is one more job beside these, not a step in one of them.
 - **Full lane, before each deploy:** every test in every browser (`.github/workflows/full-lane.yml`: the fast lane's checks, called through its `workflow_call`, with the `e2e/` tests in Chromium, Firefox and WebKit alongside, one parallel job each, picked with `--project`; the server's vitest suite runs against Postgres 17 with pgvector). Its triggers: the release workflow (`release.yml`) calls it through `workflow_call` before each deploy, so each merge to `main` runs it once, inside the release; by hand (`workflow_dispatch`); and a PR into `main` or `spec/**` that changes `full-lane.yml` or `e2e/playwright.config.ts`. No nightly run: it stays paused to save GitHub Actions minutes (the owner's budget decision on #1).
 - Split a browser suite across parallel runners once it passes 10 minutes.
 - Rerun a CI job only for a fault in the infrastructure (a runner that died), and say so; a red test gets a diagnosis, not a rerun.
