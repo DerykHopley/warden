@@ -2,8 +2,8 @@ use std::io::{BufRead, IsTerminal};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
-use guard_local::commands::{self, Failure, INSTALL_HINT, VERSION};
-use guard_local::config;
+use guard_local::commands::{self, Failure, VERSION};
+use guard_local::config::{self, Unusable};
 use guard_local::device_client::DeviceClient;
 use guard_local::login::{self, SystemClock};
 use guard_local::paths::Paths;
@@ -138,18 +138,10 @@ fn current_exe() -> Result<std::path::PathBuf, Failure> {
 /// set up: starting it again wouldn't help, so it exits in a way the service manager doesn't restart. A config it
 /// couldn't read for another reason (EIO, too many open files) exits 1, which systemd restarts.
 fn run(paths: &Paths) -> Result<(), Failure> {
-    let config = match config::load(paths) {
-        Ok(Some(config)) => config,
-        Ok(None) => {
-            return not_set_up(format!(
-                "not set up: there's no config at {}. {INSTALL_HINT}",
-                paths.config_file().display()
-            ));
-        }
-        Err(error) if config::means_not_set_up(&error) => {
-            return not_set_up(format!("not set up: {error}. {INSTALL_HINT}"));
-        }
-        Err(error) => return Err(Failure::new(error.to_string())),
+    let config = match config::load_or_not_set_up(paths) {
+        Ok(config) => config,
+        Err(Unusable::NotSetUp(message)) => return not_set_up(message),
+        Err(Unusable::Unreadable(message)) => return Err(Failure::new(message)),
     };
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()

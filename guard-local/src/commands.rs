@@ -5,8 +5,8 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use crate::config::{self, Config};
+use crate::device_file::{LinkedDevice, kind_name};
 use crate::lock::{InstallLock, LockError};
-use crate::login::{LinkedDevice, kind_name};
 use crate::origin::parse_origin;
 use crate::paths::Paths;
 use crate::service::{ServiceManager, ServiceState};
@@ -16,10 +16,6 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// What `status` prints when there's no config.
 pub const NOT_SET_UP: &str = "not set up: run the install command from Warden";
-
-/// What `run` and `login` say to do when there's no config.
-pub const INSTALL_HINT: &str = "Run `guard-local service install --warden-url <url>` (the install command from \
-                                Warden runs it for you).";
 
 /// A command that stopped: the message for stderr, and the exit code.
 #[derive(Debug, PartialEq, Eq)]
@@ -180,8 +176,8 @@ impl Before {
 /// Holding the install lock (or refusing while another install or uninstall holds it), stops and disables the
 /// service, deletes the Device token from the keyring, then removes the unit, the config and the state. The binary
 /// stays. When the manager doesn't answer, it still removes the files, and says the service may still be running;
-/// when the keyring doesn't answer, it says the token may still be there, and how to delete it. A lock it can't take at all (a state
-/// folder it can't make, no `flock`) doesn't stop it: removing Guard Local matters more than the lock.
+/// when the keyring doesn't answer, it says the token may still be there, and how to delete it. A lock it can't take
+/// at all (a state folder it can't make, no `flock`) doesn't stop it: removing Guard Local matters more than the lock.
 pub fn uninstall(
     paths: &Paths,
     manager: &dyn ServiceManager,

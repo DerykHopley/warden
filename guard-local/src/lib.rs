@@ -4,6 +4,7 @@ pub mod commands;
 pub mod config;
 pub mod device_api;
 pub mod device_client;
+pub mod device_file;
 pub mod lock;
 pub mod login;
 pub mod origin;

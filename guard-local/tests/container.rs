@@ -499,27 +499,10 @@ fn sums(serve: Serve) -> String {
         .collect()
 }
 
-fn answer(
-    mut stream: TcpStream,
-    serve: Serve,
-    archive: &[u8],
-    sums: &str,
-    asked: &Mutex<Vec<String>>,
-) {
-    let mut reader = BufReader::new(stream.try_clone().unwrap());
-    let mut request = String::new();
-    if reader.read_line(&mut request).is_err() {
+fn answer(stream: TcpStream, serve: Serve, archive: &[u8], sums: &str, asked: &Mutex<Vec<String>>) {
+    let Some((path, _)) = read_request(&stream) else {
         return;
-    }
-    loop {
-        let mut header = String::new();
-        match reader.read_line(&mut header) {
-            Ok(0) | Err(_) => break,
-            Ok(_) if header == "\r\n" => break,
-            Ok(_) => {}
-        }
-    }
-    let path = request.split_whitespace().nth(1).unwrap_or("").to_owned();
+    };
     asked.lock().unwrap().push(path.clone());
 
     let archives: Vec<String> = TARGETS
@@ -537,12 +520,7 @@ fn answer(
     } else {
         ("404 Not Found", b"not found".to_vec())
     };
-    let _ = write!(
-        stream,
-        "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-        body.len()
-    );
-    let _ = stream.write_all(&body);
+    reply(stream, status, &body);
 }
 
 /// The template as Warden serves it: only its two assignment lines' values replaced.
@@ -1227,7 +1205,8 @@ impl StubDeviceWarden {
     }
 }
 
-/// The request's path and its JSON body (read to its Content-Length), or None for one that ended early.
+/// The request's path and its body as JSON (read to its Content-Length; `Null` when there's none, or it isn't JSON),
+/// or None for one that ended early.
 fn read_request(stream: &TcpStream) -> Option<(String, serde_json::Value)> {
     let mut reader = BufReader::new(stream.try_clone().ok()?);
     let mut request = String::new();
@@ -1247,13 +1226,15 @@ fn read_request(stream: &TcpStream) -> Option<(String, serde_json::Value)> {
     let mut body = vec![0; length];
     std::io::Read::read_exact(&mut reader, &mut body).ok()?;
     let path = request.split_whitespace().nth(1)?.to_owned();
-    Some((path, serde_json::from_slice(&body).ok()?))
+    let body = serde_json::from_slice(&body).unwrap_or(serde_json::Value::Null);
+    Some((path, body))
 }
 
+/// Answers with `status` and `body`, then closes the connection.
 fn reply(mut stream: TcpStream, status: &str, body: &[u8]) {
     let _ = write!(
         stream,
-        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         body.len()
     );
     let _ = stream.write_all(body);
