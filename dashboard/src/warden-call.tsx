@@ -122,6 +122,9 @@ export function useRetryFocus<
   return { retry, retryBusy, retryRef, fallbackRef };
 }
 
+/** A `useRetryFocus`'s Retry, as `CallRefused` and a Retry's own component take it. */
+export type RetryFocus = ReturnType<typeof useRetryFocus>;
+
 /**
  * What a call shows when the server isn't answering, or for a call's own answer named in `retryable` (in its words),
  * each with Retry; or when it refuses too many sign-in attempts; else nothing.
@@ -139,7 +142,7 @@ export function CallRefused({
   | { onRetry: () => void; retry?: never }
   | {
       /** A `useRetryFocus`'s Retry: it asks again, its button stays, busy while its ask runs. */
-      retry: ReturnType<typeof useRetryFocus>;
+      retry: RetryFocus;
       onRetry?: never;
     }
 )) {
