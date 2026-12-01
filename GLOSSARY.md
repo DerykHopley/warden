@@ -138,6 +138,11 @@ developers get notifications. A Team may have several, such as one for its own s
 contractors; each person has exactly one. Off unless the Team turns it on.
 _Avoid_: device policy, config
 
+**Application key**:
+The Langfuse key pair, a public key and a secret key, that a Laptop profile sends its traces with. Write-only: an
+Admin sets or replaces it, and Warden never shows it again, not even the public key.
+_Avoid_: API key, Langfuse credentials
+
 **Fingerprint**:
 The Rule plus where the problem sits (a file path, a package, a CVE and package), without naming the Asset or a
 package's version, so an upgrade isn't a new problem.

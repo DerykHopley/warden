@@ -26,6 +26,13 @@ const optional = z
   .optional()
   .transform((value) => (value === "" ? undefined : value));
 
+/** An optional 32-byte key, given as 64 hex digits: its bytes, or undefined when it's unset or empty. */
+const optionalKey = optional
+  .refine((value) => value === undefined || /^[0-9a-f]{64}$/i.test(value), {
+    message: "isn't 64 hex digits",
+  })
+  .transform((value) => (value === undefined ? undefined : Buffer.from(value, "hex")));
+
 /** A Clerk user id, as a session token's `sub` holds it. */
 const CLERK_USER_ID = /^user_[A-Za-z0-9_]+$/;
 
@@ -61,17 +68,9 @@ const Env = z.object({
     message: "isn't projects/<project>/locations/<region>/jobs/<job>",
   }),
   /** The key every Team's pseudonym key is derived from (docs/data.md, "The pseudonym"): 64 hex digits. */
-  WARDEN_PSEUDONYM_KEY: optional
-    .refine((value) => value === undefined || /^[0-9a-f]{64}$/i.test(value), {
-      message: "isn't 64 hex digits",
-    })
-    .transform((value) => (value === undefined ? undefined : Buffer.from(value, "hex"))),
+  WARDEN_PSEUDONYM_KEY: optionalKey,
   /** The key Laptop profiles' Application keys are sealed with (docs/data.md, "Laptop profiles"): 64 hex digits. */
-  WARDEN_PROFILE_SECRETS_KEY: optional
-    .refine((value) => value === undefined || /^[0-9a-f]{64}$/i.test(value), {
-      message: "isn't 64 hex digits",
-    })
-    .transform((value) => (value === undefined ? undefined : Buffer.from(value, "hex"))),
+  WARDEN_PROFILE_SECRETS_KEY: optionalKey,
   /**
    * Who may create a new Team (#723): Clerk user ids, comma-separated. Unset or empty, nobody may: the list fails
    * closed, so invite-only doesn't rest on the Clerk Dashboard's sign-up setting alone.

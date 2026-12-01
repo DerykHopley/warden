@@ -1,6 +1,6 @@
 -- Laptop profiles (Guard Local spec #562, story 1; docs/data.md, "Laptop profiles"). An Admin names what Guard Local
--- does on a laptop: the agents it watches, whether it flags or blocks, the GitHub orgs it allows, and the Langfuse host
--- and Application key its traces go to. Team-owned the way `devices` is: `team_id` in every key, row-level security
+-- does on a laptop: the agents it watches, whether it flags or blocks, the Anthropic orgs it allows, and the Langfuse
+-- host and Application key its traces go to. Team-owned the way `devices` is: `team_id` in every key, row-level security
 -- enabled and forced, one `for all` policy on the Team `withTeam` sets (ADR 0006). Only the Guard module's Laptop
 -- profiles store (server/src/modules/guard/laptop-profiles.ts) writes it, through `withTeam`. The Application key is
 -- held only sealed, under WARDEN_PROFILE_SECRETS_KEY; no column holds either half of it as text.
@@ -14,7 +14,7 @@ create table laptop_profiles (
   -- The agents Guard Local watches: Claude Code only, for now.
   agents text[] not null check (cardinality(agents) >= 1 and agents <@ array['claude-code']),
   mode text not null check (mode in ('flag', 'block')),
-  -- The GitHub orgs it allows: 1 to 20.
+  -- The Anthropic orgs it allows, by their org UUIDs: 1 to 20.
   allowed_orgs uuid[] not null check (cardinality(allowed_orgs) between 1 and 20),
   -- An https:// origin, with no path.
   langfuse_host text not null check (langfuse_host ~ '^https://[^/?#@]+$'),

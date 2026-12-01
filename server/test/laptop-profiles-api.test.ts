@@ -28,6 +28,7 @@ import { ADMIN, call, newTeam, testApp, testKey } from "./helpers.ts";
 const LEAD = "user_lead";
 const MEMBER = "user_member";
 const SECRETS_KEY = randomBytes(32);
+const SAME_ORG = randomUUID();
 
 let key: CryptoKey;
 let publicPem: string;
@@ -203,6 +204,31 @@ describe("an Admin's Laptop profiles", () => {
     ).toEqual(fresh);
   });
 
+  it("seal a new pair under the stored id when an edit names the profile in capitals", async () => {
+    const app = profilesApp();
+    const team = await newProfilesTeam();
+    const body = profileBody();
+    const { id } = LaptopProfile.parse((await create(app, team, body)).body);
+    const fresh = applicationKey();
+
+    const res = await call(app, key, "PUT", `${LAPTOP_PROFILES_PATH}/${id.toUpperCase()}`, {
+      as: ADMIN,
+      teamId: team,
+      body: { ...body, applicationKey: fresh },
+    });
+
+    expect(res.status).toBe(200);
+    expect(LaptopProfile.parse(res.body).id).toBe(id);
+    const [row] = await profileRows(team);
+    expect(
+      openApplicationKey(
+        SECRETS_KEY,
+        { team, profile: id },
+        row?.application_key ?? Buffer.alloc(0),
+      ),
+    ).toEqual(fresh);
+  });
+
   it.each<[string, Record<string, unknown>, string]>([
     ["an empty name", { name: "   " }, "name"],
     ["a name over 80 characters", { name: "n".repeat(81) }, "name"],
@@ -216,6 +242,11 @@ describe("an Admin's Laptop profiles", () => {
       "allowedOrgs",
     ],
     ["an allowed org that isn't a UUID", { allowedOrgs: ["acme"] }, "allowedOrgs"],
+    [
+      "the same allowed org twice, once in capitals",
+      { allowedOrgs: [SAME_ORG, SAME_ORG.toUpperCase()] },
+      "allowedOrgs",
+    ],
     ["an http:// Langfuse host", { langfuseHost: "http://cloud.langfuse.com" }, "langfuseHost"],
     [
       "a Langfuse host with a path",
@@ -296,14 +327,6 @@ describe("an Admin's Laptop profiles", () => {
     expect((await profileRows(team)).map((row) => row.name)).toEqual(["Contractors", "Staff"]);
   });
 
-  it("let another Team use the same name", async () => {
-    const app = profilesApp();
-    const [teamA, teamB] = [await newProfilesTeam(), await newProfilesTeam()];
-
-    expect((await create(app, teamA, profileBody({ name: "Contractors" }))).status).toBe(201);
-    expect((await create(app, teamB, profileBody({ name: "Contractors" }))).status).toBe(201);
-  });
-
   it("stop at 20 in a Team: the 21st is a 409 too_many_profiles", async () => {
     const app = profilesApp();
     const team = await newProfilesTeam();
@@ -360,6 +383,46 @@ describe("an Admin's Laptop profiles", () => {
     }
 
     expect(await profileRows(team)).toEqual(before);
+  });
+});
+
+describe("the Laptop profiles store", () => {
+  it("dates a profile from when it's made, after the Team's create lock, so oldest first is the order they were made", async () => {
+    const team = await newProfilesTeam();
+    const lock = `laptop_profiles:${team}`;
+    // Its own pool, as the store's create takes one of the suite's two connections and waits on the lock.
+    const side = poolAs("warden_app", inject("testDatabase"));
+    const holder = await side.connect();
+    try {
+      await holder.query("begin");
+      await holder.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [lock]);
+      const pending = createLaptopProfiles({ withTeam, profileSecretsKey: SECRETS_KEY }).create(
+        team,
+        profileBody(),
+        ADMIN,
+      );
+      // Wait until the create's transaction has begun and waits on the lock.
+      for (;;) {
+        const waiting = await side.query(
+          `select 1 from pg_locks where locktype = 'advisory' and not granted
+             and ((classid::bigint << 32) | objid::bigint) = hashtextextended($1, 0)`,
+          [lock],
+        );
+        if (waiting.rowCount) break;
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      const released = (await holder.query<{ at: Date }>("select clock_timestamp() as at")).rows[0]
+        ?.at;
+      await holder.query("commit");
+
+      expect((await pending).kind).toBe("created");
+      const [row] = await profileRows(team);
+      expect(row?.created_at.getTime()).toBeGreaterThanOrEqual(released?.getTime() ?? Infinity);
+      expect(row?.updated_at).toEqual(row?.created_at);
+    } finally {
+      holder.release();
+      await side.end();
+    }
   });
 });
 

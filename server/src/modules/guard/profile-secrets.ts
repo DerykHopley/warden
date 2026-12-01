@@ -3,8 +3,7 @@
 // Team id and the profile id as additional data, so a sealed pair copied onto another profile's row, or another
 // Team's, doesn't open. What's stored is IV, then auth tag, then ciphertext. No answer ever carries it.
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
-
-export type ApplicationKey = { publicKey: string; secretKey: string };
+import type { ApplicationKey } from "@warden/contracts";
 
 // Where a sealed pair belongs: the Team and the Laptop profile whose row holds it.
 export type SealedAt = { team: string; profile: string };

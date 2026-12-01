@@ -1,6 +1,6 @@
 // A Team's Laptop profiles, as the API answers and takes them (Guard Local spec #562, story 1; #807). A Laptop profile
-// is what an Admin gives a laptop: which agents Guard Local watches, whether it flags or blocks, the GitHub orgs it
-// allows, and where it sends traces (a Langfuse host and an Application key). The Application key is write-only: the
+// is what an Admin gives a laptop: which agents Guard Local watches, whether it flags or blocks, the Anthropic orgs
+// it allows, and where it sends traces (a Langfuse host and an Application key). The Application key is write-only: the
 // server seals it at rest and no answer carries it, not even its public half. The Team comes from the session.
 import { z } from "zod";
 import { Text } from "./finding.ts";
@@ -11,7 +11,7 @@ export const LAPTOP_PROFILES_MAX = 20;
 /** The longest a Laptop profile's name is, in characters, once trimmed. */
 export const LAPTOP_PROFILE_NAME_MAX = 80;
 
-/** The most GitHub orgs a Laptop profile allows. */
+/** The most Anthropic orgs a Laptop profile allows. */
 export const LAPTOP_PROFILE_ORGS_MAX = 20;
 
 /** The longest each half of an Application key is, in characters. */
@@ -36,8 +36,17 @@ const Agents = z
     message: "each agent is listed once",
   });
 
-/** The GitHub orgs a Laptop profile allows, by their Warden ids: 1 to 20 UUIDs. */
-const AllowedOrgs = z.array(z.uuid()).min(1).max(LAPTOP_PROFILE_ORGS_MAX);
+/**
+ * The Anthropic orgs a Laptop profile allows, by their org UUIDs: 1 to 20, each listed once, whatever its case, as
+ * Postgres stores a UUID in lower case.
+ */
+const AllowedOrgs = z
+  .array(z.uuid())
+  .min(1)
+  .max(LAPTOP_PROFILE_ORGS_MAX)
+  .refine((orgs) => new Set(orgs.map((org) => org.toLowerCase())).size === orgs.length, {
+    message: "each org is listed once",
+  });
 
 /**
  * The Langfuse host traces go to: an `https://` origin, with no path, query, fragment or user name. A trailing `/` is

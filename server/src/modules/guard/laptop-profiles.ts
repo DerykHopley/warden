@@ -81,6 +81,15 @@ const toProfile = (row: ProfileRow): LaptopProfile => ({
   langfuseHost: row.langfuse_host,
 });
 
+/** `toProfile` the other way: a create's or an edit's fields as the row's columns, the Application key aside. */
+const toColumns = (input: Omit<LaptopProfileEditBody, "applicationKey">) => ({
+  name: input.name,
+  agents: input.agents,
+  mode: input.mode,
+  allowed_orgs: input.allowedOrgs,
+  langfuse_host: input.langfuseHost,
+});
+
 export function createLaptopProfiles({
   withTeam,
   profileSecretsKey,
@@ -128,6 +137,9 @@ export function createLaptopProfiles({
           .selectFrom("laptop_profiles")
           .select((eb) => eb.fn.countAll<string>().as("count"))
           .executeTakeFirstOrThrow();
+        // Dated by the insert, after the lock, not by the transaction's start (the columns' `now()`): the Team's
+        // creates are then dated in the order they're made, which is the list's oldest first.
+        const at = sql<Date>`statement_timestamp()`;
         if (Number(count) >= LAPTOP_PROFILES_MAX) return { kind: "too_many_profiles" };
         const id = randomUUID();
         const row = await tx
@@ -135,14 +147,12 @@ export function createLaptopProfiles({
           .values({
             team_id: team,
             id,
-            name: input.name,
-            agents: input.agents,
-            mode: input.mode,
-            allowed_orgs: input.allowedOrgs,
-            langfuse_host: input.langfuseHost,
+            ...toColumns(input),
             application_key: sealApplicationKey(key, { team, profile: id }, applicationKey),
             created_by: by,
+            created_at: at,
             updated_by: by,
+            updated_at: at,
           })
           .returning(COLUMNS)
           .executeTakeFirstOrThrow();
@@ -153,24 +163,21 @@ export function createLaptopProfiles({
     async edit(team, id, { applicationKey, ...input }, by) {
       if (profileSecretsKey === undefined) return { kind: "not_set_up" };
       const key = profileSecretsKey;
+      // Postgres finds the row whatever the id's case, and stores it in lower case: the key is sealed with the id as
+      // stored, so it opens with the id every later read hands back.
+      const profile = id.toLowerCase();
       return withNameCheck(team, async (tx): Promise<LaptopProfileEdited> => {
         const row = await tx
           .updateTable("laptop_profiles")
           .set({
-            name: input.name,
-            agents: input.agents,
-            mode: input.mode,
-            allowed_orgs: input.allowedOrgs,
-            langfuse_host: input.langfuseHost,
+            ...toColumns(input),
             ...(applicationKey === undefined
               ? {}
-              : {
-                  application_key: sealApplicationKey(key, { team, profile: id }, applicationKey),
-                }),
+              : { application_key: sealApplicationKey(key, { team, profile }, applicationKey) }),
             updated_by: by,
             updated_at: sql<Date>`now()`,
           })
-          .where("id", "=", id)
+          .where("id", "=", profile)
           .returning(COLUMNS)
           .executeTakeFirst();
         return row === undefined
