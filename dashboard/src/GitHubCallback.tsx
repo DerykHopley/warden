@@ -44,16 +44,17 @@ type Outcome =
 
 /**
  * The lines for a Team check before the send that didn't confirm the Team. Nothing was sent, but the kept attempt is
- * used up, so each says what wasn't `done` and to connect again from Setup, never to try this page again (#669, #709).
+ * used up, so each says what wasn't `done` and to take the app's `step` again from Setup, never to try this page again
+ * (#669, #709). `step` is the name the page's sign-in-didn't-start-here line gives it, so one page names it once (#766).
  */
-const teamCheckLines = (done: string) => ({
+const teamCheckLines = (done: string, step: string) => ({
   /** No answer, or /api/me kept naming another Team. */
-  notAnswering: `Warden couldn't confirm your Team, so nothing was ${done}. Connect again from Setup.`,
+  notAnswering: `Warden couldn't confirm your Team, so nothing was ${done}. ${step} again from Setup.`,
   /** /api/me's 429, and the link or grant call's own: its kept attempt is used up too (#742). */
   tooManySignIns: (retryAfter: number | null) =>
-    `Too many tries, so nothing was ${done}. Connect again from Setup ${whenToComeBack(retryAfter)}.`,
+    `Too many tries, so nothing was ${done}. ${step} again from Setup ${whenToComeBack(retryAfter)}.`,
   /** /api/me's 409. */
-  teamNotOpened: `Your Team's Admin must open Warden first, so nothing was ${done}. Connect again from Setup once they have.`,
+  teamNotOpened: `Your Team's Admin must open Warden first, so nothing was ${done}. ${step} again from Setup once they have.`,
 });
 
 /** What one app's callback sends, and the words that differ between the two apps. */
@@ -75,7 +76,7 @@ const READ_CALLBACK: Callback = {
   waiting: "Linking the installation…",
   done: "linked",
   notAnswering: "Warden didn't answer; the link may not have been made.",
-  teamCheck: teamCheckLines("linked"),
+  teamCheck: teamCheckLines("linked", "Connect"),
   notStartedHere: "This GitHub sign-in didn't start here. Connect again from Setup.",
   send: linkInstallation,
 };
@@ -85,7 +86,7 @@ const WRITE_CALLBACK: Callback = {
   waiting: "Granting write access…",
   done: "granted",
   notAnswering: "Warden didn't answer; write access may not have been granted.",
-  teamCheck: teamCheckLines("granted"),
+  teamCheck: teamCheckLines("granted", "Grant write access"),
   notStartedHere: "This GitHub sign-in didn't start here. Grant write access again from Setup.",
   send: grantWriteAccess,
 };
