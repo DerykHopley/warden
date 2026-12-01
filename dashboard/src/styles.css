@@ -2270,6 +2270,27 @@ button[aria-busy="true"],
   margin: 0;
 }
 
+/* The link step's How do I find it? (#635): Setup's how-to disclosure, under the form and its refusal line. */
+.link-help {
+  margin: 12px 0 0;
+}
+
+.link-help-body {
+  padding: 0 16px 16px;
+}
+
+.link-help-body ul {
+  padding-left: 20px;
+}
+
+.link-help-body li + li {
+  margin-top: 6px;
+}
+
+.link-help-body > :last-child {
+  margin-bottom: 0;
+}
+
 .linked-line {
   margin: 0;
 }
