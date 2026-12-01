@@ -4,9 +4,8 @@
 // text; a page that isn't https: is never a link. DetailCard keys it by the Finding's Status and acceptance, so a
 // decision asks again, and the earlier ask's answer is dropped.
 import type { Finding, PatchAssessment } from "@warden/contracts";
-import { useCallback, useId, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useId } from "react";
 import { tryAgainIn, type GetToken } from "./api.ts";
-import { focusIsFree } from "./decision-form.tsx";
 import {
   ASSESSMENT_FAILED,
   ASSESSMENT_LOADING,
@@ -20,9 +19,8 @@ import {
   NO_ONE_ACTS,
   VERDICT_WORDS,
   WHO_ACTS_WORDS,
-  type AssessmentResult,
 } from "./patch.ts";
-import { useWardenCall } from "./warden-call.tsx";
+import { useRetryFocus, useWardenCall } from "./warden-call.tsx";
 
 export function PatchSection(props: {
   finding: Finding;
@@ -36,32 +34,14 @@ export function PatchSection(props: {
     [getToken, finding.team, finding.id],
   );
   const { result, refresh } = useWardenCall(call, props.onSessionEnded);
-  // Retry keeps the refusal on screen while it asks again, its button busy until a new answer replaces it. Busy is
-  // `aria-disabled`, not `disabled`, so focus stays on it (a browser drops it from a disabled button to <body>, #510),
-  // and a second press asks nothing more.
-  const [retriedOn, setRetriedOn] = useState<AssessmentResult | null>(null);
-  const busy = retriedOn !== null && retriedOn === result;
-  // Whether the answer now waited on is a pressed Retry's: the card's first ask moves no focus.
-  const retried = useRef(false);
-  const headingRef = useRef<HTMLHeadingElement>(null);
-  const retryRef = useRef<HTMLButtonElement>(null);
-  const retry = () => {
-    if (result === "loading" || busy) return;
-    setRetriedOn(result);
-    retried.current = true;
-    refresh();
-  };
-
-  // Once a pressed Retry is answered, focus that would sit on <body> (an assessment or a 404 took Retry's place) goes
-  // to Retry when it shows again, else to the heading. Focus the person moved elsewhere stays there. A layout effect,
-  // so focus moves in the commit that removes Retry, with no moment on <body> between. A decision's new ask remounts
-  // the section (DetailCard keys it), so its answer moves no focus.
-  useLayoutEffect(() => {
-    if (result === "loading" || busy || !retried.current) return;
-    retried.current = false;
-    if (result.kind === "session-ended" || !focusIsFree(null)) return;
-    (retryRef.current ?? headingRef.current)?.focus();
-  }, [result, busy]);
+  // Retry is busy while it asks, and once answered, an assessment or a 404 that took its place moves focus to the
+  // heading (#510). A decision's new ask remounts the section (DetailCard keys it), so its answer moves no focus.
+  const {
+    retry,
+    retryBusy,
+    retryRef,
+    fallbackRef: headingRef,
+  } = useRetryFocus(call, result, refresh);
 
   return (
     <section className="patch-section" aria-labelledby={headingId}>
@@ -87,8 +67,8 @@ export function PatchSection(props: {
             type="button"
             className="secondary"
             onClick={retry}
-            aria-disabled={busy ? "true" : undefined}
-            aria-busy={busy}
+            aria-disabled={retryBusy ? "true" : undefined}
+            aria-busy={retryBusy}
             aria-label="Retry the CVE assessment"
           >
             Retry

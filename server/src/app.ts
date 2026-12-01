@@ -167,8 +167,11 @@ const NO_SUCH_INVITATION = "No such invitation";
 const CLERK_ID = /^[A-Za-z0-9_]+$/;
 /** A home folder's path (#673): the hook sends the bare user name, never one holding a `/` or a `\`. */
 const HOME_PATH = /[/\\]/;
-/** Shell text (#712): a variable, `~` or `echo $USER` itself, where the hook sends what the shell fills in. */
-const SHELL_TEXT = /\$|^[ \t]*~/;
+/**
+ * Shell text, where the hook sends what the shell fills in: a variable, `~` or `echo $USER` itself (#712), a command in
+ * backticks or a Windows `%VAR%` (#745).
+ */
+const SHELL_TEXT = /\$|`|%[^%\s]+%|^[ \t]*~/;
 
 /** Why a user name the hook never sends is refused, since its pseudonym would match no session; undefined for any other. */
 function userNameRefusal(userName: string): PseudonymRefusalBody | undefined {
