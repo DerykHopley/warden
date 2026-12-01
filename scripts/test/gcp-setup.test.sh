@@ -95,7 +95,7 @@ assert_write_secrets_services_only() {
   done
 }
 
-assert_equal "warden-run gets Cloud SQL client, eight secrets and the Scan Job's executor with overrides, nothing else" \
+assert_equal "warden-run gets Cloud SQL client, nine secrets and the Scan Job's executor with overrides, nothing else" \
   "projects $project roles/cloudsql.client
 run warden-scan roles/run.jobsExecutorWithOverrides
 secrets warden-clerk-jwt-key roles/secretmanager.secretAccessor
@@ -105,8 +105,17 @@ secrets warden-github-app-client-secret roles/secretmanager.secretAccessor
 secrets warden-github-app-private-key roles/secretmanager.secretAccessor
 secrets warden-github-write-app-client-secret roles/secretmanager.secretAccessor
 secrets warden-github-write-app-private-key roles/secretmanager.secretAccessor
+secrets warden-profile-secrets-key roles/secretmanager.secretAccessor
 secrets warden-pseudonym-key roles/secretmanager.secretAccessor" \
   "$(bindings_to warden-run)"
+# The profile secrets keys (#807): the live service seals Laptop profiles' Application keys with the live key, a
+# preview with its own, and nothing else reads either.
+assert_equal "only warden-run reads warden-profile-secrets-key" \
+  "--member=serviceAccount:warden-run@$project.iam.gserviceaccount.com" \
+  "$(grep -F "add-iam-policy-binding warden-profile-secrets-key " <<<"$output" | grep -o -- '--member=[^ ]*' | sort)"
+assert_equal "only warden-preview-run reads warden-preview-profile-secrets-key" \
+  "--member=serviceAccount:warden-preview-run@$project.iam.gserviceaccount.com" \
+  "$(grep -F "add-iam-policy-binding warden-preview-profile-secrets-key " <<<"$output" | grep -o -- '--member=[^ ]*' | sort)"
 # The pseudonym keys (#185): the live service reads the live key, a preview its own, and nothing else reads either.
 assert_equal "only warden-run reads warden-pseudonym-key" \
   "--member=serviceAccount:warden-run@$project.iam.gserviceaccount.com" \
@@ -197,7 +206,7 @@ assert_equal "only warden-daily reads the admin password" \
   "--member=serviceAccount:warden-daily@$project.iam.gserviceaccount.com" \
   "$(grep -F 'add-iam-policy-binding warden-db-admin-password' <<<"$output" | grep -o -- '--member=[^ ]*')"
 
-assert_equal "warden-preview-run gets Cloud SQL client, the preview app password, the Clerk and GitHub app secrets, the preview pseudonym key and the preview Scan Job's executor with overrides, nothing else" \
+assert_equal "warden-preview-run gets Cloud SQL client, the preview app password, the Clerk and GitHub app secrets, the preview pseudonym and profile secrets keys and the preview Scan Job's executor with overrides, nothing else" \
   "projects $project roles/cloudsql.client
 run warden-scan-preview roles/run.jobsExecutorWithOverrides
 secrets warden-clerk-jwt-key roles/secretmanager.secretAccessor
@@ -207,6 +216,7 @@ secrets warden-github-app-client-secret roles/secretmanager.secretAccessor
 secrets warden-github-app-private-key roles/secretmanager.secretAccessor
 secrets warden-github-write-app-client-secret roles/secretmanager.secretAccessor
 secrets warden-github-write-app-private-key roles/secretmanager.secretAccessor
+secrets warden-preview-profile-secrets-key roles/secretmanager.secretAccessor
 secrets warden-preview-pseudonym-key roles/secretmanager.secretAccessor" \
   "$(bindings_to warden-preview-run)"
 
@@ -312,7 +322,7 @@ assert_equal "the only Data Access logs turned on are Secret Manager's reads" \
   "$(grep -F 'DATA_READ' <<<"$output")"
 assert_line "the edited policy is written back" "gcloud projects set-iam-policy $project"
 
-generated="warden-db-app-password warden-db-migrate-password warden-db-preview-app-password warden-db-preview-migrate-password warden-db-admin-password warden-pseudonym-key warden-preview-pseudonym-key"
+generated="warden-db-app-password warden-db-migrate-password warden-db-preview-app-password warden-db-preview-migrate-password warden-db-admin-password warden-pseudonym-key warden-preview-pseudonym-key warden-profile-secrets-key warden-preview-profile-secrets-key"
 for secret in $generated; do
   assert_line "$secret is made from a random value piped in, in europe-west1 only" \
     "<random value> | gcloud secrets create $secret --replication-policy=user-managed --locations=europe-west1 --data-file=- --project=$project"
@@ -898,7 +908,7 @@ for secret in $generated; do
   assert_no_line "$secret: its value isn't on a command line" "$value" "$calls"
 done
 [[ $(sort "$scratch"/fresh/secret-* | uniq -d) == "" ]] || fail "two of the passwords are the same"
-pass "the five passwords and the two pseudonym keys differ"
+pass "the five passwords, the two pseudonym keys and the two profile secrets keys differ"
 assert_equal "the roles script runs twice, as postgres through the proxy: live on warden, then preview on warden_preview" \
   "live warden postgres 127.0.0.1:$(cut -d= -f2 <<<"$(grep -o -- '--port=[0-9]*' "$scratch/fresh/proxy-calls")")
 preview warden_preview postgres 127.0.0.1:$(cut -d= -f2 <<<"$(grep -o -- '--port=[0-9]*' "$scratch/fresh/proxy-calls")")" \

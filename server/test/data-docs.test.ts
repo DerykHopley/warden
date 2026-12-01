@@ -61,6 +61,23 @@ describe("docs/data.md", () => {
     expect(guardLocal).toMatch(/Device token[^.]*once[^.]*laptop that polled/);
   });
 
+  it("has a Laptop profiles row, its Application key sealed and never answered, deleted with the Team (#807)", () => {
+    const profiles = row("Cloud SQL: Laptop profiles");
+    for (const said of [
+      "`laptop_profiles`",
+      "Application key",
+      "`WARDEN_PROFILE_SECRETS_KEY`",
+      "AES-256-GCM",
+      "never answered",
+      "Deleting the Team removes them",
+    ]) {
+      expect(profiles).toContain(said);
+    }
+    expect(row("Secret Manager")).toContain("`warden-profile-secrets-key`");
+    expect(row("Secret Manager")).toContain("`warden-preview-profile-secrets-key`");
+    expect(row("The local keyring (development only)")).toContain("`warden-profile-secrets-key`");
+  });
+
   it("has Guard Local's device.json and its keyring entry in the laptop row, both deleted by uninstall (#796)", () => {
     const laptop = row("The developer's laptop: Guard Local's config and state");
     for (const said of [

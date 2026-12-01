@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Sets up Warden's Google Cloud project, once: the APIs, the Docker repositories, the database's backups and network,
-# log retention and Secret Manager's audit logs, one password secret per database role and one pseudonym key per
-# service, the database roles themselves, two sets of service accounts (live, with the daily Job's and the Scan Job's,
+# log retention and Secret Manager's audit logs, one password secret per database role and one pseudonym key and one
+# profile secrets key per service, the database roles themselves, two sets of service accounts (live, with the daily Job's and the Scan Job's,
 # and owner previews), GitHub's deploy identities, the two public services, the preview migration job, the daily
 # expiry Job with the Cloud Scheduler job that starts it, and the Scan Jobs (warden-scan, and warden-scan-preview for
 # owner previews), which the service starts for a Lead's Scan. Safe to run again: it creates only what's missing, and
@@ -47,9 +47,12 @@ readonly LOG_DAYS=6
 # The secrets the script generates: the database passwords (each set's app and migration roles, and the live admin
 # role's, which only the daily Job reads), and the hook's pseudonym keys (#185), the live service's and a preview's
 # own. The keys are never rotated: a new key gives every developer a new pseudonym, so their earlier Agent sessions
-# no longer match. (Assigned, then made readonly: the form bash 3.2 accepts.)
+# no longer match. And the profile secrets keys (#807), the live service's and a preview's own, which seal Laptop
+# profiles' Application keys; not rotated either, as a new key leaves every stored Application key unopenable.
+# (Assigned, then made readonly: the form bash 3.2 accepts.)
 GENERATED_SECRETS=(warden-db-app-password warden-db-migrate-password warden-db-preview-app-password
-  warden-db-preview-migrate-password warden-db-admin-password warden-pseudonym-key warden-preview-pseudonym-key)
+  warden-db-preview-migrate-password warden-db-admin-password warden-pseudonym-key warden-preview-pseudonym-key
+  warden-profile-secrets-key warden-preview-profile-secrets-key)
 readonly GENERATED_SECRETS
 # What the owner makes by hand, checked before any change: the instance's postgres password and Clerk's three, which
 # use automatic replication (checked live, #65), and the read-only GitHub app's two (#132's steps), which the live
@@ -692,6 +695,10 @@ main() {
   # be matched against live ones. No Scan Job reads the hook.
   grant_secrets "$project" "$run_sa" warden-pseudonym-key
   grant_secrets "$project" "$preview_run_sa" warden-preview-pseudonym-key
+  # The profile secrets keys (#807), which seal Laptop profiles' Application keys: each service reads its own and no
+  # other account either, so preview code can't open a live profile's key. No Job reads them.
+  grant_secrets "$project" "$run_sa" warden-profile-secrets-key
+  grant_secrets "$project" "$preview_run_sa" warden-preview-profile-secrets-key
   # The write app's two (#334): the two services only, which open Fix PRs; a preview shares the live write app
   # (#224). Never a Scan Job, so Scans stay read-only.
   if [[ $write_app == yes ]]; then

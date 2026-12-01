@@ -22,7 +22,8 @@ readonly SCAN_JOB=warden-scan
 readonly SCAN_ACCOUNT=warden-scan
 
 # Secret Manager versions the deploys read, one per secret: the only place a version number lives. gcp-setup.sh makes
-# each generated password and pseudonym key as version 1 (a key never gets a second: #185); check a hand-made secret's
+# each generated password, pseudonym key and profile secrets key as version 1 (a key never gets a second: #185, #807:
+# a new version would leave every stored one unreadable or unmatched); check a hand-made secret's
 # with `gcloud secrets versions list <secret>`.
 secret_version() {
   case $1 in
@@ -39,6 +40,8 @@ secret_version() {
     warden-github-write-app-private-key) echo 1 ;;
     warden-pseudonym-key) echo 1 ;;
     warden-preview-pseudonym-key) echo 1 ;;
+    warden-profile-secrets-key) echo 1 ;;
+    warden-preview-profile-secrets-key) echo 1 ;;
     warden-openrouter-api-key) echo 1 ;;
     warden-langfuse-public-key) echo 1 ;;
     warden-langfuse-secret-key) echo 1 ;;
