@@ -2,7 +2,15 @@
 // revokes the invitations not accepted yet and clears a person's laptop link here. Each read and write is sent only
 // once /api/me confirms the Team the page was opened in, with the token that answer was asked with (#603, #599).
 import { Role, type PendingInvitation, type TeamMember } from "@warden/contracts";
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type Dispatch,
+  type FormEvent,
+  type SetStateAction,
+} from "react";
 import { CHOOSE_A_TEAM, NOT_ANSWERING, sentence, TEAM_NOT_OPENED, tryAgainIn } from "./api.ts";
 import type { PageProps } from "./App.tsx";
 import { dayWords } from "./date-words.ts";
@@ -369,6 +377,8 @@ function Invitations(props: InvitationsProps) {
   // Each invitation a revoke found Clerk no longer holds (a 404): its row stays, without Revoke, so its line can be
   // read once the list is read again without it, until the list is read fresh (a Send, or Retry).
   const [gone, setGone] = useState<PendingInvitation[]>([]);
+  // The form's line, kept here so a revoke can clear an "Invitation sent to" that names the revoked address (#632).
+  const [line, setLine] = useState<InvitationLine | null>(null);
 
   // A demoted Admin's list is refused as a write is: said in the page notice, and the Role asked for again, so the
   // section goes rather than silently showing nothing.
@@ -389,13 +399,21 @@ function Invitations(props: InvitationsProps) {
 
   return (
     <>
-      <InvitationForm {...props} onInvited={() => readFresh(list.refresh)} />
+      <InvitationForm
+        {...props}
+        line={line}
+        setLine={setLine}
+        onInvited={() => readFresh(list.refresh)}
+      />
       <PendingInvitations
         {...props}
         result={result}
         gone={gone}
         onRetry={() => readFresh(list.retry)}
-        removeInvitation={(id) => setRevoked((all) => new Set(all).add(id))}
+        removeInvitation={(invitation) => {
+          setRevoked((all) => new Set(all).add(invitation.id));
+          setLine((now) => (namesAddress(now, invitation.emailAddress) ? null : now));
+        }}
         markGone={(invitation) => {
           setGone((all) => [...all.filter((i) => i.id !== invitation.id), invitation]);
           list.refresh();
@@ -419,7 +437,7 @@ function PendingInvitations(
     gone: PendingInvitation[];
     onRetry: () => void;
     /** Drops a revoked invitation from the list, and from any answer still to come. */
-    removeInvitation: (id: string) => void;
+    removeInvitation: (invitation: PendingInvitation) => void;
     /** Keeps an invitation Clerk no longer holds on screen, and reads the list again. */
     markGone: (invitation: PendingInvitation) => void;
   },
@@ -450,7 +468,7 @@ function PendingInvitations(
     switch (answer.kind) {
       case "revoked":
         setRow(id, {});
-        props.removeInvitation(id);
+        props.removeInvitation(invitation);
         return;
       case "no-such-invitation":
         setRow(id, { message: REVOKE_MESSAGES["no-such-invitation"] });
@@ -547,7 +565,13 @@ function InvitationRow(props: {
 }
 
 /** What the invitation form's last Send left: who was invited, or why no invitation was sent. */
-type InvitationLine = { kind: "sent" | "refused"; words: string };
+type InvitationLine =
+  { kind: "sent"; words: string; emailAddress: string } | { kind: "refused"; words: string };
+
+/** True when the line says an invitation was sent to this address, in any case. */
+function namesAddress(line: InvitationLine | null, emailAddress: string): boolean {
+  return line?.kind === "sent" && line.emailAddress.toLowerCase() === emailAddress.toLowerCase();
+}
 
 /** What the invitation form holds before Send. */
 type InvitationFields = { email: string; role: Role };
@@ -559,10 +583,17 @@ const EMPTY_FIELDS: InvitationFields = { email: "", role: "member" };
  * (no `noValidate`), so a malformed address is never sent. A 403 is said in the page's notice, not the form's line:
  * the Role asked for again can be Lead, and the form goes with it.
  */
-function InvitationForm(props: InvitationsProps & { onInvited: () => void }) {
+function InvitationForm(
+  props: InvitationsProps & {
+    /** The line under the form; Invitations holds it, so a revoke can clear it. */
+    line: InvitationLine | null;
+    setLine: Dispatch<SetStateAction<InvitationLine | null>>;
+    onInvited: () => void;
+  },
+) {
+  const { line, setLine } = props;
   const [fields, setFields] = useState(EMPTY_FIELDS);
   const [busy, setBusy] = useState(false);
-  const [line, setLine] = useState<InvitationLine | null>(null);
   // State lags a render behind a quick second press; the ref doesn't, so that press sends nothing.
   const sending = useRef(false);
 
@@ -592,7 +623,11 @@ function InvitationForm(props: InvitationsProps & { onInvited: () => void }) {
       case "invited":
         // An address typed while the call ran is the next one to send: only the one sent is cleared.
         setFields((now) => (now.email.trim() === address ? EMPTY_FIELDS : now));
-        setLine({ kind: "sent", words: `Invitation sent to ${result.invitation.emailAddress}.` });
+        setLine({
+          kind: "sent",
+          words: `Invitation sent to ${result.invitation.emailAddress}.`,
+          emailAddress: result.invitation.emailAddress,
+        });
         props.onInvited();
         return;
       case "refused":
