@@ -21,7 +21,8 @@ import { AskWardenPanel, usePanelState } from "./AskWardenPanel.tsx";
 import { FindingsPage } from "./Findings.tsx";
 import { GitHubCallbackPage, WriteAppCallbackPage } from "./GitHubCallback.tsx";
 import { READ_APP, WRITE_APP } from "./github-setup.ts";
-import { landingPage, ME_PAGE } from "./landing.ts";
+import { DeviceApprovalPage } from "./DeviceApproval.tsx";
+import { DEVICE_APPROVAL_PAGE, landingPage, ME_PAGE } from "./landing.ts";
 import { MePage } from "./Me.tsx";
 import { fetchMe, type MeResult } from "./me.ts";
 import { OverviewPage } from "./Overview.tsx";
@@ -109,14 +110,23 @@ function ClerkLoadFailed() {
 /**
  * Clerk's sign-in, in its sign-in-or-up flow (`withSignUp`): a new person who opens an invitation's link comes back
  * here with `__clerk_status=sign_up` and signs up on this page, on Warden's origin, rather than on the Account Portal
- * (#636). Who may sign up is still the Clerk instance's sign-up mode.
+ * (#636). Who may sign up is still the Clerk instance's sign-up mode. Signed out on any other page (the `/device` a
+ * laptop prints), signing in or up comes back to it, with its query, unless Clerk's own `redirect_url` says otherwise;
+ * `/` keeps Clerk's default, so an invitation's `__clerk_` query isn't sent back after the sign-up it was for.
  */
 function SignInPage({ sessionEnded }: { sessionEnded: boolean }) {
+  const back =
+    currentPath() === "/"
+      ? {}
+      : {
+          fallbackRedirectUrl: location.pathname + location.search,
+          signUpFallbackRedirectUrl: location.pathname + location.search,
+        };
   return (
     <main className="page">
       <h1>Warden</h1>
       {sessionEnded && <p className="notice">Your session has ended: sign in again</p>}
-      <SignIn withSignUp />
+      <SignIn withSignUp {...back} />
     </main>
   );
 }
@@ -141,9 +151,13 @@ type Page = { path: string; label: string; Page: ComponentType<PageProps> };
 /**
  * Warden's pages, in the header's order. The main area shows the one whose path is the address bar's; `/` shows the
  * person's landing page (`landingPage`). A page's `alsoAt` are pages at other paths that keep its header link current
- * (Setup's GitHub pages, where GitHub sends the person back). Each later slice adds its page here.
+ * (Setup's GitHub pages, where GitHub sends the person back; Me's device approval page, where a laptop sends them),
+ * each named by its header entry's label unless it has its own (`label`, which the Ask Warden panel's view says).
+ * Each later slice adds its page here.
  */
-const PAGES: (Page & { alsoAt?: Record<string, ComponentType<PageProps>> })[] = [
+const PAGES: (Page & {
+  alsoAt?: Record<string, { Page: ComponentType<PageProps>; label?: string }>;
+})[] = [
   { path: "/findings", label: "Findings", Page: FindingsPage },
   { path: "/overview", label: "Overview", Page: OverviewPage },
   { path: "/products", label: "Products", Page: ProductsPage },
@@ -153,24 +167,30 @@ const PAGES: (Page & { alsoAt?: Record<string, ComponentType<PageProps>> })[] = 
     label: "Setup",
     Page: SetupPage,
     alsoAt: {
-      [READ_APP.setupPath]: GitHubSetupPage,
-      [READ_APP.callbackPath]: GitHubCallbackPage,
-      [WRITE_APP.setupPath]: WriteAppSetupPage,
-      [WRITE_APP.callbackPath]: WriteAppCallbackPage,
+      [READ_APP.setupPath]: { Page: GitHubSetupPage },
+      [READ_APP.callbackPath]: { Page: GitHubCallbackPage },
+      [WRITE_APP.setupPath]: { Page: WriteAppSetupPage },
+      [WRITE_APP.callbackPath]: { Page: WriteAppCallbackPage },
     },
   },
-  { path: ME_PAGE, label: "Me", Page: MePage },
+  {
+    path: ME_PAGE,
+    label: "Me",
+    Page: MePage,
+    alsoAt: { [DEVICE_APPROVAL_PAGE]: { Page: DeviceApprovalPage, label: "Approve a laptop" } },
+  },
 ];
 
 /** The address bar's path without a trailing slash; `/` stays `/`. */
 const currentPath = () => location.pathname.replace(/\/+$/, "") || "/";
 
-/** The page at `path`, under its header entry's path and label. */
+/** The page at `path`, under its header entry's path, and named by its own label or else its header entry's. */
 function pageAt(path: string): Page | undefined {
   for (const page of PAGES) {
     if (page.path === path) return page;
     const other = page.alsoAt?.[path];
-    if (other !== undefined) return { path: page.path, label: page.label, Page: other };
+    if (other !== undefined)
+      return { path: page.path, label: other.label ?? page.label, Page: other.Page };
   }
   return undefined;
 }
@@ -209,14 +229,20 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
   const noTeam = signedIn !== null && signedIn.team === null;
   // A switch to a Team the person has never opened moves them to Me (People spec #561, story 6), as `/` would. The
   // Team /api/me last answered with is kept apart from its loading in between, so the switch is seen once it answers.
+  // Not from the device approval page: a new invitee a laptop sent there chooses their Team on it, and keeps its form.
+  const path = currentPath();
   const [seenTeam, setSeenTeam] = useState<string | null | undefined>(undefined);
   const [movedToMe, setMovedToMe] = useState(false);
   if (signedIn !== null && signedIn.team !== seenTeam) {
     setSeenTeam(signedIn.team);
-    setMovedToMe(seenTeam !== undefined && signedIn.team !== null && signedIn.firstVisit);
+    setMovedToMe(
+      seenTeam !== undefined &&
+        signedIn.team !== null &&
+        signedIn.firstVisit &&
+        path !== DEVICE_APPROVAL_PAGE,
+    );
   }
   // At `/`, a first visit or the person's Role picks the page, once /api/me has answered; until then no page shows.
-  const path = currentPath();
   const landing = !signedIn?.role
     ? null
     : path === "/"
