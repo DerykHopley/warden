@@ -124,6 +124,40 @@ function isOrigin(value: string): boolean {
   }
 }
 
+/**
+ * A repo as `owner/name`, as the GitHub reader reads one from its URL: owner names are letters, digits, hyphens and an
+ * Enterprise Managed User's `_`, and repo names add `.`, but never are `.` or `..`.
+ */
+const RELEASE_REPO = /^([A-Za-z0-9_-]{1,100})\/(?!\.\.?$)([A-Za-z0-9._-]{1,100})$/;
+
+/** Where Guard Local's releases are read: the repo, and the read-only App's installation on it. */
+export type GuardLocalReleaseSettings = { owner: string; name: string; installationId: number };
+
+/**
+ * GUARD_LOCAL_RELEASE_REPO and GUARD_LOCAL_RELEASE_INSTALLATION_ID, read from `present` (empty values already left
+ * out): undefined with neither, the settings with both, or the variables that are missing or malformed, never their
+ * values. They come together or not at all, as an App's do.
+ */
+function readGuardLocalRelease(present: Record<string, string | undefined>): {
+  settings: GuardLocalReleaseSettings | undefined;
+  invalid: string[];
+} {
+  const repo = present.GUARD_LOCAL_RELEASE_REPO;
+  const id = present.GUARD_LOCAL_RELEASE_INSTALLATION_ID;
+  if (repo === undefined && id === undefined) return { settings: undefined, invalid: [] };
+  const match = RELEASE_REPO.exec(repo ?? "");
+  const installationId = /^[1-9][0-9]*$/.test(id ?? "") ? Number(id) : NaN;
+  const invalid = [
+    ...(match === null ? ["GUARD_LOCAL_RELEASE_REPO"] : []),
+    ...(Number.isSafeInteger(installationId) ? [] : ["GUARD_LOCAL_RELEASE_INSTALLATION_ID"]),
+  ];
+  const [, owner, name] = match ?? [];
+  if (invalid.length > 0 || owner === undefined || name === undefined) {
+    return { settings: undefined, invalid };
+  }
+  return { settings: { owner, name, installationId }, invalid: [] };
+}
+
 /** The dashboard's origin under `pnpm dev` (Vite's port), allowed when no origins are set off Cloud Run. */
 const LOCAL_DASHBOARD_ORIGIN = "http://localhost:5173";
 
@@ -144,6 +178,11 @@ export type Config = {
   github: GitHubAppSettings | undefined;
   /** The write GitHub App, which Fix PRs go through with a Team's write grant; unset, none can be opened. */
   githubWrite: GitHubAppSettings | undefined;
+  /**
+   * Guard Local's release repo, read through the read-only App (`github`); unset, or without that App, Guard Local's
+   * download routes answer 503.
+   */
+  guardLocalRelease: GuardLocalReleaseSettings | undefined;
   /** The pseudonym key's 32 bytes, which the hook endpoint derives each Team's key from; unset, it answers 503. */
   pseudonymKey: Buffer | undefined;
   /** WARDEN_JUDGE_LOCALHOST: an Admin may name a local Judge model on localhost (local development only). */
@@ -183,10 +222,12 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   // One of an App's settings without the others links nothing, and is a mistake to say at start, with the rest.
   const github = readGitHubApp(present, "GITHUB_APP");
   const githubWrite = readGitHubApp(present, "GITHUB_WRITE_APP");
+  const guardLocalRelease = readGuardLocalRelease(present);
   const invalid = [
     ...(parsed.error?.issues ?? []).map((issue) => String(issue.path[0])),
     ...github.invalid,
     ...githubWrite.invalid,
+    ...guardLocalRelease.invalid,
   ];
   if (!parsed.success || invalid.length > 0) throw new ConfigError([...new Set(invalid)]);
   const { data } = parsed;
@@ -208,6 +249,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     },
     github: github.settings,
     githubWrite: githubWrite.settings,
+    guardLocalRelease: guardLocalRelease.settings,
     pseudonymKey: data.WARDEN_PSEUDONYM_KEY,
     judgeLocalhost,
   };
