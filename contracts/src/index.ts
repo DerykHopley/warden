@@ -146,14 +146,17 @@ export const PseudonymClaimBody = z.object({ userName: z.string() });
 export type PseudonymClaimBody = z.infer<typeof PseudonymClaimBody>;
 
 /**
- * `PUT /api/me/pseudonym`'s 400 for a user name that holds a `/` or a `\` (#673): a home folder's path, which the hook
- * never sends, so the dashboard asks for its last part by this code.
+ * What `PUT /api/me/pseudonym`'s coded 400 is about: a user name the hook never sends, so the dashboard asks for the
+ * right one without matching words. A home folder's path, holding a `/` or a `\` (#673); or shell text, holding a `$`
+ * or starting with `~` (#712): a shell variable, the home shorthand or a command such as `echo $USER`, where the hook
+ * sends what the shell fills in.
  */
-export const UserNameIsPathBody = z.object({
-  error: z.string(),
-  code: z.literal("user_name_is_path"),
-});
-export type UserNameIsPathBody = z.infer<typeof UserNameIsPathBody>;
+export const PseudonymRefusalCode = z.enum(["user_name_is_path", "user_name_is_shell"]);
+export type PseudonymRefusalCode = z.infer<typeof PseudonymRefusalCode>;
+
+/** `PUT /api/me/pseudonym`'s coded 400 body: the words to show, and the code to tell the cause by. */
+export const PseudonymRefusalBody = z.object({ error: z.string(), code: PseudonymRefusalCode });
+export type PseudonymRefusalBody = z.infer<typeof PseudonymRefusalBody>;
 
 /** A person's link to their pseudonym in their Team (docs/data.md, "The pseudonym"), and when it was made. */
 export const PseudonymLinkBody = z.object({

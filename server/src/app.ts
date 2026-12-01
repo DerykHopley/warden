@@ -33,10 +33,10 @@ import {
   type PseudonymLinkBody,
   type PseudonymLinksBody,
   type PseudonymLinkStatusBody,
+  type PseudonymRefusalBody,
   type ScanBody,
   type TeamMember,
   type Role,
-  type UserNameIsPathBody,
 } from "@warden/contracts";
 import type { z } from "zod";
 import type { Session, VerifySessionToken } from "./auth.ts";
@@ -162,6 +162,27 @@ const NO_TEAM = { error: "Choose a Team first", code: "no_team" } as const satis
 const NO_SUCH_INVITATION = "No such invitation";
 /** What a Clerk id is made of (an invitation's is `orginv_` and letters and digits). */
 const CLERK_ID = /^[A-Za-z0-9_]+$/;
+/** A home folder's path (#673): the hook sends the bare user name, never one holding a `/` or a `\`. */
+const HOME_PATH = /[/\\]/;
+/** Shell text (#712): a variable, `~` or `echo $USER` itself, where the hook sends what the shell fills in. */
+const SHELL_TEXT = /\$|^[ \t]*~/;
+
+/** Why a user name the hook never sends is refused, since its pseudonym would match no session; undefined for any other. */
+function userNameRefusal(userName: string): PseudonymRefusalBody | undefined {
+  if (HOME_PATH.test(userName)) {
+    return {
+      error: "Send only your user name, the last part of your home folder",
+      code: "user_name_is_path",
+    };
+  }
+  if (SHELL_TEXT.test(userName)) {
+    return {
+      error: "Send the user name your shell prints, not a variable or ~",
+      code: "user_name_is_shell",
+    };
+  }
+  return undefined;
+}
 
 function linkBody(link: PseudonymLinkRow): PseudonymLinkBody {
   return { pseudonym: link.pseudonym, linkedAt: link.linkedAt.toISOString() };
@@ -354,16 +375,8 @@ export function createApp(deps: AppDeps, mount?: MountRoutes): Hono<AppEnv> {
     if (deps.pseudonymOf === undefined) return c.json({ error: "Linking isn't set up here" }, 503);
     // A body that isn't JSON parses as undefined, which the schema refuses like a missing userName.
     const parsed = PseudonymClaimBody.safeParse(await c.req.json().catch(() => undefined));
-    // A home folder's path (#673): the hook sends the bare user name, so a path would link a pseudonym no session has.
-    if (parsed.success && /[/\\]/.test(parsed.data.userName)) {
-      return c.json(
-        {
-          error: "Send only your user name, the last part of your home folder",
-          code: "user_name_is_path",
-        } satisfies UserNameIsPathBody,
-        400,
-      );
-    }
+    const refusal = parsed.success ? userNameRefusal(parsed.data.userName) : undefined;
+    if (refusal !== undefined) return c.json(refusal, 400);
     const team = c.get("team");
     const pseudonym = parsed.success ? deps.pseudonymOf(team, parsed.data.userName) : undefined;
     if (pseudonym === undefined) {

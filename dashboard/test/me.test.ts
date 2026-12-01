@@ -129,6 +129,12 @@ describe("claimPseudonym", () => {
       { error: "Send only your user name", code: "user_name_is_path" },
       "user-name-is-path",
     ],
+    [
+      "a 400 user_name_is_shell as shell text",
+      400,
+      { error: "Send the user name your shell prints", code: "user_name_is_shell" },
+      "user-name-is-shell",
+    ],
     ["a 503 as linking not set up", 503, { error: "Linking isn't set up here" }, "not-set-up"],
     ["a 403 as no Team", 403, NO_TEAM, "no-team"],
     ["a 409 team_not_opened as the Team not opened", 409, NOT_OPENED, "team-not-opened"],

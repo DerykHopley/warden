@@ -7,7 +7,9 @@
 # Usage: scripts/merge-on-green.sh <pr-number>
 # Env:   MERGE_TIMEOUT  how long to wait for checks (default 20m, about twice the fast lane)
 #        SIZE_TARGET    changed lines a PR aims to stay under, lockfiles left out (default 400).
-#                       Over it the PR still merges; the line it prints says so.
+#                       Over it the PR merges only when its body names both reviews the ticket loop
+#                       gives a big PR, `Reviews: standards <sha>, code-review high <sha>`, or
+#                       `Reviews: waived by owner`. A spec's PR into main (head `spec/...`) is exempt.
 set -euo pipefail
 
 pr=${1:?usage: scripts/merge-on-green.sh <pr-number>}
@@ -25,7 +27,21 @@ lockfiles='(^|/)(uv\.lock|package-lock\.json|pnpm-lock\.yaml|yarn\.lock|poetry\.
 size=$(gh pr view "$pr" --json files --jq '.files[] | "\(.additions + .deletions) \(.path)"' \
   | LOCKFILES="$lockfiles" awk '$2 !~ ENVIRON["LOCKFILES"] { n += $1 } END { print n + 0 }')
 if [ "$size" -gt "$target" ]; then
-  echo "PR #$pr: $size changed lines without lockfiles, over the $target target; merging (name it in the report)"
+  # A big PR merges only with its two reviews named (rig #129): the rule in prose was skipped when a
+  # coordinator was busy. A spec's PR into main carries every ticket, each reviewed on its own.
+  head_ref=$(gh pr view "$pr" --json headRefName --jq .headRefName)
+  body=$(gh pr view "$pr" --json body --jq .body)
+  if [[ $head_ref == spec/* ]]; then
+    echo "PR #$pr: $size changed lines without lockfiles, over the $target target; a spec PR, merging"
+  elif grep -Eq '^Reviews: (standards [0-9a-f]{7,}, code-review high [0-9a-f]{7,}|waived by owner)' <<<"$body"; then
+    echo "PR #$pr: $size changed lines without lockfiles, over the $target target, reviews named; merging (name it in the report)"
+  else
+    echo "PR #$pr: $size changed lines without lockfiles, over the $target target, and its body names no reviews; not merging." >&2
+    echo "Run the Standards review and /code-review high, fix their findings, then add this line to the PR body:" >&2
+    echo "  Reviews: standards <sha>, code-review high <sha>" >&2
+    echo "(each the commit the review saw), or 'Reviews: waived by owner' when the owner said so." >&2
+    exit 3
+  fi
 else
   echo "PR #$pr: $size changed lines without lockfiles (target $target)"
 fi
