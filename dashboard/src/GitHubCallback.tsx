@@ -13,19 +13,23 @@ import {
   READ_APP,
   takeAttempt,
   tooManyTries,
+  whenToComeBack,
   WRITE_APP,
   type GrantResult,
   type LinkResult,
   type WardenApp,
 } from "./github-setup.ts";
-import { confirmTeam, teamCheckWords, type TeamCheckRefused } from "./products.ts";
+import { confirmTeam, type TeamCheckRefused } from "./products.ts";
 
 /** What Warden answers the code a callback sends. */
 type CallbackAnswer = LinkResult | GrantResult;
 
 type Outcome =
   | CallbackAnswer
-  /** The Team check before the send didn't confirm the Team: nothing was sent. */
+  /**
+   * The Team check before the send didn't confirm the Team: nothing was sent, and unless the session ended, the kept
+   * attempt is used up (#709).
+   */
   | TeamCheckRefused
   /**
    * The Team check got no answer, or /api/me kept naming another Team: nothing was sent, but the kept attempt is used
@@ -39,6 +43,20 @@ type Outcome =
   /** Any other GitHub `error`: its code when it reads as one (`redirect_uri_mismatch`), so an operator sees the cause. */
   | { kind: "github-refused"; error: string | null };
 
+/**
+ * The lines for a Team check before the send that didn't confirm the Team. Nothing was sent, but the kept attempt is
+ * used up, so each says what wasn't `done` and to connect again from Setup, never to try this page again (#669, #709).
+ */
+const teamCheckLines = (done: string) => ({
+  /** No answer, or /api/me kept naming another Team. */
+  notAnswering: `Warden couldn't confirm your Team, so nothing was ${done}. Connect again from Setup.`,
+  /** /api/me's 429. */
+  tooManySignIns: (retryAfter: number | null) =>
+    `Too many tries, so nothing was ${done}. Connect again from Setup ${whenToComeBack(retryAfter)}.`,
+  /** /api/me's 409. */
+  teamNotOpened: `Your Team's Admin must open Warden first, so nothing was ${done}. Connect again from Setup once they have.`,
+});
+
 /** What one app's callback sends, and the words that differ between the two apps. */
 type Callback = {
   app: WardenApp;
@@ -46,8 +64,8 @@ type Callback = {
   /** What a refusal says wasn't done: "linked" or "granted". */
   done: string;
   notAnswering: string;
-  /** The Team check before the send got no answer, so nothing was sent. */
-  teamCheckNotAnswering: string;
+  /** The Team check's refusals, in this app's `done`. */
+  teamCheck: ReturnType<typeof teamCheckLines>;
   /** A sign-in that didn't start here: no kept attempt of this app's, no code or state, or another state. */
   notStartedHere: string;
   send: (getToken: PageProps["getToken"], body: LinkInstallationBody) => Promise<CallbackAnswer>;
@@ -58,8 +76,7 @@ const READ_CALLBACK: Callback = {
   waiting: "Linking the installation…",
   done: "linked",
   notAnswering: "Warden didn't answer; the link may not have been made.",
-  teamCheckNotAnswering:
-    "Warden couldn't confirm your Team, so nothing was linked. Connect again from Setup.",
+  teamCheck: teamCheckLines("linked"),
   notStartedHere: "This GitHub sign-in didn't start here. Connect again from Setup.",
   send: linkInstallation,
 };
@@ -69,8 +86,7 @@ const WRITE_CALLBACK: Callback = {
   waiting: "Granting write access…",
   done: "granted",
   notAnswering: "Warden didn't answer; write access may not have been granted.",
-  teamCheckNotAnswering:
-    "Warden couldn't confirm your Team, so nothing was granted. Connect again from Setup.",
+  teamCheck: teamCheckLines("granted"),
   notStartedHere: "This GitHub sign-in didn't start here. Grant write access again from Setup.",
   send: grantWriteAccess,
 };
@@ -192,15 +208,16 @@ function Said({ outcome, callback }: { outcome: Outcome | "waiting"; callback: C
     case "refused":
       return <Alert words={outcome.words} />;
     case "too-many-attempts":
-    case "too-many-sign-ins":
       return <Alert words={tooManyTries(outcome.retryAfter)} />;
+    case "too-many-sign-ins":
+      return <Alert words={callback.teamCheck.tooManySignIns(outcome.retryAfter)} />;
     case "team-not-opened":
-      return <Alert words={teamCheckWords(outcome)} />;
+      return <Alert words={callback.teamCheck.teamNotOpened} />;
     // No Retry: GitHub's code is spent, so a retry can't succeed, and the call may already have been made.
     case "not-answering":
       return <Alert words={callback.notAnswering} />;
     case "team-check-not-answering":
-      return <Alert words={callback.teamCheckNotAnswering} />;
+      return <Alert words={callback.teamCheck.notAnswering} />;
     case "not-started-here":
       return <Alert words={callback.notStartedHere} />;
     case "cancelled":
