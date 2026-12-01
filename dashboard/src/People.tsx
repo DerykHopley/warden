@@ -36,6 +36,7 @@ import {
   useLastAnswer,
   useRetryFocus,
   useWardenCall,
+  type RetryFocus,
 } from "./warden-call.tsx";
 
 /** One row's change in flight (the Role chosen) or the message its last change left. */
@@ -214,7 +215,7 @@ function useInFlight() {
  * A ref to `first`'s element while it's on screen, else `second`'s: a Retry's fallback (`useRetryFocus`) where what
  * an answer shows in its place varies, as a table, or a line when there's nothing to list.
  */
-function useFirstOf(
+function useRefToFirstShown(
   first: RefObject<HTMLElement | null>,
   second: RefObject<HTMLElement | null>,
 ): RefObject<HTMLElement | null> {
@@ -262,7 +263,7 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
   // the people, to the line saying no one is in it.
   const tableRef = useRef<HTMLTableElement>(null);
   const noOneRef = useRef<HTMLParagraphElement>(null);
-  const peopleShown = useFirstOf(tableRef, noOneRef);
+  const peopleShown = useRefToFirstShown(tableRef, noOneRef);
   const peopleRetry = useRetryFocus(listMembers, list.result, list.refresh, peopleShown);
   const linksRetry = useRetryFocus(listLinks, links.result, links.refresh, tableRef);
 
@@ -556,7 +557,7 @@ function Invitations(props: InvitationsProps) {
   // form's address when there's none, rather than <body> (#747).
   const tableRef = useRef<HTMLTableElement>(null);
   const emailRef = useRef<HTMLInputElement>(null);
-  const listShown = useFirstOf(tableRef, emailRef);
+  const listShown = useRefToFirstShown(tableRef, emailRef);
   const retry = useRetryFocus(
     listInvitations,
     list.result,
@@ -609,7 +610,7 @@ function PendingInvitations(
     result: InvitationsResult | "loading";
     gone: PendingInvitation[];
     /** The list's Retry: it asks again, its line staying until the answer. */
-    retry: ReturnType<typeof useRetryFocus>;
+    retry: RetryFocus;
     tableRef: RefObject<HTMLTableElement | null>;
     /** Drops a revoked invitation from the list, and from any answer still to come. */
     removeInvitation: (invitation: PendingInvitation) => void;
