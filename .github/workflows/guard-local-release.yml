@@ -75,6 +75,8 @@ jobs:
         run: |
           rustup toolchain install
           rustup target add "$TARGET"
+      - name: musl-tools, whose musl-gcc builds the TLS library's C code (aws-lc-sys)
+        run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends musl-tools
       - name: cargo build --release (the crate's release profile)
         run: cargo build --locked --release --target "$TARGET"
       - name: The binary is this target's, static on Linux, and prints its version

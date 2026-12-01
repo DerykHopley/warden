@@ -1,4 +1,4 @@
-//! The Warden URL `service install` takes: an `http` or `https` origin, nothing more.
+//! The Warden URL `service install` takes: an `https` origin (or `http` to this machine), nothing more.
 
 use std::fmt;
 
@@ -10,6 +10,8 @@ pub enum OriginError {
     NotAUrl(String),
     Scheme(String),
     NotAnOrigin(String),
+    /// Plain `http` to a host other than this machine: the Device token would cross the network unencrypted.
+    PlainHttp(String),
 }
 
 impl fmt::Display for OriginError {
@@ -33,6 +35,12 @@ impl fmt::Display for OriginError {
                 f,
                 "--warden-url {given:?} has more than an origin. Give only the scheme, host and port, \
                  like https://warden.example.com, with no path, query or user name."
+            ),
+            OriginError::PlainHttp(host) => write!(
+                f,
+                "--warden-url is plain http:// to {host}, so the Device token would travel unencrypted. Give \
+                 Warden's https:// address, like https://warden.example.com (plain http:// is only for Warden on \
+                 this machine: localhost, 127.0.0.1 or [::1])."
             ),
         }
     }
@@ -75,7 +83,21 @@ pub fn parse_origin(given: &str) -> Result<Origin, OriginError> {
     if !only_origin {
         return Err(OriginError::NotAnOrigin(given.to_owned()));
     }
+    if url.scheme() == "http" && !url.host().is_some_and(is_this_machine) {
+        return Err(OriginError::PlainHttp(
+            url.host_str().unwrap_or_default().to_owned(),
+        ));
+    }
     Ok(Origin(url.origin().ascii_serialization()))
+}
+
+/// localhost, 127.0.0.0/8 or ::1, as `install.sh` takes plain http for: a token sent there never leaves the laptop.
+fn is_this_machine(host: url::Host<&str>) -> bool {
+    match host {
+        url::Host::Domain(name) => name == "localhost",
+        url::Host::Ipv4(address) => address.is_loopback(),
+        url::Host::Ipv6(address) => address.is_loopback(),
+    }
 }
 
 #[cfg(test)]
@@ -88,12 +110,40 @@ mod tests {
 
     #[test]
     fn http_and_https_origins_are_taken() {
-        assert_eq!(origin("http://warden.test"), "http://warden.test");
+        assert_eq!(origin("https://warden.test"), "https://warden.test");
         assert_eq!(
             origin("https://warden.example.com"),
             "https://warden.example.com"
         );
         assert_eq!(origin("http://127.0.0.1:8080"), "http://127.0.0.1:8080");
+    }
+
+    #[test]
+    fn plain_http_is_taken_for_this_machine_only() {
+        for given in [
+            "http://localhost:3000",
+            "http://LOCALHOST",
+            "http://127.0.0.1",
+            "http://127.1.2.3:8080",
+            "http://[::1]:3000",
+        ] {
+            assert!(parse_origin(given).is_ok(), "{given}");
+        }
+    }
+
+    #[test]
+    fn plain_http_to_another_machine_is_refused_naming_https() {
+        for (given, host) in [
+            ("http://warden.test", "warden.test"),
+            ("http://10.0.0.5:3000", "10.0.0.5"),
+            ("http://localhost.example.com", "localhost.example.com"),
+            ("http://[::2]", "[::2]"),
+        ] {
+            let error = parse_origin(given).unwrap_err();
+            assert_eq!(error, OriginError::PlainHttp(host.into()), "{given}");
+            assert!(error.to_string().contains("https://"), "{error}");
+            assert!(error.to_string().contains("unencrypted"), "{error}");
+        }
     }
 
     #[test]
@@ -158,6 +208,7 @@ mod tests {
             OriginError::NotAUrl("x".into()),
             OriginError::Scheme("ftp".into()),
             OriginError::NotAnOrigin("https://x/p".into()),
+            OriginError::PlainHttp("x".into()),
         ] {
             assert!(
                 error.to_string().contains("https://warden.example.com"),

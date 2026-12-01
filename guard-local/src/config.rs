@@ -42,6 +42,43 @@ pub fn means_not_set_up(error: &io::Error) -> bool {
     )
 }
 
+/// What `run` and `login` say to do when there's no config.
+pub const INSTALL_HINT: &str = "Run `guard-local service install --warden-url <url>` (the install command from \
+                                Warden runs it for you).";
+
+/// Why there's no config to work with. Each message is the line for the person.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Unusable {
+    /// Not set up here (no config, or one that isn't one): trying again won't help, installing will.
+    NotSetUp(String),
+    /// A config that couldn't be read for a reason that may pass (EIO, too many open files).
+    Unreadable(String),
+}
+
+impl Unusable {
+    pub fn message(self) -> String {
+        match self {
+            Unusable::NotSetUp(message) | Unusable::Unreadable(message) => message,
+        }
+    }
+}
+
+/// The config, or why there's none to work with: "not set up", naming the install command, when there's no config or
+/// one that isn't one.
+pub fn load_or_not_set_up(paths: &Paths) -> Result<Config, Unusable> {
+    match load(paths) {
+        Ok(Some(config)) => Ok(config),
+        Ok(None) => Err(Unusable::NotSetUp(format!(
+            "not set up: there's no config at {}. {INSTALL_HINT}",
+            paths.config_file().display()
+        ))),
+        Err(error) if means_not_set_up(&error) => Err(Unusable::NotSetUp(format!(
+            "not set up: {error}. {INSTALL_HINT}"
+        ))),
+        Err(error) => Err(Unusable::Unreadable(error.to_string())),
+    }
+}
+
 /// Writes the config, making its folder first; replaces an older one.
 pub fn save(paths: &Paths, config: &Config) -> io::Result<()> {
     std::fs::create_dir_all(paths.config_dir())?;
@@ -60,7 +97,7 @@ mod tests {
         let paths = Paths::at(dir.path().to_path_buf()).unwrap();
         assert_eq!(load(&paths).unwrap(), None);
         let config = Config {
-            warden_url: crate::origin::parse_origin("http://warden.test").unwrap(),
+            warden_url: crate::origin::parse_origin("https://warden.test").unwrap(),
         };
         save(&paths, &config).unwrap();
         assert_eq!(load(&paths).unwrap(), Some(config));

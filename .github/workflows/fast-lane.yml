@@ -195,6 +195,8 @@ jobs:
       - name: Rust toolchain (rust-toolchain.toml)
         # Installs the pinned toolchain with its components and musl targets, before the cache keys on it.
         run: rustup toolchain install
+      - name: musl-tools, for the TLS library's C code on the musl target (aws-lc-sys)
+        run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends musl-tools
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: guard-local -> target

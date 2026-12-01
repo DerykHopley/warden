@@ -1,7 +1,8 @@
 //! The real binary, run as a child process. Nothing here reaches a service manager: each command that would
 //! stops first, on a missing root or a missing config.
 
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, ErrorKind};
+use std::net::TcpListener;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
@@ -57,7 +58,7 @@ fn with_neither_root_nor_home_each_command_stops_naming_both() {
     let commands: [&[&str]; 3] = [
         &["status"],
         &["run"],
-        &["service", "install", "--warden-url", "http://warden.test"],
+        &["service", "install", "--warden-url", "https://warden.test"],
     ];
     for args in commands {
         let out = without_a_root(args);
@@ -116,7 +117,7 @@ fn run_until(signal: libc::c_int) -> (Option<i32>, String) {
     let root = tempfile::tempdir().unwrap();
     let paths = Paths::at(root.path().to_path_buf()).unwrap();
     let config = Config {
-        warden_url: parse_origin("http://warden.test").unwrap(),
+        warden_url: parse_origin("https://warden.test").unwrap(),
     };
     config::save(&paths, &config).unwrap();
 
@@ -147,11 +148,71 @@ fn run_with_a_config_logs_its_version_and_url_and_stops_cleanly_on_sigterm() {
         line.contains(concat!("guard-local ", env!("CARGO_PKG_VERSION"))),
         "{line}"
     );
-    assert!(line.contains("http://warden.test"), "{line}");
+    assert!(line.contains("https://warden.test"), "{line}");
 }
 
 #[test]
 fn run_stops_cleanly_on_sigint() {
     let (code, _) = run_until(libc::SIGINT);
     assert_eq!(code, Some(0));
+}
+
+/// Runs `login` with `args` under `root` (whose config, when `config` is set, points at a Warden that must not be
+/// reached), and returns its stderr after checking it exited 1 having asked Warden nothing. As root (cargo.sh runs
+/// the tests as the container's root) the root refusal comes first, so it checks that line instead of `expected`.
+fn login_refused(root: &Path, config: bool, args: &[&str], expected: &str) {
+    let warden = TcpListener::bind("127.0.0.1:0").unwrap();
+    warden.set_nonblocking(true).unwrap();
+    if config {
+        let paths = Paths::at(root.to_path_buf()).unwrap();
+        let url = format!("http://{}", warden.local_addr().unwrap());
+        config::save(
+            &paths,
+            &Config {
+                warden_url: parse_origin(&url).unwrap(),
+            },
+        )
+        .unwrap();
+    }
+    let out = run(guard_local()
+        .arg("login")
+        .args(args)
+        .env(ROOT_VAR, root)
+        .stdin(Stdio::null()));
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    // SAFETY: geteuid has no preconditions and can't fail.
+    let expected = if unsafe { libc::geteuid() } == 0 {
+        "not as root"
+    } else {
+        expected
+    };
+    assert!(stderr.contains(expected), "{stderr}");
+    assert!(
+        matches!(warden.accept(), Err(error) if error.kind() == ErrorKind::WouldBlock),
+        "login reached Warden"
+    );
+}
+
+#[test]
+fn login_with_no_config_says_not_set_up_before_any_request() {
+    let root = tempfile::tempdir().unwrap();
+    login_refused(
+        root.path(),
+        false,
+        &["--team", "org_test", "--kind", "company"],
+        "guard-local service install",
+    );
+    assert!(is_empty(root.path()));
+}
+
+#[test]
+fn login_with_a_malformed_team_is_refused_before_any_request() {
+    let root = tempfile::tempdir().unwrap();
+    login_refused(
+        root.path(),
+        true,
+        &["--team", "org test!", "--kind", "company"],
+        "--team \"org test!\" isn't a Team id",
+    );
 }

@@ -705,7 +705,9 @@ The script checks everything it needs before it downloads or writes anything: th
 answers, and on macOS that you're logged in at the Mac (`launchctl print gui/<uid>`). It downloads over `https` only,
 redirects included, your platform's archive and `SHA256SUMS` from the same Warden, checks the
 archive against its line, places the binary, and runs `guard-local service install` and `guard-local status`. Run it
-again to install over what's there: it replaces the binary, the config and the service, and restarts it.
+again to install over what's there: it replaces the binary, the config and the service, and restarts it. A linked
+laptop stays linked; to move it to another Warden, uninstall first (which unlinks it), then install from the new
+one and log in again.
 
 What goes where, under your home folder (or under `GUARD_LOCAL_ROOT` when it's set):
 
@@ -714,6 +716,8 @@ What goes where, under your home folder (or under `GUARD_LOCAL_ROOT` when it's s
 | The binary | `~/.local/bin/guard-local` |
 | The config (the Warden URL) | `~/.config/guard-local/config.json` |
 | The state, and on macOS the service's log | `~/.local/state/guard-local/` |
+| Once linked, this Device's id, kind and Team id (never its token) | `~/.local/state/guard-local/device.json` |
+| Once linked, the Device token | the OS keyring, under service `guard-local` (never a file) |
 | The user service on Linux (`journalctl --user -u guard-local` shows its log) | `~/.config/systemd/user/guard-local.service` |
 | The user service on macOS | `~/Library/LaunchAgents/dev.warden.guard-local.plist` |
 
@@ -724,8 +728,23 @@ your home folder written out):
 export PATH="/home/you/.local/bin:$PATH"
 ```
 
+Then link this laptop to your Team, as yourself (not with `sudo`):
+
+```sh
+guard-local login --team <Team id>
+```
+
+It asks "Is this a Company device or a Personal device?" (answer `company` or `personal`, or `c` or `p`; with no
+terminal, pass `--kind company` or `--kind personal`). It prints a code and the page to type it on,
+`https://<your Warden>/device`: open it in your browser, signed in to Warden, and enter the code within the time it
+gives. Once you've approved it there, it says `Linked: this laptop is a Personal device in your Team.` (or a Company
+device). The Device token it gets is kept in your OS keyring (the Secret Service on Linux, the login Keychain on
+macOS), never in a file; with no keyring answering, it stops before asking Warden for a code. Run it again to link
+the laptop again, with a new token.
+
 `guard-local status` shows the version, the Warden URL, whether the service is running, and whether this laptop is
-linked. To remove Guard Local (its service, config, state and binary):
+linked: `linked: yes, a Company device` (or `a Personal device`), `linked: no`, or `linked: unknown (<why>)` when
+`device.json` can't be read. To remove Guard Local (its service, config, state, keyring entry and binary):
 
 ```sh
 curl -fsSL https://<your Warden>/api/guard-local/install.sh | sh -s -- --uninstall
@@ -788,12 +807,14 @@ The pre-push hook (`.githooks/pre-push`) runs `pnpm lint`, `pnpm format:check`, 
 Guard Local, the service that runs on a laptop, is the Rust crate in `guard-local/`, with its toolchain pinned in
 `guard-local/rust-toolchain.toml`. Nothing Rust needs to be on your machine: both commands run under podman.
 
-- `guard-local/scripts/cargo.sh <args>` runs cargo in the pinned Rust image, with the crate mounted and the cargo
-  cache in named podman volumes: `cargo.sh test`, `cargo.sh clippy --all-targets -- -D warnings`, `cargo.sh fmt`,
+- `guard-local/scripts/cargo.sh <args>` runs cargo in the pinned Rust image plus `musl-tools` (built from
+  `guard-local/scripts/cargo.Containerfile` on first use; the musl target's TLS library needs its C compiler), with
+  the crate mounted and the cargo cache in named podman volumes: `cargo.sh test`, `cargo.sh clippy --all-targets -- -D warnings`, `cargo.sh fmt`,
   `cargo.sh run -- --version`.
 - `guard-local/scripts/container-test.sh` builds the musl binary and a test image with systemd, D-Bus and a keyring,
   starts it, and runs the container-only tests there against a real systemd user manager, among them the install
-  script's (`guard-local/install.sh`, run against a stub Warden serving an archive of that binary). Those tests are
+  script's (`guard-local/install.sh`, run against a stub Warden serving an archive of that binary) and `login`'s
+  (against a stub of the Device API, with the token in the container's Secret Service). Those tests are
   `#[ignore]`d and refuse to run anywhere else, so neither a plain `cargo test` nor `--ignored` reaches your own user
   services.
 

@@ -96,6 +96,11 @@ impl Paths {
         self.state_dir().join("guard-local.log")
     }
 
+    /// What `guard-local login` linked this laptop as: the Device id, its kind and its Team. Never the token.
+    pub fn device_file(&self) -> PathBuf {
+        self.state_dir().join("device.json")
+    }
+
     pub fn systemd_unit(&self) -> PathBuf {
         self.root.join(".config/systemd/user").join(SYSTEMD_UNIT)
     }
@@ -166,6 +171,10 @@ mod tests {
         assert_eq!(
             paths.log_file(),
             Path::new("/r/.local/state/guard-local/guard-local.log")
+        );
+        assert_eq!(
+            paths.device_file(),
+            Path::new("/r/.local/state/guard-local/device.json")
         );
         assert_eq!(
             paths.systemd_unit(),

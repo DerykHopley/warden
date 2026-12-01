@@ -6,15 +6,19 @@
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
+use std::num::NonZeroU64;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use guard_local::device_api::{DeviceCodeStarted, DeviceTokenIssued};
 use guard_local::lock::{ANOTHER_RUN, TEST_HOLD_VAR};
+use guard_local::login::{APPROVE_PATH, POLL_PATH, START_PATH};
 use guard_local::paths::{Paths, ROOT_VAR, SYSTEMD_UNIT as UNIT};
 use guard_local::service::NOT_SET_UP_EXIT;
+use guard_local::token_store::KEYRING_SERVICE;
 
 /// The sandbox root the image lays out like a home, whose `.config` is the test user's manager's XDG_CONFIG_HOME.
 const ROOT: &str = "/var/tmp/guard-local-root";
@@ -172,13 +176,13 @@ fn real_home() -> PathBuf {
 #[ignore = "container-only: guard-local/scripts/container-test.sh"]
 fn install_starts_the_service_enabled_and_status_says_running() {
     reset();
-    install("http://warden.test");
+    install("https://warden.test");
 
     running_pid();
     let status = guard_local(&["status"]);
     let stdout = text(&status.stdout);
     assert_eq!(status.status.code(), Some(0), "{stdout}");
-    assert!(stdout.contains("warden: http://warden.test\n"), "{stdout}");
+    assert!(stdout.contains("warden: https://warden.test\n"), "{stdout}");
     assert!(stdout.contains("service: running\n"), "{stdout}");
 
     let enabled = systemctl(&["is-enabled", UNIT]);
@@ -190,7 +194,7 @@ fn install_starts_the_service_enabled_and_status_says_running() {
 #[ignore = "container-only: guard-local/scripts/container-test.sh"]
 fn sigkill_brings_the_service_back_and_sigterm_stops_it_with_exit_0() {
     reset();
-    install("http://warden.test");
+    install("https://warden.test");
 
     let first = running_pid();
     assert_eq!(property("NRestarts"), "0");
@@ -220,7 +224,7 @@ fn sigkill_brings_the_service_back_and_sigterm_stops_it_with_exit_0() {
 #[ignore = "container-only: guard-local/scripts/container-test.sh"]
 fn a_second_install_with_another_url_leaves_one_running_unit_with_the_new_url() {
     reset();
-    install("http://warden.test");
+    install("https://warden.test");
     let first = running_pid();
     install("https://other-warden.test");
     let second = running_pid();
@@ -253,7 +257,7 @@ fn two_installs_started_together_never_both_say_they_run_for_different_urls() {
     // two installs that didn't would both rightly succeed.
     reset();
     for attempt in 0..5 {
-        let urls = ["http://warden-a.test", "http://warden-b.test"];
+        let urls = ["https://warden-a.test", "https://warden-b.test"];
         let children: Vec<_> = urls
             .iter()
             .map(|url| {
@@ -303,7 +307,7 @@ fn two_installs_started_together_never_both_say_they_run_for_different_urls() {
 #[ignore = "container-only: guard-local/scripts/container-test.sh"]
 fn run_with_a_config_without_a_warden_url_is_not_restarted_and_not_failed() {
     reset();
-    install("http://warden.test");
+    install("https://warden.test");
     running_pid();
     std::fs::write(paths().config_file(), "{}").unwrap();
     let restart = systemctl(&["restart", UNIT]);
@@ -328,7 +332,7 @@ fn run_with_a_config_without_a_warden_url_is_not_restarted_and_not_failed() {
 fn uninstall_stops_and_disables_the_service_and_twice_says_nothing_to_remove() {
     // Which files go is the unit tests'; this checks what systemd makes of it.
     reset();
-    install("http://warden.test");
+    install("https://warden.test");
     running_pid();
 
     succeeds(&["service", "uninstall"]);
@@ -354,7 +358,7 @@ fn install_then_uninstall_leave_the_root_and_the_real_home_as_found() {
     assert_ne!(root, home);
     let (root_before, home_before) = (listing(root), listing(&home));
 
-    install("http://warden.test");
+    install("https://warden.test");
     running_pid();
     assert_eq!(
         listing(&home),
@@ -376,7 +380,7 @@ fn install_under_a_root_the_manager_does_not_read_units_from_is_refused_before_w
 
     let out = guard_local_in(
         elsewhere.path(),
-        &["service", "install", "--warden-url", "http://warden.test"],
+        &["service", "install", "--warden-url", "https://warden.test"],
     );
     let stderr = text(&out.stderr);
     assert_eq!(out.status.code(), Some(1), "{stderr}");
@@ -400,7 +404,7 @@ fn as_root_install_is_refused_before_writing_anything() {
 
     let out = guard_local_in(
         root.path(),
-        &["service", "install", "--warden-url", "http://warden.test"],
+        &["service", "install", "--warden-url", "https://warden.test"],
     );
     assert!(!out.status.success());
     let stderr = text(&out.stderr);
@@ -495,27 +499,10 @@ fn sums(serve: Serve) -> String {
         .collect()
 }
 
-fn answer(
-    mut stream: TcpStream,
-    serve: Serve,
-    archive: &[u8],
-    sums: &str,
-    asked: &Mutex<Vec<String>>,
-) {
-    let mut reader = BufReader::new(stream.try_clone().unwrap());
-    let mut request = String::new();
-    if reader.read_line(&mut request).is_err() {
+fn answer(stream: TcpStream, serve: Serve, archive: &[u8], sums: &str, asked: &Mutex<Vec<String>>) {
+    let Some((path, _)) = read_request(&stream) else {
         return;
-    }
-    loop {
-        let mut header = String::new();
-        match reader.read_line(&mut header) {
-            Ok(0) | Err(_) => break,
-            Ok(_) if header == "\r\n" => break,
-            Ok(_) => {}
-        }
-    }
-    let path = request.split_whitespace().nth(1).unwrap_or("").to_owned();
+    };
     asked.lock().unwrap().push(path.clone());
 
     let archives: Vec<String> = TARGETS
@@ -533,12 +520,7 @@ fn answer(
     } else {
         ("404 Not Found", b"not found".to_vec())
     };
-    let _ = write!(
-        stream,
-        "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-        body.len()
-    );
-    let _ = stream.write_all(&body);
+    reply(stream, status, &body);
 }
 
 /// The template as Warden serves it: only its two assignment lines' values replaced.
@@ -1158,4 +1140,152 @@ fn on_macos_the_install_script_picks_the_archive_for_the_arch_and_checks_it_with
         assert_eq!(listing(Path::new(ROOT)), before, "{arch}");
     }
     reset_script();
+}
+
+// Story 6 on the laptop (#796): `guard-local login` against a stub of Warden's Device API, with the token kept in
+// the container's real Secret Service (gnome-keyring, unlocked by in-container.sh).
+
+const DEVICE_CODE: &str = "dc_container_device_code";
+const USER_CODE: &str = "WXYZ-BCDF";
+const DEVICE_TOKEN: &str = "wdt_container_device_token";
+
+/// A Warden that answers a device-code login: the start, then 202 to the first poll and the token to the next. Its
+/// answers are the generated `device_api` types, so a change to the contract fails to compile them. It records each
+/// request as its path and its JSON body.
+struct StubDeviceWarden {
+    url: String,
+    asked: Arc<Mutex<Vec<(String, serde_json::Value)>>>,
+}
+
+impl StubDeviceWarden {
+    fn start() -> StubDeviceWarden {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+        let started = serde_json::to_vec(&DeviceCodeStarted {
+            device_code: DEVICE_CODE.try_into().unwrap(),
+            expires_in: NonZeroU64::new(600).unwrap(),
+            interval: NonZeroU64::new(1).unwrap(),
+            user_code: USER_CODE.try_into().unwrap(),
+        })
+        .unwrap();
+        let issued = serde_json::to_vec(&DeviceTokenIssued {
+            device_id: "dev_container".try_into().unwrap(),
+            device_token: DEVICE_TOKEN.try_into().unwrap(),
+        })
+        .unwrap();
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let record = Arc::clone(&asked);
+        std::thread::spawn(move || {
+            let mut polls = 0;
+            for stream in listener.incoming().flatten() {
+                let Some((path, body)) = read_request(&stream) else {
+                    continue;
+                };
+                record.lock().unwrap().push((path.clone(), body));
+                let (status, body) = match path.as_str() {
+                    START_PATH => ("201 Created", started.clone()),
+                    POLL_PATH => {
+                        polls += 1;
+                        if polls == 1 {
+                            ("202 Accepted", b"{}".to_vec())
+                        } else {
+                            ("201 Created", issued.clone())
+                        }
+                    }
+                    _ => ("404 Not Found", b"{\"error\":\"not found\"}".to_vec()),
+                };
+                reply(stream, status, &body);
+            }
+        });
+        StubDeviceWarden { url, asked }
+    }
+
+    fn asked(&self) -> Vec<(String, serde_json::Value)> {
+        self.asked.lock().unwrap().clone()
+    }
+}
+
+/// The request's path and its body as JSON (read to its Content-Length; `Null` when there's none, or it isn't JSON),
+/// or None for one that ended early.
+fn read_request(stream: &TcpStream) -> Option<(String, serde_json::Value)> {
+    let mut reader = BufReader::new(stream.try_clone().ok()?);
+    let mut request = String::new();
+    reader.read_line(&mut request).ok()?;
+    let mut length = 0;
+    loop {
+        let mut header = String::new();
+        if reader.read_line(&mut header).ok()? == 0 || header == "\r\n" {
+            break;
+        }
+        if let Some((name, value)) = header.split_once(':')
+            && name.eq_ignore_ascii_case("content-length")
+        {
+            length = value.trim().parse().ok()?;
+        }
+    }
+    let mut body = vec![0; length];
+    std::io::Read::read_exact(&mut reader, &mut body).ok()?;
+    let path = request.split_whitespace().nth(1)?.to_owned();
+    let body = serde_json::from_slice(&body).unwrap_or(serde_json::Value::Null);
+    Some((path, body))
+}
+
+/// Answers with `status` and `body`, then closes the connection.
+fn reply(mut stream: TcpStream, status: &str, body: &[u8]) {
+    let _ = write!(
+        stream,
+        "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    let _ = stream.write_all(body);
+}
+
+/// What `secret-tool lookup` finds for Guard Local's entry for `warden`: the token, or "" when there's none.
+fn keyring_lookup(warden: &str) -> String {
+    let out = Command::new("secret-tool")
+        .args(["lookup", "service", KEYRING_SERVICE, "username", warden])
+        .output()
+        .expect("secret-tool runs");
+    text(&out.stdout)
+}
+
+#[test]
+#[ignore = "container-only: guard-local/scripts/container-test.sh"]
+fn login_links_this_laptop_with_the_token_in_the_keyring_and_uninstall_deletes_it() {
+    reset();
+    let stub = StubDeviceWarden::start();
+    install(&stub.url);
+
+    let out = guard_local(&["login", "--team", "org_test", "--kind", "personal"]);
+    let (stdout, stderr) = (text(&out.stdout), text(&out.stderr));
+    assert_eq!(out.status.code(), Some(0), "{stdout}{stderr}");
+    assert!(
+        stdout.contains(&format!("Open {}{APPROVE_PATH} ", stub.url)),
+        "{stdout}"
+    );
+    assert!(stdout.contains(USER_CODE), "{stdout}");
+    for secret in [DEVICE_TOKEN, DEVICE_CODE] {
+        assert!(
+            !stdout.contains(secret) && !stderr.contains(secret),
+            "{secret} shown"
+        );
+    }
+    let start = serde_json::json!({ "team": "org_test", "kind": "personal" });
+    let poll = serde_json::json!({ "device_code": DEVICE_CODE });
+    assert_eq!(
+        stub.asked(),
+        [
+            (START_PATH.to_owned(), start),
+            (POLL_PATH.to_owned(), poll.clone()),
+            (POLL_PATH.to_owned(), poll),
+        ]
+    );
+    assert_eq!(keyring_lookup(&stub.url), DEVICE_TOKEN);
+
+    let status = guard_local(&["status"]);
+    let said = text(&status.stdout);
+    assert!(said.contains("linked: yes, a Personal device\n"), "{said}");
+
+    succeeds(&["service", "uninstall"]);
+    assert_eq!(keyring_lookup(&stub.url), "");
 }

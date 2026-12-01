@@ -3,9 +3,11 @@
 # binaries at /opt/guard-local; nothing here is installed on the host.
 FROM docker.io/library/debian:trixie-slim
 
+# ca-certificates: the system's root certificates, which every laptop has and Guard Local's HTTP client loads when
+# it's made, even for an http:// Warden.
 RUN apt-get update \
  && apt-get install --yes --no-install-recommends \
-      systemd systemd-sysv dbus dbus-user-session gnome-keyring libsecret-tools procps curl \
+      systemd systemd-sysv dbus dbus-user-session gnome-keyring libsecret-tools procps curl ca-certificates \
  && rm -rf /var/lib/apt/lists/*
 
 # The test user. Linger starts its user manager at boot, with no login session.
