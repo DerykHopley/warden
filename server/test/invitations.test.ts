@@ -7,7 +7,7 @@ import { sql } from "kysely";
 import type pg from "pg";
 import type { CryptoKey } from "jose";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
-import { InvitationBody, InvitationsBody, type Role } from "@warden/contracts";
+import { InvitationBody, InvitationsBody, MembersBody, type Role } from "@warden/contracts";
 import { createLogger } from "../src/log.ts";
 import {
   createMembers,
@@ -455,17 +455,22 @@ describe("the hourly invitation limit", () => {
 });
 
 describe("Clerk refusing an invitation", () => {
-  it("answers 409 when Clerk says the address is already invited or already in the Organization", async () => {
-    const { invite } = await teamWith({ fake: { answer: async () => ({ kind: "already" }) } });
+  it.each([
+    ["already_invited", "That address is already invited"],
+    ["already_member", "That address is already in the Team"],
+  ] as const)(
+    "answers 409 coded %s when Clerk says so, each in its own words (#634)",
+    async (kind, error) => {
+      const { invite } = await teamWith({ fake: { answer: async () => ({ kind }) } });
 
-    expect(await invite("user_admin", LEAD_INVITE)).toMatchObject({
-      status: 409,
-      body: {
-        error: "That address is already invited, or already in the Team",
-        code: "already_invited",
-      },
-    });
-  });
+      const answer = await invite("user_admin", LEAD_INVITE);
+
+      expect({ status: answer.status, body: answer.body }).toEqual({
+        status: 409,
+        body: { error, code: kind },
+      });
+    },
+  );
 
   it("answers 502 when Clerk refuses for any other reason, and logs Clerk's error", async () => {
     const { invite, lines } = await teamWith({
@@ -503,6 +508,29 @@ describe("Clerk refusing an invitation", () => {
     });
 
     expect((await invite("user_admin", LEAD_INVITE)).status).toBe(502);
+  });
+});
+
+describe("in the Clerk Organization, not opened Warden yet (#634)", () => {
+  it("someone who accepted a Lead invitation is listed as not opened, then moves into the members as a Lead once they open Warden", async () => {
+    const { invite, get, accept } = await teamWith();
+    expect((await invite("user_admin", LEAD_INVITE)).status).toBe(201);
+    accept("user_new");
+
+    expect(MembersBody.parse((await get("user_member", "/api/team/members")).body)).toEqual({
+      members: PEOPLE.map(([userId, role]) => expect.objectContaining({ userId, role })),
+      notOpened: [{ userId: "user_new" }],
+    });
+
+    expect((await get("user_new", "/api/me")).status).toBe(200);
+
+    expect(MembersBody.parse((await get("user_member", "/api/team/members")).body)).toEqual({
+      members: [
+        ...PEOPLE.map(([userId, role]) => expect.objectContaining({ userId, role })),
+        expect.objectContaining({ userId: "user_new", role: "lead" }),
+      ],
+      notOpened: [],
+    });
   });
 });
 

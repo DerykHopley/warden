@@ -67,10 +67,16 @@ describe("sendInvitation", () => {
       "no-team",
     ],
     [
-      "a 409 coded already_invited as already invited or in the Team",
+      "a 409 coded already_invited as already invited",
       409,
-      { error: "That address is already invited, or already in the Team", code: "already_invited" },
+      { error: "That address is already invited", code: "already_invited" },
       "already",
+    ],
+    [
+      "a 409 coded already_member as already in the Team (#634)",
+      409,
+      { error: "That address is already in the Team", code: "already_member" },
+      "already-member",
     ],
     [
       "a 409 coded team_not_opened as the Team not opened",
@@ -81,7 +87,7 @@ describe("sendInvitation", () => {
     [
       "a 409 with no code as already invited",
       409,
-      { error: "That address is already invited, or already in the Team" },
+      { error: "That address is already invited" },
       "already",
     ],
     [
@@ -432,7 +438,8 @@ describe("People's reads confirm the active Team first (#599)", () => {
       { members: () => json(200, { members: [MEMBER] }) },
       "/api/team/members",
       fetchMembersInTeam,
-      { kind: "members", members: [MEMBER] },
+      // A body with no `notOpened` (a server older than #634) reads as none.
+      { kind: "members", members: [MEMBER], notOpened: [] },
     ],
     [
       "fetchInvitationsInTeam",

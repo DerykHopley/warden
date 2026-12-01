@@ -62,8 +62,22 @@ export const TeamMember = z.object({
 });
 export type TeamMember = z.infer<typeof TeamMember>;
 
-/** `GET /api/team/members`: every person in the signed-in person's Team. Names and emails come from Clerk. */
-export const MembersBody = z.object({ members: z.array(TeamMember) });
+/**
+ * A person in the Team's Clerk Organization who hasn't opened Warden yet, so has no Role (#634): joined through Clerk,
+ * not a Warden invitation, or invited and not visited since. Opening Warden moves them into `members`.
+ */
+export const NotOpenedPerson = z.object({ userId: z.string().min(1) });
+export type NotOpenedPerson = z.infer<typeof NotOpenedPerson>;
+
+/**
+ * `GET /api/team/members`: every person in the signed-in person's Team, and everyone else Clerk's membership list holds
+ * (`notOpened`). Names and emails come from Clerk. `notOpened` is empty when Clerk's list couldn't be read, and absent
+ * from a server older than #634, which a reader takes as none.
+ */
+export const MembersBody = z.object({
+  members: z.array(TeamMember),
+  notOpened: z.array(NotOpenedPerson).optional(),
+});
 export type MembersBody = z.infer<typeof MembersBody>;
 
 /** `PUT /api/team/members/:userId/role`'s body: the Role to give. The answer is the person's `TeamMember`. */
@@ -98,13 +112,15 @@ export type InvitationsBody = z.infer<typeof InvitationsBody>;
 
 /**
  * What a members route's 409 is about, so the dashboard tells its causes apart without matching words: the Team's
- * Admin hasn't opened Warden yet, the change would leave no Admin, the address is already invited or in the Team, the
- * person already linked another laptop user name, or the pseudonym is linked to someone else in the Team.
+ * Admin hasn't opened Warden yet, the change would leave no Admin, the address is already invited, the address is
+ * already in the Team's Clerk Organization (#634), the person already linked another laptop user name, or the
+ * pseudonym is linked to someone else in the Team.
  */
 export const ConflictCode = z.enum([
   "team_not_opened",
   "last_admin",
   "already_invited",
+  "already_member",
   "already_linked",
   "pseudonym_taken",
 ]);

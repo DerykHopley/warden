@@ -45,10 +45,13 @@ export type OrganizationApi = {
   }>;
 };
 
-/** Clerk's codes for an address it won't invite again: a pending invitation to it, or a member already. */
-const ALREADY_CODES = new Set([
-  "organization_invitation_not_unique",
-  "already_a_member_in_organization",
+/**
+ * Clerk's codes for an address it won't invite again, by what Warden answers: a pending invitation to it, or a member
+ * already (#634). https://clerk.com/docs/guides/development/errors/backend-api
+ */
+const ALREADY_CODES = new Map<string, "already_invited" | "already_member">([
+  ["organization_invitation_not_unique", "already_invited"],
+  ["already_a_member_in_organization", "already_member"],
 ]);
 
 /**
@@ -67,7 +70,7 @@ const PAGE_SIZE = 500;
 
 /**
  * Answers `not_a_member` when Clerk has no such membership (its 404: the person left the Organization, or it's gone),
- * `already` when an address can't be invited again, and throws any other refusal.
+ * `already_invited` or `already_member` when an address can't be invited again, and throws any other refusal.
  */
 export function clerkOrganizations(api: OrganizationApi): ClerkOrganizations {
   return {
@@ -86,8 +89,9 @@ export function clerkOrganizations(api: OrganizationApi): ClerkOrganizations {
         const invitation = await api.createOrganizationInvitation(request);
         return { kind: "invited", id: invitation.id };
       } catch (error) {
-        if (isClerkAPIResponseError(error) && error.errors.some((e) => ALREADY_CODES.has(e.code))) {
-          return { kind: "already" };
+        if (isClerkAPIResponseError(error)) {
+          const kind = error.errors.map((e) => ALREADY_CODES.get(e.code)).find(Boolean);
+          if (kind !== undefined) return { kind };
         }
         throw error;
       }

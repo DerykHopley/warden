@@ -373,6 +373,37 @@ button[aria-busy="true"],
   font-size: 0.875rem;
 }
 
+/* The people in the Clerk Organization who haven't opened Warden yet (#634): under the People table, an h2 as the
+   invitations list's over a list in the table's look, one name per line, with no Role. */
+.not-opened {
+  margin-top: 24px;
+}
+
+.not-opened h2 {
+  margin: 0 0 12px;
+  font-family: var(--font-head);
+  font-size: 1.125rem;
+}
+
+.not-opened ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.not-opened li {
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+
+.not-opened li:last-child {
+  border-bottom: 0;
+}
+
 /* A refused links read's words, and Retry when it has one, above the People table it doesn't hide. */
 .links-refused {
   margin-bottom: 16px;

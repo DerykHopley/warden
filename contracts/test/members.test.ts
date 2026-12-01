@@ -24,6 +24,15 @@ describe("MembersBody", () => {
     expect(MembersBody.parse({ members: [member] })).toEqual({ members: [member] });
   });
 
+  it("accepts the people in the Clerk Organization who haven't opened Warden yet, by user id (#634)", () => {
+    const body = { members: [member], notOpened: [{ userId: "user_b" }] };
+    expect(MembersBody.parse(body)).toEqual(body);
+  });
+
+  it("refuses a person not opened yet with an empty user id", () => {
+    expectRefused(MembersBody, { members: [member], notOpened: [{ userId: "" }] }, "userId");
+  });
+
   it("refuses a Role outside the three", () => {
     expectRefused(MembersBody, { members: [{ ...member, role: "owner" }] }, "role");
   });
@@ -83,6 +92,7 @@ describe("ConflictBody", () => {
     "team_not_opened",
     "last_admin",
     "already_invited",
+    "already_member",
     "already_linked",
     "pseudonym_taken",
   ])("accepts the code %s", (code) => {
@@ -90,7 +100,7 @@ describe("ConflictBody", () => {
     expect(ConflictBody.parse(body)).toEqual(body);
   });
 
-  it("refuses a code outside the five", () => {
+  it("refuses a code outside the six", () => {
     expectRefused(ConflictBody, { error: "words", code: "conflict" }, "code");
   });
 });

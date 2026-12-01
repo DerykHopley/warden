@@ -542,6 +542,41 @@ describe("GET /api/team/members", () => {
         expect.objectContaining({ userId: "user_admin", left: true }),
         expect.not.objectContaining({ left: expect.anything() }),
       ],
+      notOpened: [],
+    });
+  });
+
+  it("lists each person in Clerk's membership list with no Role yet as not opened, apart from the members (#634)", async () => {
+    const { list } = await teamWith(
+      [
+        ["user_admin", "admin"],
+        ["user_member", "member"],
+      ],
+      fakeClerk(),
+      { memberIds: async () => ["user_admin", "user_new", "user_member", "user_other"] },
+    );
+
+    const answer = await list("user_member");
+
+    expect(answer.status).toBe(200);
+    const body = MembersBody.parse(answer.body);
+    expect(body.members.map(({ userId }) => userId)).toEqual(["user_admin", "user_member"]);
+    expect(body.notOpened).toEqual([{ userId: "user_new" }, { userId: "user_other" }]);
+  });
+
+  it("lists nobody as not opened when Clerk's membership list can't be read, and keeps the members (#634)", async () => {
+    const { list } = await teamWith([["user_admin", "admin"]], fakeClerk(), {
+      memberIds: async () => {
+        throw new Error("Clerk is down");
+      },
+    });
+
+    expect(await list("user_admin")).toEqual({
+      status: 200,
+      body: {
+        members: [expect.objectContaining({ userId: "user_admin" })],
+        notOpened: [],
+      },
     });
   });
 

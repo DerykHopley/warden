@@ -1,4 +1,5 @@
-// The People page: everyone in the Team who has opened Warden, with their Role. An Admin gives Roles, invites people,
+// The People page: everyone in the Team who has opened Warden, with their Role, and under them the people in the Clerk
+// Organization who haven't yet (#634). An Admin gives Roles, invites people,
 // revokes the invitations not accepted yet and clears a person's laptop link here. Each read and write is sent only
 // once /api/me confirms the Team the page was opened in, with the token that answer was asked with (#603, #599).
 import { Role, type PendingInvitation, type TeamMember } from "@warden/contracts";
@@ -274,6 +275,8 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
 
   const members =
     list.result !== "loading" && list.result.kind === "members" ? list.result.members : null;
+  const notOpened =
+    list.result !== "loading" && list.result.kind === "members" ? list.result.notOpened : [];
   const pageNotice =
     notice ??
     (links.result !== "loading" && links.result.kind === "not-admin" ? NOT_ADMIN_LINKS : null);
@@ -350,7 +353,31 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
           </tbody>
         </table>
       )}
+      {notOpened.length > 0 && (
+        <NotOpenedPeople
+          userIds={notOpened.map((person) => person.userId)}
+          clerkUsers={clerkUsers}
+        />
+      )}
     </>
+  );
+}
+
+/**
+ * The people in the Team's Clerk Organization with no Role yet, under the table (#634): joined through Clerk, or
+ * invited and not visited since. Named as the table names people; no Role to show or pick until they open Warden.
+ */
+function NotOpenedPeople(props: { userIds: string[]; clerkUsers: Map<string, ClerkUser> }) {
+  return (
+    <section className="not-opened" aria-labelledby="not-opened-heading">
+      <h2 id="not-opened-heading">Hasn't opened Warden yet</h2>
+      <ul aria-labelledby="not-opened-heading">
+        {props.userIds.map((userId) => {
+          const name = personName(userId, props.clerkUsers.get(userId));
+          return <li key={userId}>{name === userId ? <code>{name}</code> : name}</li>;
+        })}
+      </ul>
+    </section>
   );
 }
 
@@ -637,7 +664,13 @@ function InvitationForm(
         });
         return;
       case "already":
-        setLine({ kind: "refused", words: `${address} is already invited or in the Team.` });
+        setLine({ kind: "refused", words: `${address} is already invited.` });
+        return;
+      case "already-member":
+        setLine({
+          kind: "refused",
+          words: `${address} is already in the Team. They'll show in the list once they open Warden.`,
+        });
         return;
       default:
         setLine({ kind: "refused", words: INVITATION_MESSAGES[result.kind] });
