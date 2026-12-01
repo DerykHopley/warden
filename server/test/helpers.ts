@@ -169,6 +169,15 @@ export const DASHBOARD_ORIGIN = "http://localhost:5173";
 /** A publishable key naming FRONTEND_API_HOST, as Clerk encodes it: base64 of `<host>$`. */
 export const testPublishableKey = `pk_test_${Buffer.from(`${FRONTEND_API_HOST}$`).toString("base64")}`;
 
+/** The settings loadConfig requires, and nothing else, so each case adds only what it reads. */
+export const minimalEnv = {
+  CLERK_SECRET_KEY: "clerk-secret-value",
+  VITE_CLERK_PUBLISHABLE_KEY: testPublishableKey,
+  PGHOST: "127.0.0.1",
+  PGUSER: "warden",
+  PGDATABASE: "warden",
+};
+
 /** A signing key and its PEM public key, as Clerk's dashboard shows it for networkless verification. */
 export async function testKey() {
   const { privateKey, publicKey } = await generateKeyPair("RS256");
@@ -643,6 +652,8 @@ export function testApp(options: {
   scans?: Scans;
   /** The members module, in place of the real one on `withTeam`. */
   members?: Members;
+  /** Config's Team creators list (#723); by default anyone may create a Team, as the other tests' first visits do. */
+  teamCreators?: string[];
   /** Each module's routes, such as Guard's; none by default. */
   moduleRoutes?: MountRoutes[];
   /** Each module's check of a start's Assets; none by default, so any Assets the body's shape allows are queued. */
@@ -678,6 +689,7 @@ export function testApp(options: {
               clerkTimeoutMs: options.clerkTimeoutMs,
             })
           : noMembers),
+      isTeamCreator: (userId) => options.teamCreators?.includes(userId) ?? true,
       findings: options.withTeam
         ? createFindings({ withTeam: options.withTeam, moveRules: MOVE_RULES })
         : noFindings,

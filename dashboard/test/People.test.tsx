@@ -536,21 +536,57 @@ describe("PeoplePage", () => {
     expect(select).toHaveValue("member");
   });
 
-  it("when the list gets no answer, says so, and Retry shows loading until it answers", async () => {
+  it("when the list gets no answer, says so, and Retry keeps the line until it answers (#747)", async () => {
     const second = deferred<Response>();
-    const answers: (() => Promise<Response>)[] = [
-      () => Promise.reject(new TypeError("Failed to fetch")),
-      () => second.promise,
-    ];
+    const answers: (() => Promise<Response>)[] = [noAnswer, () => second.promise];
     renderPeople("member", { members: () => answers.shift()!() });
 
     expect(await screen.findByText("Warden's server isn't answering")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Retry" }));
-    expect(screen.getByText("Loading the Team's people…")).toBeInTheDocument();
-    expect(screen.queryByText("Warden's server isn't answering")).not.toBeInTheDocument();
+    expect(screen.getByText("Warden's server isn't answering")).toBeInTheDocument();
+    expect(screen.queryByText("Loading the Team's people…")).not.toBeInTheDocument();
 
     second.resolve(json(200, members({ user_1: "member" })));
     expect(await screen.findByRole("table")).toBeInTheDocument();
+    expect(screen.queryByText("Warden's server isn't answering")).not.toBeInTheDocument();
+  });
+
+  it("when the list never loaded, Retry pressed from the keyboard leaves focus on the table once it answers (#747)", async () => {
+    const answers = [noAnswer, () => json(200, members({ user_1: "member" }))];
+    renderPeople("member", { members: () => answers.shift()!() });
+    await screen.findByText("Warden's server isn't answering");
+
+    act(() => screen.getByRole("button", { name: "Retry" }).focus());
+    await userEvent.keyboard("{Enter}");
+
+    const table = await screen.findByRole("table", { name: "The Team's people" });
+    expect(table.contains(document.activeElement)).toBe(true);
+  });
+
+  it("when the list never loaded and Retry finds no one, focus is on the line that says so (#747)", async () => {
+    const answers = [noAnswer, () => json(200, { members: [] })];
+    renderPeople("member", { members: () => answers.shift()!() });
+    await screen.findByText("Warden's server isn't answering");
+
+    act(() => screen.getByRole("button", { name: "Retry" }).focus());
+    await userEvent.keyboard("{Enter}");
+
+    const empty = await screen.findByText("No one in this Team has opened Warden yet.");
+    expect(document.activeElement).toBe(empty);
+  });
+
+  it("when the list never loaded and Retry gets no answer again, Retry pressed from the keyboard keeps focus (#747)", async () => {
+    renderPeople("member", { members: noAnswer });
+    await screen.findByText("Warden's server isn't answering");
+
+    act(() => screen.getByRole("button", { name: "Retry" }).focus());
+    await userEvent.keyboard("{Enter}");
+
+    await vi.waitFor(() => expect(callsTo("/api/team/members")).toHaveLength(2));
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    await vi.waitFor(() => expect(retry).not.toHaveAttribute("aria-busy"));
+    expect(screen.getByText("Warden's server isn't answering")).toBeInTheDocument();
+    expect(document.activeElement).toBe(retry);
   });
 
   it("when the list gets no answer, Retry reads Clerk's names again too, so someone who joined since shows by name (#648)", async () => {
@@ -840,16 +876,42 @@ describe("The invitation form", () => {
       "karen@example.com is already in the Team. They'll show in the list once they open Warden.",
     );
 
-    // Retry keeps the table while it asks, rather than showing loading in its place.
-    await userEvent.click(screen.getByRole("button", { name: RETRY_PEOPLE }));
-    expect(screen.queryByText(REFRESH_FAILED)).not.toBeInTheDocument();
+    // Retry keeps the table and its line while it asks, rather than showing loading in their place: busy, not disabled,
+    // so focus stays on it (#714), and a second press asks nothing more.
+    const retry = screen.getByRole("button", { name: RETRY_PEOPLE });
+    await userEvent.click(retry);
+    expect(retry).toHaveAttribute("aria-busy", "true");
+    expect(retry).toHaveAttribute("aria-disabled", "true");
+    await userEvent.click(retry);
     expect(screen.queryByText("Loading the Team's people…")).not.toBeInTheDocument();
     expect(screen.getByRole("table", { name: "The Team's people" })).toBeInTheDocument();
 
     third.resolve(json(200, { ...members(), notOpened: [{ userId: "user_4" }] }));
     const notOpened = await screen.findByRole("list", { name: "Hasn't opened Warden yet" });
     expect(within(notOpened).getByText("user_4")).toBeInTheDocument();
+    expect(screen.queryByText(REFRESH_FAILED)).not.toBeInTheDocument();
     expect(callsTo("/api/team/members")).toHaveLength(3);
+  });
+
+  it("when the people read again after a refused one gets no answer again, Retry pressed from the keyboard keeps focus (#714)", async () => {
+    const answers = [() => json(200, members()), noAnswer, noAnswer];
+    const { email, send } = await openInvitationForm({
+      members: () => answers.shift()!(),
+      invite: ALREADY_MEMBER,
+    });
+    await screen.findByRole("table", { name: "The Team's people" });
+    await userEvent.type(email, EMAIL);
+    await userEvent.click(send);
+    await expectTableKeptAfterFailedRefresh();
+
+    act(() => screen.getByRole("button", { name: RETRY_PEOPLE }).focus());
+    await userEvent.keyboard("{Enter}");
+
+    await vi.waitFor(() => expect(callsTo("/api/team/members")).toHaveLength(3));
+    const retry = await screen.findByRole("button", { name: RETRY_PEOPLE });
+    await vi.waitFor(() => expect(retry).not.toHaveAttribute("aria-busy"));
+    expect(screen.getByText(REFRESH_FAILED)).toBeInTheDocument();
+    expect(document.activeElement).toBe(retry);
   });
 
   it("on a 409 for the address of someone in the table, says only that they're already in the Team (#634)", async () => {
@@ -990,6 +1052,46 @@ describe("Invited, not joined yet (story 2)", () => {
     await userEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByRole("heading", HEADING)).toBeInTheDocument();
     expect(screen.queryByText("Warden's server isn't answering")).not.toBeInTheDocument();
+  });
+
+  it("Retry pressed from the keyboard leaves focus in the section once the list shows (#747)", async () => {
+    const answers = [noAnswer, pending(KAREN)];
+    renderPeople("admin", { invitations: () => answers.shift()!() });
+    await screen.findByText("Warden's server isn't answering");
+
+    act(() => screen.getByRole("button", { name: "Retry" }).focus());
+    await userEvent.keyboard("{Enter}");
+
+    const heading = await screen.findByRole("heading", HEADING);
+    const section = heading.closest("section");
+    expect(section?.contains(document.activeElement)).toBe(true);
+  });
+
+  it("Retry pressed from the keyboard that finds no invitations leaves focus in the invitation form (#747)", async () => {
+    const answers = [noAnswer, pending()];
+    renderPeople("admin", { invitations: () => answers.shift()!() });
+    await screen.findByText("Warden's server isn't answering");
+
+    act(() => screen.getByRole("button", { name: "Retry" }).focus());
+    await userEvent.keyboard("{Enter}");
+
+    await vi.waitFor(() => expect(screen.queryByRole("button", { name: "Retry" })).toBeNull());
+    const form = screen.getByRole("form", { name: "Invite someone" });
+    expect(form.contains(document.activeElement)).toBe(true);
+  });
+
+  it("when the list read again after Retry gets no answer again, Retry pressed from the keyboard keeps focus (#747)", async () => {
+    renderPeople("admin", { invitations: noAnswer });
+    await screen.findByText("Warden's server isn't answering");
+
+    act(() => screen.getByRole("button", { name: "Retry" }).focus());
+    await userEvent.keyboard("{Enter}");
+
+    await vi.waitFor(() => expect(reads()).toHaveLength(2));
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    await vi.waitFor(() => expect(retry).not.toHaveAttribute("aria-busy"));
+    expect(screen.getByText("Warden's server isn't answering")).toBeInTheDocument();
+    expect(document.activeElement).toBe(retry);
   });
 
   it("when Clerk can't be reached for the list, says so with Retry", async () => {
@@ -1468,6 +1570,20 @@ describe("Laptop links (story 9)", () => {
     await userEvent.click(screen.getByRole("button", { name: "Retry loading the laptop links" }));
     expect(await row(GRACE).findByText(MARKED)).toBeInTheDocument();
     expect(screen.queryByText("Couldn't load the laptop links.")).not.toBeInTheDocument();
+  });
+
+  it("when the links read again after Retry gets no answer again, Retry pressed from the keyboard keeps focus (#714)", async () => {
+    renderPeople("admin", { pseudonymLinks: noAnswer });
+    await screen.findByText("Couldn't load the laptop links.");
+
+    act(() => screen.getByRole("button", { name: "Retry loading the laptop links" }).focus());
+    await userEvent.keyboard("{Enter}");
+
+    await vi.waitFor(() => expect(linkReads()).toHaveLength(2));
+    const retry = await screen.findByRole("button", { name: "Retry loading the laptop links" });
+    await vi.waitFor(() => expect(retry).not.toHaveAttribute("aria-busy"));
+    expect(screen.getByText("Couldn't load the laptop links.")).toBeInTheDocument();
+    expect(document.activeElement).toBe(retry);
   });
 
   it.each<[string, () => Response, string, boolean]>([

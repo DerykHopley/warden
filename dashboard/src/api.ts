@@ -88,6 +88,9 @@ export async function askAboutTeam<T extends { kind: string }>(
 export const TEAM_NOT_OPENED =
   "Your Team's Admin must open Warden first. Try again once they have.";
 
+/** `/api/me`'s 409 `not_a_team_creator`: the person's Team has no Warden Team, and they may not create one (#723). */
+export const INVITE_ONLY = "Warden is invite-only. Ask your Admin for an invitation.";
+
 /** A 403 for a session with no Team: its active Organization went away, or Clerk no longer lists the person in it. */
 export const CHOOSE_A_TEAM = "Choose a Team first, from the switcher above.";
 

@@ -285,7 +285,8 @@ describe("PUT /api/me/pseudonym: claiming a link", () => {
   );
 
   // #712: the hook sends what the shell fills in, so a variable, `~` or the command itself would never match a session.
-  it.each([["$HOME"], ["$USER"], ["~"], ["echo $USER"], [" ~ada"]])(
+  // #745: so would command substitution in backticks, and Windows' `%VAR%`.
+  it.each([["$HOME"], ["$USER"], ["~"], ["echo $USER"], [" ~ada"], ["`whoami`"], ["%USERNAME%"]])(
     "answers 400 user_name_is_shell for the shell text %s, storing nothing",
     async (userName) => {
       const { team: id } = await team();

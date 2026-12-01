@@ -78,6 +78,8 @@ export type AppDeps = {
   verifySessionToken: VerifySessionToken;
   /** Each person's Role in their Team, through withTeam on the server's pool. */
   members: Members;
+  /** Whether a Clerk user id may create a new Team: on WARDEN_TEAM_CREATORS (#723). */
+  isTeamCreator: (userId: string) => boolean;
   /** The Findings module, with each module's move rule, through withTeam on the server's pool. */
   findings: Findings;
   /** Queued Scans, through withTeam on the server's pool. */
@@ -156,6 +158,7 @@ export type RequireRole = (role: Role) => MiddlewareHandler<AppEnv>;
 export type MountRoutes = (app: Hono<AppEnv>, requireRole: RequireRole) => void;
 
 const TEAM_NOT_CREATED = "Your Team's Admin must open Warden first";
+const NOT_A_TEAM_CREATOR = "Warden is invite-only: ask your Admin for an invitation";
 const ROLE_TOO_LOW = "Your Role can't do this";
 /** No Team, or Clerk's list doesn't hold them; coded, so the dashboard tells it from a Role's 403 without matching words. */
 const NO_TEAM = { error: "Choose a Team first", code: "no_team" } as const satisfies NoTeamBody;
@@ -164,8 +167,11 @@ const NO_SUCH_INVITATION = "No such invitation";
 const CLERK_ID = /^[A-Za-z0-9_]+$/;
 /** A home folder's path (#673): the hook sends the bare user name, never one holding a `/` or a `\`. */
 const HOME_PATH = /[/\\]/;
-/** Shell text (#712): a variable, `~` or `echo $USER` itself, where the hook sends what the shell fills in. */
-const SHELL_TEXT = /\$|^[ \t]*~/;
+/**
+ * Shell text, where the hook sends what the shell fills in: a variable, `~` or `echo $USER` itself (#712), a command in
+ * backticks or a Windows `%VAR%` (#745).
+ */
+const SHELL_TEXT = /\$|`|%[^%\s]+%|^[ \t]*~/;
 
 /** Why a user name the hook never sends is refused, since its pseudonym would match no session; undefined for any other. */
 function userNameRefusal(userName: string): PseudonymRefusalBody | undefined {
@@ -268,8 +274,9 @@ export function createApp(deps: AppDeps, mount?: MountRoutes): Hono<AppEnv> {
   /**
    * Opening Warden, for GET /api/me and requireRole alike: the signed-in person, and with an active Organization their
    * Team and their Role in it after the first-use steps (creating or joining the Team). Or the answer that refuses
-   * them: signIn's 429 or 401, or the 409 when their Team's Admin hasn't opened Warden yet (nothing was written). The
-   * Role always comes from Warden's table, never from the token's Clerk role.
+   * them: signIn's 429 or 401, or a 409 when their Team's Admin hasn't opened Warden yet, or when that Admin isn't on
+   * the Team creators list (nothing was written either way). The Role always comes from Warden's table, never from the
+   * token's Clerk role.
    */
   async function openSession(
     c: Context<AppEnv>,
@@ -285,10 +292,18 @@ export function createApp(deps: AppDeps, mount?: MountRoutes): Hono<AppEnv> {
       team: session.team.id,
       userId: session.userId,
       clerkRole: session.team.clerkRole,
+      teamCreator: deps.isTeamCreator(session.userId),
     });
     if (opened.kind === "team_not_created") {
       return c.json(
         { error: TEAM_NOT_CREATED, code: "team_not_opened" } satisfies ConflictBody,
+        409,
+      );
+    }
+    // A Clerk Admin of a Team with no row, not on the Team creators list (#723): nothing was written.
+    if (opened.kind === "not_a_team_creator") {
+      return c.json(
+        { error: NOT_A_TEAM_CREATOR, code: "not_a_team_creator" } satisfies ConflictBody,
         409,
       );
     }

@@ -686,7 +686,8 @@ against the Team's Clerk Organization.
   `CLERK_AUTHORIZED_PARTIES`. Someone with no Clerk account yet signs up on Warden's sign-in page there, which offers
   sign-up as well as sign-in, and then opens the invited Team on Me with the Role they were given. Someone who already
   has an account signs in on the same page. Without an authorized origin, the link lands on Clerk's own sign-in page,
-  and a new person signs up on Clerk's pages. Who may sign up at all is still the Clerk instance's sign-up mode.
+  and a new person signs up on Clerk's pages. Who may sign up at all is still the Clerk instance's sign-up mode, and
+  who may create a new Team is `WARDEN_TEAM_CREATORS` ("The image", below).
 
 ## Guard Local
 
@@ -970,6 +971,12 @@ refused. Without it there the server stops at start, naming the variable. Locall
 `http://localhost:5173`. Cloud Run also decides the client address the sign-in limit counts: the last
 `X-Forwarded-For` entry, which holds while Warden is reached at its own run.app URL; a load balancer in front would
 need that changed (`docs/threat-model.md`, A5).
+
+Only the people on `WARDEN_TEAM_CREATORS` may create a new Team: their Clerk user ids (`user_...`), comma-separated.
+It fails closed, everywhere, locally too: unset or empty, nobody may, and the Clerk Admin of an Organization Warden
+has no Team for is told "Warden is invite-only. Ask your Admin for an invitation." The server logs each refusal with
+the person's user id, to add to the list. Joining a Team that exists needs no entry, and existing Teams are unchanged
+(#723).
 
 ## Owner previews
 

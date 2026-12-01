@@ -155,7 +155,10 @@ export async function saveProduct(
  * caller's switch keeps the answers it has.
  */
 export type TeamCheckRefused =
-  | Exclude<MeResult, { kind: "signed-in" | "too-many-attempts" | "clerk-unreachable" }>
+  | Exclude<
+      MeResult,
+      { kind: "signed-in" | "too-many-attempts" | "clerk-unreachable" | "not-a-team-creator" }
+    >
   | { kind: "too-many-sign-ins"; retryAfter: number | null };
 
 /**
@@ -200,6 +203,8 @@ export async function confirmTeam(
   if (session.kind === "too-many-attempts")
     return { kind: "too-many-sign-ins", retryAfter: session.retryAfter };
   if (session.kind === "clerk-unreachable") return { kind: "not-answering" };
+  // The Team has no row either way, and the shell's own /api/me shows why (#723).
+  if (session.kind === "not-a-team-creator") return { kind: "team-not-opened" };
   if (session.kind !== "signed-in") return session;
   const confirmed = token;
   return { kind: "confirmed", getToken: () => Promise.resolve(confirmed) };
