@@ -216,21 +216,29 @@ function CallbackPage(props: PageProps & { callback: Callback }) {
 }
 
 /**
+ * The frame's /api/me refusals that keep their wait or Retry (the frame's `CallRefused` shows them): GitHub's code is
+ * still unspent while the frame refuses, so asking again can still finish the callback (#793).
+ */
+const FRAME_RETRIES = new Set(["too-many-attempts", "clerk-unreachable", "not-answering"]);
+
+/**
  * The app frame's Team refusal at `path`. The frame's own /api/me answers before a callback page mounts, so on one its
- * 409 sent nothing: it says that callback's own line with Back to Setup, never to try this page again (#709, #788).
- * Elsewhere, and for its other refusals, it's the frame's line.
+ * refusals sent nothing: its 409 says that callback's own line with Back to Setup, never to try this page again (#709,
+ * #788), and its 429, 503 and no answer keep the frame's line with Back to Setup under it (#793). Elsewhere, it's the
+ * frame's line alone.
  */
 export function FrameTeamRefused({ result, path }: { result: { kind: string }; path: string }) {
   const callback = callbackAt(path);
-  if (result.kind !== "team-not-opened" || callback === undefined) {
-    return <TeamRefused result={result} />;
+  if (callback !== undefined && result.kind === "team-not-opened") {
+    return (
+      <>
+        <Alert words={callback.teamCheck.teamNotOpened} />
+        <BackToSetup />
+      </>
+    );
   }
-  return (
-    <>
-      <Alert words={callback.teamCheck.teamNotOpened} />
-      <BackToSetup />
-    </>
-  );
+  if (callback !== undefined && FRAME_RETRIES.has(result.kind)) return <BackToSetup />;
+  return <TeamRefused result={result} />;
 }
 
 function BackToSetup() {

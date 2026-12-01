@@ -222,6 +222,80 @@ describe("App", () => {
     );
   });
 
+  // The frame's 429, 503 and no answer sent nothing either, but GitHub's code is still unspent, so they keep their wait
+  // or Retry and add a way back to Setup beside it (#709, #793).
+  describe("on the frame's other Team check refusals on a GitHub callback page (#793)", () => {
+    afterEach(() => window.history.replaceState(null, "", "/"));
+
+    const CALLBACK_PATHS = ["/setup/github/callback", "/setup/github/write/callback"];
+    const openCallback = (path: string) => {
+      window.history.replaceState(null, "", `${path}?code=the-code&state=the-state`);
+      render(<App />);
+    };
+    const backToSetup = () => screen.getByRole("link", { name: "Back to Setup" });
+
+    it.each(CALLBACK_PATHS)("at %s, a 429 says its wait line with Back to Setup", async (path) => {
+      signIn();
+      serve({
+        me: () => json(429, { error: "Too many sign-in attempts" }, { "Retry-After": "120" }),
+      });
+      openCallback(path);
+
+      expect((await screen.findByRole("alert")).textContent).toBe(
+        "Too many sign-in attempts. Try again in 2 minutes.",
+      );
+      expect(backToSetup()).toHaveAttribute("href", "/setup");
+      expect(clerk.auth.signOut).not.toHaveBeenCalled();
+    });
+
+    it.each(CALLBACK_PATHS)(
+      "at %s, a 503 keeps its line and Retry, with Back to Setup",
+      async (path) => {
+        signIn();
+        serve({ me: () => json(503, { error: "Clerk couldn't be reached; try again" }) });
+        openCallback(path);
+
+        expect((await screen.findByRole("alert")).textContent).toBe(
+          "Clerk couldn't be reached, so your Team couldn't be opened.",
+        );
+        expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+        expect(backToSetup()).toHaveAttribute("href", "/setup");
+      },
+    );
+
+    it.each(CALLBACK_PATHS)(
+      "at %s, no answer keeps its line and Retry, with Back to Setup",
+      async (path) => {
+        signIn();
+        serve({
+          me: () => {
+            throw new TypeError("Failed to fetch");
+          },
+        });
+        openCallback(path);
+
+        expect((await screen.findByRole("alert")).textContent).toBe(
+          "Warden's server isn't answering",
+        );
+        expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+        expect(backToSetup()).toHaveAttribute("href", "/setup");
+      },
+    );
+
+    it.each([
+      [429, "Too many sign-in attempts. Try again in 2 minutes."],
+      [503, "Clerk couldn't be reached, so your Team couldn't be opened."],
+    ])("elsewhere, a %i keeps the frame's line with no Back to Setup", async (status, line) => {
+      signIn();
+      serve({ me: () => json(status, { error: "refused" }, { "Retry-After": "120" }) });
+      window.history.replaceState(null, "", "/setup");
+      render(<App />);
+
+      expect((await screen.findByRole("alert")).textContent).toBe(line);
+      expect(screen.queryByRole("link", { name: "Back to Setup" })).not.toBeInTheDocument();
+    });
+  });
+
   it("on a 409 not_a_team_creator, says Warden is invite-only, and keeps the person signed in (#723)", async () => {
     signIn();
     serve({
