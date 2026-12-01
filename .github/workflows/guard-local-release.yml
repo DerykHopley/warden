@@ -156,6 +156,7 @@ jobs:
             release/SHA256SUMS
           if-no-files-found: error
           compression-level: 0
+          retention-days: 7
 
   publish:
     name: Publish the release
@@ -177,7 +178,16 @@ jobs:
           TAG: ${{ github.ref_name }}
           VERSION: ${{ needs.version.outputs.version }}
         run: |
-          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --title "Guard Local $VERSION" \
-            --notes "Guard Local $VERSION for Linux (static musl) and macOS. Check a download against SHA256SUMS: awk -v a=\"\$ASSET\" '\$2==a' SHA256SUMS | sha256sum -c - (shasum -a 256 -c - on macOS)." \
-            release/guard-local-*.tar.gz release/SHA256SUMS
+          # A version with a pre-release part (0.2.0-rc.1) is published as a pre-release, never as the latest.
+          prerelease=()
+          [[ $VERSION == *-* ]] && prerelease=(--prerelease --latest=false)
+          # A re-run after a partial upload finds the release there: it uploads again, replacing what's there.
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber \
+              release/guard-local-*.tar.gz release/SHA256SUMS
+          else
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag "${prerelease[@]}" \
+              --title "Guard Local $VERSION" \
+              --notes "Guard Local $VERSION for Linux (static musl) and macOS. Check a download against SHA256SUMS, with ASSET set to the archive's file name (for example ASSET=guard-local-x86_64-unknown-linux-musl.tar.gz): awk -v a=\"\$ASSET\" '\$2==a' SHA256SUMS | sha256sum -c - (shasum -a 256 -c - on macOS)." \
+              release/guard-local-*.tar.gz release/SHA256SUMS
+          fi

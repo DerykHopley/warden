@@ -17,8 +17,9 @@ error() {
   exit 1
 }
 
-described=$(file "$bin")
-echo "$described"
+# -b: the description only. The path (target/<triple>/...) names the arch too, so it mustn't count.
+described=$(file -b "$bin")
+echo "$bin: $described"
 [[ $described == *"$arch"* ]] || error "$bin isn't a $target binary: file says $described"
 
 # Rust's musl targets link static PIE: no interpreter, no shared library (docs/research/guard-local.md, row 1).

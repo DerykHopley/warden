@@ -33,7 +33,8 @@ trap 'rm -rf "$scratch"' EXIT
 mkdir "$scratch/bin"
 cat >"$scratch/bin/file" <<'EOF'
 #!/usr/bin/env bash
-echo "$1: $FILE_SAYS"
+# Like file(1): the path, then the description; -b gives the description alone.
+if [[ "$1" == -b ]]; then echo "$FILE_SAYS"; else echo "$1: $FILE_SAYS"; fi
 EOF
 cat >"$scratch/guard-local" <<'EOF'
 #!/usr/bin/env bash
@@ -70,6 +71,15 @@ assert_line "a dynamically linked musl binary: says so" "isn't statically linked
 run_check "$static_x86" x86_64-unknown-linux-musl x86-64 true 1.2.4
 assert_equal "a binary printing another version: exit 1" 1 "$code"
 assert_line "a binary printing another version: names both" 'prints "guard-local 1.2.3", not "guard-local 1.2.4"' "$out"
+
+# The binary's path names the target's arch (target/x86_64-apple-darwin/...): only file's description may count.
+mkdir -p "$scratch/x86_64-apple-darwin"
+cp "$scratch/guard-local" "$scratch/x86_64-apple-darwin/guard-local"
+set +e
+out=$(env -i PATH="$scratch/bin:/usr/bin:/bin" FILE_SAYS="$macos_arm" bash "$check" "$scratch/x86_64-apple-darwin/guard-local" x86_64-apple-darwin x86_64 false 1.2.3 2>&1)
+code=$?
+set -e
+assert_equal "an arm64 binary under a path naming x86_64: exit 1" 1 "$code"
 
 # x86_64-apple-darwin builds on an arm64 runner, which doesn't run it.
 run_check "$static_x86" x86_64-unknown-linux-musl x86-64 false 1.2.4
