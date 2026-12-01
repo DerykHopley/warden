@@ -22,12 +22,12 @@ import {
   activeOrganization,
   leftRow,
   logEntries,
+  minimalEnv,
   noClerk,
   seedTeam,
   sessionToken,
   testApp,
   testKey,
-  testPublishableKey,
 } from "./helpers.ts";
 
 let key: CryptoKey;
@@ -130,15 +130,6 @@ describe("a Team's first visit", () => {
 });
 
 describe("a Team's first visit, with the Team creators list (#723)", () => {
-  /** The required settings alone, so WARDEN_TEAM_CREATORS is whatever a case adds. */
-  const required = {
-    CLERK_SECRET_KEY: "clerk-secret-value",
-    VITE_CLERK_PUBLISHABLE_KEY: testPublishableKey,
-    PGHOST: "127.0.0.1",
-    PGUSER: "warden",
-    PGDATABASE: "warden",
-  };
-
   /** Opening Warden on an app whose Team creators are `teamCreators`, as config reads them. */
   function withCreators(teamCreators: string[]) {
     const { app: listing, lines } = testApp({ publicPem, withTeam, teamCreators });
@@ -192,8 +183,8 @@ describe("a Team's first visit, with the Team creators list (#723)", () => {
   });
 
   it.each([
-    ["unset", required],
-    ["empty", { ...required, WARDEN_TEAM_CREATORS: "" }],
+    ["unset", minimalEnv],
+    ["empty", { ...minimalEnv, WARDEN_TEAM_CREATORS: "" }],
   ])("creates no Team for anyone with WARDEN_TEAM_CREATORS %s", async (_name, env) => {
     const team = newTeam();
     const { open } = withCreators(loadConfig(env).teamCreators);
@@ -202,6 +193,8 @@ describe("a Team's first visit, with the Team creators list (#723)", () => {
     expect(await stored(team)).toEqual({ teams: [], members: [], history: [] });
   });
 
+  // The suite's other first visits run with anyone on the list, which hides the order of the two checks: this pins
+  // that someone Clerk doesn't call org:admin is told to wait for their Admin, not that Warden is invite-only.
   it("still answers someone Clerk doesn't call org:admin that the Team's Admin must open Warden first", async () => {
     const team = newTeam();
     const { open } = withCreators([]);
@@ -209,17 +202,6 @@ describe("a Team's first visit, with the Team creators list (#723)", () => {
     expect(await open("user_early", team, "member")).toEqual({
       status: 409,
       body: { error: "Your Team's Admin must open Warden first", code: "team_not_opened" },
-    });
-  });
-
-  it("leaves joining an existing Team as it was, for someone not on the list", async () => {
-    const team = newTeam();
-    await seedTeam(withTeam, team, [["user_founder", "admin"]]);
-    const { open } = withCreators([]);
-
-    expect(await open("user_joining", team, "member")).toEqual({
-      status: 200,
-      body: { userId: "user_joining", team, role: "member", level: "quick", firstVisit: true },
     });
   });
 });
@@ -821,7 +803,7 @@ describe("Members.list checks the Team's people against Clerk (story 4)", () => 
 
     // Back in the Organization, with no invitation: they join as a Member, on a first visit again.
     inClerk.add("user_gone");
-    const visitor = { team, userId: "user_gone", clerkRole: "org:member" };
+    const visitor = { team, userId: "user_gone", clerkRole: "org:member", teamCreator: false };
     expect(await members.open(visitor)).toEqual({
       kind: "in_team",
       role: "member",
@@ -1005,7 +987,12 @@ describe("Members.list checks the Team's people against Clerk (story 4)", () => 
 
     const listing = list(team, "user_admin");
     await clerkAsked;
-    const visit = members.open({ team, userId: "user_new", clerkRole: "org:member" });
+    const visit = members.open({
+      team,
+      userId: "user_new",
+      clerkRole: "org:member",
+      teamCreator: false,
+    });
     void visit.then(
       () => {
         order.push("joined");

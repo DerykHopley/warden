@@ -135,9 +135,9 @@ export type Visitor = {
   clerkRole: string | null;
   /**
    * Whether their Clerk user id is on the Team creators list (WARDEN_TEAM_CREATORS, #723): a Clerk org:admin creates
-   * a Team only when it is. Absent counts as not, so the list fails closed.
+   * a Team only when it is.
    */
-  teamCreator?: boolean;
+  teamCreator: boolean;
 };
 
 export type Opened =
@@ -586,7 +586,7 @@ export function createMembers({
             const team = await tx.selectFrom("teams").select("id").executeTakeFirst();
             if (team === undefined) {
               if (visitor.clerkRole !== CLERK_ADMIN) return { kind: "team_not_created" };
-              if (visitor.teamCreator !== true) {
+              if (!visitor.teamCreator) {
                 // Logged with their Clerk user id, so the owner can add it to the list.
                 logger.warn("refused to create a Team for someone not on the Team creators list", {
                   team: visitor.team,

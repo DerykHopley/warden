@@ -31,8 +31,8 @@ decided on 2026-12-01 that it stays that way (owner, word for word: "CI will rem
 won't wait until januarry").
 
 No default above rests on the repo being hidden. The one that leaned on it, invite-only sign-up, rests on the Clerk
-setting and the app's own checks named in its row, `WARDEN_TEAM_CREATORS` (failing closed) among them. Anyone can read the code, the issues, the PRs and the CI logs, so
-these never go into any of them:
+setting and the app's own checks named in its row, `WARDEN_TEAM_CREATORS` (failing closed) among them. Anyone can
+read the code, the issues, the PRs and the CI logs, so these never go into any of them:
 
 - **Secrets:** keys, tokens and passwords, and their values in a log or a test fixture. They live in the keyring and
   Secret Manager (the Secrets row); CI deploys through keyless Workload Identity and holds no secrets.

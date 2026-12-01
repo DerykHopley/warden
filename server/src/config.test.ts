@@ -1,6 +1,10 @@
 import { generateKeyPairSync } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { FRONTEND_API_HOST, testPublishableKey as publishableKey } from "../test/helpers.ts";
+import {
+  FRONTEND_API_HOST,
+  minimalEnv as env,
+  testPublishableKey as publishableKey,
+} from "../test/helpers.ts";
 import {
   ConfigError,
   DEFAULT_JUDGE_MODEL,
@@ -20,14 +24,6 @@ const ecKey = generateKeyPairSync("ec", {
   privateKeyEncoding: { type: "pkcs8", format: "pem" },
   publicKeyEncoding: { type: "spki", format: "pem" },
 }).privateKey;
-
-const env = {
-  CLERK_SECRET_KEY: "clerk-secret-value",
-  VITE_CLERK_PUBLISHABLE_KEY: publishableKey,
-  PGHOST: "127.0.0.1",
-  PGUSER: "warden",
-  PGDATABASE: "warden",
-};
 
 /** The write GitHub app's three settings, all set. */
 const githubWrite = {
