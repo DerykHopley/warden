@@ -40,7 +40,7 @@ test("an Admin clears a person's laptop link on People, and their Me asks for th
   await linkLois(baseURL!);
   await page.goto("/people");
   const lois = page.getByRole("row", { name: /Lois Haibt/ });
-  const clear = lois.getByRole("button", { name: "Clear the laptop link of Lois Haibt" });
+  const clear = lois.getByRole("button", { name: "Clear link for Lois Haibt" });
   await expect(lois.getByText(/^Laptop linked on /)).toBeVisible();
 
   // At each width, Clear link is a 44px target in Lois's row, and nothing scrolls sideways.
