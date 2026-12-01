@@ -4,7 +4,7 @@
 // submit, each answer its POST can get, and a Member's line. It renders ControlCard alone with spy props, Warden's
 // server faked. The reason's, the evidence's and the review lines' words, and the POST's mapping, are tested below the
 // card (vouch.test.ts): here the card shows them; selecting a Control on the Overview, in Overview.test.tsx.
-import { act, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ControlDetail, ControlReview, Role } from "@warden/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -669,6 +669,18 @@ describe("one review per submit", () => {
       expect(callsTo(REVIEWS)).toHaveLength(1);
     },
   );
+
+  it("a double click's second click, landing on Override once the confirm has answered, opens nothing: the Done line stays (#640)", async () => {
+    const { card, submit } = await openForm("Confirm", { review: confirmed });
+    await userEvent.click(submit());
+    expect(await card.findByRole("status")).toHaveTextContent("Confirmed.");
+    // Override now sits where the submit was; the double click's second click (detail 2) lands on it.
+    fireEvent.click(card.getByRole("button", { name: "Override" }), { detail: 2 });
+
+    expect(card.getByRole("status")).toHaveTextContent("Confirmed.");
+    expect(card.queryByRole("form")).toBeNull();
+    expect(callsTo(REVIEWS)).toHaveLength(1);
+  });
 
   it("pressing Enter twice in Confirm's form sends one POST, the submit keeping focus, aria-disabled and aria-busy while it runs", async () => {
     const late = deferred<Response>();

@@ -260,6 +260,14 @@ test("one review per submit: a double click on Confirm's submit for 1.3.4 stores
   page,
   signIn,
 }) => {
+  // A repeated run (`--repeat-each`) finds 1.3.4 confirmed, with no Confirm offered: an override offers it again.
+  if ((await firReviews("1.3.4"))[0]?.outcome === "confirmed") {
+    await sendAsAdmin(FIR, "POST", `${ISA_PATH}/controls/1.3.4/reviews`, {
+      outcome: "override",
+      verdict: "not_applicable",
+      reason: "Put back for a repeated run.",
+    });
+  }
   const before = (await firReviews("1.3.4")).length;
   await signIn(FRANCES, FIR);
   await openCard(page, 1600, "1.3.4");
