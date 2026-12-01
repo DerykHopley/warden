@@ -305,8 +305,6 @@ describe("the card's Session section", () => {
 
   it("isn't asked for on a Finding that isn't an Agent session's: its card reads only what its own sections ask", async () => {
     serve({
-      me: () =>
-        json(200, { userId: ME, team: TEAM, role: "lead", level: "quick", firstVisit: false }),
       fixPr: () => json(200, { fixable: false, fix_pr: null }),
       sessionRecord: () => json(200, {}),
     });

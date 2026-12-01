@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DetailCard } from "../src/DetailCard.tsx";
 import { earliestUntil } from "../src/decisions.ts";
 import {
+  authorizations,
   callsTo,
   deferred,
   fetchMock,
@@ -427,29 +428,16 @@ describe("the Patch section's refusals", () => {
   it("right after a Team switch, a token for the Team just left asks no assessment: the section shows the Finding's Team's answer, not its 404", async () => {
     let tokens = 0;
     const getTokens = async () => `token-${++tokens}` as string | null;
-    const teamOf = (init: RequestInit | undefined) =>
-      new Headers(init?.headers).get("Authorization") === "Bearer token-1"
-        ? "org_left"
-        : PATCH.team;
+    const teamOf = (authorization: string | null | undefined) =>
+      authorization === "Bearer token-1" ? "org_left" : PATCH.team;
     const { card } = show(
       PATCH,
       {
-        me: () => {
-          const [, init] = callsTo("/api/me").at(-1)!;
-          return json(200, {
-            userId: "user_me",
-            team: teamOf(init),
-            role: "member",
-            level: "quick",
-            firstVisit: false,
-          });
-        },
-        assessment: () => {
-          const [, init] = callsTo(ASSESSMENT_PATH).at(-1)!;
-          return teamOf(init) === PATCH.team
+        me: () => meIn(teamOf(authorizations("/api/me").at(-1)), "member")(),
+        assessment: () =>
+          teamOf(authorizations(ASSESSMENT_PATH).at(-1)) === PATCH.team
             ? json(200, assessment())
-            : json(404, { error: "No such Patch Finding" });
-        },
+            : json(404, { error: "No such Patch Finding" }),
       },
       null,
       getTokens,

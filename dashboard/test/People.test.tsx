@@ -379,8 +379,7 @@ describe("PeoplePage", () => {
     // The page rendered in org_a; then the Team switches, and Clerk's token now names org_left.
     let team = "org_a";
     const { select } = await openGracePicker({
-      me: () =>
-        json(200, { userId: "user_1", team, role: "admin", level: "quick", firstVisit: false }),
+      me: () => meIn(team)(),
       changeRole: () => json(200, { userId: "user_2", role: "lead", joinedAt }),
     });
     team = "org_left";
@@ -1676,14 +1675,7 @@ describe("People in the app", () => {
   it("an Admin who makes themselves Lead sees Lead in the header and loses the pickers", async () => {
     let myRole: Role = "admin";
     start("admin", {
-      me: () =>
-        json(200, {
-          userId: "user_1",
-          team: "org_a",
-          role: myRole,
-          level: "quick",
-          firstVisit: false,
-        }),
+      me: () => meIn("org_a", myRole)(),
       changeRole: (_userId, body) => {
         myRole = (body as { role: Role }).role;
         return json(200, { userId: "user_1", role: myRole, joinedAt });

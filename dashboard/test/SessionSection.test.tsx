@@ -17,6 +17,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { dayAndTimeWords } from "../src/date-words.ts";
 import { SessionSection } from "../src/SessionSection.tsx";
 import {
+  authorizations,
   callsTo,
   deferred,
   fetchMock,
@@ -295,21 +296,18 @@ describe("the Session section's record", () => {
       evidence(),
       {
         // The first token is for the Team just left; the next is the Finding's.
-        me: () => {
-          const [, init] = callsTo("/api/me").at(-1)!;
-          const token = new Headers(init?.headers).get("Authorization");
-          return meIn(token === "Bearer token-1" ? "org_left" : TEAM, "member")();
-        },
+        me: () =>
+          meIn(
+            authorizations("/api/me").at(-1) === "Bearer token-1" ? "org_left" : TEAM,
+            "member",
+          )(),
       },
       getTokens,
     );
     await rows(section);
 
-    const meCalls = callsTo("/api/me");
-    expect(meCalls).toHaveLength(2);
-    const asked = callsTo(SESSION_PATH);
-    expect(asked).toHaveLength(1);
-    expect(new Headers(asked[0]![1]?.headers).get("Authorization")).toBe("Bearer token-2");
+    expect(callsTo("/api/me")).toHaveLength(2);
+    expect(authorizations(SESSION_PATH)).toEqual(["Bearer token-2"]);
     // Asked after /api/me named the Finding's Team, never before.
     const order = fetchMock.mock.calls.map(([input]) => String(input));
     expect(order.indexOf(SESSION_PATH)).toBeGreaterThan(order.lastIndexOf("/api/me"));

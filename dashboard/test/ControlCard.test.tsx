@@ -14,7 +14,16 @@ import { dayAndTimeWords } from "../src/date-words.ts";
 import type { ClerkUser } from "../src/person-name.ts";
 import { judgeRunLine, ruleEvidenceWords, verdictReasonLine } from "../src/vouch.ts";
 import { auditRow, controlDetail, ISA } from "./audit-fixture.ts";
-import { callsTo, deferred, fetchMock, json, meIn, serve, type Routes } from "./fake-api.ts";
+import {
+  authorizations,
+  callsTo,
+  deferred,
+  fetchMock,
+  json,
+  meIn,
+  serve,
+  type Routes,
+} from "./fake-api.ts";
 import { PRODUCT_ID, SHOP_WEB, TEAM } from "./findings-fixture.ts";
 
 beforeEach(() => {
@@ -344,23 +353,14 @@ describe("the read", () => {
   it("right after a Team switch, a token for the Team just left reads nothing: the card waits for the Team's own token", async () => {
     let tokens = 0;
     const getTokens = async () => `token-${++tokens}` as string | null;
-    const teamOf = (init: RequestInit | undefined) =>
-      new Headers(init?.headers).get("Authorization") === "Bearer token-1" ? "org_left" : TEAM;
+    const teamOf = (authorization: string | null | undefined) =>
+      authorization === "Bearer token-1" ? "org_left" : TEAM;
     serve({
-      me: () => {
-        const [, init] = callsTo("/api/me").at(-1)!;
-        return json(200, {
-          userId: "user_ada",
-          team: teamOf(init),
-          role: "member",
-          level: "quick",
-          firstVisit: false,
-        });
-      },
-      control: () => {
-        const [, init] = callsTo(PATH).at(-1)!;
-        return teamOf(init) === TEAM ? answer() : json(404, { error: "No such Control" });
-      },
+      me: () => meIn(teamOf(authorizations("/api/me").at(-1)), "member")(),
+      control: () =>
+        teamOf(authorizations(PATH).at(-1)) === TEAM
+          ? answer()
+          : json(404, { error: "No such Control" }),
     });
     render(
       <ControlCard
@@ -383,7 +383,7 @@ describe("the read", () => {
     );
     expect(await section("Verdict")).toBeTruthy();
     expect(screen.queryByText("No such Control")).toBeNull();
-    expect(callsTo(PATH).map(([, init]) => teamOf(init))).toEqual([TEAM]);
+    expect(authorizations(PATH).map(teamOf)).toEqual([TEAM]);
   });
 });
 
@@ -544,11 +544,10 @@ describe("the review form (story 4)", () => {
 
       await vi.waitFor(() => expect(callsTo(REVIEWS)).toHaveLength(1));
       expect(sentBodies()).toEqual([body]);
-      const [, meInit] = callsTo("/api/me").at(-1)!;
       const [[, init] = []] = callsTo(REVIEWS);
       expect(init?.method).toBe("POST");
-      expect(new Headers(meInit?.headers).get("Authorization")).toBe("Bearer token-1");
-      expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer token-1");
+      expect(authorizations("/api/me").at(-1)).toBe("Bearer token-1");
+      expect(authorizations(REVIEWS)).toEqual(["Bearer token-1"]);
     },
   );
 
@@ -782,8 +781,7 @@ describe("a review's refusals keep the form open with what was typed", () => {
     let team = TEAM;
     const review = vi.fn(confirmed);
     const { form, submit } = await openForm("Confirm", {
-      me: () =>
-        json(200, { userId: "user_ada", team, role: "lead", level: "quick", firstVisit: false }),
+      me: () => meIn(team, "lead")(),
       review,
     });
     team = "org_left";

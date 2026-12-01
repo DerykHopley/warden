@@ -1,4 +1,5 @@
 // Fakes Warden's server for the dashboard's tests: each route answers what the test gives it.
+import type { Role } from "@warden/contracts";
 import { onTestFinished, vi } from "vitest";
 
 export const json = (status: number, body: unknown, headers: Record<string, string> = {}) =>
@@ -246,7 +247,7 @@ export function serve(routes: Routes) {
  * write or a Team-less read (`confirmTeam`) reads only the Team.
  */
 export const meIn =
-  (team: string, role = "admin") =>
+  (team: string, role: Role = "admin") =>
   () =>
     json(200, { userId: "user_1", team, role, level: "quick", firstVisit: false });
 
