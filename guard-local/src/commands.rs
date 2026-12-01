@@ -222,41 +222,42 @@ pub fn uninstall(
     }
 
     let stopped = state.and_then(|_| manager.deactivate(paths));
-    // Before the config goes, while it still names the Warden whose token to delete. Best effort: a keyring that
-    // doesn't answer doesn't keep the rest from going.
-    let token_left = match config::load(paths) {
-        Ok(Some(config)) => keyring.delete(&config.warden_url).err().map(|why| {
-            format!(
-                "The Device token may still be in the OS keyring ({why}): to remove it, {}.",
-                delete_by_hand(&config.warden_url)
-            )
-        }),
-        // Linked, but which Warden's entry holds the token can't be read: say so rather than nothing.
-        unreadable if paths.device_file().exists() => {
-            let why = match unreadable {
-                Err(error) => error.to_string(),
-                _ => format!("there's no config at {}", paths.config_file().display()),
-            };
-            Some(format!(
-                "Guard Local couldn't read which Warden this laptop is linked to ({why}), so the Device token may \
-                 still be in the OS keyring: to remove it, {}.",
-                delete_any_by_hand()
-            ))
+    // Before the config goes, while it still names the Warden whose token to delete. Only a linked laptop (one with
+    // a device.json) has a token, so a laptop that never logged in leaves the keyring alone. Best effort: a keyring
+    // that doesn't answer doesn't keep the rest from going.
+    let token_left = if !paths.device_file().exists() {
+        None
+    } else {
+        match config::load(paths) {
+            Ok(Some(config)) => keyring.delete(&config.warden_url).err().map(|why| {
+                format!(
+                    "The Device token may still be in the OS keyring ({why}): to remove it, {}.",
+                    delete_by_hand(&config.warden_url)
+                )
+            }),
+            // Linked, but which Warden's entry holds the token can't be read: say so rather than nothing.
+            unreadable => {
+                let why = match unreadable {
+                    Err(error) => error.to_string(),
+                    _ => format!("there's no config at {}", paths.config_file().display()),
+                };
+                Some(format!(
+                    "Guard Local couldn't read which Warden this laptop is linked to ({why}), so the Device token \
+                     may still be in the OS keyring: to remove it, {}.",
+                    delete_any_by_hand()
+                ))
+            }
         }
-        _ => None,
     };
     // Each failure below still says where the token may be: the person won't see the line further down.
-    let with_token_left = |failure: Failure| match &token_left {
-        Some(line) => Failure::new(format!("{}. {line}", failure.message)),
-        None => failure,
-    };
-    remove_file(&unit).map_err(with_token_left)?;
+    let say_token_left = |failure: Failure| with_token_left(failure, token_left.as_deref());
+    remove_file(&unit).map_err(say_token_left)?;
     let forgotten = stopped.and_then(|()| manager.forget(paths));
-    remove_dir(&paths.config_dir()).map_err(with_token_left)?;
-    remove_dir(&paths.state_dir()).map_err(with_token_left)?;
+    remove_dir(&paths.config_dir()).map_err(say_token_left)?;
+    remove_dir(&paths.state_dir()).map_err(say_token_left)?;
 
     if let Err(error) = forgotten {
-        return Err(with_token_left(Failure::new(format!(
+        return Err(say_token_left(Failure::new(format!(
             "removed Guard Local's unit, config and state, but couldn't stop the service: {error}"
         ))));
     }
@@ -269,6 +270,18 @@ pub fn uninstall(
         let _ = writeln!(out, "{line}");
     }
     Ok(())
+}
+
+/// `failure`, followed by the line saying the Device token may be left, when there is one: one full stop between
+/// them, whether or not the failure's message ends in one.
+fn with_token_left(failure: Failure, token_left: Option<&str>) -> Failure {
+    match token_left {
+        Some(line) => Failure {
+            message: format!("{}. {line}", failure.message.trim_end_matches('.')),
+            ..failure
+        },
+        None => failure,
+    }
 }
 
 fn remove_file(path: &Path) -> Result<(), Failure> {
@@ -474,6 +487,43 @@ mod tests {
             out.contains(&format!("secret-tool clear service {KEYRING_SERVICE}")),
             "{out}"
         );
+    }
+
+    #[test]
+    fn uninstall_on_a_laptop_never_linked_leaves_the_keyring_alone_and_says_nothing_of_a_token() {
+        let sandbox = sandbox();
+        let manager = FakeManager::new();
+        install_with(&sandbox, &manager, "https://warden.test", false)
+            .0
+            .unwrap();
+        let keyring = FakeKeyring::not_answering("no Secret Service on the session bus");
+        let mut out = Vec::new();
+
+        uninstall(&sandbox.paths, &manager, &keyring, &mut out).unwrap();
+
+        let out = String::from_utf8(out).unwrap();
+        assert!(keyring.calls().is_empty(), "{:?}", keyring.calls());
+        assert!(!out.contains("Device token may still be"), "{out}");
+        assert!(!sandbox.paths.config_dir().exists());
+        assert!(!sandbox.paths.state_dir().exists());
+    }
+
+    #[test]
+    fn a_failure_and_the_token_line_join_with_one_full_stop() {
+        let line = "The Device token may still be in the OS keyring.";
+        for message in [
+            "couldn't stop it: run it again.",
+            "couldn't stop it: run it again",
+        ] {
+            let joined = with_token_left(Failure::new(message), Some(line)).message;
+            assert_eq!(
+                joined,
+                format!("couldn't stop it: run it again. {line}"),
+                "from {message:?}"
+            );
+        }
+        let alone = with_token_left(Failure::new("couldn't stop it."), None).message;
+        assert_eq!(alone, "couldn't stop it.");
     }
 
     #[test]
