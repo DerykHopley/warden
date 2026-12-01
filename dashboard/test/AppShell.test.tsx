@@ -311,7 +311,44 @@ describe("AppShell", () => {
     expect(clerk.switcherProps.at(-1)).toMatchObject({ hidePersonal: true });
   });
 
-  it("with no active Organization, asks the person to create or choose a Team, and shows no Role", async () => {
+  it("names the signed-in person by their name in Clerk, not their email (#633)", async () => {
+    clerk.auth.orgId = "org_a";
+    clerk.user = {
+      id: "user_1",
+      firstName: "Ada",
+      lastName: "Lovelace",
+      primaryEmailAddress: { emailAddress: "ada@example.com" },
+    };
+    serve({ me: () => me("org_a", "admin"), members: () => json(200, { members: [] }) });
+    render(<App />);
+
+    expect(await header().findByText("Admin")).toBeInTheDocument();
+    expect(header().getByText("Ada Lovelace")).toBeInTheDocument();
+    expect(header().queryByText("ada@example.com")).not.toBeInTheDocument();
+  });
+
+  it("names the signed-in person by their email when Clerk has no name for them (#633)", async () => {
+    clerk.auth.orgId = "org_a";
+    clerk.user = {
+      id: "user_1",
+      firstName: null,
+      lastName: null,
+      primaryEmailAddress: { emailAddress: "ada@example.com" },
+    };
+    serve({ me: () => me("org_a", "admin"), members: () => json(200, { members: [] }) });
+    render(<App />);
+
+    expect(await header().findByText("Admin")).toBeInTheDocument();
+    expect(header().getByText("ada@example.com")).toBeInTheDocument();
+  });
+
+  it("with no active Organization, asks the person to create or choose a Team, shows no Role, and still names them beside Sign out (#633)", async () => {
+    clerk.user = {
+      id: "user_1",
+      firstName: "Ada",
+      lastName: null,
+      primaryEmailAddress: null,
+    };
     serve({ me: () => me(null, null) });
     render(<App />);
 
@@ -323,6 +360,8 @@ describe("AppShell", () => {
       expect(screen.queryByText(word)).not.toBeInTheDocument();
     }
     expect(callsTo("/api/team/members")).toHaveLength(0);
+    expect(header().getByText("Ada")).toBeInTheDocument();
+    expect(header().getByRole("button", { name: "Sign out" })).toBeInTheDocument();
   });
 
   it("on an Organization switch, asks again for the person's Role and the Team's people", async () => {

@@ -19,8 +19,32 @@ concurrency:
 permissions:
   contents: read
 
+# One job per group of checks, all in parallel, none waiting on another, each with its own 10-minute limit (#665): in
+# one job they ran past it. Each job shows as its own check on a PR, and the merge gate waits for every one. A new
+# check (a language, a suite) is a new job here, set up the way the jobs below are.
 jobs:
-  fast-lane:
+  static:
+    name: eslint, prettier, tsc
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Install
+        run: pnpm install --frozen-lockfile
+      - name: eslint
+        run: pnpm lint
+      - name: prettier --check
+        run: pnpm format:check
+      - name: tsc --noEmit
+        run: pnpm typecheck
+
+  server-tests:
+    name: Server tests (Postgres 17 with pgvector)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     services:
@@ -51,14 +75,6 @@ jobs:
           cache: pnpm
       - name: Install
         run: pnpm install --frozen-lockfile
-      - name: eslint
-        run: pnpm lint
-      - name: prettier --check
-        run: pnpm format:check
-      - name: tsc --noEmit
-        run: pnpm typecheck
-      - name: vitest (contracts)
-        run: pnpm --filter @warden/contracts test
       - name: Turn off fsync on the test Postgres
         # Every create and drop database forces a checkpoint; with fsync on, one took over 4 s and the tests that make
         # databases queued behind it. This Postgres only lives for the job, so durability buys nothing. A service
@@ -75,19 +91,90 @@ jobs:
           exit 1
       - name: vitest (server, against Postgres 17 with pgvector)
         run: pnpm --filter @warden/server test
+
+  unit-tests:
+    name: Contracts and dashboard tests, design lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Install
+        run: pnpm install --frozen-lockfile
+      - name: vitest (contracts)
+        run: pnpm --filter @warden/contracts test
       - name: vitest (dashboard)
         run: pnpm --filter @warden/dashboard test
+      - name: Design lint
+        run: pnpm design-lint
+
+  script-tests:
+    name: Script tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      # gcp-setup.sh checks the server's dependencies are installed, and its test runs it.
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Install
+        run: pnpm install --frozen-lockfile
+      - name: Script tests (scripts/test/*.test.sh)
+        # Each stops at its first failed assertion; the step stops at the first test that fails.
+        run: for test in scripts/test/*.test.sh; do echo "== $test"; bash "$test"; done
+
+  browser-tests:
+    name: Browser tests (Chromium)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_USER: warden
+          POSTGRES_DB: warden
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U warden"
+          --health-interval 2s
+          --health-timeout 2s
+          --health-retries 15
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: "5432"
+      PGUSER: warden
+      PGDATABASE: warden
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Install
+        run: pnpm install --frozen-lockfile
       - name: Playwright's Chromium
         run: pnpm --filter @warden/e2e exec playwright install --with-deps chromium
       - name: Browser tests (Playwright, Chromium only)
         # The real server on a throwaway database of the job's Postgres, serving the dashboard built in Vite's e2e mode,
         # where a stand-in replaces Clerk: no Clerk keys or network. The full lane adds the other browsers.
         run: pnpm e2e
-      - name: Design lint
-        run: pnpm design-lint
-      - name: Script tests (scripts/test/*.test.sh)
-        # Each stops at its first failed assertion; the step stops at the first test that fails.
-        run: for test in scripts/test/*.test.sh; do echo "== $test"; bash "$test"; done
+
+  image:
+    name: Image build (not pushed)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
       - name: Image build (not pushed)
         # A stand-in publishable key: the build needs one, and a real key isn't a CI secret worth keeping.
         run: >-

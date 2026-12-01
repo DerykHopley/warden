@@ -1,7 +1,7 @@
 // How the dashboard names a person, on People and as who asked for a Proposal: their name in Clerk's memberships,
 // else their email, else their user id.
 import { describe, expect, it } from "vitest";
-import { personName } from "../src/person-name.ts";
+import { personName, signedInPersonName } from "../src/person-name.ts";
 
 const clerkUser = (firstName: string | null, lastName: string | null) => ({
   firstName,
@@ -23,5 +23,24 @@ describe("personName", () => {
 
   it("is their user id when Clerk's memberships don't have them", () => {
     expect(personName("user_1", undefined)).toBe("user_1");
+  });
+});
+
+describe("signedInPersonName", () => {
+  // Their name, else their email, shows in the header: AppShell's tests prove those.
+  it("is their user id when Clerk has neither a name nor an email for them", () => {
+    expect(
+      signedInPersonName({
+        id: "user_1",
+        firstName: null,
+        lastName: null,
+        primaryEmailAddress: null,
+      }),
+    ).toBe("user_1");
+  });
+
+  it("is nothing while Clerk has no signed-in user", () => {
+    expect(signedInPersonName(null)).toBeNull();
+    expect(signedInPersonName(undefined)).toBeNull();
   });
 });
