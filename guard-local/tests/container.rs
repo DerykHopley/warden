@@ -585,17 +585,48 @@ fn placed() -> PathBuf {
     Path::new(ROOT).join(".local/bin/guard-local")
 }
 
-/// Starts each install-script test from nothing installed, and no binary placed.
+/// Nothing installed, and nothing the script places left in the sandbox root's bin folder. Every install-script test
+/// on the sandbox root calls it first and last, so each starts from nothing and leaves nothing, whatever it ran.
 fn reset_script() {
     reset();
-    match std::fs::remove_file(placed()) {
-        Err(error) if error.kind() != std::io::ErrorKind::NotFound => panic!("{error}"),
-        _ => {}
+    let bin_dir = placed().parent().unwrap().to_path_buf();
+    for entry in std::fs::read_dir(bin_dir).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        if name == "guard-local" || name.starts_with(".guard-local.new") {
+            std::fs::remove_file(&path).unwrap();
+        }
     }
 }
 
 fn is_empty(dir: &Path) -> bool {
     std::fs::read_dir(dir).unwrap().next().is_none()
+}
+
+/// The names in `dir` with `guard-local` in them, sorted.
+fn guard_local_names(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|name| name.contains("guard-local"))
+        .collect();
+    names.sort();
+    names
+}
+
+/// Runs the rendered script against a stub serving `serve`, with `TMPDIR` at a new empty folder, returned so a test
+/// can check the script's temporary folder is gone.
+fn run_install(
+    serve: Serve,
+    setup: impl FnOnce(&mut Command),
+) -> (Output, tempfile::TempDir, StubWarden) {
+    let stub = StubWarden::start(serve);
+    let tmp = tempfile::Builder::new().tempdir_in("/var/tmp").unwrap();
+    let out = run_script(&rendered(&stub.url), &[], |command| {
+        command.env("TMPDIR", tmp.path());
+        setup(command);
+    });
+    (out, tmp, stub)
 }
 
 /// A folder of stub tools, each a `#!/bin/sh` script, to put first on the script's `PATH`.
@@ -613,6 +644,19 @@ fn path_with(first: &Path) -> String {
     format!("{}:{}", first.display(), std::env::var("PATH").unwrap())
 }
 
+/// A folder of links to every tool in /usr/bin (where Debian keeps them all, /bin being a link to it) but `tool`, to
+/// be the script's whole `PATH`.
+fn every_tool_but(tool: &str) -> tempfile::TempDir {
+    let tools = tempfile::Builder::new().tempdir_in("/var/tmp").unwrap();
+    for entry in std::fs::read_dir("/usr/bin").unwrap() {
+        let entry = entry.unwrap();
+        if entry.file_name() != tool {
+            std::os::unix::fs::symlink(entry.path(), tools.path().join(entry.file_name())).unwrap();
+        }
+    }
+    tools
+}
+
 /// A `uname` that reports `os` and `arch`, as on another machine.
 fn uname(os: &str, arch: &str) -> (&'static str, String) {
     (
@@ -627,12 +671,7 @@ fn uname(os: &str, arch: &str) -> (&'static str, String) {
 #[ignore = "container-only: guard-local/scripts/container-test.sh"]
 fn the_install_script_places_the_binary_and_its_running_service_runs_that_binary() {
     reset_script();
-    let stub = StubWarden::start(Serve::Release);
-    let tmp = tempfile::Builder::new().tempdir_in("/var/tmp").unwrap();
-
-    let out = run_script(&rendered(&stub.url), &[], |command| {
-        command.env("TMPDIR", tmp.path());
-    });
+    let (out, tmp, stub) = run_install(Serve::Release, |_| {});
     let said = said(&out);
     assert!(out.status.success(), "{}: {said}", out.status);
 
@@ -665,12 +704,8 @@ fn the_install_script_places_the_binary_and_its_running_service_runs_that_binary
 fn stops_before_installing(serve: Serve, expected: &[&str]) {
     reset_script();
     let before = listing(Path::new(ROOT));
-    let stub = StubWarden::start(serve);
-    let tmp = tempfile::Builder::new().tempdir_in("/var/tmp").unwrap();
 
-    let out = run_script(&rendered(&stub.url), &[], |command| {
-        command.env("TMPDIR", tmp.path());
-    });
+    let (out, tmp, _stub) = run_install(serve, |_| {});
     let said = said(&out);
     assert_eq!(out.status.code(), Some(1), "{said}");
     for words in expected {
@@ -678,6 +713,7 @@ fn stops_before_installing(serve: Serve, expected: &[&str]) {
     }
     assert_eq!(listing(Path::new(ROOT)), before, "{said}");
     assert!(is_empty(tmp.path()), "the temporary folder is left");
+    reset_script();
 }
 
 #[test]
@@ -701,29 +737,54 @@ fn a_download_answered_with_502_stops_the_install_script_naming_the_download() {
     stops_before_installing(Serve::BadGateway, &["download", &release_path(LINUX_ASSET)]);
 }
 
-/// Runs `script` with `args` and `setup`, and checks it exits `code` with `expected` in what it says, before asking
-/// the stub for anything or writing into the root.
+/// Which script a test runs.
+enum Script {
+    /// The template rendered with the stub's URL.
+    Rendered,
+    /// The template rendered with this Warden URL instead of the stub's.
+    RenderedWith(&'static str),
+    /// The template as the repo holds it, unrendered.
+    Template,
+}
+
+impl Script {
+    fn text(&self, stub: &StubWarden) -> String {
+        match self {
+            Script::Rendered => rendered(&stub.url),
+            Script::RenderedWith(url) => rendered(url),
+            Script::Template => {
+                std::fs::read_to_string(Path::new(STAGE).join("install.sh")).unwrap()
+            }
+        }
+    }
+}
+
+/// How a refused run ends: its exit code, and words in what it says.
+struct Refusal<'a> {
+    code: i32,
+    saying: &'a str,
+}
+
+/// Runs `script` with `args` and `setup`, and checks it ends as `refusal` says before asking the stub for anything or
+/// writing into the root.
 fn refused_before_downloading(
-    script: impl FnOnce(&StubWarden) -> String,
+    script: Script,
     args: &[&str],
     setup: impl FnOnce(&mut Command),
-    code: i32,
-    expected: &str,
+    refusal: Refusal,
 ) {
     reset_script();
     let before = listing(Path::new(ROOT));
     let stub = StubWarden::start(Serve::Release);
 
-    let out = run_script(&script(&stub), args, setup);
+    let out = run_script(&script.text(&stub), args, setup);
     let said = said(&out);
+    let Refusal { code, saying } = refusal;
     assert_eq!(out.status.code(), Some(code), "{said}");
-    assert!(said.contains(expected), "{expected:?} not in: {said}");
+    assert!(said.contains(saying), "{saying:?} not in: {said}");
     assert_eq!(stub.asked(), Vec::<String>::new());
     assert_eq!(listing(Path::new(ROOT)), before);
-}
-
-fn rendered_for(stub: &StubWarden) -> String {
-    rendered(&stub.url)
+    reset_script();
 }
 
 #[test]
@@ -751,35 +812,49 @@ fn an_unsupported_arch_stops_the_install_script_naming_it() {
     let (name, body) = uname("Linux", "riscv64");
     let tools = stub_tools(&[(name, &body)]);
     refused_before_downloading(
-        rendered_for,
+        Script::Rendered,
         &[],
         |command| {
             command.env("PATH", path_with(tools.path()));
         },
-        1,
-        "Linux riscv64",
+        Refusal {
+            code: 1,
+            saying: "Linux riscv64",
+        },
     );
 }
 
 #[test]
 #[ignore = "container-only: guard-local/scripts/container-test.sh"]
 fn sha256sum_missing_from_the_path_stops_the_install_script_naming_it() {
-    // Every tool in /usr/bin (where Debian keeps them all, /bin being a link to it), but sha256sum.
-    let tools = tempfile::Builder::new().tempdir_in("/var/tmp").unwrap();
-    for entry in std::fs::read_dir("/usr/bin").unwrap() {
-        let entry = entry.unwrap();
-        if entry.file_name() != "sha256sum" {
-            std::os::unix::fs::symlink(entry.path(), tools.path().join(entry.file_name())).unwrap();
-        }
-    }
+    let tools = every_tool_but("sha256sum");
     refused_before_downloading(
-        rendered_for,
+        Script::Rendered,
         &[],
         |command| {
             command.env("PATH", tools.path());
         },
-        1,
-        "sha256sum",
+        Refusal {
+            code: 1,
+            saying: "sha256sum",
+        },
+    );
+}
+
+#[test]
+#[ignore = "container-only: guard-local/scripts/container-test.sh"]
+fn systemctl_missing_from_the_path_stops_the_install_script_saying_it_needs_systemd() {
+    let tools = every_tool_but("systemctl");
+    refused_before_downloading(
+        Script::Rendered,
+        &[],
+        |command| {
+            command.env("PATH", tools.path());
+        },
+        Refusal {
+            code: 1,
+            saying: "needs systemd",
+        },
     );
 }
 
@@ -788,34 +863,108 @@ fn sha256sum_missing_from_the_path_stops_the_install_script_naming_it() {
 fn systemctl_user_not_answering_stops_the_install_script() {
     // Without either, `systemctl --user` has no way to reach the user manager, as in a shell with no session.
     refused_before_downloading(
-        rendered_for,
+        Script::Rendered,
         &[],
         |command| {
             command
                 .env_remove("XDG_RUNTIME_DIR")
                 .env_remove("DBUS_SESSION_BUS_ADDRESS");
         },
-        1,
-        "systemctl --user",
+        Refusal {
+            code: 1,
+            saying: "systemctl --user",
+        },
     );
+}
+
+#[test]
+#[ignore = "container-only: guard-local/scripts/container-test.sh"]
+fn on_macos_without_a_login_session_the_install_script_stops_before_downloading() {
+    // `launchctl print gui/<uid>` fails, as over SSH with no one logged in at the Mac.
+    let (name, body) = uname("Darwin", "arm64");
+    let tools = stub_tools(&[
+        (name, &body),
+        ("shasum", "exit 0"),
+        ("launchctl", "echo 'Could not find domain' >&2\nexit 113"),
+    ]);
+    refused_before_downloading(
+        Script::Rendered,
+        &[],
+        |command| {
+            command.env("PATH", path_with(tools.path()));
+        },
+        Refusal {
+            code: 1,
+            saying: "launchctl print gui/",
+        },
+    );
+}
+
+#[test]
+#[ignore = "container-only: guard-local/scripts/container-test.sh"]
+fn a_plain_http_warden_url_other_than_this_machine_stops_the_install_script() {
+    refused_before_downloading(
+        Script::RenderedWith("http://warden.test"),
+        &[],
+        |_| {},
+        Refusal {
+            code: 1,
+            saying: "only over https",
+        },
+    );
+}
+
+#[test]
+#[ignore = "container-only: guard-local/scripts/container-test.sh"]
+fn an_https_warden_url_downloads_over_https_only_redirects_included() {
+    reset_script();
+    let before = listing(Path::new(ROOT));
+    let record = tempfile::Builder::new().tempdir_in("/var/tmp").unwrap();
+    let args = record.path().join("args");
+    // It records how it was called, then fails the way `curl -f` does on an error answer.
+    let curl = format!("echo \"$*\" >> {}\nexit 22", args.display());
+    let tools = stub_tools(&[("curl", &curl)]);
+
+    let out = run_script(&rendered("https://warden.test"), &[], |command| {
+        command.env("PATH", path_with(tools.path()));
+    });
+    let said = said(&out);
+    assert_eq!(out.status.code(), Some(1), "{said}");
+    let called = std::fs::read_to_string(&args).unwrap();
+    assert!(
+        called.starts_with("-fsSL --proto =https --proto-redir =https -o "),
+        "{called}"
+    );
+    assert_eq!(listing(Path::new(ROOT)), before);
+    reset_script();
 }
 
 #[test]
 #[ignore = "container-only: guard-local/scripts/container-test.sh"]
 fn the_template_run_unrendered_stops_saying_to_install_from_a_warden() {
     refused_before_downloading(
-        |_| std::fs::read_to_string(Path::new(STAGE).join("install.sh")).unwrap(),
+        Script::Template,
         &[],
         |_| {},
-        1,
-        "/api/guard-local/install.sh | sh",
+        Refusal {
+            code: 1,
+            saying: "/api/guard-local/install.sh | sh",
+        },
     );
 }
 
 #[test]
 #[ignore = "container-only: guard-local/scripts/container-test.sh"]
 fn an_unknown_argument_prints_the_usage_and_exits_2() {
-    refused_before_downloading(rendered_for, &["--bogus"], |_| {}, 2, "usage:");
+    refused_before_downloading(
+        Script::Rendered,
+        &["--bogus"],
+        |_| {},
+        Refusal {
+            code: 2,
+            saying: "usage:",
+        },
+    );
 }
 
 #[test]
@@ -840,6 +989,100 @@ fn uninstall_after_the_install_script_leaves_the_root_as_before_and_then_has_not
     assert_eq!(again.status.code(), Some(0), "{said}");
     assert!(said.contains("nothing to remove"), "{said}");
     assert_eq!(listing(Path::new(ROOT)), before);
+    reset_script();
+}
+
+#[test]
+#[ignore = "container-only: guard-local/scripts/container-test.sh"]
+fn uninstall_with_the_binary_gone_names_what_is_left_and_how_to_remove_it() {
+    reset_script();
+    let (install, _tmp, stub) = run_install(Serve::Release, |_| {});
+    assert!(install.status.success(), "{}", said(&install));
+    std::fs::remove_file(placed()).unwrap();
+    let left = listing(Path::new(ROOT));
+
+    let out = run_script(&rendered(&stub.url), &["--uninstall"], |_| {});
+    let said = said(&out);
+    assert_eq!(out.status.code(), Some(1), "{said}");
+    assert!(!said.contains("nothing to remove"), "{said}");
+    for path in [
+        paths().systemd_unit(),
+        paths().config_dir(),
+        paths().state_dir(),
+    ] {
+        assert!(
+            said.contains(&path.display().to_string()),
+            "{path:?} not in: {said}"
+        );
+    }
+    assert!(said.contains("install it again"), "{said}");
+    assert_eq!(listing(Path::new(ROOT)), left, "it removed some of it");
+    reset_script();
+}
+
+#[test]
+#[ignore = "container-only, as root: guard-local/scripts/container-test.sh"]
+fn as_root_uninstall_stops_before_removing_anything() {
+    require_container();
+    // SAFETY: geteuid has no preconditions.
+    assert_eq!(unsafe { libc::geteuid() }, 0, "run this one as root");
+    let root = tempfile::tempdir().unwrap();
+    let ran = root.path().join("ran");
+    let bin_dir = root.path().join(".local/bin");
+    std::fs::create_dir_all(&bin_dir).unwrap();
+    // A binary that leaves a mark if anything runs it.
+    let bin = bin_dir.join("guard-local");
+    std::fs::write(&bin, format!("#!/bin/sh\ntouch {}\n", ran.display())).unwrap();
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let before = listing(root.path());
+    let stub = StubWarden::start(Serve::Release);
+
+    let out = run_script(&rendered(&stub.url), &["--uninstall"], |command| {
+        command.env(ROOT_VAR, root.path());
+    });
+    let said = said(&out);
+    assert_eq!(out.status.code(), Some(1), "{said}");
+    assert!(said.contains("as your own user, not as root"), "{said}");
+    assert_eq!(listing(root.path()), before, "it ran or removed something");
+}
+
+#[test]
+#[ignore = "container-only: guard-local/scripts/container-test.sh"]
+fn the_install_script_leaves_another_runs_half_placed_binary_alone() {
+    // A run that hasn't yet moved its new binary into place, at the name a fixed temporary name would take.
+    reset_script();
+    let theirs = placed().with_file_name(".guard-local.new");
+    std::fs::write(&theirs, "another run's binary").unwrap();
+
+    let (out, _tmp, _stub) = run_install(Serve::Release, |_| {});
+    assert!(out.status.success(), "{}", said(&out));
+    assert_eq!(
+        std::fs::read_to_string(&theirs).ok().as_deref(),
+        Some("another run's binary"),
+        "it wrote over or moved another run's file"
+    );
+    reset_script();
+}
+
+#[test]
+#[ignore = "container-only: guard-local/scripts/container-test.sh"]
+fn interrupted_before_its_binary_is_moved_into_place_the_install_script_leaves_no_new_file() {
+    reset_script();
+    // An `mv` that signals the script, as a Ctrl-C between the copy and the move does, and moves nothing.
+    let tools = stub_tools(&[("mv", "kill -TERM $PPID")]);
+
+    let (out, tmp, _stub) = run_install(Serve::Release, |command| {
+        command.env("PATH", path_with(tools.path()));
+    });
+    let said = said(&out);
+    assert_ne!(out.status.code(), Some(0), "{said}");
+    assert_eq!(
+        guard_local_names(placed().parent().unwrap()),
+        Vec::<String>::new(),
+        "{said}"
+    );
+    assert!(is_empty(tmp.path()), "the temporary folder is left");
+    reset_script();
 }
 
 #[test]
@@ -857,18 +1100,12 @@ fn the_install_script_run_twice_leaves_one_running_service_and_one_binary() {
     let second_pid = running_pid();
     assert_ne!(first_pid, second_pid, "the second run didn't restart it");
 
-    let names = |dir: &Path| -> Vec<String> {
-        let mut names: Vec<String> = std::fs::read_dir(dir)
-            .unwrap()
-            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-            .filter(|name| name.contains("guard-local"))
-            .collect();
-        names.sort();
-        names
-    };
-    assert_eq!(names(placed().parent().unwrap()), ["guard-local"]);
     assert_eq!(
-        names(paths().systemd_unit().parent().unwrap()),
+        guard_local_names(placed().parent().unwrap()),
+        ["guard-local"]
+    );
+    assert_eq!(
+        guard_local_names(paths().systemd_unit().parent().unwrap()),
         [UNIT.to_owned()]
     );
     assert!(
@@ -898,7 +1135,8 @@ fn on_macos_the_install_script_picks_the_archive_for_the_arch_and_checks_it_with
             stdin.display()
         );
         let (name, body) = uname("Darwin", arch);
-        let tools = stub_tools(&[(name, &body), ("shasum", &shasum)]);
+        // A `launchctl` that finds the login session's gui/<uid> domain.
+        let tools = stub_tools(&[(name, &body), ("shasum", &shasum), ("launchctl", "exit 0")]);
 
         let out = run_script(&rendered(&stub.url), &[], |command| {
             command.env("PATH", path_with(tools.path()));
@@ -918,4 +1156,5 @@ fn on_macos_the_install_script_picks_the_archive_for_the_arch_and_checks_it_with
         );
         assert_eq!(listing(Path::new(ROOT)), before, "{arch}");
     }
+    reset_script();
 }

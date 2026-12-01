@@ -698,9 +698,11 @@ and `x86_64`).
 curl -fsSL https://<your Warden>/api/guard-local/install.sh | sh
 ```
 
-The script checks everything it needs before it downloads or writes anything: that you aren't root (run it without
-`sudo`), your OS and arch, `curl`, `tar`, `awk` and `sha256sum` (`shasum` on macOS), and on Linux that
-`systemctl --user` answers. It downloads your platform's archive and `SHA256SUMS` from the same Warden, checks the
+The script checks everything it needs before it downloads or writes anything: that your Warden's address is `https`
+(plain `http` only for `localhost` or `127.0.0.1`), that you aren't root (run it without `sudo`), your OS and arch,
+`curl`, `tar`, `awk`, `mktemp` and `sha256sum` (`shasum` on macOS), on Linux that systemd's `systemctl --user`
+answers, and on macOS that you're logged in at the Mac (`launchctl print gui/<uid>`). It downloads over `https` only,
+redirects included, your platform's archive and `SHA256SUMS` from the same Warden, checks the
 archive against its line, places the binary, and runs `guard-local service install` and `guard-local status`. Run it
 again to install over what's there: it replaces the binary, the config and the service, and restarts it.
 
@@ -728,7 +730,8 @@ linked. To remove Guard Local (its service, config, state and binary):
 curl -fsSL https://<your Warden>/api/guard-local/install.sh | sh -s -- --uninstall
 ```
 
-With nothing installed, it says there's nothing to remove.
+With nothing installed, it says there's nothing to remove. If the binary is gone but its service, config or state
+is still there, it lists what's left: install again, then uninstall.
 
 ## Checks
 

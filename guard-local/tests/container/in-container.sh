@@ -22,7 +22,8 @@ case "${1:-}" in
     [[ "$(id -u)" == 0 ]] || refuse "'root' runs as root"
     exec "$tests" --ignored --exact --test-threads=1 \
       as_root_install_is_refused_before_writing_anything \
-      as_root_the_install_script_stops_before_downloading_or_writing
+      as_root_the_install_script_stops_before_downloading_or_writing \
+      as_root_uninstall_stops_before_removing_anything
     ;;
   tester)
     [[ "$(id -u)" != 0 ]] || refuse "'tester' runs as the test user"
