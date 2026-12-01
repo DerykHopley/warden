@@ -1,12 +1,18 @@
 #!/usr/bin/env bash
 # The preview workflow's first step (scripts/preview-check.sh): the branch's name, then the six repository
-# variables, before anything is built. Stops at the first failed assertion, exiting 1.
+# variables, then the publishable key's form and Guard Local's release pair, before anything is built. Stops at the
+# first failed assertion, exiting 1.
 # Run from anywhere: scripts/test/preview-check.test.sh
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 check="$root/scripts/preview-check.sh"
 name_rule="1 to 20 lowercase letters, digits and hyphens, starting with a letter and not ending in a hyphen"
+# A valid publishable key, unpadded as Clerk issues it: base64 of ci-placeholder.clerk.accounts.dev$.
+publishable=pk_test_Y2ktcGxhY2Vob2xkZXIuY2xlcmsuYWNjb3VudHMuZGV2JA
+clerk_rule="pk_test_ or pk_live_, then base64 of <host>\$ (the key as Clerk's dashboard gives it)"
+repo_rule="<owner>/<name> only: owner 1-100 of A-Za-z0-9_-, name 1-100 of A-Za-z0-9._- (not . or ..)"
+id_rule="a positive whole number with no leading zero, at most 9007199254740991"
 
 fail() {
   printf 'FAIL: %s\n' "$1" >&2
@@ -41,7 +47,7 @@ run_check() {
   out=$(env -i PATH=/usr/bin:/bin GITHUB_OUTPUT="$scratch/output" GCP_PROJECT_ID=test-project \
     GCP_PREVIEW_DEPLOY_SA=warden-preview-deploy@test-project.iam.gserviceaccount.com \
     GCP_WIF_PROVIDER=projects/1/locations/global/workloadIdentityPools/github/providers/warden \
-    CLOUD_SQL_CONNECTION=test-project:europe-west1:test-db VITE_CLERK_PUBLISHABLE_KEY=pk_test_x \
+    CLOUD_SQL_CONNECTION=test-project:europe-west1:test-db VITE_CLERK_PUBLISHABLE_KEY="$publishable" \
     WARDEN_GITHUB_APP_CLIENT_ID=Iv23liExampleClientId0 "$@" bash "$check" "$branch" 2>&1)
   code=$?
   set -e
@@ -96,5 +102,85 @@ run_check preview/demo WARDEN_GITHUB_APP_CLIENT_ID=
 assert_equal "without WARDEN_GITHUB_APP_CLIENT_ID: exit 1" 1 "$code"
 assert_line "without WARDEN_GITHUB_APP_CLIENT_ID: an error naming it" "WARDEN_GITHUB_APP_CLIENT_ID" \
   "$(grep '::error::' <<<"$out")"
+
+# --- The publishable key's form, checked here before the build, as the deploy checks it after (#774) ---
+# b64 <text>: the text in unpadded base64, as Clerk issues a key.
+b64() { printf '%s' "$1" | base64 -w0 | tr -d '='; }
+# bad_key <what> <key> [VAR=value...]: a configured run with that key fails, naming the variable and the rule, never
+# the key, and deploys nothing.
+bad_key() {
+  local what=$1 key=$2
+  shift 2
+  run_check preview/demo VITE_CLERK_PUBLISHABLE_KEY="$key" "$@"
+  assert_equal "$what: exit 1" 1 "$code"
+  assert_line "$what: an error naming the variable" "VITE_CLERK_PUBLISHABLE_KEY" "$(grep '::error::' <<<"$out")"
+  assert_line "$what: the error names the rule" "$clerk_rule" "$(grep '::error::' <<<"$out")"
+  assert_equal "$what: nothing written to GITHUB_OUTPUT" "" "$outputs"
+  # A bare prefix is no key to leak, and the rule names both prefixes.
+  if [[ $key != pk_test_ ]]; then
+    [[ $out != *"$key"* ]] || fail "$what: the output holds the key"
+    pass "$what: the output doesn't hold the key"
+  fi
+}
+bad_key "a key of a host in another form (config.test.ts's)" pk_test_bm90LWEtaG9zdA
+bad_key "a key with a secret key's prefix" "sk_test_${publishable#pk_test_}"
+bad_key "a key with nothing after its prefix" pk_test_
+bad_key "a key that isn't base64" 'pk_test_!!!'
+bad_key "a key with no trailing \$" "pk_test_$(b64 clerk.example.com)"
+bad_key "a key of a host with no dot" "pk_test_$(b64 'localhost$')"
+# A valid key of either kind passes: the fixture's, unpadded, and the same host as a live key, padded.
+run_check preview/demo VITE_CLERK_PUBLISHABLE_KEY="pk_live_$(printf '%s' 'ci-placeholder.clerk.accounts.dev$' | base64 -w0)"
+assert_equal "a padded pk_live_ key: exit 0" 0 "$code"
+assert_equal "a padded pk_live_ key: deploys demo" "name=demo
+configured=true" "$outputs"
+# In the C locale whatever the caller's: under en_US.UTF-8, bash's [a-z] matches é.
+bad_key "under $locale, a key whose base64 part holds é" "pk_test_é${publishable#pk_test_}" LANG=$locale
+bad_key "under $locale, a key of the host clérk.example.com" "pk_test_$(b64 'clérk.example.com$')" LANG=$locale
+# Not configured, a fork stays green: no form check runs.
+run_check preview/demo GCP_PROJECT_ID= VITE_CLERK_PUBLISHABLE_KEY=pk_test_x
+assert_equal "not configured, with a malformed key: exit 0" 0 "$code"
+assert_line "not configured, with a malformed key: a notice" "::notice::" "$out"
+assert_equal "not configured, with a malformed key: nothing deploys" "name=demo
+configured=false" "$outputs"
+
+# --- Guard Local's release pair (#733): both or neither, each in the form the server reads (#774) ---
+# bad_release <what> <expected in the error> [VAR=value...]: a configured run fails with that error and deploys nothing.
+bad_release() {
+  local what=$1 message=$2
+  shift 2
+  run_check preview/demo "$@"
+  assert_equal "$what: exit 1" 1 "$code"
+  assert_line "$what: the error says why" "$message" "$(grep '::error::' <<<"$out")"
+  assert_equal "$what: nothing written to GITHUB_OUTPUT" "" "$outputs"
+}
+bad_release "the release repo alone" "set WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID too" \
+  WARDEN_GUARD_LOCAL_RELEASE_REPO=warden-owner/warden
+bad_release "the installation alone" "set WARDEN_GUARD_LOCAL_RELEASE_REPO too" \
+  WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID=123
+for value in https://github.com/a/b a/.. a/b/c; do
+  bad_release "the release repo '$value'" "WARDEN_GUARD_LOCAL_RELEASE_REPO must be $repo_rule" \
+    WARDEN_GUARD_LOCAL_RELEASE_REPO="$value" WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID=123
+done
+for value in 0 012 1.5 9007199254740992; do
+  bad_release "the installation '$value'" "WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID must be $id_rule" \
+    WARDEN_GUARD_LOCAL_RELEASE_REPO=warden-owner/warden WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID="$value"
+done
+run_check preview/demo WARDEN_GUARD_LOCAL_RELEASE_REPO=warden-owner/warden WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID=123
+assert_equal "both Guard Local values valid: exit 0" 0 "$code"
+assert_equal "both Guard Local values valid: deploys demo" "name=demo
+configured=true" "$outputs"
+run_check preview/demo WARDEN_GUARD_LOCAL_RELEASE_REPO= WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID=
+assert_equal "both Guard Local values empty: exit 0" 0 "$code"
+assert_equal "both Guard Local values empty: deploys demo" "name=demo
+configured=true" "$outputs"
+
+# Both problems at once: each gets its error before the exit, so one push shows both.
+run_check preview/demo VITE_CLERK_PUBLISHABLE_KEY=pk_test_x WARDEN_GUARD_LOCAL_RELEASE_REPO=warden-owner/warden
+assert_equal "a bad key and a lone release repo: exit 1" 1 "$code"
+assert_equal "a bad key and a lone release repo: two errors" 2 "$(grep -c '::error::' <<<"$out")"
+assert_line "a bad key and a lone release repo: one names the key" "VITE_CLERK_PUBLISHABLE_KEY" \
+  "$(grep '::error::' <<<"$out")"
+assert_line "a bad key and a lone release repo: one names the installation" \
+  "set WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID too" "$(grep '::error::' <<<"$out")"
 
 echo "preview-check: all passed"

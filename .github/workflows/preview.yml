@@ -21,8 +21,9 @@ jobs:
       - uses: actions/checkout@v7
       # Before anything is built: the name must be a Cloud Run tag, and the six variables the deploy reads set.
       # Without GCP_PROJECT_ID or GCP_PREVIEW_DEPLOY_SA it prints a notice naming what's missing and the run stays
-      # green, deploying nothing; with those two but another missing, it fails naming each.
-      - name: preview/<name> must be a Cloud Run tag; the deploy's variables must be set
+      # green, deploying nothing; with those two but another missing, it fails naming each. With all six, the
+      # publishable key's form and Guard Local's optional release pair are checked as the deploy checks them (#774).
+      - name: preview/<name> must be a Cloud Run tag; the deploy's variables must be set and in form
         id: check
         env:
           GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
@@ -31,6 +32,8 @@ jobs:
           CLOUD_SQL_CONNECTION: ${{ vars.CLOUD_SQL_CONNECTION }}
           VITE_CLERK_PUBLISHABLE_KEY: ${{ vars.VITE_CLERK_PUBLISHABLE_KEY }}
           WARDEN_GITHUB_APP_CLIENT_ID: ${{ vars.WARDEN_GITHUB_APP_CLIENT_ID }}
+          WARDEN_GUARD_LOCAL_RELEASE_REPO: ${{ vars.WARDEN_GUARD_LOCAL_RELEASE_REPO }}
+          WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID: ${{ vars.WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID }}
         run: scripts/preview-check.sh "$GITHUB_REF_NAME"
 
   # Outside the preview lock, with no Google credentials: the image goes to the deploy job as an artifact.

@@ -45,15 +45,8 @@ set -euo pipefail
 
 readonly PROGRAM=cloud-run-deploy
 readonly USAGE="usage: scripts/cloud-run-deploy.sh <image> preview <name> | <image> release"
-# Guard Local's release values, in the form loadConfig reads (#733): server/src/repo-name.ts's REPO_FULL_NAME, whose
-# name is never . or .. (main checks that apart), and a positive safe integer (main checks its size apart).
-readonly REPO_PATTERN='^[A-Za-z0-9_-]{1,100}/[A-Za-z0-9._-]{1,100}$'
-readonly REPO_RULE="<owner>/<name> only: owner 1-100 of A-Za-z0-9_-, name 1-100 of A-Za-z0-9._- (not . or ..)"
-readonly INSTALLATION_PATTERN='^[1-9][0-9]{0,15}$'
-readonly INSTALLATION_RULE="a positive whole number with no leading zero, at most 9007199254740991"
-# The publishable key, as loadConfig's frontendApiHost reads it (#744), checked by publishable_key_ok.
-readonly CLERK_KEY_RULE="pk_test_ or pk_live_, then base64 of <host>\$ (the key as Clerk's dashboard gives it)"
-readonly CLERK_HOST_PATTERN='^[A-Za-z0-9.-]+\.[A-Za-z]{2,}$'
+# The publishable key's rule (publishable_key_ok, CLERK_KEY_RULE) and Guard Local's release pair's checks
+# (guard_local_release_problem) live in the lib, which scripts/preview-check.sh runs before a preview's build (#774).
 # shellcheck source-path=SCRIPTDIR source=lib/cloud-run.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/cloud-run.sh"
 
@@ -111,25 +104,6 @@ readonly GITHUB_WRITE_APP_PRIVATE_KEY=warden-github-write-app-private-key
 # The migration job's one execution: the migrations, then Patch's CVE snapshot (README.md's "CVE data"). A failure in
 # either fails the job, so no revision is deployed. gcloud splits --args at commas, so this holds none.
 readonly MIGRATE_COMMAND="node server/src/migrate.ts && node server/src/modules/patch/cve-snapshot.ts"
-
-# <key>: whether the publishable key holds a Clerk Frontend API host, the way loadConfig's frontendApiHost reads it:
-# pk_test_ or pk_live_, then base64, padded or not (Clerk issues it unpadded), of <host>$, the host matching
-# CLERK_HOST_PATTERN. Base64url's - and _, which Node's decoder skips, are refused: Clerk keys hold none.
-publishable_key_ok() {
-  local rest decoded
-  ascii_match "$1" '^pk_(test|live)_[A-Za-z0-9+/]+={0,2}$' || return 1
-  rest=${1#pk_*_}
-  rest=${rest%%=*}
-  case $((${#rest} % 4)) in
-    1) return 1 ;;
-    2) rest+='==' ;;
-    3) rest+='=' ;;
-  esac
-  # A NUL, which bash would drop, becomes a newline, which no host holds; the x keeps a trailing newline.
-  decoded=$(base64 -d <<<"$rest" 2>/dev/null | tr '\0' '\n' && echo x) || return 1
-  decoded=${decoded%x}
-  [[ $decoded == *'$' ]] && ascii_match "${decoded%'$'}" "$CLERK_HOST_PATTERN"
-}
 
 migrate() {
   local password
@@ -262,23 +236,12 @@ main() {
   for var in "${required[@]}"; do
     [[ -n ${!var:-} ]] || usage_error "set $var"
   done
-  # Guard Local's two values go together: with one alone, the revision would stop at its start after the database was
-  # migrated, so the run stops here, naming the other, before it changes anything.
-  if [[ -n ${WARDEN_GUARD_LOCAL_RELEASE_REPO:-} && -z ${WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID:-} ]]; then
-    usage_error "set WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID too, or unset WARDEN_GUARD_LOCAL_RELEASE_REPO"
-  fi
-  if [[ -z ${WARDEN_GUARD_LOCAL_RELEASE_REPO:-} && -n ${WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID:-} ]]; then
-    usage_error "set WARDEN_GUARD_LOCAL_RELEASE_REPO too, or unset WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID"
-  fi
-  # And each in the form loadConfig reads (REPO_RULE, INSTALLATION_RULE), for the same reason (#733).
-  local repo=${WARDEN_GUARD_LOCAL_RELEASE_REPO:-} id=${WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID:-}
-  if [[ -n $repo ]] && { ! ascii_match "$repo" "$REPO_PATTERN" || [[ ${repo#*/} == . || ${repo#*/} == .. ]]; }; then
-    usage_error "WARDEN_GUARD_LOCAL_RELEASE_REPO must be $REPO_RULE"
-  fi
-  # 9007199254740991 is the largest safe integer, 16 digits; bash's arithmetic holds 18 digits.
-  if [[ -n $id ]] && { ! ascii_match "$id" "$INSTALLATION_PATTERN" || ((id > 9007199254740991)); }; then
-    usage_error "WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID must be $INSTALLATION_RULE"
-  fi
+  # Guard Local's two values go together, each in the form loadConfig reads (#733): with one alone or either in
+  # another form, the revision would stop at its start after the database was migrated, so the run stops here, before
+  # it changes anything.
+  local problem
+  problem=$(guard_local_release_problem)
+  [[ -z $problem ]] || usage_error "$problem"
   # The publishable key too, the same way, without printing it (#744).
   publishable_key_ok "$VITE_CLERK_PUBLISHABLE_KEY" ||
     usage_error "VITE_CLERK_PUBLISHABLE_KEY holds no Clerk Frontend API host: it must be $CLERK_KEY_RULE"
