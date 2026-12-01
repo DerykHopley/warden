@@ -20,6 +20,7 @@ import {
 } from "./agent-session.ts";
 import { sentence, tryAgainIn, type GetToken } from "./api.ts";
 import { dayAndTimeWords } from "./date-words.ts";
+import { focusIsFree } from "./decision-form.tsx";
 import { useWardenCall } from "./warden-call.tsx";
 
 /** "The Judge read 42 events and relied on these 2.", in the singular for one of either. */
@@ -63,9 +64,7 @@ export function SessionSection(props: {
     if (result === "loading" || result === retriedOn) return;
     const pressed = retriedFor.current === call;
     retriedFor.current = null;
-    if (!pressed || result.kind === "session-ended") return;
-    const active = document.activeElement;
-    if (active !== null && active !== document.body) return;
+    if (!pressed || result.kind === "session-ended" || !focusIsFree()) return;
     (retryRef.current ?? headingRef.current)?.focus();
   }, [result, retriedOn, call]);
 

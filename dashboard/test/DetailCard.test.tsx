@@ -1063,6 +1063,24 @@ describe("a Lead's decision", () => {
     expect(await card.findByRole("status")).toHaveTextContent("Marked a False positive.");
   });
 
+  it("after a 200, leaves focus where the person moved it outside the card while the decision was sending (#656)", async () => {
+    const answer = deferred<Response>();
+    serve({ findingAction: () => answer.promise });
+    const { card } = show(OPEN, listed([]), { role: "lead" });
+    const form = await openForm(card, "Mark False positive");
+    await fill(form);
+    await userEvent.click(form.getByRole("button", { name: "Mark False positive" }));
+    await vi.waitFor(() => expect(callsTo(`/api/findings/${ID}/false-positive`)).toHaveLength(1));
+    // The panel's chat input, outside the card.
+    render(<input aria-label="Ask Warden" />);
+    const chat = screen.getByRole("textbox", { name: "Ask Warden" });
+    await userEvent.click(chat);
+    answer.resolve(json(200, FALSE_POSITIVE));
+
+    expect(await card.findByRole("status")).toHaveTextContent("Marked a False positive.");
+    expect(chat).toHaveFocus();
+  });
+
   it("Cancel closes the form, sends nothing, and puts focus back on the button that opened it", async () => {
     serve({});
     const { card } = show(ACCEPTED, listed([]), { role: "lead" });

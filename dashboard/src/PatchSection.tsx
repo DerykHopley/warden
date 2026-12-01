@@ -6,6 +6,7 @@
 import type { Finding, PatchAssessment } from "@warden/contracts";
 import { useCallback, useId, useLayoutEffect, useRef, useState } from "react";
 import { tryAgainIn, type GetToken } from "./api.ts";
+import { focusIsFree } from "./decision-form.tsx";
 import {
   ASSESSMENT_FAILED,
   ASSESSMENT_LOADING,
@@ -58,9 +59,7 @@ export function PatchSection(props: {
   useLayoutEffect(() => {
     if (result === "loading" || busy || !retried.current) return;
     retried.current = false;
-    if (result.kind === "session-ended") return;
-    const active = document.activeElement;
-    if (active !== null && active !== document.body) return;
+    if (result.kind === "session-ended" || !focusIsFree()) return;
     (retryRef.current ?? headingRef.current)?.focus();
   }, [result, busy]);
 
