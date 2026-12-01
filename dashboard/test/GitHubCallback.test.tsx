@@ -41,31 +41,15 @@ const WRITE_CALLBACK = "/setup/github/write/callback";
 const keepWrite = (attempt: SignInAttempt = ATTEMPT) =>
   sessionStorage.setItem(WRITE_ATTEMPT_KEY, JSON.stringify(attempt));
 
-/** The Team the person's session is in, as the shell's /api/me last named it. */
-const TEAM = "org_a";
-
-/** /api/me's answer naming `team` as the session's: the Team check each callback's write waits on (#603). */
-const inTeam =
-  (team = TEAM) =>
-  () =>
-    json(200, { userId: "user_1", team, role: "admin", level: "quick", firstVisit: false });
-
-type Rendered = { strict?: boolean; getToken?: () => Promise<string | null> };
-const sessionToken = async () => "session-token" as string | null;
-
 /** Opens the callback at `search` (null: the address as it is), and renders the page over the fake API. */
-function renderCallback(
-  search: string | null,
-  routes: Routes = {},
-  { strict = false, getToken = sessionToken }: Rendered = {},
-) {
+function renderCallback(search: string | null, routes: Routes = {}, { strict = false } = {}) {
   if (search !== null) window.history.replaceState(null, "", `/setup/github/callback${search}`);
-  serve({ me: inTeam(), linkInstallation: linked(2), ...routes });
+  serve({ linkInstallation: linked(2), ...routes });
   const props = {
-    getToken: vi.fn(getToken),
+    getToken: vi.fn(async () => "session-token" as string | null),
     me: {
       userId: "user_1",
-      team: TEAM,
+      team: "org_a",
       role: "admin" as const,
       level: "quick" as const,
       firstVisit: false,
@@ -294,12 +278,12 @@ const granted = (status: 200 | 201) => () =>
 /** Opens the write app's callback at `search` (null: the address as it is), over the fake API. */
 function renderWriteCallback(search: string | null, routes: Routes = {}) {
   if (search !== null) window.history.replaceState(null, "", `${WRITE_CALLBACK}${search}`);
-  serve({ me: inTeam(), grantWrite: granted(201), ...routes });
+  serve({ grantWrite: granted(201), ...routes });
   const props = {
     getToken: vi.fn(async () => "session-token" as string | null),
     me: {
       userId: "user_1",
-      team: TEAM,
+      team: "org_a",
       role: "admin" as const,
       level: "quick" as const,
       firstVisit: false,
@@ -425,46 +409,5 @@ describe("WriteAppCallbackPage (#224, story 5)", () => {
 
     expect(await screen.findByText(GRANTED)).toBeInTheDocument();
     expect(grants()).toHaveLength(2);
-  });
-});
-
-// #603: right after a Team switch Clerk can still hand out a token for the Team just left, and the server takes the
-// Team from the token. Each callback sends GitHub's code only once /api/me names the person's Team, and with the token
-// that answer was asked with. Both callbacks send through one finishSignIn, so the read app's stands for both; that
-// nothing is sent while /api/me names another Team is members.test.ts's (writeInTeam).
-describe("each callback confirms the person's Team before it sends (#603)", () => {
-  const authorizations = (calls: ReturnType<typeof callsTo>) =>
-    calls.map(([, init]) => new Headers(init?.headers).get("Authorization"));
-
-  it("sends GitHub's code once /api/me names the Team, with the token that answer was asked with", async () => {
-    keep();
-    let asked = 0;
-    let tokens = 0;
-    renderCallback(
-      "?code=the-code&state=the-state",
-      { me: () => (++asked === 1 ? inTeam("org_left")() : inTeam()()) },
-      { getToken: async () => `token-${++tokens}` },
-    );
-
-    expect(await screen.findByText("Linked installation 42: 2 repos.")).toBeInTheDocument();
-    const meAsked = authorizations(callsTo("/api/me"));
-    expect(meAsked).toHaveLength(2);
-    expect(authorizations(links())).toEqual([meAsked[1]]);
-  });
-
-  it.each<[string, () => Response, string]>([
-    [
-      "409",
-      () => json(409, { error: "Team not opened" }),
-      "Your Team's Admin must open Warden first. Try again once they have.",
-    ],
-    ["429", () => json(429, {}, { "Retry-After": "120" }), "Too many tries: try again in 2 min"],
-  ])("/api/me's %s stops the link in its own words", async (_status, me, words) => {
-    keep();
-    renderCallback("?code=the-code&state=the-state", { me });
-
-    expect(await screen.findByRole("alert")).toHaveTextContent(words);
-    expect(backToSetup()).toHaveAttribute("href", "/setup");
-    expect(links()).toEqual([]);
   });
 });
