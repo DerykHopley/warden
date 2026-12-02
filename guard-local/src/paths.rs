@@ -122,6 +122,11 @@ impl Paths {
         self.root.join(".claude")
     }
 
+    /// Claude Code's user settings, where `login` adds Guard Local's hook and `uninstall` takes it out.
+    pub fn claude_settings(&self) -> PathBuf {
+        self.claude_dir().join("settings.json")
+    }
+
     pub fn systemd_unit(&self) -> PathBuf {
         self.root.join(".config/systemd/user").join(SYSTEMD_UNIT)
     }
@@ -215,5 +220,9 @@ mod tests {
         );
         assert_eq!(paths.claude_json(), Path::new("/r/.claude.json"));
         assert_eq!(paths.claude_dir(), Path::new("/r/.claude"));
+        assert_eq!(
+            paths.claude_settings(),
+            Path::new("/r/.claude/settings.json")
+        );
     }
 }

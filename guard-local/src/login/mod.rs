@@ -3,8 +3,10 @@
 //! polls until they do, keeps the Device token in the OS keyring and writes `device.json`, which never holds it.
 
 use std::io::{BufRead, Write};
+use std::path::Path;
 use std::time::{Duration, Instant};
 
+use crate::claude_settings;
 use crate::commands::Failure;
 use crate::config;
 use crate::device_api::{
@@ -77,6 +79,8 @@ pub struct Request<'a> {
     pub as_root: bool,
     /// The terminal to ask the kind on; `None` when stdin isn't one.
     pub terminal: Option<&'a mut dyn BufRead>,
+    /// The running binary, which Claude Code's hook runs as `<binary> hook`.
+    pub binary: &'a Path,
 }
 
 /// `company` or `personal`, or `c` or `p`, in any case.
@@ -212,7 +216,35 @@ pub fn login(
     if let Some(line) = link_line(issued.link, user_name) {
         let _ = writeln!(out, "{line}");
     }
+    let _ = writeln!(
+        out,
+        "{}",
+        wire_hook(paths, body.user_name.is_some(), request.binary)
+    );
     Ok(())
+}
+
+/// Adds Claude Code's hook when Warden took the laptop user with the start (a Device whose events it can store under
+/// its person), and otherwise takes out the one an earlier login added; says which, in one line. The laptop stays
+/// linked either way.
+fn wire_hook(paths: &Paths, with_user: bool, binary: &Path) -> String {
+    if !with_user {
+        // Best effort: a settings file it can't rewrite holds no hook this login could take out.
+        let _ = claude_settings::remove(paths);
+        return "Claude Code's events aren't sent through Guard Local: Warden doesn't know this laptop's user name. \
+                To send them, set USER and run `guard-local login` again."
+            .to_owned();
+    }
+    match claude_settings::add(paths, binary) {
+        Ok(()) => format!(
+            "Claude Code's events now go to Warden through Guard Local (in {}).",
+            paths.claude_settings().display()
+        ),
+        Err(why) => format!(
+            "Claude Code's events aren't sent through Guard Local: its hook wasn't added, as {why}. Fix the file, \
+             then run `guard-local login` again."
+        ),
+    }
 }
 
 /// What the issue did with the laptop user's link (#804), in the person's words; nothing for an answer with no

@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
+use crate::claude_settings;
 use crate::config::{self, Config};
 use crate::device_api::{DeviceApiError, DeviceBody, DeviceKind};
 use crate::device_client::{DeviceApi, RequestError};
@@ -226,7 +227,14 @@ pub fn uninstall(
         None => paths.state_dir().exists(),
     };
     if !known_to_manager && !state_left && !leftovers.iter().any(|path| path.exists()) {
-        let _ = writeln!(out, "Guard Local isn't installed here: nothing to remove.");
+        // Claude Code's hook may outlast the rest (a login after an uninstall, or its own folder removed by hand).
+        let hook = claude_settings::remove(paths);
+        if hook != Ok(true) {
+            let _ = writeln!(out, "Guard Local isn't installed here: nothing to remove.");
+        }
+        if let Some(line) = hook_line(paths, hook) {
+            let _ = writeln!(out, "{line}");
+        }
         return Ok(());
     }
 
@@ -270,15 +278,33 @@ pub fn uninstall(
             "removed Guard Local's unit, config and state, but couldn't stop the service: {error}"
         ))));
     }
+    let hook = hook_line(paths, claude_settings::remove(paths));
     let _ = writeln!(
         out,
         "Removed Guard Local's user service, its config and its state. The binary stays; the install script's \
          uninstall removes it."
     );
+    if let Some(line) = hook {
+        let _ = writeln!(out, "{line}");
+    }
     if let Some(line) = token_left {
         let _ = writeln!(out, "{line}");
     }
     Ok(())
+}
+
+/// What taking Guard Local's hook out of Claude Code's settings did, in one line; nothing when there was none.
+fn hook_line(paths: &Paths, removed: Result<bool, String>) -> Option<String> {
+    match removed {
+        Ok(true) => Some(format!(
+            "Removed Guard Local's hook from Claude Code's settings ({}).",
+            paths.claude_settings().display()
+        )),
+        Ok(false) => None,
+        Err(why) => Some(format!(
+            "Left Claude Code's settings as they are, so a hook of Guard Local's may still be there: {why}."
+        )),
+    }
 }
 
 /// `failure`, followed by the line saying the Device token may be left, when there is one: one full stop between
@@ -1478,5 +1504,92 @@ mod tests {
         assert!(keyring.calls().is_empty());
         assert!(!manager.calls().contains(&"deactivate"));
         assert_eq!(entries(&sandbox.paths), Vec::<String>::new());
+    }
+
+    /// Claude Code's settings holding `text`, then Guard Local's hook added by a login.
+    fn settings_with_hook(sandbox: &Sandbox, text: &str) {
+        std::fs::create_dir_all(sandbox.paths.claude_dir()).unwrap();
+        std::fs::write(sandbox.paths.claude_settings(), text).unwrap();
+        crate::claude_settings::add(&sandbox.paths, Path::new(EXE)).unwrap();
+    }
+
+    fn settings_of(sandbox: &Sandbox) -> serde_json::Value {
+        serde_json::from_str(&std::fs::read_to_string(sandbox.paths.claude_settings()).unwrap())
+            .unwrap()
+    }
+
+    fn uninstall_out(sandbox: &Sandbox, manager: &FakeManager) -> String {
+        let mut out = Vec::new();
+        uninstall(&sandbox.paths, manager, &FakeKeyring::new(), &mut out).unwrap();
+        String::from_utf8(out).unwrap()
+    }
+
+    #[test]
+    fn uninstall_takes_out_guard_locals_hook_keeping_the_rest_of_claude_codes_settings() {
+        let sandbox = sandbox();
+        let manager = FakeManager::new();
+        install_with(&sandbox, &manager, "https://warden.test", false)
+            .0
+            .unwrap();
+        let other_tool = serde_json::json!({ "matcher": "Bash", "hooks": [{ "type": "command", "command": "audit" }] });
+        let kept = serde_json::json!({
+            "permissions": { "allow": ["Bash(ls:*)"] },
+            "hooks": { "PostToolUse": [other_tool] }
+        });
+        settings_with_hook(&sandbox, &kept.to_string());
+
+        let out = uninstall_out(&sandbox, &manager);
+
+        assert_eq!(settings_of(&sandbox), kept);
+        assert!(out.contains("Removed Guard Local's user service"), "{out}");
+        assert!(
+            out.contains(&format!(
+                "Removed Guard Local's hook from Claude Code's settings ({}).",
+                sandbox.paths.claude_settings().display()
+            )),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn uninstall_with_only_guard_locals_hook_left_removes_it_rather_than_nothing_to_remove() {
+        let sandbox = sandbox();
+        settings_with_hook(&sandbox, "{}");
+
+        let out = uninstall_out(&sandbox, &FakeManager::new());
+
+        assert!(!out.contains("nothing to remove"), "{out}");
+        assert!(out.contains("Removed Guard Local's hook"), "{out}");
+        assert!(!out.contains("user service"), "{out}");
+        // The file stays, without the hooks it held only for Guard Local.
+        assert_eq!(settings_of(&sandbox), serde_json::json!({}));
+    }
+
+    #[test]
+    fn uninstall_leaves_a_settings_file_that_is_not_a_json_object_and_says_so() {
+        for installed in [true, false] {
+            let sandbox = sandbox();
+            let manager = FakeManager::new();
+            if installed {
+                install_with(&sandbox, &manager, "https://warden.test", false)
+                    .0
+                    .unwrap();
+            }
+            std::fs::create_dir_all(sandbox.paths.claude_dir()).unwrap();
+            std::fs::write(sandbox.paths.claude_settings(), "{ \"hooks\": ").unwrap();
+
+            let out = uninstall_out(&sandbox, &manager);
+
+            assert_eq!(
+                std::fs::read_to_string(sandbox.paths.claude_settings()).unwrap(),
+                "{ \"hooks\": "
+            );
+            let line = out.lines().last().unwrap();
+            assert!(
+                line.starts_with("Left Claude Code's settings as they are"),
+                "{installed}: {out}"
+            );
+            assert!(line.contains("settings.json"), "{installed}: {out}");
+        }
     }
 }
