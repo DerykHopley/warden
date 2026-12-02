@@ -201,6 +201,8 @@ h1[data-focus]:focus-visible,
 .card-line:focus-visible,
 .judge-model-default:focus-visible,
 .next-steps a:focus-visible,
+.install-card-link a:focus-visible,
+.email-sign-in a:focus-visible,
 .first-day h2:focus-visible,
 table.people:focus-visible,
 .people-empty:focus-visible,
@@ -839,6 +841,101 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   .name-your-team-name {
     flex: 1;
   }
+}
+
+/* The signed-out overview (spec #845, stories 1 and 2): the lede, the four install cards, then Sign in with Discord
+   and the email link. It sits outside the app column, so its widths are the viewport's: one card a row under 640px,
+   two from 640px, four from 1100px, each a Product entry's surface. A card's three lines are a term in --muted bold
+   over its words. The Discord line (why sign-in didn't start) is the row message's box, in the page while empty but
+   taking no room. */
+.signed-out-lede {
+  max-width: 720px;
+  margin: 0 0 24px;
+  font-size: 1.125rem;
+}
+
+.install-cards {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  margin: 0 0 24px;
+}
+
+@media (min-width: 640px) {
+  .install-cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 1100px) {
+  .install-cards {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.install-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 16px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  overflow-wrap: anywhere;
+}
+
+.install-card h2 {
+  margin: 0 0 8px;
+  font-family: var(--font-head);
+  font-weight: 600;
+  font-size: 1.25rem;
+}
+
+.install-card dl {
+  margin: 0;
+}
+
+.install-card dt {
+  margin-top: 12px;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.install-card dt:first-child {
+  margin-top: 0;
+}
+
+.install-card dd {
+  margin: 4px 0 0;
+}
+
+/* The docs/data.md link sits at the card's foot, level across a row of cards. */
+.install-card-link {
+  margin: auto 0 0;
+  padding-top: 8px;
+}
+
+.install-card-link a,
+.email-sign-in a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--accent);
+  border-radius: var(--radius);
+}
+
+.discord-sign-in {
+  max-width: 560px;
+}
+
+.discord-sign-in-line:empty {
+  margin: 0;
+  padding: 0;
+}
+
+.email-sign-in {
+  margin: 8px 0 0;
 }
 
 /* An Admin's invitations not accepted yet (spec #561, story 2): under the invitation form, above the People table,

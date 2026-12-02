@@ -1,15 +1,18 @@
 // The dashboard's sign-in states, with Clerk's React hooks stubbed and Warden's server faked.
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App.tsx";
+import { goTo } from "../src/navigate.ts";
 import { callsTo, fetchMock, json, meIn, serve } from "./fake-api.ts";
 import { clerk, resetClerk } from "./fake-clerk.tsx";
 
 vi.mock("@clerk/react", () => import("./fake-clerk.tsx"));
+vi.mock("../src/navigate.ts", () => ({ goTo: vi.fn() }));
 
 beforeEach(() => {
   resetClerk();
+  vi.mocked(goTo).mockReset();
   fetchMock.mockReset();
   vi.stubGlobal("fetch", fetchMock);
 });
@@ -29,6 +32,20 @@ function signOut() {
 }
 
 const header = () => within(screen.getByRole("banner"));
+
+/** The signed-out overview's four install cards, by their headings, in order. */
+const CARD_NAMES = [
+  "Read-only GitHub App",
+  "Write GitHub App",
+  "Agent hook",
+  "Sign-in through Clerk and Discord",
+];
+/** The cards shown, by their headings, in the page's order. */
+const cardNames = () =>
+  screen
+    .queryAllByRole("region")
+    .map((card) => within(card).getByRole("heading", { level: 2 }).textContent);
+const discordButton = () => screen.queryByRole("button", { name: "Sign in with Discord" });
 
 describe("while Clerk loads", () => {
   const NOTICE = "Sign-in couldn't load. An ad blocker or a lost connection can stop it.";
@@ -72,21 +89,91 @@ describe("while Clerk loads", () => {
     clerk.status = "ready";
     rerender(<App />);
     act(() => vi.advanceTimersByTime(10_000));
-    expect(screen.getByText("Clerk sign-in")).toBeInTheDocument();
+    expect(discordButton()).toBeInTheDocument();
     expect(screen.queryByText(NOTICE)).not.toBeInTheDocument();
   });
 });
 
-describe("App", () => {
-  // An invitation's link brings a new person back with `__clerk_status=sign_up` (#636): Clerk's sign-in-or-up flow
-  // signs them up on this page, on Warden's origin, instead of sending them to the Account Portal's sign-up.
-  it("shows Clerk's sign-in, with its sign-in-or-up flow, when signed out", () => {
+describe("signed out (spec #845, stories 1 and 2)", () => {
+  it.each(["/", "/findings"])(
+    "at %s, shows the signed-out overview: the four cards in order and the Discord button, not Clerk's sign-in",
+    (path) => {
+      window.history.replaceState(null, "", path);
+      render(<App />);
+      expect(screen.getByRole("heading", { level: 1, name: "Warden" })).toBeInTheDocument();
+      expect(cardNames()).toEqual(CARD_NAMES);
+      expect(discordButton()).toBeInTheDocument();
+      expect(clerk.signInProps).toEqual([]);
+      expect(fetchMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it("the email form at /?sign-in=email: the h1 and Clerk's sign-in-or-up, with no cards", () => {
     render(<App />);
+    expect(screen.getByRole("link", { name: "Sign in with email" })).toHaveAttribute(
+      "href",
+      "/?sign-in=email",
+    );
+    cleanup();
+
+    window.history.replaceState(null, "", "/?sign-in=email");
+    render(<App />);
+    expect(screen.getByRole("heading", { level: 1, name: "Warden" })).toBeInTheDocument();
     expect(screen.getByText("Clerk sign-in")).toBeInTheDocument();
-    expect(clerk.signInProps.at(-1)).toEqual({ withSignUp: true });
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(clerk.signInProps).toEqual([{ withSignUp: true }]);
+    expect(cardNames()).toEqual([]);
+    expect(discordButton()).not.toBeInTheDocument();
   });
 
+  // An invitation's link brings a person back with `__clerk_ticket` and `__clerk_status` (#636): Clerk's sign-in-or-up
+  // flow signs a new person up on Warden's origin, instead of sending them to the Account Portal's sign-up.
+  it.each([
+    "/?__clerk_ticket=t&__clerk_status=sign_up",
+    "/?__clerk_ticket=t",
+    "/?__clerk_status=sign_in",
+  ])("the invitation bypass: %s opens Clerk's sign-in-or-up at once, with no cards", (address) => {
+    window.history.replaceState(null, "", address);
+    render(<App />);
+    expect(screen.getByText("Clerk sign-in")).toBeInTheDocument();
+    expect(clerk.signInProps).toEqual([{ withSignUp: true }]);
+    expect(cardNames()).toEqual([]);
+  });
+
+  // Clerk's sign-in strips `__clerk_ticket` and `__clerk_status` from the address once it has used them; a later
+  // render mid-sign-up keeps the form the address chose when the signed-out page opened.
+  it("keeps the email form when Clerk strips the invitation's query after it opened", () => {
+    window.history.replaceState(null, "", "/?__clerk_ticket=t&__clerk_status=sign_up");
+    const { rerender } = render(<App />);
+    expect(screen.getByText("Clerk sign-in")).toBeInTheDocument();
+
+    window.history.replaceState(null, "", "/");
+    rerender(<App />);
+    expect(screen.getByText("Clerk sign-in")).toBeInTheDocument();
+    expect(cardNames()).toEqual([]);
+    expect(discordButton()).not.toBeInTheDocument();
+  });
+
+  it("at /sso-callback, renders Clerk's HandleSSOCallback: the app at /, the email form for more steps", () => {
+    window.history.replaceState(null, "", "/sso-callback");
+    render(<App />);
+    expect(screen.getByText("Clerk SSO callback")).toBeInTheDocument();
+    expect(cardNames()).toEqual([]);
+    const props = clerk.ssoCallbackProps.at(-1)!;
+
+    const decorateUrl = vi.fn((url: string) => `https://clerk.example/refresh?to=${url}`);
+    props.navigateToApp({ session: null, decorateUrl });
+    expect(decorateUrl).toHaveBeenCalledWith("/");
+    expect(goTo).toHaveBeenLastCalledWith("https://clerk.example/refresh?to=/");
+
+    props.navigateToSignIn();
+    expect(goTo).toHaveBeenLastCalledWith("/?sign-in=email");
+    props.navigateToSignUp();
+    expect(goTo).toHaveBeenLastCalledWith("/?sign-in=email");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("App", () => {
   it("asks the server who the person is with their session token, and signs out from the header", async () => {
     signIn();
     serve({
@@ -105,22 +192,26 @@ describe("App", () => {
     expect(clerk.auth.signOut).toHaveBeenCalled();
   });
 
-  it("on a 401, signs the person out, then shows the session-ended message with the sign-in", async () => {
+  it("on a 401, signs the person out, then shows the session-ended message above the signed-out overview's cards", async () => {
     signIn();
     serve({ me: () => json(401, { error: "Not signed in" }) });
     const { rerender } = render(<App />);
 
-    // While Clerk still holds the session, the sign-in doesn't mount.
+    // While Clerk still holds the session, the signed-out pages don't mount.
     expect(await screen.findByText("Signing you out…")).toBeInTheDocument();
-    expect(screen.queryByText("Clerk sign-in")).not.toBeInTheDocument();
+    expect(discordButton()).not.toBeInTheDocument();
     expect(clerk.auth.signOut).toHaveBeenCalled();
 
     signOut();
     rerender(<App />);
 
-    expect(screen.getByText("Your session has ended: sign in again")).toBeInTheDocument();
-    expect(screen.getByText("Clerk sign-in")).toBeInTheDocument();
-    expect(clerk.signInProps.at(-1)).toEqual({ withSignUp: true });
+    const notice = screen.getByText("Your session has ended: sign in again");
+    expect(cardNames()).toEqual(CARD_NAMES);
+    const firstCard = screen.getAllByRole("region")[0]!;
+    expect(
+      notice.compareDocumentPosition(firstCard) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(clerk.signInProps).toEqual([]);
   });
 
   it("forgets the ended session once a new one signs in", async () => {
@@ -143,7 +234,7 @@ describe("App", () => {
 
     signOut();
     rerender(<App />);
-    expect(screen.getByText("Clerk sign-in")).toBeInTheDocument();
+    expect(discordButton()).toBeInTheDocument();
     expect(screen.queryByText("Your session has ended: sign in again")).not.toBeInTheDocument();
   });
 

@@ -146,6 +146,60 @@ describe("the landing page by Role", () => {
     await vi.waitFor(() => expect(location.pathname).toBe("/findings"));
   });
 
+  // Clerk may have set the session before HandleSSOCallback's navigation ran (spec #845, story 2).
+  it.each([
+    ["a Member", false, "/findings", "No Findings yet: they appear after the first Scan."],
+    ["a first visit", true, "/me", "Your first day"],
+  ])(
+    "signed in at /sso-callback, takes %s to their landing page, as at /, replacing the address",
+    async (_who, firstVisit, landing, words) => {
+      window.history.replaceState(null, "", "/sso-callback");
+      clerk.auth.orgId = "org_a";
+      serve({
+        me: () => me("org_a", "member", firstVisit),
+        findings: () => json(200, { team: "org_a", findings: [] }),
+        ...meReads,
+      });
+      const entries = history.length;
+      render(<App />);
+
+      expect(await screen.findByText(words)).toBeInTheDocument();
+      expect(location.pathname).toBe(landing);
+      expect(history.length).toBe(entries);
+      expect(screen.queryByText("There's no page here. Choose one above.")).not.toBeInTheDocument();
+    },
+  );
+
+  // With no landing page to replace it by, the callback's address would stay, and a reload would run the callback again.
+  it.each([
+    ["no Team", null, () => me(null, null), "Or create your own Team"],
+    [
+      "a 409",
+      "org_a",
+      () => json(409, { error: "Your Team's Admin must open Warden first" }),
+      "Your Team's Admin must open Warden first. Try again once they have.",
+    ],
+    [
+      "a refused /api/me",
+      "org_a",
+      () => json(503, { error: "Clerk couldn't be reached; try again" }),
+      "Clerk couldn't be reached, so your Team couldn't be opened.",
+    ],
+  ])(
+    "signed in at /sso-callback with %s, replaces the address with / without a new history entry",
+    async (_answer, orgId, res, words) => {
+      window.history.replaceState(null, "", "/sso-callback");
+      clerk.auth.orgId = orgId;
+      serve({ me: res });
+      const entries = history.length;
+      render(<App />);
+
+      expect(await screen.findByText(words)).toBeInTheDocument();
+      expect(location.pathname).toBe("/");
+      expect(history.length).toBe(entries);
+    },
+  );
+
   it("keeps a page the address names: /people stays People", async () => {
     window.history.replaceState(null, "", "/people");
     clerk.auth.orgId = "org_a";

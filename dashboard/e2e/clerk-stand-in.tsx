@@ -31,6 +31,8 @@ declare global {
     __WARDEN_E2E_SESSION__?: StandInSession;
     /** The test's answer to a switch to Organization `orgId`: the session in it, its token signed as the test's are. */
     __WARDEN_E2E_SWITCH__?: (orgId: string) => Promise<StandInSession>;
+    /** Each `useSignIn().signIn.sso` call's params, in order, for a test to read (spec #845, story 2). */
+    __WARDEN_E2E_SSO_CALLS__?: Record<string, unknown>[];
   }
 }
 
@@ -133,6 +135,24 @@ export function SignIn({ withSignUp = false }: { withSignUp?: boolean }) {
       {withSignUp ? " sign-in, with sign-up)" : " sign-in)"}
     </p>
   );
+}
+
+/**
+ * Clerk's signal-based sign-in: only `sso`, which records its params on `window.__WARDEN_E2E_SSO_CALLS__` and answers
+ * with no error. It never leaves for the provider: a real Discord round trip is a live-only preview step.
+ */
+async function ssoOf(params: Record<string, unknown>): Promise<{ error: null }> {
+  (window.__WARDEN_E2E_SSO_CALLS__ ??= []).push(params);
+  return { error: null };
+}
+
+export function useSignIn() {
+  return { signIn: { sso: ssoOf } };
+}
+
+/** Clerk's SSO callback: words a test can find. It finishes nothing, as no SSO ever starts here. */
+export function HandleSSOCallback() {
+  return <p>Finishing sign-in (the browser tests' stand-in for Clerk's SSO callback)</p>;
 }
 
 /** The active Organization's name; with none, words a test can find where Clerk would list the Invitations. */

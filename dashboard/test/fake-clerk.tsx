@@ -49,6 +49,21 @@ export const clerk = {
   setActiveCalls: [] as Record<string, unknown>[],
   /** `useClerk().setActive`'s answer once the call is recorded: resolving unless a test makes it reject. */
   setActive: (async () => {}) as (params: Record<string, unknown>) => Promise<void>,
+  /** Each `useSignIn().signIn.sso` call's params, in order: how a test sees a Discord sign-in started. */
+  ssoCalls: [] as Record<string, unknown>[],
+  /** `sso`'s answer once the call is recorded: `{ error: null }` (Clerk then leaves for the provider) unless a test changes it. */
+  sso: (async () => ({ error: null })) as (
+    params: Record<string, unknown>,
+  ) => Promise<{ error: unknown }>,
+  /** The props each HandleSSOCallback was given. */
+  ssoCallbackProps: [] as SSOCallbackProps[],
+};
+
+/** The props of Clerk's `<HandleSSOCallback>` that Warden gives it. */
+export type SSOCallbackProps = {
+  navigateToApp: (params: { session: unknown; decorateUrl: (url: string) => string }) => void;
+  navigateToSignIn: () => void;
+  navigateToSignUp: () => void;
 };
 
 export function resetClerk() {
@@ -68,7 +83,26 @@ export function resetClerk() {
   clerk.signInProps = [];
   clerk.setActiveCalls = [];
   clerk.setActive = async () => {};
+  clerk.ssoCalls = [];
+  clerk.sso = async () => ({ error: null });
+  clerk.ssoCallbackProps = [];
 }
+
+/** Clerk's signal-based sign-in, as `useSignIn` gives it: only `sso`, which records each call and then answers. */
+export const useSignIn = () => ({
+  signIn: {
+    sso: (params: Record<string, unknown>) => {
+      clerk.ssoCalls.push(params);
+      return clerk.sso(params);
+    },
+  },
+});
+
+/** Records its props, so a test can call each navigation Clerk would. */
+export const HandleSSOCallback = (props: SSOCallbackProps) => {
+  clerk.ssoCallbackProps.push(props);
+  return <div>Clerk SSO callback</div>;
+};
 
 export const useAuth = () => clerk.auth;
 
