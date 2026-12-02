@@ -9,11 +9,12 @@ export type ReleaseComponent = "guard-local" | "safeagents" | "plugin";
 export type AcceptedReleaseHashes = Readonly<Record<ReleaseComponent, readonly string[]>>;
 
 /**
- * Every list is empty for now, so any hash reported is a mismatch. No real laptop reports before slice 10, so no one
- * sees one yet.
+ * A component's list holds the hashes of its releases a laptop may still run, so any other hash reported is a
+ * mismatch; an empty list accepts nothing.
  */
 export const ACCEPTED_RELEASE_HASHES: AcceptedReleaseHashes = {
-  // Slice 10 fills this, with the release publishing its binary's SHA-256 (today's SHA256SUMS covers the archives).
+  // Filled by `guard-local/scripts/accept-release-hashes.sh <tag>` from the release's BINARY_SHA256SUMS: one comment
+  // ("<tag> <target>") and hash per binary, sorted by release then target. Keep its shape, so the script can read it.
   "guard-local": [],
   // Slice 15 fills this, with SafeAgents' release.
   safeagents: [],

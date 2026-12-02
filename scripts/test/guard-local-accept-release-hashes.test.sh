@@ -1,0 +1,269 @@
+#!/usr/bin/env bash
+# Guard Local's accept-release-hashes.sh: a release's BINARY_SHA256SUMS, read with `gh release download`, becomes the
+# "guard-local" list of server/src/modules/guard/release-hashes.ts, keeping the hashes already there and leaving the
+# rest of the file alone; a second run changes nothing, and each refusal changes nothing. Runs against a fake `gh` on
+# PATH serving fixture files, and a copy of release-hashes.ts. Stops at the first failed assertion, exiting 1.
+# Run from anywhere: scripts/test/guard-local-accept-release-hashes.test.sh
+set -euo pipefail
+
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+accept_sh="$root/guard-local/scripts/accept-release-hashes.sh"
+hashes_ts=server/src/modules/guard/release-hashes.ts
+prettier="$root/node_modules/.bin/prettier"
+
+fail() {
+  printf 'FAIL: %s\n' "$1" >&2
+  exit 1
+}
+pass() { printf 'ok: %s\n' "$1"; }
+
+# assert_equal <what> <expected> <actual>
+assert_equal() {
+  [[ "$2" == "$3" ]] || fail "$1"$'\n'"--- expected"$'\n'"$2"$'\n'"--- got"$'\n'"$3"
+  pass "$1"
+}
+
+# assert_line <what> <fixed string> <text>: some line of the text contains it.
+assert_line() {
+  grep -qF -- "$2" <<<"$3" || fail "$1: no line contains: $2"$'\n'"--- in"$'\n'"$3"
+  pass "$1"
+}
+
+# shellcheck source-path=SCRIPTDIR source=lib/locale.sh
+source "$root/scripts/test/lib/locale.sh"
+
+[[ -x $prettier ]] || fail "no $prettier: run pnpm install first"
+
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT
+
+# The fake gh: `gh release download <tag> --pattern BINARY_SHA256SUMS --output -` prints
+# $FAKE_RELEASES/<tag>/BINARY_SHA256SUMS. A tag with no folder is a release that isn't there; a folder without the
+# file is a release without the asset. Each call's arguments are appended to $FAKE_RELEASES/calls.
+releases=$scratch/releases
+fake_bin=$scratch/fake-bin
+mkdir -p "$releases" "$fake_bin"
+cat >"$fake_bin/gh" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$FAKE_RELEASES/calls"
+[[ "$1 $2" == "release download" && "$4 $5 $6 $7" == "--pattern BINARY_SHA256SUMS --output -" ]] || {
+  echo "fake gh: unexpected arguments: $*" >&2
+  exit 2
+}
+[[ -d $FAKE_RELEASES/$3 ]] || {
+  echo "release not found" >&2
+  exit 1
+}
+[[ -f $FAKE_RELEASES/$3/BINARY_SHA256SUMS ]] || {
+  echo "no assets match the file pattern" >&2
+  exit 1
+}
+cat "$FAKE_RELEASES/$3/BINARY_SHA256SUMS"
+EOF
+chmod +x "$fake_bin/gh"
+
+# hex <seed>: a fixture SHA-256, 64 lower-case hex digits.
+hex() { printf '%s' "$1" | sha256sum | cut -d' ' -f1; }
+
+# release <tag> <line>...: a release whose BINARY_SHA256SUMS holds those lines.
+release() {
+  mkdir -p "$releases/$1"
+  printf '%s\n' "${@:2}" >"$releases/$1/BINARY_SHA256SUMS"
+}
+
+# The four targets the release builds, and a release's four lines for them, sorted by name as checksums.sh writes them.
+targets=(aarch64-apple-darwin aarch64-unknown-linux-musl x86_64-apple-darwin x86_64-unknown-linux-musl)
+# four_lines <tag>: the lines, in $lines.
+four_lines() {
+  lines=()
+  local target
+  for target in "${targets[@]}"; do lines+=("$(hex "$1 $target")  guard-local-$target"); done
+}
+
+# A repo root holding a copy of release-hashes.ts.
+repo=$scratch/repo
+mkdir -p "$repo/$(dirname "$hashes_ts")"
+reset_repo() { cp "$root/$hashes_ts" "$repo/$hashes_ts"; }
+
+# run_accept [env assignment...] -- [args...]: runs the script from the repo root with the fake gh first on PATH.
+# Output in $out, exit code in $code.
+run_accept() {
+  local env_args=()
+  while (($# > 0)) && [[ $1 != -- ]]; do
+    env_args+=("$1")
+    shift
+  done
+  shift
+  set +e
+  out=$(cd "$repo" && env -i PATH="$fake_bin:/usr/bin:/bin" FAKE_RELEASES="$releases" "${env_args[@]}" \
+    bash "$accept_sh" "$@" 2>&1)
+  code=$?
+  set -e
+}
+
+# guard_local_list: ACCEPTED_RELEASE_HASHES["guard-local"] as node reads the TypeScript, one hash per line.
+guard_local_list() {
+  (cd "$repo" && node --input-type=module -e '
+    const { ACCEPTED_RELEASE_HASHES } = await import(process.argv[1]);
+    for (const hash of ACCEPTED_RELEASE_HASHES["guard-local"]) console.log(hash);
+  ' "$repo/$hashes_ts")
+}
+
+# the_other_lists: the safeagents and plugin lists, as node reads them.
+the_other_lists() {
+  (cd "$repo" && node --input-type=module -e '
+    const { ACCEPTED_RELEASE_HASHES: h } = await import(process.argv[1]);
+    console.log(JSON.stringify({ safeagents: h.safeagents, plugin: h.plugin }));
+  ' "$repo/$hashes_ts")
+}
+
+# without_the_list: the file on stdin without the "guard-local" list, empty or not, to show nothing else changed.
+without_the_list() {
+  awk '/^  "guard-local": \[\],$/ { next } /^  "guard-local": \[$/ { skip = 1; next } skip { skip = !/^  \],$/; next } 1'
+}
+
+# assert_prettier_accepts <what>: prettier --check, with the repo's own config, accepts the copy as it is.
+assert_prettier_accepts() {
+  local said
+  said=$("$prettier" --config "$root/.prettierrc.json" --check "$repo/$hashes_ts" 2>&1) ||
+    fail "$1: prettier --check refuses the file"$'\n'"$said"$'\n'"$(cat "$repo/$hashes_ts")"
+  pass "$1: prettier --check accepts the file"
+}
+
+# --- Adding a release ---
+
+reset_repo
+before=$(cat "$repo/$hashes_ts")
+four_lines guard-local-v0.2.0
+release guard-local-v0.2.0 "${lines[@]}"
+v020=("${lines[@]}")
+run_accept GH_REPO=owner/repo -- guard-local-v0.2.0
+assert_equal "a release: exit 0" 0 "$code"
+assert_equal "a release: downloads BINARY_SHA256SUMS from the tag's release with gh" \
+  "release download guard-local-v0.2.0 --pattern BINARY_SHA256SUMS --output -" "$(tail -n1 "$releases/calls")"
+assert_equal "a release: the guard-local list holds its four hashes" \
+  "$(printf '%s\n' "${v020[@]}" | cut -d' ' -f1 | LC_ALL=C sort)" "$(guard_local_list | LC_ALL=C sort)"
+for target in "${targets[@]}"; do
+  grep -qxF "    // guard-local-v0.2.0 $target" "$repo/$hashes_ts" ||
+    fail "a release: no comment naming guard-local-v0.2.0 $target"$'\n'"$(cat "$repo/$hashes_ts")"
+done
+pass "a release: each hash has a comment naming the tag and target"
+assert_equal "a release: safeagents and plugin unchanged" '{"safeagents":[],"plugin":[]}' "$(the_other_lists)"
+assert_equal "a release: nothing outside the guard-local list changed" \
+  "$(without_the_list <<<"$before")" "$(without_the_list <"$repo/$hashes_ts")"
+for target in "${targets[@]}"; do
+  assert_line "a release: prints what it added ($target)" "added guard-local-v0.2.0 $target" "$out"
+done
+assert_prettier_accepts "a release"
+
+# The same tag again: nothing changes.
+after_first=$(cat "$repo/$hashes_ts")
+run_accept -- guard-local-v0.2.0
+assert_equal "the same tag again: exit 0" 0 "$code"
+assert_equal "the same tag again: the file is unchanged" "$after_first" "$(cat "$repo/$hashes_ts")"
+assert_line "the same tag again: says nothing was added" "nothing to add" "$out"
+
+# A newer release: its four hashes join, the older release's stay, the list sorted by release then target (0.10.0
+# after 0.2.0), and prettier still accepts it.
+four_lines guard-local-v0.10.0
+release guard-local-v0.10.0 "${lines[@]}"
+v0100=("${lines[@]}")
+run_accept -- guard-local-v0.10.0
+assert_equal "a newer release: exit 0" 0 "$code"
+assert_equal "a newer release: the list holds both releases' eight hashes" \
+  "$(printf '%s\n' "${v020[@]}" "${v0100[@]}" | cut -d' ' -f1 | LC_ALL=C sort)" "$(guard_local_list | LC_ALL=C sort)"
+expected_order=$(for target in "${targets[@]}"; do echo "    // guard-local-v0.2.0 $target"; done
+  for target in "${targets[@]}"; do echo "    // guard-local-v0.10.0 $target"; done)
+assert_equal "a newer release: sorted by release, then target" "$expected_order" \
+  "$(grep '^    // guard-local-v' "$repo/$hashes_ts")"
+assert_equal "a newer release: safeagents and plugin unchanged" '{"safeagents":[],"plugin":[]}' "$(the_other_lists)"
+assert_prettier_accepts "a newer release"
+
+# --- Refusals: each exits non-zero with a line naming the problem, and changes nothing ---
+
+# refused <what> <expected line> [env assignment...] -- [args...]
+refused() {
+  local what=$1 line=$2
+  shift 2
+  local file_before
+  file_before=$(cat "$repo/$hashes_ts")
+  run_accept "$@"
+  [[ $code -ne 0 ]] || fail "$what: exit 0"$'\n'"$out"
+  pass "$what: exits non-zero"
+  assert_line "$what: names the problem" "$line" "$out"
+  assert_equal "$what: the file is unchanged" "$file_before" "$(cat "$repo/$hashes_ts")"
+}
+
+reset_repo
+refused "no tag" "usage: accept-release-hashes.sh <tag>" --
+refused "a tag that isn't guard-local-v<x.y.z>" "v0.2.0 isn't a guard-local-v<x.y.z> tag" -- v0.2.0
+refused "a pre-release tag" "guard-local-v0.2.0-rc.1 isn't a guard-local-v<x.y.z> tag" -- guard-local-v0.2.0-rc.1
+
+# gh missing: a PATH holding only the tools the script uses besides gh.
+tools=$scratch/tools
+mkdir -p "$tools"
+for tool in awk cat mktemp mv rm sort; do ln -s "$(command -v "$tool")" "$tools/$tool"; done
+set +e
+out=$(cd "$repo" && env -i PATH="$tools" "$(command -v bash)" "$accept_sh" guard-local-v0.2.0 2>&1)
+code=$?
+set -e
+[[ $code -ne 0 ]] || fail "gh missing: exit 0"
+pass "gh missing: exits non-zero"
+assert_line "gh missing: names the problem" "needs the GitHub CLI, gh" "$out"
+assert_equal "gh missing: the file is unchanged" "$(cat "$root/$hashes_ts")" "$(cat "$repo/$hashes_ts")"
+
+refused "no release" "couldn't read BINARY_SHA256SUMS from the release guard-local-v9.9.9" -- guard-local-v9.9.9
+assert_line "no release: passes on gh's reason" "release not found" "$out"
+mkdir -p "$releases/guard-local-v0.1.1"
+refused "a release without BINARY_SHA256SUMS" \
+  "couldn't read BINARY_SHA256SUMS from the release guard-local-v0.1.1" -- guard-local-v0.1.1
+assert_line "a release without BINARY_SHA256SUMS: passes on gh's reason" "no assets match the file pattern" "$out"
+
+# bad_release <tag> <bad line>: the four good lines with the first replaced.
+bad_release() {
+  four_lines "$1"
+  lines[0]=$2
+  release "$1" "${lines[@]}"
+}
+good_hash=$(hex good)
+bad_release guard-local-v1.0.1 "${good_hash^^}  guard-local-aarch64-apple-darwin"
+refused "an upper-case hash" "isn't <64 lower-case hex digits>  guard-local-<target>" -- guard-local-v1.0.1
+bad_release guard-local-v1.0.2 "${good_hash:1}  guard-local-aarch64-apple-darwin"
+refused "a 63-digit hash" "isn't <64 lower-case hex digits>  guard-local-<target>" -- guard-local-v1.0.2
+bad_release guard-local-v1.0.3 "$good_hash guard-local-aarch64-apple-darwin"
+refused "one space" "isn't <64 lower-case hex digits>  guard-local-<target>" -- guard-local-v1.0.3
+bad_release guard-local-v1.0.4 "$good_hash  aarch64-apple-darwin"
+refused "a name without guard-local-" "isn't <64 lower-case hex digits>  guard-local-<target>" -- guard-local-v1.0.4
+bad_release guard-local-v1.0.5 "$good_hash  guard-local-aarch64-apple-darwin.tar.gz"
+refused "an archive's name" "isn't <64 lower-case hex digits>  guard-local-<target>" -- guard-local-v1.0.5
+
+# Under a locale whose [a-f] also matches é, a hash with é in it is still refused (#744).
+assert_locale_widens_ranges
+bad_release guard-local-v1.0.6 "${good_hash:1}é  guard-local-aarch64-apple-darwin"
+refused "a hash with é, under $locale" "isn't <64 lower-case hex digits>  guard-local-<target>" \
+  LANG=$locale -- guard-local-v1.0.6
+
+four_lines guard-local-v1.1.0
+release guard-local-v1.1.0 "${lines[@]:0:3}"
+refused "three targets" "isn't exactly the four targets: missing x86_64-unknown-linux-musl" -- guard-local-v1.1.0
+release guard-local-v1.1.1 "${lines[@]}" "$(hex riscv)  guard-local-riscv64gc-unknown-linux-musl"
+refused "five targets" "isn't exactly the four targets: riscv64gc-unknown-linux-musl isn't one" -- guard-local-v1.1.1
+release guard-local-v1.1.2 "${lines[@]}" "$(hex again)  guard-local-x86_64-apple-darwin"
+refused "a target twice" "isn't exactly the four targets: x86_64-apple-darwin twice" -- guard-local-v1.1.2
+
+# A release-hashes.ts whose "guard-local" list it can't find, or can't read.
+four_lines guard-local-v2.0.0
+release guard-local-v2.0.0 "${lines[@]}"
+sed -i 's/^  "guard-local": \[\],$/  guardLocal: [],/' "$repo/$hashes_ts"
+refused "no guard-local list" "can't find the \"guard-local\" list in $hashes_ts" -- guard-local-v2.0.0
+reset_repo
+sed -i 's/^  "guard-local": \[\],$/  "guard-local": [\n    "not a hash",\n  ],/' "$repo/$hashes_ts"
+refused "a guard-local list it can't read" "can't read the \"guard-local\" list in $hashes_ts" -- guard-local-v2.0.0
+rm "$repo/$hashes_ts"
+set +e
+run_accept -- guard-local-v2.0.0
+set -e
+[[ $code -ne 0 ]] || fail "no release-hashes.ts: exit 0"
+assert_line "no release-hashes.ts: names it" "no $hashes_ts" "$out"
+
+echo "guard-local-accept-release-hashes: all passed"

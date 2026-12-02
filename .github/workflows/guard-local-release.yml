@@ -1,10 +1,11 @@
 name: Guard Local release
 
 # Guard Local's binaries (guard-local/, spec #562): a guard-local-v<version> tag builds the four targets, writes
-# SHA256SUMS over their archives and publishes the five files as that tag's GitHub release. release.yml stays the
-# app's deploy, and a guard-local-v* tag doesn't start it (docs/research/guard-local.md, recommendation 4).
+# SHA256SUMS over their archives and BINARY_SHA256SUMS over the binary inside each, and publishes the six files as
+# that tag's GitHub release. release.yml stays the app's deploy, and a guard-local-v* tag doesn't start it
+# (docs/research/guard-local.md, recommendation 4).
 # By hand (workflow_dispatch, once this file is on the default branch) and on a PR that changes this file or its
-# scripts, it builds and checks everything and uploads the five files as the run's artifact, publishing
+# scripts, it builds and checks everything and uploads the six files as the run's artifact, publishing
 # nothing. One of its jobs runs on macOS, building both Mac targets on one runner, at about ten times a Linux minute's
 # price (recommendation 6), so nothing else starts it.
 on:
@@ -19,6 +20,7 @@ on:
       - guard-local/scripts/check-binary.sh
       - guard-local/scripts/macos-smoke.sh
       - guard-local/scripts/archive.sh
+      - guard-local/scripts/checksums.sh
 
 # A newer push to a PR replaces its older run; a tag's or a by-hand run has a group of its own and runs to the end.
 concurrency:
@@ -155,45 +157,39 @@ jobs:
           retention-days: 1
 
   checksums:
-    name: SHA256SUMS over the archives
+    name: SHA256SUMS over the archives, BINARY_SHA256SUMS over their binaries
     # Every build job, Linux and macOS: a failed or runner-less one skips this job and publish, so a release never
     # publishes a partial set.
     needs: [build, build-macos]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      # For checksums.sh only.
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: guard-local/scripts
       # Each build job uploads its targets' archives, and this job runs only when all of them passed, so what downloads
-      # is one archive per target: a new Linux target is one matrix entry (and a name in Warden's asset route).
+      # is one archive per target: a new Linux target is one matrix entry, a name in the step below, and a name in
+      # Warden's asset route.
       - uses: actions/download-artifact@v8
         with:
           pattern: guard-local-*
           path: release
           merge-multiple: true
-      # sha256sum's own format, <64 hex><two spaces><name>, one line per archive (recommendation 5).
-      - name: Write SHA256SUMS and check it
+      # sha256sum's own format, <64 hex><two spaces><name>, one line per target (recommendation 5). The step fails,
+      # naming it, on a file that isn't a build's archive, or a target that's missing or not one of these four.
+      - name: Write SHA256SUMS and BINARY_SHA256SUMS, and check them
         working-directory: release
-        run: |
-          mapfile -t found < <(find . -mindepth 1 -maxdepth 1 -printf '%P\n' | LC_ALL=C sort)
-          if ((${#found[@]} == 0)); then
-            echo "::error::no build's archive downloaded"
-            exit 1
-          fi
-          for name in "${found[@]}"; do
-            if [[ $name != guard-local-*.tar.gz ]]; then
-              echo "::error::the release would hold $name, which isn't a build's archive:"
-              printf '%s\n' "${found[@]}"
-              exit 1
-            fi
-          done
-          sha256sum "${found[@]}" >SHA256SUMS
-          cat SHA256SUMS
-          sha256sum -c SHA256SUMS
+        run: >-
+          "$GITHUB_WORKSPACE/guard-local/scripts/checksums.sh"
+          x86_64-unknown-linux-musl aarch64-unknown-linux-musl aarch64-apple-darwin x86_64-apple-darwin
       - uses: actions/upload-artifact@v7
         with:
           name: guard-local-release
           path: |
             release/guard-local-*.tar.gz
             release/SHA256SUMS
+            release/BINARY_SHA256SUMS
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
@@ -212,7 +208,7 @@ jobs:
         with:
           name: guard-local-release
           path: release
-      - name: gh release create, with the archives and SHA256SUMS
+      - name: gh release create, with the archives, SHA256SUMS and BINARY_SHA256SUMS
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
@@ -224,10 +220,10 @@ jobs:
           # A re-run after a partial upload finds the release there: it uploads again, replacing what's there.
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber \
-              release/guard-local-*.tar.gz release/SHA256SUMS
+              release/guard-local-*.tar.gz release/SHA256SUMS release/BINARY_SHA256SUMS
           else
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag "${prerelease[@]}" \
               --title "Guard Local $VERSION" \
-              --notes "Guard Local $VERSION for Linux (static musl) and macOS. Check a download against SHA256SUMS, with ASSET set to the archive's file name (for example ASSET=guard-local-x86_64-unknown-linux-musl.tar.gz): awk -v a=\"\$ASSET\" '\$2==a' SHA256SUMS | sha256sum -c - (shasum -a 256 -c - on macOS)." \
-              release/guard-local-*.tar.gz release/SHA256SUMS
+              --notes "Guard Local $VERSION for Linux (static musl) and macOS. Check a download against SHA256SUMS, with ASSET set to the archive's file name (for example ASSET=guard-local-x86_64-unknown-linux-musl.tar.gz): awk -v a=\"\$ASSET\" '\$2==a' SHA256SUMS | sha256sum -c - (shasum -a 256 -c - on macOS). BINARY_SHA256SUMS holds the SHA-256 of the guard-local binary inside each archive: the hashes Warden accepts from a Device's report." \
+              release/guard-local-*.tar.gz release/SHA256SUMS release/BINARY_SHA256SUMS
           fi
