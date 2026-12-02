@@ -474,6 +474,35 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   list-style: none;
 }
 
+/* People's Devices (Guard Local spec #562, story 8; #896): under the People table, above the not-opened list, an h2 as
+   the invitations list's over a table in the People table's look, an Admin's kind select in the Role picker's. The
+   latest report is one short line each, an org's UUID in mono wrapping rather than pushing the page sideways. Under
+   640px a row shows the person and the kind only, as the People table shows the name and Role. */
+.devices {
+  margin-top: 24px;
+}
+
+.devices td {
+  overflow-wrap: anywhere;
+}
+
+.device-report-lines {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.device-report-lines li + li {
+  margin-top: 4px;
+}
+
+@container app-column (max-width: 639px) {
+  .devices .device-seen,
+  .devices .device-report {
+    display: none;
+  }
+}
+
 /* A refused read's words (the people read again, or the links), and Retry when it has one, above the People table it
    doesn't hide: the gap a line's own .notice margin gives, under Retry too (#702). */
 .refused-above-table {
@@ -831,7 +860,8 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
 }
 
 .pending-invitations h2,
-.not-opened h2 {
+.not-opened h2,
+.devices h2 {
   margin: 0 0 12px;
   font-family: var(--font-head);
   font-size: 1.125rem;

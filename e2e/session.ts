@@ -330,6 +330,35 @@ export const LARCH = {
 /** The Laptop profile the global setup makes in Larch and gives Lise (story 7, #849). */
 export const LARCH_LAPTOPS = "Larch laptops";
 
+export const EMMY: Person = {
+  userId: "user_e2e_emmy",
+  firstName: "Emmy",
+  lastName: "Noether",
+  email: "emmy@maple.test",
+};
+
+export const RACHEL: Person = {
+  userId: "user_e2e_rachel",
+  firstName: "Rachel",
+  lastName: "Carson",
+  email: "rachel@maple.test",
+};
+
+/**
+ * A thirteenth Team, for Guard Local's story 8 alone (e2e/devices.spec.ts, #896): the global setup opens it as Emmy,
+ * its Admin, and Rachel, its Member, who holds `MAPLE_LAPTOPS` and so approves a laptop login at /device. Its tests log
+ * Rachel's laptops in, report from them, and change their kind on People; no other test does anything here.
+ */
+export const MAPLE = {
+  id: "org_e2e_maple",
+  name: "Maple",
+  admin: EMMY,
+  people: [EMMY, RACHEL],
+};
+
+/** The Laptop profile the global setup makes in Maple and gives Rachel (story 8, #896). */
+export const MAPLE_LAPTOPS = "Maple laptops";
+
 /** The developer name Hazel's sessions send in `X-Warden-Developer`: stored only as a pseudonym, never shown. */
 export const HAZEL_DEVELOPER = "octavia-e2e-laptop";
 
