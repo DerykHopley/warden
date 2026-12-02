@@ -8,7 +8,8 @@
 // and Fir are opened through the API as their Admins would (each Team's Member joins too); everyone opened here has
 // their first day read as well, so a test lands by Role, not on Me (spec #561, story 6), and Hazel's Mae is never
 // opened, for Me's own test; Acme's Grace gets a Laptop profile, sealed with a profile secrets key made for the run and
-// handed to the server (`seedGraceLaptopProfile`), so she can approve a laptop at /device; Cedar gets two Repo Assets
+// handed to the server (`seedGraceLaptopProfile`), so she can approve a laptop at /device; Kauri gets one given to no
+// one, for People's Laptop profile select (`seedKauriLaptopProfile`); Cedar gets two Repo Assets
 // and a stale Guard Scan of them (`seedCedarRepos`); Dahlia gets one Repo Asset, a write grant and an Open Finding for
 // story 6's Fix PR (`seedDahliaFixPr`); Fir gets one Repo Asset and a Guard Scan of it with an Open Finding under
 // 1.3.3 for the Control card (`seedFirControl`); Ginkgo gets two hook tokens, issued 50 and 25 hours before the run
@@ -78,9 +79,11 @@ import {
   JUNIPER,
   KATHERINE,
   KAURI,
+  KAURI_SHARED_LAPTOPS,
   LOIS,
   MARGARET,
   RADIA,
+  ROSALIND,
   sessionToken,
   SOPHIE,
   type Person,
@@ -321,6 +324,26 @@ async function seedGraceLaptopProfile(
     if (created.kind !== "created") throw new Error(`Acme's Laptop profile: ${created.kind}`);
     const given = await store.give(ACME.id, GRACE.userId, created.profile.id, ADA.userId);
     if (given !== "given") throw new Error(`Grace's Laptop profile: ${given}`);
+  });
+}
+
+/**
+ * Kauri's "Kauri shared laptops" for the Guard Local spec's story 2 (#818), as warden_app inside withTeam: made as
+ * Rosalind's would be and given to no one, so People's test (e2e/laptop-profile-people.spec.ts) gives it from a row and
+ * sends it with an invitation. Setup's own test (e2e/laptop-profiles.spec.ts) adds its profiles beside it.
+ */
+async function seedKauriLaptopProfile(
+  connection: { host: string; port: number },
+  database: string,
+  profileSecretsKey: Buffer,
+) {
+  await withAppPool(connection, database, async (withTeam) => {
+    const created = await createLaptopProfiles({ withTeam, profileSecretsKey }).create(
+      KAURI.id,
+      laptopProfileInput({ name: KAURI_SHARED_LAPTOPS }),
+      ROSALIND.userId,
+    );
+    if (created.kind !== "created") throw new Error(`Kauri's Laptop profile: ${created.kind}`);
   });
 }
 
@@ -578,9 +601,11 @@ export default async function globalSetup() {
     // Juniper is story 9's alone (e2e/people-link.spec.ts): Lois links her laptop there, and Lynn clears it.
     await open(JUNIPER.admin, JUNIPER, "admin");
     await open(LOIS, JUNIPER, "member");
-    // Kauri is Guard Local's story 1's alone (e2e/laptop-profiles.spec.ts): its Laptop profiles are made in the test.
+    // Kauri is Guard Local's alone: story 1's Laptop profiles are made in its test (e2e/laptop-profiles.spec.ts), and
+    // story 2's (e2e/laptop-profile-people.spec.ts) gives "Kauri shared laptops", made here.
     await open(KAURI.admin, KAURI, "admin");
     await open(CHIEN_SHIUNG, KAURI, "member");
+    await seedKauriLaptopProfile(connection, database.name, profileSecretsKey);
     for (const team of [ACME, BLUEBIRD]) {
       await run(process.execPath, ["server/src/seed.ts", team.id, "--no-product"], {
         ...db,

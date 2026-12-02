@@ -1,5 +1,6 @@
 // The Team's people as Warden stores them, an Admin giving one of them a Role, an Admin inviting someone, listing
-// the invitations not accepted yet and revoking one, and an Admin listing who has linked a laptop and clearing a link.
+// the invitations not accepted yet and revoking one, an Admin listing who has linked a laptop and clearing a link, and
+// an Admin giving a person a Laptop profile.
 // The members routes' 409s and their no-Team 403s carry a code (`ConflictBody`, `NoTeamBody`), so each cause is told
 // apart by it, never by the server's words.
 import {
@@ -7,6 +8,7 @@ import {
   InvitationBody,
   InvitationsBody,
   MembersBody,
+  NO_SUCH_LAPTOP_PROFILE,
   NoTeamBody,
   PendingInvitation,
   PseudonymLinksBody,
@@ -121,8 +123,21 @@ export type InvitationResult =
   | { kind: "team-not-opened" }
   /** 502: Clerk refused or didn't answer, so no invitation was sent. */
   | { kind: "clerk-unreachable" }
+  /** 404 in `NO_SUCH_LAPTOP_PROFILE`'s words: the chosen Laptop profile is no longer in the Team; Clerk wasn't asked. */
+  | { kind: "no-such-laptop-profile" }
   /** 429 (`callWarden` reads every 429 alike): the Team's invitations an hour; seconds to wait, when the server said. */
   | Refused;
+
+/** A 404 in `NO_SUCH_LAPTOP_PROFILE`'s words is the profile gone (the routes give it no code); any other is `otherwise`. */
+async function noSuchProfileOr<K extends string>(
+  res: Response,
+  otherwise: K,
+): Promise<{ kind: "no-such-laptop-profile" | K }> {
+  return {
+    kind:
+      (await serverError(res)) === NO_SUCH_LAPTOP_PROFILE ? "no-such-laptop-profile" : otherwise,
+  };
+}
 
 /** The invitation route's 409 by its code: the Team not opened, already in the Team, or else already invited. */
 async function invitationConflict(
@@ -133,7 +148,10 @@ async function invitationConflict(
   return { kind: code === "already_member" ? "already-member" : "already-invited" };
 }
 
-/** `POST /api/team/invitations`: invites `body.emailAddress` into the session's Team with `body.role`. */
+/**
+ * `POST /api/team/invitations`: invites `body.emailAddress` into the session's Team with `body.role`, and the Laptop
+ * profile `body.laptopProfileId` when it's sent (#818).
+ */
 export async function sendInvitation(
   getToken: GetToken,
   body: InviteBody,
@@ -142,10 +160,48 @@ export async function sendInvitation(
   if (!(res instanceof Response)) return res;
   if (res.status === 400) return { kind: "refused", error: await serverError(res) };
   if (res.status === 403) return noTeamOrNotAdmin(res);
+  if (res.status === 404) return noSuchProfileOr(res, "not-answering");
   if (res.status === 409) return invitationConflict(res);
   if (res.status === 502) return { kind: "clerk-unreachable" };
   const invitation = await parsed(res, InvitationBody);
   return invitation === undefined ? { kind: "not-answering" } : { kind: "invited", invitation };
+}
+
+export type LaptopProfileChangeResult =
+  /** 204: the person has the profile now, or none with null. */
+  | { kind: "changed" }
+  /** 404 "No such member": the person is no longer in the Team. */
+  | { kind: "no-such-member" }
+  /** 404 in `NO_SUCH_LAPTOP_PROFILE`'s words: the profile is no longer in the Team. */
+  | { kind: "no-such-laptop-profile" }
+  /** 403: the person asking isn't an Admin (any more). */
+  | { kind: "not-admin" }
+  /** 403 `no_team`: the person asking isn't in the Team any more (Clerk's membership list no longer holds them). */
+  | { kind: "no-team" }
+  /** 409 `team_not_opened`: the Team's Admin hasn't opened Warden yet. */
+  | { kind: "team-not-opened" }
+  | Refused;
+
+/**
+ * `PUT /api/team/members/:userId/laptop-profile`: gives the person the Laptop profile `laptopProfileId`, replacing any
+ * they have, or takes theirs away with null (spec #562, story 2).
+ */
+export async function changeMemberLaptopProfile(
+  getToken: GetToken,
+  userId: string,
+  laptopProfileId: string | null,
+): Promise<LaptopProfileChangeResult> {
+  const res = await callWarden(
+    getToken,
+    `/api/team/members/${encodeURIComponent(userId)}/laptop-profile`,
+    { method: "PUT", body: { laptopProfileId } },
+  );
+  if (!(res instanceof Response)) return res;
+  if (res.status === 204) return { kind: "changed" };
+  if (res.status === 404) return noSuchProfileOr(res, "no-such-member");
+  if (res.status === 403) return noTeamOrNotAdmin(res);
+  if (res.status === 409) return teamNotOpenedOr(res, "not-answering");
+  return { kind: "not-answering" };
 }
 
 export type InvitationsResult =
@@ -294,6 +350,18 @@ export function changeMemberRoleInTeam(
   role: Role,
 ): Promise<RoleChangeResult | TeamCheckRefused> {
   return writeInTeam(getToken, team, (confirmed) => changeMemberRole(confirmed, userId, role));
+}
+
+/** Gives a Laptop profile as `changeMemberLaptopProfile` does, only once /api/me confirms `team` (as a Role change). */
+export function changeMemberLaptopProfileInTeam(
+  getToken: GetToken,
+  team: string | null,
+  userId: string,
+  laptopProfileId: string | null,
+): Promise<LaptopProfileChangeResult | TeamCheckRefused> {
+  return writeInTeam(getToken, team, (confirmed) =>
+    changeMemberLaptopProfile(confirmed, userId, laptopProfileId),
+  );
 }
 
 /** Sends an invitation as `sendInvitation` does, only once /api/me confirms `team` (as `changeMemberRoleInTeam`). */

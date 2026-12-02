@@ -286,9 +286,10 @@ export const CHIEN_SHIUNG: Person = {
 };
 
 /**
- * An eleventh Team for Guard Local's story 1 (e2e/laptop-profiles.spec.ts): the global setup opens it as Rosalind, its
- * Admin, and Chien-Shiung, its Member. Its Laptop profiles are made in the test, so Acme's "Acme laptops", which
- * e2e/device-login.spec.ts relies on, stays as it is.
+ * An eleventh Team for Guard Local (spec #562): the global setup opens it as Rosalind, its Admin, and Chien-Shiung, its
+ * Member, and makes `KAURI_SHARED_LAPTOPS` there, given to no one, for People's test of story 2
+ * (e2e/laptop-profile-people.spec.ts). Story 1's test (e2e/laptop-profiles.spec.ts) makes its own profiles beside it.
+ * Acme's "Acme laptops", which e2e/device-login.spec.ts relies on, stays as it is.
  */
 export const KAURI = {
   id: "org_e2e_kauri",
@@ -296,6 +297,9 @@ export const KAURI = {
   admin: ROSALIND,
   people: [ROSALIND, CHIEN_SHIUNG],
 };
+
+/** The Laptop profile the global setup makes in Kauri, given to no one (Guard Local's story 2, #818). */
+export const KAURI_SHARED_LAPTOPS = "Kauri shared laptops";
 
 /** The developer name Hazel's sessions send in `X-Warden-Developer`: stored only as a pseudonym, never shown. */
 export const HAZEL_DEVELOPER = "octavia-e2e-laptop";

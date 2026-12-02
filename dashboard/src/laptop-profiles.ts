@@ -7,6 +7,7 @@ import {
   LaptopProfileRefusalBody,
   LaptopProfilesBody,
   NO_SUCH_LAPTOP_PROFILE,
+  type LaptopProfileAssignment,
   type LaptopProfileEditBody,
 } from "@warden/contracts";
 import { callWarden, parsed, sentence, serverError, type GetToken, type Refused } from "./api.ts";
@@ -19,13 +20,14 @@ export const LAPTOP_PROFILES_ANCHOR = "setup-laptop-profiles";
 const LAPTOP_PROFILES_PATH = "/api/team/laptop-profiles";
 
 export type LaptopProfilesResult =
-  | { kind: "profiles"; profiles: LaptopProfile[] }
+  /** The profiles, oldest first, and who has each: People shows them (#818), Setup lists only the profiles. */
+  | { kind: "profiles"; profiles: LaptopProfile[]; assignments: LaptopProfileAssignment[] }
   /** 403: only an Admin reads the Laptop profiles. */
   | { kind: "not-admin" }
   | { kind: "team-not-opened" }
   | Refused;
 
-/** `GET /api/team/laptop-profiles`: the Team's Laptop profiles, oldest first. Who has each is People's (slice 8b). */
+/** `GET /api/team/laptop-profiles`: the Team's Laptop profiles, oldest first, and who has each. */
 export async function fetchLaptopProfiles(getToken: GetToken): Promise<LaptopProfilesResult> {
   const res = await callWarden(getToken, LAPTOP_PROFILES_PATH);
   if (!(res instanceof Response)) return res;
@@ -34,7 +36,7 @@ export async function fetchLaptopProfiles(getToken: GetToken): Promise<LaptopPro
   const body = await parsed(res, LaptopProfilesBody);
   return body === undefined
     ? { kind: "not-answering" }
-    : { kind: "profiles", profiles: body.profiles };
+    : { kind: "profiles", profiles: body.profiles, assignments: body.assignments };
 }
 
 /**
