@@ -231,6 +231,25 @@ refused() {
   assert_equal "$what: the file is unchanged" "$file_before" "$(cat "$repo/$hashes_ts")"
 }
 
+# A release whose hash for a tag and target the list already holds differs from the held one (the release's assets
+# rebuilt under the same tag): refused, naming the tag, the target and both hashes, and the file stays byte for byte
+# the same, so the list never holds two hashes under one label (#832).
+cp "$repo/$hashes_ts" "$scratch/before-rebuilt"
+rebuilt=("${v020[@]}")
+rebuilt[1]="$(hex "rebuilt ${targets[1]}")  guard-local-${targets[1]}"
+rebuilt[2]="$(hex "rebuilt ${targets[2]}")  guard-local-${targets[2]}"
+release guard-local-v0.2.0 "${rebuilt[@]}"
+refused "a rebuilt release" "a rebuilt binary takes a new patch version" -- guard-local-v0.2.0
+for i in 1 2; do
+  assert_line "a rebuilt release: names the tag, the target and both hashes (${targets[i]})" \
+    "guard-local-v0.2.0 ${targets[i]} is in the list as ${v020[i]%% *}, but the release gives ${rebuilt[i]%% *}" "$out"
+done
+assert_no_line "a rebuilt release: doesn't name a target whose hash is unchanged" \
+  "guard-local-v0.2.0 ${targets[0]} is in the list" "$out"
+cmp -s "$scratch/before-rebuilt" "$repo/$hashes_ts" || fail "a rebuilt release: the file changed"
+pass "a rebuilt release: the file is byte for byte the same"
+release guard-local-v0.2.0 "${v020[@]}"
+
 reset_repo
 refused "no tag" "usage: accept-release-hashes.sh <tag>" --
 refused "a tag that isn't guard-local-v<x.y.z>" "v0.2.0 isn't a guard-local-v<x.y.z> tag" -- v0.2.0

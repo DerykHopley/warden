@@ -1309,7 +1309,8 @@ Guard Local's binaries release apart from the app, through `.github/workflows/gu
    to the `"guard-local"` list in `server/src/modules/guard/release-hashes.ts`, keeping the older releases' hashes.
    Land that change through a PR, naming the repo it printed: until it's on the live app, every report from that
    version opens a High hash mismatch (`guard/device-hash-mismatch`). A second run on the same tag changes nothing.
-   A pre-release (`-rc`) tag's binaries can't be accepted (the script refuses its tag), so every report from one
+   A run whose hash for a tag and target differs from the one the list already holds is refused, changing nothing,
+   naming the tag, the target and both hashes: rebuilt binaries take a new patch version. A pre-release (`-rc`) tag's binaries can't be accepted (the script refuses its tag), so every report from one
    opens a hash mismatch.
 
 GitHub may cancel the macOS job when its macOS runners run short ("The job was not acquired by Runner of type
