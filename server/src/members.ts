@@ -1117,7 +1117,7 @@ async function join(
   tx: Transaction<Database>,
   visitor: Visitor,
   role: Role,
-  change: "created_team" | "joined",
+  change: "joined",
   actorId: string,
 ) {
   await tx

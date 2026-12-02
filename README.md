@@ -103,10 +103,12 @@ PGUSER=warden_migrate pnpm --filter @warden/server load-cves
 The data lives in `@warden/contracts/demo`, which the dashboard's tests read too. The Team id is its Clerk
 Organization id (`org_…`, the Organization switcher's Manage screen shows it). For a Team Warden doesn't have yet, add
 `--admin <Clerk user id>` after the Team id: the seed writes the Team as Warden writes one, with that person as its
-Admin, then seeds it. For a Team Warden has, `--admin` is ignored; without it, a Team Warden doesn't have exits 1
-naming the flag, writing nothing. It runs as `warden_app` and writes only through the Findings module, the Products store, Guard's
-Repo Assets store and Vouch's Catalogue and review stores (Scans, a Spot run, two decisions, the Product and its Scan,
-the demo Repo's link, ISA2027's switch and three reviews, each made as the Team's oldest Admin or Lead). Run again, it
+Admin, then seeds it. The id must look like a Clerk user id (`user_…`) but isn't checked with Clerk, so name the
+Organization's `org:admin`. For a Team Warden has, `--admin` is ignored; without it, a Team Warden doesn't have exits 1
+naming the flag, writing nothing. A refused run (the CVE snapshot not loaded, say) writes no Team either. It runs as
+`warden_app` and writes only through the Findings module, the Products store, Guard's Repo Assets store and Vouch's
+Catalogue and review stores (Scans, a Spot run, two decisions, the Product and its Scan, the demo Repo's link,
+ISA2027's switch and three reviews, each made as the Team's oldest Admin or Lead). Run again, it
 says the Team is already seeded; on a Team seeded without the demo Product (with `--no-product`, or before the seed
 made one), it adds the Product and runs its Scan, and on one seeded without the ISA2027 state (before the seed wrote
 it, or a run cut short) it adds what's missing. That rerun works out the Verdicts it confirms as of today, not as of the

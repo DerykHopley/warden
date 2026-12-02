@@ -6,10 +6,9 @@
 // which logs each of the server's calls to a file in a temporary folder (`E2E_FAKE_GITHUB_LOG`, handed to the server
 // and the test workers; a Scan Job doesn't get it, so the fake refuses its writes). Every Team is written with its
 // Admin (`writeTeams`), then Acme, Bluebird, Cedar, Dahlia, Elm and Fir are opened through the API as their Admins
-// would (each Team's Member joins too); everyone opened here has
-// their first day read as well, so a test lands by Role, not on Me (spec #561, story 6), and Hazel's Mae is never
-// opened, for Me's own test; Cedar gets two Repo Assets
-// and a stale Guard Scan of them (`seedCedarRepos`); Dahlia gets one Repo Asset, a write grant and an Open Finding for
+// would (each Team's Member joins too); everyone opened here has their first day read as well, so a test lands by
+// Role, not on Me (spec #561, story 6), and Hazel's Mae is never opened, for Me's own test; Cedar gets two Repo
+// Assets and a stale Guard Scan of them (`seedCedarRepos`); Dahlia gets one Repo Asset, a write grant and an Open Finding for
 // story 6's Fix PR (`seedDahliaFixPr`); Fir gets one Repo Asset and a Guard Scan of it with an Open Finding under
 // 1.3.3 for the Control card (`seedFirControl`); Ginkgo gets two hook tokens, issued 50 and 25 hours before the run
 // (`seedGinkgoHookTokens`, handed to the test workers as `E2E_HOOK_TOKENS`), and the server a pseudonym key made for
