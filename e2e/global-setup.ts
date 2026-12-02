@@ -18,7 +18,9 @@
 // Karen, whom the invitation tests invite and open Warden as (spec #561, stories 1 and 3), the server's Clerk calls
 // answered by the Clerk fake (`fake-clerk.ts`, installed by `fake-clerk-preload.ts`), which logs them to
 // `E2E_FAKE_CLERK_LOG` as the GitHub fake does, answers each Team's membership list from its people here
-// (`E2E_FAKE_CLERK_PEOPLE`), and leaves out whoever a test writes to `E2E_FAKE_CLERK_LEFT` (story 4);
+// (`E2E_FAKE_CLERK_PEOPLE`), and leaves out whoever a test writes to `E2E_FAKE_CLERK_LEFT` (story 4); the server
+// reaches Discord only through its fake (`fake-discord.ts`, installed by `fake-discord-preload.ts`), which logs to
+// `E2E_FAKE_DISCORD_LOG` likewise and answers 503 to each token a test writes to `E2E_FAKE_DISCORD_DOWN` (spec #845);
 // Acme and Bluebird are then filled by the demo seed (`server/src/seed.ts`) without its demo Product
 // (`--no-product`), so the Findings their tests count stay the demo ones. Returns the teardown: the server stopped,
 // the database dropped, the build and the fakes' logs removed.
@@ -398,6 +400,14 @@ export default async function globalSetup() {
     // membership list (story 4).
     const clerkLeft = join(fakeClerk, "left.txt");
     writeFileSync(clerkLeft, "");
+    // The Discord fake's log, likewise (`fake-discord.ts`), and whose Discord is down, one token a line: a test appends
+    // its own person's token, so Discord stays up for every other test, and the fake reads it on each call.
+    const fakeDiscord = mkdtempSync(join(tmpdir(), "warden-e2e-discord-"));
+    cleanup.push(() => rmSync(fakeDiscord, { recursive: true, force: true }));
+    const discordLog = join(fakeDiscord, "calls.jsonl");
+    writeFileSync(discordLog, "");
+    const discordDown = join(fakeDiscord, "down.txt");
+    writeFileSync(discordDown, "");
     // Each Team the setup opens, and so each Organization the Clerk fake lists people for: `open` refuses any other.
     const teams: Team[] = [ACME, BLUEBIRD, CEDAR, DAHLIA, ELM, FIR, GINKGO, HAZEL, IVY, JUNIPER];
     const clerkPeople = Object.fromEntries(
@@ -443,6 +453,8 @@ export default async function globalSetup() {
           GITHUB_WRITE_APP_CLIENT_SECRET: "e2e-write-app-secret-unused",
           GITHUB_WRITE_APP_PRIVATE_KEY: writeAppKey,
           E2E_FAKE_GITHUB_LOG: githubLog,
+          E2E_FAKE_DISCORD_LOG: discordLog,
+          E2E_FAKE_DISCORD_DOWN: discordDown,
           // A key made for this run, so the hook endpoint stores events (story 7): no other copy of it exists.
           WARDEN_PSEUDONYM_KEY: randomBytes(32).toString("hex"),
           // The Judge's model URL rule lets an Admin name localhost, so Setup can save one (#464), and Hazel's Judge
@@ -468,6 +480,7 @@ export default async function globalSetup() {
           NODE_OPTIONS: [
             preload("e2e/fake-github-preload.ts"),
             preload("e2e/fake-clerk-preload.ts"),
+            preload("e2e/fake-discord-preload.ts"),
             preload("e2e/scan-job-start-delay.ts"),
           ].join(" "),
         });
@@ -542,6 +555,8 @@ export default async function globalSetup() {
     process.env.E2E_FAKE_GITHUB_LOG = githubLog;
     process.env.E2E_FAKE_CLERK_LOG = clerkLog;
     process.env.E2E_FAKE_CLERK_LEFT = clerkLeft;
+    process.env.E2E_FAKE_DISCORD_LOG = discordLog;
+    process.env.E2E_FAKE_DISCORD_DOWN = discordDown;
     process.env.E2E_SIGNING_JWK = JSON.stringify(await exportJWK(privateKey));
     process.env.E2E_HOOK_TOKENS = JSON.stringify(hookTokens);
     process.env.E2E_HAZEL_HOOK_TOKEN = hazelToken;
