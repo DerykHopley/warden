@@ -4,7 +4,7 @@
 // tolerates a field it doesn't know (`z.object`, never strict), so the server may add one within `/v1`; a breaking
 // change (a removed or renamed field, a new required request field, a changed type) goes to `/v2`.
 import { z } from "zod";
-import { contractsRegistry, NOT_BLANK, NOT_BLANK_MESSAGE } from "./finding.ts";
+import { contractsRegistry, NOT_BLANK, NOT_BLANK_MESSAGE, uniqueItemsRegistry } from "./finding.ts";
 import { LaptopProfileAgent } from "./laptop-profiles.ts";
 
 /** The body every Device API refusal answers: words to show, and an optional code to tell the cause by. */
@@ -172,7 +172,8 @@ export const DeviceReportBody = z
       .max(DEVICE_REPORT_AGENTS_MAX)
       .refine((agents) => new Set(agents.map((a) => a.agent)).size === agents.length, {
         message: "each agent is listed once",
-      }),
+      })
+      .register(uniqueItemsRegistry, { uniqueItems: true }),
     guard_local: GuardLocalBuild,
     safeagents: InstalledHash.nullable(),
     plugin: InstalledHash.nullable(),

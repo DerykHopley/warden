@@ -252,5 +252,10 @@ Guard Local cargo test fails when the committed `device_api` module differs from
   without breaking an installed Guard Local. A request body is written as the server reads it (the `input` side), so
   it can stay strict. A schema that reads differently as a body and as an answer can't be both: the document refuses
   it, so register one of each.
+- **A `.refine` isn't in the document.** JSON Schema can't say it, so the server alone enforces it. Where a weaker
+  rule exists, the document carries that: a report's `agents` (each agent listed once) is registered in
+  `uniqueItemsRegistry`, which writes `uniqueItems: true`, though that only refuses two whole items alike, not two
+  logins for one agent. `typify` keeps the field a `Vec` and checks neither, so Guard Local's report must list each
+  agent once itself; the server answers 400 when it doesn't.
 - **A breaking change needs `/v2`,** never an edit to `/v1`: removing or renaming a field, a new required request
   field, or a changed type.

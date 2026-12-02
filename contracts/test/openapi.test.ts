@@ -60,6 +60,12 @@ describe("the committed Device API document", () => {
     expect(Object.keys(paths["/device"].get.responses)).toContain("429");
   });
 
+  it("marks a report's agents uniqueItems, as near as JSON Schema says 'each agent once' (#823)", async () => {
+    const { agents } = JSON.parse(await renderOpenApi()).components.schemas.DeviceReportBody
+      .properties;
+    expect(agents).toMatchObject({ type: "array", uniqueItems: true });
+  });
+
   it("names DeviceApiError under components.schemas, tolerant of fields it doesn't know", async () => {
     const error = JSON.parse(await renderOpenApi()).components.schemas.DeviceApiError;
     expect(error.type).toBe("object");

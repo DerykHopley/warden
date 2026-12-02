@@ -256,7 +256,8 @@
           "agents": {
             "maxItems": 10,
             "type": "array",
-            "items": { "$ref": "#/components/schemas/DeviceAgentLogin" }
+            "items": { "$ref": "#/components/schemas/DeviceAgentLogin" },
+            "uniqueItems": true
           },
           "guard_local": { "$ref": "#/components/schemas/GuardLocalBuild" },
           "safeagents": {

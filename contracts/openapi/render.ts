@@ -9,6 +9,7 @@ import {
   DeviceApiError,
   type DeviceApiRoute,
   deviceApiV1Routes,
+  uniqueItemsRegistry,
 } from "../src/index.ts";
 
 export const openApiFile = new URL("./device-api-v1.json", import.meta.url);
@@ -64,6 +65,9 @@ function components(registry: Registry) {
       target: "openapi-3.0",
       metadata: registry,
       io: side === "body" ? "input" : "output",
+      override: ({ zodSchema, jsonSchema }) => {
+        if (uniqueItemsRegistry.has(zodSchema)) jsonSchema.uniqueItems = true;
+      },
     }) as JsonSchema & { definitions?: Record<string, JsonSchema> };
     for (const [name, definition] of Object.entries(json.definitions ?? {})) {
       const component = toComponentRefs(
