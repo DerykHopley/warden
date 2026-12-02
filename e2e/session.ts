@@ -271,6 +271,32 @@ export const JUNIPER = {
   people: [LYNN, LOIS],
 };
 
+export const ROSALIND: Person = {
+  userId: "user_e2e_rosalind",
+  firstName: "Rosalind",
+  lastName: "Franklin",
+  email: "rosalind@kauri.test",
+};
+
+export const CHIEN_SHIUNG: Person = {
+  userId: "user_e2e_chien_shiung",
+  firstName: "Chien-Shiung",
+  lastName: "Wu",
+  email: "chien-shiung@kauri.test",
+};
+
+/**
+ * An eleventh Team for Guard Local's story 1 (e2e/laptop-profiles.spec.ts): the global setup opens it as Rosalind, its
+ * Admin, and Chien-Shiung, its Member. Its Laptop profiles are made in the test, so Acme's "Acme laptops", which
+ * e2e/device-login.spec.ts relies on, stays as it is.
+ */
+export const KAURI = {
+  id: "org_e2e_kauri",
+  name: "Kauri",
+  admin: ROSALIND,
+  people: [ROSALIND, CHIEN_SHIUNG],
+};
+
 /** The developer name Hazel's sessions send in `X-Warden-Developer`: stored only as a pseudonym, never shown. */
 export const HAZEL_DEVELOPER = "octavia-e2e-laptop";
 

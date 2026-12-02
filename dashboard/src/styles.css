@@ -1391,6 +1391,27 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   margin: 0;
 }
 
+/* Setup's Laptop profiles (Guard Local spec #562, #817): listed and edited as Products are (`.products`, the Product
+   form), each entry's lines spaced as a card's, its orgs one per line with no bullets, mono and wrapping as the Judge's
+   model's values do. A refusal sits in the form's column, spaced by its gap. */
+.laptop-profile p {
+  margin: 0 0 8px;
+}
+
+.laptop-profile p:last-child {
+  margin-bottom: 0;
+}
+
+.laptop-profile-orgs {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.product-form .notice {
+  margin: 0;
+}
+
 .judge-model-form {
   display: flex;
   flex-direction: column;
@@ -2232,6 +2253,7 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
 .field textarea,
 .field input[type="date"],
 .field input[type="email"],
+.field input[type="password"],
 .field input[type="text"],
 .field select {
   width: 100%;
