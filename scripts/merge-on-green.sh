@@ -7,9 +7,7 @@
 # Usage: scripts/merge-on-green.sh <pr-number>
 # Env:   MERGE_TIMEOUT  how long to wait for checks (default 20m, about twice the fast lane)
 #        SIZE_TARGET    changed lines a PR aims to stay under, lockfiles left out (default 400).
-#                       Over it the PR merges only when its body names both reviews the ticket loop
-#                       gives a big PR, `Reviews: standards <sha>, code-review high <sha>`, or
-#                       `Reviews: waived by owner`. A spec's PR into main (head `spec/...`) is exempt.
+#                       Over it the PR still merges; the line it prints says so.
 #                       A PR into any other base counts only the lines it brings beyond origin/main; it fetches
 #                       main, the base branch and the PR's head (`refs/pull/<n>/head`) into this checkout's FETCH_HEAD.
 set -euo pipefail
@@ -133,25 +131,7 @@ if [[ -n $base_ref && $base_ref != main ]]; then
   fi
 fi
 if [ "$size" -gt "$target" ]; then
-  # A big PR merges only with its two reviews named (rig #129): the rule in prose was skipped when a
-  # coordinator was busy. A spec's PR into main carries every ticket, each reviewed on its own.
-  head_ref=$(gh pr view "$pr" --json headRefName --jq .headRefName)
-  body=$(gh pr view "$pr" --json body --jq .body)
-  if [[ $head_ref == spec/* ]]; then
-    echo "PR #$pr: $note, over the $target target; a spec PR, merging"
-  elif grep -Eq '^Reviews: (standards [0-9a-f]{7,}, code-review high [0-9a-f]{7,}|waived by owner)' <<<"$body"; then
-    echo "PR #$pr: $note, over the $target target, reviews named; merging (name it in the report)"
-  else
-    echo "PR #$pr: $note, over the $target target, and its body names no reviews; not merging." >&2
-    if [[ -n $compare_failed ]]; then
-      echo "The compare above failed, so this count may hold lines already on main." >&2
-      echo "Run the reviews below only if these lines are new; if they came from main, fix the compare and run this again." >&2
-    fi
-    echo "Run the Standards review and /code-review high, fix their findings, then add this line to the PR body:" >&2
-    echo "  Reviews: standards <sha>, code-review high <sha>" >&2
-    echo "(each the commit the review saw), or 'Reviews: waived by owner' when the owner said so." >&2
-    exit 3
-  fi
+  echo "PR #$pr: $note, over the $target target; merging (name it in the report)"
 else
   echo "PR #$pr: $note (target $target)"
 fi

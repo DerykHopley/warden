@@ -123,9 +123,11 @@ assert_line "all checks passed: the size note leaves the lockfile out" "PR #7: 1
 
 # No checks at all: covered by the gate's 5-minute wait for checks to appear, which this test doesn't sit through.
 
-# Size: a PR over the 400 target merges only when its body names both reviews (rig #138). Every check passes in these
-# runs, so the size alone decides. 450 lines added to the gate's file make 452 changed, the lockfile left out.
+# Size: 400 is a target, not a wall (#839): a PR over it merges like any other, and the size note says it's over. Every
+# check passes in these runs, so the size alone could decide. 450 lines added to the gate's file make 452 changed, the
+# lockfile left out.
 green="[$(check fast-lane SUCCESS pass)]"
+over_note="over the 400 target; merging (name it in the report)"
 
 # assert_merged <what>: the last run exited 0 and merged once, with a merge commit, pinned to the head.
 assert_merged() {
@@ -134,36 +136,11 @@ assert_merged() {
     "gh pr merge 7 --merge --match-head-commit $head" "$(grep '^gh pr merge' <<<"$calls")"
 }
 
-# Over the target with no Reviews: line: refused with exit 3, before any check is read.
+# Over the target with no Reviews: line in its body: merged, with the size note.
 run_gate "$green" 450
-assert_equal "over the target, no reviews named: the gate exits 3" 3 "$status"
-assert_no_match "over the target, no reviews named: no merge called" '^gh pr merge' "$calls"
-assert_no_match "over the target, no reviews named: refused before any check is read" '^gh pr checks' "$calls"
-assert_line "over the target, no reviews named: the refusal gives the size" \
-  "PR #7: 452 changed lines without lockfiles, over the 400 target, and its body names no reviews" "$out"
-assert_line "over the target, no reviews named: the refusal gives the line to add" \
-  "Reviews: standards <sha>, code-review high <sha>" "$out"
-
-# Over the target with both reviews named: merged.
-run_gate "$green" 450 fix/7-gate $'Closes #7\n\nReviews: standards 1a2b3c4, code-review high 5d6e7f8\n'
-assert_merged "over the target, both reviews named"
-assert_line "over the target, both reviews named: the size note says so" \
-  "PR #7: 452 changed lines without lockfiles, over the 400 target, reviews named" "$out"
-
-# Over the target with one review named: refused with exit 3.
-run_gate "$green" 450 fix/7-gate $'Reviews: standards 1a2b3c4\n'
-assert_equal "over the target, one review named: the gate exits 3" 3 "$status"
-assert_no_match "over the target, one review named: no merge called" '^gh pr merge' "$calls"
-
-# Over the target with the reviews waived by the owner: merged.
-run_gate "$green" 450 fix/7-gate $'Reviews: waived by owner\n'
-assert_merged "over the target, reviews waived by owner"
-
-# A spec's PR into main (head spec/...) over the target with no Reviews: line: merged, as each ticket was reviewed.
-run_gate "$green" 2000 spec/561-people
-assert_merged "a spec PR over the target"
-assert_line "a spec PR over the target: the size note says it's a spec PR" \
-  "PR #7: 2002 changed lines without lockfiles, over the 400 target; a spec PR, merging" "$out"
+assert_merged "over the target, no Reviews: line"
+assert_line "over the target, no Reviews: line: the size note says it's over the target" \
+  "PR #7: 452 changed lines without lockfiles, $over_note" "$out"
 
 # Lines already on main (#739): a PR into a spec branch counts only the lines that aren't on origin/main, so merging
 # main into a spec branch doesn't count main's own Fixes again. A fixture repo with a local bare origin: main gets a
@@ -209,53 +186,47 @@ assert_merged "a main-merge PR into a spec branch, no reviews named"
 assert_line "a main-merge PR: the size note gives the lines left out as already on main" \
   "PR #7: 0 new changed lines without lockfiles, 500 left out as already on main (target 400)" "$out"
 
-# A ticket PR into the spec branch with 450 new lines and no Reviews: line: refused with exit 3, as before.
+# A ticket PR into the spec branch with 450 new lines: merged, with the size note over the target.
 fixture_git checkout -q -b 9-ticket spec/9-people
 commit_lines ticket.txt 450
 publish_head
 run_spec_gate 9-ticket '[{"path":"ticket.txt","additions":450,"deletions":0}]'
-assert_equal "a ticket PR into a spec branch over the target, no reviews named: the gate exits 3" 3 "$status"
-assert_no_match "a ticket PR into a spec branch over the target: no merge called" '^gh pr merge' "$calls"
-assert_line "a ticket PR into a spec branch over the target: the refusal gives the size" \
-  "PR #7: 450 new changed lines without lockfiles, 0 left out as already on main, over the 400 target, and its body names no reviews" \
-  "$out"
-assert_no_match "a ticket PR into a spec branch over the target: no compare caveat, as the compare worked" \
-  'only if these lines are new' "$out"
+assert_merged "a ticket PR into a spec branch over the target"
+assert_line "a ticket PR into a spec branch over the target: the size note gives the size" \
+  "PR #7: 450 new changed lines without lockfiles, 0 left out as already on main, $over_note" "$out"
 
-# The same ticket with main merged in: main's 500 lines are left out, the ticket's 450 still count, exit 3.
+# The same ticket with main merged in: main's 500 lines are left out, the ticket's 450 still count.
 fixture_git merge -q --no-edit main
 publish_head
 run_spec_gate 9-ticket \
   '[{"path":"fixes.txt","additions":500,"deletions":0},{"path":"ticket.txt","additions":450,"deletions":0}]'
-assert_equal "a ticket PR with main merged in: the gate exits 3" 3 "$status"
+assert_merged "a ticket PR with main merged in"
 assert_line "a ticket PR with main merged in: only the ticket's lines count" \
-  "PR #7: 450 new changed lines without lockfiles, 500 left out as already on main, over the 400 target" "$out"
+  "PR #7: 450 new changed lines without lockfiles, 500 left out as already on main, $over_note" "$out"
 
 # The PR's head can't be read from origin (here, not the commit at refs/pull/7/head): every line counts, with a note
-# saying why, and the refusal says the reviews are the fix only when the lines are new.
+# saying why.
 head=1111111111111111111111111111111111111111
 run_spec_gate merge-main-9 "$fixes_only"
-assert_equal "a spec-branch PR whose head can't be read: the gate exits 3" 3 "$status"
+assert_merged "a spec-branch PR whose head can't be read"
 assert_line "a spec-branch PR whose head can't be read: the note says every line counts" \
   "could not compare its head with origin/main; counting every line" "$out"
 assert_line "a spec-branch PR whose head can't be read: the note says why" \
   "the PR's head 1111111 isn't in this checkout after fetching refs/pull/7/head" "$out"
 assert_line "a spec-branch PR whose head can't be read: the size counts every line" \
-  "PR #7: 500 changed lines without lockfiles, over the 400 target, and its body names no reviews" "$out"
-assert_line "a spec-branch PR whose head can't be read: the refusal says the reviews fit only new lines" \
-  "Run the reviews below only if these lines are new" "$out"
+  "PR #7: 500 changed lines without lockfiles, $over_note" "$out"
 
 # origin can't be reached: every line counts, and the note keeps git's own error.
 fixture_git remote set-url origin "$scratch/missing.git"
 run_spec_gate merge-main-9 "$fixes_only"
 fixture_git remote set-url origin "$scratch/origin.git"
-assert_equal "a spec-branch PR when origin can't be fetched: the gate exits 3" 3 "$status"
+assert_merged "a spec-branch PR when origin can't be fetched"
 assert_line "a spec-branch PR when origin can't be fetched: the note names the fetch" \
   "git fetch origin main failed:" "$out"
 assert_line "a spec-branch PR when origin can't be fetched: the note keeps git's error" \
   "does not appear to be a git repository" "$out"
-assert_line "a spec-branch PR when origin can't be fetched: the refusal says the reviews fit only new lines" \
-  "Run the reviews below only if these lines are new" "$out"
+assert_line "a spec-branch PR when origin can't be fetched: the size counts every line" \
+  "PR #7: 500 changed lines without lockfiles, $over_note" "$out"
 
 # Lines only on the spec branch are never "already on main", even where a ticket leaves a file equal to main's (the
 # verifier's probes on #739). The spec branch gains two files main doesn't have.
@@ -264,28 +235,28 @@ commit_lines spec-only.txt 300
 commit_lines big.txt 450
 fixture_git push -q origin spec/9-people
 
-# A ticket rewriting all 300 spec-only lines: GitHub's 600 all count, exit 3.
+# A ticket rewriting all 300 spec-only lines: GitHub's 600 all count.
 fixture_git checkout -q -b 9-rewrite spec/9-people
 seq 1001 1300 >"$fixture/spec-only.txt"
 fixture_git commit -q -a -m rewrite
 publish_head
 run_spec_gate 9-rewrite '[{"path":"spec-only.txt","additions":300,"deletions":300}]'
-assert_equal "a ticket rewriting spec-only lines: the gate exits 3" 3 "$status"
+assert_merged "a ticket rewriting spec-only lines"
 assert_line "a ticket rewriting spec-only lines: every line counts as new" \
-  "PR #7: 600 new changed lines without lockfiles, 0 left out as already on main, over the 400 target" "$out"
+  "PR #7: 600 new changed lines without lockfiles, 0 left out as already on main, $over_note" "$out"
 
-# A ticket deleting a 450-line spec-only file, which main also lacks: all 450 count, exit 3.
+# A ticket deleting a 450-line spec-only file, which main also lacks: all 450 count.
 fixture_git checkout -q -b 9-delete spec/9-people
 fixture_git rm -q big.txt
 fixture_git commit -q -m delete
 publish_head
 run_spec_gate 9-delete '[{"path":"big.txt","additions":0,"deletions":450}]'
-assert_equal "a ticket deleting a spec-only file: the gate exits 3" 3 "$status"
+assert_merged "a ticket deleting a spec-only file"
 assert_line "a ticket deleting a spec-only file: every line counts as new" \
-  "PR #7: 450 new changed lines without lockfiles, 0 left out as already on main, over the 400 target" "$out"
+  "PR #7: 450 new changed lines without lockfiles, 0 left out as already on main, $over_note" "$out"
 
 # Lines from a main commit that main later reverted (#750, probe G on #739): the head merged main while it held a
-# 450-line bad.txt, then main deleted it. Those lines aren't on origin/main's tip, so they count as new, exit 3, while
+# 450-line bad.txt, then main deleted it. Those lines aren't on origin/main's tip, so they count as new, while
 # fixes.txt, still on main, stays left out.
 fixture_git checkout -q main
 commit_lines bad.txt 450
@@ -301,10 +272,9 @@ fixture_git checkout -q 9-stale
 publish_head
 run_spec_gate 9-stale \
   '[{"path":"bad.txt","additions":450,"deletions":0},{"path":"fixes.txt","additions":500,"deletions":0}]'
-assert_equal "a spec-branch PR holding lines main later reverted, no reviews named: the gate exits 3" 3 "$status"
-assert_no_match "a spec-branch PR holding lines main later reverted: no merge called" '^gh pr merge' "$calls"
+assert_merged "a spec-branch PR holding lines main later reverted"
 assert_line "a spec-branch PR holding lines main later reverted: they count as new, main's other lines left out" \
-  "PR #7: 450 new changed lines without lockfiles, 500 left out as already on main, over the 400 target" "$out"
+  "PR #7: 450 new changed lines without lockfiles, 500 left out as already on main, $over_note" "$out"
 assert_line "a spec-branch PR holding lines main later reverted: the note names the path and the remedy" \
   "main has changed bad.txt since the PR's head last merged it, so its lines count as new; merge origin/main in again to leave out main's own lines" \
   "$out"
@@ -338,10 +308,10 @@ assert_line "a main-merge PR with a resolved conflict: the note says why" \
 fixture_git commit -q --allow-empty -m "after the merge"
 publish_head
 run_spec_gate merge-main-conflict "$conflict_files"
-assert_equal "a main-merge PR with a conflict: the gate exits 3" 3 "$status"
+assert_merged "a main-merge PR with a conflict"
 assert_line "a main-merge PR with a conflict: the note says every line counts" \
   "could not compare its head with origin/main; counting every line" "$out"
 assert_line "a main-merge PR with a conflict: the note says why" \
   "merging origin/main into the PR's base conflicts in: README" "$out"
 assert_line "a main-merge PR with a conflict: the size counts every line" \
-  "PR #7: 503 changed lines without lockfiles, over the 400 target" "$out"
+  "PR #7: 503 changed lines without lockfiles, $over_note" "$out"
