@@ -129,6 +129,11 @@ export interface Devices {
    * after the token check) writes nothing: no Device.
    */
   seen(device: Pick<Device, "team" | "id" | "userId">, at: Date): Promise<"seen" | "no_device">;
+  /**
+   * The allowed orgs (lower case) of the Laptop profile `device`'s person holds in its Team, for `GET /device/profile`
+   * (#827), read as `reportAllowance` reads them for a report: no Device when it's gone, no profile when they hold none.
+   */
+  profile(device: Pick<Device, "team" | "id" | "userId">): Promise<ReportAllowance>;
 }
 
 /**
@@ -345,5 +350,6 @@ export function createDevices({
 
     seen: async (device, at) =>
       (await withTeam(device.team, (tx) => markSeen(tx, device, at))) ? "seen" : "no_device",
+    profile: (device) => withTeam(device.team, (tx) => reportAllowance(tx, device)),
   };
 }

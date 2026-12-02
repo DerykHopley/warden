@@ -4,6 +4,7 @@ import {
   deviceApiV1Routes,
   DeviceBody,
   DeviceCodeStartBody,
+  DeviceProfileBody,
   DeviceReportBody,
 } from "../src/index.ts";
 
@@ -37,6 +38,7 @@ describe("deviceApiV1Routes", () => {
       { method: "post", path: "/device-codes", noToken: true },
       { method: "post", path: "/device-codes/token", noToken: true },
       { method: "get", path: "/device", noToken: undefined },
+      { method: "get", path: "/device/profile", noToken: undefined },
       { method: "post", path: "/device/reports", noToken: undefined },
       { method: "post", path: "/device/heartbeat", noToken: undefined },
     ]);
@@ -48,6 +50,13 @@ describe("deviceApiV1Routes", () => {
     expect(route?.answers.map((answer) => answer.status)).toEqual([204, 400, 401, 403, 413, 429]);
   });
 
+  it("gives the profile route no body, its answer's schema, and every answer it makes", () => {
+    const route = deviceApiV1Routes.find((r) => r.path === "/device/profile");
+    expect(route?.body).toBeUndefined();
+    expect(route?.answers.map((answer) => answer.status)).toEqual([200, 401, 403, 429]);
+    expect(route?.answers[0]?.schema).toBe(DeviceProfileBody);
+  });
+
   it("gives the heartbeat no body, and every answer it makes", () => {
     const route = deviceApiV1Routes.find((r) => r.path === "/device/heartbeat");
     expect(route?.body).toBeUndefined();
@@ -57,6 +66,23 @@ describe("deviceApiV1Routes", () => {
 
 const SHA = "a".repeat(64);
 const ORG = "0b5c3e1a-7d2f-4c8e-9a6b-1f2e3d4c5b6a";
+
+describe("DeviceProfileBody", () => {
+  it.each([
+    ["allowed orgs in either case", { allowed_orgs: [ORG, ORG.toUpperCase()] }],
+    ["no allowed orgs", { allowed_orgs: [] }],
+  ])("accepts %s", (_name, body) => {
+    expect(DeviceProfileBody.parse(body)).toEqual(body);
+  });
+
+  it.each([
+    ["a missing list", {}],
+    ["an org that isn't a UUID", { allowed_orgs: ["not-a-uuid"] }],
+    ["a list that isn't one", { allowed_orgs: ORG }],
+  ])("refuses %s", (_name, body) => {
+    expect(DeviceProfileBody.safeParse(body).success).toBe(false);
+  });
+});
 
 /** A valid report; `fields` replace any. */
 const report = (fields: Record<string, unknown> = {}) => ({

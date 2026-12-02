@@ -20,6 +20,8 @@ reqwest = { version = "0.13", default-features = false, features = ["rustls", "b
 regress = "0.12"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# The running binary's SHA-256, sent in each Device report (story 10).
+sha2 = "0.11"
 tokio = { version = "1.54", features = ["rt", "macros", "signal"] }
 url = "2"
 
@@ -43,3 +45,8 @@ lto = true
 opt-level = "z"
 codegen-units = 1
 panic = "abort"
+
+# The container tests run the debug binary (about 140 MiB) on a 3 s report interval. Unoptimised, hashing it for each
+# report takes longer than that, so every round has a report due and the heartbeat it skips never comes (#827).
+[profile.dev.package.sha2]
+opt-level = 3

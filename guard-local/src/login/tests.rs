@@ -1,15 +1,11 @@
 use std::cell::{Cell, RefCell};
-use std::collections::VecDeque;
-use std::io::{BufReader, Read};
-use std::net::{TcpListener, TcpStream};
 use std::num::NonZeroU64;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
 
 use super::*;
 use crate::config::Config;
-use crate::origin::parse_origin;
+use crate::test_support::warden_stub::{Step, Stub, answer, retry_after};
 use crate::token_store::fake::FakeKeyring;
 
 const TEAM: &str = "org_test";
@@ -46,124 +42,8 @@ fn refusal(code: &str, error: &str) -> String {
     .unwrap()
 }
 
-enum Step {
-    /// Answers the next request with this status, these headers and this body.
-    Answer(u16, Vec<(&'static str, String)>, String),
-    /// Sends this status and only the first half of this body, then closes: the connection drops mid-answer.
-    CutOff(u16, String),
-    /// Stops listening, so every request after this one finds the port closed.
-    Refuse,
-}
-
-fn answer(status: u16, body: String) -> Step {
-    Step::Answer(status, Vec::new(), body)
-}
-
-fn retry_after(status: u16, seconds: u64, body: String) -> Step {
-    Step::Answer(status, vec![("Retry-After", seconds.to_string())], body)
-}
-
 fn pending() -> Step {
     answer(202, "{}".to_owned())
-}
-
-/// One request the stub was sent: its method and path, and its body as JSON.
-#[derive(Debug, Clone)]
-struct Asked {
-    line: String,
-    body: serde_json::Value,
-}
-
-/// A Warden on a spare port of 127.0.0.1 that answers with `steps`, in order, and records what it was sent.
-struct Stub {
-    url: Origin,
-    asked: Arc<Mutex<Vec<Asked>>>,
-}
-
-impl Stub {
-    fn start(steps: Vec<Step>) -> Stub {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = parse_origin(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
-        let asked = Arc::new(Mutex::new(Vec::new()));
-        let record = Arc::clone(&asked);
-        let mut steps = VecDeque::from(steps);
-        std::thread::spawn(move || {
-            loop {
-                if matches!(steps.front(), Some(Step::Refuse)) {
-                    return; // drops the listener
-                }
-                let Ok((stream, _)) = listener.accept() else {
-                    return;
-                };
-                let step = steps.pop_front();
-                serve(stream, step, &record);
-            }
-        });
-        Stub { url, asked }
-    }
-
-    fn asked(&self) -> Vec<Asked> {
-        self.asked.lock().unwrap().clone()
-    }
-}
-
-fn serve(stream: TcpStream, step: Option<Step>, asked: &Mutex<Vec<Asked>>) {
-    let mut reader = BufReader::new(stream.try_clone().unwrap());
-    let mut line = String::new();
-    if reader.read_line(&mut line).is_err() {
-        return;
-    }
-    let mut length = 0;
-    loop {
-        let mut header = String::new();
-        match reader.read_line(&mut header) {
-            Ok(0) | Err(_) => break,
-            Ok(_) if header == "\r\n" => break,
-            Ok(_) => {
-                if let Some((name, value)) = header.split_once(':')
-                    && name.eq_ignore_ascii_case("content-length")
-                {
-                    length = value.trim().parse().unwrap_or(0);
-                }
-            }
-        }
-    }
-    let mut body = vec![0; length];
-    let _ = reader.read_exact(&mut body);
-    asked.lock().unwrap().push(Asked {
-        line: line
-            .split_whitespace()
-            .take(2)
-            .collect::<Vec<_>>()
-            .join(" "),
-        body: serde_json::from_slice(&body).unwrap_or(serde_json::Value::Null),
-    });
-    let (status, headers, body, sent) = match step {
-        Some(Step::Answer(status, headers, body)) => {
-            let sent = body.len();
-            (status, headers, body, sent)
-        }
-        Some(Step::CutOff(status, body)) => {
-            let sent = body.len() / 2;
-            (status, Vec::new(), body, sent)
-        }
-        _ => {
-            let body = "the stub has no answer left".to_owned();
-            let sent = body.len();
-            (500, Vec::new(), body, sent)
-        }
-    };
-    let mut response = format!(
-        "HTTP/1.1 {status} Stub\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n",
-        body.len()
-    );
-    for (name, value) in headers {
-        response.push_str(&format!("{name}: {value}\r\n"));
-    }
-    response.push_str("\r\n");
-    response.push_str(&body[..sent]);
-    let mut stream = stream;
-    let _ = stream.write_all(response.as_bytes());
 }
 
 /// Time that passes only when the login sleeps, recording each wait in seconds.
@@ -327,12 +207,15 @@ fn login_starts_a_code_prints_where_to_approve_it_polls_and_keeps_the_token() {
     assert_eq!(asked.len(), 4);
     assert_eq!(asked[0].line, format!("POST {START_PATH}"));
     assert_eq!(
-        asked[0].body,
+        asked[0].json(),
         serde_json::json!({ "team": TEAM, "kind": "company" })
     );
     for poll in &asked[1..] {
         assert_eq!(poll.line, format!("POST {POLL_PATH}"));
-        assert_eq!(poll.body, serde_json::json!({ "device_code": DEVICE_CODE }));
+        assert_eq!(
+            poll.json(),
+            serde_json::json!({ "device_code": DEVICE_CODE })
+        );
     }
     assert_eq!(clock.waits(), [5, 5, 5]);
 
@@ -371,7 +254,7 @@ fn a_personal_device_says_so() {
     );
     assert_eq!(ran.result, Ok(()));
     assert!(ran.out.contains("a Personal device"), "{}", ran.out);
-    assert_eq!(stub.asked()[0].body["kind"], "personal");
+    assert_eq!(stub.asked()[0].json()["kind"], "personal");
 }
 
 #[test]
@@ -836,7 +719,7 @@ fn with_no_kind_flag_it_asks_on_the_terminal() {
     );
     assert_eq!(ran.result, Ok(()));
     assert!(ran.out.starts_with(KIND_QUESTION), "{}", ran.out);
-    assert_eq!(stub.asked()[0].body["kind"], "personal");
+    assert_eq!(stub.asked()[0].json()["kind"], "personal");
 }
 
 #[test]

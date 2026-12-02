@@ -5,8 +5,11 @@ use clap::{Parser, Subcommand};
 use guard_local::commands::{self, Failure, VERSION};
 use guard_local::config::{self, Unusable};
 use guard_local::device_client::DeviceClient;
-use guard_local::login::{self, SystemClock};
+use guard_local::login::{self, Clock, SystemClock};
+use guard_local::origin::Origin;
 use guard_local::paths::Paths;
+use guard_local::report::ORG_VAR;
+use guard_local::reporter::{Intervals, Reporter, Setup};
 use guard_local::service;
 use guard_local::service::NOT_SET_UP_EXIT;
 use guard_local::service::launchd::UNDER_LAUNCHD_VAR;
@@ -157,12 +160,37 @@ fn run(paths: &Paths) -> Result<(), Failure> {
             "guard-local {VERSION} running, for Warden at {}",
             config.warden_url
         );
+        start_reporter(paths.clone(), config.warden_url.clone())?;
         tokio::select! {
             _ = terminate.recv() => eprintln!("guard-local: stopping on SIGTERM"),
             _ = interrupt.recv() => eprintln!("guard-local: stopping on SIGINT"),
         }
         Ok(())
     })
+}
+
+/// Starts the reports and the heartbeat on a thread of their own: the keyring and `DeviceClient` block, so they never
+/// run on the runtime's thread (docs/research/guard-local.md, recommendation 8). The thread isn't joined: SIGTERM ends
+/// the process, with exit 0, even while a request is out.
+fn start_reporter(paths: Paths, warden: Origin) -> Result<(), Failure> {
+    let binary = current_exe()?;
+    std::thread::Builder::new()
+        .name("reporter".to_owned())
+        .spawn(move || {
+            let (api, tokens, clock) = (DeviceClient::new(), Keyring::new(), SystemClock::new());
+            let setup = Setup {
+                paths: &paths,
+                warden,
+                api: &api,
+                tokens: &tokens,
+                binary,
+                org_var: std::env::var_os(ORG_VAR),
+                intervals: Intervals::from_env(),
+            };
+            Reporter::new(setup, clock.now()).run_forever(&clock, &mut std::io::stderr())
+        })
+        .map(drop)
+        .map_err(|error| Failure::new(format!("couldn't start the reports: {error}")))
 }
 
 /// `run` isn't set up: exit `NOT_SET_UP_EXIT`, which the systemd unit lists in both RestartPreventExitStatus (so
