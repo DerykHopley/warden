@@ -17,7 +17,12 @@ import type { DeviceFindingsChange, Findings } from "../../findings/index.ts";
 import type { LinkVerified, LoginLinked } from "../../members.ts";
 import type { Database } from "../../schema.ts";
 import type { WithTeam } from "../../with-team.ts";
-import { allowedOrgsOf, holdsProfile, inTeam } from "./laptop-profiles.ts";
+import {
+  allowedOrgsOf,
+  holdsProfile,
+  inTeam,
+  type LaptopProfileTables,
+} from "./laptop-profiles.ts";
 import { standingCoversFor } from "./standing-acceptances.ts";
 import { hashOfSecret, newTeamSecret, teamOfSecret } from "./team-secret.ts";
 
@@ -219,6 +224,11 @@ export interface Devices {
    * (#827), read as `reportAllowance` reads them for a report: no Device when it's gone, no profile when they hold none.
    */
   profile(device: Pick<Device, "team" | "id" | "userId">): Promise<ReportAllowance>;
+  /**
+   * Whether `pseudonym` (64 hex digits) is linked, verified or typed, to a person in `team` who holds a Laptop profile
+   * and has a Device there (#913): their events come through `guard-local hook`, so the managed HTTP hook stores none.
+   */
+  coversPseudonym(team: string, pseudonym: string): Promise<boolean>;
 }
 
 /**
@@ -547,6 +557,24 @@ export function createDevices({
       }),
 
     profile: (device) => withTeam(device.team, (tx) => reportAllowance(tx, device)),
+
+    coversPseudonym: (team, pseudonym) =>
+      withTeam(team, async (tx) => {
+        const row = await tx
+          .$extendTables<DeviceTables & LaptopProfileTables>()
+          .selectFrom("pseudonym_links as link")
+          .innerJoin(
+            "laptop_profile_assignments as assignment",
+            "assignment.user_id",
+            "link.user_id",
+          )
+          .innerJoin("devices as device", "device.user_id", "link.user_id")
+          .select("link.user_id")
+          .where("link.pseudonym", "=", pseudonym)
+          .limit(1)
+          .executeTakeFirst();
+        return row !== undefined;
+      }),
 
     list: (team) =>
       withTeam(team, async (tx) => {

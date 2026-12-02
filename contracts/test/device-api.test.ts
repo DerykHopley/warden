@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  DeviceAgentEventBody,
   DeviceApiError,
   deviceApiV1Routes,
   DeviceBody,
@@ -42,7 +43,14 @@ describe("deviceApiV1Routes", () => {
       { method: "get", path: "/device/profile", noToken: undefined },
       { method: "post", path: "/device/reports", noToken: undefined },
       { method: "post", path: "/device/heartbeat", noToken: undefined },
+      { method: "post", path: "/device/events", noToken: undefined },
     ]);
+  });
+
+  it("gives the events route its body and every answer it makes", () => {
+    const route = deviceApiV1Routes.find((r) => r.path === "/device/events");
+    expect(route?.body).toBe(DeviceAgentEventBody);
+    expect(route?.answers.map((answer) => answer.status)).toEqual([204, 400, 401, 403, 413, 429]);
   });
 
   it("gives the report route its body and every answer it makes", () => {

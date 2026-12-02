@@ -234,6 +234,54 @@
           }
         }
       }
+    },
+    "/device/events": {
+      "post": {
+        "summary": "Send one Claude Code hook event: stored under the Device's person, as the Team's Privacy tier keeps it",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/DeviceAgentEventBody" }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Taken: stored as the Team's Privacy tier keeps it, or not stored (an event Warden doesn't keep)"
+          },
+          "400": {
+            "description": "The body isn't a JSON object, or lacks a valid session_id or hook_event_name",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/DeviceApiError" } }
+            }
+          },
+          "401": {
+            "description": "No Device token, or one that's no longer valid (code bad_token)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/DeviceApiError" } }
+            }
+          },
+          "403": {
+            "description": "The Device's person has no Laptop profile (code no_laptop_profile)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/DeviceApiError" } }
+            }
+          },
+          "413": {
+            "description": "The body is over 1 MiB",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/DeviceApiError" } }
+            }
+          },
+          "429": {
+            "description": "Too many events from the Team in a minute, or too many refused Device tokens from this address (code rate_limited)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/DeviceApiError" } }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -402,6 +450,16 @@
         "required": ["sha256"],
         "additionalProperties": false,
         "description": "An installed file's SHA-256."
+      },
+      "DeviceAgentEventBody": {
+        "type": "object",
+        "properties": {
+          "session_id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,128}$" },
+          "hook_event_name": { "type": "string" }
+        },
+        "required": ["session_id", "hook_event_name"],
+        "additionalProperties": {},
+        "description": "One Claude Code hook event, as Claude Code writes it on a command hook's stdin: its session_id and hook_event_name, and any other fields."
       }
     }
   }

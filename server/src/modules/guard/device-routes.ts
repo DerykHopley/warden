@@ -55,7 +55,12 @@ const refuse = (c: Context<AppEnv>, status: RefusalStatus, error: string, code?:
   c.json({ error, ...(code === undefined ? {} : { code }) } satisfies DeviceApiError, status);
 
 /** The 401 for a token that isn't a live Device's: unknown, or its Device gone since (a leave). */
-const badToken = (c: Context<AppEnv>) => refuse(c, 401, "Not a valid Device token", "bad_token");
+export const badToken = (c: Context<AppEnv>) =>
+  refuse(c, 401, "Not a valid Device token", "bad_token");
+
+/** The 403 `no_laptop_profile` for a Device whose person holds no Laptop profile. */
+export const noLaptopProfile = (c: Context<AppEnv>) =>
+  refuse(c, 403, NO_LAPTOP_PROFILE, "no_laptop_profile");
 
 /** A 429 `DeviceApiError` with its Retry-After. */
 function held(c: Context<AppEnv>, retryAfter: number, error: string, code = "rate_limited") {
@@ -144,8 +149,14 @@ export function deviceRoutes({
   now = Date.now,
   acceptedHashes = ACCEPTED_RELEASE_HASHES,
   pseudonymOf,
+  requireDevice = createRequireDevice({ devices, behindCloudRun, now }),
 }: {
   devices: Devices;
+  /**
+   * The Device token check, shared with every other route behind the token (`POST /api/v1/device/events` is mounted
+   * by `hookEventRoutes`), so an address's refused tokens are counted once. Left out, the routes make their own.
+   */
+  requireDevice?: RequireDevice;
   /**
    * The pseudonym a laptop user name gives in a Team, as `AppDeps.pseudonymOf` gives it (`pseudonymOfUserName`), or
    * undefined with no pseudonym key: a login's start then keeps none, and still goes on (#804).
@@ -162,7 +173,6 @@ export function deviceRoutes({
   acceptedHashes?: AcceptedReleaseHashes;
 }): MountRoutes {
   const limits = createDeviceLimits({ now });
-  const requireDevice = createRequireDevice({ devices, behindCloudRun, now });
 
   return (app, requireRole) => {
     app.post("/api/v1/device-codes", async (c) => {

@@ -25,7 +25,7 @@ import {
   guardLocalInstallRoutes,
 } from "./modules/guard/guard-local-install-routes.ts";
 import { guardLocalReleasesFor } from "./modules/guard/guard-local-releases.ts";
-import { deviceRoutes } from "./modules/guard/device-routes.ts";
+import { createRequireDevice, deviceRoutes } from "./modules/guard/device-routes.ts";
 import { createDevices } from "./modules/guard/devices.ts";
 import { hookEventRoutes } from "./modules/guard/hook-event-routes.ts";
 import { hookRoutes } from "./modules/guard/hook-routes.ts";
@@ -160,6 +160,8 @@ const pseudonymOf =
 // Guard's Devices: the Device API's and the Team's Devices on the dashboard API share one store. A replacing login
 // closes the old Device's Findings through `findings`.
 const devices = createDevices({ withTeam, linkVerified, findings });
+// The Device token check every route behind the token shares, so an address's refused tokens are counted once.
+const requireDevice = createRequireDevice({ devices, behindCloudRun: config.behindCloudRun });
 const appDeps: AppDeps = {
   logger,
   verifySessionToken: createClerkVerifier(config.clerk),
@@ -215,7 +217,9 @@ const appDeps: AppDeps = {
       allowLocalhost: config.judgeLocalhost,
     }),
     // Without WARDEN_PSEUDONYM_KEY, the hook endpoint answers 503 and stores nothing. A stored SessionEnd starts the
-    // Judge run, chosen as the Scan Job's starter is; on Cloud Run without a Job, none starts.
+    // Judge run, chosen as the Scan Job's starter is; on Cloud Run without a Job, none starts. The same events on the
+    // Device token (`POST /api/v1/device/events`, #913) are stored under the Device's person's link, through the same
+    // store step and per-Team limit, and the HTTP route stands aside for that person.
     hookEventRoutes({
       hookSettings,
       agentSessions,
@@ -223,6 +227,7 @@ const appDeps: AppDeps = {
       behindCloudRun: config.behindCloudRun,
       startJudgeJob: judgeJobStarterFor(config, { logger }),
       logger,
+      device: { requireDevice, devices, pseudonymLink: members.pseudonymLink },
     }),
     // Guard Local's release assets, public: no session and no token.
     guardLocalDownloadRoutes({
@@ -249,6 +254,7 @@ const appDeps: AppDeps = {
       findings,
       behindCloudRun: config.behindCloudRun,
       pseudonymOf,
+      requireDevice,
     }),
     // The Team's Devices with their latest reports, for a Lead or an Admin, and an Admin's change of a Device's kind.
     teamDeviceRoutes({ devices }),
