@@ -5,7 +5,8 @@
 // A stored SessionEnd starts the Judge run for its session (story 9, #444).
 // On the Device API (Guard Local spec #562, #913): `POST /api/v1/device/events` takes the same events from `guard-local
 // hook` on the Device token, under the pseudonym of the Device's person's link, through the same store step and the
-// same per-Team limit. The HTTP route then stands aside for that person: their events come through their Device.
+// same per-Team limit. The HTTP route then stands aside for that person, and for each laptop user their Devices'
+// logins sent that no other person holds (#917): those events come through a Device.
 // The endpoint writes one line of its own (threat H7): a Judge run that couldn't be started, with the Team and the
 // error only. Otherwise the app's request line is the only line, and no line holds a body, token, developer or
 // session id.
@@ -138,6 +139,7 @@ export function hookEventRoutes({
   startJudgeJob,
   logger,
   now = Date.now,
+  eventsPerMinute = HOOK_EVENTS_PER_MINUTE,
   device,
 }: {
   hookSettings: HookSettings;
@@ -151,6 +153,8 @@ export function hookEventRoutes({
   logger: Logger;
   /** The limits' clock, in milliseconds: a test moves it. */
   now?: () => number;
+  /** The Team's events a minute, `HOOK_EVENTS_PER_MINUTE` unless a test sets a smaller one to reach it quickly. */
+  eventsPerMinute?: number;
   /**
    * With it, `POST /api/v1/device/events` is mounted, and the HTTP route stands aside for a person it covers
    * (`Devices.coversPseudonym`). Without it, only the HTTP route, as before the Device API.
@@ -164,7 +168,7 @@ export function hookEventRoutes({
     windowMs: MINUTE_MS,
     now,
   });
-  const teamEvents = createAttemptLimit({ max: HOOK_EVENTS_PER_MINUTE, windowMs: MINUTE_MS, now });
+  const teamEvents = createAttemptLimit({ max: eventsPerMinute, windowMs: MINUTE_MS, now });
   const refused = createRefusedCounts();
 
   /** The Team the request's hook token names, or the answer that refuses it: 429 held back, 401 for a bad token. */
@@ -282,7 +286,8 @@ export function hookEventRoutes({
         unready: pseudonymKey === undefined,
         promptsAtContentOnly: false,
         developer: async () => developer,
-        // A person whose events come through their Device: the managed block, which they can't turn off, stores none.
+        // A laptop user whose events come through a Device (their person's link, or the name a Device's login sent that
+        // nobody holds): the managed block, which they can't turn off, stores none.
         standsAside: async () =>
           developer !== null &&
           device !== undefined &&

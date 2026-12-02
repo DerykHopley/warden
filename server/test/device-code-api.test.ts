@@ -431,6 +431,26 @@ describe("the login link, made when the Device is issued (story 7, #804)", () =>
     expect(await deviceRows(t)).toHaveLength(1);
   });
 
+  it.each([
+    ["verified", undefined, LAPTOP_USER, LAPTOP_USER],
+    ["pending", BOB, LAPTOP_USER, LAPTOP_USER],
+    ["none", undefined, undefined, null],
+  ] as const)(
+    "keeps on the issued Device the pseudonym of the laptop user its login sent, its link %s (#917)",
+    async (link, holder, userName, kept) => {
+      const { app, clock } = devicesApp(suite);
+      const t = await team();
+      // Another person holds the name first, so Alice's claim on it waits for an Admin.
+      if (holder !== undefined) await loggedIn(app, clock, holder, t, LAPTOP_USER);
+
+      const issued = await loggedIn(app, clock, ALICE, t, userName);
+
+      expect(issued.link).toBe(link);
+      const [row] = (await deviceRows(t)).filter((device) => device.id === issued.device_id);
+      expect(row!.pseudonym).toBe(kept === null ? null : pseudonymIn(t, kept));
+    },
+  );
+
   it("makes no Device when the link write throws, and keeps the request for the next poll", async () => {
     const down = { on: true };
     const { app, clock } = devicesApp(suite, {
@@ -1031,6 +1051,67 @@ async function listedDevices(app: App, t: string) {
 }
 
 describe("a laptop that logs in again (story 8, #875)", () => {
+  it("takes turns with an Admin's clear of the approver's link while her login replaces her earlier Device, never a deadlock (#917)", async () => {
+    const own = poolAs("warden_app", inject("testDatabase"));
+    const clearer = await own.connect();
+    const armed = { on: false };
+    let cleared: Promise<unknown> = Promise.resolve();
+    let t = "";
+    const { app, clock } = devicesApp(suite, {
+      // Just before the issue claims the login's pseudonym, the Admin's clear of Alice's link (the link's delete, then
+      // the clear log's insert, whose trigger forgets the name on her Devices) runs in a transaction of its own, and
+      // commits once it has run or waits on the poll.
+      wrapLink: (link) => async (tx, claim) => {
+        if (!armed.on) return link(tx, claim);
+        armed.on = false;
+        await clearer.query("begin");
+        await clearer.query("select set_config('warden.team_id', $1, true)", [t]);
+        await clearer.query("delete from pseudonym_links where team_id = $1 and user_id = $2", [
+          t,
+          ALICE,
+        ]);
+        cleared = clearer
+          .query(
+            "insert into pseudonym_link_clears (team_id, user_id, cleared_by) values ($1, $2, $3)",
+            [t, ALICE, ADMIN],
+          )
+          .then(() => clearer.query("commit"));
+        await waitUntilBlockedBy(tx, cleared);
+        return link(tx, claim);
+      },
+    });
+    try {
+      t = await team();
+      const first = await loggedIn(app, clock, ALICE, t, LAPTOP_USER);
+      const answer = await device(app, "POST", "/device-codes", {
+        body: {
+          team: t,
+          kind: "company",
+          user_name: LAPTOP_USER,
+          replaces_device_id: first.device_id,
+        },
+      });
+      const codes = DeviceCodeStarted.parse(answer.body);
+      expect((await approve(app, ALICE, t, codes.user_code)).status).toBe(204);
+      clock.at += 5_000;
+      armed.on = true;
+
+      const polled = await poll(app, codes.device_code);
+
+      await expect(cleared).resolves.toBeDefined();
+      expect(polled.status).toBe(201);
+      const second = DeviceTokenIssued.parse(polled.body);
+      expect(second.link).toBe("verified");
+      expect((await deviceRows(t)).map((row) => [row.id, row.pseudonym])).toEqual([
+        [second.device_id, pseudonymIn(t, LAPTOP_USER)],
+      ]);
+    } finally {
+      await clearer.query("rollback").catch(() => undefined);
+      clearer.release();
+      await own.end();
+    }
+  });
+
   it("a login that names the person's earlier Device replaces it", async () => {
     const { app, clock } = devicesApp(suite);
     const t = await team();
