@@ -146,6 +146,30 @@ describe("the landing page by Role", () => {
     await vi.waitFor(() => expect(location.pathname).toBe("/findings"));
   });
 
+  // Clerk may have set the session before HandleSSOCallback's navigation ran (spec #845, story 2).
+  it.each([
+    ["a Member", false, "/findings", "No Findings yet: they appear after the first Scan."],
+    ["a first visit", true, "/me", "Your first day"],
+  ])(
+    "signed in at /sso-callback, takes %s to their landing page, as at /, replacing the address",
+    async (_who, firstVisit, landing, words) => {
+      window.history.replaceState(null, "", "/sso-callback");
+      clerk.auth.orgId = "org_a";
+      serve({
+        me: () => me("org_a", "member", firstVisit),
+        findings: () => json(200, { team: "org_a", findings: [] }),
+        ...meReads,
+      });
+      const entries = history.length;
+      render(<App />);
+
+      expect(await screen.findByText(words)).toBeInTheDocument();
+      expect(location.pathname).toBe(landing);
+      expect(history.length).toBe(entries);
+      expect(screen.queryByText("There's no page here. Choose one above.")).not.toBeInTheDocument();
+    },
+  );
+
   it("keeps a page the address names: /people stays People", async () => {
     window.history.replaceState(null, "", "/people");
     clerk.auth.orgId = "org_a";

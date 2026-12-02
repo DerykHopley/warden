@@ -1,0 +1,55 @@
+// What each of Warden's installs sees, changes and sends where, for the signed-out overview (spec #845, story 1). Each
+// line says what docs/data.md says, in plain words, and no more: a docs test keeps `leavesFor` and the Leaves for
+// lines in step with its "What leaves the machine" section.
+
+export type InstallCard = {
+  name: string;
+  /** What the install can read. */
+  sees: string;
+  /** What it can change, or "Nothing". */
+  changes: string;
+  /** Who it sends anything to, and what. */
+  leavesLine: string;
+  /** The "What leaves the machine" bullets this card stands for, by their bold titles in docs/data.md. */
+  leavesFor: readonly string[];
+};
+
+/** docs/data.md's "What leaves the machine", on GitHub: the repo is public, and the link works without script. */
+export const DATA_DOC_URL =
+  "https://github.com/DerykHopley/warden/blob/main/docs/data.md#what-leaves-the-machine";
+
+/** The signed-out overview's cards, in its order. Guard Local's is a follow-up once spec #562 lands (decision 7). */
+export const INSTALL_CARDS: readonly InstallCard[] = [
+  {
+    name: "Read-only GitHub App",
+    sees: "The repos the Admin who links it can read, and their default branch's code, streamed in memory during a Scan.",
+    changes: "Nothing.",
+    leavesLine:
+      "GitHub only: Warden asks it for a token per repo, to read that repo's contents. The code isn't sent on.",
+    leavesFor: ["GitHub"],
+  },
+  {
+    name: "Write GitHub App",
+    sees: "The one file a Finding is in.",
+    changes:
+      "Only when someone opens a Fix PR: one branch, warden/fix-<Finding id>, one commit and one PR. Never the default branch.",
+    leavesLine:
+      "GitHub, and for an unpinned MCP server's fix, a package's name only, to npm or PyPI.",
+    leavesFor: ["GitHub", "npm and PyPI"],
+  },
+  {
+    name: "Agent hook",
+    sees: "Claude Code's events on the laptop, at the Team's Privacy tier.",
+    changes: "Nothing on the laptop beyond its managed hook settings.",
+    leavesLine:
+      "Warden (redacted on arrival, kept at most 7 days), OpenRouter (the redacted events, for the Judge, with zero data retention routing) and Langfuse (metadata only, never content).",
+    leavesFor: ["OpenRouter", "Langfuse"],
+  },
+  {
+    name: "Sign-in through Clerk and Discord",
+    sees: "Clerk holds each person's name, email and sessions, and the Team's Organization. When someone creates a Team under the Team creation limit, Warden asks Discord once for their list of servers, and keeps none of it.",
+    changes: "Nothing in Discord.",
+    leavesLine: "Clerk (in the United States) and Discord.",
+    leavesFor: ["Clerk", "Discord"],
+  },
+];

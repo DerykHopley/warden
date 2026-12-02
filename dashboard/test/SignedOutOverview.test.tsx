@@ -1,0 +1,129 @@
+// The signed-out overview (spec #845, stories 1 and 2): the four install cards from INSTALL_CARDS, each linking to
+// docs/data.md's "What leaves the machine", and "Sign in with Discord", which starts Clerk's Discord sign-in. The page
+// is rendered alone; App.test.tsx covers where the app shows it.
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { INSTALL_CARDS } from "../src/install-cards.ts";
+import {
+  DISCORD_FAILED,
+  EMAIL_SIGN_IN,
+  SignedOutOverview,
+  SSO_CALLBACK_PATH,
+} from "../src/SignedOutOverview.tsx";
+import { deferred } from "./fake-api.ts";
+import { clerk, resetClerk } from "./fake-clerk.tsx";
+
+vi.mock("@clerk/react", () => import("./fake-clerk.tsx"));
+
+beforeEach(resetClerk);
+
+const DATA_DOC =
+  "https://github.com/DerykHopley/warden/blob/main/docs/data.md#what-leaves-the-machine";
+const discordButton = () => screen.getByRole("button", { name: "Sign in with Discord" });
+
+describe("the signed-out overview's cards", () => {
+  it("shows the four cards in order: read-only app, write app, agent hook, sign-in", () => {
+    render(<SignedOutOverview sessionEnded={false} />);
+    expect(screen.getAllByRole("region")).toHaveLength(4);
+    expect(
+      screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent),
+    ).toEqual([
+      "Read-only GitHub App",
+      "Write GitHub App",
+      "Agent hook",
+      "Sign-in through Clerk and Discord",
+    ]);
+  });
+
+  it.each(INSTALL_CARDS.map((card) => [card.name, card] as const))(
+    "%s: its name, its Sees, Changes and Leaves for lines, and the docs/data.md link",
+    (name, card) => {
+      render(<SignedOutOverview sessionEnded={false} />);
+      const region = within(screen.getByRole("region", { name }));
+      expect(region.getByRole("heading", { level: 2, name })).toBeInTheDocument();
+      expect(region.getAllByRole("term").map((term) => term.textContent)).toEqual([
+        "Sees",
+        "Changes",
+        "Leaves for",
+      ]);
+      expect(region.getAllByRole("definition").map((line) => line.textContent)).toEqual([
+        card.sees,
+        card.changes,
+        card.leavesLine,
+      ]);
+      expect(region.getByRole("link", { name: "What leaves the machine" })).toHaveAttribute(
+        "href",
+        DATA_DOC,
+      );
+    },
+  );
+
+  it("shows the session-ended notice above the cards when the server ended the session", () => {
+    render(<SignedOutOverview sessionEnded />);
+    const notice = screen.getByText("Your session has ended: sign in again");
+    const firstCard = screen.getAllByRole("region")[0]!;
+    expect(
+      notice.compareDocumentPosition(firstCard) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it("has no session-ended notice otherwise, and links Sign in with email to the email form", () => {
+    render(<SignedOutOverview sessionEnded={false} />);
+    expect(screen.queryByText("Your session has ended: sign in again")).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Sign in with email" })).toHaveAttribute(
+      "href",
+      EMAIL_SIGN_IN,
+    );
+    expect(EMAIL_SIGN_IN).toBe("/?sign-in=email");
+  });
+});
+
+describe("Sign in with Discord", () => {
+  it("calls Clerk's sso once with Discord and Warden's own URLs, busy while it runs, so a second press calls nothing", async () => {
+    const first = deferred<{ error: unknown }>();
+    clerk.sso = () => first.promise;
+    const user = userEvent.setup();
+    render(<SignedOutOverview sessionEnded={false} />);
+
+    await user.click(discordButton());
+    expect(clerk.ssoCalls).toEqual([
+      { strategy: "oauth_discord", redirectUrl: "/", redirectCallbackUrl: SSO_CALLBACK_PATH },
+    ]);
+    expect(SSO_CALLBACK_PATH).toBe("/sso-callback");
+    expect(discordButton()).toHaveAttribute("aria-busy", "true");
+    expect(discordButton()).toHaveAttribute("aria-disabled", "true");
+    expect(discordButton()).not.toBeDisabled();
+
+    await user.click(discordButton());
+    expect(clerk.ssoCalls).toHaveLength(1);
+  });
+
+  it.each([
+    ["answers with an error", async () => ({ error: new Error("Discord is not enabled") })],
+    [
+      "throws",
+      async () => {
+        throw new TypeError("Failed to fetch");
+      },
+    ],
+  ])(
+    "when sso %s, says so under the button, and the button can be pressed again",
+    async (_how, answer) => {
+      clerk.sso = answer;
+      const user = userEvent.setup();
+      render(<SignedOutOverview sessionEnded={false} />);
+
+      await user.click(discordButton());
+      expect(await screen.findByText(DISCORD_FAILED)).toHaveAttribute("role", "alert");
+      expect(DISCORD_FAILED).toBe(
+        "Discord sign-in couldn't start. Try again, or sign in with email.",
+      );
+      expect(discordButton()).not.toHaveAttribute("aria-busy");
+      expect(discordButton()).not.toHaveAttribute("aria-disabled");
+
+      await user.click(discordButton());
+      expect(clerk.ssoCalls).toHaveLength(2);
+    },
+  );
+});

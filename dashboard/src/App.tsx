@@ -1,11 +1,4 @@
-import {
-  ClerkFailed,
-  OrganizationSwitcher,
-  SignIn,
-  useAuth,
-  useOrganization,
-  useUser,
-} from "@clerk/react";
+import { ClerkFailed, OrganizationSwitcher, useAuth, useOrganization, useUser } from "@clerk/react";
 import type { Level, Role } from "@warden/contracts";
 import {
   useCallback,
@@ -32,6 +25,13 @@ import { signedInPersonName } from "./person-name.ts";
 import { ProductsPage } from "./Products.tsx";
 import { ROLE_WORDS } from "./roles.ts";
 import { GitHubSetupPage, SetupPage, WriteAppSetupPage } from "./Setup.tsx";
+import {
+  EmailSignInPage,
+  opensEmailForm,
+  SignedOutOverview,
+  SSO_CALLBACK_PATH,
+  SSOCallbackPage,
+} from "./SignedOutOverview.tsx";
 import { CallRefused, callRefusalShown, useWardenCall } from "./warden-call.tsx";
 
 export function App() {
@@ -49,9 +49,9 @@ export function App() {
   }, [sessionId, signOut]);
 
   if (!isLoaded) return <WaitingForClerk />;
-  // Clerk's sign-in doesn't mount while Clerk still holds the session it is ending.
+  // The signed-out pages don't mount while Clerk still holds the session it is ending.
   if (isSignedIn && sessionId === endedSession) return <Notice text="Signing you out…" />;
-  if (!isSignedIn) return <SignInPage sessionEnded={endedSession !== null} />;
+  if (!isSignedIn) return <SignedOut sessionEnded={endedSession !== null} />;
   return <AppShell onSessionEnded={onSessionEnded} onSignOut={() => void signOut()} />;
 }
 
@@ -108,18 +108,13 @@ function ClerkLoadFailed() {
 }
 
 /**
- * Clerk's sign-in, in its sign-in-or-up flow (`withSignUp`): a new person who opens an invitation's link comes back
- * here with `__clerk_status=sign_up` and signs up on this page, on Warden's origin, rather than on the Account Portal
- * (#636). Who may sign up is still the Clerk instance's sign-up mode.
+ * Signed out, at any path (spec #845): Clerk's Discord sign-in coming back at `/sso-callback`; the email form for its
+ * own address or an invitation's link; otherwise the signed-out overview.
  */
-function SignInPage({ sessionEnded }: { sessionEnded: boolean }) {
-  return (
-    <main className="page">
-      <h1>Warden</h1>
-      {sessionEnded && <p className="notice">Your session has ended: sign in again</p>}
-      <SignIn withSignUp />
-    </main>
-  );
+function SignedOut({ sessionEnded }: { sessionEnded: boolean }) {
+  if (currentPath() === SSO_CALLBACK_PATH) return <SSOCallbackPage />;
+  if (opensEmailForm(location.search)) return <EmailSignInPage sessionEnded={sessionEnded} />;
+  return <SignedOutOverview sessionEnded={sessionEnded} />;
 }
 
 /** What the shell gives each page. */
@@ -231,7 +226,8 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
     setMovedToMe(seenTeam !== undefined && signedIn.team !== null && signedIn.firstVisit);
   }
   // At `/`, a first visit or the person's Role picks the page, once /api/me has answered; until then no page shows.
-  const path = currentPath();
+  // `/sso-callback` is `/` too: Clerk may set the session from a Discord sign-in before its navigation runs.
+  const path = currentPath() === SSO_CALLBACK_PATH ? "/" : currentPath();
   const landing = !signedIn?.role
     ? null
     : path === "/"
