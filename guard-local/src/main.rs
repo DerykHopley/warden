@@ -145,6 +145,7 @@ fn login(paths: &Paths, team: Option<&str>, kind: Option<&str>) -> Result<(), Fa
 /// `guard-local hook`, with no async runtime (the keyring is blocking). With no root folder there's nothing to send
 /// with, and it still exits 0: it must never get in Claude Code's way.
 fn hook() {
+    hook::quiet_panics();
     let Ok(paths) = Paths::from_env() else {
         return;
     };

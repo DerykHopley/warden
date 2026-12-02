@@ -106,6 +106,12 @@ impl Paths {
         self.state_dir().join("allowed-orgs.json")
     }
 
+    /// When Warden last refused this Device's token (401 or 403), so `guard-local hook` asks it nothing for a while
+    /// (mode 0600).
+    pub fn refused_file(&self) -> PathBuf {
+        self.state_dir().join("refused.json")
+    }
+
     /// Claude Code's settings file, whose `oauthAccount.organizationUuid` is its login's org (recommendation 9).
     pub fn claude_json(&self) -> PathBuf {
         self.root.join(".claude.json")
@@ -194,6 +200,10 @@ mod tests {
         assert_eq!(
             paths.allowed_orgs_file(),
             Path::new("/r/.local/state/guard-local/allowed-orgs.json")
+        );
+        assert_eq!(
+            paths.refused_file(),
+            Path::new("/r/.local/state/guard-local/refused.json")
         );
         assert_eq!(
             paths.systemd_unit(),

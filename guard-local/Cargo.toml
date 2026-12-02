@@ -27,9 +27,13 @@ url = "2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus-secret-service-keyring-store = { version = "1.0", features = ["rt-tokio-crypto-rust"] }
+# The store's own crate, already in the build: `guard-local hook` reads the token without the store's unlock prompt.
+secret-service = { version = "5.2", features = ["rt-tokio-crypto-rust"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 apple-native-keyring-store = { version = "1.0", features = ["keychain"] }
+# The store's own crate, already in the build: `guard-local hook` turns the Keychain's dialogs off for its read.
+security-framework = "3.7"
 
 [dev-dependencies]
 tempfile = "3"
