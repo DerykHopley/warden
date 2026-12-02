@@ -21,7 +21,8 @@
 // (`E2E_FAKE_CLERK_PEOPLE`), and leaves out whoever a test writes to `E2E_FAKE_CLERK_LEFT` (story 4); the server
 // reaches Discord only through its fake (`fake-discord.ts`, installed by `fake-discord-preload.ts`), which logs to
 // `E2E_FAKE_DISCORD_LOG` likewise and answers 503 to each token a test writes to `E2E_FAKE_DISCORD_DOWN` (spec #845),
-// and the server's Discord check asks it about the fake's server (`WARDEN_DISCORD_SERVER_ID`, #855);
+// and the server's Discord check asks it about the fake's server (`WARDEN_DISCORD_SERVER_ID`, #855); the Team creators
+// list (`WARDEN_TEAM_CREATORS`) holds Ruth alone, whom nothing here opens;
 // Acme and Bluebird are then filled by the demo seed (`server/src/seed.ts`) without its demo Product
 // (`--no-product`), so the Findings their tests count stay the demo ones. Returns the teardown: the server stopped,
 // the database dropped, the build and the fakes' logs removed.
@@ -79,6 +80,7 @@ import {
   LOIS,
   MARGARET,
   RADIA,
+  RUTH,
   sessionToken,
   SOPHIE,
   type Person,
@@ -474,6 +476,9 @@ export default async function globalSetup() {
           // The Team creation limit is `discord` (its default), on the fake's server, so a Create runs the Discord
           // check (#855).
           WARDEN_DISCORD_SERVER_ID: DISCORD_SERVER.id,
+          // The Team creators list: Ruth alone, in no Team and none of the Discord fake's people, so the Name your
+          // Team tests have someone the list lets in (spec #845, story 3).
+          WARDEN_TEAM_CREATORS: RUTH.userId,
           // A key made for this run, so the hook endpoint stores events (story 7): no other copy of it exists.
           WARDEN_PSEUDONYM_KEY: randomBytes(32).toString("hex"),
           // The Judge's model URL rule lets an Admin name localhost, so Setup can save one (#464), and Hazel's Judge
