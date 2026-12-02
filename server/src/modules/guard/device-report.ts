@@ -5,25 +5,36 @@
 import { randomUUID } from "node:crypto";
 import type { Asset, DeviceReportBody, Observation } from "@warden/contracts";
 import type { ScanCoverage } from "../../findings/index.ts";
-import { DEVICE_LOGIN_OUTSIDE_ORG, DEVICE_RULE_IDS, DEVICE_RULES } from "./device-rules.ts";
+import { DEVICE_LOGIN_OUTSIDE_ORG_RULE as OUTSIDE_ORG, DEVICE_RULE_IDS } from "./device-rules.ts";
+import type { ReportingDevice } from "./devices.ts";
 
-/** A Device, as its token names it. */
-export type ReportingDevice = { team: string; id: string };
+const deviceAsset = (device: ReportingDevice): Asset => ({ kind: "device", ref: device.id });
 
-const outsideOrg = DEVICE_RULES.find((rule) => rule.ruleId === DEVICE_LOGIN_OUTSIDE_ORG);
+/** What a report's Scan covers: the Device's Asset and every Device Rule, with a fresh id and `startedAt` (receipt). */
+export function deviceReportCoverage(
+  device: ReportingDevice,
+  startedAt: string,
+): ScanCoverage & { id: string } {
+  return {
+    id: randomUUID(),
+    started_at: startedAt,
+    team: device.team,
+    module: "guard",
+    assets: [deviceAsset(device)],
+    rules: [...DEVICE_RULE_IDS],
+  };
+}
 
 /**
- * The Scan a report makes: its coverage, with a fresh id and `startedAt` (when the report was received), and what it
- * saw. `allowedOrgs` are the Laptop profile's, stored in lower case; a report's org is compared in lower case too.
+ * What a report's Scan saw: one Observation per agent signed in to an org outside `allowedOrgs` (the Laptop profile's,
+ * stored in lower case; a report's org is compared in lower case too).
  */
-export function deviceReportScan(
+export function deviceReportObservations(
   device: ReportingDevice,
   report: DeviceReportBody,
   allowedOrgs: readonly string[],
-  startedAt: string,
-): { coverage: ScanCoverage & { id: string }; observations: Observation[] } {
-  if (outsideOrg === undefined) throw new Error(`no Device Rule ${DEVICE_LOGIN_OUTSIDE_ORG}`);
-  const asset: Asset = { kind: "device", ref: device.id };
+): Observation[] {
+  const asset = deviceAsset(device);
   const allowed = new Set(allowedOrgs.map((org) => org.toLowerCase()));
   const observations: Observation[] = [];
   for (const { agent, login_org } of report.agents) {
@@ -32,24 +43,14 @@ export function deviceReportScan(
     if (allowed.has(org)) continue;
     observations.push({
       asset,
-      rule_id: outsideOrg.ruleId,
+      rule_id: OUTSIDE_ORG.ruleId,
       location: { kind: "setting", name: `${agent}.login-org` },
-      severity: outsideOrg.severity,
-      title: outsideOrg.title,
+      severity: OUTSIDE_ORG.severity,
+      title: OUTSIDE_ORG.title,
       evidence: {
-        summary: `Signed in to org ${org}, which isn't one of the Laptop profile's allowed orgs. ${outsideOrg.fix}`,
+        summary: `Signed in to org ${org}, which isn't one of the Laptop profile's allowed orgs. ${OUTSIDE_ORG.fix}`,
       },
     });
   }
-  return {
-    coverage: {
-      id: randomUUID(),
-      started_at: startedAt,
-      team: device.team,
-      module: "guard",
-      assets: [asset],
-      rules: [...DEVICE_RULE_IDS],
-    },
-    observations,
-  };
+  return observations;
 }

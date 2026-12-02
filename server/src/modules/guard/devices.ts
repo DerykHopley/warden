@@ -86,6 +86,17 @@ export type Polled =
 /** A Device a token belongs to. */
 export type Device = { team: string; id: string; userId: string; kind: DeviceKind };
 
+/** A Device as its report is counted and scanned: its Team and its id. */
+export type ReportingDevice = Pick<Device, "team" | "id">;
+
+/** What a Device's report is checked against: its person's allowed orgs, or why it can't be checked. */
+export type ReportAllowance =
+  | { kind: "allowed"; orgs: string[] }
+  /** The Device is gone: its person left the Team, and their Devices went with them. */
+  | { kind: "no_device" }
+  /** The Device's person has no Laptop profile in the Team. */
+  | { kind: "no_profile" };
+
 export interface Devices {
   /**
    * Starts a login for `team` and `kind`, first deleting the Team's expired requests. Its user code is shown
@@ -105,11 +116,31 @@ export interface Devices {
   poll(deviceCode: string): Promise<Polled>;
   /** The Device a Device token belongs to, or undefined; never throws for a malformed token. */
   deviceFor(token: string): Promise<Device | undefined>;
-  /**
-   * The allowed orgs (lower case) of the Laptop profile a Device's person holds in `team`, which its reports are
-   * checked against (#823); undefined when they hold none.
-   */
-  allowedOrgs(team: string, userId: string): Promise<string[] | undefined>;
+}
+
+/**
+ * The allowed orgs (lower case) of the Laptop profile `device`'s person holds in the Team `tx` runs as, which its
+ * report is checked against (#823), read in the transaction that reconciles the report's Scan. The person's Role row,
+ * the Device and their assignment are each locked (`for key share`) until `tx` ends, the Role row first, in the leave
+ * step's order, so a leave or a take-away under way is waited for, and one that starts later waits for the Scan: a
+ * Finding is never opened on a Device that's gone, or for a person with no profile.
+ */
+export async function reportAllowance(
+  tx: Transaction<Database>,
+  device: Pick<Device, "id" | "userId">,
+): Promise<ReportAllowance> {
+  if (!(await inTeam(tx, device.userId))) return { kind: "no_device" };
+  const row = await tx
+    .$extendTables<DeviceTables>()
+    .selectFrom("devices")
+    .select("id")
+    .where("id", "=", device.id)
+    .where("user_id", "=", device.userId)
+    .forKeyShare()
+    .executeTakeFirst();
+  if (row === undefined) return { kind: "no_device" };
+  const orgs = await allowedOrgsOf(tx, device.userId);
+  return orgs === undefined ? { kind: "no_profile" } : { kind: "allowed", orgs };
 }
 
 const requests = (tx: Transaction<Database>) =>
@@ -271,7 +302,5 @@ export function createDevices({
         ? undefined
         : { team, id: row.id, userId: row.user_id, kind: row.kind };
     },
-
-    allowedOrgs: (team, userId) => withTeam(team, (tx) => allowedOrgsOf(tx, userId)),
   };
 }

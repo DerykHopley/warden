@@ -25,12 +25,14 @@ import type { Findings } from "../../findings/index.ts";
 import { refusedBody } from "../../refused-body.ts";
 import { createSignInLimit, requestAddress } from "../../sign-in-limit.ts";
 import { createDeviceLimits, DEVICE_TOKEN_REFUSALS_PER_MINUTE } from "./device-limits.ts";
-import { deviceReportScan } from "./device-report.ts";
+import { deviceReportCoverage, deviceReportObservations } from "./device-report.ts";
 import {
   DEVICE_CODE_SECONDS,
   type Device,
   type Devices,
   POLL_INTERVAL_SECONDS,
+  type ReportAllowance,
+  reportAllowance,
 } from "./devices.ts";
 
 type RefusalStatus = 400 | 401 | 403 | 404 | 409 | 413 | 429;
@@ -99,6 +101,15 @@ export function createRequireDevice({
   };
 }
 
+/** Thrown inside a report's Scan to roll it back: its Device is gone (a leave), or its person has no Laptop profile. */
+class ReportRefused extends Error {
+  readonly reason: Exclude<ReportAllowance["kind"], "allowed">;
+  constructor(reason: Exclude<ReportAllowance["kind"], "allowed">) {
+    super(`report refused: ${reason}`);
+    this.reason = reason;
+  }
+}
+
 /** Runs `call`, taking back the count `uncount` gives back when it throws: a store that failed refused nothing. */
 async function uncountingOnThrow<T>(call: () => Promise<T>, uncount: () => void): Promise<T> {
   try {
@@ -117,7 +128,7 @@ export function deviceRoutes({
 }: {
   devices: Devices;
   /** Where a report's Scan is reconciled. */
-  findings: Pick<Findings, "scan">;
+  findings: Pick<Findings, "scanLocked">;
   behindCloudRun: boolean;
   /** The routes' clock, in milliseconds: the limits' and a report's time of receipt. A test moves it. */
   now?: () => number;
@@ -195,7 +206,8 @@ export function deviceRoutes({
     });
 
     // The Team, the Device and its person are always the token's, never the body's. A report counts against the limits
-    // once its token is good, whatever its body; only a store call that throws takes the count back.
+    // once its token is good, whatever its body; only a store call that throws takes the count back. A report refused
+    // inside the Scan (a leave or a take-away that just landed) keeps its count, as a refused body does.
     app.post("/api/v1/device/reports", async (c) => {
       const device = await requireDevice(c);
       if (device instanceof Response) return device;
@@ -206,12 +218,25 @@ export function deviceRoutes({
       if (body === TOO_LARGE) return tooLarge(c, DEVICE_REPORT_BODY_LIMIT_BYTES);
       const parsed = DeviceReportBody.safeParse(body);
       if (!parsed.success) return refuse(c, 400, refusedBody(parsed.error));
-      const takeBack = () => limits.takeBackReport(device);
-      const allowedOrgs = await uncountingOnThrow(
-        () => devices.allowedOrgs(device.team, device.userId),
-        takeBack,
-      );
-      if (allowedOrgs === undefined) {
+      // The Device and its person's Laptop profile are read inside the Scan's transaction, locked as a leave or a
+      // take-away locks them, so neither lands between the check and the Scan: a refused report writes no Scan.
+      const report = parsed.data;
+      try {
+        await findings.scanLocked(deviceReportCoverage(device, receivedAt), async (scan, tx) => {
+          const allowance = await reportAllowance(tx, device);
+          if (allowance.kind !== "allowed") throw new ReportRefused(allowance.kind);
+          for (const seen of deviceReportObservations(device, report, allowance.orgs)) {
+            scan.saw(seen);
+          }
+        });
+      } catch (error) {
+        if (!(error instanceof ReportRefused)) {
+          limits.takeBackReport(device);
+          throw error;
+        }
+        if (error.reason === "no_device") {
+          return refuse(c, 401, "Not a valid Device token", "bad_token");
+        }
         return refuse(
           c,
           403,
@@ -219,19 +244,6 @@ export function deviceRoutes({
           "no_laptop_profile",
         );
       }
-      const { coverage, observations } = deviceReportScan(
-        device,
-        parsed.data,
-        allowedOrgs,
-        receivedAt,
-      );
-      await uncountingOnThrow(
-        () =>
-          findings.scan(coverage, async (scan) => {
-            for (const observation of observations) scan.saw(observation);
-          }),
-        takeBack,
-      );
       return c.body(null, 204);
     });
 

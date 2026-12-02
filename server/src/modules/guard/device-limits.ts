@@ -4,6 +4,7 @@
 // request's `last_polled_at`, so every instance reads the same one.
 import { createAttemptLimit } from "../../attempt-limit.ts";
 import { limitKey } from "../../sign-in-limit.ts";
+import type { ReportingDevice } from "./devices.ts";
 
 /** Starts one address may make in a minute; an IPv6 /64 counts as one address. */
 export const STARTS_PER_MINUTE = 10;
@@ -27,9 +28,6 @@ export const REPORTS_PER_HOUR_PER_DEVICE = 12;
 export const REPORTS_PER_HOUR_PER_TEAM = 600;
 
 const MINUTE_MS = 60_000;
-
-/** A Device, as the report limits count it. */
-type ReportingDevice = { team: string; id: string };
 
 export type DeviceLimits = {
   startFrom(address: string): number | undefined;

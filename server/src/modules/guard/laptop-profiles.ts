@@ -302,7 +302,8 @@ export async function holdsProfile(tx: Transaction<Database>, userId: string): P
 
 /**
  * The allowed orgs (lower case) of the Laptop profile `userId` holds in the Team `tx` runs as, or undefined when they
- * hold none (#823).
+ * hold none (#823). Their assignment is locked against a take-away (`for key share`) until `tx` ends, as
+ * `holdsProfile` locks it.
  */
 export async function allowedOrgsOf(
   tx: Transaction<Database>,
@@ -318,6 +319,7 @@ export async function allowedOrgsOf(
     )
     .select("laptop_profiles.allowed_orgs")
     .where("laptop_profile_assignments.user_id", "=", userId)
+    .forKeyShare("laptop_profile_assignments")
     .executeTakeFirst();
   return row?.allowed_orgs;
 }

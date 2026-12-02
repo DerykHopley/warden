@@ -315,6 +315,48 @@ describe("the Device token", () => {
   });
 });
 
+describe("a leave or a take-away just before the Scan", () => {
+  /** The app, with `before` run just before each Scan reconciles, as a leave committing between them would. */
+  function appWithBefore(before: { run?: () => Promise<void> }) {
+    return reportsApp({
+      wrapFindings: (findings) => ({
+        ...findings,
+        scanLocked: async (coverage, work, limits) => {
+          await before.run?.();
+          return findings.scanLocked(coverage, work, limits);
+        },
+      }),
+    });
+  }
+
+  it("answers 401 bad_token when the person leaves, with no Scan and no Finding on the Device gone with them", async () => {
+    const before: { run?: () => Promise<void> } = {};
+    const { app, clock, inClerk } = appWithBefore(before);
+    const t = await team([ORG_A]);
+    const { device_token } = await linked(app, clock, t);
+    before.run = () => leave(suite, app, inClerk, t, ALICE);
+    const answer = await report(app, device_token, reportOf(ORG_B));
+    expect(answer.status).toBe(401);
+    expect(codeOf(answer)).toBe("bad_token");
+    expect(await scansOf(t)).toEqual([]);
+    expect(await findings().list(t)).toEqual([]);
+  });
+
+  it("answers 403 no_laptop_profile when the profile is taken away, with no Scan", async () => {
+    const before: { run?: () => Promise<void> } = {};
+    const { app, clock } = appWithBefore(before);
+    const t = await team([ORG_A]);
+    const { device_token } = await linked(app, clock, t);
+    before.run = async () => {
+      expect(await laptopProfiles().takeAway(t, ALICE)).toBe("taken");
+    };
+    const answer = await report(app, device_token, reportOf(ORG_B));
+    expect(answer.status).toBe(403);
+    expect(codeOf(answer)).toBe("no_laptop_profile");
+    expect(await scansOf(t)).toEqual([]);
+  });
+});
+
 describe("the report limits", () => {
   it("answers the 13th report from one Device in an hour 429 rate_limited with Retry-After", async () => {
     const { app, clock } = reportsApp();
@@ -333,12 +375,12 @@ describe("the report limits", () => {
   it("takes back the count of a report whose store call threw", async () => {
     const down = { on: false };
     const { app, clock } = reportsApp({
-      wrap: (devices) => ({
-        ...devices,
-        allowedOrgs: (team, userId) =>
+      wrapFindings: (findings) => ({
+        ...findings,
+        scanLocked: (coverage, work, limits) =>
           down.on
             ? Promise.reject(new Error("The database is down"))
-            : devices.allowedOrgs(team, userId),
+            : findings.scanLocked(coverage, work, limits),
       }),
     });
     const t = await team([ORG_A]);
