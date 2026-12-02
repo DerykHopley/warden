@@ -109,11 +109,20 @@ function ClerkLoadFailed() {
 
 /**
  * Signed out, at any path (spec #845): Clerk's Discord sign-in coming back at `/sso-callback`; the email form for its
- * own address or an invitation's link; otherwise the signed-out overview.
+ * own address or an invitation's link; otherwise the signed-out overview. Chosen once, as it mounts: Clerk's sign-in
+ * strips `__clerk_ticket` and `__clerk_status` from the address once it has used them, and a later render mid-sign-up
+ * must keep its form.
  */
 function SignedOut({ sessionEnded }: { sessionEnded: boolean }) {
-  if (currentPath() === SSO_CALLBACK_PATH) return <SSOCallbackPage />;
-  if (opensEmailForm(location.search)) return <EmailSignInPage sessionEnded={sessionEnded} />;
+  const [shown] = useState(() =>
+    currentPath() === SSO_CALLBACK_PATH
+      ? "callback"
+      : opensEmailForm(location.search)
+        ? "email"
+        : "overview",
+  );
+  if (shown === "callback") return <SSOCallbackPage />;
+  if (shown === "email") return <EmailSignInPage sessionEnded={sessionEnded} />;
   return <SignedOutOverview sessionEnded={sessionEnded} />;
 }
 
@@ -247,6 +256,11 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
   // as it renders, so the move renders it again.
   const [, setCreations] = useState(0);
   const onCreated = useCallback(() => setCreations((count) => count + 1), []);
+  // Signed in at `/sso-callback`, the address becomes `/` at once, whatever /api/me answers: with no landing page to
+  // replace it (no Team, a 409, a refusal), a reload would otherwise run Clerk's callback again.
+  useEffect(() => {
+    if (currentPath() === SSO_CALLBACK_PATH) history.replaceState(null, "", "/");
+  }, []);
   // Replaced, not pushed: the shell doesn't follow Back within the app, so a pushed entry would go back to nothing.
   useEffect(() => {
     if (landing !== null && currentPath() !== landing) history.replaceState(null, "", landing);

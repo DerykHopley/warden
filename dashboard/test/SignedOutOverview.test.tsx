@@ -1,7 +1,7 @@
 // The signed-out overview (spec #845, stories 1 and 2): the four install cards from INSTALL_CARDS, each linking to
 // docs/data.md's "What leaves the machine", and "Sign in with Discord", which starts Clerk's Discord sign-in. The page
 // is rendered alone; App.test.tsx covers where the app shows it.
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { INSTALL_CARDS } from "../src/install-cards.ts";
@@ -21,6 +21,9 @@ beforeEach(resetClerk);
 const DATA_DOC =
   "https://github.com/DerykHopley/warden/blob/main/docs/data.md#what-leaves-the-machine";
 const discordButton = () => screen.getByRole("button", { name: "Sign in with Discord" });
+/** The browser's `pageshow`; `persisted` is true when the page comes back from the back/forward cache. */
+const pageShow = (persisted: boolean) =>
+  Object.assign(new Event("pageshow"), { persisted }) as PageTransitionEvent;
 
 describe("the signed-out overview's cards", () => {
   it("shows the four cards in order: read-only app, write app, agent hook, sign-in", () => {
@@ -97,6 +100,26 @@ describe("Sign in with Discord", () => {
 
     await user.click(discordButton());
     expect(clerk.ssoCalls).toHaveLength(1);
+  });
+
+  // Back from Discord, the browser may restore the page from its back/forward cache, as it was when it left: busy.
+  it("is pressable again when Back restores the page from the back/forward cache after leaving for Discord", async () => {
+    const user = userEvent.setup();
+    render(<SignedOutOverview sessionEnded={false} />);
+    await user.click(discordButton());
+    await vi.waitFor(() => expect(discordButton()).toHaveAttribute("aria-busy", "true"));
+
+    // A page load that isn't from the cache changes nothing: the page is still leaving.
+    act(() => window.dispatchEvent(pageShow(false)));
+    expect(discordButton()).toHaveAttribute("aria-busy", "true");
+
+    act(() => window.dispatchEvent(pageShow(true)));
+    expect(discordButton()).not.toHaveAttribute("aria-busy");
+    expect(discordButton()).not.toHaveAttribute("aria-disabled");
+    expect(screen.queryByText(DISCORD_FAILED)).not.toBeInTheDocument();
+
+    await user.click(discordButton());
+    expect(clerk.ssoCalls).toHaveLength(2);
   });
 
   it.each([

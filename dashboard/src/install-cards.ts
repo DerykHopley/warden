@@ -30,7 +30,7 @@ export const INSTALL_CARDS: readonly InstallCard[] = [
   },
   {
     name: "Write GitHub App",
-    sees: "The one file a Finding is in.",
+    sees: "When an Admin links it, which of their repos they administer and how many repos it reaches, none of them stored. For a Fix PR, the Finding's one file and the head of the default branch, to branch from.",
     changes:
       "Only when someone opens a Fix PR: one branch, warden/fix-<Finding id>, one commit and one PR. Never the default branch.",
     leavesLine:
@@ -42,7 +42,7 @@ export const INSTALL_CARDS: readonly InstallCard[] = [
     sees: "Claude Code's events on the laptop, at the Team's Privacy tier.",
     changes: "Nothing on the laptop beyond its managed hook settings.",
     leavesLine:
-      "Warden (redacted on arrival, kept at most 7 days), OpenRouter (the redacted events, for the Judge, with zero data retention routing) and Langfuse (metadata only, never content).",
+      "Warden (redacted on arrival, kept until judged: at most 7 days in the live database, and at most 15 days in any form, backups included), OpenRouter (the redacted events, for the Judge, with zero data retention routing) and Langfuse (metadata only, never content, for a Judge run on OpenRouter). A Team that sets its own Judge model sends the events to that model's URL instead, and nothing to OpenRouter or Langfuse.",
     leavesFor: ["OpenRouter", "Langfuse"],
   },
   {

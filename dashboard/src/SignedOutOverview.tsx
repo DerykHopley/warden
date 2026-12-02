@@ -3,7 +3,7 @@
 // Overview page (`/overview`), which is a signed-in Team's. Also the email form, which an invitation's link opens at
 // once, and the page Clerk's Discord sign-in comes back to.
 import { HandleSSOCallback, SignIn, useSignIn } from "@clerk/react";
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { DATA_DOC_URL, INSTALL_CARDS, type InstallCard } from "./install-cards.ts";
 import { goTo } from "./navigate.ts";
 
@@ -72,7 +72,7 @@ function InstallCardView({ card }: { card: InstallCard }) {
 
 /**
  * Starts Clerk's Discord sign-in, which leaves for Discord once it answers without an error: the button stays busy
- * until the page goes. An error, or a throw (Clerk's Discord connection off, a lost connection), is one line under it.
+ * until the page goes, or comes back from the back/forward cache. An error, or a throw (Clerk's Discord connection off, a lost connection), is one line under it.
  */
 function DiscordSignIn() {
   const { signIn } = useSignIn();
@@ -80,6 +80,19 @@ function DiscordSignIn() {
   const [failed, setFailed] = useState(false);
   // State lags a render behind a quick second press; the ref doesn't, so that press starts nothing.
   const starting = useRef(false);
+
+  // Back from Discord, the browser may restore this page from its back/forward cache just as it left: busy, so the
+  // button would start nothing. A restored page is one that never left, so the button is ready again.
+  useEffect(() => {
+    function onPageShow(event: PageTransitionEvent) {
+      if (!event.persisted) return;
+      starting.current = false;
+      setBusy(false);
+      setFailed(false);
+    }
+    window.addEventListener("pageshow", onPageShow);
+    return () => window.removeEventListener("pageshow", onPageShow);
+  }, []);
 
   async function start() {
     if (starting.current) return;
@@ -142,7 +155,9 @@ export function EmailSignInPage({ sessionEnded }: { sessionEnded: boolean }) {
 /**
  * Where Clerk's Discord sign-in comes back to, signed out: Clerk's own `<HandleSSOCallback>` finishes it. A session
  * made loads the app at `/`; a sign-in or sign-up that needs more goes to the email form, where Clerk's sign-in-or-up
- * shows what is still needed.
+ * shows what is still needed. That form opens at its start step: `<SignIn>` in @clerk/react routes by hash, and Clerk's
+ * docs name no route of it that continues an attempt (the custom-flow guide's `/sign-in/continue` is the app's own
+ * page). Whether a Discord person with a missing requirement gets through is spec #845 slice 6's live check.
  */
 export function SSOCallbackPage() {
   return (

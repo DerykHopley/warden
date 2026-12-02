@@ -59,6 +59,15 @@ describe("INSTALL_CARDS and docs/data.md's What leaves the machine", () => {
     expect(unnamed(leaves, INSTALL_CARDS)).toEqual([]);
   });
 
+  // The hook card says how long Warden keeps an Agent event in any form, backups included, as "Retention and deletion"
+  // does: the live database's limit alone would claim less than the doc.
+  it("the Agent hook card's Leaves for line gives data.md's longest an Agent event lasts, in any form", () => {
+    const days = /\*\*So an Agent event lasts at most (\d+) days in any form:\*\*/.exec(data)?.[1];
+    expect(days).toBeDefined();
+    const hook = INSTALL_CARDS.find((card) => card.name === "Agent hook")!;
+    expect(hook.leavesLine).toContain(`at most ${days} days in any form`);
+  });
+
   it("fails a made-up extra bullet until a card or the no-card list takes it", () => {
     const extra = `${leaves}\n- **Example:** sends a person's name to example.com.\n`;
     expect(unnamed(extra, INSTALL_CARDS)).toEqual(["Example"]);

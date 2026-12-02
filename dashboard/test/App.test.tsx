@@ -139,6 +139,20 @@ describe("signed out (spec #845, stories 1 and 2)", () => {
     expect(cardNames()).toEqual([]);
   });
 
+  // Clerk's sign-in strips `__clerk_ticket` and `__clerk_status` from the address once it has used them; a later
+  // render mid-sign-up keeps the form the address chose when the signed-out page opened.
+  it("keeps the email form when Clerk strips the invitation's query after it opened", () => {
+    window.history.replaceState(null, "", "/?__clerk_ticket=t&__clerk_status=sign_up");
+    const { rerender } = render(<App />);
+    expect(screen.getByText("Clerk sign-in")).toBeInTheDocument();
+
+    window.history.replaceState(null, "", "/");
+    rerender(<App />);
+    expect(screen.getByText("Clerk sign-in")).toBeInTheDocument();
+    expect(cardNames()).toEqual([]);
+    expect(discordButton()).not.toBeInTheDocument();
+  });
+
   it("at /sso-callback, renders Clerk's HandleSSOCallback: the app at /, the email form for more steps", () => {
     window.history.replaceState(null, "", "/sso-callback");
     render(<App />);
