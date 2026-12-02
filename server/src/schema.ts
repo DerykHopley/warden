@@ -176,6 +176,11 @@ export interface Database {
     reason: string;
     /** The Proposal a person's decision approved; null on every other row (0006_proposals). */
     proposal_id: ColumnType<string | null, string | null | undefined, never>;
+    /**
+     * The Standing acceptance a person's row came from: the Admin who set it is the row's Actor. Null on every other
+     * row (0031_standing_acceptances).
+     */
+    standing_acceptance_id: ColumnType<string | null, string | null | undefined, never>;
   };
 
   /**

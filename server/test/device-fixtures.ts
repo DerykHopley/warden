@@ -12,6 +12,7 @@ import { createFindings, type Findings } from "../src/findings/index.ts";
 import type { ClerkOrganizations } from "../src/members.ts";
 import { deviceRoutes } from "../src/modules/guard/device-routes.ts";
 import { createDevices, type DeviceTables, type Devices } from "../src/modules/guard/devices.ts";
+import { laptopProfileRoutes } from "../src/modules/guard/laptop-profile-routes.ts";
 import { createLaptopProfiles } from "../src/modules/guard/laptop-profiles.ts";
 import type { AcceptedReleaseHashes } from "../src/modules/guard/release-hashes.ts";
 import { MOVE_RULES } from "../src/wiring.ts";
@@ -47,7 +48,8 @@ type App = Hono<AppEnv>;
  * Alice, Bob and Carol), so a case can drop a person and let the leave step run. Each app counts its limits afresh.
  * `wrap` swaps parts of the Devices store, and `wrapFindings` parts of the Findings, so a case can make a call throw,
  * or run something just before it. `acceptedHashes` is the routes' list of accepted release hashes; left out, they use
- * the committed `ACCEPTED_RELEASE_HASHES`.
+ * the committed `ACCEPTED_RELEASE_HASHES`. With `laptopProfiles`, the Laptop profiles routes are mounted too, on the
+ * same Findings, so a case can set a Standing acceptance and then report (#837).
  */
 export function devicesApp(
   { publicPem, withTeam }: DeviceSuite,
@@ -55,16 +57,19 @@ export function devicesApp(
     wrap = (devices) => devices,
     wrapFindings = (findings) => findings,
     acceptedHashes,
+    laptopProfiles = false,
   }: {
     wrap?: (devices: Devices) => Devices;
     wrapFindings?: (findings: Findings) => Findings;
     acceptedHashes?: AcceptedReleaseHashes;
+    laptopProfiles?: boolean;
   } = {},
 ) {
   const clock = { at: Date.parse("2026-12-01T09:00:00Z") };
   const now = () => clock.at;
   const inClerk = new Set([ADMIN, ALICE, BOB, CAROL]);
   const clerk: ClerkOrganizations = { ...noClerk, memberIds: async () => [...inClerk] };
+  const findings = wrapFindings(createFindings({ withTeam, moveRules: MOVE_RULES }));
   const { app, lines } = testApp({
     publicPem,
     withTeam,
@@ -72,14 +77,25 @@ export function devicesApp(
     moduleRoutes: [
       deviceRoutes({
         devices: wrap(createDevices({ withTeam, now })),
-        findings: wrapFindings(createFindings({ withTeam, moveRules: MOVE_RULES })),
+        findings,
         behindCloudRun: true,
         now,
         acceptedHashes,
       }),
+      ...(laptopProfiles
+        ? [
+            laptopProfileRoutes({
+              laptopProfiles: createLaptopProfiles({
+                withTeam,
+                profileSecretsKey: randomBytes(32),
+              }),
+              findings,
+            }),
+          ]
+        : []),
     ],
   });
-  return { app, lines, clock, inClerk };
+  return { app, lines, clock, inClerk, findings };
 }
 
 /** A Device API request with no session: `body` as JSON (or as it is, a string), `token` as the bearer. */

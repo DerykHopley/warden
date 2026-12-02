@@ -26,7 +26,7 @@ export interface ReconcileOutcome {
   seen: string[];
   /** The Findings it marked Fixed. */
   fixed: string[];
-  /** The Fixed Findings it saw again, now Open. */
+  /** The Fixed Findings it saw again, now Open (or Accepted, under a Standing acceptance's cover). */
   reopened: string[];
   /** True when this Scan or Spot run was applied before: then nothing changed. */
   alreadyApplied: boolean;
@@ -47,14 +47,32 @@ export interface UnreadPath {
 }
 
 /**
- * A Scan, with what it covered and the files it couldn't read, whose Findings it neither sees nor marks Fixed; or a
- * Spot run, which covers nothing and so never marks a Finding Fixed.
+ * A Standing acceptance in force for a Scan (Guard Local spec #562, story 3): a Finding under `ruleId` on any of
+ * `assets` that the Scan opens, or reopens from Fixed, is Accepted rather than Open, with `reason`, until `until` (the
+ * review date), and the Admin `by` as its history row's Actor, naming `acceptanceId`. A Finding already Open stays
+ * Open, so a Lead's reopen sticks.
+ */
+export interface StandingCover {
+  acceptanceId: string;
+  ruleId: RuleId;
+  assets: readonly Asset[];
+  /** The Admin who set it: a Clerk user id. */
+  by: string;
+  reason: string;
+  /** Its review date, as an ISO date-time: each Finding it accepts is Accepted until then. */
+  until: string;
+}
+
+/**
+ * A Scan, with what it covered, the files it couldn't read, whose Findings it neither sees nor marks Fixed, and the
+ * Standing acceptances in force for it; or a Spot run, which covers nothing and so never marks a Finding Fixed.
  */
 export type Run =
   | (RunFields & {
       kind: "scan";
       covered: { assets: readonly Asset[]; rules: readonly RuleId[] };
       unread?: readonly UnreadPath[];
+      standing?: readonly StandingCover[];
     })
   | (RunFields & { kind: "spot_run" });
 
@@ -73,7 +91,21 @@ interface Change {
   before: Finding | null;
   after: Finding;
   reason: string;
+  /** The Standing acceptance that made it Accepted: then its Admin is the row's Actor, not the run. */
+  cover?: StandingCover;
 }
+
+/** The fields a Standing acceptance gives a Finding it accepts. */
+export const acceptedUnder = (cover: StandingCover) =>
+  ({
+    status: "accepted",
+    accepted_reason: cover.reason,
+    accepted_until: cover.until,
+  }) as const;
+
+/** A history row's reason for a change a Standing acceptance made: naming it, then its own reason. */
+export const standingReason = (cover: StandingCover) =>
+  `Standing acceptance ${cover.acceptanceId}: ${cover.reason}`;
 
 /**
  * One change to a Team's Findings at a time, a reconcile or a person's decision, held until the transaction ends: two
@@ -190,11 +222,20 @@ export async function applyRun(
   const updates: Finding[] = [];
   const opened: Finding[] = [];
   const seenIds = new Set<string>();
+  // Each Asset and Rule pair a Standing acceptance covers, and its cover: the first named wins.
+  const covers = new Map<string, StandingCover>();
+  for (const cover of run.kind === "scan" ? (run.standing ?? []) : []) {
+    for (const asset of cover.assets) {
+      const key = pairKey(asset, cover.ruleId);
+      if (!covers.has(key)) covers.set(key, cover);
+    }
+  }
 
   run.observations.forEach((observation, index) => {
     if (!notSuperseded(observation.asset, observation.rule_id)) return;
     const fp = fingerprint(observation.rule_id, observation.location);
     const found = byProblem.get(problemKeyOf(observation.asset, fp));
+    const cover = covers.get(pairKey(observation.asset, observation.rule_id));
     if (!found) {
       const finding: Finding = {
         id: randomUUID(),
@@ -214,10 +255,15 @@ export async function applyRun(
         first_seen_scan: run.id,
         last_seen_scan: run.id,
         moved_to: null,
+        ...(cover ? acceptedUnder(cover) : {}),
       };
       opened.push(finding);
       outcome.opened.push({ id: finding.id, observation: index });
-      changes.push({ before: null, after: finding, reason: `opened by ${runName(run)}` });
+      changes.push(
+        cover
+          ? { before: null, after: finding, reason: standingReason(cover), cover }
+          : { before: null, after: finding, reason: `opened by ${runName(run)}` },
+      );
       return;
     }
     seenIds.add(found.id);
@@ -230,12 +276,17 @@ export async function applyRun(
       severity: observation.severity,
       last_seen_scan: run.id,
       ...(reopens ? { status: "open", unconfirmed_fix: null } : {}),
+      ...(reopens && cover ? acceptedUnder(cover) : {}),
     };
     updates.push(after);
     outcome.seen.push(found.id);
     if (reopens) {
       outcome.reopened.push(found.id);
-      changes.push({ before: found, after, reason: `seen again by ${runName(run)}` });
+      changes.push(
+        cover
+          ? { before: found, after, reason: standingReason(cover), cover }
+          : { before: found, after, reason: `seen again by ${runName(run)}` },
+      );
     } else if (after.severity !== found.severity) {
       changes.push({
         before: found,
@@ -294,7 +345,7 @@ export async function applyRun(
     await tx
       .insertInto("finding_history")
       .values(
-        rows.map(({ before, after, reason }) => ({
+        rows.map(({ before, after, reason, cover }) => ({
           team_id: run.team,
           finding_id: after.id,
           at: writtenAt,
@@ -302,8 +353,13 @@ export async function applyRun(
           status_after: after.status,
           severity_before: before?.severity ?? null,
           severity_after: after.severity,
-          actor_kind: run.kind,
-          actor_id: run.id,
+          ...(cover
+            ? {
+                actor_kind: "person" as const,
+                actor_id: cover.by,
+                standing_acceptance_id: cover.acceptanceId,
+              }
+            : { actor_kind: run.kind, actor_id: run.id }),
           reason,
         })),
       )

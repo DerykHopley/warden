@@ -64,7 +64,7 @@ const added: LaptopProfile = {
 const profilesOf =
   (...profiles: LaptopProfile[]) =>
   () =>
-    json(200, { profiles, assignments: [] });
+    json(200, { profiles, assignments: [], standingAcceptances: [] });
 
 beforeEach(() => {
   fetchMock.mockReset();

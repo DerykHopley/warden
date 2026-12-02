@@ -4,6 +4,7 @@
 // tolerates a field it doesn't know (`z.object`, never strict), so the server may add one within `/v1`; a breaking
 // change (a removed or renamed field, a new required request field, a changed type) goes to `/v2`.
 import { z } from "zod";
+import { DeviceKind } from "./device-kind.ts";
 import { contractsRegistry, NOT_BLANK, NOT_BLANK_MESSAGE, uniqueItemsRegistry } from "./finding.ts";
 import { LaptopProfileAgent } from "./laptop-profiles.ts";
 
@@ -49,12 +50,7 @@ const OVER_BODY_LIMIT = `The body is over ${DEVICE_CODE_BODY_LIMIT_BYTES / 1024}
 /** A Team id as the codes carry it before the dot: letters, digits, `_` and `-` (a Clerk Organization id). */
 export const TEAM_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
 
-/** What a Device is (GLOSSARY: Company device, Personal device). */
-export const DeviceKind = z.enum(["company", "personal"]).register(contractsRegistry, {
-  id: "DeviceKind",
-  description: "A Company device or a Personal device.",
-});
-export type DeviceKind = z.infer<typeof DeviceKind>;
+export { DeviceKind };
 
 /** `POST /device-codes`' body: the Team to log in to, from its install command, and the laptop's kind. */
 export const DeviceCodeStartBody = z

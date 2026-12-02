@@ -40,6 +40,7 @@ import {
   reportAllowance,
 } from "./devices.ts";
 import { ACCEPTED_RELEASE_HASHES, type AcceptedReleaseHashes } from "./release-hashes.ts";
+import { standingCoversFor } from "./standing-acceptances.ts";
 
 type RefusalStatus = 400 | 401 | 403 | 404 | 409 | 413 | 429;
 
@@ -282,6 +283,11 @@ export function deviceRoutes({
           if (allowance.kind !== "allowed") throw new ReportRefused(allowance.kind);
           // The Device is locked by reportAllowance, so it's still there: a Scan that rolls back undoes this too.
           await markSeen(tx, device, new Date(receivedAt));
+          // The Standing acceptances in force for this Device at the report's receipt (#837): a Finding the Scan opens,
+          // or sees again after it was Fixed, under one of their Rules is Accepted.
+          for (const cover of await standingCoversFor(tx, device, new Date(receivedAt))) {
+            scan.standing(cover);
+          }
           const observations = deviceReportObservations(
             device,
             report,

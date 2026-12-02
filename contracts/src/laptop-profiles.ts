@@ -3,7 +3,9 @@
 // it allows, and where it sends traces (a Langfuse host and an Application key). The Application key is write-only: the
 // server seals it at rest and no answer carries it, not even its public half. The Team comes from the session.
 import { z } from "zod";
-import { Text } from "./finding.ts";
+import { DecisionReason, laterThanNow } from "./decisions.ts";
+import { DeviceKind } from "./device-kind.ts";
+import { DateTime, Text } from "./finding.ts";
 
 /**
  * A 404's words for a Laptop profile the session's Team doesn't have, an unknown id or another Team's: the Laptop
@@ -120,12 +122,53 @@ export const LaptopProfileAssignment = z.strictObject({
 export type LaptopProfileAssignment = z.infer<typeof LaptopProfileAssignment>;
 
 /**
- * `GET /api/team/laptop-profiles`: every Laptop profile of the session's Team, oldest first, and who has each (a
- * person with none isn't listed).
+ * The Rules a Standing acceptance may accept: the two Device Rules (the server checks this list equals its
+ * `DEVICE_RULE_IDS`). Never a Judge Rule or any other: a Standing acceptance is never for agent behaviour the Judge
+ * flags (GLOSSARY: Standing acceptance).
+ */
+export const StandingAcceptanceRule = z.enum([
+  "guard/device-login-outside-org",
+  "guard/device-hash-mismatch",
+]);
+export type StandingAcceptanceRule = z.infer<typeof StandingAcceptanceRule>;
+
+/**
+ * `POST /api/team/laptop-profiles/:id/standing-acceptances`' body (story 3; #837): one Device Rule, on one kind of
+ * Device, with a reason and a review date later than now. The Team and the Admin are the session's, never the body's.
+ */
+export const StandingAcceptanceSetBody = z.strictObject({
+  ruleId: StandingAcceptanceRule,
+  deviceKind: DeviceKind,
+  reason: DecisionReason,
+  reviewAt: laterThanNow("reviewAt"),
+});
+export type StandingAcceptanceSetBody = z.infer<typeof StandingAcceptanceSetBody>;
+
+/**
+ * A Standing acceptance as stored: never changed once set. The newest for a profile, Rule and kind is the one in force
+ * until its review date; `setBy` is the Admin who set it, a Clerk user id.
+ */
+export const StandingAcceptance = z.strictObject({
+  id: z.uuid(),
+  laptopProfileId: z.uuid(),
+  ruleId: StandingAcceptanceRule,
+  deviceKind: DeviceKind,
+  reason: DecisionReason,
+  reviewAt: DateTime,
+  setBy: z.string().min(1),
+  setAt: DateTime,
+});
+export type StandingAcceptance = z.infer<typeof StandingAcceptance>;
+
+/**
+ * `GET /api/team/laptop-profiles`: every Laptop profile of the session's Team, oldest first, who has each (a person
+ * with none isn't listed), and for each profile the newest Standing acceptance per Rule and kind, those past their
+ * review date included.
  */
 export const LaptopProfilesBody = z.strictObject({
   profiles: z.array(LaptopProfile),
   assignments: z.array(LaptopProfileAssignment),
+  standingAcceptances: z.array(StandingAcceptance),
 });
 export type LaptopProfilesBody = z.infer<typeof LaptopProfilesBody>;
 
