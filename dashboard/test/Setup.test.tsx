@@ -141,6 +141,7 @@ const SETUP_ROUTES = {
   writeGrant: noGrants,
   catalogues: cataloguesOf(CATALOGUE),
   hook: noHookToken,
+  laptopProfiles: () => json(200, { profiles: [], assignments: [] }),
   judgeModel: () => json(200, { local_model: null }),
 } satisfies Routes;
 
@@ -184,6 +185,10 @@ const ANSWERED_BY = {
   repos: () => repos().findByText("No repos linked yet."),
   hook: () =>
     within(screen.getByRole("region", { name: "Agent hook" })).findByText("No hook token yet."),
+  laptopProfiles: () =>
+    within(screen.getByRole("region", { name: "Laptop profiles" })).findByText(
+      "No Laptop profiles yet. Guard Local stays off on your Team's laptops until you add one.",
+    ),
   judgeModel: () =>
     within(screen.getByRole("region", { name: "Judge's model" })).findByText(
       "The Judge calls OpenRouter (the default).",
@@ -483,6 +488,7 @@ describe("SetupPage: Grant write access (#224, story 5)", () => {
       "Repos",
       "Catalogues",
       "Agent hook",
+      "Laptop profiles",
       "Judge's model",
     ]);
     expect(write().getByText("Asking Warden's server about the write app…")).toBeInTheDocument();
@@ -1374,12 +1380,15 @@ describe("SetupPage: Catalogues (spec #341, slice 5)", () => {
       switchCatalogue: switched,
     });
 
-    await userEvent.click(await (await shown()).findByRole("button", { name: "Turn on" }));
+    const turnOn = await (await shown()).findByRole("button", { name: "Turn on" });
+    // Setup's other sections ask /api/me as the page opens (the Laptop profiles list, #817); the switch asks once more.
+    const asked = callsTo("/api/me").length;
+    await userEvent.click(turnOn);
 
     expect(await (await shown()).findByRole("alert")).toHaveTextContent(
       "Too many sign-in attempts. Try again in 30 seconds.",
     );
-    expect(callsTo("/api/me")).toHaveLength(1);
+    expect(callsTo("/api/me")).toHaveLength(asked + 1);
     expect(callsTo(PATH)).toEqual([]);
     expect(entry().getByRole("button", { name: "Turn on" })).not.toHaveAttribute("aria-disabled");
   });
@@ -1522,6 +1531,7 @@ describe("SetupPage: Catalogues (spec #341, slice 5)", () => {
       ["the write grants", "writeGrant", "/api/github/write-grant"],
       ["the Repos", "repos", "/api/repos"],
       ["the agent hook", "hook", "/api/hook"],
+      ["the Laptop profiles", "laptopProfiles", "/api/team/laptop-profiles"],
     ] as const)(
       "waits for %s, answering after the list, so the heading isn't pushed away",
       async (_section, route, path) => {
@@ -1572,6 +1582,7 @@ describe("SetupPage: Judge's model (spec #225, slice 6b)", () => {
     ["#setup-github", "GitHub"],
     ["#setup-write", "Grant write access"],
     ["#setup-hook", "Agent hook"],
+    ["#setup-laptop-profiles", "Laptop profiles"],
   ] as const)(
     "opened at %s, brings the %s heading into view only once the Judge's model has answered too (#464)",
     async (anchor, heading) => {

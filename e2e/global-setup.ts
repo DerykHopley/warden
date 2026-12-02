@@ -74,8 +74,10 @@ import {
   IVY,
   JEAN,
   JOAN,
+  CHIEN_SHIUNG,
   JUNIPER,
   KATHERINE,
+  KAURI,
   LOIS,
   MARGARET,
   RADIA,
@@ -426,7 +428,19 @@ export default async function globalSetup() {
     const clerkLeft = join(fakeClerk, "left.txt");
     writeFileSync(clerkLeft, "");
     // Each Team the setup opens, and so each Organization the Clerk fake lists people for: `open` refuses any other.
-    const teams: Team[] = [ACME, BLUEBIRD, CEDAR, DAHLIA, ELM, FIR, GINKGO, HAZEL, IVY, JUNIPER];
+    const teams: Team[] = [
+      ACME,
+      BLUEBIRD,
+      CEDAR,
+      DAHLIA,
+      ELM,
+      FIR,
+      GINKGO,
+      HAZEL,
+      IVY,
+      JUNIPER,
+      KAURI,
+    ];
     const clerkPeople = Object.fromEntries(
       teams.map((team) => [team.id, team.people.map((person) => person.userId)]),
     );
@@ -490,6 +504,7 @@ export default async function globalSetup() {
             RADIA,
             IVY.admin,
             JUNIPER.admin,
+            KAURI.admin,
           ]
             .map((person) => person.userId)
             .join(","),
@@ -563,6 +578,9 @@ export default async function globalSetup() {
     // Juniper is story 9's alone (e2e/people-link.spec.ts): Lois links her laptop there, and Lynn clears it.
     await open(JUNIPER.admin, JUNIPER, "admin");
     await open(LOIS, JUNIPER, "member");
+    // Kauri is Guard Local's story 1's alone (e2e/laptop-profiles.spec.ts): its Laptop profiles are made in the test.
+    await open(KAURI.admin, KAURI, "admin");
+    await open(CHIEN_SHIUNG, KAURI, "member");
     for (const team of [ACME, BLUEBIRD]) {
       await run(process.execPath, ["server/src/seed.ts", team.id, "--no-product"], {
         ...db,

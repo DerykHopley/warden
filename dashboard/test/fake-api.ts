@@ -97,6 +97,10 @@ export type Routes = {
   judgeModel?: () => Answer;
   /** PUT /api/judge/model, with the parsed body. */
   setJudgeModel?: (body: unknown) => Answer;
+  /** GET /api/team/laptop-profiles: the Team's Laptop profiles and who has each (Admin only, #807). */
+  laptopProfiles?: () => Answer;
+  /** POST /api/team/laptop-profiles (id null) or PUT /api/team/laptop-profiles/:id, with the id and the parsed body. */
+  saveLaptopProfile?: (id: string | null, body: unknown) => Answer;
 };
 
 const sentBody = (init: RequestInit | undefined): unknown =>
@@ -242,6 +246,16 @@ export function serve(routes: Routes) {
     }
     if (url === "/api/judge/model" && method === "PUT" && routes.setJudgeModel) {
       return routes.setJudgeModel(sentBody(init));
+    }
+    if (url === "/api/team/laptop-profiles" && method === "GET" && routes.laptopProfiles) {
+      return routes.laptopProfiles();
+    }
+    if (url === "/api/team/laptop-profiles" && method === "POST" && routes.saveLaptopProfile) {
+      return routes.saveLaptopProfile(null, sentBody(init));
+    }
+    const onLaptopProfile = /^\/api\/team\/laptop-profiles\/([^/]+)$/.exec(url);
+    if (onLaptopProfile && method === "PUT" && routes.saveLaptopProfile) {
+      return routes.saveLaptopProfile(decodeURIComponent(onLaptopProfile[1] ?? ""), sentBody(init));
     }
     throw new Error(`The test gave no answer for ${method} ${url}`);
   });

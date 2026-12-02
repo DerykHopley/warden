@@ -191,6 +191,7 @@ button:focus-visible,
 .field select:focus-visible,
 .candidate input:focus-visible,
 .product-name:focus-visible,
+.laptop-profile-name:focus-visible,
 h1[data-focus]:focus-visible,
 .session-section h4:focus-visible,
 .patch-section h4:focus-visible,
@@ -1391,6 +1392,122 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   margin: 0;
 }
 
+/* Setup's Laptop profiles (Guard Local spec #562, #817): laid out as Products are, under its own names. Add above the
+   list (and a refused read again's line and Retry above that), one card per profile with its name and Edit on one
+   line, its lines spaced as a card's, then its settings as the Judge's model's are: the orgs one per line with no
+   bullets, each value mono and wrapping rather than pushing the page sideways. */
+.laptop-profiles-refused {
+  margin-bottom: 16px;
+}
+
+.laptop-profiles-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin: 0 0 12px;
+}
+
+.laptop-profile-list {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.laptop-profile {
+  min-width: 0;
+  padding: 16px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  overflow-wrap: anywhere;
+}
+
+.laptop-profile-adding {
+  margin: 0 0 12px;
+}
+
+.laptop-profile-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 0 8px;
+}
+
+.laptop-profile-name {
+  margin: 0;
+  min-width: 0;
+  font-family: var(--font-head);
+  font-weight: 600;
+  font-size: 1.25rem;
+}
+
+.laptop-profile-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.laptop-profile > p {
+  margin: 0 0 8px;
+}
+
+.laptop-profile > p:last-child {
+  margin-bottom: 0;
+}
+
+.laptop-profile-setting {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 12px;
+  margin: 0 0 8px;
+}
+
+.laptop-profile-setting dt {
+  font-weight: 600;
+}
+
+.laptop-profile-setting dd {
+  margin: 0;
+}
+
+.laptop-profile-orgs {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.laptop-profile-value {
+  overflow-wrap: anywhere;
+}
+
+/* The form, as the Product form is: its fields in one fieldset, disabled while a save runs, that draws nothing of its
+   own; Save and Cancel, then the refusal line, outside it, so a busy Save keeps focus (#585), each spaced by the
+   form's gap rather than its own margin. */
+.laptop-profile-form,
+.laptop-profile-form-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.laptop-profile-form fieldset.field {
+  gap: 8px;
+}
+
+.laptop-profile-form .notice {
+  margin: 0;
+}
+
 .judge-model-form {
   display: flex;
   flex-direction: column;
@@ -2232,6 +2349,7 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
 .field textarea,
 .field input[type="date"],
 .field input[type="email"],
+.field input[type="password"],
 .field input[type="text"],
 .field select {
   width: 100%;
