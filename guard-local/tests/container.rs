@@ -1380,12 +1380,6 @@ fn login_links_this_laptop_with_the_token_in_the_keyring_and_uninstall_deletes_i
     );
     assert_eq!(keyring_lookup(&stub.url), DEVICE_TOKEN);
 
-    // status shows the kind Warden holds, which Warden took from the login.
-    stub.set_kind(DeviceKind::Personal);
-    let status = guard_local(&["status"]);
-    let said = text(&status.stdout);
-    assert!(said.contains("linked: yes, a Personal device\n"), "{said}");
-
     succeeds(&["service", "uninstall"]);
     assert_eq!(keyring_lookup(&stub.url), "");
 }

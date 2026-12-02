@@ -768,14 +768,16 @@ stays theirs). If your Laptop profile is taken away before the laptop is linked,
 
 `guard-local status` shows the version, the Warden URL, whether the service is running, and whether this laptop is
 linked. On a linked laptop it reads the Device token from the keyring and asks Warden which kind it holds for this
-laptop's Device, waiting at most 5 seconds, so a kind an Admin changed on People shows here:
+laptop's Device, so a kind an Admin changed on People shows here. The keyring and Warden together get at most 5
+seconds, so a locked keyring or a Keychain prompt with no one there (an install over SSH) doesn't hold it up:
 
 - `linked: yes, a Company device` (or `a Personal device`): the kind Warden holds.
 - `linked: no (Warden no longer knows this laptop's Device …)`: a later login replaced it, or its person left the
   Team. Run `guard-local login`.
 - `linked: yes, a Company device (Warden refuses it until an Admin gives its person a Laptop profile on People)`.
 - `linked: yes, a Company device as of its login (Warden's kind couldn't be read: <why>)`: the kind from the
-  login, when there's no token, the keyring or Warden doesn't answer, or Warden answers anything else.
+  login, when the config can't be read, there's no token, the keyring or Warden doesn't answer within those 5
+  seconds, or Warden answers anything else.
 - `linked: no` when the laptop was never linked, or `linked: unknown (<why>)` when `device.json` can't be read; then
   neither the keyring nor Warden is asked.
 

@@ -3,10 +3,13 @@
 use std::fmt;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::time::{Duration, Instant};
 
 use crate::config::{self, Config};
 use crate::device_api::{DeviceApiError, DeviceBody, DeviceKind};
-use crate::device_client::DeviceApi;
+use crate::device_client::{DeviceApi, RequestError};
 use crate::device_file::{LinkedDevice, kind_name};
 use crate::lock::{InstallLock, LockError};
 use crate::origin::{Origin, parse_origin};
@@ -21,7 +24,7 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const NOT_SET_UP: &str = "not set up: run the install command from Warden";
 
 /// How long `status` waits for Warden to say which kind of Device this laptop is.
-pub const STATUS_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+pub const STATUS_WAIT: Duration = Duration::from_secs(5);
 
 /// A command that stopped: the message for stderr, and the exit code.
 #[derive(Debug, PartialEq, Eq)]
@@ -310,13 +313,15 @@ fn remove_dir(path: &Path) -> Result<(), Failure> {
 
 /// Prints the version, the Warden URL, the service's state and whether it's linked; `true` when it's running.
 /// A manager that doesn't answer makes the service `unknown`, with why; a config it can't load makes Warden `not
-/// set up`, with why. A linked laptop's kind is the one Warden holds, asked with the Device token from `tokens`;
-/// with no `device.json`, or one it can't read, neither the keyring nor Warden is asked. The token is never printed.
+/// set up`, with why. A linked laptop's kind is the one Warden holds, asked with the Device token from `tokens`,
+/// the keyring and Warden together within `wait`; with no `device.json`, or one it can't read, neither is asked.
+/// The token is never printed.
 pub fn status(
     paths: &Paths,
     manager: &dyn ServiceManager,
-    tokens: &dyn TokenStore,
-    api: &dyn DeviceApi,
+    tokens: Arc<dyn TokenStore + Send + Sync>,
+    api: Arc<dyn DeviceApi + Send + Sync>,
+    wait: Duration,
     out: &mut dyn Write,
 ) -> Result<bool, Failure> {
     let config = config::load(paths);
@@ -331,10 +336,7 @@ pub fn status(
         Err(error) => format!("unknown ({error})"),
     };
     let linked = match LinkedDevice::load(paths) {
-        Ok(Some(device)) => {
-            let warden_url = config.ok().flatten().map(|config| config.warden_url);
-            linked_as(device.kind, held(warden_url.as_ref(), tokens, api))
-        }
+        Ok(Some(device)) => linked_as(device.kind, held(&config, tokens, api, wait)),
         Ok(None) => "no".to_owned(),
         Err(error) => format!("unknown ({error})"),
     };
@@ -356,20 +358,82 @@ enum Held {
     Unread(String),
 }
 
-/// Asks `GET /api/v1/device` with the token the keyring holds for `warden`.
-fn held(warden: Option<&Origin>, tokens: &dyn TokenStore, api: &dyn DeviceApi) -> Held {
-    let Some(warden) = warden else {
-        return Held::Unread("no Warden URL in the config".to_owned());
-    };
-    let token = match tokens.load(warden) {
-        Ok(Some(token)) => token,
-        Ok(None) => {
-            return Held::Unread(format!("the OS keyring holds no Device token for {warden}"));
+/// How far the thread asking for `status` got.
+enum Asking {
+    /// The keyring answered with a token: Warden is being asked.
+    Warden,
+    Done(Held),
+}
+
+/// Reads the token the keyring holds for the config's Warden, then asks `GET /api/v1/device` with it, the two
+/// together within `wait`. A locked Secret Service collection or a Keychain prompt waits for a person, and an install
+/// over SSH runs `status` with no one there: so both run on a thread of their own, left behind when `wait` runs out.
+fn held(
+    config: &std::io::Result<Option<Config>>,
+    tokens: Arc<dyn TokenStore + Send + Sync>,
+    api: Arc<dyn DeviceApi + Send + Sync>,
+    wait: Duration,
+) -> Held {
+    let warden = match config {
+        Ok(Some(config)) => config.warden_url.clone(),
+        Ok(None) => return Held::Unread("no Warden URL in the config".to_owned()),
+        Err(error) => {
+            return Held::Unread(format!("Guard Local couldn't read its config: {error}"));
         }
-        Err(why) => return Held::Unread(format!("the OS keyring didn't answer: {why}")),
     };
-    let reply = match api.get(warden, DEVICE_PATH, &token) {
+    let deadline = Instant::now() + wait;
+    let (tell, told) = mpsc::channel();
+    let asked = warden.clone();
+    std::thread::spawn(move || {
+        let held = match token_for(&asked, &*tokens) {
+            Ok(token) => {
+                let _ = tell.send(Asking::Warden);
+                ask(&asked, &token, &*api)
+            }
+            Err(held) => held,
+        };
+        let _ = tell.send(Asking::Done(held));
+    });
+    let mut asking_warden = false;
+    loop {
+        match told.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+            Ok(Asking::Done(held)) => return held,
+            Ok(Asking::Warden) => asking_warden = true,
+            Err(RecvTimeoutError::Timeout) => {
+                let seconds = wait.as_secs_f64();
+                return Held::Unread(if asking_warden {
+                    format!("no answer from {warden}{DEVICE_PATH} within {seconds} seconds")
+                } else {
+                    format!(
+                        "the OS keyring didn't answer within {seconds} seconds: it may be locked, or waiting for \
+                         someone to allow access"
+                    )
+                });
+            }
+            Err(RecvTimeoutError::Disconnected) => {
+                return Held::Unread("Guard Local stopped before it had asked".to_owned());
+            }
+        }
+    }
+}
+
+/// The token the keyring holds for `warden`, or why there's none to send.
+fn token_for(warden: &Origin, tokens: &dyn TokenStore) -> Result<String, Held> {
+    match tokens.load(warden) {
+        Ok(Some(token)) => Ok(token),
+        Ok(None) => Err(Held::Unread(format!(
+            "the OS keyring holds no Device token for {warden}"
+        ))),
+        Err(why) => Err(Held::Unread(format!("the OS keyring didn't answer: {why}"))),
+    }
+}
+
+/// Asks `GET /api/v1/device` with `token`.
+fn ask(warden: &Origin, token: &str, api: &dyn DeviceApi) -> Held {
+    let reply = match api.get(warden, DEVICE_PATH, token) {
         Ok(reply) => reply,
+        // The status alone says Warden doesn't know the token, whatever the rest of the answer held.
+        Err(RequestError::CutOff(401, _)) => return Held::Gone,
         Err(error) => return Held::Unread(error.to_string()),
     };
     match reply.status {
@@ -423,6 +487,7 @@ mod tests {
     use crate::test_support::warden_stub::{Step, Stub, answer};
     use crate::token_store::fake::FakeKeyring;
     use crate::token_store::{KEYRING_SERVICE, TokenStore};
+    use std::sync::Mutex;
 
     const EXE: &str = "/opt/guard-local/guard-local";
 
@@ -460,7 +525,8 @@ mod tests {
             ("personal", DeviceKind::Company, "a Company device"),
         ] {
             let stub = Stub::start(vec![answer(200, device_body(held))]);
-            let (sandbox, manager, keyring) = (sandbox(), FakeManager::new(), FakeKeyring::new());
+            let (sandbox, manager) = (sandbox(), FakeManager::new());
+            let keyring = Arc::new(FakeKeyring::new());
             install_with(&sandbox, &manager, stub.url.as_str(), false)
                 .0
                 .unwrap();
@@ -512,6 +578,16 @@ mod tests {
                 says: &["no longer knows", "`guard-local login`"],
             },
             Row {
+                // The status alone says the token is gone, whatever the cut-off body held.
+                name: "401 cut off",
+                warden: twice(|| {
+                    Step::CutOff(401, refusal("bad_token", "Not a valid Device token"))
+                }),
+                keyring: Keyring::Token,
+                starts: "linked: no (",
+                says: &["no longer knows", "`guard-local login`"],
+            },
+            Row {
                 name: "403 no_laptop_profile",
                 warden: twice(|| answer(403, refusal("no_laptop_profile", "no Laptop profile"))),
                 keyring: Keyring::Token,
@@ -556,7 +632,7 @@ mod tests {
                 .0
                 .unwrap();
             write_device(&sandbox, "company");
-            let keyring = match row.keyring {
+            let keyring = Arc::new(match row.keyring {
                 Keyring::NotAnswering => FakeKeyring::not_answering("the Secret Service is locked"),
                 Keyring::Empty => FakeKeyring::new(),
                 Keyring::Token => {
@@ -564,7 +640,7 @@ mod tests {
                     keyring.save(&stub.url, "wdt_token").unwrap();
                     keyring
                 }
-            };
+            });
             let device = std::fs::read(sandbox.paths.device_file()).unwrap();
 
             for (state, exits_running) in [
@@ -590,6 +666,125 @@ mod tests {
                 assert!(stub.asked().is_empty(), "{name}: {:?}", stub.asked());
             }
         }
+    }
+
+    /// A keyring waiting for a person: a locked collection, or a Keychain prompt. Each read blocks until the test
+    /// drops `answer`.
+    struct WaitingKeyring {
+        answer: Mutex<std::sync::mpsc::Receiver<()>>,
+    }
+
+    impl TokenStore for WaitingKeyring {
+        fn check(&self, _warden: &Origin) -> Result<(), String> {
+            unreachable!("status only loads")
+        }
+        fn save(&self, _warden: &Origin, _token: &str) -> Result<(), String> {
+            unreachable!("status only loads")
+        }
+        fn delete(&self, _warden: &Origin) -> Result<(), String> {
+            unreachable!("status only loads")
+        }
+        fn load(&self, _warden: &Origin) -> Result<Option<String>, String> {
+            let _ = self.answer.lock().unwrap().recv();
+            Ok(Some("wdt_token".to_owned()))
+        }
+    }
+
+    #[test]
+    fn status_gives_up_on_a_keyring_that_does_not_answer_within_its_wait() {
+        let stub = Stub::start(vec![]);
+        let (sandbox, manager) = (sandbox(), FakeManager::new());
+        install_with(&sandbox, &manager, stub.url.as_str(), false)
+            .0
+            .unwrap();
+        write_device(&sandbox, "company");
+        let (_person, answer) = std::sync::mpsc::channel();
+        let keyring = Arc::new(WaitingKeyring {
+            answer: Mutex::new(answer),
+        });
+
+        let started = std::time::Instant::now();
+        let (running, out) = status_with(
+            &sandbox,
+            &manager,
+            keyring,
+            DeviceClient::waiting_at_most(STATUS_WAIT),
+            Duration::from_millis(300),
+        );
+
+        assert!(
+            started.elapsed() < Duration::from_secs(3),
+            "{:?}",
+            started.elapsed()
+        );
+        assert!(running, "{out}");
+        assert!(
+            out.ends_with(
+                "\nlinked: yes, a Company device as of its login (Warden's kind couldn't be read: the OS keyring \
+                 didn't answer within 0.3 seconds: it may be locked, or waiting for someone to allow access)\n"
+            ),
+            "{out}"
+        );
+        assert!(stub.asked().is_empty(), "{:?}", stub.asked());
+    }
+
+    #[test]
+    fn status_gives_warden_only_what_is_left_of_the_wait() {
+        // Bound, so the connection is taken, but never accepted, so no answer comes; the client alone would wait 30 s.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let (sandbox, manager) = (sandbox(), FakeManager::new());
+        install_with(&sandbox, &manager, &url, false).0.unwrap();
+        let keyring = Arc::new(FakeKeyring::new());
+        link(&sandbox, &keyring, &url, "company");
+
+        let started = std::time::Instant::now();
+        let (running, out) = status_with(
+            &sandbox,
+            &manager,
+            keyring,
+            DeviceClient::new(),
+            Duration::from_millis(300),
+        );
+
+        assert!(
+            started.elapsed() < Duration::from_secs(3),
+            "{:?}",
+            started.elapsed()
+        );
+        assert!(running, "{out}");
+        assert!(
+            out.ends_with(&format!(
+                "\nlinked: yes, a Company device as of its login (Warden's kind couldn't be read: no answer from \
+                 {url}{DEVICE_PATH} within 0.3 seconds)\n"
+            )),
+            "{out}"
+        );
+        assert!(!out.contains("wdt_token"), "{out}");
+    }
+
+    #[test]
+    fn status_on_a_linked_laptop_whose_config_cannot_be_read_says_so() {
+        let sandbox = sandbox();
+        let manager = FakeManager::new();
+        install_with(&sandbox, &manager, "https://warden.test", false)
+            .0
+            .unwrap();
+        let keyring = Arc::new(FakeKeyring::new());
+        link(&sandbox, &keyring, "https://warden.test", "company");
+        std::fs::write(sandbox.paths.config_file(), "{}").unwrap();
+        let error = config::load(&sandbox.paths).unwrap_err();
+
+        let (_, out) = status_asking(&sandbox, &manager, &keyring);
+
+        assert!(
+            out.ends_with(&format!(
+                "\nlinked: yes, a Company device as of its login (Warden's kind couldn't be read: Guard Local \
+                 couldn't read its config: {error})\n"
+            )),
+            "{out}"
+        );
+        assert_eq!(keyring.calls(), ["save"], "only link's save");
     }
 
     #[test]
@@ -640,7 +835,7 @@ mod tests {
         uninstall(&sandbox.paths, &manager, &keyring, &mut Vec::new()).unwrap();
 
         assert_eq!(keyring.token("https://warden.test"), None);
-        assert!(keyring.entries.borrow().is_empty());
+        assert!(keyring.entries.lock().unwrap().is_empty());
         assert!(!sandbox.paths.state_dir().exists());
     }
 
@@ -872,18 +1067,37 @@ mod tests {
     }
 
     fn status_of(sandbox: &Sandbox, manager: &FakeManager) -> (bool, String) {
-        status_asking(sandbox, manager, &FakeKeyring::new())
+        status_asking(sandbox, manager, &Arc::new(FakeKeyring::new()))
     }
 
     /// `status` with `keyring`, asking Warden over real HTTP.
     fn status_asking(
         sandbox: &Sandbox,
         manager: &FakeManager,
-        keyring: &FakeKeyring,
+        keyring: &Arc<FakeKeyring>,
+    ) -> (bool, String) {
+        let api = DeviceClient::waiting_at_most(STATUS_WAIT);
+        status_with(sandbox, manager, keyring.clone(), api, STATUS_WAIT)
+    }
+
+    /// `status` with any keyring and client, giving them `wait` together.
+    fn status_with(
+        sandbox: &Sandbox,
+        manager: &FakeManager,
+        keyring: Arc<dyn TokenStore + Send + Sync>,
+        api: DeviceClient,
+        wait: Duration,
     ) -> (bool, String) {
         let mut out = Vec::new();
-        let api = DeviceClient::waiting_at_most(STATUS_WAIT);
-        let running = status(&sandbox.paths, manager, keyring, &api, &mut out).unwrap();
+        let running = status(
+            &sandbox.paths,
+            manager,
+            keyring,
+            Arc::new(api),
+            wait,
+            &mut out,
+        )
+        .unwrap();
         (running, String::from_utf8(out).unwrap())
     }
 
@@ -1011,19 +1225,17 @@ mod tests {
     #[test]
     fn status_with_no_config_says_not_set_up_not_installed_and_not_linked() {
         let sandbox = sandbox();
-        let (keyring, stub) = (FakeKeyring::new(), Stub::start(vec![]));
-        let mut out = Vec::new();
-        let running = status(
-            &sandbox.paths,
+        let (keyring, stub) = (Arc::new(FakeKeyring::new()), Stub::start(vec![]));
+        let (running, out) = status_with(
+            &sandbox,
             &FakeManager::new(),
-            &keyring,
-            &DeviceClient::new(),
-            &mut out,
-        )
-        .unwrap();
+            keyring.clone(),
+            DeviceClient::new(),
+            STATUS_WAIT,
+        );
         assert!(!running);
         assert_eq!(
-            String::from_utf8(out).unwrap(),
+            out,
             format!(
                 "guard-local {VERSION}\nwarden: {NOT_SET_UP}\nservice: not installed\nlinked: no\n"
             )

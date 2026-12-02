@@ -142,7 +142,6 @@ impl TokenStore for Keyring {
 
 #[cfg(test)]
 pub mod fake {
-    use std::cell::RefCell;
     use std::collections::BTreeMap;
 
     use super::*;
@@ -153,8 +152,8 @@ pub mod fake {
     pub struct FakeKeyring {
         pub no_answer: Option<String>,
         pub write_error: Option<String>,
-        pub entries: RefCell<BTreeMap<(String, String), String>>,
-        pub calls: RefCell<Vec<&'static str>>,
+        pub entries: Mutex<BTreeMap<(String, String), String>>,
+        pub calls: Mutex<Vec<&'static str>>,
     }
 
     impl FakeKeyring {
@@ -179,17 +178,18 @@ pub mod fake {
         /// The token kept for `warden`, under the `guard-local` service.
         pub fn token(&self, warden: &str) -> Option<String> {
             self.entries
-                .borrow()
+                .lock()
+                .unwrap()
                 .get(&(KEYRING_SERVICE.to_owned(), warden.to_owned()))
                 .cloned()
         }
 
         pub fn calls(&self) -> Vec<&'static str> {
-            self.calls.borrow().clone()
+            self.calls.lock().unwrap().clone()
         }
 
         fn call(&self, name: &'static str) -> Result<(), String> {
-            self.calls.borrow_mut().push(name);
+            self.calls.lock().unwrap().push(name);
             self.no_answer.clone().map_or(Ok(()), Err)
         }
 
@@ -209,14 +209,18 @@ pub mod fake {
                 return Err(error.clone());
             }
             self.entries
-                .borrow_mut()
+                .lock()
+                .unwrap()
                 .insert(FakeKeyring::key(warden), token.to_owned());
             Ok(())
         }
 
         fn delete(&self, warden: &Origin) -> Result<(), String> {
             self.call("delete")?;
-            self.entries.borrow_mut().remove(&FakeKeyring::key(warden));
+            self.entries
+                .lock()
+                .unwrap()
+                .remove(&FakeKeyring::key(warden));
             Ok(())
         }
 
@@ -224,7 +228,8 @@ pub mod fake {
             self.call("load")?;
             Ok(self
                 .entries
-                .borrow()
+                .lock()
+                .unwrap()
                 .get(&FakeKeyring::key(warden))
                 .cloned())
         }

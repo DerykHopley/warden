@@ -68,13 +68,14 @@ fn main() -> ExitCode {
     let result = match cli.command {
         Command::Run => run(&paths),
         Command::Status => {
-            // The keyring and Warden are asked only for a linked laptop; Warden gets a few seconds.
+            // The keyring and Warden are asked only for a linked laptop, and together get a few seconds.
             let api = DeviceClient::waiting_at_most(commands::STATUS_WAIT);
             return match commands::status(
                 &paths,
                 manager.as_ref(),
-                &Keyring::new(),
-                &api,
+                std::sync::Arc::new(Keyring::new()),
+                std::sync::Arc::new(api),
+                commands::STATUS_WAIT,
                 &mut stdout,
             ) {
                 Ok(true) => ExitCode::SUCCESS,
