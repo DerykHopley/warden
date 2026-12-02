@@ -712,7 +712,10 @@ limit** decides who may. It's checked only when a Team is created, never when so
   and reason only.
 - `discord_sign_in_again` (403): their Discord sign-in can't list their servers (the `guilds` scope is missing, or
   Discord refused the token). They sign in with Discord again, then try again.
-- `discord_unreachable` (503): Clerk or Discord didn't answer. They try again; the try isn't counted.
+- `discord_unreachable` (503): Clerk or Discord didn't answer. They try again; the try isn't counted. A try while
+  an earlier try of theirs is still waiting on Discord or Clerk waits on that one rather than starting another: it
+  gets the Discord check's late answer when it comes in time, and Clerk's `clerk_unreachable` (503) until Clerk
+  answers the earlier create.
 - At most `TEAM_CREATIONS_PER_HOUR` (5) tries a person an hour, refusals included: past that, 429 with how long to
   wait. Each server instance counts on its own.
 

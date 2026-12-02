@@ -71,6 +71,53 @@ function stubDiscord(answer: DiscordCheck["kind"] | "throws") {
   return { discordCheck, asked };
 }
 
+/** A promise and the calls that settle it, for a slow call a case answers when it says. */
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+/** A Discord check that answers only when a case says: each call is one of `running`, in the order asked. */
+function slowDiscord() {
+  const asked: [string, string][] = [];
+  const running: ReturnType<typeof deferred<DiscordCheck>>[] = [];
+  const discordCheck: DiscordChecker = {
+    check: (userId, serverId) => {
+      asked.push([userId, serverId]);
+      const call = deferred<DiscordCheck>();
+      running.push(call);
+      return call.promise;
+    },
+  };
+  return { discordCheck, asked, running };
+}
+
+/**
+ * The rate limit's clock at 0, with `reached` resolving on the clock's next read once a case arms it. A press reads the
+ * clock as it counts its attempt, just before it goes on to the Discord check, so a case arms it to learn that a press
+ * it sent has joined the check that's running (the check is joined before the press's first await).
+ */
+function pressClock() {
+  let next: (() => void) | undefined;
+  return {
+    now: () => {
+      next?.();
+      next = undefined;
+      return 0;
+    },
+    /** Resolves on the clock's next read, a macrotask later, so the press reading it has reached the check. */
+    reached: () =>
+      new Promise<void>((resolve) => {
+        next = () => setTimeout(resolve, 0);
+      }),
+  };
+}
+
 type Options = Parameters<typeof testApp>[0];
 
 /**
@@ -514,6 +561,70 @@ describe("POST /api/teams: when Clerk or the write fails", () => {
     );
   });
 
+  // #906: each press while Clerk is slow would send one more create, and make (then delete) one more Organization.
+  it("answers 503 clerk_unreachable without a second create while that person's late create is in flight, then calls Clerk again once it settles", async () => {
+    const founder = newUser();
+    const late = newTeam();
+    const slowCreate = deferred<{ id: string }>();
+    let creates = 0;
+    const { clerk, sent } = fakeClerk({
+      create: async () => (creates++ === 0 ? slowCreate.promise : { id: newTeam() }),
+    });
+    const { create } = creating({
+      teamCreators: [founder],
+      teamCreation: { clerk, clerkTimeoutMs: 20, now: () => 0 },
+    });
+
+    expect(await create(founder, { name: "Acme" })).toMatchObject({
+      status: 503,
+      body: { code: "clerk_unreachable" },
+    });
+    const held = await create(founder, { name: "Acme" });
+    expect(held).toMatchObject({ status: 503, body: { code: "clerk_unreachable" } });
+    expect(TeamCreationRefusalBody.parse(held.body)).toEqual(held.body);
+    expect(sent.create).toHaveLength(1);
+
+    slowCreate.resolve({ id: late });
+    await vi.waitFor(() => expect(sent.delete).toEqual([late]));
+
+    expect((await create(founder, { name: "Acme" })).status).toBe(201);
+    expect(sent.create).toHaveLength(2);
+  });
+
+  // #906 review: two presses at once (two tabs) both send a create; the first to settle mustn't free the person while
+  // the other still runs.
+  it("holds a person's presses while either of two late creates sent at once is still in flight", async () => {
+    const founder = newUser();
+    const late = [newTeam(), newTeam()];
+    const slowCreates = [deferred<{ id: string }>(), deferred<{ id: string }>()];
+    let creates = 0;
+    const { clerk, sent } = fakeClerk({
+      create: async () => slowCreates[creates++]?.promise ?? { id: newTeam() },
+    });
+    const { create } = creating({
+      teamCreators: [founder],
+      teamCreation: { clerk, clerkTimeoutMs: 20, now: () => 0 },
+    });
+    const clerkUnreachable = { status: 503, body: { code: "clerk_unreachable" } };
+
+    const both = await Promise.all([
+      create(founder, { name: "Acme" }),
+      create(founder, { name: "Acme" }),
+    ]);
+    expect(both).toMatchObject([clerkUnreachable, clerkUnreachable]);
+    expect(sent.create).toHaveLength(2);
+
+    slowCreates[0]?.resolve({ id: late[0] ?? "" });
+    await vi.waitFor(() => expect(sent.delete).toEqual([late[0]]));
+    expect(await create(founder, { name: "Acme" })).toMatchObject(clerkUnreachable);
+    expect(sent.create).toHaveLength(2);
+
+    slowCreates[1]?.resolve({ id: late[1] ?? "" });
+    await vi.waitFor(() => expect(sent.delete).toEqual(late));
+    expect((await create(founder, { name: "Acme" })).status).toBe(201);
+    expect(sent.create).toHaveLength(3);
+  });
+
   it("answers 400 when Clerk refuses the name (its 422), writing nothing", async () => {
     const founder = newUser();
     const created: unknown[] = [];
@@ -693,6 +804,120 @@ describe("POST /api/teams: a Discord check that doesn't answer", () => {
       expect(answer).toMatchObject({ status: 503, body: { code: "discord_unreachable" } });
     }
     expect(sent.create).toEqual([]);
+  });
+
+  // #906: a timed-out check runs on, so each retry starting one more would let one person start any number of them.
+  const unreachable = { status: 503, body: { code: "discord_unreachable" } };
+
+  /** The app under discord with a server id, its Discord check `slow`'s and its timeout short. */
+  const slowly = (
+    slow: ReturnType<typeof slowDiscord>,
+    { clerkTimeoutMs = 20, now = () => 0 }: { clerkTimeoutMs?: number; now?: () => number } = {},
+  ) => {
+    const { clerk, sent } = fakeClerk();
+    const { create, lines } = creating({
+      teamCreation: {
+        clerk,
+        discordServerId: SERVER_ID,
+        discordCheck: slow.discordCheck,
+        clerkTimeoutMs,
+        now,
+      },
+    });
+    return { create, lines, sent };
+  };
+
+  it("answers a second press 503 while that person's check still runs, asking Discord once", async () => {
+    const slow = slowDiscord();
+    const { create } = slowly(slow);
+    const userId = newUser();
+
+    expect(await create(userId, { name: "Acme" })).toMatchObject(unreachable);
+    expect(await create(userId, { name: "Acme" })).toMatchObject(unreachable);
+
+    expect(slow.asked).toEqual([[userId, SERVER_ID]]);
+  });
+
+  it("gives a retry that joined the running check its late answer: in the server, so the Team is created", async () => {
+    const slow = slowDiscord();
+    const clock = pressClock();
+    const { create, sent } = slowly(slow, { clerkTimeoutMs: 200, now: clock.now });
+    const userId = newUser();
+
+    expect(await create(userId, { name: "Acme" })).toMatchObject(unreachable);
+    const joined = clock.reached();
+    const retry = create(userId, { name: "Acme" });
+    await joined;
+    slow.running[0]?.resolve({ kind: "in_discord_server" });
+
+    const answer = await retry;
+    expect(answer.status).toBe(201);
+    expect(CreatedTeamBody.parse(answer.body).name).toBe("Acme");
+    expect(slow.asked).toEqual([[userId, SERVER_ID]]);
+    expect(sent.create).toEqual([{ name: "Acme", createdBy: userId }]);
+  });
+
+  it("starts a fresh check on the next press once the running one settles, keeping nothing of its answer", async () => {
+    const slow = slowDiscord();
+    const { create } = slowly(slow);
+    const userId = newUser();
+
+    expect(await create(userId, { name: "Acme" })).toMatchObject(unreachable);
+    slow.running[0]?.resolve({ kind: "discord_unreachable" });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(await create(userId, { name: "Acme" })).toMatchObject(unreachable);
+
+    expect(slow.asked).toEqual([
+      [userId, SERVER_ID],
+      [userId, SERVER_ID],
+    ]);
+  });
+
+  it("answers each press waiting on a check that throws 503 discord_unreachable, with no unhandled rejection", async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      const slow = slowDiscord();
+      const clock = pressClock();
+      // Long enough that the throw, not the timeout, answers both presses.
+      const { create, lines } = slowly(slow, { clerkTimeoutMs: 1_000, now: clock.now });
+      const userId = newUser();
+
+      let joined = clock.reached();
+      const first = create(userId, { name: "Acme" });
+      await joined;
+      joined = clock.reached();
+      const second = create(userId, { name: "Acme" });
+      await joined;
+      slow.running[0]?.reject(new Error("the check broke"));
+
+      expect(await first).toMatchObject(unreachable);
+      expect(await second).toMatchObject(unreachable);
+      expect(slow.asked).toEqual([[userId, SERVER_ID]]);
+      expect(
+        logged(lines, "ERROR", "the Discord check failed; the Team wasn't created"),
+      ).toHaveLength(2);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
+  });
+
+  it("starts another person's own check while the first person's still runs", async () => {
+    const slow = slowDiscord();
+    const { create } = slowly(slow);
+    const first = newUser();
+    const other = newUser();
+
+    expect(await create(first, { name: "Acme" })).toMatchObject(unreachable);
+    expect(await create(other, { name: "Acme" })).toMatchObject(unreachable);
+
+    expect(slow.asked).toEqual([
+      [first, SERVER_ID],
+      [other, SERVER_ID],
+    ]);
   });
 });
 
