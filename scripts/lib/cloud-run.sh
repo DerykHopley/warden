@@ -132,10 +132,12 @@ guard_local_release_problem() {
 
 # Who may create a new Team (#723), as loadConfig reads WARDEN_TEAM_CREATORS (#732): its CLERK_USER_ID, comma-separated,
 # with spaces or tabs around each. An empty entry (a leading, trailing or doubled comma) is refused, as there. Stricter
-# than loadConfig on one point: its trim() also takes newlines around an id, which this refuses, failing safe.
+# than loadConfig on one point: its trim() also takes newlines around an id, which this refuses, failing safe. The rule
+# says so, as a newline a web-UI paste leaves is invisible in the list (#865).
 readonly TEAM_CREATOR_ID='[[:blank:]]*user_[A-Za-z0-9_]+[[:blank:]]*'
 readonly TEAM_CREATORS_PATTERN="^$TEAM_CREATOR_ID(,$TEAM_CREATOR_ID)*\$"
-readonly TEAM_CREATORS_RULE="Clerk user ids (user_ then letters, digits and _), comma-separated, with no empty entry"
+readonly TEAM_CREATORS_RULE="Clerk user ids (user_ then letters, digits and _), comma-separated, with no empty entry, \
+and only spaces or tabs around an id (no newlines or CRs)"
 
 # Prints the problem with WARDEN_TEAM_CREATORS, or nothing when it's unset or empty (nobody may create a new Team) or
 # in the form loadConfig reads (TEAM_CREATORS_RULE): a list the server refuses would stop the revision at its start,

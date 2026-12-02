@@ -183,6 +183,12 @@ for value in user_a, user_a,,user_b owner@example.com org_2abc "   "; do
     pass "the Team creators '$value': the output doesn't hold the list"
   fi
 done
+# A web-UI paste may leave a newline after an id (#865): the error says which blanks may surround one, without the list.
+bad_release "the Team creators 'user_a' and a newline" "$creators_rule" WARDEN_TEAM_CREATORS=$'user_a\n'
+assert_line "the Team creators 'user_a' and a newline: the error says which blanks" \
+  "only spaces or tabs around an id (no newlines or CRs)" "$(grep '::error::' <<<"$out")"
+[[ $out != *user_a* ]] || fail "the Team creators 'user_a' and a newline: the output holds the id"
+pass "the Team creators 'user_a' and a newline: the output holds no id"
 for value in "" "user_2abc, user_e2e_ada" $'user_2abc\t,user_e2e_ada'; do
   run_check preview/demo WARDEN_TEAM_CREATORS="$value"
   assert_equal "the Team creators '$value': exit 0" 0 "$code"
