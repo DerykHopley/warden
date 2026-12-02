@@ -7,10 +7,12 @@
 // and its latest accepted report (#870, 0033_device_latest_report), which a Lead or an Admin lists; an Admin may change
 // its kind. A Device whose person holds no Laptop profile is answered no profile, and a code whose approver lost theirs
 // before the poll issues no Device (#870). A login that names the laptop's earlier Device replaces it when the new one
-// is issued, only when it is the approver's own (#875, 0040_device_replaces).
+// is issued, only when it is the approver's own (#875, 0040_device_replaces), and the replaced Device's Findings are
+// closed in the same transaction, since no later report can reach them (#886).
 import { randomInt } from "node:crypto";
 import type { DeviceKind, DeviceReportBody } from "@warden/contracts";
 import { type ColumnType, type Generated, sql, type Transaction } from "kysely";
+import type { DeviceFindingsChange, Findings } from "../../findings/index.ts";
 import type { LinkVerified, LoginLinked } from "../../members.ts";
 import type { Database } from "../../schema.ts";
 import type { WithTeam } from "../../with-team.ts";
@@ -110,6 +112,9 @@ export type Polled =
   /** `link` says what the issue did with the request's pseudonym: none when it held none. */
   | { kind: "issued"; deviceId: string; deviceToken: string; link: LoginLinked | "none" };
 
+/** A poll's answer, and what it does to the Findings of the Device it replaced, if any (#886). */
+type Polling = { polled: Polled; change?: DeviceFindingsChange };
+
 /** A Device a token belongs to, and when it was last seen (null before its first heartbeat or accepted report). */
 export type Device = {
   team: string;
@@ -168,7 +173,8 @@ export interface Devices {
    * Laptop profile (taken away after their approval): the request is deleted, with no Device, token or link (#870).
    * Issued for a request that names the laptop's earlier Device, the same transaction deletes that Device, with its
    * token's hash and latest report, only when it is the approver's (#875); any other id deletes nothing. A poll that
-   * doesn't issue deletes no Device.
+   * doesn't issue deletes no Device. A deleted Device's Open and Accepted Findings are Fixed in that transaction, the
+   * approver as their Actor (#886). Every poll runs under the Team's Findings lock, taken first, as a report takes it.
    */
   poll(deviceCode: string): Promise<Polled>;
   /** The Device a Device token belongs to, or undefined; never throws for a malformed token. */
@@ -290,16 +296,19 @@ const requests = (tx: Transaction<Database>) =>
 /**
  * `now` is the store's clock, in milliseconds: a test moves it past a code's expiry or the poll interval.
  * `linkVerified` writes a login's claim on its laptop user's pseudonym (the members module's, so `pseudonym_links`
- * keeps one writer); a test can make it throw.
+ * keeps one writer); a test can make it throw. `findings` closes a replaced Device's Findings (ADR 0005: only Findings
+ * writes a Status), and holds the Team's Findings lock for the whole poll.
  */
 export function createDevices({
   withTeam,
   now = Date.now,
   linkVerified,
+  findings,
 }: {
   withTeam: WithTeam;
   now?: () => number;
   linkVerified: LinkVerified;
+  findings: Pick<Findings, "deviceChange">;
 }): Devices {
   return {
     start: (team, kind, pseudonym, replaces) =>
@@ -353,8 +362,8 @@ export function createDevices({
           .executeTakeFirst();
         if (request === undefined || request.expires_at.getTime() <= now()) return "no_such_code";
         // A Laptop profile says what the laptop's Guard Local does (#809): without one, nothing is approved, a code
-        // already theirs included. It's held until the approval is written; a take-away under way is waited for (it
-        // locks nothing else, so this can't deadlock with it).
+        // already theirs included. It's held until the approval is written; a take-away under way is waited for (besides
+        // the Team's Findings lock, which this never takes, it locks nothing this holds, so this can't deadlock with it).
         if (!(await holdsProfile(tx, userId))) return "no_profile";
         if (request.approved_by === userId) return "already_yours";
         if (request.approved_by !== null) return "already_approved";
@@ -371,7 +380,9 @@ export function createDevices({
     async poll(deviceCode) {
       const team = teamOfSecret(deviceCode);
       if (team === undefined) return { kind: "no_such_code" };
-      return withTeam(team, async (tx): Promise<Polled> => {
+      // The Team's Findings lock first, before the Role row, the request and the Device: the order a report takes them
+      // in, so a report on the Device this poll replaces is waited for, never deadlocked with (#886).
+      const { polled } = await findings.deviceChange(team, async (tx): Promise<Polling> => {
         const tables = tx.$extendTables<DeviceTables>();
         const hash = hashOfSecret(deviceCode);
         // The approver's member row is locked before the request, in the leave step's order: its delete locks the
@@ -381,7 +392,7 @@ export function createDevices({
           .select("approved_by")
           .where("device_code_hash", "=", hash)
           .executeTakeFirst();
-        if (seen === undefined) return { kind: "no_such_code" };
+        if (seen === undefined) return { polled: { kind: "no_such_code" } };
         if (seen.approved_by !== null) {
           const approver = await tx
             .selectFrom("team_members")
@@ -390,7 +401,7 @@ export function createDevices({
             .forShare()
             .executeTakeFirst();
           // They left while this poll waited: the cascade took the request with them.
-          if (approver === undefined) return { kind: "no_such_code" };
+          if (approver === undefined) return { polled: { kind: "no_such_code" } };
         }
         // Locked, so two polls at once take turns: the second finds the request gone, or polled just now.
         const request = await requests(tx)
@@ -398,19 +409,22 @@ export function createDevices({
           .where("device_code_hash", "=", hash)
           .forUpdate()
           .executeTakeFirst();
-        if (request === undefined) return { kind: "no_such_code" };
+        if (request === undefined) return { polled: { kind: "no_such_code" } };
         const at = now();
         const byCode = tables
           .deleteFrom("device_code_requests")
           .where("device_code_hash", "=", hash);
         if (request.expires_at.getTime() <= at) {
           await byCode.execute();
-          return { kind: "no_such_code" };
+          return { polled: { kind: "no_such_code" } };
         }
         const nextPoll =
           (request.last_polled_at?.getTime() ?? -Infinity) + POLL_INTERVAL_SECONDS * 1000;
-        if (at < nextPoll)
-          return { kind: "slow_down", retryAfter: Math.ceil((nextPoll - at) / 1000) };
+        if (at < nextPoll) {
+          return {
+            polled: { kind: "slow_down", retryAfter: Math.ceil((nextPoll - at) / 1000) },
+          };
+        }
         // Approved since the first read, its approver's row isn't locked: still pending to this poll, issued at the next.
         if (request.approved_by === null || request.approved_by !== seen.approved_by) {
           await tables
@@ -418,26 +432,28 @@ export function createDevices({
             .set({ last_polled_at: new Date(at) })
             .where("device_code_hash", "=", hash)
             .execute();
-          return { kind: "pending" };
+          return { polled: { kind: "pending" } };
         }
         // The approver's profile, checked once their Role row and the request are locked, as `approve` checks it: taken
-        // away since their approval, the code is used up with nothing issued (#870). Held until the Device is written;
-        // a take-away under way is waited for (it locks nothing else, so this can't deadlock with it).
+        // away since their approval, the code is used up with nothing issued (#870). Held until the Device is written; a
+        // take-away takes the Team's Findings lock first too (#886), so it ran before this poll or waits for it.
         if (!(await holdsProfile(tx, request.approved_by))) {
           await byCode.execute();
-          return { kind: "no_profile" };
+          return { polled: { kind: "no_profile" } };
         }
         // The laptop's earlier Device, only when it's the approver's own: another person's stays theirs, and another
         // Team's is hidden by row-level security. Its token's hash goes with it, so the old token answers bad token.
         // After the Role row and the request, in `reportAllowance`'s order (Role row, then Device), so a report on it
         // under way is waited for, never deadlocked with; a report that comes after finds no Device (#875).
-        if (request.replaces_device_id !== null) {
-          await tables
-            .deleteFrom("devices")
-            .where("id", "=", request.replaces_device_id)
-            .where("user_id", "=", request.approved_by)
-            .execute();
-        }
+        const replaced =
+          request.replaces_device_id === null
+            ? undefined
+            : await tables
+                .deleteFrom("devices")
+                .where("id", "=", request.replaces_device_id)
+                .where("user_id", "=", request.approved_by)
+                .returning("id")
+                .executeTakeFirst();
         const deviceToken = newTeamSecret(team);
         const { id } = await tables
           .insertInto("devices")
@@ -459,8 +475,17 @@ export function createDevices({
                 pseudonym: request.pseudonym,
               });
         await byCode.execute();
-        return { kind: "issued", deviceId: id, deviceToken, link };
+        const polled: Polled = { kind: "issued", deviceId: id, deviceToken, link };
+        if (replaced === undefined) return { polled };
+        // No later report can reach the replaced Device: its Findings close, the approver as their Actor (#886).
+        const close = {
+          devices: [replaced.id],
+          by: request.approved_by,
+          because: `a later login replaced it with Device ${id}`,
+        };
+        return { polled, change: { close } };
       });
+      return polled;
     },
 
     async deviceFor(token) {

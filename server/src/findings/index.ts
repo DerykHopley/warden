@@ -49,6 +49,7 @@ import {
 } from "./reconcile.ts";
 import { fromRow, isoDateTime, loadFinding } from "./rows.ts";
 import { applyStanding, type StandingSet } from "./standing.ts";
+import { applyDeviceChange, type DeviceFindingsChange } from "./device-change.ts";
 
 export {
   DecisionRefused,
@@ -69,6 +70,7 @@ export {
 } from "./reconcile.ts";
 export { isoDateTime, sameAsset } from "./rows.ts";
 export type { StandingSet } from "./standing.ts";
+export type { DeviceClose, DeviceFindingsChange } from "./device-change.ts";
 
 /** One change in a Finding's history, oldest first. Never edited. */
 export interface HistoryEntry {
@@ -262,6 +264,19 @@ export interface Findings {
    * Finding a person reopened stays Open. Returns `work`'s result. Throw from `work` and nothing is written.
    */
   acceptStanding<T extends { kind: string; standing?: StandingSet }>(
+    team: string,
+    work: (tx: Transaction<Database>) => Promise<T>,
+  ): Promise<T>;
+
+  /**
+   * A change to the Team's Devices that no later report can undo (Guard Local spec #562, story 8; #886): `work` runs in
+   * the Team's transaction once it holds the Team's Findings lock, and answers its own result. When that result carries
+   * a `change`, it is then applied in the same transaction: a `close` makes each Open or Accepted Finding on its Devices
+   * (not merged into another) Fixed, its acceptance and Unconfirmed fix cleared, with a history row naming the close's
+   * person and a reason naming the Device and why no later report can fix it. Returns `work`'s result. Throw from
+   * `work` and nothing is written.
+   */
+  deviceChange<T extends { change?: DeviceFindingsChange }>(
     team: string,
     work: (tx: Transaction<Database>) => Promise<T>,
   ): Promise<T>;
@@ -462,6 +477,15 @@ export function createFindings({
         await lockTeamFindings(tx, team);
         const result = await work(tx);
         if (result.standing !== undefined) await applyStanding(tx, team, result.standing);
+        return result;
+      });
+    },
+
+    deviceChange(team, work) {
+      return withTeam(team, async (tx) => {
+        await lockTeamFindings(tx, team);
+        const result = await work(tx);
+        if (result.change !== undefined) await applyDeviceChange(tx, team, result.change);
         return result;
       });
     },

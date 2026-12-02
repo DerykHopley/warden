@@ -18,7 +18,6 @@ import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import type { AppEnv } from "../src/app.ts";
 import { NO_LAPTOP_PROFILE } from "../src/modules/guard/device-routes.ts";
 import type { DeviceTables } from "../src/modules/guard/devices.ts";
-import { createLaptopProfiles } from "../src/modules/guard/laptop-profiles.ts";
 import { createWithTeam, type WithTeam } from "../src/with-team.ts";
 import { poolAs } from "./databases.ts";
 import {
@@ -43,6 +42,7 @@ import {
   leftRow,
   makeLaptopProfile,
   newTeam,
+  takeAway,
   testKey,
   waitUntilBlockedBy,
 } from "./helpers.ts";
@@ -88,7 +88,6 @@ async function team(profiled = [ADMIN, ALICE, BOB, CAROL]) {
 }
 
 /** Guard's Laptop profiles store, as an Admin's routes use it, to take a profile away. */
-const laptopProfiles = () => createLaptopProfiles({ withTeam, profileSecretsKey: undefined });
 
 const start = (app: App, team: string, kind = "company", from?: string) =>
   device(app, "POST", "/device-codes", { body: { team, kind }, from });
@@ -721,7 +720,7 @@ describe("approving", () => {
     const t = await team();
     const codes = await started(app, t);
     expect((await approve(app, ALICE, t, codes.user_code)).status).toBe(204);
-    expect(await laptopProfiles().takeAway(t, ALICE)).toBe("taken");
+    expect(await takeAway(withTeam, t, ALICE)).toBe("taken");
 
     const again = await approve(app, ALICE, t, codes.user_code);
 
@@ -949,7 +948,7 @@ describe("GET /api/v1/device's token check", () => {
     const t = await team();
     const { device_id, device_token } = await issued(suite, app, clock, ALICE, t);
     const rows = await deviceRows(t);
-    expect(await laptopProfiles().takeAway(t, ALICE)).toBe("taken");
+    expect(await takeAway(withTeam, t, ALICE)).toBe("taken");
 
     const refused = await whoAmI(app, device_token);
     expect(refused.status).toBe(403);
@@ -973,7 +972,7 @@ describe("a take-away before the laptop's poll (#870)", () => {
     const t = await team();
     const codes = await startedAs(app, t, LAPTOP_USER);
     expect((await approve(app, ALICE, t, codes.user_code)).status).toBe(204);
-    expect(await laptopProfiles().takeAway(t, ALICE)).toBe("taken");
+    expect(await takeAway(withTeam, t, ALICE)).toBe("taken");
 
     clock.at += 5_000;
     const refused = await poll(app, codes.device_code);
@@ -1103,7 +1102,7 @@ describe("a laptop that logs in again (story 8, #875)", () => {
 
     // Approved, then her profile taken away: the poll is refused no_laptop_profile and deletes nothing.
     expect((await approve(app, ALICE, t, codes.user_code)).status).toBe(204);
-    expect(await laptopProfiles().takeAway(t, ALICE)).toBe("taken");
+    expect(await takeAway(withTeam, t, ALICE)).toBe("taken");
     clock.at += 5_000;
     const noProfile = await poll(app, codes.device_code);
     expect(noProfile.status).toBe(403);
@@ -1118,17 +1117,17 @@ describe("a laptop that logs in again (story 8, #875)", () => {
       "the report first: the poll waits for it, then deletes the old Device",
       "select 1 from devices where id = $1 for share",
       (_t: string, old: string) => [old],
-      { report: 204 },
+      { first: "report", report: 204 },
     ],
     [
-      // The Team's Findings lock held by another session: the report queues on it before reading its Device, the
-      // replacing poll takes nothing it holds and is issued, and the report then finds no Device.
+      // The Team's Findings lock held by another session: the replacing poll queues on it first (#886), then the
+      // report, before reading its Device; the poll is issued, and the report then finds no Device.
       "the poll first: the report, waiting for the Team's Findings lock, then finds no Device",
       "select pg_advisory_xact_lock(hashtextextended($1::text, 0))",
       (t: string) => [t],
-      { report: 401 },
+      { first: "poll", report: 401 },
     ],
-  ])(
+  ] as const)(
     "a replacing poll and a report on the old Device take turns: %s",
     async (_name, statement, values, expected) => {
       const { app, clock } = devicesApp(suite, { acceptedHashes: ACCEPTING_SHA });
@@ -1137,18 +1136,21 @@ describe("a laptop that logs in again (story 8, #875)", () => {
       const codes = await approvedReplacing(app, clock, ALICE, t, old.device_id);
 
       const gate = await heldOpen(t, statement, values(t, old.device_id));
+      const acts = {
+        report: () =>
+          device(app, "POST", "/device/reports", { token: old.device_token, body: reportOf(null) }),
+        poll: () => poll(app, codes.device_code),
+      };
       let answers: [Awaited<ReturnType<typeof poll>>, Awaited<ReturnType<typeof poll>>];
       try {
-        const reported = device(app, "POST", "/device/reports", {
-          token: old.device_token,
-          body: reportOf(null),
-        });
+        const first = acts[expected.first]();
         await gate.queued(1);
-        const polled = poll(app, codes.device_code);
-        // The poll queues behind the report when the report holds the old Device; otherwise it settles.
-        await gate.queued(2, polled);
+        // The second queues behind the first: on the Team's Findings lock, which a poll takes first too (#886).
+        const second = acts[expected.first === "report" ? "poll" : "report"]();
+        await gate.queued(2);
         await gate.end("rollback");
-        answers = await Promise.all([reported, polled]);
+        const [one, two] = await Promise.all([first, second]);
+        answers = expected.first === "report" ? [one, two] : [two, one];
       } finally {
         await gate.end("rollback");
       }

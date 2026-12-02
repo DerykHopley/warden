@@ -6,7 +6,6 @@ import { randomBytes } from "node:crypto";
 import { DeviceProfileBody } from "@warden/contracts";
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
-import { createLaptopProfiles } from "../src/modules/guard/laptop-profiles.ts";
 import { createWithTeam, type WithTeam } from "../src/with-team.ts";
 import { poolAs } from "./databases.ts";
 import {
@@ -21,7 +20,7 @@ import {
   ORG_B,
   teamWithProfile,
 } from "./device-fixtures.ts";
-import { testKey } from "./helpers.ts";
+import { takeAway, testKey } from "./helpers.ts";
 
 let pool: pg.Pool;
 let withTeam: WithTeam;
@@ -57,8 +56,7 @@ describe("GET /device/profile", () => {
     const { app, clock } = devicesApp(suite);
     const t = await teamWithProfile(suite, [ORG_A]);
     const { device_token } = await linked(suite, app, clock, t);
-    const laptopProfiles = createLaptopProfiles({ withTeam, profileSecretsKey: randomBytes(32) });
-    expect(await laptopProfiles.takeAway(t, ALICE)).toBe("taken");
+    expect(await takeAway(withTeam, t, ALICE)).toBe("taken");
     const answer = await profileOf(app, device_token);
     expect(answer.status).toBe(403);
     expect(codeOf(answer)).toBe("no_laptop_profile");

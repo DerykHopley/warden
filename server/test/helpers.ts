@@ -41,7 +41,7 @@ import { createMembers, type ClerkOrganizations, type Members } from "../src/mem
 import type { AgentSessionTables } from "../src/modules/guard/agent-sessions.ts";
 import { createHookSettings, type HookTables } from "../src/modules/guard/hook-settings.ts";
 import { AGENT_SENDS_SECRETS } from "../src/modules/guard/judge-rules.ts";
-import { createLaptopProfiles } from "../src/modules/guard/laptop-profiles.ts";
+import { createLaptopProfiles, takeAwayProfile } from "../src/modules/guard/laptop-profiles.ts";
 import { guardMoveRule } from "../src/modules/guard/move-rule.ts";
 import { pseudonym } from "../src/modules/guard/pseudonym.ts";
 import { createRepoAssets, type RepoAssets } from "../src/modules/guard/repo-assets.ts";
@@ -374,6 +374,15 @@ export async function makeLaptopProfile(withTeam: WithTeam, team: string, givenT
   return created.profile.id;
 }
 
+/**
+ * Takes `userId`'s Laptop profile away in `team`, by `by`, as the Admin's route does: under the Team's Findings lock,
+ * closing the Findings on their Devices (#886). Its answer.
+ */
+export async function takeAway(withTeam: WithTeam, team: string, userId: string, by = ADMIN) {
+  const findings = createFindings({ withTeam, moveRules: MOVE_RULES });
+  return (await findings.deviceChange(team, (tx) => takeAwayProfile(tx, userId, by))).kind;
+}
+
 /** The Team's hook_tokens rows, oldest first, read as that Team. */
 export const hookTokenRows = (withTeam: WithTeam, team: string) =>
   withTeam(team, (tx) =>
@@ -666,6 +675,7 @@ const noFindings: Findings = {
   pendingProposals: noDatabase,
   expireAcceptances: noDatabase,
   acceptStanding: noDatabase,
+  deviceChange: noDatabase,
 };
 
 const noScans: Scans = {

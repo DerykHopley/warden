@@ -26,7 +26,12 @@ import type { StandingAcceptanceTables } from "../src/modules/guard/standing-acc
 import { patchMoveRule } from "../src/modules/patch/move-rule.ts";
 import { createWithTeam, type WithTeam } from "../src/with-team.ts";
 import { poolAs } from "./databases.ts";
-import { makeLaptopProfile, queuedBehindFindingsLock, seedPatchFinding } from "./helpers.ts";
+import {
+  makeLaptopProfile,
+  queuedBehindFindingsLock,
+  seedFinding,
+  seedPatchFinding,
+} from "./helpers.ts";
 
 const pools: pg.Pool[] = [];
 let probe: pg.Pool;
@@ -700,6 +705,80 @@ describe("ScanRecorder.standing: a Standing acceptance's cover (#837)", () => {
 
     expect(after).toBe("thrown");
     expect(await findings.list(team)).toEqual([]);
+  });
+});
+
+describe("deviceChange: a change to a Device that no later report can undo (#886)", () => {
+  const OUTSIDE = "guard/device-login-outside-org";
+  const ADMIN = "user_admin";
+  const close = (devices: string[]) => ({
+    change: { close: { devices, by: ADMIN, because: "a later login replaced it" } },
+  });
+
+  /** A login outside the allowed orgs on the Device `ref`, at the setting `name`. */
+  const login = (ref: string, name: string) =>
+    observation({
+      asset: { kind: "device", ref },
+      rule_id: OUTSIDE,
+      location: { kind: "setting", name },
+    });
+
+  it("deviceChange closes only Open and Accepted Findings, and nothing when work throws", async () => {
+    const team = await newTeam();
+    const [laptop, other] = [randomUUID(), randomUUID()];
+    const accepted = {
+      status: "accepted",
+      accepted_reason: "A Lead's reason",
+      accepted_until: "2027-06-01T00:00:00.000Z",
+    } as const;
+    const none = { accepted_reason: null, accepted_until: null } as const;
+    const open = await seedFinding(withTeam, team, login(laptop, "a"));
+    const acceptedOne = await seedFinding(withTeam, team, login(laptop, "b"), accepted);
+    const falsePositive = await seedFinding(withTeam, team, login(laptop, "c"), {
+      status: "false_positive",
+      ...none,
+    });
+    const fixed = await seedFinding(withTeam, team, login(laptop, "d"), {
+      status: "fixed",
+      ...none,
+    });
+    const elsewhere = await seedFinding(withTeam, team, login(other, "a"));
+
+    // Thrown from work, or a close of a Device with no Findings: nothing is written.
+    const before = await stored(team);
+    await expect(
+      findings.deviceChange(team, async () => {
+        throw new Error("work failed");
+      }),
+    ).rejects.toThrow("work failed");
+    await findings.deviceChange(team, async () => close([randomUUID()]));
+    expect(await stored(team)).toEqual(before);
+
+    const answer = await findings.deviceChange(team, async () => ({
+      kind: "done",
+      ...close([laptop]),
+    }));
+
+    expect(answer.kind).toBe("done");
+    const byId = new Map((await findings.list(team)).map((f) => [f.id, f]));
+    for (const closed of [open, acceptedOne]) {
+      expect(byId.get(closed.id)).toEqual({
+        ...closed,
+        status: "fixed",
+        ...none,
+        unconfirmed_fix: null,
+      });
+      expect((await findings.history(team, closed.id)).at(-1)).toMatchObject({
+        status_before: closed.status,
+        status_after: "fixed",
+        cause: { kind: "person", id: ADMIN },
+        reason: `Device ${laptop}: a later login replaced it, so no later report can fix it`,
+      });
+    }
+    for (const kept of [falsePositive, fixed, elsewhere]) {
+      expect(byId.get(kept.id)).toEqual(kept);
+      expect(await findings.history(team, kept.id)).toEqual([]);
+    }
   });
 });
 

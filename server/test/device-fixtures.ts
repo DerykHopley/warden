@@ -88,7 +88,9 @@ export function devicesApp(
   const inClerk = new Set([ADMIN, ALICE, BOB, CAROL]);
   const clerk: ClerkOrganizations = { ...noClerk, memberIds: async () => [...inClerk] };
   const findings = wrapFindings(createFindings({ withTeam, moveRules: MOVE_RULES }));
-  const devices = wrap(createDevices({ withTeam, now, linkVerified: wrapLink(linkVerified) }));
+  const devices = wrap(
+    createDevices({ withTeam, now, linkVerified: wrapLink(linkVerified), findings }),
+  );
   const { app, lines } = testApp({
     publicPem,
     withTeam,

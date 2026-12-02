@@ -218,7 +218,9 @@ beside the dashboard API, which stays unversioned. No route takes a Clerk sessio
   document's top-level bearer requirement. Every route behind the token (`GET /device`, `GET /device/profile`,
   `POST /device/heartbeat`, `POST /device/reports`) answers 403 `no_laptop_profile` while the Device's person holds no
   Laptop profile in the Team, and writes nothing. The Device and its token are kept: once an Admin gives the person a
-  profile again, the same token works again.
+  profile again, the same token works again. An Admin's take-away (`PUT /api/team/members/:userId/laptop-profile` with
+  `null`, a dashboard route) marks each Open or Accepted Finding on the person's Devices Fixed, with the Admin and the
+  reason in its history, since no report can fix it meanwhile; a report after a give that sees it again reopens it.
 - **Device-code login:** Guard Local starts a login for its Team and kind, and shows its person the `user_code`. The
   person approves it in Warden while signed in (`POST /api/me/device-codes/approve`, a dashboard route outside this
   document, with `DeviceCodeApproveBody`). The poll answers 202 until then, and 201 with the Device token once, after.

@@ -157,8 +157,9 @@ const guardLocalDownloadLimit = createGuardLocalDownloadLimit();
 // login's link. Without WARDEN_PSEUDONYM_KEY there is none.
 const pseudonymOf =
   config.pseudonymKey === undefined ? undefined : pseudonymOfUserName(config.pseudonymKey);
-// Guard's Devices: the Device API's and the Team's Devices on the dashboard API share one store.
-const devices = createDevices({ withTeam, linkVerified });
+// Guard's Devices: the Device API's and the Team's Devices on the dashboard API share one store. A replacing login
+// closes the old Device's Findings through `findings`.
+const devices = createDevices({ withTeam, linkVerified, findings });
 const appDeps: AppDeps = {
   logger,
   verifySessionToken: createClerkVerifier(config.clerk),

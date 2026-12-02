@@ -16,9 +16,11 @@ import {
 import { sql, type Generated, type Transaction } from "kysely";
 import { z } from "zod";
 import { isPgError } from "../../database.ts";
+import type { DeviceFindingsChange } from "../../findings/index.ts";
 import type { GiveInvitedProfile, HoldsLaptopProfile } from "../../members.ts";
 import type { Database } from "../../schema.ts";
 import type { WithTeam } from "../../with-team.ts";
+import type { DeviceTables } from "./devices.ts";
 import { sealApplicationKey } from "./profile-secrets.ts";
 
 /**
@@ -91,8 +93,6 @@ export interface LaptopProfiles {
   assignments(team: string): Promise<LaptopProfileAssignment[]>;
   /** Gives `userId` the profile `id`, by `by`, replacing any they have. */
   give(team: string, userId: string, id: string, by: string): Promise<LaptopProfileGiven>;
-  /** Takes `userId`'s profile away. */
-  takeAway(team: string, userId: string): Promise<LaptopProfileTaken>;
   /** Whether `userId` has a profile in the Team. */
   has(team: string, userId: string): Promise<boolean>;
   /** Whether the Team has a profile with the id `id`. */
@@ -249,18 +249,6 @@ export function createLaptopProfiles({
       }
     },
 
-    takeAway: (team, userId) =>
-      withTeam(team, async (tx): Promise<LaptopProfileTaken> => {
-        const taken = await tx
-          .$extendTables<LaptopProfileTables>()
-          .deleteFrom("laptop_profile_assignments")
-          .where("user_id", "=", userId)
-          .executeTakeFirst();
-        if (taken.numDeletedRows > 0n) return "taken";
-        // Nothing to take: done already for a person in the Team.
-        return (await inTeam(tx, userId)) ? "taken" : "no_such_member";
-      }),
-
     has: (team, userId) => withTeam(team, (tx) => holdsProfile(tx, userId)),
 
     async exists(team, id) {
@@ -271,6 +259,40 @@ export function createLaptopProfiles({
     giveInvited,
     holdsLaptopProfile: holdsProfile,
   };
+}
+
+/**
+ * Takes `userId`'s Laptop profile away in the Team `tx` runs as, by `by` (an Admin), for `Findings.deviceChange` to
+ * run under the Team's Findings lock (#886). Their Devices can't report without one (#870), so when an assignment was
+ * deleted, the answer carries a close of the Findings on each of their Devices, `by` as its Actor. Nothing to take is
+ * done already for a person in the Team, and closes nothing; no such person writes nothing.
+ */
+export async function takeAwayProfile(
+  tx: Transaction<Database>,
+  userId: string,
+  by: string,
+): Promise<{ kind: LaptopProfileTaken; change?: DeviceFindingsChange }> {
+  const taken = await tx
+    .$extendTables<LaptopProfileTables>()
+    .deleteFrom("laptop_profile_assignments")
+    .where("user_id", "=", userId)
+    .executeTakeFirst();
+  if (taken.numDeletedRows === 0n) {
+    return { kind: (await inTeam(tx, userId)) ? "taken" : "no_such_member" };
+  }
+  const devices = await tx
+    .$extendTables<DeviceTables>()
+    .selectFrom("devices")
+    .select("id")
+    .where("user_id", "=", userId)
+    .orderBy("id")
+    .execute();
+  const close = {
+    devices: devices.map((row) => row.id),
+    by,
+    because: `${userId}'s Laptop profile was taken away`,
+  };
+  return { kind: "taken", change: { close } };
 }
 
 /**
