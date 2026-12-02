@@ -285,3 +285,22 @@ export function fakeFetch(
       : passOn(input, init);
   };
 }
+
+/** Every call the server's Clerk fake has logged so far (`E2E_FAKE_CLERK_LOG`), in the order it answered them. */
+export function logged(): Logged[] {
+  const log = process.env.E2E_FAKE_CLERK_LOG;
+  if (!log) throw new Error("E2E_FAKE_CLERK_LOG is unset: run the browser tests with `pnpm e2e`");
+  return readFileSync(log, "utf8")
+    .split("\n")
+    .filter((line) => line !== "")
+    .map((line) => JSON.parse(line) as Logged);
+}
+
+/** The create calls the fake logged for `emailAddress` in the Organization `teamId`. */
+export const invitationsTo = (teamId: string, emailAddress: string) =>
+  logged().filter(
+    (call) =>
+      call.method === "POST" &&
+      call.path === `/v1/organizations/${teamId}/invitations` &&
+      (call.body as { email_address?: unknown } | null)?.email_address === emailAddress,
+  );

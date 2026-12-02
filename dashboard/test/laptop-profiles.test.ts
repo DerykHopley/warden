@@ -1,5 +1,6 @@
 // The Laptop profiles read's answer (#818): People shows who has each profile, so the read keeps the body's assignments
-// beside its profiles. Its refusals are LaptopProfilesSection.test.tsx's and People.test.tsx's.
+// beside its profiles, and tells its two 403s apart by their code. What each refusal shows is
+// LaptopProfilesSection.test.tsx's and People.test.tsx's.
 import type { LaptopProfile, LaptopProfileAssignment } from "@warden/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fetchLaptopProfiles } from "../src/laptop-profiles.ts";
@@ -31,5 +32,15 @@ describe("fetchLaptopProfiles", () => {
       profiles: [PROFILE],
       assignments: [ASSIGNMENT],
     });
+  });
+
+  it("reads a 403 coded no_team as no Team, and any other 403 as not an Admin", async () => {
+    serve({
+      laptopProfiles: () => json(403, { error: "Choose a Team first", code: "no_team" }),
+    });
+    expect(await fetchLaptopProfiles(getToken)).toEqual({ kind: "no-team" });
+
+    serve({ laptopProfiles: () => json(403, { error: "Your Role can't do this" }) });
+    expect(await fetchLaptopProfiles(getToken)).toEqual({ kind: "not-admin" });
   });
 });

@@ -5,33 +5,13 @@
 // its own. The server's Clerk calls go to the Clerk fake, which logs each one (`E2E_FAKE_CLERK_LOG`), so the test reads
 // the invitation Warden asked for. The layout check fakes the profiles list in the browser, with a long name, so it
 // measures the same entries at each width. The controls' words, refusals and busy states are People.test.tsx's.
-import { readFileSync } from "node:fs";
 import type { Page } from "@playwright/test";
 import { expectNoSidewaysScroll, expectRings, expectTargets } from "./a11y.ts";
-import type { Logged } from "./fake-clerk.ts";
+import { invitationsTo } from "./fake-clerk.ts";
 import { CHIEN_SHIUNG, expect, KAURI, KAURI_SHARED_LAPTOPS, ROSALIND, test } from "./session.ts";
 
 const WIDTHS = [390, 1024, 1600] as const;
 const CHIEN_SHIUNG_NAME = `${CHIEN_SHIUNG.firstName} ${CHIEN_SHIUNG.lastName}`;
-
-/** Every call the server's Clerk fake has logged so far, in the order it answered them. */
-function logged(): Logged[] {
-  const log = process.env.E2E_FAKE_CLERK_LOG;
-  if (!log) throw new Error("E2E_FAKE_CLERK_LOG is unset: run the browser tests with `pnpm e2e`");
-  return readFileSync(log, "utf8")
-    .split("\n")
-    .filter((line) => line !== "")
-    .map((line) => JSON.parse(line) as Logged);
-}
-
-/** The create calls the fake logged for `emailAddress` in Kauri's Organization. */
-const invitationsTo = (emailAddress: string) =>
-  logged().filter(
-    (call) =>
-      call.method === "POST" &&
-      call.path === `/v1/organizations/${KAURI.id}/invitations` &&
-      (call.body as { email_address?: unknown } | null)?.email_address === emailAddress,
-  );
 
 const rowPicker = (page: Page, name: string) =>
   page.getByRole("combobox", { name: `Laptop profile for ${name}` });
@@ -45,7 +25,13 @@ test("story 2: an Admin gives a person a Laptop profile in their row, which a re
   await page.goto("/people");
 
   const picker = rowPicker(page, CHIEN_SHIUNG_NAME);
+  const given = page.waitForResponse(
+    (res) =>
+      res.request().method() === "PUT" &&
+      res.url().endsWith(`/api/team/members/${CHIEN_SHIUNG.userId}/laptop-profile`),
+  );
   await picker.selectOption({ label: KAURI_SHARED_LAPTOPS });
+  expect((await given).status()).toBe(204);
   // Busy until the server answers; then the pick stays without a reload.
   await expect(picker).not.toHaveAttribute("aria-busy", "true");
   await expect(picker.locator("option:checked")).toHaveText(KAURI_SHARED_LAPTOPS);
@@ -70,7 +56,7 @@ test("story 2: an Admin gives a person a Laptop profile in their row, which a re
 
   await expect(page.getByRole("status")).toHaveText(`Invitation sent to ${address}.`);
   await expect(profile.locator("option:checked")).toHaveText("No Laptop profile");
-  const sent = invitationsTo(address);
+  const sent = invitationsTo(KAURI.id, address);
   expect(sent).toHaveLength(1);
   expect(sent[0]!.body).toMatchObject({ public_metadata: { laptopProfileId: profileId } });
 });

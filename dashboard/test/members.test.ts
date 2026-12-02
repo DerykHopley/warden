@@ -44,6 +44,7 @@ afterEach(() => vi.unstubAllGlobals());
 const getToken = async () => "session-token" as string | null;
 const BODY = { emailAddress: "karen@example.com", role: "lead" } as const;
 const INVITATION: InvitationBody = { id: "orginv_1", ...BODY };
+const PROFILE_ID = "4f0c1a52-6f0e-4d8e-9f3a-0b6f2c9d1e11";
 
 describe("sendInvitation", () => {
   it("posts the InviteBody with the session token, and reads a 201 that parses as invited", async () => {
@@ -156,14 +157,6 @@ describe("sendInvitation", () => {
     expect(await sendInvitation(getToken, BODY)).toEqual({ kind: "session-ended" });
   });
 
-  it("sends the chosen Laptop profile's id as laptopProfileId (#818)", async () => {
-    serve({ invite: () => json(201, INVITATION) });
-    const withProfile = { ...BODY, laptopProfileId: PROFILE_ID };
-    await sendInvitation(getToken, withProfile);
-    const [init] = callsTo("/api/team/invitations").map(([, i]) => i);
-    expect(JSON.parse(String(init?.body))).toEqual(withProfile);
-  });
-
   it("reads a 404 in the unknown profile's words as no such Laptop profile, and any other 404 as not answering (#818)", async () => {
     serve({ invite: () => json(404, { error: NO_SUCH_LAPTOP_PROFILE }) });
     expect(await sendInvitation(getToken, BODY)).toEqual({ kind: "no-such-laptop-profile" });
@@ -172,8 +165,6 @@ describe("sendInvitation", () => {
     expect(await sendInvitation(getToken, BODY)).toEqual({ kind: "not-answering" });
   });
 });
-
-const PROFILE_ID = "4f0c1a52-6f0e-4d8e-9f3a-0b6f2c9d1e11";
 
 describe("changeMemberLaptopProfile (#818)", () => {
   it("puts { laptopProfileId } at the person's laptop-profile path with the session token, and reads a 204 as changed", async () => {

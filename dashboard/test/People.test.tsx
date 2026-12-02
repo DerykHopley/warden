@@ -1902,6 +1902,74 @@ describe("Laptop profiles (story 2, #818)", () => {
     expect(screen.getByRole("table", { name: "The Team's people" })).toBeInTheDocument();
   });
 
+  it("when the profiles read is refused with no_team, says to choose a Team above the table, and asks nothing about the Role", async () => {
+    const props = renderPeople("admin", {
+      laptopProfiles: () => json(403, { error: "Choose a Team first", code: "no_team" }),
+    });
+
+    expect(await screen.findByText("Choose a Team first, from the switcher above.")).toBeVisible();
+    expect(screen.queryByText("Only an Admin sees Laptop profiles.")).not.toBeInTheDocument();
+    expect(props.refreshMe).not.toHaveBeenCalled();
+    expect(screen.getByRole("table", { name: "The Team's people" })).toBeInTheDocument();
+  });
+
+  it.each<[string, () => Response, RegExp]>([
+    [
+      "too many attempts",
+      () => json(429, { error: "limit" }, { "Retry-After": "61" }),
+      /Try again in 2 minutes/,
+    ],
+    [
+      "no Team",
+      () => json(403, { error: "Choose a Team first", code: "no_team" }),
+      /^Choose a Team first, from the switcher above\.$/,
+    ],
+    [
+      "the Team not opened",
+      () =>
+        json(409, { error: "Your Team's Admin must open Warden first", code: "team_not_opened" }),
+      /^Your Team's Admin must open Warden first/,
+    ],
+  ])(
+    "when the laptop links read and the profiles read are both refused for %s, the line shows once",
+    async (_, refusal, words) => {
+      renderPeople("admin", { pseudonymLinks: refusal, laptopProfiles: refusal });
+      await screen.findByRole("table", { name: "The Team's people" });
+      await vi.waitFor(() => expect(profileReads()).toHaveLength(1));
+      await vi.waitFor(() => expect(screen.getAllByText(words)).not.toHaveLength(0));
+      await settle();
+
+      expect(screen.getAllByText(words)).toHaveLength(1);
+    },
+  );
+
+  it("a pick that answers while a profiles read is out stays shown when that read's older answer lands", async () => {
+    // Read before Ada's pick: no one has a profile.
+    const older = deferred<Response>();
+    const answers = [twoProfiles, () => older.promise];
+    await openProfiles({
+      laptopProfiles: () => answers.shift()!(),
+      assignLaptopProfile: (userId) =>
+        userId === "user_2" ? json(404, { error: NO_SUCH_LAPTOP_PROFILE }) : noContent(),
+    });
+    // Grace's refusal reads the profiles again; Ada's pick answers before that read does.
+    await userEvent.selectOptions(pickerOf(GRACE), "Contractors");
+    await row(GRACE).findByRole("alert");
+    await vi.waitFor(() => expect(profileReads()).toHaveLength(2));
+    await userEvent.selectOptions(pickerOf("Ada Lovelace"), "Contractors");
+    await vi.waitFor(() => expect(pickerOf("Ada Lovelace")).not.toHaveAttribute("aria-busy"));
+
+    older.resolve(
+      json(200, {
+        profiles: [aProfile(LAPTOPS, "Kauri laptops"), aProfile(CONTRACTORS, "Contractors")],
+        assignments: [],
+      }),
+    );
+    // The older answer has landed: Grace's profile is gone in it.
+    await vi.waitFor(() => expect(pickerOf(GRACE)).toHaveDisplayValue("No Laptop profile"));
+    expect(pickerOf("Ada Lovelace")).toHaveDisplayValue("Contractors");
+  });
+
   describe("in the invitation form", () => {
     const EMAIL = "karen@example.com";
     const invited = (body: unknown) => json(201, { id: "orginv_1", ...(body as object) });
@@ -1975,6 +2043,32 @@ describe("Laptop profiles (story 2, #818)", () => {
       expect(line).toBe(screen.getByRole("form", { name: "Invite someone" }).nextElementSibling);
       await vi.waitFor(() => expect(profileReads()).toHaveLength(2));
       expect(sends()).toHaveLength(1);
+    });
+
+    it("a profile chosen in the form is still sent, and still shown, when a read of the profiles again gets no answer", async () => {
+      const sent: unknown[] = [];
+      const answers = [twoProfiles, noAnswer];
+      await openProfiles({
+        laptopProfiles: () => answers.shift()!(),
+        // A row's refusal reads the profiles again, and that read gets no answer.
+        assignLaptopProfile: () => json(404, { error: NO_SUCH_LAPTOP_PROFILE }),
+        invite: (body) => (sent.push(body), invited(body)),
+      });
+      const parts = formParts();
+      await userEvent.type(parts.getByRole("textbox", { name: "Email address" }), EMAIL);
+      await userEvent.selectOptions(
+        parts.getByRole("combobox", { name: "Laptop profile" }),
+        "Contractors",
+      );
+      await userEvent.selectOptions(pickerOf(GRACE), "Contractors");
+      await screen.findByText("Couldn't load the Laptop profiles.");
+
+      expect(parts.getByRole("combobox", { name: "Laptop profile" })).toHaveDisplayValue(
+        "Contractors",
+      );
+      await userEvent.click(parts.getByRole("button", { name: "Send" }));
+      await screen.findByText(`Invitation sent to ${EMAIL}.`);
+      expect(sent).toEqual([{ emailAddress: EMAIL, role: "member", laptopProfileId: CONTRACTORS }]);
     });
   });
 });

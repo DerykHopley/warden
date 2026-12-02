@@ -684,10 +684,16 @@ against the Team's Clerk Organization.
   Role yet, joined through Clerk or invited and not visited since. They have no Role to show or change until their
   first visit, when they move into the table with their Role. Every Role sees the list; it's empty when Clerk's list
   can't be read.
+- **An Admin gives a person a Laptop profile in their row,** under their Role, once the Team has a Laptop profile
+  (made on Setup): "No Laptop profile" takes theirs away. A person needs one before they can approve their laptop's
+  `guard-local login`. Only an Admin sees or changes it; someone who hasn't opened Warden yet gets theirs once they do,
+  or with their invitation.
 
 ### Invitations
 
 - **Only an Admin invites,** from People, by email address, with the Role the person will have: Member, Lead or Admin.
+- **An invitation can carry a Laptop profile,** when the Team has one: the Admin picks it in the invitation form, and
+  the person has it from their first visit. A profile deleted since the form loaded sends nothing, and People says so.
 - **An invited Lead or Admin gets that Role at their first visit only while the inviter is still an Admin** in the
   Organization. When the inviter has left or lost Admin since, the person joins as a Member.
 - **Every invitation goes to Clerk as `org:member`,** whatever its Role; the Role travels in the invitation's metadata.

@@ -66,9 +66,9 @@ async function teamNotOpenedOr<K extends string>(
 
 /**
  * A 403 by its code: `no_team` is the person no longer in the Team (Clerk's membership list no longer holds them);
- * anything else is their Role.
+ * anything else is their Role. Every Admin-only Team route's `requireRole` answers both (the Laptop profiles' too).
  */
-async function noTeamOrNotAdmin(res: Response): Promise<{ kind: "no-team" | "not-admin" }> {
+export async function noTeamOrNotAdmin(res: Response): Promise<{ kind: "no-team" | "not-admin" }> {
   return { kind: (await codeOf(res)) === "no_team" ? "no-team" : "not-admin" };
 }
 

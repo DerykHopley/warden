@@ -135,6 +135,20 @@ const NO_PROFILES: LaptopProfilesResult = { kind: "profiles", profiles: [], assi
 /** The select's value for no Laptop profile; any other value is a profile's id. */
 const NO_PROFILE = "";
 
+/** `id` when `profiles` lists it, else `NO_PROFILE`: a profile the list no longer holds shows, and is sent, as none. */
+const listedOr = (profiles: LaptopProfile[], id: string) =>
+  profiles.some((p) => p.id === id) ? id : NO_PROFILE;
+
+/**
+ * The refusals both Admin reads above the table (the links and the profiles) say in the same words, with no Retry: when
+ * both reads get the same one, its line shows once, under the links read's.
+ */
+const SAID_ONCE: ReadonlySet<string> = new Set<LaptopProfilesResult["kind"]>([
+  "too-many-attempts",
+  "no-team",
+  "team-not-opened",
+]);
+
 /** One person's Laptop profile change in flight (the select's value picked), or the line its last change left. */
 type ProfileRowState = { pending?: string; message?: string };
 
@@ -296,12 +310,19 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
     [getToken, me.team, me.role],
   );
   const profiles = useWardenCall<LaptopProfilesResult>(listProfiles, onSessionEnded);
+  // The last list read, kept when a read again (after a profile was found gone) is refused, so a profile chosen in the
+  // invitation form is still the one sent, as the people are kept under a refused read of them again (#647).
+  const profilesKept = useLastAnswer(profiles, "profiles");
   const [profileRows, setProfileRows] = useState<Record<string, ProfileRowState>>({});
-  // The rows' profile lines belong to the Team and Role the profiles were read for: a new read starts clean.
+  // Each person's profile as a pick here left it, laid over every profiles answer: a read asked before the pick (a row's
+  // gone profile reads them again) can answer after it, and would put the person's old profile back.
+  const [given, setGiven] = useState<ReadonlyMap<string, string>>(() => new Map());
+  // The rows' profile lines and picks belong to the Team and Role the profiles were read for: a new read starts clean.
   const [profilesReadBy, setProfilesReadBy] = useState(() => listProfiles);
   if (profilesReadBy !== listProfiles) {
     setProfilesReadBy(() => listProfiles);
     setProfileRows({});
+    setGiven(new Map());
   }
   const giving = useInFlight();
   // A second press sends nothing while its call runs. A busy Role picker is `aria-disabled`, not `disabled`, so focus
@@ -360,17 +381,7 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
     switch (result.kind) {
       case "changed":
         setProfileRow(userId, {});
-        profiles.setResult((old) =>
-          old !== "loading" && old.kind === "profiles"
-            ? {
-                ...old,
-                assignments: [
-                  ...old.assignments.filter((a) => a.userId !== userId),
-                  ...(picked === NO_PROFILE ? [] : [{ userId, laptopProfileId: picked }]),
-                ],
-              }
-            : old,
-        );
+        setGiven((all) => new Map(all).set(userId, picked));
         return;
       case "no-such-member":
         // As a Role change's: the person's row goes once the people are read again.
@@ -480,14 +491,24 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
     (profiles.result !== "loading" && profiles.result.kind === "not-admin"
       ? NOT_ADMIN_PROFILES
       : null);
-  // The Team's Laptop profiles and who has each, once read; none while the read is out or was refused, so no profile
-  // control shows, and none in a Team with no profiles.
-  const profilesRead =
-    profiles.result !== "loading" && profiles.result.kind === "profiles" ? profiles.result : null;
+  // The Team's Laptop profiles and who has each, once read (kept under a refused read again), with the picks made here
+  // over them; none while the first read is out or was refused, so no profile control shows, and none in a Team with no
+  // profiles.
+  const profilesRead = profilesKept.last;
   const profileList = profilesRead?.profiles ?? [];
-  const profileOf = new Map(
-    (profilesRead?.assignments ?? []).map((a) => [a.userId, a.laptopProfileId]),
-  );
+  const profileOf = new Map([
+    ...(profilesRead?.assignments ?? []).map((a) => [a.userId, a.laptopProfileId] as const),
+    ...given,
+  ]);
+  const linksRefused =
+    links.result !== "loading" && !LINKS_QUIET.has(links.result.kind) ? links.result : null;
+  // Not said again when the links read's line already says it.
+  const profilesRefused =
+    profiles.result !== "loading" &&
+    !PROFILES_QUIET.has(profiles.result.kind) &&
+    !(SAID_ONCE.has(profiles.result.kind) && linksRefused?.kind === profiles.result.kind)
+      ? profiles.result
+      : null;
   // The table's people by the address Clerk knows them by, lower-cased: the invitation form's "already in the Team"
   // line drops "once they open Warden" for one of them, who already has a Role.
   const tableAddresses = new Set(
@@ -550,35 +571,29 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
         </p>
       )}
       {/* A refused links read keeps the table: only the markers are missing. */}
-      {members !== null &&
-        members.length > 0 &&
-        links.result !== "loading" &&
-        !LINKS_QUIET.has(links.result.kind) && (
-          <div className="refused-above-table">
-            <CallRefused
-              result={links.result}
-              retry={linksRetry}
-              retryable={LINKS_RETRYABLE}
-              retryName="Retry loading the laptop links"
-            />
-            <TeamRefused result={links.result} />
-          </div>
-        )}
-      {/* A refused profiles read keeps the table too: only the profile controls are missing. */}
-      {members !== null &&
-        members.length > 0 &&
-        profiles.result !== "loading" &&
-        !PROFILES_QUIET.has(profiles.result.kind) && (
-          <div className="refused-above-table">
-            <CallRefused
-              result={profiles.result}
-              retry={profilesRetry}
-              retryable={PROFILES_RETRYABLE}
-              retryName="Retry loading the Laptop profiles"
-            />
-            <TeamRefused result={profiles.result} />
-          </div>
-        )}
+      {members !== null && members.length > 0 && linksRefused !== null && (
+        <div className="refused-above-table">
+          <CallRefused
+            result={linksRefused}
+            retry={linksRetry}
+            retryable={LINKS_RETRYABLE}
+            retryName="Retry loading the laptop links"
+          />
+          <TeamRefused result={linksRefused} />
+        </div>
+      )}
+      {/* A refused profiles read keeps the table too: only the profile controls are missing, or kept from before. */}
+      {members !== null && members.length > 0 && profilesRefused !== null && (
+        <div className="refused-above-table">
+          <CallRefused
+            result={profilesRefused}
+            retry={profilesRetry}
+            retryable={PROFILES_RETRYABLE}
+            retryName="Retry loading the Laptop profiles"
+          />
+          <TeamRefused result={profilesRefused} />
+        </div>
+      )}
       {members !== null && members.length > 0 && (
         // Focusable but out of the Tab order: a Retry above it that an answer took away leaves focus here (#714).
         <table
@@ -923,9 +938,7 @@ function InvitationForm(
   const { line, setLine, emailRef } = props;
   const [fields, setFields] = useState(EMPTY_FIELDS);
   // A profile chosen and since gone from the Team's list (read again) is chosen no longer: it is never sent.
-  const chosenProfile = props.profiles.some((p) => p.id === fields.laptopProfileId)
-    ? fields.laptopProfileId
-    : NO_PROFILE;
+  const chosenProfile = listedOr(props.profiles, fields.laptopProfileId);
   const [busy, setBusy] = useState(false);
   // State lags a render behind a quick second press; the ref doesn't, so that press sends nothing.
   const sending = useRef(false);
@@ -1103,9 +1116,7 @@ function PersonRow(props: {
   const busy = state.pending !== undefined;
   const giving = profileState.pending !== undefined;
   // A profile the list no longer holds (a read that crossed a delete) shows as none, never as a blank choice.
-  const shownProfile =
-    profileState.pending ??
-    (props.profiles.some((p) => p.id === props.profileId) ? props.profileId : NO_PROFILE);
+  const shownProfile = profileState.pending ?? listedOr(props.profiles, props.profileId);
   const linkLine = (
     <p className="row-message" role="alert">
       {linkState.message}

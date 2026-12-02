@@ -764,6 +764,10 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   gap: 4px;
   max-width: 16rem;
   margin-top: 8px;
+}
+
+/* Only the label is smaller: the select keeps the Role picker's size. */
+.profile-picker .field-label {
   font-size: 0.875rem;
 }
 
