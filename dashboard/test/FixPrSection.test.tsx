@@ -458,7 +458,7 @@ describe("opening a Fix PR", () => {
     [
       "a Team not opened",
       () => json(409, { error: "not opened" }),
-      "Your Team's Admin must open Warden first. Try again once they have.",
+      "This Team wasn't created on Warden. Create your own Team, or ask for an Invitation.",
     ],
     [
       "a 429",

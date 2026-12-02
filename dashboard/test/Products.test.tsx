@@ -253,11 +253,14 @@ describe("ProductsPage", () => {
 
   it("shows a refusal of the list at once, without waiting for the frameworks", async () => {
     renderProducts("member", {
-      products: failsWith(409, "Your Team's Admin must open Warden first"),
+      products: failsWith(
+        409,
+        "This Team wasn't created on Warden: create your own Team, or ask for an Invitation",
+      ),
       frameworks: () => new Promise<Response>(() => {}),
     });
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Your Team's Admin must open Warden first. Try again once they have.",
+      "This Team wasn't created on Warden. Create your own Team, or ask for an Invitation.",
     );
     expect(screen.queryByText("Loading Products…")).not.toBeInTheDocument();
   });
@@ -323,12 +326,15 @@ describe("ProductsPage", () => {
     expect(screen.queryByText(/isn't answering/)).not.toBeInTheDocument();
   });
 
-  it("on a 409, says the Team's Admin must open Warden first", async () => {
+  it("on a 409, says the Team wasn't created on Warden", async () => {
     renderProducts("member", {
-      products: failsWith(409, "Your Team's Admin must open Warden first"),
+      products: failsWith(
+        409,
+        "This Team wasn't created on Warden: create your own Team, or ask for an Invitation",
+      ),
     });
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Your Team's Admin must open Warden first. Try again once they have.",
+      "This Team wasn't created on Warden. Create your own Team, or ask for an Invitation.",
     );
     expect(screen.queryByText(/isn't answering/)).not.toBeInTheDocument();
   });
@@ -1413,8 +1419,11 @@ describe("ProductsPage's delete confirm", () => {
     ],
     [
       "a 409 shows the server's words",
-      refusesWith(409, "Your Team's Admin must open Warden first"),
-      "Your Team's Admin must open Warden first",
+      refusesWith(
+        409,
+        "This Team wasn't created on Warden: create your own Team, or ask for an Invitation",
+      ),
+      "This Team wasn't created on Warden: create your own Team, or ask for an Invitation",
     ],
     ["a 409 with no words says Warden refused it", refusesWith(409), "Warden refused this change."],
     [
@@ -1440,7 +1449,12 @@ describe("ProductsPage's delete confirm", () => {
     await vi.waitFor(() => expect(remove).toHaveAttribute("aria-disabled", "true"));
     // Focus moved off it while it ran (the person tabbed away, say): the refusal still puts it back on Delete.
     act(() => remove.blur());
-    answer.resolve(refusesWith(409, "Your Team's Admin must open Warden first")());
+    answer.resolve(
+      refusesWith(
+        409,
+        "This Team wasn't created on Warden: create your own Team, or ask for an Invitation",
+      )(),
+    );
 
     expect(await confirm().findByRole("alert")).toBeInTheDocument();
     // The refusal lands after an await, so React moves focus in an effect a task after the alert's commit; findByRole
@@ -1459,7 +1473,12 @@ describe("ProductsPage's delete confirm", () => {
     await vi.waitFor(() => expect(remove).toHaveAttribute("aria-disabled", "true"));
     act(() => remove.blur());
     const refused = focusWhenShown(() => confirm().queryByRole("alert"));
-    answer.resolve(refusesWith(409, "Your Team's Admin must open Warden first")());
+    answer.resolve(
+      refusesWith(
+        409,
+        "This Team wasn't created on Warden: create your own Team, or ask for an Invitation",
+      )(),
+    );
 
     expect((await refused).focused).toBe(remove);
   });
@@ -1488,7 +1507,10 @@ describe("ProductsPage's delete confirm", () => {
     let listed = [CHAT, SEARCH];
     const props = await openConfirm({
       products: () => productsAnswer(listed),
-      deleteProduct: refusesWith(409, "Your Team's Admin must open Warden first"),
+      deleteProduct: refusesWith(
+        409,
+        "This Team wasn't created on Warden: create your own Team, or ask for an Invitation",
+      ),
     });
     await confirmDelete();
     await confirm().findByRole("alert");

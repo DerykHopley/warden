@@ -51,8 +51,8 @@ export type ActionResult<T> =
   /** 404: the Team has no Finding or Proposal with that id. */
   | { kind: "not-found" }
   /**
-   * 409: the Finding's Status doesn't take it, the Proposal was decided already or is stale, or the Team's Admin
-   * hasn't opened Warden; `error` is the server's words for which, null when its body has none.
+   * 409: the Finding's Status doesn't take it, the Proposal was decided already or is stale, or the Organization has
+   * no Team row, as it wasn't created on Warden; `error` is the server's words for which, null when its body has none.
    */
   | { kind: "conflict"; error: string | null }
   | Refused;

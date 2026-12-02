@@ -196,7 +196,7 @@ export function CallRefused({
   return null;
 }
 
-/** What a Team's call shows when the session has no Team (403), the Team's Admin hasn't opened Warden (409), or Warden
+/** What a Team's call shows when the session has no Team (403), the Organization has no Team row (409), or Warden
  * won't create their Team as they aren't on its Team creators list (`/api/me`'s 409, #723); else nothing. */
 export function TeamRefused(props: { result: { kind: string } }) {
   if (props.result.kind === "no-team") {
