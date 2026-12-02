@@ -101,6 +101,11 @@ impl Paths {
         self.state_dir().join("device.json")
     }
 
+    /// The Laptop profile's allowed orgs as `guard-local hook` last read them from Warden, and when (mode 0600).
+    pub fn allowed_orgs_file(&self) -> PathBuf {
+        self.state_dir().join("allowed-orgs.json")
+    }
+
     /// Claude Code's settings file, whose `oauthAccount.organizationUuid` is its login's org (recommendation 9).
     pub fn claude_json(&self) -> PathBuf {
         self.root.join(".claude.json")
@@ -185,6 +190,10 @@ mod tests {
         assert_eq!(
             paths.device_file(),
             Path::new("/r/.local/state/guard-local/device.json")
+        );
+        assert_eq!(
+            paths.allowed_orgs_file(),
+            Path::new("/r/.local/state/guard-local/allowed-orgs.json")
         );
         assert_eq!(
             paths.systemd_unit(),

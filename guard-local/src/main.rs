@@ -5,6 +5,7 @@ use clap::{Parser, Subcommand};
 use guard_local::commands::{self, Failure, VERSION};
 use guard_local::config::{self, Unusable};
 use guard_local::device_client::DeviceClient;
+use guard_local::hook;
 use guard_local::login::{self, Clock, SystemClock};
 use guard_local::origin::Origin;
 use guard_local::paths::Paths;
@@ -38,6 +39,9 @@ enum Command {
         #[arg(long, value_name = "company|personal")]
         kind: Option<String>,
     },
+    /// What Claude Code runs on each event: sends the event on stdin to Warden when its login org is allowed.
+    /// Always exits 0, within 4 seconds, and prints nothing.
+    Hook,
     /// Installs or removes the user service.
     Service {
         #[command(subcommand)]
@@ -59,6 +63,10 @@ enum ServiceAction {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    if let Command::Hook = cli.command {
+        hook();
+        return ExitCode::SUCCESS;
+    }
     let paths = match Paths::from_env() {
         Ok(paths) => paths,
         Err(error) => return fail(&Failure::new(error.to_string())),
@@ -83,6 +91,8 @@ fn main() -> ExitCode {
                 Err(failure) => fail(&failure),
             };
         }
+        // Run above, before the root folder is needed.
+        Command::Hook => Ok(()),
         Command::Login { team, kind } => login(&paths, team.as_deref(), kind.as_deref()),
         Command::Service {
             action: ServiceAction::Install { warden_url },
@@ -130,6 +140,30 @@ fn login(paths: &Paths, team: Option<&str>, kind: Option<&str>) -> Result<(), Fa
         &mut std::io::stdout(),
         &mut std::io::stderr(),
     )
+}
+
+/// `guard-local hook`, with no async runtime (the keyring is blocking). With no root folder there's nothing to send
+/// with, and it still exits 0: it must never get in Claude Code's way.
+fn hook() {
+    let Ok(paths) = Paths::from_env() else {
+        return;
+    };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
+    let setup = hook::Setup {
+        paths,
+        api: std::sync::Arc::new(DeviceClient::waiting_at_most(hook::HOOK_WAIT)),
+        tokens: std::sync::Arc::new(Keyring::new()),
+        org_var: std::env::var_os(ORG_VAR),
+        now,
+    };
+    hook::run(
+        setup,
+        Box::new(std::io::stdin()),
+        hook::HOOK_WAIT,
+        &mut std::io::stderr(),
+    );
 }
 
 fn fail(failure: &Failure) -> ExitCode {

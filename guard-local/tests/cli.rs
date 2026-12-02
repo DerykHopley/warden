@@ -97,6 +97,35 @@ fn run_with_a_config_without_a_warden_url_exits_not_set_up_naming_the_file() {
     assert!(stderr.contains("guard-local service install"), "{stderr}");
 }
 
+/// `guard-local hook` with an event on stdin, on a laptop with no config and no device: exit 0, nothing on stdout
+/// (Claude Code adds a SessionStart hook's stdout to the session), nothing written, the event not echoed.
+#[test]
+fn hook_with_no_config_and_no_device_exits_0_with_empty_stdout() {
+    use std::io::Write;
+    let root = tempfile::tempdir().unwrap();
+    let mut child = guard_local()
+        .arg("hook")
+        .env(ROOT_VAR, root.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("guard-local runs");
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(
+            br#"{"session_id":"s-1","hook_event_name":"SessionStart","secret":"event-text"}"#,
+        )
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout), "");
+    assert!(!text(&out.stderr).contains("event-text"));
+    assert!(is_empty(root.path()));
+}
+
 /// launchd's KeepAlive restarts only a non-zero exit, and has no exit status that stops it, so under launchd a
 /// missing config exits 0 and the agent isn't started again every 10 seconds.
 #[test]
