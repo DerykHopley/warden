@@ -1021,8 +1021,8 @@ replace the preview.
    repository variable `WARDEN_GITHUB_WRITE_APP_CLIENT_ID` is set, it also gets the write app's, which switch Fix PRs
    on: `GITHUB_WRITE_APP_CLIENT_ID` from it, and the secrets `GITHUB_WRITE_APP_CLIENT_SECRET` and
    `GITHUB_WRITE_APP_PRIVATE_KEY`, pinned (previews share the live write app). Unset or empty, it gets none of the
-   three and runs with Fix PRs off. The Scan Job (step 5) never gets the write app's. It gets the repository
-   variables `WARDEN_TEAM_CREATION_LIMIT` and `WARDEN_DISCORD_SERVER_ID` as given, each only when set, the same two a
+   three and runs with Fix PRs off. The Scan Job (step 5) never gets the write app's. The revision gets the
+   repository variables `WARDEN_TEAM_CREATION_LIMIT` and `WARDEN_DISCORD_SERVER_ID` as given, each only when set, the same two a
    release reads; unset or empty, it gets none, and only the Team creators list may create a Team on the preview
    ("Creating a Team"). No job gets either.
 7. **Health gate:** call `/api/health` on the tag's URL for up to about 90 seconds (a cold start) until it answers
