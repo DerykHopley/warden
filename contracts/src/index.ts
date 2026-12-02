@@ -111,11 +111,11 @@ export const InvitationsBody = z.object({ invitations: z.array(PendingInvitation
 export type InvitationsBody = z.infer<typeof InvitationsBody>;
 
 /**
- * What a members route's 409 is about, so the dashboard tells its causes apart without matching words: the Team's
- * Admin hasn't opened Warden yet, the change would leave no Admin, the address is already invited, the address is
- * already in the Team's Clerk Organization (#634), the person already linked another laptop user name, the
- * pseudonym is linked to someone else in the Team, or a Clerk Admin not on the Team creators list asked to open a
- * Team that has no row yet (#723).
+ * What a members route's 409 is about, so the dashboard tells its causes apart without matching words: the
+ * Organization has no Team row, as it wasn't created on Warden (`team_not_opened`, #859), the change would leave no
+ * Admin, the address is already invited, the address is already in the Team's Clerk Organization (#634), the person
+ * already linked another laptop user name, the pseudonym is linked to someone else in the Team, or a Clerk Admin not
+ * on the Team creators list asked to open a Team that has no row yet (#723).
  */
 export const ConflictCode = z.enum([
   "team_not_opened",

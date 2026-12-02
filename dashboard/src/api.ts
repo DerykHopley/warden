@@ -97,9 +97,12 @@ export async function askAboutTeam<T extends { kind: string }>(
   }
 }
 
-/** A 409 from any route: the person's Team has no Warden Team yet, and only its Clerk Admin's first visit creates it. */
+/**
+ * A 409 from any route: the person's Organization has no Team row, as it wasn't created on Warden (#859). Only
+ * `POST /api/teams` creates a Team, so waiting changes nothing and the line never says to try again.
+ */
 export const TEAM_NOT_OPENED =
-  "Your Team's Admin must open Warden first. Try again once they have.";
+  "This Team wasn't created on Warden. Create your own Team, or ask for an Invitation.";
 
 /** `/api/me`'s 409 `not_a_team_creator`: the person's Team has no Warden Team, and they may not create one (#723). */
 export const INVITE_ONLY = "Warden is invite-only. Ask your Admin for an invitation.";

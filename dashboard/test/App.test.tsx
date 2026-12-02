@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App.tsx";
 import { goTo } from "../src/navigate.ts";
-import { callsTo, fetchMock, json, meIn, serve } from "./fake-api.ts";
+import { TEAM_NOT_CREATED, callsTo, fetchMock, json, meIn, serve } from "./fake-api.ts";
 import { clerk, resetClerk } from "./fake-clerk.tsx";
 
 vi.mock("@clerk/react", () => import("./fake-clerk.tsx"));
@@ -311,16 +311,17 @@ describe("App", () => {
     expect(screen.queryByText("Warden's server isn't answering")).not.toBeInTheDocument();
   });
 
-  it("on a 409, says the Team's Admin must open Warden first, and keeps the person signed in", async () => {
+  it("on a 409 team_not_opened, says the Team wasn't created on Warden, and keeps the person signed in", async () => {
     signIn();
-    serve({ me: () => json(409, { error: "Your Team's Admin must open Warden first" }) });
+    serve({ me: () => json(409, TEAM_NOT_CREATED) });
     render(<App />);
 
     expect(
       await screen.findByText(
-        "Your Team's Admin must open Warden first. Try again once they have.",
+        "This Team wasn't created on Warden. Create your own Team, or ask for an Invitation.",
       ),
     ).toBeInTheDocument();
+    expect(screen.queryByText(/Try again/)).not.toBeInTheDocument();
     expect(clerk.auth.signOut).not.toHaveBeenCalled();
     expect(screen.queryByText("Warden's server isn't answering")).not.toBeInTheDocument();
   });
@@ -341,17 +342,17 @@ describe("App", () => {
       it.each([
         [
           "/setup/github/callback",
-          "Your Team's Admin must open Warden first, so nothing was linked. Connect again from Setup once they have.",
+          "This Team wasn't created on Warden, so nothing was linked. Create your own Team, or ask for an Invitation.",
         ],
         [
           "/setup/github/write/callback",
-          "Your Team's Admin must open Warden first, so nothing was granted. Grant write access again from Setup once they have.",
+          "This Team wasn't created on Warden, so nothing was granted. Create your own Team, or ask for an Invitation.",
         ],
       ])(
         "at %s, says the callback's line with Back to Setup, and no Try again",
         async (path, line) => {
           signIn();
-          serve({ me: () => json(409, { error: "Your Team's Admin must open Warden first" }) });
+          serve({ me: () => json(409, TEAM_NOT_CREATED) });
           openCallback(path);
 
           expect((await screen.findByRole("alert")).textContent).toBe(line);
@@ -445,7 +446,9 @@ describe("App", () => {
       await screen.findByText("Warden is invite-only. Ask your Admin for an invitation."),
     ).toBeInTheDocument();
     expect(
-      screen.queryByText("Your Team's Admin must open Warden first. Try again once they have."),
+      screen.queryByText(
+        "This Team wasn't created on Warden. Create your own Team, or ask for an Invitation.",
+      ),
     ).not.toBeInTheDocument();
     expect(clerk.auth.signOut).not.toHaveBeenCalled();
   });

@@ -11,6 +11,12 @@ export const json = (status: number, body: unknown, headers: Record<string, stri
 /** A 204: no body, as a delete answers. */
 export const noContent = () => new Response(null, { status: 204 });
 
+/** The server's 409 body for an Organization with no Team row, as it wasn't created on Warden (#859), word for word. */
+export const TEAM_NOT_CREATED = {
+  error: "This Team wasn't created on Warden: create your own Team, or ask for an Invitation",
+  code: "team_not_opened",
+};
+
 type Answer = Response | Promise<Response>;
 
 export type Routes = {

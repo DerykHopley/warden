@@ -3,7 +3,15 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App.tsx";
-import { callsTo, deferred, fetchMock, json, noContent, serve } from "./fake-api.ts";
+import {
+  TEAM_NOT_CREATED,
+  callsTo,
+  deferred,
+  fetchMock,
+  json,
+  noContent,
+  serve,
+} from "./fake-api.ts";
 import { clerk, resetClerk } from "./fake-clerk.tsx";
 
 vi.mock("@clerk/react", () => import("./fake-clerk.tsx"));
@@ -214,8 +222,8 @@ describe("the landing page by Role", () => {
     [
       "a 409",
       "org_a",
-      () => json(409, { error: "Your Team's Admin must open Warden first" }),
-      "Your Team's Admin must open Warden first. Try again once they have.",
+      () => json(409, TEAM_NOT_CREATED),
+      "This Team wasn't created on Warden. Create your own Team, or ask for an Invitation.",
     ],
     [
       "a refused /api/me",
@@ -237,6 +245,21 @@ describe("the landing page by Role", () => {
       expect(history.length).toBe(entries);
     },
   );
+
+  // The line's "Create your own Team" is the New Team link beside the switcher (#878, #898).
+  it("on a 409 team_not_opened, says the Team wasn't created on Warden beside the New Team link", async () => {
+    clerk.auth.orgId = "org_clerk_only";
+    serve({ me: () => json(409, TEAM_NOT_CREATED) });
+    render(<App />);
+
+    expect(
+      await screen.findByText(
+        "This Team wasn't created on Warden. Create your own Team, or ask for an Invitation.",
+      ),
+    ).toBeInTheDocument();
+    expect(header().getByRole("link", { name: "New Team" })).toHaveAttribute("href", "/teams/new");
+    expect(screen.queryByText(/Try again/)).not.toBeInTheDocument();
+  });
 
   it("keeps a page the address names: /people stays People", async () => {
     window.history.replaceState(null, "", "/people");
