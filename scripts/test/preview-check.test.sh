@@ -178,7 +178,7 @@ configured=true" "$outputs"
 creators_rule="WARDEN_TEAM_CREATORS must be Clerk user ids"
 for value in user_a, user_a,,user_b owner@example.com org_2abc "   "; do
   bad_release "the Team creators '$value'" "$creators_rule" WARDEN_TEAM_CREATORS="$value"
-  if [[ -n ${value// /} ]]; then
+  if [[ -n ${value//[[:blank:]]/} ]]; then
     [[ $out != *"$value"* ]] || fail "the Team creators '$value': the output holds the list"
     pass "the Team creators '$value': the output doesn't hold the list"
   fi
