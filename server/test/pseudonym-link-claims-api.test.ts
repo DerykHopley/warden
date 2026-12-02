@@ -505,15 +505,18 @@ const membersOf = () =>
 
 describe("the leave step and a typed link at once (#851)", () => {
   it("drops two leavers while the second types the first's name on Me, never a deadlock: the typed link answers 201 or 409 pseudonym_taken, the members list 200", async () => {
-    // Clerk no longer lists Alice or Carol, so the Admin's members list drops them both: Alice first, as she sorts
-    // first, and her link with her.
+    // Clerk no longer lists Alice or Carol, so the Admin's members list drops them both, Alice first as she sorts first.
+    // Carol plays the ticket's Bob: this file's Team has no Bob.
     const { app } = claimsApp(inClerk(IN_CLERK.filter((id) => id !== ALICE && id !== CAROL)));
     const t = await team();
     const held = laptop("alice");
     await typeLink(app, ALICE, t, held);
 
-    // Carol's row held `for share` by another session: the leave step deletes Alice, then queues on Carol's row; Carol's
-    // typed link takes her row alongside the gate, then reaches Alice's link.
+    // Carol's row held `for share` by another session, and the leave step queued on it. Without #851's lock, the step
+    // deletes Alice, her link with her, then queues on Carol's row; Carol's typed link takes her row alongside the gate,
+    // then its insert queues on Alice's deleted link, so `queued(2)` sees both, and ending the gate deadlocks them. With
+    // the lock, the step queues on Carol's row before any delete; the typed link finds Alice's link and answers, so
+    // `queued(2, typed)` returns because the typed link settled.
     const gate = await heldOpen(t, "select 1 from team_members where user_id = $1 for share", [
       CAROL,
     ]);
