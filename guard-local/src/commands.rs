@@ -120,7 +120,7 @@ pub fn install(
         config.warden_url
     );
     // Only installing SafeAgents needs uv: with an install at the pin, SafeAgents runs without one.
-    if config.uv.is_none() && !safeagents::installed_at_pin(&safeagents::Layout::new(paths)) {
+    if config.uv.is_none() && !safeagents::complete_at_pin(&safeagents::Layout::new(paths)) {
         let _ = writeln!(out, "{}", safeagents::NO_UV_LINE);
     }
     Ok(())
@@ -1438,7 +1438,7 @@ mod tests {
         .unwrap();
     }
 
-    fn recorded_uv(sandbox: &Sandbox) -> Option<PathBuf> {
+    fn saved_uv(sandbox: &Sandbox) -> Option<PathBuf> {
         config::load(&sandbox.paths).unwrap().unwrap().uv
     }
 
@@ -1453,7 +1453,7 @@ mod tests {
         let (result, out) =
             install_finding(&sandbox, &FakeManager::new(), Some(OsStr::new(EMPTY_PATH)));
         assert_eq!(result, Ok(()));
-        assert_eq!(recorded_uv(&sandbox), Some(kept));
+        assert_eq!(saved_uv(&sandbox), Some(kept));
         assert!(!out.contains(NO_UV_LINE), "{out}");
     }
 
@@ -1464,7 +1464,7 @@ mod tests {
         let (result, out) =
             install_finding(&sandbox, &FakeManager::new(), Some(OsStr::new(EMPTY_PATH)));
         assert_eq!(result, Ok(()));
-        assert_eq!(recorded_uv(&sandbox), None);
+        assert_eq!(saved_uv(&sandbox), None);
         assert!(out.contains(NO_UV_LINE), "{out}");
     }
 
@@ -1477,7 +1477,7 @@ mod tests {
         std::fs::copy(sandbox.paths.root().join("tools/uv"), other.join("uv")).unwrap();
         let (result, _) = install_finding(&sandbox, &FakeManager::new(), Some(other.as_os_str()));
         assert_eq!(result, Ok(()));
-        assert_eq!(recorded_uv(&sandbox), Some(other.join("uv")));
+        assert_eq!(saved_uv(&sandbox), Some(other.join("uv")));
     }
 
     #[test]
@@ -1488,7 +1488,7 @@ mod tests {
         let (result, out) =
             install_finding(&sandbox, &FakeManager::new(), Some(OsStr::new(EMPTY_PATH)));
         assert_eq!(result, Ok(()));
-        assert_eq!(recorded_uv(&sandbox), None);
+        assert_eq!(saved_uv(&sandbox), None);
         assert!(!out.contains(NO_UV_LINE), "{out}");
     }
 

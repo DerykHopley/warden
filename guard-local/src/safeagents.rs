@@ -270,8 +270,14 @@ pub enum Halt {
     Failed(String),
 }
 
-/// Whether an install at `SAFEAGENTS_PIN` finished and was checked, so SafeAgents can run without `uv`.
-pub fn installed_at_pin(layout: &Layout) -> bool {
+/// The reason when `uv` is missing, as `status`, the supervisor and the install step say it.
+fn uv_not_found() -> String {
+    format!("uv not found: {UV_HINT}")
+}
+
+/// Whether an install at `SAFEAGENTS_PIN` finished and was checked (its complete mark), so SafeAgents can run without
+/// `uv`. Unlike `ensure_installed`, it doesn't also read the installed files' pin: a mismatch there fails at install.
+pub fn complete_at_pin(layout: &Layout) -> bool {
     complete_pin(layout).as_deref() == Some(SAFEAGENTS_PIN)
 }
 
@@ -289,7 +295,7 @@ pub fn ensure_installed(
         return Ok(false);
     }
     let Some(uv) = uv else {
-        return Err(Halt::Failed(format!("uv not found: {UV_HINT}")));
+        return Err(Halt::Failed(uv_not_found()));
     };
     let failed = |what: &str, error: io::Error| Halt::Failed(format!("couldn't {what}: {error}"));
     make_dir(layout).map_err(|error| failed(&format!("make {}", layout.dir.display()), error))?;
@@ -332,11 +338,11 @@ pub fn ensure_installed(
 /// The sha256 of the installed SafeAgents' manifest; `None` unless an install at `SAFEAGENTS_PIN` is complete, both
 /// before and after hashing it, so a hash taken while uv writes the files is never sent.
 pub fn installed_hash(layout: &Layout) -> Option<io::Result<String>> {
-    if !installed_at_pin(layout) {
+    if !complete_at_pin(layout) {
         return None;
     }
     let hash = manifest_hash(&layout.site_packages()?);
-    installed_at_pin(layout).then_some(hash)
+    complete_at_pin(layout).then_some(hash)
 }
 
 /// The manifest Warden's hash is taken of (research row 10): a `<path>  <sha256>` line for every file of the
@@ -449,7 +455,7 @@ pub fn status_line(paths: &Paths, config: Option<&Config>, service_running: bool
     let installed = complete_pin(&layout).is_some();
     match health {
         Some(Health::Running) => format!("running on {} (flag)", listen_address()),
-        _ if !has_uv && !installed => format!("uv not found: {UV_HINT}"),
+        _ if !has_uv && !installed => uv_not_found(),
         _ if !service_running => "not running: the service isn't running".to_owned(),
         Some(Health::NotRunning { reason }) => format!("not running: {reason}"),
         Some(Health::Starting) | None => "starting".to_owned(),
@@ -552,14 +558,14 @@ pub struct Supervisor {
 }
 
 impl Supervisor {
-    /// Starts the supervisor. With no `uv` it runs a complete install at the pin; with no `uv` and none there, it says
+    /// Starts the supervisor. With no `uv` it runs SafeAgents from a complete install at the pin; with no `uv` and none there, it says
     /// so in the log and in the health file, and starts nothing.
     pub fn start(paths: &Paths, uv: Option<PathBuf>, upstream: String) -> io::Result<Supervisor> {
         let layout = Layout::new(paths);
         let (sender, stop) = Stop::channel();
-        if uv.is_none() && !installed_at_pin(&layout) {
-            eprintln!("guard-local: SafeAgents won't run: uv not found: {UV_HINT}");
-            let reason = format!("uv not found: {UV_HINT}");
+        if uv.is_none() && !complete_at_pin(&layout) {
+            let reason = uv_not_found();
+            eprintln!("guard-local: SafeAgents won't run: {reason}");
             log_health(&layout, &Health::NotRunning { reason });
             return Ok(Supervisor {
                 stop: sender,
