@@ -27,9 +27,9 @@ impl Reply {
     }
 }
 
-/// Why a POST brought back no `Reply`. Each holds a sentence naming the URL.
+/// Why a request (a GET or a POST) brought back no `Reply`. Each but `BadToken` holds a sentence naming the URL.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum PostError {
+pub enum RequestError {
     /// No answer came: a refused connection, a timeout, or no HTTP client to send with.
     NoAnswer(String),
     /// Warden answered with this status, but the body was cut off: what it said can't be known.
@@ -37,14 +37,19 @@ pub enum PostError {
     /// Warden answered with a redirect, which Guard Local doesn't follow: the Device token goes only to the
     /// configured Warden URL.
     Redirects(String),
+    /// The Device token in the keyring can't go in an `Authorization` header, so nothing was sent.
+    BadToken,
 }
 
-impl fmt::Display for PostError {
+impl fmt::Display for RequestError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            PostError::NoAnswer(said) | PostError::CutOff(_, said) | PostError::Redirects(said) => {
-                f.write_str(said)
-            }
+            RequestError::NoAnswer(said)
+            | RequestError::CutOff(_, said)
+            | RequestError::Redirects(said) => f.write_str(said),
+            RequestError::BadToken => f.write_str(
+                "the Device token in the keyring isn't one Guard Local can send; run `guard-local login` again",
+            ),
         }
     }
 }
@@ -60,7 +65,7 @@ impl DeviceClient {
         DeviceClient::default()
     }
 
-    fn http(&self) -> Result<&reqwest::blocking::Client, PostError> {
+    fn http(&self) -> Result<&reqwest::blocking::Client, RequestError> {
         self.http
             .get_or_init(|| {
                 reqwest::blocking::Client::builder()
@@ -73,7 +78,7 @@ impl DeviceClient {
                     .map_err(|error| with_causes("couldn't make an HTTP client", &error))
             })
             .as_ref()
-            .map_err(|said| PostError::NoAnswer(said.clone()))
+            .map_err(|said| RequestError::NoAnswer(said.clone()))
     }
 
     /// POSTs `body` as JSON to `<warden><path>`, following no redirect.
@@ -82,9 +87,9 @@ impl DeviceClient {
         warden: &Origin,
         path: &str,
         body: &impl Serialize,
-    ) -> Result<Reply, PostError> {
+    ) -> Result<Reply, RequestError> {
         let json =
-            serde_json::to_vec(body).map_err(|error| PostError::NoAnswer(error.to_string()))?;
+            serde_json::to_vec(body).map_err(|error| RequestError::NoAnswer(error.to_string()))?;
         self.send(warden, path, None, Method::Post(Some(json)))
     }
 
@@ -96,7 +101,7 @@ impl DeviceClient {
         path: &str,
         token: Option<&str>,
         method: Method,
-    ) -> Result<Reply, PostError> {
+    ) -> Result<Reply, RequestError> {
         let url = format!("{warden}{path}");
         let http = self.http()?;
         let mut request = match method {
@@ -109,18 +114,12 @@ impl DeviceClient {
         };
         if let Some(token) = token {
             let mut bearer = reqwest::header::HeaderValue::try_from(format!("Bearer {token}"))
-                .map_err(|_| {
-                    PostError::NoAnswer(
-                        "the Device token in the keyring isn't one Guard Local can send; run \
-                         `guard-local login` again"
-                            .to_owned(),
-                    )
-                })?;
+                .map_err(|_| RequestError::BadToken)?;
             bearer.set_sensitive(true);
             request = request.header(reqwest::header::AUTHORIZATION, bearer);
         }
         let response = request.send().map_err(|error| {
-            PostError::NoAnswer(with_causes(&format!("no answer from {url}"), &error))
+            RequestError::NoAnswer(with_causes(&format!("no answer from {url}"), &error))
         })?;
         let status = response.status();
         if status.is_redirection() {
@@ -129,7 +128,7 @@ impl DeviceClient {
                 .get(reqwest::header::LOCATION)
                 .and_then(|value| value.to_str().ok())
                 .map_or_else(String::new, |location| format!(" to {location}"));
-            return Err(PostError::Redirects(format!(
+            return Err(RequestError::Redirects(format!(
                 "the Warden URL redirects: {url} answered {status}{to}. Guard Local follows no redirect; run \
                  `guard-local service install --warden-url <url>` with the address it ends at."
             )));
@@ -142,7 +141,7 @@ impl DeviceClient {
         let body = response
             .bytes()
             .map_err(|error| {
-                PostError::CutOff(
+                RequestError::CutOff(
                     status.as_u16(),
                     with_causes(
                         &format!("{url} answered {status}, but the answer was cut off"),
@@ -169,7 +168,7 @@ enum Method {
 /// tested behind a fake Warden. The token goes only to `warden`, as `Authorization: Bearer`, and is never logged.
 pub trait DeviceApi {
     /// GETs `<warden><path>`.
-    fn get(&self, warden: &Origin, path: &str, token: &str) -> Result<Reply, PostError>;
+    fn get(&self, warden: &Origin, path: &str, token: &str) -> Result<Reply, RequestError>;
     /// POSTs `json` (or an empty body) to `<warden><path>`.
     fn post_with_token(
         &self,
@@ -177,11 +176,11 @@ pub trait DeviceApi {
         path: &str,
         token: &str,
         json: Option<&[u8]>,
-    ) -> Result<Reply, PostError>;
+    ) -> Result<Reply, RequestError>;
 }
 
 impl DeviceApi for DeviceClient {
-    fn get(&self, warden: &Origin, path: &str, token: &str) -> Result<Reply, PostError> {
+    fn get(&self, warden: &Origin, path: &str, token: &str) -> Result<Reply, RequestError> {
         self.send(warden, path, Some(token), Method::Get)
     }
 
@@ -191,7 +190,7 @@ impl DeviceApi for DeviceClient {
         path: &str,
         token: &str,
         json: Option<&[u8]>,
-    ) -> Result<Reply, PostError> {
+    ) -> Result<Reply, RequestError> {
         let method = Method::Post(json.map(<[u8]>::to_vec));
         self.send(warden, path, Some(token), method)
     }
@@ -211,138 +210,83 @@ fn with_causes(what: &str, error: &reqwest::Error) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::io::{BufRead, BufReader, Read, Write};
-    use std::net::TcpListener;
-    use std::sync::mpsc;
-
     use super::*;
-    use crate::origin::parse_origin;
+    use crate::test_support::warden_stub::{Step, Stub, answer};
 
-    /// What one request carried: its request line, its headers (names lower case) and its body.
-    struct Sent {
-        line: String,
-        headers: Vec<(String, String)>,
-        body: Vec<u8>,
+    fn no_content() -> Step {
+        answer(204, String::new())
     }
-
-    /// A Warden on a spare port that answers one request with `response` and sends back what it was sent.
-    fn one_answer(response: &'static str) -> (Origin, mpsc::Receiver<Sent>) {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = parse_origin(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
-        let (tx, rx) = mpsc::channel();
-        std::thread::spawn(move || {
-            let (stream, _) = listener.accept().unwrap();
-            let mut reader = BufReader::new(stream.try_clone().unwrap());
-            let mut line = String::new();
-            reader.read_line(&mut line).unwrap();
-            let mut headers = Vec::new();
-            let mut length = 0;
-            loop {
-                let mut header = String::new();
-                if reader.read_line(&mut header).unwrap() == 0 || header == "\r\n" {
-                    break;
-                }
-                let (name, value) = header.split_once(':').unwrap();
-                let (name, value) = (name.to_ascii_lowercase(), value.trim().to_owned());
-                if name == "content-length" {
-                    length = value.parse().unwrap();
-                }
-                headers.push((name, value));
-            }
-            let mut body = vec![0; length];
-            reader.read_exact(&mut body).unwrap();
-            let mut stream = stream;
-            stream.write_all(response.as_bytes()).unwrap();
-            let line = line.trim_end().to_owned();
-            tx.send(Sent {
-                line,
-                headers,
-                body,
-            })
-            .unwrap();
-        });
-        (url, rx)
-    }
-
-    fn header<'a>(sent: &'a Sent, name: &str) -> Option<&'a str> {
-        sent.headers
-            .iter()
-            .find(|(found, _)| found == name)
-            .map(|(_, value)| value.as_str())
-    }
-
-    const NO_CONTENT: &str = "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n";
 
     #[test]
     fn get_sends_the_token_as_a_bearer_to_the_warden_path() {
-        let (warden, sent) =
-            one_answer("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}");
+        let stub = Stub::start(vec![answer(200, "{}".to_owned())]);
         let reply = DeviceClient::new()
-            .get(&warden, "/api/v1/device", "wdt_secret")
+            .get(&stub.url, "/api/v1/device", "wdt_secret")
             .unwrap();
         assert_eq!(
             (reply.status, reply.body.as_slice()),
             (200, b"{}".as_slice())
         );
-        let sent = sent.recv().unwrap();
-        assert_eq!(sent.line, "GET /api/v1/device HTTP/1.1");
-        assert_eq!(header(&sent, "authorization"), Some("Bearer wdt_secret"));
+        let sent = &stub.asked()[0];
+        assert_eq!(sent.line, "GET /api/v1/device");
+        assert_eq!(sent.header("authorization"), Some("Bearer wdt_secret"));
     }
 
     #[test]
     fn post_with_token_sends_the_token_and_the_json_body() {
-        let (warden, sent) = one_answer(NO_CONTENT);
+        let stub = Stub::start(vec![no_content()]);
         let reply = DeviceClient::new()
             .post_with_token(
-                &warden,
+                &stub.url,
                 "/api/v1/device/reports",
                 "wdt_secret",
                 Some(br#"{"a":1}"#),
             )
             .unwrap();
         assert_eq!(reply.status, 204);
-        let sent = sent.recv().unwrap();
-        assert_eq!(sent.line, "POST /api/v1/device/reports HTTP/1.1");
-        assert_eq!(header(&sent, "authorization"), Some("Bearer wdt_secret"));
-        assert_eq!(header(&sent, "content-type"), Some("application/json"));
+        let sent = &stub.asked()[0];
+        assert_eq!(sent.line, "POST /api/v1/device/reports");
+        assert_eq!(sent.header("authorization"), Some("Bearer wdt_secret"));
+        assert_eq!(sent.header("content-type"), Some("application/json"));
         assert_eq!(sent.body, br#"{"a":1}"#);
     }
 
     #[test]
     fn post_with_token_and_no_body_sends_an_empty_one() {
-        let (warden, sent) = one_answer(NO_CONTENT);
+        let stub = Stub::start(vec![no_content()]);
         let reply = DeviceClient::new()
-            .post_with_token(&warden, "/api/v1/device/heartbeat", "wdt_secret", None)
+            .post_with_token(&stub.url, "/api/v1/device/heartbeat", "wdt_secret", None)
             .unwrap();
         assert_eq!(reply.status, 204);
-        let sent = sent.recv().unwrap();
-        assert_eq!(sent.line, "POST /api/v1/device/heartbeat HTTP/1.1");
-        assert_eq!(header(&sent, "authorization"), Some("Bearer wdt_secret"));
+        let sent = &stub.asked()[0];
+        assert_eq!(sent.line, "POST /api/v1/device/heartbeat");
+        assert_eq!(sent.header("authorization"), Some("Bearer wdt_secret"));
         assert!(sent.body.is_empty());
     }
 
     #[test]
     fn an_authenticated_request_follows_no_redirect_and_never_names_the_token() {
-        let (warden, _sent) = one_answer(
-            "HTTP/1.1 307 Temporary Redirect\r\nLocation: http://127.0.0.1:9/elsewhere\r\n\
-             Content-Length: 0\r\nConnection: close\r\n\r\n",
-        );
+        let stub = Stub::start(vec![Step::Answer(
+            307,
+            vec![("Location", "http://127.0.0.1:9/elsewhere".to_owned())],
+            String::new(),
+        )]);
         let error = DeviceClient::new()
-            .get(&warden, "/api/v1/device", "wdt_secret")
+            .get(&stub.url, "/api/v1/device", "wdt_secret")
             .unwrap_err();
-        assert!(matches!(error, PostError::Redirects(_)), "{error:?}");
+        assert!(matches!(error, RequestError::Redirects(_)), "{error:?}");
         assert!(!error.to_string().contains("wdt_secret"), "{error}");
     }
 
     #[test]
-    fn a_retry_after_comes_back_with_the_reply() {
-        let (warden, _sent) = one_answer(
-            "HTTP/1.1 429 Too Many Requests\r\nRetry-After: 900\r\nContent-Length: 0\r\n\
-             Connection: close\r\n\r\n",
-        );
-        let reply = DeviceClient::new()
-            .post_with_token(&warden, "/api/v1/device/heartbeat", "wdt_secret", None)
-            .unwrap();
-        assert_eq!((reply.status, reply.retry_after), (429, Some(900)));
+    fn a_token_that_cannot_go_in_a_header_sends_nothing_and_never_names_it() {
+        let stub = Stub::start(vec![no_content()]);
+        let error = DeviceClient::new()
+            .get(&stub.url, "/api/v1/device", "wdt_secret\nX-Other: 1")
+            .unwrap_err();
+        assert_eq!(error, RequestError::BadToken);
+        assert!(!error.to_string().contains("wdt_secret"), "{error}");
+        assert!(error.to_string().contains("guard-local login"), "{error}");
+        assert!(stub.asked().is_empty(), "{:?}", stub.asked());
     }
 }

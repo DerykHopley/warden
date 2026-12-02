@@ -187,51 +187,16 @@ pub fn sha256_file(path: &Path) -> io::Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::laptop::{ABC_SHA256, ORG_A, ORG_B, TempLaptop as Laptop};
 
-    const ORG_A: &str = "0f1e2d3c-4b5a-4968-8776-655443322110";
-    const ORG_B: &str = "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d";
-    /// The SHA-256 of "abc" (FIPS 180-2's example).
-    const ABC_SHA256: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
-
-    struct Laptop {
-        root: tempfile::TempDir,
-        paths: Paths,
-    }
-
-    impl Laptop {
-        fn new() -> Laptop {
-            let root = tempfile::tempdir().unwrap();
-            let paths = Paths::at(root.path().join("home")).unwrap();
-            std::fs::create_dir_all(paths.root()).unwrap();
-            std::fs::write(root.path().join("guard-local"), "abc").unwrap();
-            Laptop { root, paths }
-        }
-
-        fn signed_in_to(org: &str) -> Laptop {
-            let laptop = Laptop::new();
-            laptop.claude_json(&format!(
-                r#"{{"oauthAccount":{{"emailAddress":"ada@example.com","organizationUuid":"{org}"}},"numStartups":3}}"#
-            ));
-            laptop
-        }
-
-        fn claude_json(&self, text: &str) {
-            std::fs::write(self.paths.claude_json(), text).unwrap();
-        }
-
-        fn binary(&self) -> std::path::PathBuf {
-            self.root.path().join("guard-local")
-        }
-
-        fn build(&self, kind: Kind, org_var: Option<&str>) -> Built {
-            build_report(&Inputs {
-                paths: &self.paths,
-                org_var: org_var.map(OsString::from),
-                binary: &self.binary(),
-                kind,
-            })
-            .unwrap()
-        }
+    fn build(laptop: &Laptop, kind: Kind, org_var: Option<&str>) -> Built {
+        build_report(&Inputs {
+            paths: &laptop.paths,
+            org_var: org_var.map(OsString::from),
+            binary: &laptop.binary(),
+            kind,
+        })
+        .unwrap()
     }
 
     fn agents(built: &Built) -> Vec<(String, Option<String>)> {
@@ -259,7 +224,7 @@ mod tests {
     #[test]
     fn a_company_device_lists_claude_code_with_its_org_its_version_and_hash() {
         let laptop = Laptop::signed_in_to(ORG_B);
-        let built = laptop.build(Kind::Company, None);
+        let built = build(&laptop, Kind::Company, None);
         assert_eq!(agents(&built), claude_code(Some(ORG_B)));
         assert_eq!(*built.report.guard_local.sha256, ABC_SHA256);
         assert_eq!(*built.report.guard_local.version, env!("CARGO_PKG_VERSION"));
@@ -274,7 +239,8 @@ mod tests {
     fn a_personal_device_lists_claude_code_signed_in_to_an_allowed_org() {
         let laptop = Laptop::signed_in_to(ORG_A);
         let allowed = allowed_a();
-        let built = laptop.build(
+        let built = build(
+            &laptop,
             Kind::Personal {
                 allowed_orgs: &allowed,
             },
@@ -287,7 +253,8 @@ mod tests {
     fn a_personal_device_leaves_out_another_org_and_never_sends_it() {
         let laptop = Laptop::signed_in_to(ORG_B);
         let allowed = allowed_a();
-        let built = laptop.build(
+        let built = build(
+            &laptop,
             Kind::Personal {
                 allowed_orgs: &allowed,
             },
@@ -303,14 +270,15 @@ mod tests {
         let laptop = Laptop::new();
         laptop.claude_json(r#"{"numStartups":3}"#);
         let allowed = allowed_a();
-        let personal = laptop.build(
+        let personal = build(
+            &laptop,
             Kind::Personal {
                 allowed_orgs: &allowed,
             },
             None,
         );
         assert_eq!(agents(&personal), []);
-        let company = laptop.build(Kind::Company, None);
+        let company = build(&laptop, Kind::Company, None);
         assert_eq!(agents(&company), claude_code(None));
         assert!(company.notes.is_empty(), "{:?}", company.notes);
     }
@@ -319,7 +287,8 @@ mod tests {
     fn an_upper_case_org_counts_as_allowed_and_is_sent_lower_case() {
         let laptop = Laptop::signed_in_to(&ORG_A.to_uppercase());
         let allowed = allowed_a();
-        let built = laptop.build(
+        let built = build(
+            &laptop,
             Kind::Personal {
                 allowed_orgs: &allowed,
             },
@@ -328,7 +297,8 @@ mod tests {
         assert_eq!(agents(&built), claude_code(Some(ORG_A)));
         let upper_allowed = vec![ORG_A.to_uppercase()];
         let laptop = Laptop::signed_in_to(ORG_A);
-        let built = laptop.build(
+        let built = build(
+            &laptop,
             Kind::Personal {
                 allowed_orgs: &upper_allowed,
             },
@@ -340,21 +310,21 @@ mod tests {
     #[test]
     fn the_variable_wins_over_claude_json() {
         let laptop = Laptop::signed_in_to(ORG_B);
-        let built = laptop.build(Kind::Company, Some(ORG_A));
+        let built = build(&laptop, Kind::Company, Some(ORG_A));
         assert_eq!(agents(&built), claude_code(Some(ORG_A)));
     }
 
     #[test]
     fn an_empty_variable_falls_back_to_claude_json() {
         let laptop = Laptop::signed_in_to(ORG_B);
-        let built = laptop.build(Kind::Company, Some(""));
+        let built = build(&laptop, Kind::Company, Some(""));
         assert_eq!(agents(&built), claude_code(Some(ORG_B)));
     }
 
     #[test]
     fn a_variable_that_is_not_a_uuid_counts_as_signed_out_with_a_note_naming_it() {
         let laptop = Laptop::signed_in_to(ORG_B);
-        let built = laptop.build(Kind::Company, Some("secret-not-a-uuid"));
+        let built = build(&laptop, Kind::Company, Some("secret-not-a-uuid"));
         assert_eq!(agents(&built), claude_code(None));
         assert_eq!(built.notes.len(), 1, "{:?}", built.notes);
         assert!(built.notes[0].contains(ORG_VAR), "{:?}", built.notes);
@@ -367,7 +337,7 @@ mod tests {
         laptop.claude_json(
             r#"{"userID":"abc","organizationUuid":"0f1e2d3c-4b5a-4968-8776-655443322110"}"#,
         );
-        let built = laptop.build(Kind::Company, None);
+        let built = build(&laptop, Kind::Company, None);
         assert_eq!(agents(&built), claude_code(None));
     }
 
@@ -375,7 +345,7 @@ mod tests {
     fn claude_json_that_is_not_json_gives_null_and_a_note_naming_the_file_not_its_contents() {
         let laptop = Laptop::new();
         laptop.claude_json("secret-token-text {");
-        let built = laptop.build(Kind::Company, None);
+        let built = build(&laptop, Kind::Company, None);
         assert_eq!(agents(&built), claude_code(None));
         assert_eq!(built.notes.len(), 1, "{:?}", built.notes);
         let note = &built.notes[0];
@@ -395,7 +365,7 @@ mod tests {
     fn an_organization_uuid_that_is_not_a_uuid_gives_null_and_a_note_without_it() {
         let laptop = Laptop::new();
         laptop.claude_json(r#"{"oauthAccount":{"organizationUuid":"ada-secret@example.com"}}"#);
-        let built = laptop.build(Kind::Company, None);
+        let built = build(&laptop, Kind::Company, None);
         assert_eq!(agents(&built), claude_code(None));
         assert_eq!(built.notes.len(), 1, "{:?}", built.notes);
         let note = &built.notes[0];
@@ -409,7 +379,7 @@ mod tests {
     #[test]
     fn with_no_claude_json_and_no_claude_folder_agents_is_empty() {
         let laptop = Laptop::new();
-        let built = laptop.build(Kind::Company, Some(ORG_A));
+        let built = build(&laptop, Kind::Company, Some(ORG_A));
         assert_eq!(agents(&built), []);
         assert!(built.notes.is_empty(), "{:?}", built.notes);
     }
@@ -418,7 +388,7 @@ mod tests {
     fn a_claude_folder_alone_means_installed_and_signed_out() {
         let laptop = Laptop::new();
         std::fs::create_dir(laptop.paths.claude_dir()).unwrap();
-        let built = laptop.build(Kind::Company, None);
+        let built = build(&laptop, Kind::Company, None);
         assert_eq!(agents(&built), claude_code(None));
         assert!(built.notes.is_empty(), "{:?}", built.notes);
     }
@@ -427,9 +397,9 @@ mod tests {
     fn claude_code_outside_the_root_is_not_seen() {
         // The temp folder above the root holds Claude Code's files; the root doesn't.
         let laptop = Laptop::new();
-        std::fs::write(laptop.root.path().join(".claude.json"), "{}").unwrap();
-        std::fs::create_dir(laptop.root.path().join(".claude")).unwrap();
-        let built = laptop.build(Kind::Company, None);
+        std::fs::write(laptop.dir.path().join(".claude.json"), "{}").unwrap();
+        std::fs::create_dir(laptop.dir.path().join(".claude")).unwrap();
+        let built = build(&laptop, Kind::Company, None);
         assert_eq!(agents(&built), []);
     }
 
@@ -437,7 +407,7 @@ mod tests {
     fn sha256_file_hashes_a_temp_file_as_lower_case_hex() {
         let laptop = Laptop::new();
         assert_eq!(sha256_file(&laptop.binary()).unwrap(), ABC_SHA256);
-        let big = laptop.root.path().join("big");
+        let big = laptop.dir.path().join("big");
         std::fs::write(&big, vec![b'a'; 1_000_000]).unwrap();
         assert_eq!(
             sha256_file(&big).unwrap(),
@@ -451,7 +421,7 @@ mod tests {
         let error = build_report(&Inputs {
             paths: &laptop.paths,
             org_var: None,
-            binary: &laptop.root.path().join("gone"),
+            binary: &laptop.dir.path().join("gone"),
             kind: Kind::Company,
         })
         .unwrap_err();

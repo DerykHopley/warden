@@ -12,4 +12,6 @@ pub mod paths;
 pub mod report;
 pub mod reporter;
 pub mod service;
+#[cfg(test)]
+mod test_support;
 pub mod token_store;

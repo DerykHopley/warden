@@ -11,7 +11,7 @@ use crate::device_api::{
     DeviceApiError, DeviceCodePollBody, DeviceCodeStartBody, DeviceCodeStartBodyTeam,
     DeviceCodeStarted, DeviceKind, DeviceTokenIssued,
 };
-use crate::device_client::{DeviceClient, PostError, Reply};
+use crate::device_client::{DeviceClient, Reply, RequestError};
 use crate::device_file::{LinkedDevice, kind_name};
 use crate::origin::Origin;
 use crate::paths::Paths;
@@ -300,10 +300,10 @@ fn poll(
         }
         wait = interval;
         let trouble = match client.post(warden, POLL_PATH, &body) {
-            Err(PostError::Redirects(why)) => return Err(Failure::new(why)),
+            Err(RequestError::Redirects(why)) => return Err(Failure::new(why)),
             // The token may have been in the lost body, and Warden issues it once: polling again would only say
             // the code is used, as if it had expired.
-            Err(PostError::CutOff(201, why)) => {
+            Err(RequestError::CutOff(201, why)) => {
                 return Err(Failure::new(format!(
                     "{why}. {REGISTERED}, but its token didn't arrive: run `guard-local login` again."
                 )));

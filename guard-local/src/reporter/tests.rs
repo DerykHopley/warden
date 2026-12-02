@@ -4,22 +4,21 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, VecDeque};
 
 use super::*;
-use crate::device_api::DeviceAgentLoginAgent;
 use crate::origin::parse_origin;
+use crate::test_support::laptop::{ORG_A, ORG_B, TempLaptop};
 use crate::token_store::fake::FakeKeyring;
 
 const TOKEN: &str = "wdt_secret_device_token";
 const NEW_TOKEN: &str = "wdt_secret_new_token";
-const ORG_A: &str = "0f1e2d3c-4b5a-4968-8776-655443322110";
-const ORG_B: &str = "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d";
 const WARDEN: &str = "https://warden.test";
 
 const HB: u64 = HEARTBEAT_INTERVAL.as_secs();
 const HOUR: u64 = REPORT_INTERVAL.as_secs();
+const DAY: u64 = 24 * HOUR;
 
 /// One request the fake Warden was sent.
 #[derive(Debug, Clone)]
-struct Call {
+struct Sent {
     at: u64,
     method: &'static str,
     path: String,
@@ -28,7 +27,7 @@ struct Call {
     body: Option<serde_json::Value>,
 }
 
-impl Call {
+impl Sent {
     fn line(&self) -> String {
         format!("{} {} {}", self.at, self.method, self.path)
     }
@@ -38,8 +37,8 @@ impl Call {
 /// allowing org A, and 204 to reports and heartbeats.
 struct FakeWarden {
     kind: RefCell<DeviceKind>,
-    queued: RefCell<BTreeMap<&'static str, VecDeque<Result<Reply, PostError>>>>,
-    calls: RefCell<Vec<Call>>,
+    queued: RefCell<BTreeMap<&'static str, VecDeque<Result<Reply, RequestError>>>>,
+    sent: RefCell<Vec<Sent>>,
     now: RefCell<u64>,
 }
 
@@ -51,7 +50,7 @@ fn reply(status: u16, body: &str) -> Reply {
     }
 }
 
-fn refusal(status: u16, code: &str, error: &str) -> Result<Reply, PostError> {
+fn refusal(status: u16, code: &str, error: &str) -> Result<Reply, RequestError> {
     let body = serde_json::to_string(&DeviceApiError {
         code: Some(code.to_owned()),
         error: error.try_into().unwrap(),
@@ -60,14 +59,14 @@ fn refusal(status: u16, code: &str, error: &str) -> Result<Reply, PostError> {
     Ok(reply(status, &body))
 }
 
-fn held(seconds: u64) -> Result<Reply, PostError> {
+fn held(seconds: u64) -> Result<Reply, RequestError> {
     let mut held = refusal(429, "rate_limited", "Too many requests").unwrap();
     held.retry_after = Some(seconds);
     Ok(held)
 }
 
-fn no_answer() -> Result<Reply, PostError> {
-    Err(PostError::NoAnswer(format!(
+fn no_answer() -> Result<Reply, RequestError> {
+    Err(RequestError::NoAnswer(format!(
         "no answer from {WARDEN}/api/v1/device: connection refused"
     )))
 }
@@ -77,12 +76,12 @@ impl FakeWarden {
         FakeWarden {
             kind: RefCell::new(kind),
             queued: RefCell::new(BTreeMap::new()),
-            calls: RefCell::new(Vec::new()),
+            sent: RefCell::new(Vec::new()),
             now: RefCell::new(0),
         }
     }
 
-    fn queue(&self, path: &'static str, answer: Result<Reply, PostError>) {
+    fn queue(&self, path: &'static str, answer: Result<Reply, RequestError>) {
         self.queued
             .borrow_mut()
             .entry(path)
@@ -90,7 +89,7 @@ impl FakeWarden {
             .push_back(answer);
     }
 
-    fn usual(&self, path: &str) -> Result<Reply, PostError> {
+    fn usual(&self, path: &str) -> Result<Reply, RequestError> {
         match path {
             DEVICE_PATH => Ok(reply(
                 200,
@@ -119,8 +118,8 @@ impl FakeWarden {
         path: &str,
         token: &str,
         json: Option<&[u8]>,
-    ) -> Result<Reply, PostError> {
-        self.calls.borrow_mut().push(Call {
+    ) -> Result<Reply, RequestError> {
+        self.sent.borrow_mut().push(Sent {
             at: *self.now.borrow(),
             method,
             path: path.to_owned(),
@@ -137,21 +136,28 @@ impl FakeWarden {
     }
 
     fn lines(&self) -> Vec<String> {
-        self.calls.borrow().iter().map(Call::line).collect()
+        self.sent.borrow().iter().map(Sent::line).collect()
+    }
+
+    fn lines_to(&self, path: &str) -> Vec<String> {
+        self.lines()
+            .into_iter()
+            .filter(|line| line.ends_with(path))
+            .collect()
     }
 
     fn reports(&self) -> Vec<serde_json::Value> {
-        self.calls
+        self.sent
             .borrow()
             .iter()
-            .filter(|call| call.path == REPORTS_PATH)
-            .map(|call| call.body.clone().unwrap())
+            .filter(|sent| sent.path == REPORTS_PATH)
+            .map(|sent| sent.body.clone().unwrap())
             .collect()
     }
 }
 
 impl DeviceApi for FakeWarden {
-    fn get(&self, warden: &Origin, path: &str, token: &str) -> Result<Reply, PostError> {
+    fn get(&self, warden: &Origin, path: &str, token: &str) -> Result<Reply, RequestError> {
         self.answer("GET", warden, path, token, None)
     }
 
@@ -161,37 +167,27 @@ impl DeviceApi for FakeWarden {
         path: &str,
         token: &str,
         json: Option<&[u8]>,
-    ) -> Result<Reply, PostError> {
+    ) -> Result<Reply, RequestError> {
         self.answer("POST", warden, path, token, json)
     }
 }
 
-/// A laptop under a temp root: Guard Local's binary (a temp file), and Claude Code signed in to `org`.
+/// A laptop under a temp root, with Claude Code signed in to `org`, a fake keyring, a fake Warden that says the
+/// Device is `kind`, and everything the schedule has logged.
 struct Laptop {
-    root: tempfile::TempDir,
-    paths: Paths,
+    machine: TempLaptop,
     keyring: FakeKeyring,
     warden: FakeWarden,
-    log: Vec<u8>,
+    log: RefCell<Vec<u8>>,
 }
 
 impl Laptop {
     fn new(kind: DeviceKind, org: &str) -> Laptop {
-        let root = tempfile::tempdir().unwrap();
-        let paths = Paths::at(root.path().join("home")).unwrap();
-        std::fs::create_dir_all(paths.root()).unwrap();
-        std::fs::write(root.path().join("guard-local"), "abc").unwrap();
-        std::fs::write(
-            paths.claude_json(),
-            format!(r#"{{"oauthAccount":{{"organizationUuid":"{org}"}}}}"#),
-        )
-        .unwrap();
         Laptop {
-            root,
-            paths,
+            machine: TempLaptop::signed_in_to(org),
             keyring: FakeKeyring::new(),
             warden: FakeWarden::new(kind),
-            log: Vec::new(),
+            log: RefCell::new(Vec::new()),
         }
     }
 
@@ -208,7 +204,7 @@ impl Laptop {
             kind: DeviceKind::Company,
             team: "org_test".to_owned(),
         }
-        .save(&self.paths)
+        .save(&self.machine.paths)
         .unwrap();
         self.keyring.save(&warden(), token).unwrap();
     }
@@ -216,11 +212,11 @@ impl Laptop {
     fn reporter(&self) -> Reporter<'_> {
         Reporter::new(
             Setup {
-                paths: &self.paths,
+                paths: &self.machine.paths,
                 warden: warden(),
                 api: &self.warden,
                 tokens: &self.keyring,
-                binary: self.root.path().join("guard-local"),
+                binary: self.machine.binary(),
                 org_var: None,
                 intervals: Intervals::default(),
             },
@@ -228,51 +224,35 @@ impl Laptop {
         )
     }
 
+    /// Runs `reporter`'s rounds from `from` until `until` seconds, sleeping as long as each round says, and checks
+    /// the token never reached the log. Returns when the next round would come.
+    fn run(&self, reporter: &mut Reporter, from: u64, until: u64) -> u64 {
+        let mut now = from;
+        while now <= until {
+            *self.warden.now.borrow_mut() = now;
+            let wait = reporter.round(Duration::from_secs(now), &mut *self.log.borrow_mut());
+            assert!(wait > Duration::ZERO, "a round at {now} asked for no wait");
+            now += wait.as_secs();
+        }
+        let log = self.log();
+        for token in [TOKEN, NEW_TOKEN] {
+            assert!(!log.contains(token), "the token reached the log: {log}");
+        }
+        now
+    }
+
+    /// Runs a new schedule, started at 0, until `until` seconds.
+    fn run_from_start(&self, until: u64) -> u64 {
+        self.run(&mut self.reporter(), 0, until)
+    }
+
     fn log(&self) -> String {
-        String::from_utf8(self.log.clone()).unwrap()
+        String::from_utf8(self.log.borrow().clone()).unwrap()
     }
 }
 
 fn warden() -> Origin {
     parse_origin(WARDEN).unwrap()
-}
-
-/// Runs `reporter`'s rounds from `from` until `until` seconds, sleeping as long as each round says; returns when
-/// the next round would come.
-fn run(
-    reporter: &mut Reporter,
-    warden: &FakeWarden,
-    log: &mut Vec<u8>,
-    from: u64,
-    until: u64,
-) -> u64 {
-    let mut now = from;
-    while now <= until {
-        *warden.now.borrow_mut() = now;
-        let wait = reporter.round(Duration::from_secs(now), log);
-        assert!(wait > Duration::ZERO, "a round at {now} asked for no wait");
-        now += wait.as_secs();
-    }
-    now
-}
-
-/// Runs a laptop's schedule from 0 to `until`, checking the token never reached the log.
-fn run_laptop(laptop: &mut Laptop, until: u64) -> u64 {
-    let mut log = Vec::new();
-    let next = {
-        let mut reporter = laptop.reporter();
-        run(&mut reporter, &laptop.warden, &mut log, 0, until)
-    };
-    laptop.log.extend(log);
-    assert_token_never_logged(laptop);
-    next
-}
-
-fn assert_token_never_logged(laptop: &Laptop) {
-    let log = laptop.log();
-    for token in [TOKEN, NEW_TOKEN] {
-        assert!(!log.contains(token), "the token reached the log: {log}");
-    }
 }
 
 fn count(haystack: &str, needle: &str) -> usize {
@@ -281,8 +261,8 @@ fn count(haystack: &str, needle: &str) -> usize {
 
 #[test]
 fn a_report_at_start_a_heartbeat_every_interval_and_a_report_every_hour() {
-    let mut laptop = Laptop::linked(DeviceKind::Company, ORG_B);
-    run_laptop(&mut laptop, HOUR);
+    let laptop = Laptop::linked(DeviceKind::Company, ORG_B);
+    laptop.run_from_start(HOUR);
     let mut expected = vec![
         "0 GET /api/v1/device".to_owned(),
         "0 POST /api/v1/device/reports".to_owned(),
@@ -294,34 +274,19 @@ fn a_report_at_start_a_heartbeat_every_interval_and_a_report_every_hour() {
     expected.push(format!("{HOUR} GET /api/v1/device"));
     expected.push(format!("{HOUR} POST /api/v1/device/reports"));
     assert_eq!(laptop.warden.lines(), expected);
-    for call in laptop.warden.calls.borrow().iter() {
-        assert_eq!(call.token, TOKEN, "{}", call.line());
-        assert_eq!(call.warden, WARDEN, "{}", call.line());
+    for sent in laptop.warden.sent.borrow().iter() {
+        assert_eq!(sent.token, TOKEN, "{}", sent.line());
+        assert_eq!(sent.warden, WARDEN, "{}", sent.line());
     }
     assert_eq!(laptop.log(), "");
 }
 
 #[test]
-fn a_company_report_lists_claude_code_with_its_org() {
-    let mut laptop = Laptop::linked(DeviceKind::Company, ORG_B);
-    run_laptop(&mut laptop, 0);
-    let reports = laptop.warden.reports();
-    assert_eq!(reports.len(), 1);
-    let report: crate::device_api::DeviceReportBody =
-        serde_json::from_value(reports[0].clone()).unwrap();
-    assert_eq!(report.agents.len(), 1);
-    assert_eq!(report.agents[0].agent, DeviceAgentLoginAgent::ClaudeCode);
-    assert_eq!(
-        report.agents[0].login_org.as_deref().map(String::as_str),
-        Some(ORG_B)
-    );
-}
-
-#[test]
-fn the_kind_comes_from_warden_and_a_personal_device_sends_only_allowed_orgs() {
-    // device.json says Company; Warden says Personal, and Warden wins.
-    let mut laptop = Laptop::linked(DeviceKind::Personal, ORG_B);
-    run_laptop(&mut laptop, 0);
+fn the_kind_comes_from_warden_and_a_personal_device_reads_its_profile_before_it_reports() {
+    // device.json says Company; Warden says Personal, and Warden wins. What the report then lists is the report
+    // module's tests.
+    let laptop = Laptop::linked(DeviceKind::Personal, ORG_B);
+    laptop.run_from_start(0);
     assert_eq!(
         laptop.warden.lines(),
         [
@@ -330,21 +295,11 @@ fn the_kind_comes_from_warden_and_a_personal_device_sends_only_allowed_orgs() {
             "0 POST /api/v1/device/reports"
         ]
     );
-    let reports = laptop.warden.reports();
-    assert_eq!(reports[0]["agents"], serde_json::json!([]));
-    assert!(!reports[0].to_string().contains(ORG_B), "{}", reports[0]);
-
-    let mut laptop = Laptop::linked(DeviceKind::Personal, ORG_A);
-    run_laptop(&mut laptop, 0);
-    assert_eq!(
-        laptop.warden.reports()[0]["agents"],
-        serde_json::json!([{ "agent": "claude-code", "login_org": ORG_A }])
-    );
 }
 
 #[test]
 fn a_personal_device_whose_profile_cannot_be_read_sends_no_report() {
-    let answers: [(&str, Result<Reply, PostError>); 4] = [
+    let answers: [(&str, Result<Reply, RequestError>); 4] = [
         (
             "403",
             refusal(
@@ -361,9 +316,9 @@ fn a_personal_device_whose_profile_cannot_be_read_sends_no_report() {
         ),
     ];
     for (name, answer) in answers {
-        let mut laptop = Laptop::linked(DeviceKind::Personal, ORG_A);
+        let laptop = Laptop::linked(DeviceKind::Personal, ORG_A);
         laptop.warden.queue(PROFILE_PATH, answer);
-        let next = run_laptop(&mut laptop, 0);
+        let next = laptop.run_from_start(0);
         assert_eq!(
             laptop.warden.lines(),
             ["0 GET /api/v1/device", "0 GET /api/v1/device/profile"],
@@ -377,25 +332,21 @@ fn a_personal_device_whose_profile_cannot_be_read_sends_no_report() {
         );
         assert_eq!(next, HB, "{name}: tried again next round");
         // And next round, with the profile back, the report goes.
-        let mut log = Vec::new();
-        let mut reporter = laptop.reporter();
-        run(&mut reporter, &laptop.warden, &mut log, 0, 0);
+        laptop.run_from_start(0);
         assert_eq!(laptop.warden.reports().len(), 1, "{name}");
     }
 }
 
 #[test]
 fn not_linked_sends_nothing_says_so_once_and_reports_the_round_after_a_login() {
-    let mut laptop = Laptop::new(DeviceKind::Company, ORG_B);
-    let mut log = Vec::new();
+    let laptop = Laptop::new(DeviceKind::Company, ORG_B);
     let mut reporter = laptop.reporter();
-    let next = run(&mut reporter, &laptop.warden, &mut log, 0, 3 * HB);
+    let next = laptop.run(&mut reporter, 0, 3 * HB);
     assert!(laptop.warden.lines().is_empty());
-    let said = String::from_utf8(log.clone()).unwrap();
-    assert_eq!(count(&said, NOT_LINKED), 1, "{said}");
+    assert_eq!(count(&laptop.log(), NOT_LINKED), 1, "{}", laptop.log());
 
     laptop.log_in(TOKEN);
-    run(&mut reporter, &laptop.warden, &mut log, next, next);
+    laptop.run(&mut reporter, next, next);
     assert_eq!(
         laptop.warden.lines(),
         [
@@ -403,16 +354,13 @@ fn not_linked_sends_nothing_says_so_once_and_reports_the_round_after_a_login() {
             format!("{next} POST /api/v1/device/reports")
         ]
     );
-    drop(reporter);
-    laptop.log.extend(log);
-    assert_token_never_logged(&laptop);
 }
 
 #[test]
 fn a_device_json_with_no_token_in_the_keyring_is_not_linked() {
-    let mut laptop = Laptop::linked(DeviceKind::Company, ORG_B);
+    let laptop = Laptop::linked(DeviceKind::Company, ORG_B);
     laptop.keyring.delete(&warden()).unwrap();
-    run_laptop(&mut laptop, 2 * HB);
+    laptop.run_from_start(2 * HB);
     assert!(laptop.warden.lines().is_empty());
     assert_eq!(count(&laptop.log(), NOT_LINKED), 1, "{}", laptop.log());
 }
@@ -421,7 +369,7 @@ fn a_device_json_with_no_token_in_the_keyring_is_not_linked() {
 fn a_keyring_that_does_not_answer_sends_nothing_and_says_why() {
     let mut laptop = Laptop::linked(DeviceKind::Company, ORG_B);
     laptop.keyring.no_answer = Some("the Secret Service isn't running".to_owned());
-    run_laptop(&mut laptop, 0);
+    laptop.run_from_start(0);
     assert!(laptop.warden.lines().is_empty());
     let log = laptop.log();
     assert!(log.contains("the keyring didn't answer"), "{log}");
@@ -430,33 +378,29 @@ fn a_keyring_that_does_not_answer_sends_nothing_and_says_why() {
 
 #[test]
 fn a_401_on_a_report_stops_sends_with_that_token_until_a_new_login() {
-    let mut laptop = Laptop::linked(DeviceKind::Company, ORG_B);
+    let laptop = Laptop::linked(DeviceKind::Company, ORG_B);
     laptop.warden.queue(
         REPORTS_PATH,
         refusal(401, "bad_token", "Not a valid Device token"),
     );
-    let mut log = Vec::new();
     let mut reporter = laptop.reporter();
-    let next = run(&mut reporter, &laptop.warden, &mut log, 0, 4 * HB);
+    let next = laptop.run(&mut reporter, 0, 4 * HB);
     assert_eq!(
         laptop.warden.lines(),
         ["0 GET /api/v1/device", "0 POST /api/v1/device/reports"],
         "nothing more with the refused token, not even a heartbeat"
     );
-    let said = String::from_utf8(log.clone()).unwrap();
-    assert_eq!(count(&said, "no longer valid"), 1, "{said}");
-    assert!(said.contains("guard-local login"), "{said}");
-    assert!(said.contains("401 Unauthorized"), "{said}");
+    let log = laptop.log();
+    assert_eq!(count(&log, "no longer valid"), 1, "{log}");
+    assert!(log.contains("guard-local login"), "{log}");
+    assert!(log.contains("401 Unauthorized"), "{log}");
 
     laptop.keyring.save(&warden(), NEW_TOKEN).unwrap();
-    run(&mut reporter, &laptop.warden, &mut log, next, next);
-    let calls = laptop.warden.calls.borrow().clone();
-    assert_eq!(calls.len(), 4, "{:?}", laptop.warden.lines());
-    assert!(calls[2..].iter().all(|call| call.token == NEW_TOKEN));
-    assert_eq!(calls[3].path, REPORTS_PATH);
-    drop(reporter);
-    laptop.log.extend(log);
-    assert_token_never_logged(&laptop);
+    laptop.run(&mut reporter, next, next);
+    let sent = laptop.warden.sent.borrow().clone();
+    assert_eq!(sent.len(), 4, "{:?}", laptop.warden.lines());
+    assert!(sent[2..].iter().all(|sent| sent.token == NEW_TOKEN));
+    assert_eq!(sent[3].path, REPORTS_PATH);
 }
 
 #[test]
@@ -466,9 +410,8 @@ fn a_401_on_a_heartbeat_stops_sends_with_that_token_until_a_new_login() {
         HEARTBEAT_PATH,
         refusal(401, "bad_token", "Not a valid Device token"),
     );
-    let mut log = Vec::new();
     let mut reporter = laptop.reporter();
-    let next = run(&mut reporter, &laptop.warden, &mut log, 0, HOUR + HB);
+    let next = laptop.run(&mut reporter, 0, HOUR + HB);
     assert_eq!(
         laptop.warden.lines(),
         [
@@ -478,23 +421,23 @@ fn a_401_on_a_heartbeat_stops_sends_with_that_token_until_a_new_login() {
         ],
         "no report at the hour either"
     );
-    let said = String::from_utf8(log.clone()).unwrap();
-    assert_eq!(count(&said, "no longer valid"), 1, "{said}");
+    assert_eq!(
+        count(&laptop.log(), "no longer valid"),
+        1,
+        "{}",
+        laptop.log()
+    );
 
     laptop.keyring.save(&warden(), NEW_TOKEN).unwrap();
-    run(&mut reporter, &laptop.warden, &mut log, next, next);
+    laptop.run(&mut reporter, next, next);
     assert_eq!(laptop.warden.reports().len(), 2);
-    let said = String::from_utf8(log).unwrap();
-    for token in [TOKEN, NEW_TOKEN] {
-        assert!(!said.contains(token), "the token reached the log: {said}");
-    }
 }
 
 #[test]
 fn a_429_with_retry_after_900_holds_that_route_for_900_seconds() {
-    let mut laptop = Laptop::linked(DeviceKind::Company, ORG_B);
+    let laptop = Laptop::linked(DeviceKind::Company, ORG_B);
     laptop.warden.queue(REPORTS_PATH, held(900));
-    run_laptop(&mut laptop, 900);
+    laptop.run_from_start(900);
     assert_eq!(
         laptop.warden.lines(),
         [
@@ -513,9 +456,9 @@ fn a_429_with_retry_after_900_holds_that_route_for_900_seconds() {
         laptop.log()
     );
 
-    let mut laptop = Laptop::linked(DeviceKind::Company, ORG_B);
+    let laptop = Laptop::linked(DeviceKind::Company, ORG_B);
     laptop.warden.queue(HEARTBEAT_PATH, held(900));
-    run_laptop(&mut laptop, 1200);
+    laptop.run_from_start(1200);
     assert_eq!(
         laptop.warden.lines(),
         [
@@ -528,10 +471,30 @@ fn a_429_with_retry_after_900_holds_that_route_for_900_seconds() {
 }
 
 #[test]
+fn a_429_with_the_largest_retry_after_holds_that_route_for_a_day_and_keeps_running() {
+    // Refused at 300 s, not at 0, so the wait is added to a time past zero.
+    let laptop = Laptop::linked(DeviceKind::Company, ORG_B);
+    laptop.warden.queue(HEARTBEAT_PATH, held(u64::MAX));
+    laptop.run_from_start(HB + DAY);
+    assert_eq!(
+        laptop.warden.lines_to(HEARTBEAT_PATH),
+        [
+            format!("{HB} POST /api/v1/device/heartbeat"),
+            format!("{} POST /api/v1/device/heartbeat", HB + DAY)
+        ]
+    );
+    assert!(
+        laptop.log().contains(&format!("for {DAY} s")),
+        "{}",
+        laptop.log()
+    );
+}
+
+#[test]
 fn a_429_whose_retry_after_is_shorter_than_a_round_waits_for_the_next_round() {
-    let mut laptop = Laptop::linked(DeviceKind::Company, ORG_B);
+    let laptop = Laptop::linked(DeviceKind::Company, ORG_B);
     laptop.warden.queue(DEVICE_PATH, held(10));
-    run_laptop(&mut laptop, HB);
+    laptop.run_from_start(HB);
     assert_eq!(
         laptop.warden.lines(),
         [
@@ -544,7 +507,7 @@ fn a_429_whose_retry_after_is_shorter_than_a_round_waits_for_the_next_round() {
 
 #[test]
 fn a_500_a_400_and_no_answer_each_log_the_status_and_retry_next_round() {
-    let answers: [(&str, Result<Reply, PostError>, &str); 3] = [
+    let answers: [(&str, Result<Reply, RequestError>, &str); 3] = [
         (
             "500",
             refusal(500, "internal", "Warden had a problem"),
@@ -559,30 +522,24 @@ fn a_500_a_400_and_no_answer_each_log_the_status_and_retry_next_round() {
     ];
     for (name, answer, said) in answers {
         for path in [REPORTS_PATH, HEARTBEAT_PATH] {
-            let mut laptop = Laptop::linked(DeviceKind::Company, ORG_B);
+            let laptop = Laptop::linked(DeviceKind::Company, ORG_B);
             laptop.warden.queue(path, answer.clone());
-            run_laptop(&mut laptop, 2 * HB);
+            laptop.run_from_start(2 * HB);
             let log = laptop.log();
             assert!(log.contains(said), "{name} on {path}: {log}");
             assert!(
                 log.contains("trying again next round"),
                 "{name} on {path}: {log}"
             );
-            let sent = laptop
-                .warden
-                .lines()
-                .into_iter()
-                .filter(|line| line.ends_with(path))
-                .count();
             // The refused one, then its retry a round later (a report at 300, a heartbeat at 600).
-            assert_eq!(sent, 2, "{name} on {path}");
+            assert_eq!(laptop.warden.lines_to(path).len(), 2, "{name} on {path}");
         }
     }
 }
 
 #[test]
 fn a_report_refused_with_403_is_logged_and_tried_next_round() {
-    let mut laptop = Laptop::linked(DeviceKind::Company, ORG_B);
+    let laptop = Laptop::linked(DeviceKind::Company, ORG_B);
     laptop.warden.queue(
         REPORTS_PATH,
         refusal(
@@ -591,16 +548,16 @@ fn a_report_refused_with_403_is_logged_and_tried_next_round() {
             "This person holds no Laptop profile",
         ),
     );
-    run_laptop(&mut laptop, HB);
+    laptop.run_from_start(HB);
     assert!(laptop.log().contains("403 Forbidden"), "{}", laptop.log());
     assert_eq!(laptop.warden.reports().len(), 2);
 }
 
 #[test]
 fn a_binary_it_cannot_hash_sends_no_report_and_says_so() {
-    let mut laptop = Laptop::linked(DeviceKind::Company, ORG_B);
-    std::fs::remove_file(laptop.root.path().join("guard-local")).unwrap();
-    run_laptop(&mut laptop, 0);
+    let laptop = Laptop::linked(DeviceKind::Company, ORG_B);
+    std::fs::remove_file(laptop.machine.binary()).unwrap();
+    laptop.run_from_start(0);
     assert!(laptop.warden.reports().is_empty());
     assert_eq!(
         count(&laptop.log(), "couldn't hash this binary"),

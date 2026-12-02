@@ -1256,7 +1256,7 @@ impl StubDeviceWarden {
         stub
     }
 
-    /// The login's requests, as their path and body.
+    /// Every request the stub was sent (the login's and the service's), as its path and body.
     fn asked(&self) -> Vec<(String, serde_json::Value)> {
         self.requests()
             .into_iter()

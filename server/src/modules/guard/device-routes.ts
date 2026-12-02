@@ -4,9 +4,10 @@
 // which `createRequireDevice` makes and later routes reuse, as `POST /api/v1/device/reports` does (#823): a Device's
 // report, reconciled as one Guard Scan of it. `POST /api/v1/device/heartbeat` (#824) only sets the Device's
 // `last_seen_at`, which an accepted report sets too. `GET /api/v1/device/profile` (#827) answers the allowed orgs of
-// the Laptop profile the Device's person holds, so a Personal device reports only the agents in them. On the dashboard API: a signed-in person, at any Role,
-// approves a user code for their own Team (`POST /api/me/device-codes/approve`). Every refusal is a `DeviceApiError`.
-// The app's request line is the only line these write, and it holds no body, so no code or token is logged.
+// the Laptop profile the Device's person holds, so a Personal device reports only the agents in them. On the dashboard
+// API: a signed-in person, at any Role, approves a user code for their own Team (`POST /api/me/device-codes/approve`).
+// Every refusal is a `DeviceApiError`. The app's request line is the only line these write, and it holds no body, so
+// no code or token is logged.
 import {
   DEVICE_CODE_BODY_LIMIT_BYTES,
   DEVICE_REPORT_BODY_LIMIT_BYTES,
@@ -48,6 +49,9 @@ const NO_LAPTOP_PROFILE =
 
 const refuse = (c: Context<AppEnv>, status: RefusalStatus, error: string, code?: string) =>
   c.json({ error, ...(code === undefined ? {} : { code }) } satisfies DeviceApiError, status);
+
+/** The 401 for a token that isn't a live Device's: unknown, or its Device gone since (a leave). */
+const badToken = (c: Context<AppEnv>) => refuse(c, 401, "Not a valid Device token", "bad_token");
 
 /** A 429 `DeviceApiError` with its Retry-After. */
 function held(c: Context<AppEnv>, retryAfter: number, error: string, code = "rate_limited") {
@@ -105,7 +109,7 @@ export function createRequireDevice({
       (token) => devices.deviceFor(token),
     );
     if ("heldFor" in checked) return held(c, checked.heldFor, "Too many refused Device tokens");
-    if ("refused" in checked) return refuse(c, 401, "Not a valid Device token", "bad_token");
+    if ("refused" in checked) return badToken(c);
     return checked.found;
   };
 }
@@ -231,7 +235,7 @@ export function deviceRoutes({
       const profile = await devices.profile(device);
       switch (profile.kind) {
         case "no_device":
-          return refuse(c, 401, "Not a valid Device token", "bad_token");
+          return badToken(c);
         case "no_profile":
           return refuse(c, 403, NO_LAPTOP_PROFILE, "no_laptop_profile");
         case "allowed":
@@ -252,7 +256,7 @@ export function deviceRoutes({
         () => limits.takeBackHeartbeat(device),
       );
       // Gone since the token check: its person left the Team, and their Devices went with them.
-      if (seen === "no_device") return refuse(c, 401, "Not a valid Device token", "bad_token");
+      if (seen === "no_device") return badToken(c);
       return c.body(null, 204);
     });
 
@@ -291,9 +295,7 @@ export function deviceRoutes({
           limits.takeBackReport(device);
           throw error;
         }
-        if (error.reason === "no_device") {
-          return refuse(c, 401, "Not a valid Device token", "bad_token");
-        }
+        if (error.reason === "no_device") return badToken(c);
         return refuse(c, 403, NO_LAPTOP_PROFILE, "no_laptop_profile");
       }
       return c.body(null, 204);

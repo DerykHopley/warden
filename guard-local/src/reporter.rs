@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use crate::device_api::{DeviceApiError, DeviceBody, DeviceKind, DeviceProfileBody};
-use crate::device_client::{DeviceApi, PostError, Reply};
+use crate::device_client::{DeviceApi, Reply, RequestError};
 use crate::device_file::LinkedDevice;
 use crate::login::Clock;
 use crate::origin::Origin;
@@ -24,6 +24,9 @@ use crate::token_store::TokenStore;
 pub const REPORT_INTERVAL: Duration = Duration::from_secs(60 * 60);
 /// A heartbeat every 5 minutes: within the server's 60 an hour. A round that can't send waits this long too.
 pub const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(5 * 60);
+/// The longest a 429's `Retry-After` holds a route: a day. A larger one (up to `u64::MAX` seconds) would overflow
+/// the time it ends, and a release build aborts on that panic, so systemd would restart the service in a loop.
+pub const MAX_RETRY_AFTER: Duration = Duration::from_secs(24 * 60 * 60);
 
 pub const DEVICE_PATH: &str = "/api/v1/device";
 pub const PROFILE_PATH: &str = "/api/v1/device/profile";
@@ -97,7 +100,7 @@ pub struct Reporter<'a> {
     /// A token Warden refused with 401: nothing more is sent with it, until the keyring holds another.
     refused_token: Option<String>,
     /// Why the last round couldn't send, logged once until it changes or the laptop can send again.
-    said: Option<String>,
+    last_logged_reason: Option<String>,
 }
 
 /// Which of the two routes a round is sending.
@@ -105,6 +108,14 @@ pub struct Reporter<'a> {
 enum Route {
     Report,
     Heartbeat,
+}
+
+/// One request a round sends: the route it's for, and its method and path, as the log names them.
+#[derive(Debug, Clone, Copy)]
+struct Call {
+    route: Route,
+    method: &'static str,
+    path: &'static str,
 }
 
 impl<'a> Reporter<'a> {
@@ -116,7 +127,7 @@ impl<'a> Reporter<'a> {
             next_report: start,
             next_heartbeat,
             refused_token: None,
-            said: None,
+            last_logged_reason: None,
         }
     }
 
@@ -140,13 +151,12 @@ impl<'a> Reporter<'a> {
                         reported = self.report(now, &token, log);
                     }
                     if heartbeat_due {
-                        if reported {
-                            // An accepted report sets last_seen_at too, so this heartbeat would tell Warden nothing.
+                        // An accepted report sets last_seen_at too, so this heartbeat would tell Warden nothing; a
+                        // token the report just had refused sends nothing more.
+                        if reported || self.refused_token.as_deref() == Some(token.as_str()) {
                             self.next_heartbeat = now + self.setup.intervals.heartbeat;
-                        } else if self.refused_token.as_deref() != Some(token.as_str()) {
-                            self.heartbeat(now, &token, log);
                         } else {
-                            self.next_heartbeat = now + self.setup.intervals.heartbeat;
+                            self.heartbeat(now, &token, log);
                         }
                     }
                 }
@@ -183,13 +193,13 @@ impl<'a> Reporter<'a> {
             Ok(token) if self.refused_token.as_deref() == Some(token.as_str()) => None,
             Ok(token) => {
                 self.refused_token = None;
-                self.said = None;
+                self.last_logged_reason = None;
                 Some(token)
             }
             Err(why) => {
-                if self.said.as_deref() != Some(why.as_str()) {
+                if self.last_logged_reason.as_deref() != Some(why.as_str()) {
                     say(log, &why);
-                    self.said = Some(why);
+                    self.last_logged_reason = Some(why);
                 }
                 None
             }
@@ -199,8 +209,8 @@ impl<'a> Reporter<'a> {
     /// One report: the kind from Warden, on a Personal device its profile's allowed orgs, then the report. `true`
     /// when Warden accepted it.
     fn report(&mut self, now: Duration, token: &str, log: &mut dyn Write) -> bool {
-        let route = Route::Report;
-        let Some(device) = self.get::<DeviceBody>(now, route, DEVICE_PATH, token, log) else {
+        let Some(device) = self.get::<DeviceBody>(now, Route::Report, DEVICE_PATH, token, log)
+        else {
             return false;
         };
         let allowed_orgs = match device.kind {
@@ -208,7 +218,7 @@ impl<'a> Reporter<'a> {
             // Fails closed: with no allowed orgs, a Personal device sends no report, never every agent.
             DeviceKind::Personal => {
                 let Some(profile) =
-                    self.get::<DeviceProfileBody>(now, route, PROFILE_PATH, token, log)
+                    self.get::<DeviceProfileBody>(now, Route::Report, PROFILE_PATH, token, log)
                 else {
                     return false;
                 };
@@ -260,7 +270,12 @@ impl<'a> Reporter<'a> {
                 true
             }
             answer => {
-                self.failed(now, route, "POST", REPORTS_PATH, token, answer, log);
+                let call = Call {
+                    route: Route::Report,
+                    method: "POST",
+                    path: REPORTS_PATH,
+                };
+                self.failed(now, call, token, answer, log);
                 false
             }
         }
@@ -275,15 +290,14 @@ impl<'a> Reporter<'a> {
             Ok(reply) if (200..300).contains(&reply.status) => {
                 self.next_heartbeat = now + self.setup.intervals.heartbeat;
             }
-            answer => self.failed(
-                now,
-                Route::Heartbeat,
-                "POST",
-                HEARTBEAT_PATH,
-                token,
-                answer,
-                log,
-            ),
+            answer => {
+                let call = Call {
+                    route: Route::Heartbeat,
+                    method: "POST",
+                    path: HEARTBEAT_PATH,
+                };
+                self.failed(now, call, token, answer, log);
+            }
         }
     }
 
@@ -293,7 +307,7 @@ impl<'a> Reporter<'a> {
         &mut self,
         now: Duration,
         route: Route,
-        path: &str,
+        path: &'static str,
         token: &str,
         log: &mut dyn Write,
     ) -> Option<T> {
@@ -313,25 +327,33 @@ impl<'a> Reporter<'a> {
                 }
             },
             answer => {
-                self.failed(now, route, "GET", path, token, answer, log);
+                let call = Call {
+                    route,
+                    method: "GET",
+                    path,
+                };
+                self.failed(now, call, token, answer, log);
                 None
             }
         }
     }
 
     /// What a request that wasn't accepted does: 401 stops sending with the token, 429 holds the route for its
-    /// `Retry-After` (or the next round, whichever is later), anything else is logged and tried next round.
-    #[allow(clippy::too_many_arguments)]
+    /// `Retry-After` (or the next round, whichever is later, and a day at most), anything else is logged and tried
+    /// next round.
     fn failed(
         &mut self,
         now: Duration,
-        route: Route,
-        method: &str,
-        path: &str,
+        call: Call,
         token: &str,
-        answer: Result<Reply, PostError>,
+        answer: Result<Reply, RequestError>,
         log: &mut dyn Write,
     ) {
+        let Call {
+            route,
+            method,
+            path,
+        } = call;
         let next_round = now + self.setup.intervals.heartbeat;
         let reply = match answer {
             Ok(reply) => reply,
@@ -358,7 +380,7 @@ impl<'a> Reporter<'a> {
                 self.hold(route, next_round);
             }
             429 => {
-                let wait = Duration::from_secs(reply.retry_after.unwrap_or(0));
+                let wait = Duration::from_secs(reply.retry_after.unwrap_or(0)).min(MAX_RETRY_AFTER);
                 let until = (now + wait).max(next_round);
                 say(
                     log,
