@@ -13,10 +13,16 @@ use std::process::{Command, Output, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use guard_local::device_api::{DeviceCodeStarted, DeviceTokenIssued};
+use guard_local::device_api::{
+    DeviceBody, DeviceCodeStarted, DeviceKind, DeviceProfileBody, DeviceReportBody,
+    DeviceTokenIssued,
+};
 use guard_local::lock::{ANOTHER_RUN, TEST_HOLD_VAR};
 use guard_local::login::{APPROVE_PATH, POLL_PATH, START_PATH};
 use guard_local::paths::{Paths, ROOT_VAR, SYSTEMD_UNIT as UNIT};
+use guard_local::reporter::{
+    DEVICE_PATH, HEARTBEAT_PATH, NOT_LINKED, PROFILE_PATH, REPORTS_PATH, TEST_INTERVALS_VAR,
+};
 use guard_local::service::NOT_SET_UP_EXIT;
 use guard_local::token_store::KEYRING_SERVICE;
 
@@ -134,10 +140,13 @@ fn send(pid: i32, signal: libc::c_int) {
     assert_eq!(unsafe { libc::kill(pid, signal) }, 0, "kill {pid} failed");
 }
 
-/// Starts each test from nothing installed.
+/// Starts each test from nothing installed: no service, no shortened intervals, no Claude Code under the root.
 fn reset() {
     require_container();
     succeeds(&["service", "uninstall"]);
+    let unset = systemctl(&["unset-environment", TEST_INTERVALS_VAR]);
+    assert!(unset.status.success(), "{}", text(&unset.stderr));
+    let _ = std::fs::remove_file(paths().claude_json());
 }
 
 /// Every path under `dir`, with what it is: a folder, a file's contents, or a link's target.
@@ -500,7 +509,7 @@ fn sums(serve: Serve) -> String {
 }
 
 fn answer(stream: TcpStream, serve: Serve, archive: &[u8], sums: &str, asked: &Mutex<Vec<String>>) {
-    let Some((path, _)) = read_request(&stream) else {
+    let Some(Request { path, .. }) = read_request(&stream) else {
         return;
     };
     asked.lock().unwrap().push(path.clone());
@@ -1149,13 +1158,29 @@ const DEVICE_CODE: &str = "dc_container_device_code";
 const USER_CODE: &str = "WXYZ-BCDF";
 const DEVICE_TOKEN: &str = "wdt_container_device_token";
 
-/// A Warden that answers a device-code login: the start, then 202 to the first poll and the token to the next. Its
-/// answers are the generated `device_api` types, so a change to the contract fails to compile them. It records each
-/// request as its path and its JSON body.
+/// A Warden that answers a device-code login (the start, then 202 to the first poll and the token to the next) and
+/// the service's Device routes: `GET /device` with the kind it's set to, `GET /device/profile` allowing org A, and
+/// 204 to reports and heartbeats. Its answers are the generated `device_api` types, so a change to the contract fails
+/// to compile them. It records every request, and leaves the one to a held path unanswered.
 struct StubDeviceWarden {
     url: String,
-    asked: Arc<Mutex<Vec<(String, serde_json::Value)>>>,
+    asked: Arc<Mutex<Vec<Request>>>,
+    kind: Arc<Mutex<DeviceKind>>,
+    hold: Arc<Mutex<Option<&'static str>>>,
 }
+
+/// One request the stub received; `held` when it was left unanswered.
+#[derive(Debug, Clone)]
+struct Request {
+    method: String,
+    path: String,
+    authorization: Option<String>,
+    body: serde_json::Value,
+    held: bool,
+}
+
+const ORG_A: &str = "0f1e2d3c-4b5a-4968-8776-655443322110";
+const ORG_B: &str = "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d";
 
 impl StubDeviceWarden {
     fn start() -> StubDeviceWarden {
@@ -1173,15 +1198,43 @@ impl StubDeviceWarden {
             device_token: DEVICE_TOKEN.try_into().unwrap(),
         })
         .unwrap();
-        let asked = Arc::new(Mutex::new(Vec::new()));
-        let record = Arc::clone(&asked);
+        let profile = serde_json::to_vec(&DeviceProfileBody {
+            allowed_orgs: vec![ORG_A.try_into().unwrap()],
+        })
+        .unwrap();
+        let stub = StubDeviceWarden {
+            url,
+            asked: Arc::new(Mutex::new(Vec::new())),
+            kind: Arc::new(Mutex::new(DeviceKind::Company)),
+            hold: Arc::new(Mutex::new(None)),
+        };
+        let (record, kind, hold) = (
+            Arc::clone(&stub.asked),
+            Arc::clone(&stub.kind),
+            Arc::clone(&stub.hold),
+        );
         std::thread::spawn(move || {
             let mut polls = 0;
+            let mut unanswered = Vec::new();
             for stream in listener.incoming().flatten() {
-                let Some((path, body)) = read_request(&stream) else {
+                let Some(mut request) = read_request(&stream) else {
                     continue;
                 };
-                record.lock().unwrap().push((path.clone(), body));
+                request.held = *hold.lock().unwrap() == Some(request.path.as_str());
+                let (path, held) = (request.path.clone(), request.held);
+                record.lock().unwrap().push(request);
+                if held {
+                    unanswered.push(stream);
+                    continue;
+                }
+                let device = || {
+                    serde_json::to_vec(&DeviceBody {
+                        device_id: "dev_container".try_into().unwrap(),
+                        kind: *kind.lock().unwrap(),
+                        last_seen_at: None,
+                    })
+                    .unwrap()
+                };
                 let (status, body) = match path.as_str() {
                     START_PATH => ("201 Created", started.clone()),
                     POLL_PATH => {
@@ -1192,42 +1245,84 @@ impl StubDeviceWarden {
                             ("201 Created", issued.clone())
                         }
                     }
+                    DEVICE_PATH => ("200 OK", device()),
+                    PROFILE_PATH => ("200 OK", profile.clone()),
+                    REPORTS_PATH | HEARTBEAT_PATH => ("204 No Content", Vec::new()),
                     _ => ("404 Not Found", b"{\"error\":\"not found\"}".to_vec()),
                 };
                 reply(stream, status, &body);
             }
         });
-        StubDeviceWarden { url, asked }
+        stub
     }
 
+    /// The login's requests, as their path and body.
     fn asked(&self) -> Vec<(String, serde_json::Value)> {
+        self.requests()
+            .into_iter()
+            .map(|request| (request.path, request.body))
+            .collect()
+    }
+
+    fn requests(&self) -> Vec<Request> {
         self.asked.lock().unwrap().clone()
+    }
+
+    /// The service's requests: those to the Device routes, not the login's.
+    fn sent(&self) -> Vec<Request> {
+        self.requests()
+            .into_iter()
+            .filter(|request| ![START_PATH, POLL_PATH].contains(&request.path.as_str()))
+            .collect()
+    }
+
+    fn reports(&self) -> Vec<serde_json::Value> {
+        self.sent()
+            .into_iter()
+            .filter(|request| request.path == REPORTS_PATH)
+            .map(|request| request.body)
+            .collect()
+    }
+
+    fn set_kind(&self, kind: DeviceKind) {
+        *self.kind.lock().unwrap() = kind;
     }
 }
 
-/// The request's path and its body as JSON (read to its Content-Length; `Null` when there's none, or it isn't JSON),
-/// or None for one that ended early.
-fn read_request(stream: &TcpStream) -> Option<(String, serde_json::Value)> {
+/// The request's method, path, `Authorization` and body as JSON (read to its Content-Length; `Null` when there's
+/// none, or it isn't JSON), or None for one that ended early.
+fn read_request(stream: &TcpStream) -> Option<Request> {
     let mut reader = BufReader::new(stream.try_clone().ok()?);
     let mut request = String::new();
     reader.read_line(&mut request).ok()?;
     let mut length = 0;
+    let mut authorization = None;
     loop {
         let mut header = String::new();
         if reader.read_line(&mut header).ok()? == 0 || header == "\r\n" {
             break;
         }
-        if let Some((name, value)) = header.split_once(':')
-            && name.eq_ignore_ascii_case("content-length")
-        {
-            length = value.trim().parse().ok()?;
+        if let Some((name, value)) = header.split_once(':') {
+            if name.eq_ignore_ascii_case("content-length") {
+                length = value.trim().parse().ok()?;
+            } else if name.eq_ignore_ascii_case("authorization") {
+                authorization = Some(value.trim().to_owned());
+            }
         }
     }
     let mut body = vec![0; length];
     std::io::Read::read_exact(&mut reader, &mut body).ok()?;
-    let path = request.split_whitespace().nth(1)?.to_owned();
+    let mut words = request.split_whitespace();
+    let method = words.next()?.to_owned();
+    let path = words.next()?.to_owned();
     let body = serde_json::from_slice(&body).unwrap_or(serde_json::Value::Null);
-    Some((path, body))
+    Some(Request {
+        method,
+        path,
+        authorization,
+        body,
+        held: false,
+    })
 }
 
 /// Answers with `status` and `body`, then closes the connection.
@@ -1288,4 +1383,192 @@ fn login_links_this_laptop_with_the_token_in_the_keyring_and_uninstall_deletes_i
 
     succeeds(&["service", "uninstall"]);
     assert_eq!(keyring_lookup(&stub.url), "");
+}
+
+// Stories 9 to 11 on the laptop (#827): the service reports its agents, its Claude login's org and its binary's
+// hash, and sends a heartbeat, to the stub Warden, with the token from the real keyring.
+
+/// A report every 3 seconds and a heartbeat every second, instead of an hour and 5 minutes.
+const FAST_INTERVALS: &str = "3000,1000";
+
+/// Claude Code under the root, signed in to `org`.
+fn sign_claude_code_in_to(org: &str) {
+    let json = serde_json::json!({ "oauthAccount": { "organizationUuid": org } });
+    std::fs::write(paths().claude_json(), json.to_string()).unwrap();
+}
+
+/// Installs the service for `stub` with the fast intervals, then links the laptop as `kind`.
+fn install_and_log_in(stub: &StubDeviceWarden, kind: &str) {
+    let set = systemctl(&[
+        "set-environment",
+        &format!("{TEST_INTERVALS_VAR}={FAST_INTERVALS}"),
+    ]);
+    assert!(set.status.success(), "{}", text(&set.stderr));
+    install(&stub.url);
+    running_pid();
+    succeeds(&["login", "--team", "org_test", "--kind", kind]);
+}
+
+/// Every line the service has logged to the journal, from every run.
+fn journal() -> String {
+    let out = Command::new("journalctl")
+        .args([&format!("--user-unit={UNIT}"), "--output=cat", "--no-pager"])
+        .output()
+        .expect("journalctl runs");
+    assert!(
+        out.status.success(),
+        "journalctl failed: {}",
+        text(&out.stderr)
+    );
+    text(&out.stdout)
+}
+
+/// The lines this run of the service logged: those after its last "running" line for `url`.
+fn this_run(url: &str) -> String {
+    let journal = journal();
+    let start = format!("running, for Warden at {url}\n");
+    let from = journal
+        .rfind(&start)
+        .unwrap_or_else(|| panic!("no \"{start}\" in the journal:\n{journal}"));
+    journal[from + start.len()..].to_owned()
+}
+
+fn wait_for_a_report(
+    stub: &StubDeviceWarden,
+    what: &str,
+    done: impl Fn(&serde_json::Value) -> bool,
+) {
+    wait_until(what, || stub.reports().iter().any(&done));
+}
+
+fn sha256sum(file: &Path) -> String {
+    let out = Command::new("sha256sum")
+        .arg(file)
+        .output()
+        .expect("sha256sum runs");
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    text(&out.stdout)
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .to_owned()
+}
+
+/// Every request the service sent carried the keyring's token, and the token reached no journal line.
+fn assert_the_token_went_only_to_warden(stub: &StubDeviceWarden) {
+    let sent = stub.sent();
+    assert!(!sent.is_empty());
+    let bearer = format!("Bearer {DEVICE_TOKEN}");
+    for request in &sent {
+        assert_eq!(
+            request.authorization.as_deref(),
+            Some(bearer.as_str()),
+            "{} {}",
+            request.method,
+            request.path
+        );
+    }
+    let journal = journal();
+    assert!(
+        !journal.contains(DEVICE_TOKEN),
+        "the token reached the journal:\n{journal}"
+    );
+}
+
+#[test]
+#[ignore = "container-only: guard-local/scripts/container-test.sh"]
+fn a_personal_device_reports_only_agents_in_an_allowed_org_and_sigterm_mid_request_exits_0() {
+    reset();
+    let stub = StubDeviceWarden::start();
+    stub.set_kind(DeviceKind::Personal);
+    sign_claude_code_in_to(ORG_B);
+    install_and_log_in(&stub, "personal");
+
+    // Before the login it wasn't linked: it said so once, over several rounds, and sent nothing.
+    wait_for_a_report(&stub, "a report after the login", |_| true);
+    let said = this_run(&stub.url);
+    assert_eq!(said.matches(NOT_LINKED).count(), 1, "{said}");
+
+    // Signed in to org B, outside the profile's allowed orgs: the report leaves it out.
+    let first = &stub.reports()[0];
+    assert_eq!(first["agents"], serde_json::json!([]), "{first}");
+    assert!(
+        stub.sent()
+            .iter()
+            .any(|request| request.method == "GET" && request.path == PROFILE_PATH),
+        "it read the allowed orgs"
+    );
+
+    // Signed in to org A: the next report lists Claude Code.
+    sign_claude_code_in_to(ORG_A);
+    let in_org_a = serde_json::json!([{ "agent": "claude-code", "login_org": ORG_A }]);
+    wait_for_a_report(&stub, "a report listing org A", |report| {
+        report["agents"] == in_org_a
+    });
+    for request in stub.requests() {
+        assert!(
+            !request.body.to_string().contains(ORG_B),
+            "org B was sent: {} {} {}",
+            request.method,
+            request.path,
+            request.body
+        );
+    }
+    wait_until("a heartbeat", || {
+        stub.sent()
+            .iter()
+            .any(|request| request.path == HEARTBEAT_PATH)
+    });
+    assert_the_token_went_only_to_warden(&stub);
+
+    // SIGTERM while a heartbeat is out, unanswered: a clean stop all the same.
+    let pid = running_pid();
+    *stub.hold.lock().unwrap() = Some(HEARTBEAT_PATH);
+    wait_until("a heartbeat is out", || {
+        stub.requests().iter().any(|request| request.held)
+    });
+    send(pid, libc::SIGTERM);
+    wait_until("the service stops on SIGTERM", || {
+        property("ActiveState") == "inactive"
+    });
+    let after = show("ExecMainStatus,Result");
+    assert_eq!(after["ExecMainStatus"], "0", "{after:?}");
+    assert_eq!(after["Result"], "success", "{after:?}");
+    reset();
+}
+
+#[test]
+#[ignore = "container-only: guard-local/scripts/container-test.sh"]
+fn a_company_device_reports_claude_code_its_org_and_the_running_binarys_hash() {
+    reset();
+    let stub = StubDeviceWarden::start();
+    stub.set_kind(DeviceKind::Company);
+    sign_claude_code_in_to(ORG_B);
+    install_and_log_in(&stub, "company");
+
+    wait_for_a_report(&stub, "a report", |_| true);
+    let body = stub.reports()[0].clone();
+    let report: DeviceReportBody =
+        serde_json::from_value(body.clone()).expect("a DeviceReportBody");
+    assert_eq!(
+        body["agents"],
+        serde_json::json!([{ "agent": "claude-code", "login_org": ORG_B }])
+    );
+    assert_eq!(*report.guard_local.version, env!("CARGO_PKG_VERSION"));
+    assert_eq!(*report.guard_local.sha256, sha256sum(&binary()));
+    assert_eq!(body["safeagents"], serde_json::Value::Null);
+    assert_eq!(body["plugin"], serde_json::Value::Null);
+    assert!(
+        stub.sent()
+            .iter()
+            .all(|request| request.path != PROFILE_PATH),
+        "a Company device doesn't read the allowed orgs"
+    );
+    wait_until("a heartbeat", || {
+        stub.sent()
+            .iter()
+            .any(|request| request.path == HEARTBEAT_PATH)
+    });
+    assert_the_token_went_only_to_warden(&stub);
+    reset();
 }

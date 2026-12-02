@@ -101,6 +101,16 @@ impl Paths {
         self.state_dir().join("device.json")
     }
 
+    /// Claude Code's settings file, whose `oauthAccount.organizationUuid` is its login's org (recommendation 9).
+    pub fn claude_json(&self) -> PathBuf {
+        self.root.join(".claude.json")
+    }
+
+    /// Claude Code's folder: with `claude_json`, how Guard Local tells Claude Code is installed.
+    pub fn claude_dir(&self) -> PathBuf {
+        self.root.join(".claude")
+    }
+
     pub fn systemd_unit(&self) -> PathBuf {
         self.root.join(".config/systemd/user").join(SYSTEMD_UNIT)
     }
@@ -184,5 +194,7 @@ mod tests {
             paths.launchd_plist(),
             Path::new("/r/Library/LaunchAgents/dev.warden.guard-local.plist")
         );
+        assert_eq!(paths.claude_json(), Path::new("/r/.claude.json"));
+        assert_eq!(paths.claude_dir(), Path::new("/r/.claude"));
     }
 }

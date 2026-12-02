@@ -4,7 +4,7 @@
 //! keyring-core is blocking, and the Secret Service store starts its own runtime, so it's called from no async
 //! runtime (docs/research/guard-local.md, recommendation 8): `login` and `service uninstall` run without one.
 
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex};
 
 use keyring_core::{CredentialStore, Entry, Error};
 
@@ -21,6 +21,8 @@ pub trait TokenStore {
     fn save(&self, warden: &Origin, token: &str) -> Result<(), String>;
     /// Deletes `warden`'s entry; `Ok` when there's none.
     fn delete(&self, warden: &Origin) -> Result<(), String>;
+    /// `warden`'s token, or `None` when the keyring holds no entry for it.
+    fn load(&self, warden: &Origin) -> Result<Option<String>, String>;
 }
 
 /// What the person runs to delete `warden`'s entry by hand, when Guard Local couldn't.
@@ -47,10 +49,12 @@ pub fn delete_any_by_hand() -> String {
     }
 }
 
-/// The OS keyring. Its store is opened on first use, so a command that never reaches it never asks for it.
+/// The OS keyring. Its store is opened on first use, so a command that never reaches it never asks for it. Only an
+/// opened store is kept: the running service asks again next round when the keyring didn't answer (it may be locked
+/// until the person signs in).
 #[derive(Default)]
 pub struct Keyring {
-    store: OnceLock<Result<Arc<CredentialStore>, String>>,
+    store: Mutex<Option<Arc<CredentialStore>>>,
 }
 
 impl Keyring {
@@ -59,7 +63,16 @@ impl Keyring {
     }
 
     fn entry(&self, warden: &Origin) -> Result<Entry, String> {
-        let store = self.store.get_or_init(open_store).clone()?;
+        let store = {
+            let mut kept = self
+                .store
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            match kept.as_ref() {
+                Some(store) => Arc::clone(store),
+                None => Arc::clone(kept.insert(open_store()?)),
+            }
+        };
         Entry::new_in_store(&store, KEYRING_SERVICE, warden.as_str())
             .map_err(|error| describe(&error))
     }
@@ -114,6 +127,14 @@ impl TokenStore for Keyring {
     fn delete(&self, warden: &Origin) -> Result<(), String> {
         match self.entry(warden)?.delete_credential() {
             Ok(()) | Err(Error::NoEntry) => Ok(()),
+            Err(error) => Err(describe(&error)),
+        }
+    }
+
+    fn load(&self, warden: &Origin) -> Result<Option<String>, String> {
+        match self.entry(warden)?.get_password() {
+            Ok(token) => Ok(Some(token)),
+            Err(Error::NoEntry) => Ok(None),
             Err(error) => Err(describe(&error)),
         }
     }
@@ -198,6 +219,15 @@ pub mod fake {
             self.entries.borrow_mut().remove(&FakeKeyring::key(warden));
             Ok(())
         }
+
+        fn load(&self, warden: &Origin) -> Result<Option<String>, String> {
+            self.call("load")?;
+            Ok(self
+                .entries
+                .borrow()
+                .get(&FakeKeyring::key(warden))
+                .cloned())
+        }
     }
 }
 
@@ -225,6 +255,25 @@ mod tests {
         let step = delete_by_hand(&warden);
         assert!(step.contains(KEYRING_SERVICE), "{step}");
         assert!(step.contains("https://warden.test"), "{step}");
+    }
+
+    #[test]
+    fn the_fake_loads_what_was_saved_for_that_warden_only() {
+        let keyring = fake::FakeKeyring::new();
+        let warden = parse_origin("https://warden.test").unwrap();
+        let other = parse_origin("https://other.test").unwrap();
+        assert_eq!(keyring.load(&warden), Ok(None));
+        keyring.save(&warden, "wdt_one").unwrap();
+        assert_eq!(keyring.load(&warden), Ok(Some("wdt_one".to_owned())));
+        assert_eq!(keyring.load(&other), Ok(None));
+        assert_eq!(keyring.calls(), ["load", "save", "load", "load"]);
+    }
+
+    #[test]
+    fn the_fake_that_does_not_answer_loads_nothing() {
+        let keyring = fake::FakeKeyring::not_answering("no Secret Service");
+        let warden = parse_origin("https://warden.test").unwrap();
+        assert_eq!(keyring.load(&warden), Err("no Secret Service".to_owned()));
     }
 
     #[test]

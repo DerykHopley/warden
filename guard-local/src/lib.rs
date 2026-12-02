@@ -9,5 +9,7 @@ pub mod lock;
 pub mod login;
 pub mod origin;
 pub mod paths;
+pub mod report;
+pub mod reporter;
 pub mod service;
 pub mod token_store;
