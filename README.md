@@ -992,6 +992,15 @@ GitHub repository that deploys (Warden's own: `coherent-bay-515713-r7`, `warden-
    gh variable set WARDEN_JUDGE_KEYS --body on --repo <owner>/<repo>
    ```
 
+   The script doesn't know who may create a new Team, so it prints no line for `WARDEN_TEAM_CREATORS`. Set it
+   yourself to the Clerk user ids of those people (yours, at least), comma-separated. It's optional: unset or empty,
+   nobody may create a new Team on a release or a preview ("The image"). The ids sign nobody in, but this public
+   repo's workflow logs show them, like the client ids:
+
+   ```sh
+   gh variable set WARDEN_TEAM_CREATORS --body '<user_id>[,<user_id>...]' --repo <owner>/<repo>
+   ```
+
 **Why the database keeps a public IP.** A private IP needs a VPC network, private services access and Direct VPC
 egress, and Warden has none of them. Instead the instance has no authorized networks, so no address can reach it
 directly, and connector enforcement is on, so only the Cloud SQL Auth Proxy and Google's Cloud SQL connectors can
@@ -1019,7 +1028,9 @@ Only the people on `WARDEN_TEAM_CREATORS` may create a new Team: their Clerk use
 It fails closed, everywhere, locally too: unset or empty, nobody may, and the Clerk Admin of an Organization Warden
 has no Team for is told "Warden is invite-only. Ask your Admin for an invitation." The server logs each refusal with
 the person's user id, to add to the list. Joining a Team that exists needs no entry, and existing Teams are unchanged
-(#723).
+(#723). On Cloud Run the list comes from the repository variable `WARDEN_TEAM_CREATORS`, which each release and each
+preview hands to its revision (#732); one set by hand on the service is gone at the next release, as each sets the
+revision's values afresh. To set it, `gh variable set WARDEN_TEAM_CREATORS` ("Setting up Google Cloud", step 4).
 
 ## Owner previews
 
@@ -1050,9 +1061,12 @@ replace the preview.
    the installation a positive whole number. With all six set, the check also holds these to the deploy's own rules,
    before the build: with one alone, the run fails naming the missing one; with either in another form, it fails
    naming that one. It checks too that `VITE_CLERK_PUBLISHABLE_KEY` holds a Clerk host (`pk_test_` or `pk_live_`,
-   then the host in base64, as Clerk's dashboard gives it), without printing the key. With both a bad key and a bad
-   Guard Local value, it names both. The deploy script checks the same values again before it migrates (step 4), as
-   a second line of defence.
+   then the host in base64, as Clerk's dashboard gives it), without printing the key. `WARDEN_TEAM_CREATORS` is
+   optional too: Clerk user ids (`user_` then letters, digits and `_`), comma-separated, spaces around each allowed;
+   unset or empty, nobody may create a new Team on the preview. Set in another form (an empty entry, a trailing
+   comma, an email, an `org_` id), the check fails naming it, without printing the list. With more than one bad
+   value, it names each. The deploy script checks the same values again before it migrates (step 4), as a second
+   line of defence.
 2. **Build** the image, with no Google credentials.
 3. Sign in to Google Cloud through Workload Identity Federation (no key) as `warden-preview-deploy`, and push the
    image to the `warden-preview` repository, tagged with the commit.
@@ -1084,7 +1098,9 @@ replace the preview.
    read-only app's installation on that repo) set, it also gets `GUARD_LOCAL_RELEASE_REPO` and
    `GUARD_LOCAL_RELEASE_INSTALLATION_ID` from them, which switch Guard Local's install and download routes on (see
    "Releasing Guard Local"; a preview reads the same releases as the live service). Unset or empty, it gets neither,
-   and those routes answer 503. The Scan Job never gets them.
+   and those routes answer 503. The Scan Job never gets them. With the optional repository variable
+   `WARDEN_TEAM_CREATORS` set, it also gets `WARDEN_TEAM_CREATORS`, as given, so those people may create a new Team
+   on the preview; unset or empty, it gets none, and nobody may. No job gets it.
 7. **Health gate:** call `/api/health` on the tag's URL for up to about 90 seconds (a cold start) until it answers
    200, or fail the run. When the deploy (step 6) or the health gate fails, `warden-scan-preview` already runs this
    image (step 5), and the run says so: every preview's Scans run it until you push a working preview again.
@@ -1153,9 +1169,13 @@ PRs on (step 4); unset or empty, the release runs with Fix PRs off. `WARDEN_GUAR
 and binaries (step 4, and "Releasing Guard Local"); unset or empty, those routes answer 503. They go together, both
 or neither, the repo as `<owner>/<name>` (no `https://github.com/`, no trailing `/` or `.git`) and the installation a
 positive whole number: with one alone, the release fails naming the missing one, and with either in another form,
-naming that one. `VITE_CLERK_PUBLISHABLE_KEY` must hold a Clerk host (`pk_test_` or `pk_live_`, then the host in
-base64, as Clerk's dashboard gives it): otherwise the release fails naming it, without printing the key. Each of these
-fails after the image is pushed, before anything is migrated or deployed.
+naming that one. `WARDEN_TEAM_CREATORS` is optional too: Clerk user ids (`user_` then letters, digits and `_`),
+comma-separated, spaces around each allowed; set, those people may create a new Team (step 4); unset or empty, nobody
+may, even when a list was set on the service by hand. In another form (an empty entry, a trailing comma, an email, an
+`org_` id), the release fails naming it, without printing the list. `VITE_CLERK_PUBLISHABLE_KEY` must hold a Clerk
+host (`pk_test_` or `pk_live_`, then the host in base64, as Clerk's dashboard gives it): otherwise the release fails
+naming it, without printing the key. Each of these fails after the image is pushed, before anything is migrated or
+deployed.
 
 **What a release does** (`.github/workflows/release.yml`, then `scripts/cloud-run-deploy.sh <image> release`):
 
@@ -1184,7 +1204,9 @@ fails after the image is pushed, before anything is migrated or deployed.
    With the optional repository variables `WARDEN_GUARD_LOCAL_RELEASE_REPO` and
    `WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID` set, it also gets `GUARD_LOCAL_RELEASE_REPO` and
    `GUARD_LOCAL_RELEASE_INSTALLATION_ID` from them, for Guard Local's install and download routes; without them,
-   neither, and those routes answer 503. No job gets them.
+   neither, and those routes answer 503. No job gets them. With the optional repository variable
+   `WARDEN_TEAM_CREATORS` set, it also gets `WARDEN_TEAM_CREATORS`, as given, for who may create a new Team ("The
+   image"); without it, none, and nobody may. No job gets it.
 5. **Health gate:** call `/api/health` on the tag's URL (`https://candidate---warden-<project-number>.europe-west1.run.app`)
    for up to about 90 seconds until it answers 200. If it never does, the release fails and the revision gets no
    traffic.

@@ -194,7 +194,7 @@ run_deploy() {
   calls=$(cat "$scratch/calls")
 }
 
-# flag <name> <call>: the value of --name=... in that recorded call (no value has a space, but the one spaced_flag
+# flag <name> <call>: the value of --name=... in that recorded call (no value has a space, but those spaced_flag
 # reads).
 flag() { grep -o -- "--$1=[^ ]*" <<<"$2" | head -1 | cut -d= -f2-; }
 # spaced_flag <name> <call>: the value of --name=..., which may hold spaces, up to the next " --" in that call.
@@ -678,6 +678,40 @@ GUARD_LOCAL_RELEASE_REPO=$release_repo" \
   done
 done
 
+# --- Who may create a new Team (#732): optional, one plain value for the service alone ---
+# Set, the revision gets WARDEN_TEAM_CREATORS as given, its comma and space included (dict's @ keeps it whole); unset
+# or empty, it gets none, so nobody may create a new Team on it. No job (migration, Scan or daily) ever gets it. The
+# list is config.test.ts's valid one, with a space after the comma.
+team_creators="user_2abc, user_e2e_ada"
+for mode in preview release; do
+  if [[ $mode == preview ]]; then
+    args=("$image" preview demo) service=warden-preview
+  else
+    args=("$release_image" release) service=warden
+  fi
+
+  run_deploy 200 ok WARDEN_TEAM_CREATORS="$team_creators" -- "${args[@]}"
+  [[ $code == 0 ]] || fail "$mode with the Team creators against the stubs failed (exit $code): $out"
+  pass "$mode with the Team creators: exits 0"
+  assert_equal "$mode with the Team creators: the revision's plain values hold the list whole" \
+    "WARDEN_TEAM_CREATORS=$team_creators" \
+    "$(gcloud_dict "$(spaced_flag set-env-vars "$(call_of "gcloud run deploy $service ")")" |
+      grep '^WARDEN_TEAM_CREATORS=')"
+  assert_no_match "$mode with the Team creators: no job (migration, Scan or daily) gets them" \
+    'TEAM_CREATORS' "$(grep -F 'gcloud run jobs ' <<<"$calls")"
+
+  for setting in unset empty; do
+    if [[ $setting == unset ]]; then
+      run_deploy 200 ok -- "${args[@]}"
+    else
+      run_deploy 200 ok WARDEN_TEAM_CREATORS= -- "${args[@]}"
+    fi
+    [[ $code == 0 ]] || fail "$mode with the Team creators $setting failed (exit $code): $out"
+    pass "$mode with the Team creators $setting: exits 0"
+    assert_no_match "$mode with the Team creators $setting: no call names them" 'TEAM_CREATORS' "$calls"
+  done
+done
+
 # --- The Judge's keys (#482): optional, switched on by WARDEN_JUDGE_KEYS, for the Scan Job alone ---
 # Until the owner has made the three secrets, a deploy that pinned them would fail; unset, the Scan Job runs without
 # them, and a Judge run stops on its own ConfigError naming OPENROUTER_API_KEY.
@@ -894,6 +928,26 @@ for value in abc 0 012 -5 1.5 9007199254740992; do
     -- "$release_image" release
 done
 
+# The Team creators, in the form loadConfig reads (#732): a list the server refuses would stop the revision at its
+# start, after the database was migrated, so the run stops first, naming the variable and its form, never the list.
+# The rows hold config.test.ts's three refused values (an email, an empty entry, an org_ id).
+creators_form="WARDEN_TEAM_CREATORS must be Clerk user ids"
+# bad_creators <what> <value> -- <arguments>: the run with that list stops, naming the form, never the list.
+bad_creators() {
+  local what=$1 value=$2
+  shift 2
+  bad_input "$what" "$creators_form" WARDEN_TEAM_CREATORS="$value" "$@"
+  # A list of blanks is no list to leak.
+  if [[ -n ${value//[[:blank:]]/} ]]; then
+    [[ $out != *"$value"* ]] || fail "$what: the output holds the list"
+    pass "$what: the output doesn't hold the list"
+  fi
+}
+for value in user_a, ,user_a user_a,,user_b user_2abc,,user_3def owner@example.com org_2abc "   " "user_a user_b"; do
+  bad_creators "a release with the Team creators '$value'" "$value" -- "$release_image" release
+done
+bad_creators "a preview with the Team creators 'user_a,'" user_a, -- "$image" preview demo
+
 # The publishable key, in the form loadConfig's frontendApiHost reads (#744): pk_test_ or pk_live_, then base64 of
 # <host>$. A key the server refuses would stop the revision at its start, after the database was migrated, so the run
 # stops first, naming the variable, without printing the key.
@@ -948,5 +1002,6 @@ for value in １ ٣; do
 done
 bad_key "under $locale, a release with the publishable key of the host clérk.example.com" \
   "pk_test_$(b64 'clérk.example.com$')" LANG=$locale -- "$release_image" release
+bad_creators "under $locale, a release with the Team creators 'user_é'" user_é LANG=$locale -- "$release_image" release
 
 echo "cloud-run-deploy: all passed"
