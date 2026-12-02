@@ -37,7 +37,12 @@ import {
 } from "../src/findings/index.ts";
 import { toRow } from "../src/findings/rows.ts";
 import { createLogger, type Logger } from "../src/log.ts";
-import { createMembers, type ClerkOrganizations, type Members } from "../src/members.ts";
+import {
+  createMembers,
+  writeCreatedTeam,
+  type ClerkOrganizations,
+  type Members,
+} from "../src/members.ts";
 import type { AgentSessionTables } from "../src/modules/guard/agent-sessions.ts";
 import { createHookSettings, type HookTables } from "../src/modules/guard/hook-settings.ts";
 import { AGENT_SENDS_SECRETS } from "../src/modules/guard/judge-rules.ts";
@@ -248,6 +253,24 @@ export async function seedTeam(
   await withTeam(team, async (tx) => {
     await tx.insertInto("teams").values({ id: team }).execute();
     for (const [user_id, role] of people) {
+      await tx.insertInto("team_members").values({ team_id: team, user_id, role }).execute();
+    }
+  });
+}
+
+/**
+ * A Team written as Warden writes one (spec #845): `writeCreatedTeam` for `admin`, then the others' rows as `seedTeam`
+ * writes them. For a case that reads what an invited person's first visit adds to a created Team.
+ */
+export async function createdTeam(
+  withTeam: WithTeam,
+  team: string,
+  admin: string,
+  others: [userId: string, role: Role][],
+) {
+  await writeCreatedTeam(withTeam, { team, userId: admin });
+  await withTeam(team, async (tx) => {
+    for (const [user_id, role] of others) {
       await tx.insertInto("team_members").values({ team_id: team, user_id, role }).execute();
     }
   });

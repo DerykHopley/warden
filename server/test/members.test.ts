@@ -1,6 +1,7 @@
-// Story 1 at the API: opening Warden is what creates a Team (for its Clerk org:admin) or joins it (as a Member), and
-// GET /api/me answers the person's Team and Role from Warden's own table (ADR 0008). Each case uses Teams of its own
-// in the suite's shared database, read back through withTeam.
+// Story 1 at the API: opening Warden joins an existing Team (as a Member, or with the Role an invitation carries), and
+// GET /api/me answers the person's Team and Role from Warden's own table (ADR 0008). A Team is written by
+// `writeCreatedTeam`, never by a first visit (spec #845, Q1). Each case uses Teams of its own in the suite's shared
+// database, read back through withTeam.
 import { randomUUID } from "node:crypto";
 import type pg from "pg";
 import type { CryptoKey } from "jose";
@@ -8,10 +9,11 @@ import { afterAll, afterEach, beforeAll, describe, expect, inject, it, vi } from
 import type { Hono } from "hono";
 import type { Role } from "@warden/contracts";
 import type { AppEnv } from "../src/app.ts";
-import { loadConfig } from "../src/config.ts";
 import { createLogger } from "../src/log.ts";
 import {
   createMembers,
+  TeamAlreadyCreated,
+  writeCreatedTeam,
   type ClerkAnswer,
   type ClerkOrganizations,
   type MembershipRoleChange,
@@ -22,7 +24,6 @@ import {
   activeOrganization,
   leftRow,
   logEntries,
-  minimalEnv,
   noClerk,
   seedTeam,
   sessionToken,
@@ -73,14 +74,56 @@ function stored(team: string) {
   }));
 }
 
-describe("a Team's first visit", () => {
-  it("by its Clerk org:admin creates the Team, with them as its Admin and one created_team row", async () => {
+/** `user_founder` creating `team`, as the seeds and Team creation write it (spec #845). */
+const created = (team: string) => writeCreatedTeam(withTeam, { team, userId: "user_founder" });
+
+describe("opening an Organization with no Team row (spec #845, Q1)", () => {
+  /** Opening Warden on an app whose Team creators are `teamCreators`, as config reads them. */
+  function withCreators(teamCreators: string[]) {
+    const { app: listing } = testApp({ publicPem, withTeam, teamCreators });
+    return async (userId: string, team: string, clerkRole: "admin" | "member") => {
+      const token = await sessionToken(key, userId, 60, activeOrganization(team, clerkRole));
+      const res = await listing.request("/api/me", {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      return { status: res.status, body: await res.json() };
+    };
+  }
+
+  const notCreated = {
+    status: 409,
+    body: {
+      error: "This Team wasn't created on Warden: create your own Team, or ask for an Invitation",
+      code: "team_not_opened",
+    },
+  };
+
+  it.each([
+    ["its Clerk org:admin on the Team creators list", "admin", ["user_founder"]],
+    ["its Clerk org:admin off the list", "admin", ["user_other"]],
+    ["its Clerk org:admin with the list empty", "admin", []],
+    ["an org:member", "member", ["user_founder"]],
+  ] as const)(
+    "as %s answers 409 team_not_opened and writes nothing",
+    async (_name, clerkRole, teamCreators) => {
+      const team = newTeam();
+      const open = withCreators([...teamCreators]);
+
+      expect(await open("user_founder", team, clerkRole)).toEqual(notCreated);
+      // Again: the first answer wrote nothing that makes the second a visit to a Team.
+      expect(await open("user_founder", team, clerkRole)).toEqual(notCreated);
+
+      expect(await stored(team)).toEqual({ teams: [], members: [], history: [] });
+      expect(await firstDays(team)).toEqual([]);
+    },
+  );
+});
+
+describe("writeCreatedTeam", () => {
+  it("writes the Team, its creator as Admin, one created_team row by their own hand and a first day off Me", async () => {
     const team = newTeam();
 
-    expect(await me("user_founder", team, "admin")).toEqual({
-      status: 200,
-      body: { userId: "user_founder", team, role: "admin", level: "quick", firstVisit: true },
-    });
+    await created(team);
 
     expect(await stored(team)).toEqual({
       teams: [{ id: team }],
@@ -95,121 +138,49 @@ describe("a Team's first visit", () => {
         },
       ],
     });
-  });
-
-  it("by someone Clerk doesn't call org:admin answers 409 and writes nothing", async () => {
-    const team = newTeam();
-
-    expect(await me("user_early", team, "member")).toEqual({
-      status: 409,
-      body: { error: "Your Team's Admin must open Warden first", code: "team_not_opened" },
-    });
-
-    expect(await stored(team)).toEqual({ teams: [], members: [], history: [] });
-  });
-
-  it("twice at once leaves one Team and one created_team row", async () => {
-    const team = newTeam();
-
-    const answers = await Promise.all([
-      me("user_founder", team, "admin"),
-      me("user_founder", team, "admin"),
+    expect(await firstDays(team)).toEqual([
+      { user_id: "user_founder", lands_on_me: false, dismissed_at: null },
     ]);
+    // The creator lands on Setup, not Me (spec #845).
+    expect(await me("user_founder", team, "admin")).toEqual({
+      status: 200,
+      body: { userId: "user_founder", team, role: "admin", level: "quick", firstVisit: false },
+    });
+  });
 
-    for (const answer of answers) {
-      expect(answer).toEqual({
-        status: 200,
-        body: { userId: "user_founder", team, role: "admin", level: "quick", firstVisit: true },
-      });
-    }
+  it("twice at once leaves one Team and one created_team row; the other call throws", async () => {
+    const team = newTeam();
+
+    const results = await Promise.allSettled([created(team), created(team)]);
+
+    expect(results.map((result) => result.status).sort()).toEqual(["fulfilled", "rejected"]);
+    const refused = results.find((result) => result.status === "rejected");
+    expect(refused?.reason).toBeInstanceOf(TeamAlreadyCreated);
     const { teams, members, history } = await stored(team);
     expect(teams).toHaveLength(1);
     expect(members).toEqual([{ user_id: "user_founder", role: "admin" }]);
     expect(history.map((row) => row.change)).toEqual(["created_team"]);
   });
-});
 
-describe("a Team's first visit, with the Team creators list (#723)", () => {
-  /** Opening Warden on an app whose Team creators are `teamCreators`, as config reads them. */
-  function withCreators(teamCreators: string[]) {
-    const { app: listing, lines } = testApp({ publicPem, withTeam, teamCreators });
-    const open = async (userId: string, team: string, clerkRole: "admin" | "member") => {
-      const token = await sessionToken(key, userId, 60, activeOrganization(team, clerkRole));
-      const res = await listing.request("/api/me", {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      return { status: res.status, body: await res.json() };
-    };
-    return { open, lines };
-  }
-
-  const refused = {
-    status: 409,
-    body: {
-      error: "Warden is invite-only: ask your Admin for an invitation",
-      code: "not_a_team_creator",
-    },
-  };
-
-  it("refuses a Clerk org:admin not on the list with its own code, creates no Team, and logs who asked", async () => {
+  it("throws for a Team that exists, and writes nothing", async () => {
     const team = newTeam();
-    const { open, lines } = withCreators(["user_listed"]);
+    await seedTeam(withTeam, team, [["user_admin", "admin"]]);
 
-    expect(await open("user_stranger", team, "admin")).toEqual(refused);
+    await expect(created(team)).rejects.toBeInstanceOf(TeamAlreadyCreated);
 
-    expect(await stored(team)).toEqual({ teams: [], members: [], history: [] });
-    expect(logEntries(lines.join("\n"))).toContainEqual(
-      expect.objectContaining({
-        severity: "WARNING",
-        message: "refused to create a Team for someone not on the Team creators list",
-        team,
-        userId: "user_stranger",
-      }),
-    );
-  });
-
-  it("creates the Team for a Clerk org:admin on the list, as before", async () => {
-    const team = newTeam();
-    const { open } = withCreators(["user_other", "user_listed"]);
-
-    expect(await open("user_listed", team, "admin")).toEqual({
-      status: 200,
-      body: { userId: "user_listed", team, role: "admin", level: "quick", firstVisit: true },
-    });
-    expect(await stored(team)).toMatchObject({
+    expect(await stored(team)).toEqual({
       teams: [{ id: team }],
-      members: [{ user_id: "user_listed", role: "admin" }],
+      members: [{ user_id: "user_admin", role: "admin" }],
+      history: [],
     });
-  });
-
-  it.each([
-    ["unset", minimalEnv],
-    ["empty", { ...minimalEnv, WARDEN_TEAM_CREATORS: "" }],
-  ])("creates no Team for anyone with WARDEN_TEAM_CREATORS %s", async (_name, env) => {
-    const team = newTeam();
-    const { open } = withCreators(loadConfig(env).teamCreators);
-
-    expect(await open("user_founder", team, "admin")).toEqual(refused);
-    expect(await stored(team)).toEqual({ teams: [], members: [], history: [] });
-  });
-
-  // The suite's other first visits run with anyone on the list, which hides the order of the two checks: this pins
-  // that someone Clerk doesn't call org:admin is told to wait for their Admin, not that Warden is invite-only.
-  it("still answers someone Clerk doesn't call org:admin that the Team's Admin must open Warden first", async () => {
-    const team = newTeam();
-    const { open } = withCreators([]);
-
-    expect(await open("user_early", team, "member")).toEqual({
-      status: 409,
-      body: { error: "Your Team's Admin must open Warden first", code: "team_not_opened" },
-    });
+    expect(await firstDays(team)).toEqual([]);
   });
 });
 
 describe("an invited person's first visit", () => {
   it("joins them as a Member with one joined row, even when Clerk calls them org:admin; a second adds nothing", async () => {
     const team = newTeam();
-    await me("user_founder", team, "admin");
+    await created(team);
 
     // Still a first visit the second time: it lasts until the Me page reads the first day.
     const body = { userId: "user_invited", team, role: "member", level: "quick", firstVisit: true };
@@ -245,7 +216,7 @@ describe("an invited person's first visit", () => {
     "of someone Clerk calls org:admin %s, as a Warden Member isn't Clerk's org:admin",
     async (_name, then, logged) => {
       const team = newTeam();
-      await me("user_founder", team, "admin");
+      await created(team);
       const calls: MembershipRoleChange[] = [];
       const { app: syncing, lines } = testApp({
         publicPem,
@@ -289,7 +260,7 @@ describe("an invited person's first visit", () => {
 
   it("of someone Clerk calls org:member doesn't call Clerk", async () => {
     const team = newTeam();
-    await me("user_founder", team, "admin");
+    await created(team);
     const calls: MembershipRoleChange[] = [];
     const { app: syncing } = testApp({
       publicPem,
@@ -376,7 +347,7 @@ const joined = (user_id: string, role_after: string, actor_id: string) => ({
 describe("an invited person's first visit, with the Role their invitation carries (story 3)", () => {
   it("joins someone invited as a Lead as a Lead, with a joined row by the inviter", async () => {
     const team = newTeam();
-    await me("user_founder", team, "admin");
+    await created(team);
     const { open } = invitingClerk({
       [`${team}/user_new`]: { wardenRole: "lead", invitedBy: "user_founder" },
     });
@@ -406,7 +377,7 @@ describe("an invited person's first visit, with the Role their invitation carrie
 
   it("joins an invited Admin as an Admin, and leaves their Clerk org:admin alone", async () => {
     const team = newTeam();
-    await me("user_founder", team, "admin");
+    await created(team);
     const { open, roleChanges } = invitingClerk({
       [`${team}/user_new`]: { wardenRole: "admin", invitedBy: "user_founder" },
     });
@@ -420,7 +391,7 @@ describe("an invited person's first visit, with the Role their invitation carrie
 
   it("joins an invited Admin whom Clerk calls org:member as an Admin, and makes them org:admin", async () => {
     const team = newTeam();
-    await me("user_founder", team, "admin");
+    await created(team);
     const { open, roleChanges } = invitingClerk({
       [`${team}/user_new`]: { wardenRole: "admin", invitedBy: "user_founder" },
     });
@@ -431,7 +402,7 @@ describe("an invited person's first visit, with the Role their invitation carrie
 
   it("answers 503 and writes nothing when Clerk won't make an invited Admin org:admin", async () => {
     const team = newTeam();
-    await me("user_founder", team, "admin");
+    await created(team);
     const { open, down } = invitingClerk({
       [`${team}/user_new`]: { wardenRole: "admin", invitedBy: "user_founder" },
     });
@@ -454,7 +425,7 @@ describe("an invited person's first visit, with the Role their invitation carrie
     "joins someone invited as a %s by %s as a Member by their own hand, and logs a warning",
     async (wardenRole, _inviter, by) => {
       const team = newTeam();
-      await me("user_founder", team, "admin");
+      await created(team);
       // The inviter was an Admin when they invited, and was demoted before the invitation was accepted.
       await withTeam(team, (tx) =>
         tx
@@ -476,7 +447,7 @@ describe("an invited person's first visit, with the Role their invitation carrie
   it("joins someone invited as a Lead by an Admin who has since left the Clerk Organization as a Member by their own hand, and logs a warning (A10)", async () => {
     // The kept last Admin (threat A8) is still an Admin in Warden, but not in the Organization.
     const team = newTeam();
-    await me("user_founder", team, "admin");
+    await created(team);
     const { open, lines } = invitingClerk(
       { [`${team}/user_new`]: { wardenRole: "lead", invitedBy: "user_founder" } },
       ["user_new"],
@@ -493,7 +464,7 @@ describe("an invited person's first visit, with the Role their invitation carrie
   it("answers someone whose latest row is left, and whom Clerk has no membership for, as someone with no Team, writing nothing; once Clerk has them again, they join as a Member", async () => {
     // Dropped from People, with a sign-in token for the Organization that's still good.
     const team = newTeam();
-    await me("user_founder", team, "admin");
+    await created(team);
     await withTeam(team, (tx) =>
       tx
         .insertInto("role_history")
@@ -518,7 +489,7 @@ describe("an invited person's first visit, with the Role their invitation carrie
   it("answers someone with no Role history, whom Clerk has no membership for, as someone with no Team, writing nothing (#612)", async () => {
     // Removed from the Organization in Clerk before their first visit, with a sign-in token that's still good.
     const team = newTeam();
-    await me("user_founder", team, "admin");
+    await created(team);
     const { open } = invitingClerk({});
     const before = await stored(team);
 
@@ -531,7 +502,7 @@ describe("an invited person's first visit, with the Role their invitation carrie
 
   it("joins someone whose row was removed some other way (history, but no left row) as a Member, though their invitation's Role is still on the membership (A10)", async () => {
     const team = newTeam();
-    await me("user_founder", team, "admin");
+    await created(team);
     const { open, asked } = invitingClerk({
       [`${team}/user_new`]: { wardenRole: "admin", invitedBy: "user_founder" },
     });
@@ -554,7 +525,7 @@ describe("an invited person's first visit, with the Role their invitation carrie
 
   it("answers someone whose row was removed some other way, whom Clerk has no membership for, as someone with no Team, writing nothing (#612)", async () => {
     const team = newTeam();
-    await me("user_founder", team, "admin");
+    await created(team);
     const metadata: Record<string, Record<string, unknown>> = { [`${team}/user_new`]: {} };
     const { open } = invitingClerk(metadata);
     expect((await open("user_new", team)).body).toMatchObject({ role: "member" });
@@ -573,7 +544,7 @@ describe("an invited person's first visit, with the Role their invitation carrie
 
   it("joins someone Clerk calls org:admin, invited as a Lead, as a Lead, and sets them to org:member", async () => {
     const team = newTeam();
-    await me("user_founder", team, "admin");
+    await created(team);
     const { open, roleChanges } = invitingClerk({
       [`${team}/user_new`]: { wardenRole: "lead", invitedBy: "user_founder" },
     });
@@ -584,7 +555,7 @@ describe("an invited person's first visit, with the Role their invitation carrie
 
   it("joins someone with no invitation metadata as a Member, as today", async () => {
     const team = newTeam();
-    await me("user_founder", team, "admin");
+    await created(team);
     const { open, lines } = invitingClerk({ [`${team}/user_new`]: { department: "sales" } });
 
     expect((await open("user_new", team)).body).toMatchObject({ role: "member" });
@@ -598,7 +569,7 @@ describe("an invited person's first visit, with the Role their invitation carrie
 
   it("joins someone whose wardenRole isn't a Role as a Member, and logs a warning", async () => {
     const team = newTeam();
-    await me("user_founder", team, "admin");
+    await created(team);
     const { open, lines } = invitingClerk({
       [`${team}/user_new`]: { wardenRole: "owner", invitedBy: "user_founder" },
     });
@@ -610,7 +581,7 @@ describe("an invited person's first visit, with the Role their invitation carrie
 
   it("answers 503 and writes nothing while Clerk can't be read, and joins with the invited Role once it can", async () => {
     const team = newTeam();
-    await me("user_founder", team, "admin");
+    await created(team);
     const { open, down } = invitingClerk({
       [`${team}/user_new`]: { wardenRole: "lead", invitedBy: "user_founder" },
     });
@@ -630,7 +601,7 @@ describe("an invited person's first visit, with the Role their invitation carrie
 
   it("never asks Clerk about a returning person", async () => {
     const team = newTeam();
-    await me("user_founder", team, "admin");
+    await created(team);
     const { open, asked } = invitingClerk({ [`${team}/user_new`]: {} });
 
     await open("user_new", team);
@@ -803,7 +774,7 @@ describe("Members.list checks the Team's people against Clerk (story 4)", () => 
 
     // Back in the Organization, with no invitation: they join as a Member, on a first visit again.
     inClerk.add("user_gone");
-    const visitor = { team, userId: "user_gone", clerkRole: "org:member", teamCreator: false };
+    const visitor = { team, userId: "user_gone", clerkRole: "org:member" };
     expect(await members.open(visitor)).toEqual({
       kind: "in_team",
       role: "member",
@@ -991,7 +962,6 @@ describe("Members.list checks the Team's people against Clerk (story 4)", () => 
       team,
       userId: "user_new",
       clerkRole: "org:member",
-      teamCreator: false,
     });
     void visit.then(
       () => {
@@ -1044,8 +1014,8 @@ describe("Team B and Team A", () => {
   it("withTeam(B) reads none of Team A's members or Role history", async () => {
     const a = newTeam();
     const b = newTeam();
-    await me("user_a", a, "admin");
-    await me("user_b", b, "admin");
+    await writeCreatedTeam(withTeam, { team: a, userId: "user_a" });
+    await writeCreatedTeam(withTeam, { team: b, userId: "user_b" });
 
     const seenByB = await stored(b);
 

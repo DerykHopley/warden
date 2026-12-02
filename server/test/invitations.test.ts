@@ -22,6 +22,7 @@ import { createWithTeam, type WithTeam } from "../src/with-team.ts";
 import { poolAs } from "./databases.ts";
 import {
   activeOrganization,
+  createdTeam,
   DASHBOARD_ORIGIN,
   leftRow,
   minutesAgo,
@@ -205,11 +206,12 @@ function fakeClerk({
   };
 }
 
-const PEOPLE: [string, Role][] = [
-  ["user_admin", "admin"],
+const ADMIN_ID = "user_admin";
+const OTHERS: [string, Role][] = [
   ["user_lead", "lead"],
   ["user_member", "member"],
 ];
+const PEOPLE: [string, Role][] = [[ADMIN_ID, "admin"], ...OTHERS];
 
 /**
  * A new Team with an Admin, a Lead and a Member, and an app over it whose Clerk seam is a `fakeClerk` built from
@@ -231,8 +233,9 @@ async function teamWith({
 } = {}) {
   const team = `org_${randomUUID()}`;
   const other = `org_${randomUUID()}`;
-  await seedTeam(withTeam, team, PEOPLE);
-  if (otherTeam) await seedTeam(withTeam, other, PEOPLE);
+  // Written as Warden writes a Team, so the joins below are an invited person's first visit to a created Team.
+  await createdTeam(withTeam, team, ADMIN_ID, OTHERS);
+  if (otherTeam) await createdTeam(withTeam, other, ADMIN_ID, OTHERS);
   const clerk = fakeClerk({
     ...fake,
     earlier: earlier.map((at) => ({ organizationId: team, at })),
@@ -542,12 +545,20 @@ describe("invited again after leaving the Team (story 4)", () => {
     change: "joined",
     actor_id,
   });
+  /** The row `writeCreatedTeam` writes for the Team's Admin, first in its history. */
+  const created = {
+    user_id: ADMIN_ID,
+    role_before: null,
+    role_after: "admin",
+    change: "created_team",
+    actor_id: ADMIN_ID,
+  };
 
   it("a Member dropped from People as left, then invited again as a Lead, opens Warden as a Lead (#574's verifier's steps)", async () => {
     const { team, invite, get, leave, accept } = await teamWith();
     leave("user_member");
     expect((await get("user_admin", "/api/team/members")).status).toBe(200);
-    expect((await stored(team)).history).toEqual([leftRow("user_member", "member")]);
+    expect((await stored(team)).history).toEqual([created, leftRow("user_member", "member")]);
 
     expect((await invite("user_admin", LEAD_INVITE)).status).toBe(201);
     accept("user_member");
@@ -557,6 +568,7 @@ describe("invited again after leaving the Team (story 4)", () => {
       body: { role: "lead" },
     });
     expect((await stored(team)).history).toEqual([
+      created,
       leftRow("user_member", "member"),
       joinedBy("user_member", "lead", "user_admin"),
     ]);
@@ -573,7 +585,7 @@ describe("invited again after leaving the Team (story 4)", () => {
         { user_id: "user_admin", role: "admin" },
         { user_id: "user_lead", role: "lead" },
       ],
-      history: [leftRow("user_member", "member")],
+      history: [created, leftRow("user_member", "member")],
     });
 
     accept("user_member");
@@ -582,6 +594,7 @@ describe("invited again after leaving the Team (story 4)", () => {
       body: { role: "lead" },
     });
     expect((await stored(team)).history).toEqual([
+      created,
       leftRow("user_member", "member"),
       joinedBy("user_member", "lead", "user_admin"),
     ]);
