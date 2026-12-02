@@ -30,8 +30,11 @@
 #        Fix PRs stay off. A preview shares the live write app; no Scan Job gets it. WARDEN_JUDGE_KEYS (optional, any
 #        non-empty value): set, the Scan Job also gets the Judge's OpenRouter and Langfuse keys (#482); unset or
 #        empty, as until those three secrets exist, it gets none, and a Judge run stops naming OPENROUTER_API_KEY. A
-#        preview shares the live keys; no revision gets them. HEALTH_ATTEMPTS and HEALTH_INTERVAL (seconds) bound the
-#        health gate.
+#        preview shares the live keys; no revision gets them. WARDEN_TEAM_CREATION_LIMIT (discord or open) and
+#        WARDEN_DISCORD_SERVER_ID (17 to 20 digits), each optional and in the form the server reads, checked before
+#        anything changes (#900): set, the revision gets each as given; unset or empty, it gets none, and the server's
+#        default holds (discord with no Discord server: only the Team creators list may create a Team). A preview reads
+#        the same two. No job gets either. HEALTH_ATTEMPTS and HEALTH_INTERVAL (seconds) bound the health gate.
 # Needs: gcloud signed in as an account that may deploy the mode's job and service and act as its accounts; curl; jq;
 #        git, for a release.
 # The secret versions it pins, and what it shares with the rollback, are in scripts/lib/cloud-run.sh.
@@ -143,6 +146,16 @@ deploy_revision() {
     env+=("GITHUB_WRITE_APP_CLIENT_ID=$WARDEN_GITHUB_WRITE_APP_CLIENT_ID")
     secrets+=("GITHUB_WRITE_APP_CLIENT_SECRET=$write_secret" "GITHUB_WRITE_APP_PRIVATE_KEY=$write_key")
   fi
+  # Who besides the Team creators list may create a Team (#900, ADR 0011): each value only when set, as given (main
+  # checked its form). Unset or empty, the revision gets none, and the server's default holds: discord with no Discord
+  # server, the list alone. --set-env-vars replaces every value, so one set by hand on the service wouldn't outlive the
+  # next deploy. No job gets either.
+  if [[ -n ${WARDEN_TEAM_CREATION_LIMIT:-} ]]; then
+    env+=("WARDEN_TEAM_CREATION_LIMIT=$WARDEN_TEAM_CREATION_LIMIT")
+  fi
+  if [[ -n ${WARDEN_DISCORD_SERVER_ID:-} ]]; then
+    env+=("WARDEN_DISCORD_SERVER_ID=$WARDEN_DISCORD_SERVER_ID")
+  fi
   gcloud run deploy "$SERVICE" \
     --image="$IMAGE" \
     --region="$REGION" \
@@ -221,6 +234,13 @@ main() {
     GITHUB_SHA GITHUB_RUN_NUMBER)
   for var in "${required[@]}"; do
     [[ -n ${!var:-} ]] || usage_error "set $var"
+  done
+  # The optional values, in the form the server reads, before anything changes (#900): scripts/preview-check.sh runs
+  # the same checks before a preview's build.
+  local check problem
+  for check in team_creation_limit_problem discord_server_id_problem; do
+    problem=$("$check")
+    [[ -z $problem ]] || usage_error "$problem"
   done
   names_for "$mode"
   SUFFIX="$SUFFIX_START-${GITHUB_SHA:0:7}-$GITHUB_RUN_NUMBER-${GITHUB_RUN_ATTEMPT:-1}"

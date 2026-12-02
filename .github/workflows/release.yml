@@ -105,4 +105,8 @@ jobs:
           # The Judge's keys (#482): optional; set once its three secrets exist, the Scan Job gets them. Unset, a Judge
           # run stops on a config error naming OPENROUTER_API_KEY.
           WARDEN_JUDGE_KEYS: ${{ vars.WARDEN_JUDGE_KEYS }}
+          # Who besides the Team creators list may create a Team (#900): optional; unset, only the list may create one
+          # on the release, even when a value was set on the service by hand, as each release sets them afresh.
+          WARDEN_TEAM_CREATION_LIMIT: ${{ vars.WARDEN_TEAM_CREATION_LIMIT }}
+          WARDEN_DISCORD_SERVER_ID: ${{ vars.WARDEN_DISCORD_SERVER_ID }}
         run: scripts/cloud-run-deploy.sh "$IMAGE" release

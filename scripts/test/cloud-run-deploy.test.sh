@@ -627,6 +627,60 @@ GITHUB_WRITE_APP_PRIVATE_KEY=warden-github-write-app-private-key:1" \
   done
 done
 
+# --- The Team creation limit and its Discord server (#900): optional, two plain values for the service alone ---
+# Set, the revision gets each as given; unset or empty, it gets none, and the server's default holds (discord with no
+# Discord server: the Team creators list alone). No job (migration, Scan or daily) ever gets either.
+discord_server_id=12345678901234567
+# revision_values <service>: the plain values the recorded deploy of <service>'s revision sets.
+revision_values() { gcloud_dict "$(flag set-env-vars "$(call_of "gcloud run deploy $1 ")")"; }
+for mode in preview release; do
+  if [[ $mode == preview ]]; then
+    args=("$image" preview demo) service=warden-preview
+  else
+    args=("$release_image" release) service=warden
+  fi
+
+  run_deploy 200 ok WARDEN_TEAM_CREATION_LIMIT=open WARDEN_DISCORD_SERVER_ID="$discord_server_id" -- "${args[@]}"
+  [[ $code == 0 ]] || fail "$mode with open and a Discord server against the stubs failed (exit $code): $out"
+  pass "$mode with open and a Discord server: exits 0"
+  assert_equal "$mode with open and a Discord server: the revision's plain values gain both, as given" \
+    "WARDEN_TEAM_CREATION_LIMIT=open
+WARDEN_DISCORD_SERVER_ID=$discord_server_id" \
+    "$(revision_values "$service" | grep -E '^WARDEN_(TEAM_CREATION_LIMIT|DISCORD_SERVER_ID)=')"
+  assert_no_match "$mode with open and a Discord server: no job (migration, Scan or daily) gets either" \
+    'TEAM_CREATION_LIMIT|DISCORD_SERVER_ID' "$(grep -F 'gcloud run jobs ' <<<"$calls")"
+
+  # discord with no Discord server is the server's list-alone case, not a mistake.
+  run_deploy 200 ok WARDEN_TEAM_CREATION_LIMIT=discord -- "${args[@]}"
+  [[ $code == 0 ]] || fail "$mode with discord and no Discord server failed (exit $code): $out"
+  pass "$mode with discord and no Discord server: exits 0"
+  assert_equal "$mode with discord and no Discord server: the revision gets the limit alone" \
+    "WARDEN_TEAM_CREATION_LIMIT=discord" \
+    "$(revision_values "$service" | grep -E '^WARDEN_(TEAM_CREATION_LIMIT|DISCORD_SERVER_ID)=')"
+  assert_no_match "$mode with discord and no Discord server: no call names a Discord server" \
+    'DISCORD_SERVER_ID' "$calls"
+
+  run_deploy 200 ok WARDEN_DISCORD_SERVER_ID="$discord_server_id" -- "${args[@]}"
+  [[ $code == 0 ]] || fail "$mode with a Discord server and no limit failed (exit $code): $out"
+  pass "$mode with a Discord server and no limit: exits 0"
+  assert_equal "$mode with a Discord server and no limit: the revision gets the server alone" \
+    "WARDEN_DISCORD_SERVER_ID=$discord_server_id" \
+    "$(revision_values "$service" | grep -E '^WARDEN_(TEAM_CREATION_LIMIT|DISCORD_SERVER_ID)=')"
+  assert_no_match "$mode with a Discord server and no limit: no call names the limit" 'TEAM_CREATION_LIMIT' "$calls"
+
+  for setting in unset empty; do
+    if [[ $setting == unset ]]; then
+      run_deploy 200 ok -- "${args[@]}"
+    else
+      run_deploy 200 ok WARDEN_TEAM_CREATION_LIMIT= WARDEN_DISCORD_SERVER_ID= -- "${args[@]}"
+    fi
+    [[ $code == 0 ]] || fail "$mode with the limit and the Discord server $setting failed (exit $code): $out"
+    pass "$mode with the limit and the Discord server $setting: exits 0"
+    assert_no_match "$mode with the limit and the Discord server $setting: no call names either" \
+      'TEAM_CREATION_LIMIT|DISCORD_SERVER_ID' "$calls"
+  done
+done
+
 # --- The Judge's keys (#482): optional, switched on by WARDEN_JUDGE_KEYS, for the Scan Job alone ---
 # Until the owner has made the three secrets, a deploy that pinned them would fail; unset, the Scan Job runs without
 # them, and a Judge run stops on its own ConfigError naming OPENROUTER_API_KEY.
@@ -814,5 +868,33 @@ bad_input "a release with an unset WARDEN_GITHUB_APP_CLIENT_ID" "set WARDEN_GITH
 # A preview's revision and Scan Job read the GitHub app too (#275).
 bad_input "a preview with an unset WARDEN_GITHUB_APP_CLIENT_ID" "set WARDEN_GITHUB_APP_CLIENT_ID" \
   WARDEN_GITHUB_APP_CLIENT_ID= -- "$image" preview demo
+
+# The Team creation limit and its Discord server, in the form loadConfig reads (#900): a value the server refuses
+# would stop the revision at its start, after the database was migrated, so the run stops first, naming the variable.
+limit_rule="WARDEN_TEAM_CREATION_LIMIT must be discord or open"
+server_rule="WARDEN_DISCORD_SERVER_ID must be 17 to 20 digits"
+for value in Discord closed open,discord " open"; do
+  bad_input "a release with the limit '$value'" "$limit_rule" WARDEN_TEAM_CREATION_LIMIT="$value" -- \
+    "$release_image" release
+  bad_input "a preview with the limit '$value'" "$limit_rule" WARDEN_TEAM_CREATION_LIMIT="$value" -- \
+    "$image" preview demo
+done
+for value in abc 1234567890123456 123456789012345678901 " $discord_server_id" "$discord_server_id "; do
+  bad_input "a release with the Discord server '$value'" "$server_rule" WARDEN_DISCORD_SERVER_ID="$value" -- \
+    "$release_image" release
+  bad_input "a preview with the Discord server '$value'" "$server_rule" WARDEN_DISCORD_SERVER_ID="$value" -- \
+    "$image" preview demo
+done
+
+# Under en_US.UTF-8, bash's [0-9] also matches other scripts' digits, such as ١ (Arabic-Indic one). The row below
+# would pass by accident where the locale doesn't widen it (not installed, say), so the test stops first.
+locale=en_US.UTF-8
+# Its UTF-8 bytes, so the value doesn't hang on the test's own locale.
+arabic_one=$'\xd9\xa1'
+env -i PATH=/usr/bin:/bin LANG=$locale bash -c '[[ $1 =~ ^[0-9]$ ]]' _ "$arabic_one" ||
+  fail "under $locale, bash's [0-9] doesn't match ١ here, so the locale row below can't fail: install the locale"
+pass "under $locale, bash's [0-9] matches ١"
+bad_input "under $locale, a release with a Discord server holding ١" "$server_rule" LANG=$locale \
+  WARDEN_DISCORD_SERVER_ID="1234567890123456$arabic_one" -- "$release_image" release
 
 echo "cloud-run-deploy: all passed"
