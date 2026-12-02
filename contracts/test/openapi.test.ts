@@ -24,14 +24,18 @@ describe("the committed Device API document", () => {
     expect(document.security).toEqual([{ device_token: [] }]);
   });
 
-  it("lists device-code login's start and poll with no token, and GET /device and the report under the bearer", async () => {
+  it("lists device-code login's start and poll with no token, and GET /device, the report and the heartbeat under the bearer", async () => {
     const document = JSON.parse(await renderOpenApi());
     expect(Object.keys(document.paths).sort()).toEqual([
       "/device",
       "/device-codes",
       "/device-codes/token",
+      "/device/heartbeat",
       "/device/reports",
     ]);
+    expect(Object.keys(document.paths["/device/heartbeat"])).toEqual(["post"]);
+    expect(document.paths["/device/heartbeat"].post).not.toHaveProperty("security");
+    expect(document.paths["/device/heartbeat"].post).not.toHaveProperty("requestBody");
     expect(document.paths["/device-codes"].post.security).toEqual([]);
     expect(document.paths["/device-codes/token"].post.security).toEqual([]);
     expect(Object.keys(document.paths["/device"])).toEqual(["get"]);

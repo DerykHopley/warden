@@ -165,6 +165,26 @@
           }
         }
       }
+    },
+    "/device/heartbeat": {
+      "post": {
+        "summary": "Tell Warden the Device is running: sets its last_seen_at, and is never a Scan",
+        "responses": {
+          "204": { "description": "Seen" },
+          "401": {
+            "description": "No Device token, or one that's no longer valid (code bad_token)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/DeviceApiError" } }
+            }
+          },
+          "429": {
+            "description": "Too many heartbeats from this Device or its Team, or too many refused Device tokens from this address (code rate_limited)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/DeviceApiError" } }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -245,10 +265,15 @@
         "type": "object",
         "properties": {
           "device_id": { "type": "string", "minLength": 1 },
-          "kind": { "$ref": "#/components/schemas/DeviceKind" }
+          "kind": { "$ref": "#/components/schemas/DeviceKind" },
+          "last_seen_at": {
+            "nullable": true,
+            "type": "string",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$"
+          }
         },
-        "required": ["device_id", "kind"],
-        "description": "The Device the Device token belongs to."
+        "required": ["device_id", "kind", "last_seen_at"],
+        "description": "The Device the Device token belongs to, and when it was last seen (UTC), or null if never."
       },
       "DeviceReportBody": {
         "type": "object",

@@ -3,10 +3,10 @@
 // holds only the SHA-256 of each code and token. The device code and the Device token take the hook token's form (the
 // Team id, a dot, 32 random bytes in base64url), so each finds its Team before any read: every call runs inside
 // `withTeam`, never across Teams (ADR 0006). A leaver's Devices and the requests they approved go with their
-// `team_members` row, by cascading foreign keys.
+// `team_members` row, by cascading foreign keys. Each Device keeps when it was last seen (#824, 0030_device_last_seen).
 import { randomInt } from "node:crypto";
 import type { DeviceKind } from "@warden/contracts";
-import type { Generated, Transaction } from "kysely";
+import { type Generated, sql, type Transaction } from "kysely";
 import type { Database } from "../../schema.ts";
 import type { WithTeam } from "../../with-team.ts";
 import { allowedOrgsOf, holdsProfile, inTeam } from "./laptop-profiles.ts";
@@ -21,6 +21,8 @@ export type DeviceTables = {
     kind: DeviceKind;
     token_hash: string;
     created_at: Generated<Date>;
+    /** Its last heartbeat or accepted report (0030_device_last_seen), or null before the first. */
+    last_seen_at: Date | null;
   };
   device_code_requests: {
     team_id: string;
@@ -83,8 +85,14 @@ export type Polled =
   | { kind: "no_such_code" }
   | { kind: "issued"; deviceId: string; deviceToken: string };
 
-/** A Device a token belongs to. */
-export type Device = { team: string; id: string; userId: string; kind: DeviceKind };
+/** A Device a token belongs to, and when it was last seen (null before its first heartbeat or accepted report). */
+export type Device = {
+  team: string;
+  id: string;
+  userId: string;
+  kind: DeviceKind;
+  lastSeenAt: Date | null;
+};
 
 /** A Device as its report is counted and scanned: its Team and its id. */
 export type ReportingDevice = Pick<Device, "team" | "id">;
@@ -116,6 +124,11 @@ export interface Devices {
   poll(deviceCode: string): Promise<Polled>;
   /** The Device a Device token belongs to, or undefined; never throws for a malformed token. */
   deviceFor(token: string): Promise<Device | undefined>;
+  /**
+   * Sets `device`'s `last_seen_at` to `at`, for its heartbeat (#824). A Device gone by then (its person left the Team
+   * after the token check) writes nothing: no Device.
+   */
+  seen(device: Pick<Device, "team" | "id" | "userId">, at: Date): Promise<"seen" | "no_device">;
 }
 
 /**
@@ -141,6 +154,27 @@ export async function reportAllowance(
   if (row === undefined) return { kind: "no_device" };
   const orgs = await allowedOrgsOf(tx, device.userId);
   return orgs === undefined ? { kind: "no_profile" } : { kind: "allowed", orgs };
+}
+
+/**
+ * Sets `device`'s `last_seen_at` to `at` in the Team `tx` runs as (#824): a report's, inside its Scan's transaction
+ * once `reportAllowance` allows it, so a refused or rolled-back report leaves it as it was; or a heartbeat's. It never
+ * moves back: a report's `at` is its receipt, fixed before its Scan waits for the Team's Findings lock, so a heartbeat
+ * can commit a later time meanwhile. Answers whether a row was written: none when the Device is gone.
+ */
+export async function markSeen(
+  tx: Transaction<Database>,
+  device: Pick<Device, "id" | "userId">,
+  at: Date,
+): Promise<boolean> {
+  const updated = await tx
+    .$extendTables<DeviceTables>()
+    .updateTable("devices")
+    .set({ last_seen_at: sql<Date>`greatest(coalesce(last_seen_at, ${at}), ${at})` })
+    .where("id", "=", device.id)
+    .where("user_id", "=", device.userId)
+    .executeTakeFirst();
+  return updated.numUpdatedRows > 0n;
 }
 
 const requests = (tx: Transaction<Database>) =>
@@ -294,13 +328,22 @@ export function createDevices({
         tx
           .$extendTables<DeviceTables>()
           .selectFrom("devices")
-          .select(["id", "user_id", "kind"])
+          .select(["id", "user_id", "kind", "last_seen_at"])
           .where("token_hash", "=", hashOfSecret(token))
           .executeTakeFirst(),
       );
       return row === undefined
         ? undefined
-        : { team, id: row.id, userId: row.user_id, kind: row.kind };
+        : {
+            team,
+            id: row.id,
+            userId: row.user_id,
+            kind: row.kind,
+            lastSeenAt: row.last_seen_at,
+          };
     },
+
+    seen: async (device, at) =>
+      (await withTeam(device.team, (tx) => markSeen(tx, device, at))) ? "seen" : "no_device",
   };
 }

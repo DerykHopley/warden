@@ -2,7 +2,8 @@
 // 0005). On the Device API (ADR 0010): the start (`POST /api/v1/device-codes`) and the poll (`POST
 // /api/v1/device-codes/token`) take no token; `GET /api/v1/device` is the first route behind the Device token check,
 // which `createRequireDevice` makes and later routes reuse, as `POST /api/v1/device/reports` does (#823): a Device's
-// report, reconciled as one Guard Scan of it. On the dashboard API: a signed-in person, at any Role,
+// report, reconciled as one Guard Scan of it. `POST /api/v1/device/heartbeat` (#824) only sets the Device's
+// `last_seen_at`, which an accepted report sets too. On the dashboard API: a signed-in person, at any Role,
 // approves a user code for their own Team (`POST /api/me/device-codes/approve`). Every refusal is a `DeviceApiError`.
 // The app's request line is the only line these write, and it holds no body, so no code or token is logged.
 import {
@@ -30,10 +31,12 @@ import {
   DEVICE_CODE_SECONDS,
   type Device,
   type Devices,
+  markSeen,
   POLL_INTERVAL_SECONDS,
   type ReportAllowance,
   reportAllowance,
 } from "./devices.ts";
+import { ACCEPTED_RELEASE_HASHES, type AcceptedReleaseHashes } from "./release-hashes.ts";
 
 type RefusalStatus = 400 | 401 | 403 | 404 | 409 | 413 | 429;
 
@@ -125,13 +128,18 @@ export function deviceRoutes({
   findings,
   behindCloudRun,
   now = Date.now,
+  acceptedHashes = ACCEPTED_RELEASE_HASHES,
 }: {
   devices: Devices;
   /** Where a report's Scan is reconciled. */
   findings: Pick<Findings, "scanLocked">;
   behindCloudRun: boolean;
-  /** The routes' clock, in milliseconds: the limits' and a report's time of receipt. A test moves it. */
+  /**
+   * The routes' clock, in milliseconds: the limits', a report's time of receipt and a heartbeat's. A test moves it.
+   */
   now?: () => number;
+  /** Each component's accepted release hashes, which a report's are checked against. A test gives its own. */
+  acceptedHashes?: AcceptedReleaseHashes;
 }): MountRoutes {
   const limits = createDeviceLimits({ now });
   const requireDevice = createRequireDevice({ devices, behindCloudRun, now });
@@ -202,7 +210,29 @@ export function deviceRoutes({
     app.get("/api/v1/device", async (c) => {
       const device = await requireDevice(c);
       if (device instanceof Response) return device;
-      return c.json({ device_id: device.id, kind: device.kind } satisfies DeviceBody);
+      // Reading the Device isn't seeing it: only a heartbeat or an accepted report sets last_seen_at.
+      return c.json({
+        device_id: device.id,
+        kind: device.kind,
+        last_seen_at: device.lastSeenAt?.toISOString() ?? null,
+      } satisfies DeviceBody);
+    });
+
+    // The Device is always the token's. A heartbeat counts against its limits once its token is good; only a store
+    // call that throws takes the count back. Its body, if any, is never read.
+    app.post("/api/v1/device/heartbeat", async (c) => {
+      const device = await requireDevice(c);
+      if (device instanceof Response) return device;
+      const wait = limits.heartbeat(device);
+      if (wait !== undefined)
+        return held(c, wait, "Too many heartbeats from this Device or its Team");
+      const seen = await uncountingOnThrow(
+        () => devices.seen(device, new Date(now())),
+        () => limits.takeBackHeartbeat(device),
+      );
+      // Gone since the token check: its person left the Team, and their Devices went with them.
+      if (seen === "no_device") return refuse(c, 401, "Not a valid Device token", "bad_token");
+      return c.body(null, 204);
     });
 
     // The Team, the Device and its person are always the token's, never the body's. A report counts against the limits
@@ -225,9 +255,15 @@ export function deviceRoutes({
         await findings.scanLocked(deviceReportCoverage(device, receivedAt), async (scan, tx) => {
           const allowance = await reportAllowance(tx, device);
           if (allowance.kind !== "allowed") throw new ReportRefused(allowance.kind);
-          for (const seen of deviceReportObservations(device, report, allowance.orgs)) {
-            scan.saw(seen);
-          }
+          // The Device is locked by reportAllowance, so it's still there: a Scan that rolls back undoes this too.
+          await markSeen(tx, device, new Date(receivedAt));
+          const observations = deviceReportObservations(
+            device,
+            report,
+            allowance.orgs,
+            acceptedHashes,
+          );
+          for (const seen of observations) scan.saw(seen);
         });
       } catch (error) {
         if (!(error instanceof ReportRefused)) {

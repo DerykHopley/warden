@@ -179,11 +179,13 @@ impl<'de> ::serde::Deserialize<'de> for DeviceApiErrorError {
             })
     }
 }
-#[doc = "The Device the Device token belongs to."]
+#[doc = "The Device the Device token belongs to, and when it was last seen (UTC), or null if never."]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
 pub struct DeviceBody {
     pub device_id: DeviceBodyDeviceId,
     pub kind: DeviceKind,
+    #[serde(deserialize_with = "::std::option::Option::deserialize")]
+    pub last_seen_at: ::std::option::Option<DeviceBodyLastSeenAt>,
 }
 #[doc = "`DeviceBodyDeviceId`"]
 #[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -224,6 +226,63 @@ impl ::std::convert::TryFrom<::std::string::String> for DeviceBodyDeviceId {
     }
 }
 impl<'de> ::serde::Deserialize<'de> for DeviceBodyDeviceId {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`DeviceBodyLastSeenAt`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct DeviceBodyLastSeenAt(::std::string::String);
+impl ::std::ops::Deref for DeviceBodyLastSeenAt {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<DeviceBodyLastSeenAt> for ::std::string::String {
+    fn from(value: DeviceBodyLastSeenAt) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for DeviceBodyLastSeenAt {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl ::std::convert::TryFrom<&str> for DeviceBodyLastSeenAt {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+            ::std::sync::LazyLock::new(|| {
+                ::regress::Regex::with_flags(
+                    "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+                    "u",
+                )
+                .unwrap()
+            });
+        if PATTERN.find(value).is_none() {
+            return Err ("doesn't match pattern \"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$\"" . into ()) ;
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for DeviceBodyLastSeenAt {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for DeviceBodyLastSeenAt {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
         D: ::serde::Deserializer<'de>,
