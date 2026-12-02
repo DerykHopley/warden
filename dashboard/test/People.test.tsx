@@ -1522,6 +1522,27 @@ describe("Laptop links (story 9)", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("a person whose link was cleared here shows linked again once a links read asked after the clear lists them (#849 review)", async () => {
+    const user2 = { userId: "user_2", linkedAt, verified: false };
+    const user3 = { userId: "user_3", linkedAt, verified: false };
+    await openLinks({
+      pseudonymLinks: () =>
+        linkReads().length > 1
+          ? json(200, { links: [user2], claims: [] })
+          : json(200, { links: [user2, user3], claims: [] }),
+      clearPseudonymLink: (userId) =>
+        userId === "user_3" ? json(404, { error: "No link to clear" }) : noContent(),
+    });
+    await userEvent.click(clearOf(GRACE));
+    await vi.waitFor(() => expect(row(GRACE).queryByText(MARKED)).not.toBeInTheDocument());
+
+    // user_3's 404 reads the links again, after Grace's clear: she has linked again since (a Guard Local login).
+    await userEvent.click(clearOf("user_3"));
+    await vi.waitFor(() => expect(linkReads()).toHaveLength(2));
+    expect(await row(GRACE).findByText(MARKED)).toBeInTheDocument();
+    expect(clearOf(GRACE)).toBeInTheDocument();
+  });
+
   it("a refused clear's line goes once the Role isn't Admin, and doesn't come back when it's Admin again", async () => {
     const props = await openLinks({
       clearPseudonymLink: () => json(502, { error: "Clerk couldn't be reached" }),
@@ -1752,6 +1773,76 @@ describe("Verified links and pending claims (story 7, #849)", () => {
     expect(row(GRACE).getByText(CLAIMED)).toHaveTextContent(
       `Laptop login on ${dayWords(claimedAt)} claims a user name nobody has linked now`,
     );
+  });
+
+  it("once the holder's link is cleared here, the claim says nobody has linked the user name now (#849 review)", async () => {
+    await openClaims({ clearPseudonymLink: () => noContent() });
+    await userEvent.click(screen.getByRole("button", { name: "Clear link for Ada Lovelace" }));
+
+    await vi.waitFor(() => expect(row("Ada Lovelace").queryByText(MARKED)).not.toBeInTheDocument());
+    expect(row(GRACE).getByText(CLAIMED)).toHaveTextContent(
+      `Laptop login on ${dayWords(claimedAt)} claims a user name nobody has linked now`,
+    );
+  });
+
+  it("a refused confirm's line doesn't show under a later claim, once a links read listed no claim of the person's (#849 review)", async () => {
+    const laterClaim = "2026-11-29T10:00:00.000Z";
+    const adaLinked = { userId: "user_1", linkedAt, verified: false };
+    const reread = deferred<Response>();
+    const reads = [
+      () => graceClaims(),
+      // Read again after the name_taken (held until the line is seen): Grace's claim has gone.
+      () => reread.promise,
+      // Read again after Ada's 404: Grace's laptop logged in again, a new claim.
+      () =>
+        json(200, {
+          links: [],
+          claims: [{ userId: "user_2", claimedAt: laterClaim, heldBy: null }],
+        }),
+    ];
+    await openClaims({
+      pseudonymLinks: () => reads.shift()!(),
+      confirmPseudonymClaim: () =>
+        json(409, {
+          error:
+            "Someone else in the Team has just linked that user name, so the claim stays pending",
+          code: "name_taken",
+        }),
+      clearPseudonymLink: () => json(404, { error: "No link to clear" }),
+    });
+    await userEvent.click(confirmOf(GRACE));
+    await row(GRACE).findByRole("alert");
+    await vi.waitFor(() => expect(linkReads()).toHaveLength(2));
+    reread.resolve(json(200, { links: [adaLinked], claims: [] }));
+    await vi.waitFor(() => expect(row(GRACE).queryByText(CLAIMED)).not.toBeInTheDocument());
+
+    await userEvent.click(screen.getByRole("button", { name: "Clear link for Ada Lovelace" }));
+    expect(await row(GRACE).findByText(CLAIMED)).toHaveTextContent(dayWords(laterClaim));
+    expect(row(GRACE).queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("a refused clear's line under a typed link goes once a confirm gives the person a verified link (#849 review)", async () => {
+    const graceTyped = { userId: "user_2", linkedAt, verified: false };
+    await openClaims({
+      pseudonymLinks: () =>
+        linkReads().length > 1
+          ? graceConfirmed()
+          : json(200, {
+              links: [{ userId: "user_1", linkedAt, verified: false }, graceTyped],
+              claims: [{ userId: "user_2", claimedAt, heldBy: "user_1" }],
+            }),
+      clearPseudonymLink: () => json(502, { error: "Clerk couldn't be reached" }),
+      confirmPseudonymClaim: () => noContent(),
+    });
+    await userEvent.click(screen.getByRole("button", { name: `Clear link for ${GRACE}` }));
+    await row(GRACE).findByRole("alert");
+
+    await userEvent.click(confirmOf(GRACE));
+    await vi.waitFor(() => expect(linkReads()).toHaveLength(2));
+    expect(await row(GRACE).findByText(MARKED)).toHaveTextContent(
+      new RegExp(`^Laptop linked on ${dayWords(claimedAt)}$`),
+    );
+    expect(row(GRACE).queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it.each<Role>(["member", "lead"])(

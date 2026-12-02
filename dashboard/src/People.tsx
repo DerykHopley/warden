@@ -188,6 +188,12 @@ const LINKS_QUIET: ReadonlySet<string> = new Set<PseudonymLinksResult["kind"]>([
 /** A Lead's or a Member's page never asks for the links: it holds none. */
 const NO_LINKS: PseudonymLinksResult = { kind: "links", links: [], claims: [] };
 
+/** A links read's answer, with the number of the ask it answers: a clear tells a read asked after it by this. */
+type LinksAnswer = PseudonymLinksResult & { ask: number };
+
+/** The links reads asked so far, on any People page: only ever rises, so a later ask has a higher number. */
+let linksAsked = 0;
+
 /**
  * One person's link clear in flight, or the line its last clear left. A 404's line (`noLink`) shows while the links
  * don't list the person; any other, while they do, under Clear link.
@@ -307,27 +313,30 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
   const people = useLastAnswer(list, "members");
   const [rows, setRows] = useState<Record<string, RowState>>({});
   const [notice, setNotice] = useState<string | null>(null);
-  // Only an Admin's page asks who has linked a laptop (story 9); the read runs again when the Role changes.
-  const listLinks = useCallback(
-    () =>
-      me.role === "admin"
-        ? fetchPseudonymLinksInTeam(getToken, me.team)
-        : Promise.resolve(NO_LINKS),
-    [getToken, me.team, me.role],
-  );
-  const links = useWardenCall<PseudonymLinksResult>(listLinks, onSessionEnded);
+  // Only an Admin's page asks who has linked a laptop (story 9); the read runs again when the Role changes. Each read is
+  // numbered as it's asked, and its answer carries the number.
+  const listLinks = useCallback(async (): Promise<LinksAnswer> => {
+    const ask = ++linksAsked;
+    const answer =
+      me.role === "admin" ? await fetchPseudonymLinksInTeam(getToken, me.team) : NO_LINKS;
+    return { ...answer, ask };
+  }, [getToken, me.team, me.role]);
+  const links = useWardenCall<LinksAnswer>(listLinks, onSessionEnded);
   const [linkRows, setLinkRows] = useState<Record<string, LinkRowState>>({});
   const [claimRows, setClaimRows] = useState<Record<string, ClaimRowState>>({});
-  // Each person whose link was cleared here, left out of every links answer: a read Clerk answered before the clear
-  // still lists them, and its answer can land after.
-  const [cleared, setCleared] = useState<ReadonlySet<string>>(() => new Set());
+  // Each person whose link was cleared here, with the last read asked when the clear answered: an answer to that read
+  // or one before it leaves them out, as Clerk may have answered it before the clear and still list them. A read asked
+  // after shows what it lists, as they may have linked again since (a Guard Local login).
+  const [cleared, setCleared] = useState<ReadonlyMap<string, number>>(() => new Map());
+  // The links answer the claims' lines were last checked against.
+  const [claimsCheckedIn, setClaimsCheckedIn] = useState<LinksAnswer | null>(null);
   // The rows' lines and the cleared people belong to the Team and Role the links were read for: a new read starts clean.
   const [linksReadBy, setLinksReadBy] = useState(() => listLinks);
   if (linksReadBy !== listLinks) {
     setLinksReadBy(() => listLinks);
     setLinkRows({});
     setClaimRows({});
-    setCleared(new Set());
+    setCleared(new Map());
   }
   // Only an Admin's page asks for the Team's Laptop profiles and who has each (story 2, #818), as it asks for the links.
   const listProfiles = useCallback(
@@ -446,7 +455,7 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
     switch (result.kind) {
       case "cleared":
         setLinkRow(userId, {});
-        setCleared((all) => new Set(all).add(userId));
+        setCleared((all) => new Map(all).set(userId, linksAsked));
         return;
       case "no-link":
         // Someone else cleared it first: its marker goes, and the links are read again (a read asked before is
@@ -490,9 +499,15 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
     switch (result.kind) {
       case "confirmed":
         setClaimRow(userId, {});
+        // A refused clear's line was about the link the confirm replaced.
+        setLinkRow(userId, {});
         withoutClaim();
         // A link cleared here before is the person's no longer: the confirm gave them a new one.
-        setCleared((all) => new Set([...all].filter((id) => id !== userId)));
+        setCleared((all) => {
+          const rest = new Map(all);
+          rest.delete(userId);
+          return rest;
+        });
         links.refresh();
         return;
       case "no-claim":
@@ -596,10 +611,33 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
   );
   const linksRead =
     links.result !== "loading" && links.result.kind === "links" ? links.result : null;
+  // Whether this answer comes from a read asked before the person's link was cleared here answered.
+  const clearedBefore = (userId: string) => {
+    const at = cleared.get(userId);
+    return at !== undefined && linksRead !== null && linksRead.ask <= at;
+  };
   const linkOf = new Map(
-    (linksRead?.links ?? []).filter((l) => !cleared.has(l.userId)).map((l) => [l.userId, l]),
+    (linksRead?.links ?? []).filter((l) => !clearedBefore(l.userId)).map((l) => [l.userId, l]),
   );
-  const claimOf = new Map((linksRead?.claims ?? []).map((c) => [c.userId, c]));
+  // A claim to the user name of a link cleared here names nobody as holding it.
+  const claimOf = new Map(
+    (linksRead?.claims ?? []).map((c) => [
+      c.userId,
+      c.heldBy !== null && clearedBefore(c.heldBy) ? { ...c, heldBy: null } : c,
+    ]),
+  );
+  // A confirm's refusal belongs to the claim it was about: once a links answer lists no claim of the person's, its line
+  // goes, so it never shows under a later claim. A 404's line goes once an answer lists a claim of theirs again.
+  if (linksRead !== null && linksRead !== claimsCheckedIn) {
+    setClaimsCheckedIn(linksRead);
+    setClaimRows((all) =>
+      Object.fromEntries(
+        Object.entries(all).filter(
+          ([userId, state]) => state.busy || claimOf.has(userId) !== Boolean(state.noClaim),
+        ),
+      ),
+    );
+  }
 
   return (
     <>

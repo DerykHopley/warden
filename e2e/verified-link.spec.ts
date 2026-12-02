@@ -26,9 +26,12 @@ async function startLogin(request: APIRequestContext, baseURL: string) {
   return (await res.json()) as DeviceCodeStarted;
 }
 
-/** Polls as the laptop does, waiting out each 429 `slow_down`'s Retry-After. */
+/** How many polls the laptop makes before the test gives up on a poll that keeps answering 429. */
+const POLL_TRIES = 10;
+
+/** Polls as the laptop does, waiting out each 429 `slow_down`'s Retry-After, up to `POLL_TRIES` times. */
 async function poll(request: APIRequestContext, baseURL: string, deviceCode: string) {
-  for (;;) {
+  for (let tries = 1; tries <= POLL_TRIES; tries++) {
     const res = await request.post(new URL("/api/v1/device-codes/token", baseURL).toString(), {
       data: { device_code: deviceCode },
     });
@@ -36,20 +39,21 @@ async function poll(request: APIRequestContext, baseURL: string, deviceCode: str
     const wait = Number(res.headers()["retry-after"] ?? "5");
     await new Promise((resolve) => setTimeout(resolve, wait * 1000));
   }
+  throw new Error(`The poll kept answering 429 slow_down after ${POLL_TRIES} tries`);
 }
 
 /** A person's row on People, by the name its first cell starts with: a claim's line names someone else too. */
 const personRow = (page: Page, name: string) =>
   page.getByRole("row").filter({ has: page.getByRole("cell", { name: new RegExp(`^${name}`) }) });
 
-/** At each width, nothing scrolls sideways and each of `targets` is a 44px target; then each shows the focus ring. */
+/** At each width, nothing scrolls sideways, and each of `targets` is a 44px target that shows the focus ring. */
 async function expectFloor(page: Page, targets: Locator[]) {
   for (const width of WIDTHS) {
     await page.setViewportSize({ width, height: 900 });
     expect(await expectNoSidewaysScroll(page), `at ${width}px`).toBeLessThanOrEqual(width);
     await expectTargets(targets);
+    await expectRings(page, targets);
   }
-  await expectRings(page, targets);
 }
 
 test("a typed link is unverified until a Guard Local login claims it and an Admin confirms it on People (story 7)", async ({
