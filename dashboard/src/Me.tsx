@@ -33,6 +33,7 @@ import { HowToDisclosure } from "./HowToDisclosure.tsx";
 import {
   claimPseudonym,
   fetchFirstDay,
+  fetchMyLaptopProfile,
   fetchMySessions,
   fetchPseudonymLink,
   setFirstDayDismissed,
@@ -69,17 +70,37 @@ const SHELL_PRINTS = (
 
 const NOT_SET_UP = "Linking isn't set up here.";
 
-/** The page's one read: the first day and the person's link, or why they couldn't be read. */
+/**
+ * The page's one read: the first day, the person's link, and whether they have a Laptop profile (Guard Local spec #562,
+ * story 4; #910), or why they couldn't be read.
+ */
 type MeRead =
-  { kind: "page"; firstDay: FirstDayBody; link: PseudonymLinkBody | null } | TeamRefusal | Refused;
+  | {
+      kind: "page";
+      firstDay: FirstDayBody;
+      link: PseudonymLinkBody | null;
+      hasLaptopProfile: boolean;
+    }
+  | TeamRefusal
+  | Refused;
 
-/** Reads the first day and the link with one confirmed token; the first refusal is the page's. */
+/** Reads the first day, the link and the profile answer with one confirmed token; the first refusal is the page's. */
 async function readPage(getToken: GetToken): Promise<MeRead> {
-  const [day, link] = await Promise.all([fetchFirstDay(getToken), fetchPseudonymLink(getToken)]);
+  const [day, link, profile] = await Promise.all([
+    fetchFirstDay(getToken),
+    fetchPseudonymLink(getToken),
+    fetchMyLaptopProfile(getToken),
+  ]);
   if (day.kind !== "first-day") return day;
   if (link.kind !== "link") return link;
+  if (profile.kind !== "laptop-profile") return profile;
   const { dismissed, privacyTier } = day;
-  return { kind: "page", firstDay: { dismissed, privacyTier }, link: link.link };
+  return {
+    kind: "page",
+    firstDay: { dismissed, privacyTier },
+    link: link.link,
+    hasLaptopProfile: profile.hasLaptopProfile,
+  };
 }
 
 /** What takes focus once the next render lands: Show your first day again, or the section's heading. */
@@ -88,7 +109,7 @@ type FocusTarget = "show" | "heading";
 export function MePage({ getToken, me, onSessionEnded, refreshMe, panel }: PageProps) {
   const read = useCallback(() => askInTeam(getToken, me.team, readPage), [getToken, me.team]);
   const page = useWardenCall<MeRead>(read, onSessionEnded);
-  const { setResult } = page;
+  const { setResult, refresh } = page;
 
   // The Team the page shows now: a write's answer for a Team the person has since left is never shown.
   const teamNow = useRef(me.team);
@@ -162,12 +183,23 @@ export function MePage({ getToken, me, onSessionEnded, refreshMe, panel }: PageP
         <FirstDay
           firstDay={shown.firstDay}
           link={shown.link}
+          hasLaptopProfile={shown.hasLaptopProfile}
+          team={me.team}
           role={me.role}
           headingRef={headingRef}
           busy={busy}
           line={line}
           onHide={() => void save(true)}
-          linkStep={{ getToken, team: me.team, onSessionEnded, refreshMe, stillIn, onLinked }}
+          linkStep={{
+            getToken,
+            team: me.team,
+            onSessionEnded,
+            refreshMe,
+            stillIn,
+            onLinked,
+            // Given a profile since the page was read: read it again, so the Connect step takes the form's place.
+            onHasLaptopProfile: refresh,
+          }}
         />
       )}
       {shown?.firstDay.dismissed && (
@@ -199,6 +231,7 @@ export function MePage({ getToken, me, onSessionEnded, refreshMe, panel }: PageP
           onSessionEnded={onSessionEnded}
           panel={panel}
           firstDayShown={!shown.firstDay.dismissed}
+          hasLaptopProfile={shown.hasLaptopProfile}
         />
       )}
     </>
@@ -211,6 +244,8 @@ type LinkStepProps = Pick<PageProps, "getToken" | "onSessionEnded" | "refreshMe"
   /** Whether the page still shows `team`: an answer for a Team left since is never shown. */
   stillIn: (team: string | null) => boolean;
   onLinked: (link: PseudonymLinkBody) => void;
+  /** A 409 `has_laptop_profile`: the person was given a Laptop profile since the page was read (#910). */
+  onHasLaptopProfile: () => void;
 };
 
 function FirstDay({
@@ -219,6 +254,9 @@ function FirstDay({
 }: {
   firstDay: FirstDayBody;
   link: PseudonymLinkBody | null;
+  /** With a Laptop profile, the Connect step takes the typed-link form's place; a link they have still shows. */
+  hasLaptopProfile: boolean;
+  team: string | null;
   role: PageProps["me"]["role"];
   headingRef: RefObject<HTMLHeadingElement | null>;
   busy: boolean;
@@ -249,7 +287,10 @@ function FirstDay({
           wrong.
         </li>
       </ul>
-      <LinkStep {...props.linkStep} link={props.link} />
+      {(props.link !== null || !props.hasLaptopProfile) && (
+        <LinkStep {...props.linkStep} link={props.link} />
+      )}
+      {props.hasLaptopProfile && props.team !== null && <ConnectStep team={props.team} />}
       <h3 id={`${id}-next`}>Where to go next</h3>
       <ul className="next-steps" aria-labelledby={`${id}-next`}>
         <li>
@@ -337,6 +378,9 @@ function LinkStep(props: LinkStepProps & { link: PseudonymLinkBody | null }) {
       case "not-set-up":
         setLine(NOT_SET_UP);
         return;
+      case "has-laptop-profile":
+        props.onHasLaptopProfile();
+        return;
       default:
         setLine(sayRefused(result, props, NOT_ANSWERING));
     }
@@ -418,6 +462,41 @@ function LinkStep(props: LinkStepProps & { link: PseudonymLinkBody | null }) {
 }
 
 /**
+ * "Connect your laptop" (Guard Local spec #562, story 4; #910): for a person with a Laptop profile, in the typed-link
+ * form's place, the two commands to run on their laptop, with this page's origin and their Team's id filled in. Each
+ * command wraps in its block, so nothing scrolls sideways on a phone; there is no Copy button.
+ */
+function ConnectStep({ team }: { team: string }) {
+  const id = useId();
+  const origin = location.origin;
+  return (
+    <>
+      <h3 id={`${id}-heading`}>Connect your laptop</h3>
+      <p>
+        Your Team gave you a Laptop profile, so Guard Local runs on the laptop you code on (Linux or
+        macOS). Run these in a terminal there, as yourself, not with sudo.
+      </p>
+      <ol className="connect-step" aria-labelledby={`${id}-heading`}>
+        <li>
+          Install Guard Local:
+          <pre className="command-block">
+            <code>{`curl -fsSL ${origin}/api/guard-local/install.sh | sh`}</code>
+          </pre>
+        </li>
+        <li>
+          Link it to you:
+          <pre className="command-block">
+            <code>{`guard-local login --team ${team}`}</code>
+          </pre>
+          It asks whether this is a Company device or a Personal device, then shows a code. Enter
+          the code at <a href="/device">{`${origin}/device`}</a>, signed in to Warden.
+        </li>
+      </ol>
+    </>
+  );
+}
+
+/**
  * The ways to find the laptop user name, in the words of what the hook reads: the managed-settings block sends Claude
  * Code's `$USER` as `X-Warden-Developer`. macOS and Linux set it to the home folder's name; Windows sets `USERNAME`
  * instead, so a Windows laptop sends none unless `USER` is set there (README, "Turning on the agent hook"). The list
@@ -459,6 +538,17 @@ const OUTCOME_WORDS: Record<SessionOutcome, string> = {
 };
 const NOT_JUDGED_YET = "Not judged yet";
 
+/** Your sessions' line with no link: where to link, or with a Laptop profile, where to connect (#910). */
+function notLinkedWords(firstDayShown: boolean, hasLaptopProfile: boolean): string {
+  if (hasLaptopProfile)
+    return firstDayShown
+      ? "Connect your laptop in Your first day to see your sessions here."
+      : "Show your first day again, then connect your laptop there to see your sessions here.";
+  return firstDayShown
+    ? "Link your laptop in Your first day to see your sessions here."
+    : "Show your first day again, then link your laptop there to see your sessions here.";
+}
+
 /** The panel's view words on Me; one array, so the panel is told again only when the focus changes. */
 const ME_VIEW = ["Me"];
 /** Me offers the card no Unconfirmed-fix candidates. */
@@ -476,10 +566,13 @@ function YourSessions({
   onSessionEnded,
   panel,
   firstDayShown,
+  hasLaptopProfile,
 }: Pick<PageProps, "getToken" | "onSessionEnded" | "panel"> & {
   team: string | null;
   /** Whether Your first day, with its link step, shows above: hidden, the way to link starts at Show it again. */
   firstDayShown: boolean;
+  /** With a Laptop profile, the person connects their laptop there rather than typing a link (#910). */
+  hasLaptopProfile: boolean;
 }) {
   const id = useId();
   const read = useCallback(() => askInTeam(getToken, team, fetchMySessions), [getToken, team]);
@@ -520,11 +613,7 @@ function YourSessions({
       {call.result !== "loading" && <CallRefused result={call.result} onRetry={call.retry} />}
       {call.result !== "loading" && <TeamRefused result={call.result} />}
       {answer !== null && !answer.linked && (
-        <p>
-          {firstDayShown
-            ? "Link your laptop in Your first day to see your sessions here."
-            : "Show your first day again, then link your laptop there to see your sessions here."}
-        </p>
+        <p>{notLinkedWords(firstDayShown, hasLaptopProfile)}</p>
       )}
       {answer?.linked && answer.sessions.length === 0 && (
         <p>No sessions yet. They show here once the agent hook sends one from your laptop.</p>

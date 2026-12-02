@@ -35,6 +35,7 @@ function renderMe(role: Role = "member", routes: Routes = {}) {
     me: meIn("org_a", role),
     firstDay: () => json(200, { dismissed: false, privacyTier: "details" }),
     pseudonymLink: () => json(200, { link: null }),
+    myLaptopProfile: () => json(200, { hasLaptopProfile: false }),
     mySessions: () => json(200, NOT_LINKED),
     ...routes,
   });
@@ -269,16 +270,6 @@ describe("the link step", () => {
           code: "pseudonym_taken",
         }),
       "Someone else in your Team has linked that user name.",
-    ],
-    [
-      "409 has_laptop_profile",
-      () =>
-        json(409, {
-          error:
-            "You have a Laptop profile, so your laptop links when you log in with Guard Local.",
-          code: "has_laptop_profile",
-        }),
-      "You have a Laptop profile, so your laptop links when you log in with Guard Local.",
     ],
     [
       "400",
@@ -558,6 +549,7 @@ function renderSwitchable(routes: Routes) {
     me: () => meIn(at.team, "member")(),
     firstDay: () => json(200, { dismissed: false, privacyTier: "details" }),
     pseudonymLink: () => json(200, { link: null }),
+    myLaptopProfile: () => json(200, { hasLaptopProfile: false }),
     mySessions: () => json(200, NOT_LINKED),
     ...routes,
   });

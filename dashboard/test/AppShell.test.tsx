@@ -28,10 +28,11 @@ const me = (team: string | null, role: string | null, firstVisit = false) =>
     firstVisit,
   });
 
-/** The Me page's reads (People spec #561): the first day, not hidden, and no link yet. */
+/** The Me page's reads (People spec #561): the first day, not hidden, no link yet, and no Laptop profile (#910). */
 const meReads = {
   firstDay: () => json(200, { dismissed: false, privacyTier: "details" }),
   pseudonymLink: () => json(200, { link: null }),
+  myLaptopProfile: () => json(200, { hasLaptopProfile: false }),
 };
 
 const overview = (team = "org_a") =>
