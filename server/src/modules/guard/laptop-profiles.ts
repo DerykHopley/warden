@@ -324,13 +324,21 @@ export async function allowedOrgsOf(
   return row?.allowed_orgs;
 }
 
-/** Whether the Team `tx` runs as has the profile `id` (a UUID). */
-async function profileExists(tx: Transaction<Database>, id: string): Promise<boolean> {
+/**
+ * Whether the Team `tx` runs as has the profile `id` (a UUID). With `lock`, the profile is held against a delete (`for
+ * key share`) until `tx` ends, so what the caller writes on a yes still names a profile.
+ */
+export async function profileExists(
+  tx: Transaction<Database>,
+  id: string,
+  { lock = false }: { lock?: boolean } = {},
+): Promise<boolean> {
   const row = await tx
     .$extendTables<LaptopProfileTables>()
     .selectFrom("laptop_profiles")
     .select("id")
     .where("id", "=", id)
+    .$if(lock, (query) => query.forKeyShare())
     .executeTakeFirst();
   return row !== undefined;
 }

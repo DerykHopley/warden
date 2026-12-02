@@ -12,6 +12,7 @@ import {
 import type { CryptoKey } from "jose";
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
+import { createFindings } from "../src/findings/index.ts";
 import {
   LAPTOP_PROFILES_PATH,
   laptopProfileRoutes,
@@ -21,6 +22,8 @@ import {
   type LaptopProfileTables,
 } from "../src/modules/guard/laptop-profiles.ts";
 import { openApplicationKey } from "../src/modules/guard/profile-secrets.ts";
+import { createStandingAcceptances } from "../src/modules/guard/standing-acceptances.ts";
+import { MOVE_RULES } from "../src/wiring.ts";
 import { createWithTeam, type WithTeam } from "../src/with-team.ts";
 import { poolAs } from "./databases.ts";
 import { ADMIN, call, newTeam, testApp, testKey } from "./helpers.ts";
@@ -55,6 +58,8 @@ const profilesApp = (
     moduleRoutes: [
       laptopProfileRoutes({
         laptopProfiles: createLaptopProfiles({ withTeam, profileSecretsKey }),
+        standingAcceptances: createStandingAcceptances({ withTeam }),
+        findings: createFindings({ withTeam, moveRules: MOVE_RULES }),
       }),
     ],
   }).app;
@@ -129,7 +134,10 @@ describe("an Admin's Laptop profiles", () => {
 
     const listed = await call(app, key, "GET", LAPTOP_PROFILES_PATH, { as: ADMIN, teamId: team });
     expect(listed.status).toBe(200);
-    expect(LaptopProfilesBody.parse(listed.body).profiles).toEqual([one, two]);
+    expect(LaptopProfilesBody.parse(listed.body)).toMatchObject({
+      profiles: [one, two],
+      standingAcceptances: [],
+    });
 
     const edited = await call(app, key, "PUT", `${LAPTOP_PROFILES_PATH}/${one.id}`, {
       as: ADMIN,

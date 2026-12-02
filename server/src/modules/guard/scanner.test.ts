@@ -31,6 +31,7 @@ async function scan(files: (RepoFile | UnreadFile)[], rules: readonly RuleId[]) 
   const recorder: ScanRecorder = {
     saw: (observation) => saw.push(observation),
     unread: (_, path) => unread.push(path),
+    standing: () => {},
   };
   await scanner.scan({ team: "org_scanner", assets: [repo], rules: [...rules] }, recorder);
   return { saw, unread };

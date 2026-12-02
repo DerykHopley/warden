@@ -26,7 +26,10 @@ const ASSIGNMENT: LaptopProfileAssignment = { userId: "user_b", laptopProfileId:
 
 describe("fetchLaptopProfiles", () => {
   it("answers the body's assignments with its profiles", async () => {
-    serve({ laptopProfiles: () => json(200, { profiles: [PROFILE], assignments: [ASSIGNMENT] }) });
+    serve({
+      laptopProfiles: () =>
+        json(200, { profiles: [PROFILE], assignments: [ASSIGNMENT], standingAcceptances: [] }),
+    });
     expect(await fetchLaptopProfiles(getToken)).toEqual({
       kind: "profiles",
       profiles: [PROFILE],

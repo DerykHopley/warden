@@ -141,7 +141,7 @@ const SETUP_ROUTES = {
   writeGrant: noGrants,
   catalogues: cataloguesOf(CATALOGUE),
   hook: noHookToken,
-  laptopProfiles: () => json(200, { profiles: [], assignments: [] }),
+  laptopProfiles: () => json(200, { profiles: [], assignments: [], standingAcceptances: [] }),
   judgeModel: () => json(200, { local_model: null }),
 } satisfies Routes;
 

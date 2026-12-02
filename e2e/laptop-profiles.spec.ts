@@ -103,6 +103,7 @@ const FAKED = {
     },
   ],
   assignments: [],
+  standingAcceptances: [],
 };
 
 for (const width of WIDTHS) {

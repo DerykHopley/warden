@@ -43,10 +43,12 @@ import {
   setTransactionLimits,
   type MoveRule,
   type ReconcileOutcome,
+  type StandingCover,
   type TransactionLimits,
   type UnreadPath,
 } from "./reconcile.ts";
 import { fromRow, isoDateTime, loadFinding } from "./rows.ts";
+import { applyStanding, type StandingSet } from "./standing.ts";
 
 export {
   DecisionRefused,
@@ -62,9 +64,11 @@ export {
   DAILY_JOB_LIMITS,
   type MoveRule,
   type ReconcileOutcome,
+  type StandingCover,
   type TransactionLimits,
 } from "./reconcile.ts";
-export { sameAsset } from "./rows.ts";
+export { isoDateTime, sameAsset } from "./rows.ts";
+export type { StandingSet } from "./standing.ts";
 
 /** One change in a Finding's history, oldest first. Never edited. */
 export interface HistoryEntry {
@@ -110,7 +114,21 @@ export interface ScanRecorder {
    * marks Fixed the Findings located in it. Throws at once for an Asset outside the Scan.
    */
   unread(asset: Asset, path: string): void;
+  /**
+   * A Standing acceptance's cover: each Finding under its Rule on one of its Assets that this Scan opens, or sees
+   * again after it was Fixed, is Accepted, with the cover's Admin as its Actor, until its review date. An Open one stays
+   * Open. Throws at once for an Asset or a Rule outside the Scan.
+   */
+  standing(cover: StandingCover): void;
 }
+
+/** What `recordScan` collected besides the Observations: the files it couldn't read, and the Standing covers. */
+interface ScanExtras {
+  unread: readonly UnreadPath[];
+  standing: readonly StandingCover[];
+}
+
+const NO_EXTRAS: ScanExtras = { unread: [], standing: [] };
 
 export interface ScanCoverage {
   /**
@@ -235,6 +253,18 @@ export interface Findings {
    * nothing, after waiting 30 s for the Team's lock or 60 s on one statement (`limits` changes either, for tests).
    */
   expireAcceptances(team: string, now: Date, limits?: ExpiryLimits): Promise<string[]>;
+
+  /**
+   * A Standing acceptance set (Guard Local spec #562): `work` runs in the Team's transaction once it holds the Team's
+   * Findings lock, and answers its own result. When that result carries a `standing`, the acceptance it wrote, each
+   * Open Finding under the cover's Rule on one of its Assets, and each one an earlier acceptance it `renews` accepted,
+   * is then Accepted until the cover's date, with a history row naming the cover's Admin and the acceptance. A
+   * Finding a person reopened stays Open. Returns `work`'s result. Throw from `work` and nothing is written.
+   */
+  acceptStanding<T extends { kind: string; standing?: StandingSet }>(
+    team: string,
+    work: (tx: Transaction<Database>) => Promise<T>,
+  ): Promise<T>;
 }
 
 /**
@@ -252,15 +282,27 @@ async function recordScan(
     rules,
   }: ScanCoverage,
   work: (scan: ScanRecorder) => Promise<void>,
-): Promise<{ scan: Scan; unread: UnreadPath[] }> {
+): Promise<{ scan: Scan } & ScanExtras> {
   const covered = new Set(assets.map(assetKey));
   const coveredRules = new Set<string>(rules);
   const observations: Observation[] = [];
   const reported = new Map<string, number>();
   const unread: UnreadPath[] = [];
+  const standing: StandingCover[] = [];
   let open = true;
 
   const recorder: ScanRecorder = {
+    standing(cover) {
+      if (!open) throw new Error("standing: this Scan has ended");
+      const outside = cover.assets.find((asset) => !covered.has(assetKey(asset)));
+      if (outside !== undefined) {
+        throw new Error(`standing: the Asset ${assetKey(outside)} isn't one this Scan covers`);
+      }
+      if (!coveredRules.has(cover.ruleId)) {
+        throw new Error(`standing: the Rule ${cover.ruleId} isn't one this Scan covers`);
+      }
+      standing.push(cover);
+    },
     unread(asset, path) {
       if (!open) throw new Error("unread: this Scan has ended");
       if (!covered.has(assetKey(asset))) {
@@ -295,7 +337,11 @@ async function recordScan(
     // Returned or thrown, the Scan has ended: a recorder kept past it refuses what it's handed.
     open = false;
   }
-  return { scan: { id, team, module, started_at, assets, rules, observations }, unread };
+  return {
+    scan: { id, team, module, started_at, assets, rules, observations },
+    unread,
+    standing,
+  };
 }
 
 /**
@@ -321,17 +367,27 @@ export function createFindings({
   /** Each module's "may have moved" rule. A module without one never gets an Unconfirmed fix. */
   moveRules: Partial<Record<Module, MoveRule>>;
 }): Findings {
-  /** One parsed Scan, in the caller's Team transaction, with the files it couldn't read. */
-  const applyScan = (tx: Transaction<Database>, scan: Scan, unread: readonly UnreadPath[] = []) =>
+  /** One parsed Scan, in the caller's Team transaction, with the files it couldn't read and its Standing covers. */
+  const applyScan = (
+    tx: Transaction<Database>,
+    scan: Scan,
+    { unread, standing }: ScanExtras = NO_EXTRAS,
+  ) =>
     applyRun(
       tx,
-      { ...scan, kind: "scan", covered: { assets: scan.assets, rules: scan.rules }, unread },
+      {
+        ...scan,
+        kind: "scan",
+        covered: { assets: scan.assets, rules: scan.rules },
+        unread,
+        standing,
+      },
       moveRules[scan.module],
     );
 
-  const reconcile = async (value: Scan, unread: readonly UnreadPath[] = []) => {
+  const reconcile = async (value: Scan, extras: ScanExtras = NO_EXTRAS) => {
     const scan = Scan.parse(value);
-    return withTeam(scan.team, (tx) => applyScan(tx, scan, unread));
+    return withTeam(scan.team, (tx) => applyScan(tx, scan, extras));
   };
 
   /**
@@ -388,16 +444,25 @@ export function createFindings({
     },
 
     async scan(coverage, work) {
-      const { scan, unread } = await recordScan(coverage, work);
-      return reconcile(scan, unread);
+      const { scan, ...extras } = await recordScan(coverage, work);
+      return reconcile(scan, extras);
     },
 
     async scanLocked(coverage, work, limits) {
       return withTeam(coverage.team, async (tx) => {
         if (limits !== undefined) await setTransactionLimits(tx, limits);
         await lockTeamFindings(tx, coverage.team);
-        const { scan, unread } = await recordScan(coverage, (recorder) => work(recorder, tx));
-        return applyScan(tx, Scan.parse(scan), unread);
+        const { scan, ...extras } = await recordScan(coverage, (recorder) => work(recorder, tx));
+        return applyScan(tx, Scan.parse(scan), extras);
+      });
+    },
+
+    acceptStanding(team, work) {
+      return withTeam(team, async (tx) => {
+        await lockTeamFindings(tx, team);
+        const result = await work(tx);
+        if (result.standing !== undefined) await applyStanding(tx, team, result.standing);
+        return result;
       });
     },
 

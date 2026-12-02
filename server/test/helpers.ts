@@ -573,6 +573,7 @@ const noFindings: Findings = {
   rejectProposal: noDatabase,
   pendingProposals: noDatabase,
   expireAcceptances: noDatabase,
+  acceptStanding: noDatabase,
 };
 
 const noScans: Scans = {

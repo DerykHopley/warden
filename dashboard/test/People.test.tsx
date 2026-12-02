@@ -87,7 +87,7 @@ function renderPeople(role: Role, routes: Routes = {}, roleOnRefresh?: Role) {
     me: meIn("org_a", role),
     invitations: () => json(200, { invitations: [] }),
     pseudonymLinks: () => json(200, { links: [] }),
-    laptopProfiles: () => json(200, { profiles: [], assignments: [] }),
+    laptopProfiles: () => json(200, { profiles: [], assignments: [], standingAcceptances: [] }),
     ...routes,
   });
   const me = { userId: "user_1", team: "org_a", role, level: "quick" as const, firstVisit: false };
@@ -1693,6 +1693,7 @@ describe("Laptop profiles (story 2, #818)", () => {
     json(200, {
       profiles: [aProfile(LAPTOPS, "Kauri laptops"), aProfile(CONTRACTORS, "Contractors")],
       assignments: [{ userId: "user_2", laptopProfileId: LAPTOPS }],
+      standingAcceptances: [],
     });
   const OPTIONS = ["No Laptop profile", "Kauri laptops", "Contractors"];
   const profileReads = () => callsTo("/api/team/laptop-profiles");
@@ -1727,7 +1728,9 @@ describe("Laptop profiles (story 2, #818)", () => {
   );
 
   it("an Admin's page with no profiles in the Team shows no profile control, in the form or the rows", async () => {
-    renderPeople("admin", { laptopProfiles: () => json(200, { profiles: [], assignments: [] }) });
+    renderPeople("admin", {
+      laptopProfiles: () => json(200, { profiles: [], assignments: [], standingAcceptances: [] }),
+    });
     await screen.findByRole("table");
     await vi.waitFor(() => expect(profileReads()).toHaveLength(1));
     await settle();
@@ -1963,6 +1966,7 @@ describe("Laptop profiles (story 2, #818)", () => {
       json(200, {
         profiles: [aProfile(LAPTOPS, "Kauri laptops"), aProfile(CONTRACTORS, "Contractors")],
         assignments: [],
+        standingAcceptances: [],
       }),
     );
     // The older answer has landed: Grace's profile is gone in it.
@@ -1979,7 +1983,7 @@ describe("Laptop profiles (story 2, #818)", () => {
     it("shows no profile select when the Team has no profiles, and sends no laptopProfileId", async () => {
       const sent: unknown[] = [];
       renderPeople("admin", {
-        laptopProfiles: () => json(200, { profiles: [], assignments: [] }),
+        laptopProfiles: () => json(200, { profiles: [], assignments: [], standingAcceptances: [] }),
         invite: (body) => (sent.push(body), invited(body)),
       });
       await screen.findByRole("form", { name: "Invite someone" });
@@ -2218,7 +2222,7 @@ describe("People in the app", () => {
       members: () => json(200, members({ user_1: role })),
       invitations: () => json(200, { invitations: [] }),
       pseudonymLinks: () => json(200, { links: [] }),
-      laptopProfiles: () => json(200, { profiles: [], assignments: [] }),
+      laptopProfiles: () => json(200, { profiles: [], assignments: [], standingAcceptances: [] }),
       ...routes,
     });
     render(<App />);

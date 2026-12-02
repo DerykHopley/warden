@@ -40,10 +40,17 @@ export const DecisionReason = storable(Text(2000));
 export const ReasonBody = z.strictObject({ reason: DecisionReason });
 export type ReasonBody = z.infer<typeof ReasonBody>;
 
+/**
+ * A date-time a body sends that must be later than now, its refusal naming `field`: an acceptance's until, and a
+ * Standing acceptance's review date.
+ */
+export const laterThanNow = (field: string) =>
+  DateTime.refine((at) => Date.parse(at) > Date.now(), {
+    message: `${field} must be later than now`,
+  });
+
 /** When an acceptance expires, as a body sends it: later than now. */
-const FutureUntil = DateTime.refine((until) => Date.parse(until) > Date.now(), {
-  message: "until must be later than now",
-});
+const FutureUntil = laterThanNow("until");
 
 /** `POST /api/findings/:id/accept`: the reason, and when the acceptance expires, which must be later than now. */
 export const AcceptBody = z.strictObject({ reason: DecisionReason, until: FutureUntil });

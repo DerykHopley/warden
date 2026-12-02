@@ -85,6 +85,7 @@ const FAKED = {
   assignments: [
     { userId: CHIEN_SHIUNG.userId, laptopProfileId: "5a1d2b63-7a1f-4e9f-8a4b-1c7a3d0e2f22" },
   ],
+  standingAcceptances: [],
 };
 
 for (const width of WIDTHS) {
