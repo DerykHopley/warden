@@ -26,10 +26,16 @@ fn started(expires_in: u64, interval: u64) -> String {
     .unwrap()
 }
 
+/// An issue with no `link`, as a Warden from before #804 answers.
 fn issued(device_id: &str, token: &str) -> String {
+    issued_linking(device_id, token, None)
+}
+
+fn issued_linking(device_id: &str, token: &str, link: Option<DeviceLink>) -> String {
     serde_json::to_string(&DeviceTokenIssued {
         device_id: device_id.try_into().unwrap(),
         device_token: token.try_into().unwrap(),
+        link,
     })
     .unwrap()
 }
@@ -102,11 +108,12 @@ struct Ran {
     err: String,
 }
 
-/// A request with these flags, as your own user, with no terminal.
+/// A request with these flags, as your own user, with no terminal and no `USER`.
 fn request<'a>(team: Option<&'a str>, kind: Option<&'a str>) -> Request<'a> {
     Request {
         team,
         kind,
+        user_name: None,
         as_root: false,
         terminal: None,
     }
@@ -236,6 +243,104 @@ fn login_starts_a_code_prints_where_to_approve_it_polls_and_keeps_the_token() {
             assert!(!contains(&bytes, secret), "{path} holds {secret}");
         }
     }
+}
+
+/// One login for `TEAM` as a Company device, with `USER` as `user_name`, answered `link`.
+fn login_linking(user_name: Option<&str>, link: Option<DeviceLink>) -> (Ran, Stub) {
+    let stub = Stub::start(vec![
+        answer(201, started(600, 5)),
+        answer(201, issued_linking(DEVICE_ID, TOKEN, link)),
+    ]);
+    let sandbox = installed(&stub.url);
+    let (keyring, clock) = (FakeKeyring::new(), TestClock::default());
+    let ran = login_with(
+        &sandbox,
+        Request {
+            user_name,
+            ..request(Some(TEAM), Some("company"))
+        },
+        &keyring,
+        &clock,
+    );
+    assert_eq!(ran.result, Ok(()), "{}{}", ran.out, ran.err);
+    (ran, stub)
+}
+
+/// What the login printed after its "Linked:" line.
+fn after_linked(out: &str) -> &str {
+    let linked = "Linked: this laptop is a Company device in your Team.\n";
+    let at = out.find(linked).expect("no Linked: line");
+    &out[at + linked.len()..]
+}
+
+#[test]
+fn the_start_sends_user_as_user_name_when_it_is_set() {
+    let (_, stub) = login_linking(Some("ada"), Some(DeviceLink::Verified));
+    assert_eq!(
+        stub.asked()[0].json(),
+        serde_json::json!({ "team": TEAM, "kind": "company", "user_name": "ada" })
+    );
+}
+
+#[test]
+fn the_start_sends_no_user_name_when_user_is_unset_or_empty() {
+    for user_name in [None, Some("")] {
+        let (_, stub) = login_linking(user_name, Some(DeviceLink::None));
+        assert_eq!(
+            stub.asked()[0].json(),
+            serde_json::json!({ "team": TEAM, "kind": "company" }),
+            "USER {user_name:?}"
+        );
+    }
+}
+
+#[test]
+fn a_verified_link_says_the_laptop_users_sessions_are_linked() {
+    let (ran, _) = login_linking(Some("ada"), Some(DeviceLink::Verified));
+    assert_eq!(
+        after_linked(&ran.out),
+        "Your sessions from laptop user ada are linked to you.\n"
+    );
+}
+
+#[test]
+fn a_pending_claim_says_someone_else_holds_the_laptop_user_and_an_admin_can_confirm() {
+    let (ran, _) = login_linking(Some("ada"), Some(DeviceLink::Pending));
+    assert_eq!(
+        after_linked(&ran.out),
+        "Someone else in your Team has already linked laptop user ada, so your sessions aren't linked to you \
+         yet. An Admin can confirm it's yours on People.\n"
+    );
+}
+
+#[test]
+fn no_link_with_user_set_says_the_sessions_are_not_linked_by_laptop_user_name() {
+    let (ran, _) = login_linking(Some("ada"), Some(DeviceLink::None));
+    assert_eq!(
+        after_linked(&ran.out),
+        "Your sessions aren't linked to you by laptop user name (no USER was set, or this Warden doesn't link \
+         them).\n"
+    );
+}
+
+#[test]
+fn no_link_with_user_unset_or_empty_starts_with_user_is_not_set() {
+    for user_name in [None, Some("")] {
+        let (ran, _) = login_linking(user_name, Some(DeviceLink::None));
+        let after = after_linked(&ran.out);
+        assert!(after.starts_with("USER isn't set, so "), "{after}");
+        assert!(
+            after.contains("your sessions aren't linked to you by laptop user name"),
+            "{after}"
+        );
+        assert_eq!(after.lines().count(), 1, "{after}");
+    }
+}
+
+#[test]
+fn an_answer_with_no_link_from_an_older_warden_prints_nothing_more() {
+    let (ran, _) = login_linking(Some("ada"), None);
+    assert_eq!(after_linked(&ran.out), "");
 }
 
 #[test]

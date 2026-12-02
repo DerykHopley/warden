@@ -305,6 +305,8 @@ pub struct DeviceCodePollBody {
 pub struct DeviceCodeStartBody {
     pub kind: DeviceKind,
     pub team: DeviceCodeStartBodyTeam,
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub user_name: ::std::option::Option<::std::string::String>,
 }
 #[doc = "`DeviceCodeStartBodyTeam`"]
 #[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -516,6 +518,61 @@ impl ::std::convert::TryFrom<::std::string::String> for DeviceKind {
         value.parse()
     }
 }
+#[doc = "What the login did with the laptop user: linked it to the person, a pending claim, or nothing."]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum DeviceLink {
+    #[serde(rename = "verified")]
+    Verified,
+    #[serde(rename = "pending")]
+    Pending,
+    #[serde(rename = "none")]
+    None,
+}
+impl ::std::fmt::Display for DeviceLink {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Verified => f.write_str("verified"),
+            Self::Pending => f.write_str("pending"),
+            Self::None => f.write_str("none"),
+        }
+    }
+}
+impl ::std::str::FromStr for DeviceLink {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "verified" => Ok(Self::Verified),
+            "pending" => Ok(Self::Pending),
+            "none" => Ok(Self::None),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for DeviceLink {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for DeviceLink {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 #[doc = "The Laptop profile of the Device's person: the org UUIDs it allows, lower case."]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
 pub struct DeviceProfileBody {
@@ -589,11 +646,13 @@ pub struct DeviceReportBody {
     #[serde(deserialize_with = "::std::option::Option::deserialize")]
     pub safeagents: ::std::option::Option<InstalledHash>,
 }
-#[doc = "The new Device and its Device token, sent only this once."]
+#[doc = "The new Device and its Device token, sent only this once, and what the login did with the laptop user's link."]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
 pub struct DeviceTokenIssued {
     pub device_id: DeviceTokenIssuedDeviceId,
     pub device_token: DeviceTokenIssuedDeviceToken,
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub link: ::std::option::Option<DeviceLink>,
 }
 #[doc = "`DeviceTokenIssuedDeviceId`"]
 #[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]

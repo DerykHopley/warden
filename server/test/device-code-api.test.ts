@@ -28,6 +28,7 @@ import {
   type DeviceSuite,
   issued,
   leave,
+  pseudonymIn,
 } from "./device-fixtures.ts";
 import { ADMIN, call, makeLaptopProfile, newTeam, testKey } from "./helpers.ts";
 
@@ -203,6 +204,280 @@ describe("the login, end to end (story 6)", () => {
     const log = lines.join("\n");
     for (const secret of [...secrets, device_token, device_token.split(".")[1]!]) {
       expect(log).not.toContain(secret);
+    }
+  });
+});
+
+/** A laptop user name no log line or stored value would hold by chance. */
+const LAPTOP_USER = "ada-lovelace-7f3q";
+
+/** A login for `t` started with `userName` as the laptop user (none when undefined), approved by `as`, then polled. */
+async function logIn(app: App, clock: { at: number }, as: string, t: string, userName?: string) {
+  const answer = await device(app, "POST", "/device-codes", {
+    body: { team: t, kind: "company", ...(userName === undefined ? {} : { user_name: userName }) },
+  });
+  expect(answer.status).toBe(201);
+  const codes = DeviceCodeStarted.parse(answer.body);
+  expect((await approve(app, as, t, codes.user_code)).status).toBe(204);
+  clock.at += 5_000;
+  return { codes, polled: await poll(app, codes.device_code) };
+}
+
+/** As `logIn`, the poll answering 201: its DeviceTokenIssued. */
+async function loggedIn(app: App, clock: { at: number }, as: string, t: string, userName?: string) {
+  const { polled } = await logIn(app, clock, as, t, userName);
+  expect(polled.status).toBe(201);
+  return DeviceTokenIssued.parse(polled.body);
+}
+
+/** `as` types `userName` as their laptop user on Me: a typed link. */
+async function typeLink(app: App, as: string, t: string, userName: string) {
+  const answer = await call(app, suite.key, "PUT", "/api/me/pseudonym", {
+    as,
+    teamId: t,
+    body: { userName },
+  });
+  expect(answer.status).toBe(201);
+}
+
+const linkRows = (t: string) =>
+  withTeam(t, (tx) =>
+    tx
+      .selectFrom("pseudonym_links")
+      .select(["user_id", "pseudonym", "verified", "linked_by"])
+      .orderBy("user_id")
+      .execute(),
+  );
+
+const claimRows = (t: string) =>
+  withTeam(t, (tx) =>
+    tx
+      .selectFrom("pseudonym_link_claims")
+      .select(["user_id", "pseudonym"])
+      .orderBy("user_id")
+      .execute(),
+  );
+
+const logRows = (t: string) =>
+  withTeam(t, (tx) =>
+    tx
+      .selectFrom("pseudonym_link_log")
+      .select(["user_id", "kind", "held_by", "actor_id"])
+      .orderBy("id")
+      .execute(),
+  );
+
+describe("the laptop user at login (story 7, #804)", () => {
+  it("stores only its 64-hex pseudonym on the request, never the name, and logs no name", async () => {
+    const { app, lines, clock } = devicesApp(suite);
+    const t = await team();
+    const answer = await device(app, "POST", "/device-codes", {
+      body: { team: t, kind: "company", user_name: LAPTOP_USER },
+    });
+    expect(answer.status).toBe(201);
+    const [request] = await requestRows(t);
+    expect(request!.pseudonym).toBe(pseudonymIn(t, LAPTOP_USER));
+    expect(request!.pseudonym).toMatch(HASH);
+    expect(Object.values(request!).map(String).join(" ")).not.toContain(LAPTOP_USER);
+
+    const codes = DeviceCodeStarted.parse(answer.body);
+    expect((await approve(app, ALICE, t, codes.user_code)).status).toBe(204);
+    clock.at += 5_000;
+    expect((await poll(app, codes.device_code)).status).toBe(201);
+    expect(lines.join("\n")).not.toContain(LAPTOP_USER);
+  });
+
+  it.each([
+    ["no user_name", undefined],
+    ["an empty user_name", ""],
+    ["the literal $USER", "$USER"],
+  ])("stores no pseudonym for %s, and still answers 201", async (_name, userName) => {
+    const { app } = devicesApp(suite);
+    const t = await team();
+    const answer = await device(app, "POST", "/device-codes", {
+      body: {
+        team: t,
+        kind: "company",
+        ...(userName === undefined ? {} : { user_name: userName }),
+      },
+    });
+    expect(answer.status).toBe(201);
+    expect((await requestRows(t)).map((row) => row.pseudonym)).toEqual([null]);
+  });
+
+  it("stores none on an app with no pseudonym key, answers 201, and its issue answers link none", async () => {
+    const { app, clock } = devicesApp(suite, { linking: false });
+    const t = await team();
+    const { codes, polled } = await logIn(app, clock, ALICE, t, LAPTOP_USER);
+    expect(codes.user_code).toMatch(USER_CODE);
+    expect(polled.status).toBe(201);
+    expect(DeviceTokenIssued.parse(polled.body).link).toBe("none");
+    expect(await linkRows(t)).toEqual([]);
+    expect(await logRows(t)).toEqual([]);
+  });
+});
+
+describe("the login link, made when the Device is issued (story 7, #804)", () => {
+  it("gives the approver a verified link to an unheld pseudonym, replacing their own other link and their pending claim", async () => {
+    const { app, clock } = devicesApp(suite);
+    const t = await team();
+    await typeLink(app, ALICE, t, "alice-old");
+    await loggedIn(app, clock, BOB, t, "bob");
+    // Alice's login as "bob" waits as a pending claim.
+    expect((await loggedIn(app, clock, ALICE, t, "bob")).link).toBe("pending");
+    expect(await claimRows(t)).toHaveLength(1);
+
+    const issued = await loggedIn(app, clock, ALICE, t, LAPTOP_USER);
+    expect(issued.link).toBe("verified");
+    expect(await linkRows(t)).toEqual([
+      { user_id: ALICE, pseudonym: pseudonymIn(t, LAPTOP_USER), verified: true, linked_by: ALICE },
+      { user_id: BOB, pseudonym: pseudonymIn(t, "bob"), verified: true, linked_by: BOB },
+    ]);
+    expect(await claimRows(t)).toEqual([]);
+    expect((await logRows(t)).filter((row) => row.user_id === ALICE)).toEqual([
+      { user_id: ALICE, kind: "login_pending", held_by: BOB, actor_id: ALICE },
+      { user_id: ALICE, kind: "login_linked", held_by: null, actor_id: ALICE },
+    ]);
+    expect((await deviceRows(t)).map((row) => row.user_id)).toEqual([ALICE, ALICE, BOB]);
+  });
+
+  it("marks the approver's typed link to the same pseudonym verified, keeping one link", async () => {
+    const { app, clock } = devicesApp(suite);
+    const t = await team();
+    await typeLink(app, ALICE, t, LAPTOP_USER);
+    expect((await loggedIn(app, clock, ALICE, t, LAPTOP_USER)).link).toBe("verified");
+    expect(await linkRows(t)).toEqual([
+      { user_id: ALICE, pseudonym: pseudonymIn(t, LAPTOP_USER), verified: true, linked_by: ALICE },
+    ]);
+    expect(await logRows(t)).toEqual([
+      { user_id: ALICE, kind: "login_linked", held_by: ALICE, actor_id: ALICE },
+    ]);
+  });
+
+  it.each([
+    [
+      "typed",
+      (app: App, _clock: { at: number }, t: string) => typeLink(app, BOB, t, LAPTOP_USER),
+      false,
+    ],
+    [
+      "verified",
+      (app: App, clock: { at: number }, t: string) => loggedIn(app, clock, BOB, t, LAPTOP_USER),
+      true,
+    ],
+  ])(
+    "leaves a pseudonym another person holds (%s) and both people's links as they were, sets a pending claim, and still issues the Device",
+    async (_held, holdIt, verified) => {
+      const { app, clock } = devicesApp(suite);
+      const t = await team();
+      await holdIt(app, clock, t);
+      await typeLink(app, ALICE, t, "alice-own");
+      const before = await linkRows(t);
+      expect(before).toEqual([
+        {
+          user_id: ALICE,
+          pseudonym: pseudonymIn(t, "alice-own"),
+          verified: false,
+          linked_by: ALICE,
+        },
+        { user_id: BOB, pseudonym: pseudonymIn(t, LAPTOP_USER), verified, linked_by: BOB },
+      ]);
+      const logged = (await logRows(t)).length;
+
+      const issued = await loggedIn(app, clock, ALICE, t, LAPTOP_USER);
+      expect(issued.link).toBe("pending");
+      expect(await linkRows(t)).toEqual(before);
+      expect(await claimRows(t)).toEqual([
+        { user_id: ALICE, pseudonym: pseudonymIn(t, LAPTOP_USER) },
+      ]);
+      expect((await logRows(t)).slice(logged)).toEqual([
+        { user_id: ALICE, kind: "login_pending", held_by: BOB, actor_id: ALICE },
+      ]);
+      expect(await deviceRows(t)).toContainEqual(
+        expect.objectContaining({ id: issued.device_id, user_id: ALICE }),
+      );
+    },
+  );
+
+  it("replaces the approver's pending claim with a newer one rather than adding one", async () => {
+    const { app, clock } = devicesApp(suite);
+    const t = await team();
+    await typeLink(app, BOB, t, "bob");
+    await typeLink(app, CAROL, t, "carol");
+    expect((await loggedIn(app, clock, ALICE, t, "bob")).link).toBe("pending");
+    expect((await loggedIn(app, clock, ALICE, t, "carol")).link).toBe("pending");
+    expect(await claimRows(t)).toEqual([{ user_id: ALICE, pseudonym: pseudonymIn(t, "carol") }]);
+  });
+
+  it("makes no link, no claim and no log row for a request with no pseudonym, and answers link none", async () => {
+    const { app, clock } = devicesApp(suite);
+    const t = await team();
+    expect((await loggedIn(app, clock, ALICE, t)).link).toBe("none");
+    expect(await linkRows(t)).toEqual([]);
+    expect(await claimRows(t)).toEqual([]);
+    expect(await logRows(t)).toEqual([]);
+    expect(await deviceRows(t)).toHaveLength(1);
+  });
+
+  it("makes no Device when the link write throws, and keeps the request for the next poll", async () => {
+    const down = { on: true };
+    const { app, clock } = devicesApp(suite, {
+      wrapLink: (link) => (tx, claim) => unlessDown(down, () => link(tx, claim)),
+    });
+    const t = await team();
+    const { codes, polled } = await logIn(app, clock, ALICE, t, LAPTOP_USER);
+    expect(polled.status).toBe(500);
+    expect(await deviceRows(t)).toEqual([]);
+    expect(await requestRows(t)).toHaveLength(1);
+    expect(await linkRows(t)).toEqual([]);
+    expect(await logRows(t)).toEqual([]);
+
+    down.on = false;
+    clock.at += 5_000;
+    const again = await poll(app, codes.device_code);
+    expect(again.status).toBe(201);
+    expect(DeviceTokenIssued.parse(again.body).link).toBe("verified");
+    expect(await deviceRows(t)).toHaveLength(1);
+  });
+
+  it("lets the table decide two claims at once on one unheld pseudonym: the loser's claim is pending, never an error", async () => {
+    const { app, clock } = devicesApp(suite);
+    const t = await team();
+    const codes = DeviceCodeStarted.parse(
+      (
+        await device(app, "POST", "/device-codes", {
+          body: { team: t, kind: "company", user_name: LAPTOP_USER },
+        })
+      ).body,
+    );
+    expect((await approve(app, ALICE, t, codes.user_code)).status).toBe(204);
+    clock.at += 5_000;
+
+    // Bob's claim on the same pseudonym, made and not yet committed when Alice's poll writes hers.
+    const other = poolAs("warden_app", inject("testDatabase"));
+    const client = await other.connect();
+    try {
+      await client.query("begin");
+      await client.query("select set_config('warden.team_id', $1, true)", [t]);
+      await client.query(
+        "insert into pseudonym_links (team_id, user_id, pseudonym, verified, linked_by) values ($1, $2, $3, true, $2)",
+        [t, BOB, pseudonymIn(t, LAPTOP_USER)],
+      );
+      const polled = poll(app, codes.device_code);
+      await waitUntilBlockedBy(client);
+      await client.query("commit");
+      const answer = await polled;
+      expect(answer.status).toBe(201);
+      expect(DeviceTokenIssued.parse(answer.body).link).toBe("pending");
+      expect(await claimRows(t)).toEqual([
+        { user_id: ALICE, pseudonym: pseudonymIn(t, LAPTOP_USER) },
+      ]);
+      expect(await logRows(t)).toEqual([
+        { user_id: ALICE, kind: "login_pending", held_by: BOB, actor_id: ALICE },
+      ]);
+    } finally {
+      client.release();
+      await other.end();
     }
   });
 });

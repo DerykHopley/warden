@@ -6,6 +6,7 @@ import {
   DeviceCodeStartBody,
   DeviceProfileBody,
   DeviceReportBody,
+  DeviceTokenIssued,
 } from "../src/index.ts";
 
 describe("DeviceApiError", () => {
@@ -194,6 +195,10 @@ describe("DeviceCodeStartBody", () => {
   it.each([
     ["a company device", { team: "org_2abc", kind: "company" }],
     ["a personal device", { team: "org_2abc", kind: "personal" }],
+    // #804: the laptop user, optional, so a laptop from before it still starts.
+    ["a laptop user", { team: "org_2abc", kind: "company", user_name: "ada" }],
+    // The server stores no pseudonym for it, as the hook stores no developer for an empty header.
+    ["an empty laptop user", { team: "org_2abc", kind: "company", user_name: "" }],
   ])("accepts %s", (_name, body) => {
     expect(DeviceCodeStartBody.parse(body)).toEqual(body);
   });
@@ -205,7 +210,29 @@ describe("DeviceCodeStartBody", () => {
     ["an empty team", { team: "", kind: "company" }],
     ["a missing kind", { team: "org_2abc" }],
     ["a field it doesn't read", { team: "org_2abc", kind: "company", extra: 1 }],
+    ["a laptop user that isn't a string", { team: "org_2abc", kind: "company", user_name: 1 }],
+    ["a null laptop user", { team: "org_2abc", kind: "company", user_name: null }],
   ])("refuses %s", (_name, body) => {
     expect(DeviceCodeStartBody.safeParse(body).success).toBe(false);
+  });
+});
+
+describe("DeviceTokenIssued", () => {
+  const issued = { device_id: "d", device_token: "t" };
+
+  it.each(["verified", "pending", "none"])("accepts link %s (#804)", (link) => {
+    expect(DeviceTokenIssued.parse({ ...issued, link })).toEqual({ ...issued, link });
+  });
+
+  it("accepts an answer with no link, as an older Warden sends", () => {
+    expect(DeviceTokenIssued.parse(issued)).toEqual(issued);
+  });
+
+  it.each([
+    ["an unknown link", { ...issued, link: "taken" }],
+    ["a null link", { ...issued, link: null }],
+    ["a missing device token", { device_id: "d", link: "none" }],
+  ])("refuses %s", (_name, body) => {
+    expect(DeviceTokenIssued.safeParse(body).success).toBe(false);
   });
 });

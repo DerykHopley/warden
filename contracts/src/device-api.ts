@@ -50,11 +50,16 @@ const OVER_BODY_LIMIT = `The body is over ${DEVICE_CODE_BODY_LIMIT_BYTES / 1024}
 /** A Team id as the codes carry it before the dot: letters, digits, `_` and `-` (a Clerk Organization id). */
 export const TEAM_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
 
-/** `POST /device-codes`' body: the Team to log in to, from its install command, and the laptop's kind. */
+/**
+ * `POST /device-codes`' body: the Team to log in to, from its install command, and the laptop's kind. With the laptop
+ * user (`USER`, which the hook sends as `X-Warden-Developer`), the server keeps only its pseudonym, and the login links
+ * it to the approving person (#804). Optional, so a laptop from before it still starts.
+ */
 export const DeviceCodeStartBody = z
   .strictObject({
     team: z.string().regex(TEAM_ID_PATTERN, "a Team id: letters, digits, _ and -"),
     kind: DeviceKind,
+    user_name: z.string().optional(),
   })
   .register(contractsRegistry, {
     id: "DeviceCodeStartBody",
@@ -89,12 +94,32 @@ export const DeviceCodePollBody = z
   });
 export type DeviceCodePollBody = z.infer<typeof DeviceCodePollBody>;
 
-/** `POST /device-codes/token`'s answer once approved: the new Device and its token, sent this once. */
+/**
+ * What an issue did with the laptop user the start sent (#804): `verified`, the approving person's link to its
+ * pseudonym; `pending`, someone else in the Team holds it, so the person's claim waits for an Admin; `none`, no
+ * pseudonym (no laptop user sent, or none could be made).
+ */
+export const DeviceLink = z.enum(["verified", "pending", "none"]).register(contractsRegistry, {
+  id: "DeviceLink",
+  description:
+    "What the login did with the laptop user: linked it to the person, a pending claim, or nothing.",
+});
+export type DeviceLink = z.infer<typeof DeviceLink>;
+
+/**
+ * `POST /device-codes/token`'s answer once approved: the new Device and its token, sent this once, and what happened
+ * to the laptop user's link. Warden always sends `link`; it's optional so an answer from an older Warden still reads.
+ */
 export const DeviceTokenIssued = z
-  .object({ device_id: z.string().min(1), device_token: z.string().min(1) })
+  .object({
+    device_id: z.string().min(1),
+    device_token: z.string().min(1),
+    link: DeviceLink.optional(),
+  })
   .register(contractsRegistry, {
     id: "DeviceTokenIssued",
-    description: "The new Device and its Device token, sent only this once.",
+    description:
+      "The new Device and its Device token, sent only this once, and what the login did with the laptop user's link.",
   });
 export type DeviceTokenIssued = z.infer<typeof DeviceTokenIssued>;
 

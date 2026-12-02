@@ -7,6 +7,7 @@
 import { randomInt } from "node:crypto";
 import type { DeviceKind } from "@warden/contracts";
 import { type Generated, sql, type Transaction } from "kysely";
+import type { LinkVerified, LoginLinked } from "../../members.ts";
 import type { Database } from "../../schema.ts";
 import type { WithTeam } from "../../with-team.ts";
 import { allowedOrgsOf, holdsProfile, inTeam } from "./laptop-profiles.ts";
@@ -32,6 +33,11 @@ export type DeviceTables = {
     expires_at: Date;
     approved_by: string | null;
     last_polled_at: Date | null;
+    /**
+     * The pseudonym of the laptop user the login sent (0032_verified_links), or null; never the user name. The
+     * Device's issue claims it for the approver.
+     */
+    pseudonym: Generated<string | null>;
   };
 };
 
@@ -83,7 +89,8 @@ export type Polled =
   | { kind: "pending" }
   | { kind: "slow_down"; retryAfter: number }
   | { kind: "no_such_code" }
-  | { kind: "issued"; deviceId: string; deviceToken: string };
+  /** `link` says what the issue did with the request's pseudonym: none when it held none. */
+  | { kind: "issued"; deviceId: string; deviceToken: string; link: LoginLinked | "none" };
 
 /** A Device a token belongs to, and when it was last seen (null before its first heartbeat or accepted report). */
 export type Device = {
@@ -109,16 +116,18 @@ export interface Devices {
   /**
    * Starts a login for `team` and `kind`, first deleting the Team's expired requests. Its user code is shown
    * `XXXX-XXXX`, drawn again on a clash with one of the Team's live requests. No such Team writes nothing.
+   * `pseudonym` is the laptop user's, kept on the request for the issue's link; never the user name.
    */
-  start(team: string, kind: DeviceKind): Promise<Started>;
+  start(team: string, kind: DeviceKind, pseudonym?: string): Promise<Started>;
   /**
    * Records `userId` as the approver of the Team's live request with this user code (typed with or without its hyphen,
    * in any case). Approved by them already writes nothing; by another person, it stays theirs.
    */
   approve(team: string, userId: string, userCode: string): Promise<Approved>;
   /**
-   * The laptop's poll. Unapproved: pending. Approved: one transaction makes the Device, stores its token's hash and
-   * deletes the request, and this is the only time the token leaves the store. Sooner than the interval after the last
+   * The laptop's poll. Unapproved: pending. Approved: one transaction makes the Device, stores its token's hash,
+   * claims the request's pseudonym for the approver (`linkVerified`) and deletes the request, and this is the only
+   * time the token leaves the store. A claim that throws rolls it all back: no Device, the request kept. Sooner than the interval after the last
    * poll: slow down. Expired: deleted. A malformed code is no such code.
    */
   poll(deviceCode: string): Promise<Polled>;
@@ -185,16 +194,22 @@ export async function markSeen(
 const requests = (tx: Transaction<Database>) =>
   tx.$extendTables<DeviceTables>().selectFrom("device_code_requests");
 
-/** `now` is the store's clock, in milliseconds: a test moves it past a code's expiry or the poll interval. */
+/**
+ * `now` is the store's clock, in milliseconds: a test moves it past a code's expiry or the poll interval.
+ * `linkVerified` writes a login's claim on its laptop user's pseudonym (the members module's, so `pseudonym_links`
+ * keeps one writer); a test can make it throw.
+ */
 export function createDevices({
   withTeam,
   now = Date.now,
+  linkVerified,
 }: {
   withTeam: WithTeam;
   now?: () => number;
+  linkVerified: LinkVerified;
 }): Devices {
   return {
-    start: (team, kind) =>
+    start: (team, kind, pseudonym) =>
       withTeam(team, async (tx): Promise<Started> => {
         const exists = await tx.selectFrom("teams").select("id").executeTakeFirst();
         if (exists === undefined) return { kind: "no_such_team" };
@@ -213,6 +228,7 @@ export function createDevices({
               user_code_hash: hashOfSecret(userCode),
               kind,
               expires_at: new Date(at.getTime() + DEVICE_CODE_SECONDS * 1000),
+              pseudonym: pseudonym ?? null,
             })
             .onConflict((conflict) => conflict.constraint(ONE_USER_CODE).doNothing())
             .returning("team_id")
@@ -321,8 +337,16 @@ export function createDevices({
           })
           .returning("id")
           .executeTakeFirstOrThrow();
+        const link =
+          request.pseudonym === null
+            ? "none"
+            : await linkVerified(tx, {
+                team,
+                userId: request.approved_by,
+                pseudonym: request.pseudonym,
+              });
         await byCode.execute();
-        return { kind: "issued", deviceId: id, deviceToken };
+        return { kind: "issued", deviceId: id, deviceToken, link };
       });
     },
 

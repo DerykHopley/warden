@@ -238,6 +238,24 @@ One thing an agent did in an Agent session, such as a prompt, a tool call or its
 Kept only until the session is judged, and never longer than a few days.
 _Avoid_: trace, span, log
 
+**Typed link**:
+A person's link to the pseudonym of a laptop user name they typed on Me. Warden can't tell it's theirs: anyone in
+the Team could type that name. A person has at most one link, typed or verified, and a pseudonym has at most one
+person.
+_Avoid_: manual link, claimed link
+
+**Verified link**:
+A person's link to the pseudonym of the laptop user `guard-local login` sent, made when that login's Device is issued
+to the person who approved it. It replaces the person's own older link, and turns their typed link to the same
+pseudonym verified. It never moves a pseudonym another person holds: that login leaves a Pending claim instead.
+_Avoid_: trusted link, auto link
+
+**Pending claim**:
+A person's login claim on a pseudonym another person in the Team already holds, waiting for an Admin to confirm it.
+The holder's link stays meanwhile. One per person: a newer one replaces it, and a Verified link deletes it. It goes
+when the person leaves the Team.
+_Avoid_: pending link, conflict
+
 **Judge**:
 The model that reads an Agent session's events and flags behaviour against the Baseline. A Judge run is a Spot run.
 One run judges a session at a time: a run claims the session first, for a few minutes, and a second run that finds

@@ -1127,6 +1127,118 @@ function linkRow(tx: Transaction<Database>, userId: string): Promise<LinkColumns
     .executeTakeFirst();
 }
 
+/** What a login's claim on a pseudonym came to: a verified link, or a pending claim because another person holds it. */
+export type LoginLinked = "verified" | "pending";
+
+/** Writes a login's claim, in the transaction of the caller (the poll that issues the Device). */
+export type LinkVerified = (
+  tx: Transaction<Database>,
+  claim: PseudonymClaim,
+) => Promise<LoginLinked>;
+
+/** The unique key that keeps a pseudonym to one person (0024_pseudonym_links). */
+const ONE_PERSON_KEY = "pseudonym_links_one_person";
+
+/**
+ * A login's claim (Guard Local spec #562, story 7; #804): the person who approved it (`userId`) claims the pseudonym
+ * the laptop user it sent gives, in `tx`, the transaction that issues the Device, so a throw here issues nothing.
+ * Held by nobody, or by them (typed or verified): they get a verified link to it, replacing their own link to another
+ * pseudonym, and their pending claim goes. Held by another person: both links stay, and their pending claim is set to
+ * it, replacing an older one; a login never moves a name another person holds. Either way one row is logged. Two
+ * claims at once on one unheld pseudonym: the table's unique key decides, and the loser's claim is pending. The
+ * claimant's `team_members` row must be locked by the caller (the poll locks it), so the leave step can't take it
+ * meanwhile.
+ */
+export const linkVerified: LinkVerified = async (tx, { team, userId, pseudonym }) => {
+  const holder = await holderOf(tx, pseudonym);
+  if (holder !== undefined && holder !== userId)
+    return claimPending(tx, team, userId, pseudonym, holder);
+  if (holder === userId) {
+    await tx
+      .updateTable("pseudonym_links")
+      .set({ verified: true, linked_by: userId })
+      .where("user_id", "=", userId)
+      .execute();
+  } else {
+    // Unheld when read; another login may claim it first. Its row commits, or is waited for, and the unique key
+    // refuses this one: the savepoint keeps the transaction (and the Device) going, as a pending claim.
+    await sql`savepoint login_link`.execute(tx);
+    try {
+      await tx
+        .insertInto("pseudonym_links")
+        .values({ team_id: team, user_id: userId, pseudonym, verified: true, linked_by: userId })
+        .onConflict((conflict) =>
+          conflict.columns(["team_id", "user_id"]).doUpdateSet({
+            pseudonym,
+            verified: true,
+            linked_at: sql`now()`,
+            linked_by: userId,
+          }),
+        )
+        .execute();
+    } catch (error) {
+      if (!(isPgError(error, "23505") && error.constraint === ONE_PERSON_KEY)) throw error;
+      await sql`rollback to savepoint login_link`.execute(tx);
+      const winner = await holderOf(tx, pseudonym);
+      if (winner === undefined) throw error;
+      return claimPending(tx, team, userId, pseudonym, winner);
+    }
+    await sql`release savepoint login_link`.execute(tx);
+  }
+  await tx.deleteFrom("pseudonym_link_claims").where("user_id", "=", userId).execute();
+  await logLink(tx, {
+    team_id: team,
+    user_id: userId,
+    kind: "login_linked",
+    held_by: holder ?? null,
+  });
+  return "verified";
+};
+
+async function holderOf(tx: Transaction<Database>, pseudonym: string): Promise<string | undefined> {
+  const row = await tx
+    .selectFrom("pseudonym_links")
+    .select("user_id")
+    .where("pseudonym", "=", pseudonym)
+    .executeTakeFirst();
+  return row?.user_id;
+}
+
+/** `userId`'s pending claim on `pseudonym`, which `holder` holds, replacing their older one, and its log row. */
+async function claimPending(
+  tx: Transaction<Database>,
+  team: string,
+  userId: string,
+  pseudonym: string,
+  holder: string,
+): Promise<LoginLinked> {
+  await tx
+    .insertInto("pseudonym_link_claims")
+    .values({ team_id: team, user_id: userId, pseudonym })
+    .onConflict((conflict) =>
+      conflict.columns(["team_id", "user_id"]).doUpdateSet({ pseudonym, claimed_at: sql`now()` }),
+    )
+    .execute();
+  await logLink(tx, { team_id: team, user_id: userId, kind: "login_pending", held_by: holder });
+  return "pending";
+}
+
+/** One row of the link log for a login, which its claimant made. */
+async function logLink(
+  tx: Transaction<Database>,
+  row: {
+    team_id: string;
+    user_id: string;
+    kind: "login_linked" | "login_pending";
+    held_by: string | null;
+  },
+) {
+  await tx
+    .insertInto("pseudonym_link_log")
+    .values({ ...row, actor_id: row.user_id })
+    .execute();
+}
+
 function toLink(row: LinkColumns): PseudonymLinkRow {
   return { pseudonym: row.pseudonym, linkedAt: row.linked_at };
 }

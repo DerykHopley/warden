@@ -103,9 +103,12 @@ fn main() -> ExitCode {
 fn login(paths: &Paths, team: Option<&str>, kind: Option<&str>) -> Result<(), Failure> {
     let stdin = std::io::stdin();
     let mut terminal = stdin.is_terminal().then(|| stdin.lock());
+    // The laptop user the hook sends; unset (or not UTF-8), the login goes on with no link.
+    let user = std::env::var("USER").ok();
     let request = login::Request {
         team,
         kind,
+        user_name: user.as_deref(),
         as_root: running_as_root(),
         terminal: terminal.as_mut().map(|lock| lock as &mut dyn BufRead),
     };

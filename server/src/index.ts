@@ -10,7 +10,7 @@ import { ConfigError, loadConfig, type Config } from "./config.ts";
 import { connectionFailure, createHealthCheck, createPool, guardDatabaseRole } from "./database.ts";
 import { createFindings } from "./findings/index.ts";
 import { createLogger } from "./log.ts";
-import { createMembers } from "./members.ts";
+import { createMembers, linkVerified } from "./members.ts";
 import { createAgentSessions } from "./modules/guard/agent-sessions.ts";
 import { fixPrRoutes } from "./modules/guard/fix-pr-routes.ts";
 import { createFixPrs } from "./modules/guard/fix-prs.ts";
@@ -151,6 +151,10 @@ const members = createMembers({
 // routes answer 503. The routes share one per-address limit, kept in this instance's memory.
 const guardLocalReleases = guardLocalReleasesFor(config);
 const guardLocalDownloadLimit = createGuardLocalDownloadLimit();
+// A laptop user name's pseudonym, on the hook's key and read as the hook reads its header: for a typed link and for a
+// login's link. Without WARDEN_PSEUDONYM_KEY there is none.
+const pseudonymOf =
+  config.pseudonymKey === undefined ? undefined : pseudonymOfUserName(config.pseudonymKey);
 const appDeps: AppDeps = {
   logger,
   verifySessionToken: createClerkVerifier(config.clerk),
@@ -233,11 +237,13 @@ const appDeps: AppDeps = {
     }),
     // Device-code login: the Device API's start and poll (no token) and GET /api/v1/device (the Device token), and a
     // signed-in person's approval of a code; and a Device's report (the Device token), reconciled as a Guard Scan of
-    // it. Their limits count in this instance's memory.
+    // it. Their limits count in this instance's memory. A login's laptop user is kept only as its pseudonym, which the
+    // issue of its Device links to the approver (#804); without WARDEN_PSEUDONYM_KEY, logins make no link.
     deviceRoutes({
-      devices: createDevices({ withTeam }),
+      devices: createDevices({ withTeam, linkVerified }),
       findings,
       behindCloudRun: config.behindCloudRun,
+      pseudonymOf,
     }),
     // An Admin's Laptop profiles, and who has which. Without WARDEN_PROFILE_SECRETS_KEY, creates and edits answer 503;
     // the list and giving a profile still answer. Setting a Standing acceptance accepts the Open Findings it covers.
@@ -271,8 +277,7 @@ const appDeps: AppDeps = {
   dashboardDir: existsSync(`${dashboardDir}/index.html`) ? dashboardDir : undefined,
   // Linking a person to their pseudonym, on the hook's key and read as the hook reads its header; without
   // WARDEN_PSEUDONYM_KEY, a claim answers 503 as the hook endpoint does.
-  pseudonymOf:
-    config.pseudonymKey === undefined ? undefined : pseudonymOfUserName(config.pseudonymKey),
+  pseudonymOf,
   // The Team's Privacy tier, from Guard's hook settings, for the Me page's first-day section.
   privacyTierOf: hookSettings.privacyTier,
   // Whether an invitation's Laptop profile is the Team's.

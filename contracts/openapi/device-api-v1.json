@@ -244,7 +244,8 @@
         "type": "object",
         "properties": {
           "team": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,128}$" },
-          "kind": { "$ref": "#/components/schemas/DeviceKind" }
+          "kind": { "$ref": "#/components/schemas/DeviceKind" },
+          "user_name": { "type": "string" }
         },
         "required": ["team", "kind"],
         "additionalProperties": false,
@@ -287,10 +288,16 @@
         "type": "object",
         "properties": {
           "device_id": { "type": "string", "minLength": 1 },
-          "device_token": { "type": "string", "minLength": 1 }
+          "device_token": { "type": "string", "minLength": 1 },
+          "link": { "allOf": [{ "$ref": "#/components/schemas/DeviceLink" }] }
         },
         "required": ["device_id", "device_token"],
-        "description": "The new Device and its Device token, sent only this once."
+        "description": "The new Device and its Device token, sent only this once, and what the login did with the laptop user's link."
+      },
+      "DeviceLink": {
+        "type": "string",
+        "enum": ["verified", "pending", "none"],
+        "description": "What the login did with the laptop user: linked it to the person, a pending claim, or nothing."
       },
       "DeviceBody": {
         "type": "object",

@@ -1196,6 +1196,7 @@ impl StubDeviceWarden {
         let issued = serde_json::to_vec(&DeviceTokenIssued {
             device_id: "dev_container".try_into().unwrap(),
             device_token: DEVICE_TOKEN.try_into().unwrap(),
+            link: None,
         })
         .unwrap();
         let profile = serde_json::to_vec(&DeviceProfileBody {

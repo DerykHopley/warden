@@ -9,9 +9,10 @@ import type { CryptoKey } from "jose";
 import { expect } from "vitest";
 import type { AppEnv } from "../src/app.ts";
 import { createFindings, type Findings } from "../src/findings/index.ts";
-import type { ClerkOrganizations } from "../src/members.ts";
+import { type ClerkOrganizations, linkVerified, type LinkVerified } from "../src/members.ts";
 import { deviceRoutes } from "../src/modules/guard/device-routes.ts";
 import { createDevices, type DeviceTables, type Devices } from "../src/modules/guard/devices.ts";
+import { pseudonymOfUserName } from "../src/modules/guard/pseudonym.ts";
 import { laptopProfileRoutes } from "../src/modules/guard/laptop-profile-routes.ts";
 import { createLaptopProfiles } from "../src/modules/guard/laptop-profiles.ts";
 import { createStandingAcceptances } from "../src/modules/guard/standing-acceptances.ts";
@@ -44,13 +45,22 @@ export type DeviceSuite = { key: CryptoKey; publicPem: string; withTeam: WithTea
 
 type App = Hono<AppEnv>;
 
+/** The test Warden's pseudonym key: the one `devicesApp` turns laptop user names into pseudonyms with. */
+export const PSEUDONYM_KEY = Buffer.alloc(32, 7);
+
+/** The pseudonym `userName` gives in `team` under `PSEUDONYM_KEY`, as the app turns it. */
+export const pseudonymIn = (team: string, userName: string) =>
+  pseudonymOfUserName(PSEUDONYM_KEY)(team, userName);
+
 /**
  * The app with the Devices routes on one test clock, and Clerk's membership list as `inClerk` holds it (the Admin,
  * Alice, Bob and Carol), so a case can drop a person and let the leave step run. Each app counts its limits afresh.
  * `wrap` swaps parts of the Devices store, and `wrapFindings` parts of the Findings, so a case can make a call throw,
  * or run something just before it. `acceptedHashes` is the routes' list of accepted release hashes; left out, they use
  * the committed `ACCEPTED_RELEASE_HASHES`. With `laptopProfiles`, the Laptop profiles routes are mounted too, on the
- * same Findings, so a case can set a Standing acceptance and then report (#837).
+ * same Findings, so a case can set a Standing acceptance and then report (#837). Laptop user names give pseudonyms
+ * under `PSEUDONYM_KEY`, at login and on a typed link, unless `linking` is false (no pseudonym key); `wrapLink` swaps
+ * the login's link write (#804).
  */
 export function devicesApp(
   { publicPem, withTeam }: DeviceSuite,
@@ -59,13 +69,18 @@ export function devicesApp(
     wrapFindings = (findings) => findings,
     acceptedHashes,
     laptopProfiles = false,
+    linking = true,
+    wrapLink = (link) => link,
   }: {
     wrap?: (devices: Devices) => Devices;
     wrapFindings?: (findings: Findings) => Findings;
     acceptedHashes?: AcceptedReleaseHashes;
     laptopProfiles?: boolean;
+    linking?: boolean;
+    wrapLink?: (link: LinkVerified) => LinkVerified;
   } = {},
 ) {
+  const pseudonymOf = linking ? pseudonymOfUserName(PSEUDONYM_KEY) : undefined;
   const clock = { at: Date.parse("2026-12-01T09:00:00Z") };
   const now = () => clock.at;
   const inClerk = new Set([ADMIN, ALICE, BOB, CAROL]);
@@ -75,13 +90,15 @@ export function devicesApp(
     publicPem,
     withTeam,
     clerkOrganizations: clerk,
+    pseudonymOf,
     moduleRoutes: [
       deviceRoutes({
-        devices: wrap(createDevices({ withTeam, now })),
+        devices: wrap(createDevices({ withTeam, now, linkVerified: wrapLink(linkVerified) })),
         findings,
         behindCloudRun: true,
         now,
         acceptedHashes,
+        pseudonymOf,
       }),
       ...(laptopProfiles
         ? [
