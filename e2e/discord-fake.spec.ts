@@ -5,7 +5,13 @@
 // GitHub fake directly: no page, no sign-in, and nothing the e2e server's own fake holds is changed.
 import { readFileSync, writeFileSync } from "node:fs";
 import { discordServers, DiscordUnavailable } from "../server/src/discord.ts";
-import { createFakeDiscord, DISCORD_PEOPLE, DISCORD_SERVER, fakeFetch } from "./fake-discord.ts";
+import {
+  createFakeDiscord,
+  DISCORD_PEOPLE,
+  DISCORD_SERVER,
+  fakeFetch,
+  type Logged,
+} from "./fake-discord.ts";
 import { expect, SIGNS_IN_ITSELF, test } from "./session.ts";
 
 /** The adapter over a fake of its own, logging to and going down by files under the test's output folder. */
@@ -50,6 +56,14 @@ test(
     expect(text).not.toMatch(/authorization|bearer/i);
     for (const person of [inServer, outside, noGuildsScope])
       expect(text).not.toContain(person.token);
+    // Each line names whose token it carried, and a token no one was staged with names no one.
+    const userIds = new Set(
+      text
+        .split("\n")
+        .filter((line) => line !== "")
+        .map((line) => (JSON.parse(line) as Logged).userId),
+    );
+    expect(userIds).toEqual(new Set([inServer.userId, outside.userId, noGuildsScope.userId, null]));
   },
 );
 

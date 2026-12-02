@@ -9,12 +9,16 @@
 // none. A token written to the file `down` names (`E2E_FAKE_DISCORD_DOWN` in the server, one token a line) finds
 // Discord down: each of its calls answers 503, so a test takes Discord down for its own person only, and tests in
 // other workers see it up. Any other path answers 404. Each call is appended to the file `log` names (`E2E_FAKE_DISCORD_LOG`), when set, as one JSON line
-// of its method, path (with its query) and JSON body, as the GitHub fake logs, never its headers, so never its
-// Authorization. Only `node:` modules are imported: Node loads this file as it is, types stripped.
+// of its method, path (with its query), JSON body and the staged person its token is for, as the GitHub fake logs,
+// never its headers, so never its Authorization. Only `node:` modules are imported: Node loads this file as it is, types stripped.
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 
-/** One call the fake answered, as it logs it. `body` is the request's JSON body, or null when it had none. */
-export type Logged = { method: string; path: string; body: unknown };
+/**
+ * One call the fake answered, as it logs it. `body` is the request's JSON body, or null when it had none. `userId` is
+ * the staged person whose token the call carried, or null for any other token or none: who it was for, never the token,
+ * so a test in one worker can tell its calls from another's (#878).
+ */
+export type Logged = { method: string; path: string; body: unknown; userId: string | null };
 
 /**
  * The Discord server a Team creator must be in, standing in for the Turing College server: slice 1's server id
@@ -114,10 +118,18 @@ export function createFakeDiscord({
     } catch {
       body = text;
     }
-    const logged: Logged = { method: request.method, path: url.pathname + url.search, body };
+    const token = /^Bearer (.+)$/.exec(request.headers.get("Authorization") ?? "")?.[1];
+    const userId =
+      Object.values(DISCORD_PEOPLE).find((person) => token !== undefined && person.token === token)
+        ?.userId ?? null;
+    const logged: Logged = {
+      method: request.method,
+      path: url.pathname + url.search,
+      body,
+      userId,
+    };
     if (log) appendFileSync(log, `${JSON.stringify(logged)}\n`);
 
-    const token = /^Bearer (.+)$/.exec(request.headers.get("Authorization") ?? "")?.[1];
     if (token !== undefined && downTokens(down).has(token)) {
       return json(503, { message: "Service Unavailable", code: 0 });
     }

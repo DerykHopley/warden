@@ -100,16 +100,20 @@ const CLERK_UNREACHABLE = {
   code: "clerk_unreachable",
 } as const satisfies TeamCreationRefusalBody;
 
-/** Who passes the Team creation limit: an HTTP refusal, or undefined for someone who may create a Team. */
-type LimitAnswer =
-  | undefined
-  | { status: 403 | 503; body: TeamCreationRefusalBody; reason?: TeamCreationRefusalReason };
+/**
+ * Who passes the Team creation limit: an HTTP refusal, or undefined for someone who may create a Team. Each 403 is a
+ * refusal the route logs; each 503 already logged its own error line.
+ */
+type LimitAnswer = undefined | { status: 403 | 503; body: TeamCreationRefusalBody };
 
 const refused = (reason: TeamCreationRefusalReason): LimitAnswer => ({
   status: 403,
   body: { error: REFUSALS[reason], code: "team_creation_refused", reason },
-  reason,
 });
+
+/** A 403's reason for the refusal's log line: the limit's reason, or the code of the one 403 that has none. */
+const loggedReason = (body: TeamCreationRefusalBody) =>
+  body.code === "team_creation_refused" ? body.reason : body.code;
 
 export function createTeamCreation({
   withTeam,
@@ -298,8 +302,9 @@ export function createTeamCreation({
       if (refusal !== undefined) {
         // Told to try again, so it isn't held against them.
         if (refusal.status === 503) attempts.takeBack(userId);
-        if (refusal.reason !== undefined) {
-          logger.info("Team creation refused", { userId, reason: refusal.reason });
+        // Every 403, `discord_sign_in_again` included (#855's verifier): by user id and reason only, never the token.
+        if (refusal.status === 403) {
+          logger.info("Team creation refused", { userId, reason: loggedReason(refusal.body) });
         }
         return c.json(refusal.body, refusal.status);
       }

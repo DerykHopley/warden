@@ -12,10 +12,27 @@ export type TeamRefusal = { kind: "no-team" } | { kind: "team-not-opened" };
 
 export type GetToken = () => Promise<string | null>;
 
+/** The sign-in check's 429 words (the server's `signIn`), which any call can get before its route answers. */
+export const SIGN_IN_LIMIT_WORDS = "Too many sign-in attempts";
+
+/** A 429's Retry-After in whole seconds, or null when it says none. */
+export function retryAfterOf(res: Response): number | null {
+  const seconds = Number(res.headers.get("Retry-After"));
+  return Number.isInteger(seconds) && seconds > 0 ? seconds : null;
+}
+
+/**
+ * `ownLimit`: the route has a 429 of its own, so a 429 comes back as the Response, for the route's module to tell it
+ * from the sign-in check's (`SIGN_IN_LIMIT_WORDS`).
+ */
 export async function callWarden(
   getToken: GetToken,
   path: string,
-  { method = "GET", body }: { method?: string; body?: unknown } = {},
+  {
+    method = "GET",
+    body,
+    ownLimit = false,
+  }: { method?: string; body?: unknown; ownLimit?: boolean } = {},
 ): Promise<Response | Refused> {
   let res: Response;
   try {
@@ -37,12 +54,8 @@ export async function callWarden(
     return { kind: "not-answering" };
   }
   if (res.status === 401) return { kind: "session-ended" };
-  if (res.status === 429) {
-    const seconds = Number(res.headers.get("Retry-After"));
-    return {
-      kind: "too-many-attempts",
-      retryAfter: Number.isInteger(seconds) && seconds > 0 ? seconds : null,
-    };
+  if (res.status === 429 && !ownLimit) {
+    return { kind: "too-many-attempts", retryAfter: retryAfterOf(res) };
   }
   return res;
 }

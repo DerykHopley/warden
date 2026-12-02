@@ -24,6 +24,7 @@ import { READ_APP, WRITE_APP } from "./github-setup.ts";
 import { landingPage, ME_PAGE } from "./landing.ts";
 import { MePage } from "./Me.tsx";
 import { fetchMe, type MeResult } from "./me.ts";
+import { NameYourTeamPage } from "./NameYourTeam.tsx";
 import { OverviewPage } from "./Overview.tsx";
 import { nothingToDo, type PagePanel, type PanelContext } from "./panel.ts";
 import { PeoplePage } from "./People.tsx";
@@ -175,8 +176,22 @@ function pageAt(path: string): Page | undefined {
   return undefined;
 }
 
-// "Personal account" is never a choice: Warden works only inside a Team.
-const switcher = <OrganizationSwitcher hidePersonal />;
+/** The Name your Team page's path (spec #845): not a header page link, but "New Team" beside the switcher. */
+export const NEW_TEAM_PATH = "/teams/new";
+
+// "Personal account" is never a choice: Warden works only inside a Team. Clerk's own "Create Team" is hidden, since an
+// Organization made there has no Warden Team: a new Team is made on the Name your Team page. @clerk/react 6.19.5's
+// switcher has no prop for it, so it goes through `appearance`, by the action button's element id.
+const switcher = (
+  <OrganizationSwitcher
+    hidePersonal
+    appearance={{
+      elements: {
+        organizationSwitcherPopoverActionButton__createOrganization: { display: "none" },
+      },
+    }}
+  />
+);
 
 /** /api/me's own answers worth a Retry: Clerk not reached on a first visit is Clerk's, not Warden's server's. */
 const ME_RETRYABLE = {
@@ -225,6 +240,17 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
         ? ME_PAGE
         : null;
   const page = pageAt(landing ?? path);
+  // The Name your Team page, for a person in a Team, or in an Organization with no Team row (/api/me's 409s), where a
+  // Team of their own is still the way on; with no Team it shows at every path.
+  const outsideATeam =
+    me.result !== "loading" &&
+    (me.result.kind === "team-not-opened" || me.result.kind === "not-a-team-creator");
+  const namesTeam =
+    landing === null && path === NEW_TEAM_PATH && (signedIn !== null || outsideATeam);
+  // The Name your Team page moves the address bar to Setup once its Team is the active one; the shell reads the path
+  // as it renders, so the move renders it again.
+  const [, setCreations] = useState(0);
+  const onCreated = useCallback(() => setCreations((count) => count + 1), []);
   // Replaced, not pushed: the shell doesn't follow Back within the app, so a pushed entry would go back to nothing.
   useEffect(() => {
     if (landing !== null && currentPath() !== landing) history.replaceState(null, "", landing);
@@ -300,7 +326,12 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
                       </a>
                     ))}
                   </nav>
-                  <div className="switcher">{switcher}</div>
+                  <div className="switcher">
+                    {switcher}
+                    <a className="new-team" href={NEW_TEAM_PATH}>
+                      New Team
+                    </a>
+                  </div>
                 </>
               )}
               {person !== null && (
@@ -328,13 +359,15 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
               frameRefused={callRefusalShown(me.result.kind, ME_RETRYABLE)}
             />
           )}
-          {noTeam && (
-            <div className="card">
-              <p>Create a Team, or choose one you've been invited to</p>
-              {switcher}
-            </div>
+          {(noTeam || namesTeam) && (
+            <NameYourTeamPage
+              getToken={getToken}
+              onSessionEnded={onSessionEnded}
+              onCreated={onCreated}
+              invitations={noTeam ? switcher : null}
+            />
           )}
-          {signedIn !== null && !noTeam && page === undefined && (
+          {signedIn !== null && !noTeam && !namesTeam && page === undefined && (
             <p className="muted">There's no page here. Choose one above.</p>
           )}
           {signedIn !== null && !noTeam && page !== undefined && (

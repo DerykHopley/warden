@@ -1,0 +1,237 @@
+// The Name your Team page (spec #845, stories 3 to 6 and 10, slice 3 #878): a person names a Team and lands on its
+// Setup as its Admin, or reads why Warden won't create it. Each test signs in itself, most with no Team, as Clerk signs
+// in someone in no Organization (`signInWithNoTeamOn`); the stand-in's switch to the new Team is answered by the test.
+// The server's Organization create goes to the Clerk fake (`fake-clerk.ts`), which logs it (`E2E_FAKE_CLERK_LOG`), and
+// its Discord check to the Discord fake (`fake-discord.ts`). Ruth, on the Team creators list, is this file's alone;
+// the Discord fake's people are shared with e2e/team-creation-api.spec.ts, each well under the 5 creations an hour.
+import { appendFileSync, readFileSync } from "node:fs";
+import type { Page } from "@playwright/test";
+import { expectNoSidewaysScroll, expectRings, expectTargets } from "./a11y.ts";
+import type { Logged } from "./fake-clerk.ts";
+import { DISCORD_PEOPLE } from "./fake-discord.ts";
+import {
+  ACME,
+  ADA,
+  expect,
+  RUTH,
+  signInOn,
+  signInWithNoTeamOn,
+  SIGNS_IN_ITSELF,
+  test,
+  type Person,
+} from "./session.ts";
+
+/** The file `variable` names, which the global setup left for the test workers. */
+function fileFrom(variable: string): string {
+  const file = process.env[variable];
+  if (!file) throw new Error(`${variable} is unset: run the browser tests with \`pnpm e2e\``);
+  return file;
+}
+
+/** Every call the server's Clerk fake has logged so far, in the order it answered them. */
+const clerkLogged = (): Logged[] =>
+  readFileSync(fileFrom("E2E_FAKE_CLERK_LOG"), "utf8")
+    .split("\n")
+    .filter((line) => line !== "")
+    .map((line) => JSON.parse(line) as Logged);
+
+/** The Organization creates the Clerk fake logged for `userId`: Clerk's SDK sends `createdBy` as `created_by`. */
+const createsBy = (userId: string) =>
+  clerkLogged().filter(
+    (call) =>
+      call.method === "POST" &&
+      call.path.split("?")[0] === "/v1/organizations" &&
+      (call.body as { created_by?: unknown } | null)?.created_by === userId,
+  );
+
+/** One of the Discord fake's people as the stand-in signs them in: a name for the header. */
+const discordPerson = (
+  staged: (typeof DISCORD_PEOPLE)[keyof typeof DISCORD_PEOPLE],
+  firstName: string,
+  lastName: string,
+): Person => ({
+  userId: staged.userId,
+  firstName,
+  lastName,
+  email: `${firstName.toLowerCase()}@discord-e2e.test`,
+});
+
+const SHAFI = discordPerson(DISCORD_PEOPLE.inServer, "Shafi", "Goldwasser");
+const LENORE = discordPerson(DISCORD_PEOPLE.outside, "Lenore", "Blum");
+const LESLIE = discordPerson(DISCORD_PEOPLE.noDiscord, "Leslie", "Lamport");
+const CYNTHIA = discordPerson(DISCORD_PEOPLE.noGuildsScope, "Cynthia", "Dwork");
+const HYPATIA = discordPerson(DISCORD_PEOPLE.discordDown, "Hypatia", "Alexandria");
+
+/** The stand-in's switcher where Clerk lists a person's Invitations, when they have no Team. */
+const INVITATIONS = "Invitations (the stand-in's switcher)";
+
+/** The Name your Team form's controls on `page`. */
+function nameForm(page: Page) {
+  const form = page.getByRole("form", { name: "Name your Team" });
+  return {
+    form,
+    name: form.getByRole("textbox", { name: "Team name" }),
+    create: form.getByRole("button", { name: "Create" }),
+  };
+}
+
+/** Names a Team `name` on the open page and presses Create. */
+async function create(page: Page, name: string) {
+  const { name: field, create: button } = nameForm(page);
+  await field.fill(name);
+  await button.click();
+}
+
+/** Lands on `/setup`, with `teamName` and "Admin" in the header. */
+async function expectSetupOf(page: Page, baseURL: string, teamName: string) {
+  await expect(page).toHaveURL(new URL("/setup", baseURL).href);
+  const banner = page.getByRole("banner");
+  await expect(banner).toContainText(teamName);
+  await expect(banner).toContainText("Admin");
+}
+
+test.describe("Name your Team (spec #845)", () => {
+  test(
+    "story 3 and 10: a Team creator names a Team with a joiner, lands on its Setup as Admin, then creates a second from New Team",
+    SIGNS_IN_ITSELF,
+    async ({ page, baseURL }) => {
+      const createsBefore = createsBy(RUTH.userId).length;
+      await signInWithNoTeamOn(page, baseURL!, RUTH);
+      await page.goto("/");
+      await expect(page.getByRole("heading", { name: "Or create your own Team" })).toBeVisible();
+
+      // An emoji ZWJ sequence: the joiner sits between two visible characters, as #855 allows.
+      const first = "Ruth's 👩‍💻 Team";
+      await create(page, first);
+      await expectSetupOf(page, baseURL!, first);
+      const creates = createsBy(RUTH.userId).slice(createsBefore);
+      expect(creates).toHaveLength(1);
+      expect(creates[0]!.body).toMatchObject({ name: first, created_by: RUTH.userId });
+
+      // Story 10: in a Team now, she follows New Team from the header and creates another.
+      await page.getByRole("banner").getByRole("link", { name: "New Team" }).click();
+      await expect(page).toHaveURL(new URL("/teams/new", baseURL).href);
+      await expect(page.getByRole("heading", { level: 1, name: "Name your Team" })).toBeVisible();
+      await expect(page.getByRole("banner")).toContainText(first);
+
+      const second = "Ruth's second Team";
+      await create(page, second);
+      await expectSetupOf(page, baseURL!, second);
+      expect(createsBy(RUTH.userId).slice(createsBefore)).toHaveLength(2);
+    },
+  );
+
+  test(
+    "story 4: someone in the Discord server creates a Team and lands on its Setup as Admin",
+    SIGNS_IN_ITSELF,
+    async ({ page, baseURL }) => {
+      const createsBefore = createsBy(SHAFI.userId).length;
+      await signInWithNoTeamOn(page, baseURL!, SHAFI);
+      await page.goto("/");
+      const name = "Shafi's Team";
+      await create(page, name);
+      await expectSetupOf(page, baseURL!, name);
+      expect(createsBy(SHAFI.userId).slice(createsBefore)).toHaveLength(1);
+    },
+  );
+
+  for (const { story, person, words, before } of [
+    {
+      story: "story 5",
+      person: LENORE,
+      words:
+        "Creating a Team is open to the Discord server's members; you can still join a Team by Invitation.",
+      before: () => {},
+    },
+    {
+      story: "story 5",
+      person: LESLIE,
+      words: "Sign in with Discord to create a Team; you can still join a Team by Invitation.",
+      before: () => {},
+    },
+    {
+      story: "story 6",
+      person: HYPATIA,
+      words: "Discord didn't answer; try again.",
+      // Down for her token only: every other test still finds Discord up.
+      before: () =>
+        appendFileSync(fileFrom("E2E_FAKE_DISCORD_DOWN"), `${DISCORD_PEOPLE.discordDown.token}\n`),
+    },
+    {
+      story: "story 6",
+      person: CYNTHIA,
+      words: "Sign in with Discord again, so Warden can see your servers.",
+      before: () => {},
+    },
+  ]) {
+    test(
+      `${story}: ${person.firstName} reads "${words}" under the form, below her Invitations, and no Team is created`,
+      SIGNS_IN_ITSELF,
+      async ({ page, baseURL }) => {
+        before();
+        const createsBefore = createsBy(person.userId).length;
+        await signInWithNoTeamOn(page, baseURL!, person);
+        await page.goto("/");
+        const name = `${person.firstName}'s Team`;
+        await create(page, name);
+
+        const line = page.getByRole("alert").filter({ hasText: words });
+        await expect(line).toHaveText(words);
+        const { form, name: field } = nameForm(page);
+        await expect(field).toHaveValue(name);
+        await expect(page).toHaveURL(new URL("/", baseURL).href);
+        // Her Invitations still show, above the form.
+        const invitations = page.getByRole("main").getByText(INVITATIONS);
+        await expect(invitations).toBeVisible();
+        const above = (await invitations.boundingBox())!;
+        const formBox = (await form.boundingBox())!;
+        expect(above.y + above.height).toBeLessThanOrEqual(formBox.y);
+        expect(createsBy(person.userId).slice(createsBefore)).toEqual([]);
+      },
+    );
+  }
+
+  test(
+    "with no Team, the page meets the accessibility floor and scrolls nothing sideways, before and with a refusal line",
+    SIGNS_IN_ITSELF,
+    async ({ page, baseURL }) => {
+      await signInWithNoTeamOn(page, baseURL!, LESLIE);
+      await page.goto("/");
+      const { name, create: button } = nameForm(page);
+      const check = async () => {
+        for (const width of [390, 1024, 1600]) {
+          await page.setViewportSize({ width, height: 900 });
+          await expectTargets([name, button]);
+          await expectRings(page, [name, button]);
+          await expectNoSidewaysScroll(page);
+        }
+      };
+      await expect(name).toBeVisible();
+      await check();
+
+      await create(page, "Leslie's wide Team");
+      await expect(
+        page.getByRole("alert").filter({ hasText: "Sign in with Discord to create a Team" }),
+      ).toBeVisible();
+      await check();
+    },
+  );
+
+  test(
+    "in a Team, New Team and the page under the header meet the accessibility floor at each width",
+    SIGNS_IN_ITSELF,
+    async ({ page, baseURL }) => {
+      await signInOn(page, baseURL!, ADA, ACME);
+      await page.goto("/teams/new");
+      const newTeam = page.getByRole("banner").getByRole("link", { name: "New Team" });
+      const { name, create: button } = nameForm(page);
+      await expect(name).toBeVisible();
+      for (const width of [390, 1024, 1600]) {
+        await page.setViewportSize({ width, height: 900 });
+        await expectTargets([newTeam, name, button]);
+        await expectRings(page, [newTeam, name, button]);
+        await expectNoSidewaysScroll(page);
+      }
+    },
+  );
+});

@@ -1,8 +1,8 @@
 // `POST /api/teams` through the running server's Discord check (spec #845, stories 5 and 6, at the API): Clerk's
 // Discord token read answered by the Clerk fake (`fake-clerk.ts`), Discord's server list by the Discord fake
 // (`fake-discord.ts`), under `discord` with the fake's server id. Each case is one of `DISCORD_PEOPLE`, with a session
-// token of no Team, as Clerk writes one for a person who has none; no page, so each signs in itself. Slice 3 adds the
-// Clerk fake's Organization create, and with it an in-server person's 201 and the browser tests.
+// token of no Team, as Clerk writes one for a person who has none; no page, so each signs in itself. The page's own
+// cases, an in-server person's 201 among them, are e2e/name-your-team.spec.ts's.
 import { appendFileSync, readFileSync } from "node:fs";
 import type { Logged as ClerkLogged } from "./fake-clerk.ts";
 import { DISCORD_PEOPLE } from "./fake-discord.ts";
