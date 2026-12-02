@@ -947,15 +947,21 @@ for value in user_a, ,user_a user_a,,user_b user_2abc,,user_3def owner@example.c
   bad_creators "a release with the Team creators '$value'" "$value" -- "$release_image" release
 done
 bad_creators "a preview with the Team creators 'user_a,'" user_a, -- "$image" preview demo
-# A web-UI paste may leave a newline or CR after an id (#865): the list looks right, so the message says which blanks
-# may surround an id, still without the list.
-creators_blanks="only spaces or tabs around an id (no newlines or CRs)"
-for value in $'user_a\n' $'user_a\r' $'user_a\r\n' $'user_a\n,user_b'; do
-  bad_creators "a release with the Team creators ${value@Q}" "$value" -- "$release_image" release
-  assert_line "a release with the Team creators ${value@Q}: says which blanks" "$creators_blanks" "$out"
-  [[ $out != *user_a* ]] || fail "a release with the Team creators ${value@Q}: the output holds an id"
-  pass "a release with the Team creators ${value@Q}: the output holds no id"
+# A web-UI paste may leave a newline or CR after an id (#865), or a non-breaking space that looks like a space (#871):
+# the list looks right, so the message says which blanks may surround an id, still without the list.
+creators_blanks="only ASCII spaces or tabs around an id (no newlines, CRs or other blanks)"
+# bad_blanks <what> <value>: a release with that list stops, saying which blanks, with no id in the output.
+bad_blanks() {
+  bad_creators "$1" "$2" -- "$release_image" release
+  assert_line "$1: says which blanks" "$creators_blanks" "$out"
+  [[ $out != *user_a* ]] || fail "$1: the output holds an id"
+  pass "$1: the output holds no id"
+}
+for value in $'user_a\n' $'user_a\r' $'user_a\r\n' $'user_a\n,user_b' $'user_a\v'; do
+  bad_blanks "a release with the Team creators ${value@Q}" "$value"
 done
+# ${value@Q} would print a non-breaking space as a space, so its row is named.
+bad_blanks "a release with the Team creators 'user_a' and a non-breaking space" $'user_a\xc2\xa0'
 
 # The publishable key, in the form loadConfig's frontendApiHost reads (#744): pk_test_ or pk_live_, then base64 of
 # <host>$. A key the server refuses would stop the revision at its start, after the database was migrated, so the run
