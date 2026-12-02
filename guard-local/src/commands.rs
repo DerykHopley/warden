@@ -5,10 +5,13 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use crate::config::{self, Config};
+use crate::device_api::{DeviceApiError, DeviceBody, DeviceKind};
+use crate::device_client::DeviceApi;
 use crate::device_file::{LinkedDevice, kind_name};
 use crate::lock::{InstallLock, LockError};
 use crate::origin::{Origin, parse_origin};
 use crate::paths::Paths;
+use crate::reporter::DEVICE_PATH;
 use crate::service::{ServiceManager, ServiceState};
 use crate::token_store::{TokenStore, delete_any_by_hand, delete_by_hand};
 
@@ -16,6 +19,9 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// What `status` prints when there's no config.
 pub const NOT_SET_UP: &str = "not set up: run the install command from Warden";
+
+/// How long `status` waits for Warden to say which kind of Device this laptop is.
+pub const STATUS_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// A command that stopped: the message for stderr, and the exit code.
 #[derive(Debug, PartialEq, Eq)]
@@ -304,13 +310,17 @@ fn remove_dir(path: &Path) -> Result<(), Failure> {
 
 /// Prints the version, the Warden URL, the service's state and whether it's linked; `true` when it's running.
 /// A manager that doesn't answer makes the service `unknown`, with why; a config it can't load makes Warden `not
-/// set up`, with why.
+/// set up`, with why. A linked laptop's kind is the one Warden holds, asked with the Device token from `tokens`;
+/// with no `device.json`, or one it can't read, neither the keyring nor Warden is asked. The token is never printed.
 pub fn status(
     paths: &Paths,
     manager: &dyn ServiceManager,
+    tokens: &dyn TokenStore,
+    api: &dyn DeviceApi,
     out: &mut dyn Write,
 ) -> Result<bool, Failure> {
-    let warden = match config::load(paths) {
+    let config = config::load(paths);
+    let warden = match &config {
         Ok(Some(config)) => config.warden_url.to_string(),
         Ok(None) => NOT_SET_UP.to_owned(),
         Err(error) => format!("not set up ({error})"),
@@ -320,9 +330,11 @@ pub fn status(
         Ok(state) => state.to_string(),
         Err(error) => format!("unknown ({error})"),
     };
-    // device.json only: no keyring (no unlock prompt) and no network.
     let linked = match LinkedDevice::load(paths) {
-        Ok(Some(device)) => format!("yes, a {} device", kind_name(device.kind)),
+        Ok(Some(device)) => {
+            let warden_url = config.ok().flatten().map(|config| config.warden_url);
+            linked_as(device.kind, held(warden_url.as_ref(), tokens, api))
+        }
         Ok(None) => "no".to_owned(),
         Err(error) => format!("unknown ({error})"),
     };
@@ -333,11 +345,82 @@ pub fn status(
     Ok(state == Ok(ServiceState::Running))
 }
 
+/// What Warden holds for this laptop's Device, as `status` asks it.
+enum Held {
+    Kind(DeviceKind),
+    /// A 401: Warden doesn't know the token any more.
+    Gone,
+    /// A 403 `no_laptop_profile`: the Device's person has no Laptop profile.
+    NoLaptopProfile,
+    /// Warden's kind couldn't be read, and why.
+    Unread(String),
+}
+
+/// Asks `GET /api/v1/device` with the token the keyring holds for `warden`.
+fn held(warden: Option<&Origin>, tokens: &dyn TokenStore, api: &dyn DeviceApi) -> Held {
+    let Some(warden) = warden else {
+        return Held::Unread("no Warden URL in the config".to_owned());
+    };
+    let token = match tokens.load(warden) {
+        Ok(Some(token)) => token,
+        Ok(None) => {
+            return Held::Unread(format!("the OS keyring holds no Device token for {warden}"));
+        }
+        Err(why) => return Held::Unread(format!("the OS keyring didn't answer: {why}")),
+    };
+    let reply = match api.get(warden, DEVICE_PATH, &token) {
+        Ok(reply) => reply,
+        Err(error) => return Held::Unread(error.to_string()),
+    };
+    match reply.status {
+        200 => match serde_json::from_slice::<DeviceBody>(&reply.body) {
+            Ok(device) => Held::Kind(device.kind),
+            Err(_) => Held::Unread(format!(
+                "{warden}{DEVICE_PATH} answered 200 OK with a body Guard Local can't read"
+            )),
+        },
+        401 => Held::Gone,
+        403 if serde_json::from_slice::<DeviceApiError>(&reply.body)
+            .is_ok_and(|error| error.code.as_deref() == Some("no_laptop_profile")) =>
+        {
+            Held::NoLaptopProfile
+        }
+        _ => Held::Unread(format!(
+            "{warden}{DEVICE_PATH} answered {}",
+            reply.status_line()
+        )),
+    }
+}
+
+/// The `linked:` line for a laptop whose `device.json` says `in_file`.
+fn linked_as(in_file: DeviceKind, held: Held) -> String {
+    let in_file = kind_name(in_file);
+    match held {
+        Held::Kind(kind) => format!("yes, a {} device", kind_name(kind)),
+        Held::Gone => {
+            "no (Warden no longer knows this laptop's Device: a later login replaced it, or its \
+                       person left the Team. Run `guard-local login`)"
+                .to_owned()
+        }
+        Held::NoLaptopProfile => format!(
+            "yes, a {in_file} device (Warden refuses it until an Admin gives its person a Laptop profile on \
+             People)"
+        ),
+        Held::Unread(why) => {
+            format!(
+                "yes, a {in_file} device as of its login (Warden's kind couldn't be read: {why})"
+            )
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::device_client::DeviceClient;
     use crate::lock::ANOTHER_RUN;
     use crate::service::fake::FakeManager;
+    use crate::test_support::warden_stub::{Step, Stub, answer};
     use crate::token_store::fake::FakeKeyring;
     use crate::token_store::{KEYRING_SERVICE, TokenStore};
 
@@ -345,31 +428,167 @@ mod tests {
 
     /// Links the sandbox as `login` would: `device.json` of `kind`, and a token in `keyring` for `url`.
     fn link(sandbox: &Sandbox, keyring: &FakeKeyring, url: &str, kind: &str) {
+        write_device(sandbox, kind);
+        keyring
+            .save(&parse_origin(url).unwrap(), "wdt_token")
+            .unwrap();
+    }
+
+    /// `device.json` of `kind`, with no token in any keyring.
+    fn write_device(sandbox: &Sandbox, kind: &str) {
         std::fs::create_dir_all(sandbox.paths.state_dir()).unwrap();
         std::fs::write(
             sandbox.paths.device_file(),
             format!(r#"{{"device_id":"dev_1","kind":"{kind}","team":"org_test"}}"#),
         )
         .unwrap();
-        keyring
-            .save(&parse_origin(url).unwrap(), "wdt_token")
-            .unwrap();
+    }
+
+    fn device_body(kind: DeviceKind) -> String {
+        serde_json::to_string(&DeviceBody {
+            device_id: "dev_1".try_into().unwrap(),
+            kind,
+            last_seen_at: None,
+        })
+        .unwrap()
     }
 
     #[test]
-    fn status_on_a_linked_laptop_says_which_kind_of_device() {
-        let sandbox = sandbox();
-        let manager = FakeManager::new();
-        install_with(&sandbox, &manager, "https://warden.test", false)
-            .0
-            .unwrap();
-        for (kind, said) in [
-            ("company", "a Company device"),
-            ("personal", "a Personal device"),
+    fn status_shows_the_kind_warden_holds() {
+        for (in_file, held, said) in [
+            ("company", DeviceKind::Personal, "a Personal device"),
+            ("personal", DeviceKind::Company, "a Company device"),
         ] {
-            link(&sandbox, &FakeKeyring::new(), "https://warden.test", kind);
-            let (_, out) = status_of(&sandbox, &manager);
+            let stub = Stub::start(vec![answer(200, device_body(held))]);
+            let (sandbox, manager, keyring) = (sandbox(), FakeManager::new(), FakeKeyring::new());
+            install_with(&sandbox, &manager, stub.url.as_str(), false)
+                .0
+                .unwrap();
+            link(&sandbox, &keyring, stub.url.as_str(), in_file);
+            let device = std::fs::read(sandbox.paths.device_file()).unwrap();
+
+            let (running, out) = status_asking(&sandbox, &manager, &keyring);
+
+            assert!(running);
             assert!(out.ends_with(&format!("\nlinked: yes, {said}\n")), "{out}");
+            assert_eq!(std::fs::read(sandbox.paths.device_file()).unwrap(), device);
+            let asked = stub.asked();
+            assert_eq!(asked.len(), 1, "{asked:?}");
+            assert_eq!(asked[0].line, "GET /api/v1/device");
+            assert_eq!(asked[0].header("authorization"), Some("Bearer wdt_token"));
+            assert!(!out.contains("wdt_token"), "{out}");
+        }
+    }
+
+    #[test]
+    fn status_says_why_warden_s_kind_could_not_be_read() {
+        let refusal = |code: &str, error: &str| format!(r#"{{"error":"{error}","code":"{code}"}}"#);
+        // Each row runs `status` twice: with the service running, then stopped.
+        fn twice(step: impl Fn() -> Step) -> Vec<Step> {
+            vec![step(), step()]
+        }
+        /// One case: what Warden answers (no steps: it's never asked), what the keyring holds, and what the
+        /// `linked:` line starts with and says.
+        struct Row {
+            name: &'static str,
+            warden: Vec<Step>,
+            keyring: Keyring,
+            starts: &'static str,
+            says: &'static [&'static str],
+        }
+        enum Keyring {
+            Token,
+            Empty,
+            NotAnswering,
+        }
+        const UNREAD: &str =
+            "linked: yes, a Company device as of its login (Warden's kind couldn't be read: ";
+        let rows = [
+            Row {
+                name: "401",
+                warden: twice(|| answer(401, refusal("bad_token", "Not a valid Device token"))),
+                keyring: Keyring::Token,
+                starts: "linked: no (",
+                says: &["no longer knows", "`guard-local login`"],
+            },
+            Row {
+                name: "403 no_laptop_profile",
+                warden: twice(|| answer(403, refusal("no_laptop_profile", "no Laptop profile"))),
+                keyring: Keyring::Token,
+                starts: "linked: yes, a Company device (",
+                says: &["Laptop profile on People"],
+            },
+            Row {
+                name: "no token",
+                warden: vec![],
+                keyring: Keyring::Empty,
+                starts: UNREAD,
+                says: &["no Device token"],
+            },
+            Row {
+                name: "keyring not answering",
+                warden: vec![],
+                keyring: Keyring::NotAnswering,
+                starts: UNREAD,
+                says: &["the Secret Service is locked"],
+            },
+            Row {
+                name: "refused connection",
+                warden: vec![Step::Refuse],
+                keyring: Keyring::Token,
+                starts: UNREAD,
+                says: &["no answer from"],
+            },
+            Row {
+                name: "500",
+                warden: twice(|| answer(500, "oops".to_owned())),
+                keyring: Keyring::Token,
+                starts: UNREAD,
+                says: &["500 Internal Server Error"],
+            },
+        ];
+        for row in rows {
+            let name = row.name;
+            let asks_warden = !row.warden.is_empty();
+            let stub = Stub::start(row.warden);
+            let (sandbox, manager) = (sandbox(), FakeManager::new());
+            install_with(&sandbox, &manager, stub.url.as_str(), false)
+                .0
+                .unwrap();
+            write_device(&sandbox, "company");
+            let keyring = match row.keyring {
+                Keyring::NotAnswering => FakeKeyring::not_answering("the Secret Service is locked"),
+                Keyring::Empty => FakeKeyring::new(),
+                Keyring::Token => {
+                    let keyring = FakeKeyring::new();
+                    keyring.save(&stub.url, "wdt_token").unwrap();
+                    keyring
+                }
+            };
+            let device = std::fs::read(sandbox.paths.device_file()).unwrap();
+
+            for (state, exits_running) in [
+                (ServiceState::Running, true),
+                (ServiceState::Stopped, false),
+            ] {
+                manager.state.set(state);
+                let (running, out) = status_asking(&sandbox, &manager, &keyring);
+                assert_eq!(running, exits_running, "{name}: {out}");
+                let line = out.lines().last().unwrap();
+                assert!(line.starts_with(row.starts), "{name}: {out}");
+                for said in row.says {
+                    assert!(line.contains(said), "{name}: {out}");
+                }
+                assert!(!out.contains("wdt_token"), "{name}: {out}");
+            }
+            assert_eq!(
+                std::fs::read(sandbox.paths.device_file()).unwrap(),
+                device,
+                "{name}"
+            );
+            if !asks_warden {
+                assert!(stub.asked().is_empty(), "{name}: {:?}", stub.asked());
+            }
         }
     }
 
@@ -406,8 +625,6 @@ mod tests {
             keyring.token("https://warden.test"),
             Some("wdt_token".to_owned())
         );
-        let (_, out) = status_of(&sandbox, &manager);
-        assert!(out.ends_with("\nlinked: yes, a Company device\n"), "{out}");
     }
 
     #[test]
@@ -655,8 +872,18 @@ mod tests {
     }
 
     fn status_of(sandbox: &Sandbox, manager: &FakeManager) -> (bool, String) {
+        status_asking(sandbox, manager, &FakeKeyring::new())
+    }
+
+    /// `status` with `keyring`, asking Warden over real HTTP.
+    fn status_asking(
+        sandbox: &Sandbox,
+        manager: &FakeManager,
+        keyring: &FakeKeyring,
+    ) -> (bool, String) {
         let mut out = Vec::new();
-        let running = status(&sandbox.paths, manager, &mut out).unwrap();
+        let api = DeviceClient::waiting_at_most(STATUS_WAIT);
+        let running = status(&sandbox.paths, manager, keyring, &api, &mut out).unwrap();
         (running, String::from_utf8(out).unwrap())
     }
 
@@ -784,15 +1011,26 @@ mod tests {
     #[test]
     fn status_with_no_config_says_not_set_up_not_installed_and_not_linked() {
         let sandbox = sandbox();
-        let (running, out) = status_of(&sandbox, &FakeManager::new());
+        let (keyring, stub) = (FakeKeyring::new(), Stub::start(vec![]));
+        let mut out = Vec::new();
+        let running = status(
+            &sandbox.paths,
+            &FakeManager::new(),
+            &keyring,
+            &DeviceClient::new(),
+            &mut out,
+        )
+        .unwrap();
         assert!(!running);
         assert_eq!(
-            out,
+            String::from_utf8(out).unwrap(),
             format!(
                 "guard-local {VERSION}\nwarden: {NOT_SET_UP}\nservice: not installed\nlinked: no\n"
             )
         );
         assert_eq!(entries(&sandbox.paths), Vec::<String>::new());
+        assert_eq!(keyring.calls(), Vec::<&str>::new());
+        assert!(stub.asked().is_empty(), "{:?}", stub.asked());
     }
 
     #[test]

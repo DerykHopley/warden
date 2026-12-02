@@ -767,8 +767,20 @@ deletes with its token once you approve the new one (when it's yours; another pe
 stays theirs). If your Laptop profile is taken away before the laptop is linked, it stops with Warden's words.
 
 `guard-local status` shows the version, the Warden URL, whether the service is running, and whether this laptop is
-linked: `linked: yes, a Company device` (or `a Personal device`), `linked: no`, or `linked: unknown (<why>)` when
-`device.json` can't be read. To remove Guard Local (its service, config, state, keyring entry and binary):
+linked. On a linked laptop it reads the Device token from the keyring and asks Warden which kind it holds for this
+laptop's Device, waiting at most 5 seconds, so a kind an Admin changed on People shows here:
+
+- `linked: yes, a Company device` (or `a Personal device`): the kind Warden holds.
+- `linked: no (Warden no longer knows this laptop's Device …)`: a later login replaced it, or its person left the
+  Team. Run `guard-local login`.
+- `linked: yes, a Company device (Warden refuses it until an Admin gives its person a Laptop profile on People)`.
+- `linked: yes, a Company device as of its login (Warden's kind couldn't be read: <why>)`: the kind from the
+  login, when there's no token, the keyring or Warden doesn't answer, or Warden answers anything else.
+- `linked: no` when the laptop was never linked, or `linked: unknown (<why>)` when `device.json` can't be read; then
+  neither the keyring nor Warden is asked.
+
+The token is never printed, and the exit code is the service's: 0 when it's running, 1 when it isn't. To remove Guard
+Local (its service, config, state, keyring entry and binary):
 
 ```sh
 curl -fsSL https://<your Warden>/api/guard-local/install.sh | sh -s -- --uninstall

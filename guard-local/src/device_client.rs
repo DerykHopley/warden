@@ -54,10 +54,21 @@ impl fmt::Display for RequestError {
     }
 }
 
+/// How long a request waits for its whole answer, unless the client says otherwise.
+const WAIT: Duration = Duration::from_secs(30);
+/// How long a request waits to connect, within its whole wait.
+const CONNECT_WAIT: Duration = Duration::from_secs(10);
+
 /// Made on its first request, so a command that stops on a local check never builds a TLS client.
-#[derive(Default)]
 pub struct DeviceClient {
     http: OnceLock<Result<reqwest::blocking::Client, String>>,
+    wait: Duration,
+}
+
+impl Default for DeviceClient {
+    fn default() -> DeviceClient {
+        DeviceClient::waiting_at_most(WAIT)
+    }
 }
 
 impl DeviceClient {
@@ -65,13 +76,21 @@ impl DeviceClient {
         DeviceClient::default()
     }
 
+    /// A client whose every request gives up after `wait`, connecting included: `status` waits only a moment.
+    pub fn waiting_at_most(wait: Duration) -> DeviceClient {
+        DeviceClient {
+            http: OnceLock::new(),
+            wait,
+        }
+    }
+
     fn http(&self) -> Result<&reqwest::blocking::Client, RequestError> {
         self.http
             .get_or_init(|| {
                 reqwest::blocking::Client::builder()
                     .user_agent(concat!("guard-local/", env!("CARGO_PKG_VERSION")))
-                    .connect_timeout(Duration::from_secs(10))
-                    .timeout(Duration::from_secs(30))
+                    .connect_timeout(CONNECT_WAIT.min(self.wait))
+                    .timeout(self.wait)
                     // A redirect could carry the poll, and the token it brings back, to another host.
                     .redirect(reqwest::redirect::Policy::none())
                     .build()
@@ -275,6 +294,26 @@ mod tests {
             .get(&stub.url, "/api/v1/device", "wdt_secret")
             .unwrap_err();
         assert!(matches!(error, RequestError::Redirects(_)), "{error:?}");
+        assert!(!error.to_string().contains("wdt_secret"), "{error}");
+    }
+
+    #[test]
+    fn a_client_waiting_at_most_a_while_stops_at_it_when_warden_never_answers() {
+        // Bound, so the connection is taken, but never accepted, so no answer comes.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let warden =
+            crate::origin::parse_origin(&format!("http://{}", listener.local_addr().unwrap()))
+                .unwrap();
+        let started = std::time::Instant::now();
+        let error = DeviceClient::waiting_at_most(Duration::from_millis(300))
+            .get(&warden, "/api/v1/device", "wdt_secret")
+            .unwrap_err();
+        assert!(matches!(error, RequestError::NoAnswer(_)), "{error:?}");
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "{:?}",
+            started.elapsed()
+        );
         assert!(!error.to_string().contains("wdt_secret"), "{error}");
     }
 

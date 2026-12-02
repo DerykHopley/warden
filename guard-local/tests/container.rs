@@ -1157,6 +1157,8 @@ fn on_macos_the_install_script_picks_the_archive_for_the_arch_and_checks_it_with
 const DEVICE_CODE: &str = "dc_container_device_code";
 const USER_CODE: &str = "WXYZ-BCDF";
 const DEVICE_TOKEN: &str = "wdt_container_device_token";
+/// A UUID, as Warden's Device ids are, so a second login can name it as the Device it replaces.
+const DEVICE_ID: &str = "5d4c3b2a-1f0e-4d9c-8b7a-695847362514";
 
 /// A Warden that answers a device-code login (the start, then 202 to the first poll and the token to the next) and
 /// the service's Device routes: `GET /device` with the kind it's set to, `GET /device/profile` allowing org A, and
@@ -1194,7 +1196,7 @@ impl StubDeviceWarden {
         })
         .unwrap();
         let issued = serde_json::to_vec(&DeviceTokenIssued {
-            device_id: "dev_container".try_into().unwrap(),
+            device_id: DEVICE_ID.try_into().unwrap(),
             device_token: DEVICE_TOKEN.try_into().unwrap(),
             link: None,
         })
@@ -1230,7 +1232,7 @@ impl StubDeviceWarden {
                 }
                 let device = || {
                     serde_json::to_vec(&DeviceBody {
-                        device_id: "dev_container".try_into().unwrap(),
+                        device_id: DEVICE_ID.try_into().unwrap(),
                         kind: *kind.lock().unwrap(),
                         last_seen_at: None,
                     })
@@ -1378,12 +1380,62 @@ fn login_links_this_laptop_with_the_token_in_the_keyring_and_uninstall_deletes_i
     );
     assert_eq!(keyring_lookup(&stub.url), DEVICE_TOKEN);
 
+    // status shows the kind Warden holds, which Warden took from the login.
+    stub.set_kind(DeviceKind::Personal);
     let status = guard_local(&["status"]);
     let said = text(&status.stdout);
     assert!(said.contains("linked: yes, a Personal device\n"), "{said}");
 
     succeeds(&["service", "uninstall"]);
     assert_eq!(keyring_lookup(&stub.url), "");
+}
+
+#[test]
+#[ignore = "container-only: guard-local/scripts/container-test.sh"]
+fn status_shows_the_kind_warden_holds_and_a_second_login_names_the_device_it_replaces() {
+    reset();
+    let stub = StubDeviceWarden::start();
+    install(&stub.url);
+    succeeds(&["login", "--team", "org_test", "--kind", "company"]);
+
+    // An Admin changed its kind on People: status says Warden's, with the token from the real keyring.
+    stub.set_kind(DeviceKind::Personal);
+    let status = guard_local(&["status"]);
+    let (said, stderr) = (text(&status.stdout), text(&status.stderr));
+    assert_eq!(status.status.code(), Some(0), "{said}{stderr}");
+    assert!(said.ends_with("linked: yes, a Personal device\n"), "{said}");
+    assert!(
+        !said.contains(DEVICE_TOKEN) && !stderr.contains(DEVICE_TOKEN),
+        "the token shown"
+    );
+    assert!(
+        std::fs::read_to_string(paths().device_file())
+            .unwrap()
+            .contains("\"company\""),
+        "status wrote Warden's kind into device.json"
+    );
+
+    // Logging in again sends the first Device's id, so Warden ends it.
+    succeeds(&["login", "--team", "org_test", "--kind", "company"]);
+    let starts: Vec<serde_json::Value> = stub
+        .asked()
+        .into_iter()
+        .filter(|(path, _)| path == START_PATH)
+        .map(|(_, body)| body)
+        .collect();
+    assert_eq!(
+        starts,
+        [
+            serde_json::json!({ "team": "org_test", "kind": "company" }),
+            serde_json::json!({
+                "team": "org_test",
+                "kind": "company",
+                "replaces_device_id": DEVICE_ID,
+            }),
+        ]
+    );
+
+    succeeds(&["service", "uninstall"]);
 }
 
 // Stories 9 to 11 on the laptop (#827): the service reports its agents, its Claude login's org and its binary's
