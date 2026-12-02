@@ -1,10 +1,16 @@
-// The Laptop profiles read's answer (#818): People shows who has each profile, so the read keeps the body's assignments
-// beside its profiles, and tells its two 403s apart by their code. What each refusal shows is
+// The Laptop profiles calls' answers (#818, #842): People shows who has each profile, so the read keeps the body's
+// assignments beside its profiles, and Setup shows each profile's Standing acceptances; the read tells its two 403s
+// apart by their code. Setting a Standing acceptance reads each answer into one kind. What each refusal shows is
 // LaptopProfilesSection.test.tsx's and People.test.tsx's.
-import type { LaptopProfile, LaptopProfileAssignment } from "@warden/contracts";
+import type {
+  LaptopProfile,
+  LaptopProfileAssignment,
+  StandingAcceptance,
+  StandingAcceptanceSetBody,
+} from "@warden/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fetchLaptopProfiles } from "../src/laptop-profiles.ts";
-import { fetchMock, json, serve } from "./fake-api.ts";
+import { fetchLaptopProfiles, setStandingAcceptance } from "../src/laptop-profiles.ts";
+import { authorizations, callsTo, fetchMock, json, meIn, serve, type Routes } from "./fake-api.ts";
 
 beforeEach(() => {
   fetchMock.mockReset();
@@ -23,17 +29,39 @@ const PROFILE: LaptopProfile = {
   langfuseHost: "https://cloud.langfuse.com",
 };
 const ASSIGNMENT: LaptopProfileAssignment = { userId: "user_b", laptopProfileId: PROFILE.id };
+const ACCEPTANCE: StandingAcceptance = {
+  id: "9c1e2f30-4a5b-4c6d-8e7f-0a1b2c3d4e5f",
+  laptopProfileId: PROFILE.id,
+  ruleId: "guard/device-login-outside-org",
+  deviceKind: "company",
+  reason: "Contractors sign in to the client's org",
+  reviewAt: "2027-03-01T00:00:00.000Z",
+  setBy: "user_1",
+  setAt: "2026-12-02T09:00:00.000Z",
+};
+const SET_BODY: StandingAcceptanceSetBody = {
+  ruleId: "guard/device-login-outside-org",
+  deviceKind: "company",
+  reason: "Contractors sign in to the client's org",
+  reviewAt: "2027-03-01T00:00:00.000+00:00",
+};
+const SET_PATH = `/api/team/laptop-profiles/${PROFILE.id}/standing-acceptances`;
 
 describe("fetchLaptopProfiles", () => {
-  it("answers the body's assignments with its profiles", async () => {
+  it("answers the body's assignments and Standing acceptances with its profiles", async () => {
     serve({
       laptopProfiles: () =>
-        json(200, { profiles: [PROFILE], assignments: [ASSIGNMENT], standingAcceptances: [] }),
+        json(200, {
+          profiles: [PROFILE],
+          assignments: [ASSIGNMENT],
+          standingAcceptances: [ACCEPTANCE],
+        }),
     });
     expect(await fetchLaptopProfiles(getToken)).toEqual({
       kind: "profiles",
       profiles: [PROFILE],
       assignments: [ASSIGNMENT],
+      standingAcceptances: [ACCEPTANCE],
     });
   });
 
@@ -45,5 +73,75 @@ describe("fetchLaptopProfiles", () => {
 
     serve({ laptopProfiles: () => json(403, { error: "Your Role can't do this" }) });
     expect(await fetchLaptopProfiles(getToken)).toEqual({ kind: "not-admin" });
+  });
+});
+
+describe("setStandingAcceptance", () => {
+  const setIn = (routes: Routes) => {
+    serve({ me: meIn("org_kauri", "admin"), ...routes });
+    return setStandingAcceptance(getToken, "org_kauri", PROFILE.id, SET_BODY);
+  };
+
+  it("sends the body to the profile's route once /api/me confirms the Team, with that answer's token, and answers the stored row", async () => {
+    let tokens = 0;
+    serve({
+      me: meIn("org_kauri", "admin"),
+      setStandingAcceptance: () => json(201, ACCEPTANCE),
+    });
+    const result = await setStandingAcceptance(
+      async () => `token-${++tokens}`,
+      "org_kauri",
+      PROFILE.id,
+      SET_BODY,
+    );
+
+    expect(result).toEqual({ kind: "set", acceptance: ACCEPTANCE });
+    const paths = fetchMock.mock.calls.map(([input]) => String(input));
+    expect(paths).toEqual(["/api/me", SET_PATH]);
+    expect(callsTo(SET_PATH)[0]?.[1]?.method).toBe("POST");
+    expect(JSON.parse(String(callsTo(SET_PATH)[0]?.[1]?.body))).toEqual(SET_BODY);
+    expect(authorizations(SET_PATH)).toEqual(authorizations("/api/me"));
+  });
+
+  it("sends nothing while /api/me names another Team", async () => {
+    serve({ me: meIn("org_left", "admin"), setStandingAcceptance: () => json(201, ACCEPTANCE) });
+    const result = await setStandingAcceptance(getToken, "org_kauri", PROFILE.id, SET_BODY);
+
+    expect(result.kind).not.toBe("set");
+    expect(callsTo(SET_PATH)).toEqual([]);
+  });
+
+  it.each([
+    [
+      "a 400, in the server's words",
+      () => json(400, { error: "reviewAt: reviewAt must be at most a year from now" }),
+      { kind: "refused", words: "reviewAt: reviewAt must be at most a year from now" },
+    ],
+    ["a 403", () => json(403, { error: "Only an Admin can do this" }), { kind: "forbidden" }],
+    [
+      "a 404 for a profile no longer in the Team",
+      () => json(404, { error: "No such Laptop profile in your Team" }),
+      { kind: "gone" },
+    ],
+    ["a 401", () => json(401, {}), { kind: "session-ended" }],
+    ["a 409", () => json(409, {}), { kind: "team-not-opened" }],
+    [
+      "a 429",
+      () => json(429, {}, { "Retry-After": "30" }),
+      { kind: "too-many-attempts", retryAfter: 30 },
+    ],
+    // Sent, so it may have been stored.
+    ["no answer", () => Promise.reject(new TypeError("Failed to fetch")), { kind: "maybe-set" }],
+    ["a 2xx whose body isn't a Standing acceptance", () => json(201, {}), { kind: "maybe-set" }],
+  ] as const)("reads %s", async (_case, answer, expected) => {
+    expect(await setIn({ setStandingAcceptance: answer })).toEqual(expected);
+  });
+
+  it("reads a Team check that gets no answer as not answering, with nothing sent", async () => {
+    serve({ me: () => Promise.reject(new TypeError("Failed to fetch")) });
+    expect(await setStandingAcceptance(getToken, "org_kauri", PROFILE.id, SET_BODY)).toEqual({
+      kind: "not-answering",
+    });
+    expect(callsTo(SET_PATH)).toEqual([]);
   });
 });

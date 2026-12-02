@@ -130,7 +130,12 @@ const PROFILES_QUIET: ReadonlySet<string> = new Set<LaptopProfilesResult["kind"]
 ]);
 
 /** A Lead's or a Member's page never asks for the Laptop profiles: it shows none. */
-const NO_PROFILES: LaptopProfilesResult = { kind: "profiles", profiles: [], assignments: [] };
+const NO_PROFILES: LaptopProfilesResult = {
+  kind: "profiles",
+  profiles: [],
+  assignments: [],
+  standingAcceptances: [],
+};
 
 /** The select's value for no Laptop profile; any other value is a profile's id. */
 const NO_PROFILE = "";

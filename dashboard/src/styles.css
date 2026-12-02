@@ -192,6 +192,7 @@ button:focus-visible,
 .candidate input:focus-visible,
 .product-name:focus-visible,
 .laptop-profile-name:focus-visible,
+.standing-acceptance:focus-visible,
 h1[data-focus]:focus-visible,
 .session-section h4:focus-visible,
 .patch-section h4:focus-visible,
@@ -1530,6 +1531,56 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
 }
 
 .laptop-profile-form .notice {
+  margin: 0;
+}
+
+/* A profile's Standing acceptances (#842), under its settings: a small heading as the detail card's are, then one entry
+   per Rule and kind, set apart from the next by a rule line, its lines spaced as the card's; Set a Standing acceptance
+   under them, and its form under that, spaced from it as the card's lines are. */
+.standing-acceptances-head {
+  margin: 16px 0 8px;
+  font-size: 0.9375rem;
+}
+
+.standing-acceptance-list {
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+}
+
+.standing-acceptance {
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
+
+.standing-acceptance:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.standing-acceptance p {
+  margin: 0 0 4px;
+}
+
+.standing-acceptance p:last-child {
+  margin-bottom: 0;
+}
+
+.standing-acceptance-rule {
+  font-weight: 600;
+}
+
+.standing-acceptance-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.standing-acceptance-form {
+  margin: 16px 0 0;
+}
+
+.laptop-profile-adding .standing-acceptance-form {
   margin: 0;
 }
 

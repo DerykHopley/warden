@@ -1,11 +1,13 @@
 // Setup's Laptop profiles section (Guard Local spec #562, story 1; #817): an Admin lists the Team's Laptop profiles,
 // adds one and edits one, one form at a time; a Lead or a Member reads who sets them up. The section renders alone
 // with spy props over the fake API; Setup's own tests place it and land on its anchor.
-import { act, cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { LaptopProfile, Role } from "@warden/contracts";
+import type { LaptopProfile, Role, StandingAcceptance } from "@warden/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NOT_ANSWERING, TEAM_NOT_OPENED, tryAgainIn } from "../src/api.ts";
+import { dayWords } from "../src/date-words.ts";
+import { earliestUntil } from "../src/decisions.ts";
 import { LaptopProfilesSection } from "../src/LaptopProfilesSection.tsx";
 import {
   authorizations,
@@ -65,6 +67,10 @@ const profilesOf =
   (...profiles: LaptopProfile[]) =>
   () =>
     json(200, { profiles, assignments: [], standingAcceptances: [] });
+
+/** The list with Standing acceptances in it. */
+const listedWith = (profiles: LaptopProfile[], standingAcceptances: StandingAcceptance[]) => () =>
+  json(200, { profiles, assignments: [], standingAcceptances });
 
 beforeEach(() => {
   fetchMock.mockReset();
@@ -139,9 +145,14 @@ describe("LaptopProfilesSection: a Lead or a Member", () => {
 
       expect(screen.getByText(ADMIN_SETS_UP)).toHaveClass("muted");
       expect(screen.queryByRole("button", { name: ADD })).toBeNull();
+      expect(screen.queryByText("Standing acceptances")).toBeNull();
+      expect(screen.queryByRole("button", { name: /Set a Standing acceptance/ })).toBeNull();
       // Nothing is asked later either: a tick for any effect to run.
       await new Promise((resolve) => setTimeout(resolve, 0));
       expect(callsTo(PATH)).toEqual([]);
+      expect(fetchMock.mock.calls.filter(([input]) => String(input).includes("standing"))).toEqual(
+        [],
+      );
     },
   );
 });
@@ -724,6 +735,475 @@ describe("LaptopProfilesSection: a refused save", () => {
 
     await fillAdd();
     await userEvent.click(save());
+
+    await vi.waitFor(() => expect(onSessionEnded).toHaveBeenCalledOnce());
+  });
+});
+
+// Story 3 (#842): each profile's Standing acceptances, and an Admin setting one from its card.
+const OUTSIDE_ORG = "Signed in to an org outside the allowed orgs";
+const HASH_MISMATCH = "Guard Local, SafeAgents or plugin isn't an accepted release";
+const NONE_SET = "None. Every Device Finding under this profile opens as Open.";
+const SET_NOTE =
+  "Findings under this Rule on these Devices open as Accepted until the review date. Setting one again for the same Rule and Devices replaces it.";
+const ONLY_ADMIN_SETS = "Only an Admin sets Standing acceptances.";
+const MAYBE_SET =
+  "Warden's server didn't answer, so the Standing acceptance may have been set. Check the list before you try again.";
+const STANDING_PATH = `${PATH}/${laptops.id}/standing-acceptances`;
+
+const DAYS = 86_400_000;
+const inDays = (days: number) => new Date(Date.now() + days * DAYS).toISOString();
+/** A review day ten days on, as the date field holds it. */
+const DAY = earliestUntil(new Date(Date.now() + 9 * DAYS));
+
+const acceptance = (fields: Partial<StandingAcceptance>): StandingAcceptance => ({
+  id: "aaaaaaaa-0000-4000-8000-000000000001",
+  laptopProfileId: laptops.id,
+  ruleId: "guard/device-login-outside-org",
+  deviceKind: "company",
+  reason: "Contractors sign in to the client's org",
+  reviewAt: inDays(30),
+  setBy: "user_1",
+  setAt: "2026-11-30T09:00:00.000Z",
+  ...fields,
+});
+const outsideCompany = acceptance({});
+const outsidePersonal = acceptance({
+  id: "aaaaaaaa-0000-4000-8000-000000000002",
+  deviceKind: "personal",
+  reason: "Personal laptops on the client's org too",
+  reviewAt: inDays(60),
+});
+const hashPersonal = acceptance({
+  id: "aaaaaaaa-0000-4000-8000-000000000003",
+  ruleId: "guard/device-hash-mismatch",
+  deviceKind: "personal",
+  reason: "A home-built plugin, under review",
+  reviewAt: "2026-01-15T00:00:00.000Z",
+});
+
+const cardOf = (name: string) => {
+  const entry = screen.getByRole("heading", { level: 3, name }).closest("li");
+  if (entry === null) throw new Error(`no card for ${name}`);
+  return within(entry);
+};
+const setOpener = (name: string) =>
+  screen.getByRole("button", { name: `Set a Standing acceptance in ${name}` });
+const setForm = () => screen.getByRole("form", { name: /^Set a Standing acceptance in / });
+const ruleField = () => within(setForm()).getByRole("combobox", { name: "Rule" });
+const devicesField = () => within(setForm()).getByRole("combobox", { name: "Devices" });
+const reasonField = () => within(setForm()).getByRole("textbox", { name: "Reason" });
+const dateField = () => within(setForm()).getByLabelText("Review date");
+const setButton = () => within(setForm()).getByRole("button", { name: "Set" });
+const setCancel = () => within(setForm()).getByRole("button", { name: "Cancel" });
+const pickDay = (day: string) => fireEvent.change(dateField(), { target: { value: day } });
+const standingSends = () => sends().filter(([input]) => String(input) === STANDING_PATH);
+/** A Standing acceptance's entries in `name`'s card, each as its lines' words. */
+const entriesIn = (name: string) =>
+  within(cardOf(name).getByRole("list", { name: "Standing acceptances" }))
+    .getAllByRole("listitem")
+    .map((entry) => [...entry.querySelectorAll("p")].map((line) => line.textContent));
+
+/** Opens Kauri laptops' form and fills it: outside-org on Personal devices, a padded reason, and DAY. */
+async function fillSet(reason = "  Contractors sign in to the client's org ") {
+  await userEvent.click(setOpener("Kauri laptops"));
+  await userEvent.selectOptions(devicesField(), "Personal devices");
+  await userEvent.type(reasonField(), reason);
+  pickDay(DAY);
+}
+
+describe("LaptopProfilesSection: a profile's Standing acceptances", () => {
+  it("lists each in its own profile's card, by Rule then Company before Personal, in words, and says so for none", async () => {
+    renderSection("admin", {
+      laptopProfiles: listedWith(
+        [laptops, contractors],
+        [hashPersonal, outsidePersonal, outsideCompany],
+      ),
+    });
+    await screen.findByRole("heading", { name: "Kauri laptops" });
+
+    const heading = cardOf("Kauri laptops").getByRole("heading", {
+      level: 4,
+      name: "Standing acceptances",
+    });
+    expect(heading).toBeInTheDocument();
+    expect(entriesIn("Kauri laptops")).toEqual([
+      [
+        OUTSIDE_ORG,
+        "Company devices",
+        "Contractors sign in to the client's org",
+        `Review on ${dayWords(outsideCompany.reviewAt)}`,
+      ],
+      [
+        OUTSIDE_ORG,
+        "Personal devices",
+        "Personal laptops on the client's org too",
+        `Review on ${dayWords(outsidePersonal.reviewAt)}`,
+      ],
+      [
+        HASH_MISMATCH,
+        "Personal devices",
+        "A home-built plugin, under review",
+        `Review date passed on ${dayWords(hashPersonal.reviewAt)}: its Findings have reopened.`,
+      ],
+    ]);
+    const passed = cardOf("Kauri laptops").getByText(/^Review date passed on/);
+    expect(passed).toHaveClass("muted");
+    expect(passed.querySelector("time")).toHaveAttribute("datetime", hashPersonal.reviewAt);
+    const [firstReview] = cardOf("Kauri laptops").getAllByText(/^Review on/);
+    expect(firstReview?.querySelector("time")).toHaveAttribute("datetime", outsideCompany.reviewAt);
+
+    // Contractors has none, and never shows Kauri laptops' rows.
+    expect(cardOf("Contractors").getByText(NONE_SET)).toHaveClass("muted");
+    expect(cardOf("Contractors").queryByRole("list", { name: "Standing acceptances" })).toBeNull();
+    expect(cardOf("Contractors").queryByText(OUTSIDE_ORG)).toBeNull();
+    expect(setOpener("Kauri laptops")).toHaveClass("secondary");
+    expect(setOpener("Contractors")).toHaveClass("secondary");
+  });
+});
+
+describe("LaptopProfilesSection: setting a Standing acceptance", () => {
+  it("opens a form in the card, under its list, with Rule focused, both Rules and kinds in words, and the review day's bounds", async () => {
+    renderSection("admin");
+    await screen.findByRole("heading", { name: "Kauri laptops" });
+
+    await userEvent.click(setOpener("Kauri laptops"));
+
+    const opened = screen.getByRole("form", { name: "Set a Standing acceptance in Kauri laptops" });
+    expect(cardOf("Kauri laptops").getByRole("form")).toBe(opened);
+    expect(ruleField()).toHaveFocus();
+    expect(
+      within(ruleField())
+        .getAllByRole("option")
+        .map((option) => option.textContent),
+    ).toEqual([OUTSIDE_ORG, HASH_MISMATCH]);
+    expect(
+      within(devicesField())
+        .getAllByRole("option")
+        .map((option) => option.textContent),
+    ).toEqual(["Company devices", "Personal devices"]);
+    expect(reasonField()).toHaveValue("");
+    expect(dateField()).toHaveAttribute("type", "date");
+    expect(dateField()).toHaveValue("");
+    expect(dateField()).toHaveAttribute("min", earliestUntil());
+    const now = new Date();
+    const aYearOn = new Date(now.getFullYear() + 1, now.getMonth(), now.getDate());
+    expect(dateField()).toHaveAttribute(
+      "max",
+      `${aYearOn.getFullYear()}-${String(aYearOn.getMonth() + 1).padStart(2, "0")}-${String(aYearOn.getDate()).padStart(2, "0")}`,
+    );
+    expect(within(opened).getByText(SET_NOTE)).toHaveClass("muted");
+    expect(setButton()).toHaveClass("primary");
+    expect(setCancel()).toHaveClass("secondary");
+  });
+
+  it("keeps Set disabled while the reason is blank or no day is picked", async () => {
+    renderSection("admin");
+    await screen.findByRole("heading", { name: "Kauri laptops" });
+
+    await userEvent.click(setOpener("Kauri laptops"));
+    expect(setButton()).toBeDisabled();
+    await userEvent.type(reasonField(), "   ");
+    pickDay(DAY);
+    expect(setButton()).toBeDisabled();
+    await userEvent.type(reasonField(), "Contractors");
+    expect(setButton()).toBeEnabled();
+    pickDay("");
+    expect(setButton()).toBeDisabled();
+  });
+
+  it("sends the body, its reason trimmed and its review at the start of the day, after /api/me confirms the Team; the entry joins the list with focus on it", async () => {
+    let tokens = 0;
+    serve({
+      me: meIn("org_kauri", "admin"),
+      laptopProfiles: profilesOf(laptops, contractors),
+      setStandingAcceptance: (_id, body) =>
+        json(201, acceptance({ ...(body as Partial<StandingAcceptance>) })),
+    });
+    render(
+      <LaptopProfilesSection
+        getToken={async () => `token-${++tokens}`}
+        me={{ userId: "user_1", team: "org_kauri", role: "admin", level: "quick" }}
+        onSessionEnded={vi.fn()}
+        refreshMe={vi.fn()}
+        roleChanged={vi.fn()}
+        onAnswered={vi.fn()}
+        panel={{ setContext: vi.fn(), open: vi.fn(), uncover: vi.fn() }}
+      />,
+    );
+    await screen.findByRole("heading", { name: "Kauri laptops" });
+    const asked = callsTo("/api/me").length;
+
+    await fillSet();
+    await userEvent.click(setButton());
+
+    await vi.waitFor(() => expect(screen.queryByRole("form")).toBeNull());
+    const [sentOne, ...more] = sent();
+    expect(more).toEqual([]);
+    expect(sentOne?.url).toBe(STANDING_PATH);
+    expect(sentOne?.method).toBe("POST");
+    const body = sentOne?.body as Record<string, string>;
+    expect(Object.keys(body).sort()).toEqual(["deviceKind", "reason", "reviewAt", "ruleId"]);
+    expect(body).toMatchObject({
+      ruleId: "guard/device-login-outside-org",
+      deviceKind: "personal",
+      reason: "Contractors sign in to the client's org",
+    });
+    expect(Date.parse(body.reviewAt ?? "")).toBe(new Date(`${DAY}T00:00`).getTime());
+    // The Team check came first, and the set went with its token.
+    const paths = fetchMock.mock.calls.map(([input]) => String(input));
+    expect(paths.lastIndexOf("/api/me")).toBeLessThan(paths.indexOf(STANDING_PATH));
+    expect(callsTo("/api/me").length).toBe(asked + 1);
+    expect(authorizations(STANDING_PATH)).toEqual(authorizations("/api/me").slice(-1));
+
+    expect(entriesIn("Kauri laptops")).toEqual([
+      [
+        OUTSIDE_ORG,
+        "Personal devices",
+        "Contractors sign in to the client's org",
+        `Review on ${dayWords(body.reviewAt ?? "")}`,
+      ],
+    ]);
+    const [entry] = within(
+      cardOf("Kauri laptops").getByRole("list", { name: "Standing acceptances" }),
+    ).getAllByRole("listitem");
+    await vi.waitFor(() => expect(entry).toHaveFocus());
+    expect(entry).toHaveAttribute("tabindex", "-1");
+    expect(cardOf("Kauri laptops").queryByText(NONE_SET)).toBeNull();
+  });
+
+  it("replaces the shown entry for the same Rule and kind, and leaves the others", async () => {
+    const renewed = acceptance({
+      id: "aaaaaaaa-0000-4000-8000-000000000009",
+      deviceKind: "personal",
+      reason: "Renewed for the next phase",
+    });
+    renderSection("admin", {
+      laptopProfiles: listedWith([laptops, contractors], [outsideCompany, outsidePersonal]),
+      setStandingAcceptance: () => json(201, renewed),
+    });
+    await screen.findByRole("heading", { name: "Kauri laptops" });
+
+    await fillSet("Renewed for the next phase");
+    await userEvent.click(setButton());
+
+    await vi.waitFor(() => expect(screen.queryByRole("form")).toBeNull());
+    expect(entriesIn("Kauri laptops").map(([, kind, reason]) => [kind, reason])).toEqual([
+      ["Company devices", "Contractors sign in to the client's org"],
+      ["Personal devices", "Renewed for the next phase"],
+    ]);
+    const entry = cardOf("Kauri laptops").getByText("Renewed for the next phase").closest("li");
+    await vi.waitFor(() => expect(entry).toHaveFocus());
+  });
+
+  // #585 and #837's double press: busy is aria-disabled, not disabled, so focus stays on Set.
+  it("keeps Set busy (aria-disabled) and focused while it sends, and a second click or Enter sends nothing", async () => {
+    const held = deferred<Response>();
+    renderSection("admin", { setStandingAcceptance: () => held.promise });
+    await screen.findByRole("heading", { name: "Kauri laptops" });
+
+    await fillSet();
+    act(() => setButton().focus());
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() => expect(standingSends()).toHaveLength(1));
+    expect(setButton()).toHaveAttribute("aria-busy", "true");
+    expect(setButton()).toHaveAttribute("aria-disabled", "true");
+    expect(setButton()).toBeEnabled();
+    expect(setButton()).toHaveFocus();
+    expect(ruleField()).toBeDisabled();
+    expect(devicesField()).toBeDisabled();
+    expect(reasonField()).toBeDisabled();
+    expect(dateField()).toBeDisabled();
+    expect(setCancel()).toBeDisabled();
+    await userEvent.keyboard("{Enter}");
+    await userEvent.click(setButton());
+    // Esc waits too, while it sends.
+    await userEvent.keyboard("{Escape}");
+    expect(setForm()).toBeInTheDocument();
+    expect(standingSends()).toHaveLength(1);
+
+    held.resolve(json(201, outsidePersonal));
+    await vi.waitFor(() => expect(screen.queryByRole("form")).toBeNull());
+    expect(standingSends()).toHaveLength(1);
+  });
+
+  it("keeps one form open at a time: while it's open, Add, every Edit and every Set wait", async () => {
+    renderSection("admin");
+    await screen.findByRole("heading", { name: "Kauri laptops" });
+
+    await userEvent.click(setOpener("Kauri laptops"));
+
+    expect(addButton()).toBeDisabled();
+    expect(editButton("Kauri laptops")).toBeDisabled();
+    expect(editButton("Contractors")).toBeDisabled();
+    expect(setOpener("Kauri laptops")).toBeDisabled();
+    expect(setOpener("Contractors")).toBeDisabled();
+    expect(screen.getAllByRole("form")).toHaveLength(1);
+  });
+
+  it.each([
+    ["Add", () => addButton()],
+    ["an Edit", () => editButton("Contractors")],
+  ])("while %s's profile form is open, every Set waits", async (_case, opener) => {
+    renderSection("admin");
+    await screen.findByRole("heading", { name: "Kauri laptops" });
+
+    await userEvent.click(opener());
+
+    // An Edit's form takes its card's place, Set and all; every other card's Set waits.
+    const shown = screen.getAllByRole("button", { name: /^Set a Standing acceptance in / });
+    expect(shown.length).toBeGreaterThan(0);
+    for (const button of shown) expect(button).toBeDisabled();
+  });
+
+  it.each([
+    ["Cancel", () => userEvent.click(setCancel())],
+    ["Esc", () => userEvent.keyboard("{Escape}")],
+  ])("%s closes the form, sends nothing, and hands focus back to its opener", async (_c, close) => {
+    renderSection("admin");
+    await screen.findByRole("heading", { name: "Kauri laptops" });
+
+    await userEvent.click(setOpener("Contractors"));
+    await userEvent.type(
+      within(screen.getByRole("form")).getByRole("textbox", { name: "Reason" }),
+      "x",
+    );
+    await close();
+
+    expect(screen.queryByRole("form")).toBeNull();
+    expect(setOpener("Contractors")).toHaveFocus();
+    expect(setOpener("Contractors")).toBeEnabled();
+    expect(addButton()).toBeEnabled();
+    expect(sends()).toEqual([]);
+  });
+});
+
+describe("LaptopProfilesSection: a refused Standing acceptance", () => {
+  /** Checks the line under Set, in exactly `words`, with the form open and holding what was typed. */
+  async function expectRefusedWith(words: string) {
+    const alert = await within(setForm()).findByRole("alert");
+    expect(alert.textContent).toBe(words);
+    expect(alert).toHaveClass("notice");
+    expect(devicesField()).toHaveValue("personal");
+    expect(reasonField()).toHaveValue("  Contractors sign in to the client's org ");
+    expect(dateField()).toHaveValue(DAY);
+    expect(setButton()).toBeEnabled();
+    expect(setButton()).not.toHaveAttribute("aria-disabled");
+  }
+
+  it.each([
+    [
+      "a 400, in the server's words",
+      () => json(400, { error: "reviewAt: reviewAt must be at most a year from now" }),
+      "reviewAt: reviewAt must be at most a year from now",
+    ],
+    ["a 409 for a Team not opened", () => json(409, {}), TEAM_NOT_OPENED],
+    ["a 429", () => json(429, {}, { "Retry-After": "30" }), tryAgainIn(30)],
+  ] as const)("on %s, shows its line under Set", async (_case, answer, words) => {
+    renderSection("admin", { setStandingAcceptance: answer });
+    await screen.findByRole("heading", { name: "Kauri laptops" });
+
+    await fillSet();
+    await userEvent.click(setButton());
+
+    await expectRefusedWith(words);
+    expect(standingSends()).toHaveLength(1);
+  });
+
+  it.each([
+    ["gets no answer", () => Promise.reject(new TypeError("Failed to fetch")), NOT_ANSWERING],
+    ["is too many sign-ins", () => json(429, {}, { "Retry-After": "30" }), tryAgainIn(30)],
+  ] as const)(
+    "when the Team check %s, sends nothing and says so",
+    async (_case, teamCheck, words) => {
+      let asked = 0;
+      renderSection("admin", {
+        // The list's own Team check answers; the set's doesn't.
+        me: () => (++asked === 1 ? meIn("org_kauri", "admin")() : teamCheck()),
+        setStandingAcceptance: () => json(201, outsidePersonal),
+      });
+      await screen.findByRole("heading", { name: "Kauri laptops" });
+
+      await fillSet();
+      await userEvent.click(setButton());
+
+      await expectRefusedWith(words);
+      expect(standingSends()).toEqual([]);
+    },
+  );
+
+  it("on a 403, says only an Admin sets them and asks the header for the Role again, once", async () => {
+    const { refreshMe, roleChanged } = renderSection("admin", {
+      setStandingAcceptance: () => json(403, { error: "Only an Admin can do this" }),
+    });
+    await screen.findByRole("heading", { name: "Kauri laptops" });
+
+    await fillSet();
+    await userEvent.click(setButton());
+
+    await expectRefusedWith(ONLY_ADMIN_SETS);
+    expect(refreshMe).toHaveBeenCalledOnce();
+    expect(roleChanged).not.toHaveBeenCalled();
+  });
+
+  it("on a 404, says the profile is gone, keeps the form with what was typed, and reads the list again", async () => {
+    let reads = 0;
+    renderSection("admin", {
+      laptopProfiles: () =>
+        ++reads === 1 ? profilesOf(laptops, contractors)() : profilesOf(contractors)(),
+      setStandingAcceptance: () => json(404, { error: "No such Laptop profile in your Team" }),
+    });
+    await screen.findByRole("heading", { name: "Kauri laptops" });
+
+    await fillSet();
+    await userEvent.click(setButton());
+
+    await expectRefusedWith(GONE);
+    await vi.waitFor(() => expect(reads).toBe(2));
+    await vi.waitFor(() =>
+      expect(screen.queryByRole("heading", { name: "Kauri laptops" })).toBeNull(),
+    );
+    // The form stays, with what was typed, once its profile has left the list.
+    await expectRefusedWith(GONE);
+  });
+
+  it.each([
+    ["no answer", () => Promise.reject(new TypeError("Failed to fetch"))],
+    ["a 2xx whose body isn't a Standing acceptance", () => json(201, {})],
+  ] as const)(
+    "on %s to the set, says it may have been set and reads the list again, which shows it",
+    async (_case, answer) => {
+      let reads = 0;
+      renderSection("admin", {
+        laptopProfiles: () =>
+          ++reads === 1
+            ? profilesOf(laptops, contractors)()
+            : listedWith([laptops, contractors], [outsidePersonal])(),
+        setStandingAcceptance: answer,
+      });
+      await screen.findByRole("heading", { name: "Kauri laptops" });
+
+      await fillSet();
+      await userEvent.click(setButton());
+
+      await expectRefusedWith(MAYBE_SET);
+      await vi.waitFor(() => expect(reads).toBe(2));
+      expect(
+        await cardOf("Kauri laptops").findByText("Personal laptops on the client's org too"),
+      ).toBeInTheDocument();
+      await expectRefusedWith(MAYBE_SET);
+      expect(standingSends()).toHaveLength(1);
+    },
+  );
+
+  it("ends the session when the set answers 401", async () => {
+    const { onSessionEnded } = renderSection("admin", {
+      setStandingAcceptance: () => json(401, {}),
+    });
+    await screen.findByRole("heading", { name: "Kauri laptops" });
+
+    await fillSet();
+    await userEvent.click(setButton());
 
     await vi.waitFor(() => expect(onSessionEnded).toHaveBeenCalledOnce());
   });

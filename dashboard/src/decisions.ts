@@ -131,7 +131,7 @@ export const rejectProposal = (getToken: GetToken, id: string, body: ReasonBody)
 const twoDigits = (n: number) => String(n).padStart(2, "0");
 
 /** A day as a date input holds it: "2026-12-01", in the person's own time zone. */
-const dateInputValue = (date: Date) =>
+export const dateInputValue = (date: Date) =>
   `${date.getFullYear()}-${twoDigits(date.getMonth() + 1)}-${twoDigits(date.getDate())}`;
 
 /** The earliest Until a person may pick: the day after `now`'s day, in their own time zone. */
