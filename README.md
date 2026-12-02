@@ -1299,23 +1299,37 @@ Guard Local's binaries release apart from the app, through `.github/workflows/gu
    macOS smoke on the `x86_64` binary only (`guard-local/scripts/macos-smoke.sh`: `service install`, `status` says
    running, `service uninstall` leaves nothing), and uploads both archives. The Apple silicon binary is built and
    checked with `file`, but not run or smoke-tested in CI. Each
-   archive is `guard-local-<target>.tar.gz`, holding only the binary (`guard-local/scripts/archive.sh`); the workflow writes `SHA256SUMS` over them and publishes the archives and
-   `SHA256SUMS` as the tag's GitHub release.
+   archive is `guard-local-<target>.tar.gz`, holding only the binary (`guard-local/scripts/archive.sh`). The
+   workflow writes `SHA256SUMS` over the archives and `BINARY_SHA256SUMS` over the `guard-local` binary inside each
+   (`guard-local/scripts/checksums.sh`, which fails naming a target that's missing or extra), and publishes the
+   archives, `SHA256SUMS` and `BINARY_SHA256SUMS` as the tag's GitHub release.
+4. Accept the release's hashes: from the repo root, run
+   `guard-local/scripts/accept-release-hashes.sh guard-local-v<version>`. It reads the release's `BINARY_SHA256SUMS`
+   with `gh` (the repo from `gh`'s default, or `GH_REPO=<owner>/<name>`, and prints which) and adds its four hashes
+   to the `"guard-local"` list in `server/src/modules/guard/release-hashes.ts`, keeping the older releases' hashes.
+   Land that change through a PR, naming the repo it printed: until it's on the live app, every report from that
+   version opens a High hash mismatch (`guard/device-hash-mismatch`). A second run on the same tag changes nothing.
+   A pre-release (`-rc`) tag's binaries can't be accepted (the script refuses its tag), so every report from one
+   opens a hash mismatch.
 
 GitHub may cancel the macOS job when its macOS runners run short ("The job was not acquired by Runner of type
 hosted"); then rerun the failed jobs of the same run ("Re-run failed jobs"). When a tag's run still can't publish,
-bump to a new patch version and tag that: never re-tag or move a published or pushed tag (#726).
+bump to a new patch version and tag that: never re-tag or move a published or pushed tag (#726). A re-run never
+replaces a published `BINARY_SHA256SUMS` with different hashes, as they may already be accepted: it fails instead, and
+rebuilt binaries need a new patch version.
 
 **What Warden serves.** A published, non-pre-release `guard-local-v<major>.<minor>.<patch>` release is what Warden
 serves; a draft, a pre-release and the app's own releases never are. `GET /api/guard-local/install.sh` answers the
 install script for the newest one, with Warden's own address and the release's tag written in, so a developer runs
 `curl -fsSL <warden>/api/guard-local/install.sh | sh`. `GET /api/guard-local/releases/<tag>/<asset>` answers one of a
-release's archives or its `SHA256SUMS`. Both are public (no sign-in), limited to 60 requests a minute per address
-between them, and read the release repo through the read-only GitHub app installed on it, as the repository
-variables `WARDEN_GUARD_LOCAL_RELEASE_REPO` and `WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID` name it ("Releasing",
-step 4). Without them, or without the read-only app's settings, both answer 503.
+release's archives or its `SHA256SUMS` (not `BINARY_SHA256SUMS`, which only step 4 of "Releasing Guard Local"
+reads). Both are public (no sign-in), limited to 60 requests a minute per address between them, and read the release
+repo through the read-only GitHub app installed on it, as the repository variables `WARDEN_GUARD_LOCAL_RELEASE_REPO`
+and `WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID` name it (step 4 of "Releasing"). Without them, or without the
+read-only app's settings, both answer 503.
 
 By hand (`gh workflow run guard-local-release.yml`) and on a PR into `main` or `spec/**` that changes the workflow or
-its scripts (`guard-local/scripts/tag-version.sh`, `check-binary.sh`, `macos-smoke.sh`, `archive.sh`), it builds and checks everything and uploads the files as the run's artifact, publishing nothing.
-One of its jobs runs on macOS, at about ten times a Linux minute's price, so nothing else starts it. The scripts' tests
-(`scripts/test/guard-local-*.test.sh`) run in the fast lane.
+its scripts (`guard-local/scripts/tag-version.sh`, `check-binary.sh`, `macos-smoke.sh`, `archive.sh`, `checksums.sh`,
+`release-targets.sh`), it builds and checks everything and uploads the files as the run's artifact, publishing
+nothing. One of its jobs runs on macOS, at about ten times a Linux minute's price, so nothing else starts it. The
+scripts' tests (`scripts/test/guard-local-*.test.sh`) run in the fast lane.
