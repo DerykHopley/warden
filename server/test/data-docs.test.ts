@@ -42,6 +42,19 @@ describe("docs/data.md", () => {
     }
   });
 
+  it("names the Organization Team creation asks Clerk to create, and the name it sends, in the Clerk row and bullet (#861)", () => {
+    const clerkLeaves = /^- \*\*Clerk:\*\*[\s\S]*?(?=^- \*\*)/m.exec(leaves)?.[0] ?? "";
+    for (const said of [
+      "`POST /api/teams`",
+      "creates a Clerk Organization",
+      "the name the person gives",
+      "#861",
+    ]) {
+      expect(row("Clerk")).toContain(said);
+      expect(clerkLeaves).toContain(said);
+    }
+  });
+
   it("names the agent hook's local pseudonym key in the keyring row (#185)", () => {
     expect(row("The local keyring (development only)")).toContain("`warden-pseudonym-key`");
   });

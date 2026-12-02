@@ -1,7 +1,14 @@
+import type { createClerkClient } from "@clerk/backend";
 import { ClerkAPIResponseError } from "@clerk/backend/errors";
 import { describe, expect, it } from "vitest";
-import { clerkOrganizations, type OrganizationApi } from "./clerk-organizations.ts";
+import {
+  clerkOrganizations,
+  clerkTeamOrganizations,
+  type OrganizationApi,
+  type TeamOrganizationApi,
+} from "./clerk-organizations.ts";
 import type { ClerkInvitationRequest } from "./members.ts";
+import { ClerkRefusedName } from "./team-creation.ts";
 
 const change = { organizationId: "org_1", userId: "user_1", role: "org:member" } as const;
 
@@ -409,4 +416,84 @@ describe("clerkOrganizations' invitedRole", () => {
 
     await expect(seam.invitedRole("org_b", "user_1")).rejects.toThrow(ClerkAPIResponseError);
   });
+});
+
+describe("clerkTeamOrganizations (spec #845)", () => {
+  it("takes the SDK client's own organizations (pnpm typecheck fails here when the SDK's shape moves)", () => {
+    // index.ts hands in `createClerkClient(...).organizations`, so it must be a TeamOrganizationApi.
+    const fits = (sdk: ReturnType<typeof createClerkClient>): TeamOrganizationApi =>
+      sdk.organizations;
+    expect(fits).toBeTypeOf("function");
+  });
+
+  /** A `TeamOrganizationApi` that keeps each call's arguments, and answers or throws as a case sets. */
+  function teamApi(calls: Partial<TeamOrganizationApi> = {}) {
+    const sent: { create: unknown[]; delete: unknown[] } = { create: [], delete: [] };
+    const api: TeamOrganizationApi = {
+      createOrganization: async (params) => {
+        sent.create.push(params);
+        return calls.createOrganization ? calls.createOrganization(params) : { id: "org_new" };
+      },
+      deleteOrganization: async (id) => {
+        sent.delete.push(id);
+        return calls.deleteOrganization?.(id);
+      },
+    };
+    return { api, sent };
+  }
+
+  it("calls createOrganization with the name and createdBy, and answers its id", async () => {
+    const { api, sent } = teamApi();
+
+    expect(await clerkTeamOrganizations(api).create("Acme", "user_1")).toEqual({ id: "org_new" });
+    expect(sent.create).toEqual([{ name: "Acme", createdBy: "user_1" }]);
+  });
+
+  it("calls deleteOrganization with the id", async () => {
+    const { api, sent } = teamApi();
+
+    await clerkTeamOrganizations(api).delete("org_new");
+    expect(sent.delete).toEqual(["org_new"]);
+  });
+
+  it.each([400, 404, 422])("throws ClerkRefusedName for Clerk's %i", async (status) => {
+    const { api } = teamApi({
+      createOrganization: async () => {
+        throw refusal(status);
+      },
+    });
+
+    await expect(clerkTeamOrganizations(api).create("Acme", "user_1")).rejects.toThrow(
+      ClerkRefusedName,
+    );
+  });
+
+  it("carries Clerk's status and error code on ClerkRefusedName, for the route's log line", async () => {
+    const { api } = teamApi({
+      createOrganization: async () => {
+        throw refusal(422, "form_param_format_invalid");
+      },
+    });
+
+    await expect(clerkTeamOrganizations(api).create("Acme", "user_1")).rejects.toMatchObject({
+      status: 422,
+      clerkCode: "form_param_format_invalid",
+    });
+  });
+
+  // A wrong secret key (401) or Organizations turned off (403) isn't the person's name at fault.
+  it.each([401, 403, 429, 500, 503])(
+    "throws Clerk's %i as it came, for the route to read as Clerk unreachable",
+    async (status) => {
+      const { api } = teamApi({
+        createOrganization: async () => {
+          throw refusal(status);
+        },
+      });
+
+      await expect(clerkTeamOrganizations(api).create("Acme", "user_1")).rejects.toThrow(
+        ClerkAPIResponseError,
+      );
+    },
+  );
 });
