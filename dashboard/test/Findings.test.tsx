@@ -790,7 +790,8 @@ describe("a Device Asset's name (#897)", () => {
   const openAs = (role: Role, answer?: () => Response | Promise<Response>, url = "/findings") =>
     open(url, onDevice, { me: meIn(TEAM, role), ...(answer && { devices: answer }) }, role);
   const assetCell = () => rowButton(TITLE).closest("tr")?.querySelector(".asset-col");
-  const cardAsset = () => cardOf(TITLE).querySelector(".asset-ref")?.textContent;
+  /** The card's Asset line: its name, and no kind word for a Device, as the table's cell. */
+  const cardAsset = () => cardOf(TITLE).querySelector(".card-asset")?.textContent;
   /** Nowhere in the page's text: the Asset cell, the card, anything. */
   const uuidShown = () => document.body.textContent?.includes(DEVICE_ID);
 
@@ -810,23 +811,42 @@ describe("a Device Asset's name (#897)", () => {
   });
 
   it.each(["lead", "admin"] as const)(
-    "names it on a %s's page in its row and card, as text with no link, and gives the panel the name",
+    "names it on a %s's page in its row and card, as text with no link and no kind word, and gives the panel the name while it's focused",
     async (role) => {
       const { panel } = openAs(role, () => devices(), `/findings?finding=${FINDING_ID}`);
-      await vi.waitFor(() => expect(assetCell()?.textContent).toBe(`${NAME}Device`));
+      await vi.waitFor(() => expect(assetCell()?.textContent).toBe(NAME));
       expect(assetCell()?.querySelector("a")).toBeNull();
       expect(cardAsset()).toBe(NAME);
       await vi.waitFor(() => expect(lastContext(panel)?.deviceName).toBe(NAME));
       expect(uuidShown()).toBe(false);
       expect(callsTo("/api/team/devices")).toHaveLength(1);
+
+      // Focus moved to a Finding on another Asset: the panel gets no Device name.
+      await userEvent.click(rowButton("lodash 4.17.20 has a known vulnerability"));
+      expect(lastContext(panel)?.deviceName).toBeNull();
     },
   );
 
-  it("gives the panel no Device name for a Finding on another Asset", async () => {
-    const { panel } = openAs("admin", () => devices(), `/findings?finding=${FINDING_ID}`);
-    await vi.waitFor(() => expect(lastContext(panel)?.deviceName).toBe(NAME));
-    await userEvent.click(rowButton("lodash 4.17.20 has a known vulnerability"));
-    expect(lastContext(panel)?.deviceName).toBeNull();
+  it("says a Device while Clerk's memberships are still loading, never the person's user id, then names it", async () => {
+    const memberships = deferred<void>();
+    clerk.firstMembershipsRead = memberships.promise;
+    openAs("admin", () => devices());
+    await screen.findByRole("table");
+    await vi.waitFor(() => expect(callsTo("/api/team/devices")).toHaveLength(1));
+    await settle();
+    expect(assetCell()?.textContent).toBe("a Device");
+    expect(cardAsset()).toBe("a Device");
+    expect(document.body.textContent).not.toContain("user_ada");
+
+    memberships.resolve();
+    await vi.waitFor(() => expect(assetCell()?.textContent).toBe(NAME));
+    expect(cardAsset()).toBe(NAME);
+  });
+
+  it("names the person by user id once Clerk's memberships are read without them", async () => {
+    clerk.memberships = [];
+    openAs("admin", () => devices());
+    await vi.waitFor(() => expect(assetCell()?.textContent).toBe("user_ada's Company device"));
   });
 
   it("never asks a Member's page for the Devices, and says a Device", async () => {
@@ -834,7 +854,7 @@ describe("a Device Asset's name (#897)", () => {
     await screen.findByRole("table");
     await settle();
     expect(callsTo("/api/team/devices")).toEqual([]);
-    expect(assetCell()?.textContent).toBe("a DeviceDevice");
+    expect(assetCell()?.textContent).toBe("a Device");
     expect(cardAsset()).toBe("a Device");
     expect(lastContext(panel)?.deviceName).toBeNull();
     expect(uuidShown()).toBe(false);
@@ -845,12 +865,12 @@ describe("a Device Asset's name (#897)", () => {
     openAs("admin", () => late.promise);
     await screen.findByRole("table");
     await vi.waitFor(() => expect(callsTo("/api/team/devices")).toHaveLength(1));
-    expect(assetCell()?.textContent).toBe("a DeviceDevice");
+    expect(assetCell()?.textContent).toBe("a Device");
     expect(cardAsset()).toBe("a Device");
     expect(uuidShown()).toBe(false);
 
     late.resolve(devices());
-    await vi.waitFor(() => expect(assetCell()?.textContent).toBe(`${NAME}Device`));
+    await vi.waitFor(() => expect(assetCell()?.textContent).toBe(NAME));
   });
 
   it.each<[string, (() => Response) | undefined]>([
@@ -863,7 +883,7 @@ describe("a Device Asset's name (#897)", () => {
       await screen.findByRole("table");
       await vi.waitFor(() => expect(callsTo("/api/team/devices")).toHaveLength(1));
       await settle();
-      expect(assetCell()?.textContent).toBe("a DeviceDevice");
+      expect(assetCell()?.textContent).toBe("a Device");
       expect(cardAsset()).toBe("a Device");
       expect(uuidShown()).toBe(false);
       expect(screen.queryByRole("alert")).not.toBeInTheDocument();
@@ -877,7 +897,7 @@ describe("a Device Asset's name (#897)", () => {
     await screen.findByRole("table");
     await vi.waitFor(() => expect(callsTo("/api/team/devices")).toHaveLength(1));
     await settle();
-    expect(assetCell()?.textContent).toBe("a DeviceDevice");
+    expect(assetCell()?.textContent).toBe("a Device");
     expect(cardAsset()).toBe("a Device");
     expect(uuidShown()).toBe(false);
   });

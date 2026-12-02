@@ -13,6 +13,7 @@ import {
   DEVICE_KIND_WORDS,
   devicePlace,
   fetchTeamDevicesInTeam,
+  personDevicePlace,
   type DevicesResult,
 } from "./devices.ts";
 import {
@@ -200,7 +201,9 @@ export function DevicesSection(props: DevicesSectionProps) {
                 key={device.id}
                 device={device}
                 clerkUser={clerkUsers.get(device.userId)}
-                place={devicePlace(device, shown)}
+                // Numbered among the Devices the Team lists, as Findings names them: a gone one doesn't count.
+                place={devicePlace(device, listed)}
+                selectPlace={personDevicePlace(device, listed)}
                 state={rows[device.id] ?? {}}
                 picker={role === "admin" && listed.some((d) => d.id === device.id)}
                 onChange={(kind) => void change(device, kind)}
@@ -217,10 +220,15 @@ function DeviceRow(props: {
   device: TeamDevice;
   clerkUser: ClerkUser | undefined;
   /**
-   * " (2)" for the person's second Device of its kind (`devicePlace`), after their name and in the select's name, so
-   * two rows that look alike (the phone-width table shows only Person and Kind) can be told apart; "" for the first.
+   * " (2)" for the person's second Device of its kind (`devicePlace`), after their name, so two rows that look alike
+   * (the phone-width table shows only Person and Kind) can be told apart, in Findings' words; "" for the first.
    */
   place: string;
+  /**
+   * " (2)" for the person's second Device of either kind (`personDevicePlace`), in the select's name: no other select
+   * of the person's shares it, and a change of kind leaves it as it is.
+   */
+  selectPlace: string;
   state: RowState;
   /** An Admin's page, for a Device still listed: the kind is a select; otherwise it shows as words. */
   picker: boolean;
@@ -255,7 +263,7 @@ function DeviceRow(props: {
           <select
             ref={selectRef}
             className="role-picker"
-            aria-label={`Kind for ${name}'s Device${props.place}`}
+            aria-label={`Kind for ${name}'s Device${props.selectPlace}`}
             value={state.pending ?? device.kind}
             aria-busy={busy || undefined}
             aria-disabled={busy || undefined}

@@ -114,8 +114,10 @@ export function FindingsPage({ getToken, me, onSessionEnded, panel }: PageProps)
     devicesCall.result !== "loading" && devicesCall.result.kind === "devices"
       ? devicesCall.result.devices
       : null;
-  const clerkUsers = useClerkUsers().byId;
-  const nameDevice = (asset: Asset) => deviceName(asset, devices, clerkUsers);
+  // While Clerk's memberships load, "a Device", not the person's user id.
+  const clerkUsers = useClerkUsers();
+  const nameDevice = (asset: Asset) =>
+    deviceName(asset, devices, clerkUsers.loading ? null : clerkUsers.byId);
   const [view, setView] = useState(viewInAddress);
 
   // Back and Forward bring back the view their entry's address names.
@@ -373,7 +375,7 @@ function TopFive(props: {
                 <span className="asset-ref">
                   {assetLabel(finding.asset, props.products, props.nameDevice(finding.asset))}
                 </span>
-                <span className="asset-kind">{ASSET_KIND_WORDS[finding.asset.kind]}</span>
+                <AssetKind asset={finding.asset} />
               </span>
             </button>
           </li>
@@ -381,6 +383,15 @@ function TopFive(props: {
       </ol>
     </section>
   );
+}
+
+/**
+ * The Asset's kind word under its name; none for a Device, whose words already say it ("a Device", "<person>'s Company
+ * device"), as the detail card leaves it out.
+ */
+function AssetKind({ asset }: { asset: Asset }) {
+  if (asset.kind === "device") return null;
+  return <span className="asset-kind">{ASSET_KIND_WORDS[asset.kind]}</span>;
 }
 
 /** One filter group: a choice per button, the chosen one pressed. */
@@ -464,7 +475,7 @@ function FindingsTable(props: {
                 productName={productName(finding.asset, props.products)}
                 deviceName={props.nameDevice(finding.asset)}
               />
-              <span className="asset-kind">{ASSET_KIND_WORDS[finding.asset.kind]}</span>
+              <AssetKind asset={finding.asset} />
             </td>
             <td className="narrow">
               {STATUS_WORDS[finding.status]}

@@ -3,7 +3,7 @@
 // device", from the Team's Devices and the person's name in Clerk. The pages that show it are Findings.test.tsx's.
 import type { TeamDevice } from "@warden/contracts";
 import { describe, expect, it } from "vitest";
-import { deviceName } from "../src/devices.ts";
+import { deviceName, personDevicePlace } from "../src/devices.ts";
 import type { ClerkUser } from "../src/person-name.ts";
 
 const ADA_LAPTOP = "6b1e2c3d-4f5a-4b6c-8d7e-9f0a1b2c3d4e";
@@ -78,5 +78,26 @@ describe("deviceName", () => {
     expect(deviceName({ kind: "product", ref: ADA_LAPTOP }, devices, clerkUsers)).toBeNull();
     expect(deviceName(onDevice(NOBODYS_LAPTOP), devices, clerkUsers)).toBeNull();
     expect(deviceName(onDevice(ADA_LAPTOP), null, clerkUsers)).toBeNull();
+  });
+
+  it("returns null while Clerk's memberships are still loading, rather than naming the person by user id", () => {
+    const devices = [device(ADA_LAPTOP, "user_ada", "company", "2026-11-01T09:00:00Z")];
+    expect(deviceName(onDevice(ADA_LAPTOP), devices, null)).toBeNull();
+  });
+});
+
+describe("personDevicePlace", () => {
+  it("numbers a Device among all its person's Devices, either kind, oldest first; another person's don't count", () => {
+    const devices = [
+      device(ADA_PHONE, "user_ada", "personal", "2026-11-02T09:00:00Z"),
+      device(GRACE_LAPTOP, "user_grace", "company", "2026-10-01T09:00:00Z"),
+      device(ADA_LAPTOP, "user_ada", "company", "2026-11-01T09:00:00Z"),
+      device(ADA_SPARE, "user_ada", "company", "2026-11-03T09:00:00Z"),
+    ];
+    const place = (i: number) => personDevicePlace(devices[i]!, devices);
+    expect([place(2), place(0), place(3), place(1)]).toEqual(["", " (2)", " (3)", ""]);
+    expect(
+      personDevicePlace(device(NOBODYS_LAPTOP, "user_ada", "company", "2026-11-04"), devices),
+    ).toBe("");
   });
 });

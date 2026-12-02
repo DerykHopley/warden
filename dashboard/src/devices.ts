@@ -15,30 +15,48 @@ export const DEVICE_KIND_WORDS: Record<DeviceKind, string> = {
   personal: "Personal device",
 };
 
-/**
- * " (2)", " (3)": a Device's place among its person's Devices of its kind in `devices`, oldest (`createdAt`) first, so
- * two of one person and kind can be told apart; "" for the oldest, or a Device `devices` doesn't hold.
- */
-export function devicePlace(device: TeamDevice, devices: readonly TeamDevice[]): string {
-  const same = devices
-    .filter((d) => d.userId === device.userId && d.kind === device.kind)
-    .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
-  const place = same.findIndex((d) => d.id === device.id);
+/** " (2)", " (3)": `device`'s place among `alike`, oldest (`createdAt`) first; "" for the oldest, or one not in `alike`. */
+function placeAmong(device: TeamDevice, alike: readonly TeamDevice[]): string {
+  const place = [...alike]
+    .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))
+    .findIndex((d) => d.id === device.id);
   return place > 0 ? ` (${place + 1})` : "";
 }
 
 /**
+ * " (2)", " (3)": a Device's place among its person's Devices of its kind in `devices`, oldest (`createdAt`) first, so
+ * two of one person and kind can be told apart; "" for the oldest, or a Device `devices` doesn't hold.
+ */
+export const devicePlace = (device: TeamDevice, devices: readonly TeamDevice[]): string =>
+  placeAmong(
+    device,
+    devices.filter((d) => d.userId === device.userId && d.kind === device.kind),
+  );
+
+/**
+ * A Device's place among all its person's Devices in `devices`, either kind, oldest first ("" for the oldest, or a
+ * Device `devices` doesn't hold): a name for it that a change of its kind leaves as it is, and that no other Device of
+ * the person shares (People's kind select).
+ */
+export const personDevicePlace = (device: TeamDevice, devices: readonly TeamDevice[]): string =>
+  placeAmong(
+    device,
+    devices.filter((d) => d.userId === device.userId),
+  );
+
+/**
  * A Device Asset's name, "<person>'s Company device" (" (2)" after it for the person's second of that kind,
  * `devicePlace`), its person named as People names them (`personName`). Null for an Asset that isn't a Device, a ref
- * `devices` doesn't hold (deleted since), or no `devices` (not read, or refused). The dashboard's own words: the
- * Finding format keeps the Device's UUID.
+ * `devices` doesn't hold (deleted since), no `devices` (not read, or refused), or no `clerkUsers` (Clerk's memberships
+ * still loading: the person would read as their user id until they come). The dashboard's own words: the Finding
+ * format keeps the Device's UUID.
  */
 export function deviceName(
   asset: Asset,
   devices: readonly TeamDevice[] | null,
-  clerkUsers: ReadonlyMap<string, ClerkUser>,
+  clerkUsers: ReadonlyMap<string, ClerkUser> | null,
 ): string | null {
-  if (asset.kind !== "device") return null;
+  if (asset.kind !== "device" || clerkUsers === null) return null;
   const device = devices?.find((d) => d.id === asset.ref);
   if (device === undefined || devices === null) return null;
   const person = personName(device.userId, clerkUsers.get(device.userId));
