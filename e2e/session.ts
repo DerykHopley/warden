@@ -425,6 +425,26 @@ export async function sessionToken(
   );
 }
 
+/**
+ * A v2 session token for `userId` with no Team, as Clerk writes one for someone in no Organization: no `o` claim. What
+ * a person creating their first Team signs in with (spec #845).
+ */
+export async function noTeamSessionToken(
+  key: CryptoKey | Uint8Array,
+  origin: string,
+  userId: string,
+): Promise<string> {
+  const now = Math.floor(Date.now() / 1000);
+  return new SignJWT({ sid: `sess_${userId}`, azp: origin, v: 2 })
+    .setProtectedHeader({ alg: "RS256", kid: "ins_e2e", typ: "JWT", cat: "cl_B7d4PD111AAA" })
+    .setSubject(userId)
+    .setIssuer(`https://${FRONTEND_API_HOST}`)
+    .setIssuedAt(now - 60)
+    .setNotBefore(now - 60)
+    .setExpirationTime(now + 3600)
+    .sign(key);
+}
+
 /** The signing key the global setup made, from the environment it left for the test workers. */
 export async function signingKey() {
   const jwk = process.env.E2E_SIGNING_JWK;

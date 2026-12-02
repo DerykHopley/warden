@@ -55,6 +55,28 @@ describe("docs/data.md", () => {
     }
   });
 
+  it("has a Discord bullet in What leaves the machine: discord.com, the guilds scope, and none of the answer kept (#855)", () => {
+    const discordLeaves = /^- \*\*Discord:\*\*[\s\S]*?(?=^- \*\*)/m.exec(leaves)?.[0] ?? "";
+    for (const said of [
+      "`discord.com`",
+      "`GET /users/@me/guilds`",
+      "`guilds`",
+      "once per Create",
+      "keeps none of the answer",
+      "#855",
+    ]) {
+      expect(discordLeaves).toContain(said);
+    }
+  });
+
+  it("names the Discord token Clerk keeps and Warden reads, in the Clerk row and bullet (#855)", () => {
+    const clerkLeaves = /^- \*\*Clerk:\*\*[\s\S]*?(?=^- \*\*)/m.exec(leaves)?.[0] ?? "";
+    for (const said of ["Discord sign-in's token", "Warden reads it", "#855"]) {
+      expect(row("Clerk")).toContain(said);
+      expect(clerkLeaves).toContain(said);
+    }
+  });
+
   it("names the agent hook's local pseudonym key in the keyring row (#185)", () => {
     expect(row("The local keyring (development only)")).toContain("`warden-pseudonym-key`");
   });

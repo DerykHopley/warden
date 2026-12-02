@@ -212,6 +212,17 @@ describe("CreateTeamBody (spec #845)", () => {
     expect(CreateTeamBody.parse({ name })).toEqual({ name });
   });
 
+  // The joiners real names use (#855, bug 2): emoji sequences and Persian words hold them.
+  it.each([
+    [
+      "a zero-width joiner (U+200D) in an emoji",
+      "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467} Family",
+    ],
+    ["a zero-width non-joiner (U+200C) in Persian", "می\u{200C}خواهم"],
+  ])("accepts a name with %s unchanged", (_name, name) => {
+    expect(CreateTeamBody.parse({ name })).toEqual({ name });
+  });
+
   it.each([
     ["no name", {}],
     ["a spaces-only name", { name: "   " }],
@@ -219,6 +230,11 @@ describe("CreateTeamBody (spec #845)", () => {
     ["a name with a newline", { name: "Acme\nTeam" }],
     ["a name with a tab", { name: "Acme\tTeam" }],
     ["a name with a right-to-left override (U+202E)", { name: "Acme‮maet" }],
+    ["a name with a zero-width space (U+200B)", { name: "Acme\u{200B}Team" }],
+    ["a name with a left-to-right isolate (U+2066)", { name: "Acme\u{2066}Team" }],
+    ["a name with a word joiner (U+2060)", { name: "Acme\u{2060}Team" }],
+    ["a name with a byte order mark (U+FEFF)", { name: "Acme\u{FEFF}Team" }],
+    ["a name with a tag character (U+E0041)", { name: "Acme\u{E0041}Team" }],
   ])("refuses %s", (_name, body) => {
     expectRefused(CreateTeamBody, body, "name");
   });

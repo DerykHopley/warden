@@ -5,9 +5,15 @@ import { createClerkClient } from "@clerk/backend";
 import { serve } from "@hono/node-server";
 import { createApp, type AppDeps } from "./app.ts";
 import { createClerkVerifier } from "./auth.ts";
-import { clerkOrganizations, clerkTeamOrganizations } from "./clerk-organizations.ts";
+import {
+  clerkDiscordToken,
+  clerkOrganizations,
+  clerkTeamOrganizations,
+} from "./clerk-organizations.ts";
 import { ConfigError, loadConfig, type Config } from "./config.ts";
 import { connectionFailure, createHealthCheck, createPool, guardDatabaseRole } from "./database.ts";
+import { createDiscordCheck } from "./discord-check.ts";
+import { discordServers } from "./discord.ts";
 import { createFindings } from "./findings/index.ts";
 import { createLogger } from "./log.ts";
 import { createMembers } from "./members.ts";
@@ -132,8 +138,8 @@ const appDeps: AppDeps = {
   verifySessionToken: createClerkVerifier(config.clerk),
   members,
   // The Team creation limit: the Team creators list (#723) always passes, then `open` lets anyone signed in, and
-  // `discord` the Discord server's members; with no server id, only the list passes.
-  // No Discord check is wired until #855: under `discord` with a server id, someone off the list gets 503.
+  // `discord` the Discord server's members; with no server id, only the list passes. The Discord check reads the
+  // person's Discord token from Clerk and asks Discord for their servers (#855).
   teamCreation: createTeamCreation({
     withTeam,
     logger,
@@ -141,6 +147,11 @@ const appDeps: AppDeps = {
     teamCreators: config.teamCreators,
     limit: config.teamCreationLimit,
     discordServerId: config.discordServerId,
+    discordCheck: createDiscordCheck({
+      discordToken: clerkDiscordToken(clerk.users),
+      discordServers: discordServers(),
+      logger,
+    }),
   }),
   findings,
   scans,

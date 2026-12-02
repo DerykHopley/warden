@@ -17,13 +17,18 @@
 //   anyone outside the Team's people, no memberships, so a first visit opens no Team (#612);
 // - an Organization's whole membership list (no user filter, what a People read checks the Team's rows against): one
 //   membership for each of that Team's people, as the global setup hands them over (`E2E_FAKE_CLERK_PEOPLE`, an
-//   Organization id to its people's user ids), so every People read keeps everyone the global setup opened.
+//   Organization id to its people's user ids), so every People read keeps everyone the global setup opened;
+// - a user's Discord OAuth token (`GET /v1/users/<id>/oauth_access_tokens/oauth_discord`, what the Discord check reads,
+//   #855): for each of the Discord fake's people (`DISCORD_PEOPLE`) with a token, a one-item page of it and its scopes;
+//   for one without, an empty page, as Clerk answers someone who never signed in with Discord; anyone else, 404, as
+//   Clerk's `resource_not_found` for a user it doesn't hold. The token is in the answer only, never in the log.
 // A user id written to the file `E2E_FAKE_CLERK_LEFT` names (one a line) has left: it's left out of every membership
 // list from then on (story 4). Any other call answers 501, so a test that starts making one fails loudly rather than
 // reaching Clerk. Each call is appended to the file `E2E_FAKE_CLERK_LOG` names (when set) as one JSON line of its
 // method, path (with its query) and JSON body, never its headers, so never its secret key. Only `node:` modules are
-// imported: Node loads this file as it is, types stripped.
+// imported, and the Discord fake, which imports only them: Node loads this file as it is, types stripped.
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { DISCORD_PEOPLE } from "./fake-discord.ts";
 
 /** One call the fake answered, as it logs it. `body` is the request's JSON body, or null when it had none. */
 export type Logged = { method: string; path: string; body: unknown };
@@ -45,6 +50,28 @@ const INVITED_PEOPLE = new Map([[KAREN.userId, KAREN]]);
 const CLERK_HOST = "api.clerk.com";
 const ON_ORGANIZATION = /^\/v1\/organizations\/([^/]+)\/(invitations|memberships)$/;
 const ON_INVITATION_REVOKE = /^\/v1\/organizations\/([^/]+)\/invitations\/([^/]+)\/revoke$/;
+const ON_DISCORD_TOKEN = /^\/v1\/users\/([^/]+)\/oauth_access_tokens\/oauth_discord$/;
+
+/** Clerk's answer for a user's Discord OAuth token, in its wire format: a page of `oauth_access_token` items. */
+function discordTokenAnswer(userId: string): Response {
+  const person = Object.values(DISCORD_PEOPLE).find((p) => p.userId === userId);
+  if (person === undefined) return refuse(404, "resource_not_found", "not found");
+  const data =
+    person.token === null
+      ? []
+      : [
+          {
+            object: "oauth_access_token",
+            external_account_id: `eac_e2e_${userId}`,
+            provider: "oauth_discord",
+            token: person.token,
+            public_metadata: {},
+            label: null,
+            scopes: person.scopes,
+          },
+        ];
+  return json(200, { data, total_count: data.length });
+}
 
 type Invitation = {
   id: string;
@@ -267,6 +294,10 @@ export function createFakeClerk({
         total_count: all.length,
       });
     }
+
+    const [, discordUser] = ON_DISCORD_TOKEN.exec(url.pathname) ?? [];
+    if (request.method === "GET" && discordUser !== undefined)
+      return discordTokenAnswer(discordUser);
 
     return refuse(501, "e2e_not_faked", `${request.method} ${url.pathname}`);
   };

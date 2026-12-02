@@ -214,6 +214,47 @@ export function clerkTeamOrganizations(api: TeamOrganizationApi): ClerkTeamOrgan
 }
 
 /**
+ * The call the Discord check makes (spec #845, #855), as `createClerkClient(...).users` has it. The installed SDK adds
+ * the `oauth_` prefix to the provider itself (the prefixed form is deprecated), and asks
+ * `GET /v1/users/<userId>/oauth_access_tokens/oauth_discord`.
+ */
+export type DiscordTokenApi = {
+  getUserOauthAccessToken(
+    userId: string,
+    provider: "discord",
+  ): Promise<{ data: { token: string; scopes?: string[] | undefined }[] }>;
+};
+
+/** The Discord token Clerk keeps for a person's Discord sign-in, with its scopes as Clerk lists them (maybe none). */
+export type ClerkDiscordToken =
+  { kind: "token"; token: string; scopes: string[] | undefined } | { kind: "none" };
+
+/** Reads a person's Discord token from Clerk. */
+export type DiscordTokens = { read(userId: string): Promise<ClerkDiscordToken> };
+
+/**
+ * A person's Discord token from Clerk: the first Clerk lists, or `none` when it lists none or holds no such user (its
+ * 404). Any other refusal throws as it came. It keeps nothing and logs nothing.
+ */
+export function clerkDiscordToken(api: DiscordTokenApi): DiscordTokens {
+  return {
+    read: async (userId) => {
+      let tokens;
+      try {
+        tokens = await api.getUserOauthAccessToken(userId, "discord");
+      } catch (error) {
+        if (isClerkAPIResponseError(error) && error.status === 404) return { kind: "none" };
+        throw error;
+      }
+      const first = tokens.data[0];
+      return first === undefined
+        ? { kind: "none" }
+        : { kind: "token", token: first.token, scopes: first.scopes };
+    },
+  };
+}
+
+/**
  * Each item of one of Clerk's lists, a page at a time, until a page comes back short. A caller that stops early reads
  * no more pages.
  */

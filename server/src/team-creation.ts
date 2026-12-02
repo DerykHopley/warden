@@ -156,17 +156,36 @@ export function createTeamCreation({
       logger.error("the Discord check failed; the Team wasn't created", { userId, error });
       return { status: 503, body: DISCORD_UNREACHABLE };
     }
-    switch (checked.kind) {
+    // Exhaustive, so a sixth kind fails `pnpm typecheck`: undefined here means "may create", so nothing may fall
+    // through to it. One outside the five at run time (or no answer at all) fails closed (#855, bug 1).
+    const kind = (checked as Partial<DiscordCheck> | undefined)?.kind;
+    switch (kind) {
       case "in_discord_server":
         return undefined;
       case "not_in_discord_server":
       case "not_signed_in_with_discord":
-        return refused(checked.kind);
+        return refused(kind);
       case "discord_sign_in_again":
         return { status: 403, body: DISCORD_SIGN_IN_AGAIN };
       case "discord_unreachable":
         return { status: 503, body: DISCORD_UNREACHABLE };
+      case undefined:
+        return outsideTheFive(userId, kind);
+      default:
+        return outsideTheFive(userId, kind satisfies never);
     }
+  }
+
+  /** A Discord check's answer outside its five kinds: 503 `discord_unreachable`, logged with the kind it got. */
+  function outsideTheFive(userId: string, kind: unknown): LimitAnswer {
+    logger.error(
+      "the Discord check gave an answer outside its five kinds; the Team wasn't created",
+      {
+        userId,
+        kind,
+      },
+    );
+    return { status: 503, body: DISCORD_UNREACHABLE };
   }
 
   /** `call`'s answer, or a TimedOut throw after `clerkTimeoutMs`. */

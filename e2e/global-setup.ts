@@ -20,7 +20,8 @@
 // `E2E_FAKE_CLERK_LOG` as the GitHub fake does, answers each Team's membership list from its people here
 // (`E2E_FAKE_CLERK_PEOPLE`), and leaves out whoever a test writes to `E2E_FAKE_CLERK_LEFT` (story 4); the server
 // reaches Discord only through its fake (`fake-discord.ts`, installed by `fake-discord-preload.ts`), which logs to
-// `E2E_FAKE_DISCORD_LOG` likewise and answers 503 to each token a test writes to `E2E_FAKE_DISCORD_DOWN` (spec #845);
+// `E2E_FAKE_DISCORD_LOG` likewise and answers 503 to each token a test writes to `E2E_FAKE_DISCORD_DOWN` (spec #845),
+// and the server's Discord check asks it about the fake's server (`WARDEN_DISCORD_SERVER_ID`, #855);
 // Acme and Bluebird are then filled by the demo seed (`server/src/seed.ts`) without its demo Product
 // (`--no-product`), so the Findings their tests count stay the demo ones. Returns the teardown: the server stopped,
 // the database dropped, the build and the fakes' logs removed.
@@ -83,6 +84,7 @@ import {
   type Person,
   type Team,
 } from "./session.ts";
+import { DISCORD_SERVER } from "./fake-discord.ts";
 
 const repoRoot = fileURLToPath(new URL("..", import.meta.url));
 
@@ -469,6 +471,9 @@ export default async function globalSetup() {
           E2E_FAKE_GITHUB_LOG: githubLog,
           E2E_FAKE_DISCORD_LOG: discordLog,
           E2E_FAKE_DISCORD_DOWN: discordDown,
+          // The Team creation limit is `discord` (its default), on the fake's server, so a Create runs the Discord
+          // check (#855).
+          WARDEN_DISCORD_SERVER_ID: DISCORD_SERVER.id,
           // A key made for this run, so the hook endpoint stores events (story 7): no other copy of it exists.
           WARDEN_PSEUDONYM_KEY: randomBytes(32).toString("hex"),
           // The Judge's model URL rule lets an Admin name localhost, so Setup can save one (#464), and Hazel's Judge
