@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # What the script tests share for their locale cases (#744): a script's checks on a value run in the C locale, so they
 # hold ASCII only whatever the caller's locale. Sourced, never run (the CI job runs scripts/test/*.test.sh only); the
-# test defines fail and pass first.
+# test defines fail and pass first (or sources lib/assert.sh).
 
 # The locale the cases run under: bash's ranges follow it, so there [a-z] also matches é.
 # shellcheck disable=SC2034 # read by the tests that source this

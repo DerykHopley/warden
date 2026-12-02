@@ -9,23 +9,8 @@ set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 checksums_sh="$root/guard-local/scripts/checksums.sh"
 
-fail() {
-  printf 'FAIL: %s\n' "$1" >&2
-  exit 1
-}
-pass() { printf 'ok: %s\n' "$1"; }
-
-# assert_equal <what> <expected> <actual>
-assert_equal() {
-  [[ "$2" == "$3" ]] || fail "$1"$'\n'"--- expected"$'\n'"$2"$'\n'"--- got"$'\n'"$3"
-  pass "$1"
-}
-
-# assert_line <what> <fixed string> <text>: some line of the text contains it.
-assert_line() {
-  grep -qF -- "$2" <<<"$3" || fail "$1: no line contains: $2"$'\n'"--- in"$'\n'"$3"
-  pass "$1"
-}
+# shellcheck source-path=SCRIPTDIR source=lib/assert.sh
+source "$root/scripts/test/lib/assert.sh"
 
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
@@ -79,7 +64,8 @@ assert_line "the four archives: prints BINARY_SHA256SUMS" "guard-local-x86_64-ap
 release_dir missing x86_64-unknown-linux-musl aarch64-unknown-linux-musl aarch64-apple-darwin
 run_checksums "$dir" "${targets[@]}"
 assert_equal "a missing target: exit 1" 1 "$code"
-assert_line "a missing target: names it" "::error::BINARY_SHA256SUMS would be missing x86_64-apple-darwin" "$out"
+assert_line "a missing target: names it" \
+  "::error::BINARY_SHA256SUMS wouldn't be exactly the targets: missing x86_64-apple-darwin" "$out"
 [[ ! -e "$dir/BINARY_SHA256SUMS" ]] || fail "a missing target: BINARY_SHA256SUMS was written"
 pass "a missing target: no BINARY_SHA256SUMS written"
 
@@ -87,9 +73,31 @@ pass "a missing target: no BINARY_SHA256SUMS written"
 release_dir extra "${targets[@]}" riscv64gc-unknown-linux-musl
 run_checksums "$dir" "${targets[@]}"
 assert_equal "an extra target: exit 1" 1 "$code"
-assert_line "an extra target: names it" "::error::BINARY_SHA256SUMS would hold riscv64gc-unknown-linux-musl" "$out"
+assert_line "an extra target: names it" \
+  "::error::BINARY_SHA256SUMS wouldn't be exactly the targets: riscv64gc-unknown-linux-musl isn't one of the targets" \
+  "$out"
 [[ ! -e "$dir/BINARY_SHA256SUMS" ]] || fail "an extra target: BINARY_SHA256SUMS was written"
 pass "an extra target: no BINARY_SHA256SUMS written"
+
+# An archive whose target holds glob characters, x86_64-*-darwin: compared as a name, it's an extra target, not a
+# pattern that matches x86_64-apple-darwin.
+release_dir glob "${targets[@]}" 'x86_64-*-darwin'
+run_checksums "$dir" "${targets[@]}"
+assert_equal "a target with glob characters: exit 1" 1 "$code"
+assert_line "a target with glob characters: names it as an extra target" \
+  "::error::BINARY_SHA256SUMS wouldn't be exactly the targets: x86_64-*-darwin isn't one of the targets" "$out"
+[[ ! -e "$dir/BINARY_SHA256SUMS" ]] || fail "a target with glob characters: BINARY_SHA256SUMS was written"
+pass "a target with glob characters: no BINARY_SHA256SUMS written"
+
+# An archive whose target is two targets joined by a space: compared as a name, it's an extra target, not two
+# that are there.
+release_dir spaced "${targets[@]}" 'aarch64-apple-darwin x86_64-apple-darwin'
+run_checksums "$dir" "${targets[@]}"
+assert_equal "a target with a space: exit 1" 1 "$code"
+assert_line "a target with a space: names it as an extra target" \
+  "::error::BINARY_SHA256SUMS wouldn't be exactly the targets: aarch64-apple-darwin x86_64-apple-darwin isn't one" "$out"
+[[ ! -e "$dir/BINARY_SHA256SUMS" ]] || fail "a target with a space: BINARY_SHA256SUMS was written"
+pass "a target with a space: no BINARY_SHA256SUMS written"
 
 # A file that isn't a build's archive: the file check still refuses it, listing what's there.
 release_dir stray "${targets[@]}"

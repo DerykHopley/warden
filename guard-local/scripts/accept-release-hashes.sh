@@ -5,16 +5,17 @@
 # runs an older release. A second run on the same tag changes nothing. Everything else in the file stays as it is.
 # Run from the repo root, after the release is published, then land the change through a PR:
 #   guard-local/scripts/accept-release-hashes.sh guard-local-v<x.y.z>
-# It reads the release with `gh release download`, from gh's default repo, or GH_REPO=<owner>/<name>. It refuses,
-# changing nothing, a tag or a file it can't trust.
+# It reads the release with `gh release download`, from gh's default repo, or GH_REPO=<owner>/<name>, and prints
+# which repo that was. It refuses, changing nothing, a tag or a file it can't trust.
 # Tested by scripts/test/guard-local-accept-release-hashes.test.sh.
 set -euo pipefail
 # The checks on hashes and tags hold ASCII only, whatever the caller's locale (#744).
 export LC_ALL=C
+# The four targets guard-local-release.yml builds (release_targets), and the check that a set is exactly them.
+# shellcheck source-path=SCRIPTDIR source=release-targets.sh
+source "${BASH_SOURCE[0]%/*}/release-targets.sh"
 
 hashes_ts=server/src/modules/guard/release-hashes.ts
-# The four targets guard-local-release.yml builds, sorted by name.
-targets=(aarch64-apple-darwin aarch64-unknown-linux-musl x86_64-apple-darwin x86_64-unknown-linux-musl)
 
 refuse() {
   printf 'accept-release-hashes.sh: %s\n' "$1" >&2
@@ -61,34 +62,52 @@ fi
 # The release's hashes, every line checked before anything is written.
 err=$(mktemp)
 trap 'rm -f "$err"' EXIT
-sums=$(gh release download "$tag" --pattern BINARY_SHA256SUMS --output - 2>"$err") ||
-  refuse "couldn't read BINARY_SHA256SUMS from the release $tag (gh: $(<"$err"))"
+# The repo is resolved once, and named in the download, so the repo printed is the one read.
+repo=${GH_REPO:-}
+if [[ -z $repo ]]; then
+  repo=$(gh repo view --json nameWithOwner --jq .nameWithOwner 2>"$err") ||
+    refuse "couldn't tell which repo to read the release from: set GH_REPO=<owner>/<name> (gh: $(<"$err"))"
+fi
+sums=$(gh release download "$tag" --repo "$repo" --pattern BINARY_SHA256SUMS --output - 2>"$err") ||
+  refuse "couldn't read BINARY_SHA256SUMS from the release $tag in $repo (gh: $(<"$err"))"
+echo "read $tag's BINARY_SHA256SUMS from $repo"
 [[ -n $sums ]] || refuse "the BINARY_SHA256SUMS of $tag is empty, so it isn't exactly the four targets"
 new=()
-seen=" "
+found=()
 while IFS= read -r line; do
   [[ $line =~ ^([0-9a-f]{64})\ \ guard-local-([a-z0-9_-]+)$ ]] ||
     refuse "a line of $tag's BINARY_SHA256SUMS isn't <64 lower-case hex digits>  guard-local-<target>: $line"
-  hash=${BASH_REMATCH[1]}
-  target=${BASH_REMATCH[2]}
-  [[ " ${targets[*]} " == *" $target "* ]] ||
-    refuse "$tag's BINARY_SHA256SUMS isn't exactly the four targets: $target isn't one (${targets[*]})"
-  [[ $seen != *" $target "* ]] || refuse "$tag's BINARY_SHA256SUMS isn't exactly the four targets: $target twice"
-  seen+="$target "
-  new+=("$tag $target $hash")
+  found+=("${BASH_REMATCH[2]}")
+  new+=("$tag ${BASH_REMATCH[2]} ${BASH_REMATCH[1]}")
 done <<<"$sums"
-for target in "${targets[@]}"; do
-  [[ $seen == *" $target "* ]] || refuse "$tag's BINARY_SHA256SUMS isn't exactly the four targets: missing $target"
-done
+problem=$(targets_problem "${release_targets[@]}" -- "${found[@]}") ||
+  refuse "$tag's BINARY_SHA256SUMS isn't exactly the four targets: $problem"
 
-# What's added: a hash the list doesn't hold yet.
-held=" ${existing[*]##* } "
+# What's added: a hash the list doesn't hold yet. A hash it holds under another tag or target isn't added again (the
+# list holds each hash once), and the output says where it's held.
 added=()
+elsewhere=0
 for record in "${new[@]}"; do
-  [[ $held == *" ${record##* } "* ]] || added+=("$record")
+  hash=${record##* }
+  held_as=()
+  for old in "${existing[@]}"; do
+    [[ ${old##* } != "$hash" ]] || held_as+=("${old% *}")
+  done
+  if ((${#held_as[@]} == 0)); then
+    added+=("$record")
+  elif ((${#held_as[@]} > 1)) || [[ ${held_as[0]} != "${record% *}" ]]; then
+    elsewhere=$((elsewhere + 1))
+    joined=$(printf ' and %s' "${held_as[@]}")
+    echo "skipped ${record% *}: its hash is already in the list, as ${joined# and }"
+  fi
 done
 if ((${#added[@]} == 0)); then
-  echo "nothing to add: the \"guard-local\" list already holds $tag's four hashes"
+  if ((elsewhere == 0)); then
+    echo "nothing to add: the \"guard-local\" list already holds $tag's four hashes"
+  else
+    echo "nothing to add: each of $tag's hashes is already in the \"guard-local\" list," \
+      "$elsewhere of them under another tag or target (above)"
+  fi
   exit 0
 fi
 

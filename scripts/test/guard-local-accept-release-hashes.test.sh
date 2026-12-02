@@ -11,24 +11,8 @@ accept_sh="$root/guard-local/scripts/accept-release-hashes.sh"
 hashes_ts=server/src/modules/guard/release-hashes.ts
 prettier="$root/node_modules/.bin/prettier"
 
-fail() {
-  printf 'FAIL: %s\n' "$1" >&2
-  exit 1
-}
-pass() { printf 'ok: %s\n' "$1"; }
-
-# assert_equal <what> <expected> <actual>
-assert_equal() {
-  [[ "$2" == "$3" ]] || fail "$1"$'\n'"--- expected"$'\n'"$2"$'\n'"--- got"$'\n'"$3"
-  pass "$1"
-}
-
-# assert_line <what> <fixed string> <text>: some line of the text contains it.
-assert_line() {
-  grep -qF -- "$2" <<<"$3" || fail "$1: no line contains: $2"$'\n'"--- in"$'\n'"$3"
-  pass "$1"
-}
-
+# shellcheck source-path=SCRIPTDIR source=lib/assert.sh
+source "$root/scripts/test/lib/assert.sh"
 # shellcheck source-path=SCRIPTDIR source=lib/locale.sh
 source "$root/scripts/test/lib/locale.sh"
 
@@ -37,16 +21,23 @@ source "$root/scripts/test/lib/locale.sh"
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 
-# The fake gh: `gh release download <tag> --pattern BINARY_SHA256SUMS --output -` prints
-# $FAKE_RELEASES/<tag>/BINARY_SHA256SUMS. A tag with no folder is a release that isn't there; a folder without the
-# file is a release without the asset. Each call's arguments are appended to $FAKE_RELEASES/calls.
+# The fake gh, for the current directory's repo, fake-owner/warden:
+#   `gh repo view --json nameWithOwner --jq .nameWithOwner` prints fake-owner/warden;
+#   `gh release download <tag> --repo <repo> --pattern BINARY_SHA256SUMS --output -` prints
+#   $FAKE_RELEASES/<tag>/BINARY_SHA256SUMS. A tag with no folder is a release that isn't there; a folder without the
+#   file is a release without the asset.
+# Each call's arguments are appended to $FAKE_RELEASES/calls.
 releases=$scratch/releases
 fake_bin=$scratch/fake-bin
 mkdir -p "$releases" "$fake_bin"
 cat >"$fake_bin/gh" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$FAKE_RELEASES/calls"
-[[ "$1 $2" == "release download" && "$4 $5 $6 $7" == "--pattern BINARY_SHA256SUMS --output -" ]] || {
+if [[ $* == "repo view --json nameWithOwner --jq .nameWithOwner" ]]; then
+  echo fake-owner/warden
+  exit 0
+fi
+[[ "$1 $2 $4" == "release download --repo" && "$6 $7 $8 $9" == "--pattern BINARY_SHA256SUMS --output -" ]] || {
   echo "fake gh: unexpected arguments: $*" >&2
   exit 2
 }
@@ -85,8 +76,9 @@ repo=$scratch/repo
 mkdir -p "$repo/$(dirname "$hashes_ts")"
 reset_repo() { cp "$root/$hashes_ts" "$repo/$hashes_ts"; }
 
-# run_accept [env assignment...] -- [args...]: runs the script from the repo root with the fake gh first on PATH.
-# Output in $out, exit code in $code.
+# run_accept [env assignment...] -- [args...]: runs the script from the repo root with the fake gh first on PATH. An
+# assignment overrides the default, PATH=... included. Output in $out, exit code in $code.
+bash_bin=$(command -v bash)
 run_accept() {
   local env_args=()
   while (($# > 0)) && [[ $1 != -- ]]; do
@@ -96,7 +88,7 @@ run_accept() {
   shift
   set +e
   out=$(cd "$repo" && env -i PATH="$fake_bin:/usr/bin:/bin" FAKE_RELEASES="$releases" "${env_args[@]}" \
-    bash "$accept_sh" "$@" 2>&1)
+    "$bash_bin" "$accept_sh" "$@" 2>&1)
   code=$?
   set -e
 }
@@ -139,8 +131,11 @@ release guard-local-v0.2.0 "${lines[@]}"
 v020=("${lines[@]}")
 run_accept GH_REPO=owner/repo -- guard-local-v0.2.0
 assert_equal "a release: exit 0" 0 "$code"
-assert_equal "a release: downloads BINARY_SHA256SUMS from the tag's release with gh" \
-  "release download guard-local-v0.2.0 --pattern BINARY_SHA256SUMS --output -" "$(tail -n1 "$releases/calls")"
+assert_equal "a release: downloads BINARY_SHA256SUMS from the tag's release in GH_REPO with gh" \
+  "release download guard-local-v0.2.0 --repo owner/repo --pattern BINARY_SHA256SUMS --output -" \
+  "$(tail -n1 "$releases/calls")"
+assert_line "a release: prints the repo it read from, GH_REPO" \
+  "read guard-local-v0.2.0's BINARY_SHA256SUMS from owner/repo" "$out"
 assert_equal "a release: the guard-local list holds its four hashes" \
   "$(printf '%s\n' "${v020[@]}" | cut -d' ' -f1 | LC_ALL=C sort)" "$(guard_local_list | LC_ALL=C sort)"
 for target in "${targets[@]}"; do
@@ -161,7 +156,13 @@ after_first=$(cat "$repo/$hashes_ts")
 run_accept -- guard-local-v0.2.0
 assert_equal "the same tag again: exit 0" 0 "$code"
 assert_equal "the same tag again: the file is unchanged" "$after_first" "$(cat "$repo/$hashes_ts")"
-assert_line "the same tag again: says nothing was added" "nothing to add" "$out"
+assert_line "the same tag again: says nothing was added" \
+  "nothing to add: the \"guard-local\" list already holds guard-local-v0.2.0's four hashes" "$out"
+assert_equal "the same tag again: without GH_REPO, downloads from gh's default repo" \
+  "release download guard-local-v0.2.0 --repo fake-owner/warden --pattern BINARY_SHA256SUMS --output -" \
+  "$(tail -n1 "$releases/calls")"
+assert_line "the same tag again: prints the repo it read from, gh's default" \
+  "read guard-local-v0.2.0's BINARY_SHA256SUMS from fake-owner/warden" "$out"
 
 # A newer release: its four hashes join, the older release's stay, the list sorted by release then target (0.10.0
 # after 0.2.0), and prettier still accepts it.
@@ -178,6 +179,42 @@ assert_equal "a newer release: sorted by release, then target" "$expected_order"
   "$(grep '^    // guard-local-v' "$repo/$hashes_ts")"
 assert_equal "a newer release: safeagents and plugin unchanged" '{"safeagents":[],"plugin":[]}' "$(the_other_lists)"
 assert_prettier_accepts "a newer release"
+
+# A release with a hash the list already holds under another tag and target: that hash isn't added again, and the
+# output says where it's held; the other three are added.
+four_lines guard-local-v0.3.0
+v030=("${lines[@]}")
+v030[2]="${v020[0]%% *}  guard-local-x86_64-apple-darwin"
+release guard-local-v0.3.0 "${v030[@]}"
+run_accept -- guard-local-v0.3.0
+assert_equal "a hash held under another label: exit 0" 0 "$code"
+assert_line "a hash held under another label: says where it's held" \
+  "skipped guard-local-v0.3.0 x86_64-apple-darwin: its hash is already in the list, as guard-local-v0.2.0 aarch64-apple-darwin" \
+  "$out"
+for i in 0 1 3; do
+  assert_line "a hash held under another label: adds the others (${targets[i]})" \
+    "added guard-local-v0.3.0 ${targets[i]}" "$out"
+done
+assert_no_line "a hash held under another label: doesn't add it" \
+  "added guard-local-v0.3.0 x86_64-apple-darwin" "$out"
+assert_equal "a hash held under another label: the list holds each hash once" \
+  "$(guard_local_list | LC_ALL=C sort -u)" "$(guard_local_list | LC_ALL=C sort)"
+assert_prettier_accepts "a hash held under another label"
+
+# A release whose four hashes the list holds under another tag: nothing changes, and the output doesn't claim the list
+# holds this tag's four hashes.
+after_v030=$(cat "$repo/$hashes_ts")
+release guard-local-v0.3.1 "${v020[@]}"
+run_accept -- guard-local-v0.3.1
+assert_equal "every hash held under another tag: exit 0" 0 "$code"
+assert_equal "every hash held under another tag: the file is unchanged" "$after_v030" "$(cat "$repo/$hashes_ts")"
+for target in "${targets[@]}"; do
+  assert_line "every hash held under another tag: says where it's held ($target)" \
+    "skipped guard-local-v0.3.1 $target: its hash is already in the list, as guard-local-v0.2.0 $target" "$out"
+done
+assert_line "every hash held under another tag: says nothing was added" "nothing to add" "$out"
+assert_no_line "every hash held under another tag: doesn't claim the list holds them as this tag" \
+  "already holds guard-local-v0.3.1's four hashes" "$out"
 
 # --- Refusals: each exits non-zero with a line naming the problem, and changes nothing ---
 
@@ -199,18 +236,11 @@ refused "no tag" "usage: accept-release-hashes.sh <tag>" --
 refused "a tag that isn't guard-local-v<x.y.z>" "v0.2.0 isn't a guard-local-v<x.y.z> tag" -- v0.2.0
 refused "a pre-release tag" "guard-local-v0.2.0-rc.1 isn't a guard-local-v<x.y.z> tag" -- guard-local-v0.2.0-rc.1
 
-# gh missing: a PATH holding only the tools the script uses besides gh.
+# gh missing: a PATH holding the commands the script runs besides gh (mktemp, rm, sort), and no gh.
 tools=$scratch/tools
 mkdir -p "$tools"
-for tool in awk cat mktemp mv rm sort; do ln -s "$(command -v "$tool")" "$tools/$tool"; done
-set +e
-out=$(cd "$repo" && env -i PATH="$tools" "$(command -v bash)" "$accept_sh" guard-local-v0.2.0 2>&1)
-code=$?
-set -e
-[[ $code -ne 0 ]] || fail "gh missing: exit 0"
-pass "gh missing: exits non-zero"
-assert_line "gh missing: names the problem" "needs the GitHub CLI, gh" "$out"
-assert_equal "gh missing: the file is unchanged" "$(cat "$root/$hashes_ts")" "$(cat "$repo/$hashes_ts")"
+for tool in mktemp rm sort; do ln -s "$(command -v "$tool")" "$tools/$tool"; done
+refused "gh missing" "needs the GitHub CLI, gh" PATH="$tools" -- guard-local-v0.2.0
 
 refused "no release" "couldn't read BINARY_SHA256SUMS from the release guard-local-v9.9.9" -- guard-local-v9.9.9
 assert_line "no release: passes on gh's reason" "release not found" "$out"
@@ -260,9 +290,7 @@ reset_repo
 sed -i 's/^  "guard-local": \[\],$/  "guard-local": [\n    "not a hash",\n  ],/' "$repo/$hashes_ts"
 refused "a guard-local list it can't read" "can't read the \"guard-local\" list in $hashes_ts" -- guard-local-v2.0.0
 rm "$repo/$hashes_ts"
-set +e
 run_accept -- guard-local-v2.0.0
-set -e
 [[ $code -ne 0 ]] || fail "no release-hashes.ts: exit 0"
 assert_line "no release-hashes.ts: names it" "no $hashes_ts" "$out"
 

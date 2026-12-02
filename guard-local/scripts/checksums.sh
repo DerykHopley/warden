@@ -10,6 +10,9 @@
 # Tested by scripts/test/guard-local-checksums.test.sh.
 set -euo pipefail
 export LC_ALL=C
+# The shared target check, beside this script.
+# shellcheck source-path=SCRIPTDIR source=release-targets.sh
+source "${BASH_SOURCE[0]%/*}/release-targets.sh"
 
 (($# > 0)) || {
   echo "usage: checksums.sh <target>..." >&2
@@ -40,13 +43,8 @@ for archive in "${found[@]}"; do
   hash=$(tar -xzOf "$archive" guard-local | sha256sum)
   binary_sums+="${hash%% *}  guard-local-$target"$'\n'
 done
-for target in "${expected[@]}"; do
-  [[ " ${built[*]} " == *" $target "* ]] || error "BINARY_SHA256SUMS would be missing $target: no $target archive"
-done
-for target in "${built[@]}"; do
-  [[ " ${expected[*]} " == *" $target "* ]] ||
-    error "BINARY_SHA256SUMS would hold $target, which isn't one of the targets: ${expected[*]}"
-done
+problem=$(targets_problem "${expected[@]}" -- "${built[@]}") ||
+  error "BINARY_SHA256SUMS wouldn't be exactly the targets: $problem"
 
 sha256sum "${found[@]}" >SHA256SUMS
 cat SHA256SUMS
