@@ -1153,14 +1153,20 @@ export const linkVerified: LinkVerified = async (tx, { team, userId, pseudonym }
   const holder = await holderOf(tx, pseudonym);
   if (holder !== undefined && holder !== userId)
     return claimPending(tx, team, userId, pseudonym, holder);
-  if (holder === userId) {
-    await tx
-      .updateTable("pseudonym_links")
-      .set({ verified: true, linked_by: userId })
-      .where("user_id", "=", userId)
-      .execute();
-  } else {
-    // Unheld when read; another login may claim it first. Its row commits, or is waited for, and the unique key
+  // Their own link to this pseudonym, if it's still that when written: a clear or their other login since the read
+  // leaves it unheld, so the insert below claims it.
+  const marked =
+    holder === userId &&
+    (
+      await tx
+        .updateTable("pseudonym_links")
+        .set({ verified: true, linked_by: userId })
+        .where("user_id", "=", userId)
+        .where("pseudonym", "=", pseudonym)
+        .executeTakeFirst()
+    ).numUpdatedRows > 0n;
+  if (!marked) {
+    // Unheld when written; another login may claim it first. Its row commits, or is waited for, and the unique key
     // refuses this one: the savepoint keeps the transaction (and the Device) going, as a pending claim.
     await sql`savepoint login_link`.execute(tx);
     try {
@@ -1190,16 +1196,21 @@ export const linkVerified: LinkVerified = async (tx, { team, userId, pseudonym }
     team_id: team,
     user_id: userId,
     kind: "login_linked",
-    held_by: holder ?? null,
+    held_by: marked ? userId : null,
   });
   return "verified";
 };
 
+/**
+ * Who holds `pseudonym`, the row locked `for key share` so a clear (a delete) or a move to another pseudonym (a key
+ * update) waits for this transaction, and a claim never names a holder who has since let it go.
+ */
 async function holderOf(tx: Transaction<Database>, pseudonym: string): Promise<string | undefined> {
   const row = await tx
     .selectFrom("pseudonym_links")
     .select("user_id")
     .where("pseudonym", "=", pseudonym)
+    .forKeyShare()
     .executeTakeFirst();
   return row?.user_id;
 }

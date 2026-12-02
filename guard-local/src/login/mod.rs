@@ -161,12 +161,13 @@ pub fn login(
 
     // An empty USER names no laptop user, as an empty `X-Warden-Developer` names no developer.
     let user_name = request.user_name.filter(|user| !user.is_empty());
-    let body = DeviceCodeStartBody {
+    let mut body = DeviceCodeStartBody {
         kind,
         team: team.clone(),
         user_name: user_name.map(str::to_owned),
     };
-    let started = start(&warden, &body, client)?;
+    // A Warden from before #804 takes it only without the laptop user, and its issue has no `link` to print.
+    let started = start(&warden, &mut body, client)?;
     let _ = writeln!(
         out,
         "Open {warden}{APPROVE_PATH} in your browser, signed in to Warden, and enter the code {}. It works for {}.",
@@ -267,15 +268,29 @@ fn has_code(reply: &Reply, code: &str) -> bool {
     api_error(reply).is_some_and(|error| error.code.as_deref() == Some(code))
 }
 
-/// Starts a device code, or says why Warden didn't.
+/// Whether the reply is a `DeviceApiError` whose words name `user_name`.
+fn refuses_user_name(reply: &Reply) -> bool {
+    api_error(reply).is_some_and(|error| error.error.contains("user_name"))
+}
+
+/// Starts a device code, or says why Warden didn't. A Warden from before #804 reads the start body strictly and
+/// refuses `user_name` with a 400 naming it: it's asked once more without it, taken out of `body`, and the login goes on
+/// with no link.
 fn start(
     warden: &Origin,
-    body: &DeviceCodeStartBody,
+    body: &mut DeviceCodeStartBody,
     client: &DeviceClient,
 ) -> Result<DeviceCodeStarted, Failure> {
-    let reply = client
-        .post(warden, START_PATH, body)
-        .map_err(|why| Failure::new(format!("couldn't start the login: {why}")))?;
+    let ask = |body: &DeviceCodeStartBody| {
+        client
+            .post(warden, START_PATH, body)
+            .map_err(|why| Failure::new(format!("couldn't start the login: {why}")))
+    };
+    let mut reply = ask(body)?;
+    if reply.status == 400 && body.user_name.is_some() && refuses_user_name(&reply) {
+        body.user_name = None;
+        reply = ask(body)?;
+    }
     match reply.status {
         201 => serde_json::from_slice(&reply.body).map_err(|_| {
             Failure::new(format!(
@@ -302,6 +317,16 @@ fn start(
             reply.status_line()
         ))),
     }
+}
+
+/// The issued Device, read without its `link` first: Warden made the Device before answering, so a `link` this build
+/// doesn't know (a newer Warden's) reads as none rather than losing the token.
+fn issued_from(body: &[u8]) -> Option<DeviceTokenIssued> {
+    let mut answer: serde_json::Value = serde_json::from_slice(body).ok()?;
+    let link = answer.as_object_mut()?.remove("link");
+    let mut issued: DeviceTokenIssued = serde_json::from_value(answer).ok()?;
+    issued.link = link.and_then(|link| serde_json::from_value(link).ok());
+    Some(issued)
 }
 
 /// Polls until the code is approved, and returns the Device it issued. Each wait is the interval, or the
@@ -345,7 +370,7 @@ fn poll(
             Ok(reply) => match reply.status {
                 202 => continue,
                 201 => {
-                    return serde_json::from_slice(&reply.body).map_err(|_| {
+                    return issued_from(&reply.body).ok_or_else(|| {
                         Failure::new(format!(
                             "Warden answered {} with a body Guard Local doesn't read, so this laptop isn't \
                              linked: run `guard-local login` again.",

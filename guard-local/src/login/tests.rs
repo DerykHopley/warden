@@ -344,6 +344,106 @@ fn an_answer_with_no_link_from_an_older_warden_prints_nothing_more() {
 }
 
 #[test]
+fn a_link_this_build_does_not_know_keeps_the_token_and_prints_nothing_more() {
+    // A newer Warden's fourth kind of link, after it has made the Device: the token is still this laptop's.
+    let stub = Stub::start(vec![
+        answer(201, started(600, 5)),
+        answer(
+            201,
+            serde_json::json!({ "device_id": DEVICE_ID, "device_token": TOKEN, "link": "someday" })
+                .to_string(),
+        ),
+    ]);
+    let sandbox = installed(&stub.url);
+    let (keyring, clock) = (FakeKeyring::new(), TestClock::default());
+    let ran = login_with(
+        &sandbox,
+        Request {
+            user_name: Some("ada"),
+            ..request(Some(TEAM), Some("company"))
+        },
+        &keyring,
+        &clock,
+    );
+    assert_eq!(ran.result, Ok(()), "{}{}", ran.out, ran.err);
+    assert_eq!(keyring.token(stub.url.as_str()), Some(TOKEN.to_owned()));
+    assert!(sandbox.paths.device_file().exists());
+    assert_eq!(after_linked(&ran.out), "");
+}
+
+/// What a Warden from before #804 answers a start with `user_name`: its start body is a strict object.
+fn unknown_user_name() -> String {
+    serde_json::to_string(&DeviceApiError {
+        code: None,
+        error: "body: Unrecognized key: \"user_name\"".try_into().unwrap(),
+    })
+    .unwrap()
+}
+
+#[test]
+fn a_warden_that_refuses_user_name_is_asked_again_without_it_once() {
+    let stub = Stub::start(vec![
+        answer(400, unknown_user_name()),
+        answer(201, started(600, 5)),
+        answer(201, issued(DEVICE_ID, TOKEN)),
+    ]);
+    let sandbox = installed(&stub.url);
+    let (keyring, clock) = (FakeKeyring::new(), TestClock::default());
+    let ran = login_with(
+        &sandbox,
+        Request {
+            user_name: Some("ada"),
+            ..request(Some(TEAM), Some("company"))
+        },
+        &keyring,
+        &clock,
+    );
+    assert_eq!(ran.result, Ok(()), "{}{}", ran.out, ran.err);
+    let asked = stub.asked();
+    assert_eq!(asked.len(), 3);
+    assert_eq!(
+        asked[0].json(),
+        serde_json::json!({ "team": TEAM, "kind": "company", "user_name": "ada" })
+    );
+    assert_eq!(asked[1].line, format!("POST {START_PATH}"));
+    assert_eq!(
+        asked[1].json(),
+        serde_json::json!({ "team": TEAM, "kind": "company" })
+    );
+    assert_eq!(keyring.token(stub.url.as_str()), Some(TOKEN.to_owned()));
+    assert_eq!(after_linked(&ran.out), "");
+}
+
+#[test]
+fn a_second_refusal_of_the_start_is_said_and_not_asked_a_third_time() {
+    let stub = Stub::start(vec![
+        answer(400, unknown_user_name()),
+        answer(400, refusal("bad_request", "team: too long")),
+    ]);
+    let sandbox = installed(&stub.url);
+    let (keyring, clock) = (FakeKeyring::new(), TestClock::default());
+    let ran = login_with(
+        &sandbox,
+        Request {
+            user_name: Some("ada"),
+            ..request(Some(TEAM), Some("company"))
+        },
+        &keyring,
+        &clock,
+    );
+    let failure = ran.result.unwrap_err();
+    assert!(failure.message.contains("team: too long"), "{failure}");
+    assert_eq!(stub.asked().len(), 2);
+    assert_nothing_kept(&sandbox, &keyring, &stub);
+}
+
+#[test]
+fn a_refusal_naming_user_name_with_none_sent_is_not_asked_again() {
+    let (failure, _) = start_refused(answer(400, unknown_user_name()));
+    assert!(failure.message.contains("user_name"), "{failure}");
+}
+
+#[test]
 fn a_personal_device_says_so() {
     let stub = Stub::start(vec![
         answer(201, started(600, 5)),

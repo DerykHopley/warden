@@ -480,7 +480,118 @@ describe("the login link, made when the Device is issued (story 7, #804)", () =>
       await other.end();
     }
   });
+
+  it.each([
+    [
+      "an Admin's clear deletes it",
+      "delete from pseudonym_links where team_id = $1 and user_id = $2",
+      (t: string) => [t, ALICE],
+    ],
+    [
+      "her other login moves it to another pseudonym",
+      "update pseudonym_links set pseudonym = $3 where team_id = $1 and user_id = $2",
+      (t: string) => [t, ALICE, pseudonymIn(t, "alice-other")],
+    ],
+  ])(
+    "links the approver's own pseudonym, never another, when %s while the poll writes (#804 review)",
+    async (_what, change, values) => {
+      const { app, clock } = devicesApp(suite);
+      const t = await team();
+      await typeLink(app, ALICE, t, LAPTOP_USER);
+      const codes = await startedAs(app, t, LAPTOP_USER);
+      expect((await approve(app, ALICE, t, codes.user_code)).status).toBe(204);
+      clock.at += 5_000;
+
+      const answer = await whileUncommitted(t, change, values(t), () =>
+        poll(app, codes.device_code),
+      );
+      expect(answer.status).toBe(201);
+      expect(DeviceTokenIssued.parse(answer.body).link).toBe("verified");
+      expect(await linkRows(t)).toEqual([
+        {
+          user_id: ALICE,
+          pseudonym: pseudonymIn(t, LAPTOP_USER),
+          verified: true,
+          linked_by: ALICE,
+        },
+      ]);
+      expect(await logRows(t)).toEqual([
+        { user_id: ALICE, kind: "login_linked", held_by: null, actor_id: ALICE },
+      ]);
+    },
+  );
+
+  it("waits for an Admin's clear of the holder's link, then links the approver rather than leaving a claim on a name nobody holds (#804 review)", async () => {
+    const { app, clock } = devicesApp(suite);
+    const t = await team();
+    await typeLink(app, BOB, t, LAPTOP_USER);
+    const codes = await startedAs(app, t, LAPTOP_USER);
+    expect((await approve(app, ALICE, t, codes.user_code)).status).toBe(204);
+    clock.at += 5_000;
+
+    const answer = await whileUncommitted(
+      t,
+      "delete from pseudonym_links where team_id = $1 and user_id = $2",
+      [t, BOB],
+      () => poll(app, codes.device_code),
+    );
+    expect(answer.status).toBe(201);
+    expect(DeviceTokenIssued.parse(answer.body).link).toBe("verified");
+    expect(await linkRows(t)).toEqual([
+      { user_id: ALICE, pseudonym: pseudonymIn(t, LAPTOP_USER), verified: true, linked_by: ALICE },
+    ]);
+    expect(await claimRows(t)).toEqual([]);
+    expect(await logRows(t)).toEqual([
+      { user_id: ALICE, kind: "login_linked", held_by: null, actor_id: ALICE },
+    ]);
+  });
 });
+
+/** A login for `t` started with `userName` as its laptop user: its codes. */
+async function startedAs(app: App, t: string, userName: string) {
+  const answer = await device(app, "POST", "/device-codes", {
+    body: { team: t, kind: "company", user_name: userName },
+  });
+  expect(answer.status).toBe(201);
+  return DeviceCodeStarted.parse(answer.body);
+}
+
+/**
+ * Runs `statement` in Team `t` in a transaction of its own, starts `act`, and commits once `act` waits on it (or has
+ * already finished, never having waited): `act`'s answer.
+ */
+async function whileUncommitted<T>(
+  t: string,
+  statement: string,
+  values: unknown[],
+  act: () => Promise<T>,
+): Promise<T> {
+  const other = poolAs("warden_app", inject("testDatabase"));
+  const client = await other.connect();
+  try {
+    await client.query("begin");
+    await client.query("select set_config('warden.team_id', $1, true)", [t]);
+    await client.query(statement, values);
+    let settled = false;
+    const acted = act().finally(() => {
+      settled = true;
+    });
+    const { rows } = await client.query<{ pid: number }>("select pg_backend_pid() as pid");
+    await waitUntil(async () => {
+      if (settled) return true;
+      const blocked = await client.query<{ n: number }>(
+        "select count(*)::int as n from pg_stat_activity where $1 = any(pg_blocking_pids(pid))",
+        [rows[0]!.pid],
+      );
+      return blocked.rows[0]!.n > 0;
+    });
+    await client.query("commit");
+    return await acted;
+  } finally {
+    client.release();
+    await other.end();
+  }
+}
 
 describe("a code that isn't live", () => {
   it("answers 404 no_such_code once its token was issued", async () => {
