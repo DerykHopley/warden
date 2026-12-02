@@ -503,7 +503,7 @@ fn logging_in_again_replaces_the_token_and_rewrites_device_json() {
         keyring.token(stub.url.as_str()),
         Some("wdt_second".to_owned())
     );
-    assert_eq!(keyring.entries.borrow().len(), 1);
+    assert_eq!(keyring.entries.lock().unwrap().len(), 1);
     assert_eq!(
         LinkedDevice::load(&sandbox.paths).unwrap(),
         Some(LinkedDevice {

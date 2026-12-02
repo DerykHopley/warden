@@ -1,5 +1,5 @@
 //! `device.json`: what `login` linked this laptop as (the Device id, its kind and its Team), never the token. `status`
-//! reads only this file, so it needs neither the keyring nor the network.
+//! reads it to know the laptop is linked, then asks Warden for the kind it holds; nothing writes Warden's kind back.
 
 use std::io::{self, Write};
 
