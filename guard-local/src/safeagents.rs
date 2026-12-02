@@ -145,7 +145,7 @@ pub fn find_uv(paths: &Paths, search_path: Option<&OsStr>) -> Option<PathBuf> {
         .find(|file| is_executable(file))
 }
 
-fn is_executable(file: &Path) -> bool {
+pub fn is_executable(file: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
     std::fs::metadata(file)
         .is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
@@ -270,13 +270,33 @@ pub enum Halt {
     Failed(String),
 }
 
+/// The reason when `uv` is missing, as `status`, the supervisor and the install step say it.
+fn uv_not_found() -> String {
+    format!("uv not found: {UV_HINT}")
+}
+
+/// Whether an install at `SAFEAGENTS_PIN` finished and was checked (its complete mark), so SafeAgents can run without
+/// `uv`. Unlike `ensure_installed`, it doesn't also read the installed files' pin: a mismatch there fails at install.
+pub fn complete_at_pin(layout: &Layout) -> bool {
+    complete_pin(layout).as_deref() == Some(SAFEAGENTS_PIN)
+}
+
 /// Installs SafeAgents at `pin` when no complete install of it is there: `Ok(true)` when it ran uv. The install is
 /// marked complete only once uv has finished and the pin is checked, so a report never hashes a half-written one.
-pub fn ensure_installed(uv: &Path, layout: &Layout, pin: &str, stop: &Stop) -> Result<bool, Halt> {
+/// Only an install needs `uv`: with none, a complete install at `pin` is used, and one that's needed isn't started.
+pub fn ensure_installed(
+    uv: Option<&Path>,
+    layout: &Layout,
+    pin: &str,
+    stop: &Stop,
+) -> Result<bool, Halt> {
     if complete_pin(layout).as_deref() == Some(pin) && installed_pin(layout).as_deref() == Some(pin)
     {
         return Ok(false);
     }
+    let Some(uv) = uv else {
+        return Err(Halt::Failed(uv_not_found()));
+    };
     let failed = |what: &str, error: io::Error| Halt::Failed(format!("couldn't {what}: {error}"));
     make_dir(layout).map_err(|error| failed(&format!("make {}", layout.dir.display()), error))?;
     match std::fs::remove_file(layout.installed_mark()) {
@@ -318,12 +338,11 @@ pub fn ensure_installed(uv: &Path, layout: &Layout, pin: &str, stop: &Stop) -> R
 /// The sha256 of the installed SafeAgents' manifest; `None` unless an install at `SAFEAGENTS_PIN` is complete, both
 /// before and after hashing it, so a hash taken while uv writes the files is never sent.
 pub fn installed_hash(layout: &Layout) -> Option<io::Result<String>> {
-    let complete = || complete_pin(layout).as_deref() == Some(SAFEAGENTS_PIN);
-    if !complete() {
+    if !complete_at_pin(layout) {
         return None;
     }
     let hash = manifest_hash(&layout.site_packages()?);
-    complete().then_some(hash)
+    complete_at_pin(layout).then_some(hash)
 }
 
 /// The manifest Warden's hash is taken of (research row 10): a `<path>  <sha256>` line for every file of the
@@ -436,7 +455,7 @@ pub fn status_line(paths: &Paths, config: Option<&Config>, service_running: bool
     let installed = complete_pin(&layout).is_some();
     match health {
         Some(Health::Running) => format!("running on {} (flag)", listen_address()),
-        _ if !has_uv && !installed => format!("uv not found: {UV_HINT}"),
+        _ if !has_uv && !installed => uv_not_found(),
         _ if !service_running => "not running: the service isn't running".to_owned(),
         Some(Health::NotRunning { reason }) => format!("not running: {reason}"),
         Some(Health::Starting) | None => "starting".to_owned(),
@@ -539,22 +558,23 @@ pub struct Supervisor {
 }
 
 impl Supervisor {
-    /// Starts the supervisor: with no usable `uv` it says so in the log and in the health file, and starts nothing.
+    /// Starts the supervisor. With no `uv` it runs SafeAgents from a complete install at the pin; with no `uv` and none there, it says
+    /// so in the log and in the health file, and starts nothing.
     pub fn start(paths: &Paths, uv: Option<PathBuf>, upstream: String) -> io::Result<Supervisor> {
         let layout = Layout::new(paths);
         let (sender, stop) = Stop::channel();
-        let Some(uv) = uv else {
-            eprintln!("guard-local: SafeAgents won't run: uv not found: {UV_HINT}");
-            let reason = format!("uv not found: {UV_HINT}");
+        if uv.is_none() && !complete_at_pin(&layout) {
+            let reason = uv_not_found();
+            eprintln!("guard-local: SafeAgents won't run: {reason}");
             log_health(&layout, &Health::NotRunning { reason });
             return Ok(Supervisor {
                 stop: sender,
                 thread: None,
             });
-        };
+        }
         let thread = std::thread::Builder::new()
             .name("safeagents".to_owned())
-            .spawn(move || supervise(&layout, &uv, &upstream, &stop))?;
+            .spawn(move || supervise(&layout, uv.as_deref(), &upstream, &stop))?;
         Ok(Supervisor {
             stop: sender,
             thread: Some(thread),
@@ -581,8 +601,8 @@ fn log_health(layout: &Layout, health: &Health) {
 }
 
 /// Installs SafeAgents if needed, runs it, and starts it again when it exits, each retry after the backoff, until
-/// `run` stops; then SafeAgents (or uv) is stopped too.
-fn supervise(layout: &Layout, uv: &Path, upstream: &str, stop: &Stop) {
+/// `run` stops; then SafeAgents (or uv) is stopped too. With no `uv`, an install found gone fails like any other.
+fn supervise(layout: &Layout, uv: Option<&Path>, upstream: &str, stop: &Stop) {
     let mut backoff = Backoff::new();
     loop {
         log_health(layout, &Health::Starting);
@@ -823,7 +843,7 @@ mod tests {
 
         assert_eq!(installed_pin(&layout), None);
         assert_eq!(
-            ensure_installed(&uv, &layout, SAFEAGENTS_PIN, &stop),
+            ensure_installed(Some(&uv), &layout, SAFEAGENTS_PIN, &stop),
             Ok(true)
         );
         let calls = uv_calls(dir.path());
@@ -844,16 +864,52 @@ mod tests {
         assert_eq!(complete_pin(&layout).as_deref(), Some(SAFEAGENTS_PIN));
 
         assert_eq!(
-            ensure_installed(&uv, &layout, SAFEAGENTS_PIN, &stop),
+            ensure_installed(Some(&uv), &layout, SAFEAGENTS_PIN, &stop),
             Ok(false)
         );
         assert_eq!(uv_calls(dir.path()).len(), 1);
 
-        assert_eq!(ensure_installed(&uv, &layout, OTHER_PIN, &stop), Ok(true));
+        assert_eq!(
+            ensure_installed(Some(&uv), &layout, OTHER_PIN, &stop),
+            Ok(true)
+        );
         let calls = uv_calls(dir.path());
         assert_eq!(calls.len(), 2, "{calls:?}");
         assert!(calls[1].ends_with(&format!("@{OTHER_PIN}")), "{calls:?}");
         assert_eq!(installed_pin(&layout).as_deref(), Some(OTHER_PIN));
+    }
+
+    #[test]
+    fn with_no_uv_an_install_needed_starts_nothing_and_says_uv_not_found() {
+        // Nothing complete, or a complete install of another pin: each needs uv, and there's none to run.
+        for mark in [None, Some(OTHER_PIN)] {
+            let dir = tempfile::tempdir().unwrap();
+            let layout = Layout::new(&paths(dir.path()));
+            if let Some(pin) = mark {
+                mark_installed(&layout, pin).unwrap();
+            }
+            let (_keep, stop) = Stop::channel();
+            let Err(Halt::Failed(why)) = ensure_installed(None, &layout, SAFEAGENTS_PIN, &stop)
+            else {
+                panic!("expected a failure");
+            };
+            assert!(why.contains(&format!("uv not found: {UV_HINT}")), "{why}");
+            // No install began: the mark is as it was, and no constraints were written for uv.
+            assert_eq!(complete_pin(&layout).as_deref(), mark);
+            assert!(!layout.constraints().exists());
+        }
+    }
+
+    #[test]
+    fn with_no_uv_a_complete_install_at_the_pin_needs_nothing_installed() {
+        let dir = tempfile::tempdir().unwrap();
+        let layout = Layout::new(&paths(dir.path()));
+        let (_keep, stop) = Stop::channel();
+        ensure_installed(Some(&fake_uv(dir.path())), &layout, SAFEAGENTS_PIN, &stop).unwrap();
+        assert_eq!(
+            ensure_installed(None, &layout, SAFEAGENTS_PIN, &stop),
+            Ok(false)
+        );
     }
 
     #[test]
@@ -863,7 +919,8 @@ mod tests {
         executable(&uv, "#!/bin/sh\necho 'no network' >&2\nexit 2\n");
         let layout = Layout::new(&paths(dir.path()));
         let (_keep, stop) = Stop::channel();
-        let Err(Halt::Failed(why)) = ensure_installed(&uv, &layout, SAFEAGENTS_PIN, &stop) else {
+        let Err(Halt::Failed(why)) = ensure_installed(Some(&uv), &layout, SAFEAGENTS_PIN, &stop)
+        else {
             panic!("expected a failure");
         };
         assert!(why.contains("uv tool install"), "{why}");
@@ -875,7 +932,8 @@ mod tests {
         let uv = dir.path().join("gone/uv");
         let layout = Layout::new(&paths(dir.path()));
         let (_keep, stop) = Stop::channel();
-        let Err(Halt::Failed(why)) = ensure_installed(&uv, &layout, SAFEAGENTS_PIN, &stop) else {
+        let Err(Halt::Failed(why)) = ensure_installed(Some(&uv), &layout, SAFEAGENTS_PIN, &stop)
+        else {
             panic!("expected a failure");
         };
         assert!(why.contains(&uv.display().to_string()), "{why}");
@@ -888,7 +946,8 @@ mod tests {
         executable(&uv, "#!/bin/sh\nexit 0\n");
         let layout = Layout::new(&paths(dir.path()));
         let (_keep, stop) = Stop::channel();
-        let Err(Halt::Failed(why)) = ensure_installed(&uv, &layout, SAFEAGENTS_PIN, &stop) else {
+        let Err(Halt::Failed(why)) = ensure_installed(Some(&uv), &layout, SAFEAGENTS_PIN, &stop)
+        else {
             panic!("expected a failure");
         };
         assert!(why.contains(SAFEAGENTS_PIN), "{why}");
@@ -904,7 +963,7 @@ mod tests {
         sender.send(()).unwrap();
         let started = Instant::now();
         assert_eq!(
-            ensure_installed(&uv, &layout, SAFEAGENTS_PIN, &stop),
+            ensure_installed(Some(&uv), &layout, SAFEAGENTS_PIN, &stop),
             Err(Halt::Stopped)
         );
         assert!(started.elapsed() < Duration::from_secs(5));
@@ -1087,7 +1146,7 @@ mod tests {
             ),
         );
         let (_keep, stop) = Stop::channel();
-        assert!(ensure_installed(&uv, &layout, OTHER_PIN, &stop).is_err());
+        assert!(ensure_installed(Some(&uv), &layout, OTHER_PIN, &stop).is_err());
         assert!(
             !dir.path().join("seen").exists(),
             "uv ran with the mark there"
@@ -1130,7 +1189,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let layout = Layout::new(&paths(dir.path()));
         let (_keep, stop) = Stop::channel();
-        ensure_installed(&fake_uv(dir.path()), &layout, SAFEAGENTS_PIN, &stop).unwrap();
+        ensure_installed(Some(&fake_uv(dir.path())), &layout, SAFEAGENTS_PIN, &stop).unwrap();
         assert_eq!(mode(&layout.dir), 0o700);
 
         // One made before, open to others, is closed by the first health the supervisor writes.
