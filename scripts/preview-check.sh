@@ -3,8 +3,9 @@
 # repository variables the deploy reads set, and are the values whose form the deploy checks in that form?
 #
 # Usage: scripts/preview-check.sh <branch>     (preview/<name>, as GitHub's github.ref_name gives it)
-# Env:   GITHUB_OUTPUT (GitHub Actions sets it), the six repository variables below, and Guard Local's optional
-#        release pair, WARDEN_GUARD_LOCAL_RELEASE_REPO and WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID.
+# Env:   GITHUB_OUTPUT (GitHub Actions sets it), the six repository variables below, Guard Local's optional
+#        release pair, WARDEN_GUARD_LOCAL_RELEASE_REPO and WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID, and the optional
+#        WARDEN_TEAM_CREATORS.
 #
 # - A name that isn't 1 to 20 lowercase letters, digits and hyphens, starting with a letter and not ending in a
 #   hyphen: an error naming the rule, exit 1. scripts/cloud-run-deploy.sh holds the name to the same rule.
@@ -16,8 +17,9 @@
 # - With all six set, the deploy's own form checks, from scripts/lib/cloud-run.sh, before the build rather than after
 #   it (#774): a publishable key holding no Clerk Frontend API host (publishable_key_problem) is an error naming the
 #   variable and its rule, never the key; Guard Local's pair set one alone, or either in another form, is an error
-#   naming what to fix (guard_local_release_problem). Each problem gets its error, then exit 1. The deploy still
-#   checks both itself.
+#   naming what to fix (guard_local_release_problem); a Team creators list set in another form than Clerk user ids,
+#   comma-separated, is an error naming the variable and its rule, never the list (team_creators_problem, #732). Each
+#   problem gets its error, then exit 1. The deploy still checks each itself.
 # Every check on a value runs in the C locale, through ascii_match, so it holds ASCII only, as the server's do.
 # Writes name=<name> and configured=true|false to GITHUB_OUTPUT, only when it exits 0.
 set -euo pipefail
@@ -25,7 +27,8 @@ set -euo pipefail
 readonly VARIABLES=(GCP_PROJECT_ID GCP_PREVIEW_DEPLOY_SA GCP_WIF_PROVIDER CLOUD_SQL_CONNECTION VITE_CLERK_PUBLISHABLE_KEY
   WARDEN_GITHUB_APP_CLIENT_ID)
 # The preview name's rule, PREVIEW_NAME_PATTERN, and ascii_match, which checks it in the C locale whatever the
-# caller's, so it holds ASCII only, as Cloud Run's tags do (#744); and the deploy's key and Guard Local checks (#774).
+# caller's, so it holds ASCII only, as Cloud Run's tags do (#744); and the deploy's key, Guard Local and Team creators
+# checks (#774, #732).
 # shellcheck source-path=SCRIPTDIR source=lib/cloud-run.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/cloud-run.sh"
 
@@ -55,7 +58,7 @@ elif [[ ${#missing[@]} -gt 0 ]]; then
 else
   # The deploy's own form checks, with its messages: a bad value would otherwise fail only after the build.
   bad=false
-  for check in publishable_key_problem guard_local_release_problem; do
+  for check in publishable_key_problem guard_local_release_problem team_creators_problem; do
     problem=$("$check")
     if [[ -n $problem ]]; then
       echo "::error::The preview can't deploy: $problem"

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The preview workflow's first step (scripts/preview-check.sh): the branch's name, then the six repository
-# variables, then the publishable key's form and Guard Local's release pair, before anything is built. Stops at the
-# first failed assertion, exiting 1.
+# variables, then the publishable key's form, Guard Local's release pair and the Team creators' form, before anything
+# is built. Stops at the first failed assertion, exiting 1.
 # Run from anywhere: scripts/test/preview-check.test.sh
 set -euo pipefail
 
@@ -173,6 +173,22 @@ run_check preview/demo WARDEN_GUARD_LOCAL_RELEASE_REPO= WARDEN_GUARD_LOCAL_RELEA
 assert_equal "both Guard Local values empty: exit 0" 0 "$code"
 assert_equal "both Guard Local values empty: deploys demo" "name=demo
 configured=true" "$outputs"
+
+# --- Who may create a new Team (#732): optional, in the form the server reads, never printed ---
+creators_rule="WARDEN_TEAM_CREATORS must be Clerk user ids"
+for value in user_a, user_a,,user_b owner@example.com org_2abc "   "; do
+  bad_release "the Team creators '$value'" "$creators_rule" WARDEN_TEAM_CREATORS="$value"
+  if [[ -n ${value// /} ]]; then
+    [[ $out != *"$value"* ]] || fail "the Team creators '$value': the output holds the list"
+    pass "the Team creators '$value': the output doesn't hold the list"
+  fi
+done
+for value in "" "user_2abc, user_e2e_ada" $'user_2abc\t,user_e2e_ada'; do
+  run_check preview/demo WARDEN_TEAM_CREATORS="$value"
+  assert_equal "the Team creators '$value': exit 0" 0 "$code"
+  assert_equal "the Team creators '$value': deploys demo" "name=demo
+configured=true" "$outputs"
+done
 
 # Both problems at once: each gets its error before the exit, so one push shows both.
 run_check preview/demo VITE_CLERK_PUBLISHABLE_KEY=pk_test_x WARDEN_GUARD_LOCAL_RELEASE_REPO=warden-owner/warden

@@ -2,8 +2,8 @@
 # What the Cloud Run deploy and rollback scripts share: the region, the daily Job and the Scan Job and how each is
 # configured, the pinned secret versions, the service's URLs and serving revision, and the health check; and, with
 # scripts/preview-check.sh too, the preview name's rule, the C-locale match, the publishable key's rule
-# (publishable_key_ok) and Guard Local's release pair's checks (guard_local_release_problem), so a preview refuses
-# before its build what the deploy would refuse after it (#774). Sourced, never run; the script sets
+# (publishable_key_ok), Guard Local's release pair's checks (guard_local_release_problem) and the Team creators' form
+# (team_creators_problem), so a preview refuses before its build what the deploy would refuse after it (#774). Sourced, never run; the script sets
 # PROGRAM (its name, for messages) and USAGE first, GCP_PROJECT_ID and
 # CLOUD_SQL_CONNECTION before calling anything that reaches gcloud, and WARDEN_GITHUB_APP_CLIENT_ID (and, once the
 # Judge's three secrets exist, WARDEN_JUDGE_KEYS) before update_scan_job.
@@ -127,6 +127,22 @@ guard_local_release_problem() {
   # 9007199254740991 is the largest safe integer, 16 digits; bash's arithmetic holds 18 digits.
   elif [[ -n $id ]] && { ! ascii_match "$id" "$INSTALLATION_PATTERN" || ((id > 9007199254740991)); }; then
     echo "WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID must be $INSTALLATION_RULE"
+  fi
+}
+
+# Who may create a new Team (#723), as loadConfig reads WARDEN_TEAM_CREATORS (#732): its CLERK_USER_ID, comma-separated,
+# with spaces or tabs around each. An empty entry (a leading, trailing or doubled comma) is refused, as there.
+readonly TEAM_CREATOR_ID='[[:blank:]]*user_[A-Za-z0-9_]+[[:blank:]]*'
+readonly TEAM_CREATORS_PATTERN="^$TEAM_CREATOR_ID(,$TEAM_CREATOR_ID)*\$"
+readonly TEAM_CREATORS_RULE="Clerk user ids (user_ then letters, digits and _), comma-separated, with no empty entry"
+
+# Prints the problem with WARDEN_TEAM_CREATORS, or nothing when it's unset or empty (nobody may create a new Team) or
+# in the form loadConfig reads (TEAM_CREATORS_RULE): a list the server refuses would stop the revision at its start,
+# after the database was migrated. The list itself is never printed.
+team_creators_problem() {
+  local creators=${WARDEN_TEAM_CREATORS:-}
+  if [[ -n $creators ]] && ! ascii_match "$creators" "$TEAM_CREATORS_PATTERN"; then
+    echo "WARDEN_TEAM_CREATORS must be $TEAM_CREATORS_RULE"
   fi
 }
 
