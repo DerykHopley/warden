@@ -116,9 +116,12 @@ export type Device = {
 /** A Device as its report is counted and scanned: its Team and its id. */
 export type ReportingDevice = Pick<Device, "team" | "id">;
 
-/** What a Device's report is checked against: its person's allowed orgs, or why it can't be checked. */
+/**
+ * What a Device's report is checked against: its person's allowed orgs and the Device's kind as the checking
+ * transaction reads it, or why it can't be checked.
+ */
 export type ReportAllowance =
-  | { kind: "allowed"; orgs: string[] }
+  | { kind: "allowed"; orgs: string[]; deviceKind: DeviceKind }
   /** The Device is gone: its person left the Team, and their Devices went with them. */
   | { kind: "no_device" }
   /** The Device's person has no Laptop profile in the Team. */
@@ -196,7 +199,9 @@ export interface Devices {
  * report is checked against (#823), read in the transaction that reconciles the report's Scan. The person's Role row,
  * the Device and their assignment are each locked (`for key share`) until `tx` ends, the Role row first, in the leave
  * step's order, so a leave or a take-away under way is waited for, and one that starts later waits for the Scan: a
- * Finding is never opened on a Device that's gone, or for a person with no profile.
+ * Finding is never opened on a Device that's gone, or for a person with no profile. The Device's kind is read here
+ * too, not taken from the token check: an Admin's kind change can commit while a report waits for the Team's Findings
+ * lock, and its Scan must take the kind it has then (#870).
  */
 export async function reportAllowance(
   tx: Transaction<Database>,
@@ -206,14 +211,16 @@ export async function reportAllowance(
   const row = await tx
     .$extendTables<DeviceTables>()
     .selectFrom("devices")
-    .select("id")
+    .select("kind")
     .where("id", "=", device.id)
     .where("user_id", "=", device.userId)
     .forKeyShare()
     .executeTakeFirst();
   if (row === undefined) return { kind: "no_device" };
   const orgs = await allowedOrgsOf(tx, device.userId);
-  return orgs === undefined ? { kind: "no_profile" } : { kind: "allowed", orgs };
+  return orgs === undefined
+    ? { kind: "no_profile" }
+    : { kind: "allowed", orgs, deviceKind: row.kind };
 }
 
 /**
@@ -242,6 +249,7 @@ export async function markSeen(
  * transaction, beside `markSeen`, once `reportAllowance` allows it, so a refused or rolled-back report changes
  * nothing. Like `last_seen_at`, it never moves back: a report received before the stored one (it waited for the
  * Team's Findings lock while a later one committed) leaves both as they are. One received at the same time replaces it.
+ * Each login org is stored lower case, as a profile keeps its allowed orgs and the Scan compares them.
  */
 export async function markReported(
   tx: Transaction<Database>,
@@ -249,10 +257,17 @@ export async function markReported(
   report: DeviceReportBody,
   at: Date,
 ): Promise<void> {
+  const stored: DeviceReportBody = {
+    ...report,
+    agents: report.agents.map((agent) => ({
+      ...agent,
+      login_org: agent.login_org?.toLowerCase() ?? null,
+    })),
+  };
   await tx
     .$extendTables<DeviceTables>()
     .updateTable("devices")
-    .set({ latest_report: JSON.stringify(report), latest_report_at: at })
+    .set({ latest_report: JSON.stringify(stored), latest_report_at: at })
     .where("id", "=", device.id)
     .where("user_id", "=", device.userId)
     .where((eb) => eb.or([eb("latest_report_at", "is", null), eb("latest_report_at", "<=", at)]))

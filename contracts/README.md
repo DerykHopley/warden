@@ -215,10 +215,15 @@ beside the dashboard API, which stays unversioned. No route takes a Clerk sessio
 - **The Device token:** every route requires it as an HTTP bearer token, except device-code login's start
   (`POST /device-codes`) and poll (`POST /device-codes/token`), which take none: they're how a laptop gets its token.
   Such a route carries `noToken: true`, and the document writes it as `security: []` on that operation, overriding the
-  document's top-level bearer requirement.
+  document's top-level bearer requirement. Every route behind the token (`GET /device`, `GET /device/profile`,
+  `POST /device/heartbeat`, `POST /device/reports`) answers 403 `no_laptop_profile` while the Device's person holds no
+  Laptop profile in the Team, and writes nothing. The Device and its token are kept: once an Admin gives the person a
+  profile again, the same token works again.
 - **Device-code login:** Guard Local starts a login for its Team and kind, and shows its person the `user_code`. The
   person approves it in Warden while signed in (`POST /api/me/device-codes/approve`, a dashboard route outside this
   document, with `DeviceCodeApproveBody`). The poll answers 202 until then, and 201 with the Device token once, after.
+  When the approver's Laptop profile was taken away after their approval, the poll answers 403 `no_laptop_profile`
+  instead, makes no Device, and deletes the login: the next poll with that code answers 404 `no_such_code`.
 - **The report:** `POST /device/reports` takes the Device token and a `DeviceReportBody`: each agent and its login's
   org UUID (`null` when signed out), Guard Local's version and SHA-256, and SafeAgents' and the plugin's SHA-256
   (`null` when not installed). It names no Team, Device or person: those come from the token. It answers 204, and the
@@ -227,7 +232,8 @@ beside the dashboard API, which stays unversioned. No route takes a Clerk sessio
   and sets the Device's "last seen" time; it's never a Scan. An accepted report sets it too.
 - **The Device:** `GET /device` answers `DeviceBody`: the Device's id, its kind, and `last_seen_at`, the time of its
   last heartbeat or accepted report as a UTC `toISOString()` string, or `null` before the first. Reading it doesn't
-  count as seen.
+  count as seen. Its kind is the one Warden holds now: an Admin may change it (below), and the next report is filtered
+  as that kind.
 - **The profile:** `GET /device/profile` answers `DeviceProfileBody`: `allowed_orgs`, the org UUIDs (lower case) the
   Laptop profile of the Device's person allows, read in the token's Team. 403 `no_laptop_profile` when they hold none.
   A Personal device reports only the agents signed in to one of them. Reading it doesn't count as seen.
@@ -267,3 +273,19 @@ Guard Local cargo test fails when the committed `device_api` module differs from
   agent once itself; the server answers 400 when it doesn't.
 - **A breaking change needs `/v2`,** never an edit to `/v1`: removing or renaming a field, a new required request
   field, or a changed type.
+
+## The Team's Devices
+
+Dashboard API routes (signed in, the Team always the session's), outside the Device API document, with their bodies
+in `src/team-devices.ts`. Fields are camelCase, like the rest of the dashboard API.
+
+- **The list:** `GET /api/team/devices`, a Lead or an Admin, answers `TeamDevicesBody`: `{ devices: TeamDevice[] }`,
+  the Team's Devices ordered by person, then oldest first, then id. A `TeamDevice` is its `id`, its person's `userId`,
+  its `kind`, `createdAt`, `lastSeenAt` (or `null` before the first heartbeat or accepted report), and `latestReport`:
+  `{ receivedAt, report }`, where `report` is its latest accepted `DeviceReportBody` (snake_case inside, the Device
+  API's own schema, each login org lower case), or `null` before the first. Never a token or its hash. A Member gets
+  403.
+- **The kind:** `PUT /api/team/devices/:id/kind`, an Admin only, takes `DeviceKindChangeBody` (strict
+  `{ kind: "company" | "personal" }`) and answers 204; setting the kind it already has is 204 too. 404
+  `{ error: "No such Device" }` for an id that isn't a UUID, isn't a Device, or is another Team's; 400 for a body
+  `DeviceKindChangeBody` refuses; 403 for a Lead or a Member. Nothing is written on any refusal.

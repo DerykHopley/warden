@@ -320,8 +320,10 @@ export function deviceRoutes({
           await markSeen(tx, device, new Date(receivedAt));
           await markReported(tx, device, report, new Date(receivedAt));
           // The Standing acceptances in force for this Device at the report's receipt (#837): a Finding the Scan opens,
-          // or sees again after it was Fixed, under one of their Rules is Accepted.
-          for (const cover of await standingCoversFor(tx, device, new Date(receivedAt))) {
+          // or sees again after it was Fixed, under one of their Rules is Accepted. Its kind is the one this
+          // transaction read, never the token check's, which an Admin's kind change may have passed since (#870).
+          const covered = { ...device, kind: allowance.deviceKind };
+          for (const cover of await standingCoversFor(tx, covered, new Date(receivedAt))) {
             scan.standing(cover);
           }
           const observations = deviceReportObservations(

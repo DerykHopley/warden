@@ -185,6 +185,14 @@ describe("the latest report", () => {
     });
   });
 
+  it("keeps each login org lower case, as profiles keep their allowed orgs", async () => {
+    const { app, clock } = appWith();
+    const t = await team();
+    const { device_token } = await linked(suite, app, clock, t);
+    expect((await report(app, device_token, reportOf(ORG_A.toUpperCase()))).status).toBe(204);
+    expect((await listed(app, t))[0]?.latestReport?.report).toEqual(reportOf(ORG_A));
+  });
+
   it("an older report never replaces a newer one", async () => {
     // The first report is held just before its Scan, as one waiting for the Team's Findings lock is, while a second,
     // received a minute later, commits.
