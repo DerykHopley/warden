@@ -116,10 +116,11 @@ describe("discordServers", () => {
     );
   });
 
-  it.each([401, 403])("answers token_refused for Discord's %i (story 6)", async (status) => {
-    const { fetch } = await stubDiscord((_request, res) =>
-      send(res, status, { message: "401: Unauthorized", code: 0 }),
-    );
+  it.each([
+    [401, { message: "401: Unauthorized", code: 0 }],
+    [403, { message: "Missing Access", code: 50001 }],
+  ])("answers token_refused for Discord's %i (story 6)", async (status, body) => {
+    const { fetch } = await stubDiscord((_request, res) => send(res, status, body));
     await expect(discordServers({ fetch }).includes(TOKEN, SERVER_ID)).resolves.toBe(
       "token_refused",
     );
@@ -162,6 +163,7 @@ describe("discordServers", () => {
     ["a body that isn't JSON", "<html>"],
     ["an id that isn't a string", [{ id: 1180, name: "Turing College" }]],
     ["a server with no id", [{ name: "Turing College" }]],
+    ["an id that isn't a snowflake", [{ id: "turing-college", name: "Turing College" }]],
   ])("throws DiscordUnavailable for %s (story 6)", async (_case, body) => {
     const { fetch } = await stubDiscord((_request, res) => {
       if (typeof body === "string") {
@@ -181,6 +183,17 @@ describe("discordServers", () => {
       // Its second page ends on the id it was asked after: paging on would loop.
       send(res, 200, after === null ? first : [...servers(200, 199), { id: after, name: "Again" }]);
     });
+    const error = await unavailable(discordServers({ fetch }).includes(TOKEN, SERVER_ID));
+    expect(error).toMatchObject({ step: "Discord's server list, page 2", status: 200 });
+    expect(requests).toHaveLength(2);
+  });
+
+  it("throws DiscordUnavailable for a page that ends below its after, and asks for no further page", async () => {
+    const first = servers(0, 200);
+    const { fetch, requests } = await stubDiscord(({ url }, res) =>
+      // Its second page ends one id below the first page's last: paging on would never end.
+      send(res, 200, url.searchParams.has("after") ? servers(-1, 200) : first),
+    );
     const error = await unavailable(discordServers({ fetch }).includes(TOKEN, SERVER_ID));
     expect(error).toMatchObject({ step: "Discord's server list, page 2", status: 200 });
     expect(requests).toHaveLength(2);
@@ -207,5 +220,9 @@ describe("discordServers", () => {
     expect(error).toBeInstanceOf(DiscordUnavailable);
     expect(inspect(error, { showHidden: true, depth: Infinity })).not.toContain(TOKEN);
     expect(requests).toHaveLength(0);
+    // Nothing was sent, so no connection was lost: a failure with no code says only that.
+    expect((error as DiscordUnavailable).message).toBe(
+      "Discord's server list, page 1 failed (no code)",
+    );
   });
 });

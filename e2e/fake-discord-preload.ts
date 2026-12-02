@@ -1,6 +1,6 @@
 // Loaded with `--import` into the e2e server (the global setup's NODE_OPTIONS): installs the Discord fake
 // (`fake-discord.ts`) in place of `globalThis.fetch`, logging to `E2E_FAKE_DISCORD_LOG` where it's set and answering
-// 503 while the file `E2E_FAKE_DISCORD_DOWN` names exists. The one module that installs it, so importing the fake
+// 503 to each token written to the file `E2E_FAKE_DISCORD_DOWN` names. The one module that installs it, so importing the fake
 // anywhere else changes no process's fetch.
 import { createFakeDiscord, fakeFetch } from "./fake-discord.ts";
 

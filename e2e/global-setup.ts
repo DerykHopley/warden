@@ -20,7 +20,7 @@
 // `E2E_FAKE_CLERK_LOG` as the GitHub fake does, answers each Team's membership list from its people here
 // (`E2E_FAKE_CLERK_PEOPLE`), and leaves out whoever a test writes to `E2E_FAKE_CLERK_LEFT` (story 4); the server
 // reaches Discord only through its fake (`fake-discord.ts`, installed by `fake-discord-preload.ts`), which logs to
-// `E2E_FAKE_DISCORD_LOG` likewise and answers 503 while the file `E2E_FAKE_DISCORD_DOWN` names exists (spec #845);
+// `E2E_FAKE_DISCORD_LOG` likewise and answers 503 to each token a test writes to `E2E_FAKE_DISCORD_DOWN` (spec #845);
 // Acme and Bluebird are then filled by the demo seed (`server/src/seed.ts`) without its demo Product
 // (`--no-product`), so the Findings their tests count stay the demo ones. Returns the teardown: the server stopped,
 // the database dropped, the build and the fakes' logs removed.
@@ -400,13 +400,14 @@ export default async function globalSetup() {
     // membership list (story 4).
     const clerkLeft = join(fakeClerk, "left.txt");
     writeFileSync(clerkLeft, "");
-    // The Discord fake's log, likewise (`fake-discord.ts`), and the file whose presence makes it answer 503: none at
-    // first, so Discord is up until a test writes it.
+    // The Discord fake's log, likewise (`fake-discord.ts`), and whose Discord is down, one token a line: a test appends
+    // its own person's token, so Discord stays up for every other test, and the fake reads it on each call.
     const fakeDiscord = mkdtempSync(join(tmpdir(), "warden-e2e-discord-"));
     cleanup.push(() => rmSync(fakeDiscord, { recursive: true, force: true }));
     const discordLog = join(fakeDiscord, "calls.jsonl");
     writeFileSync(discordLog, "");
-    const discordDown = join(fakeDiscord, "down");
+    const discordDown = join(fakeDiscord, "down.txt");
+    writeFileSync(discordDown, "");
     // Each Team the setup opens, and so each Organization the Clerk fake lists people for: `open` refuses any other.
     const teams: Team[] = [ACME, BLUEBIRD, CEDAR, DAHLIA, ELM, FIR, GINKGO, HAZEL, IVY, JUNIPER];
     const clerkPeople = Object.fromEntries(

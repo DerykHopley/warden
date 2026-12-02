@@ -33,8 +33,8 @@ export interface DiscordServers {
 
 /**
  * Discord didn't answer whether a person is in a server: a timeout, a lost connection, a status other than 2xx, 401
- * and 403 (429 and 5xx among them), a body that isn't a list of servers with string ids, a page ending on the id it
- * was asked after, or a list past MAX_PAGES. It names its step and status (undefined when none came), and `code` the
+ * and 403 (429 and 5xx among them), a body that isn't a list of servers with snowflake string ids, a full page ending
+ * at or before the id it was asked after, or a list past MAX_PAGES. It names its step and status (undefined when none came), and `code` the
  * failed call's (`timeout`, `ECONNRESET`, ...), never the token. It carries no cause: fetch's own error can quote a
  * header it refused, the token's among them.
  */
@@ -51,14 +51,17 @@ export class DiscordUnavailable extends Error {
   }
 }
 
-/** A page's server ids, or undefined when the body isn't a list of servers with string ids. */
+/** A Discord id: a snowflake, digits only, so pages can be compared by it. */
+const SNOWFLAKE = /^\d+$/;
+
+/** A page's server ids, or undefined when the body isn't a list of servers with snowflake string ids. */
 function serverIds(body: unknown): string[] | undefined {
   if (!Array.isArray(body)) return undefined;
   const ids: string[] = [];
   for (const server of body) {
     const id: unknown =
       typeof server === "object" && server !== null ? (server as { id?: unknown }).id : undefined;
-    if (typeof id !== "string") return undefined;
+    if (typeof id !== "string" || !SNOWFLAKE.test(id)) return undefined;
     ids.push(id);
   }
   return ids;
@@ -93,7 +96,7 @@ export function discordServers({
           const why =
             code === "timeout"
               ? `timed out after ${timeoutMs} ms`
-              : `failed (${code ?? "connection lost"})`;
+              : `failed (${code ?? "no code"})`;
           throw new DiscordUnavailable(step, error.status, why, code);
         }
         if (answer.status === 401 || answer.status === 403) return "token_refused";
@@ -109,9 +112,14 @@ export function discordServers({
         }
         if (ids.includes(serverId)) return "in_server";
         if (ids.length < PAGE_SIZE) return "not_in_server";
-        const last = ids.at(-1);
-        if (last === after) {
-          throw new DiscordUnavailable(step, answer.status, "ended on the id it was asked after");
+        const last = ids.at(-1)!;
+        // A full page ends past the id it was asked after; one that doesn't would page on for ever.
+        if (after !== undefined && BigInt(last) <= BigInt(after)) {
+          throw new DiscordUnavailable(
+            step,
+            answer.status,
+            "ended at or before the id it was asked after",
+          );
         }
         after = last;
       }

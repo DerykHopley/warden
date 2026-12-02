@@ -6,16 +6,20 @@
 // It answers the one call the server's Discord adapter (`discordServers`) makes, `GET /api/v10/users/@me/guilds`, by
 // the Bearer token: each staged person's servers (`DISCORD_PEOPLE`), paged as Discord pages them (`limit`, at most 200,
 // and the servers with ids above `after`); 403 for a token without the `guilds` scope; 401 for any other token, or
-// none. While the file `down` names exists (`E2E_FAKE_DISCORD_DOWN` in the server), every call answers 503. Any other
-// path answers 404. Each call is appended to the file `log` names (`E2E_FAKE_DISCORD_LOG`), when set, as one JSON line
+// none. A token written to the file `down` names (`E2E_FAKE_DISCORD_DOWN` in the server, one token a line) finds
+// Discord down: each of its calls answers 503, so a test takes Discord down for its own person only, and tests in
+// other workers see it up. Any other path answers 404. Each call is appended to the file `log` names (`E2E_FAKE_DISCORD_LOG`), when set, as one JSON line
 // of its method, path (with its query) and JSON body, as the GitHub fake logs, never its headers, so never its
 // Authorization. Only `node:` modules are imported: Node loads this file as it is, types stripped.
-import { appendFileSync, existsSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
 
 /** One call the fake answered, as it logs it. `body` is the request's JSON body, or null when it had none. */
 export type Logged = { method: string; path: string; body: unknown };
 
-/** The Discord server a Team creator must be in: the Turing College server, as `WARDEN_DISCORD_SERVER_ID` names it. */
+/**
+ * The Discord server a Team creator must be in, standing in for the Turing College server: slice 1's server id
+ * setting must be given this id in the e2e server.
+ */
 export const DISCORD_SERVER = { id: "1180000000000000001", name: "Turing College (e2e)" };
 
 /**
@@ -72,9 +76,20 @@ const SERVERS = new Map<string, { id: string; name: string }[]>([
 
 const json = (status: number, body: unknown) => Response.json(body, { status });
 
+/** The tokens written to the file `down` names, one a line: none when there's no such file. */
+function downTokens(down: string | undefined): Set<string> {
+  if (!down || !existsSync(down)) return new Set();
+  return new Set(
+    readFileSync(down, "utf8")
+      .split("\n")
+      .map((line) => line.trim())
+      .filter((line) => line !== ""),
+  );
+}
+
 /**
  * A fake of Discord's API, as a handler from a request to its answer. Each request is logged to the file `log` names
- * before it's answered; while the file `down` names exists, it answers 503.
+ * before it's answered; a token written to the file `down` names gets 503, read afresh on each call.
  */
 export function createFakeDiscord({
   log,
@@ -92,11 +107,13 @@ export function createFakeDiscord({
     const logged: Logged = { method: request.method, path: url.pathname + url.search, body };
     if (log) appendFileSync(log, `${JSON.stringify(logged)}\n`);
 
-    if (down && existsSync(down)) return json(503, { message: "Service Unavailable", code: 0 });
+    const token = /^Bearer (.+)$/.exec(request.headers.get("Authorization") ?? "")?.[1];
+    if (token !== undefined && downTokens(down).has(token)) {
+      return json(503, { message: "Service Unavailable", code: 0 });
+    }
     if (request.method !== "GET" || url.pathname !== GUILDS_PATH) {
       return json(404, { message: "404: Not Found", code: 0 });
     }
-    const token = /^Bearer (.+)$/.exec(request.headers.get("Authorization") ?? "")?.[1];
     if (token === DISCORD_PEOPLE.noGuildsScope.token) {
       return json(403, { message: "Missing Access", code: 50001 });
     }
