@@ -136,6 +136,9 @@ assert_prettier_accepts() {
 
 reset_repo
 before=$(cat "$repo/$hashes_ts")
+# The other lists as the file holds them (SafeAgents' filled by #923), which a release must leave as they are.
+others_before=$(the_other_lists)
+[[ $others_before == '{"safeagents":['* ]] || fail "the_other_lists: couldn't read the lists: $others_before"
 four_lines guard-local-v0.2.0
 release guard-local-v0.2.0 "${lines[@]}"
 v020=("${lines[@]}")
@@ -153,7 +156,7 @@ for target in "${targets[@]}"; do
     fail "a release: no comment naming guard-local-v0.2.0 $target"$'\n'"$(cat "$repo/$hashes_ts")"
 done
 pass "a release: each hash has a comment naming the tag and target"
-assert_equal "a release: safeagents and plugin unchanged" '{"safeagents":[],"plugin":[]}' "$(the_other_lists)"
+assert_equal "a release: safeagents and plugin unchanged" "$others_before" "$(the_other_lists)"
 assert_equal "a release: nothing outside the guard-local list changed" \
   "$(without_the_list <<<"$before")" "$(without_the_list <"$repo/$hashes_ts")"
 for target in "${targets[@]}"; do
@@ -187,7 +190,7 @@ expected_order=$(for target in "${targets[@]}"; do echo "    // guard-local-v0.2
   for target in "${targets[@]}"; do echo "    // guard-local-v0.10.0 $target"; done)
 assert_equal "a newer release: sorted by release, then target" "$expected_order" \
   "$(grep '^    // guard-local-v' "$repo/$hashes_ts")"
-assert_equal "a newer release: safeagents and plugin unchanged" '{"safeagents":[],"plugin":[]}' "$(the_other_lists)"
+assert_equal "a newer release: safeagents and plugin unchanged" "$others_before" "$(the_other_lists)"
 assert_prettier_accepts "a newer release"
 
 # A release with a hash the list already holds under another tag and target: that hash isn't added again, and the

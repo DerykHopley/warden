@@ -25,6 +25,7 @@ use guard_local::report::ORG_VAR;
 use guard_local::reporter::{
     DEVICE_PATH, HEARTBEAT_PATH, NOT_LINKED, PROFILE_PATH, REPORTS_PATH, TEST_INTERVALS_VAR,
 };
+use guard_local::safeagents::{Layout, SAFEAGENTS_PORT, TEST_UPSTREAM_VAR, manifest_hash};
 use guard_local::service::NOT_SET_UP_EXIT;
 use guard_local::token_store::KEYRING_SERVICE;
 
@@ -108,8 +109,12 @@ fn property(name: &str) -> String {
     show(name).remove(name).unwrap_or_default()
 }
 
-fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(15);
+fn wait_until(what: &str, done: impl FnMut() -> bool) {
+    wait_until_within(Duration::from_secs(15), what, done);
+}
+
+fn wait_until_within(limit: Duration, what: &str, mut done: impl FnMut() -> bool) {
+    let deadline = Instant::now() + limit;
     while !done() {
         assert!(Instant::now() < deadline, "timed out waiting until {what}");
         std::thread::sleep(Duration::from_millis(100));
@@ -142,12 +147,14 @@ fn send(pid: i32, signal: libc::c_int) {
     assert_eq!(unsafe { libc::kill(pid, signal) }, 0, "kill {pid} failed");
 }
 
-/// Starts each test from nothing installed: no service, no shortened intervals, no Claude Code under the root.
+/// Starts each test from nothing installed: no service, no shortened intervals, no stub upstream for SafeAgents, no
+/// uv where `service install` looks, no Claude Code under the root.
 fn reset() {
     require_container();
     succeeds(&["service", "uninstall"]);
-    let unset = systemctl(&["unset-environment", TEST_INTERVALS_VAR]);
+    let unset = systemctl(&["unset-environment", TEST_INTERVALS_VAR, TEST_UPSTREAM_VAR]);
     assert!(unset.status.success(), "{}", text(&unset.stderr));
+    let _ = std::fs::remove_file(uv_link());
     let _ = std::fs::remove_file(paths().claude_json());
     let _ = std::fs::remove_dir_all(paths().claude_dir());
 }
@@ -1182,6 +1189,8 @@ struct Request {
     authorization: Option<String>,
     body: serde_json::Value,
     held: bool,
+    /// When the stub read it.
+    at: Instant,
 }
 
 const ORG_A: &str = "0f1e2d3c-4b5a-4968-8776-655443322110";
@@ -1328,6 +1337,7 @@ fn read_request(stream: &TcpStream) -> Option<Request> {
         authorization,
         body,
         held: false,
+        at: Instant::now(),
     })
 }
 
@@ -1737,5 +1747,298 @@ fn a_company_device_reports_claude_code_its_org_and_the_running_binarys_hash() {
             .any(|request| request.path == HEARTBEAT_PATH)
     });
     assert_the_token_went_only_to_warden(&stub);
+    reset();
+}
+
+// Slice 15a (#923): SafeAgents installed from its pin and kept running by the service, on its own port, in flag mode.
+
+/// The image's pinned uv, off every PATH (the Containerfile).
+const IMAGE_UV: &str = "/opt/uv/bin/uv";
+
+/// What Warden accepts for the pinned SafeAgents on Linux x86_64: `ACCEPTED_RELEASE_HASHES.safeagents` in
+/// server/src/modules/guard/release-hashes.ts. An install here with its own Python must hash the same.
+const ACCEPTED_SAFEAGENTS_HASH: &str =
+    "4d54fd05f76673e639dda05146a38fafe688eda174675dd33e8dbc5515d4ba37";
+
+/// Long enough for a first install: uv clones the pin, downloads its own Python and the constrained packages.
+const INSTALL_WAIT: Duration = Duration::from_secs(300);
+
+/// Where `service install` finds uv when a test gives it one: the root's `.local/bin`.
+fn uv_link() -> PathBuf {
+    Path::new(ROOT).join(".local/bin/uv")
+}
+
+fn give_uv() {
+    std::os::unix::fs::symlink(IMAGE_UV, uv_link()).unwrap();
+}
+
+/// A model server standing in for api.anthropic.com: answers every request with one short Messages API reply, and
+/// records each.
+struct StubUpstream {
+    url: String,
+    asked: Arc<Mutex<Vec<Request>>>,
+}
+
+const STUB_MESSAGE_ID: &str = "msg_container_stub";
+
+impl StubUpstream {
+    fn start() -> StubUpstream {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+        let body = serde_json::json!({
+            "id": STUB_MESSAGE_ID,
+            "type": "message",
+            "role": "assistant",
+            "model": "claude-container-stub",
+            "content": [{ "type": "text", "text": "stub" }],
+            "stop_reason": "end_turn",
+            "stop_sequence": null,
+            "usage": { "input_tokens": 1, "output_tokens": 1 },
+        })
+        .to_string();
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let record = Arc::clone(&asked);
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let Some(request) = read_request(&stream) else {
+                    continue;
+                };
+                record.lock().unwrap().push(request);
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\
+                     Connection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+        });
+        StubUpstream { url, asked }
+    }
+
+    fn paths(&self) -> Vec<String> {
+        self.asked
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|request| request.path.clone())
+            .collect()
+    }
+}
+
+/// The service's SafeAgents goes upstream to `stub` (the test-only variable, in the manager's environment).
+fn point_safeagents_at(stub: &StubUpstream) {
+    let set = systemctl(&[
+        "set-environment",
+        &format!("{TEST_UPSTREAM_VAR}={}", stub.url),
+    ]);
+    assert!(set.status.success(), "{}", text(&set.stderr));
+}
+
+/// `status`'s `safeagents:` line.
+fn safeagents_line() -> String {
+    let status = text(&guard_local(&["status"]).stdout);
+    status
+        .lines()
+        .find(|line| line.starts_with("safeagents: "))
+        .unwrap_or_else(|| panic!("no safeagents: line in\n{status}"))
+        .to_owned()
+}
+
+/// SafeAgents' processes: those whose command line runs the installed executable (its entry script execs Python
+/// with the script's own path). A process that has exited has an empty command line.
+fn safeagents_pids() -> Vec<i32> {
+    let executable = Layout::new(&paths()).executable();
+    let executable = executable.as_os_str().as_encoded_bytes();
+    let mut pids: Vec<i32> = std::fs::read_dir("/proc")
+        .unwrap()
+        .flatten()
+        .filter_map(|entry| entry.file_name().to_str()?.parse().ok())
+        .filter(|pid: &i32| {
+            std::fs::read(format!("/proc/{pid}/cmdline")).is_ok_and(|cmdline| {
+                cmdline
+                    .split(|byte| *byte == 0)
+                    .any(|arg| arg == executable)
+            })
+        })
+        .collect();
+    pids.sort();
+    pids
+}
+
+/// Something answers on SafeAgents' port.
+fn answers() -> bool {
+    TcpStream::connect(("127.0.0.1", SAFEAGENTS_PORT)).is_ok()
+}
+
+/// SafeAgents' one process, once it answers on its port and `status` says it runs.
+fn running_safeagents(limit: Duration) -> i32 {
+    let mut pids = Vec::new();
+    wait_until_within(limit, "SafeAgents runs and answers on its port", || {
+        pids = safeagents_pids();
+        pids.len() == 1
+            && answers()
+            && safeagents_line()
+                == format!("safeagents: running on 127.0.0.1:{SAFEAGENTS_PORT} (flag)")
+    });
+    pids[0]
+}
+
+/// A model call to SafeAgents, as Claude Code would send it.
+fn model_call() -> Output {
+    Command::new("curl")
+        .args(["--silent", "--show-error", "--fail", "--max-time", "20"])
+        .args(["--header", "content-type: application/json"])
+        .args(["--header", "anthropic-version: 2023-06-01"])
+        .args(["--header", "x-api-key: container-test"])
+        .args([
+            "--data",
+            r#"{"model":"claude-container-stub","max_tokens":8,"messages":[{"role":"user","content":"hi"}]}"#,
+        ])
+        .arg(format!("http://127.0.0.1:{SAFEAGENTS_PORT}/v1/messages"))
+        .output()
+        .expect("curl runs")
+}
+
+#[test]
+#[ignore = "container-only: guard-local/scripts/container-test.sh"]
+fn with_uv_the_service_runs_safeagents_which_passes_a_model_call_upstream_and_comes_back_when_killed()
+ {
+    reset();
+    give_uv();
+    let upstream = StubUpstream::start();
+    point_safeagents_at(&upstream);
+    let warden = StubDeviceWarden::start();
+    install_and_log_in(&warden, "company");
+
+    // Installed from its pin, it answers on its port and passes a model call to the upstream.
+    let first = running_safeagents(INSTALL_WAIT);
+    let call = model_call();
+    assert!(
+        call.status.success(),
+        "the model call failed ({}): {}{}",
+        call.status,
+        text(&call.stdout),
+        text(&call.stderr)
+    );
+    assert!(
+        text(&call.stdout).contains(STUB_MESSAGE_ID),
+        "{}",
+        text(&call.stdout)
+    );
+    assert_eq!(upstream.paths(), ["/v1/messages"]);
+
+    // The report carries the installed SafeAgents' hash, the one Warden accepts.
+    let site = Layout::new(&paths())
+        .site_packages()
+        .expect("SafeAgents' site-packages");
+    let hash = manifest_hash(&site).unwrap();
+    assert_eq!(
+        hash, ACCEPTED_SAFEAGENTS_HASH,
+        "the pinned install hashes differently here"
+    );
+    wait_for_a_report(&warden, "a report with SafeAgents' hash", |report| {
+        report["safeagents"]["sha256"] == hash.as_str()
+    });
+
+    // Story 15 (flag): killed, it comes back with no one acting, and heartbeats go on while it's down.
+    send(first, libc::SIGKILL);
+    let killed = Instant::now();
+    let mut back = killed;
+    wait_until("SafeAgents answers again with a new pid", || {
+        back = Instant::now();
+        safeagents_pids().iter().any(|pid| *pid != first) && answers()
+    });
+    let second = running_safeagents(Duration::from_secs(15));
+    assert_ne!(first, second);
+    assert!(
+        warden
+            .sent()
+            .iter()
+            .any(|request| request.path == HEARTBEAT_PATH
+                && request.at > killed
+                && request.at < back),
+        "no heartbeat while SafeAgents was down"
+    );
+    assert_eq!(
+        property("NRestarts"),
+        "0",
+        "the service itself was restarted"
+    );
+    reset();
+}
+
+#[test]
+#[ignore = "container-only: guard-local/scripts/container-test.sh"]
+fn killing_run_brings_safeagents_back_with_it_and_systemctl_stop_stops_it_too() {
+    reset();
+    give_uv();
+    let (root, home) = (Path::new(ROOT), real_home());
+    let (root_before, home_before) = (listing(root), listing(&home));
+    let upstream = StubUpstream::start();
+    point_safeagents_at(&upstream);
+    install("https://warden.test");
+
+    let run = running_pid();
+    let first = running_safeagents(INSTALL_WAIT);
+    send(run, libc::SIGKILL);
+    wait_until("systemd restarts the killed service", || {
+        property("NRestarts") == "1"
+    });
+    let second = running_safeagents(Duration::from_secs(30));
+    assert_ne!(first, second, "SafeAgents wasn't started again");
+    let said = this_run("https://warden.test");
+    assert!(
+        !said.contains("installing SafeAgents"),
+        "the same pin was installed again:\n{said}"
+    );
+
+    let stop = systemctl(&["stop", UNIT]);
+    assert!(stop.status.success(), "{}", text(&stop.stderr));
+    assert_eq!(
+        safeagents_pids(),
+        Vec::<i32>::new(),
+        "SafeAgents outlived the service"
+    );
+    assert!(!answers(), "something still answers on SafeAgents' port");
+    let after = show("ExecMainStatus,Result");
+    assert_eq!(after["ExecMainStatus"], "0", "{after:?}");
+    assert_eq!(after["Result"], "success", "{after:?}");
+    assert_eq!(
+        safeagents_line(),
+        "safeagents: not running: the service isn't running"
+    );
+
+    // uv kept everything under the state dir, which uninstall deletes.
+    assert_eq!(
+        listing(&home),
+        home_before,
+        "SafeAgents' install wrote under the real home"
+    );
+    succeeds(&["service", "uninstall"]);
+    assert_eq!(listing(root), root_before);
+    reset();
+}
+
+#[test]
+#[ignore = "container-only: guard-local/scripts/container-test.sh"]
+fn without_uv_the_service_reports_and_heartbeats_and_status_says_uv_not_found() {
+    reset();
+    let warden = StubDeviceWarden::start();
+    install_and_log_in(&warden, "company");
+
+    wait_for_a_report(&warden, "a report", |report| report["safeagents"].is_null());
+    wait_until("a heartbeat", || {
+        warden
+            .sent()
+            .iter()
+            .any(|request| request.path == HEARTBEAT_PATH)
+    });
+    let line = safeagents_line();
+    assert!(
+        line.starts_with("safeagents: uv not found: install uv (https://docs.astral.sh/uv/)"),
+        "{line}"
+    );
+    assert_eq!(safeagents_pids(), Vec::<i32>::new());
+    assert!(!Layout::new(&paths()).tool_dir().exists());
     reset();
 }

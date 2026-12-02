@@ -4,11 +4,15 @@
 FROM docker.io/library/debian:trixie-slim
 
 # ca-certificates: the system's root certificates, which every laptop has and Guard Local's HTTP client loads when
-# it's made, even for an http:// Warden.
+# it's made, even for an http:// Warden. git: what `uv tool install git+https://…` clones SafeAgents' pin with.
 RUN apt-get update \
  && apt-get install --yes --no-install-recommends \
-      systemd systemd-sysv dbus dbus-user-session gnome-keyring libsecret-tools procps curl ca-certificates \
+      systemd systemd-sysv dbus dbus-user-session gnome-keyring libsecret-tools procps curl ca-certificates git \
  && rm -rf /var/lib/apt/lists/*
+
+# A pinned uv, which SafeAgents' install needs (#923), kept off every PATH: a test that wants it links it into the
+# root's .local/bin, where `service install` looks, so every other test runs as a laptop without uv.
+COPY --from=ghcr.io/astral-sh/uv:0.12.24 /uv /opt/uv/bin/uv
 
 # The test user. Linger starts its user manager at boot, with no login session.
 RUN useradd --create-home --uid 1000 --shell /bin/bash tester \

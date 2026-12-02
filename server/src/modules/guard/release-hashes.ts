@@ -25,8 +25,21 @@ export const ACCEPTED_RELEASE_HASHES: AcceptedReleaseHashes = {
     // guard-local-v0.2.0 x86_64-unknown-linux-musl
     "905390a463541bb58cd05cd55f1ad10ca75737cd6feb3fb91d39ae629a859924",
   ],
-  // Slice 15 fills this, with SafeAgents' release.
-  safeagents: [],
+  // The manifest hash of SafeAgents as `guard-local run` installs it (`SAFEAGENTS_PIN` with the crate's
+  // constraints.txt; #923): `safeagents::manifest_hash` in guard-local. Measured from a pinned install's
+  // site-packages folder (`<state dir>/safeagents/tools/safeagents/lib/python3.*/site-packages`) with:
+  //   { find safeagents atif_scan -type f -not -path '*/__pycache__/*' -not -name '*.pyc' -exec sha256sum {} + \
+  //       | awk '{print $2"  "$1}'
+  //     printf 'frozen-packages.txt  %s\n' "$(ls -d *.dist-info | sed 's/\.dist-info$//; s/-/==/' \
+  //       | LC_ALL=C sort | sha256sum | cut -d' ' -f1)"; } | LC_ALL=C sort | sha256sum
+  // The same on a Fedora host and in Guard Local's Debian test container, each with uv's own Python 3.14.8
+  // (`SAFEAGENTS_PYTHON`, which the install asks for) and `UV_NO_CONFIG=1`. A new pin, new constraints or a new
+  // Python needs a new hash. Only Linux x86_64 is measured: no macOS hash is here yet, so a Mac's SafeAgents reads as
+  // a mismatch until a later slice (20 or 21) measures and adds it.
+  safeagents: [
+    // be292e11965d866756029c875be31fcceef04be4 x86_64-unknown-linux
+    "4d54fd05f76673e639dda05146a38fafe688eda174675dd33e8dbc5515d4ba37",
+  ],
   // Slice 16 fills this, with the plugin's release.
   plugin: [],
 };

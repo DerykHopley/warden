@@ -346,6 +346,7 @@ mod tests {
             &laptop.paths,
             &Config {
                 warden_url: warden.clone(),
+                uv: None,
             },
         )
         .unwrap();

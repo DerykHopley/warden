@@ -13,6 +13,7 @@ pub mod origin;
 pub mod paths;
 pub mod report;
 pub mod reporter;
+pub mod safeagents;
 pub mod service;
 #[cfg(test)]
 mod test_support;
