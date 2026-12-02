@@ -745,6 +745,7 @@ What goes where, under your home folder (or under `GUARD_LOCAL_ROOT` when it's s
 | Once linked, this Device's id, kind and Team id (never its token) | `~/.local/state/guard-local/device.json` |
 | Once linked, the Device token | the OS keyring, under service `guard-local` (never a file) |
 | Once linked, Guard Local's hooks (the rest of the file is Claude Code's and yours) | `~/.claude/settings.json` |
+| SafeAgents: its install, uv's cache and Python, its journal and its health file | `~/.local/state/guard-local/safeagents/` |
 | The user service on Linux (`journalctl --user -u guard-local` shows its log) | `~/.config/systemd/user/guard-local.service` |
 | The user service on macOS | `~/Library/LaunchAgents/dev.warden.guard-local.plist` |
 
@@ -754,6 +755,17 @@ your home folder written out):
 ```sh
 export PATH="/home/you/.local/bin:$PATH"
 ```
+
+The service also runs [SafeAgents](https://github.com/huggingface/safeagents), a local proxy for model calls, in
+flag mode on `127.0.0.1:8899` (never 8787, so a SafeAgents of your own there is left alone). Installing it needs
+[uv](https://docs.astral.sh/uv/), on your `PATH` or in `~/.local/bin`: `guard-local service install` looks for it and
+records where it is. On the service's first start, it installs SafeAgents' pinned commit with that uv, with its own
+Python and cache, all under `~/.local/state/guard-local/safeagents/` (nothing goes in uv's usual folders), then keeps
+SafeAgents running: one that stops is started again, waiting 1 second, then longer, up to a minute. Stopping the
+service stops SafeAgents with it. The first install downloads SafeAgents and a Python, so it takes a minute or two.
+Without uv, Guard Local runs without SafeAgents: the install says so, and reports and heartbeats go on as before.
+Install uv, then run the install again. Claude Code isn't pointed at SafeAgents yet, so no model call passes through
+it for now.
 
 Then link this laptop to your Team, as yourself (not with `sudo`):
 
@@ -784,8 +796,10 @@ hooks (Warden then doesn't know this laptop's user name, so the HTTP hook couldn
 be stored twice), takes out any an earlier login added, and says why: set `USER` and log in again. Uninstalling
 takes the hooks out and keeps the rest of the file.
 
-`guard-local status` shows the version, the Warden URL, whether the service is running, and whether this laptop is
-linked. On a linked laptop it reads the Device token from the keyring and asks Warden which kind it holds for this
+`guard-local status` shows the version, the Warden URL, whether the service is running, SafeAgents, and whether this
+laptop is linked. SafeAgents' line reads `safeagents: running on 127.0.0.1:8899 (flag)`, `starting` (installing or
+starting up), `not running: <why>` (the service isn't running, or SafeAgents stopped and waits to start again), or
+`uv not found: …` with what to do. On a linked laptop it reads the Device token from the keyring and asks Warden which kind it holds for this
 laptop's Device, so a kind an Admin changed on People shows here. The keyring and Warden together get at most 5
 seconds, so a locked keyring or a Keychain prompt with no one there (an install over SSH) doesn't hold it up:
 

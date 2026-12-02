@@ -1,6 +1,7 @@
-//! The config file `service install` writes: for now, only the Warden URL.
+//! The config file `service install` writes: the Warden URL, and the `uv` SafeAgents is installed with.
 
 use std::io;
+use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
@@ -10,6 +11,10 @@ use crate::paths::Paths;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Config {
     pub warden_url: Origin,
+    /// The absolute path of the `uv` `service install` found, which installs SafeAgents; `None` when it found none.
+    /// A config written before SafeAgents has no `uv`, and loads with `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uv: Option<PathBuf>,
 }
 
 /// The config, or `None` when there's no config file. Each error names the file.
@@ -98,9 +103,26 @@ mod tests {
         assert_eq!(load(&paths).unwrap(), None);
         let config = Config {
             warden_url: crate::origin::parse_origin("https://warden.test").unwrap(),
+            uv: Some(PathBuf::from("/home/ada/.local/bin/uv")),
         };
         save(&paths, &config).unwrap();
         assert_eq!(load(&paths).unwrap(), Some(config));
+    }
+
+    #[test]
+    fn a_config_without_uv_loads_with_none() {
+        // A config.json written before SafeAgents (slice 15a) has no `uv`.
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path().to_path_buf()).unwrap();
+        std::fs::create_dir_all(paths.config_dir()).unwrap();
+        std::fs::write(
+            paths.config_file(),
+            "{\"warden_url\": \"https://warden.test\"}\n",
+        )
+        .unwrap();
+        let config = load(&paths).unwrap().unwrap();
+        assert_eq!(config.uv, None);
+        assert_eq!(config.warden_url.to_string(), "https://warden.test");
     }
 
     #[test]

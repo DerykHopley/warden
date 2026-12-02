@@ -14,6 +14,12 @@ describe("ACCEPTED_RELEASE_HASHES", () => {
       expect(Array.isArray(list)).toBe(true);
   });
 
+  it("accepts the pinned SafeAgents install's manifest hash, measured on Linux x86_64 (#923)", () => {
+    expect(ACCEPTED_RELEASE_HASHES.safeagents).toContain(
+      "4d54fd05f76673e639dda05146a38fafe688eda174675dd33e8dbc5515d4ba37",
+    );
+  });
+
   it("holds only 64 lower-case hex digits, as a report sends a hash", () => {
     for (const hash of Object.values(ACCEPTED_RELEASE_HASHES).flat()) {
       expect(hash).toMatch(/^[0-9a-f]{64}$/);

@@ -13,9 +13,10 @@ use sha2::{Digest, Sha256};
 
 use crate::device_api::{
     DeviceAgentLogin, DeviceAgentLoginAgent, DeviceAgentLoginLoginOrg, DeviceReportBody,
-    GuardLocalBuild,
+    GuardLocalBuild, InstalledHash, InstalledHashSha256,
 };
 use crate::paths::Paths;
+use crate::safeagents;
 
 /// The variable Claude Code's login org can be set by, which wins over `.claude.json` (recommendation 9).
 pub const ORG_VAR: &str = "CLAUDE_CODE_ORGANIZATION_UUID";
@@ -81,15 +82,36 @@ pub fn build_report(inputs: &Inputs) -> Result<Built, String> {
             });
         }
     }
+    let safeagents = safeagents_hash(inputs.paths, &mut notes);
     Ok(Built {
         report: DeviceReportBody {
             agents,
             guard_local,
             plugin: None,
-            safeagents: None,
+            safeagents,
         },
         notes,
     })
+}
+
+/// The installed SafeAgents' manifest hash (research row 10), `None` when it isn't installed or can't be hashed
+/// (with a note saying why).
+fn safeagents_hash(paths: &Paths, notes: &mut Vec<String>) -> Option<InstalledHash> {
+    let hashed = safeagents::installed_hash(&safeagents::Layout::new(paths))?;
+    let sha256 = hashed
+        .map_err(|error| error.to_string())
+        .and_then(|sha256| {
+            InstalledHashSha256::try_from(sha256).map_err(|error| error.to_string())
+        });
+    match sha256 {
+        Ok(sha256) => Some(InstalledHash { sha256 }),
+        Err(error) => {
+            notes.push(format!(
+                "couldn't hash the installed SafeAgents, so the report sends none: {error}"
+            ));
+            None
+        }
+    }
 }
 
 /// Claude Code is installed when the root holds `.claude.json` or a `.claude` folder.
@@ -234,6 +256,31 @@ mod tests {
         let json = serde_json::to_value(&built.report).unwrap();
         assert_eq!(json["safeagents"], serde_json::Value::Null);
         assert_eq!(json["plugin"], serde_json::Value::Null);
+    }
+
+    #[test]
+    fn a_laptop_with_safeagents_installed_reports_its_manifest_hash() {
+        let laptop = Laptop::signed_in_to(ORG_B);
+        let layout = crate::safeagents::Layout::new(&laptop.paths);
+        let site = layout
+            .tool_dir()
+            .join("safeagents/lib/python3.12/site-packages");
+        for (file, text) in [
+            ("safeagents/__init__.py", "init"),
+            ("atif_scan/__init__.py", "abc"),
+            ("safeagents-0.0.1.dist-info/RECORD", "record"),
+            ("atif_scan-0.8.15.dist-info/RECORD", "record"),
+        ] {
+            std::fs::create_dir_all(site.join(file).parent().unwrap()).unwrap();
+            std::fs::write(site.join(file), text).unwrap();
+        }
+        let built = build(&laptop, Kind::Company, None);
+        let sent = built.report.safeagents.expect("the SafeAgents hash");
+        assert_eq!(
+            *sent.sha256,
+            crate::safeagents::manifest_hash(&site).unwrap()
+        );
+        assert!(built.notes.is_empty(), "{:?}", built.notes);
     }
 
     #[test]

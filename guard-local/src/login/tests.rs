@@ -95,6 +95,7 @@ fn installed(warden: &Origin) -> Sandbox {
         &sandbox.paths,
         &Config {
             warden_url: warden.clone(),
+            uv: None,
         },
     )
     .unwrap();

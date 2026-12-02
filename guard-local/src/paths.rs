@@ -113,6 +113,11 @@ impl Paths {
         self.state_dir().join("refused.json")
     }
 
+    /// SafeAgents' install, uv's cache and Python, its journal and its health, which `run` keeps (slice 15a).
+    pub fn safeagents_dir(&self) -> PathBuf {
+        self.state_dir().join("safeagents")
+    }
+
     /// Claude Code's settings file, whose `oauthAccount.organizationUuid` is its login's org (recommendation 9).
     pub fn claude_json(&self) -> PathBuf {
         self.root.join(".claude.json")
@@ -210,6 +215,10 @@ mod tests {
         assert_eq!(
             paths.refused_file(),
             Path::new("/r/.local/state/guard-local/refused.json")
+        );
+        assert_eq!(
+            paths.safeagents_dir(),
+            Path::new("/r/.local/state/guard-local/safeagents")
         );
         assert_eq!(
             paths.systemd_unit(),

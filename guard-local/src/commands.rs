@@ -1,5 +1,6 @@
 //! `service install`, `service uninstall` and `status`, against a `ServiceManager`, so the fake can stand in.
 
+use std::ffi::OsStr;
 use std::fmt;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -16,6 +17,7 @@ use crate::lock::{InstallLock, LockError};
 use crate::origin::{Origin, parse_origin};
 use crate::paths::Paths;
 use crate::reporter::DEVICE_PATH;
+use crate::safeagents;
 use crate::service::{ServiceManager, ServiceState};
 use crate::token_store::{TokenStore, delete_any_by_hand, delete_by_hand};
 
@@ -70,6 +72,7 @@ pub fn install(
     warden_url: &str,
     exe: &Path,
     as_root: bool,
+    search_path: Option<&OsStr>,
     out: &mut dyn Write,
 ) -> Result<(), Failure> {
     if as_root {
@@ -83,7 +86,10 @@ pub fn install(
     manager.probe(paths).map_err(Failure::new)?;
     let mut lock = InstallLock::take(paths).map_err(|error| Failure::new(error.to_string()))?;
 
-    let config = Config { warden_url };
+    let config = Config {
+        warden_url,
+        uv: safeagents::find_uv(paths, search_path),
+    };
     let unit = manager.unit_path(paths);
     let mut before = Before::default();
     let was_installed = unit.exists();
@@ -113,6 +119,9 @@ pub fn install(
         "Guard Local is running as your user service, for Warden at {}. `guard-local status` shows it.",
         config.warden_url
     );
+    if config.uv.is_none() {
+        let _ = writeln!(out, "{}", safeagents::NO_UV_LINE);
+    }
     Ok(())
 }
 
@@ -366,6 +375,11 @@ pub fn status(
         Ok(state) => state.to_string(),
         Err(error) => format!("unknown ({error})"),
     };
+    let safeagents = safeagents::status_line(
+        paths,
+        config.as_ref().ok().and_then(Option::as_ref),
+        state == Ok(ServiceState::Running),
+    );
     let linked = match LinkedDevice::load(paths) {
         Ok(Some(device)) => linked_as(device.kind, held(&config, tokens, api, wait)),
         Ok(None) => "no".to_owned(),
@@ -373,7 +387,8 @@ pub fn status(
     };
     let _ = write!(
         out,
-        "guard-local {VERSION}\nwarden: {warden}\nservice: {service}\nlinked: {linked}\n"
+        "guard-local {VERSION}\nwarden: {warden}\nservice: {service}\nsafeagents: {safeagents}\n\
+         linked: {linked}\n"
     );
     Ok(state == Ok(ServiceState::Running))
 }
@@ -514,6 +529,7 @@ mod tests {
     use super::*;
     use crate::device_client::DeviceClient;
     use crate::lock::ANOTHER_RUN;
+    use crate::safeagents::{Health, Layout, NO_UV_LINE, UV_HINT};
     use crate::service::fake::FakeManager;
     use crate::test_support::warden_stub::{Step, Stub, answer};
     use crate::token_store::fake::FakeKeyring;
@@ -1082,6 +1098,7 @@ mod tests {
         found
     }
 
+    /// `install`, finding no `uv` (the sandbox's `.local/bin` has none).
     fn install_with(
         sandbox: &Sandbox,
         manager: &FakeManager,
@@ -1095,6 +1112,26 @@ mod tests {
             url,
             Path::new(EXE),
             as_root,
+            None,
+            &mut out,
+        );
+        (result, String::from_utf8(out).unwrap())
+    }
+
+    /// `install` for `https://warden.test`, looking for `uv` on `search_path`.
+    fn install_finding(
+        sandbox: &Sandbox,
+        manager: &FakeManager,
+        search_path: Option<&std::ffi::OsStr>,
+    ) -> (Result<(), Failure>, String) {
+        let mut out = Vec::new();
+        let result = install(
+            &sandbox.paths,
+            manager,
+            "https://warden.test",
+            Path::new(EXE),
+            false,
+            search_path,
             &mut out,
         );
         (result, String::from_utf8(out).unwrap())
@@ -1145,7 +1182,8 @@ mod tests {
         assert_eq!(
             config::load(&sandbox.paths).unwrap(),
             Some(Config {
-                warden_url: parse_origin("https://warden.test").unwrap()
+                warden_url: parse_origin("https://warden.test").unwrap(),
+                uv: None,
             })
         );
         let unit = std::fs::read_to_string(sandbox.paths.systemd_unit()).unwrap();
@@ -1215,6 +1253,7 @@ mod tests {
             "https://other.test",
             Path::new("/opt/elsewhere/guard-local"),
             false,
+            None,
             &mut out,
         );
         assert!(result.is_err());
@@ -1271,7 +1310,8 @@ mod tests {
         assert_eq!(
             out,
             format!(
-                "guard-local {VERSION}\nwarden: {NOT_SET_UP}\nservice: not installed\nlinked: no\n"
+                "guard-local {VERSION}\nwarden: {NOT_SET_UP}\nservice: not installed\n\
+                 safeagents: not running: not set up\nlinked: no\n"
             )
         );
         assert_eq!(entries(&sandbox.paths), Vec::<String>::new());
@@ -1293,7 +1333,8 @@ mod tests {
         assert_eq!(
             out,
             format!(
-                "guard-local {VERSION}\nwarden: not set up ({error})\nservice: running\nlinked: no\n"
+                "guard-local {VERSION}\nwarden: not set up ({error})\nservice: running\n\
+                 safeagents: not running: not set up\nlinked: no\n"
             )
         );
     }
@@ -1310,9 +1351,70 @@ mod tests {
         assert_eq!(
             out,
             format!(
-                "guard-local {VERSION}\nwarden: https://warden.test\nservice: running\nlinked: no\n"
+                "guard-local {VERSION}\nwarden: https://warden.test\nservice: running\n\
+                 safeagents: uv not found: {UV_HINT}\nlinked: no\n"
             )
         );
+    }
+
+    #[test]
+    fn status_with_uv_shows_what_safeagents_supervisor_last_said() {
+        let sandbox = sandbox();
+        let manager = FakeManager::new();
+        let tools = fake_uv(&sandbox);
+        install_finding(&sandbox, &manager, Some(tools.as_os_str()))
+            .0
+            .unwrap();
+        safeagents::write_health(&Layout::new(&sandbox.paths), &Health::Running).unwrap();
+        let (_, out) = status_of(&sandbox, &manager);
+        assert!(
+            out.contains(
+                "\nservice: running\nsafeagents: running on 127.0.0.1:8899 (flag)\nlinked: no\n"
+            ),
+            "{out}"
+        );
+        manager.state.set(ServiceState::Stopped);
+        let (_, out) = status_of(&sandbox, &manager);
+        assert!(
+            out.contains("\nsafeagents: not running: the service isn't running\n"),
+            "{out}"
+        );
+    }
+
+    /// A folder holding an executable `uv`, as `PATH` would list it.
+    fn fake_uv(sandbox: &Sandbox) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let tools = sandbox.paths.root().join("tools");
+        std::fs::create_dir_all(&tools).unwrap();
+        std::fs::write(tools.join("uv"), "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(tools.join("uv"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        tools
+    }
+
+    #[test]
+    fn install_records_the_absolute_path_of_the_uv_it_finds_on_the_path() {
+        let sandbox = sandbox();
+        let tools = fake_uv(&sandbox);
+        let (result, out) = install_finding(&sandbox, &FakeManager::new(), Some(tools.as_os_str()));
+        assert_eq!(result, Ok(()));
+        let config = config::load(&sandbox.paths).unwrap().unwrap();
+        assert_eq!(config.uv, Some(tools.join("uv")));
+        assert!(!out.contains(NO_UV_LINE), "{out}");
+    }
+
+    #[test]
+    fn install_without_uv_succeeds_and_prints_one_line_naming_uv_and_where_to_get_it() {
+        let sandbox = sandbox();
+        let (result, out) = install_finding(
+            &sandbox,
+            &FakeManager::new(),
+            Some(std::ffi::OsStr::new("/nowhere")),
+        );
+        assert_eq!(result, Ok(()));
+        assert_eq!(config::load(&sandbox.paths).unwrap().unwrap().uv, None);
+        let uv_lines: Vec<&str> = out.lines().filter(|line| line.contains("uv")).collect();
+        assert_eq!(uv_lines, [NO_UV_LINE], "{out}");
+        assert!(NO_UV_LINE.contains("https://docs.astral.sh/uv/"));
     }
 
     #[test]
@@ -1360,7 +1462,8 @@ mod tests {
         assert_eq!(
             out,
             format!(
-                "guard-local {VERSION}\nwarden: https://warden.test\nservice: unknown ({NO_ANSWER})\nlinked: no\n"
+                "guard-local {VERSION}\nwarden: https://warden.test\nservice: unknown ({NO_ANSWER})\n\
+                 safeagents: uv not found: {UV_HINT}\nlinked: no\n"
             )
         );
     }
@@ -1413,6 +1516,7 @@ mod tests {
                     "https://other.test",
                     Path::new(EXE),
                     false,
+                    None,
                     &mut Vec::new(),
                 )
             });

@@ -11,6 +11,7 @@ use guard_local::origin::Origin;
 use guard_local::paths::Paths;
 use guard_local::report::ORG_VAR;
 use guard_local::reporter::{Intervals, Reporter, Setup};
+use guard_local::safeagents;
 use guard_local::service;
 use guard_local::service::NOT_SET_UP_EXIT;
 use guard_local::service::launchd::UNDER_LAUNCHD_VAR;
@@ -103,6 +104,7 @@ fn main() -> ExitCode {
                 &warden_url,
                 &exe,
                 running_as_root(),
+                std::env::var_os("PATH").as_deref(),
                 &mut stdout,
             )
         }),
@@ -187,7 +189,8 @@ fn current_exe() -> Result<std::path::PathBuf, Failure> {
         .map_err(|error| Failure::new(format!("couldn't find this binary's own path: {error}")))
 }
 
-/// Logs one line, then stays up until SIGTERM or SIGINT, and exits 0. With no config, or an invalid one, it isn't
+/// Logs one line, starts the reports and SafeAgents' supervisor, then stays up until SIGTERM or SIGINT, stops
+/// SafeAgents, and exits 0. With no config, or an invalid one, it isn't
 /// set up: starting it again wouldn't help, so it exits in a way the service manager doesn't restart. A config it
 /// couldn't read for another reason (EIO, too many open files) exits 1, which systemd restarts.
 fn run(paths: &Paths) -> Result<(), Failure> {
@@ -200,7 +203,7 @@ fn run(paths: &Paths) -> Result<(), Failure> {
         .enable_all()
         .build()
         .map_err(|error| Failure::new(format!("couldn't start: {error}")))?;
-    runtime.block_on(async {
+    let supervisor = runtime.block_on(async {
         use tokio::signal::unix::{SignalKind, signal};
         let listen = |kind| signal(kind).map_err(|error| Failure::new(error.to_string()));
         let mut terminate = listen(SignalKind::terminate())?;
@@ -211,12 +214,26 @@ fn run(paths: &Paths) -> Result<(), Failure> {
             config.warden_url
         );
         start_reporter(paths.clone(), config.warden_url.clone())?;
+        // SafeAgents failing to start never stops the reports: Guard Local runs on without it.
+        let supervisor =
+            match safeagents::Supervisor::start(paths, config.uv.clone(), safeagents::upstream()) {
+                Ok(supervisor) => Some(supervisor),
+                Err(error) => {
+                    eprintln!("guard-local: couldn't start SafeAgents' supervisor: {error}");
+                    None
+                }
+            };
         tokio::select! {
             _ = terminate.recv() => eprintln!("guard-local: stopping on SIGTERM"),
             _ = interrupt.recv() => eprintln!("guard-local: stopping on SIGINT"),
         }
-        Ok(())
-    })
+        Ok(supervisor)
+    })?;
+    // Stopped before `run` exits, so SafeAgents never outlives Guard Local.
+    if let Some(supervisor) = supervisor {
+        supervisor.stop();
+    }
+    Ok(())
 }
 
 /// Starts the reports and the heartbeat on a thread of their own: the keyring and `DeviceClient` block, so they never

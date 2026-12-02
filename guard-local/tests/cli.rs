@@ -147,6 +147,7 @@ fn run_until(signal: libc::c_int) -> (Option<i32>, String) {
     let paths = Paths::at(root.path().to_path_buf()).unwrap();
     let config = Config {
         warden_url: parse_origin("https://warden.test").unwrap(),
+        uv: None,
     };
     config::save(&paths, &config).unwrap();
 
@@ -199,6 +200,7 @@ fn login_refused(root: &Path, config: bool, args: &[&str], expected: &str) {
             &paths,
             &Config {
                 warden_url: parse_origin(&url).unwrap(),
+                uv: None,
             },
         )
         .unwrap();
