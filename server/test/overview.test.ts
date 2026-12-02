@@ -131,6 +131,21 @@ describe("Findings.overview: the latest Scan", () => {
     await findings.report(spotRunAt(team, "2026-11-22T09:30:00Z"));
     expect((await overview(team)).last_scan_at).toBeNull();
   });
+
+  it("leaves out a Device's report: it's a Scan of a laptop, not of the Team's repos (#823)", async () => {
+    const team = await newTeam();
+    const device = { kind: "device", ref: randomUUID() } as const;
+    const deviceScanAt = (started_at: string): Scan => ({
+      ...scanAt(team, started_at),
+      assets: [device],
+      rules: ["guard/device-login-outside-org"],
+    });
+    await findings.reconcile(deviceScanAt("2026-11-21T09:00:00Z"));
+    expect((await overview(team)).last_scan_at).toBeNull();
+    await findings.reconcile(scanAt(team, "2026-11-20T09:00:00Z"));
+    await findings.reconcile(deviceScanAt("2026-11-22T09:00:00Z"));
+    expect((await overview(team)).last_scan_at).toBe("2026-11-20T09:00:00Z");
+  });
 });
 
 describe("Findings.overview: Open at the start and now", () => {

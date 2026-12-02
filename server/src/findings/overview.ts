@@ -74,7 +74,12 @@ export async function readOverview(
          join fixed_during d on d.finding_id = c.finding_id
          join findings f on f.team_id = ${team} and f.id = c.finding_id
         where f.status = 'fixed' and f.unconfirmed_fix is null) as fixed,
-      (select max(started_at) from scans where team_id = ${team} and kind = 'scan') as last_scan_at
+      -- A Device's report is a Scan of a laptop (#823), not of the Team's repos, so it isn't the Overview's last Scan.
+      (select max(s.started_at) from scans s
+        where s.team_id = ${team} and s.kind = 'scan'
+          and not exists (select 1 from scan_coverage c
+                           where c.team_id = s.team_id and c.scan_id = s.id
+                             and c.asset_kind = 'device')) as last_scan_at
   `.execute(tx);
   const row = rows[0]!;
   return {
