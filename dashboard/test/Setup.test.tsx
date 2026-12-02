@@ -1380,12 +1380,15 @@ describe("SetupPage: Catalogues (spec #341, slice 5)", () => {
       switchCatalogue: switched,
     });
 
-    await userEvent.click(await (await shown()).findByRole("button", { name: "Turn on" }));
+    const turnOn = await (await shown()).findByRole("button", { name: "Turn on" });
+    // Setup's other sections ask /api/me as the page opens (the Laptop profiles list, #817); the switch asks once more.
+    const asked = callsTo("/api/me").length;
+    await userEvent.click(turnOn);
 
     expect(await (await shown()).findByRole("alert")).toHaveTextContent(
       "Too many sign-in attempts. Try again in 30 seconds.",
     );
-    expect(callsTo("/api/me")).toHaveLength(1);
+    expect(callsTo("/api/me")).toHaveLength(asked + 1);
     expect(callsTo(PATH)).toEqual([]);
     expect(entry().getByRole("button", { name: "Turn on" })).not.toHaveAttribute("aria-disabled");
   });

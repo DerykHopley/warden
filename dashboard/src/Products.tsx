@@ -14,7 +14,6 @@ import {
 import {
   useCallback,
   useEffect,
-  useLayoutEffect,
   useRef,
   useState,
   type FormEvent,
@@ -23,6 +22,7 @@ import {
 import { NOT_ANSWERING, TEAM_NOT_OPENED, tryAgainIn, type GetToken } from "./api.ts";
 import type { PageProps } from "./App.tsx";
 import { focusIsFree } from "./decision-form.tsx";
+import { onEscape, useFormFocus } from "./form-focus.ts";
 import { useLandOnAnchor } from "./land-on-anchor.ts";
 import {
   askProducts,
@@ -180,16 +180,6 @@ type ChangeRefused = Exclude<
   { kind: "saved" | "invalid" | "not-found" | "maybe-saved" | "deleted" }
 >;
 
-/**
- * A keydown handler that runs `cancel` on Esc, unless a control inside took the key first or an input method is
- * composing.
- */
-const onEscape = (cancel: () => void) => (event: KeyboardEvent) => {
-  if (event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing) return;
-  event.preventDefault();
-  cancel();
-};
-
 export function ProductsPage({ getToken, me, onSessionEnded, refreshMe }: PageProps) {
   // Both calls at once. A refusal of the list shows as soon as it comes. The list itself waits for the frameworks'
   // names, so a framework's id doesn't show for a moment before its name; without them in time, it shows the ids.
@@ -282,38 +272,11 @@ export function ProductsPage({ getToken, me, onSessionEnded, refreshMe }: PagePr
   const oneOpen = form !== null || confirming !== null;
 
   /**
-   * What takes focus once the next render lands, by its `data-focus`: an opener, the form's name, a Product's name,
-   * one of the confirm's buttons, or the page's heading. Given several, the first that's there and enabled then. A
-   * layout effect, so focus moves in the commit that shows the new state: a save's or a delete's answer lands after an
-   * await, and React runs a plain effect for it a task later, leaving focus on the page body between (#772).
+   * What takes focus once the next render lands (`focusOn`, by its `data-focus`): an opener, the form's name, a
+   * Product's name, one of the confirm's buttons, or the page's heading. A save's Enter hands focus to Save, and a
+   * refusal hands it back to the field (`handToSave`).
    */
-  const focusNext = useRef<string | readonly string[] | null>(null);
-  useLayoutEffect(() => {
-    const target = focusNext.current;
-    if (target === null) return;
-    focusNext.current = null;
-    const candidates = [...document.querySelectorAll<HTMLElement>("[data-focus]")];
-    for (const wanted of typeof target === "string" ? [target] : target) {
-      const element = candidates.find(
-        (candidate) => candidate.dataset.focus === wanted && !candidate.matches(":disabled"),
-      );
-      if (element !== undefined) return element.focus();
-    }
-  });
-
-  /**
-   * Enter in a field hands focus to Save while the field waits (#695). Once a refusal shows, the field takes it back,
-   * so the person goes on typing where they were; focus they moved off Save since stays where they put it. A layout
-   * effect, so the field takes focus in the commit that shows the refusal: the answer lands after an await, and React
-   * runs a plain effect for it a task later, leaving the refusal on screen with focus still on Save between (#758).
-   */
-  const refocusField = useRef<{ field: HTMLElement; submit: HTMLElement } | null>(null);
-  useLayoutEffect(() => {
-    const back = refocusField.current;
-    if (back === null) return;
-    refocusField.current = null;
-    if (document.activeElement === back.submit && back.field.isConnected) back.field.focus();
-  });
+  const { focusOn, handToSave } = useFormFocus();
 
   // Opened at `#product-<id>` (a Product Asset's link on Findings, #210), that Product's entry comes into view and its
   // name takes focus once the list first shows, and on each anchor change as useLandOnAnchor says (#353). An anchor no
@@ -333,14 +296,14 @@ export function ProductsPage({ getToken, me, onSessionEnded, refreshMe }: PagePr
     frameworks: ReadonlyMap<string, string>,
     draft: ProductDraft,
   ) {
-    focusNext.current = "form-name";
+    focusOn("form-name");
     const [id, name] = product === null ? [null, ""] : [product.id, product.name];
     setGone(false);
     setOpen({ team, id, name, frameworks, draft, refusal: null });
   }
 
   function openConfirm(product: Product) {
-    focusNext.current = "confirm-cancel";
+    focusOn("confirm-cancel");
     setGone(false);
     setConfirmOpen({ team, id: product.id, refusal: null });
   }
@@ -374,7 +337,7 @@ export function ProductsPage({ getToken, me, onSessionEnded, refreshMe }: PagePr
   /** Closes the confirm, focus back on its Product's Delete; not while its delete runs. */
   function cancelConfirm() {
     if (confirming === null || deleteCall.current !== null) return;
-    focusNext.current = `delete:${confirming.id}`;
+    focusOn(`delete:${confirming.id}`);
     setConfirmOpen(null);
   }
 
@@ -390,7 +353,7 @@ export function ProductsPage({ getToken, me, onSessionEnded, refreshMe }: PagePr
         : { ...old, products: old.products.filter((product) => product.id !== id) },
     );
     list.refresh();
-    focusNext.current = ["add", "heading"];
+    focusOn(["add", "heading"]);
   }
 
   /**
@@ -398,7 +361,7 @@ export function ProductsPage({ getToken, me, onSessionEnded, refreshMe }: PagePr
    * Tab need focus in the confirm.
    */
   function refuseDelete(refusal: string) {
-    focusNext.current = "confirm-delete";
+    focusOn("confirm-delete");
     setConfirmOpen((old) => (old === null ? old : { ...old, refusal }));
   }
 
@@ -432,7 +395,7 @@ export function ProductsPage({ getToken, me, onSessionEnded, refreshMe }: PagePr
   function cancel() {
     if (form === null) return;
     const listed = form.id !== null && view?.products.some(({ id }) => id === form.id);
-    focusNext.current = listed ? `edit:${form.id}` : "add";
+    focusOn(listed ? `edit:${form.id}` : "add");
     setOpen(null);
   }
 
@@ -441,17 +404,8 @@ export function ProductsPage({ getToken, me, onSessionEnded, refreshMe }: PagePr
   async function save(event: FormEvent) {
     event.preventDefault();
     if (form === null || saveCall.current !== null || form.draft.name.trim() === "") return;
-    // Enter in a field submits, and that field waits, disabled, while the save runs: a browser would drop its focus to
-    // <body>, so focus goes to Save, busy but focusable, as a click on Save leaves it (#695).
-    const formElement = event.currentTarget;
-    const submit = formElement.querySelector<HTMLButtonElement>('button[type="submit"]');
-    const typedIn = document.activeElement;
-    const handedToSave =
-      submit !== null &&
-      typedIn instanceof HTMLElement &&
-      formElement.contains(typedIn) &&
-      typedIn !== submit;
-    if (handedToSave) submit.focus();
+    // Enter in a field submits, and that field waits while the save runs: focus goes to Save (#695).
+    const handBack = handToSave(event);
     const { team: savedIn, id, draft } = form;
     const call = {};
     saveCall.current = call;
@@ -466,12 +420,12 @@ export function ProductsPage({ getToken, me, onSessionEnded, refreshMe }: PagePr
     saveCall.current = null;
     setSaving(false);
     // A refusal keeps the form, its fields enabled again: focus Save took from a field goes back to it.
-    if (handedToSave && result.kind !== "saved") refocusField.current = { field: typedIn, submit };
+    if (result.kind !== "saved") handBack();
     switch (result.kind) {
       case "saved":
         list.setResult((old) => withSaved(old, result.product));
         list.refresh();
-        focusNext.current = `name:${result.product.id}`;
+        focusOn(`name:${result.product.id}`);
         setOpen(null);
         return;
       case "invalid":
@@ -503,7 +457,7 @@ export function ProductsPage({ getToken, me, onSessionEnded, refreshMe }: PagePr
     setAskingNames(false);
     if (names === null) return;
     if ("kind" in names) return onSessionEnded();
-    if (focusIsFree(namesRetryRef.current)) focusNext.current = ["add", "heading"];
+    if (focusIsFree(namesRetryRef.current)) focusOn(["add", "heading"]);
     list.setResult((old) =>
       old === "loading" || old.kind !== "products" ? old : { ...old, names },
     );
@@ -730,7 +684,7 @@ function DeleteConfirm({
       className="delete-confirm"
       role="group"
       aria-labelledby={questionId}
-      onKeyDown={onEscape(onCancel)}
+      onKeyDown={(event) => onEscape(event, onCancel)}
     >
       <p id={questionId} className="delete-question">
         Delete {product.name}? Its CVE Findings turn Fixed.
@@ -874,9 +828,11 @@ function ProductForm(props: {
       aria-label={props.label}
       noValidate
       onSubmit={props.onSubmit}
-      onKeyDown={onEscape(() => {
-        if (!busy) props.onCancel();
-      })}
+      onKeyDown={(event) =>
+        onEscape(event, () => {
+          if (!busy) props.onCancel();
+        })
+      }
     >
       {/* While a save runs, every control waits, so nothing typed then is lost or sent half-way. */}
       <fieldset className="product-form-fields" disabled={busy}>

@@ -7,7 +7,16 @@ import type { LaptopProfile, Role } from "@warden/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NOT_ANSWERING, TEAM_NOT_OPENED, tryAgainIn } from "../src/api.ts";
 import { LaptopProfilesSection } from "../src/LaptopProfilesSection.tsx";
-import { callsTo, deferred, fetchMock, json, meIn, serve, type Routes } from "./fake-api.ts";
+import {
+  authorizations,
+  callsTo,
+  deferred,
+  fetchMock,
+  json,
+  meIn,
+  serve,
+  type Routes,
+} from "./fake-api.ts";
 
 const PATH = "/api/team/laptop-profiles";
 const WAITING = "Asking Warden's server about Laptop profiles…";
@@ -20,6 +29,9 @@ const KEEP_KEY = "Leave both empty to keep the stored Application key.";
 const GONE = "This Laptop profile is no longer in your Team.";
 const ONLY_ADMIN = "Only an Admin changes Laptop profiles.";
 const ADD = "Add a Laptop profile";
+const MAYBE_SAVED =
+  "Warden's server didn't answer, so the Laptop profile may have been saved. Check the list before you try again.";
+const NAME_TOO_LONG = "A Laptop profile's name can be at most 80 characters.";
 
 const ORG_1 = "0b9e6a52-2c1d-4c8e-9f4a-1a2b3c4d5e6f";
 const ORG_2 = "7f3e2d1c-0b9a-4876-a543-210fedcba987";
@@ -212,6 +224,38 @@ describe("LaptopProfilesSection: an Admin's list", () => {
     expect(screen.queryByRole("button", { name: ADD })).toBeNull();
   });
 
+  it("never shows the profiles of the Team just left: nothing is read until /api/me names the section's Team", async () => {
+    renderSection("admin", { me: meIn("org_left", "admin") });
+
+    expect(await screen.findByRole("alert", {}, { timeout: 3000 })).toHaveTextContent(
+      "Warden's server isn't answering",
+    );
+    expect(callsTo(PATH)).toEqual([]);
+    expect(screen.queryByRole("heading", { name: "Kauri laptops" })).toBeNull();
+  });
+
+  it("reads the list with the token /api/me confirmed the Team with", async () => {
+    let tokens = 0;
+    serve({
+      me: meIn("org_kauri", "admin"),
+      laptopProfiles: profilesOf(laptops),
+    });
+    render(
+      <LaptopProfilesSection
+        getToken={async () => `token-${++tokens}`}
+        me={{ userId: "user_1", team: "org_kauri", role: "admin", level: "quick" }}
+        onSessionEnded={vi.fn()}
+        refreshMe={vi.fn()}
+        roleChanged={vi.fn()}
+        onAnswered={vi.fn()}
+        panel={{ setContext: vi.fn(), open: vi.fn(), uncover: vi.fn() }}
+      />,
+    );
+
+    await screen.findByRole("heading", { name: "Kauri laptops" });
+    expect(authorizations(PATH)).toEqual(authorizations("/api/me"));
+  });
+
   it("ends the session when the list answers 401", async () => {
     const { onSessionEnded } = renderSection("admin", { laptopProfiles: () => json(401, {}) });
 
@@ -237,7 +281,9 @@ describe("LaptopProfilesSection: Add", () => {
     expect(within(form()).getByText("Claude Code")).toBeInTheDocument();
     expect(within(form()).getByText("One org UUID per line, up to 20.")).toHaveClass("muted");
     expect(secretKeyField()).toHaveAttribute("type", "password");
-    expect(secretKeyField()).toHaveAttribute("autocomplete", "off");
+    // Not "off", which browsers ignore on a password field: "new-password" keeps a saved sign-in out of both key fields.
+    expect(secretKeyField()).toHaveAttribute("autocomplete", "new-password");
+    expect(publicKeyField()).toHaveAttribute("autocomplete", "off");
     expect(within(form()).queryByText(KEEP_KEY)).toBeNull();
     // Add's form sits above the list, not inside it.
     expect(profileList().contains(form())).toBe(false);
@@ -475,6 +521,86 @@ describe("LaptopProfilesSection: Edit", () => {
     expect(nameField()).toHaveValue("Renamed");
     expect(profileList().contains(form())).toBe(false);
   });
+
+  it("on a 404, keeps keyboard focus in the form as it moves above the list, never on the page body", async () => {
+    let reads = 0;
+    renderSection("admin", {
+      laptopProfiles: () =>
+        ++reads === 1 ? profilesOf(laptops, contractors)() : profilesOf(laptops)(),
+      saveLaptopProfile: () => json(404, { error: "No such Laptop profile in your Team" }),
+    });
+    await screen.findByRole("heading", { name: "Kauri laptops" });
+
+    await userEvent.click(editButton("Contractors"));
+    await userEvent.click(save());
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(GONE);
+    await vi.waitFor(() => expect(reads).toBe(2));
+    expect(nameField()).toHaveFocus();
+  });
+
+  it("on a 404 whose list read again is refused, keeps the list and the form with what was typed", async () => {
+    let reads = 0;
+    renderSection("admin", {
+      laptopProfiles: () =>
+        ++reads === 1
+          ? profilesOf(laptops, contractors)()
+          : Promise.reject(new TypeError("Failed to fetch")),
+      saveLaptopProfile: () => json(404, { error: "No such Laptop profile in your Team" }),
+    });
+    await screen.findByRole("heading", { name: "Kauri laptops" });
+
+    await userEvent.click(editButton("Contractors"));
+    await userEvent.clear(nameField());
+    await userEvent.type(nameField(), "Renamed");
+    await userEvent.click(save());
+
+    // The refused read's line, above the kept list; the save's own line stays in the form.
+    expect(await screen.findByText("Warden's server isn't answering")).toHaveAttribute(
+      "role",
+      "alert",
+    );
+    expect(reads).toBe(2);
+    expect(within(form()).getByRole("alert")).toHaveTextContent(GONE);
+    expect(nameField()).toHaveValue("Renamed");
+    expect(screen.getByRole("heading", { name: "Kauri laptops" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry loading the Laptop profiles" })).toBeEnabled();
+  });
+});
+
+describe("LaptopProfilesSection: the name's length", () => {
+  it("takes a pasted name whole, and sends it trimmed when the trimmed name fits", async () => {
+    renderSection("admin", { saveLaptopProfile: () => json(201, added) });
+    await screen.findByRole("heading", { name: "Kauri laptops" });
+    const longest = "N".repeat(80);
+
+    await userEvent.click(addButton());
+    await userEvent.click(nameField());
+    await userEvent.paste(`   ${longest}   `);
+    expect(nameField()).toHaveValue(`   ${longest}   `);
+    await userEvent.click(save());
+
+    await screen.findByRole("heading", { name: "Interns" });
+    expect(sent()).toEqual([
+      expect.objectContaining({ body: expect.objectContaining({ name: longest }) }),
+    ]);
+  });
+
+  it("says the name is too long, and sends nothing, when the trimmed name passes 80 characters", async () => {
+    renderSection("admin", { saveLaptopProfile: () => json(201, added) });
+    await screen.findByRole("heading", { name: "Kauri laptops" });
+
+    await userEvent.click(addButton());
+    await userEvent.click(nameField());
+    await userEvent.paste(` ${"N".repeat(81)} `);
+    await userEvent.click(save());
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe(NAME_TOO_LONG);
+    expect(form()).toContainElement(alert);
+    expect(sends()).toEqual([]);
+    expect(nameField()).toHaveValue(` ${"N".repeat(81)} `);
+  });
 });
 
 describe("LaptopProfilesSection: a refused save", () => {
@@ -509,7 +635,8 @@ describe("LaptopProfilesSection: a refused save", () => {
     ],
     ["a 409 for a Team not opened", () => json(409, {}), TEAM_NOT_OPENED],
     ["a 429", () => json(429, {}, { "Retry-After": "30" }), tryAgainIn(30)],
-    ["no answer", () => Promise.reject(new TypeError("Failed to fetch")), NOT_ANSWERING],
+    // A save sent with no answer may have landed: its words say so, and the list is read again (#817 review).
+    ["no answer", () => Promise.reject(new TypeError("Failed to fetch")), MAYBE_SAVED],
   ] as const)(
     "on %s, shows its line under Save and keeps the form with what was typed",
     async (_case, answer, words) => {
@@ -532,6 +659,47 @@ describe("LaptopProfilesSection: a refused save", () => {
       expect(screen.queryByRole("heading", { name: "Interns" })).toBeNull();
     },
   );
+
+  it("on no answer to the save, says it may have been saved and reads the list again, which shows a profile it stored", async () => {
+    let reads = 0;
+    renderSection("admin", {
+      laptopProfiles: () =>
+        ++reads === 1
+          ? profilesOf(laptops, contractors)()
+          : profilesOf(laptops, contractors, added)(),
+      saveLaptopProfile: () => Promise.reject(new TypeError("Failed to fetch")),
+    });
+    await screen.findByRole("heading", { name: "Kauri laptops" });
+
+    await fillAdd();
+    await userEvent.click(save());
+
+    expect((await screen.findByRole("alert")).textContent).toBe(MAYBE_SAVED);
+    expect(await screen.findByRole("heading", { name: "Interns" })).toBeInTheDocument();
+    expect(reads).toBe(2);
+    // The form stays with what was typed, so the Admin checks the list before saving again.
+    expect(nameField()).toHaveValue("  Interns ");
+    expect(sends()).toHaveLength(1);
+  });
+
+  it("when the Team check gets no answer, sends nothing and says the server isn't answering", async () => {
+    let asked = 0;
+    renderSection("admin", {
+      // The list's own Team check answers; the save's doesn't.
+      me: () =>
+        ++asked === 1
+          ? meIn("org_kauri", "admin")()
+          : Promise.reject(new TypeError("Failed to fetch")),
+    });
+    await screen.findByRole("heading", { name: "Kauri laptops" });
+
+    await fillAdd();
+    await userEvent.click(save());
+
+    expect((await screen.findByRole("alert")).textContent).toBe(NOT_ANSWERING);
+    expect(sends()).toEqual([]);
+    expect(nameField()).toHaveValue("  Interns ");
+  });
 
   it("on a 403, says only an Admin changes them and asks the header for the Role again", async () => {
     const { refreshMe, roleChanged } = renderSection("admin", {

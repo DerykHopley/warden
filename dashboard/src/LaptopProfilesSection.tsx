@@ -8,30 +8,25 @@ import {
   type LaptopProfileAgent,
   type LaptopProfileMode,
 } from "@warden/contracts";
-import {
-  useCallback,
-  useEffect,
-  useId,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type FormEvent,
-  type KeyboardEvent,
-} from "react";
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { refusalWords } from "./change-refused.ts";
+import { onEscape, useFormFocus } from "./form-focus.ts";
 import {
-  fetchLaptopProfiles,
+  fetchLaptopProfilesInTeam,
   saveLaptopProfile,
   type LaptopProfileSave,
   type LaptopProfilesResult,
 } from "./laptop-profiles.ts";
 import { useReportAnswered, type SectionProps } from "./setup-section.ts";
-import { CallRefused, TeamRefused, useWardenCall } from "./warden-call.tsx";
+import { CallRefused, TeamRefused, useLastAnswer, useWardenCall } from "./warden-call.tsx";
 
 const ADMIN_SETS_UP = "An Admin sets up Laptop profiles.";
 const ONLY_ADMIN = "Only an Admin changes Laptop profiles.";
 const GONE = "This Laptop profile is no longer in your Team.";
 const ADD = "Add a Laptop profile";
+const MAYBE_SAVED =
+  "Warden's server didn't answer, so the Laptop profile may have been saved. Check the list before you try again.";
+const NAME_TOO_LONG = `A Laptop profile's name can be at most ${LAPTOP_PROFILE_NAME_MAX} characters.`;
 
 const MODE_WORDS: Record<LaptopProfileMode, string> = {
   flag: "Flag: flagged tool calls reach Warden.",
@@ -125,17 +120,16 @@ function withSaved(
 }
 
 /**
- * A keydown handler that runs `cancel` on Esc, unless a control inside took the key first or an input method is
- * composing.
+ * The open form: Add's (id null) or an Edit's, the name it opened with, what's typed, its refusal line, and whether a
+ * 404 said its profile has gone (it then sits above the list, whatever the list says).
  */
-const onEscape = (cancel: () => void) => (event: KeyboardEvent) => {
-  if (event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing) return;
-  event.preventDefault();
-  cancel();
+type OpenForm = {
+  id: string | null;
+  name: string;
+  draft: Draft;
+  refusal: string | null;
+  gone: boolean;
 };
-
-/** The open form: Add's (id null) or an Edit's, the name it opened with, what's typed, and its refusal line. */
-type OpenForm = { id: string | null; name: string; draft: Draft; refusal: string | null };
 
 function LaptopProfiles({
   getToken,
@@ -145,8 +139,10 @@ function LaptopProfiles({
   roleChanged,
   onAnswered,
 }: LaptopProfilesSectionProps) {
-  const ask = useCallback(() => fetchLaptopProfiles(getToken), [getToken]);
+  const ask = useCallback(() => fetchLaptopProfilesInTeam(getToken, me.team), [getToken, me.team]);
   const call = useWardenCall<LaptopProfilesResult>(ask, onSessionEnded);
+  // The last list read, kept on screen (with any open form) when a read again after a save is refused.
+  const listed = useLastAnswer(call, "profiles");
   useReportAnswered(call.result !== "loading", "laptop-profiles", onAnswered);
   // A 403 as the page opens: the Role changed since /api/me answered, so Setup asks again, once the page has rendered.
   // A 403 on a later save asks the shell itself (`refreshMe`), as the Judge's model's does.
@@ -160,49 +156,32 @@ function LaptopProfiles({
   // Set at the press (or the Enter) itself, before React renders the busy Save: one request per save.
   const saveCall = useRef(false);
 
-  /**
-   * What takes focus once the next render lands, by its `data-focus` in this section: an opener, the form's name, or a
-   * profile's name. A layout effect, so focus moves in the commit that shows the new state, as on Products (#772).
-   */
+  // What takes focus once the next render lands, by its `data-focus` in this section (an opener, the form's name, a
+  // profile's name), and Enter's hand-off to Save and back, as on Products.
   const sectionRef = useRef<HTMLDivElement>(null);
-  const focusNext = useRef<string | null>(null);
-  useLayoutEffect(() => {
-    const target = focusNext.current;
-    if (target === null) return;
-    focusNext.current = null;
-    [...(sectionRef.current?.querySelectorAll<HTMLElement>("[data-focus]") ?? [])]
-      .find((element) => element.dataset.focus === target && !element.matches(":disabled"))
-      ?.focus();
-  });
+  const { focusOn, handToSave } = useFormFocus(sectionRef);
 
-  /**
-   * Enter in a field hands focus to Save while the field waits (#695); a refusal hands it back, so the person goes on
-   * typing where they were, as the Product form does. Focus they moved off Save since stays where they put it.
-   */
-  const refocusField = useRef<{ field: HTMLElement; submit: HTMLElement } | null>(null);
-  useLayoutEffect(() => {
-    const back = refocusField.current;
-    if (back === null) return;
-    refocusField.current = null;
-    if (document.activeElement === back.submit && back.field.isConnected) back.field.focus();
-  });
-
-  const profiles =
-    call.result !== "loading" && call.result.kind === "profiles" ? call.result.profiles : null;
+  const profiles = listed.last?.profiles ?? null;
 
   function openForm(profile: LaptopProfile | null) {
-    focusNext.current = "form-name";
+    focusOn("form-name");
     setOpen(
       profile === null
-        ? { id: null, name: "", draft: EMPTY_DRAFT, refusal: null }
-        : { id: profile.id, name: profile.name, draft: draftOf(profile), refusal: null },
+        ? { id: null, name: "", draft: EMPTY_DRAFT, refusal: null, gone: false }
+        : {
+            id: profile.id,
+            name: profile.name,
+            draft: draftOf(profile),
+            refusal: null,
+            gone: false,
+          },
     );
   }
 
   function cancel() {
     if (form === null) return;
-    const listed = form.id !== null && profiles?.some(({ id }) => id === form.id);
-    focusNext.current = listed ? `edit:${form.id}` : "add";
+    const inList = form.id !== null && profiles?.some(({ id }) => id === form.id);
+    focusOn(inList ? `edit:${form.id}` : "add");
     setOpen(null);
   }
 
@@ -210,18 +189,12 @@ function LaptopProfiles({
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (form === null || saveCall.current || form.draft.name.trim() === "") return;
-    // Enter in a field submits, and that field waits, disabled, while the save runs: a browser would drop its focus to
-    // <body>, so focus goes to Save, busy but focusable, as a press on Save leaves it (#695).
-    const formElement = event.currentTarget;
-    const submit = formElement.querySelector<HTMLButtonElement>('button[type="submit"]');
-    const typedIn = document.activeElement;
-    const handedToSave =
-      submit !== null &&
-      typedIn instanceof HTMLElement &&
-      formElement.contains(typedIn) &&
-      typedIn !== submit;
-    if (handedToSave) submit.focus();
+    if (form === null || saveCall.current) return;
+    const name = form.draft.name.trim();
+    if (name === "") return;
+    // Checked on the trimmed name, so a pasted name with spaces round it is never cut short as it's typed.
+    if (name.length > LAPTOP_PROFILE_NAME_MAX) return refuse(NAME_TOO_LONG);
+    const handBack = handToSave(event);
     saveCall.current = true;
     setSaving(true);
     const result = await saveLaptopProfile(
@@ -232,17 +205,23 @@ function LaptopProfiles({
     );
     saveCall.current = false;
     setSaving(false);
-    if (handedToSave && result.kind !== "saved") refocusField.current = { field: typedIn, submit };
+    if (result.kind !== "saved") handBack();
     switch (result.kind) {
       case "saved": {
         const { profile } = result;
-        call.setResult((old) => withSaved(old, profile));
-        focusNext.current = `name:${profile.id}`;
+        listed.setResult((old) => withSaved(old, profile));
+        focusOn(`name:${profile.id}`);
         setOpen(null);
         return;
       }
       case "gone":
-        refuse(GONE);
+        // The form moves above the list in this commit, so its Name takes focus there rather than drop to <body>.
+        focusOn("form-name");
+        setOpen((old) => (old === null ? old : { ...old, gone: true, refusal: GONE }));
+        call.refresh();
+        return;
+      case "maybe-saved":
+        refuse(MAYBE_SAVED);
         call.refresh();
         return;
       case "forbidden":
@@ -279,18 +258,30 @@ function LaptopProfiles({
       onCancel={cancel}
     />
   );
-  // Edit's form takes its entry's place; Add's, and an Edit whose profile left the list (a 404), sits above the list.
+  // Edit's form takes its entry's place; Add's, and an Edit whose profile has gone (a 404, or a list without it), sits
+  // above the list.
   const formAbove =
-    form !== null && (form.id === null || !profiles.some(({ id }) => id === form.id));
+    form !== null && (form.id === null || form.gone || !profiles.some(({ id }) => id === form.id));
 
   return (
     <div className="laptop-profiles" ref={sectionRef}>
+      {listed.kept && (
+        // A read again after a save was refused: its line and Retry above the list it keeps.
+        <div className="laptop-profiles-refused">
+          <CallRefused
+            result={call.result}
+            onRetry={call.refresh}
+            retryName="Retry loading the Laptop profiles"
+          />
+          <TeamRefused result={call.result} />
+        </div>
+      )}
       {profiles.length === 0 && (
         <p className="muted">
           No Laptop profiles yet. Guard Local stays off on your Team's laptops until you add one.
         </p>
       )}
-      <div className="products-toolbar">
+      <div className="laptop-profiles-toolbar">
         <button
           type="button"
           className="primary"
@@ -301,12 +292,12 @@ function LaptopProfiles({
           {ADD}
         </button>
       </div>
-      {formAbove && <div className="product product-adding">{profileForm(form)}</div>}
+      {formAbove && <div className="laptop-profile laptop-profile-adding">{profileForm(form)}</div>}
       {profiles.length > 0 && (
-        <ul className="products" aria-label="Laptop profiles">
+        <ul className="laptop-profile-list" aria-label="Laptop profiles">
           {profiles.map((profile) =>
-            form?.id === profile.id ? (
-              <li key={profile.id} className="product">
+            !formAbove && form?.id === profile.id ? (
+              <li key={profile.id} className="laptop-profile">
                 {profileForm(form)}
               </li>
             ) : (
@@ -334,13 +325,13 @@ function LaptopProfileEntry({
   onEdit: () => void;
 }) {
   return (
-    <li className="product laptop-profile">
-      <div className="product-head">
+    <li className="laptop-profile">
+      <div className="laptop-profile-head">
         {/* Focus lands here after a save, so it takes focus from script only. */}
-        <h3 className="product-name" tabIndex={-1} data-focus={`name:${profile.id}`}>
+        <h3 className="laptop-profile-name" tabIndex={-1} data-focus={`name:${profile.id}`}>
           {profile.name}
         </h3>
-        <div className="product-actions">
+        <div className="laptop-profile-actions">
           <button
             type="button"
             className="secondary"
@@ -355,20 +346,20 @@ function LaptopProfileEntry({
       </div>
       <p>{MODE_WORDS[profile.mode]}</p>
       <p>Covers: {profile.agents.map((agent) => AGENT_WORDS[agent]).join(", ")}</p>
-      <dl className="judge-model-setting">
+      <dl className="laptop-profile-setting">
         <dt>Allowed orgs</dt>
         <dd>
           <ul className="laptop-profile-orgs">
             {profile.allowedOrgs.map((org) => (
               <li key={org}>
-                <code className="judge-model-value">{org}</code>
+                <code className="laptop-profile-value">{org}</code>
               </li>
             ))}
           </ul>
         </dd>
         <dt>Langfuse</dt>
         <dd>
-          <code className="judge-model-value">{profile.langfuseHost}</code>
+          <code className="laptop-profile-value">{profile.langfuseHost}</code>
         </dd>
       </dl>
       <p className="muted">Application key set</p>
@@ -394,24 +385,26 @@ function LaptopProfileForm(props: {
     // noValidate: the server checks each field and its 400 names the one that's wrong, in the refusal line. Esc
     // anywhere in the form cancels it (focus back on its opener); not while it saves.
     <form
-      className="product-form"
+      className="laptop-profile-form"
       aria-label={props.label}
       noValidate
       onSubmit={props.onSubmit}
-      onKeyDown={onEscape(() => {
-        if (!busy) props.onCancel();
-      })}
+      onKeyDown={(event) =>
+        onEscape(event, () => {
+          if (!busy) props.onCancel();
+        })
+      }
     >
       {/* While a save runs, every control waits, so nothing typed then is lost or sent half-way. */}
-      <fieldset className="product-form-fields" disabled={busy}>
+      <fieldset className="laptop-profile-form-fields" disabled={busy}>
         <label className="field">
           <span className="field-label">Name</span>
+          {/* No maxLength: it would cut a pasted name, spaces and all, before the trim; Save checks the trimmed one. */}
           <input
             type="text"
             data-focus="form-name"
             required
             autoComplete="off"
-            maxLength={LAPTOP_PROFILE_NAME_MAX}
             value={draft.name}
             onChange={(event) => set({ name: event.target.value })}
           />
@@ -428,7 +421,7 @@ function LaptopProfileForm(props: {
         </label>
         <div className="field">
           <span className="field-label">Covers</span>
-          <span>{AGENT_WORDS["claude-code"]}</span>
+          <span>{AGENTS.map((agent) => AGENT_WORDS[agent]).join(", ")}</span>
         </div>
         <div className="field">
           <label className="field-label" htmlFor={orgsId}>
@@ -475,9 +468,10 @@ function LaptopProfileForm(props: {
           </label>
           <label className="field">
             <span className="field-label">Secret key</span>
+            {/* new-password: browsers ignore "off" on a password field and fill a saved sign-in into it. */}
             <input
               type="password"
-              autoComplete="off"
+              autoComplete="new-password"
               spellCheck={false}
               value={draft.secretKey}
               onChange={(event) => set({ secretKey: event.target.value })}
