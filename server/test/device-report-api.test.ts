@@ -3,44 +3,42 @@
 // allowed orgs is a High Finding. Clerk is a fake membership list; the database is the suite's real one, each case
 // with Teams of its own; one test clock drives the Devices store and the limits.
 import { randomBytes, randomUUID } from "node:crypto";
-import {
-  DEVICE_REPORT_BODY_LIMIT_BYTES,
-  DeviceApiError,
-  DeviceCodeStarted,
-  DeviceTokenIssued,
-  type Finding,
-} from "@warden/contracts";
+import { DEVICE_REPORT_BODY_LIMIT_BYTES, DeviceApiError, type Finding } from "@warden/contracts";
 import type { Hono } from "hono";
-import type { CryptoKey } from "jose";
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import type { AppEnv } from "../src/app.ts";
 import { createFindings } from "../src/findings/index.ts";
-import type { ClerkOrganizations } from "../src/members.ts";
-import { deviceRoutes } from "../src/modules/guard/device-routes.ts";
-import { createDevices, type Devices } from "../src/modules/guard/devices.ts";
 import { createLaptopProfiles } from "../src/modules/guard/laptop-profiles.ts";
 import { MOVE_RULES } from "../src/wiring.ts";
 import { createWithTeam, type WithTeam } from "../src/with-team.ts";
 import { poolAs } from "./databases.ts";
-import { ADMIN, call, newTeam, noClerk, testApp, testKey } from "./helpers.ts";
+import {
+  ALICE,
+  codeOf,
+  device,
+  devicesApp,
+  type DeviceSuite,
+  issued,
+  leave,
+} from "./device-fixtures.ts";
+import { ADMIN, newTeam, testKey } from "./helpers.ts";
 import { laptopProfileInput } from "./laptop-profile-fixtures.ts";
 
-const ALICE = "user_alice";
 const RULE = "guard/device-login-outside-org";
 const ORG_A = "0b5c3e1a-7d2f-4c8e-9a6b-1f2e3d4c5b6a";
 const ORG_B = "5e6f7a8b-9c0d-4e1f-8a2b-3c4d5e6f7a8b";
 const SHA = "a".repeat(64);
 
-let key: CryptoKey;
-let publicPem: string;
 let pool: pg.Pool;
 let withTeam: WithTeam;
+let suite: DeviceSuite;
 
 beforeAll(async () => {
-  ({ privateKey: key, publicPem } = await testKey());
+  const { privateKey: key, publicPem } = await testKey();
   pool = poolAs("warden_app", inject("testDatabase"));
   withTeam = createWithTeam(pool);
+  suite = { key, publicPem, withTeam };
 });
 
 afterAll(async () => {
@@ -52,31 +50,8 @@ type App = Hono<AppEnv>;
 const findings = () => createFindings({ withTeam, moveRules: MOVE_RULES });
 const laptopProfiles = () => createLaptopProfiles({ withTeam, profileSecretsKey: randomBytes(32) });
 
-/**
- * The app with the Devices routes on one test clock, and Clerk's membership list as `inClerk` holds it, so a case can
- * let the leave step run. Each app counts its limits afresh. `wrap` swaps parts of the store, so a case can make a
- * call throw.
- */
-function reportsApp(wrap: (devices: Devices) => Devices = (devices) => devices) {
-  const clock = { at: Date.parse("2026-12-01T09:00:00Z") };
-  const now = () => clock.at;
-  const inClerk = new Set([ADMIN, ALICE]);
-  const clerk: ClerkOrganizations = { ...noClerk, memberIds: async () => [...inClerk] };
-  const { app } = testApp({
-    publicPem,
-    withTeam,
-    clerkOrganizations: clerk,
-    moduleRoutes: [
-      deviceRoutes({
-        devices: wrap(createDevices({ withTeam, now })),
-        findings: findings(),
-        behindCloudRun: true,
-        now,
-      }),
-    ],
-  });
-  return { app, clock, inClerk };
-}
+/** The app with the Devices routes, as `devicesApp` makes it for this suite. */
+const reportsApp = (options?: Parameters<typeof devicesApp>[1]) => devicesApp(suite, options);
 
 /** A Team with its Admin and Alice, a Member given a Laptop profile allowing only `allowedOrgs`. */
 async function team(allowedOrgs = [ORG_A]) {
@@ -90,47 +65,9 @@ async function team(allowedOrgs = [ORG_A]) {
   return t;
 }
 
-/** A Device API request with no session: `body` as JSON (or as it is, a string), `token` as the bearer. */
-async function device(
-  app: App,
-  method: string,
-  path: string,
-  { body, token }: { body?: unknown; token?: string } = {},
-) {
-  const res = await app.request(`/api/v1${path}`, {
-    method,
-    headers: {
-      "Content-Type": "application/json",
-      "X-Forwarded-For": "203.0.113.7",
-      ...(token === undefined ? {} : { Authorization: `Bearer ${token}` }),
-    },
-    ...(body === undefined ? {} : { body: typeof body === "string" ? body : JSON.stringify(body) }),
-  });
-  const text = await res.text();
-  return {
-    status: res.status,
-    retryAfter: res.headers.get("Retry-After"),
-    body: text === "" ? undefined : (JSON.parse(text) as unknown),
-  };
-}
-
 /** Alice's Device in `team`, of `kind`: started, approved and polled, with the clock moved past the interval. */
-async function linked(app: App, clock: { at: number }, team: string, kind = "company") {
-  const start = await device(app, "POST", "/device-codes", { body: { team, kind } });
-  const codes = DeviceCodeStarted.parse(start.body);
-  const approved = await call(app, key, "POST", "/api/me/device-codes/approve", {
-    as: ALICE,
-    teamId: team,
-    body: { userCode: codes.user_code },
-  });
-  expect(approved.status).toBe(204);
-  clock.at += 5_000;
-  const polled = await device(app, "POST", "/device-codes/token", {
-    body: { device_code: codes.device_code },
-  });
-  expect(polled.status).toBe(201);
-  return DeviceTokenIssued.parse(polled.body);
-}
+const linked = (app: App, clock: { at: number }, team: string, kind = "company") =>
+  issued(suite, app, clock, ALICE, team, kind);
 
 /** A valid report of `claude-code` signed in to `loginOrg`; `fields` replace any. */
 const reportOf = (loginOrg: string | null, fields: Record<string, unknown> = {}) => ({
@@ -143,9 +80,6 @@ const reportOf = (loginOrg: string | null, fields: Record<string, unknown> = {})
 
 const report = (app: App, token: string | undefined, body: unknown) =>
   device(app, "POST", "/device/reports", { token, body });
-
-/** The refusal's code, read as a DeviceApiError. */
-const codeOf = (answer: { body: unknown }) => DeviceApiError.parse(answer.body).code;
 
 /** The Team's Device Findings. */
 const deviceFindings = async (team: string): Promise<Finding[]> =>
@@ -362,10 +296,7 @@ describe("the Device token", () => {
     const { app, clock, inClerk } = reportsApp();
     const t = await team([ORG_A]);
     const { device_token } = await linked(app, clock, t);
-    inClerk.delete(ALICE);
-    expect(
-      (await call(app, key, "GET", "/api/team/members", { as: ADMIN, teamId: t })).status,
-    ).toBe(200);
+    await leave(suite, app, inClerk, t, ALICE);
     const answer = await report(app, device_token, reportOf(ORG_B));
     expect(answer.status).toBe(401);
     expect(codeOf(answer)).toBe("bad_token");
@@ -401,13 +332,15 @@ describe("the report limits", () => {
 
   it("takes back the count of a report whose store call threw", async () => {
     const down = { on: false };
-    const { app, clock } = reportsApp((devices) => ({
-      ...devices,
-      allowedOrgs: (team, userId) =>
-        down.on
-          ? Promise.reject(new Error("The database is down"))
-          : devices.allowedOrgs(team, userId),
-    }));
+    const { app, clock } = reportsApp({
+      wrap: (devices) => ({
+        ...devices,
+        allowedOrgs: (team, userId) =>
+          down.on
+            ? Promise.reject(new Error("The database is down"))
+            : devices.allowedOrgs(team, userId),
+      }),
+    });
     const t = await team([ORG_A]);
     const { device_token } = await linked(app, clock, t);
     for (let i = 0; i < 11; i++) {

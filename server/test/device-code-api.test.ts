@@ -11,37 +11,39 @@ import {
   DeviceTokenIssued,
 } from "@warden/contracts";
 import type { Hono } from "hono";
-import type { CryptoKey } from "jose";
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import type { AppEnv } from "../src/app.ts";
-import { createFindings } from "../src/findings/index.ts";
-import type { ClerkOrganizations } from "../src/members.ts";
-import { deviceRoutes } from "../src/modules/guard/device-routes.ts";
-import { createDevices, type Devices, type DeviceTables } from "../src/modules/guard/devices.ts";
+import type { DeviceTables } from "../src/modules/guard/devices.ts";
 import { createLaptopProfiles } from "../src/modules/guard/laptop-profiles.ts";
-import { MOVE_RULES } from "../src/wiring.ts";
 import { createWithTeam, type WithTeam } from "../src/with-team.ts";
 import { poolAs } from "./databases.ts";
-import { ADMIN, call, makeLaptopProfile, newTeam, noClerk, testApp, testKey } from "./helpers.ts";
-
-const ALICE = "user_alice";
-const BOB = "user_bob";
-const CAROL = "user_carol";
+import {
+  ALICE,
+  BOB,
+  CAROL,
+  codeOf,
+  device,
+  devicesApp,
+  type DeviceSuite,
+  issued,
+  leave,
+} from "./device-fixtures.ts";
+import { ADMIN, call, makeLaptopProfile, newTeam, testKey } from "./helpers.ts";
 
 /** The user code's alphabet: no 0, O, 1, I or L. */
 const USER_CODE = /^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{4}-[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{4}$/;
 const HASH = /^[0-9a-f]{64}$/;
 
-let key: CryptoKey;
-let publicPem: string;
 let pool: pg.Pool;
 let withTeam: WithTeam;
+let suite: DeviceSuite;
 
 beforeAll(async () => {
-  ({ privateKey: key, publicPem } = await testKey());
+  const { privateKey: key, publicPem } = await testKey();
   pool = poolAs("warden_app", inject("testDatabase"));
   withTeam = createWithTeam(pool);
+  suite = { key, publicPem, withTeam };
 });
 
 afterAll(async () => {
@@ -49,32 +51,6 @@ afterAll(async () => {
 });
 
 type App = Hono<AppEnv>;
-
-/**
- * The app with the Devices routes on one test clock, and Clerk's membership list as `inClerk` holds it, so a case can
- * drop a person and let the leave step run. Each app counts its limits afresh. `wrap` swaps parts of the store, so a
- * case can make a call throw.
- */
-function devicesApp(wrap: (devices: Devices) => Devices = (devices) => devices) {
-  const clock = { at: Date.parse("2026-12-01T09:00:00Z") };
-  const now = () => clock.at;
-  const inClerk = new Set([ADMIN, ALICE, BOB, CAROL]);
-  const clerk: ClerkOrganizations = { ...noClerk, memberIds: async () => [...inClerk] };
-  const { app, lines } = testApp({
-    publicPem,
-    withTeam,
-    clerkOrganizations: clerk,
-    moduleRoutes: [
-      deviceRoutes({
-        devices: wrap(createDevices({ withTeam, now })),
-        findings: createFindings({ withTeam, moveRules: MOVE_RULES }),
-        behindCloudRun: true,
-        now,
-      }),
-    ],
-  });
-  return { app, lines, clock, inClerk };
-}
 
 /** Throws while `down.on` holds, as a store call does when the database is unreachable. */
 const unlessDown = <T>(down: { on: boolean }, call: () => Promise<T>) =>
@@ -98,31 +74,6 @@ async function team(profiled = [ADMIN, ALICE, BOB, CAROL]) {
 /** Guard's Laptop profiles store, as an Admin's routes use it, to take a profile away. */
 const laptopProfiles = () => createLaptopProfiles({ withTeam, profileSecretsKey: undefined });
 
-/** A Device API request with no session: `body` as JSON (or as it is, a string), `token` as the bearer. */
-async function device(
-  app: App,
-  method: string,
-  path: string,
-  { body, token, from = "203.0.113.7" }: { body?: unknown; token?: string; from?: string } = {},
-) {
-  const res = await app.request(`/api/v1${path}`, {
-    method,
-    headers: {
-      "Content-Type": "application/json",
-      "X-Forwarded-For": from,
-      ...(token === undefined ? {} : { Authorization: `Bearer ${token}` }),
-    },
-    ...(body === undefined ? {} : { body: typeof body === "string" ? body : JSON.stringify(body) }),
-  });
-  const text = await res.text();
-  return {
-    status: res.status,
-    retryAfter: res.headers.get("Retry-After"),
-    body: text === "" ? undefined : (JSON.parse(text) as unknown),
-    text,
-  };
-}
-
 const start = (app: App, team: string, kind = "company", from?: string) =>
   device(app, "POST", "/device-codes", { body: { team, kind }, from });
 
@@ -137,26 +88,13 @@ const poll = (app: App, deviceCode: string, from?: string) =>
   device(app, "POST", "/device-codes/token", { body: { device_code: deviceCode }, from });
 
 const approve = (app: App, as: string, team: string, userCode: string) =>
-  call(app, key, "POST", "/api/me/device-codes/approve", {
+  call(app, suite.key, "POST", "/api/me/device-codes/approve", {
     as,
     teamId: team,
     body: { userCode },
   });
 
 const whoAmI = (app: App, token?: string) => device(app, "GET", "/device", { token });
-
-/** The refusal's code, read as a DeviceApiError. */
-const codeOf = (answer: { body: unknown }) => DeviceApiError.parse(answer.body).code;
-
-/** A Device for `as` in `team`: started, approved and polled, with the clock moved past the interval. */
-async function issued(app: App, clock: { at: number }, as: string, team: string, kind = "company") {
-  const codes = await started(app, team, kind);
-  expect((await approve(app, as, team, codes.user_code)).status).toBe(204);
-  clock.at += 5_000;
-  const answer = await poll(app, codes.device_code);
-  expect(answer.status).toBe(201);
-  return DeviceTokenIssued.parse(answer.body);
-}
 
 const deviceRows = (team: string) =>
   withTeam(team, (tx) =>
@@ -168,17 +106,9 @@ const requestRows = (team: string) =>
     tx.$extendTables<DeviceTables>().selectFrom("device_code_requests").selectAll().execute(),
   );
 
-/** Lets the leave step run: Clerk no longer lists `who`, then the Admin lists the Team's people. */
-async function leave(app: App, inClerk: Set<string>, team: string, who: string): Promise<void> {
-  inClerk.delete(who);
-  expect(
-    (await call(app, key, "GET", "/api/team/members", { as: ADMIN, teamId: team })).status,
-  ).toBe(200);
-}
-
 describe("starting a device-code login", () => {
   it("answers 201 with a device code, a XXXX-XXXX user code, a 600 s expiry and a 5 s interval", async () => {
-    const { app } = devicesApp();
+    const { app } = devicesApp(suite);
     const t = await team();
     const answer = await start(app, t);
     expect(answer.status).toBe(201);
@@ -196,14 +126,14 @@ describe("starting a device-code login", () => {
     ["a missing team", { kind: "company" }],
     ["a body that isn't JSON", "{"],
   ])("answers 400 DeviceApiError for %s", async (_name, body) => {
-    const { app } = devicesApp();
+    const { app } = devicesApp(suite);
     const answer = await device(app, "POST", "/device-codes", { body });
     expect(answer.status).toBe(400);
     expect(DeviceApiError.safeParse(answer.body).success).toBe(true);
   });
 
   it("answers 404 no_such_team for a well-formed Team that doesn't exist, writing nothing", async () => {
-    const { app } = devicesApp();
+    const { app } = devicesApp(suite);
     const missing = `org_${randomUUID()}`;
     const answer = await start(app, missing);
     expect(answer.status).toBe(404);
@@ -216,7 +146,7 @@ describe("starting a device-code login", () => {
 
 describe("the login, end to end (story 6)", () => {
   it("answers 202 with no body before approval", async () => {
-    const { app } = devicesApp();
+    const { app } = devicesApp(suite);
     const codes = await started(app, await team());
     const answer = await poll(app, codes.device_code);
     expect(answer.status).toBe(202);
@@ -224,7 +154,7 @@ describe("the login, end to end (story 6)", () => {
   });
 
   it("approves a user code typed lower case without its hyphen, issues the token, and the token names the Device", async () => {
-    const { app, clock } = devicesApp();
+    const { app, clock } = devicesApp(suite);
     const t = await team();
     const codes = await started(app, t);
     const typed = codes.user_code.replace("-", "").toLowerCase();
@@ -243,9 +173,9 @@ describe("the login, end to end (story 6)", () => {
   });
 
   it("gives the Device to the person who approved, in the Team they approved in", async () => {
-    const { app, clock } = devicesApp();
+    const { app, clock } = devicesApp(suite);
     const t = await team();
-    const { device_id } = await issued(app, clock, BOB, t, "personal");
+    const { device_id } = await issued(suite, app, clock, BOB, t, "personal");
     const rows = await deviceRows(t);
     expect(rows).toEqual([
       expect.objectContaining({ id: device_id, team_id: t, user_id: BOB, kind: "personal" }),
@@ -253,7 +183,7 @@ describe("the login, end to end (story 6)", () => {
   });
 
   it("stores only 64-hex hashes, and logs no code or token", async () => {
-    const { app, lines, clock } = devicesApp();
+    const { app, lines, clock } = devicesApp(suite);
     const t = await team();
     const codes = await started(app, t);
     expect((await approve(app, ALICE, t, codes.user_code)).status).toBe(204);
@@ -279,7 +209,7 @@ describe("the login, end to end (story 6)", () => {
 
 describe("a code that isn't live", () => {
   it("answers 404 no_such_code once its token was issued", async () => {
-    const { app, clock } = devicesApp();
+    const { app, clock } = devicesApp(suite);
     const t = await team();
     const codes = await started(app, t);
     await approve(app, ALICE, t, codes.user_code);
@@ -296,14 +226,14 @@ describe("a code that isn't live", () => {
     ["a well-formed code no start gave", (t: string) => `${t}.${"A".repeat(43)}`],
     ["a malformed code", () => "nonsense"],
   ])("answers 404 no_such_code for %s", async (_name, code) => {
-    const { app } = devicesApp();
+    const { app } = devicesApp(suite);
     const answer = await poll(app, code(await team()));
     expect(answer.status).toBe(404);
     expect(codeOf(answer)).toBe("no_such_code");
   });
 
   it("answers 404 no_such_code past expires_in, and deletes the request", async () => {
-    const { app, clock } = devicesApp();
+    const { app, clock } = devicesApp(suite);
     const t = await team();
     const codes = await started(app, t);
     clock.at += 600_000;
@@ -314,7 +244,7 @@ describe("a code that isn't live", () => {
   });
 
   it("is refused on approve once expired", async () => {
-    const { app, clock } = devicesApp();
+    const { app, clock } = devicesApp(suite);
     const t = await team();
     const codes = await started(app, t);
     clock.at += 600_000;
@@ -324,7 +254,7 @@ describe("a code that isn't live", () => {
   });
 
   it("is deleted by the Team's next start once expired", async () => {
-    const { app, clock } = devicesApp();
+    const { app, clock } = devicesApp(suite);
     const t = await team();
     const old = await started(app, t);
     clock.at += 600_000;
@@ -336,7 +266,7 @@ describe("a code that isn't live", () => {
 });
 
 it("answers one of two polls at once on an approved code with 201 and the other 404, making one Device", async () => {
-  const { app, clock } = devicesApp();
+  const { app, clock } = devicesApp(suite);
   const t = await team();
   const codes = await started(app, t);
   await approve(app, ALICE, t, codes.user_code);
@@ -349,7 +279,7 @@ it("answers one of two polls at once on an approved code with 201 and the other 
 
 describe("approving", () => {
   it("refuses a code started for another Team with 404 no_such_code, leaving it unapproved", async () => {
-    const { app } = devicesApp();
+    const { app } = devicesApp(suite);
     const [a, b] = [await team(), await team()];
     const codes = await started(app, a);
     const answer = await approve(app, ALICE, b, codes.user_code);
@@ -360,7 +290,7 @@ describe("approving", () => {
 
   // The code is read before the profile, so /device tells someone in the wrong Team that, not to ask for a profile.
   it("refuses another Team's code with 404 no_such_code for a person with no Laptop profile too", async () => {
-    const { app } = devicesApp();
+    const { app } = devicesApp(suite);
     const [a, b] = [await team(), await team([ADMIN])];
     const codes = await started(app, a);
     const answer = await approve(app, ALICE, b, codes.user_code);
@@ -369,7 +299,7 @@ describe("approving", () => {
   });
 
   it("refuses Bob's approval of Alice's code with 409 already_approved, and takes Alice's again with 204", async () => {
-    const { app } = devicesApp();
+    const { app } = devicesApp(suite);
     const t = await team();
     const codes = await started(app, t);
     expect((await approve(app, ALICE, t, codes.user_code)).status).toBe(204);
@@ -383,7 +313,7 @@ describe("approving", () => {
 
   // #809: a person approves a code only with a Laptop profile, which says what their laptop's Guard Local does.
   it("refuses a person with no Laptop profile with 403 no_laptop_profile, leaving the code unapproved and pending", async () => {
-    const { app, clock } = devicesApp();
+    const { app, clock } = devicesApp(suite);
     const t = await team([ADMIN, BOB]);
     const codes = await started(app, t);
 
@@ -406,7 +336,7 @@ describe("approving", () => {
   });
 
   it("refuses a code already theirs once their Laptop profile is taken away, with 403 no_laptop_profile", async () => {
-    const { app } = devicesApp();
+    const { app } = devicesApp(suite);
     const t = await team();
     const codes = await started(app, t);
     expect((await approve(app, ALICE, t, codes.user_code)).status).toBe(204);
@@ -419,7 +349,7 @@ describe("approving", () => {
   });
 
   it("takes turns with an Admin taking the approver's profile away: the approval waits, then answers 403 no_laptop_profile", async () => {
-    const { app } = devicesApp();
+    const { app } = devicesApp(suite);
     const t = await team();
     const codes = await started(app, t);
 
@@ -448,7 +378,7 @@ describe("approving", () => {
   }, 10_000);
 
   it("doesn't count a no-profile refusal toward the wrong-code limit", async () => {
-    const { app } = devicesApp();
+    const { app } = devicesApp(suite);
     const t = await team([ADMIN]);
     const codes = await started(app, t);
     for (let i = 0; i < 12; i++) {
@@ -460,7 +390,7 @@ describe("approving", () => {
   });
 
   it("answers the app's usual 401 with no session", async () => {
-    const { app } = devicesApp();
+    const { app } = devicesApp(suite);
     const res = await app.request("/api/me/device-codes/approve", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -470,8 +400,8 @@ describe("approving", () => {
   });
 
   it("answers 400 for a body with no userCode", async () => {
-    const { app } = devicesApp();
-    const answer = await call(app, key, "POST", "/api/me/device-codes/approve", {
+    const { app } = devicesApp(suite);
+    const answer = await call(app, suite.key, "POST", "/api/me/device-codes/approve", {
       as: ALICE,
       teamId: await team(),
       body: { code: "ABCD-EFGH" },
@@ -482,7 +412,7 @@ describe("approving", () => {
 
 describe("the limits, each a 429 DeviceApiError with Retry-After", () => {
   it("holds the 11th start from one address in a minute, two addresses in one IPv6 /64 counted as one", async () => {
-    const { app } = devicesApp();
+    const { app } = devicesApp(suite);
     const t = await team();
     for (let i = 0; i < 10; i++) {
       const from = i % 2 === 0 ? "2001:db8:5:6::1" : "2001:db8:5:6::2";
@@ -495,7 +425,7 @@ describe("the limits, each a 429 DeviceApiError with Retry-After", () => {
   });
 
   it("holds the 31st start for one Team in an hour, from different addresses", async () => {
-    const { app } = devicesApp();
+    const { app } = devicesApp(suite);
     const t = await team();
     for (let i = 0; i < 30; i++) {
       expect((await start(app, t, "company", `198.51.100.${i}`)).status).toBe(201);
@@ -508,7 +438,7 @@ describe("the limits, each a 429 DeviceApiError with Retry-After", () => {
   });
 
   it("answers slow_down to a second poll on one code within the interval", async () => {
-    const { app, clock } = devicesApp();
+    const { app, clock } = devicesApp(suite);
     const codes = await started(app, await team());
     expect((await poll(app, codes.device_code)).status).toBe(202);
     clock.at += 4_000;
@@ -521,7 +451,7 @@ describe("the limits, each a 429 DeviceApiError with Retry-After", () => {
   });
 
   it("holds the 121st poll from one address in a minute", async () => {
-    const { app } = devicesApp();
+    const { app } = devicesApp(suite);
     const unknown = `${await team()}.${"B".repeat(43)}`;
     for (let i = 0; i < 120; i++) expect((await poll(app, unknown)).status).toBe(404);
     const held = await poll(app, unknown);
@@ -531,7 +461,7 @@ describe("the limits, each a 429 DeviceApiError with Retry-After", () => {
   });
 
   it("holds a person's approval after 10 refused in 10 minutes, a real code too", async () => {
-    const { app } = devicesApp();
+    const { app } = devicesApp(suite);
     const t = await team();
     const codes = await started(app, t);
     for (let i = 0; i < 10; i++) {
@@ -545,9 +475,9 @@ describe("the limits, each a 429 DeviceApiError with Retry-After", () => {
   });
 
   it("holds an address after 20 refused Device tokens in a minute, a good token too, before any database read", async () => {
-    const { app, clock } = devicesApp();
+    const { app, clock } = devicesApp(suite);
     const t = await team();
-    const { device_token } = await issued(app, clock, ALICE, t);
+    const { device_token } = await issued(suite, app, clock, ALICE, t);
     const unknown = `${t}.${"D".repeat(43)}`;
     for (let i = 0; i < 20; i++) {
       expect((await whoAmI(app, unknown)).status).toBe(401);
@@ -565,10 +495,12 @@ describe("the limits, each a 429 DeviceApiError with Retry-After", () => {
 
   it("gives a Team's start back when the store throws, so 30 failed starts hold no count", async () => {
     const down = { on: true };
-    const { app } = devicesApp((devices) => ({
-      ...devices,
-      start: (team, kind) => unlessDown(down, () => devices.start(team, kind)),
-    }));
+    const { app } = devicesApp(suite, {
+      wrap: (devices) => ({
+        ...devices,
+        start: (team, kind) => unlessDown(down, () => devices.start(team, kind)),
+      }),
+    });
     const t = await team();
     for (let i = 0; i < 30; i++) {
       expect((await start(app, t, "company", `198.51.100.${i}`)).status).toBe(500);
@@ -579,11 +511,13 @@ describe("the limits, each a 429 DeviceApiError with Retry-After", () => {
 
   it("gives a person's approval back when the store throws, so 10 failed approvals hold no count", async () => {
     const down = { on: true };
-    const { app } = devicesApp((devices) => ({
-      ...devices,
-      approve: (team, userId, userCode) =>
-        unlessDown(down, () => devices.approve(team, userId, userCode)),
-    }));
+    const { app } = devicesApp(suite, {
+      wrap: (devices) => ({
+        ...devices,
+        approve: (team, userId, userCode) =>
+          unlessDown(down, () => devices.approve(team, userId, userCode)),
+      }),
+    });
     const t = await team();
     const codes = await started(app, t);
     for (let i = 0; i < 10; i++) {
@@ -602,7 +536,7 @@ describe("a body over the limit", () => {
     ["the start", "/device-codes", (t: string) => padded({ team: t, kind: "company" })],
     ["the poll", "/device-codes/token", (t: string) => padded({ device_code: `${t}.x` })],
   ])("answers 413 DeviceApiError on %s", async (_name, path, body) => {
-    const { app } = devicesApp();
+    const { app } = devicesApp(suite);
     const answer = await device(app, "POST", path, { body: body(await team()) });
     expect(answer.status).toBe(413);
     expect(DeviceApiError.safeParse(answer.body).success).toBe(true);
@@ -615,18 +549,18 @@ describe("GET /api/v1/device's token check", () => {
     ["a malformed token", () => "nonsense"],
     ["a well-formed unknown token", (t: string) => `${t}.${"C".repeat(43)}`],
   ])("answers 401 bad_token for %s", async (_name, token) => {
-    const { app } = devicesApp();
+    const { app } = devicesApp(suite);
     const answer = await whoAmI(app, token(await team()));
     expect(answer.status).toBe(401);
     expect(codeOf(answer)).toBe("bad_token");
   });
 
   it("answers 401 bad_token for Team A's token with its Team part changed to Team B's", async () => {
-    const { app, clock } = devicesApp();
+    const { app, clock } = devicesApp(suite);
     const [a, b] = [await team(), await team()];
-    const { device_token } = await issued(app, clock, ALICE, a);
+    const { device_token } = await issued(suite, app, clock, ALICE, a);
     // Team B with a Device of its own, so its rows aren't empty.
-    await issued(app, clock, ALICE, b);
+    await issued(suite, app, clock, ALICE, b);
     const swapped = `${b}.${device_token.split(".")[1]}`;
     const answer = await whoAmI(app, swapped);
     expect(answer.status).toBe(401);
@@ -636,11 +570,11 @@ describe("GET /api/v1/device's token check", () => {
 
 describe("a person leaving the Team (story 18)", () => {
   it("deletes their Devices, so their token answers 401, and keeps another person's", async () => {
-    const { app, clock, inClerk } = devicesApp();
+    const { app, clock, inClerk } = devicesApp(suite);
     const t = await team();
-    const alices = await issued(app, clock, ALICE, t);
-    const bobs = await issued(app, clock, BOB, t);
-    await leave(app, inClerk, t, ALICE);
+    const alices = await issued(suite, app, clock, ALICE, t);
+    const bobs = await issued(suite, app, clock, BOB, t);
+    await leave(suite, app, inClerk, t, ALICE);
     const refused = await whoAmI(app, alices.device_token);
     expect(refused.status).toBe(401);
     expect(codeOf(refused)).toBe("bad_token");
@@ -649,11 +583,11 @@ describe("a person leaving the Team (story 18)", () => {
   });
 
   it("deletes a request they approved, so its poll answers 404 no_such_code", async () => {
-    const { app, clock, inClerk } = devicesApp();
+    const { app, clock, inClerk } = devicesApp(suite);
     const t = await team();
     const codes = await started(app, t);
     expect((await approve(app, ALICE, t, codes.user_code)).status).toBe(204);
-    await leave(app, inClerk, t, ALICE);
+    await leave(suite, app, inClerk, t, ALICE);
     expect(await requestRows(t)).toEqual([]);
     clock.at += 5_000;
     const answer = await poll(app, codes.device_code);
@@ -663,7 +597,7 @@ describe("a person leaving the Team (story 18)", () => {
   });
 
   it("takes turns with a poll on a code they approved, never a deadlock: the poll answers 404 no_such_code", async () => {
-    const { app, clock } = devicesApp();
+    const { app, clock } = devicesApp(suite);
     const t = await team();
     const codes = await started(app, t);
     expect((await approve(app, ALICE, t, codes.user_code)).status).toBe(204);
@@ -721,9 +655,9 @@ async function waitUntilBlockedBy(client: pg.PoolClient): Promise<void> {
 }
 
 it("keeps each Team to its own Devices and requests (ADR 0006)", async () => {
-  const { app, clock } = devicesApp();
+  const { app, clock } = devicesApp(suite);
   const [a, b] = [await team(), await team()];
-  await issued(app, clock, ALICE, a);
+  await issued(suite, app, clock, ALICE, a);
   await started(app, a);
   const seen = await withTeam(b, async (tx) => ({
     devices: await tx.$extendTables<DeviceTables>().selectFrom("devices").selectAll().execute(),
