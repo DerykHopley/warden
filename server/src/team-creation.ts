@@ -141,6 +141,24 @@ export function createTeamCreation({
 }): TeamCreation {
   // Kept in this instance's memory, keyed by Clerk user id: each Cloud Run instance counts on its own (threat A5).
   const attempts = createAttemptLimit({ max: TEAM_CREATIONS_PER_HOUR, windowMs: HOUR_MS, now });
+  // A timed-out call runs on, and its 503 is taken back, so each retry starting one more would let one person start any
+  // number of them (#906). Per Clerk user id, these hold the one slow call of each kind that person has in flight, and
+  // forget it as it settles: the Discord check, which a retry joins, and a timed-out Organization create, which a retry
+  // can't join (its name may differ), so it waits on it with a 503.
+  const runningChecks = new Map<string, Promise<DiscordCheck>>();
+  const lateCreates = new Set<string>();
+
+  /** The person's running Discord check, or a fresh one; it's forgotten as it settles, keeping nothing of its answer. */
+  function sharedCheck(checker: DiscordChecker, userId: string, serverId: string) {
+    const running = runningChecks.get(userId);
+    if (running !== undefined) return running;
+    const check = checker.check(userId, serverId);
+    runningChecks.set(userId, check);
+    const forget = () => runningChecks.delete(userId);
+    // Each press waiting on it handles its own throw; this one only forgets it.
+    check.then(forget, forget);
+    return check;
+  }
 
   async function passes(userId: string): Promise<LimitAnswer> {
     if (teamCreators.includes(userId)) return undefined;
@@ -157,8 +175,12 @@ export function createTeamCreation({
       // After this timeout the check isn't stopped: it may page on through Discord (each page has its own timeout, at
       // most MAX_PAGES of them) and log its own "didn't answer" line beside this route's. Stopping it means an
       // AbortSignal through `DiscordChecker.check`, `DiscordServers.includes` and `callJson`'s timeout, a change to
-      // slice 1b's interface and the shared HTTP call, so it's left for its own ticket (#855 review).
-      checked = await inTime("The Discord check", discordCheck.check(userId, discordServerId));
+      // slice 1b's interface and the shared HTTP call, so it's left for its own ticket (#855 review). A retry while it
+      // runs joins it instead of starting another, so one person has at most one running (#906).
+      checked = await inTime(
+        "The Discord check",
+        sharedCheck(discordCheck, userId, discordServerId),
+      );
     } catch (error) {
       logger.error("the Discord check failed; the Team wasn't created", { userId, error });
       return { status: 503, body: DISCORD_UNREACHABLE };
@@ -266,8 +288,14 @@ export function createTeamCreation({
     }
   }
 
-  /** A create Clerk answers after the timeout made an Organization nobody was told of: it's deleted as it arrives. */
+  /**
+   * A create Clerk answers after the timeout made an Organization nobody was told of: it's deleted as it arrives. Until
+   * the create settles, the person's presses wait on it rather than send Clerk another (#906).
+   */
   function deleteWhenCreated(created: Promise<{ id: string }>, userId: string) {
+    lateCreates.add(userId);
+    const forget = () => lateCreates.delete(userId);
+    created.then(forget, forget);
     created.then(
       async ({ id }) => {
         if (await deleteOrganization(id, userId)) {
@@ -311,6 +339,15 @@ export function createTeamCreation({
           logger.info("Team creation refused", { userId, reason: loggedReason(refusal.body) });
         }
         return c.json(refusal.body, refusal.status);
+      }
+
+      if (lateCreates.has(userId)) {
+        // A warning: the timed-out create already logged its error line.
+        logger.warn("Clerk hasn't answered this person's earlier create yet; another wasn't sent", {
+          userId,
+        });
+        attempts.takeBack(userId);
+        return c.json(CLERK_UNREACHABLE, 503);
       }
 
       const { name } = parsed.data;
