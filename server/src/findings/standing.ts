@@ -21,18 +21,60 @@ export interface StandingSet {
 }
 
 /** A Finding's newest history row that isn't a run's Severity change: the one that set its Status as it is now. */
-interface StatusSetBy {
+export interface StatusSetBy {
   actor_kind: string;
   status_before: string | null;
   status_after: string;
   standing_acceptance_id: string | null;
 }
 
-/** Whether `row` is a person's reopen (a Lead's reopen decision): then a Standing acceptance leaves the Finding Open. */
-const reopenedByPerson = (row: StatusSetBy | undefined) =>
+/**
+ * Whether `row` is a person's reopen (a Lead's reopen decision): then a Standing acceptance leaves the Finding Open. A
+ * reopen that names a Standing acceptance is a Device change's (#887), out of the acceptance that no longer covers it:
+ * not a Lead's.
+ */
+export const reopenedByPerson = (row: StatusSetBy | undefined) =>
   row?.actor_kind === "person" &&
   row.status_after === "open" &&
-  (row.status_before === "accepted" || row.status_before === "false_positive");
+  (row.status_before === "accepted" || row.status_before === "false_positive") &&
+  row.standing_acceptance_id === null;
+
+/** The row that set each of `findings`' Status as it is now, by Finding id. */
+export async function statusSetBy(
+  tx: Transaction<Database>,
+  team: string,
+  findings: readonly string[],
+): Promise<Map<string, StatusSetBy>> {
+  if (findings.length === 0) return new Map();
+  return new Map(
+    (
+      await tx
+        .selectFrom("finding_history")
+        .select([
+          "finding_id",
+          "actor_kind",
+          "status_before",
+          "status_after",
+          "standing_acceptance_id",
+        ])
+        .distinctOn("finding_id")
+        .where("team_id", "=", team)
+        .where("finding_id", "in", findings)
+        // A Scan's Severity change leaves the Status as the row before it set it.
+        .where((eb) =>
+          eb.not(
+            eb.and([
+              eb("actor_kind", "in", ["scan", "spot_run"]),
+              eb("status_before", "is not distinct from", eb.ref("status_after")),
+            ]),
+          ),
+        )
+        .orderBy("finding_id")
+        .orderBy("id", "desc")
+        .execute()
+    ).map((row) => [row.finding_id, row]),
+  );
+}
 
 /** Accepts the Team's Findings `set` covers, as the header says, and returns their ids, ordered by id. */
 export async function applyStanding(
@@ -61,37 +103,10 @@ export async function applyStanding(
   ).map(fromRow);
   if (candidates.length === 0) return [];
 
-  const setBy = new Map<string, StatusSetBy>(
-    (
-      await tx
-        .selectFrom("finding_history")
-        .select([
-          "finding_id",
-          "actor_kind",
-          "status_before",
-          "status_after",
-          "standing_acceptance_id",
-        ])
-        .distinctOn("finding_id")
-        .where("team_id", "=", team)
-        .where(
-          "finding_id",
-          "in",
-          candidates.map((finding) => finding.id),
-        )
-        // A Scan's Severity change leaves the Status as the row before it set it.
-        .where((eb) =>
-          eb.not(
-            eb.and([
-              eb("actor_kind", "in", ["scan", "spot_run"]),
-              eb("status_before", "is not distinct from", eb.ref("status_after")),
-            ]),
-          ),
-        )
-        .orderBy("finding_id")
-        .orderBy("id", "desc")
-        .execute()
-    ).map((row) => [row.finding_id, row]),
+  const setBy = await statusSetBy(
+    tx,
+    team,
+    candidates.map((finding) => finding.id),
   );
   const renewed = new Set(renews);
   const covered = candidates.filter((finding: Finding) => {

@@ -10,6 +10,7 @@ import {
   DeviceTokenIssued,
   OverviewBody,
   StandingAcceptance,
+  TeamDevicesBody,
   type Finding,
 } from "@warden/contracts";
 import type pg from "pg";
@@ -38,6 +39,11 @@ import { ADMIN, call, heldOpen, newTeam, testKey } from "./helpers.ts";
 import { laptopProfileInput } from "./laptop-profile-fixtures.ts";
 
 const RULE = "guard/device-login-outside-org";
+const HASH_RULE = "guard/device-hash-mismatch";
+/** A Guard Local hash no list accepts: a report of it raises a hash mismatch. */
+const OTHER_GUARD_LOCAL = {
+  guard_local: { version: "0.1.1", sha256: "0123456789abcdef".repeat(4) },
+};
 const REASON = "Contractors sign in to their client's org";
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -57,6 +63,17 @@ afterAll(() => pool.end());
 /** The history row's reason for a Finding on `device` a close Fixed, `because` this. */
 const closed = (device: string, because: string) =>
   `Device ${device}: ${because}, so no later report can fix it`;
+
+/** The history row's reason for a Finding on `device` a re-stand reopened, out of `acceptance`, `because` this. */
+const uncovered = (device: string, because: string, acceptance: string) =>
+  `Device ${device}: ${because}, so Standing acceptance ${acceptance} no longer covers it`;
+
+/** The history row's reason for a change a Standing acceptance made. */
+const coveredBy = (acceptance: { id: string; reason: string }) =>
+  `Standing acceptance ${acceptance.id}: ${acceptance.reason}`;
+
+const KIND_TO_COMPANY = "its kind was changed to company";
+const PROFILE_GIVEN = "its person was given another Laptop profile";
 
 /**
  * A Team with its Admin, Alice and Bob (Members, each given their own Laptop profile allowing only ORG_A) and Carol (a
@@ -85,20 +102,60 @@ async function world() {
     return created.profile.id;
   };
   const p = await profileOf(ALICE);
-  await profileOf(BOB);
+  const q = await profileOf(BOB);
 
   const newDevice = async (as: string, kind: "company" | "personal" = "company") => {
     const { device_id, device_token } = await issued(suite, app, clock, as, team, kind);
     return { id: device_id, token: device_token };
   };
 
-  /** A report from `from`, a minute after the last, signed in to `loginOrg`: its answer. */
-  const reporting = (from: { token: string }, loginOrg: string) => {
+  /** A report from `from`, a minute after the last, signed in to `loginOrg`, `fields` replacing any: its answer. */
+  const reporting = (from: { token: string }, loginOrg: string, fields = {}) => {
     clock.at += 60_000;
-    return device(app, "POST", "/device/reports", { token: from.token, body: reportOf(loginOrg) });
+    return device(app, "POST", "/device/reports", {
+      token: from.token,
+      body: reportOf(loginOrg, fields),
+    });
   };
-  const report = async (from: { token: string }, loginOrg: string) =>
-    expect((await reporting(from, loginOrg)).status).toBe(204);
+  const report = async (from: { token: string }, loginOrg: string, fields = {}) =>
+    expect((await reporting(from, loginOrg, fields)).status).toBe(204);
+
+  /** The Admin sets a Standing acceptance in `profile`: the acceptance. */
+  const standing = async (
+    profile: string,
+    over: { ruleId?: string; deviceKind: "company" | "personal"; reason?: string; days?: number },
+  ) => {
+    const set = await call(
+      app,
+      suite.key,
+      "POST",
+      `${LAPTOP_PROFILES_PATH}/${profile}/standing-acceptances`,
+      {
+        as: ADMIN,
+        teamId: team,
+        body: {
+          ruleId: over.ruleId ?? RULE,
+          deviceKind: over.deviceKind,
+          reason: over.reason ?? REASON,
+          reviewAt: inDays(over.days ?? 30),
+        },
+      },
+    );
+    expect(set.status).toBe(201);
+    return StandingAcceptance.parse(set.body);
+  };
+
+  /** `as` changes the kind of the Device `on`, in `teamId`: its answer. */
+  const setKind = (
+    on: { id: string },
+    kind: "company" | "personal",
+    { as = ADMIN, teamId = team }: { as?: string; teamId?: string } = {},
+  ) =>
+    call(app, suite.key, "PUT", `/api/team/devices/${on.id}/kind`, {
+      as,
+      teamId,
+      body: { kind },
+    });
 
   /** A login by `as` naming `replaces` as the laptop's earlier Device, started and approved: its device code. */
   const approvedLogin = async (as: string, replaces?: string) => {
@@ -142,10 +199,10 @@ async function world() {
       body: { laptopProfileId },
     });
 
-  /** The Team's one Finding under the outside-org Rule on `on`. */
-  const findingOn = async (on: { id: string }): Promise<Finding> => {
+  /** The Team's one Finding under `rule` (the outside-org Rule unless given) on `on`. */
+  const findingOn = async (on: { id: string }, rule = RULE): Promise<Finding> => {
     const found = (await findings.list(team)).filter(
-      (f) => f.rule_id === RULE && f.asset.kind === "device" && f.asset.ref === on.id,
+      (f) => f.rule_id === rule && f.asset.kind === "device" && f.asset.ref === on.id,
     );
     expect(found).toHaveLength(1);
     return found[0] as Finding;
@@ -184,9 +241,12 @@ async function world() {
     findings,
     team,
     p,
+    q,
     newDevice,
     reporting,
     report,
+    standing,
+    setKind,
     approvedLogin,
     polling,
     issuedBy,
@@ -465,6 +525,230 @@ describe("story 8: a Device no later report can reach (#886)", () => {
     // Still hers: her Device's report is checked against it.
     await w.report(alices, ORG_A);
     expect((await w.findingOn(alices)).status).toBe("fixed");
+  });
+});
+
+describe("story 8: a kind change or a profile given re-stands a Device's Findings (#887)", () => {
+  it("a kind change re-applies the Standing acceptances", async () => {
+    const w = await world();
+    const laptop = await w.newDevice(ALICE, "personal");
+    const personal = await w.standing(w.p, { deviceKind: "personal" });
+    const company = await w.standing(w.p, {
+      ruleId: HASH_RULE,
+      deviceKind: "company",
+      reason: "Company laptops run a pinned build",
+      days: 60,
+    });
+    await w.report(laptop, ORG_B, OTHER_GUARD_LOCAL);
+    const login = await w.findingOn(laptop);
+    const hash = await w.findingOn(laptop, HASH_RULE);
+    expect([login.status, hash.status]).toEqual(["accepted", "open"]);
+
+    expect((await w.setKind(laptop, "company")).status).toBe(204);
+
+    // No company cover for the login Rule: it reopens, out of the personal acceptance, by the Admin.
+    expect(await w.findingOn(laptop)).toMatchObject({
+      status: "open",
+      accepted_reason: null,
+      accepted_until: null,
+    });
+    expect((await w.historyOf(login)).at(-1)).toEqual({
+      status_before: "accepted",
+      status_after: "open",
+      actor_kind: "person",
+      actor_id: ADMIN,
+      reason: uncovered(laptop.id, KIND_TO_COMPANY, personal.id),
+      standing_acceptance_id: personal.id,
+    });
+    // The company cover for the hash Rule accepts its Open Finding.
+    expect(await w.findingOn(laptop, HASH_RULE)).toMatchObject({
+      status: "accepted",
+      accepted_reason: company.reason,
+      accepted_until: company.reviewAt,
+    });
+    expect((await w.historyOf(hash)).at(-1)).toEqual({
+      status_before: "open",
+      status_after: "accepted",
+      actor_kind: "person",
+      actor_id: ADMIN,
+      reason: coveredBy(company),
+      standing_acceptance_id: company.id,
+    });
+
+    // The kind it already has: no Finding changes.
+    const before = await w.everything();
+    expect((await w.setKind(laptop, "company")).status).toBe(204);
+    expect(await w.everything()).toEqual(before);
+  });
+
+  it("a profile change re-applies the Standing acceptances", async () => {
+    const w = await world();
+    const [both, personalOne, leads, falsePositive] = [
+      await w.newDevice(ALICE),
+      await w.newDevice(ALICE, "personal"),
+      await w.newDevice(ALICE),
+      await w.newDevice(ALICE),
+    ];
+    // A Lead's acceptance and a False positive, set before any Standing acceptance.
+    for (const laptop of [leads, falsePositive]) await w.report(laptop, ORG_B);
+    const lead = { kind: "person" as const, id: CAROL };
+    await w.findings.accept(w.team, (await w.findingOn(leads)).id, {
+      actor: lead,
+      reason: "The Lead's own reason",
+      until: inDays(7),
+    });
+    await w.findings.markFalsePositive(w.team, (await w.findingOn(falsePositive)).id, {
+      actor: lead,
+      reason: "Not a login at all",
+    });
+    await w.standing(w.p, { deviceKind: "company" });
+    const pPersonal = await w.standing(w.p, { deviceKind: "personal" });
+    const qCompany = await w.standing(w.q, {
+      deviceKind: "company",
+      reason: "Q's people sign in to their client's org",
+      days: 60,
+    });
+    const qHash = await w.standing(w.q, {
+      ruleId: HASH_RULE,
+      deviceKind: "company",
+      reason: "Q's laptops run a pinned build",
+    });
+    await w.report(both, ORG_B, OTHER_GUARD_LOCAL);
+    await w.report(personalOne, ORG_B);
+    const login = await w.findingOn(both);
+    const hash = await w.findingOn(both, HASH_RULE);
+    const personalLogin = await w.findingOn(personalOne);
+    expect([login.status, hash.status, personalLogin.status]).toEqual([
+      "accepted",
+      "open",
+      "accepted",
+    ]);
+    const untouched = {
+      leads: await w.findingOn(leads),
+      falsePositive: await w.findingOn(falsePositive),
+    };
+    const untouchedHistory = {
+      leads: await w.historyOf(untouched.leads),
+      falsePositive: await w.historyOf(untouched.falsePositive),
+    };
+
+    expect((await w.assign(ALICE, w.q)).status).toBe(204);
+
+    // Accepted under P's company cover: moves straight to Q's, as a renewal does.
+    expect(await w.findingOn(both)).toMatchObject({
+      status: "accepted",
+      accepted_reason: qCompany.reason,
+      accepted_until: qCompany.reviewAt,
+    });
+    expect((await w.historyOf(login)).at(-1)).toEqual({
+      status_before: "accepted",
+      status_after: "accepted",
+      actor_kind: "person",
+      actor_id: ADMIN,
+      reason: coveredBy(qCompany),
+      standing_acceptance_id: qCompany.id,
+    });
+    // Open, and Q covers its Rule: accepted.
+    expect(await w.findingOn(both, HASH_RULE)).toMatchObject({
+      status: "accepted",
+      accepted_reason: qHash.reason,
+      accepted_until: qHash.reviewAt,
+    });
+    expect((await w.historyOf(hash)).at(-1)).toMatchObject({
+      status_after: "accepted",
+      standing_acceptance_id: qHash.id,
+    });
+    // Accepted under P's personal cover, and Q has none: it reopens.
+    expect(await w.findingOn(personalOne)).toMatchObject({
+      status: "open",
+      accepted_reason: null,
+      accepted_until: null,
+    });
+    expect((await w.historyOf(personalLogin)).at(-1)).toEqual({
+      status_before: "accepted",
+      status_after: "open",
+      actor_kind: "person",
+      actor_id: ADMIN,
+      reason: uncovered(personalOne.id, PROFILE_GIVEN, pPersonal.id),
+      standing_acceptance_id: pPersonal.id,
+    });
+    // A Lead's acceptance and a False positive stay as they are.
+    expect(await w.findingOn(leads)).toEqual(untouched.leads);
+    expect(await w.findingOn(falsePositive)).toEqual(untouched.falsePositive);
+    expect(await w.historyOf(untouched.leads)).toEqual(untouchedHistory.leads);
+    expect(await w.historyOf(untouched.falsePositive)).toEqual(untouchedHistory.falsePositive);
+
+    // The profile she already holds: no Finding changes.
+    const before = await w.everything();
+    expect((await w.assign(ALICE, w.q)).status).toBe(204);
+    expect(await w.everything()).toEqual(before);
+  });
+
+  it("a Finding a change reopened isn't a Lead's reopen", async () => {
+    const w = await world();
+    const [kindChanged, profileChanged] = [
+      await w.newDevice(ALICE, "personal"),
+      await w.newDevice(ALICE, "personal"),
+    ];
+    const leadReopened = await w.newDevice(ALICE);
+    await w.report(leadReopened, ORG_B);
+    const lead = { kind: "person" as const, id: CAROL };
+    const byLead = await w.findingOn(leadReopened);
+    await w.findings.accept(w.team, byLead.id, {
+      actor: lead,
+      reason: "The Lead's own reason",
+      until: inDays(7),
+    });
+    await w.findings.reopen(w.team, byLead.id, { actor: lead, reason: "Not any more" });
+    await w.standing(w.p, { deviceKind: "personal" });
+    for (const laptop of [kindChanged, profileChanged]) await w.report(laptop, ORG_B);
+
+    expect((await w.setKind(kindChanged, "company")).status).toBe(204);
+    expect((await w.assign(ALICE, w.q)).status).toBe(204);
+    expect((await w.findingOn(kindChanged)).status).toBe("open");
+    expect((await w.findingOn(profileChanged)).status).toBe("open");
+
+    const qCompany = await w.standing(w.q, { deviceKind: "company" });
+    expect(await w.findingOn(kindChanged)).toMatchObject({
+      status: "accepted",
+      accepted_reason: qCompany.reason,
+    });
+    // A Lead's reopen still holds against a Standing acceptance set later.
+    expect((await w.findingOn(leadReopened)).status).toBe("open");
+    const qPersonal = await w.standing(w.q, { deviceKind: "personal" });
+    expect(await w.findingOn(profileChanged)).toMatchObject({
+      status: "accepted",
+      accepted_reason: qPersonal.reason,
+    });
+  });
+
+  it("only an Admin's kind or profile change touches Findings, and only their Team's", async () => {
+    const w = await world();
+    const alices = await w.newDevice(ALICE, "personal");
+    await w.standing(w.p, { deviceKind: "personal" });
+    await w.report(alices, ORG_B);
+    expect((await w.findingOn(alices)).status).toBe("accepted");
+    const otherTeam = await newTeam(withTeam, [[ADMIN, "admin"]]);
+    const before = await w.everything();
+
+    for (const as of [CAROL, BOB]) {
+      expect((await w.setKind(alices, "company", { as })).status).toBe(403);
+      expect((await w.assign(ALICE, w.q, { as })).status).toBe(403);
+    }
+    expect((await w.setKind(alices, "company", { teamId: otherTeam })).status).toBe(404);
+    expect((await w.assign(ALICE, w.q, { teamId: otherTeam })).status).toBe(404);
+
+    expect(await w.everything()).toEqual(before);
+    // Still personal, and still hers under P: the Admin's own give then reopens it out of P's personal cover.
+    const listed = await call(w.app, suite.key, "GET", "/api/team/devices", {
+      as: ADMIN,
+      teamId: w.team,
+    });
+    expect(TeamDevicesBody.parse(listed.body).devices).toMatchObject([
+      { id: alices.id, kind: "personal" },
+    ]);
+    expect((await w.assign(ALICE, w.q)).status).toBe(204);
+    expect((await w.findingOn(alices)).status).toBe("open");
   });
 });
 

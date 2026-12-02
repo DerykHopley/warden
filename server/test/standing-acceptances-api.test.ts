@@ -12,8 +12,10 @@ import {
   type Finding,
   type StandingAcceptanceSetBody,
 } from "@warden/contracts";
+import type { Transaction } from "kysely";
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
+import type { Database } from "../src/schema.ts";
 import { LAPTOP_PROFILES_PATH } from "../src/modules/guard/laptop-profile-routes.ts";
 import { createLaptopProfiles } from "../src/modules/guard/laptop-profiles.ts";
 import type { StandingAcceptanceTables } from "../src/modules/guard/standing-acceptances.ts";
@@ -32,7 +34,7 @@ import {
   ORG_B,
   reportOf,
 } from "./device-fixtures.ts";
-import { ADMIN, call, newTeam, testKey } from "./helpers.ts";
+import { ADMIN, call, newTeam, testKey, waitUntilBlockedBy } from "./helpers.ts";
 import { laptopProfileInput } from "./laptop-profile-fixtures.ts";
 
 const RULE = "guard/device-login-outside-org";
@@ -436,6 +438,59 @@ describe("story 3: an Admin's Standing acceptance", () => {
     expect(before.run).toBeUndefined();
     expect(await w.findingOn(laptop)).toMatchObject({ status: "open", accepted_reason: null });
   });
+
+  it.each([
+    ["the set first: the kind change then reopens what it accepted", "set"],
+    ["the kind change first: the set then finds no Personal device", "kind"],
+  ] as const)(
+    "a Standing acceptance set and a kind change take turns: %s",
+    async (_name, first) => {
+      // The first holds its transaction, the Team's Findings lock in it, until the second waits on it; a set that read
+      // the Device's kind outside the lock, or a kind change that skipped the re-stand, would leave the Finding Accepted.
+      const hold: Partial<Record<"set" | "kind", (tx: Transaction<Database>) => Promise<void>>> =
+        {};
+      const held =
+        (which: "set" | "kind") =>
+        <T>(work: (tx: Transaction<Database>) => Promise<T>) =>
+        async (tx: Transaction<Database>) => {
+          const result = await work(tx);
+          await hold[which]?.(tx);
+          return result;
+        };
+      const w = await world({
+        wrapFindings: (findings) => ({
+          ...findings,
+          acceptStanding: (team, work) => findings.acceptStanding(team, held("set")(work)),
+          deviceChange: (team, work) => findings.deviceChange(team, held("kind")(work)),
+        }),
+      });
+      const laptop = await w.newDevice(ALICE, "personal");
+      await w.report(laptop, ORG_B);
+      expect((await w.findingOn(laptop)).status).toBe("open");
+      const acts = {
+        set: () => w.set(setBody({ deviceKind: "personal" })),
+        kind: () =>
+          call(w.app, suite.key, "PUT", `/api/team/devices/${laptop.id}/kind`, {
+            as: ADMIN,
+            teamId: w.team,
+            body: { kind: "company" },
+          }),
+      };
+      const second = first === "set" ? "kind" : "set";
+      let secondAct: Promise<{ status: number; body: unknown }> | undefined;
+      hold[first] = async (tx) => {
+        delete hold[first];
+        secondAct = acts[second]();
+        await waitUntilBlockedBy(tx, secondAct);
+      };
+
+      const answers = { [first]: await acts[first](), [second]: await secondAct };
+
+      expect(answers.set?.status).toBe(201);
+      expect(answers.kind?.status).toBe(204);
+      expect(await w.findingOn(laptop)).toMatchObject({ status: "open", accepted_reason: null });
+    },
+  );
 });
 
 describe("GET /api/team/laptop-profiles: standingAcceptances", () => {

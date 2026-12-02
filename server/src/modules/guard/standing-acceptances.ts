@@ -101,6 +101,8 @@ export async function addStandingAcceptance(
     .returning(COLUMNS)
     .executeTakeFirstOrThrow();
 
+  // Locked `for share` until the set ends, so a kind change (which locks its Device `for update`) takes turns with it
+  // (#887): the cover holds the Devices of the kind they have now, and a kind change after re-stands them.
   const devices = await db
     .selectFrom("devices")
     .innerJoin(
@@ -112,6 +114,7 @@ export async function addStandingAcceptance(
     .where("laptop_profile_assignments.laptop_profile_id", "=", profileId)
     .where("devices.kind", "=", input.deviceKind)
     .orderBy("devices.id")
+    .forShare("devices")
     .execute();
 
   const earlier = await db

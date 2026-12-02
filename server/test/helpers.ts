@@ -17,7 +17,7 @@ import {
   type Role,
 } from "@warden/contracts";
 import type { Hono } from "hono";
-import { sql } from "kysely";
+import { sql, Transaction } from "kysely";
 import { expect, inject } from "vitest";
 import {
   createApp,
@@ -36,6 +36,7 @@ import {
   type TransactionLimits,
 } from "../src/findings/index.ts";
 import { toRow } from "../src/findings/rows.ts";
+import type { Database } from "../src/schema.ts";
 import { createLogger, type Logger } from "../src/log.ts";
 import { createMembers, type ClerkOrganizations, type Members } from "../src/members.ts";
 import type { AgentSessionTables } from "../src/modules/guard/agent-sessions.ts";
@@ -191,7 +192,7 @@ export const queuedBehindFindingsLock = (probe: pg.Pool, team: string) =>
  */
 async function queuedBehind(
   probe: pg.Pool,
-  client: pg.PoolClient,
+  client: pg.PoolClient | Transaction<Database>,
   n: number,
   until?: Promise<unknown>,
 ): Promise<void> {
@@ -200,7 +201,11 @@ async function queuedBehind(
     () => (settled = true),
     () => (settled = true),
   );
-  const { rows } = await client.query<{ pid: number }>("select pg_backend_pid() as pid");
+  const pid = sql<{ pid: number }>`select pg_backend_pid() as pid`;
+  const { rows } =
+    client instanceof Transaction
+      ? await pid.execute(client)
+      : await client.query<{ pid: number }>("select pg_backend_pid() as pid");
   await waitUntil(async () => {
     if (settled) return true;
     const waiting = await probe.query<{ n: number }>(
@@ -215,12 +220,16 @@ async function queuedBehind(
 
 /**
  * Resolves once a session waits on a lock `client`'s open transaction holds, as `heldOpen`'s `queued(1)` does, for a
- * test that runs more than one statement in its own open transaction.
+ * test that runs more than one statement in its own open transaction, or that holds the app's own transaction (a
+ * Kysely one) part way through. `until` is `queuedBehind`'s: an act that may never have to wait.
  */
-export async function waitUntilBlockedBy(client: pg.PoolClient): Promise<void> {
+export async function waitUntilBlockedBy(
+  client: pg.PoolClient | Transaction<Database>,
+  until?: Promise<unknown>,
+): Promise<void> {
   const probe = poolAs("warden_app", inject("testDatabase"));
   try {
-    await queuedBehind(probe, client, 1);
+    await queuedBehind(probe, client, 1, until);
   } finally {
     await probe.end();
   }
