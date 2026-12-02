@@ -86,15 +86,6 @@ function creating(options: Omit<Options, "publicPem" | "withTeam"> & { withTeam?
   };
 }
 
-/** A body sent as its text, unencoded, for a body that isn't JSON. */
-class RawBody {
-  readonly text: string;
-
-  constructor(text: string) {
-    this.text = text;
-  }
-}
-
 async function post(
   app: Hono<AppEnv>,
   userId: string,
@@ -105,7 +96,7 @@ async function post(
   const res = await app.request("/api/teams", {
     method: "POST",
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-    body: body instanceof RawBody ? body.text : JSON.stringify(body),
+    body: typeof body === "string" ? body : JSON.stringify(body),
   });
   return {
     status: res.status,
@@ -409,7 +400,7 @@ describe("POST /api/teams: the body", () => {
     ["an empty name", { name: "" }, NO_NAME],
     ["a spaces-only name", { name: "   " }, NO_NAME],
     ["a name that isn't a string", { name: 5 }, NO_NAME],
-    ["a body that isn't JSON", new RawBody("{name: Acme"), NO_NAME],
+    ["a body that isn't JSON", "{name: Acme", NO_NAME],
     ["a 65-character name", { name: "a".repeat(65) }, "A Team name is at most 64 characters"],
     ["a name with a newline", { name: "Acme\nTeam" }, INVISIBLE],
     ["a name with a zero-width space (U+200B)", { name: "Acme\u{200B}Team" }, INVISIBLE],

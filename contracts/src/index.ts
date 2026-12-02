@@ -139,19 +139,22 @@ export type ConflictBody = z.infer<typeof ConflictBody>;
 export const NoTeamBody = z.object({ error: z.string(), code: z.literal("no_team") });
 export type NoTeamBody = z.infer<typeof NoTeamBody>;
 
+/** `CreateTeamBody`'s refusal for no name: a missing, empty or spaces-only name, or a body that isn't an object. */
+const NO_TEAM_NAME = "Give your Team a name";
+
 /**
  * `POST /api/teams`' body (spec #845): the new Team's name, trimmed, then 1 to 64 characters with no control character
  * and no invisible format character but the two joiners, each between two visible characters. Clerk names the
- * Organization with it.
+ * Organization with it. Each refusal's message is one plain sentence the person reads as it is, with no field name in
+ * front (#889): the route answers the first one. A body that isn't an object, a missing name and one that isn't a
+ * string read as no name.
  */
-// Each refusal's message is one plain sentence the person reads as it is, with no field name in front (#889): the
-// route answers the first one. A body that isn't an object, a missing name and one that isn't a string read as no name.
 export const CreateTeamBody = z.object(
   {
     name: z
-      .string({ error: "Give your Team a name" })
+      .string({ error: NO_TEAM_NAME })
       .trim()
-      .min(1, "Give your Team a name")
+      .min(1, NO_TEAM_NAME)
       .max(64, "A Team name is at most 64 characters")
       // Control characters (a newline) and format characters (a right-to-left override, U+202E, a zero-width space, the
       // tag characters) are refused alike, as they can hide or reorder text. The zero-width non-joiner (U+200C) and joiner
@@ -168,7 +171,7 @@ export const CreateTeamBody = z.object(
         "A Team name can hold an invisible joiner only between two visible characters",
       ),
   },
-  { error: "Give your Team a name" },
+  { error: NO_TEAM_NAME },
 );
 export type CreateTeamBody = z.infer<typeof CreateTeamBody>;
 
