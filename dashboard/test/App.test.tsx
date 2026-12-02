@@ -138,7 +138,7 @@ describe("App", () => {
     signIn("sess_2", null);
     rerender(<App />);
     expect(
-      await screen.findByText("Create a Team, or choose one you've been invited to"),
+      await screen.findByRole("heading", { name: "Or create your own Team" }),
     ).toBeInTheDocument();
 
     signOut();

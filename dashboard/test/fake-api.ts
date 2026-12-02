@@ -26,6 +26,8 @@ export type Routes = {
   /** GET /api/me/sessions: the person's own Agent sessions and the Findings on them. */
   mySessions?: () => Answer;
   members?: () => Answer;
+  /** POST /api/teams, with the parsed body: a new Team for the person (spec #845). */
+  createTeam?: (body: unknown) => Answer;
   findings?: () => Answer;
   proposals?: () => Answer;
   overview?: () => Answer;
@@ -123,6 +125,9 @@ export function serve(routes: Routes) {
       return routes.mySessions();
     }
     if (url === "/api/team/members" && method === "GET" && routes.members) return routes.members();
+    if (url === "/api/teams" && method === "POST" && routes.createTeam) {
+      return routes.createTeam(sentBody(init));
+    }
     if (url === "/api/findings" && method === "GET" && routes.findings) return routes.findings();
     if (url === "/api/proposals" && method === "GET" && routes.proposals) return routes.proposals();
     if (url === "/api/overview" && method === "GET" && routes.overview) return routes.overview();

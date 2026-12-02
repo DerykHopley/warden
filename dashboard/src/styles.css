@@ -174,6 +174,7 @@ button.secondary:hover:enabled:not([aria-disabled="true"]),
 button:focus-visible,
 .role-picker:focus-visible,
 .page-links a:focus-visible,
+.new-team:focus-visible,
 .level-line a:focus-visible,
 .setup-line a:focus-visible,
 .setup-link a:focus-visible,
@@ -381,8 +382,27 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
 
 .switcher {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  gap: 4px;
   min-height: 44px;
+}
+
+/* "New Team", beside the switcher (spec #845, story 10): a page link's look and 44px target, never current. */
+.new-team {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 12px;
+  color: var(--fg);
+  text-decoration: none;
+  border-radius: var(--radius);
+}
+
+.new-team:hover {
+  background: var(--chip);
 }
 
 /* Whose account this is (#633): quiet, beside Sign out. A long name or email shortens with an ellipsis before the
@@ -791,6 +811,45 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   }
 
   .invitation-email {
+    flex: 1;
+  }
+}
+
+/* The Name your Team page (spec #845, slice 3): with no Team, the person's Invitations (Clerk's switcher) first, then
+   "Or create your own Team" and the form; in a Team, the form alone under its heading. The form is the invitation
+   form's: stacked under 640px, from 640px the name takes the room with Create beside it, level with the field. Its line
+   (why nothing was created) sits under it in the row message's quiet box, in the page while empty but taking no room. */
+.name-your-team-invitations {
+  margin-bottom: 24px;
+}
+
+.name-your-team {
+  max-width: 560px;
+  margin: 16px 0 24px;
+}
+
+.name-your-team-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.name-your-team-line {
+  margin: 8px 0 0;
+}
+
+.name-your-team-line:empty {
+  margin: 0;
+  padding: 0;
+}
+
+@container app-column (min-width: 640px) {
+  .name-your-team-form {
+    flex-direction: row;
+    align-items: flex-end;
+  }
+
+  .name-your-team-name {
     flex: 1;
   }
 }

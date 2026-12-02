@@ -48,8 +48,9 @@ const overview = (team = "org_a") =>
     fix_rate: { fixed: 0, of: 0 },
   });
 
+/** The header's page links: the six pages, never "New Team" beside the switcher. */
 const headerLinks = () =>
-  header()
+  within(header().getByRole("navigation", { name: "Pages" }))
     .getAllByRole("link")
     .map((link) => [link.textContent, link.getAttribute("href")]);
 
@@ -342,26 +343,111 @@ describe("AppShell", () => {
     expect(header().getByText("ada@example.com")).toBeInTheDocument();
   });
 
-  it("with no active Organization, asks the person to create or choose a Team, shows no Role, and still names them beside Sign out (#633)", async () => {
-    clerk.user = {
-      id: "user_1",
-      firstName: "Ada",
-      lastName: null,
-      primaryEmailAddress: null,
-    };
-    serve({ me: () => me(null, null) });
+  it.each(["/", "/findings"])(
+    "with no active Organization at %s, shows Invitations (the switcher) above Or create your own Team and its form, no Role, and still names them beside Sign out (#633)",
+    async (path) => {
+      window.history.replaceState(null, "", path);
+      clerk.user = {
+        id: "user_1",
+        firstName: "Ada",
+        lastName: null,
+        primaryEmailAddress: null,
+      };
+      serve({ me: () => me(null, null) });
+      render(<App />);
+
+      const main = within(screen.getByRole("main"));
+      const heading = await main.findByRole("heading", { name: "Or create your own Team" });
+      const switcher = main.getByText("Clerk organization switcher");
+      // Invitations first: the switcher, where Clerk lists them, comes before the heading.
+      expect(
+        switcher.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      expect(main.getByRole("form", { name: "Name your Team" })).toBeVisible();
+      expect(main.getByRole("textbox", { name: "Team name" })).toBeVisible();
+      expect(main.getByRole("button", { name: "Create" })).toBeVisible();
+      expect(
+        screen.queryByText("Create a Team, or choose one you've been invited to"),
+      ).not.toBeInTheDocument();
+      expect(screen.queryByText("There's no page here. Choose one above.")).not.toBeInTheDocument();
+      for (const word of ["Member", "Lead", "Admin"]) {
+        expect(screen.queryByText(word)).not.toBeInTheDocument();
+      }
+      expect(callsTo("/api/team/members")).toHaveLength(0);
+      expect(callsTo("/api/findings")).toHaveLength(0);
+      expect(header().queryByRole("link", { name: "New Team" })).not.toBeInTheDocument();
+      expect(header().getByText("Ada")).toBeInTheDocument();
+      expect(header().getByRole("button", { name: "Sign out" })).toBeInTheDocument();
+    },
+  );
+
+  it.each([
+    { state: "in a Team, the header's", team: "org_a", role: "admin" },
+    { state: "with no Team, the main area's", team: null, role: null },
+  ])(
+    "$state switcher hides Clerk's Create Team, and keeps hidePersonal",
+    async ({ team, role }) => {
+      clerk.auth.orgId = team;
+      serve({ me: () => me(team, role), members: () => json(200, { members: [] }) });
+      window.history.replaceState(null, "", "/people");
+      render(<App />);
+
+      await screen.findByText("Clerk organization switcher");
+      await vi.waitFor(() => expect(callsTo("/api/me").length).toBeGreaterThan(0));
+      expect(clerk.switcherProps.length).toBeGreaterThan(0);
+      for (const props of clerk.switcherProps) {
+        expect(props).toMatchObject({
+          hidePersonal: true,
+          appearance: {
+            elements: {
+              organizationSwitcherPopoverActionButton__createOrganization: { display: "none" },
+            },
+          },
+        });
+      }
+    },
+  );
+
+  it("in a Team, has a New Team link to /teams/new beside the switcher", async () => {
+    clerk.auth.orgId = "org_a";
+    serve({
+      me: () => me("org_a", "member"),
+      findings: () => json(200, { team: "org_a", findings: [] }),
+    });
     render(<App />);
 
+    const newTeam = await header().findByRole("link", { name: "New Team" });
+    expect(newTeam).toHaveAttribute("href", "/teams/new");
+    expect(newTeam.closest(".switcher")).not.toBeNull();
     expect(
-      await screen.findByText("Create a Team, or choose one you've been invited to"),
-    ).toBeInTheDocument();
-    expect(screen.getByRole("main")).toHaveTextContent("Clerk organization switcher");
-    for (const word of ["Member", "Lead", "Admin"]) {
-      expect(screen.queryByText(word)).not.toBeInTheDocument();
+      within(newTeam.closest(".switcher") as HTMLElement).getByText("Clerk organization switcher"),
+    ).toBeVisible();
+  });
+
+  it("in a Team, /teams/new shows the form under the usual header, with no page link current", async () => {
+    window.history.replaceState(null, "", "/teams/new");
+    clerk.auth.orgId = "org_a";
+    serve({ me: () => me("org_a", "member") });
+    render(<App />);
+
+    expect(await screen.findByRole("heading", { level: 1, name: "Name your Team" })).toBeVisible();
+    const main = within(screen.getByRole("main"));
+    expect(main.getByRole("form", { name: "Name your Team" })).toBeVisible();
+    // Their Invitations stay in the header's switcher: the form is alone in the main area.
+    expect(main.queryByText("Clerk organization switcher")).not.toBeInTheDocument();
+    expect(
+      main.queryByRole("heading", { name: "Or create your own Team" }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText("There's no page here. Choose one above.")).not.toBeInTheDocument();
+    expect(await header().findByText("Member")).toBeInTheDocument();
+    expect(header().getByText("Acme")).toBeInTheDocument();
+    expect(headerLinks()).toHaveLength(6);
+    for (const link of within(header().getByRole("navigation", { name: "Pages" })).getAllByRole(
+      "link",
+    )) {
+      expect(link).not.toHaveAttribute("aria-current");
     }
-    expect(callsTo("/api/team/members")).toHaveLength(0);
-    expect(header().getByText("Ada")).toBeInTheDocument();
-    expect(header().getByRole("button", { name: "Sign out" })).toBeInTheDocument();
+    expect(location.pathname).toBe("/teams/new");
   });
 
   it("on an Organization switch, asks again for the person's Role and the Team's people", async () => {

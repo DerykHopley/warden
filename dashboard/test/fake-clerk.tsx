@@ -45,6 +45,10 @@ export const clerk = {
   switcherProps: [] as Record<string, unknown>[],
   /** The props each SignIn was given. */
   signInProps: [] as Record<string, unknown>[],
+  /** Each `setActive` call's params, in order: how a test sees the active Organization switched. */
+  setActiveCalls: [] as Record<string, unknown>[],
+  /** `useClerk().setActive`'s answer once the call is recorded: resolving unless a test makes it reject. */
+  setActive: (async () => {}) as (params: Record<string, unknown>) => Promise<void>,
 };
 
 export function resetClerk() {
@@ -62,9 +66,19 @@ export function resetClerk() {
   clerk.membershipPagesAsked = [];
   clerk.switcherProps = [];
   clerk.signInProps = [];
+  clerk.setActiveCalls = [];
+  clerk.setActive = async () => {};
 }
 
 export const useAuth = () => clerk.auth;
+
+/** Clerk's own object, as `useClerk` gives it: only `setActive`, which records each call and then answers. */
+export const useClerk = () => ({
+  setActive: (params: Record<string, unknown>) => {
+    clerk.setActiveCalls.push(params);
+    return clerk.setActive(params);
+  },
+});
 
 export const useUser = () => ({
   isLoaded: clerk.auth.isLoaded,
