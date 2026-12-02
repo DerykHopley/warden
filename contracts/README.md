@@ -221,6 +221,9 @@ beside the dashboard API, which stays unversioned. No route takes a Clerk sessio
   profile again, the same token works again. An Admin's take-away (`PUT /api/team/members/:userId/laptop-profile` with
   `null`, a dashboard route) marks each Open or Accepted Finding on the person's Devices Fixed, with the Admin and the
   reason in its history, since no report can fix it meanwhile; a report after a give that sees it again reopens it.
+  An Admin's give of another profile (the same route with a profile id) re-stands the Findings on each of the person's
+  Devices under the new profile's Standing acceptances, as a kind change does (The Team's Devices, below), the Admin as
+  a reopen's Actor; giving the profile they already hold changes no Finding, and a refused give writes nothing.
 - **Device-code login:** Guard Local starts a login for its Team and kind, and shows its person the `user_code`. The
   person approves it in Warden while signed in (`POST /api/me/device-codes/approve`, a dashboard route outside this
   document, with `DeviceCodeApproveBody`). The poll answers 202 until then, and 201 with the Device token once, after.
@@ -291,3 +294,11 @@ in `src/team-devices.ts`. Fields are camelCase, like the rest of the dashboard A
   `{ kind: "company" | "personal" }`) and answers 204; setting the kind it already has is 204 too. 404
   `{ error: "No such Device" }` for an id that isn't a UUID, isn't a Device, or is another Team's; 400 for a body
   `DeviceKindChangeBody` refuses; 403 for a Lead or a Member. Nothing is written on any refusal.
+- **A kind change re-stands the Device's Findings:** in the same transaction, the Standing acceptances of the new kind
+  apply to it, as a report's would. A Finding a Standing acceptance accepted moves to the one now in force for its Rule
+  (its reason and review date, with a history row naming it), or, with none, reopens: Open, its acceptance cleared,
+  with the Admin as Actor, a reason naming the Device and the change, and the Standing acceptance it came out of in its
+  history row. A Standing acceptance set later still accepts a Finding reopened this way: it isn't a Lead's reopen. An
+  Open Finding is accepted under the one in force for its Rule, unless a person reopened it. A Lead's acceptance, a
+  False positive and a Fixed Finding stay as they are. Setting the kind it already has changes no Finding. A kind
+  change and a Standing acceptance set take turns: each runs under the Team's Findings lock.

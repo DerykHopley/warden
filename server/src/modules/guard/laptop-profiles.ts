@@ -16,12 +16,13 @@ import {
 import { sql, type Generated, type Transaction } from "kysely";
 import { z } from "zod";
 import { isPgError } from "../../database.ts";
-import type { DeviceFindingsChange } from "../../findings/index.ts";
+import type { DeviceFindingsChange, DeviceReStand } from "../../findings/index.ts";
 import type { GiveInvitedProfile, HoldsLaptopProfile } from "../../members.ts";
 import type { Database } from "../../schema.ts";
 import type { WithTeam } from "../../with-team.ts";
 import type { DeviceTables } from "./devices.ts";
 import { sealApplicationKey } from "./profile-secrets.ts";
+import { standingCoversFor } from "./standing-acceptances.ts";
 
 /**
  * Guard's Laptop profiles tables, added to `withTeam`'s transaction with `$extendTables`, so `schema.ts` stays as it is:
@@ -91,7 +92,10 @@ export interface LaptopProfiles {
   ): Promise<LaptopProfileEdited>;
   /** Who has which profile in the Team, by person. */
   assignments(team: string): Promise<LaptopProfileAssignment[]>;
-  /** Gives `userId` the profile `id`, by `by`, replacing any they have. */
+  /**
+   * Gives `userId` the profile `id`, by `by`, replacing any they have. It changes no Finding: the Admin's give goes
+   * through `giveProfile`, which re-stands the person's Devices (#887); this one is for seeds and test setup.
+   */
   give(team: string, userId: string, id: string, by: string): Promise<LaptopProfileGiven>;
   /** Whether `userId` has a profile in the Team. */
   has(team: string, userId: string): Promise<boolean>;
@@ -235,19 +239,12 @@ export function createLaptopProfiles({
       return rows.map((row) => ({ userId: row.user_id, laptopProfileId: row.laptop_profile_id }));
     },
 
-    async give(team, userId, id, by) {
-      try {
+    give: (team, userId, id, by) =>
+      givenOrRefused(async () => {
         await withTeam(team, (tx) =>
           upsert(tx, { team, userId, laptopProfileId: id, givenBy: by }),
         );
-        return "given";
-      } catch (error) {
-        // The foreign keys are the check, so a person leaving or a profile going meanwhile can't slip past one.
-        if (isPgError(error, "23503") && error.constraint === MEMBER_KEY) return "no_such_member";
-        if (isPgError(error, "23503") && error.constraint === PROFILE_KEY) return "no_such_profile";
-        throw error;
-      }
-    },
+      }),
 
     has: (team, userId) => withTeam(team, (tx) => holdsProfile(tx, userId)),
 
@@ -259,6 +256,65 @@ export function createLaptopProfiles({
     giveInvited,
     holdsLaptopProfile: holdsProfile,
   };
+}
+
+/**
+ * `give` run by `work`, answered `given`, or refused as the person or the profile isn't in the Team. The foreign keys
+ * are the check, so a person leaving or a profile going meanwhile can't slip past one; a refusal's transaction is
+ * rolled back, so it writes nothing.
+ */
+export async function givenOrRefused(work: () => Promise<unknown>): Promise<LaptopProfileGiven> {
+  try {
+    await work();
+    return "given";
+  } catch (error) {
+    if (isPgError(error, "23503") && error.constraint === MEMBER_KEY) return "no_such_member";
+    if (isPgError(error, "23503") && error.constraint === PROFILE_KEY) return "no_such_profile";
+    throw error;
+  }
+}
+
+/**
+ * Gives `userId` the Laptop profile `id` (a UUID) in `team`, the Team `tx` runs as, by `by` (an Admin), replacing any
+ * they hold, for `Findings.deviceChange` to run under the Team's Findings lock (#887). Other Standing acceptances cover
+ * their Devices now, so when the profile is another than the one they held, the answer carries a re-stand of each of
+ * their Devices under the covers in force for it, `by` as a reopen's Actor. The profile they hold already changes no
+ * Finding. A person or profile not in the Team throws the foreign key's error, for `givenOrRefused` to answer.
+ */
+export async function giveProfile(
+  tx: Transaction<Database>,
+  team: string,
+  userId: string,
+  id: string,
+  by: string,
+): Promise<{ change?: DeviceFindingsChange }> {
+  const held = await tx
+    .$extendTables<LaptopProfileTables>()
+    .selectFrom("laptop_profile_assignments")
+    .select("laptop_profile_id")
+    .where("user_id", "=", userId)
+    .executeTakeFirst();
+  await upsert(tx, { team, userId, laptopProfileId: id, givenBy: by });
+  // Postgres finds the profile whatever the id's case, and stores it in lower case.
+  if (held?.laptop_profile_id === id.toLowerCase()) return {};
+  const devices = await tx
+    .$extendTables<DeviceTables>()
+    .selectFrom("devices")
+    .select(["id", "kind"])
+    .where("user_id", "=", userId)
+    .orderBy("id")
+    .execute();
+  const at = new Date();
+  const restand: DeviceReStand[] = [];
+  for (const device of devices) {
+    restand.push({
+      device: device.id,
+      covers: await standingCoversFor(tx, { id: device.id, userId, kind: device.kind }, at),
+      by,
+      because: "its person was given another Laptop profile",
+    });
+  }
+  return { change: { restand } };
 }
 
 /**

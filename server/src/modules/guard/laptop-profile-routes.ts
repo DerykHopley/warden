@@ -16,7 +16,12 @@ import type { MountRoutes } from "../../app.ts";
 import type { Findings } from "../../findings/index.ts";
 import { pathId } from "../../path-id.ts";
 import { refusedBody } from "../../refused-body.ts";
-import { takeAwayProfile, type LaptopProfiles } from "./laptop-profiles.ts";
+import {
+  giveProfile,
+  givenOrRefused,
+  takeAwayProfile,
+  type LaptopProfiles,
+} from "./laptop-profiles.ts";
 import { addStandingAcceptance, type StandingAcceptances } from "./standing-acceptances.ts";
 
 export const LAPTOP_PROFILES_PATH = "/api/team/laptop-profiles";
@@ -44,8 +49,8 @@ export function laptopProfileRoutes({
   laptopProfiles: LaptopProfiles;
   standingAcceptances: StandingAcceptances;
   /**
-   * Accepts the Open Findings a Standing acceptance covers when it's set, and closes a person's Device Findings when
-   * their profile is taken away (ADR 0005: only Findings writes a Status).
+   * Accepts the Open Findings a Standing acceptance covers when it's set, closes a person's Device Findings when their
+   * profile is taken away, and re-stands them when they're given another (ADR 0005: only Findings writes a Status).
    */
   findings: Pick<Findings, "acceptStanding" | "deviceChange">;
 }): MountRoutes {
@@ -85,9 +90,11 @@ export function laptopProfileRoutes({
       },
     );
 
-    // An Admin gives a person a Laptop profile, replacing any they have, or takes theirs away with null (story 2). A
-    // take-away also Fixes the Open and Accepted Findings on each of their Devices, the Admin as Actor, in one
-    // transaction under the Team's Findings lock: no later report of theirs can (#886).
+    // An Admin gives a person a Laptop profile, replacing any they have, or takes theirs away with null (story 2), in
+    // one transaction under the Team's Findings lock. A take-away also Fixes the Open and Accepted Findings on each of
+    // their Devices, the Admin as Actor: no later report of theirs can (#886). Another profile given stands each of
+    // their Devices' Findings again under its Standing acceptances, the Admin as a reopen's Actor (#887); a refused give
+    // writes nothing.
     app.put("/api/team/members/:userId/laptop-profile", requireRole("admin"), async (c) => {
       const parsed = LaptopProfileAssignBody.safeParse(await c.req.json().catch(() => undefined));
       if (!parsed.success) return c.json({ error: refusedBody(parsed.error) }, 400);
@@ -101,7 +108,11 @@ export function laptopProfileRoutes({
       const result =
         laptopProfileId === null
           ? (await findings.deviceChange(team, (tx) => takeAwayProfile(tx, userId, by))).kind
-          : await laptopProfiles.give(team, userId, laptopProfileId, by);
+          : await givenOrRefused(() =>
+              findings.deviceChange(team, (tx) =>
+                giveProfile(tx, team, userId, laptopProfileId, by),
+              ),
+            );
       switch (result) {
         case "given":
         case "taken":

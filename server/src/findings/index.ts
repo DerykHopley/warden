@@ -70,7 +70,7 @@ export {
 } from "./reconcile.ts";
 export { isoDateTime, sameAsset } from "./rows.ts";
 export type { StandingSet } from "./standing.ts";
-export type { DeviceClose, DeviceFindingsChange } from "./device-change.ts";
+export type { DeviceClose, DeviceFindingsChange, DeviceReStand } from "./device-change.ts";
 
 /** One change in a Finding's history, oldest first. Never edited. */
 export interface HistoryEntry {
@@ -269,12 +269,18 @@ export interface Findings {
   ): Promise<T>;
 
   /**
-   * A change to the Team's Devices that no later report can undo (Guard Local spec #562, story 8; #886): `work` runs in
-   * the Team's transaction once it holds the Team's Findings lock, and answers its own result. When that result carries
-   * a `change`, it is then applied in the same transaction: a `close` makes each Open or Accepted Finding on its Devices
-   * (not merged into another) Fixed, its acceptance and Unconfirmed fix cleared, with a history row naming the close's
-   * person and a reason naming the Device and why no later report can fix it. Returns `work`'s result. Throw from
-   * `work` and nothing is written.
+   * A change to the Team's Devices that no later report can undo (Guard Local spec #562, story 8; #886, #887): `work`
+   * runs in the Team's transaction once it holds the Team's Findings lock, and answers its own result. When that result
+   * carries a `change`, it is then applied in the same transaction:
+   * - a `close` makes each Open or Accepted Finding on its Devices (not merged into another) Fixed, its acceptance and
+   *   Unconfirmed fix cleared, with a history row naming the close's person and a reason naming the Device and why no
+   *   later report can fix it;
+   * - each `restand` stands its Device's Findings again under the covers given: one a Standing acceptance accepted moves
+   *   to the cover for its Rule (a history row naming the cover, as a renewal's does), or with none reopens, with a
+   *   history row naming the re-stand's person and the acceptance it came out of; an Open one is accepted under the
+   *   cover for its Rule, unless a person reopened it. A Lead's acceptance, a False positive and a Fixed one stay.
+   *
+   * Returns `work`'s result. Throw from `work` and nothing is written.
    */
   deviceChange<T extends { change?: DeviceFindingsChange }>(
     team: string,

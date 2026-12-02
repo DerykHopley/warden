@@ -8,7 +8,8 @@
 // its kind. A Device whose person holds no Laptop profile is answered no profile, and a code whose approver lost theirs
 // before the poll issues no Device (#870). A login that names the laptop's earlier Device replaces it when the new one
 // is issued, only when it is the approver's own (#875, 0040_device_replaces), and the replaced Device's Findings are
-// closed in the same transaction, since no later report can reach them (#886).
+// closed in the same transaction, since no later report can reach them (#886). A kind change stands the Device's
+// Findings again under the Standing acceptances of its new kind, in its transaction (#887).
 import { randomInt } from "node:crypto";
 import type { DeviceKind, DeviceReportBody } from "@warden/contracts";
 import { type ColumnType, type Generated, sql, type Transaction } from "kysely";
@@ -17,6 +18,7 @@ import type { LinkVerified, LoginLinked } from "../../members.ts";
 import type { Database } from "../../schema.ts";
 import type { WithTeam } from "../../with-team.ts";
 import { allowedOrgsOf, holdsProfile, inTeam } from "./laptop-profiles.ts";
+import { standingCoversFor } from "./standing-acceptances.ts";
 import { hashOfSecret, newTeamSecret, teamOfSecret } from "./team-secret.ts";
 
 /** Guard's Devices tables, added to `withTeam`'s transaction with `$extendTables`, so `schema.ts` stays as it is. */
@@ -115,6 +117,9 @@ export type Polled =
 /** A poll's answer, and what it does to the Findings of the Device it replaced, if any (#886). */
 type Polling = { polled: Polled; change?: DeviceFindingsChange };
 
+/** A kind change's answer, and its re-stand of the Device's Findings, if the kind changed (#887). */
+type KindSetting = { set: "set" | "no_such_device"; change?: DeviceFindingsChange };
+
 /** A Device a token belongs to, and when it was last seen (null before its first heartbeat or accepted report). */
 export type Device = {
   team: string;
@@ -199,10 +204,16 @@ export interface Devices {
    */
   list(team: string): Promise<TeamDeviceRow[]>;
   /**
-   * Sets the kind of `team`'s Device `id` (a UUID) (#870); the kind it already has is set too. No such Device in the
-   * Team writes nothing.
+   * Sets the kind of `team`'s Device `id` (a UUID) (#870), by the Admin `by`. Its Findings are then stood again under
+   * the Standing acceptances in force for the new kind, in the same transaction under the Team's Findings lock, with
+   * `by` as a reopen's Actor (#887). The kind it already has writes nothing; no such Device in the Team writes nothing.
    */
-  setKind(team: string, id: string, kind: DeviceKind): Promise<"set" | "no_such_device">;
+  setKind(
+    team: string,
+    id: string,
+    kind: DeviceKind,
+    by: string,
+  ): Promise<"set" | "no_such_device">;
   /**
    * The allowed orgs (lower case) of the Laptop profile `device`'s person holds in its Team, for `GET /device/profile`
    * (#827), read as `reportAllowance` reads them for a report: no Device when it's gone, no profile when they hold none.
@@ -296,8 +307,9 @@ const requests = (tx: Transaction<Database>) =>
 /**
  * `now` is the store's clock, in milliseconds: a test moves it past a code's expiry or the poll interval.
  * `linkVerified` writes a login's claim on its laptop user's pseudonym (the members module's, so `pseudonym_links`
- * keeps one writer); a test can make it throw. `findings` closes a replaced Device's Findings (ADR 0005: only Findings
- * writes a Status), and holds the Team's Findings lock for the whole poll.
+ * keeps one writer); a test can make it throw. `findings` closes a replaced Device's Findings and re-stands a Device
+ * whose kind changed (ADR 0005: only Findings writes a Status), and holds the Team's Findings lock for the whole poll
+ * or kind change.
  */
 export function createDevices({
   withTeam,
@@ -567,15 +579,30 @@ export function createDevices({
         }));
       }),
 
-    setKind: (team, id, kind) =>
-      withTeam(team, async (tx) => {
-        const updated = await tx
-          .$extendTables<DeviceTables>()
-          .updateTable("devices")
-          .set({ kind })
+    async setKind(team, id, kind, by) {
+      // The Team's Findings lock first, then the Device: a report's order, so one under way is waited for (#887).
+      const { set } = await findings.deviceChange(team, async (tx): Promise<KindSetting> => {
+        const tables = tx.$extendTables<DeviceTables>();
+        // Locked before it's written, so a Standing acceptance set under way reads it before or after, never between.
+        // `for no key update`: the kind is no key, so a heartbeat's `for key share` needn't wait for the re-stand.
+        const device = await tables
+          .selectFrom("devices")
+          .select(["user_id", "kind"])
           .where("id", "=", id)
+          .forNoKeyUpdate()
           .executeTakeFirst();
-        return updated.numUpdatedRows > 0n ? "set" : "no_such_device";
-      }),
+        if (device === undefined) return { set: "no_such_device" };
+        if (device.kind === kind) return { set: "set" };
+        await tables.updateTable("devices").set({ kind }).where("id", "=", id).execute();
+        const covers = await standingCoversFor(
+          tx,
+          { id, userId: device.user_id, kind },
+          new Date(now()),
+        );
+        const restand = [{ device: id, covers, by, because: `its kind was changed to ${kind}` }];
+        return { set: "set", change: { restand } };
+      });
+      return set;
+    },
   };
 }

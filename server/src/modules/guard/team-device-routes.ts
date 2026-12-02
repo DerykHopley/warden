@@ -1,6 +1,7 @@
 // The Team's Devices on the dashboard API (Guard Local spec #562, story 8; #870), mounted by the app through
 // `moduleRoutes` (ADR 0005): a Lead or an Admin lists them, each with its person, kind, last seen and latest accepted
-// report; an Admin changes a Device's kind, which the Device's own `GET /api/v1/device` then answers. The Team is
+// report; an Admin changes a Device's kind, which the Device's own `GET /api/v1/device` then answers, and which stands
+// its Findings again under the new kind's Standing acceptances, the Admin as a reopen's Actor (#887). The Team is
 // always the session's, never the request's. No answer carries a token or its hash. Nothing here logs: the app's
 // request line is the only line.
 import { DeviceKindChangeBody, type TeamDevicesBody } from "@warden/contracts";
@@ -47,7 +48,12 @@ export function teamDeviceRoutes({
       if (!id.success) return c.json(NO_SUCH_DEVICE, 404);
       const parsed = DeviceKindChangeBody.safeParse(await c.req.json().catch(() => undefined));
       if (!parsed.success) return c.json({ error: refusedBody(parsed.error) }, 400);
-      const set = await devices.setKind(c.get("team"), id.data, parsed.data.kind);
+      const set = await devices.setKind(
+        c.get("team"),
+        id.data,
+        parsed.data.kind,
+        c.get("session").userId,
+      );
       if (set === "no_such_device") return c.json(NO_SUCH_DEVICE, 404);
       return c.body(null, 204);
     });

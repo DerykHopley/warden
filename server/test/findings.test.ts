@@ -744,10 +744,15 @@ describe("deviceChange: a change to a Device that no later report can undo (#886
     });
     const elsewhere = await seedFinding(withTeam, team, login(other, "a"));
 
-    // Thrown from work, or a close of a Device with no Findings: nothing is written.
+    // Thrown from work after it wrote, or a close of a Device with no Findings: nothing is written.
     const before = await stored(team);
     await expect(
-      findings.deviceChange(team, async () => {
+      findings.deviceChange(team, async (tx) => {
+        await tx
+          .updateTable("findings")
+          .set({ status: "fixed" })
+          .where("id", "=", open.id)
+          .execute();
         throw new Error("work failed");
       }),
     ).rejects.toThrow("work failed");
