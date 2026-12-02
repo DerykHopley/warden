@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createPool } from "../src/database.ts";
 import { createLogger } from "../src/log.ts";
 import { linkVerified } from "../src/members.ts";
-import { createLaptopProfiles } from "../src/modules/guard/laptop-profiles.ts";
+import { createLaptopProfiles, takeAwayProfile } from "../src/modules/guard/laptop-profiles.ts";
 import type { Database } from "../src/schema.ts";
 import { createWithAdmin } from "../src/with-admin.ts";
 import { createWithTeam } from "../src/with-team.ts";
@@ -406,7 +406,9 @@ describe("Laptop profiles", () => {
     expect(await profiles.exists(B, id)).toBe(false);
     expect(await profiles.give(B, "user_assigned_b", id, "user_b")).toBe("no_such_profile");
     expect(await profiles.give(B, "user_assigned_a", id, "user_b")).toBe("no_such_member");
-    expect(await profiles.takeAway(B, "user_assigned_a")).toBe("no_such_member");
+    expect(
+      await createWithTeam(app)(B, (tx) => takeAwayProfile(tx, "user_assigned_a", "user_b")),
+    ).toEqual({ kind: "no_such_member" });
     await expect(
       createWithTeam(app)(B, (tx) =>
         sql`insert into laptop_profile_assignments (team_id, user_id, laptop_profile_id, given_by)

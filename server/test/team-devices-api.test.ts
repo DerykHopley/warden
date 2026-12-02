@@ -11,7 +11,6 @@ import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import type { AppEnv } from "../src/app.ts";
 import { isoDateTime } from "../src/findings/index.ts";
 import type { DeviceTables } from "../src/modules/guard/devices.ts";
-import { createLaptopProfiles } from "../src/modules/guard/laptop-profiles.ts";
 import { hashOfSecret } from "../src/modules/guard/team-secret.ts";
 import { createWithTeam, type WithTeam } from "../src/with-team.ts";
 import { poolAs } from "./databases.ts";
@@ -29,7 +28,7 @@ import {
   reportOf,
   teamWithProfile,
 } from "./device-fixtures.ts";
-import { ADMIN, call, testKey } from "./helpers.ts";
+import { ADMIN, call, takeAway, testKey } from "./helpers.ts";
 
 let pool: pg.Pool;
 let withTeam: WithTeam;
@@ -161,8 +160,7 @@ describe("the latest report", () => {
     expect((await listed(app, t))[0]?.latestReport).toEqual(stored);
 
     clock.at += 60_000;
-    const profiles = createLaptopProfiles({ withTeam, profileSecretsKey: undefined });
-    expect(await profiles.takeAway(t, ALICE)).toBe("taken");
+    expect(await takeAway(withTeam, t, ALICE)).toBe("taken");
     const refused = await report(app, device_token, reportOf(null));
     expect(refused.status).toBe(403);
     expect(codeOf(refused)).toBe("no_laptop_profile");

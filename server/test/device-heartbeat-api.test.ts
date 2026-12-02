@@ -10,7 +10,6 @@ import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import type { AppEnv } from "../src/app.ts";
 import { createFindings } from "../src/findings/index.ts";
 import { NO_LAPTOP_PROFILE } from "../src/modules/guard/device-routes.ts";
-import { createLaptopProfiles } from "../src/modules/guard/laptop-profiles.ts";
 import { MOVE_RULES } from "../src/wiring.ts";
 import { createWithTeam, type WithTeam } from "../src/with-team.ts";
 import { poolAs } from "./databases.ts";
@@ -29,7 +28,7 @@ import {
   reportOf,
   teamWithProfile,
 } from "./device-fixtures.ts";
-import { makeLaptopProfile, testKey } from "./helpers.ts";
+import { makeLaptopProfile, takeAway, testKey } from "./helpers.ts";
 
 let pool: pg.Pool;
 let withTeam: WithTeam;
@@ -167,8 +166,7 @@ describe("a Device whose person has no Laptop profile (#870)", () => {
     expect((await heartbeat(app, device_token)).status).toBe(204);
     const seen = await lastSeen(suite, t);
     expect(seen).toEqual({ [device_id]: new Date(clock.at) });
-    const profiles = createLaptopProfiles({ withTeam, profileSecretsKey: undefined });
-    expect(await profiles.takeAway(t, ALICE)).toBe("taken");
+    expect(await takeAway(withTeam, t, ALICE)).toBe("taken");
 
     clock.at += 60_000;
     for (const refused of [

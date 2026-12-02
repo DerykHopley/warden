@@ -30,13 +30,14 @@ describe("every route in the Device API document", () => {
     "%s is served",
     async (_name, route) => {
       const withTeam = createWithTeam(pool);
+      const findings = createFindings({ withTeam, moveRules: MOVE_RULES });
       const { app } = testApp({
         publicPem,
         withTeam,
         moduleRoutes: [
           deviceRoutes({
-            devices: createDevices({ withTeam, linkVerified }),
-            findings: createFindings({ withTeam, moveRules: MOVE_RULES }),
+            devices: createDevices({ withTeam, linkVerified, findings }),
+            findings,
             behindCloudRun: true,
             pseudonymOf: undefined,
           }),

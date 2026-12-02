@@ -10,7 +10,6 @@ import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import type { AppEnv } from "../src/app.ts";
 import { createFindings } from "../src/findings/index.ts";
-import { createLaptopProfiles } from "../src/modules/guard/laptop-profiles.ts";
 import { ACCEPTED_RELEASE_HASHES } from "../src/modules/guard/release-hashes.ts";
 import { MOVE_RULES } from "../src/wiring.ts";
 import { createWithTeam, type WithTeam } from "../src/with-team.ts";
@@ -31,7 +30,7 @@ import {
   reportOf,
   teamWithProfile,
 } from "./device-fixtures.ts";
-import { testKey } from "./helpers.ts";
+import { takeAway, testKey } from "./helpers.ts";
 
 const RULE = "guard/device-login-outside-org";
 const HASH_RULE = "guard/device-hash-mismatch";
@@ -56,7 +55,6 @@ afterAll(async () => {
 type App = Hono<AppEnv>;
 
 const findings = () => createFindings({ withTeam, moveRules: MOVE_RULES });
-const laptopProfiles = () => createLaptopProfiles({ withTeam, profileSecretsKey: randomBytes(32) });
 
 /**
  * The app with the Devices routes, as `devicesApp` makes it for this suite, accepting the fixture's Guard Local hash
@@ -293,7 +291,7 @@ describe("last_seen_at", () => {
     expect(await lastSeen(suite, t)).toEqual({ [device_id]: seenAt });
 
     clock.at += 60_000;
-    expect(await laptopProfiles().takeAway(t, ALICE)).toBe("taken");
+    expect(await takeAway(withTeam, t, ALICE)).toBe("taken");
     const refused = await report(app, device_token, reportOf(ORG_A));
     expect(refused.status).toBe(403);
     expect(codeOf(refused)).toBe("no_laptop_profile");
@@ -444,7 +442,7 @@ describe("the Device token", () => {
     const { app, clock } = reportsApp();
     const t = await teamWithProfile(suite, [ORG_A]);
     const { device_token } = await linked(suite, app, clock, t);
-    expect(await laptopProfiles().takeAway(t, ALICE)).toBe("taken");
+    expect(await takeAway(withTeam, t, ALICE)).toBe("taken");
     const answer = await report(app, device_token, reportOf(ORG_B));
     expect(answer.status).toBe(403);
     expect(codeOf(answer)).toBe("no_laptop_profile");
@@ -485,7 +483,7 @@ describe("a leave or a take-away just before the Scan", () => {
     const t = await teamWithProfile(suite, [ORG_A]);
     const { device_token } = await linked(suite, app, clock, t);
     before.run = async () => {
-      expect(await laptopProfiles().takeAway(t, ALICE)).toBe("taken");
+      expect(await takeAway(withTeam, t, ALICE)).toBe("taken");
     };
     const answer = await report(app, device_token, reportOf(ORG_B));
     expect(answer.status).toBe(403);
