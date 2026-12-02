@@ -101,10 +101,14 @@ PGUSER=warden_migrate pnpm --filter @warden/server load-cves
 ```
 
 The data lives in `@warden/contracts/demo`, which the dashboard's tests read too. The Team id is its Clerk
-Organization id (`org_…`, the Organization switcher's Manage screen shows it), and the Team's Admin must have opened
-Warden in it first. It runs as `warden_app` and writes only through the Findings module, the Products store, Guard's
-Repo Assets store and Vouch's Catalogue and review stores (Scans, a Spot run, two decisions, the Product and its Scan,
-the demo Repo's link, ISA2027's switch and three reviews, each made as the Team's oldest Admin or Lead). Run again, it
+Organization id (`org_…`, the Organization switcher's Manage screen shows it). For a Team Warden doesn't have yet, add
+`--admin <Clerk user id>` after the Team id: the seed writes the Team as Warden writes one, with that person as its
+Admin, then seeds it. The id must look like a Clerk user id (`user_…`) but isn't checked with Clerk, so name the
+Organization's `org:admin`. For a Team Warden has, `--admin` is ignored; without it, a Team Warden doesn't have exits 1
+naming the flag, writing nothing. A refused run (the CVE snapshot not loaded, say) writes no Team either. It runs as
+`warden_app` and writes only through the Findings module, the Products store, Guard's Repo Assets store and Vouch's
+Catalogue and review stores (Scans, a Spot run, two decisions, the Product and its Scan, the demo Repo's link,
+ISA2027's switch and three reviews, each made as the Team's oldest Admin or Lead). Run again, it
 says the Team is already seeded; on a Team seeded without the demo Product (with `--no-product`, or before the seed
 made one), it adds the Product and runs its Scan, and on one seeded without the ISA2027 state (before the seed wrote
 it, or a run cut short) it adds what's missing. That rerun works out the Verdicts it confirms as of today, not as of the
@@ -139,7 +143,7 @@ the Cloud SQL Auth Proxy:
 cloud-sql-proxy --port 5433 <project-id>:europe-west1:<instance> &
 PGHOST=127.0.0.1 PGPORT=5433 PGDATABASE=warden_preview PGUSER=warden_preview_app \
   PGPASSWORD="$(gcloud secrets versions access latest --secret warden-db-preview-app-password)" \
-  WARDEN_SEED_DEMO=warden_preview node server/src/seed.ts <team-id>
+  WARDEN_SEED_DEMO=warden_preview node server/src/seed.ts <team-id> --admin <Clerk user id>
 ```
 
 `pnpm --filter @warden/server expire` runs the daily Job once against the compose database: as `warden_app`, with
@@ -683,7 +687,7 @@ against the Team's Clerk Organization.
   sign-up as well as sign-in, and then opens the invited Team on Me with the Role they were given. Someone who already
   has an account signs in on the same page. Without an authorized origin, the link lands on Clerk's own sign-in page,
   and a new person signs up on Clerk's pages. Who may sign up at all is still the Clerk instance's sign-up mode, and
-  who may create a new Team is `WARDEN_TEAM_CREATORS` ("The image", below).
+  opening Warden never creates a Team ("The image", below).
 
 ## Checks
 
@@ -905,11 +909,11 @@ refused. Without it there the server stops at start, naming the variable. Locall
 `X-Forwarded-For` entry, which holds while Warden is reached at its own run.app URL; a load balancer in front would
 need that changed (`docs/threat-model.md`, A5).
 
-Only the people on `WARDEN_TEAM_CREATORS` may create a new Team: their Clerk user ids (`user_...`), comma-separated.
-It fails closed, everywhere, locally too: unset or empty, nobody may, and the Clerk Admin of an Organization Warden
-has no Team for is told "Warden is invite-only. Ask your Admin for an invitation." The server logs each refusal with
-the person's user id, to add to the list. Joining a Team that exists needs no entry, and existing Teams are unchanged
-(#723).
+Opening Warden never creates a Team (spec #845): anyone who opens it in a Clerk Organization Warden has no Team for,
+its Clerk Admin included, gets a 409 `team_not_opened` ("This Team wasn't created on Warden: create your own Team, or
+ask for an Invitation"), and nothing is written. Joining a Team that exists is unchanged, and existing Teams are
+unchanged. `WARDEN_TEAM_CREATORS` (Clerk user ids, `user_...`, comma-separated) is still read at start, but nothing
+uses it until Team creation replaces it.
 
 ## Owner previews
 

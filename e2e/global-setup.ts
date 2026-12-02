@@ -4,11 +4,11 @@
 // moment first (`scan-job-start-delay.ts`). The server has the write app's settings, with a key pair made for the run,
 // and it and its Scan Jobs reach GitHub only through the fake (`fake-github.ts`, installed by `fake-github-preload.ts`),
 // which logs each of the server's calls to a file in a temporary folder (`E2E_FAKE_GITHUB_LOG`, handed to the server
-// and the test workers; a Scan Job doesn't get it, so the fake refuses its writes). Acme, Bluebird, Cedar, Dahlia, Elm
-// and Fir are opened through the API as their Admins would (each Team's Member joins too); everyone opened here has
-// their first day read as well, so a test lands by Role, not on Me (spec #561, story 6), and Hazel's Mae is never
-// opened, for Me's own test; Cedar gets two Repo Assets
-// and a stale Guard Scan of them (`seedCedarRepos`); Dahlia gets one Repo Asset, a write grant and an Open Finding for
+// and the test workers; a Scan Job doesn't get it, so the fake refuses its writes). Every Team is written with its
+// Admin (`writeTeams`), then Acme, Bluebird, Cedar, Dahlia, Elm and Fir are opened through the API as their Admins
+// would (each Team's Member joins too); everyone opened here has their first day read as well, so a test lands by
+// Role, not on Me (spec #561, story 6), and Hazel's Mae is never opened, for Me's own test; Cedar gets two Repo
+// Assets and a stale Guard Scan of them (`seedCedarRepos`); Dahlia gets one Repo Asset, a write grant and an Open Finding for
 // story 6's Fix PR (`seedDahliaFixPr`); Fir gets one Repo Asset and a Guard Scan of it with an Open Finding under
 // 1.3.3 for the Control card (`seedFirControl`); Ginkgo gets two hook tokens, issued 50 and 25 hours before the run
 // (`seedGinkgoHookTokens`, handed to the test workers as `E2E_HOOK_TOKENS`), and the server a pseudonym key made for
@@ -36,6 +36,7 @@ import { exportJWK, exportSPKI, generateKeyPair } from "jose";
 import { createPool } from "../server/src/database.ts";
 import { createFindings } from "../server/src/findings/index.ts";
 import { createLogger } from "../server/src/log.ts";
+import { writeCreatedTeam } from "../server/src/members.ts";
 import { createHookSettings } from "../server/src/modules/guard/hook-settings.ts";
 import { createJudgeModels } from "../server/src/modules/guard/judge-models.ts";
 import { createRepoAssets } from "../server/src/modules/guard/repo-assets.ts";
@@ -160,6 +161,19 @@ async function withAppPool(
   } finally {
     await pool.end();
   }
+}
+
+/** Each of `teams` written through `writeCreatedTeam`, with its Admin, as warden_app inside withTeam (spec #845). */
+async function writeTeams(
+  connection: { host: string; port: number },
+  database: string,
+  teams: Team[],
+) {
+  await withAppPool(connection, database, async (withTeam) => {
+    for (const team of teams) {
+      await writeCreatedTeam(withTeam, { team: team.id, userId: team.admin.userId });
+    }
+  });
 }
 
 /**
@@ -460,21 +474,6 @@ export default async function globalSetup() {
           // The Judge's model URL rule lets an Admin name localhost, so Setup can save one (#464), and Hazel's Judge
           // calls its fake model on 127.0.0.1 (story 9).
           WARDEN_JUDGE_LOCALHOST: "1",
-          // The Admins whose first visit below creates their Team: the list fails closed, so nobody else may (#723).
-          WARDEN_TEAM_CREATORS: [
-            ACME.admin,
-            BLUEBIRD.admin,
-            CEDAR.admin,
-            DAHLIA.admin,
-            ELM.admin,
-            FIR.admin,
-            BARBARA,
-            RADIA,
-            IVY.admin,
-            JUNIPER.admin,
-          ]
-            .map((person) => person.userId)
-            .join(","),
           // Handed on to each Scan Job: the fake in both, and the delay, which holds a Scan Job before it runs and
           // lets the server run at once.
           NODE_OPTIONS: [
@@ -493,9 +492,11 @@ export default async function globalSetup() {
       await server!.exited;
     });
 
-    // Opening Warden as each Team's Admin creates the Team; Grace's first visit joins Acme as a Member, and Margaret's
-    // joins Bluebird as one. Each then reads the Me page's first day, as their first visit's Me page would, so their
-    // tests land by Role: only a person never opened here makes a first visit (e2e/me.spec.ts).
+    // Each Team is written as Warden writes one, with its Admin (spec #845): opening Warden never creates a Team.
+    await writeTeams(connection, database.name, teams);
+    // Opening Warden as each Team's Admin reads their first day; Grace's first visit joins Acme as a Member, and
+    // Margaret's joins Bluebird as one. Each then reads the Me page's first day, as their first visit's Me page would,
+    // so their tests land by Role: only a person never opened here makes a first visit (e2e/me.spec.ts).
     const open = async (person: Person, team: Team, role: "admin" | "member") => {
       if (!teams.includes(team)) {
         throw new Error(`${team.name} isn't in teams: add it, so the Clerk fake lists its people`);
