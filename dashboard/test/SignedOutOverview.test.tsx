@@ -16,7 +16,10 @@ import { clerk, resetClerk } from "./fake-clerk.tsx";
 
 vi.mock("@clerk/react", () => import("./fake-clerk.tsx"));
 
-beforeEach(resetClerk);
+beforeEach(() => {
+  resetClerk();
+  sessionStorage.clear();
+});
 
 const DATA_DOC =
   "https://github.com/DerykHopley/warden/blob/main/docs/data.md#what-leaves-the-machine";
@@ -27,7 +30,7 @@ const pageShow = (persisted: boolean) =>
 
 describe("the signed-out overview's cards", () => {
   it("shows the four cards in order: read-only app, write app, agent hook, sign-in", () => {
-    render(<SignedOutOverview sessionEnded={false} />);
+    render(<SignedOutOverview sessionEnded={false} returnPath="/" />);
     expect(screen.getAllByRole("region")).toHaveLength(4);
     expect(
       screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent),
@@ -42,7 +45,7 @@ describe("the signed-out overview's cards", () => {
   it.each(INSTALL_CARDS.map((card) => [card.name, card] as const))(
     "%s: its name, its Sees, Changes and Leaves for lines, and the docs/data.md link",
     (name, card) => {
-      render(<SignedOutOverview sessionEnded={false} />);
+      render(<SignedOutOverview sessionEnded={false} returnPath="/" />);
       const region = within(screen.getByRole("region", { name }));
       expect(region.getByRole("heading", { level: 2, name })).toBeInTheDocument();
       expect(region.getAllByRole("term").map((term) => term.textContent)).toEqual([
@@ -63,7 +66,7 @@ describe("the signed-out overview's cards", () => {
   );
 
   it("shows the session-ended notice above the cards when the server ended the session", () => {
-    render(<SignedOutOverview sessionEnded />);
+    render(<SignedOutOverview sessionEnded returnPath="/" />);
     const notice = screen.getByText("Your session has ended: sign in again");
     const firstCard = screen.getAllByRole("region")[0]!;
     expect(
@@ -72,7 +75,7 @@ describe("the signed-out overview's cards", () => {
   });
 
   it("has no session-ended notice otherwise, and links Sign in with email to the email form", () => {
-    render(<SignedOutOverview sessionEnded={false} />);
+    render(<SignedOutOverview sessionEnded={false} returnPath="/" />);
     expect(screen.queryByText("Your session has ended: sign in again")).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Sign in with email" })).toHaveAttribute(
       "href",
@@ -87,7 +90,7 @@ describe("Sign in with Discord", () => {
     const first = deferred<{ error: unknown }>();
     clerk.sso = () => first.promise;
     const user = userEvent.setup();
-    render(<SignedOutOverview sessionEnded={false} />);
+    render(<SignedOutOverview sessionEnded={false} returnPath="/" />);
 
     await user.click(discordButton());
     expect(clerk.ssoCalls).toEqual([
@@ -102,10 +105,56 @@ describe("Sign in with Discord", () => {
     expect(clerk.ssoCalls).toHaveLength(1);
   });
 
+  // The return path (#892): a deep link opened signed out comes back after Discord's sign-in, kept in this tab for the
+  // `/sso-callback` page, which Clerk comes back to when it needs more steps.
+  it.each([
+    ["/setup/github?installation_id=1", "/setup/github?installation_id=1"],
+    ["/", "/"],
+  ])(
+    "at %s, calls sso once with redirectUrl %s and the callback path, and keeps that path under warden.returnPath",
+    async (_address, returnPath) => {
+      const user = userEvent.setup();
+      render(<SignedOutOverview sessionEnded={false} returnPath={returnPath} />);
+
+      await user.click(discordButton());
+      expect(clerk.ssoCalls).toEqual([
+        {
+          strategy: "oauth_discord",
+          redirectUrl: returnPath,
+          redirectCallbackUrl: "/sso-callback",
+        },
+      ]);
+      expect(sessionStorage.getItem("warden.returnPath")).toBe(returnPath);
+    },
+  );
+
+  it("when sessionStorage refuses the return path, still starts the sign-in with it, and shows no alert line", async () => {
+    const setItem = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("blocked", "SecurityError");
+    });
+    const user = userEvent.setup();
+    render(<SignedOutOverview sessionEnded={false} returnPath="/setup/github?installation_id=1" />);
+
+    await user.click(discordButton());
+    expect(setItem).toHaveBeenCalled();
+    expect(clerk.ssoCalls).toEqual([
+      {
+        strategy: "oauth_discord",
+        redirectUrl: "/setup/github?installation_id=1",
+        redirectCallbackUrl: "/sso-callback",
+      },
+    ]);
+    // sso has answered by now: a failure would have set the line.
+    await act(async () => {});
+    expect(screen.getByRole("alert")).toBeEmptyDOMElement();
+    expect(discordButton()).toHaveAttribute("aria-busy", "true");
+    setItem.mockRestore();
+  });
+
   // Back from Discord, the browser may restore the page from its back/forward cache, as it was when it left: busy.
   it("is pressable again when Back restores the page from the back/forward cache after leaving for Discord", async () => {
     const user = userEvent.setup();
-    render(<SignedOutOverview sessionEnded={false} />);
+    render(<SignedOutOverview sessionEnded={false} returnPath="/" />);
     await user.click(discordButton());
     await vi.waitFor(() => expect(discordButton()).toHaveAttribute("aria-busy", "true"));
 
@@ -135,7 +184,7 @@ describe("Sign in with Discord", () => {
     async (_how, answer) => {
       clerk.sso = answer;
       const user = userEvent.setup();
-      render(<SignedOutOverview sessionEnded={false} />);
+      render(<SignedOutOverview sessionEnded={false} returnPath="/" />);
 
       await user.click(discordButton());
       expect(await screen.findByText(DISCORD_FAILED)).toHaveAttribute("role", "alert");

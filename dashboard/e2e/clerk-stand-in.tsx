@@ -127,13 +127,30 @@ export function useUser() {
   };
 }
 
-/** Says whether it was given Clerk's sign-in-or-up flow (`withSignUp`), so a test can read it. */
-export function SignIn({ withSignUp = false }: { withSignUp?: boolean }) {
+/**
+ * Says whether it was given Clerk's sign-in-or-up flow (`withSignUp`), and where it was told to go once done
+ * (`forceRedirectUrl`, `signUpForceRedirectUrl`, #892), so a test can read them.
+ */
+export function SignIn({
+  withSignUp = false,
+  forceRedirectUrl,
+  signUpForceRedirectUrl,
+}: {
+  withSignUp?: boolean;
+  forceRedirectUrl?: string;
+  signUpForceRedirectUrl?: string;
+}) {
   return (
-    <p>
-      Signed out (the browser tests' stand-in for Clerk's
-      {withSignUp ? " sign-in, with sign-up)" : " sign-in)"}
-    </p>
+    <>
+      <p>
+        Signed out (the browser tests' stand-in for Clerk's
+        {withSignUp ? " sign-in, with sign-up)" : " sign-in)"}
+      </p>
+      {forceRedirectUrl !== undefined && <p>Back to {forceRedirectUrl} after sign-in</p>}
+      {signUpForceRedirectUrl !== undefined && (
+        <p>Back to {signUpForceRedirectUrl} after sign-up</p>
+      )}
+    </>
   );
 }
 

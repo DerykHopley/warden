@@ -10,5 +10,7 @@ afterEach(() => {
     window.history.replaceState(null, "", "/");
     // The Ask Warden panel keeps a person's choice here: each test starts from the width default.
     window.localStorage.clear();
+    // The sign-in's return path (#892) and GitHub's attempts are kept here: none outlives its test.
+    window.sessionStorage.clear();
   }
 });

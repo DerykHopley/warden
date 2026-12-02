@@ -79,3 +79,36 @@ test(
     await expect(page.getByText("sign-in, with sign-up")).toBeVisible();
   },
 );
+
+// The return path (#892): GitHub's Setup URL after an install, opened signed out, is where either sign-in comes back to.
+test(
+  "signed out at a deep link, Discord's sso and the email form both come back to it",
+  SIGNS_IN_ITSELF,
+  async ({ page }) => {
+    const deepLink = "/setup/github?installation_id=1";
+    await page.goto(deepLink);
+    await page.getByRole("button", { name: "Sign in with Discord" }).click();
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () =>
+            (window as unknown as { __WARDEN_E2E_SSO_CALLS__?: object[] })
+              .__WARDEN_E2E_SSO_CALLS__ ?? [],
+        ),
+      )
+      .toEqual([
+        { strategy: "oauth_discord", redirectUrl: deepLink, redirectCallbackUrl: "/sso-callback" },
+      ]);
+
+    await page.getByRole("link", { name: "Sign in with email" }).click();
+    await expect(page).toHaveURL(/\/setup\/github\?installation_id=1&sign-in=email$/);
+    await expect(page.getByText("sign-in, with sign-up")).toBeVisible();
+    await expect(
+      page.getByText(`Back to ${deepLink} after sign-in`, { exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByText(`Back to ${deepLink} after sign-up`, { exact: true }),
+    ).toBeVisible();
+    await expect(page.getByRole("region")).toHaveCount(0);
+  },
+);

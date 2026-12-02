@@ -6,12 +6,18 @@ import { HandleSSOCallback, SignIn, useSignIn } from "@clerk/react";
 import { useEffect, useId, useRef, useState } from "react";
 import { DATA_DOC_URL, INSTALL_CARDS, type InstallCard } from "./install-cards.ts";
 import { goTo } from "./navigate.ts";
+import {
+  emailSignInAt,
+  forgetReturnPath,
+  keepReturnPath,
+  keptReturnPath,
+  SSO_CALLBACK_PATH,
+} from "./return-path.ts";
 
-/** Where Clerk's Discord sign-in comes back to when a session wasn't made at once (Clerk's `redirectCallbackUrl`). */
-export const SSO_CALLBACK_PATH = "/sso-callback";
+export { SSO_CALLBACK_PATH };
 
-/** The email form's address: a real one, so a reload keeps Clerk's form. */
-export const EMAIL_SIGN_IN = "/?sign-in=email";
+/** The email form's address at `/`: a real one, so a reload keeps Clerk's form. */
+export const EMAIL_SIGN_IN = emailSignInAt("/");
 
 export const DISCORD_FAILED = "Discord sign-in couldn't start. Try again, or sign in with email.";
 
@@ -28,7 +34,17 @@ export function opensEmailForm(search: string): boolean {
   );
 }
 
-export function SignedOutOverview({ sessionEnded }: { sessionEnded: boolean }) {
+/**
+ * `returnPath` is where either sign-in comes back to: the address the signed-out page opened at (`returnPathOf`), so
+ * a deep link survives signing in (#892).
+ */
+export function SignedOutOverview({
+  sessionEnded,
+  returnPath,
+}: {
+  sessionEnded: boolean;
+  returnPath: string;
+}) {
   return (
     <main className="page signed-out">
       <h1>Warden</h1>
@@ -42,9 +58,9 @@ export function SignedOutOverview({ sessionEnded }: { sessionEnded: boolean }) {
           <InstallCardView key={card.name} card={card} />
         ))}
       </div>
-      <DiscordSignIn />
+      <DiscordSignIn returnPath={returnPath} />
       <p className="email-sign-in">
-        <a href={EMAIL_SIGN_IN}>Sign in with email</a>
+        <a href={emailSignInAt(returnPath)}>Sign in with email</a>
       </p>
     </main>
   );
@@ -73,8 +89,10 @@ function InstallCardView({ card }: { card: InstallCard }) {
 /**
  * Starts Clerk's Discord sign-in, which leaves for Discord once it answers without an error: the button stays busy
  * until the page goes, or comes back from the back/forward cache. An error, or a throw (Clerk's Discord connection off, a lost connection), is one line under it.
+ * A session made comes back to `returnPath`; one that needs more comes back to `/sso-callback`, which reads the
+ * return path this keeps in the tab.
  */
-function DiscordSignIn() {
+function DiscordSignIn({ returnPath }: { returnPath: string }) {
   const { signIn } = useSignIn();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -100,11 +118,12 @@ function DiscordSignIn() {
     setBusy(true);
     setFailed(false);
     let started = false;
+    keepReturnPath(returnPath);
     try {
       // Paths, as Clerk's own custom-flow guide passes them: Clerk resolves them on Warden's origin.
       const { error } = await signIn.sso({
         strategy: "oauth_discord",
-        redirectUrl: "/",
+        redirectUrl: returnPath,
         redirectCallbackUrl: SSO_CALLBACK_PATH,
       });
       started = error == null;
@@ -141,31 +160,57 @@ function DiscordSignIn() {
  * The email form: Clerk's sign-in, in its sign-in-or-up flow (`withSignUp`). A new person who opens an invitation's
  * link comes here with `__clerk_status=sign_up` and signs up on Warden's origin, not on the Account Portal (#636). Who
  * may sign up is still the Clerk instance's sign-up mode.
+ *
+ * Signed in or up, Clerk goes to `returnPath` (#892). Its "force" props win over a `redirect_url` in the query, but a
+ * `sign_in_force_redirect_url` or `sign_up_force_redirect_url` in the query wins over them (@clerk/shared 4.48.3's
+ * `RedirectUrls`). So `returnPathOf` drops Clerk's redirect keys, and the ClerkProvider's `allowedRedirectOrigins`
+ * (main.tsx) keeps any Clerk reads from an address on Warden's own origin. At `/` it's given no props, as before: an
+ * invitation's link always comes to `/`.
  */
-export function EmailSignInPage({ sessionEnded }: { sessionEnded: boolean }) {
+export function EmailSignInPage({
+  sessionEnded,
+  returnPath,
+}: {
+  sessionEnded: boolean;
+  returnPath: string;
+}) {
+  const comesBack =
+    returnPath === "/" ? {} : { forceRedirectUrl: returnPath, signUpForceRedirectUrl: returnPath };
   return (
     <main className="page">
       <h1>Warden</h1>
       {sessionEnded && <p className="notice">{SESSION_ENDED}</p>}
-      <SignIn withSignUp />
+      <SignIn withSignUp {...comesBack} />
     </main>
   );
 }
 
 /**
  * Where Clerk's Discord sign-in comes back to, signed out: Clerk's own `<HandleSSOCallback>` finishes it. A session
- * made loads the app at `/`; a sign-in or sign-up that needs more goes to the email form, where Clerk's sign-in-or-up
- * shows what is still needed. That form opens at its start step: `<SignIn>` in @clerk/react routes by hash, and Clerk's
- * docs name no route of it that continues an attempt (the custom-flow guide's `/sign-in/continue` is the app's own
- * page). Whether a Discord person with a missing requirement gets through is spec #845 slice 6's live check.
+ * made loads the app at the return path the Discord start kept (#892), `/` without one; a sign-in or sign-up that needs
+ * more goes to the email form at that path, where Clerk's sign-in-or-up shows what is still needed. That form opens at
+ * its start step: `<SignIn>` in @clerk/react routes by hash, and Clerk's docs name no route of it that continues an
+ * attempt (the custom-flow guide's `/sign-in/continue` is the app's own page). Whether a Discord person with a missing
+ * requirement gets through is spec #845 slice 6's live check.
  */
 export function SSOCallbackPage() {
+  // Read as the page opens, and forgotten once used: the shell may read it too, if Clerk signs the person in first.
+  const [returnPath] = useState(keptReturnPath);
   return (
     <main className="page">
       <HandleSSOCallback
-        navigateToApp={({ decorateUrl }) => goTo(decorateUrl("/"))}
-        navigateToSignIn={() => goTo(EMAIL_SIGN_IN)}
-        navigateToSignUp={() => goTo(EMAIL_SIGN_IN)}
+        navigateToApp={({ decorateUrl }) => {
+          forgetReturnPath();
+          goTo(decorateUrl(returnPath));
+        }}
+        navigateToSignIn={() => {
+          forgetReturnPath();
+          goTo(emailSignInAt(returnPath));
+        }}
+        navigateToSignUp={() => {
+          forgetReturnPath();
+          goTo(emailSignInAt(returnPath));
+        }}
       />
     </main>
   );
