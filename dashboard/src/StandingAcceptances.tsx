@@ -37,9 +37,17 @@ export const withAcceptance = (listed: StandingAcceptance[], set: StandingAccept
   set,
 ];
 
-/** The latest review day a person may pick: a year from `now`'s day, in their own time zone. */
-export const latestReviewDay = (now = new Date()) =>
-  dateInputValue(new Date(now.getFullYear() + 1, now.getMonth(), now.getDate()));
+/**
+ * The latest review day a person may pick: a year from `now`'s day, in their own time zone. A day next year's month
+ * lacks (Feb 29) becomes that month's last day, never the next month's first, which is past the server's year.
+ */
+export function latestReviewDay(now = new Date()): string {
+  const year = now.getFullYear() + 1;
+  const month = now.getMonth();
+  // Day 0 of the month after is this month's last day.
+  const lastDay = new Date(year, month + 1, 0).getDate();
+  return dateInputValue(new Date(year, month, Math.min(now.getDate(), lastDay)));
+}
 
 /** Whether `reviewAt` has passed, so its Findings have reopened. */
 const reviewPassed = (reviewAt: string, now = Date.now()) => Date.parse(reviewAt) <= now;
@@ -123,10 +131,13 @@ export function StandingAcceptanceForm(props: {
   onDraft: (draft: AcceptanceDraft) => void;
   refusal: string | null;
   busy: boolean;
+  /** The list is being read again: Set waits, busy, while the fields and Cancel stay open. */
+  waiting: boolean;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
   onCancel: () => void;
 }) {
   const { draft, busy } = props;
+  const setBusy = busy || props.waiting;
   const set = (change: Partial<AcceptanceDraft>) => props.onDraft({ ...draft, ...change });
   const noteId = useId();
   return (
@@ -175,9 +186,10 @@ export function StandingAcceptanceForm(props: {
         </label>
         <label className="field">
           <span className="field-label">Reason</span>
+          {/* No maxLength: it would cut a pasted reason, spaces and all, before the trim; the server's 400 names one
+              still too long once trimmed. */}
           <textarea
             rows={3}
-            maxLength={2000}
             value={draft.reason}
             onChange={(event) => set({ reason: event.target.value })}
           />
@@ -198,14 +210,14 @@ export function StandingAcceptanceForm(props: {
         one again for the same Rule and Devices replaces it.
       </p>
       {/* Outside the fieldset, so Set's busy is `aria-disabled`, not `disabled`, and focus stays on it (#585); the
-          section sends nothing more. Cancel waits, disabled. */}
+          section sends nothing more. Cancel waits, disabled, while it sends. */}
       <div className="form-actions">
         <button
           type="submit"
           className="primary"
-          disabled={!acceptanceReady(draft) && !busy}
-          aria-disabled={busy ? "true" : undefined}
-          aria-busy={busy ? "true" : undefined}
+          disabled={!acceptanceReady(draft) && !setBusy}
+          aria-disabled={setBusy ? "true" : undefined}
+          aria-busy={setBusy ? "true" : undefined}
         >
           Set
         </button>

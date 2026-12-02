@@ -210,6 +210,15 @@ function LaptopProfiles({
   // Set at the press (or the Enter) itself, as `saveCall` is: one request per set.
   const setCall = useRef(false);
 
+  // The result a read again (after a 404, or a write with no answer) started from: while it's still the call's result,
+  // that read hasn't answered, and Save and Set wait, so its older list never replaces a newer write (#842 review).
+  const [rereadFrom, setRereadFrom] = useState<LaptopProfilesResult | "loading" | null>(null);
+  const rereading = rereadFrom !== null && rereadFrom === call.result;
+  const readAgain = (from: LaptopProfilesResult | "loading") => {
+    setRereadFrom(from);
+    call.refresh();
+  };
+
   const profiles = listed.last?.profiles ?? null;
   const acceptances = listed.last?.standingAcceptances ?? [];
   const anyFormOpen = form !== null || standing !== null;
@@ -237,8 +246,12 @@ function LaptopProfiles({
 
   async function set(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (standing === null || setCall.current || !acceptanceReady(standing.draft)) return;
+    if (standing === null || setCall.current || rereading || !acceptanceReady(standing.draft)) {
+      return;
+    }
     const handBack = handToSave(event);
+    // The list as the press found it: a read again after the answer starts from it.
+    const pressedOn = call.result;
     setCall.current = true;
     setSetting(true);
     const result = await setStandingAcceptance(
@@ -262,11 +275,11 @@ function LaptopProfiles({
         // The form moves above the list in this commit, so its Rule takes focus there rather than drop to <body>.
         focusOn("acceptance-rule");
         setStanding((old) => (old === null ? old : { ...old, gone: true, refusal: GONE }));
-        call.refresh();
+        readAgain(pressedOn);
         return;
       case "maybe-set":
         refuseSet(MAYBE_SET);
-        call.refresh();
+        readAgain(pressedOn);
         return;
       case "forbidden":
         refreshMe();
@@ -303,12 +316,13 @@ function LaptopProfiles({
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (form === null || saveCall.current) return;
+    if (form === null || saveCall.current || rereading) return;
     const name = form.draft.name.trim();
     if (name === "") return;
     // Checked on the trimmed name, so a pasted name with spaces round it is never cut short as it's typed.
     if (name.length > LAPTOP_PROFILE_NAME_MAX) return refuse(NAME_TOO_LONG);
     const handBack = handToSave(event);
+    const pressedOn = call.result;
     saveCall.current = true;
     setSaving(true);
     const result = await saveLaptopProfile(
@@ -332,11 +346,11 @@ function LaptopProfiles({
         // The form moves above the list in this commit, so its Name takes focus there rather than drop to <body>.
         focusOn("form-name");
         setOpen((old) => (old === null ? old : { ...old, gone: true, refusal: GONE }));
-        call.refresh();
+        readAgain(pressedOn);
         return;
       case "maybe-saved":
         refuse(MAYBE_SAVED);
-        call.refresh();
+        readAgain(pressedOn);
         return;
       case "forbidden":
         refreshMe();
@@ -368,6 +382,7 @@ function LaptopProfiles({
       onDraft={(draft) => setOpen((old) => (old === null ? old : { ...old, draft }))}
       refusal={open.refusal}
       busy={saving}
+      waiting={rereading}
       onSubmit={(event) => void save(event)}
       onCancel={cancel}
     />
@@ -383,6 +398,7 @@ function LaptopProfiles({
       onDraft={(draft) => setStanding((old) => (old === null ? old : { ...old, draft }))}
       refusal={open.refusal}
       busy={setting}
+      waiting={rereading}
       onSubmit={(event) => void set(event)}
       onCancel={cancelSet}
     />
@@ -530,10 +546,13 @@ function LaptopProfileForm(props: {
   onDraft: (draft: Draft) => void;
   refusal: string | null;
   busy: boolean;
+  /** The list is being read again: Save waits, busy, while the fields and Cancel stay open. */
+  waiting: boolean;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
   onCancel: () => void;
 }) {
   const { draft, busy } = props;
+  const saveBusy = busy || props.waiting;
   const set = (change: Partial<Draft>) => props.onDraft({ ...draft, ...change });
   const orgsId = useId();
   const orgsHintId = useId();
@@ -641,9 +660,9 @@ function LaptopProfileForm(props: {
         <button
           type="submit"
           className="primary"
-          disabled={draft.name.trim() === "" && !busy}
-          aria-disabled={busy ? "true" : undefined}
-          aria-busy={busy ? "true" : undefined}
+          disabled={draft.name.trim() === "" && !saveBusy}
+          aria-disabled={saveBusy ? "true" : undefined}
+          aria-busy={saveBusy ? "true" : undefined}
         >
           Save
         </button>

@@ -693,6 +693,39 @@ describe("LaptopProfilesSection: a refused save", () => {
     expect(sends()).toHaveLength(1);
   });
 
+  // A save that lands before the list read again answers would be wiped by that older read (#842 review).
+  it("on no answer to the save, keeps Save busy until the list read again answers, and a press then sends nothing", async () => {
+    const reread = deferred<Response>();
+    let reads = 0;
+    let saves = 0;
+    renderSection("admin", {
+      laptopProfiles: () => (++reads === 1 ? profilesOf(laptops, contractors)() : reread.promise),
+      saveLaptopProfile: () =>
+        ++saves === 1 ? Promise.reject(new TypeError("Failed to fetch")) : json(201, added),
+    });
+    await screen.findByRole("heading", { name: "Kauri laptops" });
+
+    await fillAdd();
+    await userEvent.click(save());
+
+    expect((await screen.findByRole("alert")).textContent).toBe(MAYBE_SAVED);
+    await vi.waitFor(() => expect(reads).toBe(2));
+    expect(save()).toHaveAttribute("aria-busy", "true");
+    expect(save()).toHaveAttribute("aria-disabled", "true");
+    // The fields stay open to typing: only Save waits.
+    expect(nameField()).toBeEnabled();
+    await userEvent.click(save());
+    expect(sends()).toHaveLength(1);
+
+    // The read again answers without the profile, as it was served before any second save could land.
+    reread.resolve(profilesOf(laptops, contractors)());
+    await vi.waitFor(() => expect(save()).not.toHaveAttribute("aria-disabled"));
+    await userEvent.click(save());
+
+    expect(await screen.findByRole("heading", { name: "Interns" })).toBeInTheDocument();
+    expect(sends()).toHaveLength(2);
+  });
+
   it("when the Team check gets no answer, sends nothing and says the server isn't answering", async () => {
     let asked = 0;
     renderSection("admin", {
@@ -895,6 +928,24 @@ describe("LaptopProfilesSection: setting a Standing acceptance", () => {
     expect(within(opened).getByText(SET_NOTE)).toHaveClass("muted");
     expect(setButton()).toHaveClass("primary");
     expect(setCancel()).toHaveClass("secondary");
+  });
+
+  it("takes a pasted reason whole, and sends it trimmed", async () => {
+    renderSection("admin", { setStandingAcceptance: () => json(201, outsidePersonal) });
+    await screen.findByRole("heading", { name: "Kauri laptops" });
+    const longest = "R".repeat(2000);
+
+    await userEvent.click(setOpener("Kauri laptops"));
+    await userEvent.click(reasonField());
+    await userEvent.paste(`   ${longest}   `);
+    expect(reasonField()).toHaveValue(`   ${longest}   `);
+    pickDay(DAY);
+    await userEvent.click(setButton());
+
+    await vi.waitFor(() => expect(standingSends()).toHaveLength(1));
+    expect(sent()).toEqual([
+      expect.objectContaining({ body: expect.objectContaining({ reason: longest }) }),
+    ]);
   });
 
   it("keeps Set disabled while the reason is blank or no day is picked", async () => {
@@ -1195,6 +1246,43 @@ describe("LaptopProfilesSection: a refused Standing acceptance", () => {
       expect(standingSends()).toHaveLength(1);
     },
   );
+
+  // A set that lands before the list read again answers would be wiped by that older read (#842 review).
+  it("on no answer to the set, keeps Set busy until the list read again answers, and a press then sends nothing", async () => {
+    const reread = deferred<Response>();
+    let reads = 0;
+    let posts = 0;
+    renderSection("admin", {
+      laptopProfiles: () => (++reads === 1 ? profilesOf(laptops, contractors)() : reread.promise),
+      setStandingAcceptance: () =>
+        ++posts === 1
+          ? Promise.reject(new TypeError("Failed to fetch"))
+          : json(201, outsidePersonal),
+    });
+    await screen.findByRole("heading", { name: "Kauri laptops" });
+
+    await fillSet();
+    await userEvent.click(setButton());
+
+    expect((await within(setForm()).findByRole("alert")).textContent).toBe(MAYBE_SET);
+    await vi.waitFor(() => expect(reads).toBe(2));
+    expect(setButton()).toHaveAttribute("aria-busy", "true");
+    expect(setButton()).toHaveAttribute("aria-disabled", "true");
+    // The fields stay open to typing: only Set waits.
+    expect(reasonField()).toBeEnabled();
+    await userEvent.click(setButton());
+    expect(standingSends()).toHaveLength(1);
+
+    // The read again answers without the set, as it was served before any second set could land.
+    reread.resolve(profilesOf(laptops, contractors)());
+    await vi.waitFor(() => expect(setButton()).not.toHaveAttribute("aria-disabled"));
+    await userEvent.click(setButton());
+
+    expect(
+      await cardOf("Kauri laptops").findByText("Personal laptops on the client's org too"),
+    ).toBeInTheDocument();
+    expect(standingSends()).toHaveLength(2);
+  });
 
   it("ends the session when the set answers 401", async () => {
     const { onSessionEnded } = renderSection("admin", {

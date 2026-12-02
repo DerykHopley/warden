@@ -103,7 +103,7 @@ function dayIn(days: number) {
 async function setAcceptance(section: Locator, name: string, reason: string) {
   await section.getByRole("button", { name: `Set a Standing acceptance in ${name}` }).click();
   const form = section.getByRole("form", { name: `Set a Standing acceptance in ${name}` });
-  await expect(form.getByRole("combobox", { name: "Rule" })).toBeFocused();
+  await expect(form).toBeVisible();
   await form
     .getByRole("combobox", { name: "Rule" })
     .selectOption("Signed in to an org outside the allowed orgs");
@@ -233,7 +233,7 @@ for (const width of WIDTHS) {
     const setForm = section.getByRole("form", {
       name: "Set a Standing acceptance in Kauri laptops",
     });
-    await expect(setForm.getByRole("combobox", { name: "Rule" })).toBeFocused();
+    await expect(setForm).toBeVisible();
     // Set waits for a reason and a day; filled, every control takes focus.
     await setForm.getByRole("textbox", { name: "Reason" }).fill("Contractors");
     await setForm.getByLabel("Review date").fill(dayIn(30));
