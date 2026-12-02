@@ -717,6 +717,10 @@ Guard Local is Warden's service on a developer's laptop. It installs for your ow
 command from your Warden. It runs on Linux (`x86_64` and `aarch64`, with a systemd user manager) and macOS (`arm64`
 and `x86_64`).
 
+You don't need to copy these from here: once your Admin gives you a Laptop profile on People, your Me page shows
+"Connect your laptop" in Your first day, with the two commands below written out for your Warden and your Team's id
+filled in, in place of the form for typing your laptop user name.
+
 ```sh
 curl -fsSL https://<your Warden>/api/guard-local/install.sh | sh
 ```

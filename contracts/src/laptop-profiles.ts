@@ -183,6 +183,14 @@ export const LaptopProfilesBody = z.strictObject({
 export type LaptopProfilesBody = z.infer<typeof LaptopProfilesBody>;
 
 /**
+ * `GET /api/me/laptop-profile` (story 4; #910): whether the signed-in person has a Laptop profile in the session's
+ * Team, for every Role. Never which one, its mode or its Application key: Me only chooses between the Connect step and
+ * the typed-link form by it.
+ */
+export const MeLaptopProfileBody = z.strictObject({ hasLaptopProfile: z.boolean() });
+export type MeLaptopProfileBody = z.infer<typeof MeLaptopProfileBody>;
+
+/**
  * `PUT /api/team/members/:userId/laptop-profile`'s body (story 2): the Laptop profile to give the person, replacing
  * any they have, or `null` to take theirs away.
  */

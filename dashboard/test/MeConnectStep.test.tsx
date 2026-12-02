@@ -1,0 +1,356 @@
+// Me's Connect step (Guard Local spec #562, story 4; #910): a person with a Laptop profile sees how to install Guard
+// Local and log in, in the typed-link form's place, with the page's origin and their Team's id in the commands. A link
+// they already have still shows; a person without a profile keeps the form. Their Your sessions line says "connect".
+// Each case renders MePage alone with spy props, as Me.test.tsx does; the call itself is me-laptop-profile.test.ts's.
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import type { Role } from "@warden/contracts";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { MePage } from "../src/Me.tsx";
+import { callsTo, deferred, fetchMock, json, meIn, serve, type Routes } from "./fake-api.ts";
+
+beforeEach(() => {
+  fetchMock.mockReset();
+  vi.stubGlobal("fetch", fetchMock);
+});
+afterEach(() => vi.unstubAllGlobals());
+
+const NOT_LINKED = { linked: false, sessions: [], more: false, findings: [] };
+const TYPED_LINK = {
+  pseudonym: "ab12cd34".repeat(8),
+  linkedAt: "2026-11-30T09:00:00.000Z",
+  verified: false,
+};
+const UNVERIFIED =
+  "Unverified: you typed this user name in. Logging in with Guard Local verifies it.";
+const HAS_PROFILE = { hasLaptopProfile: true };
+const NO_PROFILE = { hasLaptopProfile: false };
+const HAS_PROFILE_409 = {
+  error: "You have a Laptop profile, so your laptop links when you log in with Guard Local.",
+  code: "has_laptop_profile",
+};
+
+/**
+ * Renders MePage as a Member, in the Team `at.team` names (org_a to start), with the first day shown, no link and no
+ * sessions unless `routes` says otherwise; the function it returns moves the page to another Team.
+ */
+function renderMe(routes: Routes, at = { team: "org_a" }, role: Role = "member") {
+  serve({
+    me: () => meIn(at.team, role)(),
+    firstDay: () => json(200, { dismissed: false, privacyTier: "details" }),
+    pseudonymLink: () => json(200, { link: null }),
+    mySessions: () => json(200, NOT_LINKED),
+    ...routes,
+  });
+  const props = {
+    getToken: vi.fn(async () => "session-token" as string | null),
+    me: { userId: "user_1", team: at.team, role, level: "quick" as const },
+    onSessionEnded: vi.fn(),
+    refreshMe: vi.fn(),
+    panel: { setContext: vi.fn(), open: vi.fn(), uncover: vi.fn() },
+  };
+  const { rerender } = render(<MePage {...props} />);
+  return (team: string) => {
+    at.team = team;
+    rerender(<MePage {...props} me={{ ...props.me, team }} />);
+  };
+}
+
+const firstDay = async () => within(await screen.findByRole("region", { name: "Your first day" }));
+const connectHeading = () =>
+  screen.queryByRole("heading", { level: 3, name: "Connect your laptop" });
+const userNameField = () => screen.queryByRole("textbox", { name: "Your laptop user name" });
+const yourSessions = () => screen.findByRole("region", { name: "Your sessions" });
+
+describe("the Connect step", () => {
+  it("shows a person with a Laptop profile the install and login commands, with the page's origin and their Team's id, and the /device link", async () => {
+    renderMe({ myLaptopProfile: () => json(200, HAS_PROFILE) });
+    const section = await firstDay();
+
+    expect(
+      await section.findByRole("heading", { level: 3, name: "Connect your laptop" }),
+    ).toBeInTheDocument();
+    expect(
+      section.getByText(
+        "Your Team gave you a Laptop profile, so Guard Local runs on the laptop you code on (Linux or macOS). Run these in a terminal there, as yourself, not with sudo.",
+      ),
+    ).toBeInTheDocument();
+    const steps = within(section.getByRole("list", { name: "Connect your laptop" }))
+      .getAllByRole("listitem")
+      .map((item) => item.textContent);
+    const origin = location.origin;
+    expect(steps).toEqual([
+      `Install Guard Local:curl -fsSL ${origin}/api/guard-local/install.sh | sh`,
+      `Link it to you:guard-local login --team org_aIt asks whether this is a Company device or a Personal device, then shows a code. Enter the code at ${origin}/device, signed in to Warden.`,
+    ]);
+    // Each command is mono, in a block of its own.
+    expect(
+      section
+        .getAllByText(/^(curl|guard-local) /)
+        .map((command) => [command.tagName, command.closest("pre") !== null]),
+    ).toEqual([
+      ["CODE", true],
+      ["CODE", true],
+    ]);
+    expect(section.getByRole("link", { name: `${origin}/device` })).toHaveAttribute(
+      "href",
+      "/device",
+    );
+    // It sits after what Warden collects and before where to go next.
+    const headings = section.getAllByRole("heading", { level: 3 }).map((h) => h.textContent);
+    expect(headings).toEqual([
+      "What Warden collects about you",
+      "Connect your laptop",
+      "Where to go next",
+    ]);
+  });
+
+  it("shows a person with a profile and no link no typed-link form, no How do I find it?, and no Link your laptop heading", async () => {
+    renderMe({ myLaptopProfile: () => json(200, HAS_PROFILE) });
+    await firstDay();
+    await screen.findByRole("heading", { level: 3, name: "Connect your laptop" });
+
+    expect(userNameField()).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Link" })).not.toBeInTheDocument();
+    expect(screen.queryByText("How do I find it?")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("heading", { level: 3, name: "Link your laptop" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("still shows a person with a profile their typed link and its Unverified line, with no form", async () => {
+    renderMe({
+      myLaptopProfile: () => json(200, HAS_PROFILE),
+      pseudonymLink: () => json(200, { link: TYPED_LINK }),
+    });
+    const section = await firstDay();
+
+    expect(await section.findByText(/^Linked on /)).toHaveTextContent(/the pseudonym ab12cd34\.$/);
+    expect(section.getByText(UNVERIFIED)).toBeInTheDocument();
+    expect(connectHeading()).toBeInTheDocument();
+    expect(userNameField()).not.toBeInTheDocument();
+  });
+
+  it("shows a person without a profile the Link step's form, and no Connect step", async () => {
+    renderMe({ myLaptopProfile: () => json(200, NO_PROFILE) });
+    await firstDay();
+
+    expect(
+      await screen.findByRole("textbox", { name: "Your laptop user name" }),
+    ).toBeInTheDocument();
+    expect(connectHeading()).not.toBeInTheDocument();
+  });
+
+  it.each<[string, Routes["myLaptopProfile"]]>([
+    ["a 5xx", () => json(500, { error: "boom" })],
+    ["no answer", () => Promise.reject(new TypeError("Failed to fetch"))],
+  ])(
+    "makes a refused profile read (%s) the page's refusal, with Retry, and shows neither the form nor the step",
+    async (_, answer) => {
+      renderMe({ myLaptopProfile: answer });
+
+      expect(await screen.findByRole("alert")).toHaveTextContent("Warden's server isn't answering");
+      expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+      expect(screen.queryByRole("region", { name: "Your first day" })).not.toBeInTheDocument();
+      expect(userNameField()).not.toBeInTheDocument();
+      expect(connectHeading()).not.toBeInTheDocument();
+    },
+  );
+});
+
+describe("a typed link from someone given a profile while Me is open", () => {
+  it("reads the page again on a 409 has_laptop_profile: the form goes and the Connect step shows, with no reload", async () => {
+    const answers = [NO_PROFILE, HAS_PROFILE];
+    renderMe({
+      myLaptopProfile: () => json(200, answers.shift() ?? HAS_PROFILE),
+      claimPseudonym: () =>
+        json(409, {
+          error:
+            "You have a Laptop profile, so your laptop links when you log in with Guard Local.",
+          code: "has_laptop_profile",
+        }),
+    });
+    await userEvent.type(
+      await screen.findByRole("textbox", { name: "Your laptop user name" }),
+      "ada",
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Link" }));
+
+    expect(
+      await screen.findByRole("heading", { level: 3, name: "Connect your laptop" }),
+    ).toBeInTheDocument();
+    expect(userNameField()).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(callsTo("/api/me/laptop-profile")).toHaveLength(2);
+  });
+
+  it("keeps Link busy until the page is read again, so a second press sends nothing, then focuses the Connect step's heading", async () => {
+    const reread = deferred<Response>();
+    const answers: (() => Response | Promise<Response>)[] = [
+      () => json(200, NO_PROFILE),
+      () => reread.promise,
+    ];
+    renderMe({
+      myLaptopProfile: () => (answers.shift() ?? (() => json(200, HAS_PROFILE)))(),
+      claimPseudonym: () => json(409, HAS_PROFILE_409),
+    });
+    await userEvent.type(
+      await screen.findByRole("textbox", { name: "Your laptop user name" }),
+      "ada",
+    );
+    const link = screen.getByRole("button", { name: "Link" });
+    await userEvent.click(link);
+    await vi.waitFor(() => expect(callsTo("/api/me/laptop-profile")).toHaveLength(2));
+
+    expect(link).toHaveAttribute("aria-busy", "true");
+    await userEvent.click(link);
+    expect(callsTo("/api/me/pseudonym").filter(([, init]) => init?.method === "PUT")).toHaveLength(
+      1,
+    );
+
+    reread.resolve(json(200, HAS_PROFILE));
+    expect(
+      await screen.findByRole("heading", { level: 3, name: "Connect your laptop" }),
+    ).toHaveFocus();
+    expect(userNameField()).not.toBeInTheDocument();
+  });
+
+  it("says so under the form when the page read again still shows no profile, and frees Link", async () => {
+    renderMe({
+      myLaptopProfile: () => json(200, NO_PROFILE),
+      claimPseudonym: () => json(409, HAS_PROFILE_409),
+    });
+    await userEvent.type(
+      await screen.findByRole("textbox", { name: "Your laptop user name" }),
+      "ada",
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Link" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Your Laptop profile changed while this page was open. Press Link to try again.",
+    );
+    expect(callsTo("/api/me/laptop-profile")).toHaveLength(2);
+    expect(userNameField()).toHaveValue("ada");
+    expect(screen.getByRole("button", { name: "Link" })).not.toHaveAttribute("aria-busy");
+    expect(connectHeading()).not.toBeInTheDocument();
+  });
+
+  it.each<[string, Partial<Routes>]>([
+    ["the first-day read answers a 5xx", { firstDay: () => json(500, { error: "boom" }) }],
+    [
+      "the link read gets no answer",
+      { pseudonymLink: () => Promise.reject(new TypeError("Failed to fetch")) },
+    ],
+    ["the profile read answers a 5xx", { myLaptopProfile: () => json(500, { error: "boom" }) }],
+  ])(
+    "keeps the page shown when the read again is refused (%s), and says so under the form",
+    async (_, refusedAgain) => {
+      // Each read answers as the page opens, then as `refusedAgain` says when the page is read again.
+      const answers: Required<Pick<Routes, "firstDay" | "pseudonymLink" | "myLaptopProfile">> = {
+        firstDay: () => json(200, { dismissed: false, privacyTier: "details" }),
+        pseudonymLink: () => json(200, { link: null }),
+        myLaptopProfile: () => json(200, NO_PROFILE),
+      };
+      const read = (name: keyof typeof answers) => () => {
+        const first = answers[name];
+        answers[name] = refusedAgain[name] ?? first;
+        return first();
+      };
+      renderMe({
+        firstDay: read("firstDay"),
+        pseudonymLink: read("pseudonymLink"),
+        myLaptopProfile: read("myLaptopProfile"),
+        claimPseudonym: () => json(409, HAS_PROFILE_409),
+      });
+      await userEvent.type(
+        await screen.findByRole("textbox", { name: "Your laptop user name" }),
+        "ada",
+      );
+      await userEvent.click(screen.getByRole("button", { name: "Link" }));
+
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        "You have a Laptop profile, but Warden's server isn't answering, so the steps to connect your laptop can't show. Press Link to try again.",
+      );
+      expect(screen.getByRole("region", { name: "Your first day" })).toBeInTheDocument();
+      expect(userNameField()).toHaveValue("ada");
+      expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Link" })).not.toHaveAttribute("aria-busy");
+    },
+  );
+
+  it("keeps the form, and the server's words, on a 409 pseudonym_taken", async () => {
+    renderMe({
+      myLaptopProfile: () => json(200, NO_PROFILE),
+      claimPseudonym: () =>
+        json(409, {
+          error: "Someone else in your Team has linked that user name",
+          code: "pseudonym_taken",
+        }),
+    });
+    await userEvent.type(
+      await screen.findByRole("textbox", { name: "Your laptop user name" }),
+      "ada",
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Link" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Someone else in your Team has linked that user name.",
+    );
+    expect(userNameField()).toHaveValue("ada");
+    expect(connectHeading()).not.toBeInTheDocument();
+    expect(callsTo("/api/me/laptop-profile")).toHaveLength(1);
+  });
+});
+
+describe("Your sessions, not linked, for a person with a profile", () => {
+  it("says to connect the laptop in Your first day", async () => {
+    renderMe({ myLaptopProfile: () => json(200, HAS_PROFILE) });
+
+    expect(
+      await within(await yourSessions()).findByText(
+        "Connect your laptop in Your first day to see your sessions here.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("with the first day hidden, says to show it again, then connect there", async () => {
+    renderMe({
+      myLaptopProfile: () => json(200, HAS_PROFILE),
+      firstDay: () => json(200, { dismissed: true, privacyTier: "details" }),
+    });
+
+    expect(
+      await within(await yourSessions()).findByText(
+        "Show your first day again, then connect your laptop there to see your sessions here.",
+      ),
+    ).toBeInTheDocument();
+  });
+});
+
+describe("a Team switch", () => {
+  it("follows each Team's answer: the form where the person has no profile, the step with that Team's id where they have one", async () => {
+    const at = { team: "org_a" };
+    const holds = new Set(["org_a", "org_c"]);
+    const switchTo = renderMe(
+      { myLaptopProfile: () => json(200, { hasLaptopProfile: holds.has(at.team) }) },
+      at,
+    );
+    const loginCommand = () => screen.findByText(/^guard-local login --team /);
+
+    expect(await loginCommand()).toHaveTextContent("guard-local login --team org_a");
+
+    switchTo("org_b");
+    expect(
+      await screen.findByRole("textbox", { name: "Your laptop user name" }),
+    ).toBeInTheDocument();
+    expect(connectHeading()).not.toBeInTheDocument();
+
+    switchTo("org_a");
+    expect(await loginCommand()).toHaveTextContent("guard-local login --team org_a");
+    expect(userNameField()).not.toBeInTheDocument();
+
+    switchTo("org_c");
+    await vi.waitFor(() => expect(screen.queryByText(/--team org_a$/)).not.toBeInTheDocument());
+    expect(await loginCommand()).toHaveTextContent("guard-local login --team org_c");
+  });
+});

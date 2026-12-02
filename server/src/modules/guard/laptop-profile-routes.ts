@@ -1,7 +1,8 @@
 // A Team's Laptop profiles at the API (Guard Local spec #562, stories 1, 2 and 3; #807, #809, #837), mounted by the app
 // through `moduleRoutes` (ADR 0005): an Admin lists, creates and edits them, gives each person one, and sets Standing
-// acceptances in them. Admin-only; the Team is always the session's, never the request's. No answer carries an
-// Application key, and there is no delete route yet. Nothing here logs: the app's request line is the only line.
+// acceptances in them. Admin-only, but for each person's own yes or no (story 4; #910); the Team is always the
+// session's, never the request's. No answer carries an Application key, and there is no delete route yet. Nothing here
+// logs: the app's request line is the only line.
 import {
   LaptopProfileAssignBody,
   LaptopProfileCreateBody,
@@ -10,6 +11,7 @@ import {
   StandingAcceptanceSetBody,
   type LaptopProfileRefusalBody,
   type LaptopProfilesBody,
+  type MeLaptopProfileBody,
 } from "@warden/contracts";
 import { z } from "zod";
 import type { MountRoutes } from "../../app.ts";
@@ -25,6 +27,9 @@ import {
 import { addStandingAcceptance, type StandingAcceptances } from "./standing-acceptances.ts";
 
 export const LAPTOP_PROFILES_PATH = "/api/team/laptop-profiles";
+
+/** Whether the signed-in person has a Laptop profile in their Team (story 4; #910): Me's one question of the Guard. */
+export const MY_LAPTOP_PROFILE_PATH = "/api/me/laptop-profile";
 
 const NAME_TAKEN: LaptopProfileRefusalBody = {
   error: "Another Laptop profile in your Team has that name",
@@ -55,6 +60,14 @@ export function laptopProfileRoutes({
   findings: Pick<Findings, "acceptStanding" | "deviceChange">;
 }): MountRoutes {
   return (app, requireRole) => {
+    // Every Role asks for themselves: whether they have a profile in the session's Team, never which one (story 4).
+    app.get(MY_LAPTOP_PROFILE_PATH, requireRole("member"), async (c) => {
+      const body: MeLaptopProfileBody = {
+        hasLaptopProfile: await laptopProfiles.has(c.get("team"), c.get("session").userId),
+      };
+      return c.json(body);
+    });
+
     app.get(LAPTOP_PROFILES_PATH, requireRole("admin"), async (c) => {
       const team = c.get("team");
       const body: LaptopProfilesBody = {

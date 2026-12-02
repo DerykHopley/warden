@@ -202,7 +202,9 @@ h1[data-focus]:focus-visible,
 .card-line:focus-visible,
 .judge-model-default:focus-visible,
 .next-steps a:focus-visible,
+.connect-step a:focus-visible,
 .first-day h2:focus-visible,
+.first-day h3:focus-visible,
 .device-approved:focus-visible,
 table.people:focus-visible,
 .people-empty:focus-visible,
@@ -2599,12 +2601,33 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   list-style: none;
 }
 
-.next-steps a {
+.next-steps a,
+.connect-step a {
   display: inline-flex;
   align-items: center;
   min-height: 44px;
   color: var(--accent);
   border-radius: var(--radius);
+}
+
+/* The Connect step (Guard Local spec #562, story 4; #910): in the Link step's place, for a person with a Laptop
+   profile. Its two commands in Setup's hook block, mono, wrapping rather than pushing the page sideways at 390px; no
+   Copy button. The /device address is a link with Where to go next's 44px target, its long origin wrapping too. */
+.connect-step {
+  margin: 0;
+  padding-left: 20px;
+}
+
+.connect-step li + li {
+  margin-top: 12px;
+}
+
+.connect-step .hook-block {
+  margin: 8px 0;
+}
+
+.connect-step a {
+  overflow-wrap: anywhere;
 }
 
 .first-day-end {

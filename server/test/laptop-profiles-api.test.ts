@@ -7,6 +7,8 @@ import {
   LaptopProfile,
   LaptopProfileRefusalBody,
   LaptopProfilesBody,
+  MeLaptopProfileBody,
+  NoTeamBody,
   type LaptopProfileCreateBody,
 } from "@warden/contracts";
 import type { CryptoKey } from "jose";
@@ -16,6 +18,7 @@ import { createFindings } from "../src/findings/index.ts";
 import {
   LAPTOP_PROFILES_PATH,
   laptopProfileRoutes,
+  MY_LAPTOP_PROFILE_PATH,
 } from "../src/modules/guard/laptop-profile-routes.ts";
 import {
   createLaptopProfiles,
@@ -26,7 +29,7 @@ import { createStandingAcceptances } from "../src/modules/guard/standing-accepta
 import { MOVE_RULES } from "../src/wiring.ts";
 import { createWithTeam, type WithTeam } from "../src/with-team.ts";
 import { poolAs } from "./databases.ts";
-import { ADMIN, call, newTeam, testApp, testKey } from "./helpers.ts";
+import { ADMIN, call, newTeam, sessionToken, testApp, testKey } from "./helpers.ts";
 
 const LEAD = "user_lead";
 const MEMBER = "user_member";
@@ -539,6 +542,42 @@ describe("giving a person a Laptop profile (story 2)", () => {
     expect((await assign(app, team, MEMBER, { laptopProfileId: null })).status).toBe(204);
     await deleteIt();
     expect(await profileRows(team)).toEqual([]);
+  });
+});
+
+/** `GET /api/me/laptop-profile` as `as` in `team`. */
+const myProfile = (app: ReturnType<typeof profilesApp>, team: string, as: string) =>
+  call(app, key, "GET", MY_LAPTOP_PROFILE_PATH, { as, teamId: team });
+
+describe("whether I have a Laptop profile (story 4; #910)", () => {
+  it("answers each person whether they have one in the session's Team only, and nothing of the profile", async () => {
+    const app = profilesApp();
+    const [team, other] = [await newProfilesTeam(), await newProfilesTeam()];
+    const { id } = LaptopProfile.parse((await create(app, team)).body);
+    expect((await assign(app, team, MEMBER, { laptopProfileId: id })).status).toBe(204);
+
+    const answers = [];
+    for (const [as, inTeam] of [
+      [MEMBER, team],
+      [LEAD, team],
+      [ADMIN, team],
+      [MEMBER, other],
+    ] as const) {
+      const res = await myProfile(app, inTeam, as);
+      expect(res.status).toBe(200);
+      // Strict: a profile id, name, mode or key in the answer fails the parse.
+      answers.push(MeLaptopProfileBody.parse(res.body).hasLaptopProfile);
+    }
+    expect(answers).toEqual([true, false, false, false]);
+  });
+
+  it("answers a request with no Team 403 no_team", async () => {
+    const res = await profilesApp().request(MY_LAPTOP_PROFILE_PATH, {
+      headers: { Authorization: `Bearer ${await sessionToken(key, MEMBER)}` },
+    });
+
+    expect(res.status).toBe(403);
+    expect(NoTeamBody.parse(await res.json()).code).toBe("no_team");
   });
 });
 
