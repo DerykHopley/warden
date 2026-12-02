@@ -12,11 +12,24 @@ export const SSO_CALLBACK_PATH = "/sso-callback";
  */
 export const RETURN_PATH_KEY = "warden.returnPath";
 
-/** The query keys that are the sign-in's own, not the page's: the email form's, and an invitation's (#636). */
-const SIGN_IN_KEYS = ["sign-in", "__clerk_ticket", "__clerk_status"];
+/**
+ * The query keys that are the sign-in's own, not the page's: the email form's, an invitation's (#636), and Clerk's
+ * redirect keys (@clerk/shared 4.48.3's `RedirectUrls`). A search-param force key wins over the email form's
+ * `forceRedirectUrl` prop, so none of them is carried on into the email link or the Discord callback.
+ */
+const SIGN_IN_KEYS = [
+  "sign-in",
+  "__clerk_ticket",
+  "__clerk_status",
+  "redirect_url",
+  "sign_in_force_redirect_url",
+  "sign_up_force_redirect_url",
+  "sign_in_fallback_redirect_url",
+  "sign_up_fallback_redirect_url",
+];
 
 /** A path without its trailing slashes; `/` stays `/`. */
-const withoutTrailingSlash = (path: string) => path.replace(/\/+$/, "") || "/";
+export const withoutTrailingSlash = (path: string) => path.replace(/\/+$/, "") || "/";
 
 /**
  * The return path of the address a signed-out page opened at: its path and query, without the sign-in's own keys. The

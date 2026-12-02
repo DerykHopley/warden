@@ -161,8 +161,11 @@ function DiscordSignIn({ returnPath }: { returnPath: string }) {
  * link comes here with `__clerk_status=sign_up` and signs up on Warden's origin, not on the Account Portal (#636). Who
  * may sign up is still the Clerk instance's sign-up mode.
  *
- * Signed in or up, Clerk goes to `returnPath` (#892). Its "force" props win over a `redirect_url` in the query, so an
- * address can't choose where Clerk goes. At `/` it's given none, as before: an invitation's link always comes to `/`.
+ * Signed in or up, Clerk goes to `returnPath` (#892). Its "force" props win over a `redirect_url` in the query, but a
+ * `sign_in_force_redirect_url` or `sign_up_force_redirect_url` in the query wins over them (@clerk/shared 4.48.3's
+ * `RedirectUrls`). So `returnPathOf` drops Clerk's redirect keys, and the ClerkProvider's `allowedRedirectOrigins`
+ * (main.tsx) keeps any Clerk reads from an address on Warden's own origin. At `/` it's given no props, as before: an
+ * invitation's link always comes to `/`.
  */
 export function EmailSignInPage({
   sessionEnded,

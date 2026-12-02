@@ -23,7 +23,12 @@ import { nothingToDo, type PagePanel, type PanelContext } from "./panel.ts";
 import { PeoplePage } from "./People.tsx";
 import { signedInPersonName } from "./person-name.ts";
 import { ProductsPage } from "./Products.tsx";
-import { forgetReturnPath, keptReturnPath, returnPathOf } from "./return-path.ts";
+import {
+  forgetReturnPath,
+  keptReturnPath,
+  returnPathOf,
+  withoutTrailingSlash,
+} from "./return-path.ts";
 import { ROLE_WORDS } from "./roles.ts";
 import { GitHubSetupPage, SetupPage, WriteAppSetupPage } from "./Setup.tsx";
 import {
@@ -173,11 +178,11 @@ const PAGES: (Page & { alsoAt?: Record<string, ComponentType<PageProps>> })[] = 
 ];
 
 /** The address bar's path without a trailing slash; `/` stays `/`. */
-const currentPath = () => location.pathname.replace(/\/+$/, "") || "/";
+const currentPath = () => withoutTrailingSlash(location.pathname);
 
 /** A return path's own path, without its query or a trailing slash, as `currentPath` reads the address bar's. */
 const pathOf = (returnPath: string) =>
-  new URL(returnPath, location.origin).pathname.replace(/\/+$/, "") || "/";
+  withoutTrailingSlash(new URL(returnPath, location.origin).pathname);
 
 /** The page at `path`, under its header entry's path and label. */
 function pageAt(path: string): Page | undefined {
@@ -245,11 +250,9 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
   }
   // At `/`, a first visit or the person's Role picks the page, once /api/me has answered; until then no page shows.
   // `/sso-callback` is the return path the Discord start kept (#892), `/` without one: Clerk may set the session from a
-  // Discord sign-in before its navigation runs. Read as the shell opens; the effect below forgets it.
-  const [ssoReturn] = useState(() =>
-    currentPath() === SSO_CALLBACK_PATH ? keptReturnPath() : null,
-  );
-  const path = currentPath() === SSO_CALLBACK_PATH ? pathOf(ssoReturn ?? "/") : currentPath();
+  // Discord sign-in before its navigation runs. Read as the shell opens, at any path; the effect below forgets it.
+  const [ssoReturn] = useState(keptReturnPath);
+  const path = currentPath() === SSO_CALLBACK_PATH ? pathOf(ssoReturn) : currentPath();
   const landing = !signedIn?.role
     ? null
     : path === "/"
@@ -269,12 +272,13 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
   // as it renders, so the move renders it again.
   const [, setCreations] = useState(0);
   const onCreated = useCallback(() => setCreations((count) => count + 1), []);
-  // Signed in at `/sso-callback`, the address becomes the return path at once, whatever /api/me answers: with no
-  // landing page to replace it (no Team, a 409, a refusal), a reload would otherwise run Clerk's callback again.
+  // The kept return path is forgotten wherever the shell opens: Clerk can come back from Discord straight to it,
+  // never opening `/sso-callback`. Signed in at `/sso-callback`, the address becomes the return path at once, whatever
+  // /api/me answers: with no landing page to replace it (no Team, a 409, a refusal), a reload would otherwise run
+  // Clerk's callback again.
   useEffect(() => {
-    if (currentPath() !== SSO_CALLBACK_PATH) return;
     forgetReturnPath();
-    history.replaceState(null, "", ssoReturn ?? "/");
+    if (currentPath() === SSO_CALLBACK_PATH) history.replaceState(null, "", ssoReturn);
   }, [ssoReturn]);
   // Replaced, not pushed: the shell doesn't follow Back within the app, so a pushed entry would go back to nothing.
   useEffect(() => {

@@ -9,7 +9,6 @@ import {
   RETURN_PATH_KEY,
   returnPathOf,
   safeReturnPath,
-  SSO_CALLBACK_PATH,
 } from "../src/return-path.ts";
 
 afterEach(() => {
@@ -29,6 +28,22 @@ describe("returnPathOf", () => {
   ])("at %s gives %s", (address, path) => {
     const url = new URL(address, location.origin);
     expect(returnPathOf(url.pathname, url.search)).toBe(path);
+  });
+
+  // Clerk's own redirect keys: a search-param force key wins over the email form's `forceRedirectUrl` prop, so one
+  // carried on into the email link or the Discord callback would choose where the sign-in goes.
+  it.each([
+    "redirect_url",
+    "sign_in_force_redirect_url",
+    "sign_up_force_redirect_url",
+    "sign_in_fallback_redirect_url",
+    "sign_up_fallback_redirect_url",
+  ])("drops Clerk's own redirect key %s", (key) => {
+    const url = new URL(
+      `/setup/github?installation_id=1&${key}=${encodeURIComponent("https://evil.example/x")}`,
+      location.origin,
+    );
+    expect(returnPathOf(url.pathname, url.search)).toBe("/setup/github?installation_id=1");
   });
 
   it("gives / for an address whose path names another origin", () => {
@@ -99,9 +114,5 @@ describe("the kept return path", () => {
     expect(() => keepReturnPath("/people")).not.toThrow();
     expect(keptReturnPath()).toBe("/");
     expect(() => forgetReturnPath()).not.toThrow();
-  });
-
-  it("the Discord callback's path is /sso-callback", () => {
-    expect(SSO_CALLBACK_PATH).toBe("/sso-callback");
   });
 });

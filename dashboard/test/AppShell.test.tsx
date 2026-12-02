@@ -193,6 +193,21 @@ describe("the landing page by Role", () => {
     expect(sessionStorage.getItem("warden.returnPath")).toBeNull();
   });
 
+  // Clerk can come back from Discord straight to the return path, never opening /sso-callback (docs/data.md).
+  it("signed in at /people with /people kept, forgets it and stays on People", async () => {
+    sessionStorage.setItem("warden.returnPath", "/people");
+    window.history.replaceState(null, "", "/people");
+    clerk.auth.orgId = "org_a";
+    serve({ me: () => me("org_a", "member"), members: () => json(200, { members: [] }) });
+    render(<App />);
+
+    expect(
+      await screen.findByText("No one in this Team has opened Warden yet."),
+    ).toBeInTheDocument();
+    expect(location.pathname).toBe("/people");
+    expect(sessionStorage.getItem("warden.returnPath")).toBeNull();
+  });
+
   // With no landing page to replace it by, the callback's address would stay, and a reload would run the callback again.
   it.each([
     ["no Team", null, () => me(null, null), "Or create your own Team"],
