@@ -74,7 +74,17 @@ four_lines() {
 # A repo root holding a copy of release-hashes.ts.
 repo=$scratch/repo
 mkdir -p "$repo/$(dirname "$hashes_ts")"
-reset_repo() { cp "$root/$hashes_ts" "$repo/$hashes_ts"; }
+# reset_repo: the copy is the real file's layout with its "guard-local" list emptied, so the cases don't depend on the
+# releases the committed list holds (#834).
+reset_repo() {
+  awk '
+    /^  "guard-local": \[$/ { print "  \"guard-local\": [],"; skipping = 1; next }
+    skipping && /^  \],$/ { skipping = 0; next }
+    !skipping
+  ' "$root/$hashes_ts" >"$repo/$hashes_ts"
+  grep -qxF '  "guard-local": [],' "$repo/$hashes_ts" ||
+    fail "reset_repo: couldn't empty the \"guard-local\" list of $hashes_ts"$'\n'"$(cat "$repo/$hashes_ts")"
+}
 
 # run_accept [env assignment...] -- [args...]: runs the script from the repo root with the fake gh first on PATH. An
 # assignment overrides the default, PATH=... included. Output in $out, exit code in $code.
