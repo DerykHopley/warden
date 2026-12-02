@@ -15,7 +15,16 @@ export type AcceptedReleaseHashes = Readonly<Record<ReleaseComponent, readonly s
 export const ACCEPTED_RELEASE_HASHES: AcceptedReleaseHashes = {
   // Filled by `guard-local/scripts/accept-release-hashes.sh <tag>` from the release's BINARY_SHA256SUMS: one comment
   // ("<tag> <target>") and hash per binary, sorted by release then target. Keep its shape, so the script can read it.
-  "guard-local": [],
+  "guard-local": [
+    // guard-local-v0.2.0 aarch64-apple-darwin
+    "c895a720a8746f25326784b62ccc1edd4502a843137437ecd5be78c7dc03ee42",
+    // guard-local-v0.2.0 aarch64-unknown-linux-musl
+    "9268f782143923e2f841dc029cbfba94dc563f1bbca67e96206c23eb63adcfbc",
+    // guard-local-v0.2.0 x86_64-apple-darwin
+    "232ab9834f4b5d15b3f08511965c2edf076fe519b7915548fdce65211a6015cf",
+    // guard-local-v0.2.0 x86_64-unknown-linux-musl
+    "905390a463541bb58cd05cd55f1ad10ca75737cd6feb3fb91d39ae629a859924",
+  ],
   // Slice 15 fills this, with SafeAgents' release.
   safeagents: [],
   // Slice 16 fills this, with the plugin's release.

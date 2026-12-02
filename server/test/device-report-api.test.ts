@@ -11,6 +11,7 @@ import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import type { AppEnv } from "../src/app.ts";
 import { createFindings } from "../src/findings/index.ts";
 import { createLaptopProfiles } from "../src/modules/guard/laptop-profiles.ts";
+import { ACCEPTED_RELEASE_HASHES } from "../src/modules/guard/release-hashes.ts";
 import { MOVE_RULES } from "../src/wiring.ts";
 import { createWithTeam, type WithTeam } from "../src/with-team.ts";
 import { poolAs } from "./databases.ts";
@@ -222,10 +223,20 @@ describe("story 10: a hash outside the accepted releases", () => {
     ]);
   });
 
-  it("uses the committed ACCEPTED_RELEASE_HASHES when given no list, where every list is empty yet", async () => {
+  it("uses the committed ACCEPTED_RELEASE_HASHES when given no list: a released Guard Local's hash opens no mismatch, any other hash opens one", async () => {
+    const released = ACCEPTED_RELEASE_HASHES["guard-local"];
+    expect(released.length).toBeGreaterThan(0);
     const { app, clock } = devicesApp(suite);
     const t = await teamWithProfile(suite, [ORG_A]);
     const { device_token } = await linked(suite, app, clock, t);
+    for (const sha256 of released) {
+      clock.at += 60_000;
+      const real = reportOf(ORG_A, { guard_local: { version: "0.2.0", sha256 } });
+      expect((await report(app, device_token, real)).status).toBe(204);
+      expect(await hashFindings(t)).toEqual({});
+    }
+
+    clock.at += 60_000;
     expect((await report(app, device_token, reportOf(ORG_A))).status).toBe(204);
     expect(Object.keys(await hashFindings(t))).toEqual(["guard-local.sha256"]);
   });
