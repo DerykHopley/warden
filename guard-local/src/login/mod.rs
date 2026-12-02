@@ -3,9 +3,11 @@
 //! polls until they do, keeps the Device token in the OS keyring and writes `device.json`, which never holds it.
 
 use std::io::{BufRead, Write};
+use std::path::Path;
 use std::time::{Duration, Instant};
 
-use crate::commands::Failure;
+use crate::claude_settings::{self, NotAdded};
+use crate::commands::{Failure, hook_line};
 use crate::config;
 use crate::device_api::{
     DeviceApiError, DeviceCodePollBody, DeviceCodeStartBody, DeviceCodeStartBodyReplacesDeviceId,
@@ -13,6 +15,7 @@ use crate::device_api::{
 };
 use crate::device_client::{DeviceClient, Reply, RequestError};
 use crate::device_file::{LinkedDevice, kind_name};
+use crate::lock::{InstallLock, LockError};
 use crate::origin::Origin;
 use crate::paths::Paths;
 use crate::token_store::TokenStore;
@@ -77,6 +80,8 @@ pub struct Request<'a> {
     pub as_root: bool,
     /// The terminal to ask the kind on; `None` when stdin isn't one.
     pub terminal: Option<&'a mut dyn BufRead>,
+    /// The running binary, which Claude Code's hook runs as `<binary> hook`.
+    pub binary: &'a Path,
 }
 
 /// `company` or `personal`, or `c` or `p`, in any case.
@@ -212,7 +217,56 @@ pub fn login(
     if let Some(line) = link_line(issued.link, user_name) {
         let _ = writeln!(out, "{line}");
     }
+    for line in wire_hook(paths, body.user_name.is_some(), request.binary) {
+        let _ = writeln!(out, "{line}");
+    }
     Ok(())
+}
+
+/// Adds Claude Code's hook when Warden took the laptop user with the start (a Device whose events it can store under
+/// its person), and otherwise takes out the one an earlier login added; says which, ending with whether Claude Code's
+/// events go through Guard Local. The laptop stays linked either way.
+fn wire_hook(paths: &Paths, with_user: bool, binary: &Path) -> Vec<String> {
+    // Held while it rewrites the file, as an install or uninstall holds it, so an uninstall taking the hook out
+    // can't run at the same time and lose this change, or have this one lose its. A lock it can't take at all
+    // (no `flock` here) doesn't stop it, as it doesn't stop an uninstall.
+    let lock = InstallLock::take(paths);
+    let another_run = matches!(lock, Err(LockError::AnotherRun));
+    const ANOTHER_RUN: &str = "another Guard Local install or uninstall is running";
+    if !with_user {
+        let removed = if another_run {
+            Err(ANOTHER_RUN.to_owned())
+        } else {
+            claude_settings::remove(paths)
+        };
+        let mut lines: Vec<String> = hook_line(paths, removed).into_iter().collect();
+        lines.push(
+            "Claude Code's events aren't sent through Guard Local: Warden doesn't know this laptop's user name. \
+             To send them, set USER and run `guard-local login` again."
+                .to_owned(),
+        );
+        return lines;
+    }
+    let not_added =
+        "Claude Code's events aren't sent through Guard Local: its hook wasn't added, as";
+    let line = if another_run {
+        format!("{not_added} {ANOTHER_RUN}. Once it's finished, run `guard-local login` again.")
+    } else {
+        match claude_settings::add(paths, binary) {
+            Ok(()) => format!(
+                "Claude Code's events now go to Warden through Guard Local (in {}).",
+                paths.claude_settings().display()
+            ),
+            Err(NotAdded::File(why)) => {
+                format!("{not_added} {why}. Fix the file, then run `guard-local login` again.")
+            }
+            Err(NotAdded::Binary(why)) => format!("{not_added} {why}."),
+            Err(NotAdded::Busy(why)) => {
+                format!("{not_added} {why}. Run `guard-local login` again.")
+            }
+        }
+    };
+    vec![line]
 }
 
 /// What the issue did with the laptop user's link (#804), in the person's words; nothing for an answer with no

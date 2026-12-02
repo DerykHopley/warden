@@ -19,7 +19,9 @@ reqwest = { version = "0.13", default-features = false, features = ["rustls", "b
 # The generated Device API types (src/device_api.rs) check a string's pattern with it, as JSON Schema reads one.
 regress = "0.12"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# preserve_order: Claude Code's user settings, which login rewrites to add its hook, keep their keys in the order the
+# person wrote them.
+serde_json = { version = "1", features = ["preserve_order"] }
 # The running binary's SHA-256, sent in each Device report (story 10).
 sha2 = "0.11"
 tokio = { version = "1.54", features = ["rt", "macros", "signal"] }

@@ -124,12 +124,15 @@ fn login(paths: &Paths, team: Option<&str>, kind: Option<&str>) -> Result<(), Fa
     let mut terminal = stdin.is_terminal().then(|| stdin.lock());
     // The laptop user the hook sends; unset (or not UTF-8), the login goes on with no link.
     let user = std::env::var("USER").ok();
+    // What Claude Code's hook runs, found before anything is asked of Warden.
+    let binary = current_exe()?;
     let request = login::Request {
         team,
         kind,
         user_name: user.as_deref(),
         as_root: running_as_root(),
         terminal: terminal.as_mut().map(|lock| lock as &mut dyn BufRead),
+        binary: &binary,
     };
     login::login(
         paths,

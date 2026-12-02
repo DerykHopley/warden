@@ -1,6 +1,7 @@
 //! The lock `service install` and `service uninstall` hold while they run (#684), so two runs can't both change the
 //! service and both say they set it up. A second run refuses rather than waits: one that waited would replace the
-//! first's URL after the first had already said it was running for it.
+//! first's URL after the first had already said it was running for it. `login` holds it too, while it changes Claude
+//! Code's settings, so an uninstall can't take the hook out at the same time (#915).
 //!
 //! It's an exclusive `flock` on the lock file in the state folder. The holder removes the file when it's done, so
 //! a run that opened the file before then may lock a file that's no longer there; `take` sees that and opens the

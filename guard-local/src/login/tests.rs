@@ -108,6 +108,9 @@ struct Ran {
     err: String,
 }
 
+/// Where the running binary is, as `main` reads it.
+const BINARY: &str = "/opt/guard-local/bin/guard-local";
+
 /// A request with these flags, as your own user, with no terminal and no `USER`.
 fn request<'a>(team: Option<&'a str>, kind: Option<&'a str>) -> Request<'a> {
     Request {
@@ -116,6 +119,7 @@ fn request<'a>(team: Option<&'a str>, kind: Option<&'a str>) -> Request<'a> {
         user_name: None,
         as_root: false,
         terminal: None,
+        binary: Path::new(BINARY),
     }
 }
 
@@ -266,11 +270,265 @@ fn login_linking(user_name: Option<&str>, link: Option<DeviceLink>) -> (Ran, Stu
     (ran, stub)
 }
 
-/// What the login printed after its "Linked:" line.
+/// What the login printed after its "Linked:" line about the laptop user's link: everything up to its last line,
+/// which says whether Claude Code's hook was added.
 fn after_linked(out: &str) -> &str {
     let linked = "Linked: this laptop is a Company device in your Team.\n";
     let at = out.find(linked).expect("no Linked: line");
-    &out[at + linked.len()..]
+    let after = &out[at + linked.len()..];
+    let last = after
+        .trim_end_matches('\n')
+        .rfind('\n')
+        .map_or(0, |at| at + 1);
+    &after[..last]
+}
+
+/// The login's last line: whether Claude Code's hook was added.
+fn last_line(out: &str) -> &str {
+    out.lines().last().unwrap_or_default()
+}
+
+/// Guard Local's hook as an earlier login added it, from `binary`.
+fn our_hook(binary: &str) -> serde_json::Value {
+    serde_json::json!({ "type": "command", "command": format!("'{binary}' hook"), "timeout": 5 })
+}
+
+/// Another tool's PostToolUse hook, which a login must keep.
+fn other_tool() -> serde_json::Value {
+    serde_json::json!({ "matcher": "Bash", "hooks": [{ "type": "command", "command": "/usr/bin/audit-bash" }] })
+}
+
+/// A login for `TEAM` as a Company device, with `USER` as `user_name`, whose start gets `steps` before the code
+/// starts; Claude Code's settings hold `settings` before it, when there are some.
+fn login_wiring(
+    first: Vec<Step>,
+    settings: Option<&str>,
+    user_name: Option<&str>,
+) -> (Ran, Sandbox) {
+    let (ran, sandbox, ()) = login_wiring_with(first, settings, user_name, BINARY, |_| ());
+    (ran, sandbox)
+}
+
+/// `login_wiring`, running from `binary`, with `before` run on the root just before the login; returns what `before`
+/// did, so a lock it took is held through the login.
+fn login_wiring_with<T>(
+    first: Vec<Step>,
+    settings: Option<&str>,
+    user_name: Option<&str>,
+    binary: &str,
+    before: impl FnOnce(&Paths) -> T,
+) -> (Ran, Sandbox, T) {
+    let mut steps = first;
+    steps.push(answer(201, started(600, 5)));
+    steps.push(answer(
+        201,
+        issued_linking(DEVICE_ID, TOKEN, Some(DeviceLink::Verified)),
+    ));
+    let stub = Stub::start(steps);
+    let sandbox = installed(&stub.url);
+    if let Some(settings) = settings {
+        std::fs::create_dir_all(sandbox.paths.claude_dir()).unwrap();
+        std::fs::write(sandbox.paths.claude_settings(), settings).unwrap();
+    }
+    let held = before(&sandbox.paths);
+    let (keyring, clock) = (FakeKeyring::new(), TestClock::default());
+    let ran = login_with(
+        &sandbox,
+        Request {
+            user_name,
+            binary: Path::new(binary),
+            ..request(Some(TEAM), Some("company"))
+        },
+        &keyring,
+        &clock,
+    );
+    assert_eq!(ran.result, Ok(()), "{}{}", ran.out, ran.err);
+    assert!(sandbox.paths.device_file().exists(), "not linked");
+    (ran, sandbox, held)
+}
+
+fn settings_of(sandbox: &Sandbox) -> serde_json::Value {
+    serde_json::from_str(&std::fs::read_to_string(sandbox.paths.claude_settings()).unwrap())
+        .unwrap()
+}
+
+#[test]
+fn linking_with_a_laptop_user_adds_guard_locals_hook_keeping_the_rest_of_the_settings() {
+    let before = serde_json::json!({
+        "permissions": { "allow": ["Bash(ls:*)"] },
+        "hooks": { "PostToolUse": [other_tool()] }
+    });
+    let (ran, sandbox) = login_wiring(Vec::new(), Some(&before.to_string()), Some("ada"));
+
+    let settings = settings_of(&sandbox);
+    assert_eq!(settings["permissions"], before["permissions"]);
+    for (event, matcher) in crate::claude_settings::EVENTS {
+        let groups = settings["hooks"][event].as_array().unwrap();
+        let ours = groups.last().unwrap();
+        assert_eq!(
+            ours["hooks"],
+            serde_json::json!([our_hook(BINARY)]),
+            "{event}"
+        );
+        assert_eq!(
+            ours.get("matcher").and_then(|m| m.as_str()),
+            matcher,
+            "{event}"
+        );
+    }
+    assert_eq!(settings["hooks"]["PostToolUse"][0], other_tool());
+    assert_eq!(
+        last_line(&ran.out),
+        format!(
+            "Claude Code's events now go to Warden through Guard Local (in {}).",
+            sandbox.paths.claude_settings().display()
+        )
+    );
+    assert_eq!(
+        after_linked(&ran.out),
+        "Your sessions from laptop user ada are linked to you.\n"
+    );
+}
+
+#[test]
+fn a_settings_file_that_is_not_a_json_object_is_left_as_it_is_and_the_laptop_still_links() {
+    for text in ["{ \"model\": ", "[\"hooks\"]"] {
+        let (ran, sandbox) = login_wiring(Vec::new(), Some(text), Some("ada"));
+
+        assert_eq!(
+            std::fs::read_to_string(sandbox.paths.claude_settings()).unwrap(),
+            text
+        );
+        assert!(
+            ran.out
+                .contains("Linked: this laptop is a Company device in your Team."),
+            "{}",
+            ran.out
+        );
+        let line = last_line(&ran.out);
+        assert!(
+            line.contains(&sandbox.paths.claude_settings().display().to_string()),
+            "{text}: {line}"
+        );
+        assert!(line.contains("hook wasn't added"), "{text}: {line}");
+        assert!(
+            line.contains("then run `guard-local login` again"),
+            "{text}: {line}"
+        );
+    }
+}
+
+#[test]
+fn with_no_laptop_user_no_hook_is_added_and_an_earlier_logins_is_taken_out() {
+    // An earlier login's hook, from another path, beside another tool's.
+    let before = serde_json::json!({
+        "hooks": {
+            "SessionStart": [{ "hooks": [our_hook("/old/place/guard-local")] }],
+            "PostToolUse": [other_tool(), { "matcher": "*", "hooks": [our_hook("/old/place/guard-local")] }]
+        }
+    })
+    .to_string();
+    // USER unset or empty, and USER set but refused by a Warden from before #804, so the start went without it.
+    for (case, first, user_name) in [
+        ("USER unset", Vec::new(), None),
+        ("USER empty", Vec::new(), Some("")),
+        (
+            "refused",
+            vec![answer(400, unknown_user_name())],
+            Some("ada"),
+        ),
+    ] {
+        let (ran, sandbox) = login_wiring(first, Some(&before), user_name);
+
+        assert_eq!(
+            settings_of(&sandbox),
+            serde_json::json!({ "hooks": { "PostToolUse": [other_tool()] } }),
+            "{case}"
+        );
+        let line = last_line(&ran.out);
+        assert!(
+            line.starts_with("Claude Code's events aren't sent through Guard Local"),
+            "{case}: {line}"
+        );
+        assert!(
+            line.contains("doesn't know this laptop's user name"),
+            "{case}: {line}"
+        );
+        assert!(
+            line.contains("set USER and run `guard-local login` again"),
+            "{case}: {line}"
+        );
+    }
+}
+
+#[test]
+fn with_no_laptop_user_it_says_what_taking_out_an_earlier_logins_hook_did() {
+    let earlier =
+        serde_json::json!({ "hooks": { "SessionEnd": [{ "hooks": [our_hook(BINARY)] }] } })
+            .to_string();
+    for (settings, said) in [
+        (
+            earlier.as_str(),
+            "Removed Guard Local's hook from Claude Code's settings (",
+        ),
+        (
+            "{ \"hooks\": ",
+            "Left Claude Code's settings as they are, so a hook of Guard Local's may still be there: ",
+        ),
+    ] {
+        let (ran, _sandbox) = login_wiring(Vec::new(), Some(settings), None);
+
+        let lines: Vec<&str> = ran.out.lines().collect();
+        let [.., removal, why] = lines[..] else {
+            panic!("{}", ran.out)
+        };
+        assert!(removal.starts_with(said), "{settings}: {}", ran.out);
+        assert!(
+            why.starts_with("Claude Code's events aren't sent through Guard Local"),
+            "{settings}: {}",
+            ran.out
+        );
+    }
+}
+
+#[test]
+fn a_binary_not_named_guard_local_adds_no_hook_says_why_and_still_links() {
+    let before = r#"{"model":"opus"}"#;
+    let binary = "/opt/guard-local/bin/guard-local-0.2.0";
+    let (ran, sandbox, ()) =
+        login_wiring_with(Vec::new(), Some(before), Some("ada"), binary, |_| ());
+
+    assert_eq!(
+        std::fs::read_to_string(sandbox.paths.claude_settings()).unwrap(),
+        before
+    );
+    let line = last_line(&ran.out);
+    assert!(line.contains("hook wasn't added"), "{line}");
+    assert!(line.contains(binary), "{line}");
+    assert!(!line.contains("Fix the file"), "{line}");
+}
+
+#[test]
+fn a_login_while_an_install_or_uninstall_runs_leaves_claude_codes_settings_alone() {
+    // An uninstall taking the hook out while this login adds it: one of them would lose the other's change.
+    let before = r#"{"model":"opus"}"#;
+    let (ran, sandbox, held) =
+        login_wiring_with(Vec::new(), Some(before), Some("ada"), BINARY, |paths| {
+            crate::lock::InstallLock::take(paths).unwrap()
+        });
+
+    assert_eq!(
+        std::fs::read_to_string(sandbox.paths.claude_settings()).unwrap(),
+        before
+    );
+    let line = last_line(&ran.out);
+    assert!(line.contains("hook wasn't added"), "{line}");
+    assert!(
+        line.contains("another Guard Local install or uninstall is running"),
+        "{line}"
+    );
+    assert!(line.contains("run `guard-local login` again"), "{line}");
+    drop(held);
 }
 
 #[test]

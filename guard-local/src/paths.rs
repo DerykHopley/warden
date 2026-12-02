@@ -86,7 +86,8 @@ impl Paths {
         self.root.join(".local/state/guard-local")
     }
 
-    /// The lock `service install` and `service uninstall` hold while they run, so two can't run at once.
+    /// The lock `service install` and `service uninstall` hold while they run, so two can't run at once, and `login`
+    /// while it changes Claude Code's settings.
     pub fn lock_file(&self) -> PathBuf {
         self.state_dir().join("install.lock")
     }
@@ -120,6 +121,11 @@ impl Paths {
     /// Claude Code's folder: with `claude_json`, how Guard Local tells Claude Code is installed.
     pub fn claude_dir(&self) -> PathBuf {
         self.root.join(".claude")
+    }
+
+    /// Claude Code's user settings, where `login` adds Guard Local's hook and `uninstall` takes it out.
+    pub fn claude_settings(&self) -> PathBuf {
+        self.claude_dir().join("settings.json")
     }
 
     pub fn systemd_unit(&self) -> PathBuf {
@@ -215,5 +221,9 @@ mod tests {
         );
         assert_eq!(paths.claude_json(), Path::new("/r/.claude.json"));
         assert_eq!(paths.claude_dir(), Path::new("/r/.claude"));
+        assert_eq!(
+            paths.claude_settings(),
+            Path::new("/r/.claude/settings.json")
+        );
     }
 }

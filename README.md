@@ -744,6 +744,7 @@ What goes where, under your home folder (or under `GUARD_LOCAL_ROOT` when it's s
 | The state, and on macOS the service's log | `~/.local/state/guard-local/` |
 | Once linked, this Device's id, kind and Team id (never its token) | `~/.local/state/guard-local/device.json` |
 | Once linked, the Device token | the OS keyring, under service `guard-local` (never a file) |
+| Once linked, Guard Local's hooks (the rest of the file is Claude Code's and yours) | `~/.claude/settings.json` |
 | The user service on Linux (`journalctl --user -u guard-local` shows its log) | `~/.config/systemd/user/guard-local.service` |
 | The user service on macOS | `~/Library/LaunchAgents/dev.warden.guard-local.plist` |
 
@@ -770,6 +771,17 @@ the laptop again, with a new token: in the same Team, the new login replaces the
 deletes with its token once you approve the new one (when it's yours; another person's Device on a shared laptop
 stays theirs). If your Laptop profile is taken away before the laptop is linked, it stops with Warden's words.
 
+Once linked, login adds Guard Local's hooks to Claude Code's user settings, `~/.claude/settings.json`, and says
+`Claude Code's events now go to Warden through Guard Local (in …)`. Claude Code then runs `guard-local hook` for
+each SessionStart, PostToolUse, PostToolUseFailure, UserPromptSubmit and SessionEnd event, which sends it to Warden
+on the Device token. Only a session signed in to one of your Laptop profile's allowed orgs is sent: a signed-out
+session, or one in another org, sends nothing. The rest of the file (your permissions, another tool's hooks) is kept
+as it was, and logging in again replaces Guard Local's entries rather than adding more. A settings file that isn't
+a JSON object is left as it is: login still links the laptop, and prints a line naming the file; fix it, then run
+`guard-local login` again. With `USER` unset or empty, login doesn't add the hooks (Warden then doesn't know this
+laptop's user name, so the HTTP hook couldn't stand aside and each event would be stored twice), takes out any an earlier login added, and says why: set
+`USER` and log in again. Uninstalling takes the hooks out and keeps the rest of the file.
+
 `guard-local status` shows the version, the Warden URL, whether the service is running, and whether this laptop is
 linked. On a linked laptop it reads the Device token from the keyring and asks Warden which kind it holds for this
 laptop's Device, so a kind an Admin changed on People shows here. The keyring and Warden together get at most 5
@@ -786,7 +798,7 @@ seconds, so a locked keyring or a Keychain prompt with no one there (an install 
   neither the keyring nor Warden is asked.
 
 The token is never printed, and the exit code is the service's: 0 when it's running, 1 when it isn't. To remove Guard
-Local (its service, config, state, keyring entry and binary):
+Local (its service, config, state, keyring entry, Claude Code hooks and binary):
 
 ```sh
 curl -fsSL https://<your Warden>/api/guard-local/install.sh | sh -s -- --uninstall

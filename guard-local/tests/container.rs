@@ -17,9 +17,11 @@ use guard_local::device_api::{
     DeviceBody, DeviceCodeStarted, DeviceKind, DeviceProfileBody, DeviceReportBody,
     DeviceTokenIssued,
 };
+use guard_local::hook::EVENTS_PATH;
 use guard_local::lock::{ANOTHER_RUN, TEST_HOLD_VAR};
 use guard_local::login::{APPROVE_PATH, POLL_PATH, START_PATH};
 use guard_local::paths::{Paths, ROOT_VAR, SYSTEMD_UNIT as UNIT};
+use guard_local::report::ORG_VAR;
 use guard_local::reporter::{
     DEVICE_PATH, HEARTBEAT_PATH, NOT_LINKED, PROFILE_PATH, REPORTS_PATH, TEST_INTERVALS_VAR,
 };
@@ -147,6 +149,7 @@ fn reset() {
     let unset = systemctl(&["unset-environment", TEST_INTERVALS_VAR]);
     assert!(unset.status.success(), "{}", text(&unset.stderr));
     let _ = std::fs::remove_file(paths().claude_json());
+    let _ = std::fs::remove_dir_all(paths().claude_dir());
 }
 
 /// Every path under `dir`, with what it is: a folder, a file's contents, or a link's target.
@@ -1162,7 +1165,7 @@ const DEVICE_ID: &str = "5d4c3b2a-1f0e-4d9c-8b7a-695847362514";
 
 /// A Warden that answers a device-code login (the start, then 202 to the first poll and the token to the next) and
 /// the service's Device routes: `GET /device` with the kind it's set to, `GET /device/profile` allowing org A, and
-/// 204 to reports and heartbeats. Its answers are the generated `device_api` types, so a change to the contract fails
+/// 204 to reports, heartbeats and the hook's Agent events. Its answers are the generated `device_api` types, so a change to the contract fails
 /// to compile them. It records every request, and leaves the one to a held path unanswered.
 struct StubDeviceWarden {
     url: String,
@@ -1250,7 +1253,7 @@ impl StubDeviceWarden {
                     }
                     DEVICE_PATH => ("200 OK", device()),
                     PROFILE_PATH => ("200 OK", profile.clone()),
-                    REPORTS_PATH | HEARTBEAT_PATH => ("204 No Content", Vec::new()),
+                    REPORTS_PATH | HEARTBEAT_PATH | EVENTS_PATH => ("204 No Content", Vec::new()),
                     _ => ("404 Not Found", b"{\"error\":\"not found\"}".to_vec()),
                 };
                 reply(stream, status, &body);
@@ -1430,6 +1433,123 @@ fn status_shows_the_kind_warden_holds_and_a_second_login_names_the_device_it_rep
     );
 
     succeeds(&["service", "uninstall"]);
+}
+
+// Story 12 on the laptop (#915): the login adds Claude Code's hook to its user settings, the hook sends an org
+// session's events to Warden on the Device token, and uninstall takes the hook out.
+
+fn claude_settings() -> serde_json::Value {
+    let text = std::fs::read_to_string(paths().claude_settings()).unwrap();
+    serde_json::from_str(&text).unwrap()
+}
+
+/// The commands Claude Code's settings run for `event`.
+fn hook_commands(event: &str) -> Vec<String> {
+    claude_settings()["hooks"][event]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|group| group["hooks"].as_array().cloned().unwrap_or_default())
+        .filter_map(|hook| hook["command"].as_str().map(str::to_owned))
+        .collect()
+}
+
+/// Runs `command` as Claude Code runs a command hook (`sh -c`, the event on stdin), in a session signed in to `org`.
+fn run_hook(command: &str, org: &str, event: &serde_json::Value) -> Output {
+    let mut child = Command::new("sh")
+        .args(["-c", command])
+        .env(ROOT_VAR, ROOT)
+        .env(ORG_VAR, org)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("sh runs");
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(event.to_string().as_bytes())
+        .unwrap();
+    child.wait_with_output().unwrap()
+}
+
+fn events_sent(stub: &StubDeviceWarden) -> Vec<Request> {
+    stub.sent()
+        .into_iter()
+        .filter(|request| request.path == EVENTS_PATH)
+        .collect()
+}
+
+#[test]
+#[ignore = "container-only: guard-local/scripts/container-test.sh"]
+fn login_adds_claude_codes_hook_which_sends_an_org_sessions_events_and_uninstall_takes_it_out() {
+    reset();
+    let stub = StubDeviceWarden::start();
+    install(&stub.url);
+
+    let out = Command::new(binary())
+        .args(["login", "--team", "org_test", "--kind", "company"])
+        .env(ROOT_VAR, ROOT)
+        .env("USER", "tester")
+        .output()
+        .expect("guard-local runs");
+    let said = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{said}{}", text(&out.stderr));
+    assert!(
+        said.contains("Claude Code's events now go to Warden through Guard Local"),
+        "{said}"
+    );
+    let command = format!("'{}' hook", binary().display());
+    for event in [
+        "SessionStart",
+        "PostToolUse",
+        "PostToolUseFailure",
+        "UserPromptSubmit",
+        "SessionEnd",
+    ] {
+        assert_eq!(hook_commands(event), [command.as_str()], "{event}");
+    }
+
+    // The SessionStart command, as Claude Code runs it, in a session signed in to the Laptop profile's allowed org.
+    let event = serde_json::json!({
+        "session_id": "s-915",
+        "transcript_path": "/home/tester/.claude/projects/p/s-915.jsonl",
+        "cwd": "/home/tester/project",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+    });
+    let ran = run_hook(&hook_commands("SessionStart")[0], ORG_A, &event);
+    assert_eq!(ran.status.code(), Some(0), "{}", text(&ran.stderr));
+    let sent = events_sent(&stub);
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(sent[0].method, "POST");
+    assert_eq!(
+        sent[0].authorization.as_deref(),
+        Some(format!("Bearer {DEVICE_TOKEN}").as_str())
+    );
+    assert_eq!(sent[0].body, event);
+
+    // A session signed in to an org outside the list sends nothing.
+    let ran = run_hook(&hook_commands("SessionStart")[0], ORG_B, &event);
+    assert_eq!(ran.status.code(), Some(0), "{}", text(&ran.stderr));
+    assert_eq!(
+        events_sent(&stub).len(),
+        1,
+        "an event outside the allowed orgs was sent"
+    );
+
+    let said = succeeds(&["service", "uninstall"]);
+    assert!(said.contains("Removed Guard Local's hook"), "{said}");
+    assert!(
+        paths().claude_settings().exists(),
+        "uninstall deleted Claude Code's settings"
+    );
+    assert!(
+        !claude_settings().to_string().contains("guard-local"),
+        "{}",
+        claude_settings()
+    );
 }
 
 // Stories 9 to 11 on the laptop (#827): the service reports its agents, its Claude login's org and its binary's
