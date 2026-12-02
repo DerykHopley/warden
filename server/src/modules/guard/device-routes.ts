@@ -1,26 +1,31 @@
 // Device-code login's routes (Guard Local spec #562, story 6; #790), mounted by the app through `moduleRoutes` (ADR
 // 0005). On the Device API (ADR 0010): the start (`POST /api/v1/device-codes`) and the poll (`POST
 // /api/v1/device-codes/token`) take no token; `GET /api/v1/device` is the first route behind the Device token check,
-// which `createRequireDevice` makes and later routes reuse. On the dashboard API: a signed-in person, at any Role,
+// which `createRequireDevice` makes and later routes reuse, as `POST /api/v1/device/reports` does (#823): a Device's
+// report, reconciled as one Guard Scan of it. On the dashboard API: a signed-in person, at any Role,
 // approves a user code for their own Team (`POST /api/me/device-codes/approve`). Every refusal is a `DeviceApiError`.
 // The app's request line is the only line these write, and it holds no body, so no code or token is logged.
 import {
   DEVICE_CODE_BODY_LIMIT_BYTES,
+  DEVICE_REPORT_BODY_LIMIT_BYTES,
   type DeviceApiError,
   type DeviceBody,
   DeviceCodeApproveBody,
   DeviceCodePollBody,
   DeviceCodeStartBody,
   type DeviceCodeStarted,
+  DeviceReportBody,
   type DeviceTokenIssued,
   type NoTeamBody,
 } from "@warden/contracts";
 import type { Context } from "hono";
 import type { AppEnv, MountRoutes } from "../../app.ts";
 import { boundedBody, TOO_LARGE } from "../../bounded-body.ts";
+import type { Findings } from "../../findings/index.ts";
 import { refusedBody } from "../../refused-body.ts";
 import { createSignInLimit, requestAddress } from "../../sign-in-limit.ts";
 import { createDeviceLimits, DEVICE_TOKEN_REFUSALS_PER_MINUTE } from "./device-limits.ts";
+import { deviceReportScan } from "./device-report.ts";
 import {
   DEVICE_CODE_SECONDS,
   type Device,
@@ -40,11 +45,14 @@ function held(c: Context<AppEnv>, retryAfter: number, error: string, code = "rat
 }
 
 /**
- * The request's body as JSON, read within `DEVICE_CODE_BODY_LIMIT_BYTES`; undefined when it isn't JSON, which a schema
- * refuses like a missing field; `TOO_LARGE` past the limit.
+ * The request's body as JSON, read within `limit` bytes (device-code login's, unless given); undefined when it isn't
+ * JSON, which a schema refuses like a missing field; `TOO_LARGE` past the limit.
  */
-async function jsonBody(c: Context<AppEnv>): Promise<unknown> {
-  const text = await boundedBody(c, DEVICE_CODE_BODY_LIMIT_BYTES);
+async function jsonBody(
+  c: Context<AppEnv>,
+  limit = DEVICE_CODE_BODY_LIMIT_BYTES,
+): Promise<unknown> {
+  const text = await boundedBody(c, limit);
   if (text === TOO_LARGE) return TOO_LARGE;
   try {
     return JSON.parse(text) as unknown;
@@ -53,8 +61,8 @@ async function jsonBody(c: Context<AppEnv>): Promise<unknown> {
   }
 }
 
-const tooLarge = (c: Context<AppEnv>) =>
-  refuse(c, 413, `The body is over ${DEVICE_CODE_BODY_LIMIT_BYTES / 1024} KiB`);
+const tooLarge = (c: Context<AppEnv>, limit = DEVICE_CODE_BODY_LIMIT_BYTES) =>
+  refuse(c, 413, `The body is over ${limit / 1024} KiB`);
 
 /** The Device a request's bearer token belongs to, or the answer that refuses it. */
 export type RequireDevice = (c: Context<AppEnv>) => Promise<Device | Response>;
@@ -103,12 +111,15 @@ async function uncountingOnThrow<T>(call: () => Promise<T>, uncount: () => void)
 
 export function deviceRoutes({
   devices,
+  findings,
   behindCloudRun,
   now = Date.now,
 }: {
   devices: Devices;
+  /** Where a report's Scan is reconciled. */
+  findings: Pick<Findings, "scan">;
   behindCloudRun: boolean;
-  /** The limits' clock, in milliseconds: a test moves it. */
+  /** The routes' clock, in milliseconds: the limits' and a report's time of receipt. A test moves it. */
   now?: () => number;
 }): MountRoutes {
   const limits = createDeviceLimits({ now });
@@ -181,6 +192,47 @@ export function deviceRoutes({
       const device = await requireDevice(c);
       if (device instanceof Response) return device;
       return c.json({ device_id: device.id, kind: device.kind } satisfies DeviceBody);
+    });
+
+    // The Team, the Device and its person are always the token's, never the body's. A report counts against the limits
+    // once its token is good, whatever its body; only a store call that throws takes the count back.
+    app.post("/api/v1/device/reports", async (c) => {
+      const device = await requireDevice(c);
+      if (device instanceof Response) return device;
+      const wait = limits.report(device);
+      if (wait !== undefined) return held(c, wait, "Too many reports from this Device or its Team");
+      const receivedAt = new Date(now()).toISOString();
+      const body = await jsonBody(c, DEVICE_REPORT_BODY_LIMIT_BYTES);
+      if (body === TOO_LARGE) return tooLarge(c, DEVICE_REPORT_BODY_LIMIT_BYTES);
+      const parsed = DeviceReportBody.safeParse(body);
+      if (!parsed.success) return refuse(c, 400, refusedBody(parsed.error));
+      const takeBack = () => limits.takeBackReport(device);
+      const allowedOrgs = await uncountingOnThrow(
+        () => devices.allowedOrgs(device.team, device.userId),
+        takeBack,
+      );
+      if (allowedOrgs === undefined) {
+        return refuse(
+          c,
+          403,
+          "This Device's person has no Laptop profile in the Team. Ask your Admin to give you one on People.",
+          "no_laptop_profile",
+        );
+      }
+      const { coverage, observations } = deviceReportScan(
+        device,
+        parsed.data,
+        allowedOrgs,
+        receivedAt,
+      );
+      await uncountingOnThrow(
+        () =>
+          findings.scan(coverage, async (scan) => {
+            for (const observation of observations) scan.saw(observation);
+          }),
+        takeBack,
+      );
+      return c.body(null, 204);
     });
 
     // The Team and the approver are always the session's, never the body's.

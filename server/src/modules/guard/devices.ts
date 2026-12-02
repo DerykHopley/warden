@@ -9,7 +9,7 @@ import type { DeviceKind } from "@warden/contracts";
 import type { Generated, Transaction } from "kysely";
 import type { Database } from "../../schema.ts";
 import type { WithTeam } from "../../with-team.ts";
-import { holdsProfile, inTeam } from "./laptop-profiles.ts";
+import { allowedOrgsOf, holdsProfile, inTeam } from "./laptop-profiles.ts";
 import { hashOfSecret, newTeamSecret, teamOfSecret } from "./team-secret.ts";
 
 /** Guard's Devices tables, added to `withTeam`'s transaction with `$extendTables`, so `schema.ts` stays as it is. */
@@ -105,6 +105,11 @@ export interface Devices {
   poll(deviceCode: string): Promise<Polled>;
   /** The Device a Device token belongs to, or undefined; never throws for a malformed token. */
   deviceFor(token: string): Promise<Device | undefined>;
+  /**
+   * The allowed orgs (lower case) of the Laptop profile a Device's person holds in `team`, which its reports are
+   * checked against (#823); undefined when they hold none.
+   */
+  allowedOrgs(team: string, userId: string): Promise<string[] | undefined>;
 }
 
 const requests = (tx: Transaction<Database>) =>
@@ -266,5 +271,7 @@ export function createDevices({
         ? undefined
         : { team, id: row.id, userId: row.user_id, kind: row.kind };
     },
+
+    allowedOrgs: (team, userId) => withTeam(team, (tx) => allowedOrgsOf(tx, userId)),
   };
 }

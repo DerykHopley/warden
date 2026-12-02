@@ -20,7 +20,16 @@ export const APPROVAL_REFUSALS_PER_10_MINUTES = 10;
 /** Refused Device tokens one address may send in a minute; the next is held back before any read (as threat H1). */
 export const DEVICE_TOKEN_REFUSALS_PER_MINUTE = 20;
 
+/** Reports one Device may send in an hour (#823). Guard Local reports far less often; this holds a flood back. */
+export const REPORTS_PER_HOUR_PER_DEVICE = 12;
+
+/** Reports one Team's Devices may send in an hour between them. */
+export const REPORTS_PER_HOUR_PER_TEAM = 600;
+
 const MINUTE_MS = 60_000;
+
+/** A Device, as the report limits count it. */
+type ReportingDevice = { team: string; id: string };
 
 export type DeviceLimits = {
   startFrom(address: string): number | undefined;
@@ -35,6 +44,13 @@ export type DeviceLimits = {
   countRefusal(userId: string): number | undefined;
   /** Takes back the refusal counted for an approval that wasn't refused, or that threw. */
   uncountRefusal(userId: string): void;
+  /**
+   * Counts a report against its Device, then its Team. One the Team's limit holds back isn't counted against its
+   * Device, so a busy Team doesn't use up a quiet Device's reports.
+   */
+  report(device: ReportingDevice): number | undefined;
+  /** Takes back both counts of a report whose store call threw. */
+  takeBackReport(device: ReportingDevice): void;
 };
 
 export function createDeviceLimits({ now = Date.now }: { now?: () => number } = {}): DeviceLimits {
@@ -50,7 +66,28 @@ export function createDeviceLimits({ now = Date.now }: { now?: () => number } = 
     windowMs: 10 * MINUTE_MS,
     now,
   });
+  const reportsFrom = createAttemptLimit({
+    max: REPORTS_PER_HOUR_PER_DEVICE,
+    windowMs: 60 * MINUTE_MS,
+    now,
+  });
+  const reportsFor = createAttemptLimit({
+    max: REPORTS_PER_HOUR_PER_TEAM,
+    windowMs: 60 * MINUTE_MS,
+    now,
+  });
   return {
+    report(device) {
+      const fromDevice = reportsFrom.attempt(device.id);
+      if (fromDevice !== undefined) return fromDevice;
+      const forTeam = reportsFor.attempt(device.team);
+      if (forTeam !== undefined) reportsFrom.takeBack(device.id);
+      return forTeam;
+    },
+    takeBackReport(device) {
+      reportsFrom.takeBack(device.id);
+      reportsFor.takeBack(device.team);
+    },
     startFrom: (address) => startsFrom.attempt(limitKey(address)),
     startFor: (team) => startsFor.attempt(team),
     takeBackStart: (team) => startsFor.takeBack(team),

@@ -231,9 +231,11 @@ const appDeps: AppDeps = {
       templatePath: GUARD_LOCAL_INSTALL_TEMPLATE,
     }),
     // Device-code login: the Device API's start and poll (no token) and GET /api/v1/device (the Device token), and a
-    // signed-in person's approval of a code. Its limits count in this instance's memory.
+    // signed-in person's approval of a code; and a Device's report (the Device token), reconciled as a Guard Scan of
+    // it. Their limits count in this instance's memory.
     deviceRoutes({
       devices: createDevices({ withTeam }),
+      findings,
       behindCloudRun: config.behindCloudRun,
     }),
     // An Admin's Laptop profiles, and who has which. Without WARDEN_PROFILE_SECRETS_KEY, creates and edits answer 503;

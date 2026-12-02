@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { DeviceApiError, deviceApiV1Routes, DeviceCodeStartBody } from "../src/index.ts";
+import {
+  DeviceApiError,
+  deviceApiV1Routes,
+  DeviceCodeStartBody,
+  DeviceReportBody,
+} from "../src/index.ts";
 
 describe("DeviceApiError", () => {
   it.each([
@@ -24,14 +29,102 @@ describe("DeviceApiError", () => {
 });
 
 describe("deviceApiV1Routes", () => {
-  it("lists device-code login's start and poll, with no token, and the token check's first route", () => {
+  it("lists device-code login's start and poll, with no token, then the routes behind the token", () => {
     expect(
       deviceApiV1Routes.map(({ method, path, noToken }) => ({ method, path, noToken })),
     ).toEqual([
       { method: "post", path: "/device-codes", noToken: true },
       { method: "post", path: "/device-codes/token", noToken: true },
       { method: "get", path: "/device", noToken: undefined },
+      { method: "post", path: "/device/reports", noToken: undefined },
     ]);
+  });
+
+  it("gives the report route its body and every answer it makes", () => {
+    const route = deviceApiV1Routes.find((r) => r.path === "/device/reports");
+    expect(route?.body).toBe(DeviceReportBody);
+    expect(route?.answers.map((answer) => answer.status)).toEqual([204, 400, 401, 403, 413, 429]);
+  });
+});
+
+const SHA = "a".repeat(64);
+const ORG = "0b5c3e1a-7d2f-4c8e-9a6b-1f2e3d4c5b6a";
+
+/** A valid report; `fields` replace any. */
+const report = (fields: Record<string, unknown> = {}) => ({
+  agents: [{ agent: "claude-code", login_org: ORG }],
+  guard_local: { version: "0.1.1", sha256: SHA },
+  safeagents: { sha256: SHA },
+  plugin: { sha256: SHA },
+  ...fields,
+});
+
+/** `body` without its field `key`. */
+const without = (body: Record<string, unknown>, key: string) =>
+  Object.fromEntries(Object.entries(body).filter(([field]) => field !== key));
+
+describe("DeviceReportBody", () => {
+  it.each([
+    ["a full report", report()],
+    ["a signed-out agent", report({ agents: [{ agent: "claude-code", login_org: null }] })],
+    ["no agents", report({ agents: [] })],
+    [
+      "an org in upper case",
+      report({ agents: [{ agent: "claude-code", login_org: ORG.toUpperCase() }] }),
+    ],
+    ["neither SafeAgents nor the plugin installed", report({ safeagents: null, plugin: null })],
+    [
+      "a version with several digits per part",
+      report({ guard_local: { version: "10.0.123", sha256: SHA } }),
+    ],
+  ])("accepts %s", (_name, body) => {
+    expect(DeviceReportBody.parse(body)).toEqual(body);
+  });
+
+  it.each([
+    ["a missing guard_local", without(report(), "guard_local")],
+    ["a missing safeagents (null is not installed)", without(report(), "safeagents")],
+    ["a field it doesn't read", report({ team: "org_x" })],
+    ["a device_id, which comes from the token", report({ device_id: "x" })],
+    [
+      "an agent's field it doesn't read",
+      report({ agents: [{ agent: "claude-code", login_org: null, name: "x" }] }),
+    ],
+    [
+      "an agent Guard Local doesn't watch",
+      report({ agents: [{ agent: "cursor", login_org: null }] }),
+    ],
+    [
+      "a login_org that isn't a UUID",
+      report({ agents: [{ agent: "claude-code", login_org: "acme" }] }),
+    ],
+    ["a missing login_org", report({ agents: [{ agent: "claude-code" }] })],
+    [
+      "an agent listed twice",
+      report({
+        agents: [
+          { agent: "claude-code", login_org: null },
+          { agent: "claude-code", login_org: ORG },
+        ],
+      }),
+    ],
+    [
+      "11 agents",
+      report({
+        agents: Array.from({ length: 11 }, () => ({ agent: "claude-code", login_org: null })),
+      }),
+    ],
+    ["a sha256 in upper case", report({ plugin: { sha256: "A".repeat(64) } })],
+    ["a sha256 of 63 digits", report({ safeagents: { sha256: "a".repeat(63) } })],
+    [
+      "a sha256 that isn't hex",
+      report({ guard_local: { version: "0.1.1", sha256: "g".repeat(64) } }),
+    ],
+    ["a version of two parts", report({ guard_local: { version: "0.1", sha256: SHA } })],
+    ["a version with a v", report({ guard_local: { version: "v0.1.1", sha256: SHA } })],
+    ["a version with a suffix", report({ guard_local: { version: "0.1.1-rc1", sha256: SHA } })],
+  ])("refuses %s", (_name, body) => {
+    expect(DeviceReportBody.safeParse(body).success).toBe(false);
   });
 });
 

@@ -15,10 +15,12 @@ import type { CryptoKey } from "jose";
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import type { AppEnv } from "../src/app.ts";
+import { createFindings } from "../src/findings/index.ts";
 import type { ClerkOrganizations } from "../src/members.ts";
 import { deviceRoutes } from "../src/modules/guard/device-routes.ts";
 import { createDevices, type Devices, type DeviceTables } from "../src/modules/guard/devices.ts";
 import { createLaptopProfiles } from "../src/modules/guard/laptop-profiles.ts";
+import { MOVE_RULES } from "../src/wiring.ts";
 import { createWithTeam, type WithTeam } from "../src/with-team.ts";
 import { poolAs } from "./databases.ts";
 import { ADMIN, call, makeLaptopProfile, newTeam, noClerk, testApp, testKey } from "./helpers.ts";
@@ -63,7 +65,12 @@ function devicesApp(wrap: (devices: Devices) => Devices = (devices) => devices) 
     withTeam,
     clerkOrganizations: clerk,
     moduleRoutes: [
-      deviceRoutes({ devices: wrap(createDevices({ withTeam, now })), behindCloudRun: true, now }),
+      deviceRoutes({
+        devices: wrap(createDevices({ withTeam, now })),
+        findings: createFindings({ withTeam, moveRules: MOVE_RULES }),
+        behindCloudRun: true,
+        now,
+      }),
     ],
   });
   return { app, lines, clock, inClerk };

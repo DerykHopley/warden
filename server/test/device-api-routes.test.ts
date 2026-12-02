@@ -4,8 +4,10 @@
 import { DeviceApiError, deviceApiV1Routes } from "@warden/contracts";
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
+import { createFindings } from "../src/findings/index.ts";
 import { deviceRoutes } from "../src/modules/guard/device-routes.ts";
 import { createDevices } from "../src/modules/guard/devices.ts";
+import { MOVE_RULES } from "../src/wiring.ts";
 import { createWithTeam } from "../src/with-team.ts";
 import { poolAs } from "./databases.ts";
 import { testApp, testKey } from "./helpers.ts";
@@ -31,7 +33,11 @@ describe("every route in the Device API document", () => {
         publicPem,
         withTeam,
         moduleRoutes: [
-          deviceRoutes({ devices: createDevices({ withTeam }), behindCloudRun: true }),
+          deviceRoutes({
+            devices: createDevices({ withTeam }),
+            findings: createFindings({ withTeam, moveRules: MOVE_RULES }),
+            behindCloudRun: true,
+          }),
         ],
       });
       // A path parameter gets a stand-in value.
