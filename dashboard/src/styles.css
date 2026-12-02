@@ -755,6 +755,26 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   cursor: pointer;
 }
 
+/* An Admin's Laptop profile select in a People row (Guard Local story 2): under the Role picker in the same cell, so it
+   shows at every width, labelled above in the field label's words. It is the Role picker's look and states, and never
+   wider than 16rem or its cell, so a long profile name never pushes the page sideways. */
+.profile-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-width: 16rem;
+  margin-top: 8px;
+}
+
+/* Only the label is smaller: the select keeps the Role picker's size. */
+.profile-picker .field-label {
+  font-size: 0.875rem;
+}
+
+.profile-picker .role-picker {
+  width: 100%;
+}
+
 /* A row's message after a change it couldn't make: words in a quiet box, under the Role. */
 .row-message {
   margin: 8px 0 0;
@@ -794,6 +814,11 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
 
   .invitation-email {
     flex: 1;
+  }
+
+  /* The Laptop profile select, between Role and Send: a long profile name is cut, not the email field. */
+  .invitation-profile {
+    max-width: 16rem;
   }
 }
 

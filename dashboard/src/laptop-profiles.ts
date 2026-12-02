@@ -1,5 +1,6 @@
 // The Laptop profiles calls (Guard Local spec #562, story 1; #817): an Admin lists the Team's Laptop profiles, adds one
-// and edits one. Every route is Admin-only, so a 403 means the Role changed since /api/me answered. A save's refusals
+// and edits one. Every route is Admin-only, so a 403 means the Role changed since /api/me answered; the read tells one
+// coded `no_team` (the person no longer in the Team) apart, as the members reads do. A save's refusals
 // read as the Judge's model's do (`change-refused.ts`), except a 409: the routes' own coded 409s (a name in use, a full
 // Team) come in the server's words, and only an uncoded one is the Team not opened.
 import {
@@ -7,10 +8,12 @@ import {
   LaptopProfileRefusalBody,
   LaptopProfilesBody,
   NO_SUCH_LAPTOP_PROFILE,
+  type LaptopProfileAssignment,
   type LaptopProfileEditBody,
 } from "@warden/contracts";
 import { callWarden, parsed, sentence, serverError, type GetToken, type Refused } from "./api.ts";
 import { refusalOf, type ChangeRefused } from "./change-refused.ts";
+import { noTeamOrNotAdmin } from "./members.ts";
 import { askInTeam, confirmTeam } from "./products.ts";
 
 /** Setup's anchor for the Laptop profiles section. */
@@ -19,22 +22,25 @@ export const LAPTOP_PROFILES_ANCHOR = "setup-laptop-profiles";
 const LAPTOP_PROFILES_PATH = "/api/team/laptop-profiles";
 
 export type LaptopProfilesResult =
-  | { kind: "profiles"; profiles: LaptopProfile[] }
-  /** 403: only an Admin reads the Laptop profiles. */
+  /** The profiles, oldest first, and who has each: People shows them (#818), Setup lists only the profiles. */
+  | { kind: "profiles"; profiles: LaptopProfile[]; assignments: LaptopProfileAssignment[] }
+  /** 403 without `no_team`: only an Admin reads the Laptop profiles. */
   | { kind: "not-admin" }
+  /** 403 `no_team`: Clerk's membership list no longer holds the person asking. */
+  | { kind: "no-team" }
   | { kind: "team-not-opened" }
   | Refused;
 
-/** `GET /api/team/laptop-profiles`: the Team's Laptop profiles, oldest first. Who has each is People's (slice 8b). */
+/** `GET /api/team/laptop-profiles`: the Team's Laptop profiles, oldest first, and who has each. */
 export async function fetchLaptopProfiles(getToken: GetToken): Promise<LaptopProfilesResult> {
   const res = await callWarden(getToken, LAPTOP_PROFILES_PATH);
   if (!(res instanceof Response)) return res;
-  if (res.status === 403) return { kind: "not-admin" };
+  if (res.status === 403) return noTeamOrNotAdmin(res);
   if (res.status === 409) return { kind: "team-not-opened" };
   const body = await parsed(res, LaptopProfilesBody);
   return body === undefined
     ? { kind: "not-answering" }
-    : { kind: "profiles", profiles: body.profiles };
+    : { kind: "profiles", profiles: body.profiles, assignments: body.assignments };
 }
 
 /**

@@ -112,7 +112,7 @@ function withSaved(
   if (old === "loading" || old.kind !== "profiles") return old;
   const known = old.profiles.some(({ id }) => id === saved.id);
   return {
-    kind: "profiles",
+    ...old,
     profiles: known
       ? old.profiles.map((profile) => (profile.id === saved.id ? saved : profile))
       : [...old.profiles, saved],

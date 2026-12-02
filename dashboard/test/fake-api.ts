@@ -101,6 +101,8 @@ export type Routes = {
   laptopProfiles?: () => Answer;
   /** POST /api/team/laptop-profiles (id null) or PUT /api/team/laptop-profiles/:id, with the id and the parsed body. */
   saveLaptopProfile?: (id: string | null, body: unknown) => Answer;
+  /** PUT /api/team/members/:userId/laptop-profile: an Admin gives a person a Laptop profile, or takes it (#818). */
+  assignLaptopProfile?: (userId: string, body: unknown) => Answer;
 };
 
 const sentBody = (init: RequestInit | undefined): unknown =>
@@ -256,6 +258,10 @@ export function serve(routes: Routes) {
     const onLaptopProfile = /^\/api\/team\/laptop-profiles\/([^/]+)$/.exec(url);
     if (onLaptopProfile && method === "PUT" && routes.saveLaptopProfile) {
       return routes.saveLaptopProfile(decodeURIComponent(onLaptopProfile[1] ?? ""), sentBody(init));
+    }
+    const profileOf = /^\/api\/team\/members\/([^/]+)\/laptop-profile$/.exec(url);
+    if (profileOf && method === "PUT" && routes.assignLaptopProfile) {
+      return routes.assignLaptopProfile(decodeURIComponent(profileOf[1] ?? ""), sentBody(init));
     }
     throw new Error(`The test gave no answer for ${method} ${url}`);
   });
