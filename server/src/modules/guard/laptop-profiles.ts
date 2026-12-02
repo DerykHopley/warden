@@ -256,24 +256,10 @@ export function createLaptopProfiles({
           .executeTakeFirst();
         if (taken.numDeletedRows > 0n) return "taken";
         // Nothing to take: done already for a person in the Team.
-        const member = await tx
-          .selectFrom("team_members")
-          .select("user_id")
-          .where("user_id", "=", userId)
-          .executeTakeFirst();
-        return member === undefined ? "no_such_member" : "taken";
+        return (await inTeam(tx, userId)) ? "taken" : "no_such_member";
       }),
 
-    has: (team, userId) =>
-      withTeam(team, async (tx) => {
-        const row = await tx
-          .$extendTables<LaptopProfileTables>()
-          .selectFrom("laptop_profile_assignments")
-          .select("user_id")
-          .where("user_id", "=", userId)
-          .executeTakeFirst();
-        return row !== undefined;
-      }),
+    has: (team, userId) => withTeam(team, (tx) => holdsProfile(tx, userId)),
 
     async exists(team, id) {
       if (!z.uuid().safeParse(id).success) return false;
@@ -282,6 +268,36 @@ export function createLaptopProfiles({
 
     giveInvited,
   };
+}
+
+/**
+ * Whether `userId` is in the Team `tx` runs as. Their Role row is locked against the leave step's delete (`for key
+ * share`, as a poll locks it) until `tx` ends.
+ */
+export async function inTeam(tx: Transaction<Database>, userId: string): Promise<boolean> {
+  const row = await tx
+    .selectFrom("team_members")
+    .select("user_id")
+    .where("user_id", "=", userId)
+    .forKeyShare()
+    .executeTakeFirst();
+  return row !== undefined;
+}
+
+/**
+ * Whether `userId` has a Laptop profile in the Team `tx` runs as. Their assignment is locked against a take-away (`for
+ * key share`) until `tx` ends, so what the caller does on a yes is done while they still hold it; a take-away under way
+ * is waited for, and then it's a no.
+ */
+export async function holdsProfile(tx: Transaction<Database>, userId: string): Promise<boolean> {
+  const row = await tx
+    .$extendTables<LaptopProfileTables>()
+    .selectFrom("laptop_profile_assignments")
+    .select("user_id")
+    .where("user_id", "=", userId)
+    .forKeyShare()
+    .executeTakeFirst();
+  return row !== undefined;
 }
 
 /** Whether the Team `tx` runs as has the profile `id` (a UUID). */

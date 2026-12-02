@@ -67,6 +67,7 @@ import {
 import { judge } from "../src/wiring.ts";
 import type { WithTeam } from "../src/with-team.ts";
 import { fakeOpenRouter, verdict } from "./fake-openrouter.ts";
+import { laptopProfileInput } from "./laptop-profile-fixtures.ts";
 
 /** Each module's move rule, as the start-up file wires them. */
 const MOVE_RULES = { guard: guardMoveRule, patch: patchMoveRule };
@@ -268,25 +269,14 @@ export async function newTeam(
 }
 
 /**
- * Makes the Team one Laptop profile, sealed with a throwaway key, gives it to each of `userIds` (people in the Team),
- * and answers its id.
+ * Makes the Team one Laptop profile, sealed with a throwaway key, and answers its id. It's given to each of `givenTo`
+ * (people in the Team), if any; with none, nobody holds it.
  */
-export async function giveLaptopProfile(withTeam: WithTeam, team: string, userIds: string[]) {
+export async function makeLaptopProfile(withTeam: WithTeam, team: string, givenTo: string[] = []) {
   const profiles = createLaptopProfiles({ withTeam, profileSecretsKey: randomBytes(32) });
-  const created = await profiles.create(
-    team,
-    {
-      name: `Laptops ${randomUUID()}`,
-      agents: ["claude-code"],
-      mode: "flag",
-      allowedOrgs: [randomUUID()],
-      langfuseHost: "https://cloud.langfuse.com",
-      applicationKey: { publicKey: "pk-lf-test", secretKey: "sk-lf-test" },
-    },
-    ADMIN,
-  );
+  const created = await profiles.create(team, laptopProfileInput(), ADMIN);
   if (created.kind !== "created") throw new Error(`No Laptop profile made: ${created.kind}`);
-  for (const userId of userIds) {
+  for (const userId of givenTo) {
     const given = await profiles.give(team, userId, created.profile.id, ADMIN);
     if (given !== "given") throw new Error(`No Laptop profile given to ${userId}: ${given}`);
   }
@@ -743,7 +733,7 @@ export function testApp(options: {
       dashboardDir: dashboardDir(),
       pseudonymOf: options.pseudonymOf,
       privacyTierOf: options.privacyTierOf ?? hookSettings?.privacyTier ?? noDatabase,
-      laptopProfiles: laptopProfiles ?? { has: noDatabase, exists: noDatabase },
+      laptopProfiles: laptopProfiles ?? { exists: noDatabase },
     },
     options.mount,
   );

@@ -119,9 +119,8 @@ export type InvitationsBody = z.infer<typeof InvitationsBody>;
  * What a members route's 409 is about, so the dashboard tells its causes apart without matching words: the Team's
  * Admin hasn't opened Warden yet, the change would leave no Admin, the address is already invited, the address is
  * already in the Team's Clerk Organization (#634), the person already linked another laptop user name, the
- * pseudonym is linked to someone else in the Team, a Clerk Admin not on the Team creators list asked to open a
- * Team that has no row yet (#723), or a person with a Laptop profile typed a laptop user name, which their profile
- * links instead (Guard Local spec #562, story 7).
+ * pseudonym is linked to someone else in the Team, or a Clerk Admin not on the Team creators list asked to open a
+ * Team that has no row yet (#723).
  */
 export const ConflictCode = z.enum([
   "team_not_opened",
@@ -131,7 +130,6 @@ export const ConflictCode = z.enum([
   "already_member",
   "already_linked",
   "pseudonym_taken",
-  "has_laptop_profile",
 ]);
 export type ConflictCode = z.infer<typeof ConflictCode>;
 

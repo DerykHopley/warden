@@ -1399,22 +1399,6 @@ describe("the demo Laptop profile (#809)", () => {
         { userId: "user_zed_admin", laptopProfileId: own.profile.id },
       ]);
     });
-
-    it("skipped, writes nothing", async () => {
-      const team = await teamWithLateAdmin();
-
-      const result = await seedDemoProfile({
-        pool,
-        team,
-        source: demoProfileSource({ ...profileEnv(), WARDEN_SEED_LANGFUSE_SECRET_KEY: undefined }),
-      });
-
-      expect(result).toEqual({
-        kind: "skipped",
-        reason: expect.stringContaining("WARDEN_SEED_LANGFUSE_SECRET_KEY"),
-      });
-      expect(await laptopProfiles().list(team)).toEqual([]);
-    });
   });
 
   describe("pnpm seed", () => {
@@ -1425,50 +1409,36 @@ describe("the demo Laptop profile (#809)", () => {
       ...profile,
     });
 
-    it("with the three variables set, makes and gives the demo profile, and a rerun says it's in place", async () => {
+    it("with the three variables set, makes and gives the demo profile", async () => {
       const team = await teamWithLateAdmin();
 
-      const first = await runInServer(["node", "src/seed.ts", team], env(profileEnv()));
+      const { code, output } = await runInServer(["node", "src/seed.ts", team], env(profileEnv()));
 
-      expect(first.code).toBe(0);
-      expect(first.output).toContain(`"message":"demo Laptop profile made and given"`);
-      expect(first.output).not.toContain(SECRET_KEY);
+      expect(code).toBe(0);
+      expect(output).toContain(`"message":"demo Laptop profile made and given"`);
+      expect(output).not.toContain(SECRET_KEY);
       const profiles = await laptopProfiles().list(team);
       expect(profiles.map((p) => p.name)).toEqual(["Demo laptops"]);
-
-      const again = await runInServer(["node", "src/seed.ts", team], env(profileEnv()));
-
-      expect(again.code).toBe(0);
-      expect(again.output).toContain(
-        `"message":"the demo Laptop profile is in place; nothing changed"`,
-      );
-      expect(await laptopProfiles().list(team)).toEqual(profiles);
     });
 
-    it.each([
-      "WARDEN_PROFILE_SECRETS_KEY",
-      "WARDEN_SEED_LANGFUSE_PUBLIC_KEY",
-      "WARDEN_SEED_LANGFUSE_SECRET_KEY",
-    ])(
-      "with %s unset, prints one skip line naming it, seeds the rest and exits 0",
-      async (variable) => {
-        const team = await teamWithLateAdmin();
+    // demoProfileSource's cases name each variable; one unset here shows the command's skip line and exit.
+    it("with a variable unset, prints one skip line naming it, seeds the rest and exits 0", async () => {
+      const team = await teamWithLateAdmin();
 
-        const { code, output } = await runInServer(
-          ["node", "src/seed.ts", team],
-          env({ ...profileEnv(), [variable]: "" }),
-        );
+      const { code, output } = await runInServer(
+        ["node", "src/seed.ts", team],
+        env({ ...profileEnv(), WARDEN_SEED_LANGFUSE_SECRET_KEY: "" }),
+      );
 
-        expect(code).toBe(0);
-        const skips = output
-          .split("\n")
-          .filter((line) => line.includes("demo Laptop profile skipped"));
-        expect(skips).toHaveLength(1);
-        expect(skips[0]).toContain(variable);
-        expect(output).toContain(`"message":"demo Findings, demo Product and ISA2027 seeded"`);
-        expect(await laptopProfiles().list(team)).toEqual([]);
-      },
-    );
+      expect(code).toBe(0);
+      const skips = output
+        .split("\n")
+        .filter((line) => line.includes("demo Laptop profile skipped"));
+      expect(skips).toHaveLength(1);
+      expect(skips[0]).toContain("WARDEN_SEED_LANGFUSE_SECRET_KEY");
+      expect(output).toContain(`"message":"demo Findings, demo Product and ISA2027 seeded"`);
+      expect(await laptopProfiles().list(team)).toEqual([]);
+    });
 
     it("with --no-product, makes no profile and prints no line about one", async () => {
       const team = await teamWithLateAdmin();

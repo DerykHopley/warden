@@ -449,7 +449,8 @@ describe("giving a person a Laptop profile (story 2)", () => {
     const team = await newProfilesTeam();
     const { id } = LaptopProfile.parse((await create(app, team)).body);
 
-    for (const userId of ["user_nobody", "user_%00"]) {
+    // A blank id is no member either (#809 review: it was a 500).
+    for (const userId of ["user_nobody", "user_%00", "%20", "%20%09"]) {
       for (const laptopProfileId of [id, null]) {
         const res = await assign(app, team, userId, { laptopProfileId });
         expect(res.status).toBe(404);

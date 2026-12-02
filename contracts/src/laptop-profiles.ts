@@ -5,6 +5,12 @@
 import { z } from "zod";
 import { Text } from "./finding.ts";
 
+/**
+ * A 404's words for a Laptop profile the session's Team doesn't have, an unknown id or another Team's: the Laptop
+ * profiles routes and an invitation's profile answer the same.
+ */
+export const NO_SUCH_LAPTOP_PROFILE = "No such Laptop profile in your Team";
+
 /** The most Laptop profiles a Team holds. */
 export const LAPTOP_PROFILES_MAX = 20;
 

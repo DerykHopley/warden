@@ -250,7 +250,8 @@ describe("a refused approval", () => {
       approveDeviceCode: () => json(403, { error: "No Laptop profile", code: "no_laptop_profile" }),
     });
 
-    expect(await screen.findByRole("alert")).toHaveTextContent(NO_PROFILE);
+    // Its words are the refused table's "403 no_laptop_profile" row.
+    await screen.findByRole("alert");
     expect(props.refreshMe).not.toHaveBeenCalled();
     expect(props.onSessionEnded).not.toHaveBeenCalled();
   });

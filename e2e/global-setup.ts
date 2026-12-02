@@ -47,6 +47,7 @@ import {
   loadTestCveSnapshot,
   waitForPostgres,
 } from "../server/test/databases.ts";
+import { laptopProfileInput } from "../server/test/laptop-profile-fixtures.ts";
 import { OWNER_PGPORT, refuseOwnerDatabase } from "../server/test/owner-database.ts";
 import {
   ACME,
@@ -312,14 +313,7 @@ async function seedGraceLaptopProfile(
     const store = createLaptopProfiles({ withTeam, profileSecretsKey });
     const created = await store.create(
       ACME.id,
-      {
-        name: "Acme laptops",
-        agents: ["claude-code"],
-        mode: "flag",
-        allowedOrgs: ["00000000-0000-4000-8000-000000000000"],
-        langfuseHost: "https://cloud.langfuse.com",
-        applicationKey: { publicKey: "pk-lf-e2e-acme", secretKey: "sk-lf-e2e-acme" },
-      },
+      laptopProfileInput({ name: "Acme laptops" }),
       ADA.userId,
     );
     if (created.kind !== "created") throw new Error(`Acme's Laptop profile: ${created.kind}`);

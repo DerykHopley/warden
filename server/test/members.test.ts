@@ -21,7 +21,7 @@ import { createWithTeam, type WithTeam } from "../src/with-team.ts";
 import { poolAs } from "./databases.ts";
 import {
   activeOrganization,
-  giveLaptopProfile,
+  makeLaptopProfile,
   leftRow,
   logEntries,
   minimalEnv,
@@ -661,7 +661,7 @@ describe("an invited person's first visit, with the Laptop profile their invitat
   it("gives them the profile by the inviter's hand, with the invited Role, and nothing more at a second visit", async () => {
     const team = newTeam();
     await me("user_founder", team, "admin");
-    const profile = await giveLaptopProfile(withTeam, team, []);
+    const profile = await makeLaptopProfile(withTeam, team);
     const { open, lines } = invitingClerk({
       [`${team}/user_new`]: {
         wardenRole: "lead",
@@ -682,7 +682,7 @@ describe("an invited person's first visit, with the Laptop profile their invitat
   it("gives it in the join's transaction: when the join is rolled back, so is the profile", async () => {
     const team = newTeam();
     await me("user_founder", team, "admin");
-    const profile = await giveLaptopProfile(withTeam, team, []);
+    const profile = await makeLaptopProfile(withTeam, team);
     const { open, down } = invitingClerk({
       [`${team}/user_new`]: {
         wardenRole: "admin",
@@ -708,7 +708,7 @@ describe("an invited person's first visit, with the Laptop profile their invitat
       ["user_founder", "admin"],
       ["user_once_admin", "member"],
     ]);
-    const profile = await giveLaptopProfile(withTeam, team, []);
+    const profile = await makeLaptopProfile(withTeam, team);
     const { open } = invitingClerk({
       [`${team}/user_new`]: {
         wardenRole: "lead",
@@ -726,7 +726,7 @@ describe("an invited person's first visit, with the Laptop profile their invitat
   it("joins them with no profile, and logs a warning, when the invited profile has been deleted since", async () => {
     const team = newTeam();
     await me("user_founder", team, "admin");
-    const profile = await giveLaptopProfile(withTeam, team, []);
+    const profile = await makeLaptopProfile(withTeam, team);
     await withTeam(team, (tx) =>
       tx
         .$extendTables<LaptopProfileTables>()
@@ -757,8 +757,7 @@ describe("an invited person's first visit, with the Laptop profile their invitat
     await me("user_founder", team, "admin");
     const other = newTeam();
     await seedTeam(withTeam, other, [["user_other_admin", "admin"]]);
-    const laptopProfileId =
-      named === "other" ? await giveLaptopProfile(withTeam, other, []) : named;
+    const laptopProfileId = named === "other" ? await makeLaptopProfile(withTeam, other) : named;
     const { open, lines } = invitingClerk({
       [`${team}/user_new`]: { wardenRole: "member", invitedBy: "user_founder", laptopProfileId },
     });
@@ -1036,7 +1035,7 @@ describe("Members.list checks the Team's people against Clerk (story 4)", () => 
     ]);
     const inClerk = new Set(["user_gone", "user_stays"]);
     const { list } = leaveCheck(inClerk);
-    const profile = await giveLaptopProfile(withTeam, team, [
+    const profile = await makeLaptopProfile(withTeam, team, [
       "user_admin",
       "user_gone",
       "user_stays",

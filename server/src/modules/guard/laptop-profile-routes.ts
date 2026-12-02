@@ -6,6 +6,7 @@ import {
   LaptopProfileAssignBody,
   LaptopProfileCreateBody,
   LaptopProfileEditBody,
+  NO_SUCH_LAPTOP_PROFILE,
   type LaptopProfileRefusalBody,
   type LaptopProfilesBody,
 } from "@warden/contracts";
@@ -29,7 +30,7 @@ const NOT_SET_UP: LaptopProfileRefusalBody = {
   error: "Laptop profiles aren't set up here",
   code: "profiles_not_set_up",
 };
-export const NO_SUCH_PROFILE = { error: "No such Laptop profile in your Team" };
+const NO_SUCH_PROFILE = { error: NO_SUCH_LAPTOP_PROFILE };
 const NO_SUCH_MEMBER = { error: "No such member" };
 
 export function laptopProfileRoutes({
@@ -51,9 +52,10 @@ export function laptopProfileRoutes({
     app.put("/api/team/members/:userId/laptop-profile", requireRole("admin"), async (c) => {
       const parsed = LaptopProfileAssignBody.safeParse(await c.req.json().catch(() => undefined));
       if (!parsed.success) return c.json({ error: refusedBody(parsed.error) }, 400);
-      // An id that can be no stored one is no member, before Postgres sees it.
+      // An id that can be no stored one is no member, before Postgres sees it: a blank one too, which the assignment's
+      // check would refuse as a 500.
       const userId = pathId(c.req.param("userId"));
-      if (userId === undefined) return c.json(NO_SUCH_MEMBER, 404);
+      if (userId === undefined || userId.trim() === "") return c.json(NO_SUCH_MEMBER, 404);
       const team = c.get("team");
       const { laptopProfileId } = parsed.data;
       const result =

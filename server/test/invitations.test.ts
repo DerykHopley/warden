@@ -24,7 +24,7 @@ import { poolAs } from "./databases.ts";
 import {
   activeOrganization,
   DASHBOARD_ORIGIN,
-  giveLaptopProfile,
+  makeLaptopProfile,
   leftRow,
   minutesAgo,
   noClerk,
@@ -423,7 +423,7 @@ const assignments = (team: string) =>
 describe("an invitation with a Laptop profile (#809, story 2)", () => {
   it("carries the profile in Clerk's publicMetadata, and the first visit gives it by the inviter's hand", async () => {
     const { team, invite, sent, accept, get } = await teamWith();
-    const profile = await giveLaptopProfile(withTeam, team, []);
+    const profile = await makeLaptopProfile(withTeam, team);
 
     const answer = await invite("user_admin", { ...LEAD_INVITE, laptopProfileId: profile });
 
@@ -440,7 +440,7 @@ describe("an invitation with a Laptop profile (#809, story 2)", () => {
 
   it("answers a profile not in the Team 404, before Clerk is asked anything", async () => {
     const { team, other, invite, sent, askedSince } = await teamWith({ otherTeam: true });
-    const theirs = await giveLaptopProfile(withTeam, other, []);
+    const theirs = await makeLaptopProfile(withTeam, other);
 
     for (const laptopProfileId of [theirs, randomUUID()]) {
       expect(await invite("user_admin", { ...LEAD_INVITE, laptopProfileId })).toEqual({

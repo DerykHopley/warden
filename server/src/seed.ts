@@ -620,13 +620,16 @@ export async function seedDemoProfile({
   return { kind: "seeded", made, given: by };
 }
 
-/** The demo Laptop profile step of a seed with the Product: one line saying what it did, or why it skipped. */
+/**
+ * The demo Laptop profile step of a seed with the Product: one line saying what it did, or why it skipped. A skip
+ * doesn't fail the seed, so it has no exit code of its own.
+ */
 async function seedProfileStep(
   pool: pg.Pool,
   team: string,
   env: Record<string, string | undefined>,
   logger: Logger,
-): Promise<number> {
+): Promise<void> {
   const result = await seedDemoProfile({ pool, team, source: demoProfileSource(env) });
   if (result.kind === "skipped") {
     logger.warn(`demo Laptop profile skipped: ${result.reason}`, { team });
@@ -639,7 +642,6 @@ async function seedProfileStep(
   } else {
     logger.info("the demo Laptop profile is in place; nothing changed", { team });
   }
-  return 0;
 }
 
 async function main(
@@ -694,13 +696,15 @@ async function main(
             findings: result.findings,
           },
         );
-        return withProduct ? await seedProfileStep(pool, team, env, logger) : 0;
+        if (withProduct) await seedProfileStep(pool, team, env, logger);
+        return 0;
       case "already_seeded":
         logger.info("the Team is already seeded; nothing changed", {
           team,
           findings: result.findings,
         });
-        return withProduct ? await seedProfileStep(pool, team, env, logger) : 0;
+        if (withProduct) await seedProfileStep(pool, team, env, logger);
+        return 0;
       case "no_team":
         logger.error(
           "Warden has no such Team. Open Warden as the Team's Admin first, then seed it",

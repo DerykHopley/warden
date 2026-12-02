@@ -268,7 +268,7 @@ const appDeps: AppDeps = {
     config.pseudonymKey === undefined ? undefined : pseudonymOfUserName(config.pseudonymKey),
   // The Team's Privacy tier, from Guard's hook settings, for the Me page's first-day section.
   privacyTierOf: hookSettings.privacyTier,
-  // Whether a person holds a Laptop profile (a typed user name is refused) and whether an invitation's is the Team's.
+  // Whether an invitation's Laptop profile is the Team's.
   laptopProfiles,
 };
 const app = createApp(appDeps);
