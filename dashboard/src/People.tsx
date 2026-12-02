@@ -5,6 +5,8 @@
 import {
   Role,
   type LaptopProfile,
+  type LinkedPerson,
+  type PendingClaim,
   type PendingInvitation,
   type TeamMember,
 } from "@warden/contracts";
@@ -26,6 +28,7 @@ import {
   changeMemberLaptopProfileInTeam,
   changeMemberRoleInTeam,
   clearPseudonymLinkInTeam,
+  confirmPseudonymClaimInTeam,
   fetchInvitationsInTeam,
   fetchMembersInTeam,
   fetchPseudonymLinksInTeam,
@@ -105,6 +108,18 @@ const CLEAR_MESSAGES = {
 // Said in the page notice: the header asks for the Role again, and the markers go when it's no longer Admin.
 const NOT_ADMIN_CLEARS = "Only an Admin clears laptop links.";
 const NOT_ADMIN_LINKS = "Only an Admin sees laptop links.";
+const NOT_ADMIN_CONFIRMS = "Only an Admin confirms laptop links.";
+
+/** A pending claim's confirm refusals said under its Confirm link (story 7), in Clear link's words where they share one. */
+const CONFIRM_MESSAGES = {
+  "no-claim": "This person has no laptop link waiting any more.",
+  "name-taken":
+    "Someone else in the Team has just linked that user name, so the claim stays pending.",
+  "no-team": CHOOSE_A_TEAM,
+  "team-not-opened": TEAM_NOT_OPENED,
+  "clerk-unreachable": "Clerk couldn't be reached, so the claim wasn't confirmed. Try again.",
+  "not-answering": NOT_ANSWERING,
+} as const;
 
 /** The links read's own refusals worth a Retry, said above the table, which still shows. */
 const LINKS_RETRYABLE = {
@@ -178,6 +193,12 @@ const NO_LINKS: PseudonymLinksResult = { kind: "links", links: [], claims: [] };
  * don't list the person; any other, while they do, under Clear link.
  */
 type LinkRowState = { busy?: boolean; message?: string; noLink?: boolean };
+
+/**
+ * One person's claim confirm in flight, or the line its last confirm left. A 404's line (`noClaim`) shows while the
+ * links list no claim of theirs; any other, while they do, under Confirm link.
+ */
+type ClaimRowState = { busy?: boolean; message?: string; noClaim?: boolean };
 
 /** The answers every People call can get, which each acts on alike (`sayShared`). */
 type SharedRefusal =
@@ -296,6 +317,7 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
   );
   const links = useWardenCall<PseudonymLinksResult>(listLinks, onSessionEnded);
   const [linkRows, setLinkRows] = useState<Record<string, LinkRowState>>({});
+  const [claimRows, setClaimRows] = useState<Record<string, ClaimRowState>>({});
   // Each person whose link was cleared here, left out of every links answer: a read Clerk answered before the clear
   // still lists them, and its answer can land after.
   const [cleared, setCleared] = useState<ReadonlySet<string>>(() => new Set());
@@ -304,6 +326,7 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
   if (linksReadBy !== listLinks) {
     setLinksReadBy(() => listLinks);
     setLinkRows({});
+    setClaimRows({});
     setCleared(new Set());
   }
   // Only an Admin's page asks for the Team's Laptop profiles and who has each (story 2, #818), as it asks for the links.
@@ -333,6 +356,7 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
   // A second press sends nothing while its call runs. A busy Role picker is `aria-disabled`, not `disabled`, so focus
   // stays on it (a browser drops it from a disabled one to <body>, #689), and `changing` drops the pick.
   const clearing = useInFlight();
+  const confirming = useInFlight();
   const changing = useInFlight();
   // The people's Retry (above the kept table, or where a list never loaded, #747) and the links': each keeps its line
   // while it asks, and once an answer takes the line's place, focus goes to the table rather than <body> (#714), or for
@@ -357,6 +381,8 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
     setRows((all) => ({ ...all, [userId]: state }));
   const setLinkRow = (userId: string, state: LinkRowState) =>
     setLinkRows((all) => ({ ...all, [userId]: state }));
+  const setClaimRow = (userId: string, state: ClaimRowState) =>
+    setClaimRows((all) => ({ ...all, [userId]: state }));
   const setProfileRow = (userId: string, state: ProfileRowState) =>
     setProfileRows((all) => ({ ...all, [userId]: state }));
 
@@ -435,6 +461,52 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
         return;
       default:
         setLinkRow(userId, { message: CLEAR_MESSAGES[result.kind] });
+    }
+  }
+
+  /** Confirms the person's pending claim (story 7): it becomes their verified link, and the holder's typed link goes. */
+  async function confirmClaim(userId: string) {
+    const result = await confirming.run(userId, () => {
+      setClaimRow(userId, { busy: true });
+      setNotice(null);
+      return confirmPseudonymClaimInTeam(getToken, me.team, userId);
+    });
+    if (result === undefined) return;
+    if (isShared(result)) {
+      const words = sayShared(result, { onSessionEnded, refreshMe }, NOT_ADMIN_CONFIRMS);
+      // Not an Admin goes in the page notice: the claims go once the Role asked for again isn't Admin.
+      if (result.kind === "not-admin") setNotice(words);
+      setClaimRow(userId, words === null || result.kind === "not-admin" ? {} : { message: words });
+      return;
+    }
+    // The claim goes from the answer on screen at once (and a 404's with it); the read again shows what the confirm
+    // left: the person's verified link, and no link for whoever held the user name.
+    const withoutClaim = () =>
+      links.setResult((old) =>
+        old !== "loading" && old.kind === "links"
+          ? { ...old, claims: old.claims.filter((c) => c.userId !== userId) }
+          : old,
+      );
+    switch (result.kind) {
+      case "confirmed":
+        setClaimRow(userId, {});
+        withoutClaim();
+        // A link cleared here before is the person's no longer: the confirm gave them a new one.
+        setCleared((all) => new Set([...all].filter((id) => id !== userId)));
+        links.refresh();
+        return;
+      case "no-claim":
+        setClaimRow(userId, { message: CONFIRM_MESSAGES["no-claim"], noClaim: true });
+        withoutClaim();
+        links.refresh();
+        return;
+      case "name-taken":
+        // The claim stays, but who holds the user name has changed: the read again names them.
+        setClaimRow(userId, { message: CONFIRM_MESSAGES["name-taken"] });
+        links.refresh();
+        return;
+      default:
+        setClaimRow(userId, { message: CONFIRM_MESSAGES[result.kind] });
     }
   }
 
@@ -522,11 +594,12 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
       return identifier ? [identifier.toLowerCase()] : [];
     }),
   );
-  const linkedAt = new Map(
-    links.result !== "loading" && links.result.kind === "links"
-      ? links.result.links.filter((l) => !cleared.has(l.userId)).map((l) => [l.userId, l.linkedAt])
-      : [],
+  const linksRead =
+    links.result !== "loading" && links.result.kind === "links" ? links.result : null;
+  const linkOf = new Map(
+    (linksRead?.links ?? []).filter((l) => !cleared.has(l.userId)).map((l) => [l.userId, l]),
   );
+  const claimOf = new Map((linksRead?.claims ?? []).map((c) => [c.userId, c]));
 
   return (
     <>
@@ -625,9 +698,13 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
                 state={rows[member.userId] ?? {}}
                 picker={me.role === "admin"}
                 onChange={(role) => void change(member.userId, role)}
-                linkedAt={linkedAt.get(member.userId)}
+                link={linkOf.get(member.userId)}
                 linkState={linkRows[member.userId] ?? {}}
                 onClear={() => void clearLink(member.userId)}
+                claim={claimOf.get(member.userId)}
+                clerkUsers={clerkUsers}
+                claimState={claimRows[member.userId] ?? {}}
+                onConfirm={() => void confirmClaim(member.userId)}
                 profiles={profileList}
                 profileId={profileOf.get(member.userId) ?? NO_PROFILE}
                 profileState={profileRows[member.userId] ?? {}}
@@ -1105,10 +1182,16 @@ function PersonRow(props: {
   state: RowState;
   picker: boolean;
   onChange: (role: Role) => void;
-  /** When the person linked a laptop, on an Admin's page (`picker`); undefined when unlinked, or for anyone else. */
-  linkedAt: string | undefined;
+  /** The person's laptop link, on an Admin's page (`picker`); undefined when unlinked, or for anyone else. */
+  link: LinkedPerson | undefined;
   linkState: LinkRowState;
   onClear: () => void;
+  /** The person's pending claim to a user name, on an Admin's page; undefined when none, or for anyone else. */
+  claim: PendingClaim | undefined;
+  /** The Team's people's Clerk names, to name whoever holds the user name a claim asks for. */
+  clerkUsers: Map<string, ClerkUser>;
+  claimState: ClaimRowState;
+  onConfirm: () => void;
   /** The Team's Laptop profiles, on an Admin's page; none elsewhere, or while the read is out, so no control shows. */
   profiles: LaptopProfile[];
   /** The id of the person's profile, or `NO_PROFILE`. */
@@ -1116,7 +1199,7 @@ function PersonRow(props: {
   profileState: ProfileRowState;
   onProfileChange: (picked: string) => void;
 }) {
-  const { member, clerkUser, state, linkState, profileState } = props;
+  const { member, clerkUser, state, linkState, claim, claimState, profileState } = props;
   const name = personName(member.userId, clerkUser);
   const busy = state.pending !== undefined;
   const giving = profileState.pending !== undefined;
@@ -1127,19 +1210,27 @@ function PersonRow(props: {
       {linkState.message}
     </p>
   );
+  const claimLine = (
+    <p className="row-message" role="alert">
+      {claimState.message}
+    </p>
+  );
 
   return (
     <tr>
       {/* A user id (no Clerk membership found) shows as code. The kept last Admin who left the Clerk Organization is
           marked beside their name, until another Admin is made (story 4). A linked laptop is marked under the name,
-          with Clear link, so it shows at every width (story 9). */}
+          with Clear link, so it shows at every width (story 9); a typed one says it's unverified, and a pending claim
+          shows under it with Confirm link (story 7). */}
       <td>
         <PersonName userId={member.userId} clerkUser={clerkUser} />
         {member.left && <span className="muted"> left the Team</span>}
-        {props.linkedAt !== undefined && (
+        {props.link !== undefined && (
           <div className="laptop-link">
             <p className="muted">
-              Laptop linked on <time dateTime={props.linkedAt}>{dayWords(props.linkedAt)}</time>
+              Laptop linked on{" "}
+              <time dateTime={props.link.linkedAt}>{dayWords(props.link.linkedAt)}</time>
+              {!props.link.verified && ", unverified"}
             </p>
             {/* Busy, not disabled: a disabled button drops focus, and a screen reader loses its place. Its name starts
                 with its visible words, so a speech-input user's "click Clear link" reaches it (WCAG 2.5.3). */}
@@ -1157,7 +1248,40 @@ function PersonRow(props: {
           </div>
         )}
         {/* A 404's line stays once the marker goes, until a fresh read lists the person again. */}
-        {props.picker && props.linkedAt === undefined && linkState.noLink && linkLine}
+        {props.picker && props.link === undefined && linkState.noLink && linkLine}
+        {claim !== undefined && (
+          <div className="laptop-link">
+            <p className="muted">
+              Laptop login on <time dateTime={claim.claimedAt}>{dayWords(claim.claimedAt)}</time>{" "}
+              claims a user name{" "}
+              {claim.heldBy === null ? (
+                "nobody has linked now"
+              ) : (
+                <>
+                  <PersonName
+                    userId={claim.heldBy}
+                    clerkUser={props.clerkUsers.get(claim.heldBy)}
+                  />{" "}
+                  has linked
+                </>
+              )}
+            </p>
+            {/* Busy, not disabled, and named from its visible words, as Clear link is. */}
+            <button
+              type="button"
+              className="secondary"
+              aria-label={`Confirm link for ${name}`}
+              aria-busy={claimState.busy || undefined}
+              aria-disabled={claimState.busy || undefined}
+              onClick={props.onConfirm}
+            >
+              Confirm link
+            </button>
+            {claimState.message !== undefined && !claimState.noClaim && claimLine}
+          </div>
+        )}
+        {/* A 404's line stays once the claim goes, until a fresh read lists a claim of theirs again. */}
+        {props.picker && claim === undefined && claimState.noClaim && claimLine}
       </td>
       <td className="role-cell">
         {props.picker ? (

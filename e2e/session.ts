@@ -301,6 +301,35 @@ export const KAURI = {
 /** The Laptop profile the global setup makes in Kauri, given to no one (Guard Local's story 2, #818). */
 export const KAURI_SHARED_LAPTOPS = "Kauri shared laptops";
 
+export const HERTHA: Person = {
+  userId: "user_e2e_hertha",
+  firstName: "Hertha",
+  lastName: "Ayrton",
+  email: "hertha@larch.test",
+};
+
+export const LISE: Person = {
+  userId: "user_e2e_lise",
+  firstName: "Lise",
+  lastName: "Meitner",
+  email: "lise@larch.test",
+};
+
+/**
+ * A twelfth Team, for Guard Local's story 7 alone (e2e/verified-link.spec.ts, #849): the global setup opens it as
+ * Hertha, its Admin, who holds no Laptop profile and so may type a laptop user name in, and Lise, its Member, who
+ * holds `LARCH_LAPTOPS` and so approves a laptop login at /device. No other test links or gives profiles here.
+ */
+export const LARCH = {
+  id: "org_e2e_larch",
+  name: "Larch",
+  admin: HERTHA,
+  people: [HERTHA, LISE],
+};
+
+/** The Laptop profile the global setup makes in Larch and gives Lise (story 7, #849). */
+export const LARCH_LAPTOPS = "Larch laptops";
+
 /** The developer name Hazel's sessions send in `X-Warden-Developer`: stored only as a pseudonym, never shown. */
 export const HAZEL_DEVELOPER = "octavia-e2e-laptop";
 

@@ -2558,6 +2558,11 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   margin: 0;
 }
 
+/* A typed link's Unverified sentence (story 7), under the line saying when it was linked. */
+.linked-line + .linked-line {
+  margin-top: 8px;
+}
+
 .next-steps {
   margin: 0;
   padding: 0;

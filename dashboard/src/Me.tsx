@@ -346,10 +346,18 @@ function LinkStep(props: LinkStepProps & { link: PseudonymLinkBody | null }) {
     <>
       <h3 id={`${id}-heading`}>Link your laptop</h3>
       {props.link !== null ? (
-        <p className="linked-line">
-          Linked on <time dateTime={props.link.linkedAt}>{dayWords(props.link.linkedAt)}</time>.
-          Your sessions show under the pseudonym <code>{props.link.pseudonym.slice(0, 8)}</code>.
-        </p>
+        <>
+          <p className="linked-line">
+            Linked on <time dateTime={props.link.linkedAt}>{dayWords(props.link.linkedAt)}</time>.
+            Your sessions show under the pseudonym <code>{props.link.pseudonym.slice(0, 8)}</code>.
+          </p>
+          {/* A typed link (story 7): a Guard Local login by someone holding a Laptop profile can claim the name. */}
+          {!props.link.verified && (
+            <p className="linked-line muted">
+              Unverified: you typed this user name in. Logging in with Guard Local verifies it.
+            </p>
+          )}
+        </>
       ) : (
         <>
           <form

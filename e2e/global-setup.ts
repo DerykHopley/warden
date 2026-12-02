@@ -9,7 +9,8 @@
 // their first day read as well, so a test lands by Role, not on Me (spec #561, story 6), and Hazel's Mae is never
 // opened, for Me's own test; Acme's Grace gets a Laptop profile, sealed with a profile secrets key made for the run and
 // handed to the server (`seedGraceLaptopProfile`), so she can approve a laptop at /device; Kauri gets one given to no
-// one, for People's Laptop profile select (`seedKauriLaptopProfile`); Cedar gets two Repo Assets
+// one, for People's Laptop profile select (`seedKauriLaptopProfile`); Larch's Lise gets one and her Admin Hertha none,
+// for story 7's verified link (`seedLarchLaptopProfile`); Cedar gets two Repo Assets
 // and a stale Guard Scan of them (`seedCedarRepos`); Dahlia gets one Repo Asset, a write grant and an Open Finding for
 // story 6's Fix PR (`seedDahliaFixPr`); Fir gets one Repo Asset and a Guard Scan of it with an Open Finding under
 // 1.3.3 for the Control card (`seedFirControl`); Ginkgo gets two hook tokens, issued 50 and 25 hours before the run
@@ -80,6 +81,9 @@ import {
   KATHERINE,
   KAURI,
   KAURI_SHARED_LAPTOPS,
+  LARCH,
+  LARCH_LAPTOPS,
+  LISE,
   LOIS,
   MARGARET,
   RADIA,
@@ -328,6 +332,29 @@ async function seedGraceLaptopProfile(
 }
 
 /**
+ * Larch's "Larch laptops" for the Guard Local spec's story 7 (#849), as warden_app inside withTeam: made as Hertha's
+ * would be and given to Lise, so she approves a laptop login at /device (e2e/verified-link.spec.ts), and Hertha, with
+ * none, may type a laptop user name in on her Me.
+ */
+async function seedLarchLaptopProfile(
+  connection: { host: string; port: number },
+  database: string,
+  profileSecretsKey: Buffer,
+) {
+  await withAppPool(connection, database, async (withTeam) => {
+    const store = createLaptopProfiles({ withTeam, profileSecretsKey });
+    const created = await store.create(
+      LARCH.id,
+      laptopProfileInput({ name: LARCH_LAPTOPS }),
+      LARCH.admin.userId,
+    );
+    if (created.kind !== "created") throw new Error(`Larch's Laptop profile: ${created.kind}`);
+    const given = await store.give(LARCH.id, LISE.userId, created.profile.id, LARCH.admin.userId);
+    if (given !== "given") throw new Error(`Lise's Laptop profile: ${given}`);
+  });
+}
+
+/**
  * Kauri's "Kauri shared laptops" for the Guard Local spec's story 2 (#818), as warden_app inside withTeam: made as
  * Rosalind's would be and given to no one, so People's test (e2e/laptop-profile-people.spec.ts) gives it from a row and
  * sends it with an invitation. Setup's own test (e2e/laptop-profiles.spec.ts) adds its profiles beside it.
@@ -463,6 +490,7 @@ export default async function globalSetup() {
       IVY,
       JUNIPER,
       KAURI,
+      LARCH,
     ];
     const clerkPeople = Object.fromEntries(
       teams.map((team) => [team.id, team.people.map((person) => person.userId)]),
@@ -528,6 +556,7 @@ export default async function globalSetup() {
             IVY.admin,
             JUNIPER.admin,
             KAURI.admin,
+            LARCH.admin,
           ]
             .map((person) => person.userId)
             .join(","),
@@ -606,6 +635,10 @@ export default async function globalSetup() {
     await open(KAURI.admin, KAURI, "admin");
     await open(CHIEN_SHIUNG, KAURI, "member");
     await seedKauriLaptopProfile(connection, database.name, profileSecretsKey);
+    // Larch is story 7's alone (e2e/verified-link.spec.ts): Hertha types a user name in, and Lise's laptop login claims it.
+    await open(LARCH.admin, LARCH, "admin");
+    await open(LISE, LARCH, "member");
+    await seedLarchLaptopProfile(connection, database.name, profileSecretsKey);
     for (const team of [ACME, BLUEBIRD]) {
       await run(process.execPath, ["server/src/seed.ts", team.id, "--no-product"], {
         ...db,
