@@ -76,6 +76,12 @@
               "application/json": { "schema": { "$ref": "#/components/schemas/DeviceApiError" } }
             }
           },
+          "403": {
+            "description": "The approver's Laptop profile was taken away before the Device was issued: the code is used up (code no_laptop_profile)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/DeviceApiError" } }
+            }
+          },
           "404": {
             "description": "An unknown, expired or used code (code no_such_code)",
             "content": {
@@ -109,6 +115,12 @@
           },
           "401": {
             "description": "No Device token, or one that's no longer valid (code bad_token)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/DeviceApiError" } }
+            }
+          },
+          "403": {
+            "description": "The Device's person has no Laptop profile (code no_laptop_profile)",
             "content": {
               "application/json": { "schema": { "$ref": "#/components/schemas/DeviceApiError" } }
             }
@@ -204,6 +216,12 @@
           "204": { "description": "Seen" },
           "401": {
             "description": "No Device token, or one that's no longer valid (code bad_token)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/DeviceApiError" } }
+            }
+          },
+          "403": {
+            "description": "The Device's person has no Laptop profile (code no_laptop_profile)",
             "content": {
               "application/json": { "schema": { "$ref": "#/components/schemas/DeviceApiError" } }
             }

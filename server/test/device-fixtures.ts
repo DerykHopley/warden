@@ -3,7 +3,7 @@
 // a Team with a Laptop profile, a linked Device, a report body, the Devices' last seen, and the leave step. Each takes
 // the suite's key, public key and `withTeam`, made in its `beforeAll`.
 import { randomBytes } from "node:crypto";
-import { DeviceApiError, DeviceCodeStarted, DeviceTokenIssued } from "@warden/contracts";
+import { DeviceApiError, DeviceCodeStarted, DeviceTokenIssued, type Role } from "@warden/contracts";
 import type { Hono } from "hono";
 import type { CryptoKey } from "jose";
 import { expect } from "vitest";
@@ -16,6 +16,7 @@ import { pseudonymOfUserName } from "../src/modules/guard/pseudonym.ts";
 import { laptopProfileRoutes } from "../src/modules/guard/laptop-profile-routes.ts";
 import { createLaptopProfiles } from "../src/modules/guard/laptop-profiles.ts";
 import { createStandingAcceptances } from "../src/modules/guard/standing-acceptances.ts";
+import { teamDeviceRoutes } from "../src/modules/guard/team-device-routes.ts";
 import type { AcceptedReleaseHashes } from "../src/modules/guard/release-hashes.ts";
 import { MOVE_RULES } from "../src/wiring.ts";
 import type { WithTeam } from "../src/with-team.ts";
@@ -53,7 +54,8 @@ export const pseudonymIn = (team: string, userName: string) =>
   pseudonymOfUserName(PSEUDONYM_KEY)(team, userName);
 
 /**
- * The app with the Devices routes on one test clock, and Clerk's membership list as `inClerk` holds it (the Admin,
+ * The app with the Devices routes on one test clock (the Device API's and the Team's Devices on the dashboard API,
+ * on one Devices store), and Clerk's membership list as `inClerk` holds it (the Admin,
  * Alice, Bob and Carol), so a case can drop a person and let the leave step run. Each app counts its limits afresh.
  * `wrap` swaps parts of the Devices store, and `wrapFindings` parts of the Findings, so a case can make a call throw,
  * or run something just before it. `acceptedHashes` is the routes' list of accepted release hashes; left out, they use
@@ -86,20 +88,15 @@ export function devicesApp(
   const inClerk = new Set([ADMIN, ALICE, BOB, CAROL]);
   const clerk: ClerkOrganizations = { ...noClerk, memberIds: async () => [...inClerk] };
   const findings = wrapFindings(createFindings({ withTeam, moveRules: MOVE_RULES }));
+  const devices = wrap(createDevices({ withTeam, now, linkVerified: wrapLink(linkVerified) }));
   const { app, lines } = testApp({
     publicPem,
     withTeam,
     clerkOrganizations: clerk,
     pseudonymOf,
     moduleRoutes: [
-      deviceRoutes({
-        devices: wrap(createDevices({ withTeam, now, linkVerified: wrapLink(linkVerified) })),
-        findings,
-        behindCloudRun: true,
-        now,
-        acceptedHashes,
-        pseudonymOf,
-      }),
+      deviceRoutes({ devices, findings, behindCloudRun: true, now, acceptedHashes, pseudonymOf }),
+      teamDeviceRoutes({ devices }),
       ...(laptopProfiles
         ? [
             laptopProfileRoutes({
@@ -180,12 +177,16 @@ export const linked = (
   kind = "company",
 ) => issued(suite, app, clock, ALICE, team, kind);
 
-/** A new Team with its Admin and Alice, a Member given a Laptop profile allowing only `allowedOrgs`. */
-export async function teamWithProfile({ withTeam }: DeviceSuite, allowedOrgs: string[]) {
-  const t = await newTeam(withTeam, [
-    [ADMIN, "admin"],
-    [ALICE, "member"],
-  ]);
+/**
+ * A new Team with its Admin and Alice, a Member given a Laptop profile allowing only `allowedOrgs`, and `others` in it
+ * too, with no profile.
+ */
+export async function teamWithProfile(
+  { withTeam }: DeviceSuite,
+  allowedOrgs: string[],
+  others: [userId: string, role: Role][] = [],
+) {
+  const t = await newTeam(withTeam, [[ADMIN, "admin"], [ALICE, "member"], ...others]);
   const laptopProfiles = createLaptopProfiles({ withTeam, profileSecretsKey: randomBytes(32) });
   const created = await laptopProfiles.create(t, laptopProfileInput({ allowedOrgs }), ADMIN);
   if (created.kind !== "created") throw new Error(`No Laptop profile made: ${created.kind}`);

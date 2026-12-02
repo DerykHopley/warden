@@ -3,10 +3,13 @@
 // holds only the SHA-256 of each code and token. The device code and the Device token take the hook token's form (the
 // Team id, a dot, 32 random bytes in base64url), so each finds its Team before any read: every call runs inside
 // `withTeam`, never across Teams (ADR 0006). A leaver's Devices and the requests they approved go with their
-// `team_members` row, by cascading foreign keys. Each Device keeps when it was last seen (#824, 0030_device_last_seen).
+// `team_members` row, by cascading foreign keys. Each Device keeps when it was last seen (#824, 0030_device_last_seen)
+// and its latest accepted report (#870, 0033_device_latest_report), which a Lead or an Admin lists; an Admin may change
+// its kind. A Device whose person holds no Laptop profile is answered no profile, and a code whose approver lost theirs
+// before the poll issues no Device (#870).
 import { randomInt } from "node:crypto";
-import type { DeviceKind } from "@warden/contracts";
-import { type Generated, sql, type Transaction } from "kysely";
+import type { DeviceKind, DeviceReportBody } from "@warden/contracts";
+import { type ColumnType, type Generated, sql, type Transaction } from "kysely";
 import type { LinkVerified, LoginLinked } from "../../members.ts";
 import type { Database } from "../../schema.ts";
 import type { WithTeam } from "../../with-team.ts";
@@ -24,6 +27,13 @@ export type DeviceTables = {
     created_at: Generated<Date>;
     /** Its last heartbeat or accepted report (0030_device_last_seen), or null before the first. */
     last_seen_at: Date | null;
+    /**
+     * Its latest accepted report's body, as `DeviceReportBody` parsed it, and that report's receipt (#870,
+     * 0033_device_latest_report): both null before the first. Written as a JSON string, read back parsed; only
+     * `markReported` writes them.
+     */
+    latest_report: ColumnType<DeviceReportBody | null, never, string>;
+    latest_report_at: ColumnType<Date | null, never, Date>;
   };
   device_code_requests: {
     team_id: string;
@@ -89,6 +99,8 @@ export type Polled =
   | { kind: "pending" }
   | { kind: "slow_down"; retryAfter: number }
   | { kind: "no_such_code" }
+  /** The approver's Laptop profile was taken away after their approval (#870): the request is deleted, no Device. */
+  | { kind: "no_profile" }
   /** `link` says what the issue did with the request's pseudonym: none when it held none. */
   | { kind: "issued"; deviceId: string; deviceToken: string; link: LoginLinked | "none" };
 
@@ -112,6 +124,20 @@ export type ReportAllowance =
   /** The Device's person has no Laptop profile in the Team. */
   | { kind: "no_profile" };
 
+/** A Device as its own `GET /api/v1/device` reads it, or why it can't be answered (as `ReportAllowance` says). */
+export type DeviceRead =
+  { kind: "device"; device: Device } | Exclude<ReportAllowance, { kind: "allowed" }>;
+
+/** A Device of the Team as a Lead or an Admin lists it (#870): never its token's hash. */
+export type TeamDeviceRow = {
+  id: string;
+  userId: string;
+  kind: DeviceKind;
+  createdAt: Date;
+  lastSeenAt: Date | null;
+  latestReport: { receivedAt: Date; report: DeviceReportBody } | null;
+};
+
 export interface Devices {
   /**
    * Starts a login for `team` and `kind`, first deleting the Team's expired requests. Its user code is shown
@@ -128,16 +154,36 @@ export interface Devices {
    * The laptop's poll. Unapproved: pending. Approved: one transaction makes the Device, stores its token's hash,
    * claims the request's pseudonym for the approver (`linkVerified`) and deletes the request, and this is the only
    * time the token leaves the store. A claim that throws rolls it all back: no Device, the request kept. Sooner than the interval after the last
-   * poll: slow down. Expired: deleted. A malformed code is no such code.
+   * poll: slow down. Expired: deleted. A malformed code is no such code. Approved by a person who no longer holds a
+   * Laptop profile (taken away after their approval): the request is deleted, with no Device, token or link (#870).
    */
   poll(deviceCode: string): Promise<Polled>;
   /** The Device a Device token belongs to, or undefined; never throws for a malformed token. */
   deviceFor(token: string): Promise<Device | undefined>;
   /**
-   * Sets `device`'s `last_seen_at` to `at`, for its heartbeat (#824). A Device gone by then (its person left the Team
-   * after the token check) writes nothing: no Device.
+   * `device` as it is now, for its own `GET /api/v1/device` (#870), read after `reportAllowance` in one transaction: no
+   * Device when it's gone, no profile when its person holds none.
    */
-  seen(device: Pick<Device, "team" | "id" | "userId">, at: Date): Promise<"seen" | "no_device">;
+  read(device: Pick<Device, "team" | "id" | "userId">): Promise<DeviceRead>;
+  /**
+   * Sets `device`'s `last_seen_at` to `at`, for its heartbeat (#824), once `reportAllowance` allows it in the same
+   * transaction (#870). A Device gone by then (its person left the Team after the token check) writes nothing: no
+   * Device; its person holding no Laptop profile writes nothing: no profile.
+   */
+  seen(
+    device: Pick<Device, "team" | "id" | "userId">,
+    at: Date,
+  ): Promise<"seen" | "no_device" | "no_profile">;
+  /**
+   * Every Device of `team`, ordered by person, then oldest first, then id (#870). Read through `withTeam`, so no other
+   * Team's row is read; a token's hash is never selected.
+   */
+  list(team: string): Promise<TeamDeviceRow[]>;
+  /**
+   * Sets the kind of `team`'s Device `id` (a UUID) (#870); the kind it already has is set too. No such Device in the
+   * Team writes nothing.
+   */
+  setKind(team: string, id: string, kind: DeviceKind): Promise<"set" | "no_such_device">;
   /**
    * The allowed orgs (lower case) of the Laptop profile `device`'s person holds in its Team, for `GET /device/profile`
    * (#827), read as `reportAllowance` reads them for a report: no Device when it's gone, no profile when they hold none.
@@ -189,6 +235,28 @@ export async function markSeen(
     .where("user_id", "=", device.userId)
     .executeTakeFirst();
   return updated.numUpdatedRows > 0n;
+}
+
+/**
+ * Stores `report` as `device`'s latest, received at `at`, in the Team `tx` runs as (#870): inside its Scan's
+ * transaction, beside `markSeen`, once `reportAllowance` allows it, so a refused or rolled-back report changes
+ * nothing. Like `last_seen_at`, it never moves back: a report received before the stored one (it waited for the
+ * Team's Findings lock while a later one committed) leaves both as they are. One received at the same time replaces it.
+ */
+export async function markReported(
+  tx: Transaction<Database>,
+  device: Pick<Device, "id" | "userId">,
+  report: DeviceReportBody,
+  at: Date,
+): Promise<void> {
+  await tx
+    .$extendTables<DeviceTables>()
+    .updateTable("devices")
+    .set({ latest_report: JSON.stringify(report), latest_report_at: at })
+    .where("id", "=", device.id)
+    .where("user_id", "=", device.userId)
+    .where((eb) => eb.or([eb("latest_report_at", "is", null), eb("latest_report_at", "<=", at)]))
+    .execute();
 }
 
 const requests = (tx: Transaction<Database>) =>
@@ -326,6 +394,13 @@ export function createDevices({
             .execute();
           return { kind: "pending" };
         }
+        // The approver's profile, checked once their Role row and the request are locked, as `approve` checks it: taken
+        // away since their approval, the code is used up with nothing issued (#870). Held until the Device is written;
+        // a take-away under way is waited for (it locks nothing else, so this can't deadlock with it).
+        if (!(await holdsProfile(tx, request.approved_by))) {
+          await byCode.execute();
+          return { kind: "no_profile" };
+        }
         const deviceToken = newTeamSecret(team);
         const { id } = await tables
           .insertInto("devices")
@@ -373,8 +448,72 @@ export function createDevices({
           };
     },
 
-    seen: async (device, at) =>
-      (await withTeam(device.team, (tx) => markSeen(tx, device, at))) ? "seen" : "no_device",
+    read: (device) =>
+      withTeam(device.team, async (tx): Promise<DeviceRead> => {
+        const allowance = await reportAllowance(tx, device);
+        if (allowance.kind !== "allowed") return allowance;
+        // Locked by reportAllowance, so it's still there.
+        const row = await tx
+          .$extendTables<DeviceTables>()
+          .selectFrom("devices")
+          .select(["kind", "last_seen_at"])
+          .where("id", "=", device.id)
+          .executeTakeFirstOrThrow();
+        return {
+          kind: "device",
+          device: { ...device, kind: row.kind, lastSeenAt: row.last_seen_at },
+        };
+      }),
+
+    seen: (device, at) =>
+      withTeam(device.team, async (tx) => {
+        const allowance = await reportAllowance(tx, device);
+        if (allowance.kind !== "allowed") return allowance.kind;
+        return (await markSeen(tx, device, at)) ? "seen" : "no_device";
+      }),
+
     profile: (device) => withTeam(device.team, (tx) => reportAllowance(tx, device)),
+
+    list: (team) =>
+      withTeam(team, async (tx) => {
+        const rows = await tx
+          .$extendTables<DeviceTables>()
+          .selectFrom("devices")
+          .select([
+            "id",
+            "user_id",
+            "kind",
+            "created_at",
+            "last_seen_at",
+            "latest_report",
+            "latest_report_at",
+          ])
+          .orderBy("user_id")
+          .orderBy("created_at")
+          .orderBy("id")
+          .execute();
+        return rows.map((row): TeamDeviceRow => ({
+          id: row.id,
+          userId: row.user_id,
+          kind: row.kind,
+          createdAt: row.created_at,
+          lastSeenAt: row.last_seen_at,
+          latestReport:
+            row.latest_report === null || row.latest_report_at === null
+              ? null
+              : { receivedAt: row.latest_report_at, report: row.latest_report },
+        }));
+      }),
+
+    setKind: (team, id, kind) =>
+      withTeam(team, async (tx) => {
+        const updated = await tx
+          .$extendTables<DeviceTables>()
+          .updateTable("devices")
+          .set({ kind })
+          .where("id", "=", id)
+          .executeTakeFirst();
+        return updated.numUpdatedRows > 0n ? "set" : "no_such_device";
+      }),
   };
 }

@@ -253,3 +253,4 @@ export * from "./vouch.ts";
 export * from "./device-kind.ts";
 export * from "./device-api.ts";
 export * from "./laptop-profiles.ts";
+export * from "./team-devices.ts";

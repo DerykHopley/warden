@@ -260,6 +260,10 @@ export const deviceApiV1Routes: readonly DeviceApiRoute[] = [
       { status: 201, description: "Approved: the Device and its token", schema: DeviceTokenIssued },
       { status: 202, description: "Not approved yet: poll again after interval" },
       refusal(400, "The body isn't a poll"),
+      refusal(
+        403,
+        "The approver's Laptop profile was taken away before the Device was issued: the code is used up (code no_laptop_profile)",
+      ),
       refusal(404, "An unknown, expired or used code (code no_such_code)"),
       refusal(413, OVER_BODY_LIMIT),
       refusal(
@@ -275,6 +279,7 @@ export const deviceApiV1Routes: readonly DeviceApiRoute[] = [
     answers: [
       { status: 200, description: "The Device", schema: DeviceBody },
       refusal(401, "No Device token, or one that's no longer valid (code bad_token)"),
+      refusal(403, "The Device's person has no Laptop profile (code no_laptop_profile)"),
       refusal(429, "Too many refused Device tokens from this address (code rate_limited)"),
     ],
   },
@@ -313,6 +318,7 @@ export const deviceApiV1Routes: readonly DeviceApiRoute[] = [
     answers: [
       { status: 204, description: "Seen" },
       refusal(401, "No Device token, or one that's no longer valid (code bad_token)"),
+      refusal(403, "The Device's person has no Laptop profile (code no_laptop_profile)"),
       refusal(
         429,
         "Too many heartbeats from this Device or its Team, or too many refused Device tokens from this address (code rate_limited)",

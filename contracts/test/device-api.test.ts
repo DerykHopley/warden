@@ -61,7 +61,7 @@ describe("deviceApiV1Routes", () => {
   it("gives the heartbeat no body, and every answer it makes", () => {
     const route = deviceApiV1Routes.find((r) => r.path === "/device/heartbeat");
     expect(route?.body).toBeUndefined();
-    expect(route?.answers.map((answer) => answer.status)).toEqual([204, 401, 429]);
+    expect(route?.answers.map((answer) => answer.status)).toEqual([204, 401, 403, 429]);
   });
 });
 

@@ -4,7 +4,9 @@
 // which `createRequireDevice` makes and later routes reuse, as `POST /api/v1/device/reports` does (#823): a Device's
 // report, reconciled as one Guard Scan of it. `POST /api/v1/device/heartbeat` (#824) only sets the Device's
 // `last_seen_at`, which an accepted report sets too. `GET /api/v1/device/profile` (#827) answers the allowed orgs of
-// the Laptop profile the Device's person holds, so a Personal device reports only the agents in them. On the dashboard
+// the Laptop profile the Device's person holds, so a Personal device reports only the agents in them. Every route
+// behind the token answers 403 `no_laptop_profile` while the Device's person holds no profile, and an accepted report
+// is stored as the Device's latest (#870). On the dashboard
 // API: a signed-in person, at any Role, approves a user code for their own Team (`POST /api/me/device-codes/approve`).
 // Every refusal is a `DeviceApiError`. The app's request line is the only line these write, and it holds no body, so
 // no code or token is logged.
@@ -34,6 +36,7 @@ import {
   DEVICE_CODE_SECONDS,
   type Device,
   type Devices,
+  markReported,
   markSeen,
   POLL_INTERVAL_SECONDS,
   type ReportAllowance,
@@ -44,8 +47,8 @@ import { standingCoversFor } from "./standing-acceptances.ts";
 
 type RefusalStatus = 400 | 401 | 403 | 404 | 409 | 413 | 429;
 
-/** The 403 a report or a profile read gets when the Device's person holds no Laptop profile. */
-const NO_LAPTOP_PROFILE =
+/** The 403 every route behind the Device token gives when the Device's person holds no Laptop profile. */
+export const NO_LAPTOP_PROFILE =
   "This Device's person has no Laptop profile in the Team. Ask your Admin to give you one on People.";
 
 const refuse = (c: Context<AppEnv>, status: RefusalStatus, error: string, code?: string) =>
@@ -215,6 +218,13 @@ export function deviceRoutes({
             "No such device code: it's unknown, expired or used",
             "no_such_code",
           );
+        case "no_profile":
+          return refuse(
+            c,
+            403,
+            "Your Laptop profile was taken away before this laptop was linked. Ask your Admin to give you one on People, then run `guard-local login` again.",
+            "no_laptop_profile",
+          );
         case "issued":
           return c.json(
             {
@@ -227,15 +237,24 @@ export function deviceRoutes({
       }
     });
 
+    // Read again with its person's profile in one transaction (#870), so an Admin's kind change is answered at once.
     app.get("/api/v1/device", async (c) => {
-      const device = await requireDevice(c);
-      if (device instanceof Response) return device;
-      // Reading the Device isn't seeing it: only a heartbeat or an accepted report sets last_seen_at.
-      return c.json({
-        device_id: device.id,
-        kind: device.kind,
-        last_seen_at: device.lastSeenAt?.toISOString() ?? null,
-      } satisfies DeviceBody);
+      const token = await requireDevice(c);
+      if (token instanceof Response) return token;
+      const read = await devices.read(token);
+      switch (read.kind) {
+        case "no_device":
+          return badToken(c);
+        case "no_profile":
+          return refuse(c, 403, NO_LAPTOP_PROFILE, "no_laptop_profile");
+        case "device":
+          // Reading the Device isn't seeing it: only a heartbeat or an accepted report sets last_seen_at.
+          return c.json({
+            device_id: read.device.id,
+            kind: read.device.kind,
+            last_seen_at: read.device.lastSeenAt?.toISOString() ?? null,
+          } satisfies DeviceBody);
+      }
     });
 
     // The profile is always the token's person's, read in the token's Team. Reading it isn't being seen.
@@ -265,9 +284,15 @@ export function deviceRoutes({
         () => devices.seen(device, new Date(now())),
         () => limits.takeBackHeartbeat(device),
       );
-      // Gone since the token check: its person left the Team, and their Devices went with them.
-      if (seen === "no_device") return badToken(c);
-      return c.body(null, 204);
+      switch (seen) {
+        // Gone since the token check: its person left the Team, and their Devices went with them.
+        case "no_device":
+          return badToken(c);
+        case "no_profile":
+          return refuse(c, 403, NO_LAPTOP_PROFILE, "no_laptop_profile");
+        case "seen":
+          return c.body(null, 204);
+      }
     });
 
     // The Team, the Device and its person are always the token's, never the body's. A report counts against the limits
@@ -290,8 +315,10 @@ export function deviceRoutes({
         await findings.scanLocked(deviceReportCoverage(device, receivedAt), async (scan, tx) => {
           const allowance = await reportAllowance(tx, device);
           if (allowance.kind !== "allowed") throw new ReportRefused(allowance.kind);
-          // The Device is locked by reportAllowance, so it's still there: a Scan that rolls back undoes this too.
+          // The Device is locked by reportAllowance, so it's still there: a Scan that rolls back undoes these too. The
+          // report is stored as its latest unless a later one already is (#870).
           await markSeen(tx, device, new Date(receivedAt));
+          await markReported(tx, device, report, new Date(receivedAt));
           // The Standing acceptances in force for this Device at the report's receipt (#837): a Finding the Scan opens,
           // or sees again after it was Fixed, under one of their Rules is Accepted.
           for (const cover of await standingCoversFor(tx, device, new Date(receivedAt))) {
