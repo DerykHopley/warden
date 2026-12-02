@@ -15,14 +15,23 @@ use std::path::{Path, PathBuf};
 
 use crate::paths::Paths;
 
-/// What a second run says, while another holds the lock.
-pub const ANOTHER_RUN: &str = "another Guard Local install or uninstall is running: wait for it to finish, then run \
-                               this again.";
+/// Who may hold the lock, in the words every refusal uses: the lock can't say which run it is (#921).
+macro_rules! running {
+    () => {
+        "another Guard Local install, uninstall or login is running"
+    };
+}
+
+/// That another run holds the lock, without what to do: `login` adds its own advice.
+pub const RUNNING: &str = running!();
+
+/// What a second install or uninstall says, while another run holds the lock.
+pub const ANOTHER_RUN: &str = concat!(running!(), ": wait for it to finish, then run this again.");
 
 /// Why `take` didn't take the lock.
 #[derive(Debug, PartialEq, Eq)]
 pub enum LockError {
-    /// Another install or uninstall holds it.
+    /// Another install, uninstall or login holds it.
     AnotherRun,
     /// It couldn't be taken at all (a folder or file it couldn't make, no `flock`): why, naming the path.
     Failed(String),

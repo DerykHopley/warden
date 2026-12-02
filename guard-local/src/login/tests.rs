@@ -419,6 +419,31 @@ fn a_settings_file_that_is_not_a_json_object_is_left_as_it_is_and_the_laptop_sti
 }
 
 #[test]
+fn an_empty_settings_file_gets_guard_locals_hook_and_the_laptop_links() {
+    // #921: an empty file (`touch`) is no settings to Claude Code, not a file to fix.
+    let (ran, sandbox) = login_wiring(Vec::new(), Some(""), Some("ada"));
+
+    assert!(
+        ran.out
+            .contains("Linked: this laptop is a Company device in your Team."),
+        "{}",
+        ran.out
+    );
+    assert_eq!(
+        last_line(&ran.out),
+        format!(
+            "Claude Code's events now go to Warden through Guard Local (in {}).",
+            sandbox.paths.claude_settings().display()
+        )
+    );
+    assert!(!ran.out.contains("Fix the file"), "{}", ran.out);
+    assert_eq!(
+        settings_of(&sandbox)["hooks"]["SessionStart"][0]["hooks"],
+        serde_json::json!([our_hook(BINARY)])
+    );
+}
+
+#[test]
 fn with_no_laptop_user_no_hook_is_added_and_an_earlier_logins_is_taken_out() {
     // An earlier login's hook, from another path, beside another tool's.
     let before = serde_json::json!({
@@ -509,8 +534,9 @@ fn a_binary_not_named_guard_local_adds_no_hook_says_why_and_still_links() {
 }
 
 #[test]
-fn a_login_while_an_install_or_uninstall_runs_leaves_claude_codes_settings_alone() {
-    // An uninstall taking the hook out while this login adds it: one of them would lose the other's change.
+fn a_login_while_another_run_holds_the_lock_leaves_claude_codes_settings_alone() {
+    // An uninstall taking the hook out while this login adds it: one of them would lose the other's change. The
+    // holder may be an install, an uninstall or another login, and the lock can't say which (#921).
     let before = r#"{"model":"opus"}"#;
     let (ran, sandbox, held) =
         login_wiring_with(Vec::new(), Some(before), Some("ada"), BINARY, |paths| {
@@ -524,9 +550,10 @@ fn a_login_while_an_install_or_uninstall_runs_leaves_claude_codes_settings_alone
     let line = last_line(&ran.out);
     assert!(line.contains("hook wasn't added"), "{line}");
     assert!(
-        line.contains("another Guard Local install or uninstall is running"),
+        line.contains("another Guard Local install, uninstall or login is running"),
         "{line}"
     );
+    assert!(!line.contains("install or uninstall is running"), "{line}");
     assert!(line.contains("run `guard-local login` again"), "{line}");
     drop(held);
 }

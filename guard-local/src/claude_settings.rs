@@ -257,15 +257,18 @@ fn contents(file: &Path) -> io::Result<Option<Vec<u8>>> {
 /// What a settings file holds, and the settings in it.
 type Read = (Option<Vec<u8>>, Option<Settings>);
 
-/// What the file holds, and the settings in it; both `None` when there's no file. `Err` for a file Guard Local won't
-/// rewrite: one it can't read, one that isn't a JSON object, or one whose `hooks` isn't an object of lists as Claude
-/// Code writes it.
+/// What the file holds, and the settings in it; both `None` when there's no file, and no settings for an empty or
+/// whitespace-only file, which Claude Code reads as none (#921). `Err` for a file Guard Local won't rewrite: one it
+/// can't read, one that isn't a JSON object, or one whose `hooks` isn't an object of lists as Claude Code writes it.
 fn read(file: &Path) -> Result<Read, String> {
     let Some(bytes) =
         contents(file).map_err(|error| format!("couldn't read {}: {error}", file.display()))?
     else {
         return Ok((None, None));
     };
+    if bytes.trim_ascii().is_empty() {
+        return Ok((Some(bytes), None));
+    }
     let settings = match serde_json::from_slice(&bytes) {
         Ok(Value::Object(settings)) => settings,
         Ok(_) => return Err(format!("{} isn't a JSON object", file.display())),
@@ -696,6 +699,57 @@ mod tests {
             );
             assert!(why.contains("settings.json"), "{text}: {why}");
         }
+    }
+
+    /// Settings files Claude Code reads as no settings: one made with `touch`, and one with only whitespace.
+    const EMPTY: [&str; 2] = ["", " \n"];
+
+    #[test]
+    fn add_to_an_empty_file_writes_only_the_hooks_keeping_its_mode() {
+        // #921: an empty file was "isn't JSON (EOF while parsing …)", and the hook wasn't added.
+        for text in EMPTY {
+            let sandbox = sandbox();
+            sandbox.write(text);
+            let file = sandbox.paths.claude_settings();
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+
+            add(&sandbox.paths, Path::new(BINARY)).unwrap();
+
+            let settings = sandbox.read();
+            assert_eq!(
+                settings.as_object().unwrap().len(),
+                1,
+                "{text:?}: {settings}"
+            );
+            let hooks = settings["hooks"].as_object().unwrap();
+            assert_eq!(hooks.len(), 5, "{text:?}: {hooks:?}");
+            for (event, _) in EVENTS {
+                assert_eq!(
+                    hooks[event],
+                    json!([our_group(event, BINARY)]),
+                    "{text:?}: {event}"
+                );
+            }
+            assert_eq!(
+                std::fs::metadata(&file).unwrap().permissions().mode() & 0o7777,
+                0o644,
+                "{text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn remove_from_an_empty_file_has_nothing_to_take_out_and_writes_nothing() {
+        let sandbox = sandbox();
+        sandbox.write("");
+
+        assert_eq!(remove(&sandbox.paths), Ok(false));
+
+        assert_eq!(
+            std::fs::read(sandbox.paths.claude_settings()).unwrap(),
+            Vec::<u8>::new()
+        );
+        assert_eq!(sandbox.others_in_claude_dir(), Vec::<String>::new());
     }
 
     #[test]

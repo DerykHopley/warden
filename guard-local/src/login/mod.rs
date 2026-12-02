@@ -15,7 +15,7 @@ use crate::device_api::{
 };
 use crate::device_client::{DeviceClient, Reply, RequestError};
 use crate::device_file::{LinkedDevice, kind_name};
-use crate::lock::{InstallLock, LockError};
+use crate::lock::{InstallLock, LockError, RUNNING};
 use crate::origin::Origin;
 use crate::paths::Paths;
 use crate::token_store::TokenStore;
@@ -232,10 +232,9 @@ fn wire_hook(paths: &Paths, with_user: bool, binary: &Path) -> Vec<String> {
     // (no `flock` here) doesn't stop it, as it doesn't stop an uninstall.
     let lock = InstallLock::take(paths);
     let another_run = matches!(lock, Err(LockError::AnotherRun));
-    const ANOTHER_RUN: &str = "another Guard Local install or uninstall is running";
     if !with_user {
         let removed = if another_run {
-            Err(ANOTHER_RUN.to_owned())
+            Err(RUNNING.to_owned())
         } else {
             claude_settings::remove(paths)
         };
@@ -250,7 +249,7 @@ fn wire_hook(paths: &Paths, with_user: bool, binary: &Path) -> Vec<String> {
     let not_added =
         "Claude Code's events aren't sent through Guard Local: its hook wasn't added, as";
     let line = if another_run {
-        format!("{not_added} {ANOTHER_RUN}. Once it's finished, run `guard-local login` again.")
+        format!("{not_added} {RUNNING}. Once it's finished, run `guard-local login` again.")
     } else {
         match claude_settings::add(paths, binary) {
             Ok(()) => format!(
