@@ -282,6 +282,7 @@ export function createDevices({
         const hash = hashOfSecret(deviceCode);
         // The approver's member row is locked before the request, in the leave step's order: its delete locks the
         // member row, then its cascade reaches the request. Taken the other way round, a poll and a leave deadlock.
+        // `for share`, the mode `linkVerified` takes it in below, so that never upgrades a lock (#848 review).
         const seen = await requests(tx)
           .select("approved_by")
           .where("device_code_hash", "=", hash)
@@ -292,7 +293,7 @@ export function createDevices({
             .selectFrom("team_members")
             .select("user_id")
             .where("user_id", "=", seen.approved_by)
-            .forKeyShare()
+            .forShare()
             .executeTakeFirst();
           // They left while this poll waited: the cascade took the request with them.
           if (approver === undefined) return { kind: "no_such_code" };

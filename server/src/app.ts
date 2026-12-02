@@ -677,6 +677,15 @@ export function createApp(deps: AppDeps, mount?: MountRoutes): Hono<AppEnv> {
         return c.body(null, 204);
       case "no_claim":
         return c.json({ error: "No pending claim to confirm" }, 404);
+      case "name_taken":
+        return c.json(
+          {
+            error:
+              "Someone else in the Team has just linked that user name, so the claim stays pending",
+            code: "name_taken",
+          } satisfies ConflictBody,
+          409,
+        );
       case "not_admin":
         return c.json({ error: ROLE_TOO_LOW }, 403);
       case "not_in_team":

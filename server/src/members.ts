@@ -340,6 +340,11 @@ export type ClaimConfirmed =
   | { kind: "confirmed" }
   /** The person has no pending claim in the Team (no such person included); nothing written. */
   | { kind: "no_claim" }
+  /**
+   * Nobody held the claim's name when the confirm read it, and another person's link to it (their login or typed
+   * link) committed before the confirm wrote. Nothing written; the claim stays pending.
+   */
+  | { kind: "name_taken" }
   /** The actor isn't an Admin any more (a change committed while theirs waited for the lock). Nothing written. */
   | { kind: "not_admin" }
   /** Clerk's membership list doesn't hold the actor: they've left the Organization. Nothing written. */
@@ -966,6 +971,8 @@ export function createMembers({
     claimPseudonym: async ({ team, userId, pseudonym }) => {
       try {
         return await withTeam(team, async (tx): Promise<PseudonymClaimed> => {
+          // Before any link, so an Admin's confirm of their claim and this take turns.
+          if (!(await lockOwnWrites(tx, userId, "own"))) return { kind: "not_in_team" };
           // Checked in this transaction, which holds a held profile until it ends: a take-away under way is waited for.
           if (holdsLaptopProfile !== undefined && (await holdsLaptopProfile(tx, userId))) {
             return { kind: "has_laptop_profile" };
@@ -1046,60 +1053,65 @@ export function createMembers({
       // As `clearPseudonymLink` checks: an Admin who has left the Organization confirms nothing.
       const check = await checkPeople(team, actorId, refused);
       if (check.kind !== "read") return check;
-      return withTeam(team, async (tx): Promise<ClaimConfirmed> => {
-        await lockTeam(tx, team);
-        // requireRole read the actor's Role before the lock; a change that committed since may have taken it.
-        if ((await roleOf(tx, actorId)) !== "admin") return { kind: "not_admin" };
-        // As `pseudonymLinks` drops them, so only a claim it lists is confirmed: a claimant who has left goes with their
-        // claim, and a holder who has left with their link.
-        await dropLeavers(tx, team, check);
-        const seen = await claimOf(tx, userId);
-        if (seen === undefined) return { kind: "no_claim" };
-        // The links first, in a login's order (the name's, then the claimant's own), then the claim: a login waits for
-        // this confirm, or this confirm for it, and never each for the other.
-        await tx
-          .selectFrom("pseudonym_links")
-          .select("user_id")
-          .where("pseudonym", "=", seen.pseudonym)
-          .forUpdate()
-          .execute();
-        await tx
-          .selectFrom("pseudonym_links")
-          .select("user_id")
-          .where("user_id", "=", userId)
-          .forUpdate()
-          .execute();
-        // The claim as it stands under its lock: a login that committed meanwhile may have moved or ended it.
-        const claim = await claimOf(tx, userId, "lock");
-        if (claim === undefined) return { kind: "no_claim" };
-        const holder = await holderOf(tx, claim.pseudonym);
-        await tx
-          .deleteFrom("pseudonym_links")
-          .where((eb) => eb.or([eb("pseudonym", "=", claim.pseudonym), eb("user_id", "=", userId)]))
-          .execute();
-        await tx
-          .insertInto("pseudonym_links")
-          .values({
-            team_id: team,
-            user_id: userId,
-            pseudonym: claim.pseudonym,
-            verified: true,
-            linked_by: userId,
-          })
-          .execute();
-        await tx.deleteFrom("pseudonym_link_claims").where("user_id", "=", userId).execute();
-        await tx
-          .insertInto("pseudonym_link_log")
-          .values({
-            team_id: team,
-            user_id: userId,
-            kind: "confirmed",
-            held_by: holder ?? null,
-            actor_id: actorId,
-          })
-          .execute();
-        return { kind: "confirmed" };
-      });
+      try {
+        return await withTeam(team, async (tx): Promise<ClaimConfirmed> => {
+          await lockTeam(tx, team);
+          // requireRole read the actor's Role before the lock; a change that committed since may have taken it.
+          if ((await roleOf(tx, actorId)) !== "admin") return { kind: "not_admin" };
+          // As `pseudonymLinks` drops them, so only a claim it lists is confirmed: a claimant who has left goes with
+          // their claim, and a holder who has left with their link.
+          await dropLeavers(tx, team, check);
+          // The claimant's own writes (their login, their typed link) take their row first, as this does before any
+          // link or claim: so the two take turns, and the claim read below stays as read until this commits.
+          if (!(await lockOwnWrites(tx, userId, "confirm"))) return { kind: "no_claim" };
+          const claim = await claimOf(tx, userId, "lock");
+          if (claim === undefined) return { kind: "no_claim" };
+          // Whoever holds the name, locked to be deleted. A link to it made after this read (another person's login or
+          // typed link) is refused by the one-person key at the insert below: `name_taken`.
+          const holder = (
+            await tx
+              .selectFrom("pseudonym_links")
+              .select("user_id")
+              .where("pseudonym", "=", claim.pseudonym)
+              .forUpdate()
+              .executeTakeFirst()
+          )?.user_id;
+          await tx
+            .deleteFrom("pseudonym_links")
+            .where((eb) =>
+              eb.or([eb("pseudonym", "=", claim.pseudonym), eb("user_id", "=", userId)]),
+            )
+            .execute();
+          await tx
+            .insertInto("pseudonym_links")
+            .values({
+              team_id: team,
+              user_id: userId,
+              pseudonym: claim.pseudonym,
+              verified: true,
+              linked_by: userId,
+            })
+            .execute();
+          await tx.deleteFrom("pseudonym_link_claims").where("user_id", "=", userId).execute();
+          await tx
+            .insertInto("pseudonym_link_log")
+            .values({
+              team_id: team,
+              user_id: userId,
+              kind: "confirmed",
+              held_by: holder ?? null,
+              actor_id: actorId,
+            })
+            .execute();
+          return { kind: "confirmed" };
+        });
+      } catch (error) {
+        // Thrown, so the whole confirm rolls back and nothing is written.
+        if (isPgError(error, "23505") && error.constraint === ONE_PERSON_KEY) {
+          return { kind: "name_taken" };
+        }
+        throw error;
+      }
     },
 
     clearPseudonymLink: async ({ team, userId, actorId }) => {
@@ -1282,10 +1294,13 @@ const ONE_PERSON_KEY = "pseudonym_links_one_person";
  * pseudonym, and their pending claim goes. Held by another person: both links stay, and their pending claim is set to
  * it, replacing an older one; a login never moves a name another person holds. Either way one row is logged. Two
  * claims at once on one unheld pseudonym: the table's unique key decides, and the loser's claim is pending. The
- * claimant's `team_members` row must be locked by the caller (the poll locks it), so the leave step can't take it
- * meanwhile.
+ * claimant's `team_members` row must exist; this locks it `for share` first (`lockOwnWrites`), so an Admin's confirm
+ * of their claim waits for this or this for it, and the leave step can't take it meanwhile. A caller that locks it
+ * earlier (the poll) takes it `for share` too, so this never upgrades a lock.
  */
 export const linkVerified: LinkVerified = async (tx, { team, userId, pseudonym }) => {
+  // Before any link or claim, so an Admin's confirm of their claim and this take turns.
+  await lockOwnWrites(tx, userId, "own");
   const holder = await holderOf(tx, pseudonym);
   if (holder !== undefined && holder !== userId)
     return claimPending(tx, team, userId, pseudonym, holder);
@@ -1349,6 +1364,23 @@ async function holderOf(tx: Transaction<Database>, pseudonym: string): Promise<s
     .forKeyShare()
     .executeTakeFirst();
   return row?.user_id;
+}
+
+/**
+ * Locks `userId`'s `team_members` row: the first lock each writer of their link or claim takes, before any link or
+ * claim, so those writers take turns per person and can't deadlock over the rows after it (#848 review). Their own
+ * writes (`"own"`: their login's `linkVerified`, their typed link) take it `for share`; an Admin's confirm of their
+ * claim (`"confirm"`) takes it `for no key update`, which waits for those and they for it. Neither mode stops a
+ * foreign key's check (`for key share`). False when they have no row.
+ */
+async function lockOwnWrites(
+  tx: Transaction<Database>,
+  userId: string,
+  by: "own" | "confirm",
+): Promise<boolean> {
+  const query = tx.selectFrom("team_members").select("user_id").where("user_id", "=", userId);
+  const row = await (by === "own" ? query.forShare() : query.forNoKeyUpdate()).executeTakeFirst();
+  return row !== undefined;
 }
 
 /** `userId`'s pending claim, if any, its row locked `for update` with `lock`. */

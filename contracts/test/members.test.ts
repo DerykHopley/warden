@@ -98,6 +98,7 @@ describe("ConflictBody", () => {
     "already_linked",
     "pseudonym_taken",
     "has_laptop_profile",
+    "name_taken",
   ])("accepts the code %s", (code) => {
     const body = { error: "words", code };
     expect(ConflictBody.parse(body)).toEqual(body);

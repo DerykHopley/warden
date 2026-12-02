@@ -495,11 +495,13 @@ describe("GET /api/team/pseudonym-links: verified links and pending claims (Guar
       { userId: "user_alice", verified: true },
       { userId: "user_bob", verified: false },
     ]);
+    // Order is the next case's.
+    expect(body.claims).toHaveLength(2);
     expect(body.claims).toEqual(
-      [
+      expect.arrayContaining([
         { userId: "user_carol", claimedAt: claimedAt("user_carol"), heldBy: "user_bob" },
         { userId: ADMIN, claimedAt: claimedAt(ADMIN), heldBy: "user_alice" },
-      ].sort((a, b) => a.claimedAt.localeCompare(b.claimedAt) || a.userId.localeCompare(b.userId)),
+      ]),
     );
     for (const name of [aliceName, bobName]) {
       expect(res.text).not.toContain(pseudonym(PSEUDONYM_KEY, id, name));

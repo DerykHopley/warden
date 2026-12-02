@@ -358,6 +358,190 @@ describe("Members.confirmPseudonymClaim", () => {
   });
 });
 
+describe("a confirm and other link writes at once (#848 review)", () => {
+  it("answers 409 name_taken, writing nothing, when another person's link to the unheld name commits before the confirm writes", async () => {
+    const { app } = claimsApp();
+    const t = await team();
+    const held = await aliceHoldsCarolClaims(app, t);
+    const cleared = await call(app, key, "DELETE", `/api/team/members/${ALICE}/pseudonym`, {
+      as: ADMIN,
+      teamId: t,
+    });
+    expect(cleared.status).toBe(204);
+    const before = await written(t);
+
+    // The Member types the unheld name, not yet committed when the confirm writes Carol's link to it.
+    const typed = await heldOpen(
+      t,
+      "insert into pseudonym_links (team_id, user_id, pseudonym, linked_by) values ($1, $2, $3, $2)",
+      [t, MEMBER, held],
+    );
+    try {
+      const answer = confirm(app, ADMIN, t, CAROL);
+      await typed.queued(1);
+      await typed.end("commit");
+      expect(await answer).toMatchObject({
+        status: 409,
+        body: {
+          error:
+            "Someone else in the Team has just linked that user name, so the claim stays pending",
+          code: "name_taken",
+        },
+      });
+    } finally {
+      await typed.end("rollback");
+    }
+    expect(await written(t)).toEqual({
+      ...before,
+      links: [
+        ...before.links,
+        { user_id: MEMBER, pseudonym: held, verified: false, linked_by: MEMBER },
+      ].sort((a, b) => a.user_id.localeCompare(b.user_id)),
+    });
+  });
+
+  it("takes turns with the claimant's login, which went first: the login links them and the confirm finds no claim, never a deadlock", async () => {
+    const { app } = claimsApp();
+    const t = await team();
+    const held = laptop("alice");
+    await typeLink(app, ALICE, t, held);
+    expect(await loginClaim(t, CAROL, held)).toBe("pending");
+    const own = laptop("carol");
+
+    // Carol's row held by another change, so her login (to a name nobody holds) and then the confirm queue behind it.
+    const gate = await heldOpen(t, CLAIMANT_ROW, [CAROL]);
+    try {
+      const login = loginClaim(t, CAROL, own);
+      await gate.queued(1);
+      const confirmed = membersOf().confirmPseudonymClaim({
+        team: t,
+        userId: CAROL,
+        actorId: ADMIN,
+      });
+      await gate.queued(2);
+      await gate.end("rollback");
+      expect(await Promise.allSettled([login, confirmed])).toEqual([
+        { status: "fulfilled", value: "verified" },
+        { status: "fulfilled", value: { kind: "no_claim" } },
+      ]);
+    } finally {
+      await gate.end("rollback");
+    }
+    expect(await linkRows(t)).toEqual([
+      {
+        user_id: ALICE,
+        pseudonym: pseudonym(PSEUDONYM_KEY, t, held),
+        verified: false,
+        linked_by: ALICE,
+      },
+      {
+        user_id: CAROL,
+        pseudonym: pseudonym(PSEUDONYM_KEY, t, own),
+        verified: true,
+        linked_by: CAROL,
+      },
+    ]);
+    expect(await claimRows(t)).toEqual([]);
+    expect((await logRows(t)).map((row) => row.kind)).not.toContain("confirmed");
+  });
+
+  it("takes turns with the claimant's typed link, which went first: the confirm then moves the name, never an error", async () => {
+    const { app } = claimsApp();
+    const t = await team();
+    const held = laptop("alice");
+    await typeLink(app, ALICE, t, held);
+    expect(await loginClaim(t, CAROL, held)).toBe("pending");
+    const members = membersOf();
+
+    const gate = await heldOpen(t, CLAIMANT_ROW, [CAROL]);
+    try {
+      const typed = members.claimPseudonym({
+        team: t,
+        userId: CAROL,
+        pseudonym: pseudonym(PSEUDONYM_KEY, t, laptop("carol")),
+      });
+      await gate.queued(1);
+      const confirmed = members.confirmPseudonymClaim({ team: t, userId: CAROL, actorId: ADMIN });
+      await gate.queued(2);
+      await gate.end("rollback");
+      expect(await Promise.allSettled([typed, confirmed])).toEqual([
+        { status: "fulfilled", value: expect.objectContaining({ kind: "linked" }) },
+        { status: "fulfilled", value: { kind: "confirmed" } },
+      ]);
+    } finally {
+      await gate.end("rollback");
+    }
+    expect(await linkRows(t)).toEqual([
+      {
+        user_id: CAROL,
+        pseudonym: pseudonym(PSEUDONYM_KEY, t, held),
+        verified: true,
+        linked_by: CAROL,
+      },
+    ]);
+    expect((await logRows(t)).at(-1)).toEqual({
+      user_id: CAROL,
+      kind: "confirmed",
+      held_by: ALICE,
+      actor_id: ADMIN,
+    });
+  });
+});
+
+/** Locks a person's `team_members` row as a change to it would, so what queues on that row waits. */
+const CLAIMANT_ROW = "select user_id from team_members where user_id = $1 for update";
+
+const membersOf = () =>
+  createMembers({ withTeam, clerkOrganizations: inClerk(), logger: createLogger(() => {}) });
+
+/**
+ * A transaction of its own in Team `t` that has run `statement`, held open until `end` (which a second call makes a
+ * no-op). `queued(n)` resolves once `n` sessions wait behind it, directly or behind one that does. It reads through
+ * `probe`, not the open transaction, whose view of `pg_stat_activity` is fixed at its first read and so would never show
+ * a session opened after it.
+ */
+async function heldOpen(t: string, statement: string, values: unknown[]) {
+  const own = poolAs("warden_app", inject("testDatabase"));
+  const client = await own.connect();
+  await client.query("begin");
+  await client.query("select set_config('warden.team_id', $1, true)", [t]);
+  await client.query(statement, values);
+  const { rows } = await client.query<{ pid: number }>("select pg_backend_pid() as pid");
+  const pid = rows[0]!.pid;
+  let ended = false;
+  return {
+    queued: (n: number) =>
+      waitUntil(async () => {
+        const waiting = await probe.query<{ n: number }>(
+          `with waits as (select pid, pg_blocking_pids(pid) as behind from pg_stat_activity)
+           select count(*)::int as n from waits
+            where $1 = any(behind) or behind && array(select pid from waits where $1 = any(behind))`,
+          [pid],
+        );
+        return waiting.rows[0]!.n >= n;
+      }),
+    end: async (how: "commit" | "rollback") => {
+      if (ended) return;
+      ended = true;
+      try {
+        await client.query(how);
+      } finally {
+        client.release();
+        await own.end();
+      }
+    },
+  };
+}
+
+/** Resolves once `check` holds, checking every 10 ms for up to 5 s. */
+async function waitUntil(check: () => Promise<boolean>): Promise<void> {
+  for (let tries = 0; tries < 500; tries++) {
+    if (await check()) return;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  throw new Error("Gave up waiting after 5 s");
+}
+
 describe("Team B and Team A's claims", () => {
   it("Team B's Admin can't confirm a Team A person's claim: 404, Team A unchanged", async () => {
     const { app } = claimsApp();

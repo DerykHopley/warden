@@ -275,7 +275,7 @@ export function createLaptopProfiles({
 
 /**
  * Whether `userId` is in the Team `tx` runs as. Their Role row is locked against the leave step's delete (`for key
- * share`, as a poll locks it) until `tx` ends.
+ * share`) until `tx` ends.
  */
 export async function inTeam(tx: Transaction<Database>, userId: string): Promise<boolean> {
   const row = await tx
