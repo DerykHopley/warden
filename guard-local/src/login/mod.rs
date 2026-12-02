@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 use crate::commands::Failure;
 use crate::config;
 use crate::device_api::{
-    DeviceApiError, DeviceCodePollBody, DeviceCodeStartBody, DeviceCodeStartBodyTeam,
-    DeviceCodeStarted, DeviceKind, DeviceLink, DeviceTokenIssued,
+    DeviceApiError, DeviceCodePollBody, DeviceCodeStartBody, DeviceCodeStartBodyReplacesDeviceId,
+    DeviceCodeStartBodyTeam, DeviceCodeStarted, DeviceKind, DeviceLink, DeviceTokenIssued,
 };
 use crate::device_client::{DeviceClient, Reply, RequestError};
 use crate::device_file::{LinkedDevice, kind_name};
@@ -165,8 +165,10 @@ pub fn login(
         kind,
         team: team.clone(),
         user_name: user_name.map(str::to_owned),
+        replaces_device_id: earlier_device(paths, &team),
     };
-    // A Warden from before #804 takes it only without the laptop user, and its issue has no `link` to print.
+    // A Warden from before #804 takes it only without the laptop user, and its issue has no `link` to print; one from
+    // before #875, only without the earlier Device.
     let started = start(&warden, &mut body, client)?;
     let _ = writeln!(
         out,
@@ -236,6 +238,20 @@ fn link_line(link: Option<DeviceLink>, user_name: Option<&str>) -> Option<String
     }
 }
 
+/// The Device this laptop had in `team`, from `device.json`, for Warden to replace with the new one (#875): one laptop
+/// is one Device. None when there's no `device.json`, it can't be read, it names another Team, or its id isn't a UUID;
+/// the login then goes on without it.
+fn earlier_device(
+    paths: &Paths,
+    team: &DeviceCodeStartBodyTeam,
+) -> Option<DeviceCodeStartBodyReplacesDeviceId> {
+    let linked = LinkedDevice::load(paths).ok().flatten()?;
+    if linked.team != **team {
+        return None;
+    }
+    DeviceCodeStartBodyReplacesDeviceId::try_from(linked.device_id).ok()
+}
+
 fn team_of(given: Option<&str>) -> Result<DeviceCodeStartBodyTeam, Failure> {
     let given = given.ok_or_else(|| {
         Failure::new(
@@ -268,14 +284,27 @@ fn has_code(reply: &Reply, code: &str) -> bool {
     api_error(reply).is_some_and(|error| error.code.as_deref() == Some(code))
 }
 
-/// Whether the reply is a `DeviceApiError` whose words name `user_name`.
-fn refuses_user_name(reply: &Reply) -> bool {
-    api_error(reply).is_some_and(|error| error.error.contains("user_name"))
+/// Takes out of `body` each optional field a 400's words name, and says whether it took any. A Warden from before a
+/// field reads the start body strictly, and its refusal names the fields it doesn't know.
+fn drop_refused_fields(reply: &Reply, body: &mut DeviceCodeStartBody) -> bool {
+    let Some(words) = api_error(reply).map(|error| error.error.to_string()) else {
+        return false;
+    };
+    let mut dropped = false;
+    if body.user_name.is_some() && words.contains("user_name") {
+        body.user_name = None;
+        dropped = true;
+    }
+    if body.replaces_device_id.is_some() && words.contains("replaces_device_id") {
+        body.replaces_device_id = None;
+        dropped = true;
+    }
+    dropped
 }
 
-/// Starts a device code, or says why Warden didn't. A Warden from before #804 reads the start body strictly and
-/// refuses `user_name` with a 400 naming it: it's asked once more without it, taken out of `body`, and the login goes on
-/// with no link.
+/// Starts a device code, or says why Warden didn't. A Warden from before #804 refuses `user_name`, and one from before
+/// #875 `replaces_device_id`, with a 400 naming it: it's asked once more without each field named, taken out of
+/// `body`, and the login goes on with no link, or adding a Device beside the earlier one.
 fn start(
     warden: &Origin,
     body: &mut DeviceCodeStartBody,
@@ -287,8 +316,7 @@ fn start(
             .map_err(|why| Failure::new(format!("couldn't start the login: {why}")))
     };
     let mut reply = ask(body)?;
-    if reply.status == 400 && body.user_name.is_some() && refuses_user_name(&reply) {
-        body.user_name = None;
+    if reply.status == 400 && drop_refused_fields(&reply, body) {
         reply = ask(body)?;
     }
     match reply.status {
@@ -380,6 +408,12 @@ fn poll(
                 }
                 404 if has_code(&reply, "no_such_code") => {
                     return Err(expired());
+                }
+                // The approver's Laptop profile was taken away before the poll (#870): logging in again won't help
+                // until they have one, which Warden's words say how to get.
+                403 if has_code(&reply, "no_laptop_profile") => {
+                    let words = api_error(&reply).map(|error| error.error.to_string());
+                    return Err(Failure::new(words.unwrap_or_default()));
                 }
                 429 => {
                     wait = reply.retry_after.unwrap_or(interval);

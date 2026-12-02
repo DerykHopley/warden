@@ -263,7 +263,11 @@
         "properties": {
           "team": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,128}$" },
           "kind": { "$ref": "#/components/schemas/DeviceKind" },
-          "user_name": { "type": "string" }
+          "user_name": { "type": "string" },
+          "replaces_device_id": {
+            "type": "string",
+            "pattern": "^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$"
+          }
         },
         "required": ["team", "kind"],
         "additionalProperties": false,

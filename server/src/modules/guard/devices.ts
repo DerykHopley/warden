@@ -6,7 +6,8 @@
 // `team_members` row, by cascading foreign keys. Each Device keeps when it was last seen (#824, 0030_device_last_seen)
 // and its latest accepted report (#870, 0033_device_latest_report), which a Lead or an Admin lists; an Admin may change
 // its kind. A Device whose person holds no Laptop profile is answered no profile, and a code whose approver lost theirs
-// before the poll issues no Device (#870).
+// before the poll issues no Device (#870). A login that names the laptop's earlier Device replaces it when the new one
+// is issued, only when it is the approver's own (#875, 0040_device_replaces).
 import { randomInt } from "node:crypto";
 import type { DeviceKind, DeviceReportBody } from "@warden/contracts";
 import { type ColumnType, type Generated, sql, type Transaction } from "kysely";
@@ -48,6 +49,11 @@ export type DeviceTables = {
      * Device's issue claims it for the approver.
      */
     pseudonym: Generated<string | null>;
+    /**
+     * The laptop's earlier Device the login named (#875, 0040_device_replaces), or null: the issue deletes it when it
+     * is the approver's own. No foreign key; it may be gone by then.
+     */
+    replaces_device_id: Generated<string | null>;
   };
 };
 
@@ -145,9 +151,10 @@ export interface Devices {
   /**
    * Starts a login for `team` and `kind`, first deleting the Team's expired requests. Its user code is shown
    * `XXXX-XXXX`, drawn again on a clash with one of the Team's live requests. No such Team writes nothing.
-   * `pseudonym` is the laptop user's, kept on the request for the issue's link; never the user name.
+   * `pseudonym` is the laptop user's, kept on the request for the issue's link; never the user name. `replaces` is the
+   * laptop's earlier Device (a UUID), kept on the request for the issue to delete (#875).
    */
-  start(team: string, kind: DeviceKind, pseudonym?: string): Promise<Started>;
+  start(team: string, kind: DeviceKind, pseudonym?: string, replaces?: string): Promise<Started>;
   /**
    * Records `userId` as the approver of the Team's live request with this user code (typed with or without its hyphen,
    * in any case). Approved by them already writes nothing; by another person, it stays theirs.
@@ -159,6 +166,9 @@ export interface Devices {
    * time the token leaves the store. A claim that throws rolls it all back: no Device, the request kept. Sooner than the interval after the last
    * poll: slow down. Expired: deleted. A malformed code is no such code. Approved by a person who no longer holds a
    * Laptop profile (taken away after their approval): the request is deleted, with no Device, token or link (#870).
+   * Issued for a request that names the laptop's earlier Device, the same transaction deletes that Device, with its
+   * token's hash and latest report, only when it is the approver's (#875); any other id deletes nothing. A poll that
+   * doesn't issue deletes no Device.
    */
   poll(deviceCode: string): Promise<Polled>;
   /** The Device a Device token belongs to, or undefined; never throws for a malformed token. */
@@ -292,7 +302,7 @@ export function createDevices({
   linkVerified: LinkVerified;
 }): Devices {
   return {
-    start: (team, kind, pseudonym) =>
+    start: (team, kind, pseudonym, replaces) =>
       withTeam(team, async (tx): Promise<Started> => {
         const exists = await tx.selectFrom("teams").select("id").executeTakeFirst();
         if (exists === undefined) return { kind: "no_such_team" };
@@ -312,6 +322,7 @@ export function createDevices({
               kind,
               expires_at: new Date(at.getTime() + DEVICE_CODE_SECONDS * 1000),
               pseudonym: pseudonym ?? null,
+              replaces_device_id: replaces ?? null,
             })
             .onConflict((conflict) => conflict.constraint(ONE_USER_CODE).doNothing())
             .returning("team_id")
@@ -415,6 +426,17 @@ export function createDevices({
         if (!(await holdsProfile(tx, request.approved_by))) {
           await byCode.execute();
           return { kind: "no_profile" };
+        }
+        // The laptop's earlier Device, only when it's the approver's own: another person's stays theirs, and another
+        // Team's is hidden by row-level security. Its token's hash goes with it, so the old token answers bad token.
+        // After the Role row and the request, in `reportAllowance`'s order (Role row, then Device), so a report on it
+        // under way is waited for, never deadlocked with; a report that comes after finds no Device (#875).
+        if (request.replaces_device_id !== null) {
+          await tables
+            .deleteFrom("devices")
+            .where("id", "=", request.replaces_device_id)
+            .where("user_id", "=", request.approved_by)
+            .execute();
         }
         const deviceToken = newTeamSecret(team);
         const { id } = await tables

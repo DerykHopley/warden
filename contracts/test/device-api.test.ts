@@ -199,6 +199,24 @@ describe("DeviceCodeStartBody", () => {
     ["a laptop user", { team: "org_2abc", kind: "company", user_name: "ada" }],
     // The server stores no pseudonym for it, as the hook stores no developer for an empty header.
     ["an empty laptop user", { team: "org_2abc", kind: "company", user_name: "" }],
+    // #875: the laptop's earlier Device, which the login replaces; optional, so a laptop from before it still starts.
+    [
+      "the Device it replaces",
+      {
+        team: "org_2abc",
+        kind: "company",
+        replaces_device_id: "0b6c3f1e-8d2a-4c5b-9e7f-1a2b3c4d5e6f",
+      },
+    ],
+    [
+      "the Device it replaces, in capitals",
+      {
+        team: "org_2abc",
+        kind: "personal",
+        user_name: "ada",
+        replaces_device_id: "0B6C3F1E-8D2A-4C5B-9E7F-1A2B3C4D5E6F",
+      },
+    ],
   ])("accepts %s", (_name, body) => {
     expect(DeviceCodeStartBody.parse(body)).toEqual(body);
   });
@@ -212,6 +230,20 @@ describe("DeviceCodeStartBody", () => {
     ["a field it doesn't read", { team: "org_2abc", kind: "company", extra: 1 }],
     ["a laptop user that isn't a string", { team: "org_2abc", kind: "company", user_name: 1 }],
     ["a null laptop user", { team: "org_2abc", kind: "company", user_name: null }],
+    [
+      "a replaced Device that isn't a UUID",
+      { team: "org_2abc", kind: "company", replaces_device_id: "laptop-1" },
+    ],
+    [
+      "a replaced Device with a UUID inside it",
+      {
+        team: "org_2abc",
+        kind: "company",
+        replaces_device_id: " 0b6c3f1e-8d2a-4c5b-9e7f-1a2b3c4d5e6f",
+      },
+    ],
+    ["an empty replaced Device", { team: "org_2abc", kind: "company", replaces_device_id: "" }],
+    ["a null replaced Device", { team: "org_2abc", kind: "company", replaces_device_id: null }],
   ])("refuses %s", (_name, body) => {
     expect(DeviceCodeStartBody.safeParse(body).success).toBe(false);
   });
