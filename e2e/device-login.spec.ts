@@ -69,7 +69,11 @@ test("Grace approves her laptop's code at /device, and the laptop's next poll ge
     headers: { Authorization: `Bearer ${device_token}` },
   });
   expect(device.status()).toBe(200);
-  expect((await device.json()) as DeviceBody).toEqual({ device_id, kind: "company", last_seen_at: null });
+  expect((await device.json()) as DeviceBody).toEqual({
+    device_id,
+    kind: "company",
+    last_seen_at: null,
+  });
 });
 
 test("a person in another Team approving Acme's code is told no such code is waiting in their own Team, and Acme's login stays pending", async ({
