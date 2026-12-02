@@ -219,6 +219,10 @@ beside the dashboard API, which stays unversioned. No route takes a Clerk sessio
 - **Device-code login:** Guard Local starts a login for its Team and kind, and shows its person the `user_code`. The
   person approves it in Warden while signed in (`POST /api/me/device-codes/approve`, a dashboard route outside this
   document, with `DeviceCodeApproveBody`). The poll answers 202 until then, and 201 with the Device token once, after.
+- **The report:** `POST /device/reports` takes the Device token and a `DeviceReportBody`: each agent and its login's
+  org UUID (`null` when signed out), Guard Local's version and SHA-256, and SafeAgents' and the plugin's SHA-256
+  (`null` when not installed). It names no Team, Device or person: those come from the token. It answers 204, and the
+  server reconciles it as one Guard Scan of the Device. Its body is at most `DEVICE_REPORT_BODY_LIMIT_BYTES` (16 KiB).
 
 - **The routes:** `deviceApiV1Routes` (in `src/device-api.ts`) lists each route's method, path, request body and
   answers. Each schema a route names is registered in `contractsRegistry`, and the document names it by that id.
@@ -248,5 +252,10 @@ Guard Local cargo test fails when the committed `device_api` module differs from
   without breaking an installed Guard Local. A request body is written as the server reads it (the `input` side), so
   it can stay strict. A schema that reads differently as a body and as an answer can't be both: the document refuses
   it, so register one of each.
+- **A `.refine` isn't in the document.** JSON Schema can't say it, so the server alone enforces it. Where a weaker
+  rule exists, the document carries that: a report's `agents` (each agent listed once) is registered in
+  `uniqueItemsRegistry`, which writes `uniqueItems: true`, though that only refuses two whole items alike, not two
+  logins for one agent. `typify` keeps the field a `Vec` and checks neither, so Guard Local's report must list each
+  agent once itself; the server answers 400 when it doesn't.
 - **A breaking change needs `/v2`,** never an edit to `/v1`: removing or renaming a field, a new required request
   field, or a changed type.

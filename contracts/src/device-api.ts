@@ -4,7 +4,8 @@
 // tolerates a field it doesn't know (`z.object`, never strict), so the server may add one within `/v1`; a breaking
 // change (a removed or renamed field, a new required request field, a changed type) goes to `/v2`.
 import { z } from "zod";
-import { contractsRegistry, NOT_BLANK, NOT_BLANK_MESSAGE } from "./finding.ts";
+import { contractsRegistry, NOT_BLANK, NOT_BLANK_MESSAGE, uniqueItemsRegistry } from "./finding.ts";
+import { LaptopProfileAgent } from "./laptop-profiles.ts";
 
 /** The body every Device API refusal answers: words to show, and an optional code to tell the cause by. */
 export const DeviceApiError = z
@@ -112,13 +113,84 @@ export const DeviceBody = z
   });
 export type DeviceBody = z.infer<typeof DeviceBody>;
 
+/** The largest body a report reads; a longer one answers 413. A full report is a few hundred bytes. */
+export const DEVICE_REPORT_BODY_LIMIT_BYTES = 16 * 1024;
+
+/** The most agents one report lists. */
+export const DEVICE_REPORT_AGENTS_MAX = 10;
+
+/**
+ * An org UUID as a report sends it: 8-4-4-4-12 hex digits, in any case. A pattern rather than `z.uuid()`, whose
+ * `format: uuid` would have the Rust types need the `uuid` crate. Any UUID a Laptop profile allows matches it.
+ */
+const OrgUuid = z
+  .string()
+  .regex(
+    /^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$/,
+    "an org UUID",
+  );
+
+/** A file's SHA-256: 64 lower-case hex digits. */
+const Sha256 = z.string().regex(/^[0-9a-f]{64}$/, "64 lower-case hex digits");
+
+/** One agent on the Device, and the Anthropic org its login belongs to: null when it's signed out. */
+export const DeviceAgentLogin = z
+  .strictObject({ agent: LaptopProfileAgent, login_org: OrgUuid.nullable() })
+  .register(contractsRegistry, {
+    id: "DeviceAgentLogin",
+    description: "An agent on the Device, and its login's org UUID, or null when signed out.",
+  });
+export type DeviceAgentLogin = z.infer<typeof DeviceAgentLogin>;
+
+/** The Guard Local that sends the report: its version, as the release tag has it, and its binary's hash. */
+export const GuardLocalBuild = z
+  .strictObject({
+    version: z.string().regex(/^[0-9]+\.[0-9]+\.[0-9]+$/, "x.y.z digits"),
+    sha256: Sha256,
+  })
+  .register(contractsRegistry, {
+    id: "GuardLocalBuild",
+    description: "Guard Local's version (x.y.z) and its binary's SHA-256.",
+  });
+export type GuardLocalBuild = z.infer<typeof GuardLocalBuild>;
+
+/** An installed file's hash. */
+export const InstalledHash = z.strictObject({ sha256: Sha256 }).register(contractsRegistry, {
+  id: "InstalledHash",
+  description: "An installed file's SHA-256.",
+});
+export type InstalledHash = z.infer<typeof InstalledHash>;
+
+/**
+ * `POST /device/reports`' body: the agents on the Device and their logins' orgs, and the hashes of Guard Local,
+ * SafeAgents and the plugin (null when not installed). The Team, the Device and its person all come from the token.
+ */
+export const DeviceReportBody = z
+  .strictObject({
+    agents: z
+      .array(DeviceAgentLogin)
+      .max(DEVICE_REPORT_AGENTS_MAX)
+      .refine((agents) => new Set(agents.map((a) => a.agent)).size === agents.length, {
+        message: "each agent is listed once",
+      })
+      .register(uniqueItemsRegistry, { uniqueItems: true }),
+    guard_local: GuardLocalBuild,
+    safeagents: InstalledHash.nullable(),
+    plugin: InstalledHash.nullable(),
+  })
+  .register(contractsRegistry, {
+    id: "DeviceReportBody",
+    description: "A Device's report: its agents and their logins' orgs, and its installed hashes.",
+  });
+export type DeviceReportBody = z.infer<typeof DeviceReportBody>;
+
 const refusal = (status: number, description: string): DeviceApiAnswer => ({
   status,
   description,
   schema: DeviceApiError,
 });
 
-/** Every `/v1` route, which the OpenAPI document is built from. Reports and the hook add theirs. */
+/** Every `/v1` route, which the OpenAPI document is built from. The heartbeat and the hook add theirs. */
 export const deviceApiV1Routes: readonly DeviceApiRoute[] = [
   {
     method: "post",
@@ -160,6 +232,23 @@ export const deviceApiV1Routes: readonly DeviceApiRoute[] = [
       { status: 200, description: "The Device", schema: DeviceBody },
       refusal(401, "No Device token, or one that's no longer valid (code bad_token)"),
       refusal(429, "Too many refused Device tokens from this address (code rate_limited)"),
+    ],
+  },
+  {
+    method: "post",
+    path: "/device/reports",
+    summary: "Report the Device: reconciled as a Guard Scan of it",
+    body: DeviceReportBody,
+    answers: [
+      { status: 204, description: "Taken, and reconciled as a Scan of the Device" },
+      refusal(400, "The body isn't a report"),
+      refusal(401, "No Device token, or one that's no longer valid (code bad_token)"),
+      refusal(403, "The Device's person has no Laptop profile (code no_laptop_profile)"),
+      refusal(413, `The body is over ${DEVICE_REPORT_BODY_LIMIT_BYTES / 1024} KiB`),
+      refusal(
+        429,
+        "Too many reports from this Device or its Team, or too many refused Device tokens from this address (code rate_limited)",
+      ),
     ],
   },
 ];

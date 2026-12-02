@@ -121,6 +121,50 @@
           }
         }
       }
+    },
+    "/device/reports": {
+      "post": {
+        "summary": "Report the Device: reconciled as a Guard Scan of it",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": { "schema": { "$ref": "#/components/schemas/DeviceReportBody" } }
+          }
+        },
+        "responses": {
+          "204": { "description": "Taken, and reconciled as a Scan of the Device" },
+          "400": {
+            "description": "The body isn't a report",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/DeviceApiError" } }
+            }
+          },
+          "401": {
+            "description": "No Device token, or one that's no longer valid (code bad_token)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/DeviceApiError" } }
+            }
+          },
+          "403": {
+            "description": "The Device's person has no Laptop profile (code no_laptop_profile)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/DeviceApiError" } }
+            }
+          },
+          "413": {
+            "description": "The body is over 16 KiB",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/DeviceApiError" } }
+            }
+          },
+          "429": {
+            "description": "Too many reports from this Device or its Team, or too many refused Device tokens from this address (code rate_limited)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/DeviceApiError" } }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -205,6 +249,60 @@
         },
         "required": ["device_id", "kind"],
         "description": "The Device the Device token belongs to."
+      },
+      "DeviceReportBody": {
+        "type": "object",
+        "properties": {
+          "agents": {
+            "maxItems": 10,
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/DeviceAgentLogin" },
+            "uniqueItems": true
+          },
+          "guard_local": { "$ref": "#/components/schemas/GuardLocalBuild" },
+          "safeagents": {
+            "nullable": true,
+            "allOf": [{ "$ref": "#/components/schemas/InstalledHash" }]
+          },
+          "plugin": {
+            "nullable": true,
+            "allOf": [{ "$ref": "#/components/schemas/InstalledHash" }]
+          }
+        },
+        "required": ["agents", "guard_local", "safeagents", "plugin"],
+        "additionalProperties": false,
+        "description": "A Device's report: its agents and their logins' orgs, and its installed hashes."
+      },
+      "DeviceAgentLogin": {
+        "type": "object",
+        "properties": {
+          "agent": { "type": "string", "enum": ["claude-code"] },
+          "login_org": {
+            "nullable": true,
+            "type": "string",
+            "pattern": "^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$"
+          }
+        },
+        "required": ["agent", "login_org"],
+        "additionalProperties": false,
+        "description": "An agent on the Device, and its login's org UUID, or null when signed out."
+      },
+      "GuardLocalBuild": {
+        "type": "object",
+        "properties": {
+          "version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
+          "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+        },
+        "required": ["version", "sha256"],
+        "additionalProperties": false,
+        "description": "Guard Local's version (x.y.z) and its binary's SHA-256."
+      },
+      "InstalledHash": {
+        "type": "object",
+        "properties": { "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" } },
+        "required": ["sha256"],
+        "additionalProperties": false,
+        "description": "An installed file's SHA-256."
       }
     }
   }

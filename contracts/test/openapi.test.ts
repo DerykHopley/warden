@@ -24,17 +24,20 @@ describe("the committed Device API document", () => {
     expect(document.security).toEqual([{ device_token: [] }]);
   });
 
-  it("lists device-code login's start and poll with no token, and GET /device under the bearer", async () => {
+  it("lists device-code login's start and poll with no token, and GET /device and the report under the bearer", async () => {
     const document = JSON.parse(await renderOpenApi());
     expect(Object.keys(document.paths).sort()).toEqual([
       "/device",
       "/device-codes",
       "/device-codes/token",
+      "/device/reports",
     ]);
     expect(document.paths["/device-codes"].post.security).toEqual([]);
     expect(document.paths["/device-codes/token"].post.security).toEqual([]);
     expect(Object.keys(document.paths["/device"])).toEqual(["get"]);
     expect(document.paths["/device"].get).not.toHaveProperty("security");
+    expect(Object.keys(document.paths["/device/reports"])).toEqual(["post"]);
+    expect(document.paths["/device/reports"].post).not.toHaveProperty("security");
     expect(Object.keys(document.components.schemas)).toEqual(
       expect.arrayContaining([
         "DeviceCodeStartBody",
@@ -42,6 +45,10 @@ describe("the committed Device API document", () => {
         "DeviceCodePollBody",
         "DeviceTokenIssued",
         "DeviceBody",
+        "DeviceReportBody",
+        "DeviceAgentLogin",
+        "GuardLocalBuild",
+        "InstalledHash",
       ]),
     );
   });
@@ -51,6 +58,12 @@ describe("the committed Device API document", () => {
     expect(Object.keys(paths["/device-codes"].post.responses)).toContain("413");
     expect(Object.keys(paths["/device-codes/token"].post.responses)).toContain("413");
     expect(Object.keys(paths["/device"].get.responses)).toContain("429");
+  });
+
+  it("marks a report's agents uniqueItems, as near as JSON Schema says 'each agent once' (#823)", async () => {
+    const { agents } = JSON.parse(await renderOpenApi()).components.schemas.DeviceReportBody
+      .properties;
+    expect(agents).toMatchObject({ type: "array", uniqueItems: true });
   });
 
   it("names DeviceApiError under components.schemas, tolerant of fields it doesn't know", async () => {

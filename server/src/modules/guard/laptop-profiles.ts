@@ -300,6 +300,30 @@ export async function holdsProfile(tx: Transaction<Database>, userId: string): P
   return row !== undefined;
 }
 
+/**
+ * The allowed orgs (lower case) of the Laptop profile `userId` holds in the Team `tx` runs as, or undefined when they
+ * hold none (#823). Their assignment is locked against a take-away (`for key share`) until `tx` ends, as
+ * `holdsProfile` locks it.
+ */
+export async function allowedOrgsOf(
+  tx: Transaction<Database>,
+  userId: string,
+): Promise<string[] | undefined> {
+  const row = await tx
+    .$extendTables<LaptopProfileTables>()
+    .selectFrom("laptop_profile_assignments")
+    .innerJoin(
+      "laptop_profiles",
+      "laptop_profiles.id",
+      "laptop_profile_assignments.laptop_profile_id",
+    )
+    .select("laptop_profiles.allowed_orgs")
+    .where("laptop_profile_assignments.user_id", "=", userId)
+    .forKeyShare("laptop_profile_assignments")
+    .executeTakeFirst();
+  return row?.allowed_orgs;
+}
+
 /** Whether the Team `tx` runs as has the profile `id` (a UUID). */
 async function profileExists(tx: Transaction<Database>, id: string): Promise<boolean> {
   const row = await tx

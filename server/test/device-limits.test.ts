@@ -5,6 +5,8 @@ import {
   APPROVAL_REFUSALS_PER_10_MINUTES,
   createDeviceLimits,
   POLLS_PER_MINUTE,
+  REPORTS_PER_HOUR_PER_DEVICE,
+  REPORTS_PER_HOUR_PER_TEAM,
   STARTS_PER_HOUR_PER_TEAM,
   STARTS_PER_MINUTE,
 } from "../src/modules/guard/device-limits.ts";
@@ -83,5 +85,63 @@ describe("the refused-approval limit per person", () => {
     expect(limits.countRefusal("user_b")).toBeUndefined();
     clock.at += 10 * MINUTE;
     expect(limits.countRefusal("user_a")).toBeUndefined();
+  });
+});
+
+const device = (id: string, team = "org_a") => ({ id, team });
+
+describe("the report limit per Device", () => {
+  it("lets 12 through in an hour, holds the 13th, while a second Device in the Team gets through", () => {
+    const { clock, limits } = onTestClock();
+    expect(REPORTS_PER_HOUR_PER_DEVICE).toBe(12);
+    allow(12, () => limits.report(device("d1")));
+    clock.at += 15 * MINUTE;
+    expect(limits.report(device("d1"))).toBe(45 * 60);
+    expect(limits.report(device("d2"))).toBeUndefined();
+    clock.at += 45 * MINUTE;
+    expect(limits.report(device("d1"))).toBeUndefined();
+  });
+
+  it("takes back a report whose store call threw", () => {
+    const { limits } = onTestClock();
+    allow(12, () => limits.report(device("d1")));
+    limits.takeBackReport(device("d1"));
+    expect(limits.report(device("d1"))).toBeUndefined();
+    expect(limits.report(device("d1"))).toBe(3600);
+  });
+});
+
+describe("the report limit per Team", () => {
+  it("lets 600 through in an hour across Devices, holds the 601st, and counts each Team apart", () => {
+    const { clock, limits } = onTestClock();
+    expect(REPORTS_PER_HOUR_PER_TEAM).toBe(600);
+    // 60 Devices, 10 reports each: none reaches its own limit.
+    for (let i = 0; i < 600; i++) {
+      expect(limits.report(device(`d${i % 60}`))).toBeUndefined();
+    }
+    expect(limits.report(device("d60"))).toBe(3600);
+    expect(limits.report(device("e1", "org_b"))).toBeUndefined();
+    clock.at += 60 * MINUTE;
+    expect(limits.report(device("d60"))).toBeUndefined();
+  });
+
+  it("doesn't count a report the Team's limit held against its Device", () => {
+    const { clock, limits } = onTestClock();
+    for (let i = 0; i < 600; i++) limits.report(device(`d${(i % 60) + 1}`));
+    clock.at += MINUTE;
+    // d0's first 12 are all held by the Team.
+    for (let i = 0; i < 12; i++) expect(limits.report(device("d0"))).toBe(59 * 60);
+    // Once the Team's hour is over, d0 still has its whole 12, in its own window begun a minute later.
+    clock.at += 59 * MINUTE;
+    allow(12, () => limits.report(device("d0")));
+    expect(limits.report(device("d0"))).toBe(60);
+  });
+
+  it("takes back the Team's count too when a store call threw", () => {
+    const { limits } = onTestClock();
+    for (let i = 0; i < 600; i++) limits.report(device(`d${i % 60}`));
+    limits.takeBackReport(device("d0"));
+    expect(limits.report(device("d61"))).toBeUndefined();
+    expect(limits.report(device("d62"))).toBe(3600);
   });
 });

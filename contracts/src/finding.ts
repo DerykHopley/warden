@@ -11,6 +11,12 @@ import { fingerprint } from "./fingerprint.ts";
  */
 export const contractsRegistry = z.registry<{ id: string; description?: string }>();
 
+/**
+ * Arrays whose items are each different, which the Device API document marks `uniqueItems: true`. JSON Schema can't
+ * say "each item's field once" (a `.refine`), so the document carries this weaker, whole-item rule beside it.
+ */
+export const uniqueItemsRegistry = z.registry<{ uniqueItems: true }>();
+
 export const Module = z.enum(["guard", "patch", "vouch"]);
 export type Module = z.infer<typeof Module>;
 
