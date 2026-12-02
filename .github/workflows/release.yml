@@ -109,4 +109,7 @@ jobs:
           # release's Guard Local install and download routes answer 503.
           WARDEN_GUARD_LOCAL_RELEASE_REPO: ${{ vars.WARDEN_GUARD_LOCAL_RELEASE_REPO }}
           WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID: ${{ vars.WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID }}
+          # Who may create a new Team (#732): optional; unset, nobody may create one on the release, even when a list
+          # was set on the service by hand, as each release sets the revision's values afresh.
+          WARDEN_TEAM_CREATORS: ${{ vars.WARDEN_TEAM_CREATORS }}
         run: scripts/cloud-run-deploy.sh "$IMAGE" release
