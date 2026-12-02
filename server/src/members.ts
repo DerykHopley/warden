@@ -67,6 +67,13 @@ export type GiveInvitedProfile = (
   invited: InvitedProfile,
 ) => Promise<"given" | "no_such_profile">;
 
+/**
+ * Whether a person has a Laptop profile in the Team `tx` runs as, checked inside a typed link's transaction
+ * (`Members.claimPseudonym`, #848) and held until it ends. Built by the Guard module (ADR 0005), as the start-up file
+ * wires it.
+ */
+export type HoldsLaptopProfile = (tx: Transaction<Database>, userId: string) => Promise<boolean>;
+
 /** One invitation, as Warden asks Clerk's Backend API to send it. */
 export type ClerkInvitationRequest = {
   organizationId: string;
@@ -268,8 +275,11 @@ export type Listed =
   /** Clerk's membership list doesn't hold the person asking: they've left the Organization. Nothing written. */
   | { kind: "not_in_team" };
 
-/** A person's link to their pseudonym in a Team, and when it was made (`linkedAt` as an ISO string in the API). */
-export type PseudonymLinkRow = { pseudonym: string; linkedAt: Date };
+/**
+ * A person's link to their pseudonym in a Team, when it was made (`linkedAt` as an ISO string in the API), and whether
+ * it's verified (made at login, or an Admin's confirm of a login's claim) or typed.
+ */
+export type PseudonymLinkRow = { pseudonym: string; linkedAt: Date; verified: boolean };
 
 /** A person (`userId`) claiming the pseudonym their laptop user name gives. The user name itself is never passed. */
 export type PseudonymClaim = { team: string; userId: string; pseudonym: string };
@@ -283,14 +293,25 @@ export type PseudonymClaimed =
   | { kind: "already_linked" }
   /** Someone else in the Team has this pseudonym; nothing written. */
   | { kind: "pseudonym_taken" }
+  /** The person has a Laptop profile, so only their login links them (#848); nothing written. */
+  | { kind: "has_laptop_profile" }
   /** The person has no `team_members` row (the leave step dropped them); nothing written. */
   | { kind: "not_in_team" };
 
-/** One person in the Team with a link, and when they made it: never the pseudonym (`linkedAt` an ISO string in the API). */
-export type LinkedPersonRow = { userId: string; linkedAt: Date };
+/**
+ * One person in the Team with a link, when they made it, and whether it's verified: never the pseudonym (`linkedAt`
+ * an ISO string in the API).
+ */
+export type LinkedPersonRow = { userId: string; linkedAt: Date; verified: boolean };
+
+/**
+ * One person's pending claim (#848): when their login claimed, and who holds the name now (`heldBy`), or null when
+ * nobody does any more. Never the pseudonym (`claimedAt` an ISO string in the API).
+ */
+export type PendingClaimRow = { userId: string; claimedAt: Date; heldBy: string | null };
 
 export type PseudonymLinksListed =
-  | { kind: "listed"; links: LinkedPersonRow[] }
+  | { kind: "listed"; links: LinkedPersonRow[]; claims: PendingClaimRow[] }
   /** Clerk's membership list doesn't hold the person asking: they've left the Organization. Nothing listed. */
   | { kind: "not_in_team" }
   /** Clerk refused, or didn't answer in time. */
@@ -304,6 +325,26 @@ export type LinkCleared =
   | { kind: "cleared" }
   /** The person has no link in the Team (no such person included); nothing written. */
   | { kind: "no_link" }
+  /** The actor isn't an Admin any more (a change committed while theirs waited for the lock). Nothing written. */
+  | { kind: "not_admin" }
+  /** Clerk's membership list doesn't hold the actor: they've left the Organization. Nothing written. */
+  | { kind: "not_in_team" }
+  /** Clerk's membership list couldn't be read. Nothing written. */
+  | { kind: "clerk_refused"; error: unknown };
+
+/** An Admin (`actorId`) confirming a person's (`userId`) pending claim in `team`. */
+export type ClaimConfirm = { team: string; userId: string; actorId: string };
+
+export type ClaimConfirmed =
+  /** The claimant has a verified link to the claim's pseudonym, and one `confirmed` row is logged, in one transaction. */
+  | { kind: "confirmed" }
+  /** The person has no pending claim in the Team (no such person included); nothing written. */
+  | { kind: "no_claim" }
+  /**
+   * Nobody held the claim's name when the confirm read it, and another person's link to it (their login or typed
+   * link) committed before the confirm wrote. Nothing written; the claim stays pending.
+   */
+  | { kind: "name_taken" }
   /** The actor isn't an Admin any more (a change committed while theirs waited for the lock). Nothing written. */
   | { kind: "not_admin" }
   /** Clerk's membership list doesn't hold the actor: they've left the Organization. Nothing written. */
@@ -346,18 +387,29 @@ export type Members = {
    */
   revokeInvitation(request: RevokeRequest): Promise<Revoked>;
   /**
-   * Links the person to a pseudonym in their Team, first come: one link per person, one person per pseudonym. A link
-   * is deleted with the person's `team_members` row, so the leave step drops it too.
+   * Links the person to a pseudonym in their Team, first come: one link per person, one person per pseudonym. A typed
+   * link is never verified, and isn't logged. A person with a Laptop profile is refused (`has_laptop_profile`): only
+   * their login links them. A link is deleted with the person's `team_members` row, so the leave step drops it too.
    */
   claimPseudonym(claim: PseudonymClaim): Promise<PseudonymClaimed>;
   /** The person's own link in the Team, if they have one. */
   pseudonymLink(team: string, userId: string): Promise<PseudonymLinkRow | undefined>;
   /**
-   * Who in the Team has a link, and when they made it, earliest first, never the pseudonym, for `askedBy` while Clerk's
-   * membership list still holds them (as `pendingInvitations` checks). People who have left the Clerk Organization are
-   * dropped first, as `list` drops them, so it names only people `list` shows.
+   * Who in the Team has a link, when they made it and whether it's verified, earliest first, and the pending claims,
+   * earliest first, each with who holds its name now; never a pseudonym. For `askedBy` while Clerk's membership list
+   * still holds them (as `pendingInvitations` checks). People who have left the Clerk Organization are dropped first,
+   * as `list` drops them, with their links and claims, so it names only people `list` shows.
    */
   pseudonymLinks(team: string, askedBy: string): Promise<PseudonymLinksListed>;
+  /**
+   * Confirms a person's pending claim (#848), the only thing that moves a name another person holds: in one
+   * transaction, the holder's link and the claimant's own are deleted, the claimant gets a verified link to the claim's
+   * pseudonym, their claim is deleted, and one `confirmed` row names the Admin and the holder then (null when nobody
+   * held it). Checked as `clearPseudonymLink` is: Clerk's membership list holds the actor, and the actor is still an
+   * Admin under the Team's lock. People who have left the Clerk Organization are dropped first, as `pseudonymLinks`
+   * drops them, so it confirms only a claim the link reads list.
+   */
+  confirmPseudonymClaim(request: ClaimConfirm): Promise<ClaimConfirmed>;
   /**
    * Deletes a person's link and appends one row to the clear log (`pseudonym_link_clears`), in one transaction, while
    * Clerk's membership list still holds the actor (as `revokeInvitation` checks). The actor must be an Admin, checked
@@ -445,6 +497,7 @@ export function createMembers({
   logger,
   clerkTimeoutMs = CLERK_TIMEOUT_MS,
   giveInvitedProfile,
+  holdsLaptopProfile,
 }: {
   withTeam: WithTeam;
   clerkOrganizations: ClerkOrganizations;
@@ -452,6 +505,8 @@ export function createMembers({
   clerkTimeoutMs?: number;
   /** Gives an invitation's Laptop profile at the first visit; without it (a test's), none is given. */
   giveInvitedProfile?: GiveInvitedProfile;
+  /** Whether a person typing a link has a Laptop profile; without it (a test's), nobody holds one. */
+  holdsLaptopProfile?: HoldsLaptopProfile;
 }): Members {
   /** Clerk's answer to `call`, or a throw when it refuses or takes longer than `clerkTimeoutMs`. */
   async function askClerk<T>(call: Promise<T>): Promise<T> {
@@ -916,6 +971,12 @@ export function createMembers({
     claimPseudonym: async ({ team, userId, pseudonym }) => {
       try {
         return await withTeam(team, async (tx): Promise<PseudonymClaimed> => {
+          // Before any link, so an Admin's confirm of their claim and this take turns.
+          if (!(await lockOwnWrites(tx, userId, "own"))) return { kind: "not_in_team" };
+          // Checked in this transaction, which holds a held profile until it ends: a take-away under way is waited for.
+          if (holdsLaptopProfile !== undefined && (await holdsLaptopProfile(tx, userId))) {
+            return { kind: "has_laptop_profile" };
+          }
           // Either key taken means nothing is written: a claim racing another waits for it, then sees its row.
           const inserted = await tx
             .insertInto("pseudonym_links")
@@ -948,22 +1009,109 @@ export function createMembers({
       // lists nothing.
       const check = await checkPeople(team, askedBy, refused);
       if (check.kind !== "read") return check;
-      // People who have left the Clerk Organization are dropped first, as `list` drops them, and their links go with
-      // their rows: so this lists only people the members list shows, the only Admin kept as left among them.
-      const rows = await withTeam(team, async (tx) => {
+      // People who have left the Clerk Organization are dropped first, as `list` drops them, and their links and claims
+      // go with their rows: so this lists only people the members list shows, the only Admin kept as left among them.
+      const { links, claims } = await withTeam(team, async (tx) => {
         await lockTeam(tx, team);
         await dropLeavers(tx, team, check);
-        return tx
+        const links = await tx
           .selectFrom("pseudonym_links")
-          .select(["user_id", "linked_at"])
+          .select(["user_id", "linked_at", "verified"])
           .orderBy("linked_at")
           .orderBy("user_id")
           .execute();
+        // Who holds each claim's name now: the join reads it, so the pseudonym never leaves the query.
+        const claims = await tx
+          .selectFrom("pseudonym_link_claims as claim")
+          .leftJoin("pseudonym_links as held", (on) =>
+            on
+              .onRef("held.team_id", "=", "claim.team_id")
+              .onRef("held.pseudonym", "=", "claim.pseudonym"),
+          )
+          .select(["claim.user_id", "claim.claimed_at", "held.user_id as held_by"])
+          .orderBy("claim.claimed_at")
+          .orderBy("claim.user_id")
+          .execute();
+        return { links, claims };
       });
       return {
         kind: "listed",
-        links: rows.map((row) => ({ userId: row.user_id, linkedAt: row.linked_at })),
+        links: links.map((row) => ({
+          userId: row.user_id,
+          linkedAt: row.linked_at,
+          verified: row.verified,
+        })),
+        claims: claims.map((row) => ({
+          userId: row.user_id,
+          claimedAt: row.claimed_at,
+          heldBy: row.held_by,
+        })),
       };
+    },
+
+    confirmPseudonymClaim: async ({ team, userId, actorId }) => {
+      // As `clearPseudonymLink` checks: an Admin who has left the Organization confirms nothing.
+      const check = await checkPeople(team, actorId, refused);
+      if (check.kind !== "read") return check;
+      try {
+        return await withTeam(team, async (tx): Promise<ClaimConfirmed> => {
+          await lockTeam(tx, team);
+          // requireRole read the actor's Role before the lock; a change that committed since may have taken it.
+          if ((await roleOf(tx, actorId)) !== "admin") return { kind: "not_admin" };
+          // As `pseudonymLinks` drops them, so only a claim it lists is confirmed: a claimant who has left goes with
+          // their claim, and a holder who has left with their link.
+          await dropLeavers(tx, team, check);
+          // The claimant's own writes (their login, their typed link) take their row first, as this does before any
+          // link or claim: so the two take turns, and the claim read below stays as read until this commits.
+          if (!(await lockOwnWrites(tx, userId, "confirm"))) return { kind: "no_claim" };
+          const claim = await claimOf(tx, userId, "lock");
+          if (claim === undefined) return { kind: "no_claim" };
+          // Whoever holds the name, locked to be deleted. A link to it made after this read (another person's login or
+          // typed link) is refused by the one-person key at the insert below: `name_taken`.
+          const holder = (
+            await tx
+              .selectFrom("pseudonym_links")
+              .select("user_id")
+              .where("pseudonym", "=", claim.pseudonym)
+              .forUpdate()
+              .executeTakeFirst()
+          )?.user_id;
+          await tx
+            .deleteFrom("pseudonym_links")
+            .where((eb) =>
+              eb.or([eb("pseudonym", "=", claim.pseudonym), eb("user_id", "=", userId)]),
+            )
+            .execute();
+          await tx
+            .insertInto("pseudonym_links")
+            .values({
+              team_id: team,
+              user_id: userId,
+              pseudonym: claim.pseudonym,
+              verified: true,
+              linked_by: userId,
+            })
+            .execute();
+          await tx.deleteFrom("pseudonym_link_claims").where("user_id", "=", userId).execute();
+          await tx
+            .insertInto("pseudonym_link_log")
+            .values({
+              team_id: team,
+              user_id: userId,
+              kind: "confirmed",
+              held_by: holder ?? null,
+              actor_id: actorId,
+            })
+            .execute();
+          return { kind: "confirmed" };
+        });
+      } catch (error) {
+        // Thrown, so the whole confirm rolls back and nothing is written.
+        if (isPgError(error, "23505") && error.constraint === ONE_PERSON_KEY) {
+          return { kind: "name_taken" };
+        }
+        throw error;
+      }
     },
 
     clearPseudonymLink: async ({ team, userId, actorId }) => {
@@ -1112,12 +1260,12 @@ function toRow(row: MemberColumns): TeamMemberRow {
   return { userId: row.user_id, role: row.role, joinedAt: row.joined_at };
 }
 
-const LINK_COLUMNS = ["pseudonym", "linked_at"] as const;
+const LINK_COLUMNS = ["pseudonym", "linked_at", "verified"] as const;
 
 /** The foreign key from a link to its person's `team_members` row (0024_pseudonym_links). */
 const LINK_MEMBER_KEY = "pseudonym_links_member";
 
-type LinkColumns = { pseudonym: string; linked_at: Date };
+type LinkColumns = { pseudonym: string; linked_at: Date; verified: boolean };
 
 function linkRow(tx: Transaction<Database>, userId: string): Promise<LinkColumns | undefined> {
   return tx
@@ -1146,10 +1294,13 @@ const ONE_PERSON_KEY = "pseudonym_links_one_person";
  * pseudonym, and their pending claim goes. Held by another person: both links stay, and their pending claim is set to
  * it, replacing an older one; a login never moves a name another person holds. Either way one row is logged. Two
  * claims at once on one unheld pseudonym: the table's unique key decides, and the loser's claim is pending. The
- * claimant's `team_members` row must be locked by the caller (the poll locks it), so the leave step can't take it
- * meanwhile.
+ * claimant's `team_members` row must exist; this locks it `for share` first (`lockOwnWrites`), so an Admin's confirm
+ * of their claim waits for this or this for it, and the leave step can't take it meanwhile. A caller that locks it
+ * earlier (the poll) takes it `for share` too, so this never upgrades a lock.
  */
 export const linkVerified: LinkVerified = async (tx, { team, userId, pseudonym }) => {
+  // Before any link or claim, so an Admin's confirm of their claim and this take turns.
+  await lockOwnWrites(tx, userId, "own");
   const holder = await holderOf(tx, pseudonym);
   if (holder !== undefined && holder !== userId)
     return claimPending(tx, team, userId, pseudonym, holder);
@@ -1215,6 +1366,36 @@ async function holderOf(tx: Transaction<Database>, pseudonym: string): Promise<s
   return row?.user_id;
 }
 
+/**
+ * Locks `userId`'s `team_members` row: the first lock each writer of their link or claim takes, before any link or
+ * claim, so those writers take turns per person and can't deadlock over the rows after it (#848 review). Their own
+ * writes (`"own"`: their login's `linkVerified`, their typed link) take it `for share`; an Admin's confirm of their
+ * claim (`"confirm"`) takes it `for no key update`, which waits for those and they for it. Neither mode stops a
+ * foreign key's check (`for key share`). False when they have no row.
+ */
+async function lockOwnWrites(
+  tx: Transaction<Database>,
+  userId: string,
+  by: "own" | "confirm",
+): Promise<boolean> {
+  const query = tx.selectFrom("team_members").select("user_id").where("user_id", "=", userId);
+  const row = await (by === "own" ? query.forShare() : query.forNoKeyUpdate()).executeTakeFirst();
+  return row !== undefined;
+}
+
+/** `userId`'s pending claim, if any, its row locked `for update` with `lock`. */
+async function claimOf(
+  tx: Transaction<Database>,
+  userId: string,
+  lock?: "lock",
+): Promise<{ pseudonym: string } | undefined> {
+  const query = tx
+    .selectFrom("pseudonym_link_claims")
+    .select("pseudonym")
+    .where("user_id", "=", userId);
+  return (lock === undefined ? query : query.forUpdate()).executeTakeFirst();
+}
+
 /** `userId`'s pending claim on `pseudonym`, which `holder` holds, replacing their older one, and its log row. */
 async function claimPending(
   tx: Transaction<Database>,
@@ -1251,7 +1432,7 @@ async function logLink(
 }
 
 function toLink(row: LinkColumns): PseudonymLinkRow {
-  return { pseudonym: row.pseudonym, linkedAt: row.linked_at };
+  return { pseudonym: row.pseudonym, linkedAt: row.linked_at, verified: row.verified };
 }
 
 async function roleOf(tx: Transaction<Database>, userId: string): Promise<Role | undefined> {

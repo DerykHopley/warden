@@ -146,6 +146,7 @@ const members = createMembers({
   clerkOrganizations: clerkOrganizations(clerk.organizations),
   logger,
   giveInvitedProfile: laptopProfiles.giveInvited,
+  holdsLaptopProfile: laptopProfiles.holdsLaptopProfile,
 });
 // Guard Local's releases, read through the read-only App on GUARD_LOCAL_RELEASE_REPO; without either, the download
 // routes answer 503. The routes share one per-address limit, kept in this instance's memory.

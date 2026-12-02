@@ -17,6 +17,7 @@ import {
   type InviteBody,
   type LinkedPerson,
   type NotOpenedPerson,
+  type PendingClaim,
   type Role,
 } from "@warden/contracts";
 import { callWarden, parsed, serverError, type GetToken, type Refused } from "./api.ts";
@@ -264,8 +265,8 @@ export async function revokeInvitation(
 }
 
 export type PseudonymLinksResult =
-  /** Who in the Team has linked a laptop, and when: never the pseudonym. */
-  | { kind: "links"; links: LinkedPerson[] }
+  /** Who in the Team has linked a laptop, and when, and the pending claims (#848): never a pseudonym. */
+  | { kind: "links"; links: LinkedPerson[]; claims: PendingClaim[] }
   /** 403: the person asking isn't an Admin (any more). */
   | { kind: "not-admin" }
   /** 403 `no_team`: the person isn't in the Team any more (Clerk's membership list no longer holds them). */

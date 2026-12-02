@@ -32,7 +32,11 @@ describe("fetchMe", () => {
 
 const NO_TEAM = { error: "Choose a Team first", code: "no_team" };
 const NOT_OPENED = { error: "Your Team's Admin must open Warden first", code: "team_not_opened" };
-const LINK = { pseudonym: "ab12cd34".repeat(8), linkedAt: "2026-11-30T09:00:00.000Z" };
+const LINK = {
+  pseudonym: "ab12cd34".repeat(8),
+  linkedAt: "2026-11-30T09:00:00.000Z",
+  verified: false,
+};
 
 describe("fetchFirstDay", () => {
   it("reads a 200 as the first day: hidden or not, and the Team's Privacy tier", async () => {

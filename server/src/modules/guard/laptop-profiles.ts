@@ -16,7 +16,7 @@ import {
 import { sql, type Generated, type Transaction } from "kysely";
 import { z } from "zod";
 import { isPgError } from "../../database.ts";
-import type { GiveInvitedProfile } from "../../members.ts";
+import type { GiveInvitedProfile, HoldsLaptopProfile } from "../../members.ts";
 import type { Database } from "../../schema.ts";
 import type { WithTeam } from "../../with-team.ts";
 import { sealApplicationKey } from "./profile-secrets.ts";
@@ -99,6 +99,8 @@ export interface LaptopProfiles {
   exists(team: string, id: string): Promise<boolean>;
   /** `GiveInvitedProfile`, in the caller's transaction. */
   giveInvited: GiveInvitedProfile;
+  /** `HoldsLaptopProfile` (`holdsProfile`), in the caller's transaction. */
+  holdsLaptopProfile: HoldsLaptopProfile;
 }
 
 type Tx = Transaction<Database & LaptopProfileTables>;
@@ -267,12 +269,13 @@ export function createLaptopProfiles({
     },
 
     giveInvited,
+    holdsLaptopProfile: holdsProfile,
   };
 }
 
 /**
  * Whether `userId` is in the Team `tx` runs as. Their Role row is locked against the leave step's delete (`for key
- * share`, as a poll locks it) until `tx` ends.
+ * share`) until `tx` ends.
  */
 export async function inTeam(tx: Transaction<Database>, userId: string): Promise<boolean> {
   const row = await tx

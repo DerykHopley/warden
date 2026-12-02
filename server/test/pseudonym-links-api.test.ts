@@ -6,6 +6,7 @@ import {
   ConflictBody,
   NoTeamBody,
   PseudonymLinkBody,
+  PseudonymLinksBody,
   PseudonymLinkStatusBody,
   PseudonymRefusalBody,
 } from "@warden/contracts";
@@ -22,11 +23,21 @@ import {
 import { hookEventRoutes } from "../src/modules/guard/hook-event-routes.ts";
 import { createHookSettings, type HookSettings } from "../src/modules/guard/hook-settings.ts";
 import { HOOK_EVENTS_PATH } from "../src/modules/guard/managed-settings.ts";
-import { pseudonymOfUserName } from "../src/modules/guard/pseudonym.ts";
+import { pseudonym, pseudonymOfUserName } from "../src/modules/guard/pseudonym.ts";
 import { createLogger } from "../src/log.ts";
+import { linkVerified } from "../src/members.ts";
 import { createWithTeam, type WithTeam } from "../src/with-team.ts";
 import { poolAs } from "./databases.ts";
-import { ADMIN, call, newTeam, sessionToken, testApp, testKey } from "./helpers.ts";
+import {
+  ADMIN,
+  call,
+  makeLaptopProfile,
+  newTeam,
+  noClerk,
+  sessionToken,
+  testApp,
+  testKey,
+} from "./helpers.ts";
 
 const PATH = "/api/me/pseudonym";
 /** The tests' own pseudonym key, a random 32 bytes as `hook-events-api.test.ts` makes it. */
@@ -54,7 +65,8 @@ const marker = () => `marker-${randomUUID()}`;
 
 /**
  * The app with linking set up (the tests' key, wired as the start-up file wires it) unless `keyless`, and the hook
- * event routes on the same key. `lines` are every log line written, the hook's own included.
+ * event routes on the same key. A typed link is refused to a person with a Laptop profile, and Clerk's membership list
+ * holds everyone, as the start-up file wires them. `lines` are every log line written, the hook's own included.
  */
 function linksApp({ keyless = false } = {}) {
   const hookLines: string[] = [];
@@ -70,6 +82,8 @@ function linksApp({ keyless = false } = {}) {
     withTeam,
     moduleRoutes: [hook],
     pseudonymOf: keyless ? undefined : pseudonymOfUserName(PSEUDONYM_KEY),
+    holdsLaptopProfile: true,
+    clerkOrganizations: { ...noClerk, memberIds: async () => [ADMIN, ...PEOPLE] },
   });
   return { app, logged: () => [...lines, ...hookLines].join("\n") };
 }
@@ -119,6 +133,9 @@ const teamRowsAsText = (team: string) =>
     return rows.map(({ row }) => row).join("\n");
   });
 
+/** Everyone a case's Team may hold besides its Admin. */
+const PEOPLE = ["user_alice", "user_bob", "user_carol"];
+
 /** A Team of `people` Members (and its Admin), with a hook token. */
 async function team(people: string[] = ["user_alice", "user_bob"]) {
   const id = await newTeam(withTeam, [
@@ -128,6 +145,22 @@ async function team(people: string[] = ["user_alice", "user_bob"]) {
   const { token } = await hookSettings.issueToken(id, { issuedBy: ADMIN });
   return { team: id, token };
 }
+
+/**
+ * `userId`'s login claims the pseudonym `userName` gives in `team`, as the issue of their Device writes it (#804): a
+ * verified link, or a pending claim when another person holds it.
+ */
+const loginClaim = (team: string, userId: string, userName: string) =>
+  withTeam(team, (tx) =>
+    linkVerified(tx, { team, userId, pseudonym: pseudonym(PSEUDONYM_KEY, team, userName) }),
+  );
+
+/** The Team's link log, read as that Team. */
+const logRows = (team: string) =>
+  withTeam(team, (tx) => tx.selectFrom("pseudonym_link_log").selectAll().execute());
+
+const listLinks = (app: App, as: string, team: string) =>
+  call(app, key, "GET", "/api/team/pseudonym-links", { as, teamId: team });
 
 /** A SessionStart from a laptop whose user name is `developer`, sent with the Team's hook token. */
 async function hookEvent(app: App, token: string, developer: string) {
@@ -198,6 +231,49 @@ describe("PUT /api/me/pseudonym: claiming a link", () => {
     ]);
     expect(await teamRowsAsText(id)).not.toContain(userName);
     expect(logged()).not.toContain(userName);
+  });
+
+  it("answers a typed link verified: false, and logs nothing in the link log", async () => {
+    const { team: id } = await team();
+    const { app } = linksApp();
+
+    const res = await claim(app, "user_alice", id, { userName: marker() });
+
+    expect(res.status).toBe(201);
+    expect(PseudonymLinkBody.parse(res.body).verified).toBe(false);
+    expect(await logRows(id)).toEqual([]);
+  });
+
+  // Guard Local spec #562, story 7 (#848): a person with a Laptop profile links at `guard-local login`.
+  it("refuses a person with a Laptop profile: 409 has_laptop_profile, writing nothing", async () => {
+    const { team: id } = await team();
+    await makeLaptopProfile(withTeam, id, ["user_alice"]);
+    const { app } = linksApp();
+
+    const res = await claim(app, "user_alice", id, { userName: marker() });
+
+    expect(res.status).toBe(409);
+    expect(ConflictBody.parse(res.body)).toEqual({
+      error: "You have a Laptop profile, so your laptop links when you log in with Guard Local.",
+      code: "has_laptop_profile",
+    });
+    expect(await links(id)).toEqual([]);
+    expect(await logRows(id)).toEqual([]);
+  });
+
+  it("refuses a person with a Laptop profile even their own linked user name again, the link unchanged", async () => {
+    const { team: id } = await team();
+    const { app } = linksApp();
+    const userName = marker();
+    expect((await claim(app, "user_alice", id, { userName })).status).toBe(201);
+    const before = await links(id);
+    await makeLaptopProfile(withTeam, id, ["user_alice"]);
+
+    const res = await claim(app, "user_alice", id, { userName });
+
+    expect(res.status).toBe(409);
+    expect(ConflictBody.parse(res.body).code).toBe("has_laptop_profile");
+    expect(await links(id)).toEqual(before);
   });
 
   it("refuses a second person the same user name: 409 pseudonym_taken, naming nobody, the first link unchanged", async () => {
@@ -379,6 +455,124 @@ describe("GET /api/me/pseudonym: reading your own link", () => {
     expect(PseudonymLinkStatusBody.parse(own.body)).toEqual({ link: claimed });
     expect(other.status).toBe(200);
     expect(PseudonymLinkStatusBody.parse(other.body)).toEqual({ link: null });
+  });
+
+  it("answers verified: true for a link made at login, false for a typed one", async () => {
+    const { team: id } = await team();
+    const { app } = linksApp();
+    expect(await loginClaim(id, "user_alice", marker())).toBe("verified");
+    expect((await claim(app, "user_bob", id, { userName: marker() })).status).toBe(201);
+
+    const login = PseudonymLinkStatusBody.parse((await read(app, "user_alice", id)).body);
+    const typed = PseudonymLinkStatusBody.parse((await read(app, "user_bob", id)).body);
+
+    expect(login.link?.verified).toBe(true);
+    expect(typed.link?.verified).toBe(false);
+  });
+});
+
+describe("GET /api/team/pseudonym-links: verified links and pending claims (Guard Local spec #562, story 7)", () => {
+  it("marks each link verified or typed, and lists the pending claims with claimedAt and heldBy, never a pseudonym", async () => {
+    const { team: id } = await team(PEOPLE);
+    const { app } = linksApp();
+    const [aliceName, bobName] = [marker(), marker()];
+    expect(await loginClaim(id, "user_alice", aliceName)).toBe("verified");
+    expect((await claim(app, "user_bob", id, { userName: bobName })).status).toBe(201);
+    // Carol's login claims Bob's name, then Admin's claims Alice's: both wait for a confirm.
+    expect(await loginClaim(id, "user_carol", bobName)).toBe("pending");
+    expect(await loginClaim(id, ADMIN, aliceName)).toBe("pending");
+    const claims = await withTeam(id, (tx) =>
+      tx.selectFrom("pseudonym_link_claims").select(["user_id", "claimed_at"]).execute(),
+    );
+    const claimedAt = (userId: string) =>
+      claims.find((row) => row.user_id === userId)!.claimed_at.toISOString();
+
+    const res = await listLinks(app, ADMIN, id);
+
+    expect(res.status).toBe(200);
+    const body = PseudonymLinksBody.parse(res.body);
+    expect(body.links.map(({ userId, verified }) => ({ userId, verified }))).toEqual([
+      { userId: "user_alice", verified: true },
+      { userId: "user_bob", verified: false },
+    ]);
+    // Order is the next case's.
+    expect(body.claims).toHaveLength(2);
+    expect(body.claims).toEqual(
+      expect.arrayContaining([
+        { userId: "user_carol", claimedAt: claimedAt("user_carol"), heldBy: "user_bob" },
+        { userId: ADMIN, claimedAt: claimedAt(ADMIN), heldBy: "user_alice" },
+      ]),
+    );
+    for (const name of [aliceName, bobName]) {
+      expect(res.text).not.toContain(pseudonym(PSEUDONYM_KEY, id, name));
+    }
+  });
+
+  it("lists claims earliest first", async () => {
+    const { team: id } = await team(PEOPLE);
+    const { app } = linksApp();
+    const held = marker();
+    expect(await loginClaim(id, "user_alice", held)).toBe("verified");
+    expect(await loginClaim(id, "user_bob", held)).toBe("pending");
+    expect(await loginClaim(id, "user_carol", held)).toBe("pending");
+    await withTeam(id, (tx) =>
+      tx
+        .updateTable("pseudonym_link_claims")
+        .set({ claimed_at: new Date("2026-11-01T09:00:00.000Z") })
+        .where("user_id", "=", "user_carol")
+        .execute(),
+    );
+
+    const body = PseudonymLinksBody.parse((await listLinks(app, ADMIN, id)).body);
+
+    expect(body.claims.map((c) => c.userId)).toEqual(["user_carol", "user_bob"]);
+  });
+
+  it("reads a claim's heldBy as null once an Admin has cleared the holder's link", async () => {
+    const { team: id } = await team(PEOPLE);
+    const { app } = linksApp();
+    const held = marker();
+    expect(await loginClaim(id, "user_alice", held)).toBe("verified");
+    expect(await loginClaim(id, "user_bob", held)).toBe("pending");
+    const clear = await call(app, key, "DELETE", "/api/team/members/user_alice/pseudonym", {
+      as: ADMIN,
+      teamId: id,
+    });
+    expect(clear.status).toBe(204);
+
+    const body = PseudonymLinksBody.parse((await listLinks(app, ADMIN, id)).body);
+
+    expect(body.claims).toEqual([
+      { userId: "user_bob", claimedAt: expect.any(String), heldBy: null },
+    ]);
+  });
+
+  it("drops a claim whose claimant Clerk no longer holds, as it drops their link", async () => {
+    const { team: id } = await team(PEOPLE);
+    const held = marker();
+    expect(await loginClaim(id, "user_alice", held)).toBe("verified");
+    expect(await loginClaim(id, "user_bob", held)).toBe("pending");
+    // Bob has left the Clerk Organization; the leave step hasn't dropped him yet.
+    const { app } = testApp({
+      publicPem,
+      withTeam,
+      clerkOrganizations: { ...noClerk, memberIds: async () => [ADMIN, "user_alice"] },
+    });
+
+    const body = PseudonymLinksBody.parse((await listLinks(app, ADMIN, id)).body);
+
+    expect(body.claims).toEqual([]);
+    expect(body.links.map((l) => l.userId)).toEqual(["user_alice"]);
+  });
+
+  it("answers an empty claims list to a Team with none", async () => {
+    const { team: id } = await team();
+    const { app } = linksApp();
+
+    expect(await listLinks(app, ADMIN, id)).toMatchObject({
+      status: 200,
+      body: { links: [], claims: [] },
+    });
   });
 });
 

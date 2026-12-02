@@ -247,13 +247,17 @@ _Avoid_: manual link, claimed link
 **Verified link**:
 A person's link to the pseudonym of the laptop user `guard-local login` sent, made when that login's Device is issued
 to the person who approved it. It replaces the person's own older link, and turns their typed link to the same
-pseudonym verified. It never moves a pseudonym another person holds: that login leaves a Pending claim instead.
+pseudonym verified. It never moves a pseudonym another person holds: that login leaves a Pending claim instead, and
+only an Admin's confirm of that claim moves it. That confirm makes a Verified link too: it deletes the holder's link
+and the person's own, and links the person to the claimed pseudonym.
 _Avoid_: trusted link, auto link
 
 **Pending claim**:
 A person's login claim on a pseudonym another person in the Team already holds, waiting for an Admin to confirm it.
-The holder's link stays meanwhile. One per person: a newer one replaces it, and a Verified link deletes it. It goes
-when the person leaves the Team.
+The holder's link stays meanwhile. An Admin's confirm deletes the holder's link, the person's own link and the claim,
+and gives the person a Verified link to the claimed pseudonym; it's refused, writing nothing, when someone else linked
+that pseudonym first. One per person: a newer one replaces it, and a Verified link deletes it. It goes when the person
+leaves the Team.
 _Avoid_: pending link, conflict
 
 **Judge**:

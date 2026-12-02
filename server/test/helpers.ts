@@ -547,6 +547,7 @@ const noMembers: Members = {
   claimPseudonym: noDatabase,
   pseudonymLink: noDatabase,
   pseudonymLinks: noDatabase,
+  confirmPseudonymClaim: noDatabase,
   clearPseudonymLink: noDatabase,
   firstDay: noDatabase,
   setFirstDayDismissed: noDatabase,
@@ -684,6 +685,11 @@ export function testApp(options: {
   pseudonymOf?: AppDeps["pseudonymOf"];
   /** The Team's Privacy tier; by default Guard's hook settings on `withTeam`, as index.ts wires it. */
   privacyTierOf?: AppDeps["privacyTierOf"];
+  /**
+   * Whether a typed link checks for a Laptop profile, as index.ts wires it (#848); off by default, so a test types a
+   * link for a person who holds one, as a typed link made before #848 stands.
+   */
+  holdsLaptopProfile?: boolean;
 }) {
   const lines: string[] = [];
   const logger = createLogger((line) => lines.push(line));
@@ -709,6 +715,9 @@ export function testApp(options: {
               logger,
               clerkTimeoutMs: options.clerkTimeoutMs,
               giveInvitedProfile: laptopProfiles?.giveInvited,
+              holdsLaptopProfile: options.holdsLaptopProfile
+                ? laptopProfiles?.holdsLaptopProfile
+                : undefined,
             })
           : noMembers),
       isTeamCreator: (userId) => options.teamCreators?.includes(userId) ?? true,

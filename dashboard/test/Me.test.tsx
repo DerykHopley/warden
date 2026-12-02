@@ -20,7 +20,7 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 const PSEUDONYM = "ab12cd34".repeat(8);
-const LINK = { pseudonym: PSEUDONYM, linkedAt: "2026-11-30T09:00:00.000Z" };
+const LINK = { pseudonym: PSEUDONYM, linkedAt: "2026-11-30T09:00:00.000Z", verified: false };
 const NO_TEAM = { error: "Choose a Team first", code: "no_team" };
 
 /** GET /api/me/sessions with no link: nothing of the person's to list. */
