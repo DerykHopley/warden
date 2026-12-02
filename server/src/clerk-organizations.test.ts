@@ -2,8 +2,10 @@ import type { createClerkClient } from "@clerk/backend";
 import { ClerkAPIResponseError } from "@clerk/backend/errors";
 import { describe, expect, it } from "vitest";
 import {
+  clerkDiscordToken,
   clerkOrganizations,
   clerkTeamOrganizations,
+  type DiscordTokenApi,
   type OrganizationApi,
   type TeamOrganizationApi,
 } from "./clerk-organizations.ts";
@@ -496,4 +498,81 @@ describe("clerkTeamOrganizations (spec #845)", () => {
       );
     },
   );
+});
+
+describe("clerkDiscordToken (spec #845, #855)", () => {
+  it("takes the SDK client's own users (pnpm typecheck fails here when the SDK's shape moves)", () => {
+    // index.ts hands in `createClerkClient(...).users`, so it must be a DiscordTokenApi.
+    const fits = (sdk: ReturnType<typeof createClerkClient>): DiscordTokenApi => sdk.users;
+    expect(fits).toBeTypeOf("function");
+  });
+
+  /** A `DiscordTokenApi` answering `data` (or throwing `error`), keeping what each call asked for. */
+  function tokenApi(answer: { data: { token: string; scopes?: string[] }[] } | { error: Error }) {
+    const asked: [string, string][] = [];
+    const api: DiscordTokenApi = {
+      getUserOauthAccessToken: async (userId, provider) => {
+        asked.push([userId, provider]);
+        if ("error" in answer) throw answer.error;
+        return answer;
+      },
+    };
+    return { api, asked };
+  }
+
+  it("asks for that person's discord token, and answers the first with its scopes", async () => {
+    const { api, asked } = tokenApi({
+      data: [
+        { token: "tok_first", scopes: ["identify", "guilds"] },
+        { token: "tok_second", scopes: ["identify"] },
+      ],
+    });
+
+    expect(await clerkDiscordToken(api).read("user_1")).toEqual({
+      kind: "token",
+      token: "tok_first",
+      scopes: ["identify", "guilds"],
+    });
+    expect(asked).toEqual([["user_1", "discord"]]);
+  });
+
+  it("answers the token with scopes undefined when Clerk lists none", async () => {
+    const { api } = tokenApi({ data: [{ token: "tok_first" }] });
+
+    const read = await clerkDiscordToken(api).read("user_1");
+
+    expect(read).toEqual({ kind: "token", token: "tok_first", scopes: undefined });
+    expect(read).toHaveProperty("scopes", undefined);
+  });
+
+  it("answers the token with scopes undefined when Clerk's scopes aren't a list (null)", async () => {
+    const { api } = tokenApi({
+      data: [{ token: "tok_first", scopes: null as unknown as string[] }],
+    });
+
+    expect(await clerkDiscordToken(api).read("user_1")).toEqual({
+      kind: "token",
+      token: "tok_first",
+      scopes: undefined,
+    });
+  });
+
+  it("answers none when Clerk holds no Discord token for them", async () => {
+    const { api } = tokenApi({ data: [] });
+
+    expect(await clerkDiscordToken(api).read("user_1")).toEqual({ kind: "none" });
+  });
+
+  it("answers none for Clerk's 404, a user it doesn't hold", async () => {
+    const { api } = tokenApi({ error: refusal(404, "resource_not_found") });
+
+    expect(await clerkDiscordToken(api).read("user_1")).toEqual({ kind: "none" });
+  });
+
+  it("throws Clerk's 500 as it came", async () => {
+    const error = refusal(500, "internal_clerk_error");
+    const { api } = tokenApi({ error });
+
+    await expect(clerkDiscordToken(api).read("user_1")).rejects.toBe(error);
+  });
 });

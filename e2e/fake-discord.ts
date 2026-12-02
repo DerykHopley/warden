@@ -47,6 +47,15 @@ export const DISCORD_PEOPLE = {
   },
   /** No Discord account, so no token. */
   noDiscord: { userId: "user_e2e_leslie", token: null, scopes: [] as string[] },
+  /**
+   * In the server, but the test that reads her writes her token to the down file first, so Discord answers her 503
+   * (#855). Her own person, so taking Discord down for her moves no other test.
+   */
+  discordDown: {
+    userId: "user_e2e_hypatia",
+    token: "discord_e2e_token_hypatia",
+    scopes: ["identify", "email", "guilds"],
+  },
 } as const;
 
 const DISCORD_HOST = "discord.com";
@@ -72,6 +81,7 @@ const ABOVE = 1190000000000000000n;
 const SERVERS = new Map<string, { id: string; name: string }[]>([
   [DISCORD_PEOPLE.inServer.token, [...others(BELOW, 230), DISCORD_SERVER, ...others(ABOVE, 19)]],
   [DISCORD_PEOPLE.outside.token, others(ABOVE, 3)],
+  [DISCORD_PEOPLE.discordDown.token, [DISCORD_SERVER]],
 ]);
 
 const json = (status: number, body: unknown) => Response.json(body, { status });

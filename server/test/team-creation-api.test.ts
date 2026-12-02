@@ -9,7 +9,9 @@ import type { Hono } from "hono";
 import { ClerkAPIResponseError } from "@clerk/backend/errors";
 import { CreatedTeamBody, TeamCreationRefusalBody } from "@warden/contracts";
 import type { AppEnv } from "../src/app.ts";
-import { clerkTeamOrganizations } from "../src/clerk-organizations.ts";
+import { clerkDiscordToken, clerkTeamOrganizations } from "../src/clerk-organizations.ts";
+import { createDiscordCheck } from "../src/discord-check.ts";
+import { createLogger } from "../src/log.ts";
 import { writeCreatedTeam } from "../src/members.ts";
 import type { ClerkTeamOrganizations, DiscordCheck, DiscordChecker } from "../src/team-creation.ts";
 import { createWithTeam, type WithTeam } from "../src/with-team.ts";
@@ -262,6 +264,74 @@ describe("POST /api/teams: the Discord check (under discord with a server id)", 
     expect(errors).toHaveLength(1);
     expect(errors[0]?.message).toMatch(/no Discord check is wired/);
   });
+
+  it("creates the Team for someone in the server through the real check, over Clerk's token read and Discord's list (story 4)", async () => {
+    const userId = newUser();
+    const read: string[] = [];
+    const asked: [string, string][] = [];
+    const discordCheck = createDiscordCheck({
+      discordToken: clerkDiscordToken({
+        getUserOauthAccessToken: async (id, provider) => {
+          read.push(`${id} ${provider}`);
+          return { data: [{ token: "discord_token_in", scopes: ["identify", "guilds"] }] };
+        },
+      }),
+      discordServers: {
+        includes: async (token, serverId) => {
+          asked.push([token, serverId]);
+          return "in_server";
+        },
+      },
+      logger: createLogger(() => {}),
+    });
+    const { clerk, sent } = fakeClerk();
+    const { create, lines } = creating({
+      teamCreation: { clerk, discordServerId: SERVER_ID, discordCheck },
+    });
+
+    const answer = await create(userId, { name: "Acme" });
+
+    expect(answer.status).toBe(201);
+    expect(sent.create).toEqual([{ name: "Acme", createdBy: userId }]);
+    expect(read).toEqual([`${userId} discord`]);
+    expect(asked).toEqual([["discord_token_in", SERVER_ID]]);
+    expect(lines.join("")).not.toContain("discord_token_in");
+  });
+
+  // #855, bug 1: `undefined` from the route's switch means "may create", so an answer outside the five fails closed.
+  it.each([
+    ["a kind outside the five", { kind: "rate_limited" }, "rate_limited"],
+    ["an answer with no kind", undefined, undefined],
+  ])(
+    "answers %s 503 discord_unreachable, creating nothing, one error line a try, taken back",
+    async (_name, answer, kind) => {
+      const userId = newUser();
+      const wouldBe = newTeam();
+      const { clerk, sent } = fakeClerk({ create: async () => ({ id: wouldBe }) });
+      const discordCheck = {
+        check: async () => answer as unknown as DiscordCheck,
+      } satisfies DiscordChecker;
+      const { create, lines } = creating({
+        teamCreation: { clerk, discordServerId: SERVER_ID, discordCheck, now: () => 0 },
+      });
+
+      for (let i = 0; i < 6; i++) {
+        const answered = await create(userId, { name: "Acme" });
+        expect(answered).toMatchObject({ status: 503, body: { code: "discord_unreachable" } });
+      }
+      expect(sent.create).toEqual([]);
+      expect(await stored(wouldBe)).toEqual(nothingStored);
+      const errors = logEntries(lines.join("")).filter((e) => e.severity === "ERROR");
+      expect(errors).toHaveLength(6);
+      expect(errors[0]).toEqual({
+        userId,
+        kind,
+        severity: "ERROR",
+        message: expect.stringMatching(/answer outside its five/),
+        time: expect.any(String),
+      });
+    },
+  );
 
   it("still creates the Team for someone on the list with no Discord check wired", async () => {
     const founder = newUser();

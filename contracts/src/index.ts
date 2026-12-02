@@ -140,8 +140,9 @@ export const NoTeamBody = z.object({ error: z.string(), code: z.literal("no_team
 export type NoTeamBody = z.infer<typeof NoTeamBody>;
 
 /**
- * `POST /api/teams`' body (spec #845): the new Team's name, trimmed, then 1 to 64 characters with no control or format character.
- * Clerk names the Organization with it.
+ * `POST /api/teams`' body (spec #845): the new Team's name, trimmed, then 1 to 64 characters with no control character
+ * and no invisible format character but the two joiners, each between two visible characters. Clerk names the
+ * Organization with it.
  */
 export const CreateTeamBody = z.object({
   name: z
@@ -149,8 +150,20 @@ export const CreateTeamBody = z.object({
     .trim()
     .min(1)
     .max(64)
-    // Control characters (a newline) and format characters (a right-to-left override, U+202E) are refused alike.
-    .regex(/^[^\p{Cc}\p{Cf}]*$/u, "can't hold a control or format character, such as a newline"),
+    // Control characters (a newline) and format characters (a right-to-left override, U+202E, a zero-width space, the
+    // tag characters) are refused alike, as they can hide or reorder text. The zero-width non-joiner (U+200C) and joiner
+    // (U+200D) are allowed: Persian words and emoji sequences hold them (#855).
+    .regex(
+      /^(?:[^\p{Cc}\p{Cf}]|[\u{200C}\u{200D}])*$/u,
+      "can't hold a control or invisible character, such as a newline",
+    )
+    // A joiner only between two visible characters (not a joiner, a format or control character, or a space), so a
+    // name of joiners alone, or one with a joiner at its edge, is refused (#855 review). With the trim, this also means
+    // the name holds a visible character: a trimmed name can't start with a space.
+    .regex(
+      /^(?:[^\p{Cc}\p{Cf}\p{Z}](?:[\u{200C}\u{200D}][^\p{Cc}\p{Cf}\p{Z}])*|\p{Z})*$/u,
+      "can hold a joiner only between two visible characters",
+    ),
 });
 export type CreateTeamBody = z.infer<typeof CreateTeamBody>;
 
