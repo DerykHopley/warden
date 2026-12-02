@@ -3,12 +3,14 @@
 // that time. Clerk is a fake membership list; the database is the suite's real one, each case with Teams of its own;
 // one test clock drives the Devices store and the limits.
 import { randomBytes } from "node:crypto";
-import { DeviceBody } from "@warden/contracts";
+import { DeviceApiError, DeviceBody } from "@warden/contracts";
 import type { Hono } from "hono";
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import type { AppEnv } from "../src/app.ts";
 import { createFindings } from "../src/findings/index.ts";
+import { NO_LAPTOP_PROFILE } from "../src/modules/guard/device-routes.ts";
+import { createLaptopProfiles } from "../src/modules/guard/laptop-profiles.ts";
 import { MOVE_RULES } from "../src/wiring.ts";
 import { createWithTeam, type WithTeam } from "../src/with-team.ts";
 import { poolAs } from "./databases.ts";
@@ -27,7 +29,7 @@ import {
   reportOf,
   teamWithProfile,
 } from "./device-fixtures.ts";
-import { testKey } from "./helpers.ts";
+import { makeLaptopProfile, testKey } from "./helpers.ts";
 
 let pool: pg.Pool;
 let withTeam: WithTeam;
@@ -153,6 +155,42 @@ describe("the Device token", () => {
     expect(answer.status).toBe(401);
     expect(codeOf(answer)).toBe("bad_token");
     expect(await lastSeen(suite, t)).toEqual({});
+  });
+});
+
+describe("a Device whose person has no Laptop profile (#870)", () => {
+  it("a Device whose person has no profile is refused until they're given one", async () => {
+    const { app, clock } = devicesApp(suite);
+    const t = await teamWithProfile(suite, [ORG_A]);
+    const { device_id, device_token } = await linked(suite, app, clock, t);
+    clock.at += 60_000;
+    expect((await heartbeat(app, device_token)).status).toBe(204);
+    const seen = await lastSeen(suite, t);
+    expect(seen).toEqual({ [device_id]: new Date(clock.at) });
+    const profiles = createLaptopProfiles({ withTeam, profileSecretsKey: undefined });
+    expect(await profiles.takeAway(t, ALICE)).toBe("taken");
+
+    clock.at += 60_000;
+    for (const refused of [
+      await heartbeat(app, device_token),
+      await device(app, "GET", "/device", { token: device_token }),
+    ]) {
+      expect(refused.status).toBe(403);
+      expect(DeviceApiError.parse(refused.body)).toEqual({
+        error: NO_LAPTOP_PROFILE,
+        code: "no_laptop_profile",
+      });
+    }
+    expect(await lastSeen(suite, t)).toEqual(seen);
+
+    // Given a profile again, the same token works again.
+    await makeLaptopProfile(withTeam, t, [ALICE]);
+    expect((await heartbeat(app, device_token)).status).toBe(204);
+    expect(await whoAmI(app, device_token)).toEqual({
+      device_id,
+      kind: "company",
+      last_seen_at: new Date(clock.at).toISOString(),
+    });
   });
 });
 

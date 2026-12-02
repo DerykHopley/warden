@@ -15,6 +15,7 @@ import type { Hono } from "hono";
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import type { AppEnv } from "../src/app.ts";
+import { NO_LAPTOP_PROFILE } from "../src/modules/guard/device-routes.ts";
 import type { DeviceTables } from "../src/modules/guard/devices.ts";
 import { createLaptopProfiles } from "../src/modules/guard/laptop-profiles.ts";
 import { createWithTeam, type WithTeam } from "../src/with-team.ts";
@@ -938,6 +939,58 @@ describe("GET /api/v1/device's token check", () => {
     const answer = await whoAmI(app, swapped);
     expect(answer.status).toBe(401);
     expect(codeOf(answer)).toBe("bad_token");
+  });
+
+  it("a Device whose person has no profile is refused until they're given one (#870)", async () => {
+    const { app, clock } = devicesApp(suite);
+    const t = await team();
+    const { device_id, device_token } = await issued(suite, app, clock, ALICE, t);
+    const rows = await deviceRows(t);
+    expect(await laptopProfiles().takeAway(t, ALICE)).toBe("taken");
+
+    const refused = await whoAmI(app, device_token);
+    expect(refused.status).toBe(403);
+    expect(DeviceApiError.parse(refused.body)).toEqual({
+      error: NO_LAPTOP_PROFILE,
+      code: "no_laptop_profile",
+    });
+    // The Device and its token are kept.
+    expect(await deviceRows(t)).toEqual(rows);
+
+    await makeLaptopProfile(withTeam, t, [ALICE]);
+    const me = await whoAmI(app, device_token);
+    expect(me.status).toBe(200);
+    expect(DeviceBody.parse(me.body)).toEqual({ device_id, kind: "company", last_seen_at: null });
+  });
+});
+
+describe("a take-away before the laptop's poll (#870)", () => {
+  it("a code approved before a take-away issues no Device", async () => {
+    const { app, clock } = devicesApp(suite);
+    const t = await team();
+    const codes = await startedAs(app, t, LAPTOP_USER);
+    expect((await approve(app, ALICE, t, codes.user_code)).status).toBe(204);
+    expect(await laptopProfiles().takeAway(t, ALICE)).toBe("taken");
+
+    clock.at += 5_000;
+    const refused = await poll(app, codes.device_code);
+    expect(refused.status).toBe(403);
+    expect(DeviceApiError.parse(refused.body)).toEqual({
+      error:
+        "Your Laptop profile was taken away before this laptop was linked. Ask your Admin to give you one on People, then run `guard-local login` again.",
+      code: "no_laptop_profile",
+    });
+    expect(await deviceRows(t)).toEqual([]);
+    expect(await requestRows(t)).toEqual([]);
+    expect(await linkRows(t)).toEqual([]);
+    expect(await claimRows(t)).toEqual([]);
+
+    // The code is used up, even once she's given a profile again.
+    await makeLaptopProfile(withTeam, t, [ALICE]);
+    clock.at += 5_000;
+    const again = await poll(app, codes.device_code);
+    expect(again.status).toBe(404);
+    expect(codeOf(again)).toBe("no_such_code");
   });
 });
 

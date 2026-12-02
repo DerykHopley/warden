@@ -68,6 +68,24 @@ describe("the committed Device API document", () => {
     expect(Object.keys(paths["/device"].get.responses)).toContain("429");
   });
 
+  it("lists the 403 no_laptop_profile on every route that refuses a person with no Laptop profile (#870)", async () => {
+    const { paths } = JSON.parse(await renderOpenApi());
+    for (const route of [
+      paths["/device"].get,
+      paths["/device/heartbeat"].post,
+      paths["/device/profile"].get,
+      paths["/device/reports"].post,
+      paths["/device-codes/token"].post,
+    ]) {
+      expect(route.responses["403"]).toEqual({
+        description: expect.stringContaining("no_laptop_profile"),
+        content: {
+          "application/json": { schema: { $ref: "#/components/schemas/DeviceApiError" } },
+        },
+      });
+    }
+  });
+
   it("marks a report's agents uniqueItems, as near as JSON Schema says 'each agent once' (#823)", async () => {
     const { agents } = JSON.parse(await renderOpenApi()).components.schemas.DeviceReportBody
       .properties;

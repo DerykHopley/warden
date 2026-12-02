@@ -40,6 +40,7 @@ import { pseudonymOfUserName } from "./modules/guard/pseudonym.ts";
 import { createRepoAssets, guardAssetCheck } from "./modules/guard/repo-assets.ts";
 import { guardRoutes } from "./modules/guard/routes.ts";
 import { createSessionActivity } from "./modules/guard/session-activity.ts";
+import { teamDeviceRoutes } from "./modules/guard/team-device-routes.ts";
 import { agentSessionRoutes } from "./modules/guard/session-routes.ts";
 import { writeGrantRoutes } from "./modules/guard/write-grant-routes.ts";
 import { createWriteGrants } from "./modules/guard/write-grants.ts";
@@ -156,6 +157,8 @@ const guardLocalDownloadLimit = createGuardLocalDownloadLimit();
 // login's link. Without WARDEN_PSEUDONYM_KEY there is none.
 const pseudonymOf =
   config.pseudonymKey === undefined ? undefined : pseudonymOfUserName(config.pseudonymKey);
+// Guard's Devices: the Device API's and the Team's Devices on the dashboard API share one store.
+const devices = createDevices({ withTeam, linkVerified });
 const appDeps: AppDeps = {
   logger,
   verifySessionToken: createClerkVerifier(config.clerk),
@@ -241,11 +244,13 @@ const appDeps: AppDeps = {
     // it. Their limits count in this instance's memory. A login's laptop user is kept only as its pseudonym, which the
     // issue of its Device links to the approver (#804); without WARDEN_PSEUDONYM_KEY, logins make no link.
     deviceRoutes({
-      devices: createDevices({ withTeam, linkVerified }),
+      devices,
       findings,
       behindCloudRun: config.behindCloudRun,
       pseudonymOf,
     }),
+    // The Team's Devices with their latest reports, for a Lead or an Admin, and an Admin's change of a Device's kind.
+    teamDeviceRoutes({ devices }),
     // An Admin's Laptop profiles, and who has which. Without WARDEN_PROFILE_SECRETS_KEY, creates and edits answer 503;
     // the list and giving a profile still answer. Setting a Standing acceptance accepts the Open Findings it covers.
     laptopProfileRoutes({

@@ -72,12 +72,15 @@ const setBody = (over: Partial<StandingAcceptanceSetBody> = {}): StandingAccepta
 /**
  * A Team with its Admin, Alice (a Member given profile P), Bob (a Member given profile Q) and Carol (a Lead), both
  * profiles allowing only ORG_A, and the app with both routes on one test clock. `set` is the Admin's set route on
- * P; `report` reports from a Device as `reportOf` makes it.
+ * P; `report` reports from a Device as `reportOf` makes it. `wrapFindings` is `devicesApp`'s.
  */
-async function world() {
+async function world({
+  wrapFindings,
+}: Pick<NonNullable<Parameters<typeof devicesApp>[1]>, "wrapFindings"> = {}) {
   const { app, clock, findings } = devicesApp(suite, {
     acceptedHashes: ACCEPTING_SHA,
     laptopProfiles: true,
+    ...(wrapFindings === undefined ? {} : { wrapFindings }),
   });
   const team = await newTeam(withTeam, [
     [ADMIN, "admin"],
@@ -401,6 +404,37 @@ describe("story 3: an Admin's Standing acceptance", () => {
       accepted_reason: "Set again",
       accepted_until: second.reviewAt,
     });
+  });
+
+  it("covers a report by the kind its Device has when the Scan runs, not when its token was checked (#870)", async () => {
+    // The report is held just before its Scan, as one waiting for the Team's Findings lock is, while an Admin's kind
+    // change commits: its Personal device is now a Company device, which no acceptance covers.
+    const before: { run?: () => Promise<void> } = {};
+    const w = await world({
+      wrapFindings: (findings) => ({
+        ...findings,
+        scanLocked: async (coverage, work, limits) => {
+          await before.run?.();
+          return findings.scanLocked(coverage, work, limits);
+        },
+      }),
+    });
+    const laptop = await w.newDevice(ALICE, "personal");
+    setOk(await w.set(setBody({ deviceKind: "personal" })));
+    before.run = async () => {
+      before.run = undefined;
+      const changed = await call(w.app, suite.key, "PUT", `/api/team/devices/${laptop.id}/kind`, {
+        as: ADMIN,
+        teamId: w.team,
+        body: { kind: "company" },
+      });
+      expect(changed.status).toBe(204);
+    };
+
+    await w.report(laptop, ORG_B);
+
+    expect(before.run).toBeUndefined();
+    expect(await w.findingOn(laptop)).toMatchObject({ status: "open", accepted_reason: null });
   });
 });
 
