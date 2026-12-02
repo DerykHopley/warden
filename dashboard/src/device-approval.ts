@@ -48,7 +48,8 @@ export async function approveDeviceCode(
     case 403: {
       // The route's own `no_laptop_profile`; any other 403 is the Team check's `no_team`, read below.
       const body = DeviceApiError.safeParse(await res.json().catch(() => null));
-      if (body.success && body.data.code === "no_laptop_profile") return { kind: "no-laptop-profile" };
+      if (body.success && body.data.code === "no_laptop_profile")
+        return { kind: "no-laptop-profile" };
       break;
     }
     case 429: {

@@ -20,15 +20,7 @@ import { deviceRoutes } from "../src/modules/guard/device-routes.ts";
 import { createDevices, type Devices, type DeviceTables } from "../src/modules/guard/devices.ts";
 import { createWithTeam, type WithTeam } from "../src/with-team.ts";
 import { poolAs } from "./databases.ts";
-import {
-  ADMIN,
-  call,
-  giveLaptopProfile,
-  newTeam,
-  noClerk,
-  testApp,
-  testKey,
-} from "./helpers.ts";
+import { ADMIN, call, giveLaptopProfile, newTeam, noClerk, testApp, testKey } from "./helpers.ts";
 
 const ALICE = "user_alice";
 const BOB = "user_bob";

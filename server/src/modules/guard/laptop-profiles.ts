@@ -235,7 +235,9 @@ export function createLaptopProfiles({
 
     async give(team, userId, id, by) {
       try {
-        await withTeam(team, (tx) => upsert(tx, { team, userId, laptopProfileId: id, givenBy: by }));
+        await withTeam(team, (tx) =>
+          upsert(tx, { team, userId, laptopProfileId: id, givenBy: by }),
+        );
         return "given";
       } catch (error) {
         // The foreign keys are the check, so a person leaving or a profile going meanwhile can't slip past one.

@@ -247,8 +247,7 @@ describe("a refused approval", () => {
 
   it("on a 403 no_laptop_profile, leaves the person in their Team: /api/me isn't asked again", async () => {
     const props = await approve("abcd-efgh", {
-      approveDeviceCode: () =>
-        json(403, { error: "No Laptop profile", code: "no_laptop_profile" }),
+      approveDeviceCode: () => json(403, { error: "No Laptop profile", code: "no_laptop_profile" }),
     });
 
     expect(await screen.findByRole("alert")).toHaveTextContent(NO_PROFILE);

@@ -745,9 +745,7 @@ describe("an invited person's first visit, with the Laptop profile their invitat
     expect((await open("user_new", team)).body).toMatchObject({ role: "lead" });
     expect((await stored(team)).members.map((row) => row.user_id)).toContain("user_new");
     expect(await assignments(team)).toEqual([]);
-    expect(warnings(lines)).toMatchObject([
-      { team, userId: "user_new", laptopProfileId: profile },
-    ]);
+    expect(warnings(lines)).toMatchObject([{ team, userId: "user_new", laptopProfileId: profile }]);
   });
 
   it.each([

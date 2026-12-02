@@ -78,6 +78,25 @@ describe("docs/data.md", () => {
     expect(row("The local keyring (development only)")).toContain("`warden-profile-secrets-key`");
   });
 
+  it("names who has which Laptop profile in its row, gone with the person's Role row, and the seed's keyring keys (#809)", () => {
+    const profiles = row("Cloud SQL: Laptop profiles");
+    for (const said of [
+      "`laptop_profile_assignments`",
+      "until the person leaves the Team",
+      "on delete cascade",
+      "can't be deleted while someone has it",
+    ]) {
+      expect(profiles).toContain(said);
+    }
+    const retention = /^## Retention and deletion\n([\s\S]*?)(?=^## )/m.exec(data)?.[1] ?? "";
+    const leaving = /^- \*\*A person leaving:\*\*[\s\S]*?(?=^- )/m.exec(retention)?.[0] ?? "";
+    expect(leaving).toMatch(/Laptop profile[^.]*on delete cascade/);
+    const keyring = row("The local keyring (development only)");
+    for (const service of ["langfuse-cloud-app-public-key", "langfuse-cloud-app-secret-key"]) {
+      expect(keyring).toContain(`\`${service}\``);
+    }
+  });
+
   it("has Guard Local's device.json and its keyring entry in the laptop row, both deleted by uninstall (#796)", () => {
     const laptop = row("The developer's laptop: Guard Local's config and state");
     for (const said of [

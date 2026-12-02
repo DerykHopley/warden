@@ -525,7 +525,10 @@ export function createApp(deps: AppDeps, mount?: MountRoutes): Hono<AppEnv> {
     const team = c.get("team");
     const { laptopProfileId } = parsed.data;
     // Checked before Clerk is asked, so an invitation never names another Team's profile (#809).
-    if (laptopProfileId !== undefined && !(await deps.laptopProfiles.exists(team, laptopProfileId))) {
+    if (
+      laptopProfileId !== undefined &&
+      !(await deps.laptopProfiles.exists(team, laptopProfileId))
+    ) {
       return c.json({ error: NO_SUCH_LAPTOP_PROFILE }, 404);
     }
     const redirectUrl = authorizedOrigin(c.req.header("Origin"), deps.authorizedParties);

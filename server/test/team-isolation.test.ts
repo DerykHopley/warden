@@ -387,7 +387,10 @@ describe("Laptop profiles", () => {
       [B, "user_assigned_b"],
     ] as const) {
       await withTeam(team, (tx) =>
-        tx.insertInto("team_members").values({ team_id: team, user_id: userId, role: "member" }).execute(),
+        tx
+          .insertInto("team_members")
+          .values({ team_id: team, user_id: userId, role: "member" })
+          .execute(),
       );
     }
     const created = await profiles.create(A, { ...profile, name: "Assigned" }, "user_a");
