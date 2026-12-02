@@ -780,6 +780,38 @@ describe("deviceChange: a change to a Device that no later report can undo (#886
       expect(await findings.history(team, kept.id)).toEqual([]);
     }
   });
+
+  it("deviceChange drops a closed Finding from each Unconfirmed fix that offers it, as a merge does", async () => {
+    const team = await newTeam();
+    const [laptop, other] = [randomUUID(), randomUUID()];
+    const fixed = { status: "fixed", accepted_reason: null, accepted_until: null } as const;
+    const closing = await seedFinding(withTeam, team, login(laptop, "a"));
+    const staying = await seedFinding(withTeam, team, login(other, "a"));
+    const offersBoth = await seedFinding(withTeam, team, login(laptop, "b"), fixed);
+    const offersOne = await seedFinding(withTeam, team, login(laptop, "c"), fixed);
+    const offering = async (finding: Finding, candidates: string[]) => {
+      await withTeam(team, (tx) =>
+        tx
+          .updateTable("findings")
+          .set({ unconfirmed_fix: JSON.stringify({ candidates }) })
+          .where("id", "=", finding.id)
+          .execute(),
+      );
+      return { ...finding, unconfirmed_fix: { candidates } };
+    };
+    const both = await offering(offersBoth, [closing.id, staying.id]);
+    const one = await offering(offersOne, [closing.id]);
+
+    await findings.deviceChange(team, async () => close([laptop]));
+
+    const byId = new Map((await findings.list(team)).map((f) => [f.id, f]));
+    expect(byId.get(closing.id)?.status).toBe("fixed");
+    expect(byId.get(both.id)).toEqual({ ...both, unconfirmed_fix: { candidates: [staying.id] } });
+    expect(byId.get(one.id)).toEqual({ ...one, unconfirmed_fix: null });
+    for (const untouched of [both, one]) {
+      expect(await findings.history(team, untouched.id)).toEqual([]);
+    }
+  });
 });
 
 describe("Unconfirmed fix", () => {

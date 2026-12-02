@@ -8,6 +8,7 @@ import { randomBytes } from "node:crypto";
 import {
   DeviceCodeStarted,
   DeviceTokenIssued,
+  OverviewBody,
   StandingAcceptance,
   type Finding,
 } from "@warden/contracts";
@@ -293,7 +294,7 @@ describe("story 8: a Device no later report can reach (#886)", () => {
         status_after: "fixed",
         actor_kind: "person",
         actor_id: ADMIN,
-        reason: closed(on.id, `${ALICE}'s Laptop profile was taken away`),
+        reason: closed(on.id, "their Laptop profile was taken away"),
         standing_acceptance_id: null,
       });
     }
@@ -421,6 +422,32 @@ describe("story 8: a Device no later report can reach (#886)", () => {
       expect((await w.reporting(old, ORG_B)).status).toBe(401);
     },
   );
+
+  it("the Overview's Fix rate leaves out a closed Finding, in fixed and in of", async () => {
+    const w = await world();
+    const [reportFixed, replaced] = [await w.newDevice(ALICE), await w.newDevice(ALICE)];
+    const bobs = await w.newDevice(BOB);
+    for (const laptop of [reportFixed, replaced, bobs]) await w.report(laptop, ORG_B);
+
+    // A fix a report saw, and two closes: a replace and a take-away.
+    await w.report(reportFixed, ORG_A);
+    await w.issuedBy(await w.approvedLogin(ALICE, replaced.id));
+    expect((await w.assign(BOB, null)).status).toBe(204);
+    for (const on of [reportFixed, replaced, bobs]) {
+      expect((await w.findingOn(on)).status).toBe("fixed");
+    }
+
+    const overview = await call(w.app, suite.key, "GET", "/api/overview", {
+      as: ALICE,
+      teamId: w.team,
+    });
+
+    expect(overview.status).toBe(200);
+    expect(OverviewBody.parse(overview.body)).toMatchObject({
+      open_now: 0,
+      fix_rate: { fixed: 1, of: 1 },
+    });
+  });
 
   it("only an Admin's take-away touches Findings, and only their Team's", async () => {
     const w = await world();

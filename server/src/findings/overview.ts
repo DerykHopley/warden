@@ -3,6 +3,7 @@
 import type { OverviewBody } from "@warden/contracts";
 import { sql, type Transaction } from "kysely";
 import type { Database } from "../schema.ts";
+import { CLOSE_REASON_END } from "./device-change.ts";
 import { isoDateTime } from "./rows.ts";
 
 /** How many days the Overview's trend looks back over. */
@@ -18,8 +19,9 @@ export type FindingsOverview = Pick<
  * The Team's latest Scan (Spot runs don't count), whether it has any Finding at all, its Open Findings at the start of
  * the last `days` days and now, and the Fix rate over them: `of` is each Finding Open at the start, or opened or
  * reopened since, once; `fixed` is those of them that moved into Fixed since and are Fixed now, with no Unconfirmed
- * fix. A Finding merged into another counts in neither. The start is the database's clock less `days`, the clock
- * history rows are written by.
+ * fix. A Finding merged into another counts in neither, nor does one a Device close left Fixed (#886: its Device
+ * replaced, or its person's Laptop profile taken away), since nothing fixed it. The start is the database's clock less
+ * `days`, the clock history rows are written by.
  */
 export async function readOverview(
   tx: Transaction<Database>,
@@ -51,6 +53,15 @@ export async function readOverview(
        where h.team_id = ${team} and h.at > period.since
          and h.status_after = 'open' and h.status_before is distinct from 'open'
     ),
+    closed as (
+      select f.id as finding_id from findings f
+       where f.team_id = ${team} and f.status = 'fixed'
+         and (select h.reason from finding_history h
+               where h.team_id = ${team} and h.finding_id = f.id
+                 and h.status_after = 'fixed' and h.status_before is distinct from 'fixed'
+               order by h.at desc, h.id desc
+               limit 1) like ${`%${CLOSE_REASON_END}`}
+    ),
     counted as (
       select c.finding_id
         from (select finding_id from open_at_start
@@ -58,6 +69,7 @@ export async function readOverview(
               select finding_id from opened_during) c
         join findings f on f.team_id = ${team} and f.id = c.finding_id
        where f.moved_to is null
+         and not exists (select 1 from closed d where d.finding_id = c.finding_id)
     ),
     fixed_during as (
       select distinct h.finding_id from finding_history h, period

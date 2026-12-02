@@ -5,10 +5,10 @@
 // is. A closed Finding comes back as any Fixed one does, when a later report sees it. Runs inside the caller's
 // `withTeam` transaction, under the Team's Findings lock.
 import type { Finding } from "@warden/contracts";
-import type { Transaction } from "kysely";
+import { sql, type Transaction } from "kysely";
 import type { Database } from "../schema.ts";
 import { fromRow } from "./rows.ts";
-import { writeChanges } from "./status-changes.ts";
+import { updateFindings, writeChanges } from "./status-changes.ts";
 
 /** Devices no later report can reach: their Findings close. */
 export interface DeviceClose {
@@ -25,9 +25,14 @@ export interface DeviceFindingsChange {
   close?: DeviceClose;
 }
 
+/**
+ * How a close's history reason ends. The Overview's Fix rate reads it to leave a closed Finding out: nothing fixed it.
+ */
+export const CLOSE_REASON_END = ", so no later report can fix it";
+
 /** The history row's reason for a Finding on `device` that a close Fixed. */
 export const closeReason = (device: string, because: string) =>
-  `Device ${device}: ${because}, so no later report can fix it`;
+  `Device ${device}: ${because}${CLOSE_REASON_END}`;
 
 /** Applies `change` to the Team's Findings, as the header says, and returns the ids of those it changed, by id. */
 export async function applyDeviceChange(
@@ -65,5 +70,24 @@ export async function applyDeviceChange(
     })),
     { actor_kind: "person", actor_id: close.by },
   );
-  return closing.map((finding) => finding.id);
+
+  // A closed Finding is Fixed now: no other Finding's Unconfirmed fix may still offer it, as after a merge.
+  const closed = closing.map((finding) => finding.id);
+  if (closed.length > 0) {
+    const offering = await tx
+      .selectFrom("findings")
+      .selectAll()
+      .where("team_id", "=", team)
+      .where("id", "not in", closed)
+      .where(sql<boolean>`unconfirmed_fix -> 'candidates' ?| ${sql.val(closed)}::text[]`)
+      .execute();
+    await updateFindings(
+      tx,
+      offering.map(fromRow).map((other) => {
+        const rest = other.unconfirmed_fix!.candidates.filter((c) => !closed.includes(c));
+        return { ...other, unconfirmed_fix: rest.length > 0 ? { candidates: rest } : null };
+      }),
+    );
+  }
+  return closed;
 }

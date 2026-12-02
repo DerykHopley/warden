@@ -87,8 +87,6 @@ async function team(profiled = [ADMIN, ALICE, BOB, CAROL]) {
   return t;
 }
 
-/** Guard's Laptop profiles store, as an Admin's routes use it, to take a profile away. */
-
 const start = (app: App, team: string, kind = "company", from?: string) =>
   device(app, "POST", "/device-codes", { body: { team, kind }, from });
 

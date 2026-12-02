@@ -290,7 +290,8 @@ export async function takeAwayProfile(
   const close = {
     devices: devices.map((row) => row.id),
     by,
-    because: `${userId}'s Laptop profile was taken away`,
+    // Not the person's user id: the Device names whose it was, and a reason is free text docs/data.md doesn't list.
+    because: "their Laptop profile was taken away",
   };
   return { kind: "taken", change: { close } };
 }
