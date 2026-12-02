@@ -1,7 +1,7 @@
-// Device-code login's limits (Guard Local spec #562, slice 4, #790), each counted in this instance's memory, as the
-// other limits are: each Cloud Run instance counts on its own (threat A5). Each answers undefined to let an attempt
-// through, or the whole seconds until it may try again. The per-code poll interval (`slow_down`) isn't here: it's the
-// request's `last_polled_at`, so every instance reads the same one.
+// The Device API's limits (Guard Local spec #562: device-code login, slice 4, #790; reports, #823; heartbeats, #824),
+// each counted in this instance's memory, as the other limits are: each Cloud Run instance counts on its own (threat
+// A5). Each answers undefined to let an attempt through, or the whole seconds until it may try again. The per-code poll
+// interval (`slow_down`) isn't here: it's the request's `last_polled_at`, so every instance reads the same one.
 import { createAttemptLimit } from "../../attempt-limit.ts";
 import { limitKey } from "../../sign-in-limit.ts";
 import type { ReportingDevice } from "./devices.ts";
@@ -27,7 +27,41 @@ export const REPORTS_PER_HOUR_PER_DEVICE = 12;
 /** Reports one Team's Devices may send in an hour between them. */
 export const REPORTS_PER_HOUR_PER_TEAM = 600;
 
+/** Heartbeats one Device may send in an hour (#824). Guard Local sends far fewer; this holds a flood back. */
+export const HEARTBEATS_PER_HOUR_PER_DEVICE = 60;
+
+/** Heartbeats one Team's Devices may send in an hour between them. */
+export const HEARTBEATS_PER_HOUR_PER_TEAM = 3000;
+
 const MINUTE_MS = 60_000;
+
+/** A limit counted against a Device, then its Team. */
+type PerDeviceAndTeam = {
+  count(device: ReportingDevice): number | undefined;
+  takeBack(device: ReportingDevice): void;
+};
+
+/**
+ * Counts against the Device, then its Team, each in an hour's window. One the Team's limit holds back isn't counted
+ * against its Device, so a busy Team doesn't use up a quiet Device's allowance.
+ */
+function perDeviceAndTeam(perDevice: number, perTeam: number, now: () => number): PerDeviceAndTeam {
+  const fromDevice = createAttemptLimit({ max: perDevice, windowMs: 60 * MINUTE_MS, now });
+  const forTeam = createAttemptLimit({ max: perTeam, windowMs: 60 * MINUTE_MS, now });
+  return {
+    count(device) {
+      const deviceWait = fromDevice.attempt(device.id);
+      if (deviceWait !== undefined) return deviceWait;
+      const teamWait = forTeam.attempt(device.team);
+      if (teamWait !== undefined) fromDevice.takeBack(device.id);
+      return teamWait;
+    },
+    takeBack(device) {
+      fromDevice.takeBack(device.id);
+      forTeam.takeBack(device.team);
+    },
+  };
+}
 
 export type DeviceLimits = {
   startFrom(address: string): number | undefined;
@@ -49,6 +83,10 @@ export type DeviceLimits = {
   report(device: ReportingDevice): number | undefined;
   /** Takes back both counts of a report whose store call threw. */
   takeBackReport(device: ReportingDevice): void;
+  /** Counts a heartbeat as a report is counted, against limits of its own (#824). */
+  heartbeat(device: ReportingDevice): number | undefined;
+  /** Takes back both counts of a heartbeat whose store call threw. */
+  takeBackHeartbeat(device: ReportingDevice): void;
 };
 
 export function createDeviceLimits({ now = Date.now }: { now?: () => number } = {}): DeviceLimits {
@@ -64,28 +102,17 @@ export function createDeviceLimits({ now = Date.now }: { now?: () => number } = 
     windowMs: 10 * MINUTE_MS,
     now,
   });
-  const reportsFrom = createAttemptLimit({
-    max: REPORTS_PER_HOUR_PER_DEVICE,
-    windowMs: 60 * MINUTE_MS,
+  const reports = perDeviceAndTeam(REPORTS_PER_HOUR_PER_DEVICE, REPORTS_PER_HOUR_PER_TEAM, now);
+  const heartbeats = perDeviceAndTeam(
+    HEARTBEATS_PER_HOUR_PER_DEVICE,
+    HEARTBEATS_PER_HOUR_PER_TEAM,
     now,
-  });
-  const reportsFor = createAttemptLimit({
-    max: REPORTS_PER_HOUR_PER_TEAM,
-    windowMs: 60 * MINUTE_MS,
-    now,
-  });
+  );
   return {
-    report(device) {
-      const fromDevice = reportsFrom.attempt(device.id);
-      if (fromDevice !== undefined) return fromDevice;
-      const forTeam = reportsFor.attempt(device.team);
-      if (forTeam !== undefined) reportsFrom.takeBack(device.id);
-      return forTeam;
-    },
-    takeBackReport(device) {
-      reportsFrom.takeBack(device.id);
-      reportsFor.takeBack(device.team);
-    },
+    report: (device) => reports.count(device),
+    takeBackReport: (device) => reports.takeBack(device),
+    heartbeat: (device) => heartbeats.count(device),
+    takeBackHeartbeat: (device) => heartbeats.takeBack(device),
     startFrom: (address) => startsFrom.attempt(limitKey(address)),
     startFor: (team) => startsFor.attempt(team),
     takeBackStart: (team) => startsFor.takeBack(team),

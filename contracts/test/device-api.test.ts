@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   DeviceApiError,
   deviceApiV1Routes,
+  DeviceBody,
   DeviceCodeStartBody,
   DeviceReportBody,
 } from "../src/index.ts";
@@ -37,6 +38,7 @@ describe("deviceApiV1Routes", () => {
       { method: "post", path: "/device-codes/token", noToken: true },
       { method: "get", path: "/device", noToken: undefined },
       { method: "post", path: "/device/reports", noToken: undefined },
+      { method: "post", path: "/device/heartbeat", noToken: undefined },
     ]);
   });
 
@@ -44,6 +46,12 @@ describe("deviceApiV1Routes", () => {
     const route = deviceApiV1Routes.find((r) => r.path === "/device/reports");
     expect(route?.body).toBe(DeviceReportBody);
     expect(route?.answers.map((answer) => answer.status)).toEqual([204, 400, 401, 403, 413, 429]);
+  });
+
+  it("gives the heartbeat no body, and every answer it makes", () => {
+    const route = deviceApiV1Routes.find((r) => r.path === "/device/heartbeat");
+    expect(route?.body).toBeUndefined();
+    expect(route?.answers.map((answer) => answer.status)).toEqual([204, 401, 429]);
   });
 });
 
@@ -62,6 +70,34 @@ const report = (fields: Record<string, unknown> = {}) => ({
 /** `body` without its field `key`. */
 const without = (body: Record<string, unknown>, key: string) =>
   Object.fromEntries(Object.entries(body).filter(([field]) => field !== key));
+
+describe("DeviceBody", () => {
+  const body = (lastSeenAt: unknown) => ({
+    device_id: "3f2a1b0c-0000-4000-8000-000000000001",
+    kind: "company",
+    last_seen_at: lastSeenAt,
+  });
+
+  it.each([
+    ["a Device never seen", body(null)],
+    [
+      "a Device last seen at a UTC time, as toISOString writes it",
+      body("2026-12-01T09:00:00.000Z"),
+    ],
+  ])("accepts %s", (_name, value) => {
+    expect(DeviceBody.parse(value)).toEqual(value);
+  });
+
+  it.each([
+    ["a missing last_seen_at (always sent)", without(body(null), "last_seen_at")],
+    ["a date with no time", body("2026-12-01")],
+    ["a time with an offset, not UTC", body("2026-12-01T09:00:00.000+01:00")],
+    ["a time with no milliseconds", body("2026-12-01T09:00:00Z")],
+    ["a number", body(1_764_579_600_000)],
+  ])("refuses %s", (_name, value) => {
+    expect(DeviceBody.safeParse(value).success).toBe(false);
+  });
+});
 
 describe("DeviceReportBody", () => {
   it.each([

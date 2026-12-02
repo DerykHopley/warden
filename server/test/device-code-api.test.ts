@@ -169,7 +169,7 @@ describe("the login, end to end (story 6)", () => {
 
     const me = await whoAmI(app, device_token);
     expect(me.status).toBe(200);
-    expect(DeviceBody.parse(me.body)).toEqual({ device_id, kind: "company" });
+    expect(DeviceBody.parse(me.body)).toEqual({ device_id, kind: "company", last_seen_at: null });
   });
 
   it("gives the Device to the person who approved, in the Team they approved in", async () => {

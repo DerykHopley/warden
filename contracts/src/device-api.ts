@@ -104,12 +104,24 @@ export const DeviceTokenIssued = z
   });
 export type DeviceTokenIssued = z.infer<typeof DeviceTokenIssued>;
 
-/** `GET /device`: the Device the token belongs to. */
+/**
+ * A time in UTC as `toISOString()` writes it: `2026-12-01T09:00:00.000Z`. A pattern rather than `z.iso.datetime()`,
+ * whose `format: date-time` would have the Rust types need the `chrono` crate.
+ */
+const UtcTime = z
+  .string()
+  .regex(/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z$/, "a UTC time");
+
+/**
+ * `GET /device`: the Device the token belongs to, and when it was last seen (its last heartbeat or accepted report),
+ * null before either. Reading it doesn't count as seen.
+ */
 export const DeviceBody = z
-  .object({ device_id: z.string().min(1), kind: DeviceKind })
+  .object({ device_id: z.string().min(1), kind: DeviceKind, last_seen_at: UtcTime.nullable() })
   .register(contractsRegistry, {
     id: "DeviceBody",
-    description: "The Device the Device token belongs to.",
+    description:
+      "The Device the Device token belongs to, and when it was last seen (UTC), or null if never.",
   });
 export type DeviceBody = z.infer<typeof DeviceBody>;
 
@@ -190,7 +202,7 @@ const refusal = (status: number, description: string): DeviceApiAnswer => ({
   schema: DeviceApiError,
 });
 
-/** Every `/v1` route, which the OpenAPI document is built from. The heartbeat and the hook add theirs. */
+/** Every `/v1` route, which the OpenAPI document is built from. The hook adds its own. */
 export const deviceApiV1Routes: readonly DeviceApiRoute[] = [
   {
     method: "post",
@@ -248,6 +260,19 @@ export const deviceApiV1Routes: readonly DeviceApiRoute[] = [
       refusal(
         429,
         "Too many reports from this Device or its Team, or too many refused Device tokens from this address (code rate_limited)",
+      ),
+    ],
+  },
+  {
+    method: "post",
+    path: "/device/heartbeat",
+    summary: "Tell Warden the Device is running: sets its last_seen_at, and is never a Scan",
+    answers: [
+      { status: 204, description: "Seen" },
+      refusal(401, "No Device token, or one that's no longer valid (code bad_token)"),
+      refusal(
+        429,
+        "Too many heartbeats from this Device or its Team, or too many refused Device tokens from this address (code rate_limited)",
       ),
     ],
   },

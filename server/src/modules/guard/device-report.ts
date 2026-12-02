@@ -1,14 +1,22 @@
-// A Device's report, as one Guard Scan of its Device (Guard Local spec #562, story 9; #823): the Scan covers the
-// Device's Asset and every Device Rule, so a login put right is Fixed, and each agent signed in to an org outside the
-// Laptop profile's allowed orgs is a High Observation. The report's hashes raise nothing yet: no list of known hashes
-// exists to check them against.
+// A Device's report, as one Guard Scan of its Device (Guard Local spec #562, stories 9 and 10; #823, #824): the Scan
+// covers the Device's Asset and every Device Rule, so a login put right, or a component reinstalled or removed, is
+// Fixed. Each agent signed in to an org outside the Laptop profile's allowed orgs is a High Observation, and so is
+// each component (Guard Local, SafeAgents, the plugin) reported with a hash outside its accepted releases.
 import { randomUUID } from "node:crypto";
 import type { Asset, DeviceReportBody, Observation } from "@warden/contracts";
 import type { ScanCoverage } from "../../findings/index.ts";
-import { DEVICE_LOGIN_OUTSIDE_ORG_RULE as OUTSIDE_ORG, DEVICE_RULE_IDS } from "./device-rules.ts";
+import {
+  DEVICE_HASH_MISMATCH_RULE as HASH_MISMATCH,
+  DEVICE_LOGIN_OUTSIDE_ORG_RULE as OUTSIDE_ORG,
+  DEVICE_RULE_IDS,
+} from "./device-rules.ts";
 import type { ReportingDevice } from "./devices.ts";
+import type { AcceptedReleaseHashes, ReleaseComponent } from "./release-hashes.ts";
 
 const deviceAsset = (device: ReportingDevice): Asset => ({ kind: "device", ref: device.id });
+
+/** How many of a hash's hex digits a Finding's evidence shows: enough to tell builds apart, not the whole hash. */
+const HASH_DIGITS_SHOWN = 12;
 
 /** What a report's Scan covers: the Device's Asset and every Device Rule, with a fresh id and `startedAt` (receipt). */
 export function deviceReportCoverage(
@@ -27,12 +35,14 @@ export function deviceReportCoverage(
 
 /**
  * What a report's Scan saw: one Observation per agent signed in to an org outside `allowedOrgs` (the Laptop profile's,
- * stored in lower case; a report's org is compared in lower case too).
+ * stored in lower case; a report's org is compared in lower case too), then one per component reported with a hash
+ * outside its list in `acceptedHashes`. A component reported as null is none.
  */
 export function deviceReportObservations(
   device: ReportingDevice,
   report: DeviceReportBody,
   allowedOrgs: readonly string[],
+  acceptedHashes: AcceptedReleaseHashes,
 ): Observation[] {
   const asset = deviceAsset(device);
   const allowed = new Set(allowedOrgs.map((org) => org.toLowerCase()));
@@ -49,6 +59,28 @@ export function deviceReportObservations(
       title: OUTSIDE_ORG.title,
       evidence: {
         summary: `Signed in to org ${org}, which isn't one of the Laptop profile's allowed orgs. ${OUTSIDE_ORG.fix}`,
+      },
+    });
+  }
+  const components: { component: ReleaseComponent; named: string; sha256: string | undefined }[] = [
+    {
+      component: "guard-local",
+      named: `Guard Local ${report.guard_local.version}`,
+      sha256: report.guard_local.sha256,
+    },
+    { component: "safeagents", named: "SafeAgents", sha256: report.safeagents?.sha256 },
+    { component: "plugin", named: "The plugin", sha256: report.plugin?.sha256 },
+  ];
+  for (const { component, named, sha256 } of components) {
+    if (sha256 === undefined || acceptedHashes[component].includes(sha256)) continue;
+    observations.push({
+      asset,
+      rule_id: HASH_MISMATCH.ruleId,
+      location: { kind: "setting", name: `${component}.sha256` },
+      severity: HASH_MISMATCH.severity,
+      title: HASH_MISMATCH.title,
+      evidence: {
+        summary: `${named} has hash ${sha256.slice(0, HASH_DIGITS_SHOWN)}…, which isn't an accepted release's. ${HASH_MISMATCH.fix}`,
       },
     });
   }

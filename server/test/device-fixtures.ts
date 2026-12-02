@@ -1,5 +1,5 @@
-// The Device API's test fixtures (Guard Local spec #562; #790, #823), shared by the device-code login tests and the
-// report tests: the app with the Devices routes on one test clock, a Device API request, a linked Device, and the leave
+// The Device API's test fixtures (Guard Local spec #562; #790, #823, #824), shared by the device-code login tests, the
+// report tests and the heartbeat tests: the app with the Devices routes on one test clock, a Device API request, a linked Device, and the leave
 // step. Each takes the suite's key, public key and `withTeam`, made in its `beforeAll`.
 import { DeviceApiError, DeviceCodeStarted, DeviceTokenIssued } from "@warden/contracts";
 import type { Hono } from "hono";
@@ -10,6 +10,7 @@ import { createFindings, type Findings } from "../src/findings/index.ts";
 import type { ClerkOrganizations } from "../src/members.ts";
 import { deviceRoutes } from "../src/modules/guard/device-routes.ts";
 import { createDevices, type Devices } from "../src/modules/guard/devices.ts";
+import type { AcceptedReleaseHashes } from "../src/modules/guard/release-hashes.ts";
 import { MOVE_RULES } from "../src/wiring.ts";
 import type { WithTeam } from "../src/with-team.ts";
 import { ADMIN, call, noClerk, testApp } from "./helpers.ts";
@@ -27,16 +28,19 @@ type App = Hono<AppEnv>;
  * The app with the Devices routes on one test clock, and Clerk's membership list as `inClerk` holds it (the Admin,
  * Alice, Bob and Carol), so a case can drop a person and let the leave step run. Each app counts its limits afresh.
  * `wrap` swaps parts of the Devices store, and `wrapFindings` parts of the Findings, so a case can make a call throw,
- * or run something just before it.
+ * or run something just before it. `acceptedHashes` is the routes' list of accepted release hashes; left out, they use
+ * the committed `ACCEPTED_RELEASE_HASHES`.
  */
 export function devicesApp(
   { publicPem, withTeam }: DeviceSuite,
   {
     wrap = (devices) => devices,
     wrapFindings = (findings) => findings,
+    acceptedHashes,
   }: {
     wrap?: (devices: Devices) => Devices;
     wrapFindings?: (findings: Findings) => Findings;
+    acceptedHashes?: AcceptedReleaseHashes;
   } = {},
 ) {
   const clock = { at: Date.parse("2026-12-01T09:00:00Z") };
@@ -53,6 +57,7 @@ export function devicesApp(
         findings: wrapFindings(createFindings({ withTeam, moveRules: MOVE_RULES })),
         behindCloudRun: true,
         now,
+        acceptedHashes,
       }),
     ],
   });

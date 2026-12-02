@@ -223,6 +223,11 @@ beside the dashboard API, which stays unversioned. No route takes a Clerk sessio
   org UUID (`null` when signed out), Guard Local's version and SHA-256, and SafeAgents' and the plugin's SHA-256
   (`null` when not installed). It names no Team, Device or person: those come from the token. It answers 204, and the
   server reconciles it as one Guard Scan of the Device. Its body is at most `DEVICE_REPORT_BODY_LIMIT_BYTES` (16 KiB).
+- **The heartbeat:** `POST /device/heartbeat` takes the Device token and no body (one sent is ignored). It answers 204
+  and sets the Device's "last seen" time; it's never a Scan. An accepted report sets it too.
+- **The Device:** `GET /device` answers `DeviceBody`: the Device's id, its kind, and `last_seen_at`, the time of its
+  last heartbeat or accepted report as a UTC `toISOString()` string, or `null` before the first. Reading it doesn't
+  count as seen.
 
 - **The routes:** `deviceApiV1Routes` (in `src/device-api.ts`) lists each route's method, path, request body and
   answers. Each schema a route names is registered in `contractsRegistry`, and the document names it by that id.

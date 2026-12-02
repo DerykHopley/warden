@@ -1,7 +1,8 @@
-// A Device's report (Guard Local spec #562, story 9; #823): `POST /api/v1/device/reports` takes the Device token and
-// the report, and reconciles it as one Guard Scan of the Device, where a Claude login outside the Laptop profile's
-// allowed orgs is a High Finding. Clerk is a fake membership list; the database is the suite's real one, each case
-// with Teams of its own; one test clock drives the Devices store and the limits.
+// A Device's report (Guard Local spec #562, stories 9 and 10; #823, #824): `POST /api/v1/device/reports` takes the
+// Device token and the report, and reconciles it as one Guard Scan of the Device, where a Claude login outside the
+// Laptop profile's allowed orgs is a High Finding, and so is a component's hash outside its accepted releases. An
+// accepted report also sets the Device's `last_seen_at`. Clerk is a fake membership list; the database is the suite's
+// real one, each case with Teams of its own; one test clock drives the Devices store and the limits.
 import { randomBytes, randomUUID } from "node:crypto";
 import { DEVICE_REPORT_BODY_LIMIT_BYTES, DeviceApiError, type Finding } from "@warden/contracts";
 import type { Hono } from "hono";
@@ -9,6 +10,7 @@ import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import type { AppEnv } from "../src/app.ts";
 import { createFindings } from "../src/findings/index.ts";
+import type { DeviceTables } from "../src/modules/guard/devices.ts";
 import { createLaptopProfiles } from "../src/modules/guard/laptop-profiles.ts";
 import { MOVE_RULES } from "../src/wiring.ts";
 import { createWithTeam, type WithTeam } from "../src/with-team.ts";
@@ -26,9 +28,15 @@ import { ADMIN, newTeam, testKey } from "./helpers.ts";
 import { laptopProfileInput } from "./laptop-profile-fixtures.ts";
 
 const RULE = "guard/device-login-outside-org";
+const HASH_RULE = "guard/device-hash-mismatch";
 const ORG_A = "0b5c3e1a-7d2f-4c8e-9a6b-1f2e3d4c5b6a";
 const ORG_B = "5e6f7a8b-9c0d-4e1f-8a2b-3c4d5e6f7a8b";
 const SHA = "a".repeat(64);
+/** A hash no list accepts, with a 13th digit unlike its first 12. */
+const OTHER = "0123456789abcdef".repeat(4);
+
+/** The accepted hashes these tests report by default: only the fixture's Guard Local hash. */
+const ACCEPTING_SHA = { "guard-local": [SHA], safeagents: [], plugin: [] };
 
 let pool: pg.Pool;
 let withTeam: WithTeam;
@@ -50,8 +58,12 @@ type App = Hono<AppEnv>;
 const findings = () => createFindings({ withTeam, moveRules: MOVE_RULES });
 const laptopProfiles = () => createLaptopProfiles({ withTeam, profileSecretsKey: randomBytes(32) });
 
-/** The app with the Devices routes, as `devicesApp` makes it for this suite. */
-const reportsApp = (options?: Parameters<typeof devicesApp>[1]) => devicesApp(suite, options);
+/**
+ * The app with the Devices routes, as `devicesApp` makes it for this suite, accepting the fixture's Guard Local hash
+ * unless `options` give their own list.
+ */
+const reportsApp = (options?: Parameters<typeof devicesApp>[1]) =>
+  devicesApp(suite, { acceptedHashes: ACCEPTING_SHA, ...options });
 
 /** A Team with its Admin and Alice, a Member given a Laptop profile allowing only `allowedOrgs`. */
 async function team(allowedOrgs = [ORG_A]) {
@@ -81,9 +93,32 @@ const reportOf = (loginOrg: string | null, fields: Record<string, unknown> = {})
 const report = (app: App, token: string | undefined, body: unknown) =>
   device(app, "POST", "/device/reports", { token, body });
 
-/** The Team's Device Findings. */
-const deviceFindings = async (team: string): Promise<Finding[]> =>
-  (await findings().list(team)).filter((finding) => finding.rule_id === RULE);
+/** The Team's Findings of `rule` (the outside-org Rule's, unless given). */
+const deviceFindings = async (team: string, rule = RULE): Promise<Finding[]> =>
+  (await findings().list(team)).filter((finding) => finding.rule_id === rule);
+
+/** The Team's hash-mismatch Findings, by Location. */
+const hashFindings = async (team: string) =>
+  Object.fromEntries(
+    (await deviceFindings(team, HASH_RULE)).map((finding) => [
+      finding.location.kind === "setting" ? finding.location.name : finding.location.kind,
+      finding,
+    ]),
+  );
+
+/** The Team's Devices' `last_seen_at`, by id. */
+const lastSeen = async (team: string) =>
+  Object.fromEntries(
+    (
+      await withTeam(team, (tx) =>
+        tx
+          .$extendTables<DeviceTables>()
+          .selectFrom("devices")
+          .select(["id", "last_seen_at"])
+          .execute(),
+      )
+    ).map((row) => [row.id, row.last_seen_at]),
+  );
 
 /** The Team's Scans, and each one's covered Asset and Rule pairs. */
 const scansOf = (team: string) =>
@@ -156,37 +191,142 @@ describe("story 9: a login outside the allowed orgs", () => {
       location: { kind: "setting", name: "claude-code.login-org" },
     });
   });
+});
 
-  it("opens no Finding for hashes no list knows", async () => {
+describe("story 10: a hash outside the accepted releases", () => {
+  it("opens one Open High Finding at guard-local.sha256 for an unaccepted Guard Local hash, Fixed when the accepted one is reported", async () => {
+    const { app, clock } = reportsApp();
+    const t = await team([ORG_A]);
+    const { device_id, device_token } = await linked(app, clock, t);
+    expect((await report(app, device_token, reportOf(ORG_A))).status).toBe(204);
+    expect(await findings().list(t)).toEqual([]);
+
+    clock.at += 60_000;
+    const tampered = reportOf(ORG_A, { guard_local: { version: "0.1.1", sha256: OTHER } });
+    expect((await report(app, device_token, tampered)).status).toBe(204);
+    const [finding, ...others] = await findings().list(t);
+    expect(others).toEqual([]);
+    expect(finding).toMatchObject({
+      module: "guard",
+      rule_id: HASH_RULE,
+      status: "open",
+      severity: "high",
+      asset: { kind: "device", ref: device_id },
+      location: { kind: "setting", name: "guard-local.sha256" },
+    });
+    const summary = finding?.evidence.summary ?? "";
+    expect(summary).toContain("0.1.1");
+    expect(summary).toContain(OTHER.slice(0, 12));
+    expect(summary).not.toContain(OTHER.slice(0, 13));
+
+    clock.at += 60_000;
+    expect((await report(app, device_token, reportOf(ORG_A))).status).toBe(204);
+    expect((await findings().list(t)).map((f) => [f.rule_id, f.status])).toEqual([
+      [HASH_RULE, "fixed"],
+    ]);
+  });
+
+  it("opens a Finding each for SafeAgents and the plugin, and marks both Fixed once they're reported as null", async () => {
     const { app, clock } = reportsApp();
     const t = await team([ORG_A]);
     const { device_token } = await linked(app, clock, t);
-    const hashed = reportOf(ORG_A, {
+    const installed = reportOf(ORG_A, {
       safeagents: { sha256: "b".repeat(64) },
       plugin: { sha256: "c".repeat(64) },
     });
-    expect((await report(app, device_token, hashed)).status).toBe(204);
-    expect(await findings().list(t)).toEqual([]);
+    expect((await report(app, device_token, installed)).status).toBe(204);
+    const opened = await hashFindings(t);
+    expect(Object.keys(opened).sort()).toEqual(["plugin.sha256", "safeagents.sha256"]);
+    expect(opened["safeagents.sha256"]).toMatchObject({ status: "open", severity: "high" });
+    expect(opened["plugin.sha256"]).toMatchObject({ status: "open", severity: "high" });
+
+    clock.at += 60_000;
+    expect((await report(app, device_token, reportOf(ORG_A))).status).toBe(204);
+    const after = await hashFindings(t);
+    expect(after["safeagents.sha256"]?.status).toBe("fixed");
+    expect(after["plugin.sha256"]?.status).toBe("fixed");
+    expect(Object.keys(after)).toHaveLength(2);
+  });
+
+  it("opens both Rules' Findings from one report, in one Scan", async () => {
+    const { app, clock } = reportsApp();
+    const t = await team([ORG_A]);
+    const { device_token } = await linked(app, clock, t);
+    const both = reportOf(ORG_B, { guard_local: { version: "0.1.1", sha256: OTHER } });
+    expect((await report(app, device_token, both)).status).toBe(204);
+    expect(await scansOf(t)).toHaveLength(1);
+    const opened = (await findings().list(t)).map((f) => [f.rule_id, f.status]).sort();
+    expect(opened).toEqual([
+      [HASH_RULE, "open"],
+      [RULE, "open"],
+    ]);
+  });
+
+  it("uses the committed ACCEPTED_RELEASE_HASHES when given no list, where every list is empty yet", async () => {
+    const { app, clock } = devicesApp(suite);
+    const t = await team([ORG_A]);
+    const { device_token } = await linked(app, clock, t);
+    expect((await report(app, device_token, reportOf(ORG_A))).status).toBe(204);
+    expect(Object.keys(await hashFindings(t))).toEqual(["guard-local.sha256"]);
   });
 });
 
 describe("each accepted report's Scan", () => {
-  it("is one Guard Scan covering exactly the Device's Asset and the Device Rule, started when received", async () => {
+  it("is one Guard Scan covering exactly the Device's Asset and both Device Rules, started when received", async () => {
     const { app, clock } = reportsApp();
     const t = await team([ORG_A]);
     const { device_id, device_token } = await linked(app, clock, t);
     expect((await report(app, device_token, reportOf(ORG_A))).status).toBe(204);
     const scans = await scansOf(t);
-    expect(scans).toEqual([
+    expect(
+      scans.map((scan) => ({
+        ...scan,
+        covers: scan.covers.sort((a, b) => a.rule_id.localeCompare(b.rule_id)),
+      })),
+    ).toEqual([
       {
         id: expect.any(String),
         module: "guard",
         started_at: new Date(clock.at),
-        covers: [{ asset_kind: "device", asset_ref: device_id, rule_id: RULE }],
+        covers: [
+          { asset_kind: "device", asset_ref: device_id, rule_id: HASH_RULE },
+          { asset_kind: "device", asset_ref: device_id, rule_id: RULE },
+        ],
       },
     ]);
     expect((await report(app, device_token, reportOf(ORG_A))).status).toBe(204);
     expect(await scansOf(t)).toHaveLength(2);
+  });
+});
+
+describe("last_seen_at", () => {
+  it("is set to an accepted report's time of receipt", async () => {
+    const { app, clock } = reportsApp();
+    const t = await team([ORG_A]);
+    const { device_id, device_token } = await linked(app, clock, t);
+    expect(await lastSeen(t)).toEqual({ [device_id]: null });
+    clock.at += 60_000;
+    expect((await report(app, device_token, reportOf(ORG_A))).status).toBe(204);
+    expect(await lastSeen(t)).toEqual({ [device_id]: new Date(clock.at) });
+  });
+
+  it("is left as it was by a 400 report and a 403 no_laptop_profile report", async () => {
+    const { app, clock } = reportsApp();
+    const t = await team([ORG_A]);
+    const { device_id, device_token } = await linked(app, clock, t);
+    expect((await report(app, device_token, reportOf(ORG_A))).status).toBe(204);
+    const seenAt = new Date(clock.at);
+
+    clock.at += 60_000;
+    expect((await report(app, device_token, reportOf("acme"))).status).toBe(400);
+    expect(await lastSeen(t)).toEqual({ [device_id]: seenAt });
+
+    clock.at += 60_000;
+    expect(await laptopProfiles().takeAway(t, ALICE)).toBe("taken");
+    const refused = await report(app, device_token, reportOf(ORG_A));
+    expect(refused.status).toBe(403);
+    expect(codeOf(refused)).toBe("no_laptop_profile");
+    expect(await lastSeen(t)).toEqual({ [device_id]: seenAt });
   });
 });
 
