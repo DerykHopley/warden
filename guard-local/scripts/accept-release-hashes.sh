@@ -2,7 +2,9 @@
 # Accepts a published Guard Local release: its BINARY_SHA256SUMS (the SHA-256 of the guard-local binary for each of
 # the four targets) joins the "guard-local" list of ACCEPTED_RELEASE_HASHES, so a laptop running that release stops
 # opening a hash mismatch once the change lands. The hashes already there stay, as a laptop that hasn't upgraded still
-# runs an older release. A second run on the same tag changes nothing. Everything else in the file stays as it is.
+# runs an older release. A second run on the same tag changes nothing; a run whose hash for a tag and target differs
+# from the one the list holds is refused, as rebuilt binaries take a new patch version. Everything else in the file
+# stays as it is.
 # Run from the repo root, after the release is published, then land the change through a PR:
 #   guard-local/scripts/accept-release-hashes.sh guard-local-v<x.y.z>
 # It reads the release with `gh release download`, from gh's default repo, or GH_REPO=<owner>/<name>, and prints
@@ -82,6 +84,22 @@ while IFS= read -r line; do
 done <<<"$sums"
 problem=$(targets_problem "${release_targets[@]}" -- "${found[@]}") ||
   refuse "$tag's BINARY_SHA256SUMS isn't exactly the four targets: $problem"
+
+# A tag and target the list already holds under another hash means the release's binaries were rebuilt under the same
+# tag: refused, as the list would hold two hashes under one label and a laptop's hash would no longer name one build
+# (#832). Each such target is named, with both hashes, before anything is written.
+rebuilt=0
+for record in "${new[@]}"; do
+  for old in "${existing[@]}"; do
+    if [[ ${old% *} == "${record% *}" && ${old##* } != "${record##* }" ]]; then
+      rebuilt=$((rebuilt + 1))
+      printf 'accept-release-hashes.sh: %s is in the list as %s, but the release gives %s\n' \
+        "${record% *}" "${old##* }" "${record##* }" >&2
+    fi
+  done
+done
+((rebuilt == 0)) ||
+  refuse "refused, changing nothing: a rebuilt binary takes a new patch version, not the same tag (README, \"Releasing Guard Local\")"
 
 # What's added: a hash the list doesn't hold yet. A hash it holds under another tag or target isn't added again (the
 # list holds each hash once), and the output says where it's held.
