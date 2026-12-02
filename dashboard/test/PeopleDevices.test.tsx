@@ -211,6 +211,41 @@ describe("People's Devices (story 8, #896)", () => {
     expect(deviceRow(GRACE).getByText("Claude Code: signed out")).toBeInTheDocument();
   });
 
+  it.each<Role>(["admin", "lead"])(
+    "on a %s's page, a person's second Device of one kind is numbered (2) by when it was made, in its Person cell and its select's name, so the phone-width table tells them apart (#897)",
+    async (role) => {
+      const ADAS_SECOND = "9e4b5f6a-7c8d-4e9f-9a0b-2c3d4e5f6071";
+      const [adas, graces] = twoDevices().devices;
+      // Listed newest first: the number follows `createdAt`, not the list's order.
+      const body: TeamDevicesBody = {
+        devices: [
+          { ...adas!, id: ADAS_SECOND, kind: "company", createdAt: "2026-11-25T09:00:00.000Z" },
+          { ...adas!, kind: "company" },
+          graces!,
+        ],
+      };
+      renderPeople(role, { devices: () => json(200, body) });
+      await screen.findByRole("table", { name: "Devices" });
+
+      const persons = within(devicesTable())
+        .getAllByRole("row")
+        .slice(1)
+        .map((row) => within(row).getAllByRole("cell")[0]?.textContent);
+      expect(persons).toEqual([`${ADA} (2)`, ADA, GRACE]);
+      if (role === "admin") {
+        expect(
+          within(devicesTable())
+            .getAllByRole("combobox")
+            .map((select) => select.getAttribute("aria-label")),
+        ).toEqual([
+          `Kind for ${ADA}'s Device (2)`,
+          `Kind for ${ADA}'s Device`,
+          `Kind for ${GRACE}'s Device`,
+        ]);
+      }
+    },
+  );
+
   it("a Member's page shows no Devices section and never asks for the Devices", async () => {
     renderPeople("member");
     await screen.findByRole("table", { name: "The Team's people" });

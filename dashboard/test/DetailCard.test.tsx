@@ -88,6 +88,7 @@ type Shown = {
   role?: Role | null;
   candidates?: Finding[];
   productName?: string | null;
+  deviceName?: string | null;
   /** Clerk's token for each call; one token throughout unless the test says otherwise. */
   getToken?: GetToken;
 };
@@ -99,7 +100,13 @@ const sessionToken: GetToken = () => Promise.resolve("session-token");
 function show(
   focused: Finding,
   proposals: ProposalsResult | "loading" = listed([]),
-  { role = null, candidates = [], productName = null, getToken = sessionToken }: Shown = {},
+  {
+    role = null,
+    candidates = [],
+    productName = null,
+    deviceName = null,
+    getToken = sessionToken,
+  }: Shown = {},
 ) {
   const calls = {
     onClear: vi.fn(),
@@ -120,6 +127,7 @@ function show(
       getToken={getToken}
       candidates={candidates}
       productName={productName}
+      deviceName={deviceName}
       onClear={calls.onClear}
       onRetryProposals={calls.onRetry}
       onFindingChanged={calls.onFindingChanged}
@@ -173,6 +181,20 @@ describe("the detail card's Finding", () => {
   /** The Asset field's value. */
   const assetField = (card: ReturnType<typeof show>["card"]) =>
     within(card.getByText("Asset", { selector: "dt" }).nextElementSibling as HTMLElement);
+
+  it("shows a Device Asset by the name the page gives, as text, and says a Device without one, never its UUID (#897)", () => {
+    const onDevice = finding(ID, { asset: { kind: "device", ref: OTHER } });
+    const named = show(onDevice, listed([]), { deviceName: "Ada Lovelace's Company device" });
+    // The name says the kind, so the field doesn't say "Device" before it.
+    expect(fields(named.card).Asset).toBe("Ada Lovelace's Company device");
+    expect(assetField(named.card).queryByRole("link")).toBeNull();
+    named.unmount();
+
+    // As Overview and Me open it: `deviceName: null`.
+    const unnamed = show(onDevice, listed([]), { deviceName: null });
+    expect(fields(unnamed.card).Asset).toBe("a Device");
+    expect(unnamed.card.queryByText(new RegExp(OTHER))).toBeNull();
+  });
 
   it("links a Product's name to its entry on Products; a ref the page names no Product for links nothing", () => {
     const onProduct = finding(ID, { asset: { kind: "product", ref: OTHER } });

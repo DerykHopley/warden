@@ -8,7 +8,13 @@ import { CHOOSE_A_TEAM, NOT_ANSWERING, TEAM_NOT_OPENED } from "./api.ts";
 import type { PageProps } from "./App.tsx";
 import { dayWords } from "./date-words.ts";
 import { focusIsFree } from "./decision-form.tsx";
-import { changeDeviceKindInTeam, fetchTeamDevicesInTeam, type DevicesResult } from "./devices.ts";
+import {
+  changeDeviceKindInTeam,
+  DEVICE_KIND_WORDS,
+  devicePlace,
+  fetchTeamDevicesInTeam,
+  type DevicesResult,
+} from "./devices.ts";
 import {
   isShared,
   PersonName,
@@ -25,11 +31,7 @@ import {
   useWardenCall,
 } from "./warden-call.tsx";
 
-/** A Device's kind in the GLOSSARY's words, in the select's order. */
-const KIND_WORDS: Record<DeviceKind, string> = {
-  company: "Company device",
-  personal: "Personal device",
-};
+/** The kinds in the select's order. */
 const KINDS: DeviceKind[] = ["company", "personal"];
 
 const AGENT_WORDS: Record<LaptopProfileAgent, string> = { "claude-code": "Claude Code" };
@@ -198,6 +200,7 @@ export function DevicesSection(props: DevicesSectionProps) {
                 key={device.id}
                 device={device}
                 clerkUser={clerkUsers.get(device.userId)}
+                place={devicePlace(device, shown)}
                 state={rows[device.id] ?? {}}
                 picker={role === "admin" && listed.some((d) => d.id === device.id)}
                 onChange={(kind) => void change(device, kind)}
@@ -213,6 +216,11 @@ export function DevicesSection(props: DevicesSectionProps) {
 function DeviceRow(props: {
   device: TeamDevice;
   clerkUser: ClerkUser | undefined;
+  /**
+   * " (2)" for the person's second Device of its kind (`devicePlace`), after their name and in the select's name, so
+   * two rows that look alike (the phone-width table shows only Person and Kind) can be told apart; "" for the first.
+   */
+  place: string;
   state: RowState;
   /** An Admin's page, for a Device still listed: the kind is a select; otherwise it shows as words. */
   picker: boolean;
@@ -240,13 +248,14 @@ function DeviceRow(props: {
     <tr>
       <td>
         <PersonName userId={device.userId} clerkUser={props.clerkUser} />
+        {props.place}
       </td>
       <td className="role-cell">
         {props.picker ? (
           <select
             ref={selectRef}
             className="role-picker"
-            aria-label={`Kind for ${name}'s Device`}
+            aria-label={`Kind for ${name}'s Device${props.place}`}
             value={state.pending ?? device.kind}
             aria-busy={busy || undefined}
             aria-disabled={busy || undefined}
@@ -254,12 +263,12 @@ function DeviceRow(props: {
           >
             {KINDS.map((kind) => (
               <option key={kind} value={kind}>
-                {KIND_WORDS[kind]}
+                {DEVICE_KIND_WORDS[kind]}
               </option>
             ))}
           </select>
         ) : (
-          KIND_WORDS[device.kind]
+          DEVICE_KIND_WORDS[device.kind]
         )}
         {state.message !== undefined && (
           // Focusable but out of the Tab order: a gone Device's select leaves its focus here.

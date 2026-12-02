@@ -3,11 +3,13 @@
 // URL: a filter pushes a history entry, so Back and Forward step through views; selecting a Finding replaces the
 // entry, so a reload or a shared link selects it again, and opens the Ask Warden panel as a click does.
 import {
+  atLeast,
   FindingsView,
   findingsViewPath,
   Module,
   Severity,
   startsScans,
+  type Asset,
   type Finding,
   type Level,
   type ListedRepoBody,
@@ -19,6 +21,7 @@ import { askAboutTeam } from "./api.ts";
 import type { PageProps } from "./App.tsx";
 import { AssetRef } from "./AssetRef.tsx";
 import { FINDING_GONE } from "./decisions.ts";
+import { deviceName, fetchTeamDevicesInTeam, type DevicesResult } from "./devices.ts";
 import { usePanelFindingFocus } from "./finding-focus.ts";
 import {
   ASSET_KIND_WORDS,
@@ -40,6 +43,7 @@ import {
 } from "./findings.ts";
 import { fetchRepos, REPOS_ANCHOR, type ReposResult } from "./github-setup.ts";
 import { findingsViewWords } from "./panel.ts";
+import { useClerkUsers } from "./person-name.ts";
 import { askProducts, type ProductsResult } from "./products.ts";
 import { SeverityPill } from "./SeverityPill.tsx";
 import { CallRefused, TeamRefused, useWardenCall } from "./warden-call.tsx";
@@ -51,6 +55,9 @@ const viewInAddress = () =>
 const here = () => location.pathname + location.search;
 
 type Choice<V> = { value: V; label: string };
+
+/** A Member's page's Devices read: no call, since only a Lead or an Admin reads them. */
+const NOT_LEAD: DevicesResult = { kind: "not-admin" };
 
 // The order the page offers them in: Open first, as the default.
 const STATUS_CHOICES: Choice<FindingsView["status"]>[] = [
@@ -93,6 +100,22 @@ export function FindingsPage({ getToken, me, onSessionEnded, panel }: PageProps)
     productsCall.result !== "loading" && productsCall.result.kind === "products"
       ? productsCall.result.products
       : null;
+  // The Team's Devices, once per page load, and their people's names in Clerk, only to name a Device Asset (#897):
+  // until they come, when they're refused, or for a Device they don't hold, it reads "a Device" and the page says
+  // nothing about it. Only a Lead or an Admin reads the Devices: a Member's page never asks.
+  const readsDevices = me.role !== null && atLeast(me.role, "lead");
+  const listDevices = useCallback(
+    (): Promise<DevicesResult> =>
+      readsDevices ? fetchTeamDevicesInTeam(getToken, me.team) : Promise.resolve(NOT_LEAD),
+    [getToken, me.team, readsDevices],
+  );
+  const devicesCall = useWardenCall<DevicesResult>(listDevices, onSessionEnded);
+  const devices =
+    devicesCall.result !== "loading" && devicesCall.result.kind === "devices"
+      ? devicesCall.result.devices
+      : null;
+  const clerkUsers = useClerkUsers().byId;
+  const nameDevice = (asset: Asset) => deviceName(asset, devices, clerkUsers);
   const [view, setView] = useState(viewInAddress);
 
   // Back and Forward bring back the view their entry's address names.
@@ -130,6 +153,7 @@ export function FindingsPage({ getToken, me, onSessionEnded, panel }: PageProps)
   const focusedFinding = findings?.find((f) => f.id === focused) ?? null;
   const focusedProductName =
     focusedFinding === null ? null : productName(focusedFinding.asset, products);
+  const focusedDeviceName = focusedFinding === null ? null : nameDevice(focusedFinding.asset);
   // Its Unconfirmed fix's candidates, in its order; one the list doesn't hold is left out.
   const candidates = useMemo(
     () =>
@@ -156,6 +180,7 @@ export function FindingsPage({ getToken, me, onSessionEnded, panel }: PageProps)
     clearFocus,
     candidates,
     productName: focusedProductName,
+    deviceName: focusedDeviceName,
   });
 
   // A link that names a Finding opens a closed panel as selecting it does, once the Team's list holds it: only on the
@@ -196,6 +221,7 @@ export function FindingsPage({ getToken, me, onSessionEnded, panel }: PageProps)
           <TopFive
             findings={topFive(findings)}
             products={products}
+            nameDevice={nameDevice}
             focused={focused}
             onSelect={select}
           />
@@ -226,6 +252,7 @@ export function FindingsPage({ getToken, me, onSessionEnded, panel }: PageProps)
               <FindingsTable
                 findings={inView(findings, shown)}
                 products={products}
+                nameDevice={nameDevice}
                 focused={focused}
                 onSelect={select}
               />
@@ -316,6 +343,8 @@ function ScanLine() {
 function TopFive(props: {
   findings: Finding[];
   products: readonly Product[] | null;
+  /** A Device Asset's name (`deviceName`), or null when the page can't name it. */
+  nameDevice: (asset: Asset) => string | null;
   focused: string | undefined;
   onSelect: (id: string) => void;
 }) {
@@ -341,7 +370,9 @@ function TopFive(props: {
               <span className="card-title">{finding.title}</span>
               <span className="card-summary">{finding.evidence.summary}</span>
               <span className="card-asset">
-                <span className="asset-ref">{assetLabel(finding.asset, props.products)}</span>
+                <span className="asset-ref">
+                  {assetLabel(finding.asset, props.products, props.nameDevice(finding.asset))}
+                </span>
                 <span className="asset-kind">{ASSET_KIND_WORDS[finding.asset.kind]}</span>
               </span>
             </button>
@@ -379,6 +410,8 @@ function FilterTabs<V extends string>(props: {
 function FindingsTable(props: {
   findings: Finding[];
   products: readonly Product[] | null;
+  /** A Device Asset's name (`deviceName`), or null when the page can't name it. */
+  nameDevice: (asset: Asset) => string | null;
   focused: string | undefined;
   onSelect: (id: string) => void;
 }) {
@@ -429,6 +462,7 @@ function FindingsTable(props: {
               <AssetRef
                 asset={finding.asset}
                 productName={productName(finding.asset, props.products)}
+                deviceName={props.nameDevice(finding.asset)}
               />
               <span className="asset-kind">{ASSET_KIND_WORDS[finding.asset.kind]}</span>
             </td>

@@ -1,6 +1,7 @@
 // The Guard Local spec's story 8, end to end (#896): Rachel's laptop logs in to Maple as a Company device and reports,
 // which opens a Device Finding; Emmy, Maple's Admin, sees the Device on People with Rachel's name, its kind, when it was
-// last seen and its latest report, and changes it to a Personal device, which stays. The laptop's side is played over
+// last seen and its latest report, and changes it to a Personal device, which stays; on Findings, the Device Finding's
+// Asset then reads "Rachel Carson's Personal device" (#897). The laptop's side is played over
 // HTTP, as `guard-local` calls it (e2e/device-login.spec.ts does the same). Each test logs its own Device in and reports
 // from it with its own signed-in org, so it finds its own row whatever else Maple's tests left there. The section's
 // words, states and refusals are PeopleDevices.test.tsx's.
@@ -129,9 +130,13 @@ test("Rachel's laptop logs in as a Company device and reports; Emmy sees it on P
   const listed = await fetch(`${origin}/api/findings`, { headers });
   expect(listed.ok).toBe(true);
   const { findings } = FindingsBody.parse(await listed.json());
-  expect(
-    findings.filter((f) => f.asset.kind === "device" && f.asset.ref === device_id),
-  ).toContainEqual(expect.objectContaining({ rule_id: "guard/device-login-outside-org" }));
+  const deviceFinding = findings.find(
+    (f) =>
+      f.asset.kind === "device" &&
+      f.asset.ref === device_id &&
+      f.rule_id === "guard/device-login-outside-org",
+  );
+  expect(deviceFinding).toBeDefined();
 
   await signIn(MAPLE.admin, MAPLE);
   await page.goto("/people");
@@ -166,6 +171,17 @@ test("Rachel's laptop logs in as a Company device and reports; Emmy sees it on P
   await expect(kindSelect(deviceRow(page, loginOrg)).locator("option:checked")).toHaveText(
     "Personal device",
   );
+
+  // On Findings, the Device Finding's Asset is the Device's name, as text, never its id (#897). Contained, not equal:
+  // a second Personal device of Rachel's from another test would read "(2)" after it.
+  await page.goto(`/findings?status=all&finding=${deviceFinding!.id}`);
+  const selected = page.getByRole("table", { name: "All Findings" }).locator("tbody tr.selected");
+  await expect(selected).toHaveCount(1);
+  await expect(selected.locator(".asset-ref")).toContainText("Rachel Carson's Personal device");
+  await expect(selected.locator(".asset-ref")).not.toHaveAttribute("href");
+  const card = page.locator(".detail-card");
+  await expect(card).toContainText("Rachel Carson's Personal device");
+  await expect(page.locator("body")).not.toContainText(device_id);
 });
 
 for (const width of WIDTHS) {

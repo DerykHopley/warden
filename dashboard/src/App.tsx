@@ -296,6 +296,7 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
     onFindingGone: nothingToDo,
     candidates: [],
     productName: null,
+    deviceName: null,
   };
 
   return (

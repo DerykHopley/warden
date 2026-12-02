@@ -499,6 +499,7 @@ function YourSessions({
     clearFocus,
     candidates: NO_CANDIDATES,
     productName: null,
+    deviceName: null,
   });
 
   const select = (findingId: string) => {
