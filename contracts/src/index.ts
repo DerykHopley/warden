@@ -86,9 +86,14 @@ export type RoleChangeBody = z.infer<typeof RoleChangeBody>;
 
 /**
  * `POST /api/team/invitations`' body: who to invite, by email, and the Role they join with. The Team is always the
- * signed-in Admin's; a body naming another is never read.
+ * signed-in Admin's; a body naming another is never read. A Laptop profile of the Team, when one is chosen, is given to
+ * the person at their first visit (Guard Local spec #562, story 2).
  */
-export const InviteBody = z.object({ emailAddress: z.email(), role: Role });
+export const InviteBody = z.object({
+  emailAddress: z.email(),
+  role: Role,
+  laptopProfileId: z.uuid().optional(),
+});
 export type InviteBody = z.infer<typeof InviteBody>;
 
 /** `POST /api/team/invitations`' answer: the invitation Clerk sent, by its Clerk id. */
@@ -201,8 +206,9 @@ export type FirstDayChangeBody = z.infer<typeof FirstDayChangeBody>;
  * `POST /api/me/device-codes/approve`'s body (Guard Local spec #562, story 6): the code Guard Local showed, as the
  * person typed it. The server reads it with or without the hyphen, in any case. The answer is 204; a 400
  * `DeviceApiError` for a body that isn't this, or a 413 for one over `DEVICE_CODE_BODY_LIMIT_BYTES`; a `DeviceApiError`
- * with a code (`no_such_code`, `already_approved`, `rate_limited`); or a 403 `NoTeamBody` (`no_team`) when the person
- * has left the Team their session still names.
+ * with a code (`no_such_code`, `already_approved`, `rate_limited`, or `no_laptop_profile` for a person the Team's Admin
+ * hasn't given a Laptop profile); or a 403 `NoTeamBody` (`no_team`) when the person has left the Team their session
+ * still names.
  */
 export const DeviceCodeApproveBody = z.object({ userCode: z.string().max(64) });
 export type DeviceCodeApproveBody = z.infer<typeof DeviceCodeApproveBody>;

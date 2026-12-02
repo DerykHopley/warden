@@ -7,9 +7,9 @@
 import { randomInt } from "node:crypto";
 import type { DeviceKind } from "@warden/contracts";
 import type { Generated, Transaction } from "kysely";
-import { isPgError } from "../../database.ts";
 import type { Database } from "../../schema.ts";
 import type { WithTeam } from "../../with-team.ts";
+import { holdsProfile, inTeam } from "./laptop-profiles.ts";
 import { hashOfSecret, newTeamSecret, teamOfSecret } from "./team-secret.ts";
 
 /** Guard's Devices tables, added to `withTeam`'s transaction with `$extendTables`, so `schema.ts` stays as it is. */
@@ -50,9 +50,8 @@ const USER_CODE = new RegExp(`^[${USER_CODE_ALPHABET}]{${USER_CODE_LENGTH}}$`);
 /** Draws of a user code before giving up on a Team's clashes; with 31^8 codes, a second draw is already rare. */
 const USER_CODE_DRAWS = 10;
 
-/** The constraints a write can break that the store answers rather than throws. */
+/** The constraint a write can break that the store answers rather than throws. */
 const ONE_USER_CODE = "device_code_requests_one_user_code";
-const APPROVER_KEY = "device_code_requests_approver";
 
 const newUserCode = () =>
   Array.from(
@@ -70,7 +69,13 @@ export type Started =
   { kind: "started"; deviceCode: string; userCode: string } | { kind: "no_such_team" };
 
 export type Approved =
-  "approved" | "already_yours" | "already_approved" | "no_such_code" | "not_in_team";
+  | "approved"
+  | "already_yours"
+  | "already_approved"
+  | "no_such_code"
+  | "not_in_team"
+  /** The approver has no Laptop profile in the Team (#809): nothing written. */
+  | "no_profile";
 
 export type Polled =
   | { kind: "pending" }
@@ -151,30 +156,31 @@ export function createDevices({
     async approve(team, userId, typed) {
       const userCode = readUserCode(typed);
       if (userCode === undefined) return "no_such_code";
-      try {
-        return await withTeam(team, async (tx): Promise<Approved> => {
-          // Locked, so two approvals at once take turns: the second sees the first's approver.
-          const request = await requests(tx)
-            .select(["device_code_hash", "expires_at", "approved_by"])
-            .where("user_code_hash", "=", hashOfSecret(userCode))
-            .forUpdate()
-            .executeTakeFirst();
-          if (request === undefined || request.expires_at.getTime() <= now()) return "no_such_code";
-          if (request.approved_by === userId) return "already_yours";
-          if (request.approved_by !== null) return "already_approved";
-          await tx
-            .$extendTables<DeviceTables>()
-            .updateTable("device_code_requests")
-            .set({ approved_by: userId })
-            .where("device_code_hash", "=", request.device_code_hash)
-            .execute();
-          return "approved";
-        });
-      } catch (error) {
-        // The leave step dropped them while their session token still holds the Team.
-        if (isPgError(error, "23503") && error.constraint === APPROVER_KEY) return "not_in_team";
-        throw error;
-      }
+      return withTeam(team, async (tx): Promise<Approved> => {
+        // The approver's Role row first, locked as the leave step's delete locks it first, so a leave under way is
+        // waited for, never deadlocked with. A leaver's session token can still hold the Team: they're not in it.
+        if (!(await inTeam(tx, userId))) return "not_in_team";
+        // Locked, so two approvals at once take turns: the second sees the first's approver.
+        const request = await requests(tx)
+          .select(["device_code_hash", "expires_at", "approved_by"])
+          .where("user_code_hash", "=", hashOfSecret(userCode))
+          .forUpdate()
+          .executeTakeFirst();
+        if (request === undefined || request.expires_at.getTime() <= now()) return "no_such_code";
+        // A Laptop profile says what the laptop's Guard Local does (#809): without one, nothing is approved, a code
+        // already theirs included. It's held until the approval is written; a take-away under way is waited for (it
+        // locks nothing else, so this can't deadlock with it).
+        if (!(await holdsProfile(tx, userId))) return "no_profile";
+        if (request.approved_by === userId) return "already_yours";
+        if (request.approved_by !== null) return "already_approved";
+        await tx
+          .$extendTables<DeviceTables>()
+          .updateTable("device_code_requests")
+          .set({ approved_by: userId })
+          .where("device_code_hash", "=", request.device_code_hash)
+          .execute();
+        return "approved";
+      });
     },
 
     async poll(deviceCode) {

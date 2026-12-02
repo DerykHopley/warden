@@ -8,6 +8,7 @@ import {
   FirstDayChangeBody,
   InviteBody,
   MarkMovedBody,
+  NO_SUCH_LAPTOP_PROFILE,
   ProposeBody,
   PseudonymClaimBody,
   ReasonBody,
@@ -116,6 +117,16 @@ export type AppDeps = {
   pseudonymOf: ((team: string, userName: string) => string | undefined) | undefined;
   /** The Team's Privacy tier, which the Me page's first-day section names; read from the Guard module (ADR 0005). */
   privacyTierOf: (team: string) => Promise<PrivacyTier>;
+  /** What the app reads of the Team's Laptop profiles (#809), built by the Guard module (ADR 0005). */
+  laptopProfiles: LaptopProfileReads;
+};
+
+/**
+ * What the app reads of a Team's Laptop profiles (Guard Local spec #562, slice 7b), built by the Guard module (ADR
+ * 0005): whether one exists, so an invitation names only the Team's own.
+ */
+export type LaptopProfileReads = {
+  exists(team: string, id: string): Promise<boolean>;
 };
 
 /**
@@ -500,6 +511,14 @@ export function createApp(deps: AppDeps, mount?: MountRoutes): Hono<AppEnv> {
     if (!parsed.success) return c.json({ error: refusedBody(parsed.error) }, 400);
 
     const team = c.get("team");
+    const { laptopProfileId } = parsed.data;
+    // Checked before Clerk is asked, so an invitation never names another Team's profile (#809).
+    if (
+      laptopProfileId !== undefined &&
+      !(await deps.laptopProfiles.exists(team, laptopProfileId))
+    ) {
+      return c.json({ error: NO_SUCH_LAPTOP_PROFILE }, 404);
+    }
     const redirectUrl = authorizedOrigin(c.req.header("Origin"), deps.authorizedParties);
     const result = await deps.members.invite({
       team,
@@ -507,6 +526,7 @@ export function createApp(deps: AppDeps, mount?: MountRoutes): Hono<AppEnv> {
       role: parsed.data.role,
       actorId: c.get("session").userId,
       ...(redirectUrl === undefined ? {} : { redirectUrl }),
+      ...(laptopProfileId === undefined ? {} : { laptopProfileId }),
     });
     switch (result.kind) {
       case "invited":

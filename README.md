@@ -129,6 +129,16 @@ runs per Team at a time. `--no-product` after the Team id seeds the demo Finding
 needed, and none of the ISA2027 state (no Repo Asset, Catalogue choice or review): the browser tests seed Acme and
 Bluebird that way.
 
+With the demo Product, the seed also makes the Team a Laptop profile, "Demo laptops" (Langfuse Cloud's EU region, or
+`LANGFUSE_BASE_URL` when set), and gives it to the Team's oldest Admin when they have none, so they can approve a
+laptop's Device login straight away. It reads three variables: `WARDEN_PROFILE_SECRETS_KEY`, which seals the profile's
+Application key as the server does, and `WARDEN_SEED_LANGFUSE_PUBLIC_KEY` and `WARDEN_SEED_LANGFUSE_SECRET_KEY`, the
+Application key itself (`.envrc` reads them from the keyring services `langfuse-cloud-app-public-key` and
+`langfuse-cloud-app-secret-key`). With any of them unset, or a value a Laptop profile refuses, it logs one line
+("demo Laptop profile skipped: …", naming the variable), makes no profile, and still exits 0. Run again, it finds the
+profile by name (any case) and changes nothing; an Admin who has another profile keeps it. `--no-product` makes no
+profile and logs no line.
+
 It refuses to start without `WARDEN_SEED_DEMO`. On a hosted database, `WARDEN_SEED_DEMO` must be the database's name,
 and the live database, `warden`, is always refused. A database counts as hosted when `PGHOST` is set to something other
 than `127.0.0.1`, `localhost` or `::1`, or when a password can reach it from anywhere `pg` looks: a `PGPASSWORD`, a
@@ -137,12 +147,14 @@ host alone can't tell). With `HOME` unset or empty, `pg` reads `.pgpass` from th
 (the folder you start `node server/src/seed.ts` in; `pnpm` gives the seed a `HOME` again), so a `.pgpass` there counts.
 If it can't check whether that `.pgpass` exists, the database counts as hosted. The refusal says which of these made it
 hosted; with a `~/.pgpass` for any server, the compose database, `warden`, is refused too. For an owner preview, through
-the Cloud SQL Auth Proxy:
+the Cloud SQL Auth Proxy, with the previews' own profile secrets key, so the preview can open the demo profile's
+Application key (`.envrc`'s local key would seal it where the preview can't):
 
 ```sh
 cloud-sql-proxy --port 5433 <project-id>:europe-west1:<instance> &
 PGHOST=127.0.0.1 PGPORT=5433 PGDATABASE=warden_preview PGUSER=warden_preview_app \
   PGPASSWORD="$(gcloud secrets versions access latest --secret warden-db-preview-app-password)" \
+  WARDEN_PROFILE_SECRETS_KEY="$(gcloud secrets versions access latest --secret warden-preview-profile-secrets-key)" \
   WARDEN_SEED_DEMO=warden_preview node server/src/seed.ts <team-id>
 ```
 

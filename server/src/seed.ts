@@ -7,7 +7,9 @@
 // store), ISA2027 turned on (Vouch's Catalogue store) and 1.3.4, 4.1.3 and 5.2.4 confirmed (Vouch's review store),
 // leaving 1.3.3 for a Lead to review in the demo. The browser tests seed their Teams with it too, without the Product
 // (`--no-product`), so the Findings their tests count stay the demo ones and their Teams have no Catalogue or Repo
-// Asset.
+// Asset. With the Product, and WARDEN_PROFILE_SECRETS_KEY and the two WARDEN_SEED_LANGFUSE_* keys set, it also makes
+// the demo Laptop profile through Guard's store and gives it to the Team's oldest Admin (`seedDemoProfile`); without
+// them, it says the profile was skipped and still succeeds.
 //
 // As its own process: `WARDEN_SEED_DEMO=1 pnpm --filter @warden/server seed <team-id> [--no-product]`, the Team being
 // the Clerk Organization id (`org_…`) that the Team's Admin has already opened Warden in. See `seedRefusal` for when
@@ -20,9 +22,11 @@ import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import {
   fingerprint,
+  LaptopProfileCreateBody,
   problemKeyOf,
   type Asset,
   type Finding,
+  type LaptopProfile,
   type Location,
   type Observation,
   type Product,
@@ -38,9 +42,12 @@ import {
 } from "@warden/contracts/demo";
 import { sql } from "kysely";
 import type pg from "pg";
+import { ConfigError, profileSecretsKeyOf } from "./config.ts";
 import { createPool, guardDatabaseRole } from "./database.ts";
 import { createFindings, type HistoryEntry } from "./findings/index.ts";
+import { DEFAULT_LANGFUSE_BASE_URL } from "./langfuse.ts";
 import { createLogger, type Logger } from "./log.ts";
+import { createLaptopProfiles } from "./modules/guard/laptop-profiles.ts";
 import { createRepoAssets } from "./modules/guard/repo-assets.ts";
 import { createProducts } from "./modules/patch/products.ts";
 import { createPatchScan, PATCH_RULE } from "./modules/patch/scan.ts";
@@ -484,6 +491,159 @@ export async function seedDemo({
   }
 }
 
+/** The demo Laptop profile's name. A rerun finds it by name, whatever its case, as the Team's name index compares. */
+export const DEMO_LAPTOP_PROFILE = "Demo laptops";
+
+/** The demo Laptop profile's allowed org: a placeholder, which an Admin edits to their Anthropic org's UUID. */
+const DEMO_ALLOWED_ORG = "00000000-0000-4000-8000-000000000000";
+
+/** The variable each half of the demo Application key is read from, by its field in `ApplicationKey`. */
+const APPLICATION_KEY_VARIABLES = {
+  publicKey: "WARDEN_SEED_LANGFUSE_PUBLIC_KEY",
+  secretKey: "WARDEN_SEED_LANGFUSE_SECRET_KEY",
+} as const;
+
+export type DemoProfileSource =
+  /** The profile secrets key and the demo profile, parsed by `LaptopProfileCreateBody` as the API parses a create. */
+  | { kind: "ready"; profileSecretsKey: Buffer; input: LaptopProfileCreateBody }
+  /** Why there's no demo profile: the variable unset or refused, by name, never its value. */
+  | { kind: "skipped"; reason: string };
+
+/** The variable a refused field of the demo profile came from. */
+function variableOf(path: readonly PropertyKey[]): string {
+  if (path[0] === "langfuseHost") return "LANGFUSE_BASE_URL";
+  if (path[0] === "applicationKey" && (path[1] === "publicKey" || path[1] === "secretKey")) {
+    return APPLICATION_KEY_VARIABLES[path[1]];
+  }
+  return `the demo profile's ${String(path[0])}`;
+}
+
+/**
+ * The demo Laptop profile from `env` (#809): "Demo laptops", flagging for Claude Code, on the placeholder org, tracing
+ * to LANGFUSE_BASE_URL or Langfuse's EU region as config does, with the Application key from
+ * WARDEN_SEED_LANGFUSE_PUBLIC_KEY and WARDEN_SEED_LANGFUSE_SECRET_KEY, sealed with WARDEN_PROFILE_SECRETS_KEY read as
+ * `loadConfig` reads it. Skipped, naming the variable, when one of the three is unset or empty, or a value is refused.
+ */
+export function demoProfileSource(env: Record<string, string | undefined>): DemoProfileSource {
+  let profileSecretsKey: Buffer | undefined;
+  try {
+    profileSecretsKey = profileSecretsKeyOf(env);
+  } catch (error) {
+    if (!(error instanceof ConfigError)) throw error;
+    return { kind: "skipped", reason: "WARDEN_PROFILE_SECRETS_KEY isn't 64 hex digits" };
+  }
+  if (profileSecretsKey === undefined) {
+    return { kind: "skipped", reason: "WARDEN_PROFILE_SECRETS_KEY is unset" };
+  }
+  for (const variable of Object.values(APPLICATION_KEY_VARIABLES)) {
+    if (!env[variable]) return { kind: "skipped", reason: `${variable} is unset` };
+  }
+  const parsed = LaptopProfileCreateBody.safeParse({
+    name: DEMO_LAPTOP_PROFILE,
+    agents: ["claude-code"],
+    mode: "flag",
+    allowedOrgs: [DEMO_ALLOWED_ORG],
+    langfuseHost: env.LANGFUSE_BASE_URL || DEFAULT_LANGFUSE_BASE_URL,
+    applicationKey: {
+      publicKey: env[APPLICATION_KEY_VARIABLES.publicKey],
+      secretKey: env[APPLICATION_KEY_VARIABLES.secretKey],
+    },
+  });
+  if (!parsed.success) {
+    const refused = [...new Set(parsed.error.issues.map((issue) => variableOf(issue.path)))];
+    return {
+      kind: "skipped",
+      reason: `a Laptop profile refuses ${refused.join(" and ")}`,
+    };
+  }
+  return { kind: "ready", profileSecretsKey, input: parsed.data };
+}
+
+export type DemoProfileResult =
+  | { kind: "skipped"; reason: string }
+  /** `made`: whether this run made the profile; `given`: the Admin this run gave it to, or null. */
+  | { kind: "seeded"; made: boolean; given: string | null };
+
+const demoProfileIn = (profiles: readonly LaptopProfile[]) =>
+  profiles.find((p) => p.name.toLowerCase() === DEMO_LAPTOP_PROFILE.toLowerCase());
+
+/**
+ * Gives `team` the demo Laptop profile from `source` through the Guard store, as an Admin would: made as the Team's
+ * oldest Admin unless a profile of its name is there (an Admin may have edited it since), then given to that Admin
+ * when they have no profile. A rerun writes nothing new. Skipped, writing nothing, when `source` is, or the Team has no
+ * Admin or no room for another profile.
+ */
+export async function seedDemoProfile({
+  pool,
+  team,
+  source,
+}: {
+  pool: pg.Pool;
+  team: string;
+  source: DemoProfileSource;
+}): Promise<DemoProfileResult> {
+  if (source.kind === "skipped") return source;
+  const withTeam = createWithTeam(pool);
+  const store = createLaptopProfiles({ withTeam, profileSecretsKey: source.profileSecretsKey });
+  const admin = await withTeam(team, (tx) =>
+    tx
+      .selectFrom("team_members")
+      .select("user_id")
+      .where("role", "=", "admin")
+      .orderBy("joined_at")
+      .orderBy("user_id")
+      .executeTakeFirst(),
+  );
+  if (admin === undefined) return { kind: "skipped", reason: "the Team has no Admin" };
+  const by = admin.user_id;
+
+  let made = false;
+  let demo = demoProfileIn(await store.list(team));
+  if (demo === undefined) {
+    const created = await store.create(team, source.input, by);
+    if (created.kind === "too_many_profiles") {
+      return { kind: "skipped", reason: "the Team already holds its most Laptop profiles" };
+    }
+    if (created.kind === "created") {
+      demo = created.profile;
+      made = true;
+    } else {
+      // A second seed at once made it first.
+      demo = demoProfileIn(await store.list(team));
+    }
+    if (demo === undefined) throw new Error(`the demo seed couldn't make ${DEMO_LAPTOP_PROFILE}`);
+  }
+  if (await store.has(team, by)) return { kind: "seeded", made, given: null };
+  const given = await store.give(team, by, demo.id, by);
+  if (given !== "given")
+    throw new Error(`the demo seed couldn't give ${DEMO_LAPTOP_PROFILE}: ${given}`);
+  return { kind: "seeded", made, given: by };
+}
+
+/**
+ * The demo Laptop profile step of a seed with the Product: one line saying what it did, or why it skipped. A skip
+ * doesn't fail the seed, so it has no exit code of its own.
+ */
+async function seedProfileStep(
+  pool: pg.Pool,
+  team: string,
+  env: Record<string, string | undefined>,
+  logger: Logger,
+): Promise<void> {
+  const result = await seedDemoProfile({ pool, team, source: demoProfileSource(env) });
+  if (result.kind === "skipped") {
+    logger.warn(`demo Laptop profile skipped: ${result.reason}`, { team });
+  } else if (result.made && result.given !== null) {
+    logger.info("demo Laptop profile made and given", { team, given: result.given });
+  } else if (result.made) {
+    logger.info("demo Laptop profile made; the oldest Admin keeps the profile they have", { team });
+  } else if (result.given !== null) {
+    logger.info("demo Laptop profile given", { team, given: result.given });
+  } else {
+    logger.info("the demo Laptop profile is in place; nothing changed", { team });
+  }
+}
+
 async function main(
   argv: string[],
   env: Record<string, string | undefined>,
@@ -536,12 +696,14 @@ async function main(
             findings: result.findings,
           },
         );
+        if (withProduct) await seedProfileStep(pool, team, env, logger);
         return 0;
       case "already_seeded":
         logger.info("the Team is already seeded; nothing changed", {
           team,
           findings: result.findings,
         });
+        if (withProduct) await seedProfileStep(pool, team, env, logger);
         return 0;
       case "no_team":
         logger.error(

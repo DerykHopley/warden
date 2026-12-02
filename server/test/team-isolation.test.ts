@@ -375,6 +375,47 @@ describe("Laptop profiles", () => {
 
     expect(await profiles.list(A)).toEqual(before);
   });
+
+  // Story 2 (#809): who has which profile stays in its Team too.
+  it("Team B neither reads Team A's assignments nor gives Team A's profile, and can't write one in Team A's name", async () => {
+    const profiles = createLaptopProfiles({
+      withTeam: createWithTeam(app),
+      profileSecretsKey: Buffer.alloc(32, 9),
+    });
+    for (const [team, userId] of [
+      [A, "user_assigned_a"],
+      [B, "user_assigned_b"],
+    ] as const) {
+      await withTeam(team, (tx) =>
+        tx
+          .insertInto("team_members")
+          .values({ team_id: team, user_id: userId, role: "member" })
+          .execute(),
+      );
+    }
+    const created = await profiles.create(A, { ...profile, name: "Assigned" }, "user_a");
+    if (created.kind !== "created")
+      throw new Error(`Team A's profile wasn't created: ${created.kind}`);
+    const { id } = created.profile;
+    expect(await profiles.give(A, "user_assigned_a", id, "user_a")).toBe("given");
+    const before = await profiles.assignments(A);
+
+    expect(await profiles.assignments(B)).toEqual([]);
+    expect(await profiles.has(B, "user_assigned_a")).toBe(false);
+    expect(await profiles.exists(B, id)).toBe(false);
+    expect(await profiles.give(B, "user_assigned_b", id, "user_b")).toBe("no_such_profile");
+    expect(await profiles.give(B, "user_assigned_a", id, "user_b")).toBe("no_such_member");
+    expect(await profiles.takeAway(B, "user_assigned_a")).toBe("no_such_member");
+    await expect(
+      createWithTeam(app)(B, (tx) =>
+        sql`insert into laptop_profile_assignments (team_id, user_id, laptop_profile_id, given_by)
+            values (${A}, 'user_assigned_b', ${id}, 'user_b')`.execute(tx),
+      ),
+    ).rejects.toThrow(/row-level security/);
+
+    expect(await profiles.assignments(A)).toEqual(before);
+    expect(await profiles.assignments(B)).toEqual([]);
+  });
 });
 
 describe("withTeam", () => {

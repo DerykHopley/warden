@@ -18,9 +18,10 @@ import type { AppEnv } from "../src/app.ts";
 import type { ClerkOrganizations } from "../src/members.ts";
 import { deviceRoutes } from "../src/modules/guard/device-routes.ts";
 import { createDevices, type Devices, type DeviceTables } from "../src/modules/guard/devices.ts";
+import { createLaptopProfiles } from "../src/modules/guard/laptop-profiles.ts";
 import { createWithTeam, type WithTeam } from "../src/with-team.ts";
 import { poolAs } from "./databases.ts";
-import { ADMIN, call, newTeam, noClerk, testApp, testKey } from "./helpers.ts";
+import { ADMIN, call, makeLaptopProfile, newTeam, noClerk, testApp, testKey } from "./helpers.ts";
 
 const ALICE = "user_alice";
 const BOB = "user_bob";
@@ -72,14 +73,23 @@ function devicesApp(wrap: (devices: Devices) => Devices = (devices) => devices) 
 const unlessDown = <T>(down: { on: boolean }, call: () => Promise<T>) =>
   down.on ? Promise.reject(new Error("The database is down")) : call();
 
-/** A Team with its Admin, Alice, Bob and Carol, all Members but the Admin. */
-const team = () =>
-  newTeam(withTeam, [
+/**
+ * A Team with its Admin, Alice, Bob and Carol, all Members but the Admin, each given the Team's one Laptop profile
+ * (#809), so each may approve a code; or, with `profiled`, only those.
+ */
+async function team(profiled = [ADMIN, ALICE, BOB, CAROL]) {
+  const t = await newTeam(withTeam, [
     [ADMIN, "admin"],
     [ALICE, "member"],
     [BOB, "member"],
     [CAROL, "member"],
   ]);
+  await makeLaptopProfile(withTeam, t, profiled);
+  return t;
+}
+
+/** Guard's Laptop profiles store, as an Admin's routes use it, to take a profile away. */
+const laptopProfiles = () => createLaptopProfiles({ withTeam, profileSecretsKey: undefined });
 
 /** A Device API request with no session: `body` as JSON (or as it is, a string), `token` as the bearer. */
 async function device(
@@ -341,6 +351,16 @@ describe("approving", () => {
     expect((await requestRows(a)).map((row) => row.approved_by)).toEqual([null]);
   });
 
+  // The code is read before the profile, so /device tells someone in the wrong Team that, not to ask for a profile.
+  it("refuses another Team's code with 404 no_such_code for a person with no Laptop profile too", async () => {
+    const { app } = devicesApp();
+    const [a, b] = [await team(), await team([ADMIN])];
+    const codes = await started(app, a);
+    const answer = await approve(app, ALICE, b, codes.user_code);
+    expect(answer.status).toBe(404);
+    expect(codeOf(answer)).toBe("no_such_code");
+  });
+
   it("refuses Bob's approval of Alice's code with 409 already_approved, and takes Alice's again with 204", async () => {
     const { app } = devicesApp();
     const t = await team();
@@ -352,6 +372,84 @@ describe("approving", () => {
     expect((await requestRows(t)).map((row) => row.approved_by)).toEqual([ALICE]);
     expect((await approve(app, ALICE, t, codes.user_code)).status).toBe(204);
     expect((await requestRows(t)).map((row) => row.approved_by)).toEqual([ALICE]);
+  });
+
+  // #809: a person approves a code only with a Laptop profile, which says what their laptop's Guard Local does.
+  it("refuses a person with no Laptop profile with 403 no_laptop_profile, leaving the code unapproved and pending", async () => {
+    const { app, clock } = devicesApp();
+    const t = await team([ADMIN, BOB]);
+    const codes = await started(app, t);
+
+    const refused = await approve(app, ALICE, t, codes.user_code);
+
+    expect(refused.status).toBe(403);
+    expect(DeviceApiError.parse(refused.body)).toEqual({
+      error:
+        "You don't have a Laptop profile in this Team. Ask your Admin to give you one on People, then approve the code again.",
+      code: "no_laptop_profile",
+    });
+    expect((await requestRows(t)).map((row) => row.approved_by)).toEqual([null]);
+    clock.at += 5_000;
+    expect((await poll(app, codes.device_code)).status).toBe(202);
+
+    // With a profile, the same approval goes through.
+    await makeLaptopProfile(withTeam, t, [ALICE]);
+    expect((await approve(app, ALICE, t, codes.user_code)).status).toBe(204);
+    expect((await requestRows(t)).map((row) => row.approved_by)).toEqual([ALICE]);
+  });
+
+  it("refuses a code already theirs once their Laptop profile is taken away, with 403 no_laptop_profile", async () => {
+    const { app } = devicesApp();
+    const t = await team();
+    const codes = await started(app, t);
+    expect((await approve(app, ALICE, t, codes.user_code)).status).toBe(204);
+    expect(await laptopProfiles().takeAway(t, ALICE)).toBe("taken");
+
+    const again = await approve(app, ALICE, t, codes.user_code);
+
+    expect(again.status).toBe(403);
+    expect(codeOf(again)).toBe("no_laptop_profile");
+  });
+
+  it("takes turns with an Admin taking the approver's profile away: the approval waits, then answers 403 no_laptop_profile", async () => {
+    const { app } = devicesApp();
+    const t = await team();
+    const codes = await started(app, t);
+
+    // The Admin's take-away, left open: it holds Alice's assignment row until it commits.
+    const admin = poolAs("warden_app", inject("testDatabase"));
+    const client = await admin.connect();
+    try {
+      await client.query("begin");
+      await client.query("select set_config('warden.team_id', $1, true)", [t]);
+      await client.query(
+        "delete from laptop_profile_assignments where team_id = $1 and user_id = $2",
+        [t, ALICE],
+      );
+      const approved = approve(app, ALICE, t, codes.user_code);
+      await waitUntilBlockedBy(client);
+      await client.query("commit");
+
+      const answer = await approved;
+      expect(answer.status).toBe(403);
+      expect(codeOf(answer)).toBe("no_laptop_profile");
+      expect((await requestRows(t)).map((row) => row.approved_by)).toEqual([null]);
+    } finally {
+      client.release(true);
+      await admin.end();
+    }
+  }, 10_000);
+
+  it("doesn't count a no-profile refusal toward the wrong-code limit", async () => {
+    const { app } = devicesApp();
+    const t = await team([ADMIN]);
+    const codes = await started(app, t);
+    for (let i = 0; i < 12; i++) {
+      expect(codeOf(await approve(app, CAROL, t, codes.user_code))).toBe("no_laptop_profile");
+    }
+
+    await makeLaptopProfile(withTeam, t, [CAROL]);
+    expect((await approve(app, CAROL, t, codes.user_code)).status).toBe(204);
   });
 
   it("answers the app's usual 401 with no session", async () => {
@@ -575,15 +673,8 @@ describe("a person leaving the Team (story 18)", () => {
         "select 1 from team_members where team_id = $1 and user_id = $2 for update",
         [t, ALICE],
       );
-      const { rows } = await client.query<{ pid: number }>("select pg_backend_pid() as pid");
       const polled = poll(app, codes.device_code);
-      await waitUntil(async () => {
-        const blocked = await client.query<{ n: number }>(
-          "select count(*)::int as n from pg_stat_activity where $1 = any(pg_blocking_pids(pid))",
-          [rows[0]!.pid],
-        );
-        return blocked.rows[0]!.n > 0;
-      });
+      await waitUntilBlockedBy(client);
       await client.query("delete from team_members where team_id = $1 and user_id = $2", [
         t,
         ALICE,
@@ -608,6 +699,18 @@ async function waitUntil(check: () => Promise<boolean>): Promise<void> {
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
   throw new Error("Gave up waiting after 5 s");
+}
+
+/** Resolves once another backend waits on a lock `client`'s open transaction holds. */
+async function waitUntilBlockedBy(client: pg.PoolClient): Promise<void> {
+  const { rows } = await client.query<{ pid: number }>("select pg_backend_pid() as pid");
+  await waitUntil(async () => {
+    const blocked = await client.query<{ n: number }>(
+      "select count(*)::int as n from pg_stat_activity where $1 = any(pg_blocking_pids(pid))",
+      [rows[0]!.pid],
+    );
+    return blocked.rows[0]!.n > 0;
+  });
 }
 
 it("keeps each Team to its own Devices and requests (ADR 0006)", async () => {

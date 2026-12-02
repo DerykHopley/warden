@@ -5,6 +5,12 @@
 import { z } from "zod";
 import { Text } from "./finding.ts";
 
+/**
+ * A 404's words for a Laptop profile the session's Team doesn't have, an unknown id or another Team's: the Laptop
+ * profiles routes and an invitation's profile answer the same.
+ */
+export const NO_SUCH_LAPTOP_PROFILE = "No such Laptop profile in your Team";
+
 /** The most Laptop profiles a Team holds. */
 export const LAPTOP_PROFILES_MAX = 20;
 
@@ -106,9 +112,29 @@ export type LaptopProfileEditBody = z.infer<typeof LaptopProfileEditBody>;
 export const LaptopProfile = z.strictObject({ id: z.uuid(), ...LaptopProfileFields });
 export type LaptopProfile = z.infer<typeof LaptopProfile>;
 
-/** `GET /api/team/laptop-profiles`: every Laptop profile of the session's Team, oldest first. */
-export const LaptopProfilesBody = z.strictObject({ profiles: z.array(LaptopProfile) });
+/** Who has which Laptop profile (story 2): one per person, at most. */
+export const LaptopProfileAssignment = z.strictObject({
+  userId: z.string().min(1),
+  laptopProfileId: z.uuid(),
+});
+export type LaptopProfileAssignment = z.infer<typeof LaptopProfileAssignment>;
+
+/**
+ * `GET /api/team/laptop-profiles`: every Laptop profile of the session's Team, oldest first, and who has each (a
+ * person with none isn't listed).
+ */
+export const LaptopProfilesBody = z.strictObject({
+  profiles: z.array(LaptopProfile),
+  assignments: z.array(LaptopProfileAssignment),
+});
 export type LaptopProfilesBody = z.infer<typeof LaptopProfilesBody>;
+
+/**
+ * `PUT /api/team/members/:userId/laptop-profile`'s body (story 2): the Laptop profile to give the person, replacing
+ * any they have, or `null` to take theirs away.
+ */
+export const LaptopProfileAssignBody = z.strictObject({ laptopProfileId: z.uuid().nullable() });
+export type LaptopProfileAssignBody = z.infer<typeof LaptopProfileAssignBody>;
 
 /**
  * What a Laptop profiles route's coded refusal is about: a name the Team already uses (409), a Team at its 20 (409),

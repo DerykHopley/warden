@@ -26,6 +26,8 @@ const APPROVE = "/api/me/device-codes/approve";
 const ENTER_CODE = "Enter the code your laptop shows, like ABCD-EFGH.";
 const APPROVED =
   "Approved. Your laptop finishes linking in a few seconds; you can close this page.";
+const NO_PROFILE =
+  "You don't have a Laptop profile in this Team. Ask your Admin to give you one on People, then approve the code again.";
 
 beforeEach(() => {
   resetClerk();
@@ -196,6 +198,11 @@ describe("a refused approval", () => {
       () => json(403, { error: "Choose a Team first", code: "no_team" }),
       "Choose a Team first, from the switcher above.",
     ],
+    [
+      "403 no_laptop_profile",
+      () => json(403, { error: "No Laptop profile", code: "no_laptop_profile" }),
+      NO_PROFILE,
+    ],
     ["500", () => json(500, { error: "boom" }), "Warden's server isn't answering. Try again."],
     [
       "no answer",
@@ -236,6 +243,17 @@ describe("a refused approval", () => {
 
     await screen.findByRole("alert");
     expect(props.refreshMe).toHaveBeenCalled();
+  });
+
+  it("on a 403 no_laptop_profile, leaves the person in their Team: /api/me isn't asked again", async () => {
+    const props = await approve("abcd-efgh", {
+      approveDeviceCode: () => json(403, { error: "No Laptop profile", code: "no_laptop_profile" }),
+    });
+
+    // Its words are the refused table's "403 no_laptop_profile" row.
+    await screen.findByRole("alert");
+    expect(props.refreshMe).not.toHaveBeenCalled();
+    expect(props.onSessionEnded).not.toHaveBeenCalled();
   });
 
   it("on a 401, ends the session and shows no line", async () => {

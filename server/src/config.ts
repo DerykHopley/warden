@@ -311,6 +311,17 @@ export function gitHubReaderSettings(
   return parsed.data;
 }
 
+/**
+ * WARDEN_PROFILE_SECRETS_KEY's 32 bytes, read as `loadConfig` reads them, for a process that doesn't load the whole
+ * config (the demo seed): undefined when unset or empty, and ConfigError naming only the variable when it isn't 64 hex
+ * digits.
+ */
+export function profileSecretsKeyOf(env: Record<string, string | undefined>): Buffer | undefined {
+  const parsed = optionalKey.safeParse(env.WARDEN_PROFILE_SECRETS_KEY);
+  if (!parsed.success) throw new ConfigError(["WARDEN_PROFILE_SECRETS_KEY"]);
+  return parsed.data;
+}
+
 /** Claude Haiku 5.5's OpenRouter slug (openrouter.ai/api/v1/models): the Judge's model unless WARDEN_JUDGE_MODEL names one. */
 export const DEFAULT_JUDGE_MODEL = "anthropic/claude-haiku-5.5";
 

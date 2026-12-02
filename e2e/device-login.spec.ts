@@ -1,11 +1,11 @@
 // The Guard Local spec's story 6, the browser half (#797): a laptop starts a device-code login for Acme, and its person
 // approves the code at `/device`. The laptop's side is played over HTTP, as `guard-local login` calls it (the real
 // binary is #796's): the start, the poll, and the Device token's first call. A person in another Team never matches
-// Acme's code. The page's words, states and refusals are DeviceApprovalPage.test.tsx's.
+// Acme's code, and one with no Laptop profile can't approve it (#809): Grace has one, given in the global setup. The page's words, states and refusals are DeviceApprovalPage.test.tsx's.
 import type { APIRequestContext, Page } from "@playwright/test";
 import type { DeviceBody, DeviceCodeStarted, DeviceTokenIssued } from "@warden/contracts";
 import { expectNoSidewaysScroll, expectRings, expectTargets } from "./a11y.ts";
-import { ACME, BLUEBIRD, expect, GRACE, MARGARET, test } from "./session.ts";
+import { ACME, ADA, BLUEBIRD, expect, GRACE, MARGARET, test } from "./session.ts";
 
 const WIDTHS = [390, 1024, 1600] as const;
 
@@ -86,6 +86,27 @@ test("a person in another Team approving Acme's code is told no such code is wai
   await expect(page.getByRole("alert")).toHaveText(
     "No code like that is waiting in Bluebird. Check it against your laptop, or run guard-local login again.",
   );
+
+  expect((await poll(request, baseURL!, started.device_code)).status()).toBe(202);
+});
+
+test("an Acme person with no Laptop profile approving Acme's code is told to ask their Admin for one, and the login stays pending (#809)", async ({
+  page,
+  signIn,
+  request,
+  baseURL,
+}) => {
+  const started = await startLogin(request, baseURL!);
+  expect((await poll(request, baseURL!, started.device_code)).status()).toBe(202);
+
+  // Ada, Acme's Admin, has no profile: Grace's is the only one given (e2e/global-setup.ts).
+  await signIn(ADA, ACME);
+  await approve(page, started.user_code);
+  await expect(page.getByRole("alert")).toHaveText(
+    "You don't have a Laptop profile in this Team. Ask your Admin to give you one on People, then approve the code again.",
+  );
+  // She stays in Acme: the form is still there, with her code as typed.
+  await expect(codeField(page)).toHaveValue(started.user_code);
 
   expect((await poll(request, baseURL!, started.device_code)).status()).toBe(202);
 });

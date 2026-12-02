@@ -7,7 +7,8 @@
 // and the test workers; a Scan Job doesn't get it, so the fake refuses its writes). Acme, Bluebird, Cedar, Dahlia, Elm
 // and Fir are opened through the API as their Admins would (each Team's Member joins too); everyone opened here has
 // their first day read as well, so a test lands by Role, not on Me (spec #561, story 6), and Hazel's Mae is never
-// opened, for Me's own test; Cedar gets two Repo Assets
+// opened, for Me's own test; Acme's Grace gets a Laptop profile, sealed with a profile secrets key made for the run and
+// handed to the server (`seedGraceLaptopProfile`), so she can approve a laptop at /device; Cedar gets two Repo Assets
 // and a stale Guard Scan of them (`seedCedarRepos`); Dahlia gets one Repo Asset, a write grant and an Open Finding for
 // story 6's Fix PR (`seedDahliaFixPr`); Fir gets one Repo Asset and a Guard Scan of it with an Open Finding under
 // 1.3.3 for the Control card (`seedFirControl`); Ginkgo gets two hook tokens, issued 50 and 25 hours before the run
@@ -36,6 +37,7 @@ import { createFindings } from "../server/src/findings/index.ts";
 import { createLogger } from "../server/src/log.ts";
 import { createHookSettings } from "../server/src/modules/guard/hook-settings.ts";
 import { createJudgeModels } from "../server/src/modules/guard/judge-models.ts";
+import { createLaptopProfiles } from "../server/src/modules/guard/laptop-profiles.ts";
 import { createRepoAssets } from "../server/src/modules/guard/repo-assets.ts";
 import { createWriteGrants } from "../server/src/modules/guard/write-grants.ts";
 import { MOVE_RULES } from "../server/src/wiring.ts";
@@ -45,9 +47,11 @@ import {
   loadTestCveSnapshot,
   waitForPostgres,
 } from "../server/test/databases.ts";
+import { laptopProfileInput } from "../server/test/laptop-profile-fixtures.ts";
 import { OWNER_PGPORT, refuseOwnerDatabase } from "../server/test/owner-database.ts";
 import {
   ACME,
+  ADA,
   ANNIE,
   BARBARA,
   BLUEBIRD,
@@ -296,6 +300,29 @@ async function seedGinkgoHookTokens(
 }
 
 /**
+ * Grace's Laptop profile for the Guard Local spec's story 6 (#809), as warden_app inside withTeam: an Acme profile made
+ * and given to her as Ada's would be, sealed with the run's `profileSecretsKey`, so her approval at `/device` links her
+ * laptop. Ada, Acme's Admin, has none: approving a code, she's told to ask for one.
+ */
+async function seedGraceLaptopProfile(
+  connection: { host: string; port: number },
+  database: string,
+  profileSecretsKey: Buffer,
+) {
+  await withAppPool(connection, database, async (withTeam) => {
+    const store = createLaptopProfiles({ withTeam, profileSecretsKey });
+    const created = await store.create(
+      ACME.id,
+      laptopProfileInput({ name: "Acme laptops" }),
+      ADA.userId,
+    );
+    if (created.kind !== "created") throw new Error(`Acme's Laptop profile: ${created.kind}`);
+    const given = await store.give(ACME.id, GRACE.userId, created.profile.id, ADA.userId);
+    if (given !== "given") throw new Error(`Grace's Laptop profile: ${given}`);
+  });
+}
+
+/**
  * Hazel's own Judge model for story 9: a fake OpenAI-compatible server on 127.0.0.1, answering every chat completion
  * with `HAZEL_VERDICT`, as a JSON-schema answer would. Nothing leaves the machine. Its URL, and the close.
  */
@@ -418,6 +445,8 @@ export default async function globalSetup() {
       PGDATABASE: database.name,
     };
     const jwtKey = await exportSPKI(publicKey);
+    // The Laptop profiles' secrets key for this run: the server opens what Grace's profile seed seals with it (#809).
+    const profileSecretsKey = randomBytes(32);
     // A free port can be taken by another process before the server binds it: then once more, on another.
     let server: Awaited<ReturnType<typeof startServer>> | undefined;
     let origin = "";
@@ -445,6 +474,7 @@ export default async function globalSetup() {
           E2E_FAKE_GITHUB_LOG: githubLog,
           // A key made for this run, so the hook endpoint stores events (story 7): no other copy of it exists.
           WARDEN_PSEUDONYM_KEY: randomBytes(32).toString("hex"),
+          WARDEN_PROFILE_SECRETS_KEY: profileSecretsKey.toString("hex"),
           // The Judge's model URL rule lets an Admin name localhost, so Setup can save one (#464), and Hazel's Judge
           // calls its fake model on 127.0.0.1 (story 9).
           WARDEN_JUDGE_LOCALHOST: "1",
@@ -498,6 +528,8 @@ export default async function globalSetup() {
     };
     await open(ACME.admin, ACME, "admin");
     await open(GRACE, ACME, "member");
+    // Grace approves her laptop's code at /device (e2e/device-login.spec.ts): that needs a Laptop profile (#809).
+    await seedGraceLaptopProfile(connection, database.name, profileSecretsKey);
     await open(BLUEBIRD.admin, BLUEBIRD, "admin");
     await open(MARGARET, BLUEBIRD, "member");
     // Cedar gets no demo seed: the Products tests create its Products, and their saves open its CVE Findings.

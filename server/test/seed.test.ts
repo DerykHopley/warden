@@ -2,7 +2,7 @@
 // Team, through the Findings module's reconcile, report and named decisions, then the demo Product and its Patch
 // Scan. Each case uses a Team of its own in the suite's shared database, which holds the CVE snapshot; the cases with
 // no snapshot use a database of their own. Some run the script as its own process.
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -24,6 +24,11 @@ import {
   InstallationLinkedElsewhere,
   type RepoAssets,
 } from "../src/modules/guard/repo-assets.ts";
+import {
+  createLaptopProfiles,
+  type LaptopProfileTables,
+} from "../src/modules/guard/laptop-profiles.ts";
+import { openApplicationKey } from "../src/modules/guard/profile-secrets.ts";
 import { createProducts, type Products } from "../src/modules/patch/products.ts";
 import { createPatchScan } from "../src/modules/patch/scan.ts";
 import { createAuditReads } from "../src/modules/vouch/audit.ts";
@@ -34,8 +39,10 @@ import {
   DEMO_REPO,
   demoFindingsIn,
   demoInstallationId,
+  demoProfileSource,
   onProduct,
   seedDemo,
+  seedDemoProfile,
   seedRefusal,
 } from "../src/seed.ts";
 import { createWithTeam, type WithTeam } from "../src/with-team.ts";
@@ -74,6 +81,14 @@ afterAll(() => pool.end());
 
 const newTeam = () => `org_${randomUUID()}`;
 const NOW = new Date("2026-11-24T12:00:00Z");
+
+/** The demo Laptop profile's variables, blank: a seed run with them skips the profile. */
+const NO_PROFILE_VARIABLES = {
+  WARDEN_PROFILE_SECRETS_KEY: "",
+  WARDEN_SEED_LANGFUSE_PUBLIC_KEY: "",
+  WARDEN_SEED_LANGFUSE_SECRET_KEY: "",
+  LANGFUSE_BASE_URL: "",
+};
 const DEMO_COUNT = Object.keys(DEMO_OBSERVATIONS).length;
 
 /** The made-up Product Asset the demo's Patch Findings are on: no Product row holds it. */
@@ -995,10 +1010,13 @@ describe("the demo seed's ISA2027 state", () => {
 describe("pnpm seed", () => {
   // WARDEN_SEED_DEMO names the database, as a hosted one needs: the process gets the test's HOME, and a ~/.pgpass there
   // makes the database count as hosted (#396).
+  // The demo Laptop profile's variables are blanked, so a shell that exports them (the owner's .envrc) never puts a real
+  // Application key in the test database; the cases for the profile set their own.
   const env = () => ({
     PGUSER: "warden_app",
     PGDATABASE: inject("testDatabase"),
     WARDEN_SEED_DEMO: inject("testDatabase"),
+    ...NO_PROFILE_VARIABLES,
   });
 
   it("seeds the Team named on the command line as warden_app, and says what it did", async () => {
@@ -1171,7 +1189,12 @@ describe("the demo seed with the CVE snapshot not loaded", () => {
     await seedTeam(own.withTeamAs.warden_app, team, [["user_admin", "admin"]]);
     return team;
   };
-  const ownEnv = () => ({ PGUSER: "warden_app", PGDATABASE: own.name, WARDEN_SEED_DEMO: own.name });
+  const ownEnv = () => ({
+    PGUSER: "warden_app",
+    PGDATABASE: own.name,
+    WARDEN_SEED_DEMO: own.name,
+    ...NO_PROFILE_VARIABLES,
+  });
 
   it("answers no_cve_snapshot and writes no Product or Finding", async () => {
     const team = await ownTeam();
@@ -1222,5 +1245,212 @@ describe("the demo seed with the CVE snapshot not loaded", () => {
     expect(output).toContain("load-cves");
     expect(await ownProducts.list(team)).toEqual([]);
     expect(await ownFindings.list(team)).toEqual(before);
+  });
+});
+
+describe("the demo Laptop profile (#809)", () => {
+  const PROFILE_KEY = randomBytes(32);
+  const PUBLIC_KEY = "pk-lf-demo-public";
+  const SECRET_KEY = "sk-lf-demo-secret";
+  /** The three variables a seed needs for the demo profile, all set. */
+  const profileEnv = (): Record<string, string> => ({
+    WARDEN_PROFILE_SECRETS_KEY: PROFILE_KEY.toString("hex"),
+    WARDEN_SEED_LANGFUSE_PUBLIC_KEY: PUBLIC_KEY,
+    WARDEN_SEED_LANGFUSE_SECRET_KEY: SECRET_KEY,
+    LANGFUSE_BASE_URL: "",
+  });
+  const laptopProfiles = () => createLaptopProfiles({ withTeam, profileSecretsKey: PROFILE_KEY });
+  const ready = (env: Record<string, string | undefined> = profileEnv()) => {
+    const source = demoProfileSource(env);
+    if (source.kind !== "ready") throw new Error(`skipped: ${source.reason}`);
+    return source;
+  };
+
+  /** A Team whose oldest Admin is user_zed_admin: a Lead and that Admin first, then an Admin who joined after. */
+  async function teamWithLateAdmin() {
+    const team = await teamWith([
+      ["user_lead", "lead"],
+      ["user_zed_admin", "admin"],
+    ]);
+    await withTeam(team, (tx) =>
+      tx
+        .insertInto("team_members")
+        .values({ team_id: team, user_id: "user_admin_late", role: "admin" })
+        .execute(),
+    );
+    return team;
+  }
+
+  async function sealedKey(team: string, profile: string) {
+    const row = await withTeam(team, (tx) =>
+      tx
+        .$extendTables<LaptopProfileTables>()
+        .selectFrom("laptop_profiles")
+        .select("application_key")
+        .where("id", "=", profile)
+        .executeTakeFirstOrThrow(),
+    );
+    return openApplicationKey(PROFILE_KEY, { team, profile }, row.application_key);
+  }
+
+  describe("demoProfileSource", () => {
+    it("reads 'Demo laptops', in flag mode for Claude Code, on the placeholder org and Langfuse's EU host", () => {
+      const source = ready();
+
+      expect(source.profileSecretsKey.equals(PROFILE_KEY)).toBe(true);
+      expect(source.input).toEqual({
+        name: "Demo laptops",
+        mode: "flag",
+        agents: ["claude-code"],
+        allowedOrgs: ["00000000-0000-4000-8000-000000000000"],
+        langfuseHost: "https://cloud.langfuse.com",
+        applicationKey: { publicKey: PUBLIC_KEY, secretKey: SECRET_KEY },
+      });
+    });
+
+    it("takes LANGFUSE_BASE_URL's host when it names one", () => {
+      const source = ready({ ...profileEnv(), LANGFUSE_BASE_URL: "https://us.cloud.langfuse.com" });
+
+      expect(source.input.langfuseHost).toBe("https://us.cloud.langfuse.com");
+    });
+
+    it.each([
+      ["WARDEN_PROFILE_SECRETS_KEY", undefined],
+      ["WARDEN_PROFILE_SECRETS_KEY", ""],
+      ["WARDEN_PROFILE_SECRETS_KEY", "not-hex"],
+      ["WARDEN_SEED_LANGFUSE_PUBLIC_KEY", undefined],
+      ["WARDEN_SEED_LANGFUSE_PUBLIC_KEY", ""],
+      ["WARDEN_SEED_LANGFUSE_PUBLIC_KEY", "sk-lf-swapped"],
+      ["WARDEN_SEED_LANGFUSE_SECRET_KEY", undefined],
+      ["WARDEN_SEED_LANGFUSE_SECRET_KEY", "pk-lf-swapped"],
+      ["LANGFUSE_BASE_URL", "http://cloud.langfuse.com"],
+    ])("skips with %s as %j, naming the variable and never a value", (variable, value) => {
+      const source = demoProfileSource({ ...profileEnv(), [variable]: value });
+
+      expect(source.kind).toBe("skipped");
+      if (source.kind !== "skipped") return;
+      expect(source.reason).toContain(variable);
+      for (const secret of [PROFILE_KEY.toString("hex"), PUBLIC_KEY, SECRET_KEY, value]) {
+        if (secret) expect(source.reason).not.toContain(secret);
+      }
+    });
+  });
+
+  describe("seedDemoProfile", () => {
+    it("makes 'Demo laptops' through the store, sealed with the key, and gives it to the oldest Admin", async () => {
+      const team = await teamWithLateAdmin();
+
+      const result = await seedDemoProfile({ pool, team, source: ready() });
+
+      expect(result).toEqual({ kind: "seeded", made: true, given: "user_zed_admin" });
+      const [profile, ...others] = await laptopProfiles().list(team);
+      expect(others).toEqual([]);
+      expect(profile).toMatchObject({
+        name: "Demo laptops",
+        mode: "flag",
+        agents: ["claude-code"],
+        allowedOrgs: ["00000000-0000-4000-8000-000000000000"],
+        langfuseHost: "https://cloud.langfuse.com",
+      });
+      expect(await sealedKey(team, profile!.id)).toEqual({
+        publicKey: PUBLIC_KEY,
+        secretKey: SECRET_KEY,
+      });
+      expect(await laptopProfiles().assignments(team)).toEqual([
+        { userId: "user_zed_admin", laptopProfileId: profile!.id },
+      ]);
+    });
+
+    it("run again, writes nothing new: one profile, the same assignment", async () => {
+      const team = await teamWithLateAdmin();
+      await seedDemoProfile({ pool, team, source: ready() });
+      const profiles = await laptopProfiles().list(team);
+      const assignments = await laptopProfiles().assignments(team);
+
+      const again = await seedDemoProfile({ pool, team, source: ready() });
+
+      expect(again).toEqual({ kind: "seeded", made: false, given: null });
+      expect(await laptopProfiles().list(team)).toEqual(profiles);
+      expect(await laptopProfiles().assignments(team)).toEqual(assignments);
+    });
+
+    it("leaves an Admin's own profile, and an existing 'Demo laptops' edited since, as they are", async () => {
+      const team = await teamWithLateAdmin();
+      const store = laptopProfiles();
+      const demo = await store.create(
+        team,
+        { ...ready().input, name: "demo LAPTOPS", mode: "block" },
+        "user_zed_admin",
+      );
+      const own = await store.create(
+        team,
+        { ...ready().input, name: "Their own" },
+        "user_zed_admin",
+      );
+      if (demo.kind !== "created" || own.kind !== "created") throw new Error("not created");
+      await store.give(team, "user_zed_admin", own.profile.id, "user_zed_admin");
+      const profiles = await store.list(team);
+
+      const result = await seedDemoProfile({ pool, team, source: ready() });
+
+      expect(result).toEqual({ kind: "seeded", made: false, given: null });
+      expect(await store.list(team)).toEqual(profiles);
+      expect(await store.assignments(team)).toEqual([
+        { userId: "user_zed_admin", laptopProfileId: own.profile.id },
+      ]);
+    });
+  });
+
+  describe("pnpm seed", () => {
+    const env = (profile: Record<string, string>) => ({
+      PGUSER: "warden_app",
+      PGDATABASE: inject("testDatabase"),
+      WARDEN_SEED_DEMO: inject("testDatabase"),
+      ...profile,
+    });
+
+    it("with the three variables set, makes and gives the demo profile", async () => {
+      const team = await teamWithLateAdmin();
+
+      const { code, output } = await runInServer(["node", "src/seed.ts", team], env(profileEnv()));
+
+      expect(code).toBe(0);
+      expect(output).toContain(`"message":"demo Laptop profile made and given"`);
+      expect(output).not.toContain(SECRET_KEY);
+      const profiles = await laptopProfiles().list(team);
+      expect(profiles.map((p) => p.name)).toEqual(["Demo laptops"]);
+    });
+
+    // demoProfileSource's cases name each variable; one unset here shows the command's skip line and exit.
+    it("with a variable unset, prints one skip line naming it, seeds the rest and exits 0", async () => {
+      const team = await teamWithLateAdmin();
+
+      const { code, output } = await runInServer(
+        ["node", "src/seed.ts", team],
+        env({ ...profileEnv(), WARDEN_SEED_LANGFUSE_SECRET_KEY: "" }),
+      );
+
+      expect(code).toBe(0);
+      const skips = output
+        .split("\n")
+        .filter((line) => line.includes("demo Laptop profile skipped"));
+      expect(skips).toHaveLength(1);
+      expect(skips[0]).toContain("WARDEN_SEED_LANGFUSE_SECRET_KEY");
+      expect(output).toContain(`"message":"demo Findings, demo Product and ISA2027 seeded"`);
+      expect(await laptopProfiles().list(team)).toEqual([]);
+    });
+
+    it("with --no-product, makes no profile and prints no line about one", async () => {
+      const team = await teamWithLateAdmin();
+
+      const { code, output } = await runInServer(
+        ["node", "src/seed.ts", team, "--no-product"],
+        env(profileEnv()),
+      );
+
+      expect(code).toBe(0);
+      expect(output).not.toContain("Laptop profile");
+      expect(await laptopProfiles().list(team)).toEqual([]);
+    });
   });
 });

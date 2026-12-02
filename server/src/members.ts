@@ -24,10 +24,48 @@ type ClerkRole = "org:admin" | "org:member";
 export type ClerkAnswer = "set" | "not_a_member";
 
 /**
- * What Warden writes to a Clerk invitation's `publicMetadata`: the Warden Role the person joins with, and who invited
- * them. Clerk moves it to the membership when the invitation is accepted, and only its Backend API can set it.
+ * What Warden writes to a Clerk invitation's `publicMetadata`: the Warden Role the person joins with, who invited them,
+ * and the Laptop profile they're given at their first visit, when one was chosen (#809). Clerk moves it to the
+ * membership when the invitation is accepted, and only its Backend API can set it.
  */
-export type InvitationMetadata = { wardenRole: Role; invitedBy: string };
+export type InvitationMetadata = { wardenRole: Role; invitedBy: string; laptopProfileId?: string };
+
+/** An invitation's Laptop profile, as a first visit gives it (`GiveInvitedProfile`). */
+export type InvitedProfile = {
+  team: string;
+  userId: string;
+  /** As the membership's metadata holds it: read, not trusted. */
+  laptopProfileId: unknown;
+  givenBy: string;
+};
+
+/** What an invitation's metadata says of its Laptop profile: the profile, and whose hand gives it. */
+type InvitationProfile = Pick<InvitedProfile, "laptopProfileId" | "givenBy">;
+
+/**
+ * The Laptop profile a membership's metadata names (#809), or undefined when it names none. It's given by the
+ * inviter's hand whatever has become of them, or the visitor's own when the metadata names no inviter.
+ */
+function invitationProfile(
+  metadata: Record<string, unknown>,
+  visitor: { userId: string },
+): InvitationProfile | undefined {
+  const { laptopProfileId, invitedBy } = metadata;
+  if (laptopProfileId === undefined) return undefined;
+  const givenBy =
+    typeof invitedBy === "string" && invitedBy.trim() !== "" ? invitedBy : visitor.userId;
+  return { laptopProfileId, givenBy };
+}
+
+/**
+ * Gives a joining person their invitation's Laptop profile inside the join's transaction (`Members.open`), or answers
+ * that the profile isn't in the Team (deleted since, or never a profile id), writing nothing. Built by the Guard module
+ * (ADR 0005), as the start-up file wires it.
+ */
+export type GiveInvitedProfile = (
+  tx: Transaction<Database>,
+  invited: InvitedProfile,
+) => Promise<"given" | "no_such_profile">;
 
 /** One invitation, as Warden asks Clerk's Backend API to send it. */
 export type ClerkInvitationRequest = {
@@ -172,6 +210,8 @@ export type InviteRequest = {
   actorId: string;
   /** Where the invitation's link lands; without one, Clerk's own page. */
   redirectUrl?: string;
+  /** The Team's Laptop profile they're given at their first visit (#809); the caller checked it's the Team's. */
+  laptopProfileId?: string;
 };
 
 export type Invited =
@@ -404,11 +444,14 @@ export function createMembers({
   clerkOrganizations,
   logger,
   clerkTimeoutMs = CLERK_TIMEOUT_MS,
+  giveInvitedProfile,
 }: {
   withTeam: WithTeam;
   clerkOrganizations: ClerkOrganizations;
   logger: Logger;
   clerkTimeoutMs?: number;
+  /** Gives an invitation's Laptop profile at the first visit; without it (a test's), none is given. */
+  giveInvitedProfile?: GiveInvitedProfile;
 }): Members {
   /** Clerk's answer to `call`, or a throw when it refuses or takes longer than `clerkTimeoutMs`. */
   async function askClerk<T>(call: Promise<T>): Promise<T> {
@@ -444,12 +487,13 @@ export function createMembers({
    * Otherwise they join as a Member by their own hand, as anyone did before invitations; a Role that isn't applied is
    * logged. Someone Clerk has no membership for isn't in the Organization, whatever their history (removed before a
    * first visit, after a left row, or with a row removed some other way), and is visiting on an old session token:
-   * "not_in_team", so they don't join.
+   * "not_in_team", so they don't join. An invitation that applies and names a Laptop profile also answers it, with whose
+   * hand gives it (`profile`).
    */
   async function invitedJoin(
     tx: Transaction<Database>,
     visitor: Visitor,
-  ): Promise<{ role: Role; actorId: string } | "not_in_team"> {
+  ): Promise<{ role: Role; actorId: string; profile?: InvitationProfile } | "not_in_team"> {
     const asMember = { role: "member" as const, actorId: visitor.userId };
     const last = await lastChange(tx, visitor.userId);
     const metadata = await askClerkOrRollBack(
@@ -462,12 +506,13 @@ export function createMembers({
       (await askClerkOrRollBack(clerkOrganizations.memberIds(visitor.team))).includes(invitedBy),
     );
     const about = { team: visitor.team, userId: visitor.userId, wardenRole: metadata.wardenRole };
+    const profile = invitationProfile(metadata, visitor);
     switch (gives.kind) {
       case "given":
-        return { role: gives.role, actorId: gives.invitedBy };
+        return { role: gives.role, actorId: gives.invitedBy, profile };
       case "not_a_role":
         logger.warn("an invitation's wardenRole isn't a Role; joining as a Member", about);
-        return asMember;
+        return { ...asMember, profile };
       case "not_given":
         if (gives.role !== "member") {
           logger.warn(
@@ -475,9 +520,33 @@ export function createMembers({
             { ...about, invitedBy: metadata.invitedBy },
           );
         }
-        return asMember;
+        return { ...asMember, profile };
       case "none":
-        return asMember;
+        return { ...asMember, profile };
+    }
+  }
+
+  /**
+   * Gives a first visitor the Laptop profile their invitation names (#809), in the join's transaction. A profile not in
+   * the Team now (deleted since, or not a profile id) gives none, and is logged; the join goes on.
+   */
+  async function giveInvited(
+    tx: Transaction<Database>,
+    visitor: Visitor,
+    profile: InvitationProfile | undefined,
+  ): Promise<void> {
+    if (profile === undefined || giveInvitedProfile === undefined) return;
+    const given = await giveInvitedProfile(tx, {
+      team: visitor.team,
+      userId: visitor.userId,
+      ...profile,
+    });
+    if (given === "no_such_profile") {
+      logger.warn("an invitation's Laptop profile isn't in the Team; joining with none", {
+        team: visitor.team,
+        userId: visitor.userId,
+        laptopProfileId: profile.laptopProfileId,
+      });
     }
   }
 
@@ -605,6 +674,7 @@ export function createMembers({
             if (invited === "not_in_team") return { kind: "not_in_team" };
             const { role: joinedAs, actorId } = invited;
             await join(tx, visitor, joinedAs, "joined", actorId);
+            await giveInvited(tx, visitor, invited.profile);
             // A Warden Admin is Clerk's org:admin (ADR 0008). Raised before the commit, as changeRole does: when Clerk
             // won't, nothing is written.
             if (joinedAs === "admin" && visitor.clerkRole !== CLERK_ADMIN) {
@@ -736,7 +806,7 @@ export function createMembers({
       }
     },
 
-    invite: async ({ team, emailAddress, role, actorId, redirectUrl }) => {
+    invite: async ({ team, emailAddress, role, actorId, redirectUrl, laptopProfileId }) => {
       // A person who left the Organization but still has a row would join as a Member when they come back, not with
       // this invitation's Role: they're dropped below, as listing the People page would drop them. Clerk's list is read
       // first, before the lock; when it can't be read, nothing is sent.
@@ -779,7 +849,11 @@ export function createMembers({
               emailAddress,
               role: "org:member",
               inviterUserId: actorId,
-              publicMetadata: { wardenRole: role, invitedBy: actorId },
+              publicMetadata: {
+                wardenRole: role,
+                invitedBy: actorId,
+                ...(laptopProfileId === undefined ? {} : { laptopProfileId }),
+              },
               ...(redirectUrl === undefined ? {} : { redirectUrl }),
             }),
           );

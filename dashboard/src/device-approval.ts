@@ -16,6 +16,8 @@ export type ApproveResult =
   | { kind: "not-a-code" }
   /** 429 `rate_limited`: the route's own limit on refused approvals; seconds to wait, when the server said. */
   | { kind: "too-many-codes"; retryAfter: number | null }
+  /** 403 `no_laptop_profile`: the Team's Admin hasn't given the person a Laptop profile; the code stays waiting. */
+  | { kind: "no-laptop-profile" }
   | TeamRefusal
   | Refused;
 
@@ -43,6 +45,13 @@ export async function approveDeviceCode(
       return { kind: "no-such-code" };
     case 409:
       return conflictOf(await res.json().catch(() => null));
+    case 403: {
+      // The route's own `no_laptop_profile`; any other 403 is the Team check's `no_team`, read below.
+      const body = DeviceApiError.safeParse(await res.json().catch(() => null));
+      if (body.success && body.data.code === "no_laptop_profile")
+        return { kind: "no-laptop-profile" };
+      break;
+    }
     case 429: {
       // The route's own limit says `rate_limited`; the sign-in limit in front of every route says no code.
       const body = DeviceApiError.safeParse(await res.json().catch(() => null));
