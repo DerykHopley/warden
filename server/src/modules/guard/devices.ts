@@ -584,11 +584,12 @@ export function createDevices({
       const { set } = await findings.deviceChange(team, async (tx): Promise<KindSetting> => {
         const tables = tx.$extendTables<DeviceTables>();
         // Locked before it's written, so a Standing acceptance set under way reads it before or after, never between.
+        // `for no key update`: the kind is no key, so a heartbeat's `for key share` needn't wait for the re-stand.
         const device = await tables
           .selectFrom("devices")
           .select(["user_id", "kind"])
           .where("id", "=", id)
-          .forUpdate()
+          .forNoKeyUpdate()
           .executeTakeFirst();
         if (device === undefined) return { set: "no_such_device" };
         if (device.kind === kind) return { set: "set" };

@@ -1,9 +1,10 @@
 // A Standing acceptance set (Guard Local spec #562, story 3; #837): each Open Finding under its Rule on one of its
 // Assets becomes Accepted until its review date, with the Admin who set it as its Actor and a history row naming it.
 // Set again, it moves the Findings an earlier one of the same profile, Rule and kind accepted to its own reason and
-// date. A Finding a person reopened stays Open, and one a Lead Accepted keeps their reason and date; a False positive
-// or a Fixed one is left as it is (a Fixed one is Accepted when a Scan sees it again, through the Scan's cover). Runs
-// inside the caller's `withTeam` transaction, under the Team's Findings lock.
+// date. A Finding a person reopened stays Open (but not one a Device's kind or profile change reopened, whose history
+// row names the Standing acceptance it came out of: a later set accepts it), and one a Lead Accepted keeps their
+// reason and date; a False positive or a Fixed one is left as it is (a Fixed one is Accepted when a Scan sees it
+// again, through the Scan's cover). Runs inside the caller's `withTeam` transaction, under the Team's Findings lock.
 import type { Finding } from "@warden/contracts";
 import type { Transaction } from "kysely";
 import type { Database } from "../schema.ts";
