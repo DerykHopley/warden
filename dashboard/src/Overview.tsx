@@ -115,6 +115,7 @@ export function OverviewPage({ getToken, me, onSessionEnded, panel }: PageProps)
             onFindingGone: nothingToDo,
             candidates: [],
             productName: null,
+            deviceName: null,
           },
     );
   }, [setContext, focused, clearFocus, refreshRow]);

@@ -71,6 +71,7 @@ function show(focused: Finding, routes: Routes, role: Role | null = "member") {
       getToken={() => Promise.resolve("session-token")}
       candidates={[]}
       productName={null}
+      deviceName={null}
       onClear={() => {}}
       onRetryProposals={() => {}}
       onFindingChanged={calls.onFindingChanged}

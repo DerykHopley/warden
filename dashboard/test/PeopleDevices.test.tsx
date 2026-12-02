@@ -3,7 +3,7 @@
 // with spy props, against the fake API.
 import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { Role, TeamDevicesBody } from "@warden/contracts";
+import type { DeviceKind, Role, TeamDevicesBody } from "@warden/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { dayWords } from "../src/date-words.ts";
 import { PeoplePage } from "../src/People.tsx";
@@ -209,6 +209,110 @@ describe("People's Devices (story 8, #896)", () => {
 
     await screen.findByRole("table", { name: "Devices" });
     expect(deviceRow(GRACE).getByText("Claude Code: signed out")).toBeInTheDocument();
+  });
+
+  it.each<Role>(["admin", "lead"])(
+    "on a %s's page, a person's second Device of one kind is numbered (2) by when it was made, in its Person cell and its select's name, so the phone-width table tells them apart (#897)",
+    async (role) => {
+      const ADAS_SECOND = "9e4b5f6a-7c8d-4e9f-9a0b-2c3d4e5f6071";
+      const [adas, graces] = twoDevices().devices;
+      // Listed newest first: the number follows `createdAt`, not the list's order.
+      const body: TeamDevicesBody = {
+        devices: [
+          { ...adas!, id: ADAS_SECOND, kind: "company", createdAt: "2026-11-25T09:00:00.000Z" },
+          { ...adas!, kind: "company" },
+          graces!,
+        ],
+      };
+      renderPeople(role, { devices: () => json(200, body) });
+      await screen.findByRole("table", { name: "Devices" });
+
+      const persons = within(devicesTable())
+        .getAllByRole("row")
+        .slice(1)
+        .map((row) => within(row).getAllByRole("cell")[0]?.textContent);
+      expect(persons).toEqual([`${ADA} (2)`, ADA, GRACE]);
+      if (role === "admin") {
+        expect(
+          within(devicesTable())
+            .getAllByRole("combobox")
+            .map((select) => select.getAttribute("aria-label")),
+        ).toEqual([
+          `Kind for ${ADA}'s Device (2)`,
+          `Kind for ${ADA}'s Device`,
+          `Kind for ${GRACE}'s Device`,
+        ]);
+      }
+    },
+  );
+
+  it("an Admin's kind selects are named by the Device's place among all its person's Devices, either kind, so a Company and a Personal device of one person differ and a select keeps its name when its kind changes (#897)", async () => {
+    const ADAS_COMPANY = "9e4b5f6a-7c8d-4e9f-9a0b-2c3d4e5f6071";
+    const [adas, graces] = twoDevices().devices;
+    // Ada's Personal device, then her newer Company device.
+    const body = (newerKind: DeviceKind): TeamDevicesBody => ({
+      devices: [
+        adas!,
+        { ...adas!, id: ADAS_COMPANY, kind: newerKind, createdAt: "2026-11-25T09:00:00.000Z" },
+        graces!,
+      ],
+    });
+    const reads = [() => json(200, body("company")), () => json(200, body("personal"))];
+    await openDevices({ devices: () => reads.shift()!(), changeDeviceKind: () => noContent() });
+
+    const names = () =>
+      within(devicesTable())
+        .getAllByRole("combobox")
+        .map((select) => select.getAttribute("aria-label"));
+    expect(names()).toEqual([
+      `Kind for ${ADA}'s Device`,
+      `Kind for ${ADA}'s Device (2)`,
+      `Kind for ${GRACE}'s Device`,
+    ]);
+
+    const newer = screen.getByRole("combobox", { name: `Kind for ${ADA}'s Device (2)` });
+    await userEvent.selectOptions(newer, "Personal device");
+    await vi.waitFor(() => expect(deviceReads()).toHaveLength(2));
+    await settle();
+    // Now her second Personal device: the Person cell's per-kind number shows, the select's name stays.
+    expect(newer).toHaveDisplayValue("Personal device");
+    expect(newer.closest("tr")?.querySelector("td")?.textContent).toBe(`${ADA} (2)`);
+    expect(names()).toEqual([
+      `Kind for ${ADA}'s Device`,
+      `Kind for ${ADA}'s Device (2)`,
+      `Kind for ${GRACE}'s Device`,
+    ]);
+  });
+
+  it("a gone Device (a 404) doesn't count in its person's numbers, as Findings' names, read from the Team's list, don't (#897)", async () => {
+    const ADAS_NEWER = "9e4b5f6a-7c8d-4e9f-9a0b-2c3d4e5f6071";
+    const [adas] = twoDevices().devices;
+    const older = { ...adas!, kind: "company" as const };
+    const newer = { ...older, id: ADAS_NEWER, createdAt: "2026-11-25T09:00:00.000Z" };
+    const reads = [
+      () => json(200, { devices: [older, newer] }),
+      () => json(200, { devices: [newer] }),
+    ];
+    await openDevices({
+      devices: () => reads.shift()!(),
+      changeDeviceKind: (id) =>
+        id === ADAS_DEVICE ? json(404, { error: "No such Device" }) : noContent(),
+    });
+    await userEvent.selectOptions(kindOf(ADA), "Personal device");
+    await vi.waitFor(() => expect(deviceReads()).toHaveLength(2));
+    await settle();
+
+    // The gone row stays, with its line; the newer is her only Company device the Team lists: no "(2)".
+    const persons = within(devicesTable())
+      .getAllByRole("row")
+      .slice(1)
+      .map((row) => within(row).getAllByRole("cell")[0]?.textContent);
+    expect(persons).toEqual([ADA, ADA]);
+    expect(within(devicesTable()).getAllByRole("combobox")).toHaveLength(1);
+    expect(kindOf(ADA)).toBeInTheDocument();
+    expect(within(devicesTable()).getByRole("alert")).toHaveTextContent(
+      "This Device is no longer in your Team.",
+    );
   });
 
   it("a Member's page shows no Devices section and never asks for the Devices", async () => {
