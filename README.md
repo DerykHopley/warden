@@ -776,11 +776,13 @@ Once linked, login adds Guard Local's hooks to Claude Code's user settings, `~/.
 each SessionStart, PostToolUse, PostToolUseFailure, UserPromptSubmit and SessionEnd event, which sends it to Warden
 on the Device token. Only a session signed in to one of your Laptop profile's allowed orgs is sent: a signed-out
 session, or one in another org, sends nothing. The rest of the file (your permissions, another tool's hooks) is kept
-as it was, and logging in again replaces Guard Local's entries rather than adding more. A settings file that isn't
-a JSON object is left as it is: login still links the laptop, and prints a line naming the file; fix it, then run
-`guard-local login` again. With `USER` unset or empty, login doesn't add the hooks (Warden then doesn't know this
-laptop's user name, so the HTTP hook couldn't stand aside and each event would be stored twice), takes out any an earlier login added, and says why: set
-`USER` and log in again. Uninstalling takes the hooks out and keeps the rest of the file.
+as it was, and logging in again replaces Guard Local's entries rather than adding more. An empty settings file (or
+one holding only spaces and line breaks) counts as none, as it does for Claude Code: login writes the hooks into
+it. A settings file that isn't a JSON object is left as it is: login still links the laptop, and prints a line
+naming the file; fix it, then run `guard-local login` again. With `USER` unset or empty, login doesn't add the
+hooks (Warden then doesn't know this laptop's user name, so the HTTP hook couldn't stand aside and each event would
+be stored twice), takes out any an earlier login added, and says why: set `USER` and log in again. Uninstalling
+takes the hooks out and keeps the rest of the file.
 
 `guard-local status` shows the version, the Warden URL, whether the service is running, and whether this laptop is
 linked. On a linked laptop it reads the Device token from the keyring and asks Warden which kind it holds for this

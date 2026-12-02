@@ -61,8 +61,8 @@ fn io_failure(what: &str, path: &Path, error: std::io::Error) -> Failure {
 
 /// Checks every precondition before it writes anything: not root, an `http(s)` origin, no other Warden on a linked
 /// laptop, a manager that answers.
-/// Then, holding the install lock (or refusing while another install or uninstall holds it), it writes the config
-/// and the unit and (re)starts the service; run again, it replaces both. When the service doesn't start, it puts
+/// Then, holding the install lock (or refusing while another install, uninstall or login holds it), it writes the
+/// config and the unit and (re)starts the service; run again, it replaces both. When the service doesn't start, it puts
 /// back what this run changed, so a failed install leaves no half install.
 pub fn install(
     paths: &Paths,
@@ -201,7 +201,7 @@ impl Before {
     }
 }
 
-/// Holding the install lock (or refusing while another install or uninstall holds it), stops and disables the
+/// Holding the install lock (or refusing while another install, uninstall or login holds it), stops and disables the
 /// service, deletes the Device token from the keyring, then removes the unit, the config and the state. The binary
 /// stays. When the manager doesn't answer, it still removes the files, and says the service may still be running;
 /// when the keyring doesn't answer, it says the token may still be there, and how to delete it. A lock it can't take
@@ -1450,6 +1450,40 @@ mod tests {
     }
 
     #[test]
+    fn an_install_or_uninstall_started_during_a_login_is_refused_naming_a_login() {
+        // A login holds the lock while it changes Claude Code's settings (#915); the refusal mustn't call it an
+        // install or uninstall (#921).
+        assert!(ANOTHER_RUN.contains("login"), "{ANOTHER_RUN}");
+        assert!(
+            !ANOTHER_RUN.contains("install or uninstall is running"),
+            "{ANOTHER_RUN}"
+        );
+        let sandbox = sandbox();
+        let manager = FakeManager::new();
+        install_with(&sandbox, &manager, "https://warden.test", false)
+            .0
+            .unwrap();
+        let login = InstallLock::take(&sandbox.paths).unwrap();
+
+        let installed = install_with(&sandbox, &manager, "https://other.test", false).0;
+        let uninstalled = uninstall(
+            &sandbox.paths,
+            &manager,
+            &FakeKeyring::new(),
+            &mut Vec::new(),
+        );
+
+        for refused in [installed.unwrap_err(), uninstalled.unwrap_err()] {
+            assert!(refused.message.contains(ANOTHER_RUN), "{refused}");
+            assert_ne!(refused.code, 0);
+        }
+        drop(login);
+        let (running, status) = status_of(&sandbox, &manager);
+        assert!(running);
+        assert!(status.contains("warden: https://warden.test\n"), "{status}");
+    }
+
+    #[test]
     fn an_install_after_an_uninstall_after_an_install_succeeds() {
         let sandbox = sandbox();
         let manager = FakeManager::new();
@@ -1629,5 +1663,27 @@ mod tests {
             );
             assert!(line.contains("settings.json"), "{installed}: {out}");
         }
+    }
+
+    #[test]
+    fn uninstall_with_an_empty_settings_file_finds_nothing_to_take_out_and_says_nothing_of_it() {
+        // #921: an empty file is no settings, not one "left as it is" because it isn't JSON.
+        let sandbox = sandbox();
+        let manager = FakeManager::new();
+        install_with(&sandbox, &manager, "https://warden.test", false)
+            .0
+            .unwrap();
+        std::fs::create_dir_all(sandbox.paths.claude_dir()).unwrap();
+        std::fs::write(sandbox.paths.claude_settings(), "").unwrap();
+
+        let out = uninstall_out(&sandbox, &manager);
+
+        assert_eq!(
+            std::fs::read(sandbox.paths.claude_settings()).unwrap(),
+            Vec::<u8>::new()
+        );
+        assert!(!out.contains("Left Claude Code's settings"), "{out}");
+        assert!(!out.contains("isn't JSON"), "{out}");
+        assert!(out.contains("Removed Guard Local's user service"), "{out}");
     }
 }
