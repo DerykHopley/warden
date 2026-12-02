@@ -657,7 +657,8 @@ export function createMembers({
    * Drops each person Clerk's list (`check`) doesn't hold, with a left row by their own hand, and answers the rows that
    * stay, the one kept marked `left`. Run under the Team's lock, which first visits and Role changes take too. A row
    * stored after the list was read (someone joining meanwhile, or rejoining after a drop) isn't judged by it. When no
-   * Admin is left, the departed Admin who joined first is kept, so the Team keeps one (threat A8).
+   * Admin is left, the departed Admin who joined first is kept, so the Team keeps one (threat A8). Every dropped row is
+   * locked, by `user_id`, before the first delete (#851).
    */
   async function dropLeavers(
     tx: Transaction<Database>,
@@ -670,9 +671,25 @@ export function createMembers({
     );
     const adminStays = rows.some((row) => row.role === "admin" && !leaving.has(row));
     const kept = adminStays ? undefined : [...leaving].find((row) => row.role === "admin");
+    const dropped = [...leaving].filter((row) => row !== kept);
 
-    for (const row of leaving) {
-      if (row === kept) continue;
+    // Every leaver's row first, in one order, before any delete: a delete's cascade takes that leaver's link, Devices
+    // and requests, so deleting one before the next is locked would hold those while waiting for the next one's row,
+    // which a poll or a typed link holds while it waits on them (#851). Each takes their own row first, as this does.
+    if (dropped.length > 0) {
+      await tx
+        .selectFrom("team_members")
+        .select("user_id")
+        .where(
+          "user_id",
+          "in",
+          dropped.map((row) => row.user_id),
+        )
+        .orderBy("user_id")
+        .forUpdate()
+        .execute();
+    }
+    for (const row of dropped) {
       await tx.deleteFrom("team_members").where("user_id", "=", row.user_id).execute();
       await tx
         .insertInto("role_history")

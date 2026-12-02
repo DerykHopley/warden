@@ -18,7 +18,7 @@ import {
 } from "@warden/contracts";
 import type { Hono } from "hono";
 import { sql } from "kysely";
-import { expect } from "vitest";
+import { expect, inject } from "vitest";
 import {
   createApp,
   type AgentSessionReads,
@@ -66,6 +66,7 @@ import {
 } from "../src/scans.ts";
 import { judge } from "../src/wiring.ts";
 import type { WithTeam } from "../src/with-team.ts";
+import { poolAs } from "./databases.ts";
 import { fakeOpenRouter, verdict } from "./fake-openrouter.ts";
 import { laptopProfileInput } from "./laptop-profile-fixtures.ts";
 
@@ -162,6 +163,55 @@ export async function queuedBehindLock(probe: pg.Pool, key: string, what: string
  */
 export const queuedBehindFindingsLock = (probe: pg.Pool, team: string) =>
   queuedBehindLock(probe, team, "the Team's Findings lock");
+
+/**
+ * A transaction of its own in Team `t` that has run `statement`, held open until `end` (which a second call makes a
+ * no-op): a gate a race test queues sessions behind. `queued(n)` resolves once `n` sessions wait behind it, directly or
+ * behind one that does, or once `until` (an act that may never have to wait) has settled. It reads `pg_stat_activity`
+ * through another connection, with no open transaction: an open transaction's view of it is fixed at its first read,
+ * so it would never show a session opened after it (#848, #851).
+ */
+export async function heldOpen(t: string, statement: string, values: unknown[]) {
+  const own = poolAs("warden_app", inject("testDatabase"));
+  const client = await own.connect();
+  await client.query("begin");
+  await client.query("select set_config('warden.team_id', $1, true)", [t]);
+  await client.query(statement, values);
+  const { rows } = await client.query<{ pid: number }>("select pg_backend_pid() as pid");
+  const pid = rows[0]!.pid;
+  let ended = false;
+  return {
+    queued: async (n: number, until?: Promise<unknown>) => {
+      let settled = false;
+      void until?.then(
+        () => (settled = true),
+        () => (settled = true),
+      );
+      for (let tries = 0; tries < 500; tries++) {
+        if (settled) return;
+        const waiting = await own.query<{ n: number }>(
+          `with waits as (select pid, pg_blocking_pids(pid) as behind from pg_stat_activity)
+           select count(*)::int as n from waits
+            where $1 = any(behind) or behind && array(select pid from waits where $1 = any(behind))`,
+          [pid],
+        );
+        if (waiting.rows[0]!.n >= n) return;
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      throw new Error(`Gave up after 5 s waiting for ${n} sessions queued behind the gate`);
+    },
+    end: async (how: "commit" | "rollback") => {
+      if (ended) return;
+      ended = true;
+      try {
+        await client.query(how);
+      } finally {
+        client.release();
+        await own.end();
+      }
+    },
+  };
+}
 
 export const FRONTEND_API_HOST = "warden-test.clerk.accounts.dev";
 

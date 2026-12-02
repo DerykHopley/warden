@@ -9,6 +9,7 @@ import {
   DeviceBody,
   DeviceCodeStarted,
   DeviceTokenIssued,
+  MembersBody,
 } from "@warden/contracts";
 import type { Hono } from "hono";
 import type pg from "pg";
@@ -30,7 +31,7 @@ import {
   leave,
   pseudonymIn,
 } from "./device-fixtures.ts";
-import { ADMIN, call, makeLaptopProfile, newTeam, testKey } from "./helpers.ts";
+import { ADMIN, call, heldOpen, leftRow, makeLaptopProfile, newTeam, testKey } from "./helpers.ts";
 
 /** The user code's alphabet: no 0, O, 1, I or L. */
 const USER_CODE = /^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{4}-[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{4}$/;
@@ -1017,7 +1018,104 @@ describe("a person leaving the Team (story 18)", () => {
       await leaver.end();
     }
   });
+
+  it("lets a poll holding the leaver's row finish, then drops them, never an error: the poll answers 201, the leave step 200, and nothing of theirs stays (#851)", async () => {
+    const { app, clock, inClerk } = devicesApp(suite);
+    const t = await team();
+    const codes = await startedAs(app, t, LAPTOP_USER);
+    expect((await approve(app, ALICE, t, codes.user_code)).status).toBe(204);
+    clock.at += 5_000;
+
+    // The request held by another session, so Alice's poll waits on it holding her member row; the leave step's
+    // delete of her row then queues behind the poll.
+    const gate = await heldOpen(t, "select 1 from device_code_requests for update", []);
+    let answers: [Awaited<ReturnType<typeof poll>>, Awaited<ReturnType<typeof leaving>>];
+    try {
+      const polled = poll(app, codes.device_code);
+      await gate.queued(1);
+      const listed = leaving(app, inClerk, t, [ALICE]);
+      await gate.queued(2);
+      await gate.end("rollback");
+      answers = await Promise.all([polled, listed]);
+    } finally {
+      await gate.end("rollback");
+    }
+
+    const [polled, listed] = answers;
+    expect(polled.status).toBe(201);
+    expect(listed.status).toBe(200);
+    expect(await deviceRows(t)).toEqual([]);
+    expect(await linkRows(t)).toEqual([]);
+    expect(await claimRows(t)).toEqual([]);
+    const refused = await whoAmI(app, DeviceTokenIssued.parse(polled.body).device_token);
+    expect(refused.status).toBe(401);
+  });
+
+  it("drops two leavers while the second's poll links them to the first's pseudonym, never a deadlock (#851)", async () => {
+    const { app, clock, inClerk } = devicesApp(suite);
+    const t = await team();
+    await typeLink(app, ALICE, t, LAPTOP_USER);
+    const codes = await startedAs(app, t, LAPTOP_USER);
+    expect((await approve(app, BOB, t, codes.user_code)).status).toBe(204);
+    clock.at += 5_000;
+
+    // Bob's member row held `for share` by another session: the leave step deletes Alice (she sorts first), her link
+    // with her, then queues on Bob's row; Bob's poll takes his row alongside the gate, then reaches Alice's link.
+    const gate = await heldOpen(t, "select 1 from team_members where user_id = $1 for share", [
+      BOB,
+    ]);
+    let answers: [Awaited<ReturnType<typeof poll>>, Awaited<ReturnType<typeof leaving>>];
+    try {
+      const listed = leaving(app, inClerk, t, [ALICE, BOB]);
+      await gate.queued(1);
+      const polled = poll(app, codes.device_code);
+      await gate.queued(2, polled);
+      await gate.end("rollback");
+      answers = await Promise.all([polled, listed]);
+    } finally {
+      await gate.end("rollback");
+    }
+
+    const [polled, listed] = answers;
+    if (polled.status === 201) {
+      expect(["pending", "verified"]).toContain(DeviceTokenIssued.parse(polled.body).link);
+    } else {
+      expect({ status: polled.status, code: codeOf(polled) }).toEqual({
+        status: 404,
+        code: "no_such_code",
+      });
+    }
+    expect(listed.status).toBe(200);
+    const listedIds = MembersBody.parse(listed.body).members.map((member) => member.userId);
+    expect(listedIds).not.toContain(ALICE);
+    expect(listedIds).not.toContain(BOB);
+    expect(
+      await withTeam(t, (tx) =>
+        tx.selectFrom("team_members").select("user_id").orderBy("user_id").execute(),
+      ),
+    ).toEqual([{ user_id: ADMIN }, { user_id: CAROL }]);
+    expect(await deviceRows(t)).toEqual([]);
+    expect(await linkRows(t)).toEqual([]);
+    expect(await claimRows(t)).toEqual([]);
+    expect(await requestRows(t)).toEqual([]);
+    expect(
+      await withTeam(t, (tx) =>
+        tx
+          .selectFrom("role_history")
+          .select(["user_id", "role_before", "role_after", "change", "actor_id"])
+          .where("change", "=", "left")
+          .orderBy("user_id")
+          .execute(),
+      ),
+    ).toEqual([leftRow(ALICE, "member"), leftRow(BOB, "member")]);
+  });
 });
+
+/** Lets the leave step run for `who` without waiting for it: Clerk no longer lists them, and the Admin lists the Team. */
+function leaving(app: App, inClerk: Set<string>, t: string, who: string[]) {
+  for (const userId of who) inClerk.delete(userId);
+  return call(app, suite.key, "GET", "/api/team/members", { as: ADMIN, teamId: t });
+}
 
 /** Resolves once `check` holds, checking every 10 ms for up to 5 s. */
 async function waitUntil(check: () => Promise<boolean>): Promise<void> {

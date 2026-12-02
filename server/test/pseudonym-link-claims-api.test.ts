@@ -4,7 +4,7 @@
 // (`linkVerified`, #804). Clerk is a fake membership list; the database is the suite's real one, each case with Teams
 // of its own.
 import { randomBytes, randomUUID } from "node:crypto";
-import { PseudonymLinkStatusBody } from "@warden/contracts";
+import { MembersBody, PseudonymLinkBody, PseudonymLinkStatusBody } from "@warden/contracts";
 import type { Hono } from "hono";
 import type { CryptoKey } from "jose";
 import { sql } from "kysely";
@@ -21,7 +21,16 @@ import {
 import { pseudonym, pseudonymOfUserName } from "../src/modules/guard/pseudonym.ts";
 import { createWithTeam, type WithTeam } from "../src/with-team.ts";
 import { poolAs } from "./databases.ts";
-import { ADMIN, call, newTeam, noClerk, queuedBehindLock, testApp, testKey } from "./helpers.ts";
+import {
+  ADMIN,
+  call,
+  heldOpen,
+  newTeam,
+  noClerk,
+  queuedBehindLock,
+  testApp,
+  testKey,
+} from "./helpers.ts";
 
 const PSEUDONYM_KEY = randomBytes(32);
 const LEAD = "user_lead";
@@ -494,53 +503,50 @@ const CLAIMANT_ROW = "select user_id from team_members where user_id = $1 for up
 const membersOf = () =>
   createMembers({ withTeam, clerkOrganizations: inClerk(), logger: createLogger(() => {}) });
 
-/**
- * A transaction of its own in Team `t` that has run `statement`, held open until `end` (which a second call makes a
- * no-op). `queued(n)` resolves once `n` sessions wait behind it, directly or behind one that does. It reads through
- * `probe`, not the open transaction, whose view of `pg_stat_activity` is fixed at its first read and so would never show
- * a session opened after it.
- */
-async function heldOpen(t: string, statement: string, values: unknown[]) {
-  const own = poolAs("warden_app", inject("testDatabase"));
-  const client = await own.connect();
-  await client.query("begin");
-  await client.query("select set_config('warden.team_id', $1, true)", [t]);
-  await client.query(statement, values);
-  const { rows } = await client.query<{ pid: number }>("select pg_backend_pid() as pid");
-  const pid = rows[0]!.pid;
-  let ended = false;
-  return {
-    queued: (n: number) =>
-      waitUntil(async () => {
-        const waiting = await probe.query<{ n: number }>(
-          `with waits as (select pid, pg_blocking_pids(pid) as behind from pg_stat_activity)
-           select count(*)::int as n from waits
-            where $1 = any(behind) or behind && array(select pid from waits where $1 = any(behind))`,
-          [pid],
-        );
-        return waiting.rows[0]!.n >= n;
-      }),
-    end: async (how: "commit" | "rollback") => {
-      if (ended) return;
-      ended = true;
-      try {
-        await client.query(how);
-      } finally {
-        client.release();
-        await own.end();
-      }
-    },
-  };
-}
+describe("the leave step and a typed link at once (#851)", () => {
+  it("drops two leavers while the second types the first's name on Me, never a deadlock: the typed link answers 201 or 409 pseudonym_taken, the members list 200", async () => {
+    // Clerk no longer lists Alice or Carol, so the Admin's members list drops them both: Alice first, as she sorts
+    // first, and her link with her.
+    const { app } = claimsApp(inClerk(IN_CLERK.filter((id) => id !== ALICE && id !== CAROL)));
+    const t = await team();
+    const held = laptop("alice");
+    await typeLink(app, ALICE, t, held);
 
-/** Resolves once `check` holds, checking every 10 ms for up to 5 s. */
-async function waitUntil(check: () => Promise<boolean>): Promise<void> {
-  for (let tries = 0; tries < 500; tries++) {
-    if (await check()) return;
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-  throw new Error("Gave up waiting after 5 s");
-}
+    // Carol's row held `for share` by another session: the leave step deletes Alice, then queues on Carol's row; Carol's
+    // typed link takes her row alongside the gate, then reaches Alice's link.
+    const gate = await heldOpen(t, "select 1 from team_members where user_id = $1 for share", [
+      CAROL,
+    ]);
+    let answers: [Awaited<ReturnType<typeof call>>, Awaited<ReturnType<typeof call>>];
+    try {
+      const listed = call(app, key, "GET", "/api/team/members", { as: ADMIN, teamId: t });
+      await gate.queued(1);
+      const typed = call(app, key, "PUT", "/api/me/pseudonym", {
+        as: CAROL,
+        teamId: t,
+        body: { userName: held },
+      });
+      await gate.queued(2, typed);
+      await gate.end("rollback");
+      answers = await Promise.all([typed, listed]);
+    } finally {
+      await gate.end("rollback");
+    }
+
+    const [typed, listed] = answers;
+    if (typed.status === 201) {
+      expect(PseudonymLinkBody.parse(typed.body).pseudonym).toBe(pseudonym(PSEUDONYM_KEY, t, held));
+    } else {
+      expect(typed).toMatchObject({ status: 409, body: { code: "pseudonym_taken" } });
+    }
+    expect(listed.status).toBe(200);
+    const userIds = MembersBody.parse(listed.body).members.map((member) => member.userId);
+    expect(userIds).not.toContain(ALICE);
+    expect(userIds).not.toContain(CAROL);
+    expect(await linkRows(t)).toEqual([]);
+    expect(await claimRows(t)).toEqual([]);
+  });
+});
 
 describe("Team B and Team A's claims", () => {
   it("Team B's Admin can't confirm a Team A person's claim: 404, Team A unchanged", async () => {
