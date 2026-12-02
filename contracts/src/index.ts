@@ -119,8 +119,9 @@ export type InvitationsBody = z.infer<typeof InvitationsBody>;
  * What a members route's 409 is about, so the dashboard tells its causes apart without matching words: the Team's
  * Admin hasn't opened Warden yet, the change would leave no Admin, the address is already invited, the address is
  * already in the Team's Clerk Organization (#634), the person already linked another laptop user name, the
- * pseudonym is linked to someone else in the Team, or a Clerk Admin not on the Team creators list asked to open a
- * Team that has no row yet (#723).
+ * pseudonym is linked to someone else in the Team, a Clerk Admin not on the Team creators list asked to open a
+ * Team that has no row yet (#723), or a person with a Laptop profile typed a link, which only their login makes
+ * (Guard Local spec #562, story 7; #848).
  */
 export const ConflictCode = z.enum([
   "team_not_opened",
@@ -130,6 +131,7 @@ export const ConflictCode = z.enum([
   "already_member",
   "already_linked",
   "pseudonym_taken",
+  "has_laptop_profile",
 ]);
 export type ConflictCode = z.infer<typeof ConflictCode>;
 
@@ -165,25 +167,50 @@ export type PseudonymRefusalCode = z.infer<typeof PseudonymRefusalCode>;
 export const PseudonymRefusalBody = z.object({ error: z.string(), code: PseudonymRefusalCode });
 export type PseudonymRefusalBody = z.infer<typeof PseudonymRefusalBody>;
 
-/** A person's link to their pseudonym in their Team (docs/data.md, "The pseudonym"), and when it was made. */
+/**
+ * A person's link to their pseudonym in their Team (docs/data.md, "The pseudonym"), when it was made, and whether it's
+ * verified (made at `guard-local login`, or an Admin's confirm of a login's claim) or typed on Me (Guard Local spec
+ * #562, story 7).
+ */
 export const PseudonymLinkBody = z.object({
   pseudonym: z.string().regex(/^[0-9a-f]{64}$/),
   linkedAt: z.iso.datetime(),
+  verified: z.boolean(),
 });
 export type PseudonymLinkBody = z.infer<typeof PseudonymLinkBody>;
 
 /**
- * One person in the Team who has a link, and when they made it, as `GET /api/team/pseudonym-links` lists them. Never
- * the pseudonym: People names people, and a pseudonym beside a name would undo it for whoever reads People.
+ * One person in the Team who has a link, when they made it, and whether it's verified, as `GET
+ * /api/team/pseudonym-links` lists them. Never the pseudonym: People names people, and a pseudonym beside a name would
+ * undo it for whoever reads People.
  */
 export const LinkedPerson = z.strictObject({
   userId: z.string().min(1),
   linkedAt: z.iso.datetime(),
+  verified: z.boolean(),
 });
 export type LinkedPerson = z.infer<typeof LinkedPerson>;
 
-/** `GET /api/team/pseudonym-links` (People spec #561, story 9): who in the signed-in Admin's Team has a link. */
-export const PseudonymLinksBody = z.strictObject({ links: z.array(LinkedPerson) });
+/**
+ * A person's pending claim (Guard Local spec #562, story 7; #848): their login claimed a pseudonym another person in the
+ * Team held, so it waits for an Admin's confirm. When it was claimed, and who holds the name now (`heldBy`), or null
+ * when nobody does any more. Never the pseudonym, for `LinkedPerson`'s reason.
+ */
+export const PendingClaim = z.strictObject({
+  userId: z.string().min(1),
+  claimedAt: z.iso.datetime(),
+  heldBy: z.string().min(1).nullable(),
+});
+export type PendingClaim = z.infer<typeof PendingClaim>;
+
+/**
+ * `GET /api/team/pseudonym-links` (People spec #561, story 9): who in the signed-in Admin's Team has a link, and the
+ * pending claims waiting for an Admin's confirm (#848), earliest first.
+ */
+export const PseudonymLinksBody = z.strictObject({
+  links: z.array(LinkedPerson),
+  claims: z.array(PendingClaim),
+});
 export type PseudonymLinksBody = z.infer<typeof PseudonymLinksBody>;
 
 /** `GET /api/me/pseudonym`: the signed-in person's own link in their Team, or null with none. */

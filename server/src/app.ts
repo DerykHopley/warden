@@ -56,6 +56,7 @@ import type { Logger } from "./log.ts";
 import {
   INVITATIONS_PER_HOUR,
   type LinkCleared,
+  type ClaimConfirmed,
   type Members,
   type PseudonymLinkRow,
   type RoleChanged,
@@ -202,7 +203,11 @@ function userNameRefusal(userName: string): PseudonymRefusalBody | undefined {
 }
 
 function linkBody(link: PseudonymLinkRow): PseudonymLinkBody {
-  return { pseudonym: link.pseudonym, linkedAt: link.linkedAt.toISOString() };
+  return {
+    pseudonym: link.pseudonym,
+    linkedAt: link.linkedAt.toISOString(),
+    verified: link.verified,
+  };
 }
 
 function memberBody(member: TeamMemberRow): TeamMember {
@@ -435,6 +440,15 @@ export function createApp(deps: AppDeps, mount?: MountRoutes): Hono<AppEnv> {
           } satisfies ConflictBody,
           409,
         );
+      case "has_laptop_profile":
+        return c.json(
+          {
+            error:
+              "You have a Laptop profile, so your laptop links when you log in with Guard Local.",
+            code: "has_laptop_profile",
+          } satisfies ConflictBody,
+          409,
+        );
       case "not_in_team":
         return c.json(NO_TEAM, 403);
     }
@@ -634,8 +648,47 @@ export function createApp(deps: AppDeps, mount?: MountRoutes): Hono<AppEnv> {
       links: listed.links.map((link) => ({
         userId: link.userId,
         linkedAt: link.linkedAt.toISOString(),
+        verified: link.verified,
+      })),
+      claims: listed.claims.map((claim) => ({
+        userId: claim.userId,
+        claimedAt: claim.claimedAt.toISOString(),
+        heldBy: claim.heldBy,
       })),
     } satisfies PseudonymLinksBody);
+  });
+
+  // An Admin confirms a person's pending claim (Guard Local spec #562, story 7; #848): the only way a name another
+  // person holds moves. The claimant gets a verified link to it, the holder's link goes, and the confirm is logged.
+  app.post("/api/team/members/:userId/pseudonym-claim", requireRole("admin"), async (c) => {
+    const team = c.get("team");
+    const userId = c.req.param("userId");
+    // An id that can be no stored one has no claim, before Postgres or Clerk sees it.
+    const result: ClaimConfirmed =
+      pathId(userId) === undefined
+        ? { kind: "no_claim" }
+        : await deps.members.confirmPseudonymClaim({
+            team,
+            userId,
+            actorId: c.get("session").userId,
+          });
+    switch (result.kind) {
+      case "confirmed":
+        return c.body(null, 204);
+      case "no_claim":
+        return c.json({ error: "No pending claim to confirm" }, 404);
+      case "not_admin":
+        return c.json({ error: ROLE_TOO_LOW }, 403);
+      case "not_in_team":
+        return c.json(NO_TEAM, 403);
+      case "clerk_refused":
+        logger.error("Clerk's membership list couldn't be read; no claim confirmed", {
+          team,
+          userId,
+          error: result.error,
+        });
+        return c.json({ error: "Clerk couldn't be reached, so the claim wasn't confirmed" }, 502);
+    }
   });
 
   // An Admin clears a person's link to their pseudonym (story 9), so a wrong link stops showing one developer's

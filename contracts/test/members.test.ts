@@ -4,9 +4,11 @@ import {
   FirstDayBody,
   FirstDayChangeBody,
   InvitationsBody,
+  LinkedPerson,
   MeBody,
   MembersBody,
   NoTeamBody,
+  PendingClaim,
   PendingInvitation,
   PseudonymClaimBody,
   PseudonymLinkBody,
@@ -95,12 +97,13 @@ describe("ConflictBody", () => {
     "already_member",
     "already_linked",
     "pseudonym_taken",
+    "has_laptop_profile",
   ])("accepts the code %s", (code) => {
     const body = { error: "words", code };
     expect(ConflictBody.parse(body)).toEqual(body);
   });
 
-  it("refuses a code outside the six", () => {
+  it("refuses a code outside the list", () => {
     expectRefused(ConflictBody, { error: "words", code: "conflict" }, "code");
   });
 });
@@ -118,13 +121,25 @@ describe("PseudonymClaimBody", () => {
   });
 });
 
-const link = { pseudonym: "a".repeat(64), linkedAt: "2026-11-30T10:00:00.000Z" };
+const link = { pseudonym: "a".repeat(64), linkedAt: "2026-11-30T10:00:00.000Z", verified: false };
 
 describe("PseudonymLinkBody and PseudonymLinkStatusBody", () => {
   it("accepts a link, and a status with a link or none", () => {
     expect(PseudonymLinkBody.parse(link)).toEqual(link);
     expect(PseudonymLinkStatusBody.parse({ link })).toEqual({ link });
     expect(PseudonymLinkStatusBody.parse({ link: null })).toEqual({ link: null });
+  });
+
+  it("accepts a verified link (made at login, Guard Local spec #562, story 7)", () => {
+    const verified = { ...link, verified: true };
+    expect(PseudonymLinkBody.parse(verified)).toEqual(verified);
+  });
+
+  it.each([
+    ["no verified", undefined],
+    ["a verified that isn't a boolean", "yes"],
+  ])("refuses a link with %s", (_name, verified) => {
+    expectRefused(PseudonymLinkBody, { ...link, verified }, "verified");
   });
 
   it.each([
@@ -140,14 +155,54 @@ describe("PseudonymLinkBody and PseudonymLinkStatusBody", () => {
   });
 });
 
-describe("PseudonymLinksBody (People spec #561, story 9)", () => {
+describe("PseudonymLinksBody (People spec #561, story 9; Guard Local spec #562, story 7)", () => {
+  const linked = { userId: "user_a", linkedAt: "2026-11-30T10:00:00.000Z", verified: true };
+  const claim = { userId: "user_b", claimedAt: "2026-12-01T10:00:00.000Z", heldBy: "user_a" };
+
+  it("accepts links marked verified or not, and the pending claims, held by someone or nobody", () => {
+    const body = {
+      links: [linked, { ...linked, userId: "user_c", verified: false }],
+      claims: [claim, { ...claim, userId: "user_d", heldBy: null }],
+    };
+    expect(PseudonymLinksBody.parse(body)).toEqual(body);
+  });
+
   it("refuses an entry that carries the pseudonym", () => {
-    const linked = { userId: "user_a", linkedAt: "2026-11-30T10:00:00.000Z" };
     expectRefused(
       PseudonymLinksBody,
-      { links: [{ ...linked, pseudonym: "a".repeat(64) }] },
+      { links: [{ ...linked, pseudonym: "a".repeat(64) }], claims: [] },
       "pseudonym",
     );
+  });
+
+  it("refuses a pending claim that carries the pseudonym", () => {
+    expectRefused(
+      PseudonymLinksBody,
+      { links: [], claims: [{ ...claim, pseudonym: "a".repeat(64) }] },
+      "pseudonym",
+    );
+    expectRefused(PendingClaim, { ...claim, pseudonym: "a".repeat(64) }, "pseudonym");
+  });
+
+  it.each([
+    ["no verified", { ...linked, verified: undefined }, "verified"],
+    ["a verified that isn't a boolean", { ...linked, verified: "yes" }, "verified"],
+  ])("refuses a link with %s", (_name, entry, field) => {
+    expectRefused(LinkedPerson, entry, field);
+  });
+
+  it.each([
+    ["no claimedAt", { ...claim, claimedAt: undefined }, "claimedAt"],
+    ["a claimedAt that isn't a timestamp", { ...claim, claimedAt: "yesterday" }, "claimedAt"],
+    ["no heldBy (null names nobody)", { ...claim, heldBy: undefined }, "heldBy"],
+    ["an empty heldBy", { ...claim, heldBy: "" }, "heldBy"],
+    ["an empty userId", { ...claim, userId: "" }, "userId"],
+  ])("refuses a pending claim with %s", (_name, entry, field) => {
+    expectRefused(PendingClaim, entry, field);
+  });
+
+  it("refuses a body with no claims", () => {
+    expectRefused(PseudonymLinksBody, { links: [linked] }, "claims");
   });
 });
 

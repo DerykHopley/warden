@@ -171,7 +171,7 @@ const LINKS_QUIET: ReadonlySet<string> = new Set<PseudonymLinksResult["kind"]>([
 ]);
 
 /** A Lead's or a Member's page never asks for the links: it holds none. */
-const NO_LINKS: PseudonymLinksResult = { kind: "links", links: [] };
+const NO_LINKS: PseudonymLinksResult = { kind: "links", links: [], claims: [] };
 
 /**
  * One person's link clear in flight, or the line its last clear left. A 404's line (`noLink`) shows while the links

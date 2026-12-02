@@ -86,7 +86,7 @@ function renderPeople(role: Role, routes: Routes = {}, roleOnRefresh?: Role) {
     members: () => json(200, members({ user_1: role })),
     me: meIn("org_a", role),
     invitations: () => json(200, { invitations: [] }),
-    pseudonymLinks: () => json(200, { links: [] }),
+    pseudonymLinks: () => json(200, { links: [], claims: [] }),
     laptopProfiles: () => json(200, { profiles: [], assignments: [], standingAcceptances: [] }),
     ...routes,
   });
@@ -1394,7 +1394,8 @@ describe("Laptop links (story 9)", () => {
   const MARKER = `Laptop linked on ${dayWords(linkedAt)}`;
   /** The marker's start: its day is a `<time>` inside it, so a whole-text match finds no element. */
   const MARKED = /^Laptop linked on/;
-  const graceLinked = () => json(200, { links: [{ userId: "user_2", linkedAt }] });
+  const graceLinked = () =>
+    json(200, { links: [{ userId: "user_2", linkedAt, verified: false }], claims: [] });
   const clearOf = (name: string) => screen.getByRole("button", { name: `Clear link for ${name}` });
   const linkReads = () => callsTo("/api/team/pseudonym-links");
   const clears = () => callsTo("/api/team/members/user_2/pseudonym");
@@ -1459,7 +1460,8 @@ describe("Laptop links (story 9)", () => {
 
   it("on a 404, says in the row the person has no link any more, the marker goes, and the links are read again", async () => {
     await openLinks({
-      pseudonymLinks: () => (linkReads().length > 1 ? json(200, { links: [] }) : graceLinked()),
+      pseudonymLinks: () =>
+        linkReads().length > 1 ? json(200, { links: [], claims: [] }) : graceLinked(),
       clearPseudonymLink: () => json(404, { error: "No link to clear" }),
     });
     await userEvent.click(clearOf(GRACE));
@@ -1493,12 +1495,11 @@ describe("Laptop links (story 9)", () => {
 
   it("a link cleared here stays gone when a links read asked before the clear answers after it; a person that read lists again loses their no-link line", async () => {
     const reread = deferred<Response>();
-    const user3 = { userId: "user_3", linkedAt };
+    const user2 = { userId: "user_2", linkedAt, verified: false };
+    const user3 = { userId: "user_3", linkedAt, verified: false };
     await openLinks({
       pseudonymLinks: () =>
-        linkReads().length > 1
-          ? reread.promise
-          : json(200, { links: [{ userId: "user_2", linkedAt }, user3] }),
+        linkReads().length > 1 ? reread.promise : json(200, { links: [user2, user3], claims: [] }),
       clearPseudonymLink: (userId) =>
         userId === "user_3" ? json(404, { error: "No link to clear" }) : noContent(),
     });
@@ -1512,7 +1513,7 @@ describe("Laptop links (story 9)", () => {
     await vi.waitFor(() => expect(row(GRACE).queryByText(MARKED)).not.toBeInTheDocument());
 
     // Clerk answered the read before Grace's clear, so it still lists her; and user_3 has linked again since.
-    reread.resolve(json(200, { links: [{ userId: "user_2", linkedAt }, user3] }));
+    reread.resolve(json(200, { links: [user2, user3], claims: [] }));
     expect(await row("user_3").findByText(MARKED)).toBeInTheDocument();
     expect(row("user_3").queryByRole("alert")).not.toBeInTheDocument();
     expect(row(GRACE).queryByText(MARKED)).not.toBeInTheDocument();
@@ -2136,7 +2137,8 @@ describe("People's writes confirm the Team first (#603)", () => {
       changeRole: () => json(200, { userId: "user_2", role: "lead", joinedAt }),
       invite: (body) => json(201, { id: "orginv_lin", ...(body as object) }),
       revokeInvitation: () => noContent(),
-      pseudonymLinks: () => json(200, { links: [{ userId: "user_2", linkedAt }] }),
+      pseudonymLinks: () =>
+        json(200, { links: [{ userId: "user_2", linkedAt, verified: false }], claims: [] }),
       clearPseudonymLink: () => noContent(),
     });
     await screen.findByRole("table", { name: "The Team's people" });
@@ -2221,7 +2223,7 @@ describe("People in the app", () => {
       me: meIn("org_a", role),
       members: () => json(200, members({ user_1: role })),
       invitations: () => json(200, { invitations: [] }),
-      pseudonymLinks: () => json(200, { links: [] }),
+      pseudonymLinks: () => json(200, { links: [], claims: [] }),
       laptopProfiles: () => json(200, { profiles: [], assignments: [], standingAcceptances: [] }),
       ...routes,
     });

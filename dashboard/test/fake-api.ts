@@ -68,7 +68,10 @@ export type Routes = {
   invitations?: () => Answer;
   /** DELETE /api/team/invitations/:invitationId, with the invitation id. */
   revokeInvitation?: (invitationId: string) => Answer;
-  /** GET /api/team/pseudonym-links: who in the Team has linked a laptop, and when (Admin only). */
+  /**
+   * GET /api/team/pseudonym-links: who in the Team has linked a laptop, when and whether it's verified, and the pending
+   * claims (Admin only; `PseudonymLinksBody`, so a fake body carries `verified` and `claims`, #848).
+   */
   pseudonymLinks?: () => Answer;
   /** DELETE /api/team/members/:userId/pseudonym, with the user id. */
   clearPseudonymLink?: (userId: string) => Answer;

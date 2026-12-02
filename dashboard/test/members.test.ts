@@ -6,6 +6,7 @@ import {
   NO_SUCH_LAPTOP_PROFILE,
   type InvitationBody,
   type LinkedPerson,
+  type PendingClaim,
   type PendingInvitation,
 } from "@warden/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -280,7 +281,16 @@ const PENDING: PendingInvitation = {
   invitedAt: "2026-11-28T09:00:00.000Z",
 };
 
-const LINKED: LinkedPerson = { userId: "user_b", linkedAt: "2026-11-29T09:00:00.000Z" };
+const LINKED: LinkedPerson = {
+  userId: "user_b",
+  linkedAt: "2026-11-29T09:00:00.000Z",
+  verified: true,
+};
+const CLAIM: PendingClaim = {
+  userId: "user_c",
+  claimedAt: "2026-11-30T09:00:00.000Z",
+  heldBy: "user_b",
+};
 
 describe("fetchInvitations", () => {
   it("reads a 200 that parses as the Team's pending invitations, asked with the session token", async () => {
@@ -544,10 +554,10 @@ describe("People's reads confirm the active Team first (#599)", () => {
     ],
     [
       "fetchPseudonymLinksInTeam",
-      { pseudonymLinks: () => json(200, { links: [LINKED] }) },
+      { pseudonymLinks: () => json(200, { links: [LINKED], claims: [CLAIM] }) },
       "/api/team/pseudonym-links",
       fetchPseudonymLinksInTeam,
-      { kind: "links", links: [LINKED] },
+      { kind: "links", links: [LINKED], claims: [CLAIM] },
     ],
   ];
 
