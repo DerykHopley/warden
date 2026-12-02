@@ -101,9 +101,6 @@ const error = (
   code?: string,
 ) => c.json({ error: message, ...(code === undefined ? {} : { code }) }, status);
 
-/** What a route's developer step gives when the event is someone else's to store: answered 204, stored nothing. */
-const STAND_ASIDE = Symbol("stand aside");
-
 /** How one route receives an event, past its credential: everything else is the one store step's. */
 type Receiving = {
   /** The 429's Device API code, when the route is on the Device API. */
@@ -112,9 +109,16 @@ type Receiving = {
   unready?: boolean;
   /** True when UserPromptSubmit is stored only at the `content` tier, as the managed block sends it only then. */
   promptsAtContentOnly: boolean;
-  /** The pseudonym the event is stored under, null for none, or `STAND_ASIDE` to store nothing. */
-  developer: () => Promise<string | null | typeof STAND_ASIDE>;
+  /** The pseudonym the event is stored under, or null for none. */
+  developer: () => Promise<string | null>;
+  /** True when the event's developer is another route's to store: answered 204, stored nothing. */
+  standsAside?: () => Promise<boolean>;
 };
+
+/** Whether the route stores an event of `name` only at the `content` tier: UserPromptSubmit, where the route takes it
+ * only there. */
+const contentOnly = (name: string, { promptsAtContentOnly }: Receiving) =>
+  promptsAtContentOnly && name === "UserPromptSubmit";
 
 /**
  * What `POST /api/v1/device/events` takes beyond the store step (#913): the Device token check every Device API route
@@ -181,19 +185,31 @@ export function hookEventRoutes({
   /**
    * The one store step both routes take an event through, once their credential gave its Team: the Team's limit, the
    * body's size and shape, the stored events, the Privacy tier filter, redaction, the refused-event count, and the
-   * Judge start on SessionEnd. Answers 204 for an event stored or not stored, or the refusal.
+   * Judge start on SessionEnd. Answers 204 for an event stored or not stored, or the refusal. An event the route leaves
+   * out at the Team's tier, or one that stands aside for another route, gives its place under the limit back.
    */
   async function receive(
     c: Context<AppEnv>,
     team: string,
-    { heldCode, unready = false, promptsAtContentOnly, developer }: Receiving,
+    receiving: Receiving,
   ): Promise<Response> {
+    const { heldCode, unready = false, developer, standsAside } = receiving;
     const retryAfter = teamEvents.attempt(team);
     if (retryAfter !== undefined) {
-      // Counted on its session when, read within the size limit, it's an event that would have been stored.
+      // Counted on its session when, read within the size limit, it's an event that would have been stored. The tier is
+      // read only for an event the route takes at `content` only, and the stand-aside only where the route has one (the
+      // HTTP route, given a developer): that read keeps a Device person's lost event from being counted twice.
       const body = await boundedBody(c, HOOK_BODY_LIMIT_BYTES);
       const shape = EventShape.safeParse(body === TOO_LARGE ? undefined : jsonObject(body));
-      if (shape.success && STORED_EVENTS.has(shape.data.hook_event_name)) {
+      if (
+        shape.success &&
+        STORED_EVENTS.has(shape.data.hook_event_name) &&
+        !(
+          contentOnly(shape.data.hook_event_name, receiving) &&
+          (await hookSettings.privacyTier(team)) !== "content"
+        ) &&
+        !(standsAside !== undefined && (await standsAside()))
+      ) {
         refused.add(team, shape.data.session_id);
       }
       c.header("Retry-After", String(retryAfter));
@@ -212,11 +228,14 @@ export function hookEventRoutes({
     if (!STORED_EVENTS.has(name)) return c.body(null, 204);
 
     const { privacyTier } = await hookSettings.read(team);
-    if (promptsAtContentOnly && name === "UserPromptSubmit" && privacyTier !== "content") {
+    if (
+      (contentOnly(name, receiving) && privacyTier !== "content") ||
+      (standsAside !== undefined && (await standsAside()))
+    ) {
+      teamEvents.takeBack(team);
       return c.body(null, 204);
     }
     const storedUnder = await developer();
-    if (storedUnder === STAND_ASIDE) return c.body(null, 204);
     const fields = redactEvent(filterToTier(event, privacyTier));
     const refusedEvents = refused.take(team, sessionId);
     try {
@@ -254,18 +273,20 @@ export function hookEventRoutes({
     app.post(HOOK_EVENTS_PATH, async (c) => {
       const team = await teamOf(c);
       if (team instanceof Response) return team;
+      const name = developerOf(c.req.header("X-Warden-Developer"));
+      const developer =
+        name === undefined || pseudonymKey === undefined
+          ? null
+          : pseudonym(pseudonymKey, team, name);
       return receive(c, team, {
         unready: pseudonymKey === undefined,
         promptsAtContentOnly: false,
-        developer: async () => {
-          const name = developerOf(c.req.header("X-Warden-Developer"));
-          if (name === undefined || pseudonymKey === undefined) return null;
-          const developer = pseudonym(pseudonymKey, team, name);
-          // A person whose events come through their Device: the managed block, which they can't turn off, stores none.
-          return device !== undefined && (await device.devices.coversPseudonym(team, developer))
-            ? STAND_ASIDE
-            : developer;
-        },
+        developer: async () => developer,
+        // A person whose events come through their Device: the managed block, which they can't turn off, stores none.
+        standsAside: async () =>
+          developer !== null &&
+          device !== undefined &&
+          (await device.devices.coversPseudonym(team, developer)),
       });
     });
 

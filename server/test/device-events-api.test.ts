@@ -413,6 +413,97 @@ describe("one per-Team limit across the Device route and the HTTP route", () => 
   });
 });
 
+/** Sends `count` events with `send`, 20 at a time, each answered 204. */
+async function sendAll(count: number, send: () => Promise<{ status: number }>) {
+  for (let sent = 0; sent < count; sent += 20) {
+    const batch = await Promise.all(Array.from({ length: Math.min(20, count - sent) }, send));
+    expect(batch.map((res) => res.status)).toEqual(Array<number>(batch.length).fill(204));
+  }
+}
+
+describe("the per-Team limit counts only events the store step would store from that route", () => {
+  it("gives the Team's minute back for an HTTP event that stands aside for a Device", async () => {
+    const t = await team();
+    const { token: hookToken } = await hookSettings.issueToken(t, { issuedBy: ADMIN });
+    const { app, clock } = eventsApp();
+    const { device_token } = await alicesDevice(app, clock, t);
+    await sendAll(HOOK_EVENTS_PER_MINUTE, () =>
+      sendOnHook(app, hookToken, event(newSession(), "PostToolUse"), "alice"),
+    );
+    const session = newSession();
+
+    const res = await sendOnDevice(app, device_token, event(session, "PostToolUse"));
+
+    expect(res.status).toBe(204);
+    expect((await tables(t)).sessions.map((row) => row.session_id)).toEqual([session]);
+  });
+
+  it("gives the Team's minute back for a UserPromptSubmit the Device route leaves out at its tier", async () => {
+    const t = await team("details");
+    const { app, clock } = eventsApp();
+    const { device_token } = await alicesDevice(app, clock, t);
+    await sendAll(HOOK_EVENTS_PER_MINUTE, () =>
+      sendOnDevice(app, device_token, event(newSession(), "UserPromptSubmit", { prompt: "go" })),
+    );
+    const session = newSession();
+
+    const res = await sendOnDevice(app, device_token, event(session, "PostToolUse"));
+
+    expect(res.status).toBe(204);
+    expect((await tables(t)).sessions.map((row) => row.session_id)).toEqual([session]);
+  });
+
+  it("counts a Device person's refused event once on its session, not again when the HTTP hook sends it too", async () => {
+    const t = await team();
+    const { token: hookToken } = await hookSettings.issueToken(t, { issuedBy: ADMIN });
+    const { app, clock } = eventsApp();
+    const { device_token } = await alicesDevice(app, clock, t);
+    await sendAll(HOOK_EVENTS_PER_MINUTE, () =>
+      sendOnDevice(app, device_token, event(newSession(), "PreToolUse")),
+    );
+    const session = newSession();
+
+    const onDevice = await sendOnDevice(app, device_token, event(session, "PostToolUse"));
+    const onHook = await sendOnHook(app, hookToken, event(session, "PostToolUse"), "alice");
+    clock.at += 60_000;
+    const next = await sendOnDevice(app, device_token, event(session, "PostToolUse"));
+
+    expect([onDevice.status, onHook.status, next.status]).toEqual([429, 429, 204]);
+    const { sessions } = await tables(t);
+    expect(sessions.map((row) => [row.session_id, row.refused_events])).toEqual([[session, 1]]);
+  });
+
+  it.each([
+    ["details", 0],
+    ["content", 1],
+  ] as const)(
+    "at %s, counts a Device route UserPromptSubmit refused for the limit on its session %s times",
+    async (tier, counted) => {
+      const t = await team(tier);
+      const { app, clock } = eventsApp();
+      const { device_token } = await alicesDevice(app, clock, t);
+      await sendAll(HOOK_EVENTS_PER_MINUTE, () =>
+        sendOnDevice(app, device_token, event(newSession(), "PreToolUse")),
+      );
+      const session = newSession();
+
+      const refused = await sendOnDevice(
+        app,
+        device_token,
+        event(session, "UserPromptSubmit", { prompt: "go" }),
+      );
+      clock.at += 60_000;
+      const next = await sendOnDevice(app, device_token, event(session, "PostToolUse"));
+
+      expect([refused.status, next.status]).toEqual([429, 204]);
+      const { sessions } = await tables(t);
+      expect(sessions.map((row) => [row.session_id, row.refused_events])).toEqual([
+        [session, counted],
+      ]);
+    },
+  );
+});
+
 describe("POST /api/hook/events stands aside for a person whose events come through their Device", () => {
   it("answers 204 and stores nothing for the pseudonym of a person with a Laptop profile and a Device", async () => {
     const t = await team();
