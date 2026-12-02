@@ -1,5 +1,6 @@
 // The People page: everyone in the Team who has opened Warden, with their Role, and under them the people in the Clerk
-// Organization who haven't yet (#634). An Admin gives Roles and Laptop profiles, invites people (with a Laptop profile),
+// Organization who haven't yet (#634). Between them, a Lead or an Admin sees the Team's Devices (`DevicesSection`,
+// #896). An Admin gives Roles and Laptop profiles, invites people (with a Laptop profile),
 // revokes the invitations not accepted yet and clears a person's laptop link here. Each read and write is sent only
 // once /api/me confirms the Team the page was opened in, with the token that answer was asked with (#603, #599).
 import {
@@ -20,9 +21,10 @@ import {
   type RefObject,
   type SetStateAction,
 } from "react";
-import { CHOOSE_A_TEAM, NOT_ANSWERING, sentence, TEAM_NOT_OPENED, tryAgainIn } from "./api.ts";
+import { CHOOSE_A_TEAM, NOT_ANSWERING, sentence, TEAM_NOT_OPENED } from "./api.ts";
 import type { PageProps } from "./App.tsx";
 import { dayWords } from "./date-words.ts";
+import { DevicesSection } from "./DevicesSection.tsx";
 import { fetchLaptopProfilesInTeam, type LaptopProfilesResult } from "./laptop-profiles.ts";
 import {
   changeMemberLaptopProfileInTeam,
@@ -38,6 +40,13 @@ import {
   type MembersResult,
   type PseudonymLinksResult,
 } from "./members.ts";
+import {
+  isShared,
+  PersonName,
+  sayShared,
+  useInFlight,
+  useRefToFirstShown,
+} from "./people-shared.tsx";
 import { personName, useClerkUsers, type ClerkUser } from "./person-name.ts";
 import { ROLE_WORDS } from "./roles.ts";
 import {
@@ -206,48 +215,6 @@ type LinkRowState = { busy?: boolean; message?: string; noLink?: boolean };
  */
 type ClaimRowState = { busy?: boolean; message?: string; noClaim?: boolean };
 
-/** The answers every People call can get, which each acts on alike (`sayShared`). */
-type SharedRefusal =
-  | { kind: "session-ended" }
-  | { kind: "too-many-attempts" | "too-many-sign-ins"; retryAfter: number | null }
-  | { kind: "not-admin" };
-
-const SHARED_KINDS: ReadonlySet<string> = new Set<SharedRefusal["kind"]>([
-  "session-ended",
-  "too-many-attempts",
-  "too-many-sign-ins",
-  "not-admin",
-]);
-
-const isShared = <T extends { kind: string }>(
-  result: T,
-): result is Extract<T, { kind: SharedRefusal["kind"] }> => SHARED_KINDS.has(result.kind);
-
-/**
- * Acts on an answer every People call can get, and answers the words to say for it: a session that ended ends, with
- * none; a 429 says when to try again, counting `tooOften` for the call's own and sign-in attempts for the Team
- * check's; not an Admin asks again for the person's Role, and says `notAdmin`. Where the words go is the caller's.
- */
-function sayShared(
-  result: SharedRefusal,
-  page: Pick<PageProps, "onSessionEnded" | "refreshMe">,
-  notAdmin: string,
-  tooOften?: string,
-): string | null {
-  switch (result.kind) {
-    case "session-ended":
-      page.onSessionEnded();
-      return null;
-    case "too-many-attempts":
-      return tryAgainIn(result.retryAfter, tooOften);
-    case "too-many-sign-ins":
-      return tryAgainIn(result.retryAfter);
-    case "not-admin":
-      page.refreshMe();
-      return notAdmin;
-  }
-}
-
 /**
  * The Team's people from Warden, and their names from Clerk. Each read of the people again (`refresh` or `retry`)
  * reads their names again too, so someone who joined since shows by name (#648).
@@ -269,41 +236,6 @@ function usePeopleWithNames(
     listMembers,
     list: { ...call, refresh: withNames(call.refresh), retry: withNames(call.retry) },
   };
-}
-
-/**
- * One call at a time for each key (a person, an invitation). State lags a render behind a quick second press; the ref
- * doesn't, so `run` for a key whose call is still running does nothing and answers `undefined`.
- */
-function useInFlight() {
-  const running = useRef(new Set<string>());
-  return {
-    async run<T>(key: string, call: () => Promise<T>): Promise<T | undefined> {
-      if (running.current.has(key)) return undefined;
-      running.current.add(key);
-      try {
-        return await call();
-      } finally {
-        running.current.delete(key);
-      }
-    },
-  };
-}
-
-/**
- * A ref to `first`'s element while it's on screen, else `second`'s: a Retry's fallback (`useRetryFocus`) where what
- * an answer shows in its place varies, as a table, or a line when there's nothing to list.
- */
-function useRefToFirstShown(
-  first: RefObject<HTMLElement | null>,
-  second: RefObject<HTMLElement | null>,
-): RefObject<HTMLElement | null> {
-  const [either] = useState(() => ({
-    get current() {
-      return first.current ?? second.current;
-    },
-  }));
-  return either;
 }
 
 export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProps) {
@@ -752,6 +684,21 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
           </tbody>
         </table>
       )}
+      {/* A Lead's or an Admin's, under the people table once they're listed (story 8, #896). A new Role starts it
+          afresh: its lines go, and the Devices are read again. */}
+      {members !== null && (me.role === "lead" || me.role === "admin") && (
+        <DevicesSection
+          key={me.role}
+          getToken={getToken}
+          team={me.team}
+          role={me.role}
+          onSessionEnded={onSessionEnded}
+          refreshMe={refreshMe}
+          setNotice={setNotice}
+          clerkUsers={clerkUsers}
+          fallbackRef={tableRef}
+        />
+      )}
       {notOpened.length > 0 && (
         <NotOpenedPeople
           userIds={notOpened.map((person) => person.userId)}
@@ -779,12 +726,6 @@ function NotOpenedPeople(props: { userIds: string[]; clerkUsers: Map<string, Cle
       </ul>
     </section>
   );
-}
-
-/** A person as People names them: their Clerk name, or their user id as code when Clerk has no name for them. */
-function PersonName(props: { userId: string; clerkUser: ClerkUser | undefined }) {
-  const name = personName(props.userId, props.clerkUser);
-  return name === props.userId ? <code>{name}</code> : name;
 }
 
 type InvitationsProps = Pick<PageProps, "getToken" | "onSessionEnded" | "refreshMe"> & {

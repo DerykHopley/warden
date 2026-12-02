@@ -88,6 +88,7 @@ function renderPeople(role: Role, routes: Routes = {}, roleOnRefresh?: Role) {
     invitations: () => json(200, { invitations: [] }),
     pseudonymLinks: () => json(200, { links: [], claims: [] }),
     laptopProfiles: () => json(200, { profiles: [], assignments: [], standingAcceptances: [] }),
+    devices: () => json(200, { devices: [] }),
     ...routes,
   });
   const me = { userId: "user_1", team: "org_a", role, level: "quick" as const, firstVisit: false };
@@ -2538,6 +2539,7 @@ describe("People in the app", () => {
       invitations: () => json(200, { invitations: [] }),
       pseudonymLinks: () => json(200, { links: [], claims: [] }),
       laptopProfiles: () => json(200, { profiles: [], assignments: [], standingAcceptances: [] }),
+      devices: () => json(200, { devices: [] }),
       ...routes,
     });
     render(<App />);
@@ -2560,9 +2562,9 @@ describe("People in the app", () => {
     );
 
     expect(await header().findByText("Lead")).toBeInTheDocument();
-    // The app's first ask, the Team checks before the people, invitations, laptop links and Laptop profiles reads and
-    // before the change, and the ask again after it.
-    expect(callsTo("/api/me")).toHaveLength(7);
+    // The app's first ask, the Team checks before the people, invitations, laptop links, Laptop profiles and Devices
+    // reads and before the change, the ask again after it, and the Team check before a Lead's Devices read (#896).
+    await vi.waitFor(() => expect(callsTo("/api/me")).toHaveLength(9));
     expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
     expect(row("Ada Lovelace").getByText("Lead")).toBeInTheDocument();
   });

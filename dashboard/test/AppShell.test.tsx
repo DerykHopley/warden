@@ -367,26 +367,29 @@ describe("AppShell", () => {
   it("on an Organization switch, asks again for the person's Role and the Team's people", async () => {
     window.history.replaceState(null, "", "/people");
     clerk.auth.orgId = "org_a";
-    serve({ me: () => me("org_a", "admin"), members: () => json(200, { members: [] }) });
+    const devices = () => json(200, { devices: [] });
+    serve({ me: () => me("org_a", "admin"), members: () => json(200, { members: [] }), devices });
     const { rerender } = render(<App />);
     expect(await header().findByText("Admin")).toBeInTheDocument();
     await screen.findByText("No one in this Team has opened Warden yet.");
     // The shell's /api/me, then the Team check before each of People's reads: the people, and an Admin's invitations,
-    // laptop links and Laptop profiles.
-    await vi.waitFor(() => expect(callsTo("/api/me")).toHaveLength(5));
+    // laptop links, Laptop profiles and Devices.
+    await vi.waitFor(() => expect(callsTo("/api/me")).toHaveLength(6));
     expect(callsTo("/api/team/members")).toHaveLength(1);
 
     clerk.auth.orgId = "org_b";
-    serve({ me: () => me("org_b", "lead"), members: () => json(200, { members: [] }) });
+    serve({ me: () => me("org_b", "lead"), members: () => json(200, { members: [] }), devices });
     rerender(<App />);
 
     expect(await header().findByText("Lead")).toBeInTheDocument();
     expect(header().getByText("Bluebird")).toBeInTheDocument();
     expect(header().queryByText("Admin")).not.toBeInTheDocument();
     await screen.findByText("No one in this Team has opened Warden yet.");
-    // Again the shell's /api/me and the people read's Team check; a Lead's page reads no invitations, links or profiles.
-    await vi.waitFor(() => expect(callsTo("/api/team/members")).toHaveLength(2));
-    expect(callsTo("/api/me")).toHaveLength(7);
+    // Again the shell's /api/me and the Team checks before the people and the Devices reads; a Lead's page reads no
+    // invitations, links or profiles.
+    await vi.waitFor(() => expect(callsTo("/api/team/devices")).toHaveLength(2));
+    expect(callsTo("/api/team/members")).toHaveLength(2);
+    expect(callsTo("/api/me")).toHaveLength(9);
   });
 
   it("drops a slow answer for the Team the person switched away from", async () => {

@@ -110,6 +110,10 @@ export type Routes = {
   setStandingAcceptance?: (profileId: string, body: unknown) => Answer;
   /** PUT /api/team/members/:userId/laptop-profile: an Admin gives a person a Laptop profile, or takes it (#818). */
   assignLaptopProfile?: (userId: string, body: unknown) => Answer;
+  /** GET /api/team/devices: the Team's Devices (a Lead or an Admin, story 8; #896). */
+  devices?: () => Answer;
+  /** PUT /api/team/devices/:id/kind: an Admin changes a Device's kind, with the Device's id and the parsed body. */
+  changeDeviceKind?: (id: string, body: unknown) => Answer;
 };
 
 const sentBody = (init: RequestInit | undefined): unknown =>
@@ -277,6 +281,11 @@ export function serve(routes: Routes) {
     const profileOf = /^\/api\/team\/members\/([^/]+)\/laptop-profile$/.exec(url);
     if (profileOf && method === "PUT" && routes.assignLaptopProfile) {
       return routes.assignLaptopProfile(decodeURIComponent(profileOf[1] ?? ""), sentBody(init));
+    }
+    if (url === "/api/team/devices" && method === "GET" && routes.devices) return routes.devices();
+    const deviceKind = /^\/api\/team\/devices\/([^/]+)\/kind$/.exec(url);
+    if (deviceKind && method === "PUT" && routes.changeDeviceKind) {
+      return routes.changeDeviceKind(decodeURIComponent(deviceKind[1] ?? ""), sentBody(init));
     }
     throw new Error(`The test gave no answer for ${method} ${url}`);
   });
