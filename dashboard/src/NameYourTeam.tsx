@@ -89,7 +89,7 @@ export function NameYourTeamPage(props: {
         props.onSessionEnded();
         return;
       case "too-many-attempts":
-        setLine(tryAgainIn(result.retryAfter, "Team creations"));
+        setLine(tryAgainIn(result.retryAfter, "tries to create a Team"));
         return;
       case "too-many-sign-ins":
         setLine(tryAgainIn(result.retryAfter));

@@ -14,7 +14,6 @@ import { createAttemptLimit } from "./attempt-limit.ts";
 import type { TeamCreationLimit } from "./config.ts";
 import type { Logger } from "./log.ts";
 import { CLERK_TIMEOUT_MS, TeamAlreadyCreated, writeCreatedTeam } from "./members.ts";
-import { refusedBody } from "./refused-body.ts";
 import type { WithTeam } from "./with-team.ts";
 
 /** Teams one person may try to create in an hour, refusals included. */
@@ -285,15 +284,20 @@ export function createTeamCreation({
 
   return {
     async answer(c, userId) {
-      // A body that isn't JSON parses as undefined, which the schema refuses. Not counted: nothing was asked.
+      // A body that isn't JSON parses as undefined, which the schema refuses. Not counted: nothing was asked. The page
+      // shows these words to the person, so it answers the schema's first message as it is, a plain sentence, rather
+      // than `refusedBody`'s line of fields (#889).
       const parsed = CreateTeamBody.safeParse(await c.req.json().catch(() => undefined));
-      if (!parsed.success) return c.json({ error: refusedBody(parsed.error) }, 400);
+      if (!parsed.success) return c.json({ error: parsed.error.issues[0]?.message }, 400);
 
       const retryAfter = attempts.attempt(userId);
       if (retryAfter !== undefined) {
         c.header("Retry-After", String(retryAfter));
+        // It counts tries, refusals included, not Teams created (#889).
         return c.json(
-          { error: `A person creates at most ${TEAM_CREATIONS_PER_HOUR} Teams an hour` },
+          {
+            error: `A person may try to create a Team at most ${TEAM_CREATIONS_PER_HOUR} times an hour`,
+          },
           429,
         );
       }

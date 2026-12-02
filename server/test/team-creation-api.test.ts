@@ -86,6 +86,15 @@ function creating(options: Omit<Options, "publicPem" | "withTeam"> & { withTeam?
   };
 }
 
+/** A body sent as its text, unencoded, for a body that isn't JSON. */
+class RawBody {
+  readonly text: string;
+
+  constructor(text: string) {
+    this.text = text;
+  }
+}
+
 async function post(
   app: Hono<AppEnv>,
   userId: string,
@@ -96,7 +105,7 @@ async function post(
   const res = await app.request("/api/teams", {
     method: "POST",
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-    body: JSON.stringify(body),
+    body: body instanceof RawBody ? body.text : JSON.stringify(body),
   });
   return {
     status: res.status,
@@ -392,13 +401,24 @@ describe("POST /api/teams: the Discord check (under discord with a server id)", 
 });
 
 describe("POST /api/teams: the body", () => {
+  const NO_NAME = "Give your Team a name";
+  const INVISIBLE = "A Team name can't hold a control or invisible character, such as a newline";
+  // One plain sentence for the first refusal, with no field name in front (#889).
   it.each([
-    ["a missing name", {}],
-    ["an empty name", { name: "" }],
-    ["a spaces-only name", { name: "   " }],
-    ["a 65-character name", { name: "a".repeat(65) }],
-    ["a name with a newline", { name: "Acme\nTeam" }],
-  ])("answers 400 for %s, and doesn't count it", async (_name, body) => {
+    ["a missing name", {}, NO_NAME],
+    ["an empty name", { name: "" }, NO_NAME],
+    ["a spaces-only name", { name: "   " }, NO_NAME],
+    ["a name that isn't a string", { name: 5 }, NO_NAME],
+    ["a body that isn't JSON", new RawBody("{name: Acme"), NO_NAME],
+    ["a 65-character name", { name: "a".repeat(65) }, "A Team name is at most 64 characters"],
+    ["a name with a newline", { name: "Acme\nTeam" }, INVISIBLE],
+    ["a name with a zero-width space (U+200B)", { name: "Acme\u{200B}Team" }, INVISIBLE],
+    [
+      "a name with a leading joiner (U+200D)",
+      { name: "\u{200D}Acme" },
+      "A Team name can hold an invisible joiner only between two visible characters",
+    ],
+  ])("answers 400 for %s in plain words, and doesn't count it", async (_name, body, error) => {
     const userId = newUser();
     const { clerk, sent } = fakeClerk();
     const { create } = creating({ teamCreation: { clerk } });
@@ -406,7 +426,7 @@ describe("POST /api/teams: the body", () => {
     for (let i = 0; i < 6; i++) {
       const answer = await create(userId, body);
       expect(answer.status).toBe(400);
-      expect(answer.body.error).toEqual(expect.any(String));
+      expect(answer.body).toEqual({ error });
     }
     // Six 400s held nothing back: the five counted attempts are still there.
     for (let i = 0; i < 5; i++) expect((await create(userId, { name: "Acme" })).status).toBe(403);
@@ -433,6 +453,10 @@ describe("POST /api/teams: the rate limit", () => {
       const held = await create(userId, { name: "Acme" });
       expect(held.status).toBe(429);
       expect(held.retryAfter).toBe("3600");
+      // It counts tries, refusals included, so it speaks of tries, not Teams created (#889).
+      expect(held.body).toEqual({
+        error: "A person may try to create a Team at most 5 times an hour",
+      });
     }
 
     clock += 60 * 60 * 1000;

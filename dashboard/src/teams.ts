@@ -33,7 +33,7 @@ export type TeamCreationResult =
   | { kind: "refused"; words: string }
   /** 429 from the sign-in check, before the route answered; seconds to wait, when said. */
   | { kind: "too-many-sign-ins"; retryAfter: number | null }
-  /** 401, no answer, or (`too-many-attempts`) the route's own 429: the person's Team creations an hour. */
+  /** 401, no answer, or (`too-many-attempts`) the route's own 429: the person's tries to create a Team an hour, refusals included. */
   | Refused;
 
 /** `POST /api/teams`: a new Team named `name`, with the person signed in as its Admin. */

@@ -166,16 +166,21 @@ describe("NameYourTeamPage", () => {
     {
       answer: "429 with a wait",
       res: () => json(429, { error: "Too many requests" }, { "Retry-After": "120" }),
-      line: "Too many Team creations. Try again in 2 minutes.",
+      line: "Too many tries to create a Team. Try again in 2 minutes.",
     },
     {
+      // The route counts tries, refusals included, so its line speaks of tries (#889).
       answer: "429 from the route's own limit",
       res: () =>
-        json(429, { error: "A person creates at most 5 Teams an hour" }, { "Retry-After": "30" }),
-      line: "Too many Team creations. Try again in 30 seconds.",
+        json(
+          429,
+          { error: "A person may try to create a Team at most 5 times an hour" },
+          { "Retry-After": "30" },
+        ),
+      line: "Too many tries to create a Team. Try again in 30 seconds.",
     },
     {
-      // The sign-in check's 429 comes before the route answers: it's sign-in attempts, not Team creations.
+      // The sign-in check's 429 comes before the route answers: it's sign-in attempts, not tries to create a Team.
       answer: "429 from the sign-in check",
       res: () => json(429, { error: "Too many sign-in attempts" }, { "Retry-After": "30" }),
       line: "Too many sign-in attempts. Try again in 30 seconds.",

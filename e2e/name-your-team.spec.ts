@@ -192,6 +192,25 @@ test.describe("Name your Team (spec #845)", () => {
   }
 
   test(
+    'story 3: a spaces-only name reads "Give your Team a name." under the form, keeps the spaces, and creates nothing (#889)',
+    SIGNS_IN_ITSELF,
+    async ({ page, baseURL }) => {
+      // Ruth is on the Team creators list, so only the name stops her: a name the server let through would be created.
+      const createsBefore = createsBy(RUTH.userId).length;
+      await signInWithNoTeamOn(page, baseURL!, RUTH);
+      await page.goto("/");
+      // The field's `required` lets spaces through; the server's words are the one source.
+      await create(page, "   ");
+
+      const words = "Give your Team a name.";
+      await expect(page.getByRole("alert").filter({ hasText: words })).toHaveText(words);
+      await expect(nameForm(page).name).toHaveValue("   ");
+      await expect(page).toHaveURL(new URL("/", baseURL).href);
+      expect(createsBy(RUTH.userId).slice(createsBefore)).toEqual([]);
+    },
+  );
+
+  test(
     "with no Team, the page meets the accessibility floor and scrolls nothing sideways, before and with a refusal line",
     SIGNS_IN_ITSELF,
     async ({ page, baseURL }) => {
