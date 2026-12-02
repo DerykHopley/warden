@@ -139,6 +139,7 @@ export function hookEventRoutes({
   startJudgeJob,
   logger,
   now = Date.now,
+  eventsPerMinute = HOOK_EVENTS_PER_MINUTE,
   device,
 }: {
   hookSettings: HookSettings;
@@ -152,6 +153,8 @@ export function hookEventRoutes({
   logger: Logger;
   /** The limits' clock, in milliseconds: a test moves it. */
   now?: () => number;
+  /** The Team's events a minute, `HOOK_EVENTS_PER_MINUTE` unless a test sets a smaller one to reach it quickly. */
+  eventsPerMinute?: number;
   /**
    * With it, `POST /api/v1/device/events` is mounted, and the HTTP route stands aside for a person it covers
    * (`Devices.coversPseudonym`). Without it, only the HTTP route, as before the Device API.
@@ -165,7 +168,7 @@ export function hookEventRoutes({
     windowMs: MINUTE_MS,
     now,
   });
-  const teamEvents = createAttemptLimit({ max: HOOK_EVENTS_PER_MINUTE, windowMs: MINUTE_MS, now });
+  const teamEvents = createAttemptLimit({ max: eventsPerMinute, windowMs: MINUTE_MS, now });
   const refused = createRefusedCounts();
 
   /** The Team the request's hook token names, or the answer that refuses it: 429 held back, 401 for a bad token. */

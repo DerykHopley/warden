@@ -186,8 +186,9 @@ export interface Devices {
    * The laptop's poll. Unapproved: pending. Approved: one transaction claims the request's pseudonym for the approver
    * (`linkVerified`), makes the Device, stores its token's hash and that pseudonym (#917, linked or pending), and
    * deletes the request, and this is the only time the token leaves the store. A claim that throws rolls it all back:
-   * no Device, the request kept. Sooner than the interval after the last poll: slow down. Expired: deleted. A malformed code is no such code. Approved by a person who no longer holds a
-   * Laptop profile (taken away after their approval): the request is deleted, with no Device, token or link (#870).
+   * no Device, the request kept. Sooner than the interval after the last poll: slow down. Expired: deleted. A
+   * malformed code is no such code. Approved by a person who no longer holds a Laptop profile (taken away after their
+   * approval): the request is deleted, with no Device, token or link (#870).
    * Issued for a request that names the laptop's earlier Device, the same transaction deletes that Device, with its
    * token's hash and latest report, only when it is the approver's (#875); any other id deletes nothing. A poll that
    * doesn't issue deletes no Device. A deleted Device's Open and Accepted Findings are Fixed in that transaction, the

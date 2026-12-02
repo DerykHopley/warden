@@ -25,11 +25,7 @@ import {
   NO_LAPTOP_PROFILE,
 } from "../src/modules/guard/device-routes.ts";
 import { createDevices, type DeviceTables } from "../src/modules/guard/devices.ts";
-import {
-  HOOK_BODY_LIMIT_BYTES,
-  HOOK_EVENTS_PER_MINUTE,
-  hookEventRoutes,
-} from "../src/modules/guard/hook-event-routes.ts";
+import { HOOK_BODY_LIMIT_BYTES, hookEventRoutes } from "../src/modules/guard/hook-event-routes.ts";
 import { createHookSettings, type HookSettings } from "../src/modules/guard/hook-settings.ts";
 import { createLaptopProfiles } from "../src/modules/guard/laptop-profiles.ts";
 import { HOOK_EVENTS_PATH } from "../src/modules/guard/managed-settings.ts";
@@ -81,9 +77,16 @@ function fakeJudge() {
 }
 
 /**
+ * The Team's events a minute in this file's app: small, so a case reaches the limit in a few events, though above
+ * what any other case sends. The real number (`HOOK_EVENTS_PER_MINUTE`) is pinned in hook-events-api.test.ts.
+ */
+const EVENTS_PER_MINUTE = 10;
+
+/**
  * The app wired as index.ts wires these routes, on one test clock: device-code login and the Device API on one
  * Device token check, the hook endpoint's routes with that check and the person's link read, and a person's own
- * sessions. Laptop user names give pseudonyms under `PSEUDONYM_KEY`, the hook endpoint's key too.
+ * sessions. Laptop user names give pseudonyms under `PSEUDONYM_KEY`, the hook endpoint's key too. The per-Team limit
+ * is `EVENTS_PER_MINUTE`.
  */
 function eventsApp({ startJudgeJob }: { startJudgeJob?: JudgeJobStarter } = {}) {
   const clock = { at: Date.parse("2026-12-01T09:00:00Z") };
@@ -114,6 +117,7 @@ function eventsApp({ startJudgeJob }: { startJudgeJob?: JudgeJobStarter } = {}) 
         startJudgeJob,
         logger,
         now,
+        eventsPerMinute: EVENTS_PER_MINUTE,
         device: { requireDevice, devices, pseudonymLink: members.pseudonymLink },
       }),
       agentSessionRoutes({ findings, agentSessions, members }),
@@ -122,7 +126,8 @@ function eventsApp({ startJudgeJob }: { startJudgeJob?: JudgeJobStarter } = {}) 
   return { app, clock, members };
 }
 
-type App = ReturnType<typeof eventsApp>["app"];
+type EventsApp = ReturnType<typeof eventsApp>;
+type App = EventsApp["app"];
 
 /** A session id no other case uses. */
 const newSession = () => `sess-${randomUUID()}`;
@@ -187,6 +192,13 @@ const tables = (team: string) =>
 
 const nothingStored = { sessions: [], events: [] };
 
+/** Expects the Team's one session to be `session`, stored under the pseudonym of the laptop user `userName`. */
+async function expectStoredUnder(t: string, session: string, userName: string) {
+  expect((await tables(t)).sessions.map((row) => [row.session_id, row.developer])).toEqual([
+    [session, pseudonymIn(t, userName)],
+  ]);
+}
+
 /** A Team where Alice holds a Laptop profile, at `tier` when given. */
 async function team(tier?: PrivacyTier, others: Parameters<typeof teamWithProfile>[2] = []) {
   const t = await teamWithProfile(suite, [ORG_A], others);
@@ -244,10 +256,8 @@ describe("POST /api/v1/device/events: stored under the Device's person's link", 
     );
 
     expect(res).toMatchObject({ status: 204, text: "" });
-    const { sessions, events } = await tables(t);
-    expect(sessions.map((row) => [row.session_id, row.developer])).toEqual([
-      [session, pseudonymIn(t, "alice")],
-    ]);
+    await expectStoredUnder(t, session, "alice");
+    const { events } = await tables(t);
     expect(events.map((row) => [row.name, row.tool])).toEqual([["PostToolUse", "Bash"]]);
     const mine = await call(app, suite.key, "GET", "/api/me/sessions", { as: ALICE, teamId: t });
     expect(mine.status).toBe(200);
@@ -309,10 +319,7 @@ describe("POST /api/v1/device/events: stored under the Device's person's link", 
 
     expect(res.status).toBe(204);
     expect(await tables(other)).toEqual(nothingStored);
-    const { sessions } = await tables(t);
-    expect(sessions.map((row) => [row.session_id, row.developer])).toEqual([
-      [session, pseudonymIn(t, "alice")],
-    ]);
+    await expectStoredUnder(t, session, "alice");
   });
 
   it("stores no developer for a person with no link, and sets it on their next event once they're linked", async () => {
@@ -408,7 +415,7 @@ describe("POST /api/v1/device/events: UserPromptSubmit", () => {
 });
 
 describe("one per-Team limit across the Device route and the HTTP route", () => {
-  it(`answers the Team's event past ${HOOK_EVENTS_PER_MINUTE} in a minute 429 on either route, counted on its session`, async () => {
+  it("answers the Team's event past its limit in a minute 429 on either route, counted on its session", async () => {
     const t = await team();
     const { token: hookToken } = await hookSettings.issueToken(t, { issuedBy: ADMIN });
     const { app, clock } = eventsApp();
@@ -416,14 +423,12 @@ describe("one per-Team limit across the Device route and the HTTP route", () => 
     const session = newSession();
 
     // Half the minute on each route, in events the endpoint takes but doesn't store.
-    for (let sent = 0; sent < HOOK_EVENTS_PER_MINUTE; sent += 20) {
-      const batch = await Promise.all(
-        Array.from({ length: 10 }, () => [
-          sendOnDevice(app, device_token, event(newSession(), "PreToolUse")),
-          sendOnHook(app, hookToken, event(newSession(), "PreToolUse"), "carol"),
-        ]).flat(),
-      );
-      expect(batch.map((res) => res.status)).toEqual(Array<number>(20).fill(204));
+    for (let sent = 0; sent < EVENTS_PER_MINUTE; sent += 2) {
+      const pair = await Promise.all([
+        sendOnDevice(app, device_token, event(newSession(), "PreToolUse")),
+        sendOnHook(app, hookToken, event(newSession(), "PreToolUse"), "carol"),
+      ]);
+      expect(pair.map((res) => res.status)).toEqual([204, 204]);
     }
     clock.at += 10_000;
     const onDevice = await sendOnDevice(app, device_token, event(session, "PostToolUse"));
@@ -459,7 +464,7 @@ describe("the per-Team limit counts only events the store step would store from 
     const { token: hookToken } = await hookSettings.issueToken(t, { issuedBy: ADMIN });
     const { app, clock } = eventsApp();
     const { device_token } = await alicesDevice(app, clock, t);
-    await sendAll(HOOK_EVENTS_PER_MINUTE, () =>
+    await sendAll(EVENTS_PER_MINUTE, () =>
       sendOnHook(app, hookToken, event(newSession(), "PostToolUse"), "alice"),
     );
     const session = newSession();
@@ -474,7 +479,7 @@ describe("the per-Team limit counts only events the store step would store from 
     const t = await team("details");
     const { app, clock } = eventsApp();
     const { device_token } = await alicesDevice(app, clock, t);
-    await sendAll(HOOK_EVENTS_PER_MINUTE, () =>
+    await sendAll(EVENTS_PER_MINUTE, () =>
       sendOnDevice(app, device_token, event(newSession(), "UserPromptSubmit", { prompt: "go" })),
     );
     const session = newSession();
@@ -490,7 +495,7 @@ describe("the per-Team limit counts only events the store step would store from 
     const { token: hookToken } = await hookSettings.issueToken(t, { issuedBy: ADMIN });
     const { app, clock } = eventsApp();
     const { device_token } = await alicesDevice(app, clock, t);
-    await sendAll(HOOK_EVENTS_PER_MINUTE, () =>
+    await sendAll(EVENTS_PER_MINUTE, () =>
       sendOnDevice(app, device_token, event(newSession(), "PreToolUse")),
     );
     const session = newSession();
@@ -510,7 +515,7 @@ describe("the per-Team limit counts only events the store step would store from 
     const { token: hookToken } = await hookSettings.issueToken(t, { issuedBy: ADMIN });
     const { app, clock } = eventsApp();
     const firstLaptop = await twoLaptops(app, clock, t);
-    await sendAll(HOOK_EVENTS_PER_MINUTE, () =>
+    await sendAll(EVENTS_PER_MINUTE, () =>
       sendOnDevice(app, firstLaptop, event(newSession(), "PreToolUse")),
     );
     const session = newSession();
@@ -534,7 +539,7 @@ describe("the per-Team limit counts only events the store step would store from 
       const t = await team(tier);
       const { app, clock } = eventsApp();
       const { device_token } = await alicesDevice(app, clock, t);
-      await sendAll(HOOK_EVENTS_PER_MINUTE, () =>
+      await sendAll(EVENTS_PER_MINUTE, () =>
         sendOnDevice(app, device_token, event(newSession(), "PreToolUse")),
       );
       const session = newSession();
@@ -587,9 +592,7 @@ describe("POST /api/hook/events stands aside for a person whose events come thro
     const res = await sendOnHook(app, hookToken, event(session, "PostToolUse"), "bob");
 
     expect(res.status).toBe(204);
-    expect((await tables(t)).sessions.map((row) => [row.session_id, row.developer])).toEqual([
-      [session, pseudonymIn(t, "bob")],
-    ]);
+    await expectStoredUnder(t, session, "bob");
   });
 
   it("stores the event as today once the person with a Device has lost their Laptop profile", async () => {
@@ -603,9 +606,7 @@ describe("POST /api/hook/events stands aside for a person whose events come thro
     const res = await sendOnHook(app, hookToken, event(session, "PostToolUse"), "alice");
 
     expect(res.status).toBe(204);
-    expect((await tables(t)).sessions.map((row) => [row.session_id, row.developer])).toEqual([
-      [session, pseudonymIn(t, "alice")],
-    ]);
+    await expectStoredUnder(t, session, "alice");
   });
 
   it("answers 204 and stores nothing for each laptop user a person's Device logins sent, though her link holds only the last (#917)", async () => {
@@ -636,24 +637,21 @@ describe("POST /api/hook/events stands aside for a person whose events come thro
     const onHook = await sendOnHook(app, hookToken, sent, "alice");
 
     expect([onDevice.status, onHook.status]).toEqual([204, 204]);
-    const { sessions, events } = await tables(t);
-    expect(sessions.map((row) => [row.session_id, row.developer])).toEqual([
-      [session, pseudonymIn(t, "ally")],
-    ]);
-    expect(events).toHaveLength(1);
+    await expectStoredUnder(t, session, "ally");
+    expect((await tables(t)).events).toHaveLength(1);
   });
 
   it.each([
     [
       "a pending claim: Bob typed a link to alice, then Alice's login sent alice",
-      async (app: App, clock: { at: number }, t: string, members: Members) => {
+      async ({ app, clock, members }: EventsApp, t: string) => {
         await typedLink(members, t, BOB, "alice");
         expect((await alicesDevice(app, clock, t, "alice")).link).toBe("pending");
       },
     ],
     [
       "Alice logged in as alice, then as ally elsewhere, then Bob typed a link to alice",
-      async (app: App, clock: { at: number }, t: string, members: Members) => {
+      async ({ app, clock, members }: EventsApp, t: string) => {
         await twoLaptops(app, clock, t);
         await typedLink(members, t, BOB, "alice");
       },
@@ -663,16 +661,14 @@ describe("POST /api/hook/events stands aside for a person whose events come thro
     async (_what, holdIt) => {
       const t = await team(undefined, [[BOB, "member"]]);
       const { token: hookToken } = await hookSettings.issueToken(t, { issuedBy: ADMIN });
-      const { app, clock, members } = eventsApp();
-      await holdIt(app, clock, t, members);
+      const wired = eventsApp();
+      await holdIt(wired, t);
       const session = newSession();
 
-      const res = await sendOnHook(app, hookToken, event(session, "PostToolUse"), "alice");
+      const res = await sendOnHook(wired.app, hookToken, event(session, "PostToolUse"), "alice");
 
       expect(res.status).toBe(204);
-      expect((await tables(t)).sessions.map((row) => [row.session_id, row.developer])).toEqual([
-        [session, pseudonymIn(t, "alice")],
-      ]);
+      await expectStoredUnder(t, session, "alice");
     },
   );
 
@@ -692,9 +688,7 @@ describe("POST /api/hook/events stands aside for a person whose events come thro
     expect(cleared.kind).toBe("cleared");
     expect(await devicePseudonyms(t)).toEqual([null, null]);
     expect(res.status).toBe(204);
-    expect((await tables(t)).sessions.map((row) => [row.session_id, row.developer])).toEqual([
-      [session, pseudonymIn(t, "alice")],
-    ]);
+    await expectStoredUnder(t, session, "alice");
   });
 
   it("stores the event for the unheld name a Device's login sent once its person lost their Laptop profile (#917)", async () => {
@@ -708,9 +702,7 @@ describe("POST /api/hook/events stands aside for a person whose events come thro
     const res = await sendOnHook(app, hookToken, event(session, "PostToolUse"), "alice");
 
     expect(res.status).toBe(204);
-    expect((await tables(t)).sessions.map((row) => [row.session_id, row.developer])).toEqual([
-      [session, pseudonymIn(t, "alice")],
-    ]);
+    await expectStoredUnder(t, session, "alice");
   });
 
   it("stores the event as today for a person whose Device's login sent no user name: Warden never learned that laptop's user (#917)", async () => {
@@ -723,8 +715,6 @@ describe("POST /api/hook/events stands aside for a person whose events come thro
     const res = await sendOnHook(app, hookToken, event(session, "PostToolUse"), "alice");
 
     expect(res.status).toBe(204);
-    expect((await tables(t)).sessions.map((row) => [row.session_id, row.developer])).toEqual([
-      [session, pseudonymIn(t, "alice")],
-    ]);
+    await expectStoredUnder(t, session, "alice");
   });
 });
