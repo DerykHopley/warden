@@ -151,6 +151,10 @@ export function createTeamCreation({
     }
     let checked: DiscordCheck;
     try {
+      // After this timeout the check isn't stopped: it may page on through Discord (each page has its own timeout, at
+      // most MAX_PAGES of them) and log its own "didn't answer" line beside this route's. Stopping it means an
+      // AbortSignal through `DiscordChecker.check`, `DiscordServers.includes` and `callJson`'s timeout, a change to
+      // slice 1b's interface and the shared HTTP call, so it's left for its own ticket (#855 review).
       checked = await inTime("The Discord check", discordCheck.check(userId, discordServerId));
     } catch (error) {
       logger.error("the Discord check failed; the Team wasn't created", { userId, error });

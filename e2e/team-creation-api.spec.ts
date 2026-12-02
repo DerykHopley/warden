@@ -43,8 +43,12 @@ async function createAs(person: Person, baseURL: string) {
         call.method === "GET" &&
         call.path === `/v1/users/${person.userId}/oauth_access_tokens/oauth_discord?paginated=true`,
     ),
+    // Only this person's: Clerk's SDK sends `createdBy` as `created_by`, so another worker's create can't land here.
     creates: calls.filter(
-      (call) => call.method === "POST" && call.path.split("?")[0] === "/v1/organizations",
+      (call) =>
+        call.method === "POST" &&
+        call.path.split("?")[0] === "/v1/organizations" &&
+        (call.body as { created_by?: unknown } | null)?.created_by === person.userId,
     ),
   };
 }

@@ -219,6 +219,8 @@ describe("CreateTeamBody (spec #845)", () => {
       "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467} Family",
     ],
     ["a zero-width non-joiner (U+200C) in Persian", "می\u{200C}خواهم"],
+    // A variation selector (U+FE0F, a mark, not a format character) before the joiner, as the rainbow flag has it.
+    ["a zero-width joiner after a variation selector", "\u{1F3F3}\u{FE0F}\u{200D}\u{1F308} Pride"],
   ])("accepts a name with %s unchanged", (_name, name) => {
     expect(CreateTeamBody.parse({ name })).toEqual({ name });
   });
@@ -235,6 +237,14 @@ describe("CreateTeamBody (spec #845)", () => {
     ["a name with a word joiner (U+2060)", { name: "Acme\u{2060}Team" }],
     ["a name with a byte order mark (U+FEFF)", { name: "Acme\u{FEFF}Team" }],
     ["a name with a tag character (U+E0041)", { name: "Acme\u{E0041}Team" }],
+    // A joiner only between two visible characters (#855 review): alone, it makes a Team with no name to see.
+    ["a name of one zero-width non-joiner (U+200C)", { name: "\u{200C}" }],
+    ["a name of two zero-width joiners (U+200D)", { name: "\u{200D}\u{200D}" }],
+    ["a name with a leading joiner", { name: "\u{200D}Acme" }],
+    ["a name with a trailing joiner", { name: "Acme\u{200C}" }],
+    ["a name with two joiners in a row", { name: "Ac\u{200D}\u{200D}me" }],
+    ["a name with a joiner beside a space", { name: "Acme \u{200D}Team" }],
+    ["a name with a joiner beside a format character", { name: "Acme\u{200D}\u{2060}Team" }],
   ])("refuses %s", (_name, body) => {
     expectRefused(CreateTeamBody, body, "name");
   });

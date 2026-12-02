@@ -111,8 +111,13 @@ Each outside service, what Warden sends it, and when.
 - **Discord:** when someone creates a Team under the `discord` Team creation limit, Warden sends their Discord token
   (read from Clerk) to `discord.com` to list their servers: `GET /users/@me/guilds`, under the `guilds` scope,
   once per Create (a page for each 200 servers they're in), and Warden takes from it only whether the Discord server is
-  among them. Warden keeps none of the answer, and logs neither the token nor the list: a failed call's log line holds
-  its step, status and code, and the person's Clerk user id (built, spec #845, #854 and #855).
+  among them. Warden keeps none of the answer, and logs neither the token nor the list. Each error line holds the
+  person's Clerk user id and one of: a failed call's step, status and code (Clerk's token read, or a page of
+  Discord's list); an unexpected answer's kind (Clerk's read, or the check's answer to the route) or value (Discord's
+  answer, one of the adapter's own words); or, for a throw the check passes on or its timeout, the error's name,
+  message and stack. None of them can hold the token: Warden puts it in no error it throws, and a failed Discord call's
+  error carries no cause, so fetch's own error, which can quote the request's headers, is never logged (built, spec
+  #845, #854 and #855).
 - **OpenRouter:** the redacted Agent events and repo text the Judge reads, and nothing else, once per Judge call
   (built: the call, #443; started on each `SessionEnd` the hook endpoint stores, #444). A run that reads only
   `SessionStart` and `SessionEnd` events, such as a resumed session's second end, sends nothing: it marks the

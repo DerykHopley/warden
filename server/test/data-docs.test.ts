@@ -69,6 +69,18 @@ describe("docs/data.md", () => {
     }
   });
 
+  it("names each Discord check error line, and that none can hold the token (#855 review)", () => {
+    const discordLeaves = /^- \*\*Discord:\*\*[\s\S]*?(?=^- \*\*)/m.exec(leaves)?.[0] ?? "";
+    for (const said of [
+      "a failed call's step, status and code",
+      "an unexpected answer's kind",
+      "for a throw the check passes on or its timeout",
+      "None of them can hold the token",
+    ]) {
+      expect(discordLeaves.replace(/\s+/g, " ")).toContain(said);
+    }
+  });
+
   it("names the Discord token Clerk keeps and Warden reads, in the Clerk row and bullet (#855)", () => {
     const clerkLeaves = /^- \*\*Clerk:\*\*[\s\S]*?(?=^- \*\*)/m.exec(leaves)?.[0] ?? "";
     for (const said of ["Discord sign-in's token", "Warden reads it", "#855"]) {

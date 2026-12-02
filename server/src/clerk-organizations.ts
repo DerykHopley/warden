@@ -247,9 +247,13 @@ export function clerkDiscordToken(api: DiscordTokenApi): DiscordTokens {
         throw error;
       }
       const first = tokens.data[0];
-      return first === undefined
-        ? { kind: "none" }
-        : { kind: "token", token: first.token, scopes: first.scopes };
+      if (first === undefined) return { kind: "none" };
+      // Clerk's JSON may hold `null` where the SDK's type says absent, so anything but a list is "none listed".
+      return {
+        kind: "token",
+        token: first.token,
+        scopes: Array.isArray(first.scopes) ? first.scopes : undefined,
+      };
     },
   };
 }

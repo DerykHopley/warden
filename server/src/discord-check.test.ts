@@ -110,6 +110,16 @@ describe("the Discord check's answers", () => {
       expect(asked).toEqual([[TOKEN, SERVER_ID]]);
     },
   );
+
+  it("sends a token whose scopes aren't a list (null at run time) to Discord, as one with none listed", async () => {
+    const { check, asked } = checkWith({
+      token: { kind: "token", token: TOKEN, scopes: null } as unknown as ClerkDiscordToken,
+      discord: "token_refused",
+    });
+
+    expect(await check()).toEqual({ kind: "discord_sign_in_again" });
+    expect(asked).toEqual([[TOKEN, SERVER_ID]]);
+  });
 });
 
 describe("the Discord check when Clerk or Discord doesn't answer (story 6)", () => {

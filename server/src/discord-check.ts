@@ -71,8 +71,9 @@ export function createDiscordCheck({
         case "none":
           return { kind: "not_signed_in_with_discord" };
         case "token":
-          // Scopes Clerk doesn't list are left to Discord, which refuses a token without `guilds` (403).
-          if (read.scopes !== undefined && !read.scopes.includes(GUILDS_SCOPE)) {
+          // Scopes Clerk doesn't list (or that aren't a list at run time) are left to Discord, which refuses a token
+          // without `guilds` (403).
+          if (Array.isArray(read.scopes) && !read.scopes.includes(GUILDS_SCOPE)) {
             return { kind: "discord_sign_in_again" };
           }
           token = read.token;

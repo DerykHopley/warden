@@ -545,6 +545,18 @@ describe("clerkDiscordToken (spec #845, #855)", () => {
     expect(read).toHaveProperty("scopes", undefined);
   });
 
+  it("answers the token with scopes undefined when Clerk's scopes aren't a list (null)", async () => {
+    const { api } = tokenApi({
+      data: [{ token: "tok_first", scopes: null as unknown as string[] }],
+    });
+
+    expect(await clerkDiscordToken(api).read("user_1")).toEqual({
+      kind: "token",
+      token: "tok_first",
+      scopes: undefined,
+    });
+  });
+
   it("answers none when Clerk holds no Discord token for them", async () => {
     const { api } = tokenApi({ data: [] });
 
