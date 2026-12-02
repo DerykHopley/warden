@@ -4,13 +4,9 @@
 import type { Transaction } from "kysely";
 import type { Database } from "../schema.ts";
 import { notAccepted } from "./decisions.ts";
-import {
-  lockTeamFindings,
-  setTransactionLimits,
-  writtenAt,
-  type TransactionLimits,
-} from "./reconcile.ts";
-import { fromRow, isoDateTime, toRow } from "./rows.ts";
+import { lockTeamFindings, setTransactionLimits, type TransactionLimits } from "./reconcile.ts";
+import { fromRow, isoDateTime } from "./rows.ts";
+import { writeChanges } from "./status-changes.ts";
 
 /** The history rows' actor id: the Job that reopened the Finding. */
 export const DAILY_EXPIRY = "daily-expiry";
@@ -42,33 +38,15 @@ export async function applyExpiry(
       .orderBy("id")
       .execute()
   ).map(fromRow);
-  if (expired.length === 0) return [];
-
-  for (const finding of expired) {
-    const { team_id, id, ...fields } = toRow({ ...finding, status: "open", ...notAccepted });
-    await tx
-      .updateTable("findings")
-      .set(fields)
-      .where("team_id", "=", team_id)
-      .where("id", "=", id)
-      .execute();
-  }
-  await tx
-    .insertInto("finding_history")
-    .values(
-      expired.map((finding) => ({
-        team_id: team,
-        finding_id: finding.id,
-        at: writtenAt,
-        status_before: finding.status,
-        status_after: "open" as const,
-        severity_before: finding.severity,
-        severity_after: finding.severity,
-        actor_kind: "job" as const,
-        actor_id: DAILY_EXPIRY,
-        reason: `The acceptance expired at ${finding.accepted_until}; the daily Job reopened it at ${isoDateTime(now)}`,
-      })),
-    )
-    .execute();
+  await writeChanges(
+    tx,
+    team,
+    expired.map((finding) => ({
+      before: finding,
+      after: { ...finding, status: "open", ...notAccepted },
+      reason: `The acceptance expired at ${finding.accepted_until}; the daily Job reopened it at ${isoDateTime(now)}`,
+    })),
+    { actor_kind: "job", actor_id: DAILY_EXPIRY },
+  );
   return expired.map((finding) => finding.id);
 }

@@ -48,7 +48,7 @@ import {
   type UnreadPath,
 } from "./reconcile.ts";
 import { fromRow, isoDateTime, loadFinding } from "./rows.ts";
-import { applyStanding } from "./standing.ts";
+import { applyStanding, type StandingSet } from "./standing.ts";
 
 export {
   DecisionRefused,
@@ -67,7 +67,8 @@ export {
   type StandingCover,
   type TransactionLimits,
 } from "./reconcile.ts";
-export { sameAsset } from "./rows.ts";
+export { isoDateTime, sameAsset } from "./rows.ts";
+export type { StandingSet } from "./standing.ts";
 
 /** One change in a Finding's history, oldest first. Never edited. */
 export interface HistoryEntry {
@@ -255,14 +256,15 @@ export interface Findings {
 
   /**
    * A Standing acceptance set (Guard Local spec #562): `work` runs in the Team's transaction once it holds the Team's
-   * Findings lock, writes the acceptance, and returns its cover; each Open Finding under the cover's Rule on one of its
-   * Assets is then Accepted until the cover's date, with a history row naming the cover's Admin and the acceptance.
-   * Returns the Accepted ids. Throw from `work` and nothing is written.
+   * Findings lock, and answers its own result. When that result carries a `standing`, the acceptance it wrote, each
+   * Open Finding under the cover's Rule on one of its Assets, and each one an earlier acceptance it `renews` accepted,
+   * is then Accepted until the cover's date, with a history row naming the cover's Admin and the acceptance. A
+   * Finding a person reopened stays Open. Returns `work`'s result. Throw from `work` and nothing is written.
    */
-  acceptStanding(
+  acceptStanding<T extends { kind: string; standing?: StandingSet }>(
     team: string,
-    work: (tx: Transaction<Database>) => Promise<StandingCover>,
-  ): Promise<string[]>;
+    work: (tx: Transaction<Database>) => Promise<T>,
+  ): Promise<T>;
 }
 
 /**
@@ -458,7 +460,9 @@ export function createFindings({
     acceptStanding(team, work) {
       return withTeam(team, async (tx) => {
         await lockTeamFindings(tx, team);
-        return applyStanding(tx, team, await work(tx));
+        const result = await work(tx);
+        if (result.standing !== undefined) await applyStanding(tx, team, result.standing);
+        return result;
       });
     },
 

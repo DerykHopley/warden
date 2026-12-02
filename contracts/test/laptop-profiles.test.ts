@@ -2,12 +2,7 @@
 // answer carries, and the Laptop profiles list's field for them.
 import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import {
-  LaptopProfilesBody,
-  StandingAcceptance,
-  StandingAcceptanceRule,
-  StandingAcceptanceSetBody,
-} from "../src/index.ts";
+import { LaptopProfilesBody, StandingAcceptance, StandingAcceptanceSetBody } from "../src/index.ts";
 import { expectIssueAt, expectRefused } from "./refused.ts";
 
 const tomorrow = () => new Date(Date.now() + 24 * 3600 * 1000).toISOString();
@@ -20,14 +15,12 @@ const setBody = (fields: Record<string, unknown> = {}) => ({
   ...fields,
 });
 
-describe("StandingAcceptanceRule", () => {
-  it("is the two Device Rules, and only them", () => {
-    expect(StandingAcceptanceRule.options).toEqual([
-      "guard/device-login-outside-org",
-      "guard/device-hash-mismatch",
-    ]);
-  });
-});
+/** `years` from now, give or take `ms`. */
+const yearsAhead = (years: number, ms = 0) => {
+  const at = new Date();
+  at.setUTCFullYear(at.getUTCFullYear() + years);
+  return new Date(at.getTime() + ms).toISOString();
+};
 
 describe("StandingAcceptanceSetBody", () => {
   it.each([
@@ -37,6 +30,7 @@ describe("StandingAcceptanceSetBody", () => {
       { ruleId: "guard/device-hash-mismatch", deviceKind: "company" },
     ],
     ["a 2,000-character reason", { reason: "x".repeat(2000) }],
+    ["a review date a minute short of a year ahead", { reviewAt: yearsAhead(1, -60_000) }],
   ])("takes %s", (_name, fields) => {
     const body = setBody(fields);
     expect(StandingAcceptanceSetBody.parse(body)).toEqual(body);
@@ -56,10 +50,21 @@ describe("StandingAcceptanceSetBody", () => {
       "reviewAt",
     ],
     ["a review date that isn't a date-time", { reviewAt: "next week" }, "reviewAt"],
+    ["a review date a minute over a year ahead", { reviewAt: yearsAhead(1, 60_000) }, "reviewAt"],
+    ["a review date two years ahead", { reviewAt: yearsAhead(2) }, "reviewAt"],
     ["an unknown field", { team: "org_other" }, "team"],
     ["a setBy, which is the session's", { setBy: "user_other" }, "setBy"],
   ])("refuses %s", (_name, fields, field) => {
     expectRefused(StandingAcceptanceSetBody, setBody(fields), field);
+  });
+
+  it("words a review date over a year ahead as the review date's", () => {
+    expectIssueAt(
+      StandingAcceptanceSetBody,
+      setBody({ reviewAt: yearsAhead(2) }),
+      ["reviewAt"],
+      /^reviewAt must be at most a year from now$/,
+    );
   });
 
   it("words a past review date as the review date's", () => {

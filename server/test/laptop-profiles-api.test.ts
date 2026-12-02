@@ -22,6 +22,7 @@ import {
   type LaptopProfileTables,
 } from "../src/modules/guard/laptop-profiles.ts";
 import { openApplicationKey } from "../src/modules/guard/profile-secrets.ts";
+import { createStandingAcceptances } from "../src/modules/guard/standing-acceptances.ts";
 import { MOVE_RULES } from "../src/wiring.ts";
 import { createWithTeam, type WithTeam } from "../src/with-team.ts";
 import { poolAs } from "./databases.ts";
@@ -57,6 +58,7 @@ const profilesApp = (
     moduleRoutes: [
       laptopProfileRoutes({
         laptopProfiles: createLaptopProfiles({ withTeam, profileSecretsKey }),
+        standingAcceptances: createStandingAcceptances({ withTeam }),
         findings: createFindings({ withTeam, moveRules: MOVE_RULES }),
       }),
     ],

@@ -14,6 +14,7 @@ import { deviceRoutes } from "../src/modules/guard/device-routes.ts";
 import { createDevices, type DeviceTables, type Devices } from "../src/modules/guard/devices.ts";
 import { laptopProfileRoutes } from "../src/modules/guard/laptop-profile-routes.ts";
 import { createLaptopProfiles } from "../src/modules/guard/laptop-profiles.ts";
+import { createStandingAcceptances } from "../src/modules/guard/standing-acceptances.ts";
 import type { AcceptedReleaseHashes } from "../src/modules/guard/release-hashes.ts";
 import { MOVE_RULES } from "../src/wiring.ts";
 import type { WithTeam } from "../src/with-team.ts";
@@ -89,6 +90,7 @@ export function devicesApp(
                 withTeam,
                 profileSecretsKey: randomBytes(32),
               }),
+              standingAcceptances: createStandingAcceptances({ withTeam }),
               findings,
             }),
           ]

@@ -34,6 +34,7 @@ import { judgeModelRoutes } from "./modules/guard/judge-model-routes.ts";
 import { createJudgeModels } from "./modules/guard/judge-models.ts";
 import { laptopProfileRoutes } from "./modules/guard/laptop-profile-routes.ts";
 import { createLaptopProfiles } from "./modules/guard/laptop-profiles.ts";
+import { createStandingAcceptances } from "./modules/guard/standing-acceptances.ts";
 import { createPackageRegistry } from "./modules/guard/package-registry.ts";
 import { pseudonymOfUserName } from "./modules/guard/pseudonym.ts";
 import { createRepoAssets, guardAssetCheck } from "./modules/guard/repo-assets.ts";
@@ -240,7 +241,11 @@ const appDeps: AppDeps = {
     }),
     // An Admin's Laptop profiles, and who has which. Without WARDEN_PROFILE_SECRETS_KEY, creates and edits answer 503;
     // the list and giving a profile still answer. Setting a Standing acceptance accepts the Open Findings it covers.
-    laptopProfileRoutes({ laptopProfiles, findings }),
+    laptopProfileRoutes({
+      laptopProfiles,
+      standingAcceptances: createStandingAcceptances({ withTeam }),
+      findings,
+    }),
     // An Agent session Finding's session record: its pseudonym and times, for the detail card. A person's own
     // sessions, through the pseudonym they linked.
     agentSessionRoutes({ findings, agentSessions, members }),

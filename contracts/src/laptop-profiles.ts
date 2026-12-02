@@ -132,15 +132,25 @@ export const StandingAcceptanceRule = z.enum([
 ]);
 export type StandingAcceptanceRule = z.infer<typeof StandingAcceptanceRule>;
 
+/** A year from now: the latest a Standing acceptance's review date may be, so each one is reviewed at least yearly. */
+const aYearFromNow = () => {
+  const at = new Date();
+  at.setUTCFullYear(at.getUTCFullYear() + 1);
+  return at.getTime();
+};
+
 /**
  * `POST /api/team/laptop-profiles/:id/standing-acceptances`' body (story 3; #837): one Device Rule, on one kind of
- * Device, with a reason and a review date later than now. The Team and the Admin are the session's, never the body's.
+ * Device, with a reason and a review date later than now and at most a year from now. The Team and the Admin are the
+ * session's, never the body's.
  */
 export const StandingAcceptanceSetBody = z.strictObject({
   ruleId: StandingAcceptanceRule,
   deviceKind: DeviceKind,
   reason: DecisionReason,
-  reviewAt: laterThanNow("reviewAt"),
+  reviewAt: laterThanNow("reviewAt").refine((at) => Date.parse(at) <= aYearFromNow(), {
+    message: "reviewAt must be at most a year from now",
+  }),
 });
 export type StandingAcceptanceSetBody = z.infer<typeof StandingAcceptanceSetBody>;
 

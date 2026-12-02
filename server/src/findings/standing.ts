@@ -1,26 +1,52 @@
 // A Standing acceptance set (Guard Local spec #562, story 3; #837): each Open Finding under its Rule on one of its
 // Assets becomes Accepted until its review date, with the Admin who set it as its Actor and a history row naming it.
-// A Finding a Lead already Accepted keeps their reason and date; a False positive or a Fixed one is left as it is
-// (a Fixed one is Accepted when a Scan sees it again, through the Scan's cover). Runs inside the caller's `withTeam`
-// transaction, under the Team's Findings lock.
+// Set again, it moves the Findings an earlier one of the same profile, Rule and kind accepted to its own reason and
+// date. A Finding a person reopened stays Open, and one a Lead Accepted keeps their reason and date; a False positive
+// or a Fixed one is left as it is (a Fixed one is Accepted when a Scan sees it again, through the Scan's cover). Runs
+// inside the caller's `withTeam` transaction, under the Team's Findings lock.
+import type { Finding } from "@warden/contracts";
 import type { Transaction } from "kysely";
 import type { Database } from "../schema.ts";
-import { acceptedUnder, standingReason, writtenAt, type StandingCover } from "./reconcile.ts";
-import { fromRow, toRow } from "./rows.ts";
+import { acceptedUnder, standingReason, type StandingCover } from "./reconcile.ts";
+import { fromRow } from "./rows.ts";
+import { writeChanges } from "./status-changes.ts";
 
-/** Accepts the Team's Open Findings `cover` covers, and returns their ids, ordered by id. */
+/**
+ * A Standing acceptance just set: its cover, and the earlier acceptances of the same profile, Rule and kind, whose
+ * Findings it takes over.
+ */
+export interface StandingSet {
+  cover: StandingCover;
+  renews: readonly string[];
+}
+
+/** A Finding's newest history row that isn't a run's Severity change: the one that set its Status as it is now. */
+interface StatusSetBy {
+  actor_kind: string;
+  status_before: string | null;
+  status_after: string;
+  standing_acceptance_id: string | null;
+}
+
+/** Whether `row` is a person's reopen (a Lead's reopen decision): then a Standing acceptance leaves the Finding Open. */
+const reopenedByPerson = (row: StatusSetBy | undefined) =>
+  row?.actor_kind === "person" &&
+  row.status_after === "open" &&
+  (row.status_before === "accepted" || row.status_before === "false_positive");
+
+/** Accepts the Team's Findings `set` covers, as the header says, and returns their ids, ordered by id. */
 export async function applyStanding(
   tx: Transaction<Database>,
   team: string,
-  cover: StandingCover,
+  { cover, renews }: StandingSet,
 ): Promise<string[]> {
   if (cover.assets.length === 0) return [];
-  const covered = (
+  const candidates = (
     await tx
       .selectFrom("findings")
       .selectAll()
       .where("team_id", "=", team)
-      .where("status", "=", "open")
+      .where("status", "in", ["open", "accepted"])
       .where("rule_id", "=", cover.ruleId)
       .where("moved_to", "is", null)
       .where((eb) =>
@@ -33,34 +59,57 @@ export async function applyStanding(
       .orderBy("id")
       .execute()
   ).map(fromRow);
-  if (covered.length === 0) return [];
+  if (candidates.length === 0) return [];
 
-  for (const finding of covered) {
-    const { team_id, id, ...fields } = toRow({ ...finding, ...acceptedUnder(cover) });
-    await tx
-      .updateTable("findings")
-      .set(fields)
-      .where("team_id", "=", team_id)
-      .where("id", "=", id)
-      .execute();
-  }
-  await tx
-    .insertInto("finding_history")
-    .values(
-      covered.map((finding) => ({
-        team_id: team,
-        finding_id: finding.id,
-        at: writtenAt,
-        status_before: finding.status,
-        status_after: "accepted" as const,
-        severity_before: finding.severity,
-        severity_after: finding.severity,
-        actor_kind: "person" as const,
-        actor_id: cover.by,
-        reason: standingReason(cover),
-        standing_acceptance_id: cover.acceptanceId,
-      })),
-    )
-    .execute();
+  const setBy = new Map<string, StatusSetBy>(
+    (
+      await tx
+        .selectFrom("finding_history")
+        .select([
+          "finding_id",
+          "actor_kind",
+          "status_before",
+          "status_after",
+          "standing_acceptance_id",
+        ])
+        .distinctOn("finding_id")
+        .where("team_id", "=", team)
+        .where(
+          "finding_id",
+          "in",
+          candidates.map((finding) => finding.id),
+        )
+        // A Scan's Severity change leaves the Status as the row before it set it.
+        .where((eb) =>
+          eb.not(
+            eb.and([
+              eb("actor_kind", "in", ["scan", "spot_run"]),
+              eb("status_before", "is not distinct from", eb.ref("status_after")),
+            ]),
+          ),
+        )
+        .orderBy("finding_id")
+        .orderBy("id", "desc")
+        .execute()
+    ).map((row) => [row.finding_id, row]),
+  );
+  const renewed = new Set(renews);
+  const covered = candidates.filter((finding: Finding) => {
+    const row = setBy.get(finding.id);
+    if (finding.status === "open") return !reopenedByPerson(row);
+    // Accepted: only when an earlier Standing acceptance of the same profile, Rule and kind accepted it.
+    return row?.standing_acceptance_id != null && renewed.has(row.standing_acceptance_id);
+  });
+
+  await writeChanges(
+    tx,
+    team,
+    covered.map((finding) => ({
+      before: finding,
+      after: { ...finding, ...acceptedUnder(cover) },
+      reason: standingReason(cover),
+    })),
+    { actor_kind: "person", actor_id: cover.by, standing_acceptance_id: cover.acceptanceId },
+  );
   return covered.map((finding) => finding.id);
 }

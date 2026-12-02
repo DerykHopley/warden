@@ -345,6 +345,63 @@ describe("story 3: an Admin's Standing acceptance", () => {
     });
     expect((await acceptanceRows(w.team)).map((row) => row.id)).toEqual([first.id, second.id]);
   });
+
+  it("set again before its review date, moves the Findings the earlier one accepted to the new reason and date", async () => {
+    const w = await world();
+    const laptop = await w.newDevice(ALICE, "company");
+    const first = setOk(await w.set(setBody({ reviewAt: inDays(7) })));
+    await w.report(laptop, ORG_B);
+    expect((await w.findingOn(laptop)).accepted_until).toBe(first.reviewAt);
+
+    const second = setOk(await w.set(setBody({ reason: "Renewed", reviewAt: inDays(60) })));
+
+    const renewed = await w.findingOn(laptop);
+    expect(renewed).toMatchObject({
+      status: "accepted",
+      accepted_reason: "Renewed",
+      accepted_until: second.reviewAt,
+    });
+    expect((await w.historyOf(renewed)).at(-1)).toEqual({
+      status_before: "accepted",
+      status_after: "accepted",
+      actor_kind: "person",
+      actor_id: ADMIN,
+      reason: `Standing acceptance ${second.id}: Renewed`,
+      standing_acceptance_id: second.id,
+    });
+    // The first one's date no longer reopens it.
+    const pastFirst = new Date(Date.parse(first.reviewAt) + 60_000);
+    expect(await w.findings.expireAcceptances(w.team, pastFirst)).toEqual([]);
+  });
+
+  it("set again, leaves a Finding a Lead reopened Open, and accepts one the daily Job reopened", async () => {
+    const w = await world();
+    const [reopenedByLead, reopenedByJob] = [
+      await w.newDevice(ALICE, "company"),
+      await w.newDevice(ALICE, "company"),
+    ];
+    const first = setOk(await w.set(setBody({ reviewAt: inDays(1) })));
+    for (const laptop of [reopenedByLead, reopenedByJob]) await w.report(laptop, ORG_B);
+    await w.findings.reopen(w.team, (await w.findingOn(reopenedByLead)).id, {
+      actor: { kind: "person", id: CAROL },
+      reason: "Look at this one again",
+    });
+    expect(
+      await w.findings.expireAcceptances(w.team, new Date(Date.parse(first.reviewAt) + 60_000)),
+    ).toEqual([(await w.findingOn(reopenedByJob)).id]);
+
+    const second = setOk(await w.set(setBody({ reason: "Set again" })));
+
+    expect(await w.findingOn(reopenedByLead)).toMatchObject({
+      status: "open",
+      accepted_reason: null,
+    });
+    expect(await w.findingOn(reopenedByJob)).toMatchObject({
+      status: "accepted",
+      accepted_reason: "Set again",
+      accepted_until: second.reviewAt,
+    });
+  });
 });
 
 describe("GET /api/team/laptop-profiles: standingAcceptances", () => {

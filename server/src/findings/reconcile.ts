@@ -284,7 +284,13 @@ export async function applyRun(
       outcome.reopened.push(found.id);
       changes.push(
         cover
-          ? { before: found, after, reason: standingReason(cover), cover }
+          ? {
+              before: found,
+              after,
+              // The row's Actor is the Admin, so the reason keeps the run that saw it again.
+              reason: `seen again by ${runName(run)}; ${standingReason(cover)}`,
+              cover,
+            }
           : { before: found, after, reason: `seen again by ${runName(run)}` },
       );
     } else if (after.severity !== found.severity) {

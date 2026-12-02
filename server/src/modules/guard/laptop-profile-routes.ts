@@ -1,8 +1,7 @@
 // A Team's Laptop profiles at the API (Guard Local spec #562, stories 1, 2 and 3; #807, #809, #837), mounted by the app
 // through `moduleRoutes` (ADR 0005): an Admin lists, creates and edits them, gives each person one, and sets Standing
-// acceptances in them. Admin-only; the Team is
-// always the session's, never the request's. No answer carries an Application key, and there is no delete route yet.
-// Nothing here logs: the app's request line is the only line.
+// acceptances in them. Admin-only; the Team is always the session's, never the request's. No answer carries an
+// Application key, and there is no delete route yet. Nothing here logs: the app's request line is the only line.
 import {
   LaptopProfileAssignBody,
   LaptopProfileCreateBody,
@@ -11,7 +10,6 @@ import {
   StandingAcceptanceSetBody,
   type LaptopProfileRefusalBody,
   type LaptopProfilesBody,
-  type StandingAcceptance,
 } from "@warden/contracts";
 import { z } from "zod";
 import type { MountRoutes } from "../../app.ts";
@@ -19,7 +17,7 @@ import type { Findings } from "../../findings/index.ts";
 import { pathId } from "../../path-id.ts";
 import { refusedBody } from "../../refused-body.ts";
 import type { LaptopProfiles } from "./laptop-profiles.ts";
-import { addStandingAcceptance, NoSuchLaptopProfile } from "./standing-acceptances.ts";
+import { addStandingAcceptance, type StandingAcceptances } from "./standing-acceptances.ts";
 
 export const LAPTOP_PROFILES_PATH = "/api/team/laptop-profiles";
 
@@ -40,9 +38,11 @@ const NO_SUCH_MEMBER = { error: "No such member" };
 
 export function laptopProfileRoutes({
   laptopProfiles,
+  standingAcceptances,
   findings,
 }: {
   laptopProfiles: LaptopProfiles;
+  standingAcceptances: StandingAcceptances;
   /** Accepts the Open Findings a Standing acceptance covers when it's set (ADR 0005: only Findings writes a Status). */
   findings: Pick<Findings, "acceptStanding">;
 }): MountRoutes {
@@ -52,7 +52,7 @@ export function laptopProfileRoutes({
       const body: LaptopProfilesBody = {
         profiles: await laptopProfiles.list(team),
         assignments: await laptopProfiles.assignments(team),
-        standingAcceptances: await laptopProfiles.standingAcceptances(team),
+        standingAcceptances: await standingAcceptances.list(team),
       };
       return c.json(body);
     });
@@ -70,24 +70,15 @@ export function laptopProfileRoutes({
         );
         if (!parsed.success) return c.json({ error: refusedBody(parsed.error) }, 400);
         const team = c.get("team");
-        let acceptance: StandingAcceptance | undefined;
-        try {
-          await findings.acceptStanding(team, async (tx) => {
-            const added = await addStandingAcceptance(
-              tx,
-              team,
-              id.data,
-              parsed.data,
-              c.get("session").userId,
-            );
-            acceptance = added.acceptance;
-            return added.cover;
-          });
-        } catch (error) {
-          if (error instanceof NoSuchLaptopProfile) return c.json(NO_SUCH_PROFILE, 404);
-          throw error;
+        const result = await findings.acceptStanding(team, (tx) =>
+          addStandingAcceptance(tx, team, id.data, parsed.data, c.get("session").userId),
+        );
+        switch (result.kind) {
+          case "set":
+            return c.json(result.acceptance, 201);
+          case "no_such_profile":
+            return c.json(NO_SUCH_PROFILE, 404);
         }
-        return c.json(acceptance, 201);
       },
     );
 

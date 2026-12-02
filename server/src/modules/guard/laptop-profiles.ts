@@ -12,14 +12,12 @@ import {
   type LaptopProfileCreateBody,
   type LaptopProfileEditBody,
   type LaptopProfileMode,
-  type StandingAcceptance,
 } from "@warden/contracts";
 import { sql, type Generated, type Transaction } from "kysely";
 import { z } from "zod";
 import { isPgError } from "../../database.ts";
 import type { GiveInvitedProfile } from "../../members.ts";
 import type { Database } from "../../schema.ts";
-import { standingAcceptancesOf } from "./standing-acceptances.ts";
 import type { WithTeam } from "../../with-team.ts";
 import { sealApplicationKey } from "./profile-secrets.ts";
 
@@ -91,8 +89,6 @@ export interface LaptopProfiles {
   ): Promise<LaptopProfileEdited>;
   /** Who has which profile in the Team, by person. */
   assignments(team: string): Promise<LaptopProfileAssignment[]>;
-  /** The Team's Standing acceptances: the newest per profile, Rule and kind, past review dates included. */
-  standingAcceptances(team: string): Promise<StandingAcceptance[]>;
   /** Gives `userId` the profile `id`, by `by`, replacing any they have. */
   give(team: string, userId: string, id: string, by: string): Promise<LaptopProfileGiven>;
   /** Takes `userId`'s profile away. */
@@ -237,8 +233,6 @@ export function createLaptopProfiles({
       return rows.map((row) => ({ userId: row.user_id, laptopProfileId: row.laptop_profile_id }));
     },
 
-    standingAcceptances: (team) => withTeam(team, standingAcceptancesOf),
-
     async give(team, userId, id, by) {
       try {
         await withTeam(team, (tx) =>
@@ -330,13 +324,21 @@ export async function allowedOrgsOf(
   return row?.allowed_orgs;
 }
 
-/** Whether the Team `tx` runs as has the profile `id` (a UUID). */
-async function profileExists(tx: Transaction<Database>, id: string): Promise<boolean> {
+/**
+ * Whether the Team `tx` runs as has the profile `id` (a UUID). With `lock`, the profile is held against a delete (`for
+ * key share`) until `tx` ends, so what the caller writes on a yes still names a profile.
+ */
+export async function profileExists(
+  tx: Transaction<Database>,
+  id: string,
+  { lock = false }: { lock?: boolean } = {},
+): Promise<boolean> {
   const row = await tx
     .$extendTables<LaptopProfileTables>()
     .selectFrom("laptop_profiles")
     .select("id")
     .where("id", "=", id)
+    .$if(lock, (query) => query.forKeyShare())
     .executeTakeFirst();
   return row !== undefined;
 }

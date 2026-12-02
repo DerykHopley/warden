@@ -50,8 +50,6 @@ const OVER_BODY_LIMIT = `The body is over ${DEVICE_CODE_BODY_LIMIT_BYTES / 1024}
 /** A Team id as the codes carry it before the dot: letters, digits, `_` and `-` (a Clerk Organization id). */
 export const TEAM_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
 
-export { DeviceKind };
-
 /** `POST /device-codes`' body: the Team to log in to, from its install command, and the laptop's kind. */
 export const DeviceCodeStartBody = z
   .strictObject({

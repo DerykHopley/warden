@@ -1,20 +1,21 @@
 // Standing acceptances (Guard Local spec #562, story 3; #837; GLOSSARY.md): an Admin accepts one Device Rule on one
 // kind of Device in a Laptop profile, with a reason and a review date. The table (0031_standing_acceptances) is
 // append-only: setting one again adds a row, and the newest row for a profile, Rule and kind is the one in force while
-// its review date is later than now. These run in the caller's transaction: setting one inside
-// `Findings.acceptStanding`, which then accepts the Open Findings it covers; reading the covers for a Device inside its
-// report's Scan; listing them for the Admin. Only the Findings module writes a Finding's Status (ADR 0005).
+// its review date is later than now. Setting one runs inside `Findings.acceptStanding`, which then accepts the
+// Findings it covers, and reading the covers for a Device runs inside its report's Scan, both in the caller's
+// transaction; the Admin's listing is the store's own. Only the Findings module writes a Finding's Status (ADR 0005).
 import type {
   DeviceKind,
   StandingAcceptance,
   StandingAcceptanceRule,
   StandingAcceptanceSetBody,
 } from "@warden/contracts";
-import { sql, type Generated, type Transaction } from "kysely";
-import type { StandingCover } from "../../findings/index.ts";
+import { sql, type Generated, type Selectable, type Transaction } from "kysely";
+import { isoDateTime, type StandingCover, type StandingSet } from "../../findings/index.ts";
 import type { Database } from "../../schema.ts";
+import type { WithTeam } from "../../with-team.ts";
 import type { Device, DeviceTables } from "./devices.ts";
-import type { LaptopProfileTables } from "./laptop-profiles.ts";
+import { profileExists, type LaptopProfileTables } from "./laptop-profiles.ts";
 
 /** Guard's Standing acceptances table, added to `withTeam`'s transaction with `$extendTables`. */
 export type StandingAcceptanceTables = {
@@ -31,17 +32,6 @@ export type StandingAcceptanceTables = {
   };
 };
 
-type Row = {
-  id: string;
-  laptop_profile_id: string;
-  rule_id: StandingAcceptanceRule;
-  device_kind: DeviceKind;
-  reason: string;
-  review_at: Date;
-  set_by: string;
-  set_at: Date;
-};
-
 const COLUMNS = [
   "id",
   "laptop_profile_id",
@@ -53,8 +43,10 @@ const COLUMNS = [
   "set_at",
 ] as const;
 
-/** A date-time as the API answers one: whole seconds without `.000`. */
-const dateTime = (date: Date) => date.toISOString().replace(/\.000Z$/, "Z");
+type Row = Pick<
+  Selectable<StandingAcceptanceTables["standing_acceptances"]>,
+  (typeof COLUMNS)[number]
+>;
 
 const toAcceptance = (row: Row): StandingAcceptance => ({
   id: row.id,
@@ -62,26 +54,26 @@ const toAcceptance = (row: Row): StandingAcceptance => ({
   ruleId: row.rule_id,
   deviceKind: row.device_kind,
   reason: row.reason,
-  reviewAt: dateTime(row.review_at),
+  reviewAt: isoDateTime(row.review_at),
   setBy: row.set_by,
-  setAt: dateTime(row.set_at),
+  setAt: isoDateTime(row.set_at),
 });
-
-/** Thrown by `addStandingAcceptance` for a profile the Team doesn't have, so the transaction writes nothing. */
-export class NoSuchLaptopProfile extends Error {
-  constructor(id: string) {
-    super(`No Laptop profile ${id} in the Team`);
-    this.name = "NoSuchLaptopProfile";
-  }
-}
 
 const tables = (tx: Transaction<Database>) =>
   tx.$extendTables<StandingAcceptanceTables & LaptopProfileTables & DeviceTables>();
 
 /**
+ * What setting a Standing acceptance answers: the row with what `Findings.acceptStanding` then accepts, or
+ * `no_such_profile` for a profile the Team doesn't have, with nothing written.
+ */
+export type StandingAcceptanceAdded =
+  | { kind: "set"; acceptance: StandingAcceptance; standing: StandingSet }
+  | { kind: "no_such_profile" };
+
+/**
  * Adds a Standing acceptance to the profile `profileId` (a UUID) of the Team `tx` runs as, set by `by`, and answers it
- * with its cover: each Device in the Team of its kind whose person holds the profile now. Throws
- * NoSuchLaptopProfile for a profile the Team doesn't have. `team` is the Team `tx` runs as.
+ * with its cover (each Device in the Team of its kind whose person holds the profile now) and the earlier acceptances
+ * of the same profile, Rule and kind it renews. `team` is the Team `tx` runs as.
  */
 export async function addStandingAcceptance(
   tx: Transaction<Database>,
@@ -89,17 +81,10 @@ export async function addStandingAcceptance(
   profileId: string,
   input: StandingAcceptanceSetBody,
   by: string,
-): Promise<{ acceptance: StandingAcceptance; cover: StandingCover }> {
-  const db = tables(tx);
-  const profile = await db
-    .selectFrom("laptop_profiles")
-    .select("id")
-    .where("id", "=", profileId)
-    // Held against a delete until the transaction ends.
-    .forKeyShare()
-    .executeTakeFirst();
-  if (profile === undefined) throw new NoSuchLaptopProfile(profileId);
+): Promise<StandingAcceptanceAdded> {
+  if (!(await profileExists(tx, profileId, { lock: true }))) return { kind: "no_such_profile" };
 
+  const db = tables(tx);
   const row = await db
     .insertInto("standing_acceptances")
     .values({
@@ -129,13 +114,26 @@ export async function addStandingAcceptance(
     .orderBy("devices.id")
     .execute();
 
+  const earlier = await db
+    .selectFrom("standing_acceptances")
+    .select("id")
+    .where("laptop_profile_id", "=", profileId)
+    .where("rule_id", "=", input.ruleId)
+    .where("device_kind", "=", input.deviceKind)
+    .where("id", "!=", row.id)
+    .execute();
+
   const acceptance = toAcceptance(row);
   return {
+    kind: "set",
     acceptance,
-    cover: coverOf(
-      acceptance,
-      devices.map(({ id }) => id),
-    ),
+    standing: {
+      cover: coverOf(
+        acceptance,
+        devices.map(({ id }) => id),
+      ),
+      renews: earlier.map(({ id }) => id),
+    },
   };
 }
 
@@ -161,14 +159,23 @@ function newest(tx: Transaction<Database>) {
     .orderBy("id", "desc");
 }
 
-/**
- * The Team's Standing acceptances as Setup lists them: for each profile, the newest per Rule and kind, past review
- * dates included, ordered by profile, Rule and kind.
- */
-export async function standingAcceptancesOf(
-  tx: Transaction<Database>,
-): Promise<StandingAcceptance[]> {
-  return (await newest(tx).execute()).map(toAcceptance);
+/** The Admin's listing of the Team's Standing acceptances. */
+export interface StandingAcceptances {
+  /**
+   * The Team's Standing acceptances as Setup lists them: for each profile, the newest per Rule and kind, past review
+   * dates included, ordered by profile, Rule and kind.
+   */
+  list(team: string): Promise<StandingAcceptance[]>;
+}
+
+export function createStandingAcceptances({
+  withTeam,
+}: {
+  withTeam: WithTeam;
+}): StandingAcceptances {
+  return {
+    list: (team) => withTeam(team, async (tx) => (await newest(tx).execute()).map(toAcceptance)),
+  };
 }
 
 /**

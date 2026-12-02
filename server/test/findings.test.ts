@@ -654,6 +654,20 @@ describe("ScanRecorder.standing: a Standing acceptance's cover (#837)", () => {
     });
   });
 
+  it("names the Scan that saw a Fixed Finding again in the reason of the row the cover writes", async () => {
+    const { team, device, cover } = await covered();
+    await scanDevice(team, device, { seen: [login(device)] });
+    await scanDevice(team, device, {});
+
+    await scanDevice(team, device, { seen: [login(device)], cover });
+
+    const [reopened] = await findings.list(team);
+    expect((await historyRows(team, reopened!.id)).at(-1)!.reason).toBe(
+      `seen again by Scan ${reopened!.last_seen_scan}; ` +
+        `Standing acceptance ${cover.acceptanceId}: ${cover.reason}`,
+    );
+  });
+
   it("leaves an Open Finding it sees Open, so a Lead's reopen sticks", async () => {
     const { team, device, cover } = await covered();
     await scanDevice(team, device, { seen: [login(device)] });

@@ -221,5 +221,6 @@ export * from "./hook.ts";
 export * from "./products.ts";
 export * from "./patch.ts";
 export * from "./vouch.ts";
+export * from "./device-kind.ts";
 export * from "./device-api.ts";
 export * from "./laptop-profiles.ts";
