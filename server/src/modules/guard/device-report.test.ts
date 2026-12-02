@@ -59,6 +59,8 @@ describe("the outside-org Observation", () => {
     expect(seen?.evidence.summary.endsWith(rule?.fix ?? "?")).toBe(true);
     expect(seen?.evidence.summary).not.toContain(SHA);
     expect(seen?.evidence.summary).not.toContain("0.1.1");
+    // The Location already names the agent; the summary holds only the org UUID from the body.
+    expect(seen?.evidence.summary).not.toContain("claude-code");
   });
 
   it("names an org sent in upper case in lower case, as a profile stores it", () => {

@@ -37,7 +37,7 @@ export function deviceReportScan(
       severity: outsideOrg.severity,
       title: outsideOrg.title,
       evidence: {
-        summary: `${agent} is signed in to org ${org}, which isn't one of the Laptop profile's allowed orgs. ${outsideOrg.fix}`,
+        summary: `Signed in to org ${org}, which isn't one of the Laptop profile's allowed orgs. ${outsideOrg.fix}`,
       },
     });
   }
