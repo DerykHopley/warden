@@ -23,6 +23,7 @@ import { nothingToDo, type PagePanel, type PanelContext } from "./panel.ts";
 import { PeoplePage } from "./People.tsx";
 import { signedInPersonName } from "./person-name.ts";
 import { ProductsPage } from "./Products.tsx";
+import { forgetReturnPath, keptReturnPath, returnPathOf } from "./return-path.ts";
 import { ROLE_WORDS } from "./roles.ts";
 import { GitHubSetupPage, SetupPage, WriteAppSetupPage } from "./Setup.tsx";
 import {
@@ -111,7 +112,8 @@ function ClerkLoadFailed() {
  * Signed out, at any path (spec #845): Clerk's Discord sign-in coming back at `/sso-callback`; the email form for its
  * own address or an invitation's link; otherwise the signed-out overview. Chosen once, as it mounts: Clerk's sign-in
  * strips `__clerk_ticket` and `__clerk_status` from the address once it has used them, and a later render mid-sign-up
- * must keep its form.
+ * must keep its form. The return path, where either sign-in comes back to (#892), is the address it opened at, worked
+ * out then for the same reason.
  */
 function SignedOut({ sessionEnded }: { sessionEnded: boolean }) {
   const [shown] = useState(() =>
@@ -121,9 +123,12 @@ function SignedOut({ sessionEnded }: { sessionEnded: boolean }) {
         ? "email"
         : "overview",
   );
+  const [returnPath] = useState(() => returnPathOf(location.pathname, location.search));
   if (shown === "callback") return <SSOCallbackPage />;
-  if (shown === "email") return <EmailSignInPage sessionEnded={sessionEnded} />;
-  return <SignedOutOverview sessionEnded={sessionEnded} />;
+  if (shown === "email") {
+    return <EmailSignInPage sessionEnded={sessionEnded} returnPath={returnPath} />;
+  }
+  return <SignedOutOverview sessionEnded={sessionEnded} returnPath={returnPath} />;
 }
 
 /** What the shell gives each page. */
@@ -169,6 +174,10 @@ const PAGES: (Page & { alsoAt?: Record<string, ComponentType<PageProps>> })[] = 
 
 /** The address bar's path without a trailing slash; `/` stays `/`. */
 const currentPath = () => location.pathname.replace(/\/+$/, "") || "/";
+
+/** A return path's own path, without its query or a trailing slash, as `currentPath` reads the address bar's. */
+const pathOf = (returnPath: string) =>
+  new URL(returnPath, location.origin).pathname.replace(/\/+$/, "") || "/";
 
 /** The page at `path`, under its header entry's path and label. */
 function pageAt(path: string): Page | undefined {
@@ -235,8 +244,12 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
     setMovedToMe(seenTeam !== undefined && signedIn.team !== null && signedIn.firstVisit);
   }
   // At `/`, a first visit or the person's Role picks the page, once /api/me has answered; until then no page shows.
-  // `/sso-callback` is `/` too: Clerk may set the session from a Discord sign-in before its navigation runs.
-  const path = currentPath() === SSO_CALLBACK_PATH ? "/" : currentPath();
+  // `/sso-callback` is the return path the Discord start kept (#892), `/` without one: Clerk may set the session from a
+  // Discord sign-in before its navigation runs. Read as the shell opens; the effect below forgets it.
+  const [ssoReturn] = useState(() =>
+    currentPath() === SSO_CALLBACK_PATH ? keptReturnPath() : null,
+  );
+  const path = currentPath() === SSO_CALLBACK_PATH ? pathOf(ssoReturn ?? "/") : currentPath();
   const landing = !signedIn?.role
     ? null
     : path === "/"
@@ -256,11 +269,13 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
   // as it renders, so the move renders it again.
   const [, setCreations] = useState(0);
   const onCreated = useCallback(() => setCreations((count) => count + 1), []);
-  // Signed in at `/sso-callback`, the address becomes `/` at once, whatever /api/me answers: with no landing page to
-  // replace it (no Team, a 409, a refusal), a reload would otherwise run Clerk's callback again.
+  // Signed in at `/sso-callback`, the address becomes the return path at once, whatever /api/me answers: with no
+  // landing page to replace it (no Team, a 409, a refusal), a reload would otherwise run Clerk's callback again.
   useEffect(() => {
-    if (currentPath() === SSO_CALLBACK_PATH) history.replaceState(null, "", "/");
-  }, []);
+    if (currentPath() !== SSO_CALLBACK_PATH) return;
+    forgetReturnPath();
+    history.replaceState(null, "", ssoReturn ?? "/");
+  }, [ssoReturn]);
   // Replaced, not pushed: the shell doesn't follow Back within the app, so a pushed entry would go back to nothing.
   useEffect(() => {
     if (landing !== null && currentPath() !== landing) history.replaceState(null, "", landing);

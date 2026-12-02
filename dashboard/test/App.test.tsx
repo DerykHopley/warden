@@ -125,6 +125,35 @@ describe("signed out (spec #845, stories 1 and 2)", () => {
     expect(discordButton()).not.toBeInTheDocument();
   });
 
+  // The return path (#892): the email link and the email form come back to the address the signed-out page opened.
+  it.each([
+    ["/setup/github?installation_id=1", "/setup/github?installation_id=1&sign-in=email"],
+    ["/", "/?sign-in=email"],
+  ])("at %s, Sign in with email links to %s", (address, href) => {
+    window.history.replaceState(null, "", address);
+    render(<App />);
+    expect(screen.getByRole("link", { name: "Sign in with email" })).toHaveAttribute("href", href);
+  });
+
+  it.each([
+    [
+      "/setup/github?installation_id=1&sign-in=email",
+      [
+        {
+          withSignUp: true,
+          forceRedirectUrl: "/setup/github?installation_id=1",
+          signUpForceRedirectUrl: "/setup/github?installation_id=1",
+        },
+      ],
+    ],
+    ["/?sign-in=email", [{ withSignUp: true }]],
+  ])("the email form at %s gives Clerk's sign-in the props %j", (address, props) => {
+    window.history.replaceState(null, "", address);
+    render(<App />);
+    expect(screen.getByText("Clerk sign-in")).toBeInTheDocument();
+    expect(clerk.signInProps).toEqual(props);
+  });
+
   // An invitation's link brings a person back with `__clerk_ticket` and `__clerk_status` (#636): Clerk's sign-in-or-up
   // flow signs a new person up on Warden's origin, instead of sending them to the Account Portal's sign-up.
   it.each([
@@ -153,24 +182,40 @@ describe("signed out (spec #845, stories 1 and 2)", () => {
     expect(discordButton()).not.toBeInTheDocument();
   });
 
-  it("at /sso-callback, renders Clerk's HandleSSOCallback: the app at /, the email form for more steps", () => {
-    window.history.replaceState(null, "", "/sso-callback");
-    render(<App />);
-    expect(screen.getByText("Clerk SSO callback")).toBeInTheDocument();
-    expect(cardNames()).toEqual([]);
-    const props = clerk.ssoCallbackProps.at(-1)!;
+  // The return path the Discord start kept (#892): the app at that path, the email form for more steps at it too. A
+  // kept path on another origin is no return path.
+  it.each([
+    ["nothing kept", null, "/", "/?sign-in=email"],
+    [
+      "/setup/github?installation_id=1 kept",
+      "/setup/github?installation_id=1",
+      "/setup/github?installation_id=1",
+      "/setup/github?installation_id=1&sign-in=email",
+    ],
+    ["//evil.example kept", "//evil.example", "/", "/?sign-in=email"],
+  ])(
+    "at /sso-callback with %s, renders Clerk's HandleSSOCallback: the app and the email form at the return path, then forgets it",
+    (_kept, kept, app, emailForm) => {
+      if (kept !== null) sessionStorage.setItem("warden.returnPath", kept);
+      window.history.replaceState(null, "", "/sso-callback");
+      render(<App />);
+      expect(screen.getByText("Clerk SSO callback")).toBeInTheDocument();
+      expect(cardNames()).toEqual([]);
+      const props = clerk.ssoCallbackProps.at(-1)!;
 
-    const decorateUrl = vi.fn((url: string) => `https://clerk.example/refresh?to=${url}`);
-    props.navigateToApp({ session: null, decorateUrl });
-    expect(decorateUrl).toHaveBeenCalledWith("/");
-    expect(goTo).toHaveBeenLastCalledWith("https://clerk.example/refresh?to=/");
+      const decorateUrl = vi.fn((url: string) => `https://clerk.example/refresh?to=${url}`);
+      props.navigateToApp({ session: null, decorateUrl });
+      expect(decorateUrl).toHaveBeenCalledWith(app);
+      expect(goTo).toHaveBeenLastCalledWith(`https://clerk.example/refresh?to=${app}`);
 
-    props.navigateToSignIn();
-    expect(goTo).toHaveBeenLastCalledWith("/?sign-in=email");
-    props.navigateToSignUp();
-    expect(goTo).toHaveBeenLastCalledWith("/?sign-in=email");
-    expect(fetchMock).not.toHaveBeenCalled();
-  });
+      props.navigateToSignIn();
+      expect(goTo).toHaveBeenLastCalledWith(emailForm);
+      props.navigateToSignUp();
+      expect(goTo).toHaveBeenLastCalledWith(emailForm);
+      expect(sessionStorage.getItem("warden.returnPath")).toBeNull();
+      expect(fetchMock).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe("App", () => {

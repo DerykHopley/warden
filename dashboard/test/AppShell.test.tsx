@@ -170,6 +170,29 @@ describe("the landing page by Role", () => {
     },
   );
 
+  // The return path the Discord start kept (#892): Clerk may sign the person in before its navigation runs.
+  it("signed in at /sso-callback with /setup/github?installation_id=1 kept, replaces the address with it and shows Connect GitHub", async () => {
+    sessionStorage.setItem("warden.returnPath", "/setup/github?installation_id=1");
+    window.history.replaceState(null, "", "/sso-callback");
+    clerk.auth.orgId = "org_a";
+    serve({
+      me: () => me("org_a", "member"),
+      repos: () => json(200, { repos: [] }),
+      writeGrant: () => json(200, { installations: [] }),
+      catalogues: () => json(200, { catalogues: [] }),
+    });
+    const entries = history.length;
+    render(<App />);
+
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Connect GitHub" }),
+    ).toBeInTheDocument();
+    expect(location.pathname + location.search).toBe("/setup/github?installation_id=1");
+    expect(history.length).toBe(entries);
+    expect(header().getByRole("link", { name: "Setup" })).toHaveAttribute("aria-current", "page");
+    expect(sessionStorage.getItem("warden.returnPath")).toBeNull();
+  });
+
   // With no landing page to replace it by, the callback's address would stay, and a reload would run the callback again.
   it.each([
     ["no Team", null, () => me(null, null), "Or create your own Team"],
