@@ -9,25 +9,25 @@ import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import type { AppEnv } from "../src/app.ts";
 import { createFindings } from "../src/findings/index.ts";
-import type { DeviceTables } from "../src/modules/guard/devices.ts";
-import { createLaptopProfiles } from "../src/modules/guard/laptop-profiles.ts";
 import { MOVE_RULES } from "../src/wiring.ts";
 import { createWithTeam, type WithTeam } from "../src/with-team.ts";
 import { poolAs } from "./databases.ts";
 import {
+  ACCEPTING_SHA,
   ALICE,
   codeOf,
   device,
   devicesApp,
   type DeviceSuite,
-  issued,
+  lastSeen,
   leave,
+  linked,
+  ORG_A,
+  ORG_B,
+  reportOf,
+  teamWithProfile,
 } from "./device-fixtures.ts";
-import { ADMIN, newTeam, testKey } from "./helpers.ts";
-import { laptopProfileInput } from "./laptop-profile-fixtures.ts";
-
-const ORG_A = "0b5c3e1a-7d2f-4c8e-9a6b-1f2e3d4c5b6a";
-const ORG_B = "5e6f7a8b-9c0d-4e1f-8a2b-3c4d5e6f7a8b";
+import { testKey } from "./helpers.ts";
 
 let pool: pg.Pool;
 let withTeam: WithTeam;
@@ -47,27 +47,6 @@ afterAll(async () => {
 type App = Hono<AppEnv>;
 
 const findings = () => createFindings({ withTeam, moveRules: MOVE_RULES });
-const laptopProfiles = () => createLaptopProfiles({ withTeam, profileSecretsKey: randomBytes(32) });
-
-/** A Team with its Admin and Alice, a Member given a Laptop profile allowing only ORG_A. */
-async function team() {
-  const t = await newTeam(withTeam, [
-    [ADMIN, "admin"],
-    [ALICE, "member"],
-  ]);
-  const created = await laptopProfiles().create(
-    t,
-    laptopProfileInput({ allowedOrgs: [ORG_A] }),
-    ADMIN,
-  );
-  if (created.kind !== "created") throw new Error(`No Laptop profile made: ${created.kind}`);
-  expect(await laptopProfiles().give(t, ALICE, created.profile.id, ADMIN)).toBe("given");
-  return t;
-}
-
-/** Alice's Device in `team`: started, approved and polled, with the clock moved past the interval. */
-const linked = (app: App, clock: { at: number }, team: string) =>
-  issued(suite, app, clock, ALICE, team);
 
 const heartbeat = (app: App, token: string | undefined, body?: unknown) =>
   device(app, "POST", "/device/heartbeat", { token, body });
@@ -79,17 +58,6 @@ async function whoAmI(app: App, token: string) {
   return DeviceBody.parse(answer.body);
 }
 
-/** The Team's Devices, each with its `last_seen_at`. */
-const deviceRows = (team: string) =>
-  withTeam(team, (tx) =>
-    tx
-      .$extendTables<DeviceTables>()
-      .selectFrom("devices")
-      .select(["id", "last_seen_at"])
-      .orderBy("id")
-      .execute(),
-  );
-
 /** How many Scans the Team has. */
 const scanCount = async (team: string) =>
   (await withTeam(team, (tx) => tx.selectFrom("scans").select("id").execute())).length;
@@ -97,8 +65,8 @@ const scanCount = async (team: string) =>
 describe("a heartbeat", () => {
   it("answers 204 with no body, and GET /device then answers the clock's time as last_seen_at", async () => {
     const { app, clock } = devicesApp(suite);
-    const t = await team();
-    const { device_id, device_token } = await linked(app, clock, t);
+    const t = await teamWithProfile(suite, [ORG_A]);
+    const { device_id, device_token } = await linked(suite, app, clock, t);
     expect((await whoAmI(app, device_token)).last_seen_at).toBeNull();
 
     clock.at += 60_000;
@@ -115,32 +83,25 @@ describe("a heartbeat", () => {
     // Reading it isn't being seen.
     clock.at += 60_000;
     expect((await whoAmI(app, device_token)).last_seen_at).toBe(seenAt);
-    expect(await deviceRows(t)).toEqual([{ id: device_id, last_seen_at: new Date(seenAt) }]);
+    expect(await lastSeen(suite, t)).toEqual({ [device_id]: new Date(seenAt) });
   });
 
   it("ignores a body sent with it, even one that isn't JSON", async () => {
     const { app, clock } = devicesApp(suite);
-    const t = await team();
-    const { device_token } = await linked(app, clock, t);
+    const t = await teamWithProfile(suite, [ORG_A]);
+    const { device_token } = await linked(suite, app, clock, t);
     expect((await heartbeat(app, device_token, "{")).status).toBe(204);
     expect((await heartbeat(app, device_token, { team: "org_other" })).status).toBe(204);
     expect((await whoAmI(app, device_token)).last_seen_at).toBe(new Date(clock.at).toISOString());
   });
 
   it("makes no Scan and changes no Finding", async () => {
-    const { app, clock } = devicesApp(suite, {
-      acceptedHashes: { "guard-local": ["a".repeat(64)], safeagents: [], plugin: [] },
-    });
-    const t = await team();
-    const { device_token } = await linked(app, clock, t);
+    const { app, clock } = devicesApp(suite, { acceptedHashes: ACCEPTING_SHA });
+    const t = await teamWithProfile(suite, [ORG_A]);
+    const { device_token } = await linked(suite, app, clock, t);
     const report = await device(app, "POST", "/device/reports", {
       token: device_token,
-      body: {
-        agents: [{ agent: "claude-code", login_org: ORG_B }],
-        guard_local: { version: "0.1.1", sha256: "a".repeat(64) },
-        safeagents: null,
-        plugin: null,
-      },
+      body: reportOf(ORG_B),
     });
     expect(report.status).toBe(204);
     const before = await findings().list(t);
@@ -166,8 +127,8 @@ describe("the Device token", () => {
 
   it("answers 401 bad_token for the token of a person who has left the Team", async () => {
     const { app, clock, inClerk } = devicesApp(suite);
-    const t = await team();
-    const { device_token } = await linked(app, clock, t);
+    const t = await teamWithProfile(suite, [ORG_A]);
+    const { device_token } = await linked(suite, app, clock, t);
     await leave(suite, app, inClerk, t, ALICE);
     const answer = await heartbeat(app, device_token);
     expect(answer.status).toBe(401);
@@ -185,37 +146,35 @@ describe("the Device token", () => {
         },
       }),
     });
-    const t = await team();
-    const { device_token } = await linked(app, clock, t);
+    const t = await teamWithProfile(suite, [ORG_A]);
+    const { device_token } = await linked(suite, app, clock, t);
     before.run = () => leave(suite, app, inClerk, t, ALICE);
     const answer = await heartbeat(app, device_token);
     expect(answer.status).toBe(401);
     expect(codeOf(answer)).toBe("bad_token");
-    expect(await deviceRows(t)).toEqual([]);
+    expect(await lastSeen(suite, t)).toEqual({});
   });
 });
 
 describe("Team isolation", () => {
   it("never sets last_seen_at on another Team's Device", async () => {
     const { app, clock } = devicesApp(suite);
-    const teamA = await team();
-    const teamB = await team();
-    const a = await linked(app, clock, teamA);
-    const b = await linked(app, clock, teamB);
+    const teamA = await teamWithProfile(suite, [ORG_A]);
+    const teamB = await teamWithProfile(suite, [ORG_A]);
+    const a = await linked(suite, app, clock, teamA);
+    const b = await linked(suite, app, clock, teamB);
     clock.at += 60_000;
     expect((await heartbeat(app, a.device_token)).status).toBe(204);
-    expect(await deviceRows(teamA)).toEqual([
-      { id: a.device_id, last_seen_at: new Date(clock.at) },
-    ]);
-    expect(await deviceRows(teamB)).toEqual([{ id: b.device_id, last_seen_at: null }]);
+    expect(await lastSeen(suite, teamA)).toEqual({ [a.device_id]: new Date(clock.at) });
+    expect(await lastSeen(suite, teamB)).toEqual({ [b.device_id]: null });
   });
 });
 
 describe("the heartbeat limits", () => {
   it("answers the 61st heartbeat from one Device in an hour 429 rate_limited with Retry-After", async () => {
     const { app, clock } = devicesApp(suite);
-    const t = await team();
-    const { device_token } = await linked(app, clock, t);
+    const t = await teamWithProfile(suite, [ORG_A]);
+    const { device_token } = await linked(suite, app, clock, t);
     for (let i = 0; i < 60; i++) {
       expect((await heartbeat(app, device_token)).status).toBe(204);
     }
@@ -236,8 +195,8 @@ describe("the heartbeat limits", () => {
             : devices.seen(seenDevice, at),
       }),
     });
-    const t = await team();
-    const { device_token } = await linked(app, clock, t);
+    const t = await teamWithProfile(suite, [ORG_A]);
+    const { device_token } = await linked(suite, app, clock, t);
     for (let i = 0; i < 59; i++) {
       expect((await heartbeat(app, device_token)).status).toBe(204);
     }

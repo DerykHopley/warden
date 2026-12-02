@@ -1,6 +1,8 @@
-// The Device API's test fixtures (Guard Local spec #562; #790, #823, #824), shared by the device-code login tests, the
-// report tests and the heartbeat tests: the app with the Devices routes on one test clock, a Device API request, a linked Device, and the leave
-// step. Each takes the suite's key, public key and `withTeam`, made in its `beforeAll`.
+// The Device API's test fixtures (Guard Local spec #562; #790, #823, #824), shared by the device-code login tests,
+// the report tests and the heartbeat tests: the app with the Devices routes on one test clock, a Device API request,
+// a Team with a Laptop profile, a linked Device, a report body, the Devices' last seen, and the leave step. Each takes
+// the suite's key, public key and `withTeam`, made in its `beforeAll`.
+import { randomBytes } from "node:crypto";
 import { DeviceApiError, DeviceCodeStarted, DeviceTokenIssued } from "@warden/contracts";
 import type { Hono } from "hono";
 import type { CryptoKey } from "jose";
@@ -9,15 +11,31 @@ import type { AppEnv } from "../src/app.ts";
 import { createFindings, type Findings } from "../src/findings/index.ts";
 import type { ClerkOrganizations } from "../src/members.ts";
 import { deviceRoutes } from "../src/modules/guard/device-routes.ts";
-import { createDevices, type Devices } from "../src/modules/guard/devices.ts";
+import { createDevices, type DeviceTables, type Devices } from "../src/modules/guard/devices.ts";
+import { createLaptopProfiles } from "../src/modules/guard/laptop-profiles.ts";
 import type { AcceptedReleaseHashes } from "../src/modules/guard/release-hashes.ts";
 import { MOVE_RULES } from "../src/wiring.ts";
 import type { WithTeam } from "../src/with-team.ts";
-import { ADMIN, call, noClerk, testApp } from "./helpers.ts";
+import { ADMIN, call, newTeam, noClerk, testApp } from "./helpers.ts";
+import { laptopProfileInput } from "./laptop-profile-fixtures.ts";
 
 export const ALICE = "user_alice";
 export const BOB = "user_bob";
 export const CAROL = "user_carol";
+
+/** Two Claude org UUIDs: a Laptop profile allows ORG_A, and a login to ORG_B is outside it. */
+export const ORG_A = "0b5c3e1a-7d2f-4c8e-9a6b-1f2e3d4c5b6a";
+export const ORG_B = "5e6f7a8b-9c0d-4e1f-8a2b-3c4d5e6f7a8b";
+
+/** The Guard Local hash `reportOf` reports. */
+export const GUARD_LOCAL_SHA = "a".repeat(64);
+
+/** Accepted release hashes that accept only `reportOf`'s Guard Local hash, so its report raises no hash mismatch. */
+export const ACCEPTING_SHA: AcceptedReleaseHashes = {
+  "guard-local": [GUARD_LOCAL_SHA],
+  safeagents: [],
+  plugin: [],
+};
 
 /** What a suite makes in its `beforeAll`: the session key, its public half, and `withTeam` on the suite's database. */
 export type DeviceSuite = { key: CryptoKey; publicPem: string; withTeam: WithTeam };
@@ -117,6 +135,51 @@ export async function issued(
   expect(polled.status).toBe(201);
   return DeviceTokenIssued.parse(polled.body);
 }
+
+/** Alice's Device in `team`, of `kind`: as `issued` makes it. */
+export const linked = (
+  suite: DeviceSuite,
+  app: App,
+  clock: { at: number },
+  team: string,
+  kind = "company",
+) => issued(suite, app, clock, ALICE, team, kind);
+
+/** A new Team with its Admin and Alice, a Member given a Laptop profile allowing only `allowedOrgs`. */
+export async function teamWithProfile({ withTeam }: DeviceSuite, allowedOrgs: string[]) {
+  const t = await newTeam(withTeam, [
+    [ADMIN, "admin"],
+    [ALICE, "member"],
+  ]);
+  const laptopProfiles = createLaptopProfiles({ withTeam, profileSecretsKey: randomBytes(32) });
+  const created = await laptopProfiles.create(t, laptopProfileInput({ allowedOrgs }), ADMIN);
+  if (created.kind !== "created") throw new Error(`No Laptop profile made: ${created.kind}`);
+  expect(await laptopProfiles.give(t, ALICE, created.profile.id, ADMIN)).toBe("given");
+  return t;
+}
+
+/** A valid report of `claude-code` signed in to `loginOrg`, Guard Local at `GUARD_LOCAL_SHA`; `fields` replace any. */
+export const reportOf = (loginOrg: string | null, fields: Record<string, unknown> = {}) => ({
+  agents: [{ agent: "claude-code", login_org: loginOrg }],
+  guard_local: { version: "0.1.1", sha256: GUARD_LOCAL_SHA },
+  safeagents: null,
+  plugin: null,
+  ...fields,
+});
+
+/** The Team's Devices' `last_seen_at`, by id. */
+export const lastSeen = async ({ withTeam }: DeviceSuite, team: string) =>
+  Object.fromEntries(
+    (
+      await withTeam(team, (tx) =>
+        tx
+          .$extendTables<DeviceTables>()
+          .selectFrom("devices")
+          .select(["id", "last_seen_at"])
+          .execute(),
+      )
+    ).map((row) => [row.id, row.last_seen_at]),
+  );
 
 /** Lets the leave step run: Clerk no longer lists `who`, then the Admin lists the Team's people. */
 export async function leave(

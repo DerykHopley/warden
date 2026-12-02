@@ -1,5 +1,6 @@
-// The Device API's limits (Guard Local spec #562, slice 4, #790; reports, #823; heartbeats, #824), on a test clock: each counts in this instance's
-// memory, holds the next attempt back with the whole seconds to wait, and lets it through once its window is over.
+// The Device API's limits (Guard Local spec #562, slice 4, #790; reports, #823; heartbeats, #824), on a test clock:
+// each counts in this instance's memory, holds the next attempt back with the whole seconds to wait, and lets it
+// through once its window is over.
 import { describe, expect, it } from "vitest";
 import {
   APPROVAL_REFUSALS_PER_10_MINUTES,

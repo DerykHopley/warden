@@ -6,7 +6,7 @@
 // `team_members` row, by cascading foreign keys. Each Device keeps when it was last seen (#824, 0030_device_last_seen).
 import { randomInt } from "node:crypto";
 import type { DeviceKind } from "@warden/contracts";
-import type { Generated, Transaction } from "kysely";
+import { type Generated, sql, type Transaction } from "kysely";
 import type { Database } from "../../schema.ts";
 import type { WithTeam } from "../../with-team.ts";
 import { allowedOrgsOf, holdsProfile, inTeam } from "./laptop-profiles.ts";
@@ -158,8 +158,9 @@ export async function reportAllowance(
 
 /**
  * Sets `device`'s `last_seen_at` to `at` in the Team `tx` runs as (#824): a report's, inside its Scan's transaction
- * once `reportAllowance` allows it, so a refused or rolled-back report leaves it as it was; or a heartbeat's. Answers
- * whether a row was written: none when the Device is gone.
+ * once `reportAllowance` allows it, so a refused or rolled-back report leaves it as it was; or a heartbeat's. It never
+ * moves back: a report's `at` is its receipt, fixed before its Scan waits for the Team's Findings lock, so a heartbeat
+ * can commit a later time meanwhile. Answers whether a row was written: none when the Device is gone.
  */
 export async function markSeen(
   tx: Transaction<Database>,
@@ -169,7 +170,7 @@ export async function markSeen(
   const updated = await tx
     .$extendTables<DeviceTables>()
     .updateTable("devices")
-    .set({ last_seen_at: at })
+    .set({ last_seen_at: sql<Date>`greatest(coalesce(last_seen_at, ${at}), ${at})` })
     .where("id", "=", device.id)
     .where("user_id", "=", device.userId)
     .executeTakeFirst();
