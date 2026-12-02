@@ -10,7 +10,8 @@
 // opened, for Me's own test; Acme's Grace gets a Laptop profile, sealed with a profile secrets key made for the run and
 // handed to the server (`seedGraceLaptopProfile`), so she can approve a laptop at /device; Kauri gets one given to no
 // one, for People's Laptop profile select (`seedKauriLaptopProfile`); Larch's Lise gets one and her Admin Hertha none,
-// for story 7's verified link (`seedLarchLaptopProfile`); Cedar gets two Repo Assets
+// for story 7's verified link (`seedLarchLaptopProfile`); Maple's Rachel gets one, for story 8's Devices on People
+// (`seedMapleLaptopProfile`); Cedar gets two Repo Assets
 // and a stale Guard Scan of them (`seedCedarRepos`); Dahlia gets one Repo Asset, a write grant and an Open Finding for
 // story 6's Fix PR (`seedDahliaFixPr`); Fir gets one Repo Asset and a Guard Scan of it with an Open Finding under
 // 1.3.3 for the Control card (`seedFirControl`); Ginkgo gets two hook tokens, issued 50 and 25 hours before the run
@@ -85,7 +86,10 @@ import {
   LARCH_LAPTOPS,
   LISE,
   LOIS,
+  MAPLE,
+  MAPLE_LAPTOPS,
   MARGARET,
+  RACHEL,
   RADIA,
   ROSALIND,
   sessionToken,
@@ -355,6 +359,28 @@ async function seedLarchLaptopProfile(
 }
 
 /**
+ * Maple's "Maple laptops" for the Guard Local spec's story 8 (#896), as warden_app inside withTeam: made as Emmy's
+ * would be and given to Rachel, so she approves her laptops' logins at /device (e2e/devices.spec.ts).
+ */
+async function seedMapleLaptopProfile(
+  connection: { host: string; port: number },
+  database: string,
+  profileSecretsKey: Buffer,
+) {
+  await withAppPool(connection, database, async (withTeam) => {
+    const store = createLaptopProfiles({ withTeam, profileSecretsKey });
+    const created = await store.create(
+      MAPLE.id,
+      laptopProfileInput({ name: MAPLE_LAPTOPS }),
+      MAPLE.admin.userId,
+    );
+    if (created.kind !== "created") throw new Error(`Maple's Laptop profile: ${created.kind}`);
+    const given = await store.give(MAPLE.id, RACHEL.userId, created.profile.id, MAPLE.admin.userId);
+    if (given !== "given") throw new Error(`Rachel's Laptop profile: ${given}`);
+  });
+}
+
+/**
  * Kauri's "Kauri shared laptops" for the Guard Local spec's story 2 (#818), as warden_app inside withTeam: made as
  * Rosalind's would be and given to no one, so People's test (e2e/laptop-profile-people.spec.ts) gives it from a row and
  * sends it with an invitation. Setup's own test (e2e/laptop-profiles.spec.ts) adds its profiles beside it.
@@ -491,6 +517,7 @@ export default async function globalSetup() {
       JUNIPER,
       KAURI,
       LARCH,
+      MAPLE,
     ];
     const clerkPeople = Object.fromEntries(
       teams.map((team) => [team.id, team.people.map((person) => person.userId)]),
@@ -557,6 +584,7 @@ export default async function globalSetup() {
             JUNIPER.admin,
             KAURI.admin,
             LARCH.admin,
+            MAPLE.admin,
           ]
             .map((person) => person.userId)
             .join(","),
@@ -639,6 +667,10 @@ export default async function globalSetup() {
     await open(LARCH.admin, LARCH, "admin");
     await open(LISE, LARCH, "member");
     await seedLarchLaptopProfile(connection, database.name, profileSecretsKey);
+    // Maple is story 8's alone (e2e/devices.spec.ts): Rachel's laptops log in and report, and Emmy changes their kind.
+    await open(MAPLE.admin, MAPLE, "admin");
+    await open(RACHEL, MAPLE, "member");
+    await seedMapleLaptopProfile(connection, database.name, profileSecretsKey);
     for (const team of [ACME, BLUEBIRD]) {
       await run(process.execPath, ["server/src/seed.ts", team.id, "--no-product"], {
         ...db,
