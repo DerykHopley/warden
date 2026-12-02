@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   ConflictBody,
+  CreatedTeamBody,
+  CreateTeamBody,
   FirstDayBody,
   FirstDayChangeBody,
   InvitationsBody,
@@ -13,6 +15,7 @@ import {
   PseudonymLinksBody,
   PseudonymLinkStatusBody,
   RoleChangeBody,
+  TeamCreationRefusalBody,
   TeamMember,
 } from "../src/index.ts";
 import { expectRefused } from "./refused.ts";
@@ -196,5 +199,64 @@ describe("NoTeamBody", () => {
 
   it("refuses another code", () => {
     expectRefused(NoTeamBody, { error: "words", code: "role_too_low" }, "code");
+  });
+});
+
+describe("CreateTeamBody (spec #845)", () => {
+  it("trims the name", () => {
+    expect(CreateTeamBody.parse({ name: "  Acme  " })).toEqual({ name: "Acme" });
+  });
+
+  it("accepts a name of 64 characters", () => {
+    const name = "a".repeat(64);
+    expect(CreateTeamBody.parse({ name })).toEqual({ name });
+  });
+
+  it.each([
+    ["no name", {}],
+    ["a spaces-only name", { name: "   " }],
+    ["a 65-character name", { name: "a".repeat(65) }],
+    ["a name with a newline", { name: "Acme\nTeam" }],
+    ["a name with a tab", { name: "Acme\tTeam" }],
+  ])("refuses %s", (_name, body) => {
+    expectRefused(CreateTeamBody, body, "name");
+  });
+});
+
+describe("CreatedTeamBody (spec #845)", () => {
+  it("accepts the Team (its Clerk Organization id) and its name", () => {
+    const body = { team: "org_1", name: "Acme" };
+    expect(CreatedTeamBody.parse(body)).toEqual(body);
+  });
+});
+
+describe("TeamCreationRefusalBody (spec #845)", () => {
+  it.each(["not_on_team_creators_list", "not_in_discord_server", "not_signed_in_with_discord"])(
+    "accepts team_creation_refused with the reason %s",
+    (reason) => {
+      const body = { error: "words", code: "team_creation_refused", reason };
+      expect(TeamCreationRefusalBody.parse(body)).toEqual(body);
+    },
+  );
+
+  it.each(["discord_sign_in_again", "discord_unreachable", "clerk_unreachable"])(
+    "accepts %s with no reason",
+    (code) => {
+      const body = { error: "words", code };
+      expect(TeamCreationRefusalBody.parse(body)).toEqual(body);
+    },
+  );
+
+  it("refuses a reason on another code", () => {
+    const body = { error: "words", code: "discord_unreachable", reason: "not_in_discord_server" };
+    expect(TeamCreationRefusalBody.safeParse(body).success).toBe(false);
+  });
+
+  it.each([
+    ["no reason", undefined],
+    ["a reason outside the three", "banned"],
+  ])("refuses team_creation_refused with %s", (_name, reason) => {
+    const body = { error: "words", code: "team_creation_refused", reason };
+    expectRefused(TeamCreationRefusalBody, body, "reason");
   });
 });

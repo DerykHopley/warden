@@ -353,7 +353,7 @@ export type FirstDayChanged =
 const CLERK_ADMIN = "org:admin";
 
 /** How long a call waits for Clerk (mostly while it holds the Team's lock and a connection). */
-const CLERK_TIMEOUT_MS = 5000;
+export const CLERK_TIMEOUT_MS = 5000;
 
 /** How many invitations a Team sends in any hour, whatever became of them: ADR 0008's Team size. Each sends an email. */
 export const INVITATIONS_PER_HOUR = 20;

@@ -140,6 +140,52 @@ export const NoTeamBody = z.object({ error: z.string(), code: z.literal("no_team
 export type NoTeamBody = z.infer<typeof NoTeamBody>;
 
 /**
+ * `POST /api/teams`' body (spec #845): the new Team's name, trimmed, then 1 to 64 characters with no control character.
+ * Clerk names the Organization with it.
+ */
+export const CreateTeamBody = z.object({
+  name: z
+    .string()
+    .trim()
+    .min(1)
+    .max(64)
+    .regex(/^\P{Cc}*$/u, "can't hold a control character, such as a newline"),
+});
+export type CreateTeamBody = z.infer<typeof CreateTeamBody>;
+
+/** `POST /api/teams`' 201: the new Team, by its Clerk Organization id, and its name. */
+export const CreatedTeamBody = z.object({ team: z.string().min(1), name: z.string() });
+export type CreatedTeamBody = z.infer<typeof CreatedTeamBody>;
+
+/**
+ * Why the Team creation limit refused someone (spec #845): off the Team creators list where only the list counts, not
+ * in the Discord server, or not signed in with Discord.
+ */
+export const TeamCreationRefusalReason = z.enum([
+  "not_on_team_creators_list",
+  "not_in_discord_server",
+  "not_signed_in_with_discord",
+]);
+export type TeamCreationRefusalReason = z.infer<typeof TeamCreationRefusalReason>;
+
+/**
+ * `POST /api/teams`' coded refusal, so the dashboard tells its causes apart without matching words: the limit refused
+ * (403, with its reason), Discord's sign-in needs doing again (403), or Discord or Clerk didn't answer (503: try again).
+ */
+export const TeamCreationRefusalBody = z.discriminatedUnion("code", [
+  z.object({
+    error: z.string(),
+    code: z.literal("team_creation_refused"),
+    reason: TeamCreationRefusalReason,
+  }),
+  z.strictObject({
+    error: z.string(),
+    code: z.enum(["discord_sign_in_again", "discord_unreachable", "clerk_unreachable"]),
+  }),
+]);
+export type TeamCreationRefusalBody = z.infer<typeof TeamCreationRefusalBody>;
+
+/**
  * `PUT /api/me/pseudonym`'s body (People spec #561, story 5): the laptop user name the hook sends as
  * `X-Warden-Developer`. Kept as it is: the server reads it as the hook reads its header, so the same name gives the
  * same pseudonym. It's never stored.

@@ -5,7 +5,7 @@ import { createClerkClient } from "@clerk/backend";
 import { serve } from "@hono/node-server";
 import { createApp, type AppDeps } from "./app.ts";
 import { createClerkVerifier } from "./auth.ts";
-import { clerkOrganizations } from "./clerk-organizations.ts";
+import { clerkOrganizations, clerkTeamOrganizations } from "./clerk-organizations.ts";
 import { ConfigError, loadConfig, type Config } from "./config.ts";
 import { connectionFailure, createHealthCheck, createPool, guardDatabaseRole } from "./database.ts";
 import { createFindings } from "./findings/index.ts";
@@ -40,6 +40,7 @@ import { vouchRoutes } from "./modules/vouch/routes.ts";
 import { judgeJobStarterFor, scanJobStarterFor } from "./scan-job-starters.ts";
 import { createScans } from "./scans.ts";
 import { createShutdown } from "./shutdown.ts";
+import { createTeamCreation } from "./team-creation.ts";
 import { MOVE_RULES, scanners } from "./wiring.ts";
 import { createWithTeam } from "./with-team.ts";
 
@@ -131,7 +132,15 @@ const appDeps: AppDeps = {
   verifySessionToken: createClerkVerifier(config.clerk),
   members,
   // Only these Clerk user ids may create a new Team; with none set, nobody may (#723).
-  isTeamCreator: (userId) => config.teamCreators.includes(userId),
+  // No Discord check is wired until #855: under `discord` with a server id, someone off the list gets 503.
+  teamCreation: createTeamCreation({
+    withTeam,
+    logger,
+    clerk: clerkTeamOrganizations(clerk.organizations),
+    teamCreators: config.teamCreators,
+    limit: config.teamCreationLimit,
+    discordServerId: config.discordServerId,
+  }),
   findings,
   scans,
   // The Job's own list, so a start names the Rules the Job will run; the server reads no repo, so no RepoReader.

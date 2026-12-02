@@ -1,5 +1,6 @@
 // The production Clerk seam: Clerk's Backend API sets a person's Clerk role in an Organization (ADR 0008), sends,
-// lists and revokes its invitations, holds the Role an invitation carried, and lists who is in each Organization.
+// lists and revokes its invitations, holds the Role an invitation carried, and lists who is in each Organization. Team
+// creation creates an Organization, and deletes one it couldn't write a Team for (spec #845).
 import { isClerkAPIResponseError } from "@clerk/backend/errors";
 import type {
   ClerkInvitationRequest,
@@ -8,6 +9,7 @@ import type {
   ClerkPendingInvitation,
   MembershipRoleChange,
 } from "./members.ts";
+import { ClerkRefusedName, type ClerkTeamOrganizations } from "./team-creation.ts";
 
 /** The calls Warden makes, as `createClerkClient(...).organizations` has them. */
 export type OrganizationApi = {
@@ -167,6 +169,40 @@ export function clerkOrganizations(api: OrganizationApi): ClerkOrganizations {
       });
       const membership = memberships.data[0];
       return membership === undefined ? null : (membership.publicMetadata ?? {});
+    },
+  };
+}
+
+/** The calls Team creation makes (spec #845), as `createClerkClient(...).organizations` has them. */
+export type TeamOrganizationApi = {
+  createOrganization(params: { name: string; createdBy: string }): Promise<{ id: string }>;
+  deleteOrganization(organizationId: string): Promise<unknown>;
+};
+
+/**
+ * Creates and deletes the Organization a new Team is. Clerk refusing the name (a 4xx other than 429) throws
+ * ClerkRefusedName; any other refusal throws as it came, which the route reads as Clerk not answering.
+ */
+export function clerkTeamOrganizations(api: TeamOrganizationApi): ClerkTeamOrganizations {
+  return {
+    create: async (name, createdBy) => {
+      try {
+        const { id } = await api.createOrganization({ name, createdBy });
+        return { id };
+      } catch (error) {
+        if (
+          isClerkAPIResponseError(error) &&
+          error.status >= 400 &&
+          error.status < 500 &&
+          error.status !== 429
+        ) {
+          throw new ClerkRefusedName(error);
+        }
+        throw error;
+      }
+    },
+    delete: async (id) => {
+      await api.deleteOrganization(id);
     },
   };
 }

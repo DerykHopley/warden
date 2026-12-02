@@ -72,17 +72,15 @@ import {
 } from "./scans.ts";
 import { securityHeaders } from "./security-headers.ts";
 import { clientAddress, createSignInLimit } from "./sign-in-limit.ts";
+import type { TeamCreation } from "./team-creation.ts";
 
 export type AppDeps = {
   logger: Logger;
   verifySessionToken: VerifySessionToken;
   /** Each person's Role in their Team, through withTeam on the server's pool. */
   members: Members;
-  /**
-   * Whether a Clerk user id is on WARDEN_TEAM_CREATORS (#723). Nothing reads it while a first visit no longer creates a
-   * Team; spec #845's Team creation replaces it.
-   */
-  isTeamCreator: (userId: string) => boolean;
+  /** `POST /api/teams` (spec #845): the Team creation limit, Clerk's Organization and the Team, together. */
+  teamCreation: TeamCreation;
   /** The Findings module, with each module's move rule, through withTeam on the server's pool. */
   findings: Findings;
   /** Queued Scans, through withTeam on the server's pool. */
@@ -840,6 +838,13 @@ export function createApp(deps: AppDeps, mount?: MountRoutes): Hono<AppEnv> {
     const scan = id === undefined ? undefined : await deps.scans.get(c.get("team"), id);
     if (scan === undefined) return c.json({ error: "No such Scan" }, 404);
     return c.json(scan satisfies ScanBody);
+  });
+
+  // Creating a Team (spec #845): any signed-in person, with or without a Team already (story 10), so signIn alone.
+  app.post("/api/teams", async (c) => {
+    const session = await signIn(c);
+    if (session instanceof Response) return session;
+    return deps.teamCreation.answer(c, session.userId);
   });
 
   for (const mountModule of deps.moduleRoutes) mountModule(app, requireRole);
