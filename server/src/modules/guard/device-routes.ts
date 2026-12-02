@@ -3,7 +3,8 @@
 // /api/v1/device-codes/token`) take no token; `GET /api/v1/device` is the first route behind the Device token check,
 // which `createRequireDevice` makes and later routes reuse, as `POST /api/v1/device/reports` does (#823): a Device's
 // report, reconciled as one Guard Scan of it. `POST /api/v1/device/heartbeat` (#824) only sets the Device's
-// `last_seen_at`, which an accepted report sets too. On the dashboard API: a signed-in person, at any Role,
+// `last_seen_at`, which an accepted report sets too. `GET /api/v1/device/profile` (#827) answers the allowed orgs of
+// the Laptop profile the Device's person holds, so a Personal device reports only the agents in them. On the dashboard API: a signed-in person, at any Role,
 // approves a user code for their own Team (`POST /api/me/device-codes/approve`). Every refusal is a `DeviceApiError`.
 // The app's request line is the only line these write, and it holds no body, so no code or token is logged.
 import {
@@ -15,6 +16,7 @@ import {
   DeviceCodePollBody,
   DeviceCodeStartBody,
   type DeviceCodeStarted,
+  type DeviceProfileBody,
   DeviceReportBody,
   type DeviceTokenIssued,
   type NoTeamBody,
@@ -39,6 +41,10 @@ import {
 import { ACCEPTED_RELEASE_HASHES, type AcceptedReleaseHashes } from "./release-hashes.ts";
 
 type RefusalStatus = 400 | 401 | 403 | 404 | 409 | 413 | 429;
+
+/** The 403 a report or a profile read gets when the Device's person holds no Laptop profile. */
+const NO_LAPTOP_PROFILE =
+  "This Device's person has no Laptop profile in the Team. Ask your Admin to give you one on People.";
 
 const refuse = (c: Context<AppEnv>, status: RefusalStatus, error: string, code?: string) =>
   c.json({ error, ...(code === undefined ? {} : { code }) } satisfies DeviceApiError, status);
@@ -218,6 +224,21 @@ export function deviceRoutes({
       } satisfies DeviceBody);
     });
 
+    // The profile is always the token's person's, read in the token's Team. Reading it isn't being seen.
+    app.get("/api/v1/device/profile", async (c) => {
+      const device = await requireDevice(c);
+      if (device instanceof Response) return device;
+      const profile = await devices.profile(device);
+      switch (profile.kind) {
+        case "no_device":
+          return refuse(c, 401, "Not a valid Device token", "bad_token");
+        case "no_profile":
+          return refuse(c, 403, NO_LAPTOP_PROFILE, "no_laptop_profile");
+        case "allowed":
+          return c.json({ allowed_orgs: profile.orgs } satisfies DeviceProfileBody);
+      }
+    });
+
     // The Device is always the token's. A heartbeat counts against its limits once its token is good; only a store
     // call that throws takes the count back. Its body, if any, is never read.
     app.post("/api/v1/device/heartbeat", async (c) => {
@@ -273,12 +294,7 @@ export function deviceRoutes({
         if (error.reason === "no_device") {
           return refuse(c, 401, "Not a valid Device token", "bad_token");
         }
-        return refuse(
-          c,
-          403,
-          "This Device's person has no Laptop profile in the Team. Ask your Admin to give you one on People.",
-          "no_laptop_profile",
-        );
+        return refuse(c, 403, NO_LAPTOP_PROFILE, "no_laptop_profile");
       }
       return c.body(null, 204);
     });

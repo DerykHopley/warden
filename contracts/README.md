@@ -228,6 +228,9 @@ beside the dashboard API, which stays unversioned. No route takes a Clerk sessio
 - **The Device:** `GET /device` answers `DeviceBody`: the Device's id, its kind, and `last_seen_at`, the time of its
   last heartbeat or accepted report as a UTC `toISOString()` string, or `null` before the first. Reading it doesn't
   count as seen.
+- **The profile:** `GET /device/profile` answers `DeviceProfileBody`: `allowed_orgs`, the org UUIDs (lower case) the
+  Laptop profile of the Device's person allows, read in the token's Team. 403 `no_laptop_profile` when they hold none.
+  A Personal device reports only the agents signed in to one of them. Reading it doesn't count as seen.
 
 - **The routes:** `deviceApiV1Routes` (in `src/device-api.ts`) lists each route's method, path, request body and
   answers. Each schema a route names is registered in `contractsRegistry`, and the document names it by that id.

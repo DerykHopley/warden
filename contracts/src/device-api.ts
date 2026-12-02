@@ -142,6 +142,19 @@ const OrgUuid = z
     "an org UUID",
   );
 
+/**
+ * `GET /device/profile`: the Laptop profile the Device's person holds, read in the token's Team. Its allowed orgs are
+ * lower case, as Warden stores them: a Personal device reports only the agents signed in to one of them. Slices 15 to
+ * 18 add the profile's mode and Langfuse target beside them.
+ */
+export const DeviceProfileBody = z
+  .object({ allowed_orgs: z.array(OrgUuid) })
+  .register(contractsRegistry, {
+    id: "DeviceProfileBody",
+    description: "The Laptop profile of the Device's person: the org UUIDs it allows, lower case.",
+  });
+export type DeviceProfileBody = z.infer<typeof DeviceProfileBody>;
+
 /** A file's SHA-256: 64 lower-case hex digits. */
 const Sha256 = z.string().regex(/^[0-9a-f]{64}$/, "64 lower-case hex digits");
 
@@ -243,6 +256,17 @@ export const deviceApiV1Routes: readonly DeviceApiRoute[] = [
     answers: [
       { status: 200, description: "The Device", schema: DeviceBody },
       refusal(401, "No Device token, or one that's no longer valid (code bad_token)"),
+      refusal(429, "Too many refused Device tokens from this address (code rate_limited)"),
+    ],
+  },
+  {
+    method: "get",
+    path: "/device/profile",
+    summary: "The Laptop profile of the Device's person: its allowed orgs",
+    answers: [
+      { status: 200, description: "The profile", schema: DeviceProfileBody },
+      refusal(401, "No Device token, or one that's no longer valid (code bad_token)"),
+      refusal(403, "The Device's person has no Laptop profile (code no_laptop_profile)"),
       refusal(429, "Too many refused Device tokens from this address (code rate_limited)"),
     ],
   },

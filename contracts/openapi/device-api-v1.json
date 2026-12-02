@@ -122,6 +122,37 @@
         }
       }
     },
+    "/device/profile": {
+      "get": {
+        "summary": "The Laptop profile of the Device's person: its allowed orgs",
+        "responses": {
+          "200": {
+            "description": "The profile",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/DeviceProfileBody" } }
+            }
+          },
+          "401": {
+            "description": "No Device token, or one that's no longer valid (code bad_token)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/DeviceApiError" } }
+            }
+          },
+          "403": {
+            "description": "The Device's person has no Laptop profile (code no_laptop_profile)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/DeviceApiError" } }
+            }
+          },
+          "429": {
+            "description": "Too many refused Device tokens from this address (code rate_limited)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/DeviceApiError" } }
+            }
+          }
+        }
+      }
+    },
     "/device/reports": {
       "post": {
         "summary": "Report the Device: reconciled as a Guard Scan of it",
@@ -274,6 +305,20 @@
         },
         "required": ["device_id", "kind", "last_seen_at"],
         "description": "The Device the Device token belongs to, and when it was last seen (UTC), or null if never."
+      },
+      "DeviceProfileBody": {
+        "type": "object",
+        "properties": {
+          "allowed_orgs": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$"
+            }
+          }
+        },
+        "required": ["allowed_orgs"],
+        "description": "The Laptop profile of the Device's person: the org UUIDs it allows, lower case."
       },
       "DeviceReportBody": {
         "type": "object",
