@@ -947,6 +947,15 @@ for value in user_a, ,user_a user_a,,user_b user_2abc,,user_3def owner@example.c
   bad_creators "a release with the Team creators '$value'" "$value" -- "$release_image" release
 done
 bad_creators "a preview with the Team creators 'user_a,'" user_a, -- "$image" preview demo
+# A web-UI paste may leave a newline or CR after an id (#865): the list looks right, so the message says which blanks
+# may surround an id, still without the list.
+creators_blanks="only spaces or tabs around an id (no newlines or CRs)"
+for value in $'user_a\n' $'user_a\r' $'user_a\r\n' $'user_a\n,user_b'; do
+  bad_creators "a release with the Team creators ${value@Q}" "$value" -- "$release_image" release
+  assert_line "a release with the Team creators ${value@Q}: says which blanks" "$creators_blanks" "$out"
+  [[ $out != *user_a* ]] || fail "a release with the Team creators ${value@Q}: the output holds an id"
+  pass "a release with the Team creators ${value@Q}: the output holds no id"
+done
 
 # The publishable key, in the form loadConfig's frontendApiHost reads (#744): pk_test_ or pk_live_, then base64 of
 # <host>$. A key the server refuses would stop the revision at its start, after the database was migrated, so the run
