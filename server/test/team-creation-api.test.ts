@@ -192,6 +192,53 @@ describe("POST /api/teams: who may create a Team", () => {
     expect(lines.join("")).not.toContain("Secret name");
   });
 
+  /** The real Discord check, its Clerk token read answering `scopes` and Discord's list answering `servers`. */
+  const realCheck = (scopes: string[], servers: "in_server" | "token_refused") =>
+    createDiscordCheck({
+      discordToken: clerkDiscordToken({
+        getUserOauthAccessToken: async () => ({
+          data: [{ token: "discord_token_in", scopes }],
+        }),
+      }),
+      discordServers: { includes: async () => servers },
+      logger: createLogger(() => {}),
+    });
+
+  // #855's verifier, item 1: the 403 with no limit reason logged nothing.
+  it.each([
+    ["the stubbed check's answer", stubDiscord("discord_sign_in_again").discordCheck],
+    ["the real check, scopes without guilds", realCheck(["identify"], "in_server")],
+    ["the real check, Discord's token_refused", realCheck(["identify", "guilds"], "token_refused")],
+  ])(
+    "logs the 403 discord_sign_in_again at info with the user id and reason only, from %s",
+    async (_name, discordCheck) => {
+      const userId = newUser();
+      const { create, lines } = creating({
+        teamCreation: { clerk: fakeClerk().clerk, discordServerId: SERVER_ID, discordCheck },
+      });
+
+      const answer = await create(userId, { name: "Secret name" });
+
+      expect(answer.status).toBe(403);
+      expect(TeamCreationRefusalBody.parse(answer.body)).toEqual({
+        error: expect.any(String),
+        code: "discord_sign_in_again",
+      });
+      const refusals = logged(lines, "INFO", "Team creation refused");
+      expect(refusals).toEqual([
+        {
+          userId,
+          reason: "discord_sign_in_again",
+          severity: "INFO",
+          message: "Team creation refused",
+          time: expect.any(String),
+        },
+      ]);
+      expect(lines.join("")).not.toContain("Secret name");
+      expect(lines.join("")).not.toContain("discord_token_in");
+    },
+  );
+
   it("lets someone already in a Team create another (story 10)", async () => {
     const founder = newUser();
     const theirs = newTeam();
