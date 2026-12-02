@@ -6,7 +6,7 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NOT_ANSWERING } from "../src/api.ts";
-import { NameYourTeamPage } from "../src/NameYourTeam.tsx";
+import { NameYourTeamPage, SWITCH_FAILED, SWITCH_WAIT_MS } from "../src/NameYourTeam.tsx";
 import { callsTo, deferred, fetchMock, json, serve } from "./fake-api.ts";
 import { clerk, resetClerk } from "./fake-clerk.tsx";
 
@@ -169,6 +169,18 @@ describe("NameYourTeamPage", () => {
       line: "Too many Team creations. Try again in 2 minutes.",
     },
     {
+      answer: "429 from the route's own limit",
+      res: () =>
+        json(429, { error: "A person creates at most 5 Teams an hour" }, { "Retry-After": "30" }),
+      line: "Too many Team creations. Try again in 30 seconds.",
+    },
+    {
+      // The sign-in check's 429 comes before the route answers: it's sign-in attempts, not Team creations.
+      answer: "429 from the sign-in check",
+      res: () => json(429, { error: "Too many sign-in attempts" }, { "Retry-After": "30" }),
+      line: "Too many sign-in attempts. Try again in 30 seconds.",
+    },
+    {
       answer: "no answer",
       res: () => Promise.reject(new TypeError("Failed to fetch")),
       line: NOT_ANSWERING,
@@ -223,6 +235,48 @@ describe("NameYourTeamPage", () => {
     expect(location.pathname).toBe("/teams/new");
     expect(props.onCreated).not.toHaveBeenCalled();
     // The Team exists, so Create isn't the way on: a press sends nothing more.
+    await userEvent.click(createButton());
+    expect(callsTo("/api/teams")).toHaveLength(1);
+  });
+
+  it("when Clerk's switch never settles, gives up after a wait and says to choose the Team from the switcher", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      serve({ createTeam: () => json(201, { team: "org_new", name: "Night Owls" }) });
+      clerk.setActive = () => new Promise<void>(() => {});
+      const props = renderPage();
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      await user.type(nameField(), "Night Owls");
+      await user.click(createButton());
+      await vi.waitFor(() => expect(clerk.setActiveCalls).toHaveLength(1));
+      expect(createButton()).toHaveAttribute("aria-busy", "true");
+
+      await vi.advanceTimersByTimeAsync(SWITCH_WAIT_MS);
+
+      expect(await screen.findByText(SWITCH_FAILED)).toHaveAttribute("role", "alert");
+      expect(createButton()).not.toHaveAttribute("aria-busy");
+      expect(createButton()).toHaveAttribute("aria-disabled", "true");
+      expect(location.pathname).toBe("/teams/new");
+      expect(props.onCreated).not.toHaveBeenCalled();
+      await user.click(createButton());
+      expect(callsTo("/api/teams")).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("on a 2xx whose body doesn't read as the new Team, keeps Create off and says to choose it from the switcher", async () => {
+    serve({ createTeam: () => json(201, { created: true }) });
+    const props = renderPage();
+
+    await createTeamNamed("Night Owls");
+
+    expect(await screen.findByText(SWITCH_FAILED)).toHaveAttribute("role", "alert");
+    expect(createButton()).not.toHaveAttribute("aria-busy");
+    expect(createButton()).toHaveAttribute("aria-disabled", "true");
+    expect(clerk.setActiveCalls).toHaveLength(0);
+    expect(props.onCreated).not.toHaveBeenCalled();
+    // A Team was made, so a second Create, which would make a second one, sends nothing.
     await userEvent.click(createButton());
     expect(callsTo("/api/teams")).toHaveLength(1);
   });

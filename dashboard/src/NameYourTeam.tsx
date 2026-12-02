@@ -12,8 +12,33 @@ const NAME_MAX = 64;
 /** Where the creator lands once their new Team is the active one. */
 const CREATED_LANDING = "/setup";
 
-/** The line when the Team exists but Clerk's switch to it rejected. */
+/**
+ * The line when the Team exists but the page can't make it the active one: Clerk's switch rejected or never settled,
+ * or the 2xx didn't say which Team it made.
+ */
 export const SWITCH_FAILED = "Your Team was created. Choose it from the switcher above.";
+
+/** How long Clerk's switch has to settle before the page stops waiting and points to the switcher. */
+export const SWITCH_WAIT_MS = 10_000;
+
+/** Whether Clerk's switch settled well within `SWITCH_WAIT_MS`: a rejection, or no answer by then, is false. */
+async function switchedWithin(switching: Promise<unknown>): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const waited = new Promise<false>((resolve) => {
+    timer = setTimeout(() => resolve(false), SWITCH_WAIT_MS);
+  });
+  try {
+    return await Promise.race([
+      switching.then(
+        () => true,
+        () => false,
+      ),
+      waited,
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 export function NameYourTeamPage(props: {
   getToken: GetToken;
@@ -28,7 +53,7 @@ export function NameYourTeamPage(props: {
 }) {
   const { setActive } = useClerk();
   const [name, setName] = useState("");
-  // `created`: the Team exists but the switch to it rejected, so Create sends nothing more.
+  // `created`: the Team exists but isn't the active one (`SWITCH_FAILED`), so Create sends nothing more.
   const [phase, setPhase] = useState<"idle" | "creating" | "created">("idle");
   const [line, setLine] = useState<string | null>(null);
   // State lags a render behind a quick second press; the ref doesn't, so that press sends nothing, and a double click
@@ -42,10 +67,11 @@ export function NameYourTeamPage(props: {
     setPhase("creating");
     setLine(null);
     const result = await createTeam(props.getToken, { name });
-    if (result.kind === "created") {
-      try {
-        await setActive({ organization: result.team });
-      } catch {
+    if (result.kind === "created" || result.kind === "created-unread") {
+      if (
+        result.kind === "created-unread" ||
+        !(await switchedWithin(setActive({ organization: result.team })))
+      ) {
         // The Team exists, so Create isn't the way on (it stays off, and `sending` stays set); the switcher above is.
         setPhase("created");
         setLine(SWITCH_FAILED);
@@ -64,6 +90,9 @@ export function NameYourTeamPage(props: {
         return;
       case "too-many-attempts":
         setLine(tryAgainIn(result.retryAfter, "Team creations"));
+        return;
+      case "too-many-sign-ins":
+        setLine(tryAgainIn(result.retryAfter));
         return;
       case "not-answering":
         setLine(NOT_ANSWERING);

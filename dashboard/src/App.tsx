@@ -240,8 +240,13 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
         ? ME_PAGE
         : null;
   const page = pageAt(landing ?? path);
-  // The Name your Team page, for a person in a Team; with no Team it shows at every path.
-  const namesTeam = landing === null && path === NEW_TEAM_PATH;
+  // The Name your Team page, for a person in a Team, or in an Organization with no Team row (/api/me's 409s), where a
+  // Team of their own is still the way on; with no Team it shows at every path.
+  const outsideATeam =
+    me.result !== "loading" &&
+    (me.result.kind === "team-not-opened" || me.result.kind === "not-a-team-creator");
+  const namesTeam =
+    landing === null && path === NEW_TEAM_PATH && (signedIn !== null || outsideATeam);
   // The Name your Team page moves the address bar to Setup once its Team is the active one; the shell reads the path
   // as it renders, so the move renders it again.
   const [, setCreations] = useState(0);
@@ -354,7 +359,7 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
               frameRefused={callRefusalShown(me.result.kind, ME_RETRYABLE)}
             />
           )}
-          {(noTeam || (signedIn !== null && namesTeam)) && (
+          {(noTeam || namesTeam) && (
             <NameYourTeamPage
               getToken={getToken}
               onSessionEnded={onSessionEnded}

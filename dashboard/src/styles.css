@@ -355,7 +355,10 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   gap: 4px;
 }
 
-.page-links a {
+/* "New Team", beside the switcher (spec #845, story 10), has a page link's look and 44px target, and is never
+   current. */
+.page-links a,
+.new-team {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -367,7 +370,8 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   border-radius: var(--radius);
 }
 
-.page-links a:hover {
+.page-links a:hover,
+.new-team:hover {
   background: var(--chip);
 }
 
@@ -386,23 +390,6 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   align-items: center;
   gap: 4px;
   min-height: 44px;
-}
-
-/* "New Team", beside the switcher (spec #845, story 10): a page link's look and 44px target, never current. */
-.new-team {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 44px;
-  min-height: 44px;
-  padding: 0 12px;
-  color: var(--fg);
-  text-decoration: none;
-  border-radius: var(--radius);
-}
-
-.new-team:hover {
-  background: var(--chip);
 }
 
 /* Whose account this is (#633): quiet, beside Sign out. A long name or email shortens with an ellipsis before the

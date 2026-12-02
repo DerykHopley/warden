@@ -450,6 +450,33 @@ describe("AppShell", () => {
     expect(location.pathname).toBe("/teams/new");
   });
 
+  it.each([
+    { refusal: "team not opened", res: () => json(409, { error: "Team not opened" }) },
+    {
+      refusal: "not a Team creator",
+      res: () => json(409, { error: "Warden is invite-only", code: "not_a_team_creator" }),
+    },
+  ])(
+    "with an active Organization that has no Team ($refusal), New Team's /teams/new shows the form",
+    async ({ res }) => {
+      window.history.replaceState(null, "", "/teams/new");
+      clerk.auth.orgId = "org_clerk_only";
+      serve({ me: res });
+      render(<App />);
+
+      expect(await header().findByRole("link", { name: "New Team" })).toHaveAttribute(
+        "href",
+        "/teams/new",
+      );
+      const main = within(screen.getByRole("main"));
+      expect(await main.findByRole("heading", { level: 1, name: "Name your Team" })).toBeVisible();
+      expect(main.getByRole("form", { name: "Name your Team" })).toBeVisible();
+      // The header's switcher holds their Invitations, as in a Team.
+      expect(main.queryByText("Clerk organization switcher")).not.toBeInTheDocument();
+      expect(location.pathname).toBe("/teams/new");
+    },
+  );
+
   it("on an Organization switch, asks again for the person's Role and the Team's people", async () => {
     window.history.replaceState(null, "", "/people");
     clerk.auth.orgId = "org_a";
