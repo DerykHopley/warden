@@ -38,11 +38,10 @@ assert_no_match() {
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 
-# A stub gh: records each call, one per line. `pr view` answers with the PR's head, its head branch (FAKE_HEAD_REF),
-# its base branch (FAKE_BASE_REF), its body (FAKE_BODY) and its changed files: FAKE_FILES when set, otherwise two, the
-# gate's own, FAKE_ADDITIONS lines added and 2 deleted, and the lockfile's 500 the size leaves out; `pr checks --json`
-# answers with FAKE_CHECKS; both apply --jq as gh does (raw strings). `pr checks --watch`, `pr merge` and anything else
-# exit 0 with no output.
+# A stub gh: records each call, one per line. `pr view` answers with the PR's head, its base branch (FAKE_BASE_REF) and
+# its changed files: FAKE_FILES when set, otherwise two, the gate's own, FAKE_ADDITIONS lines added and 2 deleted, and
+# the lockfile's 500 the size leaves out; `pr checks --json` answers with FAKE_CHECKS; both apply --jq as gh does (raw
+# strings). `pr checks --watch`, `pr merge` and anything else exit 0 with no output.
 cat >"$scratch/gh" <<'FAKE'
 #!/usr/bin/env bash
 printf 'gh %s\n' "$*" >>"$(dirname "$0")/calls"
@@ -51,9 +50,8 @@ case "$1 $2" in
     files=${FAKE_FILES:-$(jq -n --argjson additions "$FAKE_ADDITIONS" '[
       {path: "scripts/merge-on-green.sh", additions: $additions, deletions: 2},
       {path: "pnpm-lock.yaml", additions: 400, deletions: 100}]')}
-    json=$(jq -n --arg head "$FAKE_HEAD" --arg ref "$FAKE_HEAD_REF" --arg base "$FAKE_BASE_REF" \
-      --arg body "$FAKE_BODY" --argjson files "$files" \
-      '{headRefOid: $head, headRefName: $ref, baseRefName: $base, body: $body, mergeable: "MERGEABLE", files: $files}')
+    json=$(jq -n --arg head "$FAKE_HEAD" --arg base "$FAKE_BASE_REF" --argjson files "$files" \
+      '{headRefOid: $head, baseRefName: $base, mergeable: "MERGEABLE", files: $files}')
     ;;
   "pr checks")
     [[ " $* " == *" --watch "* ]] && exit 0
@@ -76,16 +74,14 @@ chmod +x "$scratch/gh"
 # check <name> <state> <bucket>: one check as `gh pr checks --json name,state,bucket,link` lists it.
 check() { printf '{"name":"%s","state":"%s","bucket":"%s","link":"%s/%s"}' "$1" "$2" "$3" "$link" "$1"; }
 
-# run_gate <checks JSON> [lines added to the gate's file] [head branch] [PR body] [base branch] [files JSON] [folder]:
-# runs the gate on PR 7 against the stub; sets status, out (stdout and stderr) and calls. By default 10 lines are added,
-# so 12 changed in all, from a fix/ branch with an empty body, into main, with the stub's two files, run in the scratch
-# folder (no git repo).
+# run_gate <checks JSON> [lines added to the gate's file] [base branch] [files JSON] [folder]: runs the gate on PR 7
+# against the stub; sets status, out (stdout and stderr) and calls. By default 10 lines are added, so 12 changed in all,
+# into main, with the stub's two files, run in the scratch folder (no git repo).
 run_gate() {
   : >"$scratch/calls"
   status=0
-  out=$(cd "${7:-$scratch}" && env -i HOME="$scratch" PATH="$scratch:/usr/bin:/bin" FAKE_HEAD="$head" \
-    FAKE_CHECKS="$1" FAKE_ADDITIONS="${2:-10}" FAKE_HEAD_REF="${3:-fix/7-gate}" FAKE_BODY="${4:-}" \
-    FAKE_BASE_REF="${5:-main}" FAKE_FILES="${6:-}" \
+  out=$(cd "${5:-$scratch}" && env -i HOME="$scratch" PATH="$scratch:/usr/bin:/bin" FAKE_HEAD="$head" \
+    FAKE_CHECKS="$1" FAKE_ADDITIONS="${2:-10}" FAKE_BASE_REF="${3:-main}" FAKE_FILES="${4:-}" \
     MERGE_TIMEOUT=30s bash "$gate" 7 2>&1) || status=$?
   calls=$(cat "$scratch/calls")
 }
@@ -136,10 +132,10 @@ assert_merged() {
     "gh pr merge 7 --merge --match-head-commit $head" "$(grep '^gh pr merge' <<<"$calls")"
 }
 
-# Over the target with no Reviews: line in its body: merged, with the size note.
+# A green PR over the target: merged, with the size note. The gate reads no PR body, so no Reviews: line is needed.
 run_gate "$green" 450
-assert_merged "over the target, no Reviews: line"
-assert_line "over the target, no Reviews: line: the size note says it's over the target" \
+assert_merged "a green PR over the target"
+assert_line "a green PR over the target: the size note says it's over the target" \
   "PR #7: 452 changed lines without lockfiles, $over_note" "$out"
 
 # Lines already on main (#739): a PR into a spec branch counts only the lines that aren't on origin/main, so merging
@@ -163,9 +159,9 @@ publish_head() {
   fixture_git push -q -f origin HEAD:refs/pull/7/head
   head=$(fixture_git rev-parse HEAD)
 }
-# run_spec_gate <head branch> <files JSON>: run_gate on a PR into spec/9-people with those files, every check passed,
-# run in the fixture repo.
-run_spec_gate() { run_gate "$green" 10 "$1" "" spec/9-people "$2" "$fixture"; }
+# run_spec_gate <files JSON>: run_gate on a PR into spec/9-people with those files, every check passed, run in the
+# fixture repo.
+run_spec_gate() { run_gate "$green" 10 spec/9-people "$1" "$fixture"; }
 git init -q --bare "$scratch/origin.git"
 git init -q -b main "$fixture"
 fixture_git remote add origin "$scratch/origin.git"
@@ -177,20 +173,20 @@ commit_lines fixes.txt 500
 fixture_git push -q origin main spec/9-people
 fixes_only='[{"path":"fixes.txt","additions":500,"deletions":0}]'
 
-# A PR merging main into the spec branch, every line already on main: 0 new lines, merged with no Reviews: line.
+# A PR merging main into the spec branch, every line already on main: 0 new lines.
 fixture_git checkout -q -b merge-main-9 spec/9-people
 fixture_git merge -q --no-edit main
 publish_head
-run_spec_gate merge-main-9 "$fixes_only"
-assert_merged "a main-merge PR into a spec branch, no reviews named"
-assert_line "a main-merge PR: the size note gives the lines left out as already on main" \
+run_spec_gate "$fixes_only"
+assert_line "a main-merge PR into a spec branch: the size note gives the lines left out as already on main" \
   "PR #7: 0 new changed lines without lockfiles, 500 left out as already on main (target 400)" "$out"
 
-# A ticket PR into the spec branch with 450 new lines: merged, with the size note over the target.
+# A ticket PR into the spec branch with 450 new lines: merged, with the size note over the target. The one merge
+# asserted among the spec-branch cases; the others check only the size the gate counts.
 fixture_git checkout -q -b 9-ticket spec/9-people
 commit_lines ticket.txt 450
 publish_head
-run_spec_gate 9-ticket '[{"path":"ticket.txt","additions":450,"deletions":0}]'
+run_spec_gate '[{"path":"ticket.txt","additions":450,"deletions":0}]'
 assert_merged "a ticket PR into a spec branch over the target"
 assert_line "a ticket PR into a spec branch over the target: the size note gives the size" \
   "PR #7: 450 new changed lines without lockfiles, 0 left out as already on main, $over_note" "$out"
@@ -198,17 +194,15 @@ assert_line "a ticket PR into a spec branch over the target: the size note gives
 # The same ticket with main merged in: main's 500 lines are left out, the ticket's 450 still count.
 fixture_git merge -q --no-edit main
 publish_head
-run_spec_gate 9-ticket \
+run_spec_gate \
   '[{"path":"fixes.txt","additions":500,"deletions":0},{"path":"ticket.txt","additions":450,"deletions":0}]'
-assert_merged "a ticket PR with main merged in"
 assert_line "a ticket PR with main merged in: only the ticket's lines count" \
   "PR #7: 450 new changed lines without lockfiles, 500 left out as already on main, $over_note" "$out"
 
 # The PR's head can't be read from origin (here, not the commit at refs/pull/7/head): every line counts, with a note
 # saying why.
 head=1111111111111111111111111111111111111111
-run_spec_gate merge-main-9 "$fixes_only"
-assert_merged "a spec-branch PR whose head can't be read"
+run_spec_gate "$fixes_only"
 assert_line "a spec-branch PR whose head can't be read: the note says every line counts" \
   "could not compare its head with origin/main; counting every line" "$out"
 assert_line "a spec-branch PR whose head can't be read: the note says why" \
@@ -218,9 +212,8 @@ assert_line "a spec-branch PR whose head can't be read: the size counts every li
 
 # origin can't be reached: every line counts, and the note keeps git's own error.
 fixture_git remote set-url origin "$scratch/missing.git"
-run_spec_gate merge-main-9 "$fixes_only"
+run_spec_gate "$fixes_only"
 fixture_git remote set-url origin "$scratch/origin.git"
-assert_merged "a spec-branch PR when origin can't be fetched"
 assert_line "a spec-branch PR when origin can't be fetched: the note names the fetch" \
   "git fetch origin main failed:" "$out"
 assert_line "a spec-branch PR when origin can't be fetched: the note keeps git's error" \
@@ -240,8 +233,7 @@ fixture_git checkout -q -b 9-rewrite spec/9-people
 seq 1001 1300 >"$fixture/spec-only.txt"
 fixture_git commit -q -a -m rewrite
 publish_head
-run_spec_gate 9-rewrite '[{"path":"spec-only.txt","additions":300,"deletions":300}]'
-assert_merged "a ticket rewriting spec-only lines"
+run_spec_gate '[{"path":"spec-only.txt","additions":300,"deletions":300}]'
 assert_line "a ticket rewriting spec-only lines: every line counts as new" \
   "PR #7: 600 new changed lines without lockfiles, 0 left out as already on main, $over_note" "$out"
 
@@ -250,8 +242,7 @@ fixture_git checkout -q -b 9-delete spec/9-people
 fixture_git rm -q big.txt
 fixture_git commit -q -m delete
 publish_head
-run_spec_gate 9-delete '[{"path":"big.txt","additions":0,"deletions":450}]'
-assert_merged "a ticket deleting a spec-only file"
+run_spec_gate '[{"path":"big.txt","additions":0,"deletions":450}]'
 assert_line "a ticket deleting a spec-only file: every line counts as new" \
   "PR #7: 450 new changed lines without lockfiles, 0 left out as already on main, $over_note" "$out"
 
@@ -270,9 +261,8 @@ fixture_git commit -q -m "revert bad.txt"
 fixture_git push -q origin main
 fixture_git checkout -q 9-stale
 publish_head
-run_spec_gate 9-stale \
+run_spec_gate \
   '[{"path":"bad.txt","additions":450,"deletions":0},{"path":"fixes.txt","additions":500,"deletions":0}]'
-assert_merged "a spec-branch PR holding lines main later reverted"
 assert_line "a spec-branch PR holding lines main later reverted: they count as new, main's other lines left out" \
   "PR #7: 450 new changed lines without lockfiles, 500 left out as already on main, $over_note" "$out"
 assert_line "a spec-branch PR holding lines main later reverted: the note names the path and the remedy" \
@@ -281,7 +271,7 @@ assert_line "a spec-branch PR holding lines main later reverted: the note names 
 
 # A main-merge PR whose merge resolved a conflict (README changed on both sides, #803): the PR's head is the merge of
 # its base and origin/main, so only the resolution counts, against git's own remerge (`git show --remerge-diff`): the
-# 3 conflict-marker lines it took out. Main's 500 lines are left out, and it merges with no Reviews: line.
+# 3 conflict-marker lines it took out. Main's 500 lines are left out.
 fixture_git checkout -q spec/9-people
 echo spec >"$fixture/README"
 fixture_git commit -q -a -m "README on spec"
@@ -295,8 +285,7 @@ printf 'spec\nmain\n' >"$fixture/README"
 fixture_git commit -q -a --no-edit
 publish_head
 conflict_files='[{"path":"README","additions":2,"deletions":1},{"path":"fixes.txt","additions":500,"deletions":0}]'
-run_spec_gate merge-main-conflict "$conflict_files"
-assert_merged "a main-merge PR with a resolved conflict, no reviews named"
+run_spec_gate "$conflict_files"
 assert_line "a main-merge PR with a resolved conflict: only the resolution's lines count" \
   "PR #7: 3 new changed lines without lockfiles, 500 left out as already on main (target 400)" "$out"
 assert_line "a main-merge PR with a resolved conflict: the note says why" \
@@ -307,8 +296,7 @@ assert_line "a main-merge PR with a resolved conflict: the note says why" \
 # can't tell main's lines from the PR's own, so every line counts, with the reason.
 fixture_git commit -q --allow-empty -m "after the merge"
 publish_head
-run_spec_gate merge-main-conflict "$conflict_files"
-assert_merged "a main-merge PR with a conflict"
+run_spec_gate "$conflict_files"
 assert_line "a main-merge PR with a conflict: the note says every line counts" \
   "could not compare its head with origin/main; counting every line" "$out"
 assert_line "a main-merge PR with a conflict: the note says why" \
