@@ -88,7 +88,7 @@ pub fn install(
 
     let config = Config {
         warden_url,
-        uv: safeagents::find_uv(paths, search_path),
+        uv: safeagents::find_uv(paths, search_path).or_else(|| recorded_uv(paths)),
     };
     let unit = manager.unit_path(paths);
     let mut before = Before::default();
@@ -119,10 +119,18 @@ pub fn install(
         "Guard Local is running as your user service, for Warden at {}. `guard-local status` shows it.",
         config.warden_url
     );
-    if config.uv.is_none() {
+    // Only installing SafeAgents needs uv: with an install at the pin, SafeAgents runs without one.
+    if config.uv.is_none() && !safeagents::installed_at_pin(&safeagents::Layout::new(paths)) {
         let _ = writeln!(out, "{}", safeagents::NO_UV_LINE);
     }
     Ok(())
+}
+
+/// The `uv` the existing config recorded, while it's still an executable file: a re-install from a shell that finds
+/// none keeps it, so a later pin change can still be installed.
+fn recorded_uv(paths: &Paths) -> Option<PathBuf> {
+    let uv = config::load(paths).ok()??.uv?;
+    safeagents::is_executable(&uv).then_some(uv)
 }
 
 /// A linked laptop's token is the keyring entry of the Warden it linked to: a config naming another Warden would
@@ -1415,6 +1423,73 @@ mod tests {
         let uv_lines: Vec<&str> = out.lines().filter(|line| line.contains("uv")).collect();
         assert_eq!(uv_lines, [NO_UV_LINE], "{out}");
         assert!(NO_UV_LINE.contains("https://docs.astral.sh/uv/"));
+    }
+
+    /// A config for `https://warden.test` recording `uv`, as an earlier `service install` wrote it.
+    fn recorded(sandbox: &Sandbox, uv: PathBuf) {
+        let warden_url = parse_origin("https://warden.test").unwrap();
+        config::save(
+            &sandbox.paths,
+            &Config {
+                warden_url,
+                uv: Some(uv),
+            },
+        )
+        .unwrap();
+    }
+
+    fn recorded_uv(sandbox: &Sandbox) -> Option<PathBuf> {
+        config::load(&sandbox.paths).unwrap().unwrap().uv
+    }
+
+    /// No `uv` on it, and the sandbox's `.local/bin` has none.
+    const EMPTY_PATH: &str = "";
+
+    #[test]
+    fn install_finding_no_uv_keeps_the_recorded_one_while_it_is_still_executable() {
+        let sandbox = sandbox();
+        let kept = fake_uv(&sandbox).join("uv");
+        recorded(&sandbox, kept.clone());
+        let (result, out) =
+            install_finding(&sandbox, &FakeManager::new(), Some(OsStr::new(EMPTY_PATH)));
+        assert_eq!(result, Ok(()));
+        assert_eq!(recorded_uv(&sandbox), Some(kept));
+        assert!(!out.contains(NO_UV_LINE), "{out}");
+    }
+
+    #[test]
+    fn install_finding_no_uv_drops_a_recorded_one_that_is_gone() {
+        let sandbox = sandbox();
+        recorded(&sandbox, sandbox.paths.root().join("gone/uv"));
+        let (result, out) =
+            install_finding(&sandbox, &FakeManager::new(), Some(OsStr::new(EMPTY_PATH)));
+        assert_eq!(result, Ok(()));
+        assert_eq!(recorded_uv(&sandbox), None);
+        assert!(out.contains(NO_UV_LINE), "{out}");
+    }
+
+    #[test]
+    fn install_finding_a_uv_on_the_path_records_it_not_the_earlier_one() {
+        let sandbox = sandbox();
+        recorded(&sandbox, fake_uv(&sandbox).join("uv"));
+        let other = sandbox.paths.root().join("other");
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::copy(sandbox.paths.root().join("tools/uv"), other.join("uv")).unwrap();
+        let (result, _) = install_finding(&sandbox, &FakeManager::new(), Some(other.as_os_str()));
+        assert_eq!(result, Ok(()));
+        assert_eq!(recorded_uv(&sandbox), Some(other.join("uv")));
+    }
+
+    #[test]
+    fn install_without_uv_says_nothing_of_uv_when_safeagents_is_installed_at_the_pin() {
+        let sandbox = sandbox();
+        safeagents::mark_installed(&Layout::new(&sandbox.paths), safeagents::SAFEAGENTS_PIN)
+            .unwrap();
+        let (result, out) =
+            install_finding(&sandbox, &FakeManager::new(), Some(OsStr::new(EMPTY_PATH)));
+        assert_eq!(result, Ok(()));
+        assert_eq!(recorded_uv(&sandbox), None);
+        assert!(!out.contains(NO_UV_LINE), "{out}");
     }
 
     #[test]

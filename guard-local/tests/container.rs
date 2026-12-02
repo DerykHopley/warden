@@ -2021,6 +2021,33 @@ fn killing_run_brings_safeagents_back_with_it_and_systemctl_stop_stops_it_too() 
 
 #[test]
 #[ignore = "container-only: guard-local/scripts/container-test.sh"]
+fn installed_safeagents_runs_after_a_reinstall_that_finds_no_uv() {
+    // #926: only installing SafeAgents needs uv; a re-install from a shell without it leaves an install at the pin
+    // running.
+    reset();
+    give_uv();
+    install("https://warden.test");
+    let first = running_safeagents(INSTALL_WAIT);
+
+    std::fs::remove_file(uv_link()).unwrap();
+    let out = succeeds(&["service", "install", "--warden-url", "https://warden.test"]);
+    let config = guard_local::config::load(&paths()).unwrap().unwrap();
+    assert_eq!(config.uv, None, "the re-install still found uv");
+    assert!(!out.contains("SafeAgents needs uv"), "{out}");
+
+    let second = running_safeagents(Duration::from_secs(30));
+    assert_ne!(
+        first, second,
+        "SafeAgents wasn't started again with the service"
+    );
+    let said = this_run("https://warden.test");
+    assert!(!said.contains("SafeAgents won't run"), "{said}");
+    assert!(!said.contains("installing SafeAgents"), "{said}");
+    reset();
+}
+
+#[test]
+#[ignore = "container-only: guard-local/scripts/container-test.sh"]
 fn without_uv_the_service_reports_and_heartbeats_and_status_says_uv_not_found() {
     reset();
     let warden = StubDeviceWarden::start();
