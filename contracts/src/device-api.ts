@@ -51,15 +51,24 @@ const OVER_BODY_LIMIT = `The body is over ${DEVICE_CODE_BODY_LIMIT_BYTES / 1024}
 export const TEAM_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
 
 /**
+ * A UUID: 8-4-4-4-12 hex digits, in any case. A pattern rather than `z.uuid()`, whose `format: uuid` would have the Rust
+ * types need the `uuid` crate.
+ */
+const UUID_PATTERN =
+  /^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$/;
+
+/**
  * `POST /device-codes`' body: the Team to log in to, from its install command, and the laptop's kind. With the laptop
  * user (`USER`, which the hook sends as `X-Warden-Developer`), the server keeps only its pseudonym, and the login links
- * it to the approving person (#804). Optional, so a laptop from before it still starts.
+ * it to the approving person (#804). With the Device the laptop had in the Team, the issue deletes it when it's the
+ * approving person's, so one laptop stays one Device (#875). Both optional, so a laptop from before them still starts.
  */
 export const DeviceCodeStartBody = z
   .strictObject({
     team: z.string().regex(TEAM_ID_PATTERN, "a Team id: letters, digits, _ and -"),
     kind: DeviceKind,
     user_name: z.string().optional(),
+    replaces_device_id: z.string().regex(UUID_PATTERN, "a Device id: a UUID").optional(),
   })
   .register(contractsRegistry, {
     id: "DeviceCodeStartBody",
@@ -150,16 +159,8 @@ export const DEVICE_REPORT_BODY_LIMIT_BYTES = 16 * 1024;
 /** The most agents one report lists. */
 export const DEVICE_REPORT_AGENTS_MAX = 10;
 
-/**
- * An org UUID as a report sends it: 8-4-4-4-12 hex digits, in any case. A pattern rather than `z.uuid()`, whose
- * `format: uuid` would have the Rust types need the `uuid` crate. Any UUID a Laptop profile allows matches it.
- */
-const OrgUuid = z
-  .string()
-  .regex(
-    /^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$/,
-    "an org UUID",
-  );
+/** An org UUID as a report sends it, in any case (`UUID_PATTERN`). Any UUID a Laptop profile allows matches it. */
+const OrgUuid = z.string().regex(UUID_PATTERN, "an org UUID");
 
 /**
  * `GET /device/profile`: the Laptop profile the Device's person holds, read in the token's Team. Its allowed orgs are

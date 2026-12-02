@@ -173,13 +173,14 @@ export function deviceRoutes({
       if (body === TOO_LARGE) return tooLarge(c);
       const parsed = DeviceCodeStartBody.safeParse(body);
       if (!parsed.success) return refuse(c, 400, refusedBody(parsed.error));
-      const { team, kind, user_name: userName } = parsed.data;
+      const { team, kind, user_name: userName, replaces_device_id: replaces } = parsed.data;
       const forTeam = limits.startFor(team);
       if (forTeam !== undefined) return held(c, forTeam, "Too many starts for this Team");
       // Only the pseudonym goes on: the user name is never stored or logged. None without a key or a name that gives one.
       const pseudonym = userName === undefined ? undefined : pseudonymOf?.(team, userName);
+      // The laptop's earlier Device is kept on the request; only the issue acts on it, and only for the approver's own.
       const started = await uncountingOnThrow(
-        () => devices.start(team, kind, pseudonym),
+        () => devices.start(team, kind, pseudonym, replaces),
         () => limits.takeBackStart(team),
       );
       if (started.kind === "no_such_team") {

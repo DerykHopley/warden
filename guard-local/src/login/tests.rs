@@ -496,6 +496,194 @@ fn logging_in_again_replaces_the_token_and_rewrites_device_json() {
     );
 }
 
+/// A Device id as Warden makes them: a UUID.
+const EARLIER_DEVICE: &str = "0b6c3f1e-8d2a-4c5b-9e7f-1a2b3c4d5e6f";
+
+/// A login for `TEAM` as a Company device on a laptop whose `device.json` holds `contents` (none when `None`), and
+/// what its start asked Warden.
+fn start_after(contents: Option<&str>) -> serde_json::Value {
+    let stub = Stub::start(vec![
+        answer(201, started(600, 5)),
+        answer(201, issued(DEVICE_ID, TOKEN)),
+    ]);
+    let sandbox = installed(&stub.url);
+    if let Some(contents) = contents {
+        write_device_file(&sandbox, contents);
+    }
+    let (keyring, clock) = (FakeKeyring::new(), TestClock::default());
+    let ran = login_as(&sandbox, &keyring, &clock);
+    assert_eq!(ran.result, Ok(()), "{}{}", ran.out, ran.err);
+    stub.asked()[0].json()
+}
+
+/// Writes `device.json` as an earlier login left it, or as anything else.
+fn write_device_file(sandbox: &Sandbox, contents: &str) {
+    let file = sandbox.paths.device_file();
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(file, contents).unwrap();
+}
+
+fn linked_json(device_id: &str, team: &str) -> String {
+    serde_json::json!({ "device_id": device_id, "kind": "personal", "team": team }).to_string()
+}
+
+#[test]
+fn the_start_names_the_device_this_laptop_had_in_the_same_team() {
+    // #875: one laptop is one Device, so a login again names the one Warden should replace.
+    assert_eq!(
+        start_after(Some(&linked_json(EARLIER_DEVICE, TEAM))),
+        serde_json::json!({ "team": TEAM, "kind": "company", "replaces_device_id": EARLIER_DEVICE })
+    );
+    // None to name: no device.json, another Team's Device, an unreadable file, an id that isn't a UUID.
+    let other_team = linked_json(EARLIER_DEVICE, "org_other");
+    let not_a_uuid = linked_json("dev_first", TEAM);
+    for (case, contents) in [
+        ("no device.json", None),
+        ("another Team's", Some(other_team.as_str())),
+        ("an unreadable file", Some("{ not json")),
+        ("an id that isn't a UUID", Some(not_a_uuid.as_str())),
+    ] {
+        assert_eq!(
+            start_after(contents),
+            serde_json::json!({ "team": TEAM, "kind": "company" }),
+            "{case}"
+        );
+    }
+}
+
+/// What a Warden from before #875 answers a start with `replaces_device_id`, and `user_name` too when `both`.
+fn unknown_fields(both: bool) -> String {
+    let words = if both {
+        "body: Unrecognized keys: \"user_name\", \"replaces_device_id\""
+    } else {
+        "body: Unrecognized key: \"replaces_device_id\""
+    };
+    serde_json::to_string(&DeviceApiError {
+        code: None,
+        error: words.try_into().unwrap(),
+    })
+    .unwrap()
+}
+
+#[test]
+fn a_warden_that_refuses_replaces_device_id_is_asked_again_without_it_once() {
+    for (both, user_name, first, again) in [
+        (
+            false,
+            Some("ada"),
+            serde_json::json!({
+                "team": TEAM, "kind": "company", "user_name": "ada", "replaces_device_id": EARLIER_DEVICE
+            }),
+            serde_json::json!({ "team": TEAM, "kind": "company", "user_name": "ada" }),
+        ),
+        (
+            false,
+            None,
+            serde_json::json!({ "team": TEAM, "kind": "company", "replaces_device_id": EARLIER_DEVICE }),
+            serde_json::json!({ "team": TEAM, "kind": "company" }),
+        ),
+        (
+            true,
+            Some("ada"),
+            serde_json::json!({
+                "team": TEAM, "kind": "company", "user_name": "ada", "replaces_device_id": EARLIER_DEVICE
+            }),
+            serde_json::json!({ "team": TEAM, "kind": "company" }),
+        ),
+    ] {
+        let stub = Stub::start(vec![
+            answer(400, unknown_fields(both)),
+            answer(201, started(600, 5)),
+            answer(201, issued(DEVICE_ID, TOKEN)),
+        ]);
+        let sandbox = installed(&stub.url);
+        write_device_file(&sandbox, &linked_json(EARLIER_DEVICE, TEAM));
+        let (keyring, clock) = (FakeKeyring::new(), TestClock::default());
+        let ran = login_with(
+            &sandbox,
+            Request {
+                user_name,
+                ..request(Some(TEAM), Some("company"))
+            },
+            &keyring,
+            &clock,
+        );
+        assert_eq!(
+            ran.result,
+            Ok(()),
+            "{both} {user_name:?}: {}{}",
+            ran.out,
+            ran.err
+        );
+        let asked = stub.asked();
+        assert_eq!(asked.len(), 3, "{both} {user_name:?}");
+        assert_eq!(asked[0].json(), first, "{both} {user_name:?}");
+        assert_eq!(asked[1].line, format!("POST {START_PATH}"));
+        assert_eq!(asked[1].json(), again, "{both} {user_name:?}");
+        assert_eq!(keyring.token(stub.url.as_str()), Some(TOKEN.to_owned()));
+        assert_eq!(
+            LinkedDevice::load(&sandbox.paths)
+                .unwrap()
+                .unwrap()
+                .device_id,
+            DEVICE_ID
+        );
+    }
+}
+
+#[test]
+fn a_second_refusal_naming_replaces_device_id_is_said_and_not_asked_a_third_time() {
+    let stub = Stub::start(vec![
+        answer(400, unknown_fields(false)),
+        answer(400, unknown_fields(false)),
+    ]);
+    let sandbox = installed(&stub.url);
+    let linked = linked_json(EARLIER_DEVICE, TEAM);
+    write_device_file(&sandbox, &linked);
+    let (keyring, clock) = (FakeKeyring::new(), TestClock::default());
+    let failure = login_as(&sandbox, &keyring, &clock).result.unwrap_err();
+    assert!(failure.message.contains("replaces_device_id"), "{failure}");
+    assert_eq!(stub.asked().len(), 2);
+    assert_eq!(keyring.token(stub.url.as_str()), None);
+    assert_eq!(
+        std::fs::read_to_string(sandbox.paths.device_file()).unwrap(),
+        linked
+    );
+}
+
+#[test]
+fn a_profile_taken_away_before_the_poll_stops_with_wardens_words_and_keeps_nothing() {
+    // Warden's own words for it (#870), which say what to do first.
+    let words = "Your Laptop profile was taken away before this laptop was linked. Ask your Admin to give you one \
+                 on People, then run `guard-local login` again.";
+    let stub = Stub::start(vec![
+        answer(201, started(600, 5)),
+        pending(),
+        answer(403, refusal("no_laptop_profile", words)),
+    ]);
+    let sandbox = installed(&stub.url);
+    let linked = linked_json(EARLIER_DEVICE, TEAM);
+    write_device_file(&sandbox, &linked);
+    let (keyring, clock) = (FakeKeyring::new(), TestClock::default());
+
+    let failure = login_as(&sandbox, &keyring, &clock).result.unwrap_err();
+
+    assert_eq!(failure.code, 1);
+    assert!(failure.message.contains(words), "{failure}");
+    assert!(!failure.message.contains("403"), "{failure}");
+    assert!(
+        !failure.message.contains("while this laptop waited"),
+        "{failure}"
+    );
+    assert_eq!(stub.asked().len(), 3, "no poll after the refusal");
+    assert_eq!(keyring.token(stub.url.as_str()), None);
+    assert_eq!(keyring.calls(), ["check"]);
+    assert_eq!(
+        std::fs::read_to_string(sandbox.paths.device_file()).unwrap(),
+        linked
+    );
+}
+
 #[test]
 fn slow_down_waits_its_retry_after_then_adds_five_seconds_to_the_interval() {
     let stub = Stub::start(vec![

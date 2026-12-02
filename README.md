@@ -762,7 +762,9 @@ terminal, pass `--kind company` or `--kind personal`). It prints a code and the 
 gives. Once you've approved it there, it says `Linked: this laptop is a Personal device in your Team.` (or a Company
 device). The Device token it gets is kept in your OS keyring (the Secret Service on Linux, the login Keychain on
 macOS), never in a file; with no keyring answering, it stops before asking Warden for a code. Run it again to link
-the laptop again, with a new token.
+the laptop again, with a new token: in the same Team, the new login replaces the laptop's earlier Device, which Warden
+deletes with its token once you approve the new one (when it's yours; another person's Device on a shared laptop
+stays theirs). If your Laptop profile is taken away before the laptop is linked, it stops with Warden's words.
 
 `guard-local status` shows the version, the Warden URL, whether the service is running, and whether this laptop is
 linked: `linked: yes, a Company device` (or `a Personal device`), `linked: no`, or `linked: unknown (<why>)` when

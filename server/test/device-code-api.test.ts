@@ -10,6 +10,7 @@ import {
   DeviceCodeStarted,
   DeviceTokenIssued,
   MembersBody,
+  TeamDevicesBody,
 } from "@warden/contracts";
 import type { Hono } from "hono";
 import type pg from "pg";
@@ -21,6 +22,7 @@ import { createLaptopProfiles } from "../src/modules/guard/laptop-profiles.ts";
 import { createWithTeam, type WithTeam } from "../src/with-team.ts";
 import { poolAs } from "./databases.ts";
 import {
+  ACCEPTING_SHA,
   ALICE,
   BOB,
   CAROL,
@@ -32,6 +34,7 @@ import {
   leave,
   leaving,
   pseudonymIn,
+  reportOf,
 } from "./device-fixtures.ts";
 import {
   ADMIN,
@@ -992,6 +995,171 @@ describe("a take-away before the laptop's poll (#870)", () => {
     expect(again.status).toBe(404);
     expect(codeOf(again)).toBe("no_such_code");
   });
+});
+
+/** Starts a login for `t` that names `replaces` as the laptop's earlier Device (#875): its answer. */
+const startReplacing = (app: App, t: string, replaces: string) =>
+  device(app, "POST", "/device-codes", {
+    body: { team: t, kind: "company", replaces_device_id: replaces },
+  });
+
+/** A login for `t` that names `replaces` as the Device it replaces, started and approved by `as`: its codes. */
+async function approvedReplacing(
+  app: App,
+  clock: { at: number },
+  as: string,
+  t: string,
+  replaces: string,
+) {
+  const answer = await startReplacing(app, t, replaces);
+  expect(answer.status).toBe(201);
+  const codes = DeviceCodeStarted.parse(answer.body);
+  expect((await approve(app, as, t, codes.user_code)).status).toBe(204);
+  clock.at += 5_000;
+  return codes;
+}
+
+/** The poll's answer, issued: its DeviceTokenIssued. */
+async function issuedBy(app: App, deviceCode: string) {
+  const polled = await poll(app, deviceCode);
+  expect(polled.status).toBe(201);
+  return DeviceTokenIssued.parse(polled.body);
+}
+
+/** The Team's Devices as an Admin lists them on People: each one's id and person. */
+async function listedDevices(app: App, t: string) {
+  const listed = await call(app, suite.key, "GET", "/api/team/devices", { as: ADMIN, teamId: t });
+  expect(listed.status).toBe(200);
+  return TeamDevicesBody.parse(listed.body).devices.map(({ id, userId }) => ({ id, userId }));
+}
+
+describe("a laptop that logs in again (story 8, #875)", () => {
+  it("a login that names the person's earlier Device replaces it", async () => {
+    const { app, clock } = devicesApp(suite);
+    const t = await team();
+    const first = await issued(suite, app, clock, ALICE, t);
+
+    const codes = await approvedReplacing(app, clock, ALICE, t, first.device_id);
+    const second = await issuedBy(app, codes.device_code);
+
+    expect(await listedDevices(app, t)).toEqual([{ id: second.device_id, userId: ALICE }]);
+    const old = await whoAmI(app, first.device_token);
+    expect(old.status).toBe(401);
+    expect(codeOf(old)).toBe("bad_token");
+    expect((await whoAmI(app, second.device_token)).status).toBe(200);
+  });
+
+  it.each([
+    ["Bob's Device in the same Team", (bobs: string) => bobs],
+    ["an unknown UUID", () => randomUUID()],
+    ["another Team's Device", (_bobs: string, otherTeams: string) => otherTeams],
+  ])("a login never deletes a Device that isn't the approver's: %s", async (_name, replaces) => {
+    const { app, clock } = devicesApp(suite);
+    const [t, other] = [await team(), await team()];
+    const bobs = await issued(suite, app, clock, BOB, t);
+    const otherTeams = await issued(suite, app, clock, ALICE, other);
+    const [rows, otherRows] = [await deviceRows(t), await deviceRows(other)];
+
+    const codes = await approvedReplacing(
+      app,
+      clock,
+      ALICE,
+      t,
+      replaces(bobs.device_id, otherTeams.device_id),
+    );
+    const alices = await issuedBy(app, codes.device_code);
+
+    // Bob's Device stays his, and the new one is Alice's, the approver's.
+    expect(await listedDevices(app, t)).toEqual([
+      { id: alices.device_id, userId: ALICE },
+      { id: bobs.device_id, userId: BOB },
+    ]);
+    expect(await deviceRows(t)).toEqual(expect.arrayContaining(rows));
+    expect(await deviceRows(other)).toEqual(otherRows);
+    expect((await whoAmI(app, bobs.device_token)).status).toBe(200);
+    expect((await whoAmI(app, otherTeams.device_token)).status).toBe(200);
+  });
+
+  it("a replacement is checked at the start and acted on only at issue", async () => {
+    const { app, clock } = devicesApp(suite);
+    const t = await team();
+    const first = await issued(suite, app, clock, ALICE, t);
+    const rows = await deviceRows(t);
+
+    // Not a UUID: refused at the start, and nothing started.
+    const refused = await startReplacing(app, t, "laptop-1");
+    expect(refused.status).toBe(400);
+    expect(await requestRows(t)).toEqual([]);
+
+    // Kept on the request until the poll; a pending poll deletes nothing.
+    const answer = await startReplacing(app, t, first.device_id);
+    expect(answer.status).toBe(201);
+    const codes = DeviceCodeStarted.parse(answer.body);
+    expect((await requestRows(t)).map((request) => request.replaces_device_id)).toEqual([
+      first.device_id,
+    ]);
+    expect((await poll(app, codes.device_code)).status).toBe(202);
+    expect(await deviceRows(t)).toEqual(rows);
+
+    // Approved, then her profile taken away: the poll is refused no_laptop_profile and deletes nothing.
+    expect((await approve(app, ALICE, t, codes.user_code)).status).toBe(204);
+    expect(await laptopProfiles().takeAway(t, ALICE)).toBe("taken");
+    clock.at += 5_000;
+    const noProfile = await poll(app, codes.device_code);
+    expect(noProfile.status).toBe(403);
+    expect(codeOf(noProfile)).toBe("no_laptop_profile");
+    expect(await deviceRows(t)).toEqual(rows);
+  });
+
+  it.each([
+    [
+      // The old Device's row held `for share` by another session: the report locks it `for key share`, then queues
+      // on it to mark it seen; the replacing poll's delete then queues behind both, and goes once the report commits.
+      "the report first: the poll waits for it, then deletes the old Device",
+      "select 1 from devices where id = $1 for share",
+      (_t: string, old: string) => [old],
+      { report: 204 },
+    ],
+    [
+      // The Team's Findings lock held by another session: the report queues on it before reading its Device, the
+      // replacing poll takes nothing it holds and is issued, and the report then finds no Device.
+      "the poll first: the report, waiting for the Team's Findings lock, then finds no Device",
+      "select pg_advisory_xact_lock(hashtextextended($1::text, 0))",
+      (t: string) => [t],
+      { report: 401 },
+    ],
+  ])(
+    "a replacing poll and a report on the old Device take turns: %s",
+    async (_name, statement, values, expected) => {
+      const { app, clock } = devicesApp(suite, { acceptedHashes: ACCEPTING_SHA });
+      const t = await team();
+      const old = await issued(suite, app, clock, ALICE, t);
+      const codes = await approvedReplacing(app, clock, ALICE, t, old.device_id);
+
+      const gate = await heldOpen(t, statement, values(t, old.device_id));
+      let answers: [Awaited<ReturnType<typeof poll>>, Awaited<ReturnType<typeof poll>>];
+      try {
+        const reported = device(app, "POST", "/device/reports", {
+          token: old.device_token,
+          body: reportOf(null),
+        });
+        await gate.queued(1);
+        const polled = poll(app, codes.device_code);
+        // The poll queues behind the report when the report holds the old Device; otherwise it settles.
+        await gate.queued(2, polled);
+        await gate.end("rollback");
+        answers = await Promise.all([reported, polled]);
+      } finally {
+        await gate.end("rollback");
+      }
+
+      const [reported, polled] = answers;
+      expect(reported.status).toBe(expected.report);
+      expect(polled.status).toBe(201);
+      const { device_id } = DeviceTokenIssued.parse(polled.body);
+      expect((await deviceRows(t)).map((row) => row.id)).toEqual([device_id]);
+    },
+  );
 });
 
 describe("a person leaving the Team (story 18)", () => {
