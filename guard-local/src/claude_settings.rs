@@ -1,10 +1,12 @@
 //! Claude Code's user settings (`<root>/.claude/settings.json`): `login` adds Guard Local's command hook for each
 //! event `guard-local hook` sends to Warden, and `uninstall` takes it out again, keeping everything else in the file.
 
-use std::fs::{self, OpenOptions, Permissions};
+use std::fmt;
+use std::fs::{self, File, OpenOptions, Permissions};
+use std::hash::{BuildHasher, Hasher, RandomState};
 use std::io::{self, Write};
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-use std::path::Path;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value, json};
 
@@ -28,60 +30,153 @@ pub const EVENTS: [(&str, Option<&str>); 5] = [
 /// Seconds Claude Code gives the hook (`guard-local hook` gives up on Warden after 4).
 pub const TIMEOUT_SECONDS: u64 = 5;
 
-/// Adds Guard Local's hook, running `binary hook`, for each of `EVENTS`, in place of any it added before. `Err` says
-/// why the file was left as it is, naming it.
-pub fn add(paths: &Paths, binary: &Path) -> Result<(), String> {
-    let file = paths.claude_settings();
-    let binary = binary.to_str().ok_or_else(|| {
-        format!(
-            "Guard Local's own path {} isn't UTF-8, so it can't be written in {}",
-            binary.display(),
-            file.display()
-        )
-    })?;
-    let hook =
-        json!({ "type": "command", "command": command_for(binary), "timeout": TIMEOUT_SECONDS });
-    let mut settings = read(&file)?.unwrap_or_default();
-    take_ours(&mut settings);
-    let events = settings
-        .entry("hooks")
-        .or_insert_with(|| json!({}))
-        .as_object_mut()
-        .expect("read checked hooks is an object");
-    for (event, matcher) in EVENTS {
-        let mut group = Map::new();
-        if let Some(matcher) = matcher {
-            group.insert("matcher".to_owned(), matcher.into());
+/// Why `add` left the settings file as it is.
+#[derive(Debug, PartialEq, Eq)]
+pub enum NotAdded {
+    /// The file can't be rewritten as it is: why, naming it. Fixing it and logging in again adds the hook.
+    File(String),
+    /// Guard Local's own path can't be written as a hook a later login or uninstall would know as its own: why, and
+    /// what to do.
+    Binary(String),
+    /// The file kept changing while Guard Local wrote it (Claude Code, or another tool, writing it too): naming it.
+    Busy(String),
+}
+
+impl fmt::Display for NotAdded {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            NotAdded::File(why) | NotAdded::Binary(why) | NotAdded::Busy(why) => f.write_str(why),
         }
-        group.insert("hooks".to_owned(), json!([hook]));
-        events
-            .entry(event)
-            .or_insert_with(|| json!([]))
-            .as_array_mut()
-            .expect("read checked each event is a list")
-            .push(Value::Object(group));
     }
-    write(&file, &settings)
+}
+
+/// How many times a change reads the file, changes it and writes it, before it gives up on a file that keeps
+/// changing under it.
+const TRIES: usize = 2;
+
+/// Adds Guard Local's hook, running `binary hook`, for each of `EVENTS`, in place of any it added before. `Err` says
+/// why the file was left as it is.
+pub fn add(paths: &Paths, binary: &Path) -> Result<(), NotAdded> {
+    add_with(paths, binary, &mut || {})
+}
+
+/// `add`, running `before_rename` just before each new file is moved into place: the tests change the file there.
+fn add_with(paths: &Paths, binary: &Path, before_rename: &mut dyn FnMut()) -> Result<(), NotAdded> {
+    let hook = hook_for(binary)?;
+    update(&paths.claude_settings(), before_rename, |settings| {
+        let mut settings = settings.unwrap_or_default();
+        take_ours(&mut settings);
+        let events = settings
+            .entry("hooks")
+            .or_insert_with(|| json!({}))
+            .as_object_mut()
+            .expect("read checked hooks is an object");
+        for (event, matcher) in EVENTS {
+            let mut group = Map::new();
+            if let Some(matcher) = matcher {
+                group.insert("matcher".to_owned(), matcher.into());
+            }
+            group.insert("hooks".to_owned(), json!([hook]));
+            events
+                .entry(event)
+                .or_insert_with(|| json!([]))
+                .as_array_mut()
+                .expect("read checked each event is a list")
+                .push(Value::Object(group));
+        }
+        Some(settings)
+    })
+    .map(drop)
 }
 
 /// Takes out Guard Local's hook, and says whether there was any. `Err` says why the file was left as it is, naming it.
 pub fn remove(paths: &Paths) -> Result<bool, String> {
-    let file = paths.claude_settings();
-    let Some(mut settings) = read(&file)? else {
-        return Ok(false);
-    };
-    if !take_ours(&mut settings) {
-        return Ok(false);
+    update(&paths.claude_settings(), &mut || {}, |settings| {
+        let mut settings = settings?;
+        if !take_ours(&mut settings) {
+            return None;
+        }
+        if settings
+            .get("hooks")
+            .and_then(Value::as_object)
+            .is_some_and(Map::is_empty)
+        {
+            settings.shift_remove("hooks");
+        }
+        Some(settings)
+    })
+    .map_err(|why| why.to_string())
+}
+
+/// Guard Local's hook, running `binary hook`, or why `binary` can't be written as one: a path that isn't UTF-8, or
+/// one `is_ours` wouldn't know again (a binary not named `guard-local`), whose hook a later login would add beside it
+/// and an uninstall would leave.
+fn hook_for(binary: &Path) -> Result<Value, NotAdded> {
+    let path = binary.to_str().ok_or_else(|| {
+        NotAdded::Binary(format!(
+            "Guard Local's own path {} isn't UTF-8, so Claude Code's settings can't name it",
+            binary.display()
+        ))
+    })?;
+    let hook =
+        json!({ "type": "command", "command": command_for(path), "timeout": TIMEOUT_SECONDS });
+    if !is_ours(&hook) {
+        return Err(NotAdded::Binary(format!(
+            "Guard Local's own path {path} doesn't end in /guard-local, so a later login or uninstall wouldn't know \
+             the hook as Guard Local's. Name the binary guard-local, then run `guard-local login` again"
+        )));
     }
-    if settings
-        .get("hooks")
-        .and_then(Value::as_object)
-        .is_some_and(Map::is_empty)
-    {
-        settings.shift_remove("hooks");
+    Ok(hook)
+}
+
+/// Reads the file, changes it with `edit` (given `None` when there's no file; `None` back writes nothing), and
+/// writes it whole, through a new file moved into place. Just before the move it checks the file is still as it was
+/// read, so a change another program made meanwhile isn't lost: it starts again from that, up to `TRIES` times. Says
+/// whether it wrote the file.
+fn update(
+    file: &Path,
+    before_rename: &mut dyn FnMut(),
+    edit: impl Fn(Option<Settings>) -> Option<Settings>,
+) -> Result<bool, NotAdded> {
+    for _ in 0..TRIES {
+        let (was, settings) = read(file).map_err(NotAdded::File)?;
+        let Some(settings) = edit(settings) else {
+            return Ok(false);
+        };
+        let target = target_of(file).map_err(NotAdded::File)?;
+        let new = NewFile::write(file, &target, &settings)?;
+        before_rename();
+        if contents(file).ok() != Some(was) {
+            continue;
+        }
+        new.move_to(&target)
+            .map_err(|error| NotAdded::File(couldnt_write(file, &error)))?;
+        return Ok(true);
     }
-    write(&file, &settings)?;
-    Ok(true)
+    Err(NotAdded::Busy(format!(
+        "{} kept changing while Guard Local wrote it",
+        file.display()
+    )))
+}
+
+/// Why Guard Local won't rewrite a settings file with this metadata when it runs as user `me`: one another user owns,
+/// or one its owner may not write, is theirs to change. Named as `file`.
+fn refusal(file: &Path, metadata: &fs::Metadata, me: u32) -> Option<String> {
+    if metadata.uid() != me {
+        return Some(format!(
+            "{} belongs to another user (uid {})",
+            file.display(),
+            metadata.uid()
+        ));
+    }
+    if metadata.mode() & 0o200 == 0 {
+        return Some(format!(
+            "{} isn't writable by its owner (mode {:o})",
+            file.display(),
+            metadata.mode() & 0o7777
+        ));
+    }
+    None
 }
 
 /// The command Claude Code runs: the binary's path in single quotes, so `sh -c` reads it as one word, then `hook`.
@@ -150,22 +245,37 @@ fn take_ours(settings: &mut Settings) -> bool {
     removed
 }
 
-/// The settings, or `None` when there's no file. `Err` for a file Guard Local won't rewrite: one it can't read, one
-/// that isn't a JSON object, or one whose `hooks` isn't an object of lists as Claude Code writes it.
-fn read(file: &Path) -> Result<Option<Settings>, String> {
-    let text = match fs::read_to_string(file) {
-        Ok(text) => text,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(format!("couldn't read {}: {error}", file.display())),
+/// What the file holds now, or `None` when there's no file.
+fn contents(file: &Path) -> io::Result<Option<Vec<u8>>> {
+    match fs::read(file) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// What a settings file holds, and the settings in it.
+type Read = (Option<Vec<u8>>, Option<Settings>);
+
+/// What the file holds, and the settings in it; both `None` when there's no file. `Err` for a file Guard Local won't
+/// rewrite: one it can't read, one that isn't a JSON object, or one whose `hooks` isn't an object of lists as Claude
+/// Code writes it.
+fn read(file: &Path) -> Result<Read, String> {
+    let Some(bytes) =
+        contents(file).map_err(|error| format!("couldn't read {}: {error}", file.display()))?
+    else {
+        return Ok((None, None));
     };
-    let settings = match serde_json::from_str(&text) {
+    let settings = match serde_json::from_slice(&bytes) {
         Ok(Value::Object(settings)) => settings,
         Ok(_) => return Err(format!("{} isn't a JSON object", file.display())),
         Err(error) => return Err(format!("{} isn't JSON ({error})", file.display())),
     };
     match settings.get("hooks") {
-        None => Ok(Some(settings)),
-        Some(Value::Object(events)) if events.values().all(Value::is_array) => Ok(Some(settings)),
+        None => Ok((Some(bytes), Some(settings))),
+        Some(Value::Object(events)) if events.values().all(Value::is_array) => {
+            Ok((Some(bytes), Some(settings)))
+        }
         Some(_) => Err(format!(
             "{}'s \"hooks\" isn't an object of lists, as Claude Code writes it",
             file.display()
@@ -173,38 +283,110 @@ fn read(file: &Path) -> Result<Option<Settings>, String> {
     }
 }
 
-/// Writes the settings whole: a new file with the old one's mode, moved into place. Through a link (a dotfiles
-/// manager's), the file it points at is the one written, so the link stays.
-fn write(file: &Path, settings: &Settings) -> Result<(), String> {
-    let failed = |error: io::Error| format!("couldn't write {}: {error}", file.display());
-    let target = fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
-    let mode = fs::metadata(&target)
-        .map(|metadata| metadata.permissions().mode() & 0o7777)
-        .unwrap_or(NEW_FILE_MODE);
-    let mut name = target.file_name().unwrap_or_default().to_os_string();
-    name.push(".new");
-    let new = target.with_file_name(name);
-    let mut text =
-        serde_json::to_string_pretty(settings).map_err(|error| failed(io::Error::other(error)))?;
-    text.push('\n');
-    let written = (|| {
-        fs::create_dir_all(target.parent().unwrap_or(Path::new("/")))?;
-        let _ = fs::remove_file(&new);
-        let mut writer = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(mode)
-            .open(&new)?;
-        // The umask narrows the mode `open` gives; this doesn't.
-        writer.set_permissions(Permissions::from_mode(mode))?;
-        writer.write_all(text.as_bytes())?;
-        writer.sync_all()?;
-        fs::rename(&new, &target)
-    })();
-    if written.is_err() {
-        let _ = fs::remove_file(&new);
+/// The file to write in place of `file`: `file` itself, or, through a link (a dotfiles manager's), the file it points
+/// at, so the link stays. `Err` for a link to nothing (dotfiles not checked out yet, say): writing there would make
+/// the person's own file before they do, and replacing the link would hide it.
+fn target_of(file: &Path) -> Result<PathBuf, String> {
+    let is_link =
+        fs::symlink_metadata(file).is_ok_and(|metadata| metadata.file_type().is_symlink());
+    if !is_link {
+        return Ok(file.to_path_buf());
     }
-    written.map_err(failed)
+    fs::canonicalize(file).map_err(|_| match fs::read_link(file) {
+        Ok(to) => format!(
+            "{} is a link to {}, which isn't there",
+            file.display(),
+            file.parent().unwrap_or(Path::new("/")).join(to).display()
+        ),
+        Err(error) => format!("couldn't read the link {}: {error}", file.display()),
+    })
+}
+
+fn couldnt_write(file: &Path, error: &io::Error) -> String {
+    format!("couldn't write {}: {error}", file.display())
+}
+
+/// A new file beside the one it replaces, named for this run alone, so two runs never write, or remove, each
+/// other's. Dropped before it's moved into place, it's removed.
+struct NewFile {
+    path: PathBuf,
+    moved: bool,
+}
+
+impl NewFile {
+    /// Writes `settings` whole to a new file beside `target`, with `target`'s mode (0600 for a file that isn't there
+    /// yet), and syncs it. `Err` for a target Guard Local won't rewrite (`refusal`), named as `file`.
+    fn write(file: &Path, target: &Path, settings: &Settings) -> Result<NewFile, NotAdded> {
+        let mode = match fs::metadata(target) {
+            Ok(metadata) => {
+                // SAFETY: geteuid has no preconditions and can't fail.
+                let me = unsafe { libc::geteuid() };
+                if let Some(why) = refusal(file, &metadata, me) {
+                    return Err(NotAdded::File(why));
+                }
+                metadata.mode() & 0o7777
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => NEW_FILE_MODE,
+            Err(error) => return Err(NotAdded::File(couldnt_write(file, &error))),
+        };
+        let mut text = serde_json::to_string_pretty(settings)
+            .map_err(|error| NotAdded::File(couldnt_write(file, &io::Error::other(error))))?;
+        text.push('\n');
+        Self::write_beside(target, mode, text.as_bytes())
+            .map_err(|error| NotAdded::File(couldnt_write(file, &error)))
+    }
+
+    fn write_beside(target: &Path, mode: u32, text: &[u8]) -> io::Result<NewFile> {
+        let folder = target.parent().unwrap_or(Path::new("/"));
+        fs::create_dir_all(folder)?;
+        for _ in 0..10 {
+            let mut name = target.file_name().unwrap_or_default().to_os_string();
+            name.push(format!(".{:016x}.new", random()));
+            let path = folder.join(name);
+            let mut writer = match OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(mode)
+                .open(&path)
+            {
+                Ok(writer) => writer,
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(error) => return Err(error),
+            };
+            let new = NewFile { path, moved: false };
+            // The umask narrows the mode `open` gives; this doesn't.
+            writer.set_permissions(Permissions::from_mode(mode))?;
+            writer.write_all(text)?;
+            writer.sync_all()?;
+            return Ok(new);
+        }
+        Err(io::Error::other("no free name for a new file beside it"))
+    }
+
+    /// Moves it into place, then syncs the folder, so the move itself is on disk.
+    fn move_to(mut self, target: &Path) -> io::Result<()> {
+        fs::rename(&self.path, target)?;
+        self.moved = true;
+        // Best effort: the file is in place either way, and a folder some file systems won't sync isn't a failure.
+        let _ = File::open(target.parent().unwrap_or(Path::new("/")))
+            .and_then(|folder| folder.sync_all());
+        Ok(())
+    }
+}
+
+impl Drop for NewFile {
+    fn drop(&mut self) {
+        if !self.moved {
+            let _ = fs::remove_file(&self.path);
+        }
+    }
+}
+
+/// A number no other run is likely to pick: std's hasher keys are random for each process, and differ for each call.
+fn random() -> u64 {
+    let mut hasher = RandomState::new().build_hasher();
+    hasher.write_u32(std::process::id());
+    hasher.finish()
 }
 
 #[cfg(test)]
@@ -421,7 +603,9 @@ mod tests {
             let sandbox = sandbox();
             sandbox.write(text);
 
-            let why = add(&sandbox.paths, Path::new(BINARY)).unwrap_err();
+            let NotAdded::File(why) = add(&sandbox.paths, Path::new(BINARY)).unwrap_err() else {
+                panic!("{text}: not the file's fault");
+            };
 
             let file = sandbox.paths.claude_settings();
             assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
@@ -519,5 +703,207 @@ mod tests {
         let sandbox = sandbox();
         assert_eq!(remove(&sandbox.paths), Ok(false));
         assert!(!sandbox.paths.claude_dir().exists());
+    }
+
+    impl Sandbox {
+        /// Every name in Claude Code's folder but `settings.json`: a new file a run left behind, say.
+        fn others_in_claude_dir(&self) -> Vec<String> {
+            let mut names: Vec<String> = std::fs::read_dir(self.paths.claude_dir())
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+                .filter(|name| name != "settings.json")
+                .collect();
+            names.sort();
+            names
+        }
+    }
+
+    #[test]
+    fn a_change_made_while_it_writes_is_kept_and_the_hook_still_added() {
+        // Claude Code saves a setting between Guard Local's read and its rename (#915 review).
+        let sandbox = sandbox();
+        sandbox.write(r#"{"model":"opus"}"#);
+        let file = sandbox.paths.claude_settings();
+        let mut changes = 0;
+
+        add_with(&sandbox.paths, Path::new(BINARY), &mut || {
+            if changes == 0 {
+                std::fs::write(&file, r#"{"model":"sonnet"}"#).unwrap();
+            }
+            changes += 1;
+        })
+        .unwrap();
+
+        let settings = sandbox.read();
+        assert_eq!(settings["model"], "sonnet", "{settings}");
+        assert_eq!(
+            settings["hooks"]["SessionStart"],
+            json!([our_group("SessionStart", BINARY)])
+        );
+        assert_eq!(changes, 2, "it read the file again and wrote it once more");
+        assert_eq!(sandbox.others_in_claude_dir(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_file_that_keeps_changing_while_it_writes_is_left_with_the_last_change() {
+        let sandbox = sandbox();
+        sandbox.write("{}");
+        let file = sandbox.paths.claude_settings();
+        let mut changes = 0;
+
+        let why = add_with(&sandbox.paths, Path::new(BINARY), &mut || {
+            changes += 1;
+            std::fs::write(&file, format!(r#"{{"change":{changes}}}"#)).unwrap();
+        })
+        .unwrap_err();
+
+        assert_eq!(changes, 2, "it tries once more, then gives up");
+        assert!(
+            matches!(&why, NotAdded::Busy(why) if why.contains(&file.display().to_string())),
+            "{why:?}"
+        );
+        assert_eq!(sandbox.read(), json!({ "change": 2 }));
+        assert_eq!(sandbox.others_in_claude_dir(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn another_runs_new_file_is_left_alone() {
+        // A new file of the name an older build used, or another run's: it isn't this run's to delete.
+        let sandbox = sandbox();
+        sandbox.write("{}");
+        let theirs = sandbox.paths.claude_dir().join("settings.json.new");
+        std::fs::write(&theirs, "half written").unwrap();
+
+        add(&sandbox.paths, Path::new(BINARY)).unwrap();
+
+        assert_eq!(std::fs::read_to_string(&theirs).unwrap(), "half written");
+        assert_eq!(sandbox.others_in_claude_dir(), ["settings.json.new"]);
+        assert_eq!(
+            sandbox.read()["hooks"]["SessionEnd"],
+            json!([our_group("SessionEnd", BINARY)])
+        );
+    }
+
+    #[test]
+    fn a_run_that_writes_while_another_is_about_to_rename_leaves_one_entry_per_event() {
+        // Two runs at once: the second writes the file between the first's new file and its rename.
+        let sandbox = sandbox();
+        sandbox.write(&json!({ "hooks": { "PostToolUse": [other_tool()] } }).to_string());
+        let mut second_ran = false;
+
+        add_with(&sandbox.paths, Path::new(BINARY), &mut || {
+            if !std::mem::replace(&mut second_ran, true) {
+                add(&sandbox.paths, Path::new(BINARY)).unwrap();
+            }
+        })
+        .unwrap();
+
+        let settings = sandbox.read();
+        for (event, _) in EVENTS {
+            let expected = if event == "PostToolUse" {
+                json!([other_tool(), our_group(event, BINARY)])
+            } else {
+                json!([our_group(event, BINARY)])
+            };
+            assert_eq!(settings["hooks"][event], expected, "{event}");
+        }
+        assert_eq!(sandbox.others_in_claude_dir(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_binary_not_named_guard_local_is_not_written_as_a_hook_it_would_not_know_again() {
+        // current_exe() resolves links, so a binary run through a `guard-local` link can have another name.
+        for binary in [
+            "/opt/guard-local/bin/guard-local-0.2.0",
+            "/opt/bin/warden-guard",
+        ] {
+            let sandbox = sandbox();
+            sandbox.write(r#"{"model":"opus"}"#);
+
+            let why = add(&sandbox.paths, Path::new(binary)).unwrap_err();
+
+            assert!(
+                matches!(&why, NotAdded::Binary(why) if why.contains(binary)),
+                "{binary}: {why:?}"
+            );
+            assert_eq!(
+                std::fs::read_to_string(sandbox.paths.claude_settings()).unwrap(),
+                r#"{"model":"opus"}"#
+            );
+            assert_eq!(sandbox.others_in_claude_dir(), Vec::<String>::new());
+        }
+    }
+
+    #[test]
+    fn a_link_to_nothing_is_left_a_link_and_nothing_is_written() {
+        // A dotfiles repo not checked out yet: replacing the link with a plain file would hide the person's own.
+        let sandbox = sandbox();
+        std::fs::create_dir_all(sandbox.paths.claude_dir()).unwrap();
+        let target = sandbox.paths.root().join("dotfiles/claude/settings.json");
+        std::os::unix::fs::symlink(
+            "../dotfiles/claude/settings.json",
+            sandbox.paths.claude_settings(),
+        )
+        .unwrap();
+
+        let why = add(&sandbox.paths, Path::new(BINARY)).unwrap_err();
+
+        let link = std::fs::symlink_metadata(sandbox.paths.claude_settings()).unwrap();
+        assert!(link.file_type().is_symlink());
+        assert!(!target.exists());
+        assert!(!sandbox.paths.root().join("dotfiles").exists());
+        // The link's own words, against its folder.
+        let points_at = sandbox
+            .paths
+            .claude_dir()
+            .join("../dotfiles/claude/settings.json");
+        assert!(
+            matches!(&why, NotAdded::File(why)
+                if why.contains(&sandbox.paths.claude_settings().display().to_string())
+                    && why.contains(&points_at.display().to_string())),
+            "{why:?}"
+        );
+        assert_eq!(remove(&sandbox.paths), Ok(false), "nothing to take out");
+    }
+
+    #[test]
+    fn a_file_its_owner_may_not_write_is_left_byte_for_byte() {
+        let sandbox = sandbox();
+        add(&sandbox.paths, Path::new(BINARY)).unwrap();
+        let file = sandbox.paths.claude_settings();
+        let before = std::fs::read_to_string(&file).unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o444)).unwrap();
+
+        let added = add(&sandbox.paths, Path::new("/elsewhere/guard-local"));
+        let removed = remove(&sandbox.paths);
+
+        assert!(
+            matches!(&added, Err(NotAdded::File(why)) if why.contains(&file.display().to_string())),
+            "{added:?}"
+        );
+        assert!(
+            removed
+                .as_ref()
+                .is_err_and(|why| why.contains(&file.display().to_string())),
+            "{removed:?}"
+        );
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
+        assert_eq!(
+            std::fs::metadata(&file).unwrap().permissions().mode() & 0o7777,
+            0o444
+        );
+    }
+
+    #[test]
+    fn a_file_another_user_owns_is_not_rewritten() {
+        // Changing a file's owner needs root, so the check is given another user to run as.
+        let sandbox = sandbox();
+        sandbox.write("{}");
+        let file = sandbox.paths.claude_settings();
+        let metadata = std::fs::metadata(&file).unwrap();
+
+        assert_eq!(refusal(&file, &metadata, metadata.uid()), None);
+        let why = refusal(&file, &metadata, metadata.uid() + 1).expect("another user's file");
+        assert!(why.contains(&file.display().to_string()), "{why}");
     }
 }

@@ -86,7 +86,8 @@ impl Paths {
         self.root.join(".local/state/guard-local")
     }
 
-    /// The lock `service install` and `service uninstall` hold while they run, so two can't run at once.
+    /// The lock `service install` and `service uninstall` hold while they run, so two can't run at once, and `login`
+    /// while it changes Claude Code's settings.
     pub fn lock_file(&self) -> PathBuf {
         self.state_dir().join("install.lock")
     }

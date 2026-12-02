@@ -305,6 +305,19 @@ fn login_wiring(
     settings: Option<&str>,
     user_name: Option<&str>,
 ) -> (Ran, Sandbox) {
+    let (ran, sandbox, ()) = login_wiring_with(first, settings, user_name, BINARY, |_| ());
+    (ran, sandbox)
+}
+
+/// `login_wiring`, running from `binary`, with `before` run on the root just before the login; returns what `before`
+/// did, so a lock it took is held through the login.
+fn login_wiring_with<T>(
+    first: Vec<Step>,
+    settings: Option<&str>,
+    user_name: Option<&str>,
+    binary: &str,
+    before: impl FnOnce(&Paths) -> T,
+) -> (Ran, Sandbox, T) {
     let mut steps = first;
     steps.push(answer(201, started(600, 5)));
     steps.push(answer(
@@ -317,11 +330,13 @@ fn login_wiring(
         std::fs::create_dir_all(sandbox.paths.claude_dir()).unwrap();
         std::fs::write(sandbox.paths.claude_settings(), settings).unwrap();
     }
+    let held = before(&sandbox.paths);
     let (keyring, clock) = (FakeKeyring::new(), TestClock::default());
     let ran = login_with(
         &sandbox,
         Request {
             user_name,
+            binary: Path::new(binary),
             ..request(Some(TEAM), Some("company"))
         },
         &keyring,
@@ -329,7 +344,7 @@ fn login_wiring(
     );
     assert_eq!(ran.result, Ok(()), "{}{}", ran.out, ran.err);
     assert!(sandbox.paths.device_file().exists(), "not linked");
-    (ran, sandbox)
+    (ran, sandbox, held)
 }
 
 fn settings_of(sandbox: &Sandbox) -> serde_json::Value {
@@ -447,10 +462,73 @@ fn with_no_laptop_user_no_hook_is_added_and_an_earlier_logins_is_taken_out() {
 }
 
 #[test]
-fn with_no_laptop_user_and_no_settings_file_none_is_made() {
-    let (ran, sandbox) = login_wiring(Vec::new(), None, None);
-    assert!(!sandbox.paths.claude_dir().exists());
-    assert!(last_line(&ran.out).contains("set USER"), "{}", ran.out);
+fn with_no_laptop_user_it_says_what_taking_out_an_earlier_logins_hook_did() {
+    let earlier =
+        serde_json::json!({ "hooks": { "SessionEnd": [{ "hooks": [our_hook(BINARY)] }] } })
+            .to_string();
+    for (settings, said) in [
+        (
+            earlier.as_str(),
+            "Removed Guard Local's hook from Claude Code's settings (",
+        ),
+        (
+            "{ \"hooks\": ",
+            "Left Claude Code's settings as they are, so a hook of Guard Local's may still be there: ",
+        ),
+    ] {
+        let (ran, _sandbox) = login_wiring(Vec::new(), Some(settings), None);
+
+        let lines: Vec<&str> = ran.out.lines().collect();
+        let [.., removal, why] = lines[..] else {
+            panic!("{}", ran.out)
+        };
+        assert!(removal.starts_with(said), "{settings}: {}", ran.out);
+        assert!(
+            why.starts_with("Claude Code's events aren't sent through Guard Local"),
+            "{settings}: {}",
+            ran.out
+        );
+    }
+}
+
+#[test]
+fn a_binary_not_named_guard_local_adds_no_hook_says_why_and_still_links() {
+    let before = r#"{"model":"opus"}"#;
+    let binary = "/opt/guard-local/bin/guard-local-0.2.0";
+    let (ran, sandbox, ()) =
+        login_wiring_with(Vec::new(), Some(before), Some("ada"), binary, |_| ());
+
+    assert_eq!(
+        std::fs::read_to_string(sandbox.paths.claude_settings()).unwrap(),
+        before
+    );
+    let line = last_line(&ran.out);
+    assert!(line.contains("hook wasn't added"), "{line}");
+    assert!(line.contains(binary), "{line}");
+    assert!(!line.contains("Fix the file"), "{line}");
+}
+
+#[test]
+fn a_login_while_an_install_or_uninstall_runs_leaves_claude_codes_settings_alone() {
+    // An uninstall taking the hook out while this login adds it: one of them would lose the other's change.
+    let before = r#"{"model":"opus"}"#;
+    let (ran, sandbox, held) =
+        login_wiring_with(Vec::new(), Some(before), Some("ada"), BINARY, |paths| {
+            crate::lock::InstallLock::take(paths).unwrap()
+        });
+
+    assert_eq!(
+        std::fs::read_to_string(sandbox.paths.claude_settings()).unwrap(),
+        before
+    );
+    let line = last_line(&ran.out);
+    assert!(line.contains("hook wasn't added"), "{line}");
+    assert!(
+        line.contains("another Guard Local install or uninstall is running"),
+        "{line}"
+    );
+    assert!(line.contains("run `guard-local login` again"), "{line}");
+    drop(held);
 }
 
 #[test]

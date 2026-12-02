@@ -217,6 +217,11 @@ pub fn uninstall(
         Err(LockError::AnotherRun) => return Err(Failure::new(LockError::AnotherRun.to_string())),
         Err(LockError::Failed(_)) => None,
     };
+    // First, so an uninstall that fails further on still takes it out: with the service gone, a hook left behind
+    // would send events on a token the laptop no longer keeps. It may also outlast the rest (a login after an
+    // uninstall, or Guard Local's folders removed by hand).
+    let hook_removed = claude_settings::remove(paths);
+    let hook = hook_line(paths, hook_removed.clone());
     let unit = manager.unit_path(paths);
     let leftovers = [unit.clone(), paths.config_dir()];
     let state = manager.state(paths);
@@ -227,12 +232,10 @@ pub fn uninstall(
         None => paths.state_dir().exists(),
     };
     if !known_to_manager && !state_left && !leftovers.iter().any(|path| path.exists()) {
-        // Claude Code's hook may outlast the rest (a login after an uninstall, or its own folder removed by hand).
-        let hook = claude_settings::remove(paths);
-        if hook != Ok(true) {
+        if hook_removed != Ok(true) {
             let _ = writeln!(out, "Guard Local isn't installed here: nothing to remove.");
         }
-        if let Some(line) = hook_line(paths, hook) {
+        if let Some(line) = hook {
             let _ = writeln!(out, "{line}");
         }
         return Ok(());
@@ -266,19 +269,21 @@ pub fn uninstall(
             }
         }
     };
-    // Each failure below still says where the token may be: the person won't see the line further down.
-    let say_token_left = |failure: Failure| with_token_left(failure, token_left.as_deref());
-    remove_file(&unit).map_err(say_token_left)?;
+    // Each failure below still says what became of the hook and where the token may be: the person won't see the
+    // lines further down.
+    let say_what_is_left = |failure: Failure| {
+        followed_by(followed_by(failure, hook.as_deref()), token_left.as_deref())
+    };
+    remove_file(&unit).map_err(say_what_is_left)?;
     let forgotten = stopped.and_then(|()| manager.forget(paths));
-    remove_dir(&paths.config_dir()).map_err(say_token_left)?;
-    remove_dir(&paths.state_dir()).map_err(say_token_left)?;
+    remove_dir(&paths.config_dir()).map_err(say_what_is_left)?;
+    remove_dir(&paths.state_dir()).map_err(say_what_is_left)?;
 
     if let Err(error) = forgotten {
-        return Err(say_token_left(Failure::new(format!(
+        return Err(say_what_is_left(Failure::new(format!(
             "removed Guard Local's unit, config and state, but couldn't stop the service: {error}"
         ))));
     }
-    let hook = hook_line(paths, claude_settings::remove(paths));
     let _ = writeln!(
         out,
         "Removed Guard Local's user service, its config and its state. The binary stays; the install script's \
@@ -294,7 +299,7 @@ pub fn uninstall(
 }
 
 /// What taking Guard Local's hook out of Claude Code's settings did, in one line; nothing when there was none.
-fn hook_line(paths: &Paths, removed: Result<bool, String>) -> Option<String> {
+pub(crate) fn hook_line(paths: &Paths, removed: Result<bool, String>) -> Option<String> {
     match removed {
         Ok(true) => Some(format!(
             "Removed Guard Local's hook from Claude Code's settings ({}).",
@@ -307,10 +312,10 @@ fn hook_line(paths: &Paths, removed: Result<bool, String>) -> Option<String> {
     }
 }
 
-/// `failure`, followed by the line saying the Device token may be left, when there is one: one full stop between
-/// them, whether or not the failure's message ends in one.
-fn with_token_left(failure: Failure, token_left: Option<&str>) -> Failure {
-    match token_left {
+/// `failure`, followed by a line saying what's left (the hook, the Device token), when there is one: one full stop
+/// between them, whether or not the failure's message ends in one.
+fn followed_by(failure: Failure, line: Option<&str>) -> Failure {
+    match line {
         Some(line) => Failure {
             message: format!("{}. {line}", failure.message.trim_end_matches('.')),
             ..failure
@@ -956,14 +961,14 @@ mod tests {
             "couldn't stop it: run it again.",
             "couldn't stop it: run it again",
         ] {
-            let joined = with_token_left(Failure::new(message), Some(line)).message;
+            let joined = followed_by(Failure::new(message), Some(line)).message;
             assert_eq!(
                 joined,
                 format!("couldn't stop it: run it again. {line}"),
                 "from {message:?}"
             );
         }
-        let alone = with_token_left(Failure::new("couldn't stop it."), None).message;
+        let alone = followed_by(Failure::new("couldn't stop it."), None).message;
         assert_eq!(alone, "couldn't stop it.");
     }
 
@@ -1563,6 +1568,39 @@ mod tests {
         assert!(!out.contains("user service"), "{out}");
         // The file stays, without the hooks it held only for Guard Local.
         assert_eq!(settings_of(&sandbox), serde_json::json!({}));
+    }
+
+    #[test]
+    fn uninstall_that_fails_partway_still_takes_out_guard_locals_hook_and_says_so() {
+        let sandbox = sandbox();
+        let manager = FakeManager::new();
+        install_with(&sandbox, &manager, "https://warden.test", false)
+            .0
+            .unwrap();
+        settings_with_hook(&sandbox, r#"{"model":"opus"}"#);
+        // A folder where the unit goes: removing it as a file fails, even as root.
+        std::fs::remove_file(sandbox.paths.systemd_unit()).unwrap();
+        std::fs::create_dir(sandbox.paths.systemd_unit()).unwrap();
+
+        let failure = uninstall(
+            &sandbox.paths,
+            &manager,
+            &FakeKeyring::new(),
+            &mut Vec::new(),
+        )
+        .unwrap_err();
+
+        assert_eq!(
+            settings_of(&sandbox),
+            serde_json::json!({ "model": "opus" })
+        );
+        assert!(
+            failure.message.contains(&format!(
+                ". Removed Guard Local's hook from Claude Code's settings ({}).",
+                sandbox.paths.claude_settings().display()
+            )),
+            "{failure}"
+        );
     }
 
     #[test]
