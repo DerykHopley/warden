@@ -9,6 +9,7 @@ import {
   DeviceBody,
   DeviceCodeStarted,
   DeviceTokenIssued,
+  MembersBody,
 } from "@warden/contracts";
 import type { Hono } from "hono";
 import type pg from "pg";
@@ -28,9 +29,19 @@ import {
   type DeviceSuite,
   issued,
   leave,
+  leaving,
   pseudonymIn,
 } from "./device-fixtures.ts";
-import { ADMIN, call, makeLaptopProfile, newTeam, testKey } from "./helpers.ts";
+import {
+  ADMIN,
+  call,
+  heldOpen,
+  leftRow,
+  makeLaptopProfile,
+  newTeam,
+  testKey,
+  waitUntilBlockedBy,
+} from "./helpers.ts";
 
 /** The user code's alphabet: no 0, O, 1, I or L. */
 const USER_CODE = /^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{4}-[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{4}$/;
@@ -454,18 +465,15 @@ describe("the login link, made when the Device is issued (story 7, #804)", () =>
     clock.at += 5_000;
 
     // Bob's claim on the same pseudonym, made and not yet committed when Alice's poll writes hers.
-    const other = poolAs("warden_app", inject("testDatabase"));
-    const client = await other.connect();
+    const gate = await heldOpen(
+      t,
+      "insert into pseudonym_links (team_id, user_id, pseudonym, verified, linked_by) values ($1, $2, $3, true, $2)",
+      [t, BOB, pseudonymIn(t, LAPTOP_USER)],
+    );
     try {
-      await client.query("begin");
-      await client.query("select set_config('warden.team_id', $1, true)", [t]);
-      await client.query(
-        "insert into pseudonym_links (team_id, user_id, pseudonym, verified, linked_by) values ($1, $2, $3, true, $2)",
-        [t, BOB, pseudonymIn(t, LAPTOP_USER)],
-      );
       const polled = poll(app, codes.device_code);
-      await waitUntilBlockedBy(client);
-      await client.query("commit");
+      await gate.queued(1);
+      await gate.end("commit");
       const answer = await polled;
       expect(answer.status).toBe(201);
       expect(DeviceTokenIssued.parse(answer.body).link).toBe("pending");
@@ -476,8 +484,7 @@ describe("the login link, made when the Device is issued (story 7, #804)", () =>
         { user_id: ALICE, kind: "login_pending", held_by: BOB, actor_id: ALICE },
       ]);
     } finally {
-      client.release();
-      await other.end();
+      await gate.end("rollback");
     }
   });
 
@@ -566,30 +573,14 @@ async function whileUncommitted<T>(
   values: unknown[],
   act: () => Promise<T>,
 ): Promise<T> {
-  const other = poolAs("warden_app", inject("testDatabase"));
-  const client = await other.connect();
+  const gate = await heldOpen(t, statement, values);
   try {
-    await client.query("begin");
-    await client.query("select set_config('warden.team_id', $1, true)", [t]);
-    await client.query(statement, values);
-    let settled = false;
-    const acted = act().finally(() => {
-      settled = true;
-    });
-    const { rows } = await client.query<{ pid: number }>("select pg_backend_pid() as pid");
-    await waitUntil(async () => {
-      if (settled) return true;
-      const blocked = await client.query<{ n: number }>(
-        "select count(*)::int as n from pg_stat_activity where $1 = any(pg_blocking_pids(pid))",
-        [rows[0]!.pid],
-      );
-      return blocked.rows[0]!.n > 0;
-    });
-    await client.query("commit");
+    const acted = act();
+    await gate.queued(1, acted);
+    await gate.end("commit");
     return await acted;
   } finally {
-    client.release();
-    await other.end();
+    await gate.end("rollback");
   }
 }
 
@@ -740,26 +731,22 @@ describe("approving", () => {
     const codes = await started(app, t);
 
     // The Admin's take-away, left open: it holds Alice's assignment row until it commits.
-    const admin = poolAs("warden_app", inject("testDatabase"));
-    const client = await admin.connect();
+    const gate = await heldOpen(
+      t,
+      "delete from laptop_profile_assignments where team_id = $1 and user_id = $2",
+      [t, ALICE],
+    );
     try {
-      await client.query("begin");
-      await client.query("select set_config('warden.team_id', $1, true)", [t]);
-      await client.query(
-        "delete from laptop_profile_assignments where team_id = $1 and user_id = $2",
-        [t, ALICE],
-      );
       const approved = approve(app, ALICE, t, codes.user_code);
-      await waitUntilBlockedBy(client);
-      await client.query("commit");
+      await gate.queued(1);
+      await gate.end("commit");
 
       const answer = await approved;
       expect(answer.status).toBe(403);
       expect(codeOf(answer)).toBe("no_laptop_profile");
       expect((await requestRows(t)).map((row) => row.approved_by)).toEqual([null]);
     } finally {
-      client.release(true);
-      await admin.end();
+      await gate.end("rollback");
     }
   }, 10_000);
 
@@ -1017,28 +1004,101 @@ describe("a person leaving the Team (story 18)", () => {
       await leaver.end();
     }
   });
-});
 
-/** Resolves once `check` holds, checking every 10 ms for up to 5 s. */
-async function waitUntil(check: () => Promise<boolean>): Promise<void> {
-  for (let tries = 0; tries < 500; tries++) {
-    if (await check()) return;
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-  throw new Error("Gave up waiting after 5 s");
-}
+  it("lets a poll holding the leaver's row finish, then drops them, never an error: the poll answers 201, the leave step 200, and nothing of theirs stays (#851)", async () => {
+    const { app, clock, inClerk } = devicesApp(suite);
+    const t = await team();
+    const codes = await startedAs(app, t, LAPTOP_USER);
+    expect((await approve(app, ALICE, t, codes.user_code)).status).toBe(204);
+    clock.at += 5_000;
 
-/** Resolves once another backend waits on a lock `client`'s open transaction holds. */
-async function waitUntilBlockedBy(client: pg.PoolClient): Promise<void> {
-  const { rows } = await client.query<{ pid: number }>("select pg_backend_pid() as pid");
-  await waitUntil(async () => {
-    const blocked = await client.query<{ n: number }>(
-      "select count(*)::int as n from pg_stat_activity where $1 = any(pg_blocking_pids(pid))",
-      [rows[0]!.pid],
-    );
-    return blocked.rows[0]!.n > 0;
+    // The request held by another session, so Alice's poll waits on it holding her member row; the leave step's
+    // delete of her row then queues behind the poll.
+    const gate = await heldOpen(t, "select 1 from device_code_requests for update", []);
+    let answers: [Awaited<ReturnType<typeof poll>>, Awaited<ReturnType<typeof leaving>>];
+    try {
+      const polled = poll(app, codes.device_code);
+      await gate.queued(1);
+      const listed = leaving(suite, app, inClerk, t, [ALICE]);
+      await gate.queued(2);
+      await gate.end("rollback");
+      answers = await Promise.all([polled, listed]);
+    } finally {
+      await gate.end("rollback");
+    }
+
+    const [polled, listed] = answers;
+    expect(polled.status).toBe(201);
+    expect(listed.status).toBe(200);
+    expect(await deviceRows(t)).toEqual([]);
+    expect(await linkRows(t)).toEqual([]);
+    expect(await claimRows(t)).toEqual([]);
+    const refused = await whoAmI(app, DeviceTokenIssued.parse(polled.body).device_token);
+    expect(refused.status).toBe(401);
   });
-}
+
+  it("drops two leavers while the second's poll links them to the first's pseudonym, never a deadlock (#851)", async () => {
+    const { app, clock, inClerk } = devicesApp(suite);
+    const t = await team();
+    await typeLink(app, ALICE, t, LAPTOP_USER);
+    const codes = await startedAs(app, t, LAPTOP_USER);
+    expect((await approve(app, BOB, t, codes.user_code)).status).toBe(204);
+    clock.at += 5_000;
+
+    // Bob's member row held `for share` by another session, and the leave step queued on it. Without #851's lock, the
+    // step deletes Alice first (she sorts first), her link with her, then queues on Bob's row; Bob's poll takes his row
+    // alongside the gate, then queues on Alice's deleted link, so `queued(2)` sees both, and ending the gate deadlocks
+    // them. With the lock, the step queues on Bob's row before any delete; the poll reads Alice's link and finishes,
+    // so `queued(2, polled)` returns because the poll settled.
+    const gate = await heldOpen(t, "select 1 from team_members where user_id = $1 for share", [
+      BOB,
+    ]);
+    let answers: [Awaited<ReturnType<typeof poll>>, Awaited<ReturnType<typeof leaving>>];
+    try {
+      const listed = leaving(suite, app, inClerk, t, [ALICE, BOB]);
+      await gate.queued(1);
+      const polled = poll(app, codes.device_code);
+      await gate.queued(2, polled);
+      await gate.end("rollback");
+      answers = await Promise.all([polled, listed]);
+    } finally {
+      await gate.end("rollback");
+    }
+
+    const [polled, listed] = answers;
+    if (polled.status === 201) {
+      expect(["pending", "verified"]).toContain(DeviceTokenIssued.parse(polled.body).link);
+    } else {
+      expect({ status: polled.status, code: codeOf(polled) }).toEqual({
+        status: 404,
+        code: "no_such_code",
+      });
+    }
+    expect(listed.status).toBe(200);
+    const listedIds = MembersBody.parse(listed.body).members.map((member) => member.userId);
+    expect(listedIds).not.toContain(ALICE);
+    expect(listedIds).not.toContain(BOB);
+    expect(
+      await withTeam(t, (tx) =>
+        tx.selectFrom("team_members").select("user_id").orderBy("user_id").execute(),
+      ),
+    ).toEqual([{ user_id: ADMIN }, { user_id: CAROL }]);
+    expect(await deviceRows(t)).toEqual([]);
+    expect(await linkRows(t)).toEqual([]);
+    expect(await claimRows(t)).toEqual([]);
+    expect(await requestRows(t)).toEqual([]);
+    expect(
+      await withTeam(t, (tx) =>
+        tx
+          .selectFrom("role_history")
+          .select(["user_id", "role_before", "role_after", "change", "actor_id"])
+          .where("change", "=", "left")
+          .orderBy("user_id")
+          .execute(),
+      ),
+    ).toEqual([leftRow(ALICE, "member"), leftRow(BOB, "member")]);
+  });
+});
 
 it("keeps each Team to its own Devices and requests (ADR 0006)", async () => {
   const { app, clock } = devicesApp(suite);

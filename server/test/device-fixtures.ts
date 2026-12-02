@@ -216,16 +216,28 @@ export const lastSeen = async ({ withTeam }: DeviceSuite, team: string) =>
     ).map((row) => [row.id, row.last_seen_at]),
   );
 
-/** Lets the leave step run: Clerk no longer lists `who`, then the Admin lists the Team's people. */
-export async function leave(
+/**
+ * Starts the leave step without waiting for it, for a race test: Clerk no longer lists any of `who`, then the Admin
+ * lists the Team's people. The members list's answer.
+ */
+export function leaving(
   { key }: DeviceSuite,
+  app: App,
+  inClerk: Set<string>,
+  team: string,
+  who: string[],
+) {
+  for (const userId of who) inClerk.delete(userId);
+  return call(app, key, "GET", "/api/team/members", { as: ADMIN, teamId: team });
+}
+
+/** Lets the leave step run: Clerk no longer lists `who`, then the Admin lists the Team's people, answered 200. */
+export async function leave(
+  suite: DeviceSuite,
   app: App,
   inClerk: Set<string>,
   team: string,
   who: string,
 ): Promise<void> {
-  inClerk.delete(who);
-  expect(
-    (await call(app, key, "GET", "/api/team/members", { as: ADMIN, teamId: team })).status,
-  ).toBe(200);
+  expect((await leaving(suite, app, inClerk, team, [who])).status).toBe(200);
 }

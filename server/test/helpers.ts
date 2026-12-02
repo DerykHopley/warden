@@ -18,7 +18,7 @@ import {
 } from "@warden/contracts";
 import type { Hono } from "hono";
 import { sql } from "kysely";
-import { expect } from "vitest";
+import { expect, inject } from "vitest";
 import {
   createApp,
   type AgentSessionReads,
@@ -66,6 +66,7 @@ import {
 } from "../src/scans.ts";
 import { judge } from "../src/wiring.ts";
 import type { WithTeam } from "../src/with-team.ts";
+import { poolAs } from "./databases.ts";
 import { fakeOpenRouter, verdict } from "./fake-openrouter.ts";
 import { laptopProfileInput } from "./laptop-profile-fixtures.ts";
 
@@ -139,21 +140,40 @@ export function patchMount(
 }
 
 /**
+ * Resolves once `check` holds, checking every `every` ms, and throws `gaveUp` after `tries` checks that don't hold (by
+ * default every 10 ms for 5 s): the one wait the race tests' helpers build on.
+ */
+export async function waitUntil(
+  check: () => boolean | Promise<boolean>,
+  gaveUp = "Gave up waiting after 5 s",
+  { tries = 500, every = 10 } = {},
+): Promise<void> {
+  for (let tried = 0; tried < tries; tried++) {
+    if (await check()) return;
+    await new Promise((resolve) => setTimeout(resolve, every));
+  }
+  throw new Error(gaveUp);
+}
+
+/**
  * Resolves once a transaction is waiting for the advisory lock `pg_advisory_xact_lock(hashtextextended(key, 0))`
- * takes, read through `probe`'s view of `pg_locks`. `what` names the lock in the error when none is queued.
+ * takes, read through `probe`'s view of `pg_locks`, checking every 20 ms for 2 s. `what` names the lock in the error
+ * when none is queued.
  */
 export async function queuedBehindLock(probe: pg.Pool, key: string, what: string): Promise<void> {
-  for (let tries = 0; tries < 100; tries++) {
-    const { rows } = await probe.query<{ waiting: number }>(
-      `select count(*)::int as waiting from pg_locks
-        where locktype = 'advisory' and not granted and objsubid = 1
-          and ((classid::bigint << 32) | objid::bigint) = hashtextextended($1, 0)`,
-      [key],
-    );
-    if (rows[0]!.waiting > 0) return;
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  }
-  throw new Error(`nothing queued behind ${what}`);
+  await waitUntil(
+    async () => {
+      const { rows } = await probe.query<{ waiting: number }>(
+        `select count(*)::int as waiting from pg_locks
+          where locktype = 'advisory' and not granted and objsubid = 1
+            and ((classid::bigint << 32) | objid::bigint) = hashtextextended($1, 0)`,
+        [key],
+      );
+      return rows[0]!.waiting > 0;
+    },
+    `nothing queued behind ${what}`,
+    { tries: 100, every: 20 },
+  );
 }
 
 /**
@@ -162,6 +182,77 @@ export async function queuedBehindLock(probe: pg.Pool, key: string, what: string
  */
 export const queuedBehindFindingsLock = (probe: pg.Pool, team: string) =>
   queuedBehindLock(probe, team, "the Team's Findings lock");
+
+/**
+ * Resolves once `n` sessions wait on a lock `client`'s open transaction holds, directly or behind one that does, or
+ * once `until` (an act that may never have to wait) has settled; gives up after 5 s. It reads `pg_stat_activity`
+ * through `probe`, a connection with no open transaction, never through `client`: an open transaction's view of it is
+ * fixed at its first read, so it would never show a session opened after it (#848, #851).
+ */
+async function queuedBehind(
+  probe: pg.Pool,
+  client: pg.PoolClient,
+  n: number,
+  until?: Promise<unknown>,
+): Promise<void> {
+  let settled = false;
+  void until?.then(
+    () => (settled = true),
+    () => (settled = true),
+  );
+  const { rows } = await client.query<{ pid: number }>("select pg_backend_pid() as pid");
+  await waitUntil(async () => {
+    if (settled) return true;
+    const waiting = await probe.query<{ n: number }>(
+      `with waits as (select pid, pg_blocking_pids(pid) as behind from pg_stat_activity)
+       select count(*)::int as n from waits
+        where $1 = any(behind) or behind && array(select pid from waits where $1 = any(behind))`,
+      [rows[0]!.pid],
+    );
+    return waiting.rows[0]!.n >= n;
+  }, `Gave up after 5 s waiting for ${n} sessions queued behind pid ${rows[0]!.pid}`);
+}
+
+/**
+ * Resolves once a session waits on a lock `client`'s open transaction holds, as `heldOpen`'s `queued(1)` does, for a
+ * test that runs more than one statement in its own open transaction.
+ */
+export async function waitUntilBlockedBy(client: pg.PoolClient): Promise<void> {
+  const probe = poolAs("warden_app", inject("testDatabase"));
+  try {
+    await queuedBehind(probe, client, 1);
+  } finally {
+    await probe.end();
+  }
+}
+
+/**
+ * A transaction of its own in Team `t` that has run `statement`, held open until `end` (which a second call makes a
+ * no-op): a gate a race test queues sessions behind. `queued(n)` resolves once `n` sessions wait behind it, directly or
+ * behind one that does, or once `until` (an act that may never have to wait) has settled; it reads through another
+ * connection of the gate's pool, with no open transaction (`queuedBehind`).
+ */
+export async function heldOpen(t: string, statement: string, values: unknown[]) {
+  const own = poolAs("warden_app", inject("testDatabase"));
+  const client = await own.connect();
+  await client.query("begin");
+  await client.query("select set_config('warden.team_id', $1, true)", [t]);
+  await client.query(statement, values);
+  let ended = false;
+  return {
+    queued: (n: number, until?: Promise<unknown>) => queuedBehind(own, client, n, until),
+    end: async (how: "commit" | "rollback") => {
+      if (ended) return;
+      ended = true;
+      try {
+        await client.query(how);
+      } finally {
+        client.release();
+        await own.end();
+      }
+    },
+  };
+}
 
 export const FRONTEND_API_HOST = "warden-test.clerk.accounts.dev";
 
