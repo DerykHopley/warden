@@ -32,8 +32,8 @@ won't wait until januarry").
 
 No default above rests on the repo being hidden. The one that leaned on it, invite-only sign-up, gives way to open
 sign-up when spec #845 lands: invite-only then holds for Teams, through the app's own checks named in its row (the
-Invitation, and the Team creation limit, failing closed). Anyone can
-read the code, the issues, the PRs and the CI logs, so these never go into any of them:
+Invitation, and the Team creation limit, failing closed). Anyone can read the code, the issues, the PRs and the CI
+logs, so these never go into any of them:
 
 - **Secrets:** keys, tokens and passwords, and their values in a log or a test fixture. They live in the keyring and
   Secret Manager (the Secrets row); CI deploys through keyless Workload Identity and holds no secrets.

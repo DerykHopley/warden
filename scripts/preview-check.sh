@@ -52,15 +52,13 @@ elif [[ ${#missing[@]} -gt 0 ]]; then
   exit 1
 else
   # The deploy's own form checks, with its messages: a bad value would otherwise fail only after the build.
-  bad=false
-  for check in team_creation_limit_problem discord_server_id_problem; do
-    problem=$("$check")
-    if [[ -n $problem ]]; then
+  problems=$(team_creation_settings_problems)
+  if [[ -n $problems ]]; then
+    while IFS= read -r problem; do
       echo "::error::The preview can't deploy: $problem"
-      bad=true
-    fi
-  done
-  [[ $bad == false ]] || exit 1
+    done <<<"$problems"
+    exit 1
+  fi
 fi
 
 {

@@ -237,11 +237,9 @@ main() {
   done
   # The optional values, in the form the server reads, before anything changes (#900): scripts/preview-check.sh runs
   # the same checks before a preview's build.
-  local check problem
-  for check in team_creation_limit_problem discord_server_id_problem; do
-    problem=$("$check")
-    [[ -z $problem ]] || usage_error "$problem"
-  done
+  local problems
+  problems=$(team_creation_settings_problems)
+  [[ -z $problems ]] || usage_error "${problems%%$'\n'*}"
   names_for "$mode"
   SUFFIX="$SUFFIX_START-${GITHUB_SHA:0:7}-$GITHUB_RUN_NUMBER-${GITHUB_RUN_ATTEMPT:-1}"
 

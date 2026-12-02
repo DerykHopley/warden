@@ -1,12 +1,11 @@
 # shellcheck shell=bash
 # What the Cloud Run deploy and rollback scripts share: the region, the daily Job and the Scan Job and how each is
 # configured, the pinned secret versions, the service's URLs and serving revision, and the health check; and, with
-# scripts/preview-check.sh too, the Team creation limit's and Discord server's form checks
-# (team_creation_limit_problem, discord_server_id_problem), so a preview refuses before its build what the deploy
-# would refuse after it (#900). Sourced, never run; the script sets PROGRAM (its name, for messages) and USAGE first,
-# GCP_PROJECT_ID and
-# CLOUD_SQL_CONNECTION before calling anything that reaches gcloud, and WARDEN_GITHUB_APP_CLIENT_ID (and, once the
-# Judge's three secrets exist, WARDEN_JUDGE_KEYS) before update_scan_job.
+# scripts/preview-check.sh too, the Team creation settings' form checks (team_creation_settings_problems), so a preview
+# refuses before its build what the deploy would refuse after it (#900). Sourced, never run; the script sets PROGRAM
+# (its name, for messages) and USAGE first, GCP_PROJECT_ID and CLOUD_SQL_CONNECTION before calling anything that
+# reaches gcloud, and WARDEN_GITHUB_APP_CLIENT_ID (and, once the Judge's three secrets exist, WARDEN_JUDGE_KEYS) before
+# update_scan_job.
 #
 # Every secret is a reference to a pinned version (secret_version below), never `latest` (ADR 0009): a new version
 # reaches a revision or a job only through a PR that moves its number here.
@@ -72,6 +71,13 @@ discord_server_id_problem() {
   if [[ -n $id && ! $id =~ ^[0123456789]{17,20}$ ]]; then
     echo "WARDEN_DISCORD_SERVER_ID must be $DISCORD_SERVER_ID_RULE"
   fi
+}
+
+# Prints each problem with the Team creation settings, one per line, or nothing when every one is unset, empty or in
+# form: the one list of these checks. The deploy stops at the first; scripts/preview-check.sh reports them all.
+team_creation_settings_problems() {
+  team_creation_limit_problem
+  discord_server_id_problem
 }
 
 # <message>: the message and the usage line, then exit 1.

@@ -633,6 +633,8 @@ done
 discord_server_id=12345678901234567
 # revision_values <service>: the plain values the recorded deploy of <service>'s revision sets.
 revision_values() { gcloud_dict "$(flag set-env-vars "$(call_of "gcloud run deploy $1 ")")"; }
+# team_creation_values <service>: those of its plain values that are Team creation settings, in their order.
+team_creation_values() { revision_values "$1" | grep -E '^WARDEN_(TEAM_CREATION_LIMIT|DISCORD_SERVER_ID)='; }
 for mode in preview release; do
   if [[ $mode == preview ]]; then
     args=("$image" preview demo) service=warden-preview
@@ -646,7 +648,7 @@ for mode in preview release; do
   assert_equal "$mode with open and a Discord server: the revision's plain values gain both, as given" \
     "WARDEN_TEAM_CREATION_LIMIT=open
 WARDEN_DISCORD_SERVER_ID=$discord_server_id" \
-    "$(revision_values "$service" | grep -E '^WARDEN_(TEAM_CREATION_LIMIT|DISCORD_SERVER_ID)=')"
+    "$(team_creation_values "$service")"
   assert_no_match "$mode with open and a Discord server: no job (migration, Scan or daily) gets either" \
     'TEAM_CREATION_LIMIT|DISCORD_SERVER_ID' "$(grep -F 'gcloud run jobs ' <<<"$calls")"
 
@@ -656,7 +658,7 @@ WARDEN_DISCORD_SERVER_ID=$discord_server_id" \
   pass "$mode with discord and no Discord server: exits 0"
   assert_equal "$mode with discord and no Discord server: the revision gets the limit alone" \
     "WARDEN_TEAM_CREATION_LIMIT=discord" \
-    "$(revision_values "$service" | grep -E '^WARDEN_(TEAM_CREATION_LIMIT|DISCORD_SERVER_ID)=')"
+    "$(team_creation_values "$service")"
   assert_no_match "$mode with discord and no Discord server: no call names a Discord server" \
     'DISCORD_SERVER_ID' "$calls"
 
@@ -665,7 +667,7 @@ WARDEN_DISCORD_SERVER_ID=$discord_server_id" \
   pass "$mode with a Discord server and no limit: exits 0"
   assert_equal "$mode with a Discord server and no limit: the revision gets the server alone" \
     "WARDEN_DISCORD_SERVER_ID=$discord_server_id" \
-    "$(revision_values "$service" | grep -E '^WARDEN_(TEAM_CREATION_LIMIT|DISCORD_SERVER_ID)=')"
+    "$(team_creation_values "$service")"
   assert_no_match "$mode with a Discord server and no limit: no call names the limit" 'TEAM_CREATION_LIMIT' "$calls"
 
   for setting in unset empty; do
