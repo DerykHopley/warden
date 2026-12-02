@@ -6,6 +6,7 @@ import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createPool } from "../src/database.ts";
 import { createLogger } from "../src/log.ts";
+import { linkVerified } from "../src/members.ts";
 import { createLaptopProfiles } from "../src/modules/guard/laptop-profiles.ts";
 import type { Database } from "../src/schema.ts";
 import { createWithAdmin } from "../src/with-admin.ts";
@@ -415,6 +416,71 @@ describe("Laptop profiles", () => {
 
     expect(await profiles.assignments(A)).toEqual(before);
     expect(await profiles.assignments(B)).toEqual([]);
+  });
+});
+
+// Story 7 (#804): a login's pending claim on a laptop user's pseudonym stays in its Team.
+describe("Pending claims", () => {
+  it("Team B neither reads nor changes Team A's, and can't write one in Team A's name", async () => {
+    const held = "e".repeat(64);
+    for (const [team, userId] of [
+      [A, "user_claims_holder_a"],
+      [A, "user_claimant_a"],
+      [B, "user_claimant_b"],
+    ] as const) {
+      await withTeam(team, (tx) =>
+        tx
+          .insertInto("team_members")
+          .values({ team_id: team, user_id: userId, role: "member" })
+          .execute(),
+      );
+    }
+    await withTeam(A, async (tx) => {
+      await tx
+        .insertInto("pseudonym_links")
+        .values({
+          team_id: A,
+          user_id: "user_claims_holder_a",
+          pseudonym: held,
+          linked_by: "user_claims_holder_a",
+        })
+        .execute();
+      expect(await linkVerified(tx, { team: A, userId: "user_claimant_a", pseudonym: held })).toBe(
+        "pending",
+      );
+    });
+    const claimsOf = (team: string) =>
+      withTeam(team, (tx) =>
+        tx
+          .selectFrom("pseudonym_link_claims")
+          .select(["team_id", "user_id", "pseudonym"])
+          .execute(),
+      );
+    const before = await claimsOf(A);
+    expect(before).toEqual([{ team_id: A, user_id: "user_claimant_a", pseudonym: held }]);
+
+    expect(await claimsOf(B)).toEqual([]);
+    const changed = await withTeam(B, (tx) =>
+      tx
+        .updateTable("pseudonym_link_claims")
+        .set({ pseudonym: "f".repeat(64) })
+        .executeTakeFirst(),
+    );
+    expect(changed.numUpdatedRows).toBe(0n);
+    const deleted = await withTeam(B, (tx) =>
+      tx.deleteFrom("pseudonym_link_claims").executeTakeFirst(),
+    );
+    expect(deleted.numDeletedRows).toBe(0n);
+    await expect(
+      withTeam(B, (tx) =>
+        tx
+          .insertInto("pseudonym_link_claims")
+          .values({ team_id: A, user_id: "user_claims_holder_a", pseudonym: held })
+          .execute(),
+      ),
+    ).rejects.toThrow(/row-level security/);
+
+    expect(await claimsOf(A)).toEqual(before);
   });
 });
 

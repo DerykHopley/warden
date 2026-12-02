@@ -14,11 +14,12 @@ import {
   createMembers,
   type ClerkAnswer,
   type ClerkOrganizations,
+  linkVerified,
   type MembershipRoleChange,
 } from "../src/members.ts";
 import type { LaptopProfileTables } from "../src/modules/guard/laptop-profiles.ts";
 import { createWithTeam, type WithTeam } from "../src/with-team.ts";
-import { poolAs } from "./databases.ts";
+import { ownDatabase, poolAs } from "./databases.ts";
 import {
   activeOrganization,
   makeLaptopProfile,
@@ -826,6 +827,76 @@ const links = (team: string) =>
       .execute(),
   );
 
+/** The Team's pending claims, read as that Team, by person. */
+const claims = (team: string) =>
+  withTeam(team, (tx) =>
+    tx
+      .selectFrom("pseudonym_link_claims")
+      .select(["user_id", "pseudonym"])
+      .orderBy("user_id")
+      .execute(),
+  );
+
+/** The Team's link log, read as that Team, in the order written. */
+const linkLog = (team: string) =>
+  withTeam(team, (tx) =>
+    tx
+      .selectFrom("pseudonym_link_log")
+      .select(["user_id", "kind", "held_by"])
+      .orderBy("id")
+      .execute(),
+  );
+
+describe("pseudonym links stored before 0032_verified_links (#804)", () => {
+  const upgraded = `org_upgrade_${randomUUID()}`;
+  let made: Awaited<ReturnType<typeof ownDatabase<"warden_app">>> | undefined;
+
+  beforeAll(async () => {
+    made = await ownDatabase(["warden_app"], {
+      upTo: "0031_standing_acceptances",
+      before: async ({ warden_app }) => {
+        await seedTeam(warden_app, upgraded, [
+          ["user_a", "admin"],
+          ["user_b", "member"],
+        ]);
+        await warden_app(upgraded, (tx) =>
+          tx
+            .insertInto("pseudonym_links")
+            .values([
+              {
+                team_id: upgraded,
+                user_id: "user_a",
+                pseudonym: "a".repeat(64),
+                linked_by: "user_a",
+              },
+              {
+                team_id: upgraded,
+                user_id: "user_b",
+                pseudonym: "b".repeat(64),
+                linked_by: "user_b",
+              },
+            ])
+            .execute(),
+        );
+      },
+    });
+  });
+
+  afterAll(async () => {
+    await made?.end();
+  });
+
+  it("read as typed links: verified is false", async () => {
+    const rows = await made!.withTeamAs.warden_app(upgraded, (tx) =>
+      tx.selectFrom("pseudonym_links").select(["user_id", "verified"]).orderBy("user_id").execute(),
+    );
+    expect(rows).toEqual([
+      { user_id: "user_a", verified: false },
+      { user_id: "user_b", verified: false },
+    ]);
+  });
+});
+
 describe("Members.claimPseudonym for someone with no team_members row (#610)", () => {
   it("answers not_in_team and stores nothing: the leave step dropped them before the insert", async () => {
     const team = await teamJoinedAt([["user_admin", "admin", 0]]);
@@ -1025,6 +1096,32 @@ describe("Members.list checks the Team's people against Clerk (story 4)", () => 
     expect(
       await members.claimPseudonym({ team, userId: "user_stays", pseudonym: goneLink }),
     ).toMatchObject({ kind: "linked", link: { pseudonym: goneLink } });
+  });
+
+  it("deletes a dropped person's pending claim in the same step, and the link log keeps its rows (#804)", async () => {
+    const team = await teamJoinedAt([
+      ["user_admin", "admin", 0],
+      ["user_gone", "lead", 1],
+      ["user_stays", "member", 2],
+    ]);
+    const inClerk = new Set(["user_admin", "user_stays"]);
+    const { members, list } = leaveCheck(inClerk);
+    const held = "d".repeat(64);
+    expect(
+      await members.claimPseudonym({ team, userId: "user_stays", pseudonym: held }),
+    ).toMatchObject({ kind: "linked" });
+    expect(
+      await withTeam(team, (tx) =>
+        linkVerified(tx, { team, userId: "user_gone", pseudonym: held }),
+      ),
+    ).toBe("pending");
+    const logged = [{ user_id: "user_gone", kind: "login_pending", held_by: "user_stays" }];
+    expect(await linkLog(team)).toEqual(logged);
+
+    expect(ids(await list(team, "user_admin"))).toEqual(["user_admin", "user_stays"]);
+
+    expect(await claims(team)).toEqual([]);
+    expect(await linkLog(team)).toEqual(logged);
   });
 
   it("deletes a dropped person's Laptop profile assignment with their Role row; the kept Admin keeps theirs (#809)", async () => {

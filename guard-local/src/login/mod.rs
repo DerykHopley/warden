@@ -9,7 +9,7 @@ use crate::commands::Failure;
 use crate::config;
 use crate::device_api::{
     DeviceApiError, DeviceCodePollBody, DeviceCodeStartBody, DeviceCodeStartBodyTeam,
-    DeviceCodeStarted, DeviceKind, DeviceTokenIssued,
+    DeviceCodeStarted, DeviceKind, DeviceLink, DeviceTokenIssued,
 };
 use crate::device_client::{DeviceClient, Reply, RequestError};
 use crate::device_file::{LinkedDevice, kind_name};
@@ -70,6 +70,10 @@ impl Clock for SystemClock {
 pub struct Request<'a> {
     pub team: Option<&'a str>,
     pub kind: Option<&'a str>,
+    /// The laptop user, `USER` (what Claude Code's hook sends as `X-Warden-Developer`), or `None` when it's unset.
+    /// Sent with the start when it's set and not empty, so Warden links this laptop user's sessions to the person
+    /// who approves the login (#804); shown to the person, never kept.
+    pub user_name: Option<&'a str>,
     pub as_root: bool,
     /// The terminal to ask the kind on; `None` when stdin isn't one.
     pub terminal: Option<&'a mut dyn BufRead>,
@@ -155,11 +159,15 @@ pub fn login(
         (None, None) => unreachable!("refused above"),
     };
 
-    let body = DeviceCodeStartBody {
+    // An empty USER names no laptop user, as an empty `X-Warden-Developer` names no developer.
+    let user_name = request.user_name.filter(|user| !user.is_empty());
+    let mut body = DeviceCodeStartBody {
         kind,
         team: team.clone(),
+        user_name: user_name.map(str::to_owned),
     };
-    let started = start(&warden, &body, client)?;
+    // A Warden from before #804 takes it only without the laptop user, and its issue has no `link` to print.
+    let started = start(&warden, &mut body, client)?;
     let _ = writeln!(
         out,
         "Open {warden}{APPROVE_PATH} in your browser, signed in to Warden, and enter the code {}. It works for {}.",
@@ -199,7 +207,33 @@ pub fn login(
         "Linked: this laptop is a {} device in your Team.",
         kind_name(kind)
     );
+    if let Some(line) = link_line(issued.link, user_name) {
+        let _ = writeln!(out, "{line}");
+    }
     Ok(())
+}
+
+/// What the issue did with the laptop user's link (#804), in the person's words; nothing for an answer with no
+/// `link` (an older Warden), or a link Warden can't have made without the user name this laptop didn't send.
+fn link_line(link: Option<DeviceLink>, user_name: Option<&str>) -> Option<String> {
+    match (link?, user_name) {
+        (DeviceLink::Verified, Some(user)) => Some(format!(
+            "Your sessions from laptop user {user} are linked to you."
+        )),
+        (DeviceLink::Pending, Some(user)) => Some(format!(
+            "Someone else in your Team has already linked laptop user {user}, so your sessions aren't linked to \
+             you yet. An Admin can confirm it's yours on People."
+        )),
+        (DeviceLink::None, Some(_)) => Some(
+            "Your sessions aren't linked to you by laptop user name (no USER was set, or this Warden doesn't link \
+             them)."
+                .to_owned(),
+        ),
+        (DeviceLink::None, None) => Some(
+            "USER isn't set, so your sessions aren't linked to you by laptop user name.".to_owned(),
+        ),
+        (DeviceLink::Verified | DeviceLink::Pending, None) => None,
+    }
 }
 
 fn team_of(given: Option<&str>) -> Result<DeviceCodeStartBodyTeam, Failure> {
@@ -234,15 +268,29 @@ fn has_code(reply: &Reply, code: &str) -> bool {
     api_error(reply).is_some_and(|error| error.code.as_deref() == Some(code))
 }
 
-/// Starts a device code, or says why Warden didn't.
+/// Whether the reply is a `DeviceApiError` whose words name `user_name`.
+fn refuses_user_name(reply: &Reply) -> bool {
+    api_error(reply).is_some_and(|error| error.error.contains("user_name"))
+}
+
+/// Starts a device code, or says why Warden didn't. A Warden from before #804 reads the start body strictly and
+/// refuses `user_name` with a 400 naming it: it's asked once more without it, taken out of `body`, and the login goes on
+/// with no link.
 fn start(
     warden: &Origin,
-    body: &DeviceCodeStartBody,
+    body: &mut DeviceCodeStartBody,
     client: &DeviceClient,
 ) -> Result<DeviceCodeStarted, Failure> {
-    let reply = client
-        .post(warden, START_PATH, body)
-        .map_err(|why| Failure::new(format!("couldn't start the login: {why}")))?;
+    let ask = |body: &DeviceCodeStartBody| {
+        client
+            .post(warden, START_PATH, body)
+            .map_err(|why| Failure::new(format!("couldn't start the login: {why}")))
+    };
+    let mut reply = ask(body)?;
+    if reply.status == 400 && body.user_name.is_some() && refuses_user_name(&reply) {
+        body.user_name = None;
+        reply = ask(body)?;
+    }
     match reply.status {
         201 => serde_json::from_slice(&reply.body).map_err(|_| {
             Failure::new(format!(
@@ -269,6 +317,16 @@ fn start(
             reply.status_line()
         ))),
     }
+}
+
+/// The issued Device, read without its `link` first: Warden made the Device before answering, so a `link` this build
+/// doesn't know (a newer Warden's) reads as none rather than losing the token.
+fn issued_from(body: &[u8]) -> Option<DeviceTokenIssued> {
+    let mut answer: serde_json::Value = serde_json::from_slice(body).ok()?;
+    let link = answer.as_object_mut()?.remove("link");
+    let mut issued: DeviceTokenIssued = serde_json::from_value(answer).ok()?;
+    issued.link = link.and_then(|link| serde_json::from_value(link).ok());
+    Some(issued)
 }
 
 /// Polls until the code is approved, and returns the Device it issued. Each wait is the interval, or the
@@ -312,7 +370,7 @@ fn poll(
             Ok(reply) => match reply.status {
                 202 => continue,
                 201 => {
-                    return serde_json::from_slice(&reply.body).map_err(|_| {
+                    return issued_from(&reply.body).ok_or_else(|| {
                         Failure::new(format!(
                             "Warden answered {} with a body Guard Local doesn't read, so this laptop isn't \
                              linked: run `guard-local login` again.",

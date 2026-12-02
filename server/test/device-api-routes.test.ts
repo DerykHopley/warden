@@ -5,6 +5,7 @@ import { DeviceApiError, deviceApiV1Routes } from "@warden/contracts";
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import { createFindings } from "../src/findings/index.ts";
+import { linkVerified } from "../src/members.ts";
 import { deviceRoutes } from "../src/modules/guard/device-routes.ts";
 import { createDevices } from "../src/modules/guard/devices.ts";
 import { MOVE_RULES } from "../src/wiring.ts";
@@ -34,9 +35,10 @@ describe("every route in the Device API document", () => {
         withTeam,
         moduleRoutes: [
           deviceRoutes({
-            devices: createDevices({ withTeam }),
+            devices: createDevices({ withTeam, linkVerified }),
             findings: createFindings({ withTeam, moveRules: MOVE_RULES }),
             behindCloudRun: true,
+            pseudonymOf: undefined,
           }),
         ],
       });

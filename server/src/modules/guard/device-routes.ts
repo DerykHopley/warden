@@ -140,8 +140,14 @@ export function deviceRoutes({
   behindCloudRun,
   now = Date.now,
   acceptedHashes = ACCEPTED_RELEASE_HASHES,
+  pseudonymOf,
 }: {
   devices: Devices;
+  /**
+   * The pseudonym a laptop user name gives in a Team, as `AppDeps.pseudonymOf` gives it (`pseudonymOfUserName`), or
+   * undefined with no pseudonym key: a login's start then keeps none, and still goes on (#804).
+   */
+  pseudonymOf: ((team: string, userName: string) => string | undefined) | undefined;
   /** Where a report's Scan is reconciled. */
   findings: Pick<Findings, "scanLocked">;
   behindCloudRun: boolean;
@@ -164,11 +170,13 @@ export function deviceRoutes({
       if (body === TOO_LARGE) return tooLarge(c);
       const parsed = DeviceCodeStartBody.safeParse(body);
       if (!parsed.success) return refuse(c, 400, refusedBody(parsed.error));
-      const { team, kind } = parsed.data;
+      const { team, kind, user_name: userName } = parsed.data;
       const forTeam = limits.startFor(team);
       if (forTeam !== undefined) return held(c, forTeam, "Too many starts for this Team");
+      // Only the pseudonym goes on: the user name is never stored or logged. None without a key or a name that gives one.
+      const pseudonym = userName === undefined ? undefined : pseudonymOf?.(team, userName);
       const started = await uncountingOnThrow(
-        () => devices.start(team, kind),
+        () => devices.start(team, kind, pseudonym),
         () => limits.takeBackStart(team),
       );
       if (started.kind === "no_such_team") {
@@ -212,6 +220,7 @@ export function deviceRoutes({
             {
               device_id: polled.deviceId,
               device_token: polled.deviceToken,
+              link: polled.link,
             } satisfies DeviceTokenIssued,
             201,
           );
