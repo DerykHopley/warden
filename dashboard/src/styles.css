@@ -204,6 +204,7 @@ h1[data-focus]:focus-visible,
 .next-steps a:focus-visible,
 .connect-step a:focus-visible,
 .first-day h2:focus-visible,
+.first-day h3:focus-visible,
 .device-approved:focus-visible,
 table.people:focus-visible,
 .people-empty:focus-visible,
@@ -2600,7 +2601,8 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   list-style: none;
 }
 
-.next-steps a {
+.next-steps a,
+.connect-step a {
   display: inline-flex;
   align-items: center;
   min-height: 44px;
@@ -2620,24 +2622,11 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   margin-top: 12px;
 }
 
-.command-block {
+.connect-step .hook-block {
   margin: 8px 0;
-  padding: 12px 16px;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  font-family: var(--font-mono);
-  font-size: 0.8125rem;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
 }
 
 .connect-step a {
-  display: inline-flex;
-  align-items: center;
-  min-height: 44px;
-  color: var(--accent);
-  border-radius: var(--radius);
   overflow-wrap: anywhere;
 }
 

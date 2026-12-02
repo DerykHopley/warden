@@ -70,6 +70,14 @@ const SHELL_PRINTS = (
 
 const NOT_SET_UP = "Linking isn't set up here.";
 
+/** A 409 `has_laptop_profile` whose read again shows no profile: it was taken away again since (#910 review). */
+const PROFILE_CHANGED =
+  "Your Laptop profile changed while this page was open. Press Link to try again.";
+
+/** A 409 `has_laptop_profile` whose read again gets no answer: the page stays, and Link asks again (#910 review). */
+const STEPS_NOT_READ =
+  "You have a Laptop profile, but Warden's server isn't answering, so the steps to connect your laptop can't show. Press Link to try again.";
+
 /**
  * The page's one read: the first day, the person's link, and whether they have a Laptop profile (Guard Local spec #562,
  * story 4; #910), or why they couldn't be read.
@@ -103,13 +111,13 @@ async function readPage(getToken: GetToken): Promise<MeRead> {
   };
 }
 
-/** What takes focus once the next render lands: Show your first day again, or the section's heading. */
-type FocusTarget = "show" | "heading";
+/** What takes focus once the next render lands: Show your first day again, the section's heading, or the Connect step's. */
+type FocusTarget = "show" | "heading" | "connect";
 
 export function MePage({ getToken, me, onSessionEnded, refreshMe, panel }: PageProps) {
   const read = useCallback(() => askInTeam(getToken, me.team, readPage), [getToken, me.team]);
   const page = useWardenCall<MeRead>(read, onSessionEnded);
-  const { setResult, refresh } = page;
+  const { setResult } = page;
 
   // The Team the page shows now: a write's answer for a Team the person has since left is never shown.
   const teamNow = useRef(me.team);
@@ -133,11 +141,13 @@ export function MePage({ getToken, me, onSessionEnded, refreshMe, panel }: PageP
   const focusNext = useRef<FocusTarget | null>(null);
   const showRef = useRef<HTMLButtonElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
+  const connectRef = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     const target = focusNext.current;
     focusNext.current = null;
     if (target === "show") showRef.current?.focus();
     if (target === "heading") headingRef.current?.focus();
+    if (target === "connect") connectRef.current?.focus();
   });
 
   async function save(dismissed: boolean) {
@@ -171,6 +181,21 @@ export function MePage({ getToken, me, onSessionEnded, refreshMe, panel }: PageP
     [setResult],
   );
 
+  // Given a profile since the page was read (a 409 `has_laptop_profile`): read the page again, so the Connect step
+  // takes the form's place, and focus its heading. A refused read keeps the page as it is; the Link step says so under
+  // its form, as it does when the read again shows no profile. It answers that line, or null (#910 review).
+  const readAgainForProfile = useCallback(async (): Promise<string | null> => {
+    const team = me.team;
+    const answer = await askInTeam(getToken, team, readPage);
+    if (!stillIn(team)) return null;
+    if (answer.kind !== "page")
+      return sayRefused(answer, { onSessionEnded, refreshMe }, STEPS_NOT_READ);
+    setResult(() => answer);
+    if (!answer.hasLaptopProfile) return PROFILE_CHANGED;
+    focusNext.current = "connect";
+    return null;
+  }, [getToken, me.team, stillIn, onSessionEnded, refreshMe, setResult]);
+
   const shown = page.result !== "loading" && page.result.kind === "page" ? page.result : null;
 
   return (
@@ -187,6 +212,7 @@ export function MePage({ getToken, me, onSessionEnded, refreshMe, panel }: PageP
           team={me.team}
           role={me.role}
           headingRef={headingRef}
+          connectRef={connectRef}
           busy={busy}
           line={line}
           onHide={() => void save(true)}
@@ -197,8 +223,7 @@ export function MePage({ getToken, me, onSessionEnded, refreshMe, panel }: PageP
             refreshMe,
             stillIn,
             onLinked,
-            // Given a profile since the page was read: read it again, so the Connect step takes the form's place.
-            onHasLaptopProfile: refresh,
+            onHasLaptopProfile: readAgainForProfile,
           }}
         />
       )}
@@ -244,12 +269,16 @@ type LinkStepProps = Pick<PageProps, "getToken" | "onSessionEnded" | "refreshMe"
   /** Whether the page still shows `team`: an answer for a Team left since is never shown. */
   stillIn: (team: string | null) => boolean;
   onLinked: (link: PseudonymLinkBody) => void;
-  /** A 409 `has_laptop_profile`: the person was given a Laptop profile since the page was read (#910). */
-  onHasLaptopProfile: () => void;
+  /**
+   * A 409 `has_laptop_profile`: the person was given a Laptop profile since the page was read (#910). It reads the page
+   * again, and answers the line to say under the form, or null when the Connect step shows (or nothing is to be said).
+   */
+  onHasLaptopProfile: () => Promise<string | null>;
 };
 
 function FirstDay({
   headingRef,
+  connectRef,
   ...props
 }: {
   firstDay: FirstDayBody;
@@ -259,6 +288,8 @@ function FirstDay({
   team: string | null;
   role: PageProps["me"]["role"];
   headingRef: RefObject<HTMLHeadingElement | null>;
+  /** The Connect step's heading: focused once a read again after a 409 `has_laptop_profile` shows the step. */
+  connectRef: RefObject<HTMLHeadingElement | null>;
   busy: boolean;
   line: string | null;
   onHide: () => void;
@@ -290,7 +321,9 @@ function FirstDay({
       {(props.link !== null || !props.hasLaptopProfile) && (
         <LinkStep {...props.linkStep} link={props.link} />
       )}
-      {props.hasLaptopProfile && props.team !== null && <ConnectStep team={props.team} />}
+      {props.hasLaptopProfile && props.team !== null && (
+        <ConnectStep team={props.team} headingRef={connectRef} />
+      )}
       <h3 id={`${id}-next`}>Where to go next</h3>
       <ul className="next-steps" aria-labelledby={`${id}-next`}>
         <li>
@@ -352,6 +385,12 @@ function LinkStep(props: LinkStepProps & { link: PseudonymLinkBody | null }) {
     const result = await writeInTeam(props.getToken, team, (confirmed) =>
       claimPseudonym(confirmed, userName),
     );
+    // Given a profile since the page was read: Link stays busy until the page is read again, so a second press sends
+    // nothing; the Connect step then takes the form's place, or the line says why it didn't (#910 review).
+    const readAgain =
+      result.kind === "has-laptop-profile" && props.stillIn(team)
+        ? await props.onHasLaptopProfile()
+        : null;
     sending.current = false;
     setBusy(false);
     if (!props.stillIn(team)) return;
@@ -379,7 +418,7 @@ function LinkStep(props: LinkStepProps & { link: PseudonymLinkBody | null }) {
         setLine(NOT_SET_UP);
         return;
       case "has-laptop-profile":
-        props.onHasLaptopProfile();
+        setLine(readAgain);
         return;
       default:
         setLine(sayRefused(result, props, NOT_ANSWERING));
@@ -466,12 +505,21 @@ function LinkStep(props: LinkStepProps & { link: PseudonymLinkBody | null }) {
  * form's place, the two commands to run on their laptop, with this page's origin and their Team's id filled in. Each
  * command wraps in its block, so nothing scrolls sideways on a phone; there is no Copy button.
  */
-function ConnectStep({ team }: { team: string }) {
+function ConnectStep({
+  team,
+  headingRef,
+}: {
+  team: string;
+  headingRef: RefObject<HTMLHeadingElement | null>;
+}) {
   const id = useId();
   const origin = location.origin;
   return (
     <>
-      <h3 id={`${id}-heading`}>Connect your laptop</h3>
+      {/* Focusable from code only: a Link refused for a profile given since the page was read brings focus here. */}
+      <h3 id={`${id}-heading`} ref={headingRef} tabIndex={-1}>
+        Connect your laptop
+      </h3>
       <p>
         Your Team gave you a Laptop profile, so Guard Local runs on the laptop you code on (Linux or
         macOS). Run these in a terminal there, as yourself, not with sudo.
@@ -479,13 +527,13 @@ function ConnectStep({ team }: { team: string }) {
       <ol className="connect-step" aria-labelledby={`${id}-heading`}>
         <li>
           Install Guard Local:
-          <pre className="command-block">
+          <pre className="hook-block">
             <code>{`curl -fsSL ${origin}/api/guard-local/install.sh | sh`}</code>
           </pre>
         </li>
         <li>
           Link it to you:
-          <pre className="command-block">
+          <pre className="hook-block">
             <code>{`guard-local login --team ${team}`}</code>
           </pre>
           It asks whether this is a Company device or a Personal device, then shows a code. Enter
