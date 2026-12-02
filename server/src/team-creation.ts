@@ -71,6 +71,35 @@ class TimedOut extends Error {
   }
 }
 
+/**
+ * Per Clerk user id, the calls still in flight: each is remembered from `add` until it settles (an answer or a throw),
+ * then forgotten, keeping nothing of its answer. A person with two in flight stays remembered until both settle.
+ *
+ * No cap on its keys, unlike the rate limit's (`createAttemptLimit`'s `maxKeys`): an entry lives only while its call
+ * runs (a Clerk call has no timeout of its own, so up to about 5 minutes), so it holds no more than the calls running,
+ * and the rate limit bounds those per person (it counts presses sent at once). Forgetting a person whose call still
+ * runs would let them start another, the very thing this is for (#906).
+ */
+function createInFlight<T>() {
+  const calls = new Map<string, Set<Promise<T>>>();
+  return {
+    /** The person's first call still in flight, or undefined when none is. */
+    get(userId: string): Promise<T> | undefined {
+      return calls.get(userId)?.values().next().value;
+    },
+    /** Remembers `call` until it settles. It handles the throw only to forget it: each caller handles its own. */
+    add(userId: string, call: Promise<T>) {
+      const running = calls.get(userId) ?? new Set();
+      calls.set(userId, running.add(call));
+      const forget = () => {
+        running.delete(call);
+        if (running.size === 0) calls.delete(userId);
+      };
+      call.then(forget, forget);
+    },
+  };
+}
+
 /** Clerk's status and error code on a refusal the SDK threw, for a log line; nothing for any other throw. */
 function clerkAnswer(error: unknown): { status?: number; clerkCode?: string } {
   if (!isClerkAPIResponseError(error)) return {};
@@ -145,18 +174,15 @@ export function createTeamCreation({
   // number of them (#906). Per Clerk user id, these hold the one slow call of each kind that person has in flight, and
   // forget it as it settles: the Discord check, which a retry joins, and a timed-out Organization create, which a retry
   // can't join (its name may differ), so it waits on it with a 503.
-  const runningChecks = new Map<string, Promise<DiscordCheck>>();
-  const lateCreates = new Set<string>();
+  const runningChecks = createInFlight<DiscordCheck>();
+  const lateCreates = createInFlight<{ id: string }>();
 
   /** The person's running Discord check, or a fresh one; it's forgotten as it settles, keeping nothing of its answer. */
   function sharedCheck(checker: DiscordChecker, userId: string, serverId: string) {
     const running = runningChecks.get(userId);
     if (running !== undefined) return running;
     const check = checker.check(userId, serverId);
-    runningChecks.set(userId, check);
-    const forget = () => runningChecks.delete(userId);
-    // Each press waiting on it handles its own throw; this one only forgets it.
-    check.then(forget, forget);
+    runningChecks.add(userId, check);
     return check;
   }
 
@@ -293,9 +319,7 @@ export function createTeamCreation({
    * the create settles, the person's presses wait on it rather than send Clerk another (#906).
    */
   function deleteWhenCreated(created: Promise<{ id: string }>, userId: string) {
-    lateCreates.add(userId);
-    const forget = () => lateCreates.delete(userId);
-    created.then(forget, forget);
+    lateCreates.add(userId, created);
     created.then(
       async ({ id }) => {
         if (await deleteOrganization(id, userId)) {
@@ -341,7 +365,7 @@ export function createTeamCreation({
         return c.json(refusal.body, refusal.status);
       }
 
-      if (lateCreates.has(userId)) {
+      if (lateCreates.get(userId) !== undefined) {
         // A warning: the timed-out create already logged its error line.
         logger.warn("Clerk hasn't answered this person's earlier create yet; another wasn't sent", {
           userId,

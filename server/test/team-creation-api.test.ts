@@ -591,6 +591,40 @@ describe("POST /api/teams: when Clerk or the write fails", () => {
     expect(sent.create).toHaveLength(2);
   });
 
+  // #906 review: two presses at once (two tabs) both send a create; the first to settle mustn't free the person while
+  // the other still runs.
+  it("holds a person's presses while either of two late creates sent at once is still in flight", async () => {
+    const founder = newUser();
+    const late = [newTeam(), newTeam()];
+    const slowCreates = [deferred<{ id: string }>(), deferred<{ id: string }>()];
+    let creates = 0;
+    const { clerk, sent } = fakeClerk({
+      create: async () => slowCreates[creates++]?.promise ?? { id: newTeam() },
+    });
+    const { create } = creating({
+      teamCreators: [founder],
+      teamCreation: { clerk, clerkTimeoutMs: 20, now: () => 0 },
+    });
+    const clerkUnreachable = { status: 503, body: { code: "clerk_unreachable" } };
+
+    const both = await Promise.all([
+      create(founder, { name: "Acme" }),
+      create(founder, { name: "Acme" }),
+    ]);
+    expect(both).toMatchObject([clerkUnreachable, clerkUnreachable]);
+    expect(sent.create).toHaveLength(2);
+
+    slowCreates[0]?.resolve({ id: late[0] ?? "" });
+    await vi.waitFor(() => expect(sent.delete).toEqual([late[0]]));
+    expect(await create(founder, { name: "Acme" })).toMatchObject(clerkUnreachable);
+    expect(sent.create).toHaveLength(2);
+
+    slowCreates[1]?.resolve({ id: late[1] ?? "" });
+    await vi.waitFor(() => expect(sent.delete).toEqual(late));
+    expect((await create(founder, { name: "Acme" })).status).toBe(201);
+    expect(sent.create).toHaveLength(3);
+  });
+
   it("answers 400 when Clerk refuses the name (its 422), writing nothing", async () => {
     const founder = newUser();
     const created: unknown[] = [];
