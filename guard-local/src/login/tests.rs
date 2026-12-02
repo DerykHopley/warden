@@ -416,25 +416,43 @@ fn a_warden_that_refuses_user_name_is_asked_again_without_it_once() {
 
 #[test]
 fn a_second_refusal_of_the_start_is_said_and_not_asked_a_third_time() {
-    let stub = Stub::start(vec![
-        answer(400, unknown_user_name()),
-        answer(400, refusal("bad_request", "team: too long")),
-    ]);
-    let sandbox = installed(&stub.url);
-    let (keyring, clock) = (FakeKeyring::new(), TestClock::default());
-    let ran = login_with(
-        &sandbox,
-        Request {
-            user_name: Some("ada"),
-            ..request(Some(TEAM), Some("company"))
-        },
-        &keyring,
-        &clock,
-    );
-    let failure = ran.result.unwrap_err();
-    assert!(failure.message.contains("team: too long"), "{failure}");
-    assert_eq!(stub.asked().len(), 2);
-    assert_nothing_kept(&sandbox, &keyring, &stub);
+    // The first refusal names `user_name`, or `replaces_device_id` (#875) when the laptop was linked in the Team.
+    let linked = linked_json(EARLIER_DEVICE, TEAM);
+    for (first, device_file) in [
+        (unknown_user_name(), None),
+        (unknown_fields(false), Some(linked.as_str())),
+    ] {
+        let stub = Stub::start(vec![
+            answer(400, first),
+            answer(400, refusal("bad_request", "team: too long")),
+        ]);
+        let sandbox = installed(&stub.url);
+        if let Some(contents) = device_file {
+            write_device_file(&sandbox, contents);
+        }
+        let (keyring, clock) = (FakeKeyring::new(), TestClock::default());
+        let ran = login_with(
+            &sandbox,
+            Request {
+                user_name: Some("ada"),
+                ..request(Some(TEAM), Some("company"))
+            },
+            &keyring,
+            &clock,
+        );
+        let failure = ran.result.unwrap_err();
+        assert!(
+            failure.message.contains("team: too long"),
+            "{device_file:?}: {failure}"
+        );
+        assert_eq!(stub.asked().len(), 2, "{device_file:?}");
+        assert_eq!(keyring.token(stub.url.as_str()), None, "{device_file:?}");
+        assert_eq!(
+            std::fs::read_to_string(sandbox.paths.device_file()).ok(),
+            device_file.map(str::to_owned),
+            "device.json as it was"
+        );
+    }
 }
 
 #[test]
@@ -629,26 +647,6 @@ fn a_warden_that_refuses_replaces_device_id_is_asked_again_without_it_once() {
             DEVICE_ID
         );
     }
-}
-
-#[test]
-fn a_second_refusal_naming_replaces_device_id_is_said_and_not_asked_a_third_time() {
-    let stub = Stub::start(vec![
-        answer(400, unknown_fields(false)),
-        answer(400, unknown_fields(false)),
-    ]);
-    let sandbox = installed(&stub.url);
-    let linked = linked_json(EARLIER_DEVICE, TEAM);
-    write_device_file(&sandbox, &linked);
-    let (keyring, clock) = (FakeKeyring::new(), TestClock::default());
-    let failure = login_as(&sandbox, &keyring, &clock).result.unwrap_err();
-    assert!(failure.message.contains("replaces_device_id"), "{failure}");
-    assert_eq!(stub.asked().len(), 2);
-    assert_eq!(keyring.token(stub.url.as_str()), None);
-    assert_eq!(
-        std::fs::read_to_string(sandbox.paths.device_file()).unwrap(),
-        linked
-    );
 }
 
 #[test]
