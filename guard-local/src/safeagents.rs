@@ -24,6 +24,10 @@ pub const SAFEAGENTS_PIN: &str = "be292e11965d866756029c875be31fcceef04be4";
 
 pub const SAFEAGENTS_REPO: &str = "https://github.com/huggingface/safeagents";
 
+/// The Python uv installs SafeAgents with (uv's own build of it): the one Warden's accepted hash was measured with
+/// (`ACCEPTED_RELEASE_HASHES.safeagents`). Changing it needs that hash measured again.
+pub const SAFEAGENTS_PYTHON: &str = "3.14.8";
+
 /// Where SafeAgents listens: never its default 8787, so a developer's own proxy there is left alone.
 pub const SAFEAGENTS_PORT: u16 = 8899;
 
@@ -105,23 +109,28 @@ impl Layout {
         self.dir.join("status.json")
     }
 
+    /// The pin of the last install that finished and was checked: written after uv, removed before it.
+    pub fn installed_mark(&self) -> PathBuf {
+        self.dir.join("installed-pin")
+    }
+
     /// The installed SafeAgents' own command, in its virtual environment.
     pub fn executable(&self) -> PathBuf {
         self.tool_dir().join("safeagents/bin/safeagents")
     }
 
-    /// The installed tool's `site-packages`, when it holds SafeAgents.
+    /// The installed tool's `site-packages`: the one `lib/python*` folder holding SafeAgents, or `None` when no
+    /// folder or more than one does. The pin and the hash both read this folder, so they never disagree.
     pub fn site_packages(&self) -> Option<PathBuf> {
         let lib = self.tool_dir().join("safeagents/lib");
-        let mut found: Vec<PathBuf> = std::fs::read_dir(lib)
+        let mut found = std::fs::read_dir(lib)
             .ok()?
             .filter_map(Result::ok)
             .filter(|entry| entry.file_name().to_string_lossy().starts_with("python"))
             .map(|entry| entry.path().join("site-packages"))
-            .filter(|site| site.join("safeagents").is_dir())
-            .collect();
-        found.sort();
-        found.pop()
+            .filter(|site| site.join("safeagents").is_dir());
+        let only = found.next()?;
+        found.next().is_none().then_some(only)
     }
 }
 
@@ -152,18 +161,21 @@ pub fn uv_env(layout: &Layout) -> [(&'static str, PathBuf); 4] {
     ]
 }
 
-/// `uv tool install` of SafeAgents at `pin`, with the committed constraints.
+/// `uv tool install` of SafeAgents at `pin`, with the committed constraints and `SAFEAGENTS_PYTHON`.
 /// `--force` replaces whatever a stopped or failed install left, as uv otherwise keeps an existing tool.
 /// `UV_PYTHON_PREFERENCE=only-managed` gives it uv's own Python, under the folder: the system's Python, which an OS
-/// upgrade replaces, would leave the installed tool unable to start.
+/// upgrade replaces, would leave the installed tool unable to start. `UV_NO_CONFIG` keeps the user's `uv.toml` (an
+/// index, a Python preference) from changing what's installed, and so its hash.
 pub fn install_command(uv: &Path, layout: &Layout, pin: &str) -> Command {
     let mut command = Command::new(uv);
     command
-        .args(["tool", "install", "--force", "--constraints"])
+        .args(["tool", "install", "--force", "--python", SAFEAGENTS_PYTHON])
+        .arg("--constraints")
         .arg(layout.constraints())
         .arg(format!("git+{SAFEAGENTS_REPO}@{pin}"))
         .envs(uv_env(layout))
         .env("UV_PYTHON_PREFERENCE", "only-managed")
+        .env("UV_NO_CONFIG", "1")
         .env("UV_NO_PROGRESS", "1")
         .stdin(Stdio::null());
     command
@@ -202,15 +214,10 @@ pub fn upstream() -> String {
     upstream_from(std::env::var(TEST_UPSTREAM_VAR).ok())
 }
 
-/// The commit the installed SafeAgents came from, from its `direct_url.json`.
+/// The commit the installed SafeAgents came from, from its `direct_url.json` in `Layout::site_packages`.
 pub fn installed_pin(layout: &Layout) -> Option<String> {
-    let lib = layout.tool_dir().join("safeagents/lib");
-    std::fs::read_dir(lib)
+    std::fs::read_dir(layout.site_packages()?)
         .ok()?
-        .filter_map(Result::ok)
-        .map(|python| python.path().join("site-packages"))
-        .filter_map(|site| std::fs::read_dir(site).ok())
-        .flatten()
         .filter_map(Result::ok)
         .filter(|entry| {
             let name = entry.file_name();
@@ -224,6 +231,36 @@ pub fn installed_pin(layout: &Layout) -> Option<String> {
         })
 }
 
+/// The pin of the last install that finished and was checked, from `Layout::installed_mark`. None while an install
+/// runs, after one failed or stopped partway, or before the first.
+pub fn complete_pin(layout: &Layout) -> Option<String> {
+    let text = std::fs::read_to_string(layout.installed_mark()).ok()?;
+    Some(text.trim().to_owned()).filter(|pin| !pin.is_empty())
+}
+
+/// Marks the install at `pin` complete, once uv has finished and the pin is checked.
+pub fn mark_installed(layout: &Layout, pin: &str) -> io::Result<()> {
+    make_dir(layout)?;
+    std::fs::write(layout.installed_mark(), pin)
+}
+
+/// The SafeAgents folder, made (or kept) open to its user only: SafeAgents' journal in it can hold secrets.
+fn make_dir(layout: &Layout) -> io::Result<()> {
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&layout.dir)?;
+    std::fs::set_permissions(&layout.dir, std::fs::Permissions::from_mode(0o700))
+}
+
+/// When `run` couldn't start the supervisor: says so in the log and to `status`, in place of what an earlier run said.
+pub fn supervisor_failed(paths: &Paths, error: &io::Error) {
+    let reason = format!("couldn't start its supervisor: {error}");
+    eprintln!("guard-local: SafeAgents won't run: {reason}");
+    log_health(&Layout::new(paths), &Health::NotRunning { reason });
+}
+
 /// Why a step of the supervisor didn't finish.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Halt {
@@ -233,14 +270,22 @@ pub enum Halt {
     Failed(String),
 }
 
-/// Installs SafeAgents at `pin` when nothing is installed or another pin is: `Ok(true)` when it ran uv.
+/// Installs SafeAgents at `pin` when no complete install of it is there: `Ok(true)` when it ran uv. The install is
+/// marked complete only once uv has finished and the pin is checked, so a report never hashes a half-written one.
 pub fn ensure_installed(uv: &Path, layout: &Layout, pin: &str, stop: &Stop) -> Result<bool, Halt> {
-    if installed_pin(layout).as_deref() == Some(pin) {
+    if complete_pin(layout).as_deref() == Some(pin) && installed_pin(layout).as_deref() == Some(pin)
+    {
         return Ok(false);
     }
     let failed = |what: &str, error: io::Error| Halt::Failed(format!("couldn't {what}: {error}"));
-    std::fs::create_dir_all(&layout.dir)
-        .map_err(|error| failed(&format!("make {}", layout.dir.display()), error))?;
+    make_dir(layout).map_err(|error| failed(&format!("make {}", layout.dir.display()), error))?;
+    match std::fs::remove_file(layout.installed_mark()) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => {
+            let mark = layout.installed_mark();
+            return Err(failed(&format!("remove {}", mark.display()), error));
+        }
+        _ => {}
+    }
     std::fs::write(layout.constraints(), CONSTRAINTS)
         .map_err(|error| failed(&format!("write {}", layout.constraints().display()), error))?;
     eprintln!(
@@ -257,7 +302,12 @@ pub fn ensure_installed(uv: &Path, layout: &Layout, pin: &str, stop: &Stop) -> R
         )));
     }
     match installed_pin(layout) {
-        Some(installed) if installed == pin => Ok(true),
+        Some(installed) if installed == pin => {
+            let mark = layout.installed_mark();
+            mark_installed(layout, pin)
+                .map_err(|error| failed(&format!("write {}", mark.display()), error))?;
+            Ok(true)
+        }
         installed => Err(Halt::Failed(format!(
             "`uv tool install` finished, but SafeAgents isn't installed at {pin} (found {})",
             installed.as_deref().unwrap_or("none")
@@ -265,9 +315,15 @@ pub fn ensure_installed(uv: &Path, layout: &Layout, pin: &str, stop: &Stop) -> R
     }
 }
 
-/// The sha256 of the installed SafeAgents' manifest, `None` when it isn't installed.
+/// The sha256 of the installed SafeAgents' manifest; `None` unless an install at `SAFEAGENTS_PIN` is complete, both
+/// before and after hashing it, so a hash taken while uv writes the files is never sent.
 pub fn installed_hash(layout: &Layout) -> Option<io::Result<String>> {
-    layout.site_packages().map(|site| manifest_hash(&site))
+    let complete = || complete_pin(layout).as_deref() == Some(SAFEAGENTS_PIN);
+    if !complete() {
+        return None;
+    }
+    let hash = manifest_hash(&layout.site_packages()?);
+    complete().then_some(hash)
 }
 
 /// The manifest Warden's hash is taken of (research row 10): a `<path>  <sha256>` line for every file of the
@@ -348,7 +404,7 @@ pub enum Health {
 
 /// Writes the health file whole (a new file renamed over the old), so `status` never reads half of one.
 pub fn write_health(layout: &Layout, health: &Health) -> io::Result<()> {
-    std::fs::create_dir_all(&layout.dir)?;
+    make_dir(layout)?;
     let file = layout.health_file();
     let written = file.with_extension("json.new");
     std::fs::write(
@@ -364,20 +420,23 @@ pub fn read_health(layout: &Layout) -> Option<Health> {
 }
 
 /// `status`'s `safeagents:` line, after the colon: from the config's `uv`, whether the service runs, and what its
-/// supervisor last said. A SafeAgents that runs says so even when its `uv` has gone since: only installing needs it.
+/// supervisor last said. Only installing needs uv, so a missing one is named only when nothing is installed: an
+/// installed SafeAgents that runs says so, and one that doesn't says why.
 pub fn status_line(paths: &Paths, config: Option<&Config>, service_running: bool) -> String {
     let Some(config) = config else {
         return "not running: not set up".to_owned();
     };
+    let layout = Layout::new(paths);
     let health = if service_running {
-        read_health(&Layout::new(paths))
+        read_health(&layout)
     } else {
         None
     };
     let has_uv = config.uv.as_deref().is_some_and(is_executable);
+    let installed = complete_pin(&layout).is_some();
     match health {
         Some(Health::Running) => format!("running on {} (flag)", listen_address()),
-        _ if !has_uv => format!("uv not found: {UV_HINT}"),
+        _ if !has_uv && !installed => format!("uv not found: {UV_HINT}"),
         _ if !service_running => "not running: the service isn't running".to_owned(),
         Some(Health::NotRunning { reason }) => format!("not running: {reason}"),
         Some(Health::Starting) | None => "starting".to_owned(),
@@ -435,7 +494,7 @@ impl Stop {
 /// Waits for `child` to exit, or stops it (SIGTERM, then SIGKILL after `STOP_WAIT`) when `run` is stopping.
 fn wait_or_stop(child: &mut Child, stop: &Stop) -> Result<ExitStatus, Halt> {
     loop {
-        if let Some(status) = exited(child) {
+        if let Some(status) = exited(child)? {
             return Ok(status);
         }
         if stop.wait(POLL) {
@@ -445,12 +504,15 @@ fn wait_or_stop(child: &mut Child, stop: &Stop) -> Result<ExitStatus, Halt> {
     }
 }
 
-/// The child's exit status once it has exited. An error asking counts as an exit: there's nothing left to watch.
-fn exited(child: &mut Child) -> Option<ExitStatus> {
-    match child.try_wait() {
-        Ok(status) => status,
-        Err(_) => child.wait().ok(),
-    }
+/// The child's exit status once it has exited, never waiting. An error asking is a failure, not a wait: it means the
+/// child was reaped elsewhere (ECHILD), so its pid may already be another process's and isn't killed.
+fn exited(child: &mut Child) -> Result<Option<ExitStatus>, Halt> {
+    child.try_wait().map_err(|error| {
+        Halt::Failed(format!(
+            "couldn't tell whether pid {} still runs: {error}",
+            child.id()
+        ))
+    })
 }
 
 /// SIGTERM, then SIGKILL when it hasn't exited after `STOP_WAIT`; reaped either way.
@@ -529,7 +591,7 @@ fn supervise(layout: &Layout, uv: &Path, upstream: &str, stop: &Stop) {
             Err(Halt::Failed(why)) => format!("couldn't install it: {why}"),
             Ok(_) => {
                 let started = Instant::now();
-                let ran = run_once(layout, upstream, stop);
+                let ran = run_once(layout, upstream, listen_address(), stop);
                 if started.elapsed() >= STEADY {
                     backoff.reset();
                 }
@@ -556,8 +618,19 @@ fn supervise(layout: &Layout, uv: &Path, upstream: &str, stop: &Stop) {
     );
 }
 
-/// Starts SafeAgents, says it's running once its port answers, and waits for it to exit.
-fn run_once(layout: &Layout, upstream: &str, stop: &Stop) -> Result<ExitStatus, Halt> {
+/// Starts SafeAgents, says it's running once `address` answers while it still runs, and waits for it to exit. A port
+/// something else already answers on isn't ours: SafeAgents isn't started, and the reason says so.
+fn run_once(
+    layout: &Layout,
+    upstream: &str,
+    address: SocketAddr,
+    stop: &Stop,
+) -> Result<ExitStatus, Halt> {
+    if TcpStream::connect_timeout(&address, POLL).is_ok() {
+        return Err(Halt::Failed(format!(
+            "{address} is already in use by another program"
+        )));
+    }
     let mut child = command(layout, upstream).spawn().map_err(|error| {
         Halt::Failed(format!(
             "couldn't start {}: {error}",
@@ -570,11 +643,15 @@ fn run_once(layout: &Layout, upstream: &str, stop: &Stop) -> Result<ExitStatus, 
         listen_address()
     );
     loop {
-        if let Some(status) = exited(&mut child) {
+        if let Some(status) = exited(&mut child)? {
             return Ok(status);
         }
-        if TcpStream::connect_timeout(&listen_address(), POLL).is_ok() {
-            eprintln!("guard-local: SafeAgents answers on {}", listen_address());
+        if TcpStream::connect_timeout(&address, POLL).is_ok() {
+            // Ours only while it still runs: one that failed to bind has exited, or soon will.
+            if let Some(status) = exited(&mut child)? {
+                return Ok(status);
+            }
+            eprintln!("guard-local: SafeAgents answers on {address}");
             log_health(layout, &Health::Running);
             break;
         }
@@ -665,6 +742,8 @@ mod tests {
                 "tool",
                 "install",
                 "--force",
+                "--python",
+                "3.14.8",
                 "--constraints",
                 "/r/.local/state/guard-local/safeagents/constraints.txt",
                 "git+https://github.com/huggingface/safeagents@be292e11965d866756029c875be31fcceef04be4",
@@ -692,12 +771,19 @@ mod tests {
         for (name, value) in &envs {
             assert!(value.starts_with(&dir), "{name}={}", value.display());
         }
+        let env = |wanted: &str| {
+            command
+                .get_envs()
+                .find(|(name, _)| *name == wanted)
+                .and_then(|(_, value)| value)
+        };
         // Its own Python, under the folder too: a system Python an OS upgrade replaces would break the install.
-        let preference = command
-            .get_envs()
-            .find(|(name, _)| *name == "UV_PYTHON_PREFERENCE")
-            .and_then(|(_, value)| value);
-        assert_eq!(preference, Some(OsStr::new("only-managed")));
+        assert_eq!(
+            env("UV_PYTHON_PREFERENCE"),
+            Some(OsStr::new("only-managed"))
+        );
+        // No uv.toml or pyproject.toml of the user's changes what's installed, or its hash.
+        assert_eq!(env("UV_NO_CONFIG"), Some(OsStr::new("1")));
     }
 
     /// A fake `uv` that records its arguments in `<root>/uv-calls`, and leaves an install of the pin it was asked for
@@ -710,8 +796,9 @@ mod tests {
                 "#!/bin/sh\n\
                  echo \"$*\" >> '{}'\n\
                  for last; do :; done\n\
-                 dir=\"$UV_TOOL_DIR/safeagents/lib/python3.12/site-packages/safeagents-0.0.1.dist-info\"\n\
-                 mkdir -p \"$dir\"\n\
+                 site=\"$UV_TOOL_DIR/safeagents/lib/python3.12/site-packages\"\n\
+                 dir=\"$site/safeagents-0.0.1.dist-info\"\n\
+                 mkdir -p \"$dir\" \"$site/safeagents\"\n\
                  printf '{{\"vcs_info\":{{\"vcs\":\"git\",\"commit_id\":\"%s\"}}}}' \"${{last##*@}}\" > \"$dir/direct_url.json\"\n",
                 root.join("uv-calls").display()
             ),
@@ -744,7 +831,8 @@ mod tests {
         assert_eq!(
             calls[0],
             format!(
-                "tool install --force --constraints {} git+{SAFEAGENTS_REPO}@{SAFEAGENTS_PIN}",
+                "tool install --force --python {SAFEAGENTS_PYTHON} --constraints {} \
+                 git+{SAFEAGENTS_REPO}@{SAFEAGENTS_PIN}",
                 layout.constraints().display()
             )
         );
@@ -753,6 +841,7 @@ mod tests {
             CONSTRAINTS
         );
         assert_eq!(installed_pin(&layout).as_deref(), Some(SAFEAGENTS_PIN));
+        assert_eq!(complete_pin(&layout).as_deref(), Some(SAFEAGENTS_PIN));
 
         assert_eq!(
             ensure_installed(&uv, &layout, SAFEAGENTS_PIN, &stop),
@@ -953,9 +1042,184 @@ mod tests {
             site.display()
         );
         assert!(!installed.exists());
+        mark_installed(&layout, SAFEAGENTS_PIN).unwrap();
         assert_eq!(
             installed_hash(&layout).unwrap().unwrap(),
             manifest_hash(&site).unwrap()
+        );
+    }
+
+    /// The fixture's tool, where uv puts it under `layout`.
+    fn installed_fixture(dir: &Path, layout: &Layout) -> PathBuf {
+        fixture(dir);
+        std::fs::create_dir_all(layout.tool_dir()).unwrap();
+        std::fs::rename(dir.join("tool"), layout.tool_dir().join("safeagents")).unwrap();
+        layout.site_packages().unwrap()
+    }
+
+    #[test]
+    fn no_hash_is_sent_until_an_install_at_the_pin_is_complete() {
+        let dir = tempfile::tempdir().unwrap();
+        let layout = Layout::new(&paths(dir.path()));
+        installed_fixture(dir.path(), &layout);
+        // Files there, but uv may still be writing them, or stopped partway.
+        assert!(installed_hash(&layout).is_none());
+        mark_installed(&layout, OTHER_PIN).unwrap();
+        assert!(installed_hash(&layout).is_none());
+        mark_installed(&layout, SAFEAGENTS_PIN).unwrap();
+        assert!(installed_hash(&layout).is_some());
+    }
+
+    #[test]
+    fn an_install_under_way_or_failed_takes_the_complete_mark_away() {
+        let dir = tempfile::tempdir().unwrap();
+        let layout = Layout::new(&paths(dir.path()));
+        installed_fixture(dir.path(), &layout);
+        mark_installed(&layout, SAFEAGENTS_PIN).unwrap();
+        let uv = dir.path().join("fake/uv");
+        // The mark is gone before uv starts writing: the failing uv sees none.
+        executable(
+            &uv,
+            &format!(
+                "#!/bin/sh\ntest -e '{}' && echo marked > '{}'\nexit 2\n",
+                layout.dir.join("installed-pin").display(),
+                dir.path().join("seen").display()
+            ),
+        );
+        let (_keep, stop) = Stop::channel();
+        assert!(ensure_installed(&uv, &layout, OTHER_PIN, &stop).is_err());
+        assert!(
+            !dir.path().join("seen").exists(),
+            "uv ran with the mark there"
+        );
+        assert_eq!(complete_pin(&layout), None);
+        assert!(installed_hash(&layout).is_none());
+    }
+
+    #[test]
+    fn site_packages_and_the_pin_come_from_the_one_python_folder_holding_safeagents() {
+        let dir = tempfile::tempdir().unwrap();
+        let layout = Layout::new(&paths(dir.path()));
+        let lib = layout.tool_dir().join("safeagents/lib");
+        let install = |python: &str, pin: &str| {
+            let site = lib.join(python).join("site-packages");
+            let dist_info = site.join("safeagents-0.0.1.dist-info");
+            std::fs::create_dir_all(site.join("safeagents")).unwrap();
+            std::fs::create_dir_all(&dist_info).unwrap();
+            std::fs::write(
+                dist_info.join("direct_url.json"),
+                format!(r#"{{"vcs_info":{{"commit_id":"{pin}"}}}}"#),
+            )
+            .unwrap();
+            site
+        };
+        // A Python folder without SafeAgents in it doesn't count.
+        std::fs::create_dir_all(lib.join("python3.9/site-packages")).unwrap();
+        let site = install("python3.14", SAFEAGENTS_PIN);
+        assert_eq!(layout.site_packages(), Some(site));
+        assert_eq!(installed_pin(&layout).as_deref(), Some(SAFEAGENTS_PIN));
+        // Two holding SafeAgents: neither is taken, so nothing reads as installed and it's installed again.
+        install("python3.12", OTHER_PIN);
+        assert_eq!(layout.site_packages(), None);
+        assert_eq!(installed_pin(&layout), None);
+    }
+
+    #[test]
+    fn the_safeagents_folder_is_only_the_user_s() {
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        let dir = tempfile::tempdir().unwrap();
+        let layout = Layout::new(&paths(dir.path()));
+        let (_keep, stop) = Stop::channel();
+        ensure_installed(&fake_uv(dir.path()), &layout, SAFEAGENTS_PIN, &stop).unwrap();
+        assert_eq!(mode(&layout.dir), 0o700);
+
+        // One made before, open to others, is closed by the first health the supervisor writes.
+        let other = tempfile::tempdir().unwrap();
+        let layout = Layout::new(&paths(other.path()));
+        std::fs::create_dir_all(&layout.dir).unwrap();
+        std::fs::set_permissions(&layout.dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        write_health(&layout, &Health::Starting).unwrap();
+        assert_eq!(mode(&layout.dir), 0o700);
+    }
+
+    #[test]
+    fn a_port_another_program_holds_is_not_running_and_safeagents_is_not_started() {
+        let dir = tempfile::tempdir().unwrap();
+        let layout = Layout::new(&paths(dir.path()));
+        let started = dir.path().join("started");
+        executable(
+            &layout.executable(),
+            &format!("#!/bin/sh\ntouch '{}'\nexec sleep 30\n", started.display()),
+        );
+        let held = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let (_keep, stop) = Stop::channel();
+        let ran = run_once(
+            &layout,
+            SAFEAGENTS_UPSTREAM,
+            held.local_addr().unwrap(),
+            &stop,
+        );
+        let Err(Halt::Failed(why)) = ran else {
+            panic!("expected a failure, got {ran:?}");
+        };
+        assert!(why.contains("in use"), "{why}");
+        assert!(!started.exists(), "SafeAgents was started anyway");
+        assert_ne!(read_health(&layout), Some(Health::Running));
+    }
+
+    #[test]
+    fn a_child_that_can_no_longer_be_waited_for_is_a_failure_not_a_hang() {
+        let mut child = Command::new("sh").args(["-c", "exit 0"]).spawn().unwrap();
+        let pid = libc::pid_t::try_from(child.id()).unwrap();
+        // Reaped behind std's back, as a stray waitpid would: asking for its status now fails.
+        // SAFETY: waitpid on our own child's pid, with a valid pointer for its status.
+        let mut status = 0;
+        assert_eq!(unsafe { libc::waitpid(pid, &mut status, 0) }, pid);
+        let (_keep, stop) = Stop::channel();
+        let started = Instant::now();
+        assert!(matches!(
+            wait_or_stop(&mut child, &stop),
+            Err(Halt::Failed(_))
+        ));
+        assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn a_supervisor_that_could_not_start_says_so_in_status() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = paths(dir.path());
+        write_health(&Layout::new(&paths), &Health::Running).unwrap();
+        supervisor_failed(&paths, &io::Error::other("no threads left"));
+        let uv = dir.path().join("bin/uv");
+        executable(&uv, "#!/bin/sh\n");
+        assert_eq!(
+            status_line(&paths, Some(&config(Some(uv))), true),
+            "not running: couldn't start its supervisor: no threads left"
+        );
+    }
+
+    #[test]
+    fn a_missing_uv_never_hides_why_an_installed_safeagents_is_not_running() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = paths(dir.path());
+        let layout = Layout::new(&paths);
+        mark_installed(&layout, SAFEAGENTS_PIN).unwrap();
+        let reason = "it exited (exit status: 1); trying again in 2s";
+        write_health(
+            &layout,
+            &Health::NotRunning {
+                reason: reason.to_owned(),
+            },
+        )
+        .unwrap();
+        let gone = config(Some(dir.path().join("gone/uv")));
+        assert_eq!(
+            status_line(&paths, Some(&gone), true),
+            format!("not running: {reason}")
+        );
+        assert_eq!(
+            status_line(&paths, Some(&gone), false),
+            "not running: the service isn't running"
         );
     }
 

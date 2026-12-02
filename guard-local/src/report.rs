@@ -258,9 +258,8 @@ mod tests {
         assert_eq!(json["plugin"], serde_json::Value::Null);
     }
 
-    #[test]
-    fn a_laptop_with_safeagents_installed_reports_its_manifest_hash() {
-        let laptop = Laptop::signed_in_to(ORG_B);
+    /// SafeAgents' files where uv installs them under the laptop's root; its `site-packages`.
+    fn safeagents_files(laptop: &Laptop) -> std::path::PathBuf {
         let layout = crate::safeagents::Layout::new(&laptop.paths);
         let site = layout
             .tool_dir()
@@ -274,6 +273,28 @@ mod tests {
             std::fs::create_dir_all(site.join(file).parent().unwrap()).unwrap();
             std::fs::write(site.join(file), text).unwrap();
         }
+        site
+    }
+
+    #[test]
+    fn a_laptop_with_an_install_under_way_sends_no_safeagents_hash() {
+        // The supervisor hasn't marked the install complete: uv may still be writing it, or stopped partway.
+        let laptop = Laptop::signed_in_to(ORG_B);
+        safeagents_files(&laptop);
+        let built = build(&laptop, Kind::Company, None);
+        assert!(built.report.safeagents.is_none());
+        assert!(built.notes.is_empty(), "{:?}", built.notes);
+    }
+
+    #[test]
+    fn a_laptop_with_safeagents_installed_reports_its_manifest_hash() {
+        let laptop = Laptop::signed_in_to(ORG_B);
+        let site = safeagents_files(&laptop);
+        crate::safeagents::mark_installed(
+            &crate::safeagents::Layout::new(&laptop.paths),
+            crate::safeagents::SAFEAGENTS_PIN,
+        )
+        .unwrap();
         let built = build(&laptop, Kind::Company, None);
         let sent = built.report.safeagents.expect("the SafeAgents hash");
         assert_eq!(

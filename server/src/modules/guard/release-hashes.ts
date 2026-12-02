@@ -32,8 +32,10 @@ export const ACCEPTED_RELEASE_HASHES: AcceptedReleaseHashes = {
   //       | awk '{print $2"  "$1}'
   //     printf 'frozen-packages.txt  %s\n' "$(ls -d *.dist-info | sed 's/\.dist-info$//; s/-/==/' \
   //       | LC_ALL=C sort | sha256sum | cut -d' ' -f1)"; } | LC_ALL=C sort | sha256sum
-  // The same on a Fedora host and in Guard Local's Debian test container, each with uv's own Python 3.14.8. A new pin,
-  // or new constraints, needs a new hash. macOS couldn't be measured here: the release build adds the macOS hash.
+  // The same on a Fedora host and in Guard Local's Debian test container, each with uv's own Python 3.14.8
+  // (`SAFEAGENTS_PYTHON`, which the install asks for) and `UV_NO_CONFIG=1`. A new pin, new constraints or a new
+  // Python needs a new hash. Only Linux x86_64 is measured: no macOS hash is here yet, so a Mac's SafeAgents reads as
+  // a mismatch until a later slice (20 or 21) measures and adds it.
   safeagents: [
     // be292e11965d866756029c875be31fcceef04be4 x86_64-unknown-linux
     "4d54fd05f76673e639dda05146a38fafe688eda174675dd33e8dbc5515d4ba37",

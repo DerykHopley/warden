@@ -219,7 +219,7 @@ fn run(paths: &Paths) -> Result<(), Failure> {
             match safeagents::Supervisor::start(paths, config.uv.clone(), safeagents::upstream()) {
                 Ok(supervisor) => Some(supervisor),
                 Err(error) => {
-                    eprintln!("guard-local: couldn't start SafeAgents' supervisor: {error}");
+                    safeagents::supervisor_failed(paths, &error);
                     None
                 }
             };
