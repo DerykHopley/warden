@@ -61,8 +61,8 @@ fn io_failure(what: &str, path: &Path, error: std::io::Error) -> Failure {
 
 /// Checks every precondition before it writes anything: not root, an `http(s)` origin, no other Warden on a linked
 /// laptop, a manager that answers.
-/// Then, holding the install lock (or refusing while another install, uninstall or login holds it), it writes the config
-/// and the unit and (re)starts the service; run again, it replaces both. When the service doesn't start, it puts
+/// Then, holding the install lock (or refusing while another install, uninstall or login holds it), it writes the
+/// config and the unit and (re)starts the service; run again, it replaces both. When the service doesn't start, it puts
 /// back what this run changed, so a failed install leaves no half install.
 pub fn install(
     paths: &Paths,
