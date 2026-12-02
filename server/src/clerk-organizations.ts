@@ -180,8 +180,14 @@ export type TeamOrganizationApi = {
 };
 
 /**
- * Creates and deletes the Organization a new Team is. Clerk refusing the name (a 4xx other than 429) throws
- * ClerkRefusedName; any other refusal throws as it came, which the route reads as Clerk not answering.
+ * Clerk's answers to a create that are Warden's setup at fault, not the name: a wrong secret key (401), or Organizations
+ * turned off or a creation limit reached (403). With 429, they throw as they came, read as Clerk not answering.
+ */
+const NOT_THE_NAME = new Set([401, 403, 429]);
+
+/**
+ * Creates and deletes the Organization a new Team is. Clerk refusing the name (any other 4xx) throws ClerkRefusedName,
+ * with Clerk's status and error code; any other refusal throws as it came, which the route reads as Clerk not answering.
  */
 export function clerkTeamOrganizations(api: TeamOrganizationApi): ClerkTeamOrganizations {
   return {
@@ -194,9 +200,9 @@ export function clerkTeamOrganizations(api: TeamOrganizationApi): ClerkTeamOrgan
           isClerkAPIResponseError(error) &&
           error.status >= 400 &&
           error.status < 500 &&
-          error.status !== 429
+          !NOT_THE_NAME.has(error.status)
         ) {
-          throw new ClerkRefusedName(error);
+          throw new ClerkRefusedName(error.status, error.errors[0]?.code, error);
         }
         throw error;
       }

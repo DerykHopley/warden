@@ -7,12 +7,13 @@ import {
   type TeamCreationRefusalBody,
   type TeamCreationRefusalReason,
 } from "@warden/contracts";
+import { isClerkAPIResponseError } from "@clerk/backend/errors";
 import type { Context } from "hono";
 import type { AppEnv } from "./app.ts";
 import { createAttemptLimit } from "./attempt-limit.ts";
 import type { TeamCreationLimit } from "./config.ts";
 import type { Logger } from "./log.ts";
-import { CLERK_TIMEOUT_MS, writeCreatedTeam } from "./members.ts";
+import { CLERK_TIMEOUT_MS, TeamAlreadyCreated, writeCreatedTeam } from "./members.ts";
 import { refusedBody } from "./refused-body.ts";
 import type { WithTeam } from "./with-team.ts";
 
@@ -43,11 +44,19 @@ export type ClerkTeamOrganizations = {
   delete(id: string): Promise<void>;
 };
 
-/** Thrown by the Clerk adapter when Clerk refuses the name (a 4xx other than 429): nothing was created. */
+/**
+ * Thrown by the Clerk adapter when Clerk refuses the name (a 4xx other than 401, 403 and 429): nothing was created.
+ * It carries Clerk's status and error code for the log line, never the name.
+ */
 export class ClerkRefusedName extends Error {
-  constructor(cause: unknown) {
+  readonly status: number;
+  readonly clerkCode: string | undefined;
+
+  constructor(status: number, clerkCode: string | undefined, cause: unknown) {
     super("Clerk refused that name", { cause });
     this.name = "ClerkRefusedName";
+    this.status = status;
+    this.clerkCode = clerkCode;
   }
 }
 
@@ -56,11 +65,17 @@ export type TeamCreation = {
   answer(c: Context<AppEnv>, userId: string): Promise<Response>;
 };
 
-/** Thrown when Clerk takes longer than the timeout; the call it raced may still answer. */
-class ClerkTimedOut extends Error {
-  constructor(ms: number) {
-    super(`Clerk didn't answer within ${ms} ms`);
+/** Thrown when Clerk or the Discord check takes longer than the timeout; the call it raced may still answer. */
+class TimedOut extends Error {
+  constructor(what: string, ms: number) {
+    super(`${what} didn't answer within ${ms} ms`);
   }
+}
+
+/** Clerk's status and error code on a refusal the SDK threw, for a log line; nothing for any other throw. */
+function clerkAnswer(error: unknown): { status?: number; clerkCode?: string } {
+  if (!isClerkAPIResponseError(error)) return {};
+  return { status: error.status, clerkCode: error.errors[0]?.code };
 }
 
 const REFUSALS: Record<TeamCreationRefusalReason, string> = {
@@ -116,6 +131,7 @@ export function createTeamCreation({
   discordServerId: string | undefined;
   /** The Discord check; with none, someone it would decide gets 503 `discord_unreachable` (it fails closed). */
   discordCheck?: DiscordChecker;
+  /** How long a Clerk call, or the Discord check, may take before it counts as not answering. */
   clerkTimeoutMs?: number;
   /** The rate limit's clock. */
   now?: () => number;
@@ -135,7 +151,7 @@ export function createTeamCreation({
     }
     let checked: DiscordCheck;
     try {
-      checked = await discordCheck.check(userId, discordServerId);
+      checked = await inTime("The Discord check", discordCheck.check(userId, discordServerId));
     } catch (error) {
       logger.error("the Discord check failed; the Team wasn't created", { userId, error });
       return { status: 503, body: DISCORD_UNREACHABLE };
@@ -153,11 +169,11 @@ export function createTeamCreation({
     }
   }
 
-  /** Clerk's answer to `call`, or a ClerkTimedOut throw after `clerkTimeoutMs`. */
-  async function askClerk<T>(call: Promise<T>): Promise<T> {
+  /** `call`'s answer, or a TimedOut throw after `clerkTimeoutMs`. */
+  async function inTime<T>(what: string, call: Promise<T>): Promise<T> {
     let timer: NodeJS.Timeout | undefined;
     const timeout = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new ClerkTimedOut(clerkTimeoutMs)), clerkTimeoutMs);
+      timer = setTimeout(() => reject(new TimedOut(what, clerkTimeoutMs)), clerkTimeoutMs);
     });
     try {
       return await Promise.race([call, timeout]);
@@ -166,10 +182,22 @@ export function createTeamCreation({
     }
   }
 
+  /** Whether Warden has the Team `organization`, read back after its write failed; undefined when that read fails. */
+  async function teamWritten(organization: string): Promise<boolean | undefined> {
+    try {
+      const row = await withTeam(organization, (tx) =>
+        tx.selectFrom("teams").select("id").executeTakeFirst(),
+      );
+      return row !== undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
   /** Deletes an Organization the Team wasn't written for, logging an error with its id when Clerk won't. */
   async function deleteOrganization(organization: string, userId: string) {
     try {
-      await askClerk(clerk.delete(organization));
+      await inTime("Clerk", clerk.delete(organization));
       return true;
     } catch (error) {
       logger.error("couldn't delete a Clerk Organization with no Team; delete it in Clerk", {
@@ -178,6 +206,37 @@ export function createTeamCreation({
         error,
       });
       return false;
+    }
+  }
+
+  /**
+   * After the Team write failed: deletes the Organization only when Warden has no Team for it. A Team that is there
+   * (Warden already had it, or the write committed and only its answer was lost) would lose its Organization; one the
+   * read can't tell is kept too, and logged for the owner.
+   */
+  async function keepOrDelete(organization: string, userId: string, error: unknown) {
+    const fields = { userId, organization, error };
+    if (error instanceof TeamAlreadyCreated) {
+      logger.error(
+        "Warden already has a Team for the Organization Clerk created; it was kept",
+        fields,
+      );
+      return;
+    }
+    const written = await teamWritten(organization);
+    if (written === undefined) {
+      logger.error(
+        "couldn't write the Team, and couldn't tell whether it was written; its Clerk Organization was kept, check it",
+        fields,
+      );
+    } else if (written) {
+      logger.error(
+        "the Team write failed to answer, though the Team was written; it was kept",
+        fields,
+      );
+    } else {
+      logger.error("couldn't write the Team; deleting its Clerk Organization", fields);
+      await deleteOrganization(organization, userId);
     }
   }
 
@@ -226,12 +285,22 @@ export function createTeamCreation({
       const created = clerk.create(name, userId);
       let organization: string;
       try {
-        ({ id: organization } = await askClerk(created));
+        ({ id: organization } = await inTime("Clerk", created));
       } catch (error) {
-        if (error instanceof ClerkRefusedName) return c.json({ error: error.message }, 400);
-        if (error instanceof ClerkTimedOut) deleteWhenCreated(created, userId);
+        if (error instanceof ClerkRefusedName) {
+          // Still counted against the rate limit, so nobody can send Clerk unlimited bad names.
+          logger.warn("Clerk refused the Team's name", {
+            userId,
+            status: error.status,
+            clerkCode: error.clerkCode,
+          });
+          return c.json({ error: error.message }, 400);
+        }
+        if (error instanceof TimedOut) deleteWhenCreated(created, userId);
+        // A 401 or 403 lands here too: Warden's Clerk key or settings, not the person's name, so they may try again.
         logger.error("Clerk didn't create the Organization; nothing was written", {
           userId,
+          ...clerkAnswer(error),
           error,
         });
         attempts.takeBack(userId);
@@ -241,12 +310,7 @@ export function createTeamCreation({
       try {
         await writeCreatedTeam(withTeam, { team: organization, userId });
       } catch (error) {
-        logger.error("couldn't write the Team; deleting its Clerk Organization", {
-          userId,
-          organization,
-          error,
-        });
-        await deleteOrganization(organization, userId);
+        await keepOrDelete(organization, userId, error);
         return c.json({ error: "The Team couldn't be created; try again" }, 500);
       }
       return c.json({ team: organization, name } satisfies CreatedTeamBody, 201);

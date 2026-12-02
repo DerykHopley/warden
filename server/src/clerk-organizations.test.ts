@@ -456,7 +456,7 @@ describe("clerkTeamOrganizations (spec #845)", () => {
     expect(sent.delete).toEqual(["org_new"]);
   });
 
-  it.each([400, 403, 422])("throws ClerkRefusedName for Clerk's %i", async (status) => {
+  it.each([400, 404, 422])("throws ClerkRefusedName for Clerk's %i", async (status) => {
     const { api } = teamApi({
       createOrganization: async () => {
         throw refusal(status);
@@ -468,7 +468,21 @@ describe("clerkTeamOrganizations (spec #845)", () => {
     );
   });
 
-  it.each([429, 500, 503])(
+  it("carries Clerk's status and error code on ClerkRefusedName, for the route's log line", async () => {
+    const { api } = teamApi({
+      createOrganization: async () => {
+        throw refusal(422, "form_param_format_invalid");
+      },
+    });
+
+    await expect(clerkTeamOrganizations(api).create("Acme", "user_1")).rejects.toMatchObject({
+      status: 422,
+      clerkCode: "form_param_format_invalid",
+    });
+  });
+
+  // A wrong secret key (401) or Organizations turned off (403) isn't the person's name at fault.
+  it.each([401, 403, 429, 500, 503])(
     "throws Clerk's %i as it came, for the route to read as Clerk unreachable",
     async (status) => {
       const { api } = teamApi({

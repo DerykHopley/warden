@@ -218,6 +218,7 @@ describe("CreateTeamBody (spec #845)", () => {
     ["a 65-character name", { name: "a".repeat(65) }],
     ["a name with a newline", { name: "Acme\nTeam" }],
     ["a name with a tab", { name: "Acme\tTeam" }],
+    ["a name with a right-to-left override (U+202E)", { name: "Acme‮maet" }],
   ])("refuses %s", (_name, body) => {
     expectRefused(CreateTeamBody, body, "name");
   });

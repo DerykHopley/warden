@@ -71,8 +71,11 @@ function stubDiscord(answer: DiscordCheck["kind"] | "throws") {
 
 type Options = Parameters<typeof testApp>[0];
 
-/** The app with Team creation as `options` set it, and `create` posting a body as a signed-in person. */
-function creating(options: Omit<Options, "publicPem" | "withTeam">) {
+/**
+ * The app with Team creation as `options` set it, and `create` posting a body as a signed-in person. `withTeam` is the
+ * suite's unless a case hands in one that fails.
+ */
+function creating(options: Omit<Options, "publicPem" | "withTeam"> & { withTeam?: WithTeam }) {
   const { app, lines } = testApp({ publicPem, withTeam, ...options });
   return {
     create: (userId: string, body: unknown, claims: Record<string, unknown> = {}) =>
@@ -406,6 +409,44 @@ describe("POST /api/teams: when Clerk or the write fails", () => {
 
   it("deletes the Organization and answers 500 when the Team write fails", async () => {
     const founder = newUser();
+    const made = newTeam();
+    const { clerk, sent } = fakeClerk({ create: async () => ({ id: made }) });
+    const { create } = creating({
+      teamCreators: [founder],
+      withTeam: failingFirstCall(made, "before_commit"),
+      teamCreation: { clerk },
+    });
+
+    const answer = await create(founder, { name: "Acme" });
+
+    expect(answer.status).toBe(500);
+    expect(sent.delete).toEqual([made]);
+    expect(await stored(made)).toEqual(nothingStored);
+  });
+
+  it("logs the Organization id at error when that delete fails too", async () => {
+    const founder = newUser();
+    const made = newTeam();
+    const { clerk } = fakeClerk({
+      create: async () => ({ id: made }),
+      delete: () => Promise.reject(new Error("Clerk is down")),
+    });
+    const { create, lines } = creating({
+      teamCreators: [founder],
+      withTeam: failingFirstCall(made, "before_commit"),
+      teamCreation: { clerk },
+    });
+
+    expect((await create(founder, { name: "Acme" })).status).toBe(500);
+
+    const errors = logEntries(lines.join("")).filter((e) => e.severity === "ERROR");
+    expect(
+      errors.some((e) => /couldn't delete/.test(String(e.message)) && e.organization === made),
+    ).toBe(true);
+  });
+
+  it("keeps the Organization when Warden already has its Team (TeamAlreadyCreated), answering 500", async () => {
+    const founder = newUser();
     const taken = newTeam();
     await writeCreatedTeam(withTeam, { team: taken, userId: "user_first" });
     const { clerk, sent } = fakeClerk({ create: async () => ({ id: taken }) });
@@ -414,25 +455,140 @@ describe("POST /api/teams: when Clerk or the write fails", () => {
     const answer = await create(founder, { name: "Acme" });
 
     expect(answer.status).toBe(500);
-    expect(sent.delete).toEqual([taken]);
+    expect(sent.delete).toEqual([]);
     expect((await stored(taken)).members).toEqual([{ user_id: "user_first", role: "admin" }]);
   });
 
-  it("logs the Organization id at error when that delete fails too", async () => {
+  it("keeps the Organization when the write committed and only its answer was lost", async () => {
     const founder = newUser();
-    const taken = newTeam();
-    await writeCreatedTeam(withTeam, { team: taken, userId: "user_first" });
-    const { clerk } = fakeClerk({
-      create: async () => ({ id: taken }),
-      delete: () => Promise.reject(new Error("Clerk is down")),
+    const made = newTeam();
+    const { clerk, sent } = fakeClerk({ create: async () => ({ id: made }) });
+    const { create } = creating({
+      teamCreators: [founder],
+      withTeam: failingFirstCall(made, "after_commit"),
+      teamCreation: { clerk },
+    });
+
+    expect((await create(founder, { name: "Acme" })).status).toBe(500);
+    expect(sent.delete).toEqual([]);
+    expect((await stored(made)).teams).toEqual([{ id: made }]);
+  });
+
+  it("keeps the Organization and logs its id when the Team can't be read back after a failed write", async () => {
+    const founder = newUser();
+    const made = newTeam();
+    const { clerk, sent } = fakeClerk({ create: async () => ({ id: made }) });
+    const { create, lines } = creating({
+      teamCreators: [founder],
+      withTeam: failingEveryCall(made),
+      teamCreation: { clerk },
+    });
+
+    expect((await create(founder, { name: "Acme" })).status).toBe(500);
+    expect(sent.delete).toEqual([]);
+    const errors = logEntries(lines.join("")).filter((e) => e.severity === "ERROR");
+    expect(
+      errors.some((e) => /couldn't tell/.test(String(e.message)) && e.organization === made),
+    ).toBe(true);
+  });
+
+  it("logs Clerk's refusal of the name with its status and code and the user id, never the name", async () => {
+    const founder = newUser();
+    const clerk = clerkTeamOrganizations({
+      createOrganization: () => Promise.reject(clerkError(422, "form_param_format_invalid")),
+      deleteOrganization: () => Promise.reject(new Error("nothing to delete")),
     });
     const { create, lines } = creating({ teamCreators: [founder], teamCreation: { clerk } });
 
-    expect((await create(founder, { name: "Acme" })).status).toBe(500);
+    await create(founder, { name: "Secret name" });
 
-    const errors = logEntries(lines.join("")).filter((e) => e.severity === "ERROR");
-    expect(
-      errors.some((e) => /couldn't delete/.test(String(e.message)) && e.organization === taken),
-    ).toBe(true);
+    expect(logged(lines, "WARNING", "Clerk refused the Team's name")).toEqual([
+      {
+        userId: founder,
+        status: 422,
+        clerkCode: "form_param_format_invalid",
+        severity: "WARNING",
+        message: "Clerk refused the Team's name",
+        time: expect.any(String),
+      },
+    ]);
+    expect(lines.join("")).not.toContain("Secret name");
+  });
+
+  it.each([
+    [401, "authentication_invalid"],
+    [403, "organization_not_enabled"],
+  ])(
+    "answers Clerk's %i as 503 clerk_unreachable, taken back, as it isn't the name at fault",
+    async (status, code) => {
+      const founder = newUser();
+      const clerk = clerkTeamOrganizations({
+        createOrganization: () => Promise.reject(clerkError(status, code)),
+        deleteOrganization: () => Promise.reject(new Error("nothing to delete")),
+      });
+      const { create, lines } = creating({
+        teamCreators: [founder],
+        teamCreation: { clerk, now: () => 0 },
+      });
+
+      for (let i = 0; i < 6; i++) {
+        const answer = await create(founder, { name: "Acme" });
+        expect(answer).toMatchObject({ status: 503, body: { code: "clerk_unreachable" } });
+      }
+      const errors = logEntries(lines.join("")).filter((e) => e.severity === "ERROR");
+      expect(errors[0]).toMatchObject({ userId: founder, status, clerkCode: code });
+    },
+  );
+});
+
+describe("POST /api/teams: a Discord check that doesn't answer", () => {
+  it("answers 503 discord_unreachable after the timeout, taken back, without asking Clerk", async () => {
+    const { clerk, sent } = fakeClerk();
+    const discordCheck: DiscordChecker = { check: () => new Promise(() => {}) };
+    const { create } = creating({
+      teamCreation: {
+        clerk,
+        discordServerId: SERVER_ID,
+        discordCheck,
+        clerkTimeoutMs: 20,
+        now: () => 0,
+      },
+    });
+    const userId = newUser();
+
+    for (let i = 0; i < 6; i++) {
+      const answer = await create(userId, { name: "Acme" });
+      expect(answer).toMatchObject({ status: 503, body: { code: "discord_unreachable" } });
+    }
+    expect(sent.create).toEqual([]);
   });
 });
+
+/** Clerk's refusal with `status` and its first error's `code`, as the SDK throws it. */
+const clerkError = (status: number, code: string) =>
+  new ClerkAPIResponseError("Clerk refused", {
+    data: [{ code, message: "refused", long_message: "Clerk refused" }],
+    status,
+  });
+
+/**
+ * The suite's withTeam, with its first call for `team` (the Team write) failing: before its commit, so nothing is
+ * written, or after it, so the Team is written and only the answer is lost.
+ */
+function failingFirstCall(team: string, when: "before_commit" | "after_commit"): WithTeam {
+  let failed = false;
+  return async (id, work) => {
+    if (id !== team || failed) return withTeam(id, work);
+    failed = true;
+    if (when === "after_commit") await withTeam(id, work);
+    throw new Error("the connection dropped");
+  };
+}
+
+/** The suite's withTeam, with every call for `team` failing before it reaches the database. */
+function failingEveryCall(team: string): WithTeam {
+  return async (id, work) => {
+    if (id === team) throw new Error("the database is down");
+    return withTeam(id, work);
+  };
+}

@@ -131,7 +131,8 @@ const appDeps: AppDeps = {
   logger,
   verifySessionToken: createClerkVerifier(config.clerk),
   members,
-  // Only these Clerk user ids may create a new Team; with none set, nobody may (#723).
+  // The Team creation limit: the Team creators list (#723) always passes, then `open` lets anyone signed in, and
+  // `discord` the Discord server's members; with no server id, only the list passes.
   // No Discord check is wired until #855: under `discord` with a server id, someone off the list gets 503.
   teamCreation: createTeamCreation({
     withTeam,

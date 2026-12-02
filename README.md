@@ -912,8 +912,8 @@ need that changed (`docs/threat-model.md`, A5).
 Opening Warden never creates a Team (spec #845): anyone who opens it in a Clerk Organization Warden has no Team for,
 its Clerk Admin included, gets a 409 `team_not_opened` ("This Team wasn't created on Warden: create your own Team, or
 ask for an Invitation"), and nothing is written. Joining a Team that exists is unchanged, and existing Teams are
-unchanged. `WARDEN_TEAM_CREATORS` (Clerk user ids, `user_...`, comma-separated) is still read at start, but nothing
-uses it until Team creation replaces it.
+unchanged. A Team is created only through Team creation (`POST /api/teams`), which reads `WARDEN_TEAM_CREATORS`
+(Clerk user ids, `user_...`, comma-separated): someone on it may always create a Team.
 
 ## Owner previews
 

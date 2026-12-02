@@ -140,7 +140,7 @@ export const NoTeamBody = z.object({ error: z.string(), code: z.literal("no_team
 export type NoTeamBody = z.infer<typeof NoTeamBody>;
 
 /**
- * `POST /api/teams`' body (spec #845): the new Team's name, trimmed, then 1 to 64 characters with no control character.
+ * `POST /api/teams`' body (spec #845): the new Team's name, trimmed, then 1 to 64 characters with no control or format character.
  * Clerk names the Organization with it.
  */
 export const CreateTeamBody = z.object({
@@ -149,7 +149,8 @@ export const CreateTeamBody = z.object({
     .trim()
     .min(1)
     .max(64)
-    .regex(/^\P{Cc}*$/u, "can't hold a control character, such as a newline"),
+    // Control characters (a newline) and format characters (a right-to-left override, U+202E) are refused alike.
+    .regex(/^[^\p{Cc}\p{Cf}]*$/u, "can't hold a control or format character, such as a newline"),
 });
 export type CreateTeamBody = z.infer<typeof CreateTeamBody>;
 
