@@ -688,6 +688,9 @@ mod tests {
             let _ = self.answer.lock().unwrap().recv();
             Ok(Some("wdt_token".to_owned()))
         }
+        fn load_without_prompt(&self, _warden: &Origin) -> Result<Option<String>, String> {
+            unreachable!("status loads with `load`")
+        }
     }
 
     #[test]

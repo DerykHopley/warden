@@ -100,7 +100,8 @@ fn claude_code_installed(paths: &Paths) -> bool {
 /// Claude Code's login's org, lower case: the variable when set and not empty, else `.claude.json`'s
 /// `oauthAccount.organizationUuid`, else `None` (signed out). A source that's there but unusable counts as `None`,
 /// with a note; a bad variable doesn't fall back to the file, as Claude Code itself would use the variable.
-fn login_org(
+/// `guard-local hook` reads it the same way, to send only an org session's events.
+pub fn login_org(
     paths: &Paths,
     org_var: Option<&OsString>,
     notes: &mut Vec<String>,

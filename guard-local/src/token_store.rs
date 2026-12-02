@@ -23,7 +23,13 @@ pub trait TokenStore {
     fn delete(&self, warden: &Origin) -> Result<(), String>;
     /// `warden`'s token, or `None` when the keyring holds no entry for it.
     fn load(&self, warden: &Origin) -> Result<Option<String>, String>;
+    /// `load`, without ever asking the person: a locked entry is an `Err`, where `load` would raise an unlock prompt
+    /// (`guard-local hook` runs on every Claude Code event).
+    fn load_without_prompt(&self, warden: &Origin) -> Result<Option<String>, String>;
 }
+
+/// What `load_without_prompt` says when the entry is locked.
+pub const LOCKED: &str = "the keyring is locked, and Guard Local doesn't ask to unlock it here";
 
 /// What the person runs to delete `warden`'s entry by hand, when Guard Local couldn't.
 pub fn delete_by_hand(warden: &Origin) -> String {
@@ -138,6 +144,50 @@ impl TokenStore for Keyring {
             Err(error) => Err(describe(&error)),
         }
     }
+
+    /// The Secret Service store unlocks a locked match before it reads it (zbus-secret-service-keyring-store 1.0.1,
+    /// `Service::find_matching_items` calls `SecretService::unlock_all`, which runs the unlock prompt), so on Linux
+    /// the entry is found with secret-service itself, and a locked one is left alone.
+    #[cfg(target_os = "linux")]
+    fn load_without_prompt(&self, warden: &Origin) -> Result<Option<String>, String> {
+        use secret_service::EncryptionType;
+        use secret_service::blocking::SecretService;
+        let failed = |error: secret_service::Error| error.to_string();
+        let service = SecretService::connect(EncryptionType::Dh).map_err(failed)?;
+        // The attributes the store gives an entry with no target (`Specifier::search_attributes`).
+        let attributes = std::collections::HashMap::from([
+            ("service", KEYRING_SERVICE),
+            ("username", warden.as_str()),
+        ]);
+        let found = service.search_items(attributes).map_err(failed)?;
+        match (found.unlocked.as_slice(), found.locked.len()) {
+            ([], 0) => Ok(None),
+            ([item], 0) => {
+                let secret = item.get_secret().map_err(failed)?;
+                String::from_utf8(secret)
+                    .map(Some)
+                    .map_err(|_| "the keyring's entry isn't in a form Guard Local reads".to_owned())
+            }
+            ([], 1) => Err(LOCKED.to_owned()),
+            _ => Err(format!(
+                "the keyring holds more than one `{KEYRING_SERVICE}` entry for {warden}"
+            )),
+        }
+    }
+
+    /// The Keychain shows its unlock or allow-access dialog unless user interaction is turned off for the read.
+    #[cfg(target_os = "macos")]
+    fn load_without_prompt(&self, warden: &Origin) -> Result<Option<String>, String> {
+        use security_framework::os::macos::keychain::SecKeychain;
+        let _no_prompt =
+            SecKeychain::disable_user_interaction().map_err(|error| error.to_string())?;
+        self.load(warden)
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    fn load_without_prompt(&self, warden: &Origin) -> Result<Option<String>, String> {
+        self.load(warden)
+    }
 }
 
 #[cfg(test)]
@@ -147,11 +197,13 @@ pub mod fake {
     use super::*;
 
     /// The keyring as a map from (service, user) to the token. With `no_answer` set, every call fails with it; with
-    /// `write_error` set, only `save` does.
+    /// `write_error` set, only `save` does. With `locked` set, `load` stands for a read the person unlocked at a
+    /// prompt, and `load_without_prompt` fails.
     #[derive(Default)]
     pub struct FakeKeyring {
         pub no_answer: Option<String>,
         pub write_error: Option<String>,
+        pub locked: bool,
         pub entries: Mutex<BTreeMap<(String, String), String>>,
         pub calls: Mutex<Vec<&'static str>>,
     }
@@ -226,12 +278,25 @@ pub mod fake {
 
         fn load(&self, warden: &Origin) -> Result<Option<String>, String> {
             self.call("load")?;
-            Ok(self
-                .entries
+            Ok(self.entry(warden))
+        }
+
+        fn load_without_prompt(&self, warden: &Origin) -> Result<Option<String>, String> {
+            self.call("load_without_prompt")?;
+            if self.locked {
+                return Err(LOCKED.to_owned());
+            }
+            Ok(self.entry(warden))
+        }
+    }
+
+    impl FakeKeyring {
+        fn entry(&self, warden: &Origin) -> Option<String> {
+            self.entries
                 .lock()
                 .unwrap()
                 .get(&FakeKeyring::key(warden))
-                .cloned())
+                .cloned()
         }
     }
 }
