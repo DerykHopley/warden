@@ -150,7 +150,14 @@ test("Rachel's laptop logs in as a Company device and reports; Emmy sees it on P
     "Plugin not installed",
   ]);
 
+  // The reload reads what the server holds, so it waits for the change's answer first.
+  const changed = page.waitForResponse(
+    (res) =>
+      res.request().method() === "PUT" &&
+      new URL(res.url()).pathname === `/api/team/devices/${device_id}/kind`,
+  );
   await kindSelect(row).selectOption({ label: "Personal device" });
+  expect((await changed).status()).toBe(204);
   await expect(kindSelect(row)).not.toHaveAttribute("aria-busy", "true");
   await expect(kindSelect(row)).toHaveValue("personal");
 

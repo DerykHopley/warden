@@ -270,32 +270,79 @@ describe("People's Devices (story 8, #896)", () => {
   });
 
   it("a refusal 404 says the Device is no longer in the Team under the select, puts it back, and reads the Devices again", async () => {
-    // The read again waits, so the line under the select shows before its row goes.
+    // The read again waits, so the select is seen put back before it goes.
     const readAgain = deferred<Response>();
-    const reads = [() => json(200, twoDevices()), () => readAgain.promise];
+    const adaOnly = (): TeamDevicesBody => ({ devices: [twoDevices().devices[0]!] });
+    const reads = [
+      () => json(200, twoDevices()),
+      () => readAgain.promise,
+      () => json(200, adaOnly()),
+    ];
     await openDevices({
       devices: () => reads.shift()!(),
-      changeDeviceKind: () => json(404, { error: "No such Device" }),
+      changeDeviceKind: (id) =>
+        id === GRACES_DEVICE ? json(404, { error: "No such Device" }) : noContent(),
     });
     await userEvent.selectOptions(kindOf(GRACE), "Personal device");
 
     const line = await deviceRow(GRACE).findByRole("alert");
     expect(line).toHaveTextContent("This Device is no longer in your Team.");
     expect(line).toHaveClass("row-message");
+    expect(kindOf(GRACE)).toHaveDisplayValue("Company device");
     await vi.waitFor(() => expect(deviceReads()).toHaveLength(2));
-    readAgain.resolve(await json(200, { devices: [twoDevices().devices[0]!] }));
-    // Read again, the Device is gone, and its row with it.
+    readAgain.resolve(await json(200, adaOnly()));
+    // Read again without it, its row stays with its line, the kind as words: nothing is left to change.
+    await vi.waitFor(() =>
+      expect(
+        screen.queryByRole("combobox", { name: `Kind for ${GRACE}'s Device` }),
+      ).not.toBeInTheDocument(),
+    );
+    expect(deviceRow(GRACE).getByRole("alert")).toHaveTextContent(
+      "This Device is no longer in your Team.",
+    );
+    expect(deviceRow(GRACE).getByText("Company device")).toBeInTheDocument();
+
+    // A fresh read (another Device's kind changed) leaves its row out.
+    await userEvent.selectOptions(kindOf(ADA), "Company device");
+    await vi.waitFor(() => expect(deviceReads()).toHaveLength(3));
     await vi.waitFor(() =>
       expect(within(devicesTable()).queryByText(GRACE)).not.toBeInTheDocument(),
     );
   });
 
-  it("a refusal 404 puts the select back to the Device's kind", async () => {
-    await openDevices({ changeDeviceKind: () => json(404, { error: "No such Device" }) });
+  it("a refusal 404 whose read again answers at once with no Device left keeps the section and the row's line, focus moving from the select to the line", async () => {
+    const reads = [() => json(200, twoDevices()), () => json(200, { devices: [] })];
+    await openDevices({
+      devices: () => reads.shift()!(),
+      changeDeviceKind: () => json(404, { error: "No such Device" }),
+    });
+    await userEvent.selectOptions(kindOf(GRACE), "Personal device");
+    await vi.waitFor(() => expect(deviceReads()).toHaveLength(2));
+    await settle();
+
+    expect(within(devicesTable()).queryByText(ADA)).not.toBeInTheDocument();
+    const line = deviceRow(GRACE).getByRole("alert");
+    expect(line).toHaveTextContent("This Device is no longer in your Team.");
+    expect(line).toHaveFocus();
+  });
+
+  it("a Devices read again refused for the Role hides the kept table, though /api/me still says Admin", async () => {
+    const reads = [
+      () => json(200, twoDevices()),
+      () => json(403, { error: "Your Role can't do this" }),
+    ];
+    const props = await openDevices({
+      devices: () => reads.shift()!(),
+      changeDeviceKind: () => noContent(),
+    });
     await userEvent.selectOptions(kindOf(GRACE), "Personal device");
 
-    await deviceRow(GRACE).findByRole("alert");
-    expect(kindOf(GRACE)).toHaveDisplayValue("Company device");
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Only a Lead or an Admin sees Devices.",
+    );
+    expect(props.refreshMe).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("table", { name: "Devices" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: /Device/ })).not.toBeInTheDocument();
   });
 
   it("a refusal 403 says only an Admin changes a Device's kind in the page notice, and asks again for the Role", async () => {
@@ -382,6 +429,39 @@ describe("People's Devices (story 8, #896)", () => {
     second.resolve(json(200, twoDevices()));
     await vi.waitFor(() => expect(screen.getByRole("table", { name: "Devices" })).toHaveFocus());
     expect(screen.queryByText("Couldn't load the Devices.")).not.toBeInTheDocument();
+  });
+
+  it.each<[string, () => HTMLElement, () => Response | Promise<Response>]>([
+    [
+      "lists no one",
+      () => screen.getByText("No one in this Team has opened Warden yet."),
+      () => json(200, { members: [] }),
+    ],
+    ["gets no answer", () => screen.getByRole("heading", { level: 1, name: "People" }), noAnswer],
+  ])(
+    "when the people read %s, a Devices Retry that finds no Device moves focus to what the page still shows",
+    async (_, target, members) => {
+      const answers: (() => Response | Promise<Response>)[] = [
+        noAnswer,
+        () => json(200, { devices: [] }),
+      ];
+      renderPeople("admin", { members, devices: () => answers.shift()!() });
+
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Retry loading the Devices" }),
+      );
+      await vi.waitFor(() => expect(target()).toHaveFocus());
+      expect(screen.queryByText("Couldn't load the Devices.")).not.toBeInTheDocument();
+    },
+  );
+
+  it.each<[string, () => Response | Promise<Response>]>([
+    ["gets no answer", noAnswer],
+    ["is still loading", () => new Promise<Response>(() => {})],
+  ])("when the people read %s, a Lead's page still lists the Devices", async (_, members) => {
+    renderPeople("lead", { members });
+
+    expect(await screen.findByRole("table", { name: "Devices" })).toBeInTheDocument();
   });
 
   it("when the Devices read is refused for the Role, asks again for the Role, and the section goes once it's Member", async () => {

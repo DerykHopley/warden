@@ -308,6 +308,10 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
   const peopleRetry = useRetryFocus(listMembers, list.result, list.refresh, peopleShown);
   const linksRetry = useRetryFocus(listLinks, links.result, links.refresh, tableRef);
   const profilesRetry = useRetryFocus(listProfiles, profiles.result, profiles.refresh, tableRef);
+  // The Devices' Retry that finds none leaves focus on the people's table or their no-one line, else (the people never
+  // read) on the page's heading, which is always shown.
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const pageShown = useRefToFirstShown(peopleShown, headingRef);
 
   // A demoted Admin's links read is refused as the invitations read is: the Role is asked for again, so the markers go
   // with it, and the page notice says why until a write says something else. The profiles read likewise.
@@ -573,7 +577,10 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
 
   return (
     <>
-      <h1>People</h1>
+      {/* Focusable but out of the Tab order: the Devices' Retry leaves focus here when nothing else is shown. */}
+      <h1 ref={headingRef} tabIndex={-1}>
+        People
+      </h1>
       {me.role === "admin" && (
         <Invitations
           getToken={getToken}
@@ -684,9 +691,9 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
           </tbody>
         </table>
       )}
-      {/* A Lead's or an Admin's, under the people table once they're listed (story 8, #896). A new Role starts it
-          afresh: its lines go, and the Devices are read again. */}
-      {members !== null && (me.role === "lead" || me.role === "admin") && (
+      {/* A Lead's or an Admin's, under the people table, whatever the people read answered (story 8, #896). A new Role
+          starts it afresh: its lines go, and the Devices are read again. */}
+      {(me.role === "lead" || me.role === "admin") && (
         <DevicesSection
           key={me.role}
           getToken={getToken}
@@ -696,7 +703,7 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
           refreshMe={refreshMe}
           setNotice={setNotice}
           clerkUsers={clerkUsers}
-          fallbackRef={tableRef}
+          fallbackRef={pageShown}
         />
       )}
       {notOpened.length > 0 && (
