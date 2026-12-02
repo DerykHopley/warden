@@ -306,7 +306,8 @@ describe("POST /api/teams: the Discord check (under discord with a server id)", 
     "answers %s 503 discord_unreachable, creating nothing, one error line a try, taken back",
     async (_name, answer, kind) => {
       const userId = newUser();
-      const { clerk, sent } = fakeClerk();
+      const wouldBe = newTeam();
+      const { clerk, sent } = fakeClerk({ create: async () => ({ id: wouldBe }) });
       const discordCheck = {
         check: async () => answer as unknown as DiscordCheck,
       } satisfies DiscordChecker;
@@ -319,6 +320,7 @@ describe("POST /api/teams: the Discord check (under discord with a server id)", 
         expect(answered).toMatchObject({ status: 503, body: { code: "discord_unreachable" } });
       }
       expect(sent.create).toEqual([]);
+      expect(await stored(wouldBe)).toEqual(nothingStored);
       const errors = logEntries(lines.join("")).filter((e) => e.severity === "ERROR");
       expect(errors).toHaveLength(6);
       expect(errors[0]).toEqual({
