@@ -322,6 +322,46 @@ export async function clearPseudonymLink(
   return { kind: "not-answering" };
 }
 
+export type ClaimConfirmResult =
+  /** 204: the person's pending claim is now their verified link, and any typed link to that name is gone (#848). */
+  | { kind: "confirmed" }
+  /** 404: the person has no pending claim (any more). */
+  | { kind: "no-claim" }
+  /** 409 `name_taken`: someone else in the Team linked the user name first, so the claim stays pending. */
+  | { kind: "name-taken" }
+  /** 403: the person asking isn't an Admin (any more). */
+  | { kind: "not-admin" }
+  /** 403 `no_team`: the person asking isn't in the Team any more (Clerk's membership list no longer holds them). */
+  | { kind: "no-team" }
+  /** 409 `team_not_opened`: the Team's Admin hasn't opened Warden yet. */
+  | { kind: "team-not-opened" }
+  /** 502: Clerk's membership list couldn't be read, so nothing was confirmed. */
+  | { kind: "clerk-unreachable" }
+  | Refused;
+
+/** `POST /api/team/members/:userId/pseudonym-claim`: confirms that person's pending claim in the session's Team (story 7). */
+export async function confirmPseudonymClaim(
+  getToken: GetToken,
+  userId: string,
+): Promise<ClaimConfirmResult> {
+  const res = await callWarden(
+    getToken,
+    `/api/team/members/${encodeURIComponent(userId)}/pseudonym-claim`,
+    { method: "POST" },
+  );
+  if (!(res instanceof Response)) return res;
+  if (res.status === 204) return { kind: "confirmed" };
+  if (res.status === 404) return { kind: "no-claim" };
+  if (res.status === 403) return noTeamOrNotAdmin(res);
+  if (res.status === 409) {
+    const code = await codeOf(res);
+    if (code === "name_taken") return { kind: "name-taken" };
+    return { kind: code === "team_not_opened" ? "team-not-opened" : "not-answering" };
+  }
+  if (res.status === 502) return { kind: "clerk-unreachable" };
+  return { kind: "not-answering" };
+}
+
 /**
  * Reads the Team's people as `fetchMembers` does, but only once /api/me says the session is in `team`, the Team People
  * was opened in, and with the token that answer was asked with (`askInTeam`): right after a Team switch Clerk can still
@@ -390,4 +430,13 @@ export function clearPseudonymLinkInTeam(
   userId: string,
 ): Promise<LinkClearResult | TeamCheckRefused> {
   return writeInTeam(getToken, team, (confirmed) => clearPseudonymLink(confirmed, userId));
+}
+
+/** Confirms a pending claim as `confirmPseudonymClaim` does, only once /api/me confirms `team` (as a link clear). */
+export function confirmPseudonymClaimInTeam(
+  getToken: GetToken,
+  team: string | null,
+  userId: string,
+): Promise<ClaimConfirmResult | TeamCheckRefused> {
+  return writeInTeam(getToken, team, (confirmed) => confirmPseudonymClaim(confirmed, userId));
 }

@@ -75,6 +75,8 @@ export type Routes = {
   pseudonymLinks?: () => Answer;
   /** DELETE /api/team/members/:userId/pseudonym, with the user id. */
   clearPseudonymLink?: (userId: string) => Answer;
+  /** POST /api/team/members/:userId/pseudonym-claim: an Admin confirms that person's pending claim (#848), with the user id. */
+  confirmPseudonymClaim?: (userId: string) => Answer;
   /**
    * POST /api/findings/:id/<action> (accept, false-positive, confirm-fix, mark-moved, reopen, proposals), with the
    * Finding id, the action and the parsed body.
@@ -213,6 +215,10 @@ export function serve(routes: Routes) {
     const linkOf = /^\/api\/team\/members\/([^/]+)\/pseudonym$/.exec(url);
     if (linkOf && method === "DELETE" && routes.clearPseudonymLink) {
       return routes.clearPseudonymLink(decodeURIComponent(linkOf[1] ?? ""));
+    }
+    const claimOf = /^\/api\/team\/members\/([^/]+)\/pseudonym-claim$/.exec(url);
+    if (claimOf && method === "POST" && routes.confirmPseudonymClaim) {
+      return routes.confirmPseudonymClaim(decodeURIComponent(claimOf[1] ?? ""));
     }
     const onFinding = /^\/api\/findings\/([^/]+)\/([a-z-]+)$/.exec(url);
     if (onFinding && method === "POST" && routes.findingAction) {

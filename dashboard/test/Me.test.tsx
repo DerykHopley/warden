@@ -235,6 +235,26 @@ describe("the link step", () => {
     ).not.toBeInTheDocument();
   });
 
+  const UNVERIFIED =
+    "Unverified: you typed this user name in. Logging in with Guard Local verifies it.";
+
+  it("says a typed link is unverified, after the line saying when it was linked (story 7)", async () => {
+    renderMe("member", { pseudonymLink: () => json(200, { link: LINK }) });
+
+    const linked = await screen.findByText(
+      /^Linked on .*\. Your sessions show under the pseudonym/,
+    );
+    const unverified = screen.getByText(UNVERIFIED);
+    expect(linked.compareDocumentPosition(unverified)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
+  it("says nothing about verifying a link a Guard Local login made (story 7)", async () => {
+    renderMe("member", { pseudonymLink: () => json(200, { link: { ...LINK, verified: true } }) });
+
+    await screen.findByText(/^Linked on .*\. Your sessions show under the pseudonym/);
+    expect(screen.queryByText(/Unverified/)).not.toBeInTheDocument();
+  });
+
   it.each<[string, () => Response, string]>([
     [
       "409 already_linked",
@@ -249,6 +269,16 @@ describe("the link step", () => {
           code: "pseudonym_taken",
         }),
       "Someone else in your Team has linked that user name.",
+    ],
+    [
+      "409 has_laptop_profile",
+      () =>
+        json(409, {
+          error:
+            "You have a Laptop profile, so your laptop links when you log in with Guard Local.",
+          code: "has_laptop_profile",
+        }),
+      "You have a Laptop profile, so your laptop links when you log in with Guard Local.",
     ],
     [
       "400",

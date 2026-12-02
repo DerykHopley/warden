@@ -1522,6 +1522,27 @@ describe("Laptop links (story 9)", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("a person whose link was cleared here shows linked again once a links read asked after the clear lists them (#849 review)", async () => {
+    const user2 = { userId: "user_2", linkedAt, verified: false };
+    const user3 = { userId: "user_3", linkedAt, verified: false };
+    await openLinks({
+      pseudonymLinks: () =>
+        linkReads().length > 1
+          ? json(200, { links: [user2], claims: [] })
+          : json(200, { links: [user2, user3], claims: [] }),
+      clearPseudonymLink: (userId) =>
+        userId === "user_3" ? json(404, { error: "No link to clear" }) : noContent(),
+    });
+    await userEvent.click(clearOf(GRACE));
+    await vi.waitFor(() => expect(row(GRACE).queryByText(MARKED)).not.toBeInTheDocument());
+
+    // user_3's 404 reads the links again, after Grace's clear: she has linked again since (a Guard Local login).
+    await userEvent.click(clearOf("user_3"));
+    await vi.waitFor(() => expect(linkReads()).toHaveLength(2));
+    expect(await row(GRACE).findByText(MARKED)).toBeInTheDocument();
+    expect(clearOf(GRACE)).toBeInTheDocument();
+  });
+
   it("a refused clear's line goes once the Role isn't Admin, and doesn't come back when it's Admin again", async () => {
     const props = await openLinks({
       clearPseudonymLink: () => json(502, { error: "Clerk couldn't be reached" }),
@@ -1674,6 +1695,298 @@ describe("Laptop links (story 9)", () => {
     // The notice renders from the refused read; the Role is asked for in the effect after that render, so wait (#683).
     await vi.waitFor(() => expect(props.refreshMe).toHaveBeenCalledOnce());
     expect(screen.getByRole("table", { name: "The Team's people" })).toBeInTheDocument();
+  });
+});
+
+describe("Verified links and pending claims (story 7, #849)", () => {
+  const GRACE = "grace@example.com";
+  const claimedAt = "2026-11-28T14:00:00.000Z";
+  const MARKED = /^Laptop linked on/;
+  const CLAIMED = /^Laptop login on/;
+  /** Grace's claim to the user name Ada typed in, as `GET /api/team/pseudonym-links` sends it. */
+  const graceClaims = (heldBy: string | null = "user_1") =>
+    json(200, {
+      links: heldBy === "user_1" ? [{ userId: "user_1", linkedAt, verified: false }] : [],
+      claims: [{ userId: "user_2", claimedAt, heldBy }],
+    });
+  /** After the confirm: Grace's link, verified, and none for Ada. */
+  const graceConfirmed = () =>
+    json(200, { links: [{ userId: "user_2", linkedAt: claimedAt, verified: true }], claims: [] });
+  const confirmOf = (name: string) =>
+    screen.getByRole("button", { name: `Confirm link for ${name}` });
+  const linkReads = () => callsTo("/api/team/pseudonym-links");
+  const confirms = () => callsTo("/api/team/members/user_2/pseudonym-claim");
+
+  /** As renderPeople for an Admin with Grace's claim (unless `routes` says otherwise), once her Confirm link shows. */
+  async function openClaims(routes: Routes = {}, roleOnRefresh?: Role) {
+    const props = renderPeople(
+      "admin",
+      { pseudonymLinks: () => graceClaims(), ...routes },
+      roleOnRefresh,
+    );
+    await screen.findByRole("button", { name: `Confirm link for ${GRACE}` });
+    return props;
+  }
+
+  it("a typed link reads ', unverified' after its date and a verified one doesn't, with Clear link on both", async () => {
+    renderPeople("admin", {
+      pseudonymLinks: () =>
+        json(200, {
+          links: [
+            { userId: "user_2", linkedAt, verified: false },
+            { userId: "user_3", linkedAt, verified: true },
+          ],
+          claims: [],
+        }),
+    });
+    await screen.findAllByText(MARKED);
+
+    expect(row(GRACE).getByText(MARKED)).toHaveTextContent(
+      new RegExp(`^Laptop linked on ${dayWords(linkedAt)}, unverified$`),
+    );
+    expect(row("user_3").getByText(MARKED)).toHaveTextContent(
+      new RegExp(`^Laptop linked on ${dayWords(linkedAt)}$`),
+    );
+    expect(row(GRACE).getByRole("button", { name: `Clear link for ${GRACE}` })).toBeInTheDocument();
+    expect(
+      row("user_3").getByRole("button", { name: "Clear link for user_3" }),
+    ).toBeInTheDocument();
+  });
+
+  it("a pending claim names the person holding the user name, with Confirm link named for the claimant", async () => {
+    await openClaims();
+
+    expect(row(GRACE).getByText(CLAIMED)).toHaveTextContent(
+      `Laptop login on ${dayWords(claimedAt)} claims a user name Ada Lovelace has linked`,
+    );
+    const confirm = confirmOf(GRACE);
+    expect(confirm).toHaveTextContent(/^Confirm link$/);
+    expect(confirm).toHaveClass("secondary");
+    // Ada's typed link is shown unchanged beside the claim.
+    expect(row("Ada Lovelace").getByText(MARKED)).toHaveTextContent(/, unverified$/);
+    expect(row("Ada Lovelace").queryByText(CLAIMED)).not.toBeInTheDocument();
+  });
+
+  it("a claim whose user name nobody holds now says so", async () => {
+    await openClaims({ pseudonymLinks: () => graceClaims(null) });
+
+    expect(row(GRACE).getByText(CLAIMED)).toHaveTextContent(
+      `Laptop login on ${dayWords(claimedAt)} claims a user name nobody has linked now`,
+    );
+  });
+
+  it("once the holder's link is cleared here, the claim says nobody has linked the user name now (#849 review)", async () => {
+    await openClaims({ clearPseudonymLink: () => noContent() });
+    await userEvent.click(screen.getByRole("button", { name: "Clear link for Ada Lovelace" }));
+
+    await vi.waitFor(() => expect(row("Ada Lovelace").queryByText(MARKED)).not.toBeInTheDocument());
+    expect(row(GRACE).getByText(CLAIMED)).toHaveTextContent(
+      `Laptop login on ${dayWords(claimedAt)} claims a user name nobody has linked now`,
+    );
+  });
+
+  it("a refused confirm's line doesn't show under a later claim, once a links read listed no claim of the person's (#849 review)", async () => {
+    const laterClaim = "2026-11-29T10:00:00.000Z";
+    const adaLinked = { userId: "user_1", linkedAt, verified: false };
+    const reread = deferred<Response>();
+    const reads = [
+      () => graceClaims(),
+      // Read again after the name_taken (held until the line is seen): Grace's claim has gone.
+      () => reread.promise,
+      // Read again after Ada's 404: Grace's laptop logged in again, a new claim.
+      () =>
+        json(200, {
+          links: [],
+          claims: [{ userId: "user_2", claimedAt: laterClaim, heldBy: null }],
+        }),
+    ];
+    await openClaims({
+      pseudonymLinks: () => reads.shift()!(),
+      confirmPseudonymClaim: () =>
+        json(409, {
+          error:
+            "Someone else in the Team has just linked that user name, so the claim stays pending",
+          code: "name_taken",
+        }),
+      clearPseudonymLink: () => json(404, { error: "No link to clear" }),
+    });
+    await userEvent.click(confirmOf(GRACE));
+    await row(GRACE).findByRole("alert");
+    await vi.waitFor(() => expect(linkReads()).toHaveLength(2));
+    reread.resolve(json(200, { links: [adaLinked], claims: [] }));
+    await vi.waitFor(() => expect(row(GRACE).queryByText(CLAIMED)).not.toBeInTheDocument());
+
+    await userEvent.click(screen.getByRole("button", { name: "Clear link for Ada Lovelace" }));
+    expect(await row(GRACE).findByText(CLAIMED)).toHaveTextContent(dayWords(laterClaim));
+    expect(row(GRACE).queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("a refused clear's line under a typed link goes once a confirm gives the person a verified link (#849 review)", async () => {
+    const graceTyped = { userId: "user_2", linkedAt, verified: false };
+    await openClaims({
+      pseudonymLinks: () =>
+        linkReads().length > 1
+          ? graceConfirmed()
+          : json(200, {
+              links: [{ userId: "user_1", linkedAt, verified: false }, graceTyped],
+              claims: [{ userId: "user_2", claimedAt, heldBy: "user_1" }],
+            }),
+      clearPseudonymLink: () => json(502, { error: "Clerk couldn't be reached" }),
+      confirmPseudonymClaim: () => noContent(),
+    });
+    await userEvent.click(screen.getByRole("button", { name: `Clear link for ${GRACE}` }));
+    await row(GRACE).findByRole("alert");
+
+    await userEvent.click(confirmOf(GRACE));
+    await vi.waitFor(() => expect(linkReads()).toHaveLength(2));
+    expect(await row(GRACE).findByText(MARKED)).toHaveTextContent(
+      new RegExp(`^Laptop linked on ${dayWords(claimedAt)}$`),
+    );
+    expect(row(GRACE).queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it.each<Role>(["member", "lead"])(
+    "a %s sees no pending claim and no Confirm link",
+    async (role) => {
+      renderPeople(role, { pseudonymLinks: () => graceClaims() });
+      await screen.findByRole("table");
+
+      expect(screen.queryByText(CLAIMED)).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /^Confirm link/ })).not.toBeInTheDocument();
+    },
+  );
+
+  it("while a confirm runs, Confirm link is busy, keeps focus, and a second press sends nothing; confirmed, the links are read again and the rows show it", async () => {
+    const answer = deferred<Response>();
+    await openClaims({
+      pseudonymLinks: () => (linkReads().length > 1 ? graceConfirmed() : graceClaims()),
+      confirmPseudonymClaim: () => answer.promise,
+    });
+    const confirm = confirmOf(GRACE);
+    await userEvent.click(confirm);
+    await vi.waitFor(() => expect(confirms()).toHaveLength(1));
+
+    expect(confirm).toHaveAttribute("aria-busy", "true");
+    expect(confirm).toHaveAttribute("aria-disabled", "true");
+    expect(confirm).toBeEnabled();
+    expect(confirm).toHaveFocus();
+    await userEvent.click(confirm);
+    await userEvent.keyboard("{Enter}");
+    expect(confirms()).toHaveLength(1);
+
+    answer.resolve(noContent());
+    expect(await row(GRACE).findByText(MARKED)).toHaveTextContent(
+      new RegExp(`^Laptop linked on ${dayWords(claimedAt)}$`),
+    );
+    expect(linkReads()).toHaveLength(2);
+    expect(screen.queryByText(CLAIMED)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Confirm link/ })).not.toBeInTheDocument();
+    expect(row("Ada Lovelace").queryByText(MARKED)).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("on a 404, says under it the person has no laptop link waiting any more, and the links are read again", async () => {
+    await openClaims({
+      pseudonymLinks: () =>
+        linkReads().length > 1 ? json(200, { links: [], claims: [] }) : graceClaims(),
+      confirmPseudonymClaim: () => json(404, { error: "No pending claim to confirm" }),
+    });
+    await userEvent.click(confirmOf(GRACE));
+
+    expect(await row(GRACE).findByRole("alert")).toHaveTextContent(
+      "This person has no laptop link waiting any more.",
+    );
+    await vi.waitFor(() => expect(linkReads()).toHaveLength(2));
+    await vi.waitFor(() => expect(screen.queryByText(CLAIMED)).not.toBeInTheDocument());
+    expect(row(GRACE).getByRole("alert")).toHaveTextContent(
+      "This person has no laptop link waiting any more.",
+    );
+  });
+
+  it("on a 409 coded name_taken, says someone else linked the user name first, and the links are read again", async () => {
+    await openClaims({
+      confirmPseudonymClaim: () =>
+        json(409, {
+          error:
+            "Someone else in the Team has just linked that user name, so the claim stays pending",
+          code: "name_taken",
+        }),
+    });
+    await userEvent.click(confirmOf(GRACE));
+
+    const alert = await row(GRACE).findByRole("alert");
+    expect(alert).toHaveTextContent(
+      "Someone else in the Team has just linked that user name, so the claim stays pending.",
+    );
+    expect(
+      confirmOf(GRACE).compareDocumentPosition(alert) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    await vi.waitFor(() => expect(linkReads()).toHaveLength(2));
+    expect(row(GRACE).getByText(CLAIMED)).toBeInTheDocument();
+  });
+
+  it.each<[string, () => Response | Promise<Response>, string]>([
+    [
+      "a 502",
+      () => json(502, { error: "Clerk couldn't be reached, so the claim wasn't confirmed" }),
+      "Clerk couldn't be reached, so the claim wasn't confirmed. Try again.",
+    ],
+    [
+      "a 403 coded no_team",
+      () => json(403, { error: "Choose a Team first", code: "no_team" }),
+      "Choose a Team first, from the switcher above.",
+    ],
+    [
+      "a 409 coded team_not_opened",
+      () =>
+        json(409, { error: "Your Team's Admin must open Warden first", code: "team_not_opened" }),
+      "Your Team's Admin must open Warden first. Try again once they have.",
+    ],
+    [
+      "a 429",
+      () => json(429, { error: "limit" }, { "Retry-After": "61" }),
+      "Too many sign-in attempts. Try again in 2 minutes.",
+    ],
+    [
+      "no answer",
+      () => Promise.reject(new TypeError("Failed to fetch")),
+      "Warden's server isn't answering. Try again.",
+    ],
+  ])(
+    "on %s, says so under Confirm link, keeps the claim, and Confirm link sends again",
+    async (_, refusal, line) => {
+      const answers = [refusal, () => noContent()];
+      await openClaims({ confirmPseudonymClaim: () => answers.shift()!() });
+      await userEvent.click(confirmOf(GRACE));
+
+      const alert = await row(GRACE).findByRole("alert");
+      expect(alert).toHaveTextContent(line);
+      expect(
+        confirmOf(GRACE).compareDocumentPosition(alert) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      expect(row(GRACE).getByText(CLAIMED)).toBeInTheDocument();
+      expect(confirmOf(GRACE)).not.toHaveAttribute("aria-busy");
+
+      await userEvent.click(confirmOf(GRACE));
+      await vi.waitFor(() => expect(confirms()).toHaveLength(2));
+      await vi.waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+    },
+  );
+
+  it("on a 403, says only an Admin confirms laptop links in the page notice, and asks again for the person's Role", async () => {
+    const props = await openClaims(
+      { confirmPseudonymClaim: () => json(403, { error: "Your Role can't do this" }) },
+      "lead",
+    );
+    await userEvent.click(confirmOf(GRACE));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Only an Admin confirms laptop links.",
+    );
+    expect(props.refreshMe).toHaveBeenCalledOnce();
+    // Asked again, the Role is Lead: the claim and Confirm link go with it.
+    await vi.waitFor(() => expect(screen.queryByText(CLAIMED)).not.toBeInTheDocument());
+    expect(row(GRACE).queryByRole("alert")).not.toBeInTheDocument();
   });
 });
 
