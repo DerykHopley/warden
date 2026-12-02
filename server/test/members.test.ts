@@ -16,10 +16,12 @@ import {
   type ClerkOrganizations,
   type MembershipRoleChange,
 } from "../src/members.ts";
+import type { LaptopProfileTables } from "../src/modules/guard/laptop-profiles.ts";
 import { createWithTeam, type WithTeam } from "../src/with-team.ts";
 import { poolAs } from "./databases.ts";
 import {
   activeOrganization,
+  giveLaptopProfile,
   leftRow,
   logEntries,
   minimalEnv,
@@ -641,6 +643,134 @@ describe("an invited person's first visit, with the Role their invitation carrie
   });
 });
 
+/** The Team's Laptop profile assignments, read as that Team, by person. */
+const assignments = (team: string) =>
+  withTeam(team, (tx) =>
+    tx
+      .$extendTables<LaptopProfileTables>()
+      .selectFrom("laptop_profile_assignments")
+      .select(["user_id", "laptop_profile_id", "given_by"])
+      .orderBy("user_id")
+      .execute(),
+  );
+
+const warnings = (lines: string[]) =>
+  logEntries(lines.join("\n")).filter((entry) => entry.severity === "WARNING");
+
+describe("an invited person's first visit, with the Laptop profile their invitation carries (#809, story 2)", () => {
+  it("gives them the profile by the inviter's hand, with the invited Role, and nothing more at a second visit", async () => {
+    const team = newTeam();
+    await me("user_founder", team, "admin");
+    const profile = await giveLaptopProfile(withTeam, team, []);
+    const { open, lines } = invitingClerk({
+      [`${team}/user_new`]: {
+        wardenRole: "lead",
+        invitedBy: "user_founder",
+        laptopProfileId: profile,
+      },
+    });
+
+    expect((await open("user_new", team)).body).toMatchObject({ role: "lead" });
+    expect(await assignments(team)).toEqual([
+      { user_id: "user_new", laptop_profile_id: profile, given_by: "user_founder" },
+    ]);
+    expect((await open("user_new", team)).status).toBe(200);
+    expect(await assignments(team)).toHaveLength(1);
+    expect(warnings(lines)).toEqual([]);
+  });
+
+  it("gives it in the join's transaction: when the join is rolled back, so is the profile", async () => {
+    const team = newTeam();
+    await me("user_founder", team, "admin");
+    const profile = await giveLaptopProfile(withTeam, team, []);
+    const { open, down } = invitingClerk({
+      [`${team}/user_new`]: {
+        wardenRole: "admin",
+        invitedBy: "user_founder",
+        laptopProfileId: profile,
+      },
+    });
+    down.setRole = true;
+
+    expect((await open("user_new", team)).status).toBe(503);
+    expect(await assignments(team)).toEqual([]);
+
+    down.setRole = false;
+    expect((await open("user_new", team)).body).toMatchObject({ role: "admin" });
+    expect(await assignments(team)).toMatchObject([
+      { user_id: "user_new", laptop_profile_id: profile },
+    ]);
+  });
+
+  it("gives it whatever has become of the inviter: one no longer an Admin still gives it, joining them as a Member", async () => {
+    const team = newTeam();
+    await seedTeam(withTeam, team, [
+      ["user_founder", "admin"],
+      ["user_once_admin", "member"],
+    ]);
+    const profile = await giveLaptopProfile(withTeam, team, []);
+    const { open } = invitingClerk({
+      [`${team}/user_new`]: {
+        wardenRole: "lead",
+        invitedBy: "user_once_admin",
+        laptopProfileId: profile,
+      },
+    });
+
+    expect((await open("user_new", team)).body).toMatchObject({ role: "member" });
+    expect(await assignments(team)).toEqual([
+      { user_id: "user_new", laptop_profile_id: profile, given_by: "user_once_admin" },
+    ]);
+  });
+
+  it("joins them with no profile, and logs a warning, when the invited profile has been deleted since", async () => {
+    const team = newTeam();
+    await me("user_founder", team, "admin");
+    const profile = await giveLaptopProfile(withTeam, team, []);
+    await withTeam(team, (tx) =>
+      tx
+        .$extendTables<LaptopProfileTables>()
+        .deleteFrom("laptop_profiles")
+        .where("id", "=", profile)
+        .execute(),
+    );
+    const { open, lines } = invitingClerk({
+      [`${team}/user_new`]: {
+        wardenRole: "lead",
+        invitedBy: "user_founder",
+        laptopProfileId: profile,
+      },
+    });
+
+    expect((await open("user_new", team)).body).toMatchObject({ role: "lead" });
+    expect((await stored(team)).members.map((row) => row.user_id)).toContain("user_new");
+    expect(await assignments(team)).toEqual([]);
+    expect(warnings(lines)).toMatchObject([
+      { team, userId: "user_new", laptopProfileId: profile },
+    ]);
+  });
+
+  it.each([
+    ["another Team's profile", "other"],
+    ["a value that isn't a profile id", "not-a-uuid"],
+    ["a number", 7],
+  ])("joins them with no profile, and logs a warning, for %s", async (_name, named) => {
+    const team = newTeam();
+    await me("user_founder", team, "admin");
+    const other = newTeam();
+    await seedTeam(withTeam, other, [["user_other_admin", "admin"]]);
+    const laptopProfileId =
+      named === "other" ? await giveLaptopProfile(withTeam, other, []) : named;
+    const { open, lines } = invitingClerk({
+      [`${team}/user_new`]: { wardenRole: "member", invitedBy: "user_founder", laptopProfileId },
+    });
+
+    expect((await open("user_new", team)).body).toMatchObject({ role: "member" });
+    expect(await assignments(team)).toEqual([]);
+    expect(warnings(lines)).toHaveLength(1);
+  });
+});
+
 /**
  * The members module itself on the suite's database, with a Clerk seam whose membership list holds `inClerk` (edited
  * as a case goes), or answers what `memberIds` answers in its place. The log's entries are kept.
@@ -898,6 +1028,29 @@ describe("Members.list checks the Team's people against Clerk (story 4)", () => 
     expect(
       await members.claimPseudonym({ team, userId: "user_stays", pseudonym: goneLink }),
     ).toMatchObject({ kind: "linked", link: { pseudonym: goneLink } });
+  });
+
+  it("deletes a dropped person's Laptop profile assignment with their Role row; the kept Admin keeps theirs (#809)", async () => {
+    const team = await teamJoinedAt([
+      ["user_admin", "admin", 0],
+      ["user_gone", "lead", 1],
+      ["user_stays", "member", 2],
+    ]);
+    const inClerk = new Set(["user_gone", "user_stays"]);
+    const { list } = leaveCheck(inClerk);
+    const profile = await giveLaptopProfile(withTeam, team, [
+      "user_admin",
+      "user_gone",
+      "user_stays",
+    ]);
+
+    inClerk.delete("user_gone");
+    expect(ids(await list(team, "user_stays"))).toEqual(["user_admin", "user_stays"]);
+
+    expect((await assignments(team)).map((row) => [row.user_id, row.laptop_profile_id])).toEqual([
+      ["user_admin", profile],
+      ["user_stays", profile],
+    ]);
   });
 
   it("drops the kept Admin, with their left row, at the first read once someone else is Admin", async () => {

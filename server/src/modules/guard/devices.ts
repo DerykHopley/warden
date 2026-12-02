@@ -10,6 +10,7 @@ import type { Generated, Transaction } from "kysely";
 import { isPgError } from "../../database.ts";
 import type { Database } from "../../schema.ts";
 import type { WithTeam } from "../../with-team.ts";
+import type { LaptopProfileTables } from "./laptop-profiles.ts";
 import { hashOfSecret, newTeamSecret, teamOfSecret } from "./team-secret.ts";
 
 /** Guard's Devices tables, added to `withTeam`'s transaction with `$extendTables`, so `schema.ts` stays as it is. */
@@ -70,7 +71,13 @@ export type Started =
   { kind: "started"; deviceCode: string; userCode: string } | { kind: "no_such_team" };
 
 export type Approved =
-  "approved" | "already_yours" | "already_approved" | "no_such_code" | "not_in_team";
+  | "approved"
+  | "already_yours"
+  | "already_approved"
+  | "no_such_code"
+  | "not_in_team"
+  /** The approver has no Laptop profile in the Team (#809): nothing written. */
+  | "no_profile";
 
 export type Polled =
   | { kind: "pending" }
@@ -162,6 +169,22 @@ export function createDevices({
           if (request === undefined || request.expires_at.getTime() <= now()) return "no_such_code";
           if (request.approved_by === userId) return "already_yours";
           if (request.approved_by !== null) return "already_approved";
+          // A Laptop profile says what the laptop's Guard Local does (#809): without one, nothing is approved. A leaver's
+          // went with their Role row, so they're answered as not in the Team, as the update below would.
+          const profiled = await tx
+            .$extendTables<LaptopProfileTables>()
+            .selectFrom("laptop_profile_assignments")
+            .select("user_id")
+            .where("user_id", "=", userId)
+            .executeTakeFirst();
+          if (profiled === undefined) {
+            const member = await tx
+              .selectFrom("team_members")
+              .select("user_id")
+              .where("user_id", "=", userId)
+              .executeTakeFirst();
+            return member === undefined ? "not_in_team" : "no_profile";
+          }
           await tx
             .$extendTables<DeviceTables>()
             .updateTable("device_code_requests")

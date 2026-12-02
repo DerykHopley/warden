@@ -8,18 +8,31 @@ import {
   LAPTOP_PROFILES_MAX,
   type LaptopProfile,
   type LaptopProfileAgent,
+  type LaptopProfileAssignment,
   type LaptopProfileCreateBody,
   type LaptopProfileEditBody,
   type LaptopProfileMode,
 } from "@warden/contracts";
 import { sql, type Generated, type Transaction } from "kysely";
+import { z } from "zod";
 import { isPgError } from "../../database.ts";
+import type { GiveInvitedProfile } from "../../members.ts";
 import type { Database } from "../../schema.ts";
 import type { WithTeam } from "../../with-team.ts";
 import { sealApplicationKey } from "./profile-secrets.ts";
 
-/** Guard's Laptop profiles table, added to `withTeam`'s transaction with `$extendTables`, so `schema.ts` stays as it is. */
+/**
+ * Guard's Laptop profiles tables, added to `withTeam`'s transaction with `$extendTables`, so `schema.ts` stays as it is:
+ * the profiles (0028), and who has which (0029).
+ */
 export type LaptopProfileTables = {
+  laptop_profile_assignments: {
+    team_id: string;
+    user_id: string;
+    laptop_profile_id: string;
+    given_by: string;
+    given_at: Generated<Date>;
+  };
   laptop_profiles: {
     team_id: string;
     id: string;
@@ -39,6 +52,16 @@ export type LaptopProfileTables = {
 
 /** 0028_laptop_profiles' unique index on a profile's name in its Team, whatever its case. */
 const NAME_KEY = "laptop_profiles_team_name_key";
+
+/** 0029_laptop_profile_assignments' foreign keys: to the person's Role row, and to the profile. */
+const MEMBER_KEY = "laptop_profile_assignments_member";
+const PROFILE_KEY = "laptop_profile_assignments_profile";
+
+/** Giving a person a profile: given, or refused as the person or the profile isn't in the Team. */
+export type LaptopProfileGiven = "given" | "no_such_member" | "no_such_profile";
+
+/** Taking a person's profile away: taken (or they had none), or refused as the person isn't in the Team. */
+export type LaptopProfileTaken = "taken" | "no_such_member";
 
 export type LaptopProfileCreated =
   | { kind: "created"; profile: LaptopProfile }
@@ -64,6 +87,18 @@ export interface LaptopProfiles {
     input: LaptopProfileEditBody,
     by: string,
   ): Promise<LaptopProfileEdited>;
+  /** Who has which profile in the Team, by person. */
+  assignments(team: string): Promise<LaptopProfileAssignment[]>;
+  /** Gives `userId` the profile `id`, by `by`, replacing any they have. */
+  give(team: string, userId: string, id: string, by: string): Promise<LaptopProfileGiven>;
+  /** Takes `userId`'s profile away. */
+  takeAway(team: string, userId: string): Promise<LaptopProfileTaken>;
+  /** Whether `userId` has a profile in the Team. */
+  has(team: string, userId: string): Promise<boolean>;
+  /** Whether the Team has a profile with the id `id`. */
+  exists(team: string, id: string): Promise<boolean>;
+  /** `GiveInvitedProfile`, in the caller's transaction. */
+  giveInvited: GiveInvitedProfile;
 }
 
 type Tx = Transaction<Database & LaptopProfileTables>;
@@ -185,5 +220,104 @@ export function createLaptopProfiles({
           : { kind: "edited", profile: toProfile(row) };
       });
     },
+
+    async assignments(team) {
+      const rows = await withTeam(team, (tx) =>
+        tx
+          .$extendTables<LaptopProfileTables>()
+          .selectFrom("laptop_profile_assignments")
+          .select(["user_id", "laptop_profile_id"])
+          .orderBy("user_id")
+          .execute(),
+      );
+      return rows.map((row) => ({ userId: row.user_id, laptopProfileId: row.laptop_profile_id }));
+    },
+
+    async give(team, userId, id, by) {
+      try {
+        await withTeam(team, (tx) => upsert(tx, { team, userId, laptopProfileId: id, givenBy: by }));
+        return "given";
+      } catch (error) {
+        // The foreign keys are the check, so a person leaving or a profile going meanwhile can't slip past one.
+        if (isPgError(error, "23503") && error.constraint === MEMBER_KEY) return "no_such_member";
+        if (isPgError(error, "23503") && error.constraint === PROFILE_KEY) return "no_such_profile";
+        throw error;
+      }
+    },
+
+    takeAway: (team, userId) =>
+      withTeam(team, async (tx): Promise<LaptopProfileTaken> => {
+        const taken = await tx
+          .$extendTables<LaptopProfileTables>()
+          .deleteFrom("laptop_profile_assignments")
+          .where("user_id", "=", userId)
+          .executeTakeFirst();
+        if (taken.numDeletedRows > 0n) return "taken";
+        // Nothing to take: done already for a person in the Team.
+        const member = await tx
+          .selectFrom("team_members")
+          .select("user_id")
+          .where("user_id", "=", userId)
+          .executeTakeFirst();
+        return member === undefined ? "no_such_member" : "taken";
+      }),
+
+    has: (team, userId) =>
+      withTeam(team, async (tx) => {
+        const row = await tx
+          .$extendTables<LaptopProfileTables>()
+          .selectFrom("laptop_profile_assignments")
+          .select("user_id")
+          .where("user_id", "=", userId)
+          .executeTakeFirst();
+        return row !== undefined;
+      }),
+
+    async exists(team, id) {
+      if (!z.uuid().safeParse(id).success) return false;
+      return withTeam(team, (tx) => profileExists(tx, id));
+    },
+
+    giveInvited,
   };
 }
+
+/** Whether the Team `tx` runs as has the profile `id` (a UUID). */
+async function profileExists(tx: Transaction<Database>, id: string): Promise<boolean> {
+  const row = await tx
+    .$extendTables<LaptopProfileTables>()
+    .selectFrom("laptop_profiles")
+    .select("id")
+    .where("id", "=", id)
+    .executeTakeFirst();
+  return row !== undefined;
+}
+
+/** Gives the person the profile, replacing any they have; the foreign keys refuse a person or profile not in the Team. */
+async function upsert(
+  tx: Transaction<Database>,
+  given: { team: string; userId: string; laptopProfileId: string; givenBy: string },
+): Promise<void> {
+  const values = {
+    laptop_profile_id: given.laptopProfileId,
+    given_by: given.givenBy,
+    given_at: sql<Date>`now()`,
+  };
+  await tx
+    .$extendTables<LaptopProfileTables>()
+    .insertInto("laptop_profile_assignments")
+    .values({ team_id: given.team, user_id: given.userId, ...values })
+    .onConflict((conflict) => conflict.columns(["team_id", "user_id"]).doUpdateSet(values))
+    .execute();
+}
+
+/**
+ * `GiveInvitedProfile`. The profile is read first, as a refused foreign key would abort the join's transaction: a
+ * profile deleted since the invitation (or metadata that names no profile) gives none, and the join goes on.
+ */
+export const giveInvited: GiveInvitedProfile = async (tx, invited) => {
+  const id = z.uuid().safeParse(invited.laptopProfileId);
+  if (!id.success || !(await profileExists(tx, id.data))) return "no_such_profile";
+  await upsert(tx, { ...invited, laptopProfileId: id.data });
+  return "given";
+};

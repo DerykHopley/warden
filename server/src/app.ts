@@ -116,7 +116,22 @@ export type AppDeps = {
   pseudonymOf: ((team: string, userName: string) => string | undefined) | undefined;
   /** The Team's Privacy tier, which the Me page's first-day section names; read from the Guard module (ADR 0005). */
   privacyTierOf: (team: string) => Promise<PrivacyTier>;
+  /** What the app reads of the Team's Laptop profiles (#809), built by the Guard module (ADR 0005). */
+  laptopProfiles: LaptopProfileReads;
 };
+
+/**
+ * What the app reads of a Team's Laptop profiles (Guard Local spec #562, slice 7b), built by the Guard module (ADR
+ * 0005): whether a person holds one, so a typed user name is refused, and whether one exists, so an invitation names
+ * only the Team's own.
+ */
+export type LaptopProfileReads = {
+  has(team: string, userId: string): Promise<boolean>;
+  exists(team: string, id: string): Promise<boolean>;
+};
+
+/** The words of a Laptop profile an invitation names that the Team doesn't have; the Guard module's routes say the same. */
+const NO_SUCH_LAPTOP_PROFILE = "No such Laptop profile in your Team";
 
 /**
  * What the app reads from Vouch (spec #341, slice 4), built by the Vouch module (ADR 0005): the Team's answer to "Are we
@@ -397,12 +412,20 @@ export function createApp(deps: AppDeps, mount?: MountRoutes): Hono<AppEnv> {
     if (pseudonym === undefined) {
       return c.json({ error: "Send JSON with your laptop's user name as userName" }, 400);
     }
+    const userId = c.get("session").userId;
+    // Their Laptop profile links their laptop at its Guard Local login (#809); a link typed before it stays.
+    if (await deps.laptopProfiles.has(team, userId)) {
+      return c.json(
+        {
+          error:
+            "Your Laptop profile links your laptop when you log in with Guard Local, so a user name can't be typed here.",
+          code: "has_laptop_profile",
+        } satisfies ConflictBody,
+        409,
+      );
+    }
 
-    const result = await deps.members.claimPseudonym({
-      team,
-      userId: c.get("session").userId,
-      pseudonym,
-    });
+    const result = await deps.members.claimPseudonym({ team, userId, pseudonym });
     switch (result.kind) {
       case "linked":
         return c.json(linkBody(result.link), 201);
@@ -500,6 +523,11 @@ export function createApp(deps: AppDeps, mount?: MountRoutes): Hono<AppEnv> {
     if (!parsed.success) return c.json({ error: refusedBody(parsed.error) }, 400);
 
     const team = c.get("team");
+    const { laptopProfileId } = parsed.data;
+    // Checked before Clerk is asked, so an invitation never names another Team's profile (#809).
+    if (laptopProfileId !== undefined && !(await deps.laptopProfiles.exists(team, laptopProfileId))) {
+      return c.json({ error: NO_SUCH_LAPTOP_PROFILE }, 404);
+    }
     const redirectUrl = authorizedOrigin(c.req.header("Origin"), deps.authorizedParties);
     const result = await deps.members.invite({
       team,
@@ -507,6 +535,7 @@ export function createApp(deps: AppDeps, mount?: MountRoutes): Hono<AppEnv> {
       role: parsed.data.role,
       actorId: c.get("session").userId,
       ...(redirectUrl === undefined ? {} : { redirectUrl }),
+      ...(laptopProfileId === undefined ? {} : { laptopProfileId }),
     });
     switch (result.kind) {
       case "invited":

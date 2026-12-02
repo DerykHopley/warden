@@ -222,6 +222,13 @@ export function deviceRoutes({
             { error: "Choose a Team first", code: "no_team" } satisfies NoTeamBody,
             403,
           );
+        case "no_profile":
+          return refuse(
+            c,
+            403,
+            "You don't have a Laptop profile in this Team. Ask your Admin to give you one on People, then approve the code again.",
+            "no_laptop_profile",
+          );
       }
     });
   };

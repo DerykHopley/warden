@@ -20,7 +20,15 @@ import { deviceRoutes } from "../src/modules/guard/device-routes.ts";
 import { createDevices, type Devices, type DeviceTables } from "../src/modules/guard/devices.ts";
 import { createWithTeam, type WithTeam } from "../src/with-team.ts";
 import { poolAs } from "./databases.ts";
-import { ADMIN, call, newTeam, noClerk, testApp, testKey } from "./helpers.ts";
+import {
+  ADMIN,
+  call,
+  giveLaptopProfile,
+  newTeam,
+  noClerk,
+  testApp,
+  testKey,
+} from "./helpers.ts";
 
 const ALICE = "user_alice";
 const BOB = "user_bob";
@@ -72,14 +80,20 @@ function devicesApp(wrap: (devices: Devices) => Devices = (devices) => devices) 
 const unlessDown = <T>(down: { on: boolean }, call: () => Promise<T>) =>
   down.on ? Promise.reject(new Error("The database is down")) : call();
 
-/** A Team with its Admin, Alice, Bob and Carol, all Members but the Admin. */
-const team = () =>
-  newTeam(withTeam, [
+/**
+ * A Team with its Admin, Alice, Bob and Carol, all Members but the Admin, each given the Team's one Laptop profile
+ * (#809), so each may approve a code; or, with `profiled`, only those.
+ */
+async function team(profiled = [ADMIN, ALICE, BOB, CAROL]) {
+  const t = await newTeam(withTeam, [
     [ADMIN, "admin"],
     [ALICE, "member"],
     [BOB, "member"],
     [CAROL, "member"],
   ]);
+  await giveLaptopProfile(withTeam, t, profiled);
+  return t;
+}
 
 /** A Device API request with no session: `body` as JSON (or as it is, a string), `token` as the bearer. */
 async function device(
@@ -352,6 +366,42 @@ describe("approving", () => {
     expect((await requestRows(t)).map((row) => row.approved_by)).toEqual([ALICE]);
     expect((await approve(app, ALICE, t, codes.user_code)).status).toBe(204);
     expect((await requestRows(t)).map((row) => row.approved_by)).toEqual([ALICE]);
+  });
+
+  // #809: a person approves a code only with a Laptop profile, which says what their laptop's Guard Local does.
+  it("refuses a person with no Laptop profile with 403 no_laptop_profile, leaving the code unapproved and pending", async () => {
+    const { app, clock } = devicesApp();
+    const t = await team([ADMIN, BOB]);
+    const codes = await started(app, t);
+
+    const refused = await approve(app, ALICE, t, codes.user_code);
+
+    expect(refused.status).toBe(403);
+    expect(DeviceApiError.parse(refused.body)).toEqual({
+      error:
+        "You don't have a Laptop profile in this Team. Ask your Admin to give you one on People, then approve the code again.",
+      code: "no_laptop_profile",
+    });
+    expect((await requestRows(t)).map((row) => row.approved_by)).toEqual([null]);
+    clock.at += 5_000;
+    expect((await poll(app, codes.device_code)).status).toBe(202);
+
+    // With a profile, the same approval goes through.
+    await giveLaptopProfile(withTeam, t, [ALICE]);
+    expect((await approve(app, ALICE, t, codes.user_code)).status).toBe(204);
+    expect((await requestRows(t)).map((row) => row.approved_by)).toEqual([ALICE]);
+  });
+
+  it("doesn't count a no-profile refusal toward the wrong-code limit", async () => {
+    const { app } = devicesApp();
+    const t = await team([ADMIN]);
+    const codes = await started(app, t);
+    for (let i = 0; i < 12; i++) {
+      expect(codeOf(await approve(app, CAROL, t, codes.user_code))).toBe("no_laptop_profile");
+    }
+
+    await giveLaptopProfile(withTeam, t, [CAROL]);
+    expect((await approve(app, CAROL, t, codes.user_code)).status).toBe(204);
   });
 
   it("answers the app's usual 401 with no session", async () => {

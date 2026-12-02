@@ -386,6 +386,153 @@ describe("an Admin's Laptop profiles", () => {
   });
 });
 
+/** `PUT /api/team/members/:userId/laptop-profile` as `as` (the Admin by default) in `team`. */
+const assign = (
+  app: ReturnType<typeof profilesApp>,
+  team: string,
+  userId: string,
+  body: unknown,
+  as = ADMIN,
+) =>
+  call(app, key, "PUT", `/api/team/members/${userId}/laptop-profile`, { as, teamId: team, body });
+
+/** The list's assignments, as the Admin reads them. */
+async function listedAssignments(app: ReturnType<typeof profilesApp>, team: string) {
+  const listed = await call(app, key, "GET", LAPTOP_PROFILES_PATH, { as: ADMIN, teamId: team });
+  expect(listed.status).toBe(200);
+  return LaptopProfilesBody.parse(listed.body).assignments;
+}
+
+/** The Team's laptop_profile_assignments rows, by person, read as that Team. */
+const assignmentRows = (team: string) =>
+  withTeam(team, (tx) =>
+    tx
+      .$extendTables<LaptopProfileTables>()
+      .selectFrom("laptop_profile_assignments")
+      .selectAll()
+      .orderBy("user_id")
+      .execute(),
+  );
+
+describe("giving a person a Laptop profile (story 2)", () => {
+  it("gives, moves and takes away a person's profile, and the list's assignments follow each step", async () => {
+    const app = profilesApp();
+    const team = await newProfilesTeam();
+    const one = LaptopProfile.parse((await create(app, team)).body);
+    const two = LaptopProfile.parse((await create(app, team)).body);
+    expect(await listedAssignments(app, team)).toEqual([]);
+
+    expect((await assign(app, team, MEMBER, { laptopProfileId: one.id })).status).toBe(204);
+    expect((await assign(app, team, LEAD, { laptopProfileId: one.id })).status).toBe(204);
+    expect(await listedAssignments(app, team)).toEqual([
+      { userId: LEAD, laptopProfileId: one.id },
+      { userId: MEMBER, laptopProfileId: one.id },
+    ]);
+    const [, given] = await assignmentRows(team);
+    expect(given).toMatchObject({ user_id: MEMBER, given_by: ADMIN });
+
+    expect((await assign(app, team, MEMBER, { laptopProfileId: two.id })).status).toBe(204);
+    expect(await listedAssignments(app, team)).toEqual([
+      { userId: LEAD, laptopProfileId: one.id },
+      { userId: MEMBER, laptopProfileId: two.id },
+    ]);
+
+    expect((await assign(app, team, MEMBER, { laptopProfileId: null })).status).toBe(204);
+    expect(await listedAssignments(app, team)).toEqual([{ userId: LEAD, laptopProfileId: one.id }]);
+    // Taking away a profile the person no longer has is done already.
+    expect((await assign(app, team, MEMBER, { laptopProfileId: null })).status).toBe(204);
+    expect(await listedAssignments(app, team)).toEqual([{ userId: LEAD, laptopProfileId: one.id }]);
+  });
+
+  it("answers 404 No such member for a person not in the Team, or an id that can be no stored one, and writes nothing", async () => {
+    const app = profilesApp();
+    const team = await newProfilesTeam();
+    const { id } = LaptopProfile.parse((await create(app, team)).body);
+
+    for (const userId of ["user_nobody", "user_%00"]) {
+      for (const laptopProfileId of [id, null]) {
+        const res = await assign(app, team, userId, { laptopProfileId });
+        expect(res.status).toBe(404);
+        expect(res.body).toEqual({ error: "No such member" });
+      }
+    }
+    expect(await assignmentRows(team)).toEqual([]);
+  });
+
+  it("answers 404 with the no-such-profile words for an unknown profile or another Team's, and changes nothing", async () => {
+    const app = profilesApp();
+    const [team, other] = [await newProfilesTeam(), await newProfilesTeam()];
+    const { id } = LaptopProfile.parse((await create(app, team)).body);
+    const { id: theirs } = LaptopProfile.parse((await create(app, other)).body);
+    expect((await assign(app, team, MEMBER, { laptopProfileId: id })).status).toBe(204);
+    const before = await assignmentRows(team);
+
+    for (const laptopProfileId of [randomUUID(), theirs]) {
+      const res = await assign(app, team, MEMBER, { laptopProfileId });
+      expect(res.status).toBe(404);
+      expect(res.body).toEqual({ error: "No such Laptop profile in your Team" });
+    }
+    expect(await assignmentRows(team)).toEqual(before);
+    expect(await assignmentRows(other)).toEqual([]);
+  });
+
+  it.each<[string, unknown]>([
+    ["no body", undefined],
+    ["a profile id that isn't a UUID", { laptopProfileId: "not-a-uuid" }],
+    ["no laptopProfileId", {}],
+    ["a field it doesn't take", { laptopProfileId: null, role: "admin" }],
+  ])("refuses %s with a 400, and writes nothing", async (_name, body) => {
+    const app = profilesApp();
+    const team = await newProfilesTeam();
+
+    const res = await assign(app, team, MEMBER, body);
+
+    expect(res.status).toBe(400);
+    expect(typeof (res.body as { error: unknown }).error).toBe("string");
+    expect(await assignmentRows(team)).toEqual([]);
+  });
+
+  it("is the Admin's alone: a Lead or a Member gets 403, and nothing is written", async () => {
+    const app = profilesApp();
+    const team = await newProfilesTeam();
+    const { id } = LaptopProfile.parse((await create(app, team)).body);
+    expect((await assign(app, team, LEAD, { laptopProfileId: id })).status).toBe(204);
+    const before = await assignmentRows(team);
+
+    for (const as of [LEAD, MEMBER]) {
+      for (const [userId, laptopProfileId] of [
+        [as, id],
+        [LEAD, null],
+      ] as const) {
+        expect((await assign(app, team, userId, { laptopProfileId }, as)).status).toBe(403);
+      }
+    }
+
+    expect(await assignmentRows(team)).toEqual(before);
+  });
+
+  it("keeps a profile someone holds: Postgres refuses its delete until it's taken away", async () => {
+    const app = profilesApp();
+    const team = await newProfilesTeam();
+    const { id } = LaptopProfile.parse((await create(app, team)).body);
+    expect((await assign(app, team, MEMBER, { laptopProfileId: id })).status).toBe(204);
+    const deleteIt = () =>
+      withTeam(team, (tx) =>
+        tx.$extendTables<LaptopProfileTables>().deleteFrom("laptop_profiles").execute(),
+      );
+
+    await expect(deleteIt()).rejects.toMatchObject({
+      code: "23503",
+      constraint: "laptop_profile_assignments_profile",
+    });
+    expect(await profileRows(team)).toHaveLength(1);
+
+    expect((await assign(app, team, MEMBER, { laptopProfileId: null })).status).toBe(204);
+    await deleteIt();
+    expect(await profileRows(team)).toEqual([]);
+  });
+});
+
 describe("the Laptop profiles store", () => {
   it("dates a profile from when it's made, after the Team's create lock, so oldest first is the order they were made", async () => {
     const team = await newProfilesTeam();

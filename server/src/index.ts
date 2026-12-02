@@ -133,11 +133,18 @@ const products = createProducts({ withTeam });
 // fails its schema stops start-up with that error, before the server listens. A Control's Verdict reads the Team's
 // Findings, and its Repo Assets and Products handed in here, as Vouch imports neither Guard nor Patch.
 const vouch = createVouchDeps({ withTeam, findings, repoAssets, products });
+// A Team's Laptop profiles and who has which, each Application key sealed with WARDEN_PROFILE_SECRETS_KEY: the Admin's
+// routes, the app's reads, and an invitation's profile given at the first visit share it.
+const laptopProfiles = createLaptopProfiles({
+  withTeam,
+  profileSecretsKey: config.profileSecretsKey,
+});
 // Each person's Role and link, which the app's routes and Guard's own-sessions route read.
 const members = createMembers({
   withTeam,
   clerkOrganizations: clerkOrganizations(clerk.organizations),
   logger,
+  giveInvitedProfile: laptopProfiles.giveInvited,
 });
 // Guard Local's releases, read through the read-only App on GUARD_LOCAL_RELEASE_REPO; without either, the download
 // routes answer 503. The routes share one per-address limit, kept in this instance's memory.
@@ -229,14 +236,9 @@ const appDeps: AppDeps = {
       devices: createDevices({ withTeam }),
       behindCloudRun: config.behindCloudRun,
     }),
-    // An Admin's Laptop profiles, each Application key sealed with WARDEN_PROFILE_SECRETS_KEY. Without it, creates and
-    // edits answer 503 and the list still answers.
-    laptopProfileRoutes({
-      laptopProfiles: createLaptopProfiles({
-        withTeam,
-        profileSecretsKey: config.profileSecretsKey,
-      }),
-    }),
+    // An Admin's Laptop profiles, and who has which. Without WARDEN_PROFILE_SECRETS_KEY, creates and edits answer 503;
+    // the list and giving a profile still answer.
+    laptopProfileRoutes({ laptopProfiles }),
     // An Agent session Finding's session record: its pseudonym and times, for the detail card. A person's own
     // sessions, through the pseudonym they linked.
     agentSessionRoutes({ findings, agentSessions, members }),
@@ -266,6 +268,8 @@ const appDeps: AppDeps = {
     config.pseudonymKey === undefined ? undefined : pseudonymOfUserName(config.pseudonymKey),
   // The Team's Privacy tier, from Guard's hook settings, for the Me page's first-day section.
   privacyTierOf: hookSettings.privacyTier,
+  // Whether a person holds a Laptop profile (a typed user name is refused) and whether an invitation's is the Team's.
+  laptopProfiles,
 };
 const app = createApp(appDeps);
 

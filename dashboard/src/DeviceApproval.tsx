@@ -172,6 +172,8 @@ function refusedLine(
       return ENTER_CODE;
     case "too-many-codes":
       return tryAgainIn(result.retryAfter, "codes that don't match");
+    case "no-laptop-profile":
+      return "You don't have a Laptop profile in this Team. Ask your Admin to give you one on People, then approve the code again.";
     default:
       return sayRefused(result, page, NOT_ANSWERING);
   }

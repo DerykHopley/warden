@@ -26,7 +26,15 @@ import { pseudonymOfUserName } from "../src/modules/guard/pseudonym.ts";
 import { createLogger } from "../src/log.ts";
 import { createWithTeam, type WithTeam } from "../src/with-team.ts";
 import { poolAs } from "./databases.ts";
-import { ADMIN, call, newTeam, sessionToken, testApp, testKey } from "./helpers.ts";
+import {
+  ADMIN,
+  call,
+  giveLaptopProfile,
+  newTeam,
+  sessionToken,
+  testApp,
+  testKey,
+} from "./helpers.ts";
 
 const PATH = "/api/me/pseudonym";
 /** The tests' own pseudonym key, a random 32 bytes as `hook-events-api.test.ts` makes it. */
@@ -329,6 +337,57 @@ describe("PUT /api/me/pseudonym: claiming a link", () => {
     expect(answers.map((res) => res.status).sort()).toEqual([201, 409]);
     const refused = answers.find((res) => res.status === 409)!;
     expect(ConflictBody.parse(refused.body).code).toBe("pseudonym_taken");
+    expect(await links(id)).toHaveLength(1);
+  });
+});
+
+// Story 7, in part (#809): a person with a Laptop profile links their laptop by logging in with Guard Local, so a
+// typed user name is refused; an existing typed link stays, and a person without a profile types one as before.
+describe("PUT /api/me/pseudonym: a person with a Laptop profile", () => {
+  it("answers 409 has_laptop_profile with the profile's words, writing no link and logging no user name", async () => {
+    const { team: id } = await team();
+    await giveLaptopProfile(withTeam, id, ["user_alice"]);
+    const { app, logged } = linksApp();
+    const userName = marker();
+
+    const res = await claim(app, "user_alice", id, { userName });
+
+    expect(res.status).toBe(409);
+    expect(ConflictBody.parse(res.body)).toEqual({
+      error:
+        "Your Laptop profile links your laptop when you log in with Guard Local, so a user name can't be typed here.",
+      code: "has_laptop_profile",
+    });
+    expect(await links(id)).toEqual([]);
+    expect(logged()).not.toContain(userName);
+  });
+
+  it("keeps a link typed before the profile was given, which still reads back", async () => {
+    const { team: id } = await team();
+    const { app } = linksApp();
+    const first = await claim(app, "user_alice", id, { userName: marker() });
+    expect(first.status).toBe(201);
+    await giveLaptopProfile(withTeam, id, ["user_alice"]);
+    const before = await links(id);
+
+    const again = await claim(app, "user_alice", id, { userName: marker() });
+
+    expect(again.status).toBe(409);
+    expect(ConflictBody.parse(again.body).code).toBe("has_laptop_profile");
+    expect(await links(id)).toEqual(before);
+    expect(PseudonymLinkStatusBody.parse((await read(app, "user_alice", id)).body)).toEqual({
+      link: PseudonymLinkBody.parse(first.body),
+    });
+  });
+
+  it("links a person without a profile as before, while another in the Team holds one", async () => {
+    const { team: id } = await team();
+    await giveLaptopProfile(withTeam, id, ["user_alice"]);
+    const { app } = linksApp();
+
+    const res = await claim(app, "user_bob", id, { userName: marker() });
+
+    expect(res.status).toBe(201);
     expect(await links(id)).toHaveLength(1);
   });
 });

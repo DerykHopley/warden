@@ -1,5 +1,5 @@
 // Test seams: a key pair standing in for a Clerk instance, and an app wired as production wires it.
-import { generateKeyPairSync, randomInt, randomUUID } from "node:crypto";
+import { generateKeyPairSync, randomBytes, randomInt, randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -41,6 +41,7 @@ import { createMembers, type ClerkOrganizations, type Members } from "../src/mem
 import type { AgentSessionTables } from "../src/modules/guard/agent-sessions.ts";
 import { createHookSettings, type HookTables } from "../src/modules/guard/hook-settings.ts";
 import { AGENT_SENDS_SECRETS } from "../src/modules/guard/judge-rules.ts";
+import { createLaptopProfiles } from "../src/modules/guard/laptop-profiles.ts";
 import { guardMoveRule } from "../src/modules/guard/move-rule.ts";
 import { pseudonym } from "../src/modules/guard/pseudonym.ts";
 import { createRepoAssets, type RepoAssets } from "../src/modules/guard/repo-assets.ts";
@@ -264,6 +265,32 @@ export async function newTeam(
   const team = `org_${randomUUID()}`;
   await seedTeam(withTeam, team, people);
   return team;
+}
+
+/**
+ * Makes the Team one Laptop profile, sealed with a throwaway key, gives it to each of `userIds` (people in the Team),
+ * and answers its id.
+ */
+export async function giveLaptopProfile(withTeam: WithTeam, team: string, userIds: string[]) {
+  const profiles = createLaptopProfiles({ withTeam, profileSecretsKey: randomBytes(32) });
+  const created = await profiles.create(
+    team,
+    {
+      name: `Laptops ${randomUUID()}`,
+      agents: ["claude-code"],
+      mode: "flag",
+      allowedOrgs: [randomUUID()],
+      langfuseHost: "https://cloud.langfuse.com",
+      applicationKey: { publicKey: "pk-lf-test", secretKey: "sk-lf-test" },
+    },
+    ADMIN,
+  );
+  if (created.kind !== "created") throw new Error(`No Laptop profile made: ${created.kind}`);
+  for (const userId of userIds) {
+    const given = await profiles.give(team, userId, created.profile.id, ADMIN);
+    if (given !== "given") throw new Error(`No Laptop profile given to ${userId}: ${given}`);
+  }
+  return created.profile.id;
 }
 
 /** The Team's hook_tokens rows, oldest first, read as that Team. */
@@ -671,6 +698,9 @@ export function testApp(options: {
   const logger = createLogger((line) => lines.push(line));
   const { withTeam } = options;
   const hookSettings = withTeam ? createHookSettings({ withTeam }) : undefined;
+  const laptopProfiles = withTeam
+    ? createLaptopProfiles({ withTeam, profileSecretsKey: randomBytes(32) })
+    : undefined;
   const app = createApp(
     {
       logger,
@@ -687,6 +717,7 @@ export function testApp(options: {
               clerkOrganizations: options.clerkOrganizations ?? noClerk,
               logger,
               clerkTimeoutMs: options.clerkTimeoutMs,
+              giveInvitedProfile: laptopProfiles?.giveInvited,
             })
           : noMembers),
       isTeamCreator: (userId) => options.teamCreators?.includes(userId) ?? true,
@@ -712,6 +743,7 @@ export function testApp(options: {
       dashboardDir: dashboardDir(),
       pseudonymOf: options.pseudonymOf,
       privacyTierOf: options.privacyTierOf ?? hookSettings?.privacyTier ?? noDatabase,
+      laptopProfiles: laptopProfiles ?? { has: noDatabase, exists: noDatabase },
     },
     options.mount,
   );
