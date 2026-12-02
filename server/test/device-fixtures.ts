@@ -144,7 +144,10 @@ export async function device(
 /** The refusal's code, read as a DeviceApiError. */
 export const codeOf = (answer: { body: unknown }) => DeviceApiError.parse(answer.body).code;
 
-/** A Device for `as` in `team`: started, approved and polled, with the clock moved past the interval. */
+/**
+ * A Device for `as` in `team`: started, approved and polled, with the clock moved past the interval. With `userName`,
+ * the start sends it as the laptop user, so the issue links its pseudonym to `as` (#804).
+ */
 export async function issued(
   { key }: DeviceSuite,
   app: App,
@@ -152,8 +155,11 @@ export async function issued(
   as: string,
   team: string,
   kind = "company",
+  userName?: string,
 ) {
-  const start = await device(app, "POST", "/device-codes", { body: { team, kind } });
+  const start = await device(app, "POST", "/device-codes", {
+    body: { team, kind, ...(userName === undefined ? {} : { user_name: userName }) },
+  });
   expect(start.status).toBe(201);
   const codes = DeviceCodeStarted.parse(start.body);
   const approved = await call(app, key, "POST", "/api/me/device-codes/approve", {

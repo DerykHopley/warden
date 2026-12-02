@@ -1,17 +1,22 @@
 // Every route the Device API document lists is served (ADR 0010; #790): a request with its method and path, with no
 // token and an empty body, answers one of the statuses that route lists, and never the app's catch-all 404, whose body
-// has no code. The app is wired as index.ts wires the Device API's routes.
+// has no code. The app is wired as index.ts wires the Device API's routes: device-code login and the Device routes, and
+// the hook endpoint's events route (#913), on one Device token check.
 import { DeviceApiError, deviceApiV1Routes } from "@warden/contracts";
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import { createFindings } from "../src/findings/index.ts";
-import { linkVerified } from "../src/members.ts";
-import { deviceRoutes } from "../src/modules/guard/device-routes.ts";
+import { createLogger } from "../src/log.ts";
+import { createMembers, linkVerified } from "../src/members.ts";
+import { createAgentSessions } from "../src/modules/guard/agent-sessions.ts";
+import { createRequireDevice, deviceRoutes } from "../src/modules/guard/device-routes.ts";
 import { createDevices } from "../src/modules/guard/devices.ts";
+import { hookEventRoutes } from "../src/modules/guard/hook-event-routes.ts";
+import { createHookSettings } from "../src/modules/guard/hook-settings.ts";
 import { MOVE_RULES } from "../src/wiring.ts";
 import { createWithTeam } from "../src/with-team.ts";
 import { poolAs } from "./databases.ts";
-import { testApp, testKey } from "./helpers.ts";
+import { noClerk, testApp, testKey } from "./helpers.ts";
 
 let pool: pg.Pool;
 let publicPem: string;
@@ -30,16 +35,28 @@ describe("every route in the Device API document", () => {
     "%s is served",
     async (_name, route) => {
       const withTeam = createWithTeam(pool);
+      const logger = createLogger(() => {});
       const findings = createFindings({ withTeam, moveRules: MOVE_RULES });
+      const devices = createDevices({ withTeam, linkVerified, findings });
+      const requireDevice = createRequireDevice({ devices, behindCloudRun: true });
+      const members = createMembers({ withTeam, clerkOrganizations: noClerk, logger });
       const { app } = testApp({
         publicPem,
         withTeam,
         moduleRoutes: [
           deviceRoutes({
-            devices: createDevices({ withTeam, linkVerified, findings }),
+            devices,
             findings,
             behindCloudRun: true,
             pseudonymOf: undefined,
+            requireDevice,
+          }),
+          hookEventRoutes({
+            hookSettings: createHookSettings({ withTeam }),
+            agentSessions: createAgentSessions({ withTeam }),
+            behindCloudRun: true,
+            logger,
+            device: { requireDevice, devices, pseudonymLink: members.pseudonymLink },
           }),
         ],
       });

@@ -6,6 +6,7 @@
 import { z } from "zod";
 import { DeviceKind } from "./device-kind.ts";
 import { contractsRegistry, NOT_BLANK, NOT_BLANK_MESSAGE, uniqueItemsRegistry } from "./finding.ts";
+import { SESSION_ID_PATTERN, SESSION_ID_RULE } from "./hook.ts";
 import { LaptopProfileAgent } from "./laptop-profiles.ts";
 
 /** The body every Device API refusal answers: words to show, and an optional code to tell the cause by. */
@@ -229,13 +230,30 @@ export const DeviceReportBody = z
   });
 export type DeviceReportBody = z.infer<typeof DeviceReportBody>;
 
+/**
+ * `POST /device/events`' body: one Claude Code hook event, as Claude Code writes it on a command hook's stdin. Only its
+ * session and its name are read before the Team's Privacy tier filter; every other field is kept as sent, for the
+ * filter and the redaction to judge. The Team and the person come from the token, never from the body.
+ */
+export const DeviceAgentEventBody = z
+  .looseObject({
+    session_id: z.string().regex(SESSION_ID_PATTERN, SESSION_ID_RULE),
+    hook_event_name: z.string(),
+  })
+  .register(contractsRegistry, {
+    id: "DeviceAgentEventBody",
+    description:
+      "One Claude Code hook event, as Claude Code writes it on a command hook's stdin: its session_id and hook_event_name, and any other fields.",
+  });
+export type DeviceAgentEventBody = z.infer<typeof DeviceAgentEventBody>;
+
 const refusal = (status: number, description: string): DeviceApiAnswer => ({
   status,
   description,
   schema: DeviceApiError,
 });
 
-/** Every `/v1` route, which the OpenAPI document is built from. The hook adds its own. */
+/** Every `/v1` route, which the OpenAPI document is built from. */
 export const deviceApiV1Routes: readonly DeviceApiRoute[] = [
   {
     method: "post",
@@ -323,6 +341,28 @@ export const deviceApiV1Routes: readonly DeviceApiRoute[] = [
       refusal(
         429,
         "Too many heartbeats from this Device or its Team, or too many refused Device tokens from this address (code rate_limited)",
+      ),
+    ],
+  },
+  {
+    method: "post",
+    path: "/device/events",
+    summary:
+      "Send one Claude Code hook event: stored under the Device's person, as the Team's Privacy tier keeps it",
+    body: DeviceAgentEventBody,
+    answers: [
+      {
+        status: 204,
+        description:
+          "Taken: stored as the Team's Privacy tier keeps it, or not stored (an event Warden doesn't keep)",
+      },
+      refusal(400, "The body isn't a JSON object, or lacks a valid session_id or hook_event_name"),
+      refusal(401, "No Device token, or one that's no longer valid (code bad_token)"),
+      refusal(403, "The Device's person has no Laptop profile (code no_laptop_profile)"),
+      refusal(413, "The body is over 1 MiB"),
+      refusal(
+        429,
+        "Too many events from the Team in a minute, or too many refused Device tokens from this address (code rate_limited)",
       ),
     ],
   },

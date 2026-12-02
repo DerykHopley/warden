@@ -3,20 +3,26 @@
 // developer's pseudonym. Mounted by the app through `moduleRoutes` (ADR 0005), with no session sign-in: the hook token is the only
 // credential, and the Team comes from it alone, never from the body or another header (story 15, threat H2).
 // A stored SessionEnd starts the Judge run for its session (story 9, #444).
+// On the Device API (Guard Local spec #562, #913): `POST /api/v1/device/events` takes the same events from `guard-local
+// hook` on the Device token, under the pseudonym of the Device's person's link, through the same store step and the
+// same per-Team limit. The HTTP route then stands aside for that person: their events come through their Device.
 // The endpoint writes one line of its own (threat H7): a Judge run that couldn't be started, with the Team and the
 // error only. Otherwise the app's request line is the only line, and no line holds a body, token, developer or
 // session id.
+import { DeviceAgentEventBody } from "@warden/contracts";
 import type { Context } from "hono";
-import { z } from "zod";
 import type { AppEnv, MountRoutes } from "../../app.ts";
 import { createAttemptLimit } from "../../attempt-limit.ts";
 import { boundedBody, TOO_LARGE } from "../../bounded-body.ts";
 import { setNewest } from "../../capped-map.ts";
 import type { Logger } from "../../log.ts";
+import type { Members } from "../../members.ts";
 import { refusedBody } from "../../refused-body.ts";
-import { type JudgeJobStarter, SESSION_ID_PATTERN, SESSION_ID_RULE } from "../../scans.ts";
+import type { JudgeJobStarter } from "../../scans.ts";
 import { createSignInLimit, requestAddress } from "../../sign-in-limit.ts";
 import type { AgentSessions } from "./agent-sessions.ts";
+import { badToken, noLaptopProfile, type RequireDevice } from "./device-routes.ts";
+import type { Devices } from "./devices.ts";
 import type { HookSettings } from "./hook-settings.ts";
 import { HOOK_EVENTS, HOOK_EVENTS_PATH } from "./managed-settings.ts";
 import { developerOf, pseudonym } from "./pseudonym.ts";
@@ -26,11 +32,14 @@ import { filterToTier } from "./tier-filter.ts";
 /** Refused hook tokens an address may send in a minute; the next is held back for the rest of it (threat H1). */
 export const HOOK_REFUSALS_PER_MINUTE = 20;
 
-/** Events a Team may send in a minute, counted per server instance; the next is refused (threat H6). */
+/** Events a Team may send in a minute, on both routes together, counted per server instance; the next is refused (threat H6). */
 export const HOOK_EVENTS_PER_MINUTE = 600;
 
 /** The largest body read; a longer one answers 413 (threat H6). */
 export const HOOK_BODY_LIMIT_BYTES = 1024 * 1024;
+
+/** The Device API's events route, under `/api/v1` (#913). */
+export const DEVICE_EVENTS_PATH = "/api/v1/device/events";
 
 const MINUTE_MS = 60_000;
 
@@ -43,11 +52,8 @@ const MAX_REFUSED_SESSIONS = 10_000;
  */
 const STORED_EVENTS: ReadonlySet<string> = new Set([...HOOK_EVENTS, "SessionStart"]);
 
-/** What the endpoint reads of an event before the tier filter: its session and its name. */
-const EventShape = z.object({
-  session_id: z.string().regex(SESSION_ID_PATTERN, SESSION_ID_RULE),
-  hook_event_name: z.string(),
-});
+/** What the endpoint reads of an event before the tier filter: its session and its name, as the Device API has it. */
+const EventShape = DeviceAgentEventBody;
 
 /** The body as a JSON object, or undefined when it isn't one. */
 function jsonObject(text: string): Record<string, unknown> | undefined {
@@ -87,8 +93,38 @@ function createRefusedCounts() {
   };
 }
 
-const error = (c: Context<AppEnv>, message: string, status: 400 | 401 | 413 | 429 | 503) =>
-  c.json({ error: message }, status);
+/** A refusal: `{ error }`, with a Device API `code` when given (a `DeviceApiError` on the Device route). */
+const error = (
+  c: Context<AppEnv>,
+  message: string,
+  status: 400 | 401 | 413 | 429 | 503,
+  code?: string,
+) => c.json({ error: message, ...(code === undefined ? {} : { code }) }, status);
+
+/** What a route's developer step gives when the event is someone else's to store: answered 204, stored nothing. */
+const STAND_ASIDE = Symbol("stand aside");
+
+/** How one route receives an event, past its credential: everything else is the one store step's. */
+type Receiving = {
+  /** The 429's Device API code, when the route is on the Device API. */
+  heldCode?: string;
+  /** True when the route can't store here: answered 503 once the body is read within its limit. */
+  unready?: boolean;
+  /** True when UserPromptSubmit is stored only at the `content` tier, as the managed block sends it only then. */
+  promptsAtContentOnly: boolean;
+  /** The pseudonym the event is stored under, null for none, or `STAND_ASIDE` to store nothing. */
+  developer: () => Promise<string | null | typeof STAND_ASIDE>;
+};
+
+/**
+ * What `POST /api/v1/device/events` takes beyond the store step (#913): the Device token check every Device API route
+ * shares, the Device's read with its person's profile, and the person's link, read through the members module.
+ */
+export type DeviceEvents = {
+  requireDevice: RequireDevice;
+  devices: Pick<Devices, "read" | "coversPseudonym">;
+  pseudonymLink: Members["pseudonymLink"];
+};
 
 export function hookEventRoutes({
   hookSettings,
@@ -98,10 +134,11 @@ export function hookEventRoutes({
   startJudgeJob,
   logger,
   now = Date.now,
+  device,
 }: {
   hookSettings: HookSettings;
   agentSessions: AgentSessions;
-  /** The Warden pseudonym key (`WARDEN_PSEUDONYM_KEY`); without it the endpoint answers 503. */
+  /** The Warden pseudonym key (`WARDEN_PSEUDONYM_KEY`); without it the HTTP route answers 503. */
   pseudonymKey?: Buffer;
   behindCloudRun: boolean;
   /** Starts the Judge run for a stored SessionEnd; without it, a SessionEnd is stored and starts nothing. */
@@ -110,6 +147,11 @@ export function hookEventRoutes({
   logger: Logger;
   /** The limits' clock, in milliseconds: a test moves it. */
   now?: () => number;
+  /**
+   * With it, `POST /api/v1/device/events` is mounted, and the HTTP route stands aside for a person it covers
+   * (`Devices.coversPseudonym`). Without it, only the HTTP route, as before the Device API.
+   */
+  device?: DeviceEvents;
 }): MountRoutes {
   // Each kept in this instance's memory: each Cloud Run instance counts on its own (as threat A5 accepts for sign-in).
   // Refused hook tokens are counted as `signIn` counts failed session tokens, with a count of their own.
@@ -136,67 +178,113 @@ export function hookEventRoutes({
     return checked.found;
   }
 
+  /**
+   * The one store step both routes take an event through, once their credential gave its Team: the Team's limit, the
+   * body's size and shape, the stored events, the Privacy tier filter, redaction, the refused-event count, and the
+   * Judge start on SessionEnd. Answers 204 for an event stored or not stored, or the refusal.
+   */
+  async function receive(
+    c: Context<AppEnv>,
+    team: string,
+    { heldCode, unready = false, promptsAtContentOnly, developer }: Receiving,
+  ): Promise<Response> {
+    const retryAfter = teamEvents.attempt(team);
+    if (retryAfter !== undefined) {
+      // Counted on its session when, read within the size limit, it's an event that would have been stored.
+      const body = await boundedBody(c, HOOK_BODY_LIMIT_BYTES);
+      const shape = EventShape.safeParse(body === TOO_LARGE ? undefined : jsonObject(body));
+      if (shape.success && STORED_EVENTS.has(shape.data.hook_event_name)) {
+        refused.add(team, shape.data.session_id);
+      }
+      c.header("Retry-After", String(retryAfter));
+      return error(c, "Too many hook events", 429, heldCode);
+    }
+
+    const body = await boundedBody(c, HOOK_BODY_LIMIT_BYTES);
+    if (body === TOO_LARGE) return error(c, "The event is over 1 MiB", 413);
+    if (unready) return error(c, "The hook isn't set up here", 503);
+
+    const event = jsonObject(body);
+    if (event === undefined) return error(c, "The body isn't a JSON object", 400);
+    const shape = EventShape.safeParse(event);
+    if (!shape.success) return error(c, refusedBody(shape.error), 400);
+    const { session_id: sessionId, hook_event_name: name } = shape.data;
+    if (!STORED_EVENTS.has(name)) return c.body(null, 204);
+
+    const { privacyTier } = await hookSettings.read(team);
+    if (promptsAtContentOnly && name === "UserPromptSubmit" && privacyTier !== "content") {
+      return c.body(null, 204);
+    }
+    const storedUnder = await developer();
+    if (storedUnder === STAND_ASIDE) return c.body(null, 204);
+    const fields = redactEvent(filterToTier(event, privacyTier));
+    const refusedEvents = refused.take(team, sessionId);
+    try {
+      await agentSessions.store(team, {
+        sessionId,
+        name,
+        tool: typeof fields.tool_name === "string" ? fields.tool_name : null,
+        fields,
+        developer: storedUnder,
+        ended: name === "SessionEnd",
+        refusedEvents,
+      });
+    } catch (thrown) {
+      // Not stored, so the refusals wait for the session's next event.
+      if (refusedEvents > 0) refused.add(team, sessionId, refusedEvents);
+      throw thrown;
+    }
+    if (name === "SessionEnd" && startJudgeJob !== undefined) {
+      // Awaited, not fired and forgotten: Cloud Run may throttle the instance's CPU once the answer is sent.
+      try {
+        await startJudgeJob({ sessionId, team });
+      } catch (error) {
+        // The event is stored, so the answer stays 204 and the sweep picks the session up. The endpoint's one line
+        // of its own: the Team and the error, never the session id, the body or the developer (threat H7).
+        logger.warn("The Judge run couldn't be started for an ended Agent session", {
+          team,
+          error,
+        });
+      }
+    }
+    return c.body(null, 204);
+  }
+
   return (app) => {
     app.post(HOOK_EVENTS_PATH, async (c) => {
       const team = await teamOf(c);
       if (team instanceof Response) return team;
+      return receive(c, team, {
+        unready: pseudonymKey === undefined,
+        promptsAtContentOnly: false,
+        developer: async () => {
+          const name = developerOf(c.req.header("X-Warden-Developer"));
+          if (name === undefined || pseudonymKey === undefined) return null;
+          const developer = pseudonym(pseudonymKey, team, name);
+          // A person whose events come through their Device: the managed block, which they can't turn off, stores none.
+          return device !== undefined && (await device.devices.coversPseudonym(team, developer))
+            ? STAND_ASIDE
+            : developer;
+        },
+      });
+    });
 
-      const retryAfter = teamEvents.attempt(team);
-      if (retryAfter !== undefined) {
-        // Counted on its session when, read within the size limit, it's an event that would have been stored.
-        const body = await boundedBody(c, HOOK_BODY_LIMIT_BYTES);
-        const shape = EventShape.safeParse(body === TOO_LARGE ? undefined : jsonObject(body));
-        if (shape.success && STORED_EVENTS.has(shape.data.hook_event_name)) {
-          refused.add(team, shape.data.session_id);
-        }
-        c.header("Retry-After", String(retryAfter));
-        return error(c, "Too many hook events", 429);
-      }
+    if (device === undefined) return;
 
-      const body = await boundedBody(c, HOOK_BODY_LIMIT_BYTES);
-      if (body === TOO_LARGE) return error(c, "The event is over 1 MiB", 413);
-      if (pseudonymKey === undefined) return error(c, "The hook isn't set up here", 503);
-
-      const event = jsonObject(body);
-      if (event === undefined) return error(c, "The body isn't a JSON object", 400);
-      const shape = EventShape.safeParse(event);
-      if (!shape.success) return error(c, refusedBody(shape.error), 400);
-      const { session_id: sessionId, hook_event_name: name } = shape.data;
-      if (!STORED_EVENTS.has(name)) return c.body(null, 204);
-
-      const { privacyTier } = await hookSettings.read(team);
-      const fields = redactEvent(filterToTier(event, privacyTier));
-      const developer = developerOf(c.req.header("X-Warden-Developer"));
-      const refusedEvents = refused.take(team, sessionId);
-      try {
-        await agentSessions.store(team, {
-          sessionId,
-          name,
-          tool: typeof fields.tool_name === "string" ? fields.tool_name : null,
-          fields,
-          developer: developer === undefined ? null : pseudonym(pseudonymKey, team, developer),
-          ended: name === "SessionEnd",
-          refusedEvents,
-        });
-      } catch (thrown) {
-        // Not stored, so the refusals wait for the session's next event.
-        if (refusedEvents > 0) refused.add(team, sessionId, refusedEvents);
-        throw thrown;
-      }
-      if (name === "SessionEnd" && startJudgeJob !== undefined) {
-        // Awaited, not fired and forgotten: Cloud Run may throttle the instance's CPU once the answer is sent.
-        try {
-          await startJudgeJob({ sessionId, team });
-        } catch (error) {
-          // The event is stored, so the answer stays 204 and the sweep picks the session up. The endpoint's one line
-          // of its own: the Team and the error, never the session id, the body or the developer (threat H7).
-          logger.warn("The Judge run couldn't be started for an ended Agent session", {
-            team,
-            error,
-          });
-        }
-      }
-      return c.body(null, 204);
+    // The Team and the person are always the token's, never the body's or a header's: `X-Warden-Developer` is unread.
+    app.post(DEVICE_EVENTS_PATH, async (c) => {
+      const token = await device.requireDevice(c);
+      if (token instanceof Response) return token;
+      const read = await device.devices.read(token);
+      if (read.kind === "no_device") return badToken(c);
+      if (read.kind === "no_profile") return noLaptopProfile(c);
+      const { team, userId } = read.device;
+      return receive(c, team, {
+        heldCode: "rate_limited",
+        promptsAtContentOnly: true,
+        // Verified or typed; none (no user name sent, or a claim pending) stores null, filled in on a later event.
+        developer: async () => (await device.pseudonymLink(team, userId))?.pseudonym ?? null,
+      });
     });
   };
 }
