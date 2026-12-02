@@ -1,27 +1,52 @@
-// Setup's Laptop profiles section (Guard Local spec #562, story 1; #817): an Admin lists the Team's Laptop profiles,
-// adds one and edits one, one form at a time, as the Product form does. A profile's Application key is write-only: the
-// list says only that it's set, and an edit keeps the stored one unless a new key is typed. The server checks every
-// field and its refusal names the one that's wrong, in the line under Save.
+// Setup's Laptop profiles section (Guard Local spec #562, stories 1 and 3; #817, #842): an Admin lists the Team's
+// Laptop profiles, adds one and edits one, and sets a Standing acceptance in one, one form at a time, as the Product
+// form does. A profile's Application key is write-only: the list says only that it's set, and an edit keeps the stored
+// one unless a new key is typed. The server checks every field and its refusal names the one that's wrong, in the line
+// under Save (or Set).
 import {
   LAPTOP_PROFILE_NAME_MAX,
   type LaptopProfile,
   type LaptopProfileAgent,
   type LaptopProfileMode,
+  type StandingAcceptance,
 } from "@warden/contracts";
-import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 import { refusalWords } from "./change-refused.ts";
 import { onEscape, useFormFocus } from "./form-focus.ts";
 import {
   fetchLaptopProfilesInTeam,
   saveLaptopProfile,
+  setStandingAcceptance,
   type LaptopProfileSave,
   type LaptopProfilesResult,
 } from "./laptop-profiles.ts";
 import { useReportAnswered, type SectionProps } from "./setup-section.ts";
+import {
+  acceptanceBody,
+  acceptanceFocus,
+  acceptanceReady,
+  EMPTY_ACCEPTANCE,
+  SET_ACCEPTANCE,
+  StandingAcceptanceForm,
+  StandingAcceptanceList,
+  withAcceptance,
+  type AcceptanceDraft,
+} from "./StandingAcceptances.tsx";
 import { CallRefused, TeamRefused, useLastAnswer, useWardenCall } from "./warden-call.tsx";
 
 const ADMIN_SETS_UP = "An Admin sets up Laptop profiles.";
 const ONLY_ADMIN = "Only an Admin changes Laptop profiles.";
+const ONLY_ADMIN_SETS = "Only an Admin sets Standing acceptances.";
+const MAYBE_SET =
+  "Warden's server didn't answer, so the Standing acceptance may have been set. Check the list before you try again.";
 const GONE = "This Laptop profile is no longer in your Team.";
 const ADD = "Add a Laptop profile";
 const MAYBE_SAVED =
@@ -119,6 +144,15 @@ function withSaved(
   };
 }
 
+/** The list with `set` in it, in place of the shown one for its profile, Rule and kind. */
+function withSet(
+  old: LaptopProfilesResult | "loading",
+  set: StandingAcceptance,
+): LaptopProfilesResult | "loading" {
+  if (old === "loading" || old.kind !== "profiles") return old;
+  return { ...old, standingAcceptances: withAcceptance(old.standingAcceptances, set) };
+}
+
 /**
  * The open form: Add's (id null) or an Edit's, the name it opened with, what's typed, its refusal line, and whether a
  * 404 said its profile has gone (it then sits above the list, whatever the list says).
@@ -127,6 +161,15 @@ type OpenForm = {
   id: string | null;
   name: string;
   draft: Draft;
+  refusal: string | null;
+  gone: boolean;
+};
+
+/** The open Set form: its profile and the name it opened with, what's typed, its refusal line, and a 404's gone. */
+type OpenSet = {
+  profileId: string;
+  name: string;
+  draft: AcceptanceDraft;
   refusal: string | null;
   gone: boolean;
 };
@@ -161,7 +204,91 @@ function LaptopProfiles({
   const sectionRef = useRef<HTMLDivElement>(null);
   const { focusOn, handToSave } = useFormFocus(sectionRef);
 
+  // The Set form, apart from the profile form's state: the one-form-at-a-time rule spans both.
+  const [standing, setStanding] = useState<OpenSet | null>(null);
+  const [setting, setSetting] = useState(false);
+  // Set at the press (or the Enter) itself, as `saveCall` is: one request per set.
+  const setCall = useRef(false);
+
+  // The result a read again (after a 404, or a write with no answer) started from: while it's still the call's result,
+  // that read hasn't answered, and Save and Set wait, so its older list never replaces a newer write (#842 review).
+  const [rereadFrom, setRereadFrom] = useState<LaptopProfilesResult | "loading" | null>(null);
+  const rereading = rereadFrom !== null && rereadFrom === call.result;
+  const readAgain = (from: LaptopProfilesResult | "loading") => {
+    setRereadFrom(from);
+    call.refresh();
+  };
+
   const profiles = listed.last?.profiles ?? null;
+  const acceptances = listed.last?.standingAcceptances ?? [];
+  const anyFormOpen = form !== null || standing !== null;
+
+  function openSet(profile: LaptopProfile) {
+    focusOn("acceptance-rule");
+    setStanding({
+      profileId: profile.id,
+      name: profile.name,
+      draft: EMPTY_ACCEPTANCE,
+      refusal: null,
+      gone: false,
+    });
+  }
+
+  function cancelSet() {
+    if (standing === null) return;
+    const inList = profiles?.some(({ id }) => id === standing.profileId);
+    focusOn(inList ? `set-acceptance:${standing.profileId}` : "add");
+    setStanding(null);
+  }
+
+  const refuseSet = (refusal: string) =>
+    setStanding((old) => (old === null ? old : { ...old, refusal }));
+
+  async function set(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (standing === null || setCall.current || rereading || !acceptanceReady(standing.draft)) {
+      return;
+    }
+    const handBack = handToSave(event);
+    // The list as the press found it: a read again after the answer starts from it.
+    const pressedOn = call.result;
+    setCall.current = true;
+    setSetting(true);
+    const result = await setStandingAcceptance(
+      getToken,
+      me.team,
+      standing.profileId,
+      acceptanceBody(standing.draft),
+    );
+    setCall.current = false;
+    setSetting(false);
+    if (result.kind !== "set") handBack();
+    switch (result.kind) {
+      case "set": {
+        const { acceptance } = result;
+        listed.setResult((old) => withSet(old, acceptance));
+        focusOn(acceptanceFocus(acceptance));
+        setStanding(null);
+        return;
+      }
+      case "gone":
+        // The form moves above the list in this commit, so its Rule takes focus there rather than drop to <body>.
+        focusOn("acceptance-rule");
+        setStanding((old) => (old === null ? old : { ...old, gone: true, refusal: GONE }));
+        readAgain(pressedOn);
+        return;
+      case "maybe-set":
+        refuseSet(MAYBE_SET);
+        readAgain(pressedOn);
+        return;
+      case "forbidden":
+        refreshMe();
+        break;
+    }
+    const words = refusalWords(result, ONLY_ADMIN_SETS);
+    if (words === null) return onSessionEnded();
+    refuseSet(words);
+  }
 
   function openForm(profile: LaptopProfile | null) {
     focusOn("form-name");
@@ -189,12 +316,13 @@ function LaptopProfiles({
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (form === null || saveCall.current) return;
+    if (form === null || saveCall.current || rereading) return;
     const name = form.draft.name.trim();
     if (name === "") return;
     // Checked on the trimmed name, so a pasted name with spaces round it is never cut short as it's typed.
     if (name.length > LAPTOP_PROFILE_NAME_MAX) return refuse(NAME_TOO_LONG);
     const handBack = handToSave(event);
+    const pressedOn = call.result;
     saveCall.current = true;
     setSaving(true);
     const result = await saveLaptopProfile(
@@ -218,11 +346,11 @@ function LaptopProfiles({
         // The form moves above the list in this commit, so its Name takes focus there rather than drop to <body>.
         focusOn("form-name");
         setOpen((old) => (old === null ? old : { ...old, gone: true, refusal: GONE }));
-        call.refresh();
+        readAgain(pressedOn);
         return;
       case "maybe-saved":
         refuse(MAYBE_SAVED);
-        call.refresh();
+        readAgain(pressedOn);
         return;
       case "forbidden":
         refreshMe();
@@ -254,6 +382,7 @@ function LaptopProfiles({
       onDraft={(draft) => setOpen((old) => (old === null ? old : { ...old, draft }))}
       refusal={open.refusal}
       busy={saving}
+      waiting={rereading}
       onSubmit={(event) => void save(event)}
       onCancel={cancel}
     />
@@ -262,6 +391,21 @@ function LaptopProfiles({
   // above the list.
   const formAbove =
     form !== null && (form.id === null || form.gone || !profiles.some(({ id }) => id === form.id));
+  const setForm = (open: OpenSet) => (
+    <StandingAcceptanceForm
+      profileName={open.name}
+      draft={open.draft}
+      onDraft={(draft) => setStanding((old) => (old === null ? old : { ...old, draft }))}
+      refusal={open.refusal}
+      busy={setting}
+      waiting={rereading}
+      onSubmit={(event) => void set(event)}
+      onCancel={cancelSet}
+    />
+  );
+  // The Set form sits in its profile's card, under its list; above the list once its profile has gone, as Edit's does.
+  const setAbove =
+    standing !== null && (standing.gone || !profiles.some(({ id }) => id === standing.profileId));
 
   return (
     <div className="laptop-profiles" ref={sectionRef}>
@@ -286,13 +430,14 @@ function LaptopProfiles({
           type="button"
           className="primary"
           data-focus="add"
-          disabled={form !== null}
+          disabled={anyFormOpen}
           onClick={() => openForm(null)}
         >
           {ADD}
         </button>
       </div>
       {formAbove && <div className="laptop-profile laptop-profile-adding">{profileForm(form)}</div>}
+      {setAbove && <div className="laptop-profile laptop-profile-adding">{setForm(standing)}</div>}
       {profiles.length > 0 && (
         <ul className="laptop-profile-list" aria-label="Laptop profiles">
           {profiles.map((profile) =>
@@ -304,8 +449,13 @@ function LaptopProfiles({
               <LaptopProfileEntry
                 key={profile.id}
                 profile={profile}
-                editDisabled={form !== null}
+                acceptances={acceptances.filter(
+                  ({ laptopProfileId }) => laptopProfileId === profile.id,
+                )}
+                openersDisabled={anyFormOpen}
                 onEdit={() => openForm(profile)}
+                onSet={() => openSet(profile)}
+                setForm={!setAbove && standing?.profileId === profile.id ? setForm(standing) : null}
               />
             ),
           )}
@@ -317,12 +467,20 @@ function LaptopProfiles({
 
 function LaptopProfileEntry({
   profile,
-  editDisabled,
+  acceptances,
+  openersDisabled,
   onEdit,
+  onSet,
+  setForm,
 }: {
   profile: LaptopProfile;
-  editDisabled: boolean;
+  acceptances: StandingAcceptance[];
+  /** Edit and Set wait while any form in the section is open. */
+  openersDisabled: boolean;
   onEdit: () => void;
+  onSet: () => void;
+  /** The Set form, when it's open on this profile. */
+  setForm: ReactNode;
 }) {
   return (
     <li className="laptop-profile">
@@ -337,7 +495,7 @@ function LaptopProfileEntry({
             className="secondary"
             aria-label={`Edit ${profile.name}`}
             data-focus={`edit:${profile.id}`}
-            disabled={editDisabled}
+            disabled={openersDisabled}
             onClick={onEdit}
           >
             Edit
@@ -363,6 +521,20 @@ function LaptopProfileEntry({
         </dd>
       </dl>
       <p className="muted">Application key set</p>
+      <StandingAcceptanceList acceptances={acceptances} />
+      <div className="standing-acceptance-actions">
+        <button
+          type="button"
+          className="secondary"
+          aria-label={`${SET_ACCEPTANCE} in ${profile.name}`}
+          data-focus={`set-acceptance:${profile.id}`}
+          disabled={openersDisabled}
+          onClick={onSet}
+        >
+          {SET_ACCEPTANCE}
+        </button>
+      </div>
+      {setForm}
     </li>
   );
 }
@@ -374,10 +546,13 @@ function LaptopProfileForm(props: {
   onDraft: (draft: Draft) => void;
   refusal: string | null;
   busy: boolean;
+  /** The list is being read again: Save waits, busy, while the fields and Cancel stay open. */
+  waiting: boolean;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
   onCancel: () => void;
 }) {
   const { draft, busy } = props;
+  const saveBusy = busy || props.waiting;
   const set = (change: Partial<Draft>) => props.onDraft({ ...draft, ...change });
   const orgsId = useId();
   const orgsHintId = useId();
@@ -485,9 +660,9 @@ function LaptopProfileForm(props: {
         <button
           type="submit"
           className="primary"
-          disabled={draft.name.trim() === "" && !busy}
-          aria-disabled={busy ? "true" : undefined}
-          aria-busy={busy ? "true" : undefined}
+          disabled={draft.name.trim() === "" && !saveBusy}
+          aria-disabled={saveBusy ? "true" : undefined}
+          aria-busy={saveBusy ? "true" : undefined}
         >
           Save
         </button>

@@ -1,15 +1,19 @@
-// The Laptop profiles calls (Guard Local spec #562, story 1; #817): an Admin lists the Team's Laptop profiles, adds one
-// and edits one. Every route is Admin-only, so a 403 means the Role changed since /api/me answered; the read tells one
-// coded `no_team` (the person no longer in the Team) apart, as the members reads do. A save's refusals
-// read as the Judge's model's do (`change-refused.ts`), except a 409: the routes' own coded 409s (a name in use, a full
-// Team) come in the server's words, and only an uncoded one is the Team not opened.
+// The Laptop profiles calls (Guard Local spec #562, stories 1 and 3; #817, #842): an Admin lists the Team's Laptop
+// profiles, adds one, edits one, and sets a Standing acceptance in one. Every route is Admin-only, so a 403 means the
+// Role changed since /api/me answered; the read tells one coded `no_team` (the person no longer in the Team) apart, as
+// the members reads do. A save's refusals read as the Judge's model's do (`change-refused.ts`), except a 409: the
+// routes' own coded 409s (a name in use, a full Team) come in the server's words, and only an uncoded one is the Team
+// not opened. A set's answers are read in turn: a 404 in `NO_SUCH_LAPTOP_PROFILE`'s words is the profile gone, then
+// `refusalOf` reads the rest, and no answer or a 2xx that isn't a Standing acceptance may have set it.
 import {
   LaptopProfile,
   LaptopProfileRefusalBody,
   LaptopProfilesBody,
   NO_SUCH_LAPTOP_PROFILE,
+  StandingAcceptance,
   type LaptopProfileAssignment,
   type LaptopProfileEditBody,
+  type StandingAcceptanceSetBody,
 } from "@warden/contracts";
 import { callWarden, parsed, sentence, serverError, type GetToken, type Refused } from "./api.ts";
 import { refusalOf, type ChangeRefused } from "./change-refused.ts";
@@ -22,8 +26,16 @@ export const LAPTOP_PROFILES_ANCHOR = "setup-laptop-profiles";
 const LAPTOP_PROFILES_PATH = "/api/team/laptop-profiles";
 
 export type LaptopProfilesResult =
-  /** The profiles, oldest first, and who has each: People shows them (#818), Setup lists only the profiles. */
-  | { kind: "profiles"; profiles: LaptopProfile[]; assignments: LaptopProfileAssignment[] }
+  /**
+   * The profiles, oldest first, who has each, and each profile's newest Standing acceptance per Rule and kind: People
+   * shows who has each (#818), Setup the profiles and their Standing acceptances (#842).
+   */
+  | {
+      kind: "profiles";
+      profiles: LaptopProfile[];
+      assignments: LaptopProfileAssignment[];
+      standingAcceptances: StandingAcceptance[];
+    }
   /** 403 without `no_team`: only an Admin reads the Laptop profiles. */
   | { kind: "not-admin" }
   /** 403 `no_team`: Clerk's membership list no longer holds the person asking. */
@@ -40,7 +52,12 @@ export async function fetchLaptopProfiles(getToken: GetToken): Promise<LaptopPro
   const body = await parsed(res, LaptopProfilesBody);
   return body === undefined
     ? { kind: "not-answering" }
-    : { kind: "profiles", profiles: body.profiles, assignments: body.assignments };
+    : {
+        kind: "profiles",
+        profiles: body.profiles,
+        assignments: body.assignments,
+        standingAcceptances: body.standingAcceptances,
+      };
 }
 
 /**
@@ -94,6 +111,41 @@ export async function saveLaptopProfile(
   if (refusal !== undefined) return refusal;
   const profile = await parsed(res, LaptopProfile);
   return profile === undefined ? { kind: "maybe-saved" } : { kind: "saved", profile };
+}
+
+export type StandingAcceptanceSetResult =
+  | { kind: "set"; acceptance: StandingAcceptance }
+  /** 404: the profile is no longer in the Team. */
+  | { kind: "gone" }
+  /** Sent, and may have been stored: no answer, or a 2xx whose body isn't a Standing acceptance. */
+  | { kind: "maybe-set" }
+  | ChangeRefused;
+
+/**
+ * `POST /api/team/laptop-profiles/:id/standing-acceptances` (story 3; #842), once /api/me says the session is in `team`
+ * and with the token that answer was asked with (`confirmTeam`), as a save is. The answer is the stored row.
+ */
+export async function setStandingAcceptance(
+  getToken: GetToken,
+  team: string | null,
+  profileId: string,
+  body: StandingAcceptanceSetBody,
+): Promise<StandingAcceptanceSetResult> {
+  const inTeam = await confirmTeam(getToken, team);
+  if (inTeam.kind !== "confirmed") return inTeam;
+  const res = await callWarden(
+    inTeam.getToken,
+    `${LAPTOP_PROFILES_PATH}/${encodeURIComponent(profileId)}/standing-acceptances`,
+    { method: "POST", body },
+  );
+  if (!(res instanceof Response)) return res.kind === "not-answering" ? { kind: "maybe-set" } : res;
+  if (res.status === 404 && (await serverError(res.clone())) === NO_SUCH_LAPTOP_PROFILE) {
+    return { kind: "gone" };
+  }
+  const refusal = await refusalOf(res, "The Standing acceptance wasn't set.");
+  if (refusal !== undefined) return refusal;
+  const acceptance = await parsed(res, StandingAcceptance);
+  return acceptance === undefined ? { kind: "maybe-set" } : { kind: "set", acceptance };
 }
 
 /**
