@@ -5,7 +5,8 @@
 // A stored SessionEnd starts the Judge run for its session (story 9, #444).
 // On the Device API (Guard Local spec #562, #913): `POST /api/v1/device/events` takes the same events from `guard-local
 // hook` on the Device token, under the pseudonym of the Device's person's link, through the same store step and the
-// same per-Team limit. The HTTP route then stands aside for that person: their events come through their Device.
+// same per-Team limit. The HTTP route then stands aside for that person, and for each laptop user their Devices'
+// logins sent that no other person holds (#917): those events come through a Device.
 // The endpoint writes one line of its own (threat H7): a Judge run that couldn't be started, with the Team and the
 // error only. Otherwise the app's request line is the only line, and no line holds a body, token, developer or
 // session id.
@@ -282,7 +283,8 @@ export function hookEventRoutes({
         unready: pseudonymKey === undefined,
         promptsAtContentOnly: false,
         developer: async () => developer,
-        // A person whose events come through their Device: the managed block, which they can't turn off, stores none.
+        // A laptop user whose events come through a Device (their person's link, or the name a Device's login sent that
+        // nobody holds): the managed block, which they can't turn off, stores none.
         standsAside: async () =>
           developer !== null &&
           device !== undefined &&

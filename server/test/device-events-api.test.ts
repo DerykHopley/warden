@@ -9,7 +9,12 @@ import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import { createFindings } from "../src/findings/index.ts";
 import { createLogger } from "../src/log.ts";
-import { type ClerkOrganizations, createMembers, linkVerified } from "../src/members.ts";
+import {
+  type ClerkOrganizations,
+  createMembers,
+  linkVerified,
+  type Members,
+} from "../src/members.ts";
 import {
   createAgentSessions,
   type AgentSessionTables,
@@ -19,7 +24,7 @@ import {
   deviceRoutes,
   NO_LAPTOP_PROFILE,
 } from "../src/modules/guard/device-routes.ts";
-import { createDevices } from "../src/modules/guard/devices.ts";
+import { createDevices, type DeviceTables } from "../src/modules/guard/devices.ts";
 import {
   HOOK_BODY_LIMIT_BYTES,
   HOOK_EVENTS_PER_MINUTE,
@@ -196,6 +201,33 @@ const alicesDevice = (
   t: string,
   userName: string | null = "alice",
 ) => issued(suite, app, clock, ALICE, t, "company", userName ?? undefined);
+
+/**
+ * Alice's two laptops in `t` (#917): a Device from a login as `alice`, then a second from a login as `ally`, which
+ * moves her link to `ally`. The first Device's token.
+ */
+async function twoLaptops(app: App, clock: { at: number }, t: string) {
+  const first = await alicesDevice(app, clock, t, "alice");
+  const second = await alicesDevice(app, clock, t, "ally");
+  expect([first.link, second.link]).toEqual(["verified", "verified"]);
+  return first.device_token;
+}
+
+/** The Team's Devices' pseudonyms, read as that Team. */
+const devicePseudonyms = (t: string) =>
+  withTeam(t, (tx) =>
+    tx.$extendTables<DeviceTables>().selectFrom("devices").select("pseudonym").execute(),
+  ).then((rows) => rows.map((row) => row.pseudonym));
+
+/** `as` types `userName` as their laptop user on Me: a typed link, made. */
+async function typedLink(members: Members, t: string, as: string, userName: string) {
+  const claimed = await members.claimPseudonym({
+    team: t,
+    userId: as,
+    pseudonym: pseudonym(PSEUDONYM_KEY, t, userName),
+  });
+  expect(claimed.kind).toBe("linked");
+}
 
 describe("POST /api/v1/device/events: stored under the Device's person's link", () => {
   it("stores a PostToolUse in the token's Team under Alice's link, and Alice's own sessions list it", async () => {
@@ -473,6 +505,26 @@ describe("the per-Team limit counts only events the store step would store from 
     expect(sessions.map((row) => [row.session_id, row.refused_events])).toEqual([[session, 1]]);
   });
 
+  it("counts a refused event once when it comes from a Device whose login's laptop user isn't the person's link (#917)", async () => {
+    const t = await team();
+    const { token: hookToken } = await hookSettings.issueToken(t, { issuedBy: ADMIN });
+    const { app, clock } = eventsApp();
+    const firstLaptop = await twoLaptops(app, clock, t);
+    await sendAll(HOOK_EVENTS_PER_MINUTE, () =>
+      sendOnDevice(app, firstLaptop, event(newSession(), "PreToolUse")),
+    );
+    const session = newSession();
+
+    const onDevice = await sendOnDevice(app, firstLaptop, event(session, "PostToolUse"));
+    const onHook = await sendOnHook(app, hookToken, event(session, "PostToolUse"), "alice");
+    clock.at += 60_000;
+    const next = await sendOnDevice(app, firstLaptop, event(session, "PostToolUse"));
+
+    expect([onDevice.status, onHook.status, next.status]).toEqual([429, 429, 204]);
+    const { sessions } = await tables(t);
+    expect(sessions.map((row) => [row.session_id, row.refused_events])).toEqual([[session, 1]]);
+  });
+
   it.each([
     ["details", 0],
     ["content", 1],
@@ -546,6 +598,126 @@ describe("POST /api/hook/events stands aside for a person whose events come thro
     const { app, clock } = eventsApp();
     await alicesDevice(app, clock, t);
     expect(await takeAway(withTeam, t, ALICE)).toBe("taken");
+    const session = newSession();
+
+    const res = await sendOnHook(app, hookToken, event(session, "PostToolUse"), "alice");
+
+    expect(res.status).toBe(204);
+    expect((await tables(t)).sessions.map((row) => [row.session_id, row.developer])).toEqual([
+      [session, pseudonymIn(t, "alice")],
+    ]);
+  });
+
+  it("answers 204 and stores nothing for each laptop user a person's Device logins sent, though her link holds only the last (#917)", async () => {
+    const t = await team();
+    const { token: hookToken } = await hookSettings.issueToken(t, { issuedBy: ADMIN });
+    const { app, clock } = eventsApp();
+    await twoLaptops(app, clock, t);
+
+    const asAlice = await sendOnHook(app, hookToken, event(newSession(), "PostToolUse"), "alice");
+    const asAlly = await sendOnHook(app, hookToken, event(newSession(), "PostToolUse"), "ally");
+
+    expect([asAlice, asAlly]).toMatchObject([
+      { status: 204, text: "" },
+      { status: 204, text: "" },
+    ]);
+    expect(await tables(t)).toEqual(nothingStored);
+  });
+
+  it("stores one event, under the person's link, for an event her first laptop sends on its Device and on the hook (#917)", async () => {
+    const t = await team();
+    const { token: hookToken } = await hookSettings.issueToken(t, { issuedBy: ADMIN });
+    const { app, clock } = eventsApp();
+    const firstLaptop = await twoLaptops(app, clock, t);
+    const session = newSession();
+    const sent = event(session, "PostToolUse", { tool_name: "Bash" });
+
+    const onDevice = await sendOnDevice(app, firstLaptop, sent);
+    const onHook = await sendOnHook(app, hookToken, sent, "alice");
+
+    expect([onDevice.status, onHook.status]).toEqual([204, 204]);
+    const { sessions, events } = await tables(t);
+    expect(sessions.map((row) => [row.session_id, row.developer])).toEqual([
+      [session, pseudonymIn(t, "ally")],
+    ]);
+    expect(events).toHaveLength(1);
+  });
+
+  it.each([
+    [
+      "a pending claim: Bob typed a link to alice, then Alice's login sent alice",
+      async (app: App, clock: { at: number }, t: string, members: Members) => {
+        await typedLink(members, t, BOB, "alice");
+        expect((await alicesDevice(app, clock, t, "alice")).link).toBe("pending");
+      },
+    ],
+    [
+      "Alice logged in as alice, then as ally elsewhere, then Bob typed a link to alice",
+      async (app: App, clock: { at: number }, t: string, members: Members) => {
+        await twoLaptops(app, clock, t);
+        await typedLink(members, t, BOB, "alice");
+      },
+    ],
+  ])(
+    "stores the event as today for a name another person holds: %s (#917)",
+    async (_what, holdIt) => {
+      const t = await team(undefined, [[BOB, "member"]]);
+      const { token: hookToken } = await hookSettings.issueToken(t, { issuedBy: ADMIN });
+      const { app, clock, members } = eventsApp();
+      await holdIt(app, clock, t, members);
+      const session = newSession();
+
+      const res = await sendOnHook(app, hookToken, event(session, "PostToolUse"), "alice");
+
+      expect(res.status).toBe(204);
+      expect((await tables(t)).sessions.map((row) => [row.session_id, row.developer])).toEqual([
+        [session, pseudonymIn(t, "alice")],
+      ]);
+    },
+  );
+
+  it("forgets the name on the person's Devices when an Admin clears her link, and stores its events again (#917)", async () => {
+    const t = await team();
+    const { token: hookToken } = await hookSettings.issueToken(t, { issuedBy: ADMIN });
+    const { app, clock, members } = eventsApp();
+    await twoLaptops(app, clock, t);
+    expect(await devicePseudonyms(t)).toEqual(
+      expect.arrayContaining([pseudonymIn(t, "alice"), pseudonymIn(t, "ally")]),
+    );
+
+    const cleared = await members.clearPseudonymLink({ team: t, userId: ALICE, actorId: ADMIN });
+    const session = newSession();
+    const res = await sendOnHook(app, hookToken, event(session, "PostToolUse"), "alice");
+
+    expect(cleared.kind).toBe("cleared");
+    expect(await devicePseudonyms(t)).toEqual([null, null]);
+    expect(res.status).toBe(204);
+    expect((await tables(t)).sessions.map((row) => [row.session_id, row.developer])).toEqual([
+      [session, pseudonymIn(t, "alice")],
+    ]);
+  });
+
+  it("stores the event for the unheld name a Device's login sent once its person lost their Laptop profile (#917)", async () => {
+    const t = await team();
+    const { token: hookToken } = await hookSettings.issueToken(t, { issuedBy: ADMIN });
+    const { app, clock } = eventsApp();
+    await twoLaptops(app, clock, t);
+    expect(await takeAway(withTeam, t, ALICE)).toBe("taken");
+    const session = newSession();
+
+    const res = await sendOnHook(app, hookToken, event(session, "PostToolUse"), "alice");
+
+    expect(res.status).toBe(204);
+    expect((await tables(t)).sessions.map((row) => [row.session_id, row.developer])).toEqual([
+      [session, pseudonymIn(t, "alice")],
+    ]);
+  });
+
+  it("stores the event as today for a person whose Device's login sent no user name: Warden never learned that laptop's user (#917)", async () => {
+    const t = await team();
+    const { token: hookToken } = await hookSettings.issueToken(t, { issuedBy: ADMIN });
+    const { app, clock } = eventsApp();
+    expect((await alicesDevice(app, clock, t, null)).link).toBe("none");
     const session = newSession();
 
     const res = await sendOnHook(app, hookToken, event(session, "PostToolUse"), "alice");

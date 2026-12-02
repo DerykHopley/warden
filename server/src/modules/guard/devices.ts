@@ -9,7 +9,8 @@
 // before the poll issues no Device (#870). A login that names the laptop's earlier Device replaces it when the new one
 // is issued, only when it is the approver's own (#875, 0040_device_replaces), and the replaced Device's Findings are
 // closed in the same transaction, since no later report can reach them (#886). A kind change stands the Device's
-// Findings again under the Standing acceptances of its new kind, in its transaction (#887).
+// Findings again under the Standing acceptances of its new kind, in its transaction (#887). Each Device keeps the
+// pseudonym of the laptop user its login sent, so the HTTP hook knows that laptop's events come through it (#917).
 import { randomInt } from "node:crypto";
 import type { DeviceKind, DeviceReportBody } from "@warden/contracts";
 import { type ColumnType, type Generated, sql, type Transaction } from "kysely";
@@ -44,6 +45,12 @@ export type DeviceTables = {
      */
     latest_report: ColumnType<DeviceReportBody | null, never, string>;
     latest_report_at: ColumnType<Date | null, never, Date>;
+    /**
+     * The pseudonym of the laptop user its login sent (#917, 0041_device_pseudonym), linked or pending, or null when it
+     * sent none or the Device predates it; never the user name. Only `coversPseudonym` reads it; an Admin's clear of
+     * the person's link sets it null, by the migration's trigger.
+     */
+    pseudonym: Generated<string | null>;
   };
   device_code_requests: {
     team_id: string;
@@ -176,10 +183,10 @@ export interface Devices {
    */
   approve(team: string, userId: string, userCode: string): Promise<Approved>;
   /**
-   * The laptop's poll. Unapproved: pending. Approved: one transaction makes the Device, stores its token's hash,
-   * claims the request's pseudonym for the approver (`linkVerified`) and deletes the request, and this is the only
-   * time the token leaves the store. A claim that throws rolls it all back: no Device, the request kept. Sooner than the interval after the last
-   * poll: slow down. Expired: deleted. A malformed code is no such code. Approved by a person who no longer holds a
+   * The laptop's poll. Unapproved: pending. Approved: one transaction claims the request's pseudonym for the approver
+   * (`linkVerified`), makes the Device, stores its token's hash and that pseudonym (#917, linked or pending), and
+   * deletes the request, and this is the only time the token leaves the store. A claim that throws rolls it all back:
+   * no Device, the request kept. Sooner than the interval after the last poll: slow down. Expired: deleted. A malformed code is no such code. Approved by a person who no longer holds a
    * Laptop profile (taken away after their approval): the request is deleted, with no Device, token or link (#870).
    * Issued for a request that names the laptop's earlier Device, the same transaction deletes that Device, with its
    * token's hash and latest report, only when it is the approver's (#875); any other id deletes nothing. A poll that
@@ -225,8 +232,11 @@ export interface Devices {
    */
   profile(device: Pick<Device, "team" | "id" | "userId">): Promise<ReportAllowance>;
   /**
-   * Whether `pseudonym` (64 hex digits) is linked, verified or typed, to a person in `team` who holds a Laptop profile
-   * and has a Device there (#913): their events come through `guard-local hook`, so the managed HTTP hook stores none.
+   * Whether `pseudonym` (64 hex digits) is a laptop user whose events come through `guard-local hook` in `team`, so the
+   * managed HTTP hook stores none (#913): it's linked, verified or typed, to a person there who holds a Laptop profile
+   * and has a Device; or nobody in the Team holds it, and a Device there whose person holds a Laptop profile was issued
+   * from a login that sent it (#917). A name another person holds stays theirs, a pending claim on it included: a
+   * login that sent it never makes the HTTP hook drop their events.
    */
   coversPseudonym(team: string, pseudonym: string): Promise<boolean>;
 }
@@ -463,6 +473,17 @@ export function createDevices({
           await byCode.execute();
           return { polled: { kind: "no_profile" } };
         }
+        // The claim on the login's pseudonym before any Device row is written: an Admin's clear deletes the link, then
+        // its trigger forgets the name on the person's Devices (0041_device_pseudonym), so taken the other way round, a
+        // clear and a poll that replaces a Device deadlock (#917).
+        const link =
+          request.pseudonym === null
+            ? "none"
+            : await linkVerified(tx, {
+                team,
+                userId: request.approved_by,
+                pseudonym: request.pseudonym,
+              });
         // The laptop's earlier Device, only when it's the approver's own: another person's stays theirs, and another
         // Team's is hidden by row-level security. Its token's hash goes with it, so the old token answers bad token.
         // After the Role row and the request, in `reportAllowance`'s order (Role row, then Device), so a report on it
@@ -485,17 +506,11 @@ export function createDevices({
             kind: request.kind,
             token_hash: hashOfSecret(deviceToken),
             created_at: new Date(at),
+            // Kept whatever the claim came to, so the HTTP hook knows this laptop's user (#917).
+            pseudonym: request.pseudonym,
           })
           .returning("id")
           .executeTakeFirstOrThrow();
-        const link =
-          request.pseudonym === null
-            ? "none"
-            : await linkVerified(tx, {
-                team,
-                userId: request.approved_by,
-                pseudonym: request.pseudonym,
-              });
         await byCode.execute();
         const polled: Polled = { kind: "issued", deviceId: id, deviceToken, link };
         if (replaced === undefined) return { polled };
@@ -560,17 +575,27 @@ export function createDevices({
 
     coversPseudonym: (team, pseudonym) =>
       withTeam(team, async (tx) => {
-        const row = await tx
+        const holder = await tx
+          .selectFrom("pseudonym_links")
+          .select("user_id")
+          .where("pseudonym", "=", pseudonym)
+          .executeTakeFirst();
+        // A Device of a person who holds a Laptop profile.
+        const profiled = tx
           .$extendTables<DeviceTables & LaptopProfileTables>()
-          .selectFrom("pseudonym_links as link")
+          .selectFrom("devices as device")
           .innerJoin(
             "laptop_profile_assignments as assignment",
             "assignment.user_id",
-            "link.user_id",
+            "device.user_id",
           )
-          .innerJoin("devices as device", "device.user_id", "link.user_id")
-          .select("link.user_id")
-          .where("link.pseudonym", "=", pseudonym)
+          .select("device.id");
+        // A held name stays its holder's: only their own Device covers it, never one whose login merely sent it.
+        const row = await (
+          holder === undefined
+            ? profiled.where("device.pseudonym", "=", pseudonym)
+            : profiled.where("device.user_id", "=", holder.user_id)
+        )
           .limit(1)
           .executeTakeFirst();
         return row !== undefined;
