@@ -90,7 +90,10 @@ describe("sendInvitation", () => {
     [
       "a 409 coded team_not_opened as the Team not opened",
       409,
-      { error: "Your Team's Admin must open Warden first", code: "team_not_opened" },
+      {
+        error: "This Team wasn't created on Warden: create your own Team, or ask for an Invitation",
+        code: "team_not_opened",
+      },
       "team-not-opened",
     ],
     [
@@ -113,7 +116,11 @@ describe("sendInvitation", () => {
   it("tells the 409s apart by code, not words: the Team-not-opened words coded already_invited read as already invited", async () => {
     serve({
       invite: () =>
-        json(409, { error: "Your Team's Admin must open Warden first", code: "already_invited" }),
+        json(409, {
+          error:
+            "This Team wasn't created on Warden: create your own Team, or ask for an Invitation",
+          code: "already_invited",
+        }),
     });
     expect(await sendInvitation(getToken, BODY)).toEqual({ kind: "already-invited" });
 
@@ -154,7 +161,10 @@ describe("changeMemberRole's 409s, told apart by code", () => {
   it.each<[string, object, string]>([
     [
       "team_not_opened as the Team not opened",
-      { error: "Your Team's Admin must open Warden first", code: "team_not_opened" },
+      {
+        error: "This Team wasn't created on Warden: create your own Team, or ask for an Invitation",
+        code: "team_not_opened",
+      },
       "team-not-opened",
     ],
     [
@@ -165,7 +175,10 @@ describe("changeMemberRole's 409s, told apart by code", () => {
     ["no code as the last Admin", { error: "A Team needs at least one Admin" }, "last-admin"],
     [
       "the Team-not-opened words coded last_admin as the last Admin",
-      { error: "Your Team's Admin must open Warden first", code: "last_admin" },
+      {
+        error: "This Team wasn't created on Warden: create your own Team, or ask for an Invitation",
+        code: "last_admin",
+      },
       "last-admin",
     ],
   ])("reads a 409 coded %s", async (_, body, kind) => {
@@ -222,12 +235,20 @@ describe("fetchInvitations", () => {
     [
       "a 409 coded team_not_opened as the Team not opened",
       () =>
-        json(409, { error: "Your Team's Admin must open Warden first", code: "team_not_opened" }),
+        json(409, {
+          error:
+            "This Team wasn't created on Warden: create your own Team, or ask for an Invitation",
+          code: "team_not_opened",
+        }),
       { kind: "team-not-opened" },
     ],
     [
       "a 409 without that code as not answering",
-      () => json(409, { error: "Your Team's Admin must open Warden first" }),
+      () =>
+        json(409, {
+          error:
+            "This Team wasn't created on Warden: create your own Team, or ask for an Invitation",
+        }),
       { kind: "not-answering" },
     ],
     [
@@ -300,12 +321,21 @@ describe("revokeInvitation", () => {
     [
       "a 409 coded team_not_opened as the Team not opened",
       () =>
-        json(409, { error: "Your Team's Admin must open Warden first", code: "team_not_opened" }),
+        json(409, {
+          error:
+            "This Team wasn't created on Warden: create your own Team, or ask for an Invitation",
+          code: "team_not_opened",
+        }),
       { kind: "team-not-opened" },
     ],
     [
       "a 409 without that code as not answering",
-      () => json(409, { error: "Your Team's Admin must open Warden first", code: "last_admin" }),
+      () =>
+        json(409, {
+          error:
+            "This Team wasn't created on Warden: create your own Team, or ask for an Invitation",
+          code: "last_admin",
+        }),
       { kind: "not-answering" },
     ],
     [

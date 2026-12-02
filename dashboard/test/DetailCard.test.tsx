@@ -856,9 +856,13 @@ describe("a Member's Proposal", () => {
     },
   );
 
-  it("a 409 whose body says why shows the server's words: a Team its Admin hasn't opened", async () => {
+  it("a 409 whose body says why shows the server's words: a Team not created on Warden", async () => {
     serve({
-      findingAction: () => json(409, { error: "Your Team's Admin must open Warden first" }),
+      findingAction: () =>
+        json(409, {
+          error:
+            "This Team wasn't created on Warden: create your own Team, or ask for an Invitation",
+        }),
     });
     const { card } = show(OPEN, listed([]), { role: "member" });
     const form = await openForm(card, "Propose False positive");
@@ -866,7 +870,7 @@ describe("a Member's Proposal", () => {
     await userEvent.click(form.getByRole("button", { name: "Propose" }));
 
     expect(await form.findByRole("alert")).toHaveTextContent(
-      /^Your Team's Admin must open Warden first\.$/,
+      /^This Team wasn't created on Warden: create your own Team, or ask for an Invitation\.$/,
     );
     expect(reasonField(form)).toHaveValue("A test fixture");
   });
@@ -1618,7 +1622,7 @@ describe("the card's writes confirm the Finding's Team first (#603)", () => {
     [
       "409",
       () => json(409, { error: "Team not opened" }),
-      "Your Team's Admin must open Warden first. Try again once they have.",
+      "This Team wasn't created on Warden. Create your own Team, or ask for an Invitation.",
     ],
     [
       "429",
