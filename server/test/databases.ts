@@ -133,11 +133,24 @@ async function migrateTestDatabase(name: string, folder: string, connection: pg.
 async function migrationsUpTo(last: string) {
   const shipped = await readdir(MIGRATIONS_FOLDER);
   if (!shipped.includes(`${last}.sql`)) throw new Error(`no shipped migration ${last}.sql`);
+  const names = shipped
+    .filter((file) => file.endsWith(".sql"))
+    .map((file) => file.slice(0, -".sql".length))
+    .filter((name) => name <= last);
+  return migrationsNamed(names);
+}
+
+/** A folder holding copies of exactly the shipped migrations `names` (each without `.sql`), and a way to remove it:
+ * a set some database has run, such as a release's, where a name cut-off would also take in a file added since that
+ * sorts below it. Throws when one isn't shipped. */
+export async function migrationsNamed(names: readonly string[]) {
+  const shipped = await readdir(MIGRATIONS_FOLDER);
+  const missing = names.filter((name) => !shipped.includes(`${name}.sql`));
+  if (missing.length > 0) throw new Error(`no shipped migration ${missing.join(", ")}`);
   const folder = await mkdtemp(join(tmpdir(), "warden-migrations-"));
-  const files = shipped.filter(
-    (file) => file.endsWith(".sql") && file.slice(0, -".sql".length) <= last,
-  );
-  for (const file of files) await copyFile(join(MIGRATIONS_FOLDER, file), join(folder, file));
+  for (const name of names) {
+    await copyFile(join(MIGRATIONS_FOLDER, `${name}.sql`), join(folder, `${name}.sql`));
+  }
   return { folder, remove: () => rm(folder, { recursive: true }) };
 }
 
