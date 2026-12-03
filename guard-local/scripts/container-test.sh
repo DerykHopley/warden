@@ -22,13 +22,26 @@ done
 # copy_out <dir> <file>...: copies files cargo built, named as cargo names them, into <dir>.
 if [[ -n "${CI:-}" ]]; then
   cargo=(cargo)
-  target_dir=$crate/target
   copy_out() { cp -- "${@:2}" "$1/"; }
 else
   cargo=("$crate/scripts/cargo.sh")
-  target_dir=/cargo-target/target # where cargo.sh keeps cargo's target dir, in its shared volume
   copy_out() { "$crate/scripts/cargo.sh" copy-out "$@"; }
 fi
+
+# executable <kind> <name>: from cargo's JSON messages on stdin, the one executable it built for that target, as cargo
+# names it (so this script never needs to know where cargo.sh keeps its target dir). Anything but one is a failure.
+executable() {
+  local paths count
+  paths=$(jq -r --arg kind "$1" --arg name "$2" \
+    'select(.reason == "compiler-artifact" and .target.name == $name and any(.target.kind[]; . == $kind)
+      and .executable != null) | .executable')
+  count=$(grep -c . <<<"$paths" || true)
+  if ((count != 1)); then
+    echo "container-test.sh: cargo built $count $1 executables named $2, not one${paths:+:$'\n'$paths}" >&2
+    exit 1
+  fi
+  printf '%s\n' "$paths"
+}
 
 stage=$(mktemp -d)
 chmod 755 "$stage" # mktemp's 0700 would keep the test user in the container out
@@ -45,12 +58,12 @@ cleanup() {
 trap cleanup EXIT
 
 echo "--- building the musl binary and the container-only tests"
-"${cargo[@]}" build --locked --target "$target"
-tests=$("${cargo[@]}" test --locked --no-run --target "$target" --test container --message-format=json \
-  | jq -r 'select(.reason == "compiler-artifact" and .target.name == "container" and .executable != null) | .executable')
-[[ -n "$tests" ]] || { echo "container-test.sh: cargo built no container test executable" >&2; exit 1; }
+binary=$("${cargo[@]}" build --locked --target "$target" --message-format=json-render-diagnostics \
+  | executable bin guard-local)
+tests=$("${cargo[@]}" test --locked --no-run --target "$target" --test container \
+  --message-format=json-render-diagnostics | executable test container)
 
-copy_out "$stage" "$target_dir/$target/debug/guard-local" "$tests"
+copy_out "$stage" "$binary" "$tests"
 mv "$stage/${tests##*/}" "$stage/container-tests"
 cp "$crate/tests/container/in-container.sh" "$stage/in-container.sh"
 # The install script's tests: its template as the repo holds it, and the binary as a release ships it, an archive

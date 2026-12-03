@@ -104,4 +104,25 @@ assert_equal "copy-out outside the target dir: exit 2" 2 "$code"
 assert_equal "copy-out outside the target dir: no podman call" "" "$podman"
 assert_line "copy-out outside the target dir: says why" "/cargo-target/target/" "$out"
 
+# copy-out of a path that climbs out of the target dir with ..: refused like any path outside it.
+run_cargo $((100 * gib)) copy-out "$out_dir" /cargo-target/target/../../etc/passwd
+assert_equal "copy-out with ..: exit 2" 2 "$code"
+assert_equal "copy-out with ..: no podman call" "" "$podman"
+assert_line "copy-out with ..: says why" ".." "$out"
+
+# copy-out into a folder that doesn't exist: refused before podman, printing the fix.
+run_cargo $((100 * gib)) copy-out "$scratch/missing" /cargo-target/target/x86_64-unknown-linux-musl/debug/guard-local
+assert_equal "copy-out to a missing folder: exit 2" 2 "$code"
+assert_equal "copy-out to a missing folder: no podman call" "" "$podman"
+assert_line "copy-out to a missing folder: prints the fix" "mkdir -p $scratch/missing" "$out"
+
+# copy-out with no files, or no folder either: the usage, once, with exit 2.
+run_cargo $((100 * gib)) copy-out "$out_dir"
+assert_equal "copy-out with no files: exit 2" 2 "$code"
+assert_equal "copy-out with no files: no podman call" "" "$podman"
+assert_equal "copy-out with no files: the usage, once" 1 "$(grep -c '^usage: cargo.sh copy-out' <<<"$out")"
+run_cargo $((100 * gib)) copy-out
+assert_equal "copy-out with no folder: exit 2" 2 "$code"
+assert_equal "copy-out with no folder: the usage, once" 1 "$(grep -c '^usage: cargo.sh copy-out' <<<"$out")"
+
 echo "guard-local-cargo: all passed"

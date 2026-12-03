@@ -20,7 +20,8 @@ set -euo pipefail
 
 image=localhost/guard-local-cargo:1.100.1
 target_volume=guard-local-cargo-target
-target_dir=/cargo-target/target
+target_mount=/cargo-target # where the shared target volume is mounted
+target_dir=$target_mount/target
 needed_gib=20
 scripts=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 crate=$(cd "$scripts/.." && pwd)
@@ -59,30 +60,40 @@ check_free_space() {
   fi
 }
 
+usage() {
+  echo "usage: cargo.sh copy-out <dir> <file under $target_dir/>..." >&2
+  exit 2
+}
+
+build_image() {
+  podman build --quiet --tag "$image" --file "$scripts/cargo.Containerfile" "$scripts" >/dev/null
+}
+
+# copy_out <dir> <file>...: checks the folder and each file before calling podman, then copies the files there.
+copy_out() {
+  (($# >= 2)) || usage
+  local out=$1 file
+  [[ -d $out ]] || { echo "cargo.sh copy-out: $out isn't a folder; make it first: mkdir -p $out" >&2; exit 2; }
+  out=$(cd "$out" && pwd) # podman mounts an absolute path only
+  for file in "${@:2}"; do
+    [[ $file == "$target_dir"/* ]] || { echo "cargo.sh copy-out: $file isn't under $target_dir/" >&2; exit 2; }
+    [[ /$file/ != */../* ]] || { echo "cargo.sh copy-out: $file has a .. in it; name it under $target_dir/ without one" >&2; exit 2; }
+  done
+  build_image
+  exec podman run --rm \
+    --security-opt label=disable \
+    --volume "$target_volume:$target_mount" \
+    --volume "$out:/out" \
+    "$image" cp -- "${@:2}" /out/
+}
+
 case ${1:-} in
-  clean) ;;
-  copy-out)
-    out=${2:?usage: cargo.sh copy-out <dir> <file under $target_dir/>...}
-    out=$(cd "$out" && pwd) # podman mounts an absolute path only
-    files=("${@:3}")
-    ((${#files[@]})) || { echo "usage: cargo.sh copy-out <dir> <file under $target_dir/>..." >&2; exit 2; }
-    for file in "${files[@]}"; do
-      [[ $file == "$target_dir"/* ]] || { echo "cargo.sh copy-out: $file isn't under $target_dir/" >&2; exit 2; }
-    done
-    ;;
+  copy-out) copy_out "${@:2}" ;;
+  clean) ;; # frees space, so it runs at any free space
   *) check_free_space ;;
 esac
 
-podman build --quiet --tag "$image" --file "$scripts/cargo.Containerfile" "$scripts" >/dev/null
-
-if [[ ${1:-} == copy-out ]]; then
-  exec podman run --rm \
-    --security-opt label=disable \
-    --volume "$target_volume:${target_dir%/*}" \
-    --volume "$out:/out" \
-    "$image" cp -- "${files[@]}" /out/
-fi
-
+build_image
 # label=disable: no SELinux relabel of the crate on every run.
 exec podman run --rm --interactive \
   --security-opt label=disable \
@@ -90,7 +101,7 @@ exec podman run --rm --interactive \
   --volume "$crate/../contracts:/contracts:ro" \
   --volume guard-local-cargo-registry:/usr/local/cargo/registry \
   --volume guard-local-rustup:/usr/local/rustup \
-  --volume "$target_volume:${target_dir%/*}" \
+  --volume "$target_volume:$target_mount" \
   --env CARGO_TARGET_DIR="$target_dir" \
   --workdir /work \
   --env CARGO_TERM_COLOR="${CARGO_TERM_COLOR:-auto}" \
