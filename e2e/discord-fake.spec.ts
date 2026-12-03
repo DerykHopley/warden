@@ -5,24 +5,17 @@
 // GitHub fake directly: no page, no sign-in, and nothing the e2e server's own fake holds is changed. Each of the fakes'
 // two casts is staged alike, and the Team creation API spec's is its own (#949).
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { discordServers, DiscordUnavailable } from "../server/src/discord.ts";
 import { createFakeClerk } from "./fake-clerk.ts";
 import {
-  API_DISCORD_PEOPLE,
+  CASTS,
   createFakeDiscord,
-  DISCORD_PEOPLE,
   DISCORD_SERVER,
   fakeFetch,
   type Logged,
 } from "./fake-discord.ts";
 import { expect, SIGNS_IN_ITSELF, test } from "./session.ts";
-
-/** The fakes' two casts: the browser spec's, and the Team creation API spec's own. */
-const CASTS = [
-  { whose: "the browser spec's", cast: DISCORD_PEOPLE },
-  { whose: "the Team creation API spec's", cast: API_DISCORD_PEOPLE },
-] as const;
 
 /** The adapter over a fake of its own, logging to and going down by files under the test's output folder. */
 function adapterOverFake(log: string, down: string) {
@@ -115,31 +108,29 @@ for (const { whose, cast } of CASTS) {
 }
 
 test(
-  "the two casts share no person, and no spec but the Team creation API spec signs in as its cast (#949)",
+  "the casts share no person, and no spec signs in as a cast but its own (#949)",
   SIGNS_IN_ITSELF,
   async () => {
-    // A user id or token in both casts would let a browser test's Clerk token read land in the API spec's count.
+    // A user id or token in two casts would let a browser test's Clerk token read land in the API spec's count.
     const staged = CASTS.flatMap(({ cast }) => Object.values(cast));
     const userIds = staged.map((person) => person.userId);
     expect(new Set(userIds).size).toBe(userIds.length);
     const tokens = staged.flatMap((person) => (person.token === null ? [] : [person.token]));
     expect(new Set(tokens).size).toBe(tokens.length);
 
-    const apiIds = Object.values(API_DISCORD_PEOPLE).map((person) => person.userId);
-    const browserIds = Object.values(DISCORD_PEOPLE).map((person) => person.userId);
     const specs = readdirSync(import.meta.dirname).filter((file) => file.endsWith(".spec.ts"));
-    expect(specs).toContain("team-creation-api.spec.ts");
+    for (const { spec } of CASTS) expect(specs).toContain(spec);
     for (const spec of specs) {
+      // This file reads the casts to test the fakes over their own handlers, and signs in as no one.
+      if (spec === basename(import.meta.filename)) continue;
       const text = readFileSync(join(import.meta.dirname, spec), "utf8");
-      // Each a yes or no, so a failure names the spec and what it names, not the whole file.
-      if (spec === "team-creation-api.spec.ts") {
-        // `\b` doesn't split `API_DISCORD_PEOPLE`, so this finds the browser cast alone.
-        expect(/\bDISCORD_PEOPLE\b/.test(text), `${spec} names DISCORD_PEOPLE`).toBe(false);
-        for (const id of browserIds) expect(text.includes(id), `${spec} names ${id}`).toBe(false);
-      } else if (spec !== "discord-fake.spec.ts") {
-        // This file reads the casts to test the fakes over their own handlers, and signs in as no one.
-        expect(text.includes("API_DISCORD_PEOPLE"), `${spec} names API_DISCORD_PEOPLE`).toBe(false);
-        for (const id of apiIds) expect(text.includes(id), `${spec} names ${id}`).toBe(false);
+      for (const { spec: owner, name, cast } of CASTS) {
+        if (spec === owner) continue;
+        // Each a yes or no, so a failure names the spec and what it names, not the whole file. `\b` doesn't split
+        // `API_DISCORD_PEOPLE`, so `DISCORD_PEOPLE` finds the browser cast alone.
+        expect(new RegExp(`\\b${name}\\b`).test(text), `${spec} names ${name}`).toBe(false);
+        for (const { userId } of Object.values(cast))
+          expect(text.includes(userId), `${spec} names ${userId}`).toBe(false);
       }
     }
   },

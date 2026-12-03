@@ -101,10 +101,28 @@ export const API_DISCORD_PEOPLE = {
   },
 } as const satisfies Cast;
 
-const CASTS: Cast[] = [DISCORD_PEOPLE, API_DISCORD_PEOPLE];
+/**
+ * The fakes' casts, each with the one spec that signs in as it (`spec`, its file name in e2e/), the name it's exported
+ * by (`name`), and whose it is for a test's title (`whose`). A new cast is one more entry here: the fakes stage it, and
+ * e2e/discord-fake.spec.ts tests it and keeps every other spec from naming it.
+ */
+export const CASTS: readonly { whose: string; spec: string; name: string; cast: Cast }[] = [
+  {
+    whose: "the browser spec's",
+    spec: "name-your-team.spec.ts",
+    name: "DISCORD_PEOPLE",
+    cast: DISCORD_PEOPLE,
+  },
+  {
+    whose: "the Team creation API spec's",
+    spec: "team-creation-api.spec.ts",
+    name: "API_DISCORD_PEOPLE",
+    cast: API_DISCORD_PEOPLE,
+  },
+];
 
-/** Every person the fakes know, in both casts: whom a token or user id is looked up among. */
-export const STAGED_PEOPLE: Staged[] = CASTS.flatMap((cast) => Object.values(cast));
+/** Every person the fakes know, in every cast: whom a token or user id is looked up among. */
+export const STAGED_PEOPLE: Staged[] = CASTS.flatMap(({ cast }) => Object.values(cast));
 
 const DISCORD_HOST = "discord.com";
 const GUILDS_PATH = "/api/v10/users/@me/guilds";
@@ -123,11 +141,11 @@ const BELOW = 1170000000000000000n;
 const ABOVE = 1190000000000000000n;
 
 /**
- * Each token's servers, in id order, alike in both casts. The person in the server has 250, and DISCORD_SERVER is the
+ * Each token's servers, in id order, alike in every cast. The person in the server has 250, and DISCORD_SERVER is the
  * 231st, so it's on her second page; the one outside it has 3 others, one short page.
  */
 const SERVERS = new Map<string, { id: string; name: string }[]>(
-  CASTS.flatMap(({ inServer, outside, discordDown }) => [
+  CASTS.flatMap(({ cast: { inServer, outside, discordDown } }) => [
     [inServer.token, [...others(BELOW, 230), DISCORD_SERVER, ...others(ABOVE, 19)]],
     [outside.token, others(ABOVE, 3)],
     [discordDown.token, [DISCORD_SERVER]],
@@ -135,7 +153,7 @@ const SERVERS = new Map<string, { id: string; name: string }[]>(
 );
 
 /** The tokens Discord answers 403: each cast's person signed in without the `guilds` scope. */
-const NO_GUILDS_SCOPE = new Set(CASTS.map(({ noGuildsScope }) => noGuildsScope.token));
+const NO_GUILDS_SCOPE = new Set(CASTS.map(({ cast }) => cast.noGuildsScope.token));
 
 const json = (status: number, body: unknown) => Response.json(body, { status });
 
