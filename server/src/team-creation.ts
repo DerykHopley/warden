@@ -80,11 +80,7 @@ class TimedOut extends Error {
  * A person's Discord check while it runs: its answer, and `stop`, which stops its call to Discord (#908). `waiting`
  * counts the presses waiting on it; `stop` fires as the last of them gives up.
  */
-export type RunningCheck = {
-  answer: Promise<DiscordCheck>;
-  stop: AbortController;
-  waiting: number;
-};
+type RunningCheck = { answer: Promise<DiscordCheck>; stop: AbortController; waiting: number };
 
 const DISCORD_UNREACHABLE_CHECK = { kind: "discord_unreachable" } as const satisfies DiscordCheck;
 
@@ -94,12 +90,13 @@ const DISCORD_UNREACHABLE_CHECK = { kind: "discord_unreachable" } as const satis
  * press waiting on it gave up isn't joined, as its call to Discord is stopped or never sent (#908). The fresh one
  * starts only once the stopped one settles, so the person still has one check in flight at a time (its Clerk token
  * read can't be stopped). It takes the stopped one's answer when one came anyway, and starts fresh after
- * `discord_unreachable` or a throw (#946); it sends nothing when it's stopped too before then.
+ * `discord_unreachable` or a throw (#946); it sends nothing when it's stopped too before then. A throw is a bug in the
+ * checker, which answers `discord_unreachable` for Discord or Clerk failing, so it's logged before the fresh one starts.
  *
  * Only the newest check is kept: each fresh one follows the one before, so it settles last, and forgetting it frees
  * the person only once all of theirs have settled. Nothing of a settled check's answer is kept.
  */
-export function createSharedCheck() {
+export function createSharedCheck(logger: Logger) {
   const runningChecks = new Map<string, RunningCheck>();
   return function sharedCheck(
     checker: DiscordChecker,
@@ -121,7 +118,13 @@ export function createSharedCheck() {
               (answered as Partial<DiscordCheck> | undefined)?.kind === "discord_unreachable"
                 ? fresh()
                 : answered,
-            fresh,
+            (error: unknown) => {
+              logger.error("a stopped Discord check threw; starting a fresh one", {
+                userId,
+                error,
+              });
+              return fresh();
+            },
           );
     const check: RunningCheck = { answer, stop, waiting: 0 };
     runningChecks.set(userId, check);
@@ -245,7 +248,7 @@ export function createTeamCreation({
   // undici's default `headersTimeout` and `bodyTimeout` (300 s) under Node's fetch, so a Clerk that never answers is
   // given up on after about 5 minutes. `bodyTimeout` counts the gap between body chunks, so a Clerk that drips its body
   // could hold a call longer.
-  const sharedCheck = createSharedCheck();
+  const sharedCheck = createSharedCheck(logger);
   const lateCreates = createInFlight<{ id: string }>();
 
   async function passes(userId: string): Promise<LimitAnswer> {
