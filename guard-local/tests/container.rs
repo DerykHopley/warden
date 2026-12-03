@@ -25,7 +25,9 @@ use guard_local::report::ORG_VAR;
 use guard_local::reporter::{
     DEVICE_PATH, HEARTBEAT_PATH, NOT_LINKED, PROFILE_PATH, REPORTS_PATH, TEST_INTERVALS_VAR,
 };
-use guard_local::safeagents::{Layout, SAFEAGENTS_PORT, TEST_UPSTREAM_VAR, manifest_hash};
+use guard_local::safeagents::{
+    Layout, NO_UV_LINE, SAFEAGENTS_PORT, TEST_UPSTREAM_VAR, UV_HINT, manifest_hash,
+};
 use guard_local::service::NOT_SET_UP_EXIT;
 use guard_local::token_store::KEYRING_SERVICE;
 
@@ -2079,6 +2081,48 @@ fn installed_safeagents_runs_after_a_reinstall_that_finds_no_uv() {
     let said = this_run("https://warden.test");
     assert!(!said.contains("SafeAgents won't run"), "{said}");
     assert!(!said.contains("installing SafeAgents"), "{said}");
+    reset();
+}
+
+#[test]
+#[ignore = "container-only: guard-local/scripts/container-test.sh"]
+fn a_reinstall_that_finds_no_uv_drops_a_relative_one_from_a_hand_edited_config() {
+    // #929: the service runs from another folder, so a relative uv is one it can't run, even when the install's
+    // working folder holds it.
+    reset();
+    install("https://warden.test");
+    let mut config = guard_local::config::load(&paths()).unwrap().unwrap();
+    config.uv = Some(PathBuf::from("uv"));
+    guard_local::config::save(&paths(), &config).unwrap();
+    let here = tempfile::Builder::new().tempdir_in("/var/tmp").unwrap();
+    let uv = here.path().join("uv");
+    std::fs::write(&uv, "#!/bin/sh\n").unwrap();
+    std::fs::set_permissions(&uv, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let out = Command::new(binary())
+        .args(["service", "install", "--warden-url", "https://warden.test"])
+        .env(ROOT_VAR, ROOT)
+        .env_remove(BASE_URL_VAR)
+        .current_dir(here.path())
+        .output()
+        .expect("guard-local runs");
+    assert!(
+        out.status.success(),
+        "{}{}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+    let config = guard_local::config::load(&paths()).unwrap().unwrap();
+    assert_eq!(config.uv, None, "the re-install kept the relative uv");
+    assert!(
+        text(&out.stdout).contains(NO_UV_LINE),
+        "{}",
+        text(&out.stdout)
+    );
+    assert_eq!(
+        safeagents_line(),
+        format!("safeagents: uv not found: {UV_HINT}")
+    );
     reset();
 }
 
