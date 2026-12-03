@@ -3,7 +3,7 @@
 -- SafeAgents' and the plugin's hashes), and when Warden received it, by the server's clock. Both null until the first
 -- accepted report; the next one replaces them, never one received earlier. A Lead or an Admin reads them on People.
 -- Only the Guard module's Devices store (server/src/modules/guard/devices.ts) writes them, through `withTeam`; the
--- table's row-level security (0027_devices) covers them.
+-- table's row-level security (0027_guard_devices) covers them.
 
 alter table devices add column latest_report jsonb;
 alter table devices add column latest_report_at timestamptz;

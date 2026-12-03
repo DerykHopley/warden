@@ -1,4 +1,4 @@
-// Devices and device-code login (Guard Local spec #562, stories 6 and 18; 0027_devices): a laptop starts a login for
+// Devices and device-code login (Guard Local spec #562, stories 6 and 18; 0027_guard_devices): a laptop starts a login for
 // its Team, a person in the Team approves its user code, and the laptop's poll then gets its own Device token. Postgres
 // holds only the SHA-256 of each code and token. The device code and the Device token take the hook token's form (the
 // Team id, a dot, 32 random bytes in base64url), so each finds its Team before any read: every call runs inside
