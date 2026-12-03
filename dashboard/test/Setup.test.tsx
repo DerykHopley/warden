@@ -354,25 +354,92 @@ describe("SetupPage: the linked read-only installation (#413)", () => {
         installations: ids.map((id) => ({ installation_id: id, linked_at: LINKED_AT })),
       });
 
-  it.each<Role>(["admin", "lead", "member"])(
-    "shows the %s which installation is linked, and when, as the write grant's line does",
-    async (role) => {
+  /** Each "GitHub is linked" line in the GitHub section: its words run across the bold part, so it's found as a whole. */
+  const linkedLines = () =>
+    github().queryAllByText(
+      (_, element) =>
+        element?.tagName === "P" && /^GitHub is linked: /.test(element.textContent ?? ""),
+    );
+  const NEXT_STEP =
+    "Warden scans the linked repos (see Repos below). What it finds shows on Findings.";
+  /** The GitHub section's lines, in order, once nothing in it is still waiting. */
+  const sectionLines = () =>
+    [...screen.getByRole("region", { name: "GitHub" }).querySelectorAll(":scope > p")].map(
+      (line) => line.textContent,
+    );
+
+  it.each<[Role, string]>([
+    ["admin", "Install the GitHub app on another account"],
+    ["lead", "An Admin connects GitHub."],
+    ["member", "An Admin connects GitHub."],
+  ])(
+    "leads the %s's GitHub section with which installation is linked, and since when, then its next step, then %j (#969)",
+    async (role, then) => {
       renderSetup(role, { installations: linkedOf(42) });
 
-      expect(
-        await github().findByText(`GitHub linked: installation 42, ${dayAndTimeWords(LINKED_AT)}`),
-      ).toBeInTheDocument();
+      await vi.waitFor(() => expect(linkedLines()).toHaveLength(1));
+      if (role === "admin") {
+        await github().findByRole("link", { name: then });
+        // The linked lines moving above it don't make the install link ask for the App again.
+        expect(callsTo("/api/github/app")).toHaveLength(1);
+      }
+      expect(sectionLines()).toEqual([
+        `GitHub is linked: installation 42, since ${dayAndTimeWords(LINKED_AT)}.`,
+        NEXT_STEP,
+        then,
+      ]);
+      expect(within(linkedLines()[0]!).getByText("GitHub is linked").tagName).toBe("STRONG");
     },
   );
 
-  it("shows one line per linked installation", async () => {
+  it("shows one line per linked installation, both above the next step", async () => {
     renderSetup("member", { installations: linkedOf(42, 77) });
 
-    expect(await github().findAllByText(/^GitHub linked: installation /)).toHaveLength(2);
+    await vi.waitFor(() => expect(linkedLines()).toHaveLength(2));
+    expect(sectionLines().slice(0, 3)).toEqual([
+      `GitHub is linked: installation 42, since ${dayAndTimeWords(LINKED_AT)}.`,
+      `GitHub is linked: installation 77, since ${dayAndTimeWords(LINKED_AT)}.`,
+      NEXT_STEP,
+    ]);
   });
 
   it.each<Role>(["admin", "member"])(
-    "shows the %s no GitHub linked line for a Team with no installation",
+    "shows the %s the next step once under the linked installation, its Findings a link to /findings (#969)",
+    async (role) => {
+      renderSetup(role, { installations: linkedOf(42) });
+
+      const findings = await github().findByRole("link", { name: "Findings" });
+      expect(findings).toHaveAttribute("href", "/findings");
+      expect(findings.closest("p")).toHaveTextContent(NEXT_STEP);
+      expect(github().getAllByRole("link", { name: "Findings" })).toHaveLength(1);
+    },
+  );
+
+  it.each<[string, string, Routes, string]>([
+    [
+      "a linked installation",
+      "Install the GitHub app on another account",
+      { installations: linkedOf(42) },
+      "Install the GitHub app",
+    ],
+    [
+      "no linked installation",
+      "Install the GitHub app",
+      {},
+      "Install the GitHub app on another account",
+    ],
+  ])("with %s, names an Admin's install link %j (#969)", async (_, name, routes, notName) => {
+    renderSetup("admin", routes);
+    await vi.waitFor(() =>
+      expect(github().queryByText("Loading the Team's GitHub link…")).toBeNull(),
+    );
+
+    expect(await github().findByRole("link", { name })).toHaveAttribute("href", INSTALL_URL);
+    expect(github().queryByRole("link", { name: notName })).toBeNull();
+  });
+
+  it.each<Role>(["admin", "member"])(
+    "shows the %s no GitHub is linked line and no next step for a Team with no installation",
     async (role) => {
       renderSetup(role);
       expect(github().getByText("Loading the Team's GitHub link…")).toBeInTheDocument();
@@ -380,9 +447,22 @@ describe("SetupPage: the linked read-only installation (#413)", () => {
       await vi.waitFor(() =>
         expect(github().queryByText("Loading the Team's GitHub link…")).toBeNull(),
       );
-      expect(screen.queryByText(/GitHub linked/)).toBeNull();
+      expect(screen.queryByText(/GitHub is linked/)).toBeNull();
+      expect(github().queryByText(/What it finds shows on/)).toBeNull();
+      expect(github().queryByRole("link", { name: "Findings" })).toBeNull();
     },
   );
+
+  it("shows the installations' waiting line under an Admin's install link and how-to, where it showed before (#969)", async () => {
+    const installations = deferred<Response>();
+    renderSetup("admin", { installations: () => installations.promise });
+
+    const link = await github().findByRole("link", { name: "Install the GitHub app" });
+    const waiting = github().getByText("Loading the Team's GitHub link…");
+    const howTo = github().getByText("How to set up the read-only app").closest("details")!;
+    expect(link.compareDocumentPosition(waiting)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(howTo.compareDocumentPosition(waiting)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
 
   it("shows the not-answering line with Retry when the installations can't be read, and the line after Retry", async () => {
     let answer = (): Response => {
@@ -394,7 +474,8 @@ describe("SetupPage: the linked read-only installation (#413)", () => {
     answer = linkedOf(42);
     await userEvent.click(github().getByRole("button", { name: "Retry" }));
 
-    expect(await github().findByText(/^GitHub linked: installation 42, /)).toBeInTheDocument();
+    await vi.waitFor(() => expect(linkedLines()).toHaveLength(1));
+    expect(linkedLines()[0]).toHaveTextContent(/^GitHub is linked: installation 42, since /);
   });
 });
 
