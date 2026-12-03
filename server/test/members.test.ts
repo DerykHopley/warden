@@ -50,6 +50,9 @@ afterAll(async () => {
 
 const newTeam = () => `org_${randomUUID()}`;
 
+/** GET /api/me's answer, past the user id, to someone in no Team. */
+const NO_TEAM_ME = { team: null, role: null, level: null, firstVisit: false, firstDayShown: false };
+
 async function me(userId: string, team?: string, clerkRole: "admin" | "member" = "member") {
   const claims = team === undefined ? {} : activeOrganization(team, clerkRole);
   const token = await sessionToken(key, userId, 60, claims);
@@ -141,10 +144,17 @@ describe("writeCreatedTeam", () => {
     expect(await firstDays(team)).toEqual([
       { user_id: "user_founder", lands_on_me: false, dismissed_at: null },
     ]);
-    // The creator lands on Setup, not Me (spec #845).
+    // Not a first visit: Create, not the landing, takes the creator to Me (#945), and their first day shows.
     expect(await me("user_founder", team, "admin")).toEqual({
       status: 200,
-      body: { userId: "user_founder", team, role: "admin", level: "quick", firstVisit: false },
+      body: {
+        userId: "user_founder",
+        team,
+        role: "admin",
+        level: "quick",
+        firstVisit: false,
+        firstDayShown: true,
+      },
     });
   });
 
@@ -183,7 +193,14 @@ describe("an invited person's first visit", () => {
     await created(team);
 
     // Still a first visit the second time: it lasts until the Me page reads the first day.
-    const body = { userId: "user_invited", team, role: "member", level: "quick", firstVisit: true };
+    const body = {
+      userId: "user_invited",
+      team,
+      role: "member",
+      level: "quick",
+      firstVisit: true,
+      firstDayShown: true,
+    };
     expect(await me("user_invited", team, "admin")).toEqual({ status: 200, body });
     expect(await me("user_invited", team, "admin")).toEqual({ status: 200, body });
 
@@ -247,6 +264,7 @@ describe("an invited person's first visit", () => {
         role: "member",
         level: "quick",
         firstVisit: true,
+        firstDayShown: true,
       });
       expect(calls).toEqual([
         { organizationId: team, userId: "user_clerk_admin", role: "org:member" },
@@ -292,6 +310,7 @@ describe("an invited person's first visit", () => {
       level: "quick",
       // Seeded straight into team_members, as someone in the Team before first days were kept.
       firstVisit: false,
+      firstDayShown: true,
     });
   });
 });
@@ -354,7 +373,14 @@ describe("an invited person's first visit, with the Role their invitation carrie
 
     expect(await open("user_new", team)).toEqual({
       status: 200,
-      body: { userId: "user_new", team, role: "lead", level: "quick", firstVisit: true },
+      body: {
+        userId: "user_new",
+        team,
+        role: "lead",
+        level: "quick",
+        firstVisit: true,
+        firstDayShown: true,
+      },
     });
     expect((await stored(team)).history.filter((row) => row.user_id === "user_new")).toEqual([
       joined("user_new", "lead", "user_founder"),
@@ -477,7 +503,7 @@ describe("an invited person's first visit, with the Role their invitation carrie
 
     expect(await open("user_gone", team)).toEqual({
       status: 200,
-      body: { userId: "user_gone", team: null, role: null, level: null, firstVisit: false },
+      body: { userId: "user_gone", ...NO_TEAM_ME },
     });
     expect(await stored(team)).toEqual(before);
 
@@ -495,7 +521,7 @@ describe("an invited person's first visit, with the Role their invitation carrie
 
     expect(await open("user_removed", team)).toEqual({
       status: 200,
-      body: { userId: "user_removed", team: null, role: null, level: null, firstVisit: false },
+      body: { userId: "user_removed", ...NO_TEAM_ME },
     });
     expect(await stored(team)).toEqual(before);
   });
@@ -537,7 +563,7 @@ describe("an invited person's first visit, with the Role their invitation carrie
 
     expect(await open("user_new", team)).toEqual({
       status: 200,
-      body: { userId: "user_new", team: null, role: null, level: null, firstVisit: false },
+      body: { userId: "user_new", ...NO_TEAM_ME },
     });
     expect(await stored(team)).toEqual(before);
   });
@@ -766,7 +792,7 @@ describe("Members.list checks the Team's people against Clerk (story 4)", () => 
     const { members, list } = leaveCheck(inClerk);
     expect(
       await members.setFirstDayDismissed({ team, userId: "user_gone", dismissed: true }),
-    ).toEqual({ kind: "set", dismissed: true });
+    ).toEqual({ kind: "set", dismissed: true, place: null });
 
     inClerk.delete("user_gone");
     expect(ids(await list(team, "user_admin"))).toEqual(["user_admin"]);
@@ -779,10 +805,12 @@ describe("Members.list checks the Team's people against Clerk (story 4)", () => 
       kind: "in_team",
       role: "member",
       firstVisit: true,
+      firstDayShown: true,
     });
     expect(await members.firstDay(team, "user_gone")).toEqual({
       kind: "in_team",
       dismissed: false,
+      place: null,
     });
     expect(await firstDays(team)).toEqual([
       { user_id: "user_gone", lands_on_me: false, dismissed_at: null },
@@ -972,7 +1000,12 @@ describe("Members.list checks the Team's people against Clerk (story 4)", () => 
     );
 
     expect(ids(await listing)).toEqual(["user_admin", "user_new"]);
-    expect(await visit).toEqual({ kind: "in_team", role: "member", firstVisit: true });
+    expect(await visit).toEqual({
+      kind: "in_team",
+      role: "member",
+      firstVisit: true,
+      firstDayShown: true,
+    });
     expect(order).toEqual(["joined", "Clerk answered"]);
     expect(await stored(team)).toMatchObject({
       members: [
@@ -1001,10 +1034,7 @@ describe("GET /api/me without an active Organization", () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({
       userId: "user_solo",
-      team: null,
-      role: null,
-      level: null,
-      firstVisit: false,
+      ...NO_TEAM_ME,
     });
     expect(teamsReached).toEqual([]);
   });
@@ -1035,6 +1065,7 @@ describe("Team B and Team A", () => {
       role: "member",
       level: "quick",
       firstVisit: true,
+      firstDayShown: true,
     });
     // Seeded into Team A before first days were kept: B's first visit isn't A's.
     expect((await me("user_both", a, "member")).body).toEqual({
@@ -1043,6 +1074,7 @@ describe("Team B and Team A", () => {
       role: "admin",
       level: "quick",
       firstVisit: false,
+      firstDayShown: true,
     });
   });
 });

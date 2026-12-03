@@ -9,9 +9,10 @@ import {
   type ComponentType,
   type CSSProperties,
 } from "react";
-import { askAboutTeam, type GetToken } from "./api.ts";
+import { askAboutTeam, type GetToken, type Refused } from "./api.ts";
 import { AskWardenPanel, usePanelState } from "./AskWardenPanel.tsx";
 import { FindingsPage } from "./Findings.tsx";
+import { readHeaderStart, shownOnFirstDay, type HeaderStart } from "./first-day.ts";
 import { CALLBACK_PAGES, FrameTeamRefused } from "./GitHubCallback.tsx";
 import { READ_APP, WRITE_APP } from "./github-setup.ts";
 import { landingPage, ME_PAGE } from "./landing.ts";
@@ -22,6 +23,7 @@ import { OverviewPage } from "./Overview.tsx";
 import { nothingToDo, type PagePanel, type PanelContext } from "./panel.ts";
 import { PeoplePage } from "./People.tsx";
 import { signedInPersonName } from "./person-name.ts";
+import { askInTeam } from "./products.ts";
 import { ProductsPage } from "./Products.tsx";
 import {
   forgetReturnPath,
@@ -150,6 +152,11 @@ export type PageProps = {
   refreshMe: () => void;
   /** The Ask Warden panel: what the page is talking about, and opening it. Without a context it names the page. */
   panel: PagePanel;
+  /**
+   * Read again what the header shows while an Admin's first day shows (#945), after a change that may add a page: a
+   * Product saved, a Scan finished.
+   */
+  refreshStart?: () => void;
 };
 
 type Page = { path: string; label: string; Page: ComponentType<PageProps> };
@@ -217,6 +224,9 @@ const ME_RETRYABLE = {
   "clerk-unreachable": "Clerk couldn't be reached, so your Team couldn't be opened.",
 };
 
+/** The shell's read of what an Admin's Team has started, while their first day shows (#945); `off` otherwise. */
+type StartResult = { kind: "start"; start: HeaderStart } | { kind: "off" } | Refused;
+
 function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) {
   const { getToken, orgId: activeOrg } = useWardenAuth();
   const orgId = activeOrg ?? null;
@@ -269,7 +279,7 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
     (me.result.kind === "team-not-opened" || me.result.kind === "not-a-team-creator");
   const namesTeam =
     landing === null && path === NEW_TEAM_PATH && (signedIn !== null || outsideATeam);
-  // The Name your Team page moves the address bar to Setup once its Team is the active one; the shell reads the path
+  // The Name your Team page moves the address bar to Me once its Team is the active one; the shell reads the path
   // as it renders, so the move renders it again.
   const [, setCreations] = useState(0);
   const onCreated = useCallback(() => setCreations((count) => count + 1), []);
@@ -299,6 +309,34 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
   }
   const { openFloating, uncover } = panelState;
 
+  // While an Admin's first day shows (#945), the header shows the pages they can start with, from what the Team has
+  // started; pages read it again after a change that may add one (`refreshStart`). Until /api/me first answers, and
+  // until the start is read, only the pages that always show, so links are only ever added as the shell opens; a
+  // refused read shows every page, as does a Team switch while /api/me answers again.
+  const adminFirstDay = signedIn?.role === "admin" && signedIn.firstDayShown;
+  const askStart = useCallback(
+    (): Promise<StartResult> =>
+      adminFirstDay
+        ? askInTeam(getToken, team, async (inTeam) => {
+            const start = await readHeaderStart(inTeam);
+            return "kind" in start ? start : { kind: "start" as const, start };
+          })
+        : Promise.resolve({ kind: "off" }),
+    [adminFirstDay, getToken, team],
+  );
+  const startRead = useWardenCall(askStart, onSessionEnded);
+  const headerStart =
+    startRead.result !== "loading" && startRead.result.kind === "start"
+      ? startRead.result.start
+      : null;
+  const startRefused =
+    startRead.result !== "loading" &&
+    startRead.result.kind !== "start" &&
+    startRead.result.kind !== "off";
+  const meFirstAnswered = seenTeam !== undefined || me.result !== "loading";
+  const everyPage = meFirstAnswered && (!adminFirstDay || startRefused);
+  const headerPages = PAGES.filter(({ path }) => everyPage || shownOnFirstDay(path, headerStart));
+
   // The floating panel starts below the header, so the header's controls stay reachable while it floats.
   const headerRef = useRef<HTMLElement>(null);
   const [headerHeight, setHeaderHeight] = useState<number | null>(null);
@@ -312,8 +350,10 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
   const frameStyle = (
     headerHeight === null ? undefined : { "--header-height": `${headerHeight}px` }
   ) as CSSProperties | undefined;
+  // Whether the page shows a chat of its own (Me's conversation): the panel waits until a Finding is focused.
+  const [ownChat, setOwnChat] = useState(false);
   const pagePanel = useMemo<PagePanel>(
-    () => ({ setContext: setPageContext, open: openFloating, uncover }),
+    () => ({ setContext: setPageContext, open: openFloating, uncover, setOwnChat }),
     [openFloating, uncover],
   );
   const showsPage = signedIn !== null && !noTeam && page !== undefined;
@@ -346,7 +386,7 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
               {!noTeam && (
                 <>
                   <nav className="page-links" aria-label="Pages">
-                    {PAGES.map(({ path, label }) => (
+                    {headerPages.map(({ path, label }) => (
                       <a
                         key={path}
                         href={path}
@@ -407,11 +447,14 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
               onSessionEnded={onSessionEnded}
               refreshMe={me.refresh}
               panel={pagePanel}
+              refreshStart={startRead.refresh}
             />
           )}
         </main>
       </div>
-      {showsPage && (
+      {/* On Me, an Admin's first day is Warden's conversation, a chat of its own: while it shows, the Ask Warden panel
+          waits until a Finding is focused (pressed in Your sessions). */}
+      {showsPage && !(ownChat && panelContext.focus === null) && (
         <AskWardenPanel
           panel={panelState}
           context={panelContext}

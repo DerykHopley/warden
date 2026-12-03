@@ -180,9 +180,9 @@ function sessionExists(error: unknown): boolean {
 /**
  * Takes a person on with the session Clerk's client already holds (#937): a first Discord sign-up can leave one pending
  * on a task while Warden still counts the person signed out. It sets that session active. Clerk then loads the task
- * address itself for a task in `taskUrls` (clerk-js 6.49.0's `setActive`): choose-organization's is Setup, where the
+ * address itself for a task in `taskUrls` (clerk-js 6.49.0's `setActive`): choose-organization's is Me, where the
  * shell shows Name your Team. Otherwise Clerk calls `navigate`: an active session goes to `returnPath`, a
- * choose-organization one to that same Setup, and a session on any other task to the email form, whose Clerk sign-in
+ * choose-organization one to that same Me, and a session on any other task to the email form, whose Clerk sign-in
  * shows that task. With no session in the client to set,
  * the page loads `returnPath` again, so Clerk reads its client afresh. False when setting it active fails.
  */

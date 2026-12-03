@@ -11,11 +11,18 @@ export const OVERVIEW_PERIOD_DAYS = 30;
 /** What the Findings module answers for the Overview: everything in `OverviewBody` that comes from the Findings. */
 export type FindingsOverview = Pick<
   OverviewBody,
-  "last_scan_at" | "has_findings" | "open_at_start" | "open_now" | "fix_rate"
+  | "last_scan_at"
+  | "last_scan_at_by_module"
+  | "has_findings"
+  | "open_at_start"
+  | "open_now"
+  | "fix_rate"
 >;
 
+const dateTime = (date: Date | null) => (date === null ? null : isoDateTime(date));
+
 /**
- * The Team's latest Scan (Spot runs don't count), whether it has any Finding at all, its Open Findings at the start of
+ * The Team's latest Scan (Spot runs don't count), and each module's, whether it has any Finding at all, its Open Findings at the start of
  * the last `days` days and now, and the Fix rate over them: `of` is each Finding Open at the start, or opened or
  * reopened since, once; `fixed` is those of them that moved into Fixed since and are Fixed now, with no Unconfirmed
  * fix. A Finding merged into another counts in neither. The start is the database's clock less `days`, the clock
@@ -33,6 +40,9 @@ export async function readOverview(
     of: string;
     fixed: string;
     last_scan_at: Date | null;
+    last_guard_scan_at: Date | null;
+    last_patch_scan_at: Date | null;
+    last_vouch_scan_at: Date | null;
   }>`
     with period as (
       select clock_timestamp() - make_interval(days => ${days}::int) as since
@@ -74,11 +84,22 @@ export async function readOverview(
          join fixed_during d on d.finding_id = c.finding_id
          join findings f on f.team_id = ${team} and f.id = c.finding_id
         where f.status = 'fixed' and f.unconfirmed_fix is null) as fixed,
-      (select max(started_at) from scans where team_id = ${team} and kind = 'scan') as last_scan_at
+      (select max(started_at) from scans where team_id = ${team} and kind = 'scan') as last_scan_at,
+      (select max(started_at) from scans
+        where team_id = ${team} and kind = 'scan' and module = 'guard') as last_guard_scan_at,
+      (select max(started_at) from scans
+        where team_id = ${team} and kind = 'scan' and module = 'patch') as last_patch_scan_at,
+      (select max(started_at) from scans
+        where team_id = ${team} and kind = 'scan' and module = 'vouch') as last_vouch_scan_at
   `.execute(tx);
   const row = rows[0]!;
   return {
-    last_scan_at: row.last_scan_at === null ? null : isoDateTime(row.last_scan_at),
+    last_scan_at: dateTime(row.last_scan_at),
+    last_scan_at_by_module: {
+      guard: dateTime(row.last_guard_scan_at),
+      patch: dateTime(row.last_patch_scan_at),
+      vouch: dateTime(row.last_vouch_scan_at),
+    },
     has_findings: row.has_findings,
     open_at_start: Number(row.open_at_start),
     open_now: Number(row.open_now),

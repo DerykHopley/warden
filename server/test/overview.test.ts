@@ -131,6 +131,25 @@ describe("Findings.overview: the latest Scan", () => {
     await findings.report(spotRunAt(team, "2026-11-22T09:30:00Z"));
     expect((await overview(team)).last_scan_at).toBeNull();
   });
+
+  it("is each module's own latest Scan too, so a Patch Scan isn't Guard's (#945)", async () => {
+    const team = await newTeam();
+    await findings.reconcile({
+      ...scanAt(team, "2026-11-23T10:00:00Z"),
+      module: "patch",
+      assets: [{ kind: "product", ref: "prod_search" }],
+      rules: ["patch/known-cve"],
+    });
+    await findings.report(spotRunAt(team, "2026-11-24T09:30:00Z"));
+
+    const read = await overview(team);
+    expect(read.last_scan_at).toBe("2026-11-23T10:00:00Z");
+    expect(read.last_scan_at_by_module).toEqual({
+      guard: null,
+      patch: "2026-11-23T10:00:00Z",
+      vouch: null,
+    });
+  });
 });
 
 describe("Findings.overview: Open at the start and now", () => {
@@ -163,6 +182,7 @@ describe("Findings.overview: Open at the start and now", () => {
     const team = await newTeam();
     expect(await overview(team)).toEqual({
       last_scan_at: null,
+      last_scan_at_by_module: { guard: null, patch: null, vouch: null },
       has_findings: false,
       open_at_start: 0,
       open_now: 0,
@@ -184,6 +204,7 @@ describe("Findings.overview: Open at the start and now", () => {
 
     expect(await overview(team)).toEqual({
       last_scan_at: null,
+      last_scan_at_by_module: { guard: null, patch: null, vouch: null },
       has_findings: true,
       open_at_start: 0,
       open_now: 0,

@@ -6,7 +6,9 @@
 import type { AuditAnswer, AuditCatalogue, AuditControl, Role } from "@warden/contracts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PageProps } from "./App.tsx";
+import { useLandOnAnchor } from "./land-on-anchor.ts";
 import {
+  AUDIT_ANCHOR,
   auditAnswerLine,
   controlInAddress,
   controlGoneNotice,
@@ -35,11 +37,17 @@ function showInAddress(control: ControlInAddress) {
   }
 }
 
+/** The audit heading, for an address at `#audit`; nothing for any other anchor. */
+const findAuditHeading = (anchor: string) =>
+  anchor === AUDIT_ANCHOR ? document.getElementById(AUDIT_ANCHOR) : null;
+
 export function OverviewPage({ getToken, me, onSessionEnded, panel }: PageProps) {
   const call = useOverview(getToken, me.team, onSessionEnded);
   const body =
     call.result !== "loading" && call.result.kind === "overview" ? call.result.body : null;
   const audit = body?.audit ?? null;
+  // The audit section shows once the read answers, after the browser's own jump to `#audit`.
+  useLandOnAnchor(body !== null, findAuditHeading);
 
   // A Control the answer doesn't hold selects nothing; until the answer arrives it's kept as the address has it.
   const [selected, setSelected] = useState(() => controlInAddress(location.search));
@@ -224,8 +232,8 @@ function AuditSection({
   ...selection
 }: { audit: AuditAnswer; role: Role | null } & Selection) {
   return (
-    <section className="audit" aria-labelledby="audit">
-      <h2 id="audit">Are we ready for the audit?</h2>
+    <section className="audit" aria-labelledby={AUDIT_ANCHOR}>
+      <h2 id={AUDIT_ANCHOR}>Are we ready for the audit?</h2>
       {audit.answer === "no_catalogue" ? (
         <>
           <p className="muted">{NO_CATALOGUE_LINE}</p>

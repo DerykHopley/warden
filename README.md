@@ -696,6 +696,17 @@ Someone with no Team and no Invitation names their Team on Warden's "Name your T
 Clerk Organization and the Team together, with them as its Admin (`POST /api/teams`, ADR 0011). The **Team creation
 limit** decides who may. It's checked only when a Team is created, never when someone joins a Team by Invitation.
 
+The Team's creator then lands on Me, on their **first day**: Warden asks, one click at a time, what they want to do
+(build with AI coding agents, ship software others use, show an auditor a standard such as TISAX or ISO 27001), and
+walks them through the matching module's steps (Guard, Patch or Vouch); then it offers Invite your Team. Under the
+chat, **Your modules** shows a card for each module started, with its steps, each marked Done once the Team has done
+it, and "Set up" once they all are; it stays after the conversation moves on and after "Hide this". "Take me there" opens a step's page,
+and Me carries on where they left off, after a reload too; "Start over" goes back to the first question. Nothing is
+typed and no model is called. While the first day shows, the header shows only Overview, People, Setup and Me, plus
+Products once a Product exists and Findings once a Scan has run, and Me's Ask Warden panel opens only for a Finding
+pressed in Your sessions. "Hide this" shows
+every page; "Show your first day again" brings the first day back where it was.
+
 **Who passes, in order:**
 
 1. Someone on the Team creators list (`WARDEN_TEAM_CREATORS`, Clerk user ids) always may.

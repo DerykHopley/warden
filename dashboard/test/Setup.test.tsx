@@ -69,6 +69,7 @@ function props(role: Role) {
     me: { userId: "user_1", team: "org_a", role, level: "quick" as const, firstVisit: false },
     onSessionEnded: vi.fn(),
     refreshMe: vi.fn(),
+    refreshStart: vi.fn(),
     panel: { setContext: vi.fn(), open: vi.fn(), uncover: vi.fn() },
   };
 }
@@ -1223,6 +1224,22 @@ describe("SetupPage: Scan now (story 2)", () => {
       );
       await act(() => vi.advanceTimersByTimeAsync(20_000));
       expect(callsTo("/api/repos")).toHaveLength(3);
+    });
+
+    it("asks the header's first-day start again once, when the Scan under way ends (#945)", async () => {
+      const states: ScanState[] = ["running", "failed"];
+      let reads = 0;
+      const given = renderSetup("admin", {
+        repos: () => reposOf(repo("web", states[Math.min(reads++, states.length - 1)]!))(),
+      });
+      await vi.waitFor(() => expect(repos().getByText("Running")).toBeInTheDocument());
+      expect(given.refreshStart).not.toHaveBeenCalled();
+
+      await act(() => vi.advanceTimersByTimeAsync(5_100));
+      await vi.waitFor(() =>
+        expect(repos().getByText(`Failed, ${dayAndTimeWords(ENDED)}`)).toBeInTheDocument(),
+      );
+      expect(given.refreshStart).toHaveBeenCalledTimes(1);
     });
 
     it("keeps the last list on screen, and reading every 5 s, when one read while a Scan is under way fails", async () => {

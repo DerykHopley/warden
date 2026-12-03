@@ -33,6 +33,9 @@ function signOut() {
 
 const header = () => within(screen.getByRole("banner"));
 
+/** /api/me's answer, past the user id, to someone in no Team. */
+const NO_TEAM_ME = { team: null, role: null, level: null, firstVisit: false, firstDayShown: false };
+
 /** The signed-out overview's four install cards, by their headings, in order. */
 const CARD_NAMES = [
   "Read-only GitHub App",
@@ -225,8 +228,7 @@ describe("a session waiting on a Clerk session task (#937)", () => {
     signIn("sess_1", null);
     clerk.sessionTask = "choose-organization";
     serve({
-      me: () =>
-        json(200, { userId: "user_1", team: null, role: null, level: null, firstVisit: false }),
+      me: () => json(200, { userId: "user_1", ...NO_TEAM_ME }),
     });
     render(<App />);
     expect(
@@ -297,8 +299,7 @@ describe("App", () => {
     rerender(<App />);
 
     serve({
-      me: () =>
-        json(200, { userId: "user_again", team: null, role: null, level: null, firstVisit: false }),
+      me: () => json(200, { userId: "user_again", ...NO_TEAM_ME }),
     });
     signIn("sess_2", null);
     rerender(<App />);

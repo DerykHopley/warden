@@ -15,6 +15,7 @@ import { connectionFailure, createHealthCheck, createPool, guardDatabaseRole } f
 import { createDiscordCheck } from "./discord-check.ts";
 import { discordServers } from "./discord.ts";
 import { createFindings } from "./findings/index.ts";
+import { createFirstDayStart } from "./first-day-start.ts";
 import { createLogger } from "./log.ts";
 import { createMembers } from "./members.ts";
 import { createAgentSessions } from "./modules/guard/agent-sessions.ts";
@@ -240,6 +241,8 @@ const appDeps: AppDeps = {
     config.pseudonymKey === undefined ? undefined : pseudonymOfUserName(config.pseudonymKey),
   // The Team's Privacy tier, from Guard's hook settings, for the Me page's first-day section.
   privacyTierOf: hookSettings.privacyTier,
+  // The header's two facts while an Admin's first day shows: a Product, and any Scan run.
+  firstDayStartOf: createFirstDayStart({ withTeam }),
 };
 const app = createApp(appDeps);
 

@@ -190,7 +190,7 @@ const onEscape = (cancel: () => void) => (event: KeyboardEvent) => {
   cancel();
 };
 
-export function ProductsPage({ getToken, me, onSessionEnded, refreshMe }: PageProps) {
+export function ProductsPage({ getToken, me, onSessionEnded, refreshMe, refreshStart }: PageProps) {
   // Both calls at once. A refusal of the list shows as soon as it comes. The list itself waits for the frameworks'
   // names, so a framework's id doesn't show for a moment before its name; without them in time, it shows the ids.
   const team = me.team;
@@ -471,6 +471,8 @@ export function ProductsPage({ getToken, me, onSessionEnded, refreshMe }: PagePr
       case "saved":
         list.setResult((old) => withSaved(old, result.product));
         list.refresh();
+        // A Product, and the Patch Scan its save ran, may add Products and Findings to the header (#945).
+        refreshStart?.();
         focusNext.current = `name:${result.product.id}`;
         setOpen(null);
         return;

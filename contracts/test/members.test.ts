@@ -155,7 +155,13 @@ describe("PseudonymLinksBody (People spec #561, story 9)", () => {
 });
 
 describe("MeBody.firstVisit (People spec #561, story 6)", () => {
-  const me = { userId: "user_a", team: "org_a", role: "member", level: "quick" };
+  const me = {
+    userId: "user_a",
+    team: "org_a",
+    role: "member",
+    level: "quick",
+    firstDayShown: true,
+  };
 
   it.each([true, false])("accepts firstVisit %s", (firstVisit) => {
     expect(MeBody.parse({ ...me, firstVisit })).toEqual({ ...me, firstVisit });
@@ -167,11 +173,15 @@ describe("MeBody.firstVisit (People spec #561, story 6)", () => {
   ])("refuses %s", (_name, firstVisit) => {
     expectRefused(MeBody, { ...me, firstVisit }, "firstVisit");
   });
+
+  it("refuses no firstDayShown (#945)", () => {
+    expectRefused(MeBody, { ...me, firstVisit: false, firstDayShown: undefined }, "firstDayShown");
+  });
 });
 
 describe("FirstDayBody and FirstDayChangeBody (People spec #561, stories 6 and 7)", () => {
   it("accepts whether the section is dismissed, with the Team's Privacy tier", () => {
-    const body = { dismissed: false, privacyTier: "details" };
+    const body = { dismissed: false, privacyTier: "details", place: null };
     expect(FirstDayBody.parse(body)).toEqual(body);
   });
 

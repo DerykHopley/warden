@@ -613,7 +613,14 @@ function withScan(list: ReposResult | "loading", scan: ScanBody): ReposResult | 
   };
 }
 
-function RepoList({ getToken, me, onSessionEnded, refreshMe, onAnswered }: SectionProps) {
+function RepoList({
+  getToken,
+  me,
+  onSessionEnded,
+  refreshMe,
+  refreshStart,
+  onAnswered,
+}: SectionProps) {
   const list = useTeamRead(fetchRepos, { getToken, me, onSessionEnded });
   const { refresh } = list;
   // The last list read. While a Scan in it is under way, a read that fails keeps it on screen and the reading goes on.
@@ -643,6 +650,13 @@ function RepoList({ getToken, me, onSessionEnded, refreshMe, onAnswered }: Secti
     const next = setTimeout(refresh, READ_AGAIN_MS);
     return () => clearTimeout(next);
   }, [underWay, list.result, refresh]);
+
+  // A Scan that ends may add Findings to an Admin's first-day header (#945), so the shell reads its start again.
+  const wasUnderWay = useRef(false);
+  useEffect(() => {
+    if (wasUnderWay.current && !underWay) refreshStart?.();
+    wasUnderWay.current = underWay;
+  }, [underWay, refreshStart]);
 
   useReportAnswered(list.result !== "loading", "repos", onAnswered);
 

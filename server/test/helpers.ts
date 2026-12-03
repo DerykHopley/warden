@@ -36,6 +36,7 @@ import {
   type TransactionLimits,
 } from "../src/findings/index.ts";
 import { toRow } from "../src/findings/rows.ts";
+import { createFirstDayStart } from "../src/first-day-start.ts";
 import { createLogger, type Logger } from "../src/log.ts";
 import {
   createMembers,
@@ -561,6 +562,7 @@ const noMembers: Members = {
   clearPseudonymLink: noDatabase,
   firstDay: noDatabase,
   setFirstDayDismissed: noDatabase,
+  setFirstDayPlace: noDatabase,
 };
 const noFindings: Findings = {
   reconcile: noDatabase,
@@ -767,6 +769,7 @@ export function testApp(options: {
       dashboardDir: dashboardDir(),
       pseudonymOf: options.pseudonymOf,
       privacyTierOf: options.privacyTierOf ?? hookSettings?.privacyTier ?? noDatabase,
+      firstDayStartOf: withTeam ? createFirstDayStart({ withTeam }) : noDatabase,
     },
     options.mount,
   );
