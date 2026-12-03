@@ -440,8 +440,9 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   font-weight: 600;
 }
 
-/* With pickers, the name and date line up with the middle of the 44px select on the row's first line. */
-.people.with-picker td:not(.role-cell) {
+/* In a row with a picker, the name and date line up with the middle of the 44px select on the row's first line. A row
+   without one (a Lead's or Member's page, or the Team's only Admin, #970) keeps the table's own padding. */
+.people tr.with-picker td:not(.role-cell) {
   padding-top: 22px;
 }
 

@@ -206,8 +206,9 @@ describe("PeoplePage", () => {
     expect(
       table.compareDocumentPosition(notOpened) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
-    // On an Admin's page the table's people have pickers; these have none, and aren't in the table.
-    expect(screen.getAllByRole("combobox", { name: /^Role for / })).toHaveLength(3);
+    // On an Admin's page the table's people have pickers, but for the only Admin (#970); these have none, and aren't
+    // in the table.
+    expect(screen.getAllByRole("combobox", { name: /^Role for / })).toHaveLength(2);
     expect(within(table).queryByText("Lin Chen")).not.toBeInTheDocument();
     expect(within(notOpened).queryByRole("combobox")).not.toBeInTheDocument();
   });
@@ -226,7 +227,7 @@ describe("PeoplePage", () => {
       const notOpened = await screen.findByRole("list", { name: "Hasn't opened Warden yet" });
 
       expect(await within(notOpened).findByText("Person 150")).toBeInTheDocument();
-      expect(row("Person 1").getByRole("combobox")).toBeInTheDocument();
+      expect(row("Person 2").getByRole("combobox")).toBeInTheDocument();
       expect(clerk.membershipPagesAsked).toEqual([1, 2]);
     });
 
@@ -239,7 +240,7 @@ describe("PeoplePage", () => {
       await act(() => new Promise((done) => setTimeout(done)));
 
       expect(within(notOpened).getByText("user_150")).toBeInTheDocument();
-      expect(row("Person 1").getByRole("combobox")).toBeInTheDocument();
+      expect(row("Person 2").getByRole("combobox")).toBeInTheDocument();
       // A failed page isn't asked for again until the people are read again.
       expect(clerk.membershipPagesAsked).toEqual([1, 2]);
     });
@@ -265,10 +266,68 @@ describe("PeoplePage", () => {
     expect(row("grace@example.com").getByText("Member")).toBeInTheDocument();
   });
 
+  describe("the Team's only Admin (#970)", () => {
+    const listOf =
+      (...people: { userId: string; role: Role; left?: boolean }[]) =>
+      () =>
+        json(200, { members: people.map((person) => ({ ...person, joinedAt })) });
+
+    it("on an Admin's page with one person, an Admin, shows 'Admin' and no Role picker", async () => {
+      renderPeople("admin", { members: listOf({ userId: "user_1", role: "admin" }) });
+      await screen.findByRole("table");
+
+      expect(screen.queryByRole("combobox", { name: /^Role for / })).not.toBeInTheDocument();
+      expect(row("Ada Lovelace").getByText("Admin")).toBeInTheDocument();
+    });
+
+    it("on an Admin's page with one Admin and one Member, only the Member's row has a picker", async () => {
+      renderPeople("admin", {
+        members: listOf({ userId: "user_1", role: "admin" }, { userId: "user_2", role: "member" }),
+      });
+      await screen.findByRole("table");
+
+      expect(row("Ada Lovelace").queryByRole("combobox")).not.toBeInTheDocument();
+      expect(row("Ada Lovelace").getByText("Admin")).toBeInTheDocument();
+      expect(row("grace@example.com").getByRole("combobox")).toHaveValue("member");
+    });
+
+    it.each([
+      ["two Admins", { userId: "user_2", role: "admin" as const }, "grace@example.com"],
+      // The kept last Admin who left the Clerk Organization counts: the server drops them once another is made.
+      [
+        "an Admin and a kept Admin who left",
+        { userId: "user_3", role: "admin" as const, left: true },
+        "user_3",
+      ],
+    ])("with %s, both rows have pickers", async (_, other, otherName) => {
+      renderPeople("admin", { members: listOf({ userId: "user_1", role: "admin" }, other) });
+      await screen.findByRole("table");
+
+      expect(row("Ada Lovelace").getByRole("combobox")).toHaveValue("admin");
+      expect(row(otherName).getByRole("combobox")).toHaveValue("admin");
+    });
+
+    it("once the Member's row is changed to Admin, both Admin rows show pickers without a reload", async () => {
+      renderPeople("admin", {
+        members: listOf({ userId: "user_1", role: "admin" }, { userId: "user_2", role: "member" }),
+        changeRole: () => json(200, { userId: "user_2", role: "admin", joinedAt }),
+      });
+      await screen.findByRole("table");
+      expect(row("Ada Lovelace").queryByRole("combobox")).not.toBeInTheDocument();
+
+      await userEvent.selectOptions(row("grace@example.com").getByRole("combobox"), "Admin");
+
+      expect(await row("Ada Lovelace").findByRole("combobox")).toHaveValue("admin");
+      expect(row("grace@example.com").getByRole("combobox")).toHaveValue("admin");
+      expect(callsTo("/api/team/members")).toHaveLength(1);
+    });
+  });
+
   it("lets an Admin give someone a Role, busy (aria-disabled) and focused while the change runs, a second pick sending nothing (#689)", async () => {
     const answer = deferred<Response>();
     const { props, select } = await openGracePicker({ changeRole: () => answer.promise });
-    expect(within(screen.getByRole("table")).getAllByRole("combobox")).toHaveLength(3);
+    // Grace's and user_3's: Ada, the only Admin, has none (#970).
+    expect(within(screen.getByRole("table")).getAllByRole("combobox")).toHaveLength(2);
     await userEvent.selectOptions(select, "Lead");
 
     const [url, init] = callsTo("/api/team/members/user_2/role")[0] ?? [];
@@ -360,7 +419,9 @@ describe("PeoplePage", () => {
     expect(row("Ada Lovelace").getByRole("alert")).toHaveTextContent(
       "A Team needs at least one Admin.",
     );
-    expect(select).toHaveValue("admin");
+    // Ada is now the only Admin: her Role shows as its word, the refusal still under it (#970).
+    expect(row("Ada Lovelace").queryByRole("combobox")).not.toBeInTheDocument();
+    expect(row("Ada Lovelace").getByRole("cell", { name: /^Admin/ })).toBeInTheDocument();
   });
 
   it("on a 409 coded team_not_opened, says the Team wasn't created on Warden, not the last-Admin line", async () => {
@@ -1854,6 +1915,8 @@ describe("People in the app", () => {
   it("an Admin who makes themselves Lead sees Lead in the header and loses the pickers", async () => {
     let myRole: Role = "admin";
     start("admin", {
+      // Grace is Admin too: the only Admin has no picker (#970).
+      members: () => json(200, members({ user_1: myRole, user_2: "admin" })),
       me: () => meIn("org_a", myRole)(),
       changeRole: (_userId, body) => {
         myRole = (body as { role: Role }).role;
