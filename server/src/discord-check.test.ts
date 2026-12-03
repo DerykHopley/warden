@@ -35,6 +35,7 @@ function checkWith({
 }) {
   const read: string[] = [];
   const asked: [string, string][] = [];
+  const signals: (AbortSignal | undefined)[] = [];
   const discordToken: DiscordTokens = {
     read: async (userId) => {
       read.push(userId);
@@ -43,15 +44,21 @@ function checkWith({
     },
   };
   const discordServers: DiscordServers = {
-    includes: async (sent, serverId) => {
+    includes: async (sent, serverId, signal) => {
       asked.push([sent, serverId]);
+      signals.push(signal);
       if (typeof discord === "object") throw discord.throws;
       return discord;
     },
   };
   const logger = createLogger((line) => lines.push(line));
   const check = createDiscordCheck({ discordToken, discordServers, logger });
-  return { check: () => check.check(USER, SERVER_ID), read, asked };
+  return {
+    check: (signal?: AbortSignal) => check.check(USER, SERVER_ID, signal),
+    read,
+    asked,
+    signals,
+  };
 }
 
 describe("the Discord check's answers", () => {
@@ -61,6 +68,15 @@ describe("the Discord check's answers", () => {
     expect(await check()).toEqual({ kind: "in_discord_server" });
     expect(read).toEqual([USER]);
     expect(asked).toEqual([[TOKEN, SERVER_ID]]);
+  });
+
+  it("hands the route's signal to Discord's server list, so the route can stop it (#908)", async () => {
+    const { check, signals } = checkWith({ discord: "in_server" });
+    const stop = new AbortController();
+
+    await check(stop.signal);
+
+    expect(signals).toEqual([stop.signal]);
   });
 
   it("answers not_in_discord_server for someone outside it, logging nothing (story 5)", async () => {

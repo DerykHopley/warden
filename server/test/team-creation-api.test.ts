@@ -427,6 +427,29 @@ describe("POST /api/teams: the Discord check (under discord with a server id)", 
     },
   );
 
+  it("fires the check's signal as it answers 503 discord_unreachable at its timeout, so the check's call to Discord stops (#908)", async () => {
+    const signals: (AbortSignal | undefined)[] = [];
+    const discordCheck: DiscordChecker = {
+      check: (_userId, _serverId, signal) => {
+        signals.push(signal);
+        return new Promise(() => {});
+      },
+    };
+    const { create } = creating({
+      teamCreation: {
+        clerk: fakeClerk().clerk,
+        discordServerId: SERVER_ID,
+        discordCheck,
+        clerkTimeoutMs: 20,
+      },
+    });
+
+    const answer = await create(newUser(), { name: "Acme" });
+
+    expect(answer).toMatchObject({ status: 503, body: { code: "discord_unreachable" } });
+    expect(signals.map((signal) => signal?.aborted)).toEqual([true]);
+  });
+
   it("still creates the Team for someone on the list with no Discord check wired", async () => {
     const founder = newUser();
     const { create } = creating({
@@ -811,7 +834,7 @@ describe("POST /api/teams: a Discord check that doesn't answer", () => {
 
   /** The app under discord with a server id, its Discord check `slow`'s and its timeout short. */
   const slowly = (
-    slow: ReturnType<typeof slowDiscord>,
+    slow: { discordCheck: DiscordChecker },
     { clerkTimeoutMs = 20, now = () => 0 }: { clerkTimeoutMs?: number; now?: () => number } = {},
   ) => {
     const { clerk, sent } = fakeClerk();
@@ -903,6 +926,61 @@ describe("POST /api/teams: a Discord check that doesn't answer", () => {
     } finally {
       process.off("unhandledRejection", onUnhandled);
     }
+  });
+
+  /**
+   * A Discord check the route can stop, as the real one is (#908): its first Clerk token read answers only when a case
+   * says (`lateRead`), any other at once; then Discord's list answers in_discord_server, unless the check was stopped
+   * first, as a stopped call to Discord never answers. `signals` holds each check's signal, in the order started.
+   */
+  function stoppableDiscord() {
+    const signals: AbortSignal[] = [];
+    const lateRead = deferred<void>();
+    const discordCheck: DiscordChecker = {
+      check: async (_userId, _serverId, signal) => {
+        signals.push(signal!);
+        if (signals.length === 1) await lateRead.promise;
+        return { kind: signal!.aborted ? "discord_unreachable" : "in_discord_server" };
+      },
+    };
+    return { discordCheck, signals, lateRead };
+  }
+
+  it("gives a retry sent after the first press gave up a fresh check once the stopped one settles, so Clerk's late token read still answers it (#908)", async () => {
+    const stoppable = stoppableDiscord();
+    const clock = pressClock();
+    const { create, sent } = slowly(stoppable, { clerkTimeoutMs: 200, now: clock.now });
+    const userId = newUser();
+
+    expect(await create(userId, { name: "Acme" })).toMatchObject(unreachable);
+    const joined = clock.reached();
+    const retry = create(userId, { name: "Acme" });
+    await joined;
+    // It waits on the stopped check rather than start another beside it (#906).
+    expect(stoppable.signals).toHaveLength(1);
+    stoppable.lateRead.resolve();
+
+    expect((await retry).status).toBe(201);
+    expect(stoppable.signals.map((signal) => signal.aborted)).toEqual([true, false]);
+    expect(sent.create).toEqual([{ name: "Acme", createdBy: userId }]);
+  });
+
+  it("keeps a check going while a press that joined it still waits, though the first press gave up (#908)", async () => {
+    const stoppable = stoppableDiscord();
+    const clock = pressClock();
+    const { create } = slowly(stoppable, { clerkTimeoutMs: 400, now: clock.now });
+    const userId = newUser();
+
+    const first = create(userId, { name: "Acme" });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    const joined = clock.reached();
+    const second = create(userId, { name: "Acme" });
+    await joined;
+    expect(await first).toMatchObject(unreachable);
+    stoppable.lateRead.resolve();
+
+    expect((await second).status).toBe(201);
+    expect(stoppable.signals.map((signal) => signal.aborted)).toEqual([false]);
   });
 
   it("starts another person's own check while the first person's still runs", async () => {

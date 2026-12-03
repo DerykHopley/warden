@@ -26,16 +26,17 @@ export type DiscordServerAnswer = "in_server" | "not_in_server" | "token_refused
 export interface DiscordServers {
   /**
    * Whether the servers of `token`'s person include `serverId`. Answers as soon as a page holds it, and reads no
-   * further page. Throws DiscordUnavailable when Discord doesn't answer which.
+   * further page. Throws DiscordUnavailable when Discord doesn't answer which, or when `signal` fires first: it stops
+   * the page being read, and reads no further page (#908).
    */
-  includes(token: string, serverId: string): Promise<DiscordServerAnswer>;
+  includes(token: string, serverId: string, signal?: AbortSignal): Promise<DiscordServerAnswer>;
 }
 
 /**
  * Discord didn't answer whether a person is in a server: a timeout, a lost connection, a status other than 2xx, 401
  * and 403 (429 and 5xx among them), a body that isn't a list of servers with snowflake string ids, a full page ending
  * at or before the id it was asked after, or a list past MAX_PAGES. It names its step and status (undefined when none came), and `code` the
- * failed call's (`timeout`, `ECONNRESET`, ...), never the token. It carries no cause: fetch's own error can quote a
+ * failed call's (`timeout`, `stopped` by the caller's signal, `ECONNRESET`, ...), never the token. It carries no cause: fetch's own error can quote a
  * header it refused, the token's among them.
  */
 export class DiscordUnavailable extends Error {
@@ -75,7 +76,7 @@ export function discordServers({
   timeoutMs?: number;
 } = {}): DiscordServers {
   return {
-    async includes(token, serverId) {
+    async includes(token, serverId, signal) {
       let after: string | undefined;
       for (let page = 1; page <= MAX_PAGES; page++) {
         const step = `Discord's server list, page ${page}`;
@@ -89,14 +90,17 @@ export function discordServers({
             url: url.href,
             init: { headers: { Authorization: `Bearer ${token}`, Accept: "application/json" } },
             timeoutMs,
+            signal,
           });
         } catch (error) {
           if (!(error instanceof CallFailed)) throw error;
           const code = failureCode(error);
           const why =
-            code === "timeout"
-              ? `timed out after ${timeoutMs} ms`
-              : `failed (${code ?? "no code"})`;
+            code === "stopped"
+              ? "was stopped by its caller"
+              : code === "timeout"
+                ? `timed out after ${timeoutMs} ms`
+                : `failed (${code ?? "no code"})`;
           throw new DiscordUnavailable(step, error.status, why, code);
         }
         if (answer.status === 401 || answer.status === 403) return "token_refused";

@@ -2,7 +2,9 @@
 // token at Clerk and Discord's list of their servers. It decides only from those two answers, and fails closed: an
 // answer it can't tell, Clerk's or Discord's, is `discord_unreachable`. It sets no timeout of its own (the route's
 // bounds the whole check, and the Discord adapter times out each page) and logs nothing on a refusal (the route logs
-// each one). It keeps nothing: the token and the server list are never logged, stored or put in an error.
+// each one). The route's signal goes to Discord's server list, so a check the route gave up on stops there; Clerk's
+// token read goes through `@clerk/backend`, which takes no signal (#908). It keeps nothing: the token and the server
+// list are never logged, stored or put in an error.
 import { isClerkAPIResponseError } from "@clerk/backend/errors";
 import type { ClerkDiscordToken, DiscordTokens } from "./clerk-organizations.ts";
 import { DiscordUnavailable, type DiscordServerAnswer, type DiscordServers } from "./discord.ts";
@@ -52,7 +54,7 @@ export function createDiscordCheck({
   }
 
   return {
-    async check(userId, serverId) {
+    async check(userId, serverId, signal) {
       let read: ClerkDiscordToken;
       try {
         read = await discordToken.read(userId);
@@ -87,7 +89,7 @@ export function createDiscordCheck({
 
       let answer: DiscordServerAnswer;
       try {
-        answer = await discordServers.includes(token, serverId);
+        answer = await discordServers.includes(token, serverId, signal);
       } catch (error) {
         if (!(error instanceof DiscordUnavailable)) throw error;
         return unreachable(userId, error.step, error.status, error.code);

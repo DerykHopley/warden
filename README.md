@@ -715,7 +715,8 @@ limit** decides who may. It's checked only when a Team is created, never when so
 - `discord_unreachable` (503): Clerk or Discord didn't answer. They try again; the try isn't counted. A try while
   an earlier try of theirs is still waiting on Discord or Clerk waits on that one rather than starting another: it
   gets the Discord check's late answer when it comes in time, and Clerk's `clerk_unreachable` (503) until Clerk
-  answers the earlier create.
+  answers the earlier create. A Discord check every waiting try gave up on stops its call to Discord, so a try after
+  that checks again once the stopped check ends, still one check at a time.
 - At most `TEAM_CREATIONS_PER_HOUR` (5) tries a person an hour, refusals included: past that, 429 with how long to
   wait. Each server instance counts on its own.
 
