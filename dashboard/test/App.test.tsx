@@ -542,8 +542,9 @@ describe("App", () => {
       ).toBeInTheDocument();
       expect(location.pathname).toBe("/device");
       expect(header().getByRole("link", { name: "Me" })).toHaveAttribute("aria-current", "page");
+      // The page links only: "New Team" sits beside the switcher, outside them (#845).
       expect(
-        header()
+        within(header().getByRole("navigation", { name: "Pages" }))
           .getAllByRole("link")
           .map((link) => link.textContent),
       ).toEqual(["Findings", "Overview", "Products", "People", "Setup", "Me"]);
@@ -552,17 +553,25 @@ describe("App", () => {
     }
   });
 
-  // A laptop prints `/device`: signing in (or up) there comes back to it, with its query, not to `/` (#797 review).
+  // A laptop prints `/device`: signing in (or up) there comes back to it, with its query, not to `/` (#797 review). On
+  // main's signed-out page (#892) that is the return path: the email link and the email form both keep it.
   it("signed out at /device, Clerk's sign-in comes back to /device with its query once signed in or up", () => {
     window.history.replaceState(null, "", "/device?from=laptop");
     try {
       render(<App />);
+      expect(screen.getByRole("link", { name: "Sign in with email" })).toHaveAttribute(
+        "href",
+        "/device?from=laptop&sign-in=email",
+      );
+      cleanup();
 
+      window.history.replaceState(null, "", "/device?from=laptop&sign-in=email");
+      render(<App />);
       expect(screen.getByText("Clerk sign-in")).toBeInTheDocument();
       expect(clerk.signInProps.at(-1)).toEqual({
         withSignUp: true,
-        fallbackRedirectUrl: "/device?from=laptop",
-        signUpFallbackRedirectUrl: "/device?from=laptop",
+        forceRedirectUrl: "/device?from=laptop",
+        signUpForceRedirectUrl: "/device?from=laptop",
       });
     } finally {
       window.history.replaceState(null, "", "/");
@@ -579,7 +588,7 @@ describe("App", () => {
           json(200, { userId: "user_1", team: null, role: null, level: null, firstVisit: false }),
       });
       const { rerender } = render(<App />);
-      await screen.findByText("Create a Team, or choose one you've been invited to");
+      await screen.findByRole("heading", { name: "Or create your own Team" });
 
       clerk.auth.orgId = "org_1";
       serve({
