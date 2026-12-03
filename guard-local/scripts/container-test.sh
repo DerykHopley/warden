@@ -5,7 +5,18 @@
 #   guard-local/scripts/container-test.sh
 # Builds through scripts/cargo.sh (cargo under podman) on a laptop, and with cargo directly when CI is set. What the
 # test container runs is staged in a temporary folder, removed when it ends.
+# A relative XDG base directory is ignored (see the loop below), as cargo.sh does.
+# Tested by scripts/test/guard-local-container-test.test.sh.
 set -euo pipefail
+
+# A relative (or empty) XDG_DATA_HOME, XDG_CONFIG_HOME, XDG_RUNTIME_DIR or XDG_STATE_HOME is ignored, as the XDG Base
+# Directory spec says ("it should consider the path invalid and ignore it"): removed from the environment before any
+# podman call, the cleanup's included, so each runs as with it unset. Podman would read a relative one against its
+# current folder: its storage under ./rel, or no runtime dir at all (#1021, as #1000 in cargo.sh). An absolute one
+# passes through.
+for xdg_var in XDG_DATA_HOME XDG_CONFIG_HOME XDG_RUNTIME_DIR XDG_STATE_HOME; do
+  [[ ${!xdg_var:-} == /* ]] || unset "$xdg_var"
+done
 
 crate=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 target=x86_64-unknown-linux-musl
