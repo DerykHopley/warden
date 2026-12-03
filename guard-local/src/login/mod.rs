@@ -201,7 +201,10 @@ pub fn login(
         device_id: issued.device_id.to_string(),
         kind,
         team: team.to_string(),
-        shell_base_url: model_path::shell_base_url(request.shell_base_url),
+        shell_base_url: model_path::shell_base_url(
+            request.shell_base_url,
+            claude_settings::base_url(paths).ok().flatten().as_deref(),
+        ),
     };
     if let Err(error) = linked.save(paths) {
         // The new token has replaced the old one in the keyring, so an older device.json would say linked with a

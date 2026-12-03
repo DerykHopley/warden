@@ -268,6 +268,20 @@ fn refusal(file: &Path, metadata: &fs::Metadata, me: u32) -> Option<String> {
     None
 }
 
+/// Why a write of user settings would leave the file as it is, found without writing: a link to nothing, or a target
+/// `refusal` turns down. `None` when nothing stops a write (no file yet counts as writable); `status` reads it.
+pub fn cant_write(paths: &Paths) -> Option<String> {
+    let file = paths.claude_settings();
+    let target = match target_of(&file) {
+        Ok(target) => target,
+        Err(why) => return Some(why),
+    };
+    let metadata = fs::metadata(&target).ok()?;
+    // SAFETY: geteuid has no preconditions and can't fail.
+    let me = unsafe { libc::geteuid() };
+    refusal(&file, &metadata, me)
+}
+
 /// The command Claude Code runs: the binary's path in single quotes, so `sh -c` reads it as one word, then `hook`.
 fn command_for(binary: &str) -> String {
     format!("'{}' hook", binary.replace('\'', r"'\''"))
@@ -1048,6 +1062,29 @@ mod tests {
         assert_eq!(refusal(&file, &metadata, metadata.uid()), None);
         let why = refusal(&file, &metadata, metadata.uid() + 1).expect("another user's file");
         assert!(why.contains(&file.display().to_string()), "{why}");
+    }
+
+    #[test]
+    fn cant_write_says_why_a_file_would_be_left_before_it_is_tried() {
+        let sandbox = sandbox();
+        let file = sandbox.paths.claude_settings();
+        assert_eq!(cant_write(&sandbox.paths), None, "no file yet");
+        sandbox.write("{}");
+        assert_eq!(cant_write(&sandbox.paths), None);
+
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o444)).unwrap();
+        assert_eq!(
+            cant_write(&sandbox.paths),
+            Some(format!(
+                "{} isn't writable by its owner (mode 444)",
+                file.display()
+            ))
+        );
+
+        std::fs::remove_file(&file).unwrap();
+        std::os::unix::fs::symlink("../dotfiles/settings.json", &file).unwrap();
+        let why = cant_write(&sandbox.paths).expect("a link to nothing");
+        assert!(why.contains("which isn't there"), "{why}");
     }
 
     const OURS: &str = "http://127.0.0.1:8899";

@@ -353,6 +353,32 @@ fn run_with_a_config_without_a_warden_url_is_not_restarted_and_not_failed() {
 
 #[test]
 #[ignore = "container-only: guard-local/scripts/container-test.sh"]
+fn a_run_that_is_not_set_up_still_takes_out_the_base_url_a_killed_run_left() {
+    reset();
+    install("https://warden.test");
+    running_pid();
+    let stop = systemctl(&["stop", UNIT]);
+    assert!(stop.status.success(), "{}", text(&stop.stderr));
+    std::fs::create_dir_all(paths().claude_dir()).unwrap();
+    let left = serde_json::json!({
+        "model": "opus",
+        "env": { BASE_URL_VAR: guard_local::safeagents::base_url() }
+    });
+    std::fs::write(paths().claude_settings(), left.to_string()).unwrap();
+    std::fs::write(paths().config_file(), "{}").unwrap();
+
+    let start = systemctl(&["start", UNIT]);
+    assert!(start.status.success(), "{}", text(&start.stderr));
+    wait_until("run stops on the invalid config", || {
+        matches!(property("ActiveState").as_str(), "inactive" | "failed")
+    });
+    assert_eq!(property("ExecMainStatus"), NOT_SET_UP_EXIT.to_string());
+    assert_eq!(claude_settings(), serde_json::json!({ "model": "opus" }));
+    reset();
+}
+
+#[test]
+#[ignore = "container-only: guard-local/scripts/container-test.sh"]
 fn uninstall_stops_and_disables_the_service_and_twice_says_nothing_to_remove() {
     // Which files go is the unit tests'; this checks what systemd makes of it.
     reset();
