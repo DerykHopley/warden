@@ -533,6 +533,12 @@ export function ProductsPage({ getToken, me, onSessionEnded, refreshMe, refreshS
       <h1 tabIndex={-1} data-focus="heading">
         Products
       </h1>
+      {/* For every Role and in every state, so a new person can tell what the form is for (#971). */}
+      <p className="muted">
+        A Product is software your Team ships, built from one or more Repos. Add its Repo URLs to
+        tie it to them, and the frameworks it uses with their versions: Warden checks those versions
+        against known vulnerabilities (CVEs) and opens Patch Findings on the Product.
+      </p>
       {gone && (
         <p className="notice" role="alert">
           {PRODUCT_GONE}
