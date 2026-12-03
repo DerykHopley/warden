@@ -254,6 +254,30 @@ test.describe("Name your Team (spec #845)", () => {
       await expect(guard.getByText("0 of 4 done")).toBeVisible();
       await expect(guard.locator('li[aria-current="step"]')).toHaveText("Connect GitHub");
 
+      // Me's full width: at 1600px Your modules is a column beside the chat, reaching the content's right edge (1480px,
+      // centred), with no empty strip; at 1024 and 390px it stacks under the chat.
+      const firstDay = page.getByRole("region", { name: "Your first day" });
+      for (const { width, beside } of [
+        { width: 1600, beside: true },
+        { width: 1024, beside: false },
+        { width: 390, beside: false },
+      ]) {
+        await page.setViewportSize({ width, height: 900 });
+        const chat = (await firstDay.boundingBox())!;
+        const modules = (await yourModules.boundingBox())!;
+        if (beside) {
+          expect(modules.x, `at ${width}px`).toBeGreaterThanOrEqual(chat.x + chat.width);
+          expect(modules.x + modules.width, `at ${width}px`).toBeCloseTo(
+            (width + 1480) / 2 - 16,
+            0,
+          );
+        } else {
+          expect(modules.y, `at ${width}px`).toBeGreaterThanOrEqual(chat.y + chat.height);
+        }
+        expect(await expectNoSidewaysScroll(page), `at ${width}px`).toBeLessThanOrEqual(width);
+      }
+      await page.setViewportSize({ width: 1280, height: 720 });
+
       await answers.getByRole("link", { name: "Take me there" }).click();
       await expect(page).toHaveURL(new URL("/setup#setup-github", baseURL).href);
       await page.goBack();

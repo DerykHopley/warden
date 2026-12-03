@@ -2637,11 +2637,40 @@ button.text-button {
   text-underline-offset: 3px;
 }
 
-/* Your modules (Me, #945): an Admin's started modules, one card each, in a row as wide as the conversation's card.
-   Each track at least 260px, three to the row at full width (a lone card keeps a third), one under another on a phone. */
+/* Your modules (Me, #945): an Admin's started modules, one card each. Under Show your first day again, a row across
+   Me's width, each track at least 340px, so a step and its Done fit on one line (a lone card keeps its share), one
+   under another on a phone. */
 .your-modules {
-  max-width: 1040px;
   margin-top: 32px;
+}
+
+/* While an Admin's first day shows, the conversation and Your modules share Me's full width: from 1100px of column,
+   Your modules is a column of its own beside the chat (300 to 360px, its cards one under another); under that, it
+   stacks under the conversation, its cards in a row. */
+.first-day-layout {
+  display: grid;
+  gap: 32px;
+}
+
+.first-day-layout .first-day.conversation {
+  max-width: none;
+  min-width: 0;
+}
+
+.first-day-layout .your-modules {
+  margin-top: 0;
+  min-width: 0;
+}
+
+@container app-column (min-width: 1100px) {
+  .first-day-layout.has-modules {
+    grid-template-columns: minmax(0, 1fr) minmax(300px, 360px);
+    align-items: start;
+  }
+
+  .first-day-layout .module-cards {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .your-modules h2 {
@@ -2653,7 +2682,7 @@ button.text-button {
 
 .module-cards {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(340px, 100%), 1fr));
   gap: 16px;
 }
 
@@ -2695,6 +2724,7 @@ button.text-button {
   display: flex;
   align-items: center;
   gap: 10px;
+  min-height: 44px;
   padding: 0 8px;
   border-radius: var(--radius);
   overflow-wrap: anywhere;
@@ -2706,10 +2736,11 @@ button.text-button {
   outline: 1px solid var(--focus-line);
 }
 
+/* The link is inline, so "(optional)" and "Done" follow its last word on the step's line, wrapping only when the line is
+   full; its 12px padding above and below keeps a target at least 44px high round the text. */
 .module-steps a {
-  display: inline-flex;
-  align-items: center;
-  min-height: 44px;
+  display: inline;
+  padding: 12px 0;
 }
 
 /* A step's mark: its number, or ✓ once Done; drawn from data-mark, so it adds no words to the step. */

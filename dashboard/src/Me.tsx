@@ -1,8 +1,8 @@
 // The Me page (People spec #561, stories 5 to 8): the person's own first day in their Team. What Warden collects about
 // them, at the Team's Privacy tier; the link step, which ties their laptop user name to their pseudonym; and where to go
 // next. An Admin's first day is Warden's conversation instead (#945), which asks what they want to do and walks them through
-// that module's steps; its places are saved by first-day-saves.ts. They hide the section, and bring it back. Under it, an
-// Admin's started modules (Your modules), shown or hidden alike. Then Your sessions: their own Agent sessions,
+// that module's steps; its places are saved by first-day-saves.ts. They hide the section, and bring it back. Beside or under
+// it, an Admin's started modules (Your modules), shown or hidden alike. Then Your sessions: their own Agent sessions,
 // each Finding on them opening the detail card. It never names another person. Each read and write is sent only once
 // /api/me confirms the Team the page was opened in, with the token that answer was asked with (#603).
 import {
@@ -300,19 +300,24 @@ export function MePage({ getToken, me, onSessionEnded, refreshMe, panel }: PageP
       {page.result !== "loading" && <CallRefused result={page.result} onRetry={page.retry} />}
       {page.result !== "loading" && <TeamRefused result={page.result} />}
       {conversation !== null && (
-        // A Team of its own: the conversation opens at that Team's saved place.
-        <FirstDayConversation
-          key={me.team ?? ""}
-          firstDay={conversation.firstDay}
-          start={conversation.start}
-          headingRef={headingRef}
-          busy={busy}
-          line={line}
-          placeLine={placeLine}
-          onHide={() => void save(true)}
-          onPlace={savePlace}
-          onLeave={leave}
-        />
+        // The conversation and Your modules share Me's full width: the modules a column beside the chat on a wide
+        // column, under it on a narrow one (#945).
+        <div className={`first-day-layout${modules.length > 0 ? " has-modules" : ""}`}>
+          {/* A Team of its own: the conversation opens at that Team's saved place. */}
+          <FirstDayConversation
+            key={me.team ?? ""}
+            firstDay={conversation.firstDay}
+            start={conversation.start}
+            headingRef={headingRef}
+            busy={busy}
+            line={line}
+            placeLine={placeLine}
+            onHide={() => void save(true)}
+            onPlace={savePlace}
+            onLeave={leave}
+          />
+          {modules.length > 0 && <YourModules cards={modules} />}
+        </div>
       )}
       {shown !== null && !shown.firstDay.dismissed && me.role !== "admin" && (
         <FirstDay
@@ -345,8 +350,8 @@ export function MePage({ getToken, me, onSessionEnded, refreshMe, panel }: PageP
           )}
         </div>
       )}
-      {/* An Admin's started modules, under the first day, shown or hidden (#945). */}
-      {modules.length > 0 && <YourModules cards={modules} />}
+      {/* With the conversation hidden, an Admin's started modules stay, under Show your first day again (#945). */}
+      {conversation === null && modules.length > 0 && <YourModules cards={modules} />}
       {shown !== null && (
         // A new link is a new list: linking in the link step asks for the sessions again, with no reload.
         <YourSessions

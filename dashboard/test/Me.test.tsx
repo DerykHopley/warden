@@ -334,7 +334,7 @@ describe("an Admin's first day (#945)", () => {
     expect(moduleSteps("Guard")[0]).toEqual(["Connect GitHub Done", "/setup#setup-github", null]);
   });
 
-  it("shows Your modules under the conversation, apart from it: only the started modules, each with its state and the step the conversation is at", async () => {
+  it("shows Your modules after the conversation, apart from it: only the started modules, each with its state and the step the conversation is at", async () => {
     renderMe("admin", {
       firstDay: () => json(200, { dismissed: false, privacyTier: "details", place: GUARD_STEP }),
       installations: INSTALLED,
