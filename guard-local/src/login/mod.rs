@@ -2,6 +2,7 @@
 //! every precondition before it asks Warden for anything, prints the page and the code for the person to approve,
 //! polls until they do, keeps the Device token in the OS keyring and writes `device.json`, which never holds it.
 
+use std::ffi::OsStr;
 use std::io::{BufRead, Write};
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -78,9 +79,10 @@ pub struct Request<'a> {
     /// Sent with the start when it's set and not empty, so Warden links this laptop user's sessions to the person
     /// who approves the login (#804); shown to the person, never kept.
     pub user_name: Option<&'a str>,
-    /// The shell's `ANTHROPIC_BASE_URL`, or `None` when it's unset. Only its origin is kept, in `device.json`: while
-    /// there's one, Claude Code's model calls stay out of SafeAgents (`model_path`).
-    pub shell_base_url: Option<&'a str>,
+    /// The shell's `ANTHROPIC_BASE_URL`, or `None` when it's unset, as the raw value, so one that isn't valid UTF-8
+    /// still counts as set (#964). Only its origin is kept, in `device.json`: while there's one, Claude Code's model
+    /// calls stay out of SafeAgents (`model_path`).
+    pub shell_base_url: Option<&'a OsStr>,
     pub as_root: bool,
     /// The terminal to ask the kind on; `None` when stdin isn't one.
     pub terminal: Option<&'a mut dyn BufRead>,

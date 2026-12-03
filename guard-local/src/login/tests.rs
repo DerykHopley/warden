@@ -827,15 +827,20 @@ fn logging_in_again_replaces_the_token_and_rewrites_device_json() {
     );
 }
 
+/// A shell's `ANTHROPIC_BASE_URL` of `value`, as `login` reads it.
+fn shell(value: &str) -> Option<&OsStr> {
+    Some(OsStr::new(value))
+}
+
 /// A login for `TEAM` as a Company device from a shell whose `ANTHROPIC_BASE_URL` is `shell_base_url`, and the
 /// `device.json` it wrote.
-fn login_from_shell(shell_base_url: Option<&str>) -> (Ran, Option<LinkedDevice>, String) {
+fn login_from_shell(shell_base_url: Option<&OsStr>) -> (Ran, Option<LinkedDevice>, String) {
     login_from_shell_with_settings(shell_base_url, None)
 }
 
 /// `login_from_shell`, on a laptop whose Claude Code user settings hold `settings`.
 fn login_from_shell_with_settings(
-    shell_base_url: Option<&str>,
+    shell_base_url: Option<&OsStr>,
     settings: Option<&str>,
 ) -> (Ran, Option<LinkedDevice>, String) {
     let (_sandbox, ran, device, text) = login_from_shell_keeping_sandbox(shell_base_url, settings);
@@ -844,7 +849,7 @@ fn login_from_shell_with_settings(
 
 /// `login_from_shell_with_settings`, giving back the laptop it ran on as well.
 fn login_from_shell_keeping_sandbox(
-    shell_base_url: Option<&str>,
+    shell_base_url: Option<&OsStr>,
     settings: Option<&str>,
 ) -> (Sandbox, Ran, Option<LinkedDevice>, String) {
     let stub = Stub::start(vec![
@@ -875,7 +880,7 @@ fn login_from_shell_keeping_sandbox(
 #[test]
 fn a_shell_base_url_is_kept_as_its_origin_alone_and_login_says_model_calls_wont_go_through_safeagents()
  {
-    let (ran, device, text) = login_from_shell(Some(
+    let (ran, device, text) = login_from_shell(shell(
         "https://dev:hunter2@proxy.example:8443/v1/anthropic?key=abc",
     ));
 
@@ -899,7 +904,7 @@ fn a_shell_base_url_is_kept_as_its_origin_alone_and_login_says_model_calls_wont_
 
 #[test]
 fn a_shell_base_url_that_is_not_a_url_is_kept_as_set_not_a_url() {
-    let (ran, device, _) = login_from_shell(Some("proxy.example:secret"));
+    let (ran, device, _) = login_from_shell(shell("proxy.example:secret"));
 
     assert_eq!(
         device.unwrap().shell_base_url.as_deref(),
@@ -916,9 +921,29 @@ fn a_shell_base_url_that_is_not_a_url_is_kept_as_set_not_a_url() {
 }
 
 #[test]
+fn a_shell_base_url_that_is_not_valid_utf8_is_kept_as_set_not_a_url() {
+    // #964: set, so it keeps Guard Local out, as `junk` does; not read as unset.
+    use std::os::unix::ffi::OsStrExt;
+    let (ran, device, _) = login_from_shell(Some(OsStr::from_bytes(b"\xff")));
+
+    assert_eq!(
+        device.unwrap().shell_base_url.as_deref(),
+        Some("set (not a URL)")
+    );
+    assert!(
+        ran.out.contains(
+            "\nClaude Code's model calls won't go through SafeAgents: ANTHROPIC_BASE_URL is set in your shell \
+             (not a URL). Unset it and run guard-local login again to put SafeAgents in the path.\n"
+        ),
+        "{}",
+        ran.out
+    );
+}
+
+#[test]
 fn no_shell_base_url_an_empty_one_or_guard_locals_own_is_kept_as_none_and_login_says_nothing_of_it()
 {
-    for shell_base_url in [None, Some(""), Some("http://127.0.0.1:8899")] {
+    for shell_base_url in [None, shell(""), shell("http://127.0.0.1:8899")] {
         let (ran, device, _) = login_from_shell(shell_base_url);
 
         assert_eq!(device.unwrap().shell_base_url, None, "{shell_base_url:?}");
@@ -942,7 +967,7 @@ fn settings_with_their_proxy() -> String {
 fn a_shell_base_url_equal_to_the_one_in_user_settings_is_kept_as_the_shells_and_login_says_so() {
     // #950: a proxy the developer set in both places is theirs, a login inside a Claude Code session included.
     let (ran, device, _) =
-        login_from_shell_with_settings(Some(THEIR_PROXY), Some(&settings_with_their_proxy()));
+        login_from_shell_with_settings(shell(THEIR_PROXY), Some(&settings_with_their_proxy()));
 
     assert_eq!(device.unwrap().shell_base_url.as_deref(), Some(THEIR_PROXY));
     assert!(
@@ -959,7 +984,7 @@ fn a_shell_base_url_equal_to_the_one_in_user_settings_is_kept_as_the_shells_and_
 fn a_shell_base_url_kept_at_login_keeps_guard_local_out_after_settings_lose_theirs() {
     // #950, the verifier's steps on #925: the entry taken out of user settings, the shell's still counts.
     let (sandbox, _, _, _) =
-        login_from_shell_keeping_sandbox(Some(THEIR_PROXY), Some(&settings_with_their_proxy()));
+        login_from_shell_keeping_sandbox(shell(THEIR_PROXY), Some(&settings_with_their_proxy()));
     std::fs::write(sandbox.paths.claude_settings(), "{}").unwrap();
 
     let applied = model_path::apply(&sandbox.paths, &safeagents::Health::Running);

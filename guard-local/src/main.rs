@@ -127,7 +127,8 @@ fn login(paths: &Paths, team: Option<&str>, kind: Option<&str>) -> Result<(), Fa
     // The laptop user the hook sends; unset (or not UTF-8), the login goes on with no link.
     let user = std::env::var("USER").ok();
     // Read here, in the person's shell: the service starts with its manager's environment, never this one.
-    let shell_base_url = std::env::var("ANTHROPIC_BASE_URL").ok();
+    // As raw bytes: one that isn't valid UTF-8 is still set, and keeps Guard Local out of the path (#964).
+    let shell_base_url = std::env::var_os("ANTHROPIC_BASE_URL");
     // What Claude Code's hook runs, found before anything is asked of Warden.
     let binary = current_exe()?;
     let request = login::Request {
