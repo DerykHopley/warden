@@ -49,8 +49,8 @@ describe("sharedCheck: a retry waiting on a stopped check", () => {
     await expect(stopped.answer).rejects.toThrow("the check broke");
   });
 
-  it("logs the stopped check's throw as an error with the user id before it starts fresh (#946)", async () => {
-    const { checker, fail } = failingThenFresh();
+  it("logs the stopped check's throw as an error with the user id before it starts fresh (#946, #1004)", async () => {
+    const { checker, signals, fail } = failingThenFresh();
     const sharedCheck = createSharedCheck(logger);
 
     const stopped = sharedCheck(checker, USER, SERVER_ID);
@@ -60,12 +60,38 @@ describe("sharedCheck: a retry waiting on a stopped check", () => {
 
     expect(await retry.answer).toEqual(FRESH);
     await expect(stopped.answer).rejects.toThrow("the check broke");
+    // The retry still waits, so the fresh check the line names does start.
+    expect(signals).toHaveLength(2);
     expect(entries()).toEqual([
       {
         userId: USER,
         error: expect.objectContaining({ name: "Error", message: "the check broke" }),
         severity: "ERROR",
         message: "a stopped Discord check threw; starting a fresh one",
+        time: expect.any(String),
+      },
+    ]);
+  });
+
+  it("logs the throw once without claiming a fresh check when the retry gave up too (#1004)", async () => {
+    const { checker, signals, fail } = failingThenFresh();
+    const sharedCheck = createSharedCheck(logger);
+
+    const stopped = sharedCheck(checker, USER, SERVER_ID);
+    stopped.stop.abort();
+    const retry = sharedCheck(checker, USER, SERVER_ID);
+    retry.stop.abort();
+    fail(new Error("the check broke"));
+
+    expect(await retry.answer).toEqual({ kind: "discord_unreachable" });
+    await expect(stopped.answer).rejects.toThrow("the check broke");
+    expect(signals).toHaveLength(1);
+    expect(entries()).toEqual([
+      {
+        userId: USER,
+        error: expect.objectContaining({ name: "Error", message: "the check broke" }),
+        severity: "ERROR",
+        message: "a stopped Discord check threw; no press waits, so none starts",
         time: expect.any(String),
       },
     ]);
