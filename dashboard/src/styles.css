@@ -1275,7 +1275,8 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   border-radius: var(--radius);
 }
 
-/* With no Findings at all, the line under the summary that points to Setup: quiet, its link a 44px-high target. */
+/* With no Findings at all, the line under the summary that points to Setup: quiet, its link a 44px-high target. Setup's
+   next step under a linked installation, pointing back to Findings (#969), is dressed the same way. */
 .setup-line {
   margin: 0;
   color: var(--muted);

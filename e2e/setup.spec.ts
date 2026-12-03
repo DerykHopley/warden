@@ -93,6 +93,43 @@ test("an Admin installs the app, signs in with GitHub and links installation 42 
   await expect(page.getByRole("link", { name: "Back to Setup" })).toHaveAttribute("href", "/setup");
 });
 
+// Back on Setup after linking (#969): the GitHub section leads with the link and its next step, above the install link.
+// The seeded Acme has no installation linked, so the Team's installations are faked in the browser.
+for (const width of [390, 1024, 1600]) {
+  test(`at ${width}px, an Admin's GitHub section leads with the linked installation and its next step to Findings, above the install link (#969)`, async ({
+    page,
+    signIn,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await signIn(ADA);
+    await page.route("**/api/github/app", (route) => route.fulfill({ json: APP }));
+    await page.route("**/api/github/installations", (route) =>
+      route.fulfill({
+        json: { installations: [{ installation_id: 42, linked_at: "2026-11-27T09:14:00.000Z" }] },
+      }),
+    );
+    await page.goto("/setup");
+
+    const github = page.getByRole("region", { name: "GitHub" });
+    const linked = github.getByText(/^GitHub is linked: installation 42, since /);
+    const findings = github.getByRole("link", { name: "Findings" });
+    const install = github.getByRole("link", { name: "Install the GitHub app on another account" });
+    await expect(install).toBeVisible();
+    await expect(linked).toBeVisible();
+    await expect(github.getByRole("strong")).toHaveText("GitHub is linked");
+    const tops = await Promise.all(
+      [linked, findings, install].map(async (part) => (await part.boundingBox())!.y),
+    );
+    expect(tops).toEqual([...tops].sort((a, b) => a - b));
+    await expectNoSidewaysScroll(page);
+    await expectTargets([findings, install]);
+    await expectRings(page, [findings, install]);
+
+    await findings.click();
+    await expect(page).toHaveURL(/\/findings$/);
+  });
+}
+
 // Story 5 (#224): an Admin grants write access from Setup, with Warden's second GitHub app, the write app. The e2e
 // server's write app reaches only the GitHub fake (`fake-github.ts`), which answers no sign-in, so the write app's
 // settings and the grant's answer are faked in the browser, as story 1's are; GitHub's sign-in page is faked the same
