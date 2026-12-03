@@ -109,7 +109,9 @@ Each outside service, what Warden sends it, and when.
   Clerk user id, which makes them its `org:admin`. Warden keeps the Organization's id as the Team's, and logs neither
   the name nor anything else about the person beyond their Clerk user id. The Discord check (spec #845, #855): Clerk
   keeps the Discord sign-in's token, and Warden reads it through Clerk's Backend API when someone creates a Team under
-  `discord` (the Discord bullet, below); Warden sends Clerk only the person's Clerk user id for that read.
+  `discord` (the Discord bullet, below); Warden sends Clerk only the person's Clerk user id for that read. Clerk's
+  own telemetry is off in the dashboard (`telemetry={false}` on its ClerkProvider, #937), so the browser sends Clerk
+  no usage events (`clerk-telemetry.com`); the CSP's `connect-src` blocks that host as well.
 - **Discord:** when someone creates a Team under the `discord` Team creation limit, Warden sends their Discord token
   (read from Clerk) to `discord.com` to list their servers: `GET /users/@me/guilds`, under the `guilds` scope,
   once per Create (a page for each 200 servers they're in), and Warden takes from it only whether the Discord server is

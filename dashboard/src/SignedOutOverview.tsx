@@ -6,6 +6,7 @@ import { HandleSSOCallback, SignIn, useClerk, useSignIn } from "@clerk/react";
 import { isClerkAPIResponseError } from "@clerk/react/errors";
 import { useEffect, useId, useRef, useState } from "react";
 import { DATA_DOC_URL, INSTALL_CARDS, type InstallCard } from "./install-cards.ts";
+import { CREATED_LANDING } from "./landing.ts";
 import { goTo } from "./navigate.ts";
 import {
   emailSignInAt,
@@ -14,6 +15,7 @@ import {
   keptReturnPath,
   SSO_CALLBACK_PATH,
 } from "./return-path.ts";
+import { waitsOnTeamTask } from "./session-task.ts";
 
 export { SSO_CALLBACK_PATH };
 
@@ -179,8 +181,9 @@ function sessionExists(error: unknown): boolean {
  * Takes a person on with the session Clerk's client already holds (#937): a first Discord sign-up can leave one pending
  * on a task while Warden still counts the person signed out. It sets that session active. Clerk then loads the task
  * address itself for a task in `taskUrls` (clerk-js 6.49.0's `setActive`): choose-organization's is Setup, where the
- * shell shows Name your Team. Otherwise Clerk calls `navigate`: an active session goes to `returnPath`; a session on
- * any other task goes to the email form, whose Clerk sign-in shows that task. With no session in the client to set,
+ * shell shows Name your Team. Otherwise Clerk calls `navigate`: an active session goes to `returnPath`, a
+ * choose-organization one to that same Setup, and a session on any other task to the email form, whose Clerk sign-in
+ * shows that task. With no session in the client to set,
  * the page loads `returnPath` again, so Clerk reads its client afresh. False when setting it active fails.
  */
 async function continueHeldSession(
@@ -198,7 +201,9 @@ async function continueHeldSession(
     await clerk.setActive({
       session: held.id,
       navigate: ({ session, decorateUrl }) => {
-        goTo(session.currentTask ? emailSignInAt(returnPath) : decorateUrl(returnPath));
+        // Choose-organization's is the same address Clerk's `taskUrls` would load, undecorated as Clerk loads it.
+        if (waitsOnTeamTask(session)) goTo(CREATED_LANDING);
+        else goTo(session.currentTask ? emailSignInAt(returnPath) : decorateUrl(returnPath));
       },
     });
     return true;

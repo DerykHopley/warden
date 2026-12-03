@@ -10,8 +10,8 @@ type ProviderProps = ComponentProps<typeof ClerkProvider>;
  * Team creation is off (#903), so a new person's session waits on the choose-organization task, which Clerk would show
  * as its own screen inside the sign-in. Sent here instead, they see Warden's Name your Team, which the shell shows at
  * every address to someone in no Team. Clerk loads this same address again once a switch finishes the task (clerk-js
- * 6.50.0's `setActive`), so it's where a creator lands: Setup (`CREATED_LANDING`), never `/teams/new`, where someone
- * in a Team is offered another one.
+ * 6.49.0 and 6.50.0's `setActive`), as Name your Team does after Create, so it's where a creator lands: Setup
+ * (`CREATED_LANDING`), never `/teams/new`, where someone in a Team is offered another one.
  */
 export const taskUrls = {
   "choose-organization": CREATED_LANDING,
