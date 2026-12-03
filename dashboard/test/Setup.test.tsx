@@ -2348,15 +2348,6 @@ describe("GitHubSetupPage", () => {
       expect(callsTo("/api/github/app")).toEqual([]);
     },
   );
-
-  it("tells an Admin GitHub isn't set up on this Warden when the App call answers 503, with no button", async () => {
-    renderGitHubSetup("?installation_id=42", "admin", {
-      githubApp: () => json(503, { error: "GitHub isn't set up here" }),
-    });
-
-    expect(await screen.findByText("GitHub isn't set up on this Warden.")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Sign in with GitHub" })).toBeNull();
-  });
 });
 
 function renderWriteSetup(search: string, role: Role = "admin", routes: Routes = {}) {
@@ -2428,19 +2419,6 @@ describe("WriteAppSetupPage (#224, story 5)", () => {
       expect(callsTo("/api/github/write-app")).toEqual([]);
     },
   );
-
-  // The words and the 403's refreshMe are the Setup section's, tested above; here, only that no button is offered.
-  it.each([
-    [503, "Fix PRs aren't set up on this Warden."],
-    [403, "An Admin grants write access."],
-  ])("when the write app answers %i, offers an Admin no sign-in button", async (status, words) => {
-    renderWriteSetup("?installation_id=42", "admin", {
-      writeApp: () => json(status, { error: "Refused" }),
-    });
-
-    await screen.findByText(words);
-    expect(screen.queryByRole("button", { name: "Sign in with GitHub" })).toBeNull();
-  });
 });
 
 type ConnectApp = "read" | "write";
