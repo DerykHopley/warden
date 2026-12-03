@@ -145,9 +145,14 @@ pub fn find_uv(paths: &Paths, search_path: Option<&OsStr>) -> Option<PathBuf> {
     let on_path = search_path.into_iter().flat_map(std::env::split_paths);
     on_path
         .chain([paths.root().join(".local/bin")])
-        .filter(|dir| dir.is_absolute())
         .map(|dir| dir.join("uv"))
-        .find(|file| is_executable(file))
+        .find(|uv| usable_uv(uv))
+}
+
+/// A recorded `uv` the service can run: an absolute path to an executable file. A relative one (only a hand edit
+/// records one) counts as none, as the service runs from another folder than the one it's executable from.
+pub fn usable_uv(uv: &Path) -> bool {
+    uv.is_absolute() && is_executable(uv)
 }
 
 pub fn is_executable(file: &Path) -> bool {
@@ -494,7 +499,7 @@ pub fn status_line(paths: &Paths, config: Option<&Config>, service_running: bool
     } else {
         None
     };
-    let has_uv = config.uv.as_deref().is_some_and(is_executable);
+    let has_uv = config.uv.as_deref().is_some_and(usable_uv);
     let installed = complete_pin(&layout).is_some();
     match health {
         Some(Health::Running) => format!("running on {} (flag)", listen_address()),
@@ -622,8 +627,9 @@ pub struct Supervisor {
 
 impl Supervisor {
     /// Starts the supervisor. With no `uv` it runs SafeAgents from a complete install at the pin; with no `uv` and none there, it says
-    /// so in the log and in the health file, and starts nothing.
+    /// so in the log and in the health file, and starts nothing. A `uv` that fails `usable_uv` counts as none.
     pub fn start(paths: &Paths, uv: Option<PathBuf>, upstream: String) -> io::Result<Supervisor> {
+        let uv = uv.filter(|uv| usable_uv(uv));
         let layout = Layout::new(paths);
         let mut applier = model_path::Applier::new(paths);
         let (sender, stop) = Stop::channel();
@@ -799,6 +805,7 @@ fn run_once(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::executable;
     use std::os::unix::fs::PermissionsExt;
 
     const OTHER_PIN: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -812,12 +819,6 @@ mod tests {
             .get_args()
             .map(|arg| arg.to_string_lossy().into_owned())
             .collect()
-    }
-
-    fn executable(file: &Path, text: &str) {
-        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-        std::fs::write(file, text).unwrap();
-        std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
 
     #[test]
@@ -1516,6 +1517,30 @@ mod tests {
     }
 
     #[test]
+    fn a_supervisor_given_a_relative_uv_and_no_install_starts_nothing_and_says_uv_not_found() {
+        // #929: the service runs from another folder, so a relative uv counts as none.
+        let dir = tempfile::tempdir().unwrap();
+        let paths = paths(dir.path());
+        let layout = Layout::new(&paths);
+        let relative = crate::test_support::relative_uv::relative_uv();
+        let supervisor = Supervisor::start(
+            &paths,
+            Some(relative.path.clone()),
+            SAFEAGENTS_UPSTREAM.to_owned(),
+        )
+        .unwrap();
+        assert_eq!(
+            read_health(&layout),
+            Some(Health::NotRunning {
+                reason: format!("uv not found: {UV_HINT}")
+            })
+        );
+        // No install began: no constraints were written for uv.
+        assert!(!layout.constraints().exists());
+        supervisor.stop();
+    }
+
+    #[test]
     fn a_child_that_can_no_longer_be_waited_for_is_a_failure_not_a_hang() {
         let mut child = Command::new("sh").args(["-c", "exit 0"]).spawn().unwrap();
         let pid = libc::pid_t::try_from(child.id()).unwrap();
@@ -1604,10 +1629,40 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let paths = paths(dir.path());
         let expected = format!("uv not found: {UV_HINT}");
+        // Executable from this folder, but the service runs from another (#929).
+        let relative = crate::test_support::relative_uv::relative_uv();
         for running in [false, true] {
             assert_eq!(status_line(&paths, Some(&config(None)), running), expected);
             let gone = Some(dir.path().join("gone/uv"));
             assert_eq!(status_line(&paths, Some(&config(gone)), running), expected);
+            let relative = Some(relative.path.clone());
+            assert_eq!(
+                status_line(&paths, Some(&config(relative)), running),
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn a_usable_uv_is_an_absolute_path_to_an_executable_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let uv = dir.path().join("bin/uv");
+        executable(&uv, "#!/bin/sh\n");
+        assert!(usable_uv(&uv));
+
+        let relative = crate::test_support::relative_uv::relative_uv();
+        let not_executable = dir.path().join("plain/uv");
+        std::fs::create_dir_all(not_executable.parent().unwrap()).unwrap();
+        std::fs::write(&not_executable, "#!/bin/sh\n").unwrap();
+        for unusable in [
+            PathBuf::new(),
+            PathBuf::from("uv"),
+            relative.path.clone(),
+            dir.path().join("gone/uv"),
+            not_executable,
+            dir.path().join("bin"),
+        ] {
+            assert!(!usable_uv(&unusable), "{}", unusable.display());
         }
     }
 

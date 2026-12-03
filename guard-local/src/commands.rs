@@ -127,11 +127,11 @@ pub fn install(
     Ok(())
 }
 
-/// The `uv` the existing config recorded, while it's still an executable file: a re-install from a shell that finds
-/// none keeps it, so a later pin change can still be installed.
+/// The `uv` the existing config recorded, while the service can still run it (`safeagents::usable_uv`): a re-install
+/// from a shell that finds none keeps it, so a later pin change can still be installed.
 fn recorded_uv(paths: &Paths) -> Option<PathBuf> {
     let uv = config::load(paths).ok()??.uv?;
-    safeagents::is_executable(&uv).then_some(uv)
+    safeagents::usable_uv(&uv).then_some(uv)
 }
 
 /// A linked laptop's token is the keyring entry of the Warden it linked to: a config naming another Warden would
@@ -1621,6 +1621,19 @@ mod tests {
     fn install_finding_no_uv_drops_a_recorded_one_that_is_gone() {
         let sandbox = sandbox();
         recorded(&sandbox, sandbox.paths.root().join("gone/uv"));
+        let (result, out) =
+            install_finding(&sandbox, &FakeManager::new(), Some(OsStr::new(EMPTY_PATH)));
+        assert_eq!(result, Ok(()));
+        assert_eq!(saved_uv(&sandbox), None);
+        assert!(out.contains(NO_UV_LINE), "{out}");
+    }
+
+    #[test]
+    fn install_finding_no_uv_drops_a_recorded_relative_one_though_it_is_executable_from_here() {
+        // #929: the service runs from another folder, so a relative uv in a hand-edited config isn't one it can run.
+        let sandbox = sandbox();
+        let relative = crate::test_support::relative_uv::relative_uv();
+        recorded(&sandbox, relative.path.clone());
         let (result, out) =
             install_finding(&sandbox, &FakeManager::new(), Some(OsStr::new(EMPTY_PATH)));
         assert_eq!(result, Ok(()));
