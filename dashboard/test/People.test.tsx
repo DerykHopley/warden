@@ -375,7 +375,7 @@ describe("PeoplePage", () => {
     await userEvent.selectOptions(select, "Lead");
 
     expect(await row("grace@example.com").findByRole("alert")).toHaveTextContent(
-      "This Team wasn't created on Warden. Create your own Team, or ask for an Invitation.",
+      "This Team wasn't set up on Warden. Choose another Team in the Team switcher, or make one with New Team. To join someone else's Team, ask its Admin for an Invitation.",
     );
     expect(screen.queryByText("A Team needs at least one Admin.")).not.toBeInTheDocument();
     expect(select).toHaveValue("member");
@@ -663,7 +663,7 @@ describe("PeoplePage", () => {
     });
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "This Team wasn't created on Warden. Create your own Team, or ask for an Invitation.",
+      "This Team wasn't set up on Warden. Choose another Team in the Team switcher, or make one with New Team. To join someone else's Team, ask its Admin for an Invitation.",
     );
     expect(screen.queryByText(/isn't answering/)).not.toBeInTheDocument();
   });
@@ -822,7 +822,7 @@ describe("The invitation form", () => {
             "This Team wasn't created on Warden: create your own Team, or ask for an Invitation",
           code: "team_not_opened",
         }),
-      "This Team wasn't created on Warden. Create your own Team, or ask for an Invitation.",
+      "This Team wasn't set up on Warden. Choose another Team in the Team switcher, or make one with New Team. To join someone else's Team, ask its Admin for an Invitation.",
     ],
     [
       "a 403 for someone Clerk no longer lists in the Team",
@@ -1663,7 +1663,7 @@ describe("Laptop links (story 9)", () => {
             "This Team wasn't created on Warden: create your own Team, or ask for an Invitation",
           code: "team_not_opened",
         }),
-      "This Team wasn't created on Warden. Create your own Team, or ask for an Invitation.",
+      "This Team wasn't set up on Warden. Choose another Team in the Team switcher, or make one with New Team. To join someone else's Team, ask its Admin for an Invitation.",
       false,
     ],
   ])(
@@ -1773,7 +1773,7 @@ describe("People's writes confirm the Team first (#603)", () => {
       const where = await write();
 
       expect(await within(where).findByRole("alert")).toHaveTextContent(
-        "This Team wasn't created on Warden. Create your own Team, or ask for an Invitation.",
+        "This Team wasn't set up on Warden. Choose another Team in the Team switcher, or make one with New Team. To join someone else's Team, ask its Admin for an Invitation.",
       );
       expect(writeCalls()).toHaveLength(0);
     },
@@ -1811,7 +1811,7 @@ describe("People's writes confirm the Team first (#603)", () => {
           error:
             "This Team wasn't created on Warden: create your own Team, or ask for an Invitation",
         }),
-      "This Team wasn't created on Warden. Create your own Team, or ask for an Invitation.",
+      "This Team wasn't set up on Warden. Choose another Team in the Team switcher, or make one with New Team. To join someone else's Team, ask its Admin for an Invitation.",
     ],
     [
       "429",
