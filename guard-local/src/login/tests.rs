@@ -838,12 +838,12 @@ fn login_from_shell_with_settings(
     shell_base_url: Option<&str>,
     settings: Option<&str>,
 ) -> (Ran, Option<LinkedDevice>, String) {
-    let (_sandbox, ran, device, text) = logged_in_from_shell(shell_base_url, settings);
+    let (_sandbox, ran, device, text) = login_from_shell_keeping_sandbox(shell_base_url, settings);
     (ran, device, text)
 }
 
 /// `login_from_shell_with_settings`, giving back the laptop it ran on as well.
-fn logged_in_from_shell(
+fn login_from_shell_keeping_sandbox(
     shell_base_url: Option<&str>,
     settings: Option<&str>,
 ) -> (Sandbox, Ran, Option<LinkedDevice>, String) {
@@ -959,7 +959,7 @@ fn a_shell_base_url_equal_to_the_one_in_user_settings_is_kept_as_the_shells_and_
 fn a_shell_base_url_kept_at_login_keeps_guard_local_out_after_settings_lose_theirs() {
     // #950, the verifier's steps on #925: the entry taken out of user settings, the shell's still counts.
     let (sandbox, _, _, _) =
-        logged_in_from_shell(Some(THEIR_PROXY), Some(&settings_with_their_proxy()));
+        login_from_shell_keeping_sandbox(Some(THEIR_PROXY), Some(&settings_with_their_proxy()));
     std::fs::write(sandbox.paths.claude_settings(), "{}").unwrap();
 
     let applied = model_path::apply(&sandbox.paths, &safeagents::Health::Running);

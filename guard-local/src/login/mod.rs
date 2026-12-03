@@ -226,12 +226,15 @@ pub fn login(
         let _ = writeln!(out, "{line}");
     }
     // The service adds the base URL itself (it never sees this shell), so only a shell one is said here.
-    if let Some(origin) = &linked.shell_base_url {
+    let in_shell = linked
+        .shell_base_url
+        .clone()
+        .map(|origin| model_path::Reason::InShell { origin });
+    if let Some(set) = in_shell.as_ref().and_then(model_path::Reason::base_url_set) {
         let _ = writeln!(
             out,
-            "Claude Code's model calls won't go through SafeAgents: ANTHROPIC_BASE_URL is set in your shell \
-             ({}). Unset it and run guard-local login again to put SafeAgents in the path.",
-            model_path::shown(origin)
+            "Claude Code's model calls won't go through SafeAgents: {set}. Unset it and run guard-local login \
+             again to put SafeAgents in the path."
         );
     }
     Ok(())

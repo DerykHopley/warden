@@ -18,7 +18,7 @@ pub const NOT_A_URL: &str = "set (not a URL)";
 
 /// A kept origin as a line that already says the base URL "is set" shows it in brackets: `NOT_A_URL` as `not a URL`,
 /// so it doesn't read `(set (not a URL))` (#950); any other origin as it is.
-pub fn shown(origin: &str) -> &str {
+fn shown_origin(origin: &str) -> &str {
     if origin == NOT_A_URL {
         "not a URL"
     } else {
@@ -70,20 +70,33 @@ impl fmt::Display for Reason {
         match self {
             Reason::NotLinked => f.write_str("this laptop isn't linked: run guard-local login"),
             Reason::NotRunning => f.write_str("SafeAgents isn't running"),
-            Reason::InShell { origin } => write!(
+            Reason::InShell { .. } | Reason::InSettings { .. } => write!(
                 f,
-                "ANTHROPIC_BASE_URL is set in your shell ({}), so Guard Local stays out of the way",
-                shown(origin)
-            ),
-            Reason::InSettings { file, origin } => write!(
-                f,
-                "ANTHROPIC_BASE_URL is set in {} ({}), so Guard Local stays out of the way",
-                file.display(),
-                shown(origin)
+                "{}, so Guard Local stays out of the way",
+                self.base_url_set().unwrap_or_default()
             ),
             Reason::CantChange { file, why } => {
                 write!(f, "{} can't be changed: {why}", file.display())
             }
+        }
+    }
+}
+
+impl Reason {
+    /// Where a base URL of the developer's own is set, with its origin, for `InShell` and `InSettings`:
+    /// `ANTHROPIC_BASE_URL is set in your shell (<origin>)`. `status` and `login` both say it.
+    pub fn base_url_set(&self) -> Option<String> {
+        match self {
+            Reason::InShell { origin } => Some(format!(
+                "ANTHROPIC_BASE_URL is set in your shell ({})",
+                shown_origin(origin)
+            )),
+            Reason::InSettings { file, origin } => Some(format!(
+                "ANTHROPIC_BASE_URL is set in {} ({})",
+                file.display(),
+                shown_origin(origin)
+            )),
+            _ => None,
         }
     }
 }
