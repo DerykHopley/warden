@@ -639,8 +639,8 @@ mod tests {
             assert!(out.ends_with(&format!("\nlinked: yes, {said}\n")), "{out}");
             assert_eq!(std::fs::read(sandbox.paths.device_file()).unwrap(), device);
             let asked = stub.asked();
-            assert_eq!(asked.len(), 1, "{asked:?}");
-            assert_eq!(asked[0].line, "GET /api/v1/device");
+            assert_eq!(asked.len(), 1, "{asked:?}: {out}");
+            assert_eq!(asked[0].line, "GET /api/v1/device", "{out}");
             assert_eq!(asked[0].header("authorization"), Some("Bearer wdt_token"));
             assert!(!out.contains("wdt_token"), "{out}");
         }
@@ -743,12 +743,14 @@ mod tests {
             });
             let device = std::fs::read(sandbox.paths.device_file()).unwrap();
 
+            let mut outs = Vec::new();
             for (state, exits_running) in [
                 (ServiceState::Running, true),
                 (ServiceState::Stopped, false),
             ] {
                 manager.state.set(state);
                 let (running, out) = status_asking(&sandbox, &manager, &keyring);
+                outs.push(out.clone());
                 assert_eq!(running, exits_running, "{name}: {out}");
                 let line = out.lines().last().unwrap();
                 assert!(line.starts_with(row.starts), "{name}: {out}");
@@ -763,7 +765,11 @@ mod tests {
                 "{name}"
             );
             if !asks_warden {
-                assert!(stub.asked().is_empty(), "{name}: {:?}", stub.asked());
+                assert!(
+                    stub.asked().is_empty(),
+                    "{name}: {:?}: {outs:?}",
+                    stub.asked()
+                );
             }
         }
     }

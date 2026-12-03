@@ -105,12 +105,13 @@ fn serve(stream: TcpStream, step: Option<Step>, asked: &Mutex<Vec<Asked>>) {
     }
     let mut body = vec![0; length];
     let _ = reader.read_exact(&mut body);
+    let line = line
+        .split_whitespace()
+        .take(2)
+        .collect::<Vec<_>>()
+        .join(" ");
     asked.lock().unwrap().push(Asked {
-        line: line
-            .split_whitespace()
-            .take(2)
-            .collect::<Vec<_>>()
-            .join(" "),
+        line: line.clone(),
         headers,
         body,
     });
@@ -124,7 +125,8 @@ fn serve(stream: TcpStream, step: Option<Step>, asked: &Mutex<Vec<Asked>>) {
             (status, Vec::new(), body, sent)
         }
         _ => {
-            let body = "the stub has no answer left".to_owned();
+            // Names the request, so a test that sees this 500 can tell whose request took a step meant for it.
+            let body = format!("the stub has no answer left for {line}");
             let sent = body.len();
             (500, Vec::new(), body, sent)
         }
@@ -140,4 +142,35 @@ fn serve(stream: TcpStream, step: Option<Step>, asked: &Mutex<Vec<Asked>>) {
     response.push_str(&body[..sent]);
     let mut stream = stream;
     let _ = stream.write_all(response.as_bytes());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The stub's address, as `host:port`.
+    fn address(stub: &Stub) -> String {
+        stub.url.as_str().trim_start_matches("http://").to_owned()
+    }
+
+    /// Sends one request for `path` on a fresh connection, and gives back the whole answer as text.
+    fn send(stub: &Stub, path: &str) -> std::io::Result<String> {
+        let mut stream = TcpStream::connect(address(stub))?;
+        stream.write_all(
+            format!("GET {path} HTTP/1.1\r\nHost: stub\r\nConnection: close\r\n\r\n").as_bytes(),
+        )?;
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer)?;
+        Ok(answer)
+    }
+
+    #[test]
+    fn with_no_step_left_its_500_names_the_request_that_got_it() {
+        let stub = Stub::start(vec![answer(200, "first".to_owned())]);
+        let first = send(&stub, "/first").unwrap();
+        assert!(first.starts_with("HTTP/1.1 200 "), "{first}");
+        let second = send(&stub, "/second").unwrap();
+        assert!(second.starts_with("HTTP/1.1 500 "), "{second}");
+        assert!(second.contains("GET /second"), "{second}");
+    }
 }

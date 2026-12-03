@@ -483,9 +483,13 @@ mod tests {
                 let laptop = laptop(&stub.url, kind, Some(file_org));
                 let mut hook = Hook::new(&laptop, &stub.url);
                 hook.org_var = org_var;
-                hook.run();
+                let stderr = hook.run();
                 let expected: &[&str] = if sent { &[PROFILE, EVENTS] } else { &[PROFILE] };
-                assert_eq!(lines(&stub), expected, "{kind:?} {org_var:?} {file_org}");
+                assert_eq!(
+                    lines(&stub),
+                    expected,
+                    "{kind:?} {org_var:?} {file_org}: {stderr}"
+                );
             }
         }
     }
@@ -531,12 +535,12 @@ mod tests {
     fn a_fresh_file_without_the_org_sends_nothing_and_asks_nothing() {
         let stub = Stub::start(vec![profile_allowing_a(), accepted()]);
         let laptop = laptop(&stub.url, DeviceKind::Company, Some(ORG_A));
-        Hook::new(&laptop, &stub.url).run();
+        let stderr = Hook::new(&laptop, &stub.url).run();
         let mut hook = Hook::new(&laptop, &stub.url);
         hook.org_var = Some(ORG_B);
         hook.now = T0 + 1;
         assert_eq!(hook.run(), "");
-        assert_eq!(lines(&stub), [PROFILE, EVENTS]);
+        assert_eq!(lines(&stub), [PROFILE, EVENTS], "{stderr}");
     }
 
     #[test]
@@ -548,7 +552,7 @@ mod tests {
         let mut hook = Hook::new(&laptop, &stub.url);
         hook.now = T0 + FRESH;
         let stderr = hook.run();
-        assert_eq!(lines(&stub), [PROFILE]);
+        assert_eq!(lines(&stub), [PROFILE], "{stderr}");
         assert!(stderr.contains("503"), "{stderr}");
         // With no file, and the connection refused.
         let stub = Stub::start(vec![Step::Refuse]);
@@ -571,15 +575,15 @@ mod tests {
             keep_allowed_a(&laptop, &stub.url, T0);
             let mut hook = Hook::new(&laptop, &stub.url);
             hook.now = T0 + FRESH;
-            hook.run();
-            assert_eq!(lines(&stub), [PROFILE], "{status}");
+            let stderr = hook.run();
+            assert_eq!(lines(&stub), [PROFILE], "{status}: {stderr}");
             assert!(!laptop.paths.allowed_orgs_file().exists(), "{status}");
             // Refused on the event, with a fresh file: once the refusal is 5 minutes old, the orgs are read again.
             let stub = Stub::start(vec![refusal(status)]);
             let laptop = laptop_at(&stub.url);
             keep_allowed_a(&laptop, &stub.url, T0);
-            Hook::new(&laptop, &stub.url).run();
-            assert_eq!(lines(&stub), [EVENTS], "{status}");
+            let stderr = Hook::new(&laptop, &stub.url).run();
+            assert_eq!(lines(&stub), [EVENTS], "{status}: {stderr}");
             assert!(!laptop.paths.allowed_orgs_file().exists(), "{status}");
         }
     }
@@ -591,12 +595,12 @@ mod tests {
         let mut hook = Hook::new(&laptop, &stub.url);
         hook.event = vec![b' '; MAX_EVENT_BYTES + 1];
         let stderr = hook.run();
-        assert!(stub.asked().is_empty(), "{:?}", lines(&stub));
+        assert!(stub.asked().is_empty(), "{:?}: {stderr}", lines(&stub));
         assert!(stderr.contains("1 MiB"), "{stderr}");
         let mut hook = Hook::new(&laptop, &stub.url);
         hook.event = vec![b' '; MAX_EVENT_BYTES];
-        hook.run();
-        assert_eq!(lines(&stub), [PROFILE, EVENTS]);
+        let stderr = hook.run();
+        assert_eq!(lines(&stub), [PROFILE, EVENTS], "{stderr}");
         assert_eq!(stub.asked()[1].body.len(), MAX_EVENT_BYTES);
     }
 
@@ -649,7 +653,7 @@ mod tests {
             let laptop = laptop_at(&stub.url);
             keep_allowed_a(&laptop, &stub.url, T0);
             let stderr = Hook::new(&laptop, &stub.url).run();
-            assert_eq!(lines(&stub), [EVENTS]);
+            assert_eq!(lines(&stub), [EVENTS], "{stderr}");
             assert!(stderr.starts_with("guard-local hook: "), "{stderr}");
         }
     }
@@ -692,8 +696,8 @@ mod tests {
             .unwrap();
             let mut hook = Hook::new(&laptop, &stub.url);
             hook.now = T0 + 1;
-            hook.run();
-            assert_eq!(lines(&stub), [PROFILE], "{link}");
+            let stderr = hook.run();
+            assert_eq!(lines(&stub), [PROFILE], "{link}: {stderr}");
         }
         // This link's own file is used.
         let stub = Stub::start(vec![accepted()]);
@@ -701,8 +705,8 @@ mod tests {
         keep_allowed_a(&laptop, &stub.url, T0);
         let mut hook = Hook::new(&laptop, &stub.url);
         hook.now = T0 + 1;
-        hook.run();
-        assert_eq!(lines(&stub), [EVENTS]);
+        let stderr = hook.run();
+        assert_eq!(lines(&stub), [EVENTS], "{stderr}");
     }
 
     #[test]
@@ -716,14 +720,19 @@ mod tests {
                 }
                 let keyring = keyring_for(&stub.url);
                 let case = format!("{status} on the event: {on_the_event}");
+                let mut stderrs = Vec::new();
                 for now in [T0, T0 + 1, T0 + FRESH - 1, T0 + FRESH] {
                     let mut hook = Hook::new(&laptop, &stub.url);
                     hook.tokens = keyring.clone();
                     hook.now = now;
-                    hook.run();
+                    stderrs.push(hook.run());
                 }
                 let first = if on_the_event { EVENTS } else { PROFILE };
-                assert_eq!(lines(&stub), [first, PROFILE, EVENTS], "{case}");
+                assert_eq!(
+                    lines(&stub),
+                    [first, PROFILE, EVENTS],
+                    "{case}: {stderrs:?}"
+                );
                 // The keyring was asked on the first run and the last only.
                 assert_eq!(keyring.calls().len(), 3, "{case}: {:?}", keyring.calls());
             }
@@ -734,7 +743,7 @@ mod tests {
     fn a_laptop_linked_again_after_a_refusal_is_not_held_back() {
         let stub = Stub::start(vec![refusal(401), profile_allowing_a(), accepted()]);
         let laptop = laptop_at(&stub.url);
-        Hook::new(&laptop, &stub.url).run();
+        let first = Hook::new(&laptop, &stub.url).run();
         LinkedDevice {
             device_id: "dev_2".to_owned(),
             kind: DeviceKind::Personal,
@@ -745,8 +754,12 @@ mod tests {
         .unwrap();
         let mut hook = Hook::new(&laptop, &stub.url);
         hook.now = T0 + 1;
-        hook.run();
-        assert_eq!(lines(&stub), [PROFILE, PROFILE, EVENTS]);
+        let second = hook.run();
+        assert_eq!(
+            lines(&stub),
+            [PROFILE, PROFILE, EVENTS],
+            "{first:?} {second:?}"
+        );
     }
 
     #[test]
@@ -760,15 +773,15 @@ mod tests {
             keep_allowed_a(&laptop, &stub.url, T0);
             let mut hook = Hook::new(&laptop, &stub.url);
             hook.now = T0 + FRESH;
-            hook.run();
-            assert_eq!(lines(&stub), [PROFILE], "{status}");
+            let stderr = hook.run();
+            assert_eq!(lines(&stub), [PROFILE], "{status}: {stderr}");
             assert!(!laptop.paths.allowed_orgs_file().exists(), "{status}");
             // On the event, with a fresh file.
             let stub = Stub::start(vec![cut_off(status)]);
             let laptop = laptop_at(&stub.url);
             keep_allowed_a(&laptop, &stub.url, T0);
-            Hook::new(&laptop, &stub.url).run();
-            assert_eq!(lines(&stub), [EVENTS], "{status}");
+            let stderr = Hook::new(&laptop, &stub.url).run();
+            assert_eq!(lines(&stub), [EVENTS], "{status}: {stderr}");
             assert!(!laptop.paths.allowed_orgs_file().exists(), "{status}");
         }
     }
@@ -825,8 +838,8 @@ mod tests {
                 api: DeviceClient::waiting_at_most(HOOK_WAIT),
                 state: laptop.paths.state_dir(),
             });
-            hook.run();
-            assert!(!laptop.paths.state_dir().exists());
+            let stderr = hook.run();
+            assert!(!laptop.paths.state_dir().exists(), "{stderr}");
         }
     }
 
@@ -857,9 +870,13 @@ mod tests {
             left: size,
             read: Arc::clone(&read),
         }));
-        hook.run();
-        assert_eq!(read.load(std::sync::atomic::Ordering::SeqCst), size);
-        assert!(stub.asked().is_empty(), "{:?}", lines(&stub));
+        let stderr = hook.run();
+        assert_eq!(
+            read.load(std::sync::atomic::Ordering::SeqCst),
+            size,
+            "{stderr}"
+        );
+        assert!(stub.asked().is_empty(), "{:?}: {stderr}", lines(&stub));
     }
 
     #[test]
@@ -869,8 +886,8 @@ mod tests {
         // What a run stopped at the deadline, between writing the new file and moving it, leaves.
         let left = laptop.paths.allowed_orgs_file().with_extension("json.new");
         std::fs::write(&left, b"{\"read_at\":").unwrap();
-        Hook::new(&laptop, &stub.url).run();
-        assert_eq!(lines(&stub), [PROFILE, EVENTS]);
+        let stderr = Hook::new(&laptop, &stub.url).run();
+        assert_eq!(lines(&stub), [PROFILE, EVENTS], "{stderr}");
         assert_eq!(temp_files(&laptop), Vec::<String>::new());
         assert!(load::<AllowedOrgs>(&laptop.paths.allowed_orgs_file()).is_some());
     }
