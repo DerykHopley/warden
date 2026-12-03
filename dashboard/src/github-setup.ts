@@ -128,7 +128,8 @@ export function fetchInstallations(getToken: GetToken): Promise<InstallationsRes
 }
 
 export type LinkResult =
-  | { kind: "linked"; installationId: number; repoCount: number }
+  /** `scanStarted`: the link started the first Scan of its repos (none for no repos, or at the hourly Scan limit). */
+  | { kind: "linked"; installationId: number; repoCount: number; scanStarted: boolean }
   /** 400, 403, 409, 502 or 503: nothing was linked, in the server's words. */
   | { kind: "refused"; words: string }
   | Refused;
@@ -153,6 +154,7 @@ export async function linkInstallation(
         kind: "linked",
         installationId: linked.installation_id,
         repoCount: linked.repos.length,
+        scanStarted: linked.scan !== null,
       };
 }
 
