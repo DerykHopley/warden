@@ -450,7 +450,8 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
           )}
         </main>
       </div>
-      {showsPage && (
+      {/* PROTOTYPE (#945): the panel is hidden on Me while an Admin's chat guide shows there. */}
+      {showsPage && !(adminFirstDay && page?.path === "/me") && (
         <AskWardenPanel
           panel={panelState}
           context={panelContext}

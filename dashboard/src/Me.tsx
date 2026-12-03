@@ -45,6 +45,13 @@ import {
 } from "./first-day.ts";
 import { shortId } from "./findings.ts";
 import { HowToDisclosure } from "./HowToDisclosure.tsx";
+// PROTOTYPE (#945): the chat guide's variants, throwaway.
+import {
+  MeChatGuidePrototype,
+  PrototypeSwitcher,
+  ProtoSessionsFold,
+  readVariant,
+} from "./MeChatGuide.prototype.tsx";
 import {
   claimPseudonym,
   fetchFirstDay,
@@ -235,6 +242,9 @@ export function MePage({ getToken, me, onSessionEnded, refreshMe, panel }: PageP
     me.role === "admin" && shown !== null && !shown.firstDay.dismissed,
     onSessionEnded,
   );
+  // PROTOTYPE (#945): an Admin whose first day shows gets the chat guide, in the variant ?variant= names.
+  const [variant, setVariant] = useState(readVariant);
+  const guide = me.role === "admin" && shown !== null && !shown.firstDay.dismissed;
 
   return (
     <>
@@ -242,7 +252,20 @@ export function MePage({ getToken, me, onSessionEnded, refreshMe, panel }: PageP
       {page.result === "loading" && <p className="muted">Loading your page…</p>}
       {page.result !== "loading" && <CallRefused result={page.result} onRetry={page.retry} />}
       {page.result !== "loading" && <TeamRefused result={page.result} />}
-      {shown !== null && !shown.firstDay.dismissed && (
+      {guide && (
+        <>
+          <MeChatGuidePrototype
+            variant={variant}
+            start={start}
+            firstDay={shown.firstDay}
+            busy={busy}
+            line={line}
+            onHide={() => void save(true)}
+          />
+          <PrototypeSwitcher variant={variant} onChange={setVariant} />
+        </>
+      )}
+      {!guide && shown !== null && !shown.firstDay.dismissed && (
         <FirstDay
           firstDay={shown.firstDay}
           link={shown.link}
@@ -276,15 +299,17 @@ export function MePage({ getToken, me, onSessionEnded, refreshMe, panel }: PageP
         </div>
       )}
       {shown !== null && (
-        // A new link is a new list: linking in the link step asks for the sessions again, with no reload.
-        <YourSessions
-          key={shown.link?.pseudonym ?? ""}
-          getToken={getToken}
-          team={me.team}
-          onSessionEnded={onSessionEnded}
-          panel={panel}
-          firstDayShown={!shown.firstDay.dismissed}
-        />
+        <ProtoSessionsFold variant={guide ? variant : "B"}>
+          {/* A new link is a new list: linking in the link step asks for the sessions again, with no reload. */}
+          <YourSessions
+            key={shown.link?.pseudonym ?? ""}
+            getToken={getToken}
+            team={me.team}
+            onSessionEnded={onSessionEnded}
+            panel={panel}
+            firstDayShown={!shown.firstDay.dismissed}
+          />
+        </ProtoSessionsFold>
       )}
     </>
   );

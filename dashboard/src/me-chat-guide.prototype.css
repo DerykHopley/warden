@@ -1,0 +1,517 @@
+/* PROTOTYPE (#945), throwaway, never merged: the chat guide's three variants on Me, and the variant switcher pill.
+   Existing tokens only (docs/design.md). */
+
+.proto-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.proto-chip:focus-visible,
+.proto-tile:focus-visible,
+.proto-big:focus-visible,
+.proto-text-button:focus-visible,
+.proto-b-steps a:focus-visible,
+.proto-collapsed summary:focus-visible,
+.proto-c-question:focus-visible,
+.proto-switcher button:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.proto-c-question:focus:not(:focus-visible) {
+  outline: none;
+}
+
+/* Shared: Warden's bubbles on the left, yours on the right. */
+.proto-warden {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+}
+
+.proto-avatar {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--accent-fg);
+  font-family: var(--font-head);
+  font-weight: 600;
+}
+
+.proto-bubbles {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  justify-items: start;
+}
+
+.proto-bubble {
+  margin: 0;
+  max-width: 100%;
+  padding: 10px 14px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 4px var(--radius) var(--radius) var(--radius);
+  overflow-wrap: anywhere;
+}
+
+.proto-bubble.is-you {
+  justify-self: end;
+  margin-left: auto;
+  width: fit-content;
+  background: var(--accent);
+  color: var(--accent-fg);
+  border-color: var(--accent);
+  border-radius: var(--radius) 4px var(--radius) var(--radius);
+}
+
+.proto-tour {
+  margin: 4px 0;
+  padding-left: 18px;
+}
+
+.proto-chip {
+  display: inline-flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: 44px;
+  padding: 6px 16px;
+  text-align: left;
+  font: inherit;
+  color: var(--fg);
+  background: var(--chip);
+  border: 1px solid var(--line);
+  border-radius: 22px;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.proto-chip:hover {
+  border-color: var(--accent);
+}
+
+a.proto-chip,
+a.proto-big {
+  flex-direction: row;
+  align-items: center;
+}
+
+.proto-chip.is-primary .proto-choice-sub {
+  color: var(--accent-fg);
+}
+
+.proto-chip.is-primary {
+  background: var(--accent);
+  color: var(--accent-fg);
+  border-color: var(--accent);
+}
+
+.proto-choice-label {
+  font-weight: 600;
+}
+
+.proto-choice-sub {
+  font-size: 0.875rem;
+  color: var(--muted);
+}
+
+.proto-text-button {
+  min-height: 44px;
+  padding: 0 4px;
+  background: none;
+  border: none;
+  color: var(--accent);
+  text-decoration: underline;
+  text-align: left;
+}
+
+.proto-text-button:disabled {
+  color: var(--muted);
+  text-decoration: none;
+  opacity: 1;
+  cursor: default;
+}
+
+.proto-hide {
+  flex: none;
+}
+
+.proto-collapsed {
+  margin-top: 16px;
+  padding: 0 16px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.proto-collapsed summary {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.proto-collapsed[open] {
+  padding-bottom: 16px;
+}
+
+/* ---------------------------------------------------------------- A: one centred chat column */
+
+.proto-a,
+.proto-a-below {
+  max-width: 760px;
+  margin-inline: auto;
+}
+
+.proto-a-head,
+.proto-b-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 16px;
+}
+
+.proto-a-head h2,
+.proto-b-head h2 {
+  margin: 0;
+  font-family: var(--font-head);
+}
+
+.proto-a-log {
+  display: grid;
+  gap: 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.proto-a-log > li {
+  display: grid;
+  gap: 8px;
+}
+
+.proto-a-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 14px 0 0 42px;
+  scroll-margin-bottom: 96px;
+}
+
+/* ---------------------------------------------------------------- B: chat panel + live checklist */
+
+.proto-b-grid {
+  display: grid;
+  gap: 16px;
+}
+
+@container app-column (min-width: 900px) {
+  .proto-b-grid {
+    grid-template-columns: minmax(0, 1fr) minmax(260px, 340px);
+    align-items: start;
+  }
+}
+
+.proto-b-chat {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+
+.proto-b-log {
+  display: grid;
+  gap: 14px;
+  align-content: start;
+  min-height: 200px;
+  max-height: min(60vh, 560px);
+  margin: 0;
+  padding: 16px;
+  overflow-y: auto;
+  list-style: none;
+  background: var(--bg);
+  border-radius: var(--radius) var(--radius) 0 0;
+}
+
+.proto-b-log > li {
+  display: grid;
+  gap: 8px;
+}
+
+.proto-b-answers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--line);
+}
+
+.proto-b-list {
+  min-width: 0;
+  padding: 16px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.proto-b-list h3 {
+  margin: 0 0 8px;
+  font-family: var(--font-head);
+}
+
+.proto-b-list h4 {
+  margin: 16px 0 4px;
+  font-size: 0.875rem;
+  color: var(--muted);
+}
+
+.proto-b-steps,
+.proto-b-modules {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.proto-b-steps li {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 8px;
+  border-radius: var(--radius);
+  overflow-wrap: anywhere;
+}
+
+.proto-b-steps li[aria-current="step"] {
+  background: var(--focus-bg);
+  outline: 1px solid var(--focus-line);
+}
+
+.proto-b-steps a {
+  color: var(--accent);
+}
+
+.proto-mark {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  font-size: 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  color: var(--muted);
+}
+
+.proto-mark.is-done {
+  background: var(--ok);
+  border-color: var(--ok);
+  color: var(--surface);
+}
+
+.proto-b-list .proto-collapsed {
+  padding: 0;
+  border: none;
+}
+
+/* ---------------------------------------------------------------- C: one question at a time */
+
+.proto-c-top {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.proto-c-trail {
+  min-width: 0;
+  font-size: 0.875rem;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.proto-c-card {
+  padding: clamp(20px, 5cqi, 56px);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+
+.proto-c-dots {
+  display: flex;
+  gap: 6px;
+  margin: 0 0 20px;
+  padding: 0;
+  list-style: none;
+}
+
+.proto-c-dots li {
+  width: 36px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--line);
+}
+
+.proto-c-dots li.is-done {
+  background: var(--ok);
+}
+
+.proto-c-dots li.is-here {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.proto-c-lead {
+  margin: 0 0 8px;
+  color: var(--muted);
+  max-width: 70ch;
+}
+
+.proto-c-eyebrow {
+  margin: 16px 0 0;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.proto-c-detail {
+  margin: -12px 0 24px;
+  max-width: 70ch;
+  font-size: 1.125rem;
+}
+
+.proto-c-question {
+  margin: 8px 0 24px;
+  font-family: var(--font-head);
+  font-size: clamp(1.5rem, 3cqi, 2.25rem);
+  line-height: 1.2;
+}
+
+.proto-c-question .step-done {
+  font-family: var(--font-body);
+  font-size: 1rem;
+  vertical-align: middle;
+}
+
+.proto-c-tiles {
+  display: grid;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+@container app-column (min-width: 700px) {
+  .proto-c-tiles {
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  }
+}
+
+.proto-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: flex-start;
+  min-height: 120px;
+  padding: 20px;
+  font: inherit;
+  text-align: left;
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+.proto-tile:hover {
+  border-color: var(--accent);
+  background: var(--focus-bg);
+}
+
+.proto-tile .proto-choice-label {
+  font-family: var(--font-head);
+  font-size: 1.375rem;
+}
+
+.proto-c-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.proto-big {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 52px;
+  padding: 0 22px;
+  font: inherit;
+  font-weight: 600;
+  color: var(--fg);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.proto-big.is-primary {
+  background: var(--accent);
+  color: var(--accent-fg);
+  border-color: var(--accent);
+}
+
+/* ---------------------------------------------------------------- the switcher pill (never ships) */
+
+.proto-switcher {
+  position: fixed;
+  bottom: 16px;
+  left: 50%;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: calc(100vw - 32px);
+  padding: 4px;
+  transform: translateX(-50%);
+  background: var(--fg);
+  color: var(--bg);
+  border-radius: 999px;
+  box-shadow: var(--shadow);
+  font-size: 0.875rem;
+  white-space: nowrap;
+}
+
+.proto-switcher span {
+  padding: 0 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.proto-switcher button {
+  min-width: 44px;
+  padding: 0;
+  background: transparent;
+  color: var(--bg);
+  border: none;
+  border-radius: 999px;
+}
+
+.proto-switcher button:hover {
+  background: var(--muted);
+}
