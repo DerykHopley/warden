@@ -34,8 +34,13 @@ export type DiscordCheck =
   /** Clerk or Discord didn't answer. */
   | { kind: "discord_unreachable" };
 
-/** Whether a person is in the Discord server, as #855's check answers. */
-export type DiscordChecker = { check(userId: string, serverId: string): Promise<DiscordCheck> };
+/**
+ * Whether a person is in the Discord server, as #855's check answers. `signal` fires when the route stops waiting, and
+ * stops the check's call to Discord (#908).
+ */
+export type DiscordChecker = {
+  check(userId: string, serverId: string, signal?: AbortSignal): Promise<DiscordCheck>;
+};
 
 /** Clerk's Organization calls Team creation makes: `createdBy` becomes the Organization's `org:admin`. */
 export type ClerkTeamOrganizations = {
@@ -76,9 +81,10 @@ class TimedOut extends Error {
  * then forgotten, keeping nothing of its answer. A person with two in flight stays remembered until both settle.
  *
  * No cap on its keys, unlike the rate limit's (`createAttemptLimit`'s `maxKeys`): an entry lives only while its call
- * runs (a Clerk call has no timeout of its own, so up to about 5 minutes), so it holds no more than the calls running,
- * and the rate limit bounds those per person (it counts presses sent at once). Forgetting a person whose call still
- * runs would let them start another, the very thing this is for (#906).
+ * runs (a Clerk call has no timeout of its own, so up to about 5 minutes, as `createTeamCreation`'s comment on these
+ * guards says, #908), so it holds no more than the calls running, and the rate limit bounds those per person (it counts
+ * presses sent at once). Forgetting a person whose call still runs would let them start another, the very thing this
+ * is for (#906).
  */
 function createInFlight<T>() {
   const calls = new Map<string, Set<Promise<T>>>();
@@ -170,18 +176,34 @@ export function createTeamCreation({
 }): TeamCreation {
   // Kept in this instance's memory, keyed by Clerk user id: each Cloud Run instance counts on its own (threat A5).
   const attempts = createAttemptLimit({ max: TEAM_CREATIONS_PER_HOUR, windowMs: HOUR_MS, now });
-  // A timed-out call runs on, and its 503 is taken back, so each retry starting one more would let one person start any
-  // number of them (#906). Per Clerk user id, these hold the one slow call of each kind that person has in flight, and
-  // forget it as it settles: the Discord check, which a retry joins, and a timed-out Organization create, which a retry
-  // can't join (its name may differ), so it waits on it with a 503.
+  // A timed-out Clerk call runs on, and its 503 is taken back, so each retry starting one more would let one person
+  // start any number of them (#906). Per Clerk user id, these hold the one slow call of each kind that person has in
+  // flight, and forget it as it settles: the Discord check, which a retry joins, and a timed-out Organization create,
+  // which a retry can't join (its name may differ), so it waits on it with a 503.
+  //
+  // What bounds a hung Clerk call (#908): Warden stops only its own fetch, the Discord check's call to Discord, at the
+  // route's timeout. Every Clerk call (the create, the delete, and the check's Discord token read) goes through
+  // `@clerk/backend`, whose fetch takes no signal, so it isn't stopped. Two things bound one instead: these per-person
+  // guards, so a hung call holds only its own person's Team creation (with 503s) and never starts another; and
+  // undici's defaults under Node's fetch, `headersTimeout` and `bodyTimeout` of 300 s each (Node 24.19.0, undici
+  // 7.29.0), so a Clerk that never answers is given up on after about 5 minutes. `bodyTimeout` counts the gap between
+  // body chunks, so a Clerk that drips its body could hold a call longer.
   const runningChecks = createInFlight<DiscordCheck>();
   const lateCreates = createInFlight<{ id: string }>();
 
-  /** The person's running Discord check, or a fresh one; it's forgotten as it settles, keeping nothing of its answer. */
-  function sharedCheck(checker: DiscordChecker, userId: string, serverId: string) {
+  /**
+   * The person's running Discord check, or a fresh one stopped by `signal`; it's forgotten as it settles, keeping
+   * nothing of its answer. A retry that joins it is stopped by the first press's signal, which fires first.
+   */
+  function sharedCheck(
+    checker: DiscordChecker,
+    userId: string,
+    serverId: string,
+    signal: AbortSignal,
+  ) {
     const running = runningChecks.get(userId);
     if (running !== undefined) return running;
-    const check = checker.check(userId, serverId);
+    const check = checker.check(userId, serverId, signal);
     runningChecks.add(userId, check);
     return check;
   }
@@ -197,15 +219,17 @@ export function createTeamCreation({
       return { status: 503, body: DISCORD_UNREACHABLE };
     }
     let checked: DiscordCheck;
+    const stop = new AbortController();
     try {
-      // After this timeout the check isn't stopped: it may page on through Discord (each page has its own timeout, at
-      // most MAX_PAGES of them) and log its own "didn't answer" line beside this route's. Stopping it means an
-      // AbortSignal through `DiscordChecker.check`, `DiscordServers.includes` and `callJson`'s timeout, a change to
-      // slice 1b's interface and the shared HTTP call, so it's left for its own ticket (#855 review). A retry while it
-      // runs joins it instead of starting another, so one person has at most one running (#906).
+      // At this timeout `stop` fires: it ends the call to Discord in flight, or, when Clerk's token read answers after
+      // it, the call is never sent, so the check doesn't page on through Discord after the route answered (#908). The
+      // token read itself isn't stopped (`@clerk/backend` takes no signal); the comment on the guards above says what
+      // bounds it. The check logs its own "didn't answer" line beside this route's. A retry while it runs joins it
+      // instead of starting another, so one person has at most one running (#906).
       checked = await inTime(
         "The Discord check",
-        sharedCheck(discordCheck, userId, discordServerId),
+        sharedCheck(discordCheck, userId, discordServerId, stop.signal),
+        stop,
       );
     } catch (error) {
       logger.error("the Discord check failed; the Team wasn't created", { userId, error });
@@ -243,11 +267,14 @@ export function createTeamCreation({
     return { status: 503, body: DISCORD_UNREACHABLE };
   }
 
-  /** `call`'s answer, or a TimedOut throw after `clerkTimeoutMs`. */
-  async function inTime<T>(what: string, call: Promise<T>): Promise<T> {
+  /** `call`'s answer, or a TimedOut throw after `clerkTimeoutMs`, firing `stop` first when it's given (#908). */
+  async function inTime<T>(what: string, call: Promise<T>, stop?: AbortController): Promise<T> {
     let timer: NodeJS.Timeout | undefined;
     const timeout = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new TimedOut(what, clerkTimeoutMs)), clerkTimeoutMs);
+      timer = setTimeout(() => {
+        stop?.abort();
+        reject(new TimedOut(what, clerkTimeoutMs));
+      }, clerkTimeoutMs);
     });
     try {
       return await Promise.race([call, timeout]);
