@@ -319,6 +319,21 @@ describe("an Admin's first day (#945)", () => {
     );
   });
 
+  // A reload just after an answer keeps it only if its save has already left: the Team is confirmed as the conversation
+  // shows, not after the answer (#990). How the saver confirms is first-day-saves.test.ts's.
+  it("confirms the Team as the conversation shows, so an answer's place is sent with no Team check after it", async () => {
+    renderMe("admin");
+    await firstDay();
+    const asked = fetchMock.mock.calls.length;
+
+    await userEvent.click(screen.getByRole("button", { name: "Yes" }));
+
+    await vi.waitFor(() => expect(saved()).toHaveLength(1));
+    expect(fetchMock.mock.calls.slice(asked).map(([input]) => String(input))).toEqual([
+      "/api/me/first-day/place",
+    ]);
+  });
+
   // Which step comes next, and each step's Done, are first-day-conversation.test.ts's and first-day.test.ts's; here,
   // only that the Team's start as Me reads it reaches them.
   it("walks the Admin from the Team's start as read: Take me there and Your modules' Done", async () => {

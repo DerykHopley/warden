@@ -16,12 +16,21 @@ export type PlaceSaver = {
   flush: () => Promise<void>;
 };
 
-/** A saver for `team`'s first-day places: the Team the page was opened in. */
+/**
+ * A saver for `team`'s first-day places: the Team the page was opened in. It confirms the Team as it's made, so a save
+ * made after that sends its request at once, and a reload just after an answer doesn't lose it (#990). A save made
+ * before the check answers waits for it; a check that didn't confirm the Team is asked again on the next save.
+ */
 export function createPlaceSaver(getToken: GetToken, team: string | null): PlaceSaver {
-  let queue: Promise<unknown> = Promise.resolve();
   let newest = 0;
   // The token /api/me last confirmed `team` with: a token for that Team, so a later save needn't ask again.
   let confirmed: GetToken | null = null;
+  let queue: Promise<unknown> = confirmTeam(getToken, team).then(
+    (inTeam) => {
+      if (inTeam.kind === "confirmed") confirmed = inTeam.getToken;
+    },
+    () => undefined,
+  );
 
   async function send(place: FirstDayPlace): Promise<PlaceSaveResult> {
     if (confirmed !== null) {
