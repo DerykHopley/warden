@@ -137,6 +137,45 @@ describe("discordServers", () => {
     expect(error.message).toContain("timed out after 50 ms");
   });
 
+  it("stops the page it's waiting on when the caller's signal fires, naming it stopped rather than timed out (#908)", async () => {
+    const stop = new AbortController();
+    let closed: Promise<void> | undefined;
+    const { fetch } = await stubDiscord((_request, res) => {
+      // Never answers: the caller stops it once it's asked.
+      closed = new Promise((resolve) => res.on("close", () => resolve()));
+      stop.abort();
+    });
+    const error = await unavailable(
+      discordServers({ fetch, timeoutMs: 2_000 }).includes(TOKEN, SERVER_ID, stop.signal),
+    );
+    expect(error).toMatchObject({
+      step: "Discord's server list, page 1",
+      status: undefined,
+      code: "stopped",
+    });
+    expect(error.message).toBe("Discord's server list, page 1 was stopped by its caller");
+    // The call itself ended: Discord's side sees its connection closed.
+    await closed;
+  });
+
+  it("reads no further page once the caller's signal fired (#908)", async () => {
+    const stop = new AbortController();
+    const { fetch: toStub, requests } = await stubDiscord((_request, res) =>
+      send(res, 200, servers(0, 200)),
+    );
+    // A full first page, read whole, and the caller stops the check as it comes in.
+    const fetch: Fetch = async (url, init) => {
+      const page = new Response(await (await toStub(url, init)).text(), { status: 200 });
+      stop.abort();
+      return page;
+    };
+    const error = await unavailable(
+      discordServers({ fetch }).includes(TOKEN, SERVER_ID, stop.signal),
+    );
+    expect(error).toMatchObject({ step: "Discord's server list, page 2", code: "stopped" });
+    expect(requests).toHaveLength(1);
+  });
+
   it("throws DiscordUnavailable for a lost connection (story 6)", async () => {
     const { fetch } = await stubDiscord((_request, _res, req) => req.socket.destroy());
     const error = await unavailable(

@@ -36,7 +36,7 @@ export interface DiscordServers {
  * Discord didn't answer whether a person is in a server: a timeout, a lost connection, a status other than 2xx, 401
  * and 403 (429 and 5xx among them), a body that isn't a list of servers with snowflake string ids, a full page ending
  * at or before the id it was asked after, or a list past MAX_PAGES. It names its step and status (undefined when none came), and `code` the
- * failed call's (`timeout`, `ECONNRESET`, ...), never the token. It carries no cause: fetch's own error can quote a
+ * failed call's (`timeout`, `stopped` by the caller's signal, `ECONNRESET`, ...), never the token. It carries no cause: fetch's own error can quote a
  * header it refused, the token's among them.
  */
 export class DiscordUnavailable extends Error {
@@ -95,11 +95,12 @@ export function discordServers({
         } catch (error) {
           if (!(error instanceof CallFailed)) throw error;
           const code = failureCode(error);
-          const why = signal?.aborted
-            ? "was stopped by its caller"
-            : code === "timeout"
-              ? `timed out after ${timeoutMs} ms`
-              : `failed (${code ?? "no code"})`;
+          const why =
+            code === "stopped"
+              ? "was stopped by its caller"
+              : code === "timeout"
+                ? `timed out after ${timeoutMs} ms`
+                : `failed (${code ?? "no code"})`;
           throw new DiscordUnavailable(step, error.status, why, code);
         }
         if (answer.status === 401 || answer.status === 403) return "token_refused";
