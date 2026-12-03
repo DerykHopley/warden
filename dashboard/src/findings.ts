@@ -60,7 +60,9 @@ export function inView(findings: readonly Finding[], view: FindingsView): Findin
 
 /** The page's one-line summary: "7 open Findings, 2 Critical". */
 export function summaryLine(findings: readonly Finding[]): string {
-  if (findings.length === 0) return "No Findings yet: they appear after the first Scan.";
+  if (findings.length === 0) {
+    return "No Findings yet: they appear after the first Scan or Spot run.";
+  }
   const open = findings.filter((f) => f.status === "open");
   if (open.length === 0) return "Nothing open.";
   const critical = open.filter((f) => f.severity === "critical").length;

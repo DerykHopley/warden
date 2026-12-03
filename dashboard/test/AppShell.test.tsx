@@ -87,7 +87,7 @@ describe("the landing page by Role", () => {
     render(<App />);
 
     expect(
-      await screen.findByText("No Findings yet: they appear after the first Scan."),
+      await screen.findByText("No Findings yet: they appear after the first Scan or Spot run."),
     ).toBeInTheDocument();
     expect(location.pathname).toBe("/findings");
     expect(history.length).toBe(entries);
@@ -170,7 +170,12 @@ describe("the landing page by Role", () => {
 
   // Clerk may have set the session before HandleSSOCallback's navigation ran (spec #845, story 2).
   it.each([
-    ["a Member", false, "/findings", "No Findings yet: they appear after the first Scan."],
+    [
+      "a Member",
+      false,
+      "/findings",
+      "No Findings yet: they appear after the first Scan or Spot run.",
+    ],
     ["a first visit", true, "/me", "Your first day"],
   ])(
     "signed in at /sso-callback, takes %s to their landing page, as at /, replacing the address",
@@ -370,7 +375,7 @@ describe("a person's first visit to a Team (People spec #561, story 6)", () => {
     render(<App />);
 
     expect(
-      await screen.findByText("No Findings yet: they appear after the first Scan."),
+      await screen.findByText("No Findings yet: they appear after the first Scan or Spot run."),
     ).toBeInTheDocument();
     expect(location.pathname).toBe("/findings");
     expect(callsTo("/api/me/first-day")).toHaveLength(0);
