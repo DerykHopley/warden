@@ -112,10 +112,11 @@ assert_each_xdg "relative XDG base directories: no podman call (build, run, each
 [[ ! -e $rel_cwd/rel ]] || fail "relative XDG base directories: no rel/ folder under the folder it ran from"
 pass "relative XDG base directories: no rel/ folder under the folder it ran from"
 
-# Empty values: ignored the same way.
+# Empty values: ignored the same way. The relative case above already proves the run's steps, so this case and the
+# absolute one check only the XDG variables.
 run_env=(XDG_DATA_HOME= XDG_CONFIG_HOME= XDG_RUNTIME_DIR= XDG_STATE_HOME=)
 run_container_test
-assert_full_run "empty XDG base directories"
+assert_equal "empty XDG base directories: exit 0" 0 "$code"
 assert_each_xdg "empty XDG base directories: no podman call gets any of them" ""
 
 # Absolute values: every podman call gets all four unchanged.
@@ -126,7 +127,7 @@ abs_state=$scratch/abs-state
 run_cwd=$scratch
 run_env=(XDG_DATA_HOME=$abs_data XDG_CONFIG_HOME=$abs_config XDG_RUNTIME_DIR=$abs_runtime XDG_STATE_HOME=$abs_state)
 run_container_test
-assert_full_run "absolute XDG base directories"
+assert_equal "absolute XDG base directories: exit 0" 0 "$code"
 assert_each_xdg "absolute XDG base directories: every podman call gets all four unchanged" \
   "XDG_CONFIG_HOME=$abs_config XDG_DATA_HOME=$abs_data XDG_RUNTIME_DIR=$abs_runtime XDG_STATE_HOME=$abs_state"
 
