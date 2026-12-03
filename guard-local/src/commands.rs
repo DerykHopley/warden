@@ -581,7 +581,7 @@ mod tests {
     use crate::safeagents::{Health, Layout, NO_UV_LINE, UV_HINT};
     use crate::service::fake::FakeManager;
     use crate::test_support::warden_stub::{Step, Stub, answer};
-    use crate::test_support::{TEST_WAIT, refusing_address};
+    use crate::test_support::{TEST_WAIT, refusing_origin};
     use crate::token_store::fake::FakeKeyring;
     use crate::token_store::{KEYRING_SERVICE, TokenStore};
     use std::sync::Mutex;
@@ -747,8 +747,7 @@ mod tests {
                     (stub.url.clone(), Some(stub), None)
                 }
                 Warden::Refusing => {
-                    let held = refusing_address();
-                    let url = parse_origin(&format!("http://{}", held.address)).unwrap();
+                    let (held, url) = refusing_origin();
                     (url, None, Some(held))
                 }
             };

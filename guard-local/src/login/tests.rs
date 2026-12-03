@@ -5,9 +5,8 @@ use std::path::Path;
 
 use super::*;
 use crate::config::Config;
-use crate::origin::parse_origin;
 use crate::safeagents;
-use crate::test_support::refusing_address;
+use crate::test_support::refusing_origin;
 use crate::test_support::warden_stub::{Step, Stub, answer, retry_after};
 use crate::token_store::fake::FakeKeyring;
 
@@ -771,7 +770,7 @@ fn a_second_refusal_of_the_start_is_said_and_not_asked_a_third_time() {
 
 #[test]
 fn a_refusal_naming_user_name_with_none_sent_is_not_asked_again() {
-    let (failure, _) = start_refused(answer(400, unknown_user_name()));
+    let failure = start_refused(answer(400, unknown_user_name()));
     assert!(failure.message.contains("user_name"), "{failure}");
 }
 
@@ -1280,9 +1279,9 @@ fn a_code_that_expires_on_the_laptops_clock_stops_saying_to_log_in_again() {
 }
 
 /// Runs a login whose start gets `step`, and returns its failure, checking it stored nothing.
-fn start_refused(step: Step) -> (Failure, Origin) {
+fn start_refused(step: Step) -> Failure {
     let stub = Stub::start(vec![step]);
-    (start_failing_at(&stub.url), stub.url.clone())
+    start_failing_at(&stub.url)
 }
 
 /// Runs a login against `warden` whose start fails, and returns its failure, checking it stored nothing and didn't
@@ -1301,7 +1300,7 @@ fn start_failing_at(warden: &Origin) -> Failure {
 
 #[test]
 fn an_unknown_team_names_the_team_and_the_flag() {
-    let (failure, _) = start_refused(answer(404, refusal("no_such_team", "no such Team")));
+    let failure = start_refused(answer(404, refusal("no_such_team", "no such Team")));
     assert!(
         failure
             .message
@@ -1312,27 +1311,26 @@ fn an_unknown_team_names_the_team_and_the_flag() {
 
 #[test]
 fn a_rate_limited_start_names_the_wait() {
-    let (failure, _) = start_refused(retry_after(429, 30, refusal("rate_limited", "slow")));
+    let failure = start_refused(retry_after(429, 30, refusal("rate_limited", "slow")));
     assert!(failure.message.contains("30 seconds"), "{failure}");
 }
 
 #[test]
 fn a_bad_request_says_the_servers_error() {
-    let (failure, _) = start_refused(answer(400, refusal("bad_request", "team: too long")));
+    let failure = start_refused(answer(400, refusal("bad_request", "team: too long")));
     assert!(failure.message.contains("team: too long"), "{failure}");
 }
 
 #[test]
 fn a_start_whose_connection_is_refused_names_the_warden_url() {
-    let refusing = refusing_address();
-    let warden = parse_origin(&format!("http://{}", refusing.address)).unwrap();
+    let (_refusing, warden) = refusing_origin();
     let failure = start_failing_at(&warden);
     assert!(failure.message.contains(warden.as_str()), "{failure}");
 }
 
 #[test]
 fn a_500_with_a_body_that_is_not_json_names_the_status() {
-    let (failure, _) = start_refused(answer(500, "<html>oops</html>".to_owned()));
+    let failure = start_refused(answer(500, "<html>oops</html>".to_owned()));
     assert!(failure.message.contains("500"), "{failure}");
 }
 

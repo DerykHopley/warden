@@ -12,6 +12,8 @@ use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
 
+use crate::origin::{Origin, parse_origin};
+
 /// The wait a hook run or `status` gets in the tests that check what reached Warden, not the wait itself: no CPU load
 /// reaches it, so the run always ends before the test asserts, and leaves no thread behind to take a later run's step
 /// (#995). The client keeps `DeviceClient::new()`'s 30 seconds. The waits have tests of their own.
@@ -109,6 +111,14 @@ pub fn refusing_address() -> HeldAddress {
         address: SocketAddr::from((Ipv4Addr::LOCALHOST, u16::from_be(address.sin_port))),
         _socket: socket,
     }
+}
+
+/// A `refusing_address` as a Warden URL, for a test whose first request should meet a refused connection. Keep the
+/// guard bound to a name (not `_`) for the whole test: dropping it frees the port.
+pub fn refusing_origin() -> (HeldAddress, Origin) {
+    let held = refusing_address();
+    let warden = parse_origin(&format!("http://{}", held.address)).unwrap();
+    (held, warden)
 }
 
 /// The text a panic was raised with, as `catch_unwind` hands it back.

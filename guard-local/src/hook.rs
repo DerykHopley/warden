@@ -307,7 +307,7 @@ mod tests {
     use crate::origin::{Origin, parse_origin};
     use crate::test_support::laptop::{ORG_A, ORG_B, TempLaptop};
     use crate::test_support::warden_stub::{Step, Stub, answer, retry_after};
-    use crate::test_support::{TEST_WAIT, refusing_address};
+    use crate::test_support::{TEST_WAIT, refusing_origin};
     use crate::token_store::fake::FakeKeyring;
 
     const TOKEN: &str = "wdt_secret_device_token";
@@ -556,8 +556,7 @@ mod tests {
         assert_eq!(lines(&stub), [PROFILE], "{stderr}");
         assert!(stderr.contains("503"), "{stderr}");
         // With no file, and the connection refused.
-        let refusing = refusing_address();
-        let warden = parse_origin(&format!("http://{}", refusing.address)).unwrap();
+        let (_refusing, warden) = refusing_origin();
         let laptop = laptop_at(&warden);
         let stderr = Hook::new(&laptop, &warden).run();
         assert!(!stderr.is_empty());
@@ -638,8 +637,7 @@ mod tests {
 
     #[test]
     fn each_refusal_of_the_event_ends_the_run_quietly_with_one_line() {
-        let refusing = refusing_address();
-        let warden = parse_origin(&format!("http://{}", refusing.address)).unwrap();
+        let (_refusing, warden) = refusing_origin();
         let laptop = laptop_at(&warden);
         keep_allowed_a(&laptop, &warden, T0);
         let stderr = Hook::new(&laptop, &warden).run();
