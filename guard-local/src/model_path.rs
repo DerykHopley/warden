@@ -645,15 +645,15 @@ mod tests {
 
     #[test]
     fn the_shell_base_url_is_none_when_unset_empty_or_guard_locals_own() {
-        let shell = |value: &str| shell_base_url(Some(OsStr::new(value)));
+        let shell_base_url_of = |value: &str| shell_base_url(Some(OsStr::new(value)));
         assert_eq!(shell_base_url(None), None);
-        assert_eq!(shell(""), None);
-        assert_eq!(shell(OURS), None);
+        assert_eq!(shell_base_url_of(""), None);
+        assert_eq!(shell_base_url_of(OURS), None);
         assert_eq!(
-            shell("http://u:p@127.0.0.1:8787/x").as_deref(),
+            shell_base_url_of("http://u:p@127.0.0.1:8787/x").as_deref(),
             Some("http://127.0.0.1:8787")
         );
-        assert_eq!(shell("junk").as_deref(), Some(NOT_A_URL));
+        assert_eq!(shell_base_url_of("junk").as_deref(), Some(NOT_A_URL));
     }
 
     #[test]
