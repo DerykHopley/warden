@@ -33,7 +33,9 @@ jobs:
     uses: ./.github/workflows/fast-lane.yml
 
   browsers:
-    # One job per browser, alongside the checks, each with its own Postgres and only its own browser installed.
+    # One job per browser, alongside the checks, each with its own Postgres. Playwright's image carries every browser
+    # and its system packages, so no job waits on the runner's apt mirror (#1003); its tag and user are the fast lane's
+    # browser job's, which says why.
     name: Browser tests (${{ matrix.browser }})
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -41,6 +43,9 @@ jobs:
       fail-fast: false
       matrix:
         browser: [chromium, firefox, webkit]
+    container:
+      image: mcr.microsoft.com/playwright:v1.65.0-noble
+      options: --user 1001
     services:
       postgres:
         image: pgvector/pgvector:pg17
@@ -48,15 +53,14 @@ jobs:
           POSTGRES_USER: warden
           POSTGRES_DB: warden
           POSTGRES_HOST_AUTH_METHOD: trust
-        ports:
-          - 5432:5432
         options: >-
           --health-cmd "pg_isready -U warden"
           --health-interval 2s
           --health-timeout 2s
           --health-retries 15
     env:
-      PGHOST: 127.0.0.1
+      # From the job's container, the service is reached by its label.
+      PGHOST: postgres
       PGPORT: "5432"
       PGUSER: warden
       PGDATABASE: warden
@@ -69,8 +73,6 @@ jobs:
           cache: pnpm
       - name: Install
         run: pnpm install --frozen-lockfile
-      - name: Playwright's ${{ matrix.browser }}
-        run: pnpm --filter @warden/e2e exec playwright install --with-deps ${{ matrix.browser }}
       - name: Browser tests (Playwright, ${{ matrix.browser }})
         # The real server on a throwaway database of the job's Postgres, serving the dashboard built in Vite's e2e mode,
         # where a stand-in replaces Clerk: no Clerk keys or network.
