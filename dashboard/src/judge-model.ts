@@ -4,7 +4,7 @@
 import { JudgeModelBody, type JudgeModelChange } from "@warden/contracts";
 import { callWarden, parsed, type GetToken, type Refused } from "./api.ts";
 import { refusalOf, type ChangeRefused } from "./change-refused.ts";
-import { confirmTeam } from "./products.ts";
+import { askInTeam, confirmTeam } from "./products.ts";
 
 /** Setup's anchor for the Judge's model section. */
 export const JUDGE_MODEL_ANCHOR = "setup-judge-model";
@@ -27,6 +27,13 @@ export async function fetchJudgeModel(getToken: GetToken): Promise<JudgeModelRes
   const body = await parsed(res, JudgeModelBody);
   return body === undefined ? { kind: "not-answering" } : { kind: "model", body };
 }
+
+/**
+ * Reads the Judge's model as `fetchJudgeModel` does, but only once /api/me says the session is in `team` and with the
+ * token that answer was asked with (`askInTeam`, #820), as the hook's settings are read.
+ */
+export const fetchJudgeModelInTeam = (getToken: GetToken, team: string | null) =>
+  askInTeam(getToken, team, fetchJudgeModel);
 
 export type JudgeModelChangeResult = { kind: "set"; body: JudgeModelBody } | ChangeRefused;
 

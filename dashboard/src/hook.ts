@@ -8,7 +8,7 @@ import {
 } from "@warden/contracts";
 import { callWarden, parsed, type GetToken, type Refused } from "./api.ts";
 import { refusalOf, type ChangeRefused } from "./change-refused.ts";
-import { confirmTeam } from "./products.ts";
+import { askInTeam, confirmTeam } from "./products.ts";
 
 export type HookSettingsResult =
   | { kind: "settings"; settings: HookSettingsBody }
@@ -26,6 +26,14 @@ export async function fetchHookSettings(getToken: GetToken): Promise<HookSetting
   const body = await parsed(res, HookSettingsBody);
   return body === undefined ? { kind: "not-answering" } : { kind: "settings", settings: body };
 }
+
+/**
+ * Reads the hook settings as `fetchHookSettings` does, but only once /api/me says the session is in `team` and with the
+ * token that answer was asked with (`askInTeam`, #820): the answer names no Team. While /api/me names another Team, or
+ * gives no answer, nothing is read.
+ */
+export const fetchHookSettingsInTeam = (getToken: GetToken, team: string | null) =>
+  askInTeam(getToken, team, fetchHookSettings);
 
 export type IssueResult = { kind: "issued"; issued: HookTokenBody } | ChangeRefused;
 

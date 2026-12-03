@@ -7,7 +7,7 @@ import { refusalWords, type ChangeRefused } from "./change-refused.ts";
 import { dayAndTimeWords } from "./date-words.ts";
 import {
   blockText,
-  fetchHookSettings,
+  fetchHookSettingsInTeam,
   issueHookToken,
   setPrivacyTier,
   type HookSettingsResult,
@@ -70,7 +70,8 @@ function HookSettings({
   roleChanged,
   onAnswered,
 }: HookSectionProps) {
-  const ask = useCallback(() => fetchHookSettings(getToken), [getToken]);
+  const { team } = me;
+  const ask = useCallback(() => fetchHookSettingsInTeam(getToken, team), [getToken, team]);
   const call = useWardenCall<HookSettingsResult>(ask, onSessionEnded);
   const { setResult } = call;
   useReportAnswered(call.result !== "loading", "hook", onAnswered);
@@ -151,7 +152,7 @@ function HookSettings({
     if (result.kind !== "issued" && result.kind !== "session-ended") {
       // Another Admin may have rotated since the settings were read, or this POST may have landed with its answer lost:
       // read them again, busy still, so the next rotation asks first when an older token still works.
-      const reread = await fetchHookSettings(getToken);
+      const reread = await fetchHookSettingsInTeam(getToken, me.team);
       if (reread.kind === "settings") updateSettings(() => reread.settings);
     }
     issueCall.current = false;
