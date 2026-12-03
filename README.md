@@ -881,7 +881,8 @@ Guard Local stays out of the way of a base URL of your own, such as another prox
   never changes or removes it, and takes its own value out while yours is there.
 
 An empty `ANTHROPIC_BASE_URL` counts as none in either place; Guard Local writes its own value over an empty one in
-`~/.claude/settings.json`.
+`~/.claude/settings.json`. Guard Local's own value counts as its own in either place with or without a trailing `/`
+(`http://127.0.0.1:8899/`); `localhost`, another port or a path is yours.
 
 `guard-local status` shows the version, the Warden URL, whether the service is running, SafeAgents, and whether this
 laptop is linked. SafeAgents' line reads `safeagents: running on 127.0.0.1:8899 (flag)`, `starting` (installing or

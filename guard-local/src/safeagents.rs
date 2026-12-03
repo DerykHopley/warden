@@ -209,9 +209,18 @@ pub fn listen_address() -> SocketAddr {
 }
 
 /// The `ANTHROPIC_BASE_URL` that sends Claude Code's model calls through SafeAgents: Guard Local's own value in user
-/// settings, and only this exact value is Guard Local's.
+/// settings, as it writes it. A value counts as Guard Local's when `is_base_url` says so.
 pub fn base_url() -> String {
     format!("http://{}", listen_address())
+}
+
+/// Whether a base URL is Guard Local's own: one that parses to the same URL as `base_url()`, as Claude Code reads it,
+/// so a trailing `/` or the scheme's case still counts (#985). Another scheme, host, port or path doesn't, nor a user
+/// name, password, query or fragment, nor `localhost`: SafeAgents listens on 127.0.0.1 only (`listen_address`), and
+/// `localhost` may resolve to ::1.
+pub fn is_base_url(value: &str) -> bool {
+    let ours = url::Url::parse(&base_url()).expect("base_url is a URL");
+    url::Url::parse(value).is_ok_and(|url| url == ours)
 }
 
 /// The upstream SafeAgents sends calls to: `SAFEAGENTS_UPSTREAM`, or in a test build `TEST_UPSTREAM_VAR`'s value.
@@ -824,6 +833,27 @@ mod tests {
     #[test]
     fn safeagents_listens_on_its_own_port_not_its_default() {
         assert_ne!(SAFEAGENTS_PORT, 8787);
+    }
+
+    #[test]
+    fn guard_locals_base_url_counts_in_any_spelling_of_the_same_url_and_no_other() {
+        // #985: Claude Code reads these as the same URL, so a trailing `/` or the scheme's case is still Guard Local's.
+        // `localhost` isn't: SafeAgents listens on 127.0.0.1 only, and `localhost` may resolve to ::1.
+        for (value, ours) in [
+            ("http://127.0.0.1:8899", true),
+            ("http://127.0.0.1:8899/", true),
+            ("HTTP://127.0.0.1:8899/", true),
+            ("http://localhost:8899", false),
+            ("https://127.0.0.1:8899", false),
+            ("http://127.0.0.1:8898", false),
+            ("http://127.0.0.1:8899/v1", false),
+            ("http://u:p@127.0.0.1:8899", false),
+            ("http://127.0.0.1:8899/?a=1", false),
+            ("", false),
+            ("junk", false),
+        ] {
+            assert_eq!(is_base_url(value), ours, "{value:?}");
+        }
     }
 
     #[test]

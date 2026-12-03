@@ -114,7 +114,6 @@ pub fn decide(
     settings_file: &Path,
     settings_base_url: Result<Option<&str>, &str>,
 ) -> Decision {
-    let ours = safeagents::base_url();
     let reason = if !linked {
         Reason::NotLinked
     } else if *health != Health::Running {
@@ -126,7 +125,9 @@ pub fn decide(
     } else {
         match settings_base_url {
             Ok(None) => return Decision::Through,
-            Ok(Some(url)) if url.is_empty() || url == ours => return Decision::Through,
+            Ok(Some(url)) if url.is_empty() || safeagents::is_base_url(url) => {
+                return Decision::Through;
+            }
             Ok(Some(url)) => Reason::InSettings {
                 file: settings_file.to_path_buf(),
                 origin: origin(url),
@@ -237,9 +238,9 @@ fn status_said(
     }
 }
 
-/// Whether user settings, as read, hold Guard Local's own base URL.
+/// Whether user settings, as read, hold Guard Local's own base URL (`safeagents::is_base_url`).
 fn holds_ours(settings: &Result<Option<String>, String>) -> bool {
-    matches!(settings, Ok(Some(url)) if *url == safeagents::base_url())
+    matches!(settings, Ok(Some(url)) if safeagents::is_base_url(url))
 }
 
 /// How long `apply` waits for the install lock (`InstallLock`) before it leaves the file for this round: a login holds
@@ -395,7 +396,7 @@ impl Applier {
 }
 
 /// The shell's `ANTHROPIC_BASE_URL` as `login` keeps it: its origin (`origin`), or `None` for no value, an empty one,
-/// or Guard Local's own. A value equal to the one in user settings still counts (#950): a proxy the developer set in
+/// or Guard Local's own (`safeagents::is_base_url`). A value equal to the one in user settings still counts (#950): a proxy the developer set in
 /// both places is theirs, and a login run inside a Claude Code session, which inherits settings' `env`, keeps Guard
 /// Local out of the path until the next login from a shell without it. A value that isn't valid UTF-8 is set and not a
 /// URL (#964), never converted lossily, whose U+FFFD could still parse to some origin.
@@ -404,7 +405,7 @@ pub fn shell_base_url(value: Option<&OsStr>) -> Option<String> {
     let Some(value) = value.to_str() else {
         return Some(NOT_A_URL.to_owned());
     };
-    (value != safeagents::base_url()).then(|| origin(value))
+    (!safeagents::is_base_url(value)).then(|| origin(value))
 }
 
 /// A base URL's scheme, host and port, with any `user:password@`, path, query and fragment left out, as a proxy URL
@@ -540,12 +541,20 @@ mod tests {
                 Ok(Some(theirs)),
                 in_settings("https://proxy.example:8443"),
             ),
+            // #985: Guard Local's own with a trailing `/` is still its own; `localhost` isn't.
             (
                 true,
                 Health::Running,
                 None,
                 Ok(Some("http://127.0.0.1:8899/")),
-                in_settings(OURS),
+                Decision::Through,
+            ),
+            (
+                true,
+                Health::Running,
+                None,
+                Ok(Some("http://localhost:8899")),
+                in_settings("http://localhost:8899"),
             ),
             (true, Health::Running, None, Ok(Some("")), Decision::Through),
             (
@@ -649,6 +658,11 @@ mod tests {
         assert_eq!(shell_base_url(None), None);
         assert_eq!(shell_base_url_of(""), None);
         assert_eq!(shell_base_url_of(OURS), None);
+        assert_eq!(shell_base_url_of("http://127.0.0.1:8899/"), None, "#985");
+        assert_eq!(
+            shell_base_url_of("http://localhost:8899").as_deref(),
+            Some("http://localhost:8899")
+        );
         assert_eq!(
             shell_base_url_of("http://u:p@127.0.0.1:8787/x").as_deref(),
             Some("http://127.0.0.1:8787")
@@ -882,6 +896,28 @@ mod tests {
         );
     }
 
+    /// Guard Local's own base URL as a person or another tool may have spelled it (#985), beside another `env` key.
+    const OURS_WITH_A_SLASH: &str =
+        "{\"env\": {\"ANTHROPIC_BASE_URL\": \"http://127.0.0.1:8899/\", \"OTHER\": \"1\"}}";
+
+    #[test]
+    fn apply_takes_guard_locals_base_url_with_a_trailing_slash_out_when_safeagents_is_not_running()
+    {
+        let laptop = laptop(true, None, Some(OURS_WITH_A_SLASH));
+
+        let applied = apply(&laptop.paths, &not_running());
+
+        assert_eq!(
+            applied,
+            Applied {
+                decision: not_through(Reason::NotRunning),
+                change: Change::Removed
+            }
+        );
+        let settings: serde_json::Value = serde_json::from_str(&laptop.settings()).unwrap();
+        assert_eq!(settings, serde_json::json!({"env": {"OTHER": "1"}}));
+    }
+
     #[test]
     fn apply_leaves_another_base_url_in_the_settings_as_it_is() {
         let text = "{\"env\": {\"ANTHROPIC_BASE_URL\": \"http://127.0.0.1:8787/v1\"}}";
@@ -1064,5 +1100,17 @@ mod tests {
                 "{decision:?}, holds ours {holds_ours}, {cant_write:?}"
             );
         }
+    }
+
+    #[test]
+    fn status_says_through_while_the_file_holds_guard_locals_base_url_with_a_trailing_slash() {
+        let laptop = laptop(true, None, Some(OURS_WITH_A_SLASH));
+        safeagents::write_health(&safeagents::Layout::new(&laptop.paths), &Health::Running)
+            .unwrap();
+
+        assert_eq!(
+            status_line(&laptop.paths, true),
+            format!("through SafeAgents ({OURS})")
+        );
     }
 }

@@ -1973,6 +1973,35 @@ mod tests {
     }
 
     #[test]
+    fn uninstall_takes_out_guard_locals_base_url_with_a_trailing_slash_keeping_the_rest() {
+        // #985: the same URL as Guard Local's, spelled with a `/`.
+        let sandbox = sandbox();
+        let manager = FakeManager::new();
+        install_with(&sandbox, &manager, "https://warden.test", false)
+            .0
+            .unwrap();
+        settings_with_hook(
+            &sandbox,
+            &serde_json::json!({
+                "model": "opus",
+                "env": { "ANTHROPIC_BASE_URL": "http://127.0.0.1:8899/", "OTHER": "1" }
+            })
+            .to_string(),
+        );
+
+        let out = uninstall_out(&sandbox, &manager);
+
+        assert_eq!(
+            settings_of(&sandbox),
+            serde_json::json!({ "model": "opus", "env": { "OTHER": "1" } })
+        );
+        assert!(
+            out.contains("Removed Guard Local's ANTHROPIC_BASE_URL"),
+            "{out}"
+        );
+    }
+
+    #[test]
     fn uninstall_takes_the_base_url_out_again_once_the_service_has_stopped() {
         let sandbox = sandbox();
         let manager = FakeManager::new();

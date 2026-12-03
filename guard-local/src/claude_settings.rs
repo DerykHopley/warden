@@ -158,20 +158,20 @@ pub fn add_base_url(paths: &Paths) -> Result<bool, String> {
 }
 
 /// Takes Guard Local's `ANTHROPIC_BASE_URL` out of user settings, and `env` with it when nothing else is left there;
-/// says whether it was there. Another base URL, even one that differs from Guard Local's only in a `/`, isn't its to
-/// take. `Err` says why the file was left as it is, naming it.
+/// says whether it was there. Guard Local's is any spelling of its own URL (`safeagents::is_base_url`), a trailing `/`
+/// included; another base URL, `localhost` or another path say, isn't its to take. `Err` says why the file was left as
+/// it is, naming it.
 pub fn remove_base_url(paths: &Paths) -> Result<bool, String> {
     let file = paths.claude_settings();
-    let ours = safeagents::base_url();
     update(&file, &mut || {}, |settings| {
         let Some(mut settings) = settings else {
             return Ok(None);
         };
         let env = env_of(&file, &settings).map_err(NotAdded::File)?;
-        if env
+        if !env
             .and_then(|env| env.get(BASE_URL))
             .and_then(Value::as_str)
-            != Some(ours.as_str())
+            .is_some_and(safeagents::is_base_url)
         {
             return Ok(None);
         }
@@ -1233,10 +1233,28 @@ mod tests {
     }
 
     #[test]
+    fn remove_base_url_takes_out_guard_locals_value_with_a_trailing_slash_and_add_leaves_it() {
+        // #985: the same URL as Guard Local's, spelled with a `/`, is Guard Local's.
+        let sandbox = sandbox();
+        sandbox.write(
+            &json!({ "env": { "ANTHROPIC_BASE_URL": "http://127.0.0.1:8899/", "OTHER": "1" }, "model": "opus" })
+                .to_string(),
+        );
+        assert_eq!(add_base_url(&sandbox.paths), Ok(false), "already there");
+
+        assert_eq!(remove_base_url(&sandbox.paths), Ok(true));
+
+        assert_eq!(
+            sandbox.read(),
+            json!({ "env": { "OTHER": "1" }, "model": "opus" })
+        );
+    }
+
+    #[test]
     fn another_base_url_in_the_settings_is_never_changed_or_removed() {
         for theirs in [
             "http://127.0.0.1:8787",
-            "http://127.0.0.1:8899/",
+            "http://127.0.0.1:8899/v1",
             "http://localhost:8899",
         ] {
             let sandbox = sandbox();
