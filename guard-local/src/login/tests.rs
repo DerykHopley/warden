@@ -561,6 +561,30 @@ fn a_login_while_another_run_holds_the_lock_leaves_claude_codes_settings_alone()
 }
 
 #[test]
+fn a_login_waits_out_a_moments_hold_of_the_lock_and_adds_its_hook() {
+    // #925 review: the service holds the lock for a moment while it writes Claude Code's base URL; a login that
+    // links at that moment still adds its hook rather than refusing.
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Paths::at(dir.path().to_path_buf()).unwrap();
+    let held = crate::lock::InstallLock::take(&paths).unwrap();
+    let letting_go = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        drop(held);
+    });
+
+    let lines = wire_hook(&paths, true, Path::new(BINARY));
+
+    letting_go.join().unwrap();
+    assert_eq!(
+        lines,
+        [format!(
+            "Claude Code's events now go to Warden through Guard Local (in {}).",
+            paths.claude_settings().display()
+        )]
+    );
+}
+
+#[test]
 fn the_start_sends_user_as_user_name_when_it_is_set() {
     let (_, stub) = login_linking(Some("ada"), Some(DeviceLink::Verified));
     assert_eq!(
@@ -805,11 +829,23 @@ fn logging_in_again_replaces_the_token_and_rewrites_device_json() {
 /// A login for `TEAM` as a Company device from a shell whose `ANTHROPIC_BASE_URL` is `shell_base_url`, and the
 /// `device.json` it wrote.
 fn login_from_shell(shell_base_url: Option<&str>) -> (Ran, Option<LinkedDevice>, String) {
+    login_from_shell_with_settings(shell_base_url, None)
+}
+
+/// `login_from_shell`, on a laptop whose Claude Code user settings hold `settings`.
+fn login_from_shell_with_settings(
+    shell_base_url: Option<&str>,
+    settings: Option<&str>,
+) -> (Ran, Option<LinkedDevice>, String) {
     let stub = Stub::start(vec![
         answer(201, started(600, 5)),
         answer(201, issued(DEVICE_ID, TOKEN)),
     ]);
     let sandbox = installed(&stub.url);
+    if let Some(settings) = settings {
+        std::fs::create_dir_all(sandbox.paths.claude_dir()).unwrap();
+        std::fs::write(sandbox.paths.claude_settings(), settings).unwrap();
+    }
     let (keyring, clock) = (FakeKeyring::new(), TestClock::default());
     let ran = login_with(
         &sandbox,
@@ -880,6 +916,19 @@ fn no_shell_base_url_an_empty_one_or_guard_locals_own_is_kept_as_none_and_login_
             ran.out
         );
     }
+}
+
+#[test]
+fn a_login_run_inside_a_claude_code_session_does_not_keep_the_settings_base_url_it_inherited_as_the_shells()
+ {
+    // #925 review: Claude Code hands its settings' env to the commands it runs, `guard-local login` among them.
+    let theirs = "http://127.0.0.1:8787/v1";
+    let settings = format!("{{\"env\":{{\"ANTHROPIC_BASE_URL\":\"{theirs}\"}}}}");
+
+    let (ran, device, _) = login_from_shell_with_settings(Some(theirs), Some(&settings));
+
+    assert_eq!(device.unwrap().shell_base_url, None);
+    assert!(!ran.out.contains("set in your shell"), "{}", ran.out);
 }
 
 /// A Device id as Warden makes them: a UUID.

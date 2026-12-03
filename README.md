@@ -798,13 +798,17 @@ takes the hooks out and keeps the rest of the file.
 
 While the laptop is linked and SafeAgents answers on `127.0.0.1:8899`, the service also puts
 `"env": {"ANTHROPIC_BASE_URL": "http://127.0.0.1:8899"}` in `~/.claude/settings.json`, so Claude Code's model calls
-(and so each tool call it makes) pass SafeAgents on their way to `https://api.anthropic.com`. Claude Code picks it up
-from its next turn. The rest of the file, and the rest of `env`, are kept as they were. The service takes the value
-out again when SafeAgents stops, fails to start (8899 held by another program, say), or the service stops, and on
-its next start before SafeAgents is up, so a SafeAgents that's down never stops your work: new sessions go straight
-to Anthropic. A Claude Code session already open while the value was in keeps calling 8899 until you restart it
-(Claude Code reads `env` when a session starts). While SafeAgents runs, the service looks again every second, so a
-login after the service started puts the value in within a few seconds.
+(and so each tool call it makes) pass SafeAgents on their way to `https://api.anthropic.com`. Claude Code picks the
+value up from its next turn, in a session already open too. The rest of the file, and the rest of `env`, are kept as
+they were. The service
+takes the value out again when SafeAgents stops, stops answering on 8899, fails to start (8899 held by another
+program, say), or the service stops (before SafeAgents gets its stop), and first thing on its next start, even one
+that then stops (not set up, say), so a SafeAgents that's down never stops your work: new sessions go straight to
+Anthropic. A Claude Code session already open while the value was in keeps calling 8899 until you restart it: taking
+a variable out of the file doesn't unset it in a running session. While SafeAgents runs, the service looks again every second, so a
+login after the service started puts the value in within a few seconds. It changes the file only while no
+`guard-local login`, install or uninstall is changing it too; when one is, it leaves the file for that second and
+says so in its log.
 
 Guard Local stays out of the way of a base URL of your own, such as another proxy:
 
@@ -819,10 +823,15 @@ Guard Local stays out of the way of a base URL of your own, such as another prox
 `guard-local status` shows the version, the Warden URL, whether the service is running, SafeAgents, and whether this
 laptop is linked. SafeAgents' line reads `safeagents: running on 127.0.0.1:8899 (flag)`, `starting` (installing or
 starting up), `not running: <why>` (the service isn't running, or SafeAgents stopped and waits to start again), or
-`uv not found: …` with what to do. The `model calls:` line after it reads `through SafeAgents
-(http://127.0.0.1:8899)`, or `not through SafeAgents: <why>`: the laptop isn't linked, SafeAgents isn't running (with
-`Claude Code sessions started while it was in the path keep calling it until they're restarted`), a base URL is set
-in your shell or in your settings (naming which, and its origin), or the settings file can't be changed (and why). On
+`uv not found: …` with what to do. The `model calls:` line after it says what a new Claude Code session would do,
+from what `~/.claude/settings.json` holds now. It reads `through SafeAgents (http://127.0.0.1:8899)` only while the
+file holds Guard Local's value; `not through SafeAgents yet: …` while the service hasn't written it in (a login is
+changing the file, say); `sent to SafeAgents (http://127.0.0.1:8899) by Guard Local's ANTHROPIC_BASE_URL, still in
+…, though <why>` while a value of Guard Local's is still there when it shouldn't be (while SafeAgents is down, new
+sessions' model calls fail until it answers again or Guard Local takes it out); or `not through SafeAgents: <why>`:
+the laptop isn't linked, SafeAgents isn't running (with `Claude Code sessions started while it was in the path keep
+calling it until they're restarted`), a base URL is set in your shell or in your settings (naming which, and its
+origin), or the settings file can't be changed (and why). On
 a linked laptop it reads the Device token from the keyring and asks Warden which kind it holds for this
 laptop's Device, so a kind an Admin changed on People shows here. The keyring and Warden together get at most 5
 seconds, so a locked keyring or a Keychain prompt with no one there (an install over SSH) doesn't hold it up:

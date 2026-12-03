@@ -201,7 +201,10 @@ pub fn login(
         device_id: issued.device_id.to_string(),
         kind,
         team: team.to_string(),
-        shell_base_url: model_path::shell_base_url(request.shell_base_url),
+        shell_base_url: model_path::shell_base_url(
+            request.shell_base_url,
+            claude_settings::base_url(paths).ok().flatten().as_deref(),
+        ),
     };
     if let Err(error) = linked.save(paths) {
         // The new token has replaced the old one in the keyring, so an older device.json would say linked with a
@@ -236,14 +239,19 @@ pub fn login(
     Ok(())
 }
 
+/// How long a login waits for the install lock before it leaves Claude Code's settings alone: longer than the service
+/// holds it to write its base URL, far shorter than an install or uninstall holds it.
+const HOOK_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
+
 /// Adds Claude Code's hook when Warden took the laptop user with the start (a Device whose events it can store under
 /// its person), and otherwise takes out the one an earlier login added; says which, ending with whether Claude Code's
 /// events go through Guard Local. The laptop stays linked either way.
 fn wire_hook(paths: &Paths, with_user: bool, binary: &Path) -> Vec<String> {
     // Held while it rewrites the file, as an install or uninstall holds it, so an uninstall taking the hook out
     // can't run at the same time and lose this change, or have this one lose its. A lock it can't take at all
-    // (no `flock` here) doesn't stop it, as it doesn't stop an uninstall.
-    let lock = InstallLock::take(paths);
+    // (no `flock` here) doesn't stop it, as it doesn't stop an uninstall. It waits out the service's moment of holding
+    // it while it writes Claude Code's base URL (#925); an install or uninstall holds it for longer.
+    let lock = InstallLock::take_waiting(paths, HOOK_LOCK_WAIT);
     let another_run = matches!(lock, Err(LockError::AnotherRun));
     if !with_user {
         let removed = if another_run {

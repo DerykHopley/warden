@@ -5,9 +5,11 @@
 
 use std::fmt;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use crate::claude_settings;
 use crate::device_file::LinkedDevice;
+use crate::lock::{InstallLock, LockError};
 use crate::paths::Paths;
 use crate::safeagents::{self, Health};
 
@@ -114,8 +116,16 @@ pub fn decide(
 /// The decision for this laptop now, with SafeAgents' `health`: reads `device.json` (one that can't be read is a
 /// laptop that isn't linked: `status` says why on its `linked:` line) and user settings.
 pub fn decide_now(paths: &Paths, health: &Health) -> Decision {
+    decide_with(paths, health, &claude_settings::base_url(paths))
+}
+
+/// `decide_now`, with user settings' base URL already read.
+fn decide_with(
+    paths: &Paths,
+    health: &Health,
+    settings: &Result<Option<String>, String>,
+) -> Decision {
     let device = LinkedDevice::load(paths).ok().flatten();
-    let settings = claude_settings::base_url(paths);
     decide(
         device.is_some(),
         health,
@@ -136,7 +146,8 @@ pub const OPEN_SESSIONS: &str =
     "Claude Code sessions started while it was in the path keep calling it until they're restarted";
 
 /// `status`'s `model calls:` line: the decision the supervisor applies, from the health it last wrote while the
-/// service runs (none yet is `Starting`); a service that isn't running has no SafeAgents.
+/// service runs (none yet is `Starting`; a service that isn't running has no SafeAgents), told from what user settings
+/// hold now, which is what a new Claude Code session reads (`status_said`).
 pub fn status_line(paths: &Paths, service_running: bool) -> String {
     let health = if service_running {
         safeagents::read_health(&safeagents::Layout::new(paths)).unwrap_or(Health::Starting)
@@ -145,7 +156,53 @@ pub fn status_line(paths: &Paths, service_running: bool) -> String {
             reason: "the service isn't running".to_owned(),
         }
     };
-    match decide_now(paths, &health) {
+    let settings = claude_settings::base_url(paths);
+    let decision = decide_with(paths, &health, &settings);
+    let holds_ours = holds_ours(&settings);
+    let cant_write = match (&decision, holds_ours) {
+        (Decision::Through, false) => claude_settings::cant_write(paths),
+        _ => None,
+    };
+    status_said(decision, holds_ours, cant_write, &paths.claude_settings())
+}
+
+/// The `model calls:` line for `decision`, when user settings (`file`) hold Guard Local's base URL (`holds_ours`) or
+/// not, and why the file can't be written, if it can't (`cant_write`). Through SafeAgents only once the file holds it:
+/// until then a file that can't be written says why, and one that can says it isn't there yet (another run holds the
+/// lock, say). A value of Guard Local's still there when it shouldn't be is said as it is: new sessions call SafeAgents.
+fn status_said(
+    decision: Decision,
+    holds_ours: bool,
+    cant_write: Option<String>,
+    file: &Path,
+) -> String {
+    match decision {
+        Decision::Through if holds_ours => decision.to_string(),
+        Decision::Through => match cant_write {
+            Some(why) => Decision::NotThrough(Reason::CantChange {
+                file: file.to_path_buf(),
+                why,
+            })
+            .to_string(),
+            None => format!(
+                "not through SafeAgents yet: Guard Local hasn't written its ANTHROPIC_BASE_URL into {}",
+                file.display()
+            ),
+        },
+        Decision::NotThrough(reason) if holds_ours => {
+            let leftover = format!(
+                "sent to SafeAgents ({}) by Guard Local's ANTHROPIC_BASE_URL, still in {}, though {reason}",
+                safeagents::base_url(),
+                file.display()
+            );
+            match reason {
+                Reason::NotRunning => format!(
+                    "{leftover}: new Claude Code sessions' model calls fail until it answers again or Guard Local \
+                     takes it out"
+                ),
+                _ => leftover,
+            }
+        }
         decision @ Decision::NotThrough(Reason::NotRunning) => {
             format!("{decision}; {OPEN_SESSIONS}")
         }
@@ -153,96 +210,169 @@ pub fn status_line(paths: &Paths, service_running: bool) -> String {
     }
 }
 
+/// Whether user settings, as read, hold Guard Local's own base URL.
+fn holds_ours(settings: &Result<Option<String>, String>) -> bool {
+    matches!(settings, Ok(Some(url)) if *url == safeagents::base_url())
+}
+
+/// How long `apply` waits for the install lock (`InstallLock`) before it leaves the file for this round: a login holds
+/// it for a moment while it writes its hook; an install or uninstall holds it for its whole run, and an uninstall takes
+/// the base URL out itself.
+pub const LOCK_WAIT: Duration = Duration::from_millis(500);
+
+/// What `apply` did to the settings file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Change {
+    /// Nothing: the file already matched the decision, or can't be read (the decision says why).
+    None,
+    /// It added Guard Local's base URL.
+    Added,
+    /// It took Guard Local's base URL out.
+    Removed,
+    /// Guard Local's base URL is there and should go, but couldn't be taken out: why, naming the file.
+    NotRemoved(String),
+    /// Another install, uninstall or login held the lock past `LOCK_WAIT`: the file is left for this round.
+    Busy,
+}
+
 /// What `apply` decided, and what it did to the settings file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Applied {
     pub decision: Decision,
-    /// `Some(true)`: it added Guard Local's base URL; `Some(false)`: it took it out; `None`: it left the file as it was.
-    pub changed: Option<bool>,
+    pub change: Change,
 }
 
-/// Decides (`decide_now`), then writes Guard Local's base URL into user settings, or takes it out, to match. Only its
-/// own value is ever taken out. A file it can't change makes the decision `CantChange`, saying why.
+/// Decides (`decide_now`), then writes Guard Local's base URL into user settings, or takes it out, to match, under the
+/// install lock, so a login writing its hook at the same time doesn't lose it. Only its own value is ever taken out.
+/// A file it can't add to makes the decision `CantChange`, saying why; one it can't take its value out of keeps the
+/// decision's reason, and the change says why.
 pub fn apply(paths: &Paths, health: &Health) -> Applied {
-    let decision = decide_now(paths, health);
-    let file = paths.claude_settings();
-    let cant_change = |why| {
-        Decision::NotThrough(Reason::CantChange {
-            file: file.clone(),
-            why,
-        })
+    apply_waiting(paths, health, LOCK_WAIT)
+}
+
+/// `apply`, waiting up to `wait` for the lock: the tests wait for none.
+fn apply_waiting(paths: &Paths, health: &Health, wait: Duration) -> Applied {
+    let settings = claude_settings::base_url(paths);
+    let decision = decide_with(paths, health, &settings);
+    let add = match (&decision, &settings) {
+        (Decision::Through, Ok(None)) => true,
+        (Decision::NotThrough(_), settings) if holds_ours(settings) => false,
+        _ => {
+            return Applied {
+                decision,
+                change: Change::None,
+            };
+        }
     };
-    match decision {
-        Decision::Through => match claude_settings::add_base_url(paths) {
+    let Ok(_lock) = lock_within(paths, wait) else {
+        return Applied {
+            decision,
+            change: Change::Busy,
+        };
+    };
+    if add {
+        match claude_settings::add_base_url(paths) {
             Ok(added) => Applied {
                 decision,
-                changed: added.then_some(true),
+                change: if added { Change::Added } else { Change::None },
             },
             Err(why) => Applied {
-                decision: cant_change(why),
-                changed: None,
+                decision: Decision::NotThrough(Reason::CantChange {
+                    file: paths.claude_settings(),
+                    why,
+                }),
+                change: Change::None,
             },
-        },
-        Decision::NotThrough(_) => match claude_settings::remove_base_url(paths) {
-            Ok(removed) => Applied {
-                decision,
-                changed: removed.then_some(false),
-            },
-            Err(_) if matches!(decision, Decision::NotThrough(Reason::CantChange { .. })) => {
-                Applied {
-                    decision,
-                    changed: None,
-                }
-            }
-            Err(why) => Applied {
-                decision: cant_change(why),
-                changed: None,
-            },
-        },
+        }
+    } else {
+        let change = match claude_settings::remove_base_url(paths) {
+            Ok(true) => Change::Removed,
+            Ok(false) => Change::None,
+            Err(why) => Change::NotRemoved(why),
+        };
+        Applied { decision, change }
+    }
+}
+
+/// The install lock, waiting up to `wait` for it; `Err` when another run still holds it. A lock that can't be taken at
+/// all (no `flock`, a state folder it can't make) isn't waited for: the change goes ahead without it, as `login` and
+/// `uninstall` do.
+fn lock_within(paths: &Paths, wait: Duration) -> Result<Option<InstallLock>, LockError> {
+    match InstallLock::take_waiting(paths, wait) {
+        Ok(lock) => Ok(Some(lock)),
+        Err(LockError::Failed(_)) => Ok(None),
+        Err(LockError::AnotherRun) => Err(LockError::AnotherRun),
     }
 }
 
 /// `apply` for the supervisor, which runs it each time SafeAgents' health changes and while it runs: it says each
-/// change, and each new decision, once, not on every re-check.
+/// change, each new decision, and each new problem with the file, once, not on every re-check.
 pub struct Applier {
     paths: Paths,
+    wait: Duration,
     said: Option<Decision>,
+    said_problem: Option<String>,
 }
 
 impl Applier {
     pub fn new(paths: &Paths) -> Applier {
+        Applier::waiting(paths, LOCK_WAIT)
+    }
+
+    /// An `Applier` waiting up to `wait` for the lock: the tests wait for none.
+    fn waiting(paths: &Paths, wait: Duration) -> Applier {
         Applier {
             paths: paths.clone(),
+            wait,
             said: None,
+            said_problem: None,
         }
     }
 
-    /// Applies the decision for `health`, and gives back the line for the log when there's something new to say.
-    pub fn apply(&mut self, health: &Health) -> Option<String> {
-        let Applied { decision, changed } = apply(&self.paths, health);
+    /// Applies the decision for `health`, and gives back the lines for the log there's something new to say in: the
+    /// decision and any change, then a problem with the file on a line of its own.
+    pub fn apply(&mut self, health: &Health) -> Vec<String> {
+        let Applied { decision, change } = apply_waiting(&self.paths, health, self.wait);
         let file = self.paths.claude_settings();
-        let line = match changed {
-            Some(true) => format!(
+        let mut lines = Vec::new();
+        match change {
+            Change::Added => lines.push(format!(
                 "Claude Code's model calls: {decision}; added ANTHROPIC_BASE_URL to {}",
                 file.display()
-            ),
-            Some(false) => format!(
+            )),
+            Change::Removed => lines.push(format!(
                 "Claude Code's model calls: {decision}; took Guard Local's ANTHROPIC_BASE_URL out of {}",
                 file.display()
-            ),
-            None if self.said.as_ref() == Some(&decision) => return None,
-            None => format!("Claude Code's model calls: {decision}"),
-        };
+            )),
+            _ if self.said.as_ref() == Some(&decision) => {}
+            _ => lines.push(format!("Claude Code's model calls: {decision}")),
+        }
         self.said = Some(decision);
-        Some(line)
+        let problem = match change {
+            Change::NotRemoved(why) => Some(format!(
+                "Claude Code's model calls: couldn't take Guard Local's ANTHROPIC_BASE_URL out: {why}"
+            )),
+            Change::Busy => Some(format!(
+                "Claude Code's model calls: left {} as it is for now: {}",
+                file.display(),
+                crate::lock::RUNNING
+            )),
+            _ => None,
+        };
+        if problem.is_some() && problem != self.said_problem {
+            lines.extend(problem.clone());
+        }
+        self.said_problem = problem;
+        lines
     }
 }
 
 /// The shell's `ANTHROPIC_BASE_URL` as `login` keeps it: its origin (`origin`), or `None` for no value, an empty one,
-/// or Guard Local's own (which a login run from inside a Claude Code session in the path inherits).
-pub fn shell_base_url(value: Option<&str>) -> Option<String> {
+/// Guard Local's own, or the one in user settings (`in_settings`): a login run from inside a Claude Code session
+/// inherits settings' `env`, so that value isn't the shell's.
+pub fn shell_base_url(value: Option<&str>, in_settings: Option<&str>) -> Option<String> {
     let value = value.filter(|value| !value.is_empty())?;
-    (value != safeagents::base_url()).then(|| origin(value))
+    (value != safeagents::base_url() && Some(value) != in_settings).then(|| origin(value))
 }
 
 /// A base URL's scheme, host and port, with any `user:password@`, path, query and fragment left out, as a proxy URL
@@ -482,14 +612,29 @@ mod tests {
 
     #[test]
     fn the_shell_base_url_is_none_when_unset_empty_or_guard_locals_own() {
-        assert_eq!(shell_base_url(None), None);
-        assert_eq!(shell_base_url(Some("")), None);
-        assert_eq!(shell_base_url(Some(OURS)), None);
+        assert_eq!(shell_base_url(None, None), None);
+        assert_eq!(shell_base_url(Some(""), None), None);
+        assert_eq!(shell_base_url(Some(OURS), None), None);
         assert_eq!(
-            shell_base_url(Some("http://u:p@127.0.0.1:8787/x")).as_deref(),
+            shell_base_url(Some("http://u:p@127.0.0.1:8787/x"), None).as_deref(),
             Some("http://127.0.0.1:8787")
         );
-        assert_eq!(shell_base_url(Some("junk")).as_deref(), Some(NOT_A_URL));
+        assert_eq!(
+            shell_base_url(Some("junk"), None).as_deref(),
+            Some(NOT_A_URL)
+        );
+    }
+
+    #[test]
+    fn a_shell_base_url_equal_to_the_one_in_user_settings_is_inherited_not_the_shells() {
+        // A login run inside a Claude Code session gets settings' env as its own.
+        let theirs = "http://u:p@127.0.0.1:8787/x";
+        assert_eq!(shell_base_url(Some(theirs), Some(theirs)), None);
+        assert_eq!(
+            shell_base_url(Some(theirs), Some("http://127.0.0.1:8787")).as_deref(),
+            Some("http://127.0.0.1:8787"),
+            "only the same value is inherited"
+        );
     }
 
     struct Laptop {
@@ -528,6 +673,10 @@ mod tests {
         }
     }
 
+    fn ours() -> String {
+        format!("{{\"env\": {{\"ANTHROPIC_BASE_URL\": \"{OURS}\"}}}}")
+    }
+
     #[test]
     fn apply_adds_guard_locals_base_url_while_running_and_takes_it_out_when_not() {
         let laptop = laptop(true, None, Some("{\"model\": \"opus\"}"));
@@ -537,22 +686,89 @@ mod tests {
             applied,
             Applied {
                 decision: Decision::Through,
-                changed: Some(true)
+                change: Change::Added
             }
         );
         assert_eq!(laptop.base_url().as_deref(), Some(OURS));
-        assert_eq!(apply(&laptop.paths, &Health::Running).changed, None);
+        assert_eq!(apply(&laptop.paths, &Health::Running).change, Change::None);
 
         let applied = apply(&laptop.paths, &not_running());
         assert_eq!(
             applied,
             Applied {
                 decision: not_through(Reason::NotRunning),
-                changed: Some(false)
+                change: Change::Removed
             }
         );
         assert_eq!(laptop.base_url(), None);
         assert!(laptop.settings().contains("opus"));
+    }
+
+    #[test]
+    fn apply_leaves_the_file_for_this_round_while_another_run_holds_the_lock() {
+        // #925 review: a login's hook, written under the lock, isn't lost to a re-check writing beside it.
+        for (linked, settings, health, after) in [
+            (true, "{}".to_owned(), Health::Running, Change::Added),
+            (false, ours(), Health::Running, Change::Removed),
+        ] {
+            let laptop = laptop(linked, None, Some(&settings));
+            let held = InstallLock::take(&laptop.paths).unwrap();
+
+            let applied = apply_waiting(&laptop.paths, &health, Duration::ZERO);
+
+            assert_eq!(applied.change, Change::Busy, "{settings}");
+            assert_eq!(laptop.settings(), settings);
+            drop(held);
+            assert_eq!(
+                apply_waiting(&laptop.paths, &health, Duration::ZERO).change,
+                after
+            );
+        }
+    }
+
+    #[test]
+    fn apply_waits_for_a_lock_another_run_lets_go_of_within_its_wait() {
+        let laptop = laptop(false, None, Some(&ours()));
+        let held = InstallLock::take(&laptop.paths).unwrap();
+        let letting_go = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(150));
+            drop(held);
+        });
+
+        let applied = apply_waiting(&laptop.paths, &Health::Running, Duration::from_secs(10));
+
+        letting_go.join().unwrap();
+        assert_eq!(applied.change, Change::Removed);
+        assert_eq!(laptop.base_url(), None);
+    }
+
+    #[test]
+    fn apply_with_nothing_to_change_does_not_wait_for_the_lock() {
+        let laptop = laptop(true, None, Some(&ours()));
+        let _held = InstallLock::take(&laptop.paths).unwrap();
+        let started = std::time::Instant::now();
+
+        let applied = apply_waiting(&laptop.paths, &Health::Running, Duration::from_secs(10));
+
+        assert_eq!(applied.change, Change::None);
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn a_removal_that_fails_keeps_the_decisions_reason_and_says_why_apart() {
+        use std::os::unix::fs::PermissionsExt;
+        let laptop = laptop(false, None, Some(&ours()));
+        let file = laptop.paths.claude_settings();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o444)).unwrap();
+
+        let applied = apply(&laptop.paths, &Health::Running);
+
+        assert_eq!(applied.decision, not_through(Reason::NotLinked));
+        let Change::NotRemoved(why) = applied.change else {
+            panic!("{applied:?}");
+        };
+        assert!(why.contains("isn't writable"), "{why}");
+        assert_eq!(laptop.base_url().as_deref(), Some(OURS));
     }
 
     #[test]
@@ -569,7 +785,7 @@ mod tests {
         ] {
             let applied = apply(&laptop.paths, &Health::Running);
             assert_eq!(applied.decision, not_through(reason));
-            assert_eq!(applied.changed, Some(false));
+            assert_eq!(applied.change, Change::Removed);
             assert_eq!(laptop.base_url(), None);
         }
     }
@@ -588,7 +804,7 @@ mod tests {
                 origin: "http://127.0.0.1:8787".to_owned(),
             })
         );
-        assert_eq!(applied.changed, None);
+        assert_eq!(applied.change, Change::None);
         assert_eq!(laptop.settings(), text);
     }
 
@@ -616,24 +832,145 @@ mod tests {
         let file = laptop.paths.claude_settings().display().to_string();
 
         assert_eq!(
-            applier.apply(&Health::Starting).as_deref(),
-            Some("Claude Code's model calls: not through SafeAgents: SafeAgents isn't running")
+            applier.apply(&Health::Starting),
+            ["Claude Code's model calls: not through SafeAgents: SafeAgents isn't running"]
         );
-        assert_eq!(applier.apply(&Health::Starting), None);
+        assert!(applier.apply(&Health::Starting).is_empty());
         assert_eq!(
             applier.apply(&Health::Running),
-            Some(format!(
+            [format!(
                 "Claude Code's model calls: through SafeAgents ({OURS}); added ANTHROPIC_BASE_URL to {file}"
-            ))
+            )]
         );
-        assert_eq!(applier.apply(&Health::Running), None, "a re-check");
+        assert!(applier.apply(&Health::Running).is_empty(), "a re-check");
         assert_eq!(
             applier.apply(&not_running()),
-            Some(format!(
+            [format!(
                 "Claude Code's model calls: not through SafeAgents: SafeAgents isn't running; took Guard Local's \
                  ANTHROPIC_BASE_URL out of {file}"
-            ))
+            )]
         );
-        assert_eq!(applier.apply(&not_running()), None);
+        assert!(applier.apply(&not_running()).is_empty());
+    }
+
+    #[test]
+    fn the_applier_says_a_removal_it_could_not_make_once_on_a_line_of_its_own() {
+        use std::os::unix::fs::PermissionsExt;
+        let laptop = laptop(false, None, Some(&ours()));
+        let file = laptop.paths.claude_settings();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o444)).unwrap();
+        let mut applier = Applier::new(&laptop.paths);
+
+        assert_eq!(
+            applier.apply(&Health::Running),
+            [
+                "Claude Code's model calls: not through SafeAgents: this laptop isn't linked: run guard-local login"
+                    .to_owned(),
+                format!(
+                    "Claude Code's model calls: couldn't take Guard Local's ANTHROPIC_BASE_URL out: {} isn't \
+                     writable by its owner (mode 444)",
+                    file.display()
+                ),
+            ]
+        );
+        assert!(applier.apply(&Health::Running).is_empty(), "a re-check");
+    }
+
+    #[test]
+    fn the_applier_says_once_that_another_run_holds_the_lock_then_the_change_it_makes_after() {
+        let laptop = laptop(true, None, None);
+        let file = laptop.paths.claude_settings().display().to_string();
+        let mut applier = Applier::waiting(&laptop.paths, Duration::ZERO);
+        let held = InstallLock::take(&laptop.paths).unwrap();
+        let busy = format!(
+            "Claude Code's model calls: left {file} as it is for now: another Guard Local install, uninstall or \
+             login is running"
+        );
+
+        assert_eq!(
+            applier.apply(&Health::Running),
+            [
+                format!("Claude Code's model calls: through SafeAgents ({OURS})"),
+                busy
+            ]
+        );
+        assert!(applier.apply(&Health::Running).is_empty(), "a re-check");
+        drop(held);
+        assert_eq!(
+            applier.apply(&Health::Running),
+            [format!(
+                "Claude Code's model calls: through SafeAgents ({OURS}); added ANTHROPIC_BASE_URL to {file}"
+            )]
+        );
+    }
+
+    #[test]
+    fn status_says_through_only_while_the_file_holds_guard_locals_base_url() {
+        let file = Path::new(FILE);
+        let readonly = Some(format!("{FILE} isn't writable by its owner (mode 444)"));
+        let leftover = format!(
+            "sent to SafeAgents ({OURS}) by Guard Local's ANTHROPIC_BASE_URL, still in {FILE}"
+        );
+        // (decision, the file holds ours, why it can't be written) → status's line
+        let rows = [
+            (
+                Decision::Through,
+                true,
+                readonly.clone(),
+                format!("through SafeAgents ({OURS})"),
+            ),
+            (
+                Decision::Through,
+                false,
+                readonly,
+                format!(
+                    "not through SafeAgents: {FILE} can't be changed: {FILE} isn't writable by its owner (mode \
+                     444)"
+                ),
+            ),
+            (
+                Decision::Through,
+                false,
+                None,
+                format!(
+                    "not through SafeAgents yet: Guard Local hasn't written its ANTHROPIC_BASE_URL into {FILE}"
+                ),
+            ),
+            (
+                not_through(Reason::NotRunning),
+                true,
+                None,
+                format!(
+                    "{leftover}, though SafeAgents isn't running: new Claude Code sessions' model calls fail \
+                     until it answers again or Guard Local takes it out"
+                ),
+            ),
+            (
+                not_through(Reason::NotLinked),
+                true,
+                None,
+                format!("{leftover}, though this laptop isn't linked: run guard-local login"),
+            ),
+            (
+                not_through(Reason::NotRunning),
+                false,
+                None,
+                format!("not through SafeAgents: SafeAgents isn't running; {OPEN_SESSIONS}"),
+            ),
+            (
+                not_through(Reason::NotLinked),
+                false,
+                None,
+                "not through SafeAgents: this laptop isn't linked: run guard-local login"
+                    .to_owned(),
+            ),
+        ];
+        for (decision, holds_ours, cant_write, line) in rows {
+            assert_eq!(
+                status_said(decision.clone(), holds_ours, cant_write.clone(), file),
+                line,
+                "{decision:?}, holds ours {holds_ours}, {cant_write:?}"
+            );
+        }
     }
 }
