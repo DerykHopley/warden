@@ -2241,7 +2241,7 @@ describe("GitHubSetupPage", () => {
     renderGitHubSetup("?installation_id=42&setup_action=install");
 
     expect(
-      screen.getByText(
+      await screen.findByText(
         "GitHub installed the app. Last step: sign in with GitHub so Warden can check you manage installation 42, and link it to Acme.",
       ),
     ).toBeInTheDocument();
@@ -2348,15 +2348,6 @@ describe("GitHubSetupPage", () => {
       expect(callsTo("/api/github/app")).toEqual([]);
     },
   );
-
-  it("tells an Admin GitHub isn't set up on this Warden when the App call answers 503, with no button", async () => {
-    renderGitHubSetup("?installation_id=42", "admin", {
-      githubApp: () => json(503, { error: "GitHub isn't set up here" }),
-    });
-
-    expect(await screen.findByText("GitHub isn't set up on this Warden.")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Sign in with GitHub" })).toBeNull();
-  });
 });
 
 function renderWriteSetup(search: string, role: Role = "admin", routes: Routes = {}) {
@@ -2375,7 +2366,7 @@ describe("WriteAppSetupPage (#224, story 5)", () => {
       screen.getByRole("heading", { level: 1, name: "Grant write access" }),
     ).toBeInTheDocument();
     expect(
-      screen.getByText(
+      await screen.findByText(
         "GitHub installed the write app. Last step: sign in with GitHub so Warden can check you manage installation 42, and grant Acme write access through it.",
       ),
     ).toBeInTheDocument();
@@ -2428,17 +2419,47 @@ describe("WriteAppSetupPage (#224, story 5)", () => {
       expect(callsTo("/api/github/write-app")).toEqual([]);
     },
   );
+});
 
-  // The words and the 403's refreshMe are the Setup section's, tested above; here, only that no button is offered.
-  it.each([
-    [503, "Fix PRs aren't set up on this Warden."],
-    [403, "An Admin grants write access."],
-  ])("when the write app answers %i, offers an Admin no sign-in button", async (status, words) => {
-    renderWriteSetup("?installation_id=42", "admin", {
-      writeApp: () => json(status, { error: "Refused" }),
-    });
+type ConnectApp = "read" | "write";
 
-    await screen.findByText(words);
-    expect(screen.queryByRole("button", { name: "Sign in with GitHub" })).toBeNull();
-  });
+/** A Connect page for installation 42, opened by an Admin, with the app call answered by `app`. */
+function renderConnect(which: ConnectApp, app: Routes["githubApp"]) {
+  const search = "?installation_id=42&setup_action=install";
+  if (which === "read") renderGitHubSetup(search, "admin", { githubApp: app });
+  else renderWriteSetup(search, "admin", { writeApp: app });
+}
+
+describe("LinkInstallation: Last step shows only with Sign in (#986)", () => {
+  it.each<[ConnectApp, number, string]>([
+    ["read", 503, "GitHub isn't set up on this Warden."],
+    ["read", 403, "An Admin connects GitHub."],
+    ["read", 500, "Warden's server isn't answering"],
+    ["write", 503, "Fix PRs aren't set up on this Warden."],
+    ["write", 403, "An Admin grants write access."],
+    ["write", 500, "Warden's server isn't answering"],
+  ])(
+    "on the %s app's Connect page, when the app answers %i, shows only its line, with no Last step",
+    async (which, status, words) => {
+      renderConnect(which, () => json(status, { error: "Refused" }));
+
+      expect(await screen.findByText(words)).toBeInTheDocument();
+      expect(screen.queryByText(/Last step/)).toBeNull();
+      expect(screen.queryByRole("button", { name: "Sign in with GitHub" })).toBeNull();
+    },
+  );
+
+  it.each<[ConnectApp, string]>([
+    ["read", "GitHub installed the app. Last step:"],
+    ["write", "GitHub installed the write app. Last step:"],
+  ])(
+    "on the %s app's Connect page, with the app answered, shows Last step above Sign in",
+    async (which, through) => {
+      renderConnect(which, which === "read" ? app : writeApp);
+
+      const signIn = await screen.findByRole("button", { name: "Sign in with GitHub" });
+      const line = screen.getByText((text) => text.startsWith(through));
+      expect(line.compareDocumentPosition(signIn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    },
+  );
 });
