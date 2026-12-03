@@ -201,10 +201,7 @@ pub fn login(
         device_id: issued.device_id.to_string(),
         kind,
         team: team.to_string(),
-        shell_base_url: model_path::shell_base_url(
-            request.shell_base_url,
-            claude_settings::base_url(paths).ok().flatten().as_deref(),
-        ),
+        shell_base_url: model_path::shell_base_url(request.shell_base_url),
     };
     if let Err(error) = linked.save(paths) {
         // The new token has replaced the old one in the keyring, so an older device.json would say linked with a
@@ -229,11 +226,15 @@ pub fn login(
         let _ = writeln!(out, "{line}");
     }
     // The service adds the base URL itself (it never sees this shell), so only a shell one is said here.
-    if let Some(origin) = &linked.shell_base_url {
+    let in_shell = linked
+        .shell_base_url
+        .clone()
+        .map(|origin| model_path::Reason::InShell { origin });
+    if let Some(set) = in_shell.as_ref().and_then(model_path::Reason::base_url_set) {
         let _ = writeln!(
             out,
-            "Claude Code's model calls won't go through SafeAgents: ANTHROPIC_BASE_URL is set in your shell \
-             ({origin}). Unset it and run guard-local login again to put SafeAgents in the path."
+            "Claude Code's model calls won't go through SafeAgents: {set}. Unset it and run guard-local login \
+             again to put SafeAgents in the path."
         );
     }
     Ok(())

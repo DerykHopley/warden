@@ -13,8 +13,18 @@ use crate::lock::{InstallLock, LockError};
 use crate::paths::Paths;
 use crate::safeagents::{self, Health};
 
-/// What a base URL that isn't a URL is kept and shown as, in place of the value, which may hold a credential.
+/// What a base URL that isn't a URL is kept as, in place of the value, which may hold a credential.
 pub const NOT_A_URL: &str = "set (not a URL)";
+
+/// A kept origin as a line that already says the base URL "is set" shows it in brackets: `NOT_A_URL` as `not a URL`,
+/// so it doesn't read `(set (not a URL))` (#950); any other origin as it is.
+fn shown_origin(origin: &str) -> &str {
+    if origin == NOT_A_URL {
+        "not a URL"
+    } else {
+        origin
+    }
+}
 
 /// Whether Claude Code's model calls go through SafeAgents.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -60,14 +70,10 @@ impl fmt::Display for Reason {
         match self {
             Reason::NotLinked => f.write_str("this laptop isn't linked: run guard-local login"),
             Reason::NotRunning => f.write_str("SafeAgents isn't running"),
-            Reason::InShell { origin } => write!(
+            Reason::InShell { .. } | Reason::InSettings { .. } => write!(
                 f,
-                "ANTHROPIC_BASE_URL is set in your shell ({origin}), so Guard Local stays out of the way"
-            ),
-            Reason::InSettings { file, origin } => write!(
-                f,
-                "ANTHROPIC_BASE_URL is set in {} ({origin}), so Guard Local stays out of the way",
-                file.display()
+                "{}, so Guard Local stays out of the way",
+                self.base_url_set().unwrap_or_default()
             ),
             Reason::CantChange { file, why } => {
                 write!(f, "{} can't be changed: {why}", file.display())
@@ -76,10 +82,30 @@ impl fmt::Display for Reason {
     }
 }
 
+impl Reason {
+    /// Where a base URL of the developer's own is set, with its origin, for `InShell` and `InSettings`:
+    /// `ANTHROPIC_BASE_URL is set in your shell (<origin>)`. `status` and `login` both say it.
+    pub fn base_url_set(&self) -> Option<String> {
+        match self {
+            Reason::InShell { origin } => Some(format!(
+                "ANTHROPIC_BASE_URL is set in your shell ({})",
+                shown_origin(origin)
+            )),
+            Reason::InSettings { file, origin } => Some(format!(
+                "ANTHROPIC_BASE_URL is set in {} ({})",
+                file.display(),
+                shown_origin(origin)
+            )),
+            _ => None,
+        }
+    }
+}
+
 /// The decision, from its four inputs: whether the laptop is linked; the supervisor's `health`; the shell's base URL
 /// as `login` kept it (an origin, or `NOT_A_URL`); and the base URL in user settings (`settings_file`), or why that
 /// file can't be read. Through SafeAgents only when linked, running, with no shell base URL, and user settings with
-/// none or Guard Local's own; otherwise the first reason that holds, in `Reason`'s order.
+/// none (an empty value counts as none, as in the shell) or Guard Local's own; otherwise the first reason that holds,
+/// in `Reason`'s order.
 pub fn decide(
     linked: bool,
     health: &Health,
@@ -99,7 +125,7 @@ pub fn decide(
     } else {
         match settings_base_url {
             Ok(None) => return Decision::Through,
-            Ok(Some(url)) if url == ours => return Decision::Through,
+            Ok(Some(url)) if url.is_empty() || url == ours => return Decision::Through,
             Ok(Some(url)) => Reason::InSettings {
                 file: settings_file.to_path_buf(),
                 origin: origin(url),
@@ -368,11 +394,12 @@ impl Applier {
 }
 
 /// The shell's `ANTHROPIC_BASE_URL` as `login` keeps it: its origin (`origin`), or `None` for no value, an empty one,
-/// Guard Local's own, or the one in user settings (`in_settings`): a login run from inside a Claude Code session
-/// inherits settings' `env`, so that value isn't the shell's.
-pub fn shell_base_url(value: Option<&str>, in_settings: Option<&str>) -> Option<String> {
+/// or Guard Local's own. A value equal to the one in user settings still counts (#950): a proxy the developer set in
+/// both places is theirs, and a login run inside a Claude Code session, which inherits settings' `env`, keeps Guard
+/// Local out of the path until the next login from a shell without it.
+pub fn shell_base_url(value: Option<&str>) -> Option<String> {
     let value = value.filter(|value| !value.is_empty())?;
-    (value != safeagents::base_url() && Some(value) != in_settings).then(|| origin(value))
+    (value != safeagents::base_url()).then(|| origin(value))
 }
 
 /// A base URL's scheme, host and port, with any `user:password@`, path, query and fragment left out, as a proxy URL
@@ -515,11 +542,12 @@ mod tests {
                 Ok(Some("http://127.0.0.1:8899/")),
                 in_settings(OURS),
             ),
+            (true, Health::Running, None, Ok(Some("")), Decision::Through),
             (
                 true,
                 Health::Running,
                 None,
-                Ok(Some("")),
+                Ok(Some("not a url")),
                 in_settings(NOT_A_URL),
             ),
             (
@@ -612,28 +640,38 @@ mod tests {
 
     #[test]
     fn the_shell_base_url_is_none_when_unset_empty_or_guard_locals_own() {
-        assert_eq!(shell_base_url(None, None), None);
-        assert_eq!(shell_base_url(Some(""), None), None);
-        assert_eq!(shell_base_url(Some(OURS), None), None);
+        assert_eq!(shell_base_url(None), None);
+        assert_eq!(shell_base_url(Some("")), None);
+        assert_eq!(shell_base_url(Some(OURS)), None);
         assert_eq!(
-            shell_base_url(Some("http://u:p@127.0.0.1:8787/x"), None).as_deref(),
+            shell_base_url(Some("http://u:p@127.0.0.1:8787/x")).as_deref(),
             Some("http://127.0.0.1:8787")
         );
-        assert_eq!(
-            shell_base_url(Some("junk"), None).as_deref(),
-            Some(NOT_A_URL)
-        );
+        assert_eq!(shell_base_url(Some("junk")).as_deref(), Some(NOT_A_URL));
     }
 
     #[test]
-    fn a_shell_base_url_equal_to_the_one_in_user_settings_is_inherited_not_the_shells() {
-        // A login run inside a Claude Code session gets settings' env as its own.
-        let theirs = "http://u:p@127.0.0.1:8787/x";
-        assert_eq!(shell_base_url(Some(theirs), Some(theirs)), None);
+    fn a_base_url_that_is_not_a_url_reads_not_a_url_on_the_shell_and_settings_lines() {
+        // #950: not `(set (not a URL))`, though device.json keeps `NOT_A_URL` as it is.
+        for reason in [
+            Reason::InShell {
+                origin: NOT_A_URL.to_owned(),
+            },
+            Reason::InSettings {
+                file: PathBuf::from(FILE),
+                origin: NOT_A_URL.to_owned(),
+            },
+        ] {
+            let line = reason.to_string();
+            assert!(line.contains(" (not a URL)"), "{line}");
+            assert!(!line.contains("(set (not a URL))"), "{line}");
+        }
         assert_eq!(
-            shell_base_url(Some(theirs), Some("http://127.0.0.1:8787")).as_deref(),
-            Some("http://127.0.0.1:8787"),
-            "only the same value is inherited"
+            Reason::InShell {
+                origin: NOT_A_URL.to_owned()
+            }
+            .to_string(),
+            "ANTHROPIC_BASE_URL is set in your shell (not a URL), so Guard Local stays out of the way"
         );
     }
 
@@ -788,6 +826,41 @@ mod tests {
             assert_eq!(applied.change, Change::Removed);
             assert_eq!(laptop.base_url(), None);
         }
+    }
+
+    #[test]
+    fn an_empty_base_url_in_user_settings_counts_as_none_and_apply_writes_guard_locals_over_it() {
+        // #950: as an empty one in the shell does.
+        let laptop = laptop(
+            true,
+            None,
+            Some("{\"env\":{\"ANTHROPIC_BASE_URL\":\"\",\"OTHER\":\"1\"}}"),
+        );
+
+        assert_eq!(
+            decide_now(&laptop.paths, &Health::Running),
+            Decision::Through
+        );
+        let applied = apply(&laptop.paths, &Health::Running);
+
+        assert_eq!(
+            applied,
+            Applied {
+                decision: Decision::Through,
+                change: Change::Added
+            }
+        );
+        let settings: serde_json::Value = serde_json::from_str(&laptop.settings()).unwrap();
+        assert_eq!(
+            settings,
+            serde_json::json!({"env": {"ANTHROPIC_BASE_URL": OURS, "OTHER": "1"}})
+        );
+        safeagents::write_health(&safeagents::Layout::new(&laptop.paths), &Health::Running)
+            .unwrap();
+        assert_eq!(
+            status_line(&laptop.paths, true),
+            format!("through SafeAgents ({OURS})")
+        );
     }
 
     #[test]
