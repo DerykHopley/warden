@@ -5,9 +5,10 @@
 import {
   ConflictBody,
   FirstDayBody,
-  GuidePlaceChangeBody,
+  FirstDayPlaceChangeBody,
+  FirstDayStartBody,
   MeBody,
-  type GuidePlace,
+  type FirstDayPlace,
   MeSessionsBody,
   PseudonymLinkBody,
   PseudonymLinkStatusBody,
@@ -80,21 +81,39 @@ export async function setFirstDayDismissed(
   return body === undefined ? { kind: "not-answering" } : { kind: "saved", ...body };
 }
 
-export type GuidePlaceSaveResult = { kind: "saved"; place: GuidePlace } | TeamRefusal | Refused;
+export type FirstDayStartResult =
+  ({ kind: "first-day-start" } & FirstDayStartBody) | TeamRefusal | Refused;
 
-/** `PUT /api/me/first-day/guide-place`: saves an Admin's place in their first day's guide (#945). */
-export async function saveGuidePlace(
+/** `GET /api/me/first-day/start`: whether the Team has a Product and a Scan ran, for the header (#945). */
+export async function fetchFirstDayStart(getToken: GetToken): Promise<FirstDayStartResult> {
+  const res = await callWarden(getToken, "/api/me/first-day/start");
+  if (!(res instanceof Response)) return res;
+  const refused = teamRefusal(res);
+  if (refused !== undefined) return refused;
+  const body = await parsed(res, FirstDayStartBody);
+  return body === undefined ? { kind: "not-answering" } : { kind: "first-day-start", ...body };
+}
+
+export type FirstDayPlaceSaveResult =
+  { kind: "saved"; place: FirstDayPlace } | TeamRefusal | Refused;
+
+/**
+ * `PUT /api/me/first-day/place`: saves an Admin's place in their first day (#945). Kept alive, so a link pressed
+ * meanwhile doesn't drop it: the page the link opens may come back to Me.
+ */
+export async function saveFirstDayPlace(
   getToken: GetToken,
-  place: GuidePlace,
-): Promise<GuidePlaceSaveResult> {
-  const res = await callWarden(getToken, "/api/me/first-day/guide-place", {
+  place: FirstDayPlace,
+): Promise<FirstDayPlaceSaveResult> {
+  const res = await callWarden(getToken, "/api/me/first-day/place", {
     method: "PUT",
-    body: { place } satisfies GuidePlaceChangeBody,
+    body: { place } satisfies FirstDayPlaceChangeBody,
+    keepalive: true,
   });
   if (!(res instanceof Response)) return res;
   const refused = teamRefusal(res);
   if (refused !== undefined) return refused;
-  const body = await parsed(res, GuidePlaceChangeBody);
+  const body = await parsed(res, FirstDayPlaceChangeBody);
   return body === undefined ? { kind: "not-answering" } : { kind: "saved", place: body.place };
 }
 

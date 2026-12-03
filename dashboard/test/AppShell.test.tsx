@@ -13,6 +13,7 @@ import {
   serve,
 } from "./fake-api.ts";
 import { clerk, resetClerk } from "./fake-clerk.tsx";
+import { finding } from "./findings-fixture.ts";
 
 vi.mock("@clerk/react", () => import("./fake-clerk.tsx"));
 
@@ -49,7 +50,7 @@ const startReads = {
 
 /** The Me page's reads (People spec #561): the first day, not hidden, and no link yet. */
 const meReads = {
-  firstDay: () => json(200, { dismissed: false, privacyTier: "details", guidePlace: null }),
+  firstDay: () => json(200, { dismissed: false, privacyTier: "details", place: null }),
   pseudonymLink: () => json(200, { link: null }),
 };
 
@@ -434,8 +435,11 @@ describe("the header while an Admin's first day shows (#945)", () => {
         { userId: "user_2", role: "member", joinedAt: "2026-11-20T09:00:00.000Z" },
       ],
     });
-  const scanned = () => overview("org_a", "2026-12-01T09:00:00.000Z");
-  const product = { id: "prod_search", name: "Search", repo_urls: [], dependencies: [] };
+  /** `GET /api/me/first-day/start`'s answer: the header's two facts. */
+  const started =
+    (start: { productAdded?: boolean; scanRun?: boolean } = {}) =>
+    () =>
+      json(200, { productAdded: false, scanRun: false, ...start });
 
   it.each([
     ["an Admin who hid it", "admin", false, {}, EVERY],
@@ -444,14 +448,14 @@ describe("the header while an Admin's first day shows (#945)", () => {
       "an Admin whose Team added a Product",
       "admin",
       true,
-      { products: () => json(200, { team: "org_a", products: [product] }) },
+      { firstDayStart: started({ productAdded: true }) },
       ["Overview", "Products", "People", "Setup", "Me"],
     ],
     [
       "an Admin whose Team ran a Scan",
       "admin",
       true,
-      { overview: scanned },
+      { firstDayStart: started({ scanRun: true }) },
       ["Findings", "Overview", "People", "Setup", "Me"],
     ],
     ["a Lead whose first day shows", "lead", true, {}, EVERY],
@@ -461,13 +465,14 @@ describe("the header while an Admin's first day shows (#945)", () => {
     serve({
       me: () => me("org_a", role, false, shown),
       ...meReads,
-      firstDay: () => json(200, { dismissed: !shown, privacyTier: "details", guidePlace: null }),
+      firstDay: () => json(200, { dismissed: !shown, privacyTier: "details", place: null }),
       installations: () => json(200, { installations: [] }),
       repos: () => json(200, { repos: [] }),
       overview: () => overview(),
       products: () => json(200, { team: "org_a", products: [] }),
       members: twoMembers,
       invitations: () => json(200, { invitations: [] }),
+      firstDayStart: started(),
       ...more,
     });
     render(<App />);
@@ -477,13 +482,12 @@ describe("the header while an Admin's first day shows (#945)", () => {
         ? screen.findByRole("heading", { level: 2, name: "Your first day" })
         : screen.findByRole("button", { name: "Show your first day again" })),
     ).toBeVisible();
-    // An Admin's first day is the guide, which reads the Team's start as the header does: the header settles on it.
     if (role === "admin" && shown) {
       expect(await screen.findByText("Do you build with AI coding agents?")).toBeVisible();
-      await vi.waitFor(() => expect(callsTo("/api/overview").length).toBeGreaterThan(0));
+      await vi.waitFor(() => expect(callsTo("/api/me/first-day/start")).not.toHaveLength(0));
     }
     await vi.waitFor(() => expect(headerLinks().map(([label]) => label)).toEqual(pages));
-    if (role !== "admin" || !shown) expect(callsTo("/api/repos")).toHaveLength(0);
+    if (role !== "admin" || !shown) expect(callsTo("/api/me/first-day/start")).toHaveLength(0);
   });
 
   it.each([
@@ -491,20 +495,21 @@ describe("the header while an Admin's first day shows (#945)", () => {
     ["an Admin off Me", "admin", "/people", true],
     ["a Lead on Me", "lead", "/me", true],
   ] as const)(
-    "while the first day shows, offers %s the Ask Warden panel only away from the guide",
+    "while the first day shows, offers %s the Ask Warden panel only away from the conversation",
     async (_, role, path, offered) => {
       window.history.replaceState(null, "", path);
       clerk.auth.orgId = "org_a";
       serve({
         me: () => me("org_a", role, false, true),
         ...meReads,
-        firstDay: () => json(200, { dismissed: false, privacyTier: "details", guidePlace: null }),
+        firstDay: () => json(200, { dismissed: false, privacyTier: "details", place: null }),
         installations: () => json(200, { installations: [] }),
         repos: () => json(200, { repos: [] }),
         overview: () => overview(),
         products: () => json(200, { team: "org_a", products: [] }),
         members: twoMembers,
         invitations: () => json(200, { invitations: [] }),
+        firstDayStart: started(),
       });
       render(<App />);
 
@@ -520,6 +525,69 @@ describe("the header while an Admin's first day shows (#945)", () => {
     },
   );
 
+  it("opens the Ask Warden panel on a Finding pressed in Your sessions, beside the conversation", async () => {
+    window.history.replaceState(null, "", "/me");
+    clerk.auth.orgId = "org_a";
+    const SESSION = "5e550000-0000-4000-8000-000000000001";
+    const onSession = finding("f1d00000-0000-4000-8000-000000000001", {
+      asset: { kind: "agent_session", ref: SESSION },
+      location: { kind: "session" },
+      rule_id: "guard/agent-sends-secrets",
+      title: "The agent sent a secret to a pastebin",
+      evidence: {
+        summary: "The agent read .env and posted its key",
+        session: {
+          events: [{ seq: 1, at: "2026-11-30T09:00:00.000Z", name: "PostToolUse", text: "x" }],
+          events_read: 2,
+          events_hash: `sha256:${"0".repeat(64)}`,
+        },
+      },
+    });
+    serve({
+      me: () => me("org_a", "admin", false, true),
+      ...meReads,
+      ...startReads,
+      firstDayStart: started(),
+      mySessions: () =>
+        json(200, {
+          linked: true,
+          more: false,
+          sessions: [
+            {
+              session_id: SESSION,
+              started_at: "2026-11-30T09:00:00.000Z",
+              ended_at: null,
+              judged_at: null,
+              outcome: null,
+            },
+          ],
+          findings: [onSession],
+        }),
+    });
+    render(<App />);
+    expect(await screen.findByText("Do you build with AI coding agents?")).toBeVisible();
+
+    await userEvent.click(await screen.findByRole("button", { name: /The agent sent a secret/ }));
+
+    const panel = await screen.findByRole("complementary", { name: "Ask Warden" });
+    expect(within(panel).getAllByText("The agent sent a secret to a pastebin")).not.toEqual([]);
+  });
+
+  it("offers an Admin the Ask Warden panel on Me when Me's read is refused, with no conversation", async () => {
+    window.history.replaceState(null, "", "/me");
+    clerk.auth.orgId = "org_a";
+    serve({
+      me: () => me("org_a", "admin", false, true),
+      ...meReads,
+      firstDay: () => json(500, {}),
+      firstDayStart: started(),
+    });
+    render(<App />);
+
+    expect(await screen.findByRole("button", { name: "Retry" })).toBeVisible();
+    expect(await screen.findByRole("button", { name: "Ask Warden" })).toBeVisible();
+  });
+
   it("shows only the pages that always show while /api/me first answers, then adds the rest", async () => {
     window.history.replaceState(null, "", "/people");
     clerk.auth.orgId = "org_a";
@@ -534,28 +602,18 @@ describe("the header while an Admin's first day shows (#945)", () => {
     expect(headerLinks().map(([label]) => label)).toEqual(EVERY);
   });
 
-  it("reads only the Products and the Overview for the header, off Me: never the Team's members or GitHub", async () => {
+  // What the header's read asks for is first-day.test.ts's (readHeaderStart); here, only that the shell reads it off Me.
+  it("reads the first day's start for the header off Me too", async () => {
     window.history.replaceState(null, "", "/people");
     clerk.auth.orgId = "org_a";
     serve({
       me: () => me("org_a", "admin", false, true),
-      overview: () => overview(),
-      products: () => json(200, { team: "org_a", products: [product] }),
+      firstDayStart: started({ productAdded: true }),
       members: twoMembers,
     });
     render(<App />);
 
     expect(await header().findByRole("link", { name: "Products" })).toBeVisible();
-    expect(headerLinks().map(([label]) => label)).toEqual([
-      "Overview",
-      "Products",
-      "People",
-      "Setup",
-      "Me",
-    ]);
-    // People reads the members and Invitations itself; GitHub is read by no page here.
-    expect(callsTo("/api/github/installations")).toHaveLength(0);
-    expect(callsTo("/api/repos")).toHaveLength(0);
   });
 });
 

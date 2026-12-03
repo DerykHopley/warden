@@ -350,8 +350,10 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
   const frameStyle = (
     headerHeight === null ? undefined : { "--header-height": `${headerHeight}px` }
   ) as CSSProperties | undefined;
+  // Whether the page shows a chat of its own (Me's conversation): the panel waits until a Finding is focused.
+  const [ownChat, setOwnChat] = useState(false);
   const pagePanel = useMemo<PagePanel>(
-    () => ({ setContext: setPageContext, open: openFloating, uncover }),
+    () => ({ setContext: setPageContext, open: openFloating, uncover, setOwnChat }),
     [openFloating, uncover],
   );
   const showsPage = signedIn !== null && !noTeam && page !== undefined;
@@ -450,8 +452,9 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
           )}
         </main>
       </div>
-      {/* On Me, an Admin's first day is Warden's guide, a chat of its own: the Ask Warden panel waits until it's hidden. */}
-      {showsPage && !(adminFirstDay && page.path === "/me") && (
+      {/* On Me, an Admin's first day is Warden's conversation, a chat of its own: while it shows, the Ask Warden panel
+          waits until a Finding is focused (pressed in Your sessions). */}
+      {showsPage && !(ownChat && panelContext.focus === null) && (
         <AskWardenPanel
           panel={panelState}
           context={panelContext}

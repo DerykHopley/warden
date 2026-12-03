@@ -1,47 +1,47 @@
-// An Admin's first-day guide on Me (#945): Warden asks what the Admin wants to do, need first, and walks them through
+// An Admin's first day on Me (#945): Warden asks what the Admin wants to do, need first, and walks them through
 // the matching module's steps. Click-only for now, and built so typing can join later: the script below is data, the
-// view only renders messages and choices, and one pure reducer (`guide`) turns an answer, with the Team's start, into
+// view only renders messages and choices, and one pure reducer (`converse`) turns an answer, with the Team's start, into
 // the next place and messages. The place is saved per person per Team, so a returning Admin carries on.
 import {
-  GUIDE_MODULES,
-  GuidePlace,
-  type GuideModule,
-  type GuideStep,
-  type GuideStop,
+  FIRST_DAY_MODULES,
+  FirstDayPlace,
+  type Module,
+  type FirstDayStep,
+  type FirstDayStop,
 } from "@warden/contracts";
 import { firstDaySteps, type Step, type TeamStart } from "./first-day.ts";
 
-/** A page the tour names, with what it's for. */
-export type TourPage = { name: string; href: string; words: string };
+/** A page Just show me around names, with what it's for. */
+export type PageNote = { name: string; href: string; words: string };
 
-/** One message in the conversation: Warden's, or the person's answer. The tour's message lists the pages. */
-export type GuideMessage = { from: "warden" | "person"; text: string; pages?: TourPage[] };
+/** One message in the conversation: Warden's, or the person's answer. Just show me around's message lists the pages. */
+export type FirstDayMessage = { from: "warden" | "person"; text: string; pages?: PageNote[] };
 
 /**
- * One way the person can answer: an answer moves the guide (`to` is where), a link opens a page and leaves the guide
+ * One way the person can answer: an answer moves the conversation (`to` is where), a link opens a page and leaves the conversation
  * where it is, and hide hides the first day, which Me does.
  */
-export type GuideChoice =
-  | { kind: "answer"; id: string; label: string; to: GuidePlace }
+export type FirstDayChoice =
+  | { kind: "answer"; id: string; label: string; to: FirstDayPlace }
   | { kind: "link"; id: string; label: string; href: string }
   | { kind: "hide"; id: string; label: string };
 
 /**
- * What the guide shows at a place: Warden's messages, the answers (as tiles), the side ways out (quietly under them),
- * and the module the checklist beside the chat follows, with the step the guide is at, or null with no module chosen.
+ * What the conversation shows at a place: Warden's messages, the answers (as tiles), the side ways out (quietly under them),
+ * and the module the checklist beside the chat follows, with the step the conversation is at, or null with no module chosen.
  */
-export type GuideTurn = {
-  says: GuideMessage[];
-  choices: GuideChoice[];
-  besides: GuideChoice[];
-  checklist: { module: GuideModule; current: GuideStep | null } | null;
+export type FirstDayTurn = {
+  says: FirstDayMessage[];
+  choices: FirstDayChoice[];
+  besides: FirstDayChoice[];
+  checklist: { module: Module; current: FirstDayStep | null } | null;
 };
 
-/** The guide: where it is, and the conversation so far (this visit's; a saved place keeps only where it is). */
-export type GuideState = { place: GuidePlace; log: GuideMessage[] };
+/** The conversation: where it is, and the conversation so far (this visit's; a saved place keeps only where it is). */
+export type ConversationState = { place: FirstDayPlace; log: FirstDayMessage[] };
 
 /** The person answered with a choice's id, or asked to start over. A typed message would join here. */
-export type GuideEvent = { type: "answer"; id: string } | { type: "start-over" };
+export type ConversationEvent = { type: "answer"; id: string } | { type: "start-over" };
 
 // ---------------------------------------------------------------------------------------------------------- script
 
@@ -50,7 +50,7 @@ const WELCOME_BACK = "Welcome back. Let's carry on where you left off.";
 
 /** Each module's question, by the person's need; what it gives, named only after a yes; and its offer. */
 const MODULES: Record<
-  GuideModule,
+  Module,
   { name: string; question: string; gives: string; offer: string; take: string }
 > = {
   guard: {
@@ -81,7 +81,7 @@ const MODULES: Record<
 };
 
 /** What to do on each step's page, shown until the Team has done it. */
-const HINTS: Record<GuideStep, string> = {
+const HINTS: Record<FirstDayStep, string> = {
   "connect-github":
     "On Setup, install Warden's GitHub App on your Organization. Warden only reads.",
   "choose-repos": "Pick the Repos Warden should watch. You can change them any time.",
@@ -94,7 +94,7 @@ const HINTS: Record<GuideStep, string> = {
   "audit-ready": "Overview answers it, with each Gap to close.",
 };
 
-const TOUR: TourPage[] = [
+const PAGE_NOTES: PageNote[] = [
   {
     name: "Overview",
     href: "/overview",
@@ -111,33 +111,37 @@ const TOUR: TourPage[] = [
   { name: "Me", href: "/me", words: "your own first day and sessions. You're here." },
 ];
 
-// ------------------------------------------------------------------------------------------------------- the guide
+// ------------------------------------------------------------------------------------------------------- the conversation
 
-/** Where the guide starts: Guard's question, nothing asked or started. */
-export const GUIDE_START: GuidePlace = {
+/** Where the conversation starts: Guard's question, nothing asked or started. */
+export const FIRST_DAY_START: FirstDayPlace = {
   at: { at: "ask", module: "guard" },
   asked: [],
   started: [],
 };
 
-export const startGuide = (): GuideState => ({
-  place: GUIDE_START,
+export const startConversation = (): ConversationState => ({
+  place: FIRST_DAY_START,
   log: [{ from: "warden", text: OPENING }],
 });
 
-/** Whether the guide is where it starts, so Start over has nothing to do. */
-export const atStart = (place: GuidePlace) => samePlace(place, GUIDE_START);
+/** Whether the conversation is where it starts, so Start over has nothing to do. */
+export const atStart = (place: FirstDayPlace) => samePlace(place, FIRST_DAY_START);
 
-/** A saved place back into a guide; one the script no longer has (or none) starts again. */
-export function resumeGuide(saved: unknown): GuideState {
-  const parsed = GuidePlace.safeParse(saved);
-  if (!parsed.success || atStart(parsed.data)) return startGuide();
+/** A saved place back into a conversation; one the script no longer has (or none) starts again. */
+export function resumeConversation(saved: unknown): ConversationState {
+  const parsed = FirstDayPlace.safeParse(saved);
+  if (!parsed.success || atStart(parsed.data)) return startConversation();
   return { place: parsed.data, log: [{ from: "warden", text: WELCOME_BACK }] };
 }
 
-/** The one place an answer moves the guide: what Warden said and the answer join the conversation. */
-export function guide(state: GuideState, event: GuideEvent, start: TeamStart): GuideState {
-  if (event.type === "start-over") return startGuide();
+/** The one place an answer moves the conversation: what Warden said and the answer join the conversation. */
+export function converse(
+  state: ConversationState,
+  event: ConversationEvent,
+  start: TeamStart,
+): ConversationState {
+  if (event.type === "start-over") return startConversation();
   const turn = turnAt(state.place, start);
   const choice = [...turn.choices, ...turn.besides].find(({ id }) => id === event.id);
   if (choice?.kind !== "answer") return state;
@@ -148,24 +152,28 @@ export function guide(state: GuideState, event: GuideEvent, start: TeamStart): G
 }
 
 /** What Warden says and offers at a place, with the Team's start. */
-export function turnAt(place: GuidePlace, start: TeamStart): GuideTurn {
+export function turnAt(place: FirstDayPlace, start: TeamStart): FirstDayTurn {
   const position = place.at;
-  const go = (at: GuidePlace["at"], more: Partial<GuidePlace> = {}): GuidePlace => ({
+  const go = (at: FirstDayPlace["at"], more: Partial<FirstDayPlace> = {}): FirstDayPlace => ({
     ...place,
     ...more,
     at,
   });
-  const answer = (id: string, label: string, to: GuidePlace): GuideChoice => ({
+  const answer = (id: string, label: string, to: FirstDayPlace): FirstDayChoice => ({
     kind: "answer",
     id,
     label,
     to,
   });
-  const warden = (...lines: string[]): GuideMessage[] =>
+  const warden = (...lines: string[]): FirstDayMessage[] =>
     lines.map((text) => ({ from: "warden", text }));
-  const tour = answer("tour", "Just show me around", go({ at: "tour", back: stopOf(position) }));
-  const straightTo = (except: GuideModule | null) =>
-    GUIDE_MODULES.filter((module) => module !== except).map((module) =>
+  const showAround = answer(
+    "pages",
+    "Just show me around",
+    go({ at: "pages", back: stopOf(position) }),
+  );
+  const straightTo = (except: Module | null) =>
+    FIRST_DAY_MODULES.filter((module) => module !== except).map((module) =>
       answer(
         `straight-${module}`,
         `Go straight to ${MODULES[module].name}`,
@@ -184,7 +192,7 @@ export function turnAt(place: GuidePlace, start: TeamStart): GuideTurn {
           answer("yes", "Yes", go({ at: "offer", module }, { asked })),
           answer("not-now", "Not now", nextQuestion({ ...place, asked })),
         ],
-        besides: [...straightTo(module), tour],
+        besides: [...straightTo(module), showAround],
         checklist: null,
       };
     }
@@ -206,20 +214,21 @@ export function turnAt(place: GuidePlace, start: TeamStart): GuideTurn {
             "take",
             MODULES[module].take,
             go(
-              { at: "step", module, step: first.id as GuideStep },
+              { at: "step", module, step: first.id as FirstDayStep },
               { started: withModule(place.started, module) },
             ),
           ),
           answer("not-now", "Not now", nextQuestion(place)),
         ],
-        besides: [...straightTo(module), tour],
+        besides: [...straightTo(module), showAround],
         checklist: { module, current: null },
       };
     }
     case "step": {
       const { module } = position;
       const steps = stepsOf(module, start);
-      // A step the Team's steps no longer list (Patch's GitHub, once Repos are chosen) is the module's first.
+      // A step the Team's steps no longer list (Patch's Connect GitHub once it's connected, or Choose Repos once Repos
+      // are chosen) is the module's first.
       const index = Math.max(
         0,
         steps.findIndex(({ id }) => id === position.step),
@@ -230,7 +239,7 @@ export function turnAt(place: GuidePlace, start: TeamStart): GuideTurn {
       return {
         says: warden(
           `${name}, step ${index + 1} of ${steps.length}: ${step.words}${step.optional ? " (optional)" : ""}`,
-          step.done ? "Your Team has done this already." : HINTS[step.id as GuideStep],
+          step.done ? "Your Team has done this already." : HINTS[step.id as FirstDayStep],
         ),
         choices: [
           {
@@ -243,18 +252,18 @@ export function turnAt(place: GuidePlace, start: TeamStart): GuideTurn {
             ? answer(
                 "next",
                 step.done ? "Next step" : "Skip to the next step",
-                go({ at: "step", module, step: next.id as GuideStep }),
+                go({ at: "step", module, step: next.id as FirstDayStep }),
               )
             : answer("next", `I'm done with ${name}`, nextQuestion(place)),
         ],
-        besides: [...straightTo(module), tour],
-        checklist: { module, current: step.id as GuideStep },
+        besides: [...straightTo(module), showAround],
+        checklist: { module, current: step.id as FirstDayStep },
       };
     }
-    case "tour":
+    case "pages":
       return {
         says: [
-          { from: "warden", text: "Here's what each page is for:", pages: TOUR },
+          { from: "warden", text: "Here's what each page is for:", pages: PAGE_NOTES },
           ...warden("Shall we carry on with the questions?"),
         ],
         choices: [answer("carry-on", "Carry on", go(position.back))],
@@ -282,7 +291,7 @@ export function turnAt(place: GuidePlace, start: TeamStart): GuideTurn {
           },
           answer("not-now", invite.done ? "Next" : "Not now", go({ at: "end" })),
         ],
-        besides: [...straightTo(null), tour],
+        besides: [...straightTo(null), showAround],
         checklist: checklistOf(position, lastStarted),
       };
     }
@@ -290,7 +299,7 @@ export function turnAt(place: GuidePlace, start: TeamStart): GuideTurn {
       return {
         says: warden("What next?"),
         choices: [
-          ...GUIDE_MODULES.filter((module) => !place.started.includes(module)).map((module) =>
+          ...FIRST_DAY_MODULES.filter((module) => !place.started.includes(module)).map((module) =>
             answer(
               `start-${module}`,
               `Start ${MODULES[module].name}`,
@@ -299,40 +308,40 @@ export function turnAt(place: GuidePlace, start: TeamStart): GuideTurn {
           ),
           { kind: "hide", id: "hide", label: "I know my way around: hide this" },
         ],
-        besides: [tour],
+        besides: [showAround],
         checklist: checklistOf(position, lastStarted),
       };
   }
 }
 
 /** The module's steps as the Team's start shows them, done marks and all. */
-export function stepsOf(module: GuideModule, start: TeamStart): Step[] {
+export function stepsOf(module: Module, start: TeamStart): Step[] {
   return firstDaySteps(start).cards.find((card) => card.module === module)!.steps;
 }
 
-export const moduleName = (module: GuideModule) => MODULES[module].name;
+export const moduleName = (module: Module) => MODULES[module].name;
 
 /** After a module: the first question not yet asked, or the invite once all three are. */
-function nextQuestion(place: GuidePlace): GuidePlace {
-  const module = GUIDE_MODULES.find((each) => !place.asked.includes(each));
+function nextQuestion(place: FirstDayPlace): FirstDayPlace {
+  const module = FIRST_DAY_MODULES.find((each) => !place.asked.includes(each));
   return { ...place, at: module ? { at: "ask", module } : { at: "invite" } };
 }
 
 /** The checklist follows the module a stop is about, or else the last one started. */
-function checklistOf(stop: GuideStop, lastStarted: GuideModule | null): GuideTurn["checklist"] {
+function checklistOf(stop: FirstDayStop, lastStarted: Module | null): FirstDayTurn["checklist"] {
   if (stop.at === "offer") return { module: stop.module, current: null };
   if (stop.at === "step") return { module: stop.module, current: stop.step };
   return lastStarted ? { module: lastStarted, current: null } : null;
 }
 
-/** The stop the tour goes back to: the place itself, as the tour is never offered from the tour. */
-const stopOf = (position: GuidePlace["at"]): GuideStop =>
-  position.at === "tour" ? position.back : position;
+/** The stop Carry on goes back to: the place itself, as the pages are never offered from the pages. */
+const stopOf = (position: FirstDayPlace["at"]): FirstDayStop =>
+  position.at === "pages" ? position.back : position;
 
-const withModule = (modules: GuideModule[], module: GuideModule) =>
+const withModule = (modules: Module[], module: Module) =>
   modules.includes(module) ? modules : [...modules, module];
 
-const samePlace = (a: GuidePlace, b: GuidePlace) => JSON.stringify(a) === JSON.stringify(b);
+const samePlace = (a: FirstDayPlace, b: FirstDayPlace) => JSON.stringify(a) === JSON.stringify(b);
 
 /** "Guard", "Guard and Vouch", "Guard, Patch and Vouch". */
 const listed = (names: string[]) =>

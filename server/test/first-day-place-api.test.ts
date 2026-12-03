@@ -1,8 +1,13 @@
-// An Admin's place in their first day's guide at the API (#945): `PUT /api/me/first-day/guide-place` saves the signed-in
-// Admin's own place, only one the guide's script has, and `GET /api/me/first-day` answers it, so a returning Admin
+// An Admin's place in their first day at the API (#945): `PUT /api/me/first-day/place` saves the signed-in
+// Admin's own place, only one the first day's script has, and `GET /api/me/first-day` answers it, so a returning Admin
 // carries on. Each person and each Team keep their own. Through the real app on the suite's shared database, each case
 // with Teams of its own.
-import { FirstDayBody, GuidePlaceChangeBody, type GuidePlace, type Role } from "@warden/contracts";
+import {
+  FirstDayBody,
+  FirstDayPlaceChangeBody,
+  type FirstDayPlace,
+  type Role,
+} from "@warden/contracts";
 import type { Hono } from "hono";
 import type { CryptoKey } from "jose";
 import { sql } from "kysely";
@@ -15,7 +20,7 @@ import { createWithTeam, type WithTeam } from "../src/with-team.ts";
 import { poolAs } from "./databases.ts";
 import { ADMIN, call, newTeam, noClerk, testApp, testKey } from "./helpers.ts";
 
-const PATH = "/api/me/first-day/guide-place";
+const PATH = "/api/me/first-day/place";
 
 let key: CryptoKey;
 let publicPem: string;
@@ -34,12 +39,12 @@ afterAll(async () => {
   await pool.end();
 });
 
-const PATCH_STEP: GuidePlace = {
+const PATCH_STEP: FirstDayPlace = {
   at: { at: "step", module: "patch", step: "add-product" },
   asked: ["guard", "patch"],
   started: ["patch"],
 };
-const INVITE: GuidePlace = {
+const INVITE: FirstDayPlace = {
   at: { at: "invite" },
   asked: ["guard", "patch", "vouch"],
   started: [],
@@ -51,7 +56,7 @@ const save = (as: string, team: string, body: unknown) =>
 const placeOf = async (as: string, team: string) => {
   const res = await call(app, key, "GET", "/api/me/first-day", { as, teamId: team });
   expect(res.status).toBe(200);
-  return FirstDayBody.parse(res.body).guidePlace;
+  return FirstDayBody.parse(res.body).place;
 };
 
 /** The Team's first-day rows, read as that Team: whose, and the place stored. */
@@ -61,8 +66,8 @@ const rows = (team: string) =>
       user_id: string;
       lands_on_me: boolean;
       dismissed_at: Date | null;
-      guide_place: unknown;
-    }>`select user_id, lands_on_me, dismissed_at, guide_place from first_days order by user_id`.execute(
+      place: unknown;
+    }>`select user_id, lands_on_me, dismissed_at, place from first_days order by user_id`.execute(
       tx,
     );
     return rows;
@@ -71,14 +76,14 @@ const rows = (team: string) =>
 const teamOf = (people: [userId: string, role: Role][] = []) =>
   newTeam(withTeam, [[ADMIN, "admin"], ...people]);
 
-describe("PUT /api/me/first-day/guide-place: an Admin saves their place", () => {
+describe("PUT /api/me/first-day/place: an Admin saves their place", () => {
   it("answers the place saved, and GET /api/me/first-day answers it after", async () => {
     const team = await teamOf();
 
     const res = await save(ADMIN, team, { place: PATCH_STEP });
 
     expect(res.status).toBe(200);
-    expect(GuidePlaceChangeBody.parse(res.body)).toEqual({ place: PATCH_STEP });
+    expect(FirstDayPlaceChangeBody.parse(res.body)).toEqual({ place: PATCH_STEP });
     expect(await placeOf(ADMIN, team)).toEqual(PATCH_STEP);
   });
 
@@ -100,7 +105,7 @@ describe("PUT /api/me/first-day/guide-place: an Admin saves their place", () => 
     await save(ADMIN, team, { place: PATCH_STEP });
     await save(ADMIN, team, { place: INVITE });
 
-    expect(await rows(team)).toEqual([{ ...before, guide_place: INVITE }]);
+    expect(await rows(team)).toEqual([{ ...before, place: INVITE }]);
     expect(before!.dismissed_at).toBeInstanceOf(Date);
   });
 
@@ -114,7 +119,7 @@ describe("PUT /api/me/first-day/guide-place: an Admin saves their place", () => 
       body: { dismissed: true },
     });
 
-    expect(FirstDayBody.parse(res.body).guidePlace).toEqual(INVITE);
+    expect(FirstDayBody.parse(res.body).place).toEqual(INVITE);
   });
 
   it("stores a place for an Admin stored before first days existed, without making it their first visit", async () => {
@@ -128,7 +133,10 @@ describe("PUT /api/me/first-day/guide-place: an Admin saves their place", () => 
   it.each([
     ["a body that isn't JSON", '{"place": '],
     ["no place", {}],
-    ["a position the guide's script doesn't have", { place: { ...INVITE, at: { at: "welcome" } } }],
+    [
+      "a position the first day's script doesn't have",
+      { place: { ...INVITE, at: { at: "welcome" } } },
+    ],
     [
       "a step of another module",
       { place: { ...INVITE, at: { at: "step", module: "vouch", step: "add-product" } } },
@@ -142,7 +150,7 @@ describe("PUT /api/me/first-day/guide-place: an Admin saves their place", () => 
     const res = await save(ADMIN, team, body);
 
     expect(res.status).toBe(400);
-    expect(res.body).toEqual({ error: "Send JSON with a place the guide has" });
+    expect(res.body).toEqual({ error: "Send JSON with a place the conversation has" });
     expect(await rows(team)).toEqual(before);
   });
 });
@@ -173,7 +181,7 @@ describe("whose place it is", () => {
   });
 
   it.each<Role>(["member", "lead"])(
-    "answers a %s 403, writing nothing: only an Admin's first day has the guide",
+    "answers a %s 403, writing nothing: only an Admin's first day has the conversation",
     async (role) => {
       const team = await teamOf([["user_person", role]]);
 
@@ -203,11 +211,11 @@ describe("whose place it is", () => {
     });
     const members: Members = {
       ...real,
-      setGuidePlace: async (change) => {
+      setFirstDayPlace: async (change) => {
         await withTeam(team, (tx) =>
           tx.deleteFrom("team_members").where("user_id", "=", change.userId).execute(),
         );
-        return real.setGuidePlace(change);
+        return real.setFirstDayPlace(change);
       },
     };
     const { app: dropping } = testApp({ publicPem, withTeam, members });
@@ -223,14 +231,14 @@ describe("whose place it is", () => {
   });
 });
 
-describe("a stored place the guide's script no longer has", () => {
-  it("reads as null, so the guide starts again", async () => {
+describe("a stored place the first day's script no longer has", () => {
+  it("reads as null, so the conversation starts again", async () => {
     const team = await teamOf();
     await save(ADMIN, team, { place: PATCH_STEP });
     await withTeam(team, (tx) =>
       tx
         .updateTable("first_days")
-        .set({ guide_place: JSON.stringify({ ...PATCH_STEP, at: { at: "retired-step" } }) })
+        .set({ place: JSON.stringify({ ...PATCH_STEP, at: { at: "retired-step" } }) })
         .execute(),
     );
 

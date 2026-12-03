@@ -1,26 +1,27 @@
-// An Admin's first day on Me (#945): Warden's guide, a chat in the middle of the page. Warden asks what the Admin wants
+// An Admin's first day on Me (#945): Warden's conversation, a chat in the middle of the page. Warden asks what the Admin wants
 // to do, need first, and walks them through the matching module's steps, with that module's checklist beside the chat.
-// Answers are big tiles; nothing is typed yet. The script and the one reducer are first-day-guide.ts's: this view only
+// Answers are big tiles; nothing is typed yet. The script and the one reducer are first-day-conversation.ts's: this view only
 // renders the messages and choices, and hands each new place to Me, which saves it.
-import type { FirstDayBody, GuidePlace } from "@warden/contracts";
-import { useEffect, useId, useRef, useState, type RefObject } from "react";
+import type { FirstDayBody, FirstDayPlace } from "@warden/contracts";
+import { useEffect, useId, useRef, useState, type MouseEvent, type RefObject } from "react";
 import { firstDaySteps, type TeamStart } from "./first-day.ts";
 import {
   atStart,
-  guide,
+  converse,
   moduleName,
-  resumeGuide,
+  resumeConversation,
   stepsOf,
   turnAt,
-  type GuideChoice,
-  type GuideEvent,
-  type GuideMessage,
-  type GuideState,
-  type GuideTurn,
-} from "./first-day-guide.ts";
+  type FirstDayChoice,
+  type ConversationEvent,
+  type FirstDayMessage,
+  type ConversationState,
+  type FirstDayTurn,
+} from "./first-day-conversation.ts";
+import { goTo } from "./navigate.ts";
 import { TIER_WORDS } from "./privacy-tier.ts";
 
-export function FirstDayGuide({
+export function FirstDayConversation({
   firstDay,
   start,
   headingRef,
@@ -29,6 +30,7 @@ export function FirstDayGuide({
   placeLine,
   onHide,
   onPlace,
+  onLeave,
 }: {
   firstDay: FirstDayBody;
   start: TeamStart;
@@ -41,11 +43,13 @@ export function FirstDayGuide({
   placeLine: string | null;
   onHide: () => void;
   /** Every new place, to save. */
-  onPlace: (place: GuidePlace) => void;
+  onPlace: (place: FirstDayPlace) => void;
+  /** Answers once the places still saving are saved, so an answer tile's link leaves with the place kept. */
+  onLeave: () => Promise<void>;
 }) {
   const id = useId();
-  // The saved place is read once, as the guide opens: from then on the guide is where the Admin's answers take it.
-  const [state, setState] = useState<GuideState>(() => resumeGuide(firstDay.guidePlace));
+  // The saved place is read once, as the conversation opens: from then on the conversation is where the Admin's answers take it.
+  const [state, setState] = useState<ConversationState>(() => resumeConversation(firstDay.place));
   const turn = turnAt(state.place, start);
 
   const logRef = useRef<HTMLOListElement>(null);
@@ -61,22 +65,22 @@ export function FirstDayGuide({
     answersRef.current?.querySelector<HTMLElement>("a, button")?.focus();
   }, [state]);
 
-  function send(event: GuideEvent) {
-    const next = guide(state, event, start);
+  function send(event: ConversationEvent) {
+    const next = converse(state, event, start);
     if (next === state) return;
     answered.current = true;
     setState(next);
     onPlace(next.place);
   }
 
-  const choose = (choice: GuideChoice) => {
+  const choose = (choice: FirstDayChoice) => {
     if (choice.kind === "hide") onHide();
     else send({ type: "answer", id: choice.id });
   };
 
   return (
-    <section className="card first-day guide" aria-labelledby={`${id}-heading`}>
-      <div className="guide-head">
+    <section className="card first-day conversation" aria-labelledby={`${id}-heading`}>
+      <div className="conversation-head">
         {/* Focusable from code only: Show your first day again brings focus back here. */}
         <h2 id={`${id}-heading`} ref={headingRef} tabIndex={-1}>
           Your first day
@@ -106,21 +110,32 @@ export function FirstDayGuide({
           {line}
         </p>
       )}
-      <div className={`guide-grid${turn.checklist ? " has-checklist" : ""}`}>
-        <div className="guide-chat">
-          <ol className="chat-messages guide-log" ref={logRef} aria-label="Conversation">
+      <div className={`conversation-grid${turn.checklist ? " has-checklist" : ""}`}>
+        <div className="conversation-chat">
+          <ol className="chat-messages conversation-log" ref={logRef} aria-label="Conversation">
             {[...state.log, ...turn.says].map((message, index) => (
               <Message key={index} message={message} />
             ))}
           </ol>
-          <div className="guide-answers">
-            <div className="guide-tiles" role="group" aria-label="Your answer" ref={answersRef}>
+          <div className="conversation-answers">
+            <div
+              className="conversation-tiles"
+              role="group"
+              aria-label="Your answer"
+              ref={answersRef}
+            >
               {turn.choices.map((choice) => (
-                <Choice key={choice.id} choice={choice} onChoose={choose} busy={busy} />
+                <Choice
+                  key={choice.id}
+                  choice={choice}
+                  onChoose={choose}
+                  onLeave={onLeave}
+                  busy={busy}
+                />
               ))}
             </div>
             {turn.besides.length > 0 && (
-              <div className="guide-besides" role="group" aria-label="Or">
+              <div className="conversation-besides" role="group" aria-label="Or">
                 <span className="muted" aria-hidden="true">
                   Or:
                 </span>
@@ -150,13 +165,13 @@ export function FirstDayGuide({
   );
 }
 
-/** One message: Warden's on the left, the Admin's answer on the right; the tour's lists its pages. */
-function Message({ message }: { message: GuideMessage }) {
+/** One message: Warden's on the left, the Admin's answer on the right; Just show me around's lists its pages. */
+function Message({ message }: { message: FirstDayMessage }) {
   return (
     <li className={`chat-message from-${message.from}`}>
       {message.text}
       {message.pages && (
-        <ul className="guide-tour">
+        <ul className="conversation-pages">
           {message.pages.map((page) => (
             <li key={page.href}>
               <a href={page.href}>{page.name}</a>: {page.words}
@@ -168,16 +183,28 @@ function Message({ message }: { message: GuideMessage }) {
   );
 }
 
-/** An answer as a tile: a link opens its page and leaves the guide where it is. */
+/**
+ * An answer as a tile: a link opens its page and leaves the conversation where it is. A plain click waits for the
+ * places still saving first (`onLeave`), as the page going would drop them; a new tab or window opens at once, as the
+ * page stays.
+ */
 function Choice(props: {
-  choice: GuideChoice;
-  onChoose: (choice: GuideChoice) => void;
+  choice: FirstDayChoice;
+  onChoose: (choice: FirstDayChoice) => void;
+  onLeave: () => Promise<void>;
   busy: boolean;
 }) {
   const { choice, busy } = props;
   if (choice.kind === "link") {
+    const leave = (event: MouseEvent<HTMLAnchorElement>) => {
+      const plain =
+        event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
+      if (event.defaultPrevented || !plain) return;
+      event.preventDefault();
+      void props.onLeave().then(() => goTo(choice.href));
+    };
     return (
-      <a className="guide-tile" href={choice.href}>
+      <a className="conversation-tile" href={choice.href} onClick={leave}>
         {choice.label} <span aria-hidden="true">→</span>
       </a>
     );
@@ -185,7 +212,7 @@ function Choice(props: {
   return (
     <button
       type="button"
-      className="guide-tile"
+      className="conversation-tile"
       aria-busy={(choice.kind === "hide" && busy) || undefined}
       aria-disabled={(choice.kind === "hide" && busy) || undefined}
       onClick={() => props.onChoose(choice)}
@@ -195,12 +222,12 @@ function Choice(props: {
   );
 }
 
-/** The module the guide is on: each step a link, Done from the Team's data, the guide's step current; then the invite. */
+/** The module the conversation is on: each step a link, Done from the Team's data, the conversation's step current; then the invite. */
 function Checklist({
   checklist,
   start,
 }: {
-  checklist: NonNullable<GuideTurn["checklist"]>;
+  checklist: NonNullable<FirstDayTurn["checklist"]>;
   start: TeamStart;
 }) {
   const id = useId();
@@ -209,23 +236,23 @@ function Checklist({
   const name = moduleName(checklist.module);
   const done = steps.filter((step) => step.done).length;
   return (
-    <aside className="guide-checklist" aria-label={`${name} steps`}>
+    <aside className="conversation-checklist" aria-label={`${name} steps`}>
       <h3 id={`${id}-heading`}>
         {name}{" "}
         <span className="muted">
           {done} of {steps.length} done
         </span>
       </h3>
-      <ol className="guide-steps">
+      <ol className="conversation-steps">
         {[...steps, invite].map((step, index) => (
           <li
             key={step.id}
             aria-current={step.id === checklist.current ? "step" : undefined}
-            className={step.id === invite.id ? "guide-invite" : undefined}
+            className={step.id === invite.id ? "conversation-invite" : undefined}
           >
             {/* The mark is drawn from data-mark in CSS, so it adds no words to the step's text. */}
             <span
-              className={`guide-mark${step.done ? " is-done" : ""}`}
+              className={`conversation-mark${step.done ? " is-done" : ""}`}
               data-mark={step.done ? "✓" : step.id === invite.id ? "+" : String(index + 1)}
               aria-hidden="true"
             />
@@ -246,11 +273,11 @@ function Checklist({
   );
 }
 
-/** What Warden collects about the Admin, folded under the guide: an Admin's first day has no link step (#945). */
+/** What Warden collects about the Admin, folded under the conversation: an Admin's first day has no link step (#945). */
 function Collects({ firstDay }: { firstDay: FirstDayBody }) {
   const id = useId();
   return (
-    <details className="guide-collects">
+    <details className="conversation-collects">
       <summary id={`${id}-summary`}>What Warden collects about you</summary>
       <ul className="first-day-lines" aria-labelledby={`${id}-summary`}>
         <li>

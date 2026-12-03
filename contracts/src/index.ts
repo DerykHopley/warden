@@ -2,7 +2,7 @@
 // hands over. One zod schema gives both the type and the check. The dashboard bundles this entry point, so nothing
 // here may touch the file system; the reconcile cases load from `@warden/contracts/reconcile-cases`.
 import { z } from "zod";
-import { GuidePlace } from "./first-day-guide.ts";
+import { FirstDayPlace } from "./first-day-place.ts";
 import { Level } from "./findings-view.ts";
 import { PrivacyTier } from "./hook.ts";
 
@@ -259,12 +259,12 @@ export type PseudonymLinkStatusBody = z.infer<typeof PseudonymLinkStatusBody>;
 /**
  * `GET /api/me/first-day` and `PUT /api/me/first-day`'s answer (People spec #561, stories 6 and 7): whether the
  * signed-in person has hidden the Me page's first-day section, and their Team's Privacy tier, which it explains. No
- * other hook setting. An Admin's place in their first day's guide (#945), or null with none saved.
+ * other hook setting. An Admin's place in their first day (#945), or null with none saved.
  */
 export const FirstDayBody = z.object({
   dismissed: z.boolean(),
   privacyTier: PrivacyTier,
-  guidePlace: GuidePlace.nullable(),
+  place: FirstDayPlace.nullable(),
 });
 export type FirstDayBody = z.infer<typeof FirstDayBody>;
 
@@ -273,7 +273,7 @@ export const FirstDayChangeBody = z.object({ dismissed: z.boolean() });
 export type FirstDayChangeBody = z.infer<typeof FirstDayChangeBody>;
 
 export * from "./decisions.ts";
-export * from "./first-day-guide.ts";
+export * from "./first-day-place.ts";
 export * from "./findings-view.ts";
 export * from "./scans.ts";
 export * from "./repos.ts";

@@ -1,27 +1,27 @@
-// An Admin's first-day guide on Me (#945): the one pure reducer that turns an answer, with the Team's start, into the
-// guide's next place and messages, and a saved place back into a guide. How Me shows it is Me.test.tsx's.
-import type { GuidePlace } from "@warden/contracts";
+// An Admin's first day on Me (#945): the one pure reducer that turns an answer, with the Team's start, into the
+// conversation's next place and messages, and a saved place back into a conversation. How Me shows it is Me.test.tsx's.
+import type { FirstDayPlace } from "@warden/contracts";
 import { describe, expect, it } from "vitest";
 import { NOTHING_STARTED as NOTHING, type TeamStart } from "../src/first-day.ts";
 import {
-  guide,
-  GUIDE_START,
-  resumeGuide,
-  startGuide,
+  converse,
+  FIRST_DAY_START,
+  resumeConversation,
+  startConversation,
   turnAt,
-  type GuideState,
-} from "../src/first-day-guide.ts";
+  type ConversationState,
+} from "../src/first-day-conversation.ts";
 
-const at = (position: GuidePlace["at"], more: Partial<GuidePlace> = {}): GuidePlace => ({
+const at = (position: FirstDayPlace["at"], more: Partial<FirstDayPlace> = {}): FirstDayPlace => ({
   at: position,
   asked: [],
   started: [],
   ...more,
 });
-const stateAt = (place: GuidePlace): GuideState => ({ place, log: [] });
+const stateAt = (place: FirstDayPlace): ConversationState => ({ place, log: [] });
 
 /** The turn's answers and links, as "<id>: <label>", the side ways out after a "|". */
-const choices = (place: GuidePlace, start: TeamStart = NOTHING) => {
+const choices = (place: FirstDayPlace, start: TeamStart = NOTHING) => {
   const turn = turnAt(place, start);
   return [
     ...turn.choices.map(({ id, label }) => `${id}: ${label}`),
@@ -29,23 +29,23 @@ const choices = (place: GuidePlace, start: TeamStart = NOTHING) => {
     ...turn.besides.map(({ id, label }) => `${id}: ${label}`),
   ];
 };
-const says = (place: GuidePlace, start: TeamStart = NOTHING) =>
+const says = (place: FirstDayPlace, start: TeamStart = NOTHING) =>
   turnAt(place, start).says.map(({ text }) => text);
 
 describe("turnAt: what Warden says and offers at each place", () => {
   it("asks about Guard first, by the person's need, with the side ways out under it", () => {
-    expect(says(GUIDE_START)).toEqual(["Do you build with AI coding agents?"]);
-    expect(choices(GUIDE_START)).toEqual([
+    expect(says(FIRST_DAY_START)).toEqual(["Do you build with AI coding agents?"]);
+    expect(choices(FIRST_DAY_START)).toEqual([
       "yes: Yes",
       "not-now: Not now",
       "|",
       "straight-patch: Go straight to Patch",
       "straight-vouch: Go straight to Vouch",
-      "tour: Just show me around",
+      "pages: Just show me around",
     ]);
   });
 
-  it.each<[string, GuidePlace, string[]]>([
+  it.each<[string, FirstDayPlace, string[]]>([
     [
       "Patch's question",
       at({ at: "ask", module: "patch" }),
@@ -145,7 +145,7 @@ describe("turnAt: what Warden says and offers at each place", () => {
       "|",
       "straight-guard: Go straight to Guard",
       "straight-vouch: Go straight to Vouch",
-      "tour: Just show me around",
+      "pages: Just show me around",
     ]);
   });
 
@@ -168,12 +168,12 @@ describe("turnAt: what Warden says and offers at each place", () => {
       "start-vouch: Start Vouch",
       "hide: I know my way around: hide this",
       "|",
-      "tour: Just show me around",
+      "pages: Just show me around",
     ]);
   });
 
-  it("shows each page in the tour, then asks to carry on", () => {
-    const turn = turnAt(at({ at: "tour", back: { at: "ask", module: "guard" } }), NOTHING);
+  it("shows each page, then asks to carry on", () => {
+    const turn = turnAt(at({ at: "pages", back: { at: "ask", module: "guard" } }), NOTHING);
 
     expect(turn.says.map(({ text }) => text)).toEqual([
       "Here's what each page is for:",
@@ -187,14 +187,14 @@ describe("turnAt: what Warden says and offers at each place", () => {
       ["Setup", "/setup"],
       ["Me", "/me"],
     ]);
-    expect(choices(at({ at: "tour", back: { at: "ask", module: "guard" } }))).toEqual([
+    expect(choices(at({ at: "pages", back: { at: "ask", module: "guard" } }))).toEqual([
       "carry-on: Carry on",
       "|",
     ]);
   });
 
   it("follows the module being set up in the checklist, and marks the step it's at", () => {
-    expect(turnAt(GUIDE_START, NOTHING).checklist).toBeNull();
+    expect(turnAt(FIRST_DAY_START, NOTHING).checklist).toBeNull();
     expect(turnAt(at({ at: "offer", module: "patch" }), NOTHING).checklist).toEqual({
       module: "patch",
       current: null,
@@ -209,18 +209,18 @@ describe("turnAt: what Warden says and offers at each place", () => {
   });
 });
 
-describe("guide: the person answered, so the guide moves on", () => {
-  it.each<[string, GuidePlace, string, TeamStart, GuidePlace]>([
+describe("converse: the person answered, so the conversation moves on", () => {
+  it.each<[string, FirstDayPlace, string, TeamStart, FirstDayPlace]>([
     [
       "yes to a question gives its module's offer",
-      GUIDE_START,
+      FIRST_DAY_START,
       "yes",
       NOTHING,
       at({ at: "offer", module: "guard" }, { asked: ["guard"] }),
     ],
     [
       "not now to a question asks the next",
-      GUIDE_START,
+      FIRST_DAY_START,
       "not-now",
       NOTHING,
       at({ at: "ask", module: "patch" }, { asked: ["guard"] }),
@@ -288,7 +288,7 @@ describe("guide: the person answered, so the guide moves on", () => {
     ],
     [
       "go straight to a module gives its offer, without its question",
-      GUIDE_START,
+      FIRST_DAY_START,
       "straight-vouch",
       NOTHING,
       at({ at: "offer", module: "vouch" }, { asked: ["vouch"] }),
@@ -301,24 +301,24 @@ describe("guide: the person answered, so the guide moves on", () => {
       at({ at: "ask", module: "guard" }, { asked: ["vouch"] }),
     ],
     [
-      "just show me around gives the tour, keeping the place it left",
+      "just show me around shows the pages, keeping the place it left",
       at({ at: "step", module: "patch", step: "add-product" }, { asked: ["guard", "patch"] }),
-      "tour",
+      "pages",
       NOTHING,
       at(
-        { at: "tour", back: { at: "step", module: "patch", step: "add-product" } },
+        { at: "pages", back: { at: "step", module: "patch", step: "add-product" } },
         { asked: ["guard", "patch"] },
       ),
     ],
     [
-      "carry on goes back to the place the tour left",
-      at({ at: "tour", back: { at: "ask", module: "vouch" } }, { asked: ["guard", "patch"] }),
+      "carry on goes back to the place the pages left",
+      at({ at: "pages", back: { at: "ask", module: "vouch" } }, { asked: ["guard", "patch"] }),
       "carry-on",
       NOTHING,
       at({ at: "ask", module: "vouch" }, { asked: ["guard", "patch"] }),
     ],
     [
-      "not now to the invite ends the guide",
+      "not now to the invite ends the conversation",
       at({ at: "invite" }, { asked: ["guard", "patch", "vouch"] }),
       "not-now",
       NOTHING,
@@ -345,11 +345,11 @@ describe("guide: the person answered, so the guide moves on", () => {
       ),
     ],
   ])("%s", (_name, from, id, start, to) => {
-    expect(guide(stateAt(from), { type: "answer", id }, start).place).toEqual(to);
+    expect(converse(stateAt(from), { type: "answer", id }, start).place).toEqual(to);
   });
 
   it("adds what Warden said and the person's answer to the conversation", () => {
-    const next = guide(startGuide(), { type: "answer", id: "yes" }, NOTHING);
+    const next = converse(startConversation(), { type: "answer", id: "yes" }, NOTHING);
 
     expect(next.log.map(({ from, text }) => `${from}: ${text}`)).toEqual([
       "warden: Hi, I'm Warden. I'll help you get your Team started, with a few quick questions.",
@@ -365,20 +365,20 @@ describe("guide: the person answered, so the guide moves on", () => {
       "there",
     ],
     ["hide, which Me does", at({ at: "end" }), "hide"],
-    ["an answer this place doesn't offer", GUIDE_START, "carry-on"],
+    ["an answer this place doesn't offer", FIRST_DAY_START, "carry-on"],
   ])("changes nothing for %s", (_name, place, id) => {
     const state = stateAt(place);
 
-    expect(guide(state, { type: "answer", id }, NOTHING)).toBe(state);
+    expect(converse(state, { type: "answer", id }, NOTHING)).toBe(state);
   });
 
   it("starts over from the first question, with a fresh conversation", () => {
-    const state: GuideState = {
+    const state: ConversationState = {
       place: at({ at: "invite" }, { asked: ["guard", "patch", "vouch"], started: ["patch"] }),
       log: [{ from: "person", text: "Not now" }],
     };
 
-    expect(guide(state, { type: "start-over" }, NOTHING)).toEqual(startGuide());
+    expect(converse(state, { type: "start-over" }, NOTHING)).toEqual(startConversation());
   });
 
   it("takes a step the Team's steps no longer list as the module's first", () => {
@@ -388,7 +388,7 @@ describe("guide: the person answered, so the guide moves on", () => {
 
     expect(says(place, start)[0]).toBe("Patch, step 1 of 2: Add a Product");
     expect(turnAt(place, start).checklist).toEqual({ module: "patch", current: "add-product" });
-    expect(guide(stateAt(place), { type: "answer", id: "next" }, start).place.at).toEqual({
+    expect(converse(stateAt(place), { type: "answer", id: "next" }, start).place.at).toEqual({
       at: "step",
       module: "patch",
       step: "product-findings",
@@ -396,11 +396,11 @@ describe("guide: the person answered, so the guide moves on", () => {
   });
 });
 
-describe("resumeGuide: a returning Admin carries on", () => {
+describe("resumeConversation: a returning Admin carries on", () => {
   it("starts with Warden's greeting and the first question when nothing is saved", () => {
-    expect(resumeGuide(null)).toEqual(startGuide());
-    expect(startGuide()).toEqual({
-      place: GUIDE_START,
+    expect(resumeConversation(null)).toEqual(startConversation());
+    expect(startConversation()).toEqual({
+      place: FIRST_DAY_START,
       log: [
         {
           from: "warden",
@@ -416,20 +416,20 @@ describe("resumeGuide: a returning Admin carries on", () => {
       { asked: ["guard", "patch"] },
     );
 
-    expect(resumeGuide(saved)).toEqual({
+    expect(resumeConversation(saved)).toEqual({
       place: saved,
       log: [{ from: "warden", text: "Welcome back. Let's carry on where you left off." }],
     });
   });
 
   it.each([
-    ["a position the script no longer has", { ...GUIDE_START, at: { at: "welcome" } }],
+    ["a position the script no longer has", { ...FIRST_DAY_START, at: { at: "welcome" } }],
     [
       "a step the module no longer has",
       at({ at: "step", module: "vouch", step: "connect-github" } as never),
     ],
     ["something that isn't a place", "guard"],
   ])("starts again from %s", (_name, saved) => {
-    expect(resumeGuide(saved)).toEqual(startGuide());
+    expect(resumeConversation(saved)).toEqual(startConversation());
   });
 });

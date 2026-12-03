@@ -1,6 +1,6 @@
 // An Admin's first day by module (#945): each step's link, and whether it's done, read from the Team's data the way a
 // Level is. No step waits on another. How Me shows them is Me.test.tsx's; the header's pages, AppShell.test.tsx's.
-import { GUIDE_STEPS, type OverviewBody } from "@warden/contracts";
+import { FIRST_DAY_MODULES, FIRST_DAY_STEPS, type OverviewBody } from "@warden/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   firstDaySteps,
@@ -30,13 +30,35 @@ const steps = (start: TeamStart) => {
 };
 
 describe("firstDaySteps", () => {
-  it("gives a new Team each module's steps, by the guide's step ids, every step a link and none done", () => {
+  it("gives a new Team each module's steps, by the conversation's step ids, every step a link and none done", () => {
     const { cards, invite } = firstDaySteps(NOTHING);
 
-    // The guide's script names each step by these ids (GUIDE_STEPS); a step missing here isn't one it can reach.
+    // The first day's script names each step by these ids (FIRST_DAY_STEPS); a step missing here isn't one it can
+    // reach. Patch shows one of GitHub's two steps, or neither, by how far the Team is, so across those starts it
+    // shows each of its own.
+    const idsAcross = (...starts: Partial<TeamStart>[]) =>
+      Object.fromEntries(
+        FIRST_DAY_MODULES.map((module) => [
+          module,
+          [
+            ...new Set(
+              starts.flatMap(
+                (start) =>
+                  firstDaySteps({ ...NOTHING, ...start })
+                    .cards.find((card) => card.module === module)
+                    ?.steps.map(({ id }) => id) ?? [],
+              ),
+            ),
+          ].sort(),
+        ]),
+      );
     expect(
-      Object.fromEntries(cards.map(({ module, steps }) => [module, steps.map(({ id }) => id)])),
-    ).toEqual(GUIDE_STEPS);
+      idsAcross({}, { githubConnected: true }, { githubConnected: true, reposChosen: true }),
+    ).toEqual(
+      Object.fromEntries(
+        Object.entries(FIRST_DAY_STEPS).map(([module, ids]) => [module, [...ids].sort()]),
+      ),
+    );
     expect(
       cards.map((card) => card.steps.map(({ words, href, optional }) => [words, href, optional])),
     ).toEqual([
@@ -67,11 +89,8 @@ describe("firstDaySteps", () => {
   });
 
   it.each<[string, Partial<TeamStart>, string[]]>([
-    [
-      "GitHub connected",
-      { githubConnected: true },
-      ["Guard: Connect GitHub", "Patch: Connect GitHub"],
-    ],
+    // Connected with no Repo chosen, Patch asks for Repos next: a Product is linked to its Repos.
+    ["GitHub connected", { githubConnected: true }, ["Guard: Connect GitHub"]],
     // With a Repo to build from, Patch no longer offers GitHub first.
     [
       "Repos chosen",
@@ -120,6 +139,26 @@ describe("firstDaySteps", () => {
       expect(shown.length).toBe(facts.reposChosen ? 9 : 10);
     },
   );
+
+  it.each<[string, Partial<TeamStart>, string[]]>([
+    ["nothing", {}, ["Patch: Connect GitHub", "Patch: Add a Product"]],
+    [
+      "GitHub connected",
+      { githubConnected: true },
+      ["Patch: Choose Repos", "Patch: Add a Product"],
+    ],
+    [
+      "Repos chosen",
+      { githubConnected: true, reposChosen: true },
+      ["Patch: Add a Product", "Patch: See its vulnerability Findings"],
+    ],
+  ])("with %s, Patch starts with the GitHub step the Team needs next", (_state, facts, first) => {
+    expect(
+      steps({ ...NOTHING, ...facts })
+        .filter((step) => step.startsWith("Patch: "))
+        .slice(0, 2),
+    ).toEqual(first);
+  });
 });
 
 const getToken = async () => "session-token" as string | null;
@@ -262,32 +301,28 @@ describe("readTeamStart", () => {
 });
 
 describe("readHeaderStart", () => {
-  it("reads only the Products and the Overview: whether a Product exists and any module's Scan ran", async () => {
+  it("reads only the first day's start: whether a Product exists and any module's Scan ran", async () => {
     serve({
       ...nothingStarted,
-      products: () => json(200, { team: "org_a", products: [product] }),
-      overview: overview({ last_scan_at: AT, last_scan_at_by_module: { ...NO_SCAN, patch: AT } }),
+      firstDayStart: () => json(200, { productAdded: true, scanRun: true }),
     });
 
     expect(await readHeaderStart(getToken)).toEqual({ productAdded: true, scanRun: true });
-    for (const path of [
-      "/api/github/installations",
-      "/api/repos",
-      "/api/team/members",
-      "/api/team/invitations",
-    ]) {
-      expect(callsTo(path)).toHaveLength(0);
-    }
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(callsTo("/api/me/first-day/start")).toHaveLength(1);
   });
 
-  it("counts a refused read as not started", async () => {
-    serve({ products: () => json(500, {}), overview: () => json(500, {}) });
+  it.each([
+    ["refused", () => json(500, {})],
+    ["answered in a shape it doesn't know", () => json(200, { productAdded: "yes" })],
+  ])("counts a read that's %s as not started", async (_, firstDayStart) => {
+    serve({ firstDayStart });
 
     expect(await readHeaderStart(getToken)).toEqual({ productAdded: false, scanRun: false });
   });
 
   it("answers session-ended when its session ended", async () => {
-    serve({ ...nothingStarted, overview: () => json(401, { error: "signed out" }) });
+    serve({ firstDayStart: () => json(401, { error: "signed out" }) });
 
     expect(await readHeaderStart(getToken)).toEqual({ kind: "session-ended" });
   });

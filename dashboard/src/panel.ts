@@ -173,6 +173,11 @@ export type PagePanel = {
    * focus elsewhere stays where it is.
    */
   uncover: (notice?: RefObject<HTMLElement | null>) => void;
+  /**
+   * The page shows a chat of its own (an Admin's first day on Me, #945): true while it shows, false once it's gone. The
+   * panel waits until a Finding is focused, so there aren't two chats on one page.
+   */
+  setOwnChat?: (shown: boolean) => void;
 };
 
 /** The Findings page's view words: "Findings", then each filter that isn't "all", as status, severity, module. */

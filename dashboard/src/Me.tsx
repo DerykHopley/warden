@@ -1,14 +1,14 @@
 // The Me page (People spec #561, stories 5 to 8): the person's own first day in their Team. What Warden collects about
 // them, at the Team's Privacy tier; the link step, which ties their laptop user name to their pseudonym; and where to go
-// next. An Admin's first day is Warden's guide instead (#945), which asks what they want to do and walks them through
-// that module's steps. They hide the section, and bring it back. Under it, Your sessions: their own Agent sessions,
+// next. An Admin's first day is Warden's conversation instead (#945), which asks what they want to do and walks them through
+// that module's steps; its places are saved by first-day-saves.ts. They hide the section, and bring it back. Under it, Your sessions: their own Agent sessions,
 // each Finding on them opening the detail card. It never names another person. Each read and write is sent only once
 // /api/me confirms the Team the page was opened in, with the token that answer was asked with (#603).
 import {
   MY_SESSIONS_LIMIT,
   type Finding,
   type FirstDayBody,
-  type GuidePlace,
+  type FirstDayPlace,
   type MeSession,
   type PseudonymLinkBody,
   type SessionOutcome,
@@ -17,6 +17,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useMemo,
   useRef,
   useState,
   type FormEvent,
@@ -39,7 +40,8 @@ import { dayAndTimeWords, dayWords } from "./date-words.ts";
 import { FINDING_GONE } from "./decisions.ts";
 import { usePanelFindingFocus } from "./finding-focus.ts";
 import { NOTHING_STARTED, readTeamStart, type TeamStart } from "./first-day.ts";
-import { FirstDayGuide } from "./FirstDayGuide.tsx";
+import { createPlaceSaver } from "./first-day-saves.ts";
+import { FirstDayConversation } from "./FirstDayConversation.tsx";
 import { shortId } from "./findings.ts";
 import { HowToDisclosure } from "./HowToDisclosure.tsx";
 import {
@@ -47,7 +49,6 @@ import {
   fetchFirstDay,
   fetchMySessions,
   fetchPseudonymLink,
-  saveGuidePlace,
   setFirstDayDismissed,
   type MySessionsResult,
 } from "./me.ts";
@@ -82,7 +83,7 @@ const SHELL_PRINTS = (
 
 const NOT_SET_UP = "Linking isn't set up here.";
 
-/** A guide place the server didn't take: the guide goes on, but a reload starts from the last place it took. */
+/** A first-day place the server didn't take: the conversation goes on, but a reload starts from the last place it took. */
 const PLACE_NOT_SAVED = "Warden couldn't save your place, so a reload may start further back.";
 
 /** The page's one read: the first day and the person's link, or why they couldn't be read. */
@@ -94,8 +95,8 @@ async function readPage(getToken: GetToken): Promise<MeRead> {
   const [day, link] = await Promise.all([fetchFirstDay(getToken), fetchPseudonymLink(getToken)]);
   if (day.kind !== "first-day") return day;
   if (link.kind !== "link") return link;
-  const { dismissed, privacyTier, guidePlace } = day;
-  return { kind: "page", firstDay: { dismissed, privacyTier, guidePlace }, link: link.link };
+  const { dismissed, privacyTier, place } = day;
+  return { kind: "page", firstDay: { dismissed, privacyTier, place }, link: link.link };
 }
 
 /** The answers every Me write can get, which each acts on alike (`sayRefused`). */
@@ -130,19 +131,21 @@ function sayRefused(
 /** What takes focus once the next render lands: Show your first day again, or the section's heading. */
 type FocusTarget = "show" | "heading";
 
-/** The read of the Team's start for the guide's checklist, or `off` while no first day shows. */
+/** The read of the Team's start for the conversation's checklist, or `off` while no first day shows. */
 type StartRead = { kind: "start"; start: TeamStart } | { kind: "off" } | Refused;
 
 /**
- * What an Admin's Team has started, for the guide (#945), read only while `reading`. While a new read is under way
- * (Show your first day again), the last start read for the same Team stays, so the checklist doesn't drop its Done.
+ * What an Admin's Team has started, for the conversation (#945), read only while `reading`; null until the first read
+ * answers, so no answer is taken against a start not yet read. While a new read is under way (Show your first day
+ * again), the last start read for the same Team stays, so the checklist doesn't drop its Done. A refused read counts
+ * as nothing started: every step still shows, as a link.
  */
 function useTeamStart(
   getToken: GetToken,
   team: string | null,
   reading: boolean,
   onSessionEnded: () => void,
-): TeamStart {
+): TeamStart | null {
   const ask = useCallback(
     (): Promise<StartRead> =>
       reading
@@ -159,8 +162,13 @@ function useTeamStart(
   if (answered !== null && (last?.team !== team || last.start !== answered)) {
     setLast({ team, start: answered });
   }
-  return answered ?? (last?.team === team ? last.start : NOTHING_STARTED);
+  if (answered !== null) return answered;
+  if (last?.team === team) return last.start;
+  return result === "loading" ? null : NOTHING_STARTED;
 }
+
+/** How long Take me there waits for a place still saving before it leaves anyway: a slow server never traps the Admin. */
+const LEAVE_WAIT_MS = 2000;
 
 export function MePage({ getToken, me, onSessionEnded, refreshMe, panel }: PageProps) {
   const read = useCallback(() => askInTeam(getToken, me.team, readPage), [getToken, me.team]);
@@ -180,7 +188,7 @@ export function MePage({ getToken, me, onSessionEnded, refreshMe, panel }: PageP
   // State lags a render behind a quick second press; the ref doesn't, so that press sends nothing.
   const saving = useRef(new Set<string | null>());
   const [line, setLine] = useState<string | null>(null);
-  // A guide place the server didn't take, said under the guide's answers.
+  // A first-day place the server didn't take, said under the conversation's answers.
   const [placeLine, setPlaceLine] = useState<string | null>(null);
   // A new Team drops the lines at once: one Team's refusal never shows under another's Hide this.
   const [lineTeam, setLineTeam] = useState(me.team);
@@ -189,8 +197,8 @@ export function MePage({ getToken, me, onSessionEnded, refreshMe, panel }: PageP
     setLine(null);
     setPlaceLine(null);
   }
-  // The guide's places are sent one after another, so the last one sent is the one the server keeps.
-  const placeSaves = useRef<Promise<void>>(Promise.resolve());
+  // The conversation's places, saved one after another for the Team the page shows, only the newest waiting sent.
+  const placeSaver = useMemo(() => createPlaceSaver(getToken, me.team), [getToken, me.team]);
   const focusNext = useRef<FocusTarget | null>(null);
   const showRef = useRef<HTMLButtonElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -218,7 +226,7 @@ export function MePage({ getToken, me, onSessionEnded, refreshMe, panel }: PageP
       return;
     }
     const { privacyTier } = result;
-    // The guide's place is kept from the page, not the answer: a newer place may still be sending.
+    // The conversation's place is kept from the page, not the answer: a newer place may still be sending.
     setResult((old) =>
       old !== "loading" && old.kind === "page"
         ? { ...old, firstDay: { ...old.firstDay, dismissed: result.dismissed, privacyTier } }
@@ -229,20 +237,18 @@ export function MePage({ getToken, me, onSessionEnded, refreshMe, panel }: PageP
     if (me.role === "admin") refreshMe();
   }
 
-  // Each new place in the guide: kept on the page at once, so Show your first day again opens the guide where it was,
+  // Each new place in the conversation: kept on the page at once, so Show your first day again opens the conversation where it was,
   // and saved, so a reload or Take me there comes back to it (#945).
-  function savePlace(place: GuidePlace) {
+  function savePlace(place: FirstDayPlace) {
     const team = me.team;
     setResult((old) =>
       old !== "loading" && old.kind === "page"
-        ? { ...old, firstDay: { ...old.firstDay, guidePlace: place } }
+        ? { ...old, firstDay: { ...old.firstDay, place: place } }
         : old,
     );
-    placeSaves.current = placeSaves.current.then(async () => {
-      const result = await writeInTeam(getToken, team, (confirmed) =>
-        saveGuidePlace(confirmed, place),
-      );
-      if (!stillIn(team)) return;
+    void placeSaver.save(place).then((result) => {
+      // A newer place went in its stead, and says how that went.
+      if (result === null || !stillIn(team)) return;
       setPlaceLine(
         result.kind === "saved"
           ? null
@@ -251,6 +257,14 @@ export function MePage({ getToken, me, onSessionEnded, refreshMe, panel }: PageP
     });
   }
 
+  // Take me there leaves once the places still saving are saved, or after a short wait, so the page it opens and a
+  // return to Me find the conversation where the Admin left it.
+  const leave = () =>
+    Promise.race([
+      placeSaver.flush(),
+      new Promise<void>((resolve) => setTimeout(resolve, LEAVE_WAIT_MS)),
+    ]);
+
   const onLinked = useCallback(
     (link: PseudonymLinkBody) =>
       setResult((old) => (old !== "loading" && old.kind === "page" ? { ...old, link } : old)),
@@ -258,31 +272,39 @@ export function MePage({ getToken, me, onSessionEnded, refreshMe, panel }: PageP
   );
 
   const shown = page.result !== "loading" && page.result.kind === "page" ? page.result : null;
-  const start = useTeamStart(
-    getToken,
-    me.team,
-    me.role === "admin" && shown !== null && !shown.firstDay.dismissed,
-    onSessionEnded,
-  );
+  const adminFirstDay = me.role === "admin" && shown !== null && !shown.firstDay.dismissed;
+  const start = useTeamStart(getToken, me.team, adminFirstDay, onSessionEnded);
+  // The conversation opens once the Team's start is read: its answers pick the first step not done from it.
+  const conversation = adminFirstDay && start !== null ? { firstDay: shown.firstDay, start } : null;
+
+  // The conversation is a chat of its own, so the shell's Ask Warden panel waits while it shows (#945).
+  const conversationShown = conversation !== null;
+  useEffect(() => {
+    panel.setOwnChat?.(conversationShown);
+    return () => panel.setOwnChat?.(false);
+  }, [panel, conversationShown]);
 
   return (
     <>
       <h1>Me</h1>
-      {page.result === "loading" && <p className="muted">Loading your page…</p>}
+      {(page.result === "loading" || (adminFirstDay && start === null)) && (
+        <p className="muted">Loading your page…</p>
+      )}
       {page.result !== "loading" && <CallRefused result={page.result} onRetry={page.retry} />}
       {page.result !== "loading" && <TeamRefused result={page.result} />}
-      {shown !== null && !shown.firstDay.dismissed && me.role === "admin" && (
-        // A Team of its own: the guide opens at that Team's saved place.
-        <FirstDayGuide
+      {conversation !== null && (
+        // A Team of its own: the conversation opens at that Team's saved place.
+        <FirstDayConversation
           key={me.team ?? ""}
-          firstDay={shown.firstDay}
-          start={start}
+          firstDay={conversation.firstDay}
+          start={conversation.start}
           headingRef={headingRef}
           busy={busy}
           line={line}
           placeLine={placeLine}
           onHide={() => void save(true)}
           onPlace={savePlace}
+          onLeave={leave}
         />
       )}
       {shown !== null && !shown.firstDay.dismissed && me.role !== "admin" && (
@@ -595,7 +617,7 @@ function YourSessions({
   team: string | null;
   /** Whether Your first day, with its link step, shows above: hidden, the way to link starts at Show it again. */
   firstDayShown: boolean;
-  /** An Admin's first day is the guide, which has no link step (#945), so nothing points them to one. */
+  /** An Admin's first day is the conversation, which has no link step (#945), so nothing points them to one. */
   admin: boolean;
 }) {
   const id = useId();

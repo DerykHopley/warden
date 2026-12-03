@@ -201,10 +201,10 @@ h1[data-focus]:focus-visible,
 .card-line:focus-visible,
 .judge-model-default:focus-visible,
 .next-steps a:focus-visible,
-.guide-tour a:focus-visible,
-.guide-steps a:focus-visible,
-a.guide-tile:focus-visible,
-.guide-collects summary:focus-visible,
+.conversation-pages a:focus-visible,
+.conversation-steps a:focus-visible,
+a.conversation-tile:focus-visible,
+.conversation-collects summary:focus-visible,
 .install-card-link a:focus-visible,
 .email-sign-in a:focus-visible,
 .first-day h2:focus-visible,
@@ -2529,14 +2529,14 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   font-weight: 600;
 }
 
-/* An Admin's first day (#945): Warden's guide, the Chat guide. A wider card: the chat in the middle, its log bounded and
+/* An Admin's first day (#945): Warden's conversation. A wider card: the chat in the middle, its log bounded and
    scrolling, the answers as big tiles under it, the quiet other ways under them. Once a module is chosen, its checklist
    sits beside the chat from 900px of column, and under it below that. */
-.first-day.guide {
+.first-day.conversation {
   max-width: 1040px;
 }
 
-.guide-head {
+.conversation-head {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -2544,23 +2544,23 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   margin-bottom: 12px;
 }
 
-.guide-head h2 {
+.conversation-head h2 {
   margin: 0 auto 0 0;
 }
 
-.guide-grid {
+.conversation-grid {
   display: grid;
   gap: 16px;
 }
 
 @container app-column (min-width: 900px) {
-  .guide-grid.has-checklist {
+  .conversation-grid.has-checklist {
     grid-template-columns: minmax(0, 1fr) minmax(260px, 340px);
     align-items: start;
   }
 }
 
-.guide-chat {
+.conversation-chat {
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -2568,7 +2568,7 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
 }
 
 /* The log keeps the card's surface, so each Chat message keeps its own look: Warden's on --bg, the person's on --chip. */
-.guide-log {
+.conversation-log {
   max-height: min(60vh, 560px);
   overflow-y: auto;
   padding: 16px;
@@ -2576,29 +2576,29 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   border-radius: var(--radius);
 }
 
-.guide-tour {
+.conversation-pages {
   margin: 8px 0 0;
   padding-left: 20px;
 }
 
-.guide-tour li + li {
+.conversation-pages li + li {
   margin-top: 4px;
 }
 
-.guide-tour a,
-.guide-steps a {
+.conversation-pages a,
+.conversation-steps a {
   color: var(--accent);
   border-radius: var(--radius);
 }
 
-.guide-tiles {
+.conversation-tiles {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
   gap: 12px;
 }
 
 /* A choice tile: a button, or a link for Take me there, dressed alike. */
-.guide-tile {
+.conversation-tile {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -2617,19 +2617,19 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   overflow-wrap: anywhere;
 }
 
-.guide-tile:hover:not([aria-disabled="true"]) {
+.conversation-tile:hover:not([aria-disabled="true"]) {
   background: var(--focus-bg);
   border-color: var(--focus-line);
 }
 
 @container app-column (max-width: 639px) {
-  .guide-tile {
+  .conversation-tile {
     min-height: 72px;
     font-size: 1.125rem;
   }
 }
 
-.guide-besides {
+.conversation-besides {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -2637,7 +2637,7 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   font-size: 0.875rem;
 }
 
-/* A quiet action that reads as a link: Start over, and the guide's other ways. */
+/* A quiet action that reads as a link: Start over, and the conversation's other ways. */
 button.text-button {
   padding: 0 8px;
   color: var(--accent);
@@ -2647,32 +2647,32 @@ button.text-button {
   text-underline-offset: 3px;
 }
 
-.guide-checklist {
+.conversation-checklist {
   min-width: 0;
   padding: 16px;
   border: 1px solid var(--line);
   border-radius: var(--radius);
 }
 
-.first-day .guide-checklist h3 {
+.first-day .conversation-checklist h3 {
   margin: 0 0 8px;
   font-family: var(--font-head);
   font-size: 1.125rem;
 }
 
-.guide-checklist h3 .muted {
+.conversation-checklist h3 .muted {
   font-family: var(--font-body);
   font-size: 0.875rem;
   font-weight: 400;
 }
 
-.guide-steps {
+.conversation-steps {
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
-.guide-steps li {
+.conversation-steps li {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -2681,24 +2681,24 @@ button.text-button {
   overflow-wrap: anywhere;
 }
 
-/* The step the guide is at: the quiet focus fill. */
-.guide-steps li[aria-current="step"] {
+/* The step the conversation is at: the quiet focus fill. */
+.conversation-steps li[aria-current="step"] {
   background: var(--focus-bg);
   outline: 1px solid var(--focus-line);
 }
 
-.guide-steps li.guide-invite {
+.conversation-steps li.conversation-invite {
   margin-top: 8px;
 }
 
-.guide-steps a {
+.conversation-steps a {
   display: inline-flex;
   align-items: center;
   min-height: 44px;
 }
 
 /* A step's mark: its number, ✓ once Done, + for the invite; drawn from data-mark, so it adds no words to the step. */
-.guide-mark {
+.conversation-mark {
   flex: none;
   display: inline-flex;
   align-items: center;
@@ -2711,21 +2711,21 @@ button.text-button {
   font-size: 0.75rem;
 }
 
-.guide-mark::before {
+.conversation-mark::before {
   content: attr(data-mark);
 }
 
-.guide-mark.is-done {
+.conversation-mark.is-done {
   color: var(--surface);
   background: var(--ok);
   border-color: var(--ok);
 }
 
-.guide-collects {
+.conversation-collects {
   margin-top: 16px;
 }
 
-.guide-collects summary {
+.conversation-collects summary {
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -2736,15 +2736,15 @@ button.text-button {
   list-style: none;
 }
 
-.guide-collects summary::-webkit-details-marker {
+.conversation-collects summary::-webkit-details-marker {
   display: none;
 }
 
-.guide-collects summary::before {
+.conversation-collects summary::before {
   content: "▸";
 }
 
-.guide-collects[open] summary::before {
+.conversation-collects[open] summary::before {
   content: "▾";
 }
 

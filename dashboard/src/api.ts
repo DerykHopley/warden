@@ -23,7 +23,8 @@ export function retryAfterOf(res: Response): number | null {
 
 /**
  * `ownLimit`: the route has a 429 of its own, so a 429 comes back as the Response, for the route's module to tell it
- * from the sign-in check's (`SIGN_IN_LIMIT_WORDS`).
+ * from the sign-in check's (`SIGN_IN_LIMIT_WORDS`). `keepalive`: the request is sent through even if the page goes
+ * meanwhile (a link pressed), for a small write the next page relies on.
  */
 export async function callWarden(
   getToken: GetToken,
@@ -32,7 +33,8 @@ export async function callWarden(
     method = "GET",
     body,
     ownLimit = false,
-  }: { method?: string; body?: unknown; ownLimit?: boolean } = {},
+    keepalive = false,
+  }: { method?: string; body?: unknown; ownLimit?: boolean; keepalive?: boolean } = {},
 ): Promise<Response | Refused> {
   let res: Response;
   try {
@@ -40,16 +42,16 @@ export async function callWarden(
     const token = await getToken();
     if (token === null) return { kind: "session-ended" };
     const authorization = { Authorization: `Bearer ${token}` };
-    res = await fetch(
-      path,
-      body === undefined
+    res = await fetch(path, {
+      ...(body === undefined
         ? { method, headers: authorization }
         : {
             method,
             headers: { ...authorization, "Content-Type": "application/json" },
             body: JSON.stringify(body),
-          },
-    );
+          }),
+      ...(keepalive ? { keepalive } : {}),
+    });
   } catch {
     return { kind: "not-answering" };
   }

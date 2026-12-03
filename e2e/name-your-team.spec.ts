@@ -82,17 +82,17 @@ async function create(page: Page, name: string) {
   await button.click();
 }
 
-/** Lands on Me (#945), with `teamName` and "Admin" in the header and the first day's guide at its first question. */
+/** Lands on Me (#945), with `teamName` and "Admin" in the header and the first day at its first question. */
 async function expectMeOf(page: Page, baseURL: string, teamName: string) {
   await expect(page).toHaveURL(new URL("/me", baseURL).href);
   const banner = page.getByRole("banner");
   await expect(banner).toContainText(teamName);
   await expect(banner).toContainText("Admin");
-  await expectGuideStart(page);
+  await expectFirstDayStart(page);
 }
 
-/** Warden's guide in the first day, at its first question, its answers as tiles. */
-async function expectGuideStart(page: Page) {
+/** Warden's conversation in the first day, at its first question, its answers as tiles. */
+async function expectFirstDayStart(page: Page) {
   const conversation = page.getByRole("list", { name: "Conversation" });
   await expect(conversation.getByText("Do you build with AI coding agents?")).toBeVisible();
   await expect(page.getByRole("group", { name: "Your answer" }).getByRole("button")).toHaveText([
@@ -102,13 +102,13 @@ async function expectGuideStart(page: Page) {
 }
 
 /**
- * The PUT that saves the guide at `step`: the guide's links load a new page, so a test waits for it before one. Saves
+ * The PUT that saves the conversation at `step`: the conversation's links load a new page, so a test waits for it before one. Saves
  * go one after another, so the step is matched: an earlier answer's save can still be on its way.
  */
 const placeSaved = (page: Page, step: string) =>
   page.waitForResponse((res) => {
     const req = res.request();
-    if (new URL(res.url()).pathname !== "/api/me/first-day/guide-place") return false;
+    if (new URL(res.url()).pathname !== "/api/me/first-day/place") return false;
     if (req.method() !== "PUT") return false;
     const { place } = req.postDataJSON() as { place: { at: { at: string; step?: string } } };
     return place.at.at === "step" && place.at.step === step;
@@ -116,7 +116,7 @@ const placeSaved = (page: Page, step: string) =>
 
 test.describe("Name your Team (spec #845)", () => {
   test(
-    "story 3 and 10: a Team creator names a Team with a joiner, lands on Me with the guide as Admin, then creates a second from New Team",
+    "story 3 and 10: a Team creator names a Team with a joiner, lands on Me with the conversation as Admin, then creates a second from New Team",
     SIGNS_IN_ITSELF,
     async ({ page, baseURL }) => {
       const createsBefore = createsBy(RUTH.userId).length;
@@ -202,7 +202,7 @@ test.describe("Name your Team (spec #845)", () => {
       // A new Team has no Product and no Scan yet.
       await expect(links).toHaveText(["Overview", "People", "Setup", "Me"]);
 
-      // The guide's answers and its quiet other ways: each a target, each ringed.
+      // The conversation's answers and its quiet other ways: each a target, each ringed.
       const firstDay = page.getByRole("region", { name: "Your first day" });
       const answers = firstDay
         .getByRole("group", { name: "Your answer" })
@@ -223,20 +223,20 @@ test.describe("Name your Team (spec #845)", () => {
 
       await page.getByRole("button", { name: "Show your first day again" }).click();
       await expect(links).toHaveText(["Overview", "People", "Setup", "Me"]);
-      await expectGuideStart(page);
+      await expectFirstDayStart(page);
     },
   );
 
   // Ruth's fourth Team in this file, under the 5 tries an hour the Team creation limit allows one person.
   test(
-    "#945: an Admin answers the guide, takes a step's page, comes back, and the guide carries on where she was",
+    "#945: an Admin answers the conversation, takes a step's page, comes back, and the conversation carries on where she was",
     SIGNS_IN_ITSELF,
     async ({ page, baseURL }) => {
       await signInWithNoTeamOn(page, baseURL!, RUTH);
       await page.goto("/");
-      await create(page, "Ruth's guided Team");
-      await expectMeOf(page, baseURL!, "Ruth's guided Team");
-      // The guide is a chat of its own: no Ask Warden panel beside it.
+      await create(page, "Ruth's first-day Team");
+      await expectMeOf(page, baseURL!, "Ruth's first-day Team");
+      // The conversation is a chat of its own: no Ask Warden panel beside it.
       await expect(page.getByRole("button", { name: "Ask Warden" })).toHaveCount(0);
 
       const conversation = page.getByRole("list", { name: "Conversation" });
@@ -247,7 +247,7 @@ test.describe("Name your Team (spec #845)", () => {
       await answers.getByRole("button", { name: "Yes, install Guard" }).click();
       await saved;
 
-      // A new Team has done none of Guard's steps: the guide starts at the first, current in the checklist beside it.
+      // A new Team has done none of Guard's steps: the conversation starts at the first, current in the checklist beside it.
       await expect(conversation.getByText("Guard, step 1 of 4: Connect GitHub")).toBeVisible();
       const checklist = page.getByRole("complementary", { name: "Guard steps" });
       await expect(checklist.locator('li[aria-current="step"]')).toHaveText("Connect GitHub");
@@ -270,7 +270,7 @@ test.describe("Name your Team (spec #845)", () => {
       await expect(checklist.locator('li[aria-current="step"]')).toHaveText("Choose Repos");
 
       await page.getByRole("button", { name: "Start over" }).click();
-      await expectGuideStart(page);
+      await expectFirstDayStart(page);
       await expect(checklist).toHaveCount(0);
     },
   );

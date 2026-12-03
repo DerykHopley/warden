@@ -6,7 +6,7 @@ import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type {
   Finding,
-  GuidePlace,
+  FirstDayPlace,
   MeSession,
   MeSessionsBody,
   Role,
@@ -16,12 +16,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { dayAndTimeWords, dayWords } from "../src/date-words.ts";
 import { FINDING_GONE } from "../src/decisions.ts";
 import { MePage } from "../src/Me.tsx";
+import { goTo } from "../src/navigate.ts";
 import { NO_CATALOGUE, overviewBody } from "./audit-fixture.ts";
 import type { PanelContext } from "../src/panel.ts";
 import { callsTo, deferred, fetchMock, json, meIn, serve, type Routes } from "./fake-api.ts";
 import { finding } from "./findings-fixture.ts";
 
+vi.mock("../src/navigate.ts", () => ({ goTo: vi.fn() }));
+
 beforeEach(() => {
+  vi.mocked(goTo).mockReset();
   fetchMock.mockReset();
   vi.stubGlobal("fetch", fetchMock);
 });
@@ -52,7 +56,7 @@ const NOTHING_STARTED_ROUTES: Routes = {
   products: () => json(200, { team: "org_a", products: [] }),
   members: () => json(200, { members: [ADMIN], notOpened: [] }),
   invitations: () => json(200, { invitations: [] }),
-  saveGuidePlace: (body) => json(200, body),
+  saveFirstDayPlace: (body) => json(200, body),
 };
 
 /**
@@ -62,7 +66,7 @@ const NOTHING_STARTED_ROUTES: Routes = {
 function renderMe(role: Role = "member", routes: Routes = {}) {
   serve({
     me: meIn("org_a", role),
-    firstDay: () => json(200, { dismissed: false, privacyTier: "details", guidePlace: null }),
+    firstDay: () => json(200, { dismissed: false, privacyTier: "details", place: null }),
     pseudonymLink: () => json(200, { link: null }),
     mySessions: () => json(200, NOT_LINKED),
     ...(role === "admin" ? NOTHING_STARTED_ROUTES : {}),
@@ -140,7 +144,7 @@ describe("MePage", () => {
         ["Overview: where your Team is on the journey", "/overview"],
       ],
     ],
-  ])("shows a %s today's where to go next, with no guide", async (role, links) => {
+  ])("shows a %s today's where to go next, with no conversation", async (role, links) => {
     renderMe(role);
     await firstDay();
 
@@ -155,7 +159,7 @@ describe("MePage", () => {
 
   it("reads no Team start for an Admin whose first day is hidden", async () => {
     renderMe("admin", {
-      firstDay: () => json(200, { dismissed: true, privacyTier: "details", guidePlace: null }),
+      firstDay: () => json(200, { dismissed: true, privacyTier: "details", place: null }),
     });
     await screen.findByRole("button", { name: "Show your first day again" });
 
@@ -187,7 +191,7 @@ describe("MePage", () => {
   it("asks the first day again on Retry", async () => {
     const answers = [
       json(500, {}),
-      json(200, { dismissed: false, privacyTier: "metadata", guidePlace: null }),
+      json(200, { dismissed: false, privacyTier: "metadata", place: null }),
     ];
     renderMe("member", { firstDay: () => answers.shift() ?? json(500, {}) });
     await userEvent.click(await screen.findByRole("button", { name: "Retry" }));
@@ -196,10 +200,10 @@ describe("MePage", () => {
   });
 });
 
-describe("an Admin's first-day guide (#945)", () => {
+describe("an Admin's first day (#945)", () => {
   const INSTALLED = () =>
     json(200, { installations: [{ installation_id: 42, linked_at: "2026-11-24T09:00:00Z" }] });
-  const GUARD_STEP: GuidePlace = {
+  const GUARD_STEP: FirstDayPlace = {
     at: { at: "step", module: "guard", step: "choose-repos" },
     asked: ["guard"],
     started: ["guard"],
@@ -225,7 +229,7 @@ describe("an Admin's first-day guide (#945)", () => {
         item.getAttribute("aria-current"),
       ]);
   const saved = () =>
-    callsTo("/api/me/first-day/guide-place").map(([, init]) => JSON.parse(String(init?.body)));
+    callsTo("/api/me/first-day/place").map(([, init]) => JSON.parse(String(init?.body)));
 
   it("asks an Admin Guard's question first, with tiles and the other ways under them: no module cards, no Link your laptop", async () => {
     renderMe("admin");
@@ -276,35 +280,61 @@ describe("an Admin's first-day guide (#945)", () => {
     );
   });
 
-  it("takes the Admin to the first step not done, as a link, beside the module's checklist with Done from the Team's start", async () => {
-    renderMe("admin", {
-      installations: INSTALLED,
-      // Invited, though not yet opened in the Team: Invite your Team is Done.
-      members: () => json(200, { members: [ADMIN], notOpened: [{ userId: "user_2" }] }),
-    });
+  // Which step comes next, and each step's Done, are first-day-conversation.test.ts's and first-day.test.ts's; here,
+  // only that the Team's start as Me reads it reaches them.
+  it("walks the Admin from the Team's start as read: Take me there and the checklist's Done", async () => {
+    renderMe("admin", { installations: INSTALLED });
     await firstDay();
     await userEvent.click(screen.getByRole("button", { name: "Yes" }));
-    await screen.findByText("Your Team has done 1 of its 4 steps already.");
     await userEvent.click(screen.getByRole("button", { name: "Yes, install Guard" }));
 
-    expect(conversation().at(-2)).toEqual(["warden", "Guard, step 2 of 4: Choose Repos"]);
     expect(screen.getByRole("link", { name: "Take me there" })).toHaveAttribute(
       "href",
       "/setup#setup-repos",
     );
-    expect(checklist("Guard")).toEqual([
-      ["Connect GitHub Done", "/setup#setup-github", null],
-      ["Choose Repos", "/setup#setup-repos", "step"],
-      ["See the first Scan's Findings", "/findings?module=guard", null],
-      ["Turn on the agent hook (optional)", "/setup#setup-hook", null],
-      ["Invite your Team Done", "/people", null],
-    ]);
+    expect(checklist("Guard")[0]).toEqual(["Connect GitHub Done", "/setup#setup-github", null]);
+  });
+
+  it("opens the conversation only once the Team's start is read, so no answer is taken against a start not read", async () => {
+    const installations = deferred<Response>();
+    renderMe("admin", { installations: () => installations.promise });
+
+    await vi.waitFor(() => expect(callsTo("/api/github/installations")).toHaveLength(1));
+    expect(screen.getByText("Loading your page…")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Yes" })).not.toBeInTheDocument();
+    installations.resolve(INSTALLED());
+
+    expect(await screen.findByRole("button", { name: "Yes" })).toBeVisible();
+    expect(screen.queryByText("Loading your page…")).not.toBeInTheDocument();
+  });
+
+  it("Take me there leaves only once the place still saving is saved", async () => {
+    const first = deferred<Response>();
+    const answers = [() => first.promise];
+    renderMe("admin", {
+      saveFirstDayPlace: (body) => (answers.shift() ?? (() => json(200, body)))(),
+    });
+    await firstDay();
+    await userEvent.click(screen.getByRole("button", { name: "Yes" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Yes, install Guard" }));
+
+    await userEvent.click(screen.getByRole("link", { name: "Take me there" }));
+
+    expect(goTo).not.toHaveBeenCalled();
+    first.resolve(json(200, {}));
+    await vi.waitFor(() => expect(goTo).toHaveBeenCalledWith("/setup#setup-github"));
+    expect(saved().at(-1)).toEqual({
+      place: {
+        at: { at: "step", module: "guard", step: "connect-github" },
+        asked: ["guard"],
+        started: ["guard"],
+      },
+    });
   });
 
   it("carries on from the place saved, and Start over goes back to the first question and saves that", async () => {
     renderMe("admin", {
-      firstDay: () =>
-        json(200, { dismissed: false, privacyTier: "details", guidePlace: GUARD_STEP }),
+      firstDay: () => json(200, { dismissed: false, privacyTier: "details", place: GUARD_STEP }),
     });
     await firstDay();
 
@@ -330,15 +360,15 @@ describe("an Admin's first-day guide (#945)", () => {
     );
   });
 
-  it("hides the first day from the guide's end", async () => {
+  it("hides the first day from the conversation's end", async () => {
     renderMe("admin", {
       firstDay: () =>
         json(200, {
           dismissed: false,
           privacyTier: "details",
-          guidePlace: { at: { at: "end" }, asked: ["guard", "patch", "vouch"], started: ["guard"] },
+          place: { at: { at: "end" }, asked: ["guard", "patch", "vouch"], started: ["guard"] },
         }),
-      setFirstDay: () => json(200, { dismissed: true, privacyTier: "details", guidePlace: null }),
+      setFirstDay: () => json(200, { dismissed: true, privacyTier: "details", place: null }),
     });
     await firstDay();
 
@@ -351,7 +381,7 @@ describe("an Admin's first-day guide (#945)", () => {
   });
 
   it("says when a place couldn't be saved, and keeps going", async () => {
-    renderMe("admin", { saveGuidePlace: () => json(500, {}) });
+    renderMe("admin", { saveFirstDayPlace: () => json(500, {}) });
     await firstDay();
 
     await userEvent.click(screen.getByRole("button", { name: "Not now" }));
@@ -367,7 +397,9 @@ describe("an Admin's first-day guide (#945)", () => {
   });
 
   it("signs out when saving the place answers the session ended", async () => {
-    const props = renderMe("admin", { saveGuidePlace: () => json(401, { error: "signed out" }) });
+    const props = renderMe("admin", {
+      saveFirstDayPlace: () => json(401, { error: "signed out" }),
+    });
     await firstDay();
 
     await userEvent.click(screen.getByRole("button", { name: "Yes" }));
@@ -379,14 +411,13 @@ describe("an Admin's first-day guide (#945)", () => {
     const second = deferred<Response>();
     const installations = [INSTALLED, () => second.promise];
     renderMe("admin", {
-      firstDay: () =>
-        json(200, { dismissed: false, privacyTier: "details", guidePlace: GUARD_STEP }),
+      firstDay: () => json(200, { dismissed: false, privacyTier: "details", place: GUARD_STEP }),
       installations: () => (installations.shift() ?? INSTALLED)(),
       setFirstDay: (body) =>
         json(200, {
           dismissed: (body as { dismissed: boolean }).dismissed,
           privacyTier: "details",
-          guidePlace: GUARD_STEP,
+          place: GUARD_STEP,
         }),
     });
     await screen.findByText("Done");
@@ -657,7 +688,7 @@ describe("hiding the first day", () => {
         json(200, {
           dismissed: (body as { dismissed: boolean }).dismissed,
           privacyTier: "details",
-          guidePlace: null,
+          place: null,
         }),
     });
     await firstDay();
@@ -687,7 +718,7 @@ describe("hiding the first day", () => {
     "asks /api/me again after a hide as %s, %i times, so the header's pages follow (#945)",
     async (role, asks) => {
       const props = renderMe(role, {
-        setFirstDay: () => json(200, { dismissed: true, privacyTier: "details", guidePlace: null }),
+        setFirstDay: () => json(200, { dismissed: true, privacyTier: "details", place: null }),
       });
       await firstDay();
       await userEvent.click(screen.getByRole("button", { name: "Hide this" }));
@@ -699,7 +730,7 @@ describe("hiding the first day", () => {
 
   it("shows only Show your first day again when the server says it's hidden", async () => {
     renderMe("member", {
-      firstDay: () => json(200, { dismissed: true, privacyTier: "details", guidePlace: null }),
+      firstDay: () => json(200, { dismissed: true, privacyTier: "details", place: null }),
     });
 
     expect(
@@ -731,7 +762,7 @@ describe("hiding the first day", () => {
 
     expect(hide).toHaveAttribute("aria-busy", "true");
     await userEvent.click(hide);
-    late.resolve(json(200, { dismissed: true, privacyTier: "details", guidePlace: null }));
+    late.resolve(json(200, { dismissed: true, privacyTier: "details", place: null }));
 
     expect(
       await screen.findByRole("button", { name: "Show your first day again" }),
@@ -744,7 +775,7 @@ describe("hiding the first day", () => {
     ["Show your first day again", true],
   ])("on a 403 from %s, asks /api/me again", async (button, dismissed) => {
     const props = renderMe("member", {
-      firstDay: () => json(200, { dismissed, privacyTier: "details", guidePlace: null }),
+      firstDay: () => json(200, { dismissed, privacyTier: "details", place: null }),
       setFirstDay: () => json(403, NO_TEAM),
     });
     await userEvent.click(await screen.findByRole("button", { name: button }));
@@ -760,7 +791,7 @@ describe("hiding the first day", () => {
     let team = "org_a";
     renderMe("member", {
       me: () => meIn(team, "member")(),
-      setFirstDay: () => json(200, { dismissed: true, privacyTier: "details", guidePlace: null }),
+      setFirstDay: () => json(200, { dismissed: true, privacyTier: "details", place: null }),
     });
     await firstDay();
     // Your sessions checks the Team too, once the page's read has answered: let it settle in org_a first, or on a slow
@@ -783,7 +814,7 @@ describe("a Team switch while the page reads", () => {
   it("never shows a first day answered for the Team just left: nothing is read until /api/me names the page's Team", async () => {
     renderMe("member", {
       me: meIn("org_left", "member"),
-      firstDay: () => json(200, { dismissed: false, privacyTier: "content", guidePlace: null }),
+      firstDay: () => json(200, { dismissed: false, privacyTier: "content", place: null }),
     });
 
     expect(await screen.findByRole("alert", {}, { timeout: 3000 })).toHaveTextContent(
@@ -803,7 +834,7 @@ function renderSwitchable(routes: Routes) {
   const at = { team: "org_a" };
   serve({
     me: () => meIn(at.team, "member")(),
-    firstDay: () => json(200, { dismissed: false, privacyTier: "details", guidePlace: null }),
+    firstDay: () => json(200, { dismissed: false, privacyTier: "details", place: null }),
     pseudonymLink: () => json(200, { link: null }),
     mySessions: () => json(200, NOT_LINKED),
     ...routes,
@@ -841,7 +872,7 @@ describe("a Team switch after a hide", () => {
     const late = deferred<Response>();
     const answers = [
       () => late.promise,
-      () => json(200, { dismissed: true, privacyTier: "details", guidePlace: null }),
+      () => json(200, { dismissed: true, privacyTier: "details", place: null }),
     ];
     const switchTo = renderSwitchable({ setFirstDay: () => answers.shift()!() });
     await firstDay();
@@ -1055,8 +1086,8 @@ describe("Your sessions", () => {
 
   it("not linked with the first day hidden, points to Show your first day again, until it's shown", async () => {
     renderMe("member", {
-      firstDay: () => json(200, { dismissed: true, privacyTier: "details", guidePlace: null }),
-      setFirstDay: () => json(200, { dismissed: false, privacyTier: "details", guidePlace: null }),
+      firstDay: () => json(200, { dismissed: true, privacyTier: "details", place: null }),
+      setFirstDay: () => json(200, { dismissed: false, privacyTier: "details", place: null }),
     });
     const section = within(await yourSessions());
 
@@ -1108,7 +1139,7 @@ describe("Your sessions", () => {
 
   it("is shown with the first day hidden, under Show your first day again", async () => {
     renderMe("member", {
-      firstDay: () => json(200, { dismissed: true, privacyTier: "details", guidePlace: null }),
+      firstDay: () => json(200, { dismissed: true, privacyTier: "details", place: null }),
       mySessions: () => json(200, linkedWith([mySession(SESSION)])),
     });
     const section = await yourSessions();

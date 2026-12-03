@@ -1,9 +1,10 @@
 // An Admin's first day on Me, by module (#945): each of Guard, Patch and Vouch's steps, and which are done, read from
-// the Team's data the way a Level is. Every step is a link; none is required or waits on another. Me's guide walks
-// them (first-day-guide.ts). While it shows, the header adds Products and Findings as the Admin starts them.
-import type { GuideModule } from "@warden/contracts";
+// the Team's data the way a Level is. Every step is a link; none is required or waits on another. Me's conversation walks
+// them (first-day-conversation.ts). While it shows, the header adds Products and Findings as the Admin starts them.
+import type { Module } from "@warden/contracts";
 import type { GetToken } from "./api.ts";
 import { fetchInstallations, fetchRepos, REPOS_ANCHOR } from "./github-setup.ts";
+import { fetchFirstDayStart } from "./me.ts";
 import { fetchInvitations, fetchMembers } from "./members.ts";
 import { AUDIT_ANCHOR, fetchOverview } from "./overview.ts";
 import { fetchProducts } from "./products.ts";
@@ -45,9 +46,9 @@ export const NOTHING_STARTED: TeamStart = {
   invited: false,
 };
 
-/** A module's step, or the invite: its id in the guide's script, its words and link, and whether the Team has done it. */
+/** A module's step, or the invite: its id in the first day's script, its words and link, and whether the Team has done it. */
 export type Step = { id: string; words: string; href: string; done: boolean; optional: boolean };
-export type ModuleSteps = { module: GuideModule; name: string; steps: Step[] };
+export type ModuleSteps = { module: Module; name: string; steps: Step[] };
 
 const step = (id: string, words: string, href: string, done: boolean, optional = false): Step => ({
   id,
@@ -65,6 +66,14 @@ export function firstDaySteps(start: TeamStart): { cards: ModuleSteps[]; invite:
     "/setup#setup-github",
     start.githubConnected,
   );
+  const chooseRepos = step(
+    "choose-repos",
+    "Choose Repos",
+    `/setup#${REPOS_ANCHOR}`,
+    start.reposChosen,
+  );
+  // A Product is linked to its Repos: until one is chosen, Patch first shows the GitHub step the Team needs next.
+  const patchGitHub = start.reposChosen ? [] : start.githubConnected ? [chooseRepos] : [connect];
   return {
     cards: [
       {
@@ -72,7 +81,7 @@ export function firstDaySteps(start: TeamStart): { cards: ModuleSteps[]; invite:
         name: "Guard",
         steps: [
           connect,
-          step("choose-repos", "Choose Repos", `/setup#${REPOS_ANCHOR}`, start.reposChosen),
+          chooseRepos,
           step(
             "first-scan",
             "See the first Scan's Findings",
@@ -92,8 +101,7 @@ export function firstDaySteps(start: TeamStart): { cards: ModuleSteps[]; invite:
         module: "patch",
         name: "Patch",
         steps: [
-          // A Product is linked to its Repos: with none yet, GitHub comes first.
-          ...(start.reposChosen ? [] : [connect]),
+          ...patchGitHub,
           step("add-product", "Add a Product", "/products", start.productAdded),
           step(
             "product-findings",
@@ -127,7 +135,7 @@ export function firstDaySteps(start: TeamStart): { cards: ModuleSteps[]; invite:
 }
 
 /**
- * The Team's start, for Me's guide, from the pages' own reads, all at once. A fact that couldn't be read counts
+ * The Team's start, for Me's conversation, from the pages' own reads, all at once. A fact that couldn't be read counts
  * as not done: the step still shows, as a link. Any read that answers the session ended answers that.
  */
 export async function readTeamStart(getToken: GetToken): Promise<TeamStart | SessionEnded> {
@@ -160,19 +168,14 @@ export async function readTeamStart(getToken: GetToken): Promise<TeamStart | Ses
 }
 
 /**
- * The header's start, from the two reads it needs and no more: every page load reads it while an Admin's first day
- * shows, so it never asks Clerk. A refused read counts as not started.
+ * The header's start, from the one small read that answers it: every page load reads it while an Admin's first day
+ * shows, so it never asks Clerk or reads the whole Overview. A refused read counts as not started.
  */
 export async function readHeaderStart(getToken: GetToken): Promise<HeaderStart | SessionEnded> {
-  const [overview, products] = await Promise.all([
-    fetchOverview(getToken),
-    fetchProducts(getToken),
-  ]);
-  if (sessionEnded(overview, products)) return SESSION_ENDED;
-  return {
-    productAdded: products.kind === "products" && products.products.length > 0,
-    scanRun: overview.kind === "overview" && overview.body.last_scan_at !== null,
-  };
+  const start = await fetchFirstDayStart(getToken);
+  if (sessionEnded(start)) return SESSION_ENDED;
+  if (start.kind !== "first-day-start") return { productAdded: false, scanRun: false };
+  return { productAdded: start.productAdded, scanRun: start.scanRun };
 }
 
 /**

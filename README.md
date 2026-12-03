@@ -701,7 +701,8 @@ walks them through the matching module's steps (Guard, Patch or Vouch), with tha
 each step marked Done once the Team has done it; then it offers Invite your Team. "Take me there" opens a step's page,
 and Me carries on where they left off, after a reload too; "Start over" goes back to the first question. Nothing is
 typed and no model is called. While the first day shows, the header shows only Overview, People, Setup and Me, plus
-Products once a Product exists and Findings once a Scan has run, and Me has no Ask Warden panel. "Hide this" shows
+Products once a Product exists and Findings once a Scan has run, and Me's Ask Warden panel opens only for a Finding
+pressed in Your sessions. "Hide this" shows
 every page; "Show your first day again" brings the first day back where it was.
 
 **Who passes, in order:**
