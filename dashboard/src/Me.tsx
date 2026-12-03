@@ -18,6 +18,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -293,9 +294,11 @@ export function MePage({ getToken, me, onSessionEnded, refreshMe, panel }: PageP
   const modules =
     admin && start !== null ? yourModules(start, shown.firstDay.place, conversation !== null) : [];
 
-  // The conversation is a chat of its own, so the shell's Ask Warden panel waits while it shows (#945).
+  // The conversation is a chat of its own, so the shell's Ask Warden panel waits while it shows (#945). A layout
+  // effect, so the panel goes in the commit that shows the conversation: the start is read after an await, and a plain
+  // effect would run a task later, showing both between (#1010).
   const conversationShown = conversation !== null;
-  useEffect(() => {
+  useLayoutEffect(() => {
     panel.setOwnChat?.(conversationShown);
     return () => panel.setOwnChat?.(false);
   }, [panel, conversationShown]);

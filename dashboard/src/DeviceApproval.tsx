@@ -4,7 +4,15 @@
 // confirms the Team the page was opened in, with the token that answer was asked with, as Me's writes are. It keeps
 // nothing: a reload, or a Team switch, shows the empty form again.
 import { useOrganization } from "@clerk/react";
-import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 import { NOT_ANSWERING, tryAgainIn, type GetToken } from "./api.ts";
 import type { PageProps } from "./App.tsx";
 import { sayRefused } from "./change-refused.ts";
@@ -61,7 +69,9 @@ function Approval(props: {
     };
   }, []);
   const approvedRef = useRef<HTMLParagraphElement>(null);
-  useEffect(() => {
+  // A layout effect, so focus moves in the commit that shows the line: the answer lands after an await, and a plain
+  // effect would run a task later, leaving focus on the page body between (#772, #1010).
+  useLayoutEffect(() => {
     if (approved) approvedRef.current?.focus();
   }, [approved]);
 
