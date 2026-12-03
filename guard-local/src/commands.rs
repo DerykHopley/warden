@@ -580,6 +580,7 @@ mod tests {
     use crate::lock::ANOTHER_RUN;
     use crate::safeagents::{Health, Layout, NO_UV_LINE, UV_HINT};
     use crate::service::fake::FakeManager;
+    use crate::test_support::TEST_WAIT;
     use crate::test_support::warden_stub::{Step, Stub, answer};
     use crate::token_store::fake::FakeKeyring;
     use crate::token_store::{KEYRING_SERVICE, TokenStore};
@@ -1200,21 +1201,19 @@ mod tests {
         status_asking(sandbox, manager, &Arc::new(FakeKeyring::new()))
     }
 
-    /// `status` with `keyring`, asking Warden over real HTTP. It waits for the client's own 30 seconds and up to 60 in
-    /// all, not `STATUS_WAIT`: the tests that call it check what Warden was asked and what `status` said of it, not the
-    /// wait, which no CPU load should run out (#995). The wait has tests of its own, which call `status_with`.
+    /// `status` with `keyring`, asking Warden over real HTTP, with `TEST_WAIT` rather than `STATUS_WAIT`. The wait has
+    /// tests of its own, which call `status_with`.
     fn status_asking(
         sandbox: &Sandbox,
         manager: &FakeManager,
         keyring: &Arc<FakeKeyring>,
     ) -> (bool, String) {
-        let api = DeviceClient::new();
         status_with(
             sandbox,
             manager,
             keyring.clone(),
-            api,
-            Duration::from_secs(60),
+            DeviceClient::new(),
+            TEST_WAIT,
         )
     }
 

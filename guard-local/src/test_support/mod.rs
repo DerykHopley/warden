@@ -10,6 +10,12 @@ use std::net::{Ipv4Addr, SocketAddr};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::path::Path;
 use std::process::Command;
+use std::time::Duration;
+
+/// The wait a hook run or `status` gets in the tests that check what reached Warden, not the wait itself: no CPU load
+/// reaches it, so the run always ends before the test asserts, and leaves no thread behind to take a later run's step
+/// (#995). The client keeps `DeviceClient::new()`'s 30 seconds. The waits have tests of their own.
+pub const TEST_WAIT: Duration = Duration::from_secs(60);
 
 /// Writes `text` to `file`, making its folder first, and makes it executable, so a test can run it at once.
 ///

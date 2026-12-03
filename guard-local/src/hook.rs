@@ -306,8 +306,8 @@ mod tests {
     use crate::device_file::LinkedDevice;
     use crate::origin::{Origin, parse_origin};
     use crate::test_support::laptop::{ORG_A, ORG_B, TempLaptop};
-    use crate::test_support::refusing_address;
     use crate::test_support::warden_stub::{Step, Stub, answer, retry_after};
+    use crate::test_support::{TEST_WAIT, refusing_address};
     use crate::token_store::fake::FakeKeyring;
 
     const TOKEN: &str = "wdt_secret_device_token";
@@ -316,11 +316,6 @@ mod tests {
     /// The wall clock at the first run, in seconds since the epoch.
     const T0: u64 = 1_800_000_000;
     const FRESH: u64 = ALLOWED_ORGS_FRESH_FOR.as_secs();
-
-    /// The run's wait in the tests that check what reached Warden, not the wait itself: no CPU load reaches it, so the
-    /// run always ends before the test asserts, and leaves no thread behind to take a later run's step (#995). The
-    /// client keeps `DeviceClient::new()`'s 30 seconds.
-    const TEST_WAIT: Duration = Duration::from_secs(60);
 
     const PROFILE: &str = "GET /api/v1/device/profile";
     const EVENTS: &str = "POST /api/v1/device/events";
