@@ -19,16 +19,10 @@ export async function assessmentOf(id: string): Promise<PatchAssessment> {
   );
 }
 
-/**
- * An Open CVE Finding on Cedar's LangChain service (saved first if it isn't there), read through the API: the first
- * whose assessment `wanted` takes, when given.
- */
-export async function cedarCveFinding(
-  wanted?: (assessment: PatchAssessment) => boolean,
-): Promise<Finding> {
-  const productId = await ensureProduct(CEDAR, LANGCHAIN_SERVICE);
+/** The Open CVE Findings on Product `productId` of Cedar's, as the route answers Hedy. */
+async function openCves(productId: string): Promise<Finding[]> {
   const { findings } = FindingsBody.parse(await asHedy("/api/findings"));
-  const open = findings.filter(
+  return findings.filter(
     (f) =>
       f.module === "patch" &&
       f.status === "open" &&
@@ -36,6 +30,26 @@ export async function cedarCveFinding(
       f.asset.ref === productId &&
       /^CVE-\d{4}-\d+/.test(f.title),
   );
+}
+
+/**
+ * An Open CVE Finding on Cedar's LangChain service (saved first if it isn't there), read through the API: the first
+ * whose assessment `wanted` takes, when given.
+ *
+ * Another worker's save of the Product can be listed before the Patch Scan it runs has opened the Findings (#819), so
+ * this waits until they're there. That Scan opens them all in one transaction: once any is open, every one is.
+ */
+export async function cedarCveFinding(
+  wanted?: (assessment: PatchAssessment) => boolean,
+): Promise<Finding> {
+  const productId = await ensureProduct(CEDAR, LANGCHAIN_SERVICE);
+  let open: Finding[] = [];
+  await expect
+    .poll(async () => (open = await openCves(productId)).length, {
+      message: "Cedar's LangChain service's Patch Scan opens its CVE Findings",
+      timeout: 15_000,
+    })
+    .toBeGreaterThan(0);
   for (const finding of open) {
     if (wanted === undefined || wanted(await assessmentOf(finding.id))) return finding;
   }
