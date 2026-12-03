@@ -18,6 +18,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type FormEvent,
@@ -297,9 +298,10 @@ export function MePage({ getToken, me, onSessionEnded, refreshMe, panel }: PageP
   const modules =
     admin && start !== null ? yourModules(start, shown.firstDay.place, conversation !== null) : [];
 
-  // The conversation is a chat of its own, so the shell's Ask Warden panel waits while it shows (#945).
+  // The conversation is a chat of its own, so the shell's Ask Warden panel waits while it shows (#945). A layout
+  // effect, so the shell hides Ask Warden in the same commit that shows the conversation, never a frame with both.
   const conversationShown = conversation !== null;
-  useEffect(() => {
+  useLayoutEffect(() => {
     panel.setOwnChat?.(conversationShown);
     return () => panel.setOwnChat?.(false);
   }, [panel, conversationShown]);
