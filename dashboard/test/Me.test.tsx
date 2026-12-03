@@ -324,6 +324,9 @@ describe("an Admin's first day (#945)", () => {
   it("confirms the Team as the conversation shows, so an answer's place is sent with no Team check after it", async () => {
     renderMe("admin");
     await firstDay();
+    // Every Team check at open, waited for before the calls are counted: the page's read, the Team start's, the
+    // sessions', and the saver's, which goes out after an async getToken once the conversation shows.
+    await vi.waitFor(() => expect(callsTo("/api/me")).toHaveLength(4));
     const asked = fetchMock.mock.calls.length;
 
     await userEvent.click(screen.getByRole("button", { name: "Yes" }));

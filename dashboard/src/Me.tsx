@@ -201,10 +201,12 @@ export function MePage({ getToken, me, onSessionEnded, refreshMe, panel }: PageP
   }
   // The conversation's places, saved one after another for the Team the page shows, only the newest waiting sent. The
   // saver is made as the conversation shows, so it confirms the Team then, and a save sends its request at once (#990).
+  // A ref keyed on getToken and the Team, not useMemo: useMemo would make it, and send the Team check, during render
+  // for every Me visitor, the conversation shown or not.
   const placeSaver = useRef<{ getToken: GetToken; team: string | null; saver: PlaceSaver } | null>(
     null,
   );
-  const placeSaverNow = useCallback((): PlaceSaver => {
+  const ensurePlaceSaver = useCallback((): PlaceSaver => {
     const kept = placeSaver.current;
     if (kept !== null && kept.getToken === getToken && kept.team === me.team) return kept.saver;
     const saver = createPlaceSaver(getToken, me.team);
@@ -258,7 +260,7 @@ export function MePage({ getToken, me, onSessionEnded, refreshMe, panel }: PageP
         ? { ...old, firstDay: { ...old.firstDay, place: place } }
         : old,
     );
-    void placeSaverNow()
+    void ensurePlaceSaver()
       .save(place)
       .then((result) => {
         // A newer place went in its stead, and says how that went.
@@ -275,7 +277,7 @@ export function MePage({ getToken, me, onSessionEnded, refreshMe, panel }: PageP
   // return to Me find the conversation where the Admin left it.
   const leave = () =>
     Promise.race([
-      placeSaverNow().flush(),
+      ensurePlaceSaver().flush(),
       new Promise<void>((resolve) => setTimeout(resolve, LEAVE_WAIT_MS)),
     ]);
 
@@ -302,8 +304,8 @@ export function MePage({ getToken, me, onSessionEnded, refreshMe, panel }: PageP
     return () => panel.setOwnChat?.(false);
   }, [panel, conversationShown]);
   useEffect(() => {
-    if (conversationShown) placeSaverNow();
-  }, [conversationShown, placeSaverNow]);
+    if (conversationShown) ensurePlaceSaver();
+  }, [conversationShown, ensurePlaceSaver]);
 
   return (
     <>
