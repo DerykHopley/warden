@@ -34,35 +34,57 @@ if ! command -v podman >/dev/null 2>&1; then
   exit 2
 fi
 
+# die <message>: stops cargo.sh with exit 2, before podman. The helpers below run in a $(...) substitution, where bash
+# doesn't carry set -e, so each checks its own commands and dies; their callers add `|| exit 2` (#962).
+die() {
+  echo "cargo.sh: $*" >&2
+  exit 2
+}
+
 # This checkout's target dir: the same on every run from this crate folder, by whichever path (pwd -P), and another for
 # any other checkout.
 checkout_target_dir() {
-  local hash
+  local real hash tool
+  real=$(cd "$crate" && pwd -P) || die "couldn't work out this checkout's build folder: cd into $crate failed."
   if command -v sha256sum >/dev/null 2>&1; then
-    hash=$( (cd "$crate" && pwd -P) | sha256sum)
+    tool=sha256sum
+    hash=$(printf '%s\n' "$real" | sha256sum) || hash=
+  elif command -v shasum >/dev/null 2>&1; then
+    tool=shasum # macOS
+    hash=$(printf '%s\n' "$real" | shasum -a 256) || hash=
   else
-    hash=$( (cd "$crate" && pwd -P) | shasum -a 256) # macOS
+    die "neither sha256sum nor shasum is on PATH; a build needs one of them to name this checkout's build folder" \
+      "(sha256sum comes with coreutils on Linux; macOS ships shasum)."
   fi
-  printf '%s/%s\n' "$target_dir" "${hash:0:16}"
+  hash=${hash:0:16}
+  [[ $hash =~ ^[0-9a-f]{16}$ ]] || die "couldn't work out this checkout's build folder: $tool failed or printed no hash."
+  printf '%s/%s\n' "$target_dir" "$hash"
 }
 
 # The folder holding podman's storage, as podman's defaults place it (or its nearest folder that exists yet), found
 # without calling podman.
 storage() {
-  local dir
-  if [[ $(id -u) -eq 0 ]]; then
+  local uid dir parent
+  uid=$(id -u) || uid= # an empty uid would compare equal to 0 and pass for root
+  [[ $uid =~ ^[0-9]+$ ]] || die "\`id -u\` failed, so it can't tell where podman keeps its storage to check its free space."
+  if ((uid == 0)); then
     dir=/var/lib/containers/storage
   else
     dir=${XDG_DATA_HOME:-$HOME/.local/share}/containers/storage
   fi
-  while [[ ! -d $dir ]]; do dir=$(dirname "$dir"); done
+  while [[ ! -d $dir ]]; do
+    parent=$(dirname "$dir") || parent=
+    [[ -n $parent && $parent != "$dir" ]] ||
+      die "\`dirname $dir\` failed while looking for the folder holding podman's storage, to check its free space."
+    dir=$parent
+  done
   printf '%s\n' "$dir"
 }
 
 # Refuses, with exit 2, when the filesystem holding podman's storage has under $needed_gib G free.
 check_free_space() {
   local dir free_kb
-  dir=$(storage)
+  dir=$(storage) || exit 2
   free_kb=$(df -Pk "$dir" | awk 'NR == 2 { print $4 }')
   if ((free_kb < needed_gib * 1048576)); then
     {
@@ -107,7 +129,7 @@ case ${1:-} in
   clean) cargo_target_dir=$target_dir ;; # every checkout's; it frees space, so it runs at any free space
   *)
     check_free_space
-    cargo_target_dir=$(checkout_target_dir)
+    cargo_target_dir=$(checkout_target_dir) || exit 2
     ;;
 esac
 
