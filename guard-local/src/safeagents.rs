@@ -1493,10 +1493,7 @@ mod tests {
     }
 
     /// `run_once` on its own thread, as `supervise` runs it. A test that fails drops the sender, which stops it.
-    fn run_once_on_a_thread(
-        paths: &Paths,
-        address: SocketAddr,
-    ) -> (Sender<()>, JoinHandle<Result<ExitStatus, Halt>>) {
+    fn run_once_on_a_thread(paths: &Paths, address: SocketAddr) -> (Sender<()>, Run) {
         let (sender, stop) = Stop::channel();
         let layout = Layout::new(paths);
         let mut applier = model_path::Applier::new(paths);

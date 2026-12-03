@@ -53,7 +53,6 @@ pub fn panic_message(payload: &(dyn Any + Send)) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::process::Command;
     use std::sync::atomic::{AtomicBool, Ordering};
 
     /// Tells the threads spawning children to stop, also when the test panics first, so the scope can end.
