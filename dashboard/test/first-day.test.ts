@@ -1,12 +1,23 @@
 // An Admin's first day by module (#945): each step's link, and whether it's done, read from the Team's data the way a
 // Level is. No step waits on another. How Me shows them is Me.test.tsx's; the header's pages, AppShell.test.tsx's.
-import { describe, expect, it } from "vitest";
+import type { OverviewBody } from "@warden/contracts";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   firstDaySteps,
   NOTHING_STARTED as NOTHING,
+  readHeaderStart,
+  readTeamStart,
   type Step,
   type TeamStart,
 } from "../src/first-day.ts";
+import { NO_CATALOGUE, isaOn, overviewBody } from "./audit-fixture.ts";
+import { callsTo, fetchMock, json, serve, type Routes } from "./fake-api.ts";
+
+beforeEach(() => {
+  fetchMock.mockReset();
+  vi.stubGlobal("fetch", fetchMock);
+});
+afterEach(() => vi.unstubAllGlobals());
 
 /** Each step as "<card>: <words>", with " (done)" once done; the invite step's card is "Team". */
 const steps = (start: TeamStart) => {
@@ -67,18 +78,29 @@ describe("firstDaySteps", () => {
       { githubConnected: true, reposChosen: true },
       ["Guard: Connect GitHub", "Guard: Choose Repos"],
     ],
-    ["a Scan run", { scanRun: true }, ["Guard: See the first Scan's Findings"]],
+    ["a Scan run", { guardScanRun: true }, ["Guard: See the first Scan's Findings"]],
     ["the agent hook sending", { hookSending: true }, ["Guard: Turn on the agent hook"]],
     // Out of order: a Product before GitHub is connected.
     ["a Product added", { productAdded: true }, ["Patch: Add a Product"]],
     [
       "a Product added and a Scan run",
-      { productAdded: true, scanRun: true },
+      { productAdded: true, guardScanRun: true, patchScanRun: true },
       [
         "Guard: See the first Scan's Findings",
         "Patch: Add a Product",
         "Patch: See its vulnerability Findings",
       ],
+    ],
+    // Saving a Product runs a Patch Scan: it's Patch's, never Guard's first Scan.
+    [
+      "a Product added and only its Patch Scan run",
+      { productAdded: true, patchScanRun: true },
+      ["Patch: Add a Product", "Patch: See its vulnerability Findings"],
+    ],
+    [
+      "a Product added and only a Guard Scan run",
+      { productAdded: true, guardScanRun: true },
+      ["Guard: See the first Scan's Findings", "Patch: Add a Product"],
     ],
     [
       "a Catalogue on",
@@ -98,4 +120,175 @@ describe("firstDaySteps", () => {
       expect(shown.length).toBe(facts.reposChosen ? 9 : 10);
     },
   );
+});
+
+const getToken = async () => "session-token" as string | null;
+const AT = "2026-12-01T09:00:00.000Z";
+const NO_SCAN = { guard: null, patch: null, vouch: null };
+const overview =
+  (fields: Partial<OverviewBody> = {}) =>
+  () =>
+    json(
+      200,
+      overviewBody("org_a", {
+        audit: NO_CATALOGUE,
+        last_scan_at: null,
+        last_scan_at_by_module: NO_SCAN,
+        ...fields,
+      }),
+    );
+const admin = { userId: "user_1", role: "admin", joinedAt: AT };
+const product = { id: "prod_search", name: "Search", repo_urls: [], dependencies: [] };
+
+/** A Team that has started nothing, as each read answers it. */
+const nothingStarted: Routes = {
+  installations: () => json(200, { installations: [] }),
+  repos: () => json(200, { repos: [] }),
+  overview: overview(),
+  products: () => json(200, { team: "org_a", products: [] }),
+  members: () => json(200, { members: [admin], notOpened: [] }),
+  invitations: () => json(200, { invitations: [] }),
+};
+
+describe("readTeamStart", () => {
+  it.each<[string, Routes, Partial<TeamStart>]>([
+    ["nothing started", {}, {}],
+    [
+      "a GitHub installation linked",
+      {
+        installations: () => json(200, { installations: [{ installation_id: 42, linked_at: AT }] }),
+      },
+      { githubConnected: true },
+    ],
+    [
+      "a Repo listed",
+      {
+        repos: () =>
+          json(200, {
+            repos: [
+              {
+                asset: { kind: "repo", ref: "https://github.com/acme/app" },
+                installation_id: 42,
+                listed_at: AT,
+                last_scan: null,
+              },
+            ],
+          }),
+      },
+      { reposChosen: true },
+    ],
+    [
+      "a Guard Scan run",
+      {
+        overview: overview({ last_scan_at: AT, last_scan_at_by_module: { ...NO_SCAN, guard: AT } }),
+      },
+      { guardScanRun: true },
+    ],
+    [
+      "only a Patch Scan run, as saving a Product runs",
+      {
+        overview: overview({ last_scan_at: AT, last_scan_at_by_module: { ...NO_SCAN, patch: AT } }),
+      },
+      { patchScanRun: true },
+    ],
+    [
+      "the agent hook sending",
+      {
+        overview: overview({
+          agent_sessions: { hook_active: true, judged: 0, needs_human_review: 0 },
+        }),
+      },
+      { hookSending: true },
+    ],
+    [
+      "a Product added",
+      { products: () => json(200, { team: "org_a", products: [product] }) },
+      { productAdded: true },
+    ],
+    ["a Catalogue on", { overview: overview({ audit: isaOn() }) }, { catalogueOn: true }],
+    [
+      "a second person in the Team",
+      {
+        members: () =>
+          json(200, {
+            members: [admin, { userId: "user_2", role: "member", joinedAt: AT }],
+            notOpened: [],
+          }),
+      },
+      { invited: true },
+    ],
+    [
+      "someone in the Organization who hasn't opened Warden yet",
+      { members: () => json(200, { members: [admin], notOpened: [{ userId: "user_2" }] }) },
+      { invited: true },
+    ],
+    [
+      "a pending Invitation",
+      {
+        invitations: () =>
+          json(200, {
+            invitations: [
+              { id: "inv_1", emailAddress: "sam@example.com", role: "member", invitedAt: AT },
+            ],
+          }),
+      },
+      { invited: true },
+    ],
+  ])("with %s, reads just that as started", async (_, routes, started) => {
+    serve({ ...nothingStarted, ...routes });
+
+    expect(await readTeamStart(getToken)).toEqual({ ...NOTHING, ...started });
+  });
+
+  it("counts a read that's refused as not done, so its step still shows as a link", async () => {
+    const refused = () => json(500, { error: "down" });
+    serve({
+      installations: refused,
+      repos: refused,
+      overview: refused,
+      products: refused,
+      members: refused,
+      invitations: refused,
+    });
+
+    expect(await readTeamStart(getToken)).toEqual(NOTHING);
+  });
+
+  it("answers session-ended when any read's session ended, so the shell signs out", async () => {
+    serve({ ...nothingStarted, members: () => json(401, { error: "signed out" }) });
+
+    expect(await readTeamStart(getToken)).toEqual({ kind: "session-ended" });
+  });
+});
+
+describe("readHeaderStart", () => {
+  it("reads only the Products and the Overview: whether a Product exists and any module's Scan ran", async () => {
+    serve({
+      ...nothingStarted,
+      products: () => json(200, { team: "org_a", products: [product] }),
+      overview: overview({ last_scan_at: AT, last_scan_at_by_module: { ...NO_SCAN, patch: AT } }),
+    });
+
+    expect(await readHeaderStart(getToken)).toEqual({ productAdded: true, scanRun: true });
+    for (const path of [
+      "/api/github/installations",
+      "/api/repos",
+      "/api/team/members",
+      "/api/team/invitations",
+    ]) {
+      expect(callsTo(path)).toHaveLength(0);
+    }
+  });
+
+  it("counts a refused read as not started", async () => {
+    serve({ products: () => json(500, {}), overview: () => json(500, {}) });
+
+    expect(await readHeaderStart(getToken)).toEqual({ productAdded: false, scanRun: false });
+  });
+
+  it("answers session-ended when its session ended", async () => {
+    serve({ ...nothingStarted, overview: () => json(401, { error: "signed out" }) });
+
+    expect(await readHeaderStart(getToken)).toEqual({ kind: "session-ended" });
+  });
 });

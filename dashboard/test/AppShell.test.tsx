@@ -37,6 +37,16 @@ const me = (team: string | null, role: string | null, firstVisit = false, firstD
     firstDayShown,
   });
 
+/** The reads of an Admin's Team start on Me (#945), for a Team that has started nothing. */
+const startReads = {
+  installations: () => json(200, { installations: [] }),
+  repos: () => json(200, { repos: [] }),
+  overview: () => overview("org_a"),
+  products: () => json(200, { team: "org_a", products: [] }),
+  members: () => json(200, { members: [], notOpened: [] }),
+  invitations: () => json(200, { invitations: [] }),
+};
+
 /** The Me page's reads (People spec #561): the first day, not hidden, and no link yet. */
 const meReads = {
   firstDay: () => json(200, { dismissed: false, privacyTier: "details" }),
@@ -49,6 +59,7 @@ const overview = (team = "org_a", lastScanAt: string | null = null) =>
     level: "quick",
     audit: { answer: "no_catalogue", gaps: 0, waiting: 0, catalogues: [], controls: [] },
     last_scan_at: lastScanAt,
+    last_scan_at_by_module: { guard: lastScanAt, patch: null, vouch: null },
     has_findings: false,
     period_days: 30,
     agent_sessions: { hook_active: false, judged: 0, needs_human_review: 0 },
@@ -328,7 +339,7 @@ describe("a person's first visit to a Team (People spec #561, story 6)", () => {
     "at /, takes a %s on their first visit to Me without a new history entry, its header link current",
     async (role) => {
       clerk.auth.orgId = "org_a";
-      serve({ me: () => me("org_a", role, true), ...meReads });
+      serve({ me: () => me("org_a", role, true), ...meReads, ...startReads });
       const entries = history.length;
       render(<App />);
 
@@ -340,7 +351,8 @@ describe("a person's first visit to a Team (People spec #561, story 6)", () => {
       expect(history.length).toBe(entries);
       expect(header().getByRole("link", { name: "Me" })).toHaveAttribute("aria-current", "page");
       expect(callsTo("/api/findings")).toHaveLength(0);
-      expect(callsTo("/api/overview")).toHaveLength(0);
+      // No Overview page opened first; an Admin's module cards read the Team's start from it (#945).
+      expect(callsTo("/api/overview")).toHaveLength(role === "admin" ? 1 : 0);
     },
   );
 
@@ -449,6 +461,7 @@ describe("the header while an Admin's first day shows (#945)", () => {
     serve({
       me: () => me("org_a", role, false, shown),
       ...meReads,
+      firstDay: () => json(200, { dismissed: !shown, privacyTier: "details" }),
       installations: () => json(200, { installations: [] }),
       repos: () => json(200, { repos: [] }),
       overview: () => overview(),
@@ -459,13 +472,55 @@ describe("the header while an Admin's first day shows (#945)", () => {
     });
     render(<App />);
 
-    expect(await screen.findByRole("heading", { level: 2, name: "Your first day" })).toBeVisible();
+    expect(
+      await (shown
+        ? screen.findByRole("heading", { level: 2, name: "Your first day" })
+        : screen.findByRole("button", { name: "Show your first day again" })),
+    ).toBeVisible();
     // The invite step shows Done once the Team's start is read: two members.
     if (role === "admin" && shown) {
       expect(await screen.findAllByText("Done")).not.toHaveLength(0);
     }
     expect(headerLinks().map(([label]) => label)).toEqual(pages);
     if (role !== "admin" || !shown) expect(callsTo("/api/repos")).toHaveLength(0);
+  });
+
+  it("shows only the pages that always show while /api/me first answers, then adds the rest", async () => {
+    window.history.replaceState(null, "", "/people");
+    clerk.auth.orgId = "org_a";
+    const answer = deferred<Response>();
+    serve({ me: () => answer.promise, members: twoMembers });
+    render(<App />);
+
+    await vi.waitFor(() => expect(callsTo("/api/me")).not.toHaveLength(0));
+    expect(headerLinks().map(([label]) => label)).toEqual(ALWAYS);
+    answer.resolve(me("org_a", "lead"));
+    await header().findByText("Lead");
+    expect(headerLinks().map(([label]) => label)).toEqual(EVERY);
+  });
+
+  it("reads only the Products and the Overview for the header, off Me: never the Team's members or GitHub", async () => {
+    window.history.replaceState(null, "", "/people");
+    clerk.auth.orgId = "org_a";
+    serve({
+      me: () => me("org_a", "admin", false, true),
+      overview: () => overview(),
+      products: () => json(200, { team: "org_a", products: [product] }),
+      members: twoMembers,
+    });
+    render(<App />);
+
+    expect(await header().findByRole("link", { name: "Products" })).toBeVisible();
+    expect(headerLinks().map(([label]) => label)).toEqual([
+      "Overview",
+      "Products",
+      "People",
+      "Setup",
+      "Me",
+    ]);
+    // People reads the members and Invitations itself; GitHub is read by no page here.
+    expect(callsTo("/api/github/installations")).toHaveLength(0);
+    expect(callsTo("/api/repos")).toHaveLength(0);
   });
 });
 

@@ -36,7 +36,13 @@ import type { PageProps } from "./App.tsx";
 import { dayAndTimeWords, dayWords } from "./date-words.ts";
 import { FINDING_GONE } from "./decisions.ts";
 import { usePanelFindingFocus } from "./finding-focus.ts";
-import { firstDaySteps, NOTHING_STARTED, type Step, type TeamStart } from "./first-day.ts";
+import {
+  firstDaySteps,
+  NOTHING_STARTED,
+  readTeamStart,
+  type Step,
+  type TeamStart,
+} from "./first-day.ts";
 import { shortId } from "./findings.ts";
 import { HowToDisclosure } from "./HowToDisclosure.tsx";
 import {
@@ -123,7 +129,39 @@ function sayRefused(
 /** What takes focus once the next render lands: Show your first day again, or the section's heading. */
 type FocusTarget = "show" | "heading";
 
-export function MePage({ getToken, me, onSessionEnded, refreshMe, panel, teamStart }: PageProps) {
+/** The read of the Team's start for the module cards, or `off` while no first day shows. */
+type StartRead = { kind: "start"; start: TeamStart } | { kind: "off" } | Refused;
+
+/**
+ * What an Admin's Team has started, for the module cards (#945), read only while `reading`. While a new read is under
+ * way (Show your first day again), the last start read for the same Team stays, so the cards don't drop their Done.
+ */
+function useTeamStart(
+  getToken: GetToken,
+  team: string | null,
+  reading: boolean,
+  onSessionEnded: () => void,
+): TeamStart {
+  const ask = useCallback(
+    (): Promise<StartRead> =>
+      reading
+        ? askInTeam(getToken, team, async (inTeam) => {
+            const start = await readTeamStart(inTeam);
+            return "kind" in start ? start : { kind: "start" as const, start };
+          })
+        : Promise.resolve({ kind: "off" }),
+    [reading, getToken, team],
+  );
+  const { result } = useWardenCall(ask, onSessionEnded);
+  const answered = result !== "loading" && result.kind === "start" ? result.start : null;
+  const [last, setLast] = useState<{ team: string | null; start: TeamStart } | null>(null);
+  if (answered !== null && (last?.team !== team || last.start !== answered)) {
+    setLast({ team, start: answered });
+  }
+  return answered ?? (last?.team === team ? last.start : NOTHING_STARTED);
+}
+
+export function MePage({ getToken, me, onSessionEnded, refreshMe, panel }: PageProps) {
   const read = useCallback(() => askInTeam(getToken, me.team, readPage), [getToken, me.team]);
   const page = useWardenCall<MeRead>(read, onSessionEnded);
   const { setResult } = page;
@@ -191,6 +229,12 @@ export function MePage({ getToken, me, onSessionEnded, refreshMe, panel, teamSta
   );
 
   const shown = page.result !== "loading" && page.result.kind === "page" ? page.result : null;
+  const start = useTeamStart(
+    getToken,
+    me.team,
+    me.role === "admin" && shown !== null && !shown.firstDay.dismissed,
+    onSessionEnded,
+  );
 
   return (
     <>
@@ -203,7 +247,7 @@ export function MePage({ getToken, me, onSessionEnded, refreshMe, panel, teamSta
           firstDay={shown.firstDay}
           link={shown.link}
           role={me.role}
-          start={teamStart ?? NOTHING_STARTED}
+          start={start}
           headingRef={headingRef}
           busy={busy}
           line={line}

@@ -476,6 +476,7 @@ const body = (fields: Partial<OverviewBody>): OverviewBody => ({
   level: "quick",
   audit: NO_CATALOGUE,
   last_scan_at: SCANNED,
+  last_scan_at_by_module: { guard: SCANNED, patch: null, vouch: null },
   has_findings: true,
   period_days: 30,
   agent_sessions: { hook_active: false, judged: 0, needs_human_review: 0 },

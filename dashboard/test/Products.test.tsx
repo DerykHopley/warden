@@ -77,6 +77,7 @@ function renderProducts(role: Role, routes: Routes = {}) {
     me: { userId: "user_1", team: "org_a", role, level: "quick" as const, firstVisit: false },
     onSessionEnded: vi.fn(),
     refreshMe: vi.fn(),
+    refreshStart: vi.fn(),
     panel: { setContext: vi.fn(), open: vi.fn(), uncover: vi.fn() },
   };
   const page = render(<ProductsPage {...props} />);
@@ -1050,6 +1051,22 @@ describe("ProductsPage's Product form", () => {
       ]),
     );
     expect(listReads()).toHaveLength(2);
+  });
+
+  it("after a save, asks the header's first-day start again, as a Product (and its Patch Scan) may add pages (#945)", async () => {
+    const props = await openAdd({ saveProduct: () => json(201, DOCS_BOT) });
+    await userEvent.type(form().getByRole("textbox", { name: "Name" }), "Docs bot");
+    await userEvent.click(form().getByRole("button", { name: "Save" }));
+
+    await vi.waitFor(() => expect(props.refreshStart).toHaveBeenCalledTimes(1));
+  });
+
+  it("after a refused save, asks the header's start nothing", async () => {
+    const props = await openEdit({ saveProduct: refusesWith(409) });
+    await userEvent.click(form().getByRole("button", { name: "Save" }));
+
+    await screen.findByRole("alert");
+    expect(props.refreshStart).not.toHaveBeenCalled();
   });
 
   it("after Edit's save, puts focus on the Product's new name", async () => {

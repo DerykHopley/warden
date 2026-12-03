@@ -44,6 +44,12 @@ export const OverviewBody = z.object({
   agent_sessions: AgentSessionActivity,
   /** The latest Scan's `started_at` (Spot runs don't count); null before the first Scan. */
   last_scan_at: DateTime.nullable(),
+  /** Each module's own latest Scan's `started_at`, the same way: an Admin's first day reads Guard's and Patch's (#945). */
+  last_scan_at_by_module: z.object({
+    guard: DateTime.nullable(),
+    patch: DateTime.nullable(),
+    vouch: DateTime.nullable(),
+  }),
   /** Whether the Team has any Finding at all, whatever its Status. */
   has_findings: z.boolean(),
   period_days: z.number().int().positive(),

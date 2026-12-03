@@ -695,6 +695,11 @@ Someone with no Team and no Invitation names their Team on Warden's "Name your T
 Clerk Organization and the Team together, with them as its Admin (`POST /api/teams`, ADR 0011). The **Team creation
 limit** decides who may. It's checked only when a Team is created, never when someone joins a Team by Invitation.
 
+The Team's creator then lands on Me, on their **first day**: a card for each module (Guard, Patch and Vouch) with
+its steps, each a link marked Done once the Team has done it, and Invite your Team. While the first day shows, the
+header shows only Overview, People, Setup and Me, plus Products once a Product exists and Findings once a Scan has
+run. "Hide this" shows every page; "Show your first day again" brings the cards back.
+
 **Who passes, in order:**
 
 1. Someone on the Team creators list (`WARDEN_TEAM_CREATORS`, Clerk user ids) always may.

@@ -8,8 +8,8 @@ import type { Finding, MeSession, MeSessionsBody, Role, SessionOutcome } from "@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { dayAndTimeWords, dayWords } from "../src/date-words.ts";
 import { FINDING_GONE } from "../src/decisions.ts";
-import { NOTHING_STARTED, type TeamStart } from "../src/first-day.ts";
 import { MePage } from "../src/Me.tsx";
+import { NO_CATALOGUE, overviewBody } from "./audit-fixture.ts";
 import type { PanelContext } from "../src/panel.ts";
 import { callsTo, deferred, fetchMock, json, meIn, serve, type Routes } from "./fake-api.ts";
 import { finding } from "./findings-fixture.ts";
@@ -27,16 +27,37 @@ const NO_TEAM = { error: "Choose a Team first", code: "no_team" };
 /** GET /api/me/sessions with no link: nothing of the person's to list. */
 const NOT_LINKED: MeSessionsBody = { linked: false, sessions: [], more: false, findings: [] };
 
+const ADMIN = { userId: "user_1", role: "admin", joinedAt: "2026-11-24T09:00:00Z" };
+
+/** The reads of an Admin's Team start (#945), for a Team that has started nothing: the module cards' facts. */
+const NOTHING_STARTED_ROUTES: Routes = {
+  installations: () => json(200, { installations: [] }),
+  repos: () => json(200, { repos: [] }),
+  overview: () =>
+    json(
+      200,
+      overviewBody("org_a", {
+        audit: NO_CATALOGUE,
+        last_scan_at: null,
+        last_scan_at_by_module: { guard: null, patch: null, vouch: null },
+      }),
+    ),
+  products: () => json(200, { team: "org_a", products: [] }),
+  members: () => json(200, { members: [ADMIN], notOpened: [] }),
+  invitations: () => json(200, { invitations: [] }),
+};
+
 /**
  * Renders MePage alone as `role` in org_a, with /api/me (in org_a), the first day (shown, at the Details tier), no
- * link and so no sessions answered unless `routes` says otherwise; `teamStart` is the shell's read of the Team's start.
+ * link and so no sessions answered unless `routes` says otherwise; for an Admin, a Team start with nothing started.
  */
-function renderMe(role: Role = "member", routes: Routes = {}, teamStart?: TeamStart) {
+function renderMe(role: Role = "member", routes: Routes = {}) {
   serve({
     me: meIn("org_a", role),
     firstDay: () => json(200, { dismissed: false, privacyTier: "details" }),
     pseudonymLink: () => json(200, { link: null }),
     mySessions: () => json(200, NOT_LINKED),
+    ...(role === "admin" ? NOTHING_STARTED_ROUTES : {}),
     ...routes,
   });
   const props = {
@@ -45,7 +66,6 @@ function renderMe(role: Role = "member", routes: Routes = {}, teamStart?: TeamSt
     onSessionEnded: vi.fn(),
     refreshMe: vi.fn(),
     panel: { setContext: vi.fn(), open: vi.fn(), uncover: vi.fn() },
-    teamStart,
   };
   const { unmount } = render(<MePage {...props} />);
   return { ...props, unmount };
@@ -124,8 +144,13 @@ describe("MePage", () => {
   });
 
   it("shows an Admin a card per module, each step a link marked Done from the Team's start, then Invite your Team (#945)", async () => {
-    renderMe("admin", {}, { ...NOTHING_STARTED, githubConnected: true, invited: true });
-    await firstDay();
+    renderMe("admin", {
+      installations: () =>
+        json(200, { installations: [{ installation_id: 42, linked_at: "2026-11-24T09:00:00Z" }] }),
+      // Invited, though not yet opened in the Team: Invite your Team is Done.
+      members: () => json(200, { members: [ADMIN], notOpened: [{ userId: "user_2" }] }),
+    });
+    await screen.findAllByText("Done");
 
     const card = (name: string) => within(screen.getByRole("region", { name }));
     const steps = (name: string) =>
@@ -161,13 +186,53 @@ describe("MePage", () => {
   });
 
   it("shows an Admin the module cards with nothing marked Done before the Team's start is read", async () => {
-    renderMe("admin");
+    const late = deferred<Response>();
+    renderMe("admin", { installations: () => late.promise });
     await firstDay();
 
     expect(within(screen.getByRole("region", { name: "Guard" })).getAllByRole("link")).toHaveLength(
       4,
     );
     expect(screen.queryByText("Done")).not.toBeInTheDocument();
+  });
+
+  it("reads no Team start for an Admin whose first day is hidden", async () => {
+    renderMe("admin", {
+      firstDay: () => json(200, { dismissed: true, privacyTier: "details" }),
+    });
+    await screen.findByRole("button", { name: "Show your first day again" });
+
+    expect(callsTo("/api/github/installations")).toHaveLength(0);
+    expect(callsTo("/api/team/members")).toHaveLength(0);
+  });
+
+  it("keeps an Admin's Done steps after Show your first day again, while the Team's start is read again (#945)", async () => {
+    const installed = () =>
+      json(200, { installations: [{ installation_id: 42, linked_at: "2026-11-24T09:00:00Z" }] });
+    const second = deferred<Response>();
+    const installations = [installed, () => second.promise];
+    renderMe("admin", {
+      installations: () => (installations.shift() ?? installed)(),
+      setFirstDay: (body) =>
+        json(200, {
+          dismissed: (body as { dismissed: boolean }).dismissed,
+          privacyTier: "details",
+        }),
+    });
+    expect(await screen.findAllByText("Done")).not.toHaveLength(0);
+    await userEvent.click(screen.getByRole("button", { name: "Hide this" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Show your first day again" }));
+    await firstDay();
+
+    expect(callsTo("/api/github/installations")).toHaveLength(2);
+    expect(within(screen.getByRole("region", { name: "Guard" })).getByText("Done")).toBeVisible();
+    second.resolve(installed());
+  });
+
+  it("signs out when a read of the Team's start answers the session ended", async () => {
+    const props = renderMe("admin", { members: () => json(401, { error: "signed out" }) });
+
+    await vi.waitFor(() => expect(props.onSessionEnded).toHaveBeenCalled());
   });
 
   it.each<[string, Routes["firstDay"], string]>([

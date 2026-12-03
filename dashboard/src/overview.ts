@@ -18,6 +18,9 @@ import { dayWords } from "./date-words.ts";
 import { LEVEL_WORDS } from "./finding-words.ts";
 import { useWardenCall } from "./warden-call.tsx";
 
+/** The audit section's id on the Overview: an Admin's first day links to it (`/overview#audit`, #945). */
+export const AUDIT_ANCHOR = "audit";
+
 export type OverviewResult =
   /** The overview of `body.team`, the Team the server answered about. */
   | { kind: "overview"; body: OverviewBody }
