@@ -27,8 +27,8 @@ export type TeamCreationResult =
    */
   | { kind: "created-unread" }
   /**
-   * 400, 403 (the Team creation limit, or Discord's sign-in to do again), 500 or 503 (Discord or Clerk didn't answer):
-   * nothing was created, and `words` say why.
+   * 400, 403 (the Team creation limit, Discord's sign-in to do again, or a Clerk session task to finish first), 500
+   * or 503 (Discord or Clerk didn't answer): nothing was created, and `words` say why.
    */
   | { kind: "refused"; words: string }
   /** 429 from the sign-in check, before the route answered; seconds to wait, when said. */

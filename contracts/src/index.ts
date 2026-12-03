@@ -195,7 +195,9 @@ export type TeamCreationRefusalReason = z.infer<typeof TeamCreationRefusalReason
 
 /**
  * `POST /api/teams`' coded refusal, so the dashboard tells its causes apart without matching words: the limit refused
- * (403, with its reason), Discord's sign-in needs doing again (403), or Discord or Clerk didn't answer (503: try again).
+ * (403, with its reason), Discord's sign-in needs doing again (403), the session waits on a Clerk session task other
+ * than choosing an Organization, or one Clerk can't confirm (403 `session_task_pending`, #939), or Discord or Clerk
+ * didn't answer (503: try again).
  */
 export const TeamCreationRefusalBody = z.discriminatedUnion("code", [
   z.object({
@@ -205,7 +207,12 @@ export const TeamCreationRefusalBody = z.discriminatedUnion("code", [
   }),
   z.strictObject({
     error: z.string(),
-    code: z.enum(["discord_sign_in_again", "discord_unreachable", "clerk_unreachable"]),
+    code: z.enum([
+      "discord_sign_in_again",
+      "session_task_pending",
+      "discord_unreachable",
+      "clerk_unreachable",
+    ]),
   }),
 ]);
 export type TeamCreationRefusalBody = z.infer<typeof TeamCreationRefusalBody>;

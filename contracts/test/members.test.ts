@@ -284,6 +284,11 @@ describe("TeamCreationRefusalBody (spec #845)", () => {
     },
   );
 
+  it("accepts session_task_pending with no reason (#939)", () => {
+    const body = { error: "words", code: "session_task_pending" };
+    expect(TeamCreationRefusalBody.parse(body)).toEqual(body);
+  });
+
   it("refuses a reason on another code", () => {
     const body = { error: "words", code: "discord_unreachable", reason: "not_in_discord_server" };
     expect(TeamCreationRefusalBody.safeParse(body).success).toBe(false);

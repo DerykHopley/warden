@@ -27,7 +27,9 @@
 //   its name (`createdOrganizationName` reads it back, for the browser stand-in's switch), kept in memory, with its
 //   `created_by` user as its one `org:admin` member in every membership read from then on;
 // - deleting an Organization (`DELETE /v1/organizations/<id>`): one created here goes, and Clerk's deleted object
-//   answers; any other answers 404, as Clerk's `resource_not_found`.
+//   answers; any other answers 404, as Clerk's `resource_not_found`;
+// - a session (`GET /v1/sessions/<id>`, what Team creation asks of a pending session, #939): pending on the
+//   choose-organization task, the only task a browser test stages.
 // A user id written to the file `E2E_FAKE_CLERK_LEFT` names (one a line) has left: it's left out of every membership
 // list from then on (story 4). Any other call answers 501, so a test that starts making one fails loudly rather than
 // reaching Clerk. Each call is appended to the file `E2E_FAKE_CLERK_LOG` names (when set) as one JSON line of its
@@ -58,6 +60,7 @@ const ON_ORGANIZATION = /^\/v1\/organizations\/([^/]+)\/(invitations|memberships
 const ON_INVITATION_REVOKE = /^\/v1\/organizations\/([^/]+)\/invitations\/([^/]+)\/revoke$/;
 const ON_DISCORD_TOKEN = /^\/v1\/users\/([^/]+)\/oauth_access_tokens\/oauth_discord$/;
 const ON_ONE_ORGANIZATION = /^\/v1\/organizations\/([^/]+)$/;
+const ON_SESSION = /^\/v1\/sessions\/([^/]+)$/;
 
 /** A created Organization's id: when the fake started and its count (so no run reuses one), then its name. */
 const CREATED_ID = /^org_e2e_new_\d+_\d+_(.+)$/;
@@ -360,6 +363,16 @@ export function createFakeClerk({
     const [, discordUser] = ON_DISCORD_TOKEN.exec(url.pathname) ?? [];
     if (request.method === "GET" && discordUser !== undefined)
       return discordTokenAnswer(discordUser);
+
+    const [, sessionId] = ON_SESSION.exec(url.pathname) ?? [];
+    if (request.method === "GET" && sessionId !== undefined) {
+      return json(200, {
+        object: "session",
+        id: sessionId,
+        status: "pending",
+        tasks: [{ key: "choose-organization" }],
+      });
+    }
 
     return refuse(501, "e2e_not_faked", `${request.method} ${url.pathname}`);
   };
