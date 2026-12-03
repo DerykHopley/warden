@@ -354,6 +354,7 @@ mod tests {
             device_id: "dev_1".to_owned(),
             kind,
             team: "team_1".to_owned(),
+            shell_base_url: None,
         }
         .save(&laptop.paths)
         .unwrap();
@@ -738,6 +739,7 @@ mod tests {
             device_id: "dev_2".to_owned(),
             kind: DeviceKind::Personal,
             team: "team_1".to_owned(),
+            shell_base_url: None,
         }
         .save(&laptop.paths)
         .unwrap();

@@ -12,8 +12,12 @@ use std::fs::{File, OpenOptions, TryLockError};
 use std::io;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use crate::paths::Paths;
+
+/// How often `take_waiting` tries the lock again.
+const RETRY: Duration = Duration::from_millis(50);
 
 /// Who may hold the lock, in the words every refusal uses: the lock can't say which run it is (#921).
 macro_rules! running {
@@ -64,6 +68,21 @@ impl InstallLock {
         let lock = take_with(paths, File::try_lock)?;
         hold_for_tests();
         Ok(lock)
+    }
+
+    /// `take`, trying again every `RETRY` for up to `wait` while another run holds the lock. For the writers that hold
+    /// it only for a moment, so each can wait out the other's write: `login` writing its hook, and the service writing
+    /// Claude Code's base URL (#925). An install or uninstall still refuses at once.
+    pub fn take_waiting(paths: &Paths, wait: Duration) -> Result<InstallLock, LockError> {
+        let deadline = Instant::now() + wait;
+        loop {
+            match InstallLock::take(paths) {
+                Err(LockError::AnotherRun) if Instant::now() < deadline => {
+                    std::thread::sleep(RETRY.min(deadline - Instant::now()));
+                }
+                taken => return taken,
+            }
+        }
     }
 
     /// Whether taking the lock made `dir`: then it wasn't there before this run.

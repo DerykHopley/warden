@@ -126,12 +126,15 @@ fn login(paths: &Paths, team: Option<&str>, kind: Option<&str>) -> Result<(), Fa
     let mut terminal = stdin.is_terminal().then(|| stdin.lock());
     // The laptop user the hook sends; unset (or not UTF-8), the login goes on with no link.
     let user = std::env::var("USER").ok();
+    // Read here, in the person's shell: the service starts with its manager's environment, never this one.
+    let shell_base_url = std::env::var("ANTHROPIC_BASE_URL").ok();
     // What Claude Code's hook runs, found before anything is asked of Warden.
     let binary = current_exe()?;
     let request = login::Request {
         team,
         kind,
         user_name: user.as_deref(),
+        shell_base_url: shell_base_url.as_deref(),
         as_root: running_as_root(),
         terminal: terminal.as_mut().map(|lock| lock as &mut dyn BufRead),
         binary: &binary,
@@ -192,8 +195,10 @@ fn current_exe() -> Result<std::path::PathBuf, Failure> {
 /// Logs one line, starts the reports and SafeAgents' supervisor, then stays up until SIGTERM or SIGINT, stops
 /// SafeAgents, and exits 0. With no config, or an invalid one, it isn't
 /// set up: starting it again wouldn't help, so it exits in a way the service manager doesn't restart. A config it
-/// couldn't read for another reason (EIO, too many open files) exits 1, which systemd restarts.
+/// couldn't read for another reason (EIO, too many open files) exits 1, which systemd restarts. Before anything can
+/// fail, it takes out a base URL of Guard Local's a killed run left in Claude Code's settings.
 fn run(paths: &Paths) -> Result<(), Failure> {
+    safeagents::take_ours_out_at_start(paths);
     let config = match config::load_or_not_set_up(paths) {
         Ok(config) => config,
         Err(Unusable::NotSetUp(message)) => return not_set_up(message),

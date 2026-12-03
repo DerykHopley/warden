@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::config::Config;
+use crate::model_path;
 use crate::paths::Paths;
 use crate::report::sha256_file;
 
@@ -59,6 +60,10 @@ const STEADY: Duration = Duration::from_secs(60);
 
 /// How often the supervisor looks at its child and its port.
 const POLL: Duration = Duration::from_millis(200);
+
+/// How often a running SafeAgents' supervisor reads `model_path`'s inputs again: a login, or a base URL the
+/// developer sets in user settings, counts within this (the ticket allows 5 s).
+const RECHECK: Duration = Duration::from_secs(1);
 
 /// How long a stopped SafeAgents (or uv) gets after SIGTERM before SIGKILL.
 const STOP_WAIT: Duration = Duration::from_secs(5);
@@ -198,6 +203,12 @@ pub fn listen_address() -> SocketAddr {
     SocketAddr::from((Ipv4Addr::LOCALHOST, SAFEAGENTS_PORT))
 }
 
+/// The `ANTHROPIC_BASE_URL` that sends Claude Code's model calls through SafeAgents: Guard Local's own value in user
+/// settings, and only this exact value is Guard Local's.
+pub fn base_url() -> String {
+    format!("http://{}", listen_address())
+}
+
 /// The upstream SafeAgents sends calls to: `SAFEAGENTS_UPSTREAM`, or in a test build `TEST_UPSTREAM_VAR`'s value.
 pub fn upstream_from(test_var: Option<String>) -> String {
     #[cfg(debug_assertions)]
@@ -254,11 +265,43 @@ fn make_dir(layout: &Layout) -> io::Result<()> {
     std::fs::set_permissions(&layout.dir, std::fs::Permissions::from_mode(0o700))
 }
 
-/// When `run` couldn't start the supervisor: says so in the log and to `status`, in place of what an earlier run said.
+/// What `run` does first, before anything else can fail: takes out a base URL of Guard Local's a killed run left, as
+/// SafeAgents isn't running yet. Logs only a change, or a value it couldn't take out; a value of anyone else's stays.
+pub fn take_ours_out_at_start(paths: &Paths) {
+    let file = paths.claude_settings();
+    match model_path::apply(paths, &Health::Starting).change {
+        model_path::Change::Removed => eprintln!(
+            "guard-local: Claude Code's model calls: took Guard Local's ANTHROPIC_BASE_URL out of {}, left by an earlier run",
+            file.display()
+        ),
+        model_path::Change::NotRemoved(why) => eprintln!(
+            "guard-local: Claude Code's model calls: couldn't take Guard Local's ANTHROPIC_BASE_URL out: {why}"
+        ),
+        model_path::Change::Busy => eprintln!(
+            "guard-local: Claude Code's model calls: left {} as it is for now: {}",
+            file.display(),
+            crate::lock::RUNNING
+        ),
+        model_path::Change::None | model_path::Change::Added => {}
+    }
+}
+
+/// When `run` couldn't start the supervisor: says so in the log and to `status`, in place of what an earlier run said,
+/// and takes Guard Local's base URL out of Claude Code's settings, in case a killed run left it there.
 pub fn supervisor_failed(paths: &Paths, error: &io::Error) {
     let reason = format!("couldn't start its supervisor: {error}");
     eprintln!("guard-local: SafeAgents won't run: {reason}");
-    log_health(&Layout::new(paths), &Health::NotRunning { reason });
+    let health = Health::NotRunning { reason };
+    log_health(&Layout::new(paths), &health);
+    apply_path(&mut model_path::Applier::new(paths), &health);
+}
+
+/// Puts Claude Code's model calls through SafeAgents, or takes them out, to match `health` and the rest of
+/// `model_path`'s inputs; logs a change, a new reason, or a new problem with the file, once.
+fn apply_path(applier: &mut model_path::Applier, health: &Health) {
+    for line in applier.apply(health) {
+        eprintln!("guard-local: {line}");
+    }
 }
 
 /// Why a step of the supervisor didn't finish.
@@ -512,11 +555,31 @@ impl Stop {
 
 /// Waits for `child` to exit, or stops it (SIGTERM, then SIGKILL after `STOP_WAIT`) when `run` is stopping.
 fn wait_or_stop(child: &mut Child, stop: &Stop) -> Result<ExitStatus, Halt> {
+    wait_or_stop_doing(child, stop, |_| {})
+}
+
+/// What `wait_or_stop_doing` is about to do when it calls back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Next {
+    /// Look at whether the child has exited.
+    Look,
+    /// Stop the child, as `run` is stopping.
+    Stop,
+}
+
+/// `wait_or_stop`, calling `before` ahead of each look at the child, and ahead of stopping it.
+fn wait_or_stop_doing(
+    child: &mut Child,
+    stop: &Stop,
+    mut before: impl FnMut(Next),
+) -> Result<ExitStatus, Halt> {
     loop {
+        before(Next::Look);
         if let Some(status) = exited(child)? {
             return Ok(status);
         }
         if stop.wait(POLL) {
+            before(Next::Stop);
             terminate(child);
             return Err(Halt::Stopped);
         }
@@ -562,11 +625,14 @@ impl Supervisor {
     /// so in the log and in the health file, and starts nothing.
     pub fn start(paths: &Paths, uv: Option<PathBuf>, upstream: String) -> io::Result<Supervisor> {
         let layout = Layout::new(paths);
+        let mut applier = model_path::Applier::new(paths);
         let (sender, stop) = Stop::channel();
         if uv.is_none() && !complete_at_pin(&layout) {
             let reason = uv_not_found();
             eprintln!("guard-local: SafeAgents won't run: {reason}");
-            log_health(&layout, &Health::NotRunning { reason });
+            let health = Health::NotRunning { reason };
+            log_health(&layout, &health);
+            apply_path(&mut applier, &health);
             return Ok(Supervisor {
                 stop: sender,
                 thread: None,
@@ -574,7 +640,7 @@ impl Supervisor {
         }
         let thread = std::thread::Builder::new()
             .name("safeagents".to_owned())
-            .spawn(move || supervise(&layout, uv.as_deref(), &upstream, &stop))?;
+            .spawn(move || supervise(&layout, uv.as_deref(), &upstream, &stop, &mut applier))?;
         Ok(Supervisor {
             stop: sender,
             thread: Some(thread),
@@ -602,16 +668,25 @@ fn log_health(layout: &Layout, health: &Health) {
 
 /// Installs SafeAgents if needed, runs it, and starts it again when it exits, each retry after the backoff, until
 /// `run` stops; then SafeAgents (or uv) is stopped too. With no `uv`, an install found gone fails like any other.
-fn supervise(layout: &Layout, uv: Option<&Path>, upstream: &str, stop: &Stop) {
+/// Claude Code's model calls go through SafeAgents only while it answers: Guard Local's base URL is taken out at each
+/// start (a killed run may have left it), when SafeAgents exits or fails to start, and when `run` stops.
+fn supervise(
+    layout: &Layout,
+    uv: Option<&Path>,
+    upstream: &str,
+    stop: &Stop,
+    applier: &mut model_path::Applier,
+) {
     let mut backoff = Backoff::new();
     loop {
         log_health(layout, &Health::Starting);
+        apply_path(applier, &Health::Starting);
         let why = match ensure_installed(uv, layout, SAFEAGENTS_PIN, stop) {
             Err(Halt::Stopped) => break,
             Err(Halt::Failed(why)) => format!("couldn't install it: {why}"),
             Ok(_) => {
                 let started = Instant::now();
-                let ran = run_once(layout, upstream, listen_address(), stop);
+                let ran = run_once(layout, upstream, listen_address(), stop, applier);
                 if started.elapsed() >= STEADY {
                     backoff.reset();
                 }
@@ -625,26 +700,36 @@ fn supervise(layout: &Layout, uv: Option<&Path>, upstream: &str, stop: &Stop) {
         let wait = backoff.next_wait();
         let reason = format!("{why}; trying again in {}s", wait.as_secs());
         eprintln!("guard-local: SafeAgents isn't running: {reason}");
-        log_health(layout, &Health::NotRunning { reason });
+        let health = Health::NotRunning { reason };
+        log_health(layout, &health);
+        apply_path(applier, &health);
         if stop.wait(wait) {
             break;
         }
     }
-    log_health(
-        layout,
-        &Health::NotRunning {
-            reason: "stopped with Guard Local".to_owned(),
-        },
-    );
+    let health = stopped();
+    log_health(layout, &health);
+    apply_path(applier, &health);
+}
+
+/// SafeAgents' health once `run` stops it.
+fn stopped() -> Health {
+    Health::NotRunning {
+        reason: "stopped with Guard Local".to_owned(),
+    }
 }
 
 /// Starts SafeAgents, says it's running once `address` answers while it still runs, and waits for it to exit. A port
-/// something else already answers on isn't ours: SafeAgents isn't started, and the reason says so.
+/// something else already answers on isn't ours: SafeAgents isn't started, and the reason says so. Guard Local's base
+/// URL goes in only once our own child answers, and its inputs are read again every `RECHECK` while it runs, the port
+/// among them: while it stops answering, the value goes out, and back in once it answers again. A stop takes it out
+/// before SafeAgents gets its signal, so no new session starts against a port about to close.
 fn run_once(
     layout: &Layout,
     upstream: &str,
     address: SocketAddr,
     stop: &Stop,
+    applier: &mut model_path::Applier,
 ) -> Result<ExitStatus, Halt> {
     if TcpStream::connect_timeout(&address, POLL).is_ok() {
         return Err(Halt::Failed(format!(
@@ -676,11 +761,39 @@ fn run_once(
             break;
         }
         if stop.wait(POLL) {
+            apply_path(applier, &stopped());
             terminate(&mut child);
             return Err(Halt::Stopped);
         }
     }
-    wait_or_stop(&mut child, stop)
+    let mut recheck = Instant::now();
+    let mut answering = true;
+    wait_or_stop_doing(&mut child, stop, |next| match next {
+        Next::Stop => apply_path(applier, &stopped()),
+        Next::Look if Instant::now() >= recheck => {
+            let answers = TcpStream::connect_timeout(&address, POLL).is_ok();
+            let health = if answers {
+                Health::Running
+            } else {
+                Health::NotRunning {
+                    reason: format!("it runs but doesn't answer on {address}"),
+                }
+            };
+            if answers != answering {
+                answering = answers;
+                match &health {
+                    Health::Running => {
+                        eprintln!("guard-local: SafeAgents answers on {address} again")
+                    }
+                    _ => eprintln!("guard-local: SafeAgents runs but doesn't answer on {address}"),
+                }
+                log_health(layout, &health);
+            }
+            apply_path(applier, &health);
+            recheck = Instant::now() + RECHECK;
+        }
+        Next::Look => {}
+    })
 }
 
 #[cfg(test)]
@@ -1217,6 +1330,7 @@ mod tests {
             SAFEAGENTS_UPSTREAM,
             held.local_addr().unwrap(),
             &stop,
+            &mut model_path::Applier::new(&paths(dir.path())),
         );
         let Err(Halt::Failed(why)) = ran else {
             panic!("expected a failure, got {ran:?}");
@@ -1224,6 +1338,181 @@ mod tests {
         assert!(why.contains("in use"), "{why}");
         assert!(!started.exists(), "SafeAgents was started anyway");
         assert_ne!(read_health(&layout), Some(Health::Running));
+    }
+
+    /// A linked laptop with this user settings file.
+    fn linked_with_settings(root: &Path, settings: &str) -> Paths {
+        let paths = paths(root);
+        crate::device_file::LinkedDevice {
+            device_id: "dev_1".to_owned(),
+            kind: crate::device_api::DeviceKind::Company,
+            team: "org_test".to_owned(),
+            shell_base_url: None,
+        }
+        .save(&paths)
+        .unwrap();
+        std::fs::create_dir_all(paths.claude_dir()).unwrap();
+        std::fs::write(paths.claude_settings(), settings).unwrap();
+        paths
+    }
+
+    #[test]
+    fn a_port_another_program_holds_never_gets_guard_locals_base_url_in_the_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = "{\n  \"theme\": \"dark\",\n  \"env\": {\n    \"OTHER\": \"1\"\n  }\n}\n";
+        let paths = linked_with_settings(dir.path(), settings);
+        let layout = Layout::new(&paths);
+        executable(&layout.executable(), "#!/bin/sh\nexec sleep 30\n");
+        let held = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let (_keep, stop) = Stop::channel();
+        let mut applier = model_path::Applier::new(&paths);
+        let ran = run_once(
+            &layout,
+            SAFEAGENTS_UPSTREAM,
+            held.local_addr().unwrap(),
+            &stop,
+            &mut applier,
+        );
+        let Err(Halt::Failed(reason)) = ran else {
+            panic!("expected a failure, got {ran:?}");
+        };
+        // What supervise does next with that failure.
+        apply_path(&mut applier, &Health::NotRunning { reason });
+        assert_eq!(
+            std::fs::read_to_string(paths.claude_settings()).unwrap(),
+            settings
+        );
+    }
+
+    /// A SafeAgents stand-in that runs until SIGTERM, copying the user settings file to `seen` as it gets the signal.
+    /// It doesn't listen: the test answers on its address for it, or stops answering, with its own listener.
+    fn stand_in(paths: &Paths, started: &Path, seen: &Path) {
+        executable(
+            &Layout::new(paths).executable(),
+            &format!(
+                "#!/bin/sh\ntrap 'cp \"{}\" \"{}\"; exit 0' TERM\ntouch \"{}\"\nwhile :; do sleep 0.1; done\n",
+                paths.claude_settings().display(),
+                seen.display(),
+                started.display()
+            ),
+        );
+    }
+
+    /// A loopback address nothing answers on until the test binds it.
+    fn free_address() -> SocketAddr {
+        std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+    }
+
+    fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !done() {
+            assert!(Instant::now() < deadline, "timed out waiting for {what}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    fn holds_ours(paths: &Paths) -> bool {
+        crate::claude_settings::base_url(paths) == Ok(Some(base_url()))
+    }
+
+    #[test]
+    fn a_safeagents_that_stops_answering_has_guard_locals_base_url_out_until_it_answers_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = linked_with_settings(dir.path(), "{}\n");
+        let layout = Layout::new(&paths);
+        let started = dir.path().join("started");
+        stand_in(&paths, &started, &dir.path().join("seen"));
+        let address = free_address();
+        let (sender, run) = run_once_on_a_thread(&paths, address);
+        wait_for("the stand-in to start", || started.exists());
+        let answering = std::net::TcpListener::bind(address).unwrap();
+        wait_for("Guard Local's base URL in", || holds_ours(&paths));
+
+        drop(answering);
+        wait_for("Guard Local's base URL out", || {
+            crate::claude_settings::base_url(&paths) == Ok(None)
+        });
+        let Some(Health::NotRunning { reason }) = read_health(&layout) else {
+            panic!("expected not running, got {:?}", read_health(&layout));
+        };
+        assert!(reason.contains("doesn't answer"), "{reason}");
+
+        let _answering = std::net::TcpListener::bind(address).unwrap();
+        wait_for("Guard Local's base URL back", || holds_ours(&paths));
+        assert_eq!(read_health(&layout), Some(Health::Running));
+        sender.send(()).unwrap();
+        assert_eq!(run.join().unwrap(), Err(Halt::Stopped));
+    }
+
+    /// `run_once` on its own thread, as `supervise` runs it. A test that fails drops the sender, which stops it.
+    fn run_once_on_a_thread(
+        paths: &Paths,
+        address: SocketAddr,
+    ) -> (Sender<()>, JoinHandle<Result<ExitStatus, Halt>>) {
+        let (sender, stop) = Stop::channel();
+        let layout = Layout::new(paths);
+        let mut applier = model_path::Applier::new(paths);
+        let run = std::thread::spawn(move || {
+            run_once(&layout, SAFEAGENTS_UPSTREAM, address, &stop, &mut applier)
+        });
+        (sender, run)
+    }
+
+    #[test]
+    fn a_stop_takes_guard_locals_base_url_out_before_safeagents_is_stopped() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = linked_with_settings(dir.path(), "{}\n");
+        let started = dir.path().join("started");
+        let seen = dir.path().join("seen");
+        stand_in(&paths, &started, &seen);
+        let address = free_address();
+        let (sender, run) = run_once_on_a_thread(&paths, address);
+        wait_for("the stand-in to start", || started.exists());
+        let _answering = std::net::TcpListener::bind(address).unwrap();
+        wait_for("Guard Local's base URL in", || holds_ours(&paths));
+        sender.send(()).unwrap();
+        assert_eq!(run.join().unwrap(), Err(Halt::Stopped));
+        let at_the_signal = std::fs::read_to_string(&seen).unwrap();
+        assert!(
+            !at_the_signal.contains(&base_url()),
+            "SafeAgents got its stop while the settings still sent model calls to it: {at_the_signal}"
+        );
+    }
+
+    #[test]
+    fn a_run_starting_takes_out_the_base_url_a_killed_run_left_and_leaves_any_other() {
+        let dir = tempfile::tempdir().unwrap();
+        let ours = format!("{{\"env\":{{\"ANTHROPIC_BASE_URL\":\"{}\"}}}}", base_url());
+        let paths = linked_with_settings(dir.path(), &ours);
+        take_ours_out_at_start(&paths);
+        assert_eq!(crate::claude_settings::base_url(&paths), Ok(None));
+
+        let theirs = "{\"env\":{\"ANTHROPIC_BASE_URL\":\"http://127.0.0.1:8787\"}}";
+        std::fs::write(paths.claude_settings(), theirs).unwrap();
+        take_ours_out_at_start(&paths);
+        assert_eq!(
+            std::fs::read_to_string(paths.claude_settings()).unwrap(),
+            theirs
+        );
+    }
+
+    #[test]
+    fn a_run_that_stops_or_fails_to_start_its_supervisor_takes_guard_locals_base_url_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let ours = format!("{{\"env\":{{\"ANTHROPIC_BASE_URL\":\"{}\"}}}}", base_url());
+        let paths = linked_with_settings(dir.path(), &ours);
+        supervisor_failed(&paths, &io::Error::other("no threads left"));
+        assert_eq!(crate::claude_settings::base_url(&paths), Ok(None));
+
+        std::fs::write(paths.claude_settings(), &ours).unwrap();
+        // No uv and no install: the supervisor starts no thread, and the value still goes.
+        Supervisor::start(&paths, None, SAFEAGENTS_UPSTREAM.to_owned())
+            .unwrap()
+            .stop();
+        assert_eq!(crate::claude_settings::base_url(&paths), Ok(None));
     }
 
     #[test]

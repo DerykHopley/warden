@@ -112,12 +112,13 @@ struct Ran {
 /// Where the running binary is, as `main` reads it.
 const BINARY: &str = "/opt/guard-local/bin/guard-local";
 
-/// A request with these flags, as your own user, with no terminal and no `USER`.
+/// A request with these flags, as your own user, with no terminal, no `USER` and no `ANTHROPIC_BASE_URL`.
 fn request<'a>(team: Option<&'a str>, kind: Option<&'a str>) -> Request<'a> {
     Request {
         team,
         kind,
         user_name: None,
+        shell_base_url: None,
         as_root: false,
         terminal: None,
         binary: Path::new(BINARY),
@@ -560,6 +561,30 @@ fn a_login_while_another_run_holds_the_lock_leaves_claude_codes_settings_alone()
 }
 
 #[test]
+fn a_login_waits_out_a_moments_hold_of_the_lock_and_adds_its_hook() {
+    // #925 review: the service holds the lock for a moment while it writes Claude Code's base URL; a login that
+    // links at that moment still adds its hook rather than refusing.
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Paths::at(dir.path().to_path_buf()).unwrap();
+    let held = crate::lock::InstallLock::take(&paths).unwrap();
+    let letting_go = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        drop(held);
+    });
+
+    let lines = wire_hook(&paths, true, Path::new(BINARY));
+
+    letting_go.join().unwrap();
+    assert_eq!(
+        lines,
+        [format!(
+            "Claude Code's events now go to Warden through Guard Local (in {}).",
+            paths.claude_settings().display()
+        )]
+    );
+}
+
+#[test]
 fn the_start_sends_user_as_user_name_when_it_is_set() {
     let (_, stub) = login_linking(Some("ada"), Some(DeviceLink::Verified));
     assert_eq!(
@@ -796,8 +821,114 @@ fn logging_in_again_replaces_the_token_and_rewrites_device_json() {
             device_id: "dev_second".to_owned(),
             kind: DeviceKind::Personal,
             team: TEAM.to_owned(),
+            shell_base_url: None,
         })
     );
+}
+
+/// A login for `TEAM` as a Company device from a shell whose `ANTHROPIC_BASE_URL` is `shell_base_url`, and the
+/// `device.json` it wrote.
+fn login_from_shell(shell_base_url: Option<&str>) -> (Ran, Option<LinkedDevice>, String) {
+    login_from_shell_with_settings(shell_base_url, None)
+}
+
+/// `login_from_shell`, on a laptop whose Claude Code user settings hold `settings`.
+fn login_from_shell_with_settings(
+    shell_base_url: Option<&str>,
+    settings: Option<&str>,
+) -> (Ran, Option<LinkedDevice>, String) {
+    let stub = Stub::start(vec![
+        answer(201, started(600, 5)),
+        answer(201, issued(DEVICE_ID, TOKEN)),
+    ]);
+    let sandbox = installed(&stub.url);
+    if let Some(settings) = settings {
+        std::fs::create_dir_all(sandbox.paths.claude_dir()).unwrap();
+        std::fs::write(sandbox.paths.claude_settings(), settings).unwrap();
+    }
+    let (keyring, clock) = (FakeKeyring::new(), TestClock::default());
+    let ran = login_with(
+        &sandbox,
+        Request {
+            shell_base_url,
+            ..request(Some(TEAM), Some("company"))
+        },
+        &keyring,
+        &clock,
+    );
+    assert_eq!(ran.result, Ok(()), "{}{}", ran.out, ran.err);
+    let text = std::fs::read_to_string(sandbox.paths.device_file()).unwrap();
+    (ran, LinkedDevice::load(&sandbox.paths).unwrap(), text)
+}
+
+#[test]
+fn a_shell_base_url_is_kept_as_its_origin_alone_and_login_says_model_calls_wont_go_through_safeagents()
+ {
+    let (ran, device, text) = login_from_shell(Some(
+        "https://dev:hunter2@proxy.example:8443/v1/anthropic?key=abc",
+    ));
+
+    assert_eq!(
+        device.unwrap().shell_base_url.as_deref(),
+        Some("https://proxy.example:8443")
+    );
+    for secret in ["hunter2", "dev:", "/v1", "key=abc"] {
+        assert!(!text.contains(secret), "device.json holds {secret}: {text}");
+        assert!(!ran.out.contains(secret), "stdout holds {secret}");
+    }
+    assert!(
+        ran.out.contains(
+            "\nClaude Code's model calls won't go through SafeAgents: ANTHROPIC_BASE_URL is set in your shell \
+             (https://proxy.example:8443). Unset it and run guard-local login again to put SafeAgents in the path.\n"
+        ),
+        "{}",
+        ran.out
+    );
+}
+
+#[test]
+fn a_shell_base_url_that_is_not_a_url_is_kept_as_set_not_a_url() {
+    let (ran, device, _) = login_from_shell(Some("proxy.example:secret"));
+
+    assert_eq!(
+        device.unwrap().shell_base_url.as_deref(),
+        Some("set (not a URL)")
+    );
+    assert!(!ran.out.contains("secret"), "{}", ran.out);
+    assert!(
+        ran.out
+            .contains("ANTHROPIC_BASE_URL is set in your shell (set (not a URL))."),
+        "{}",
+        ran.out
+    );
+}
+
+#[test]
+fn no_shell_base_url_an_empty_one_or_guard_locals_own_is_kept_as_none_and_login_says_nothing_of_it()
+{
+    for shell_base_url in [None, Some(""), Some("http://127.0.0.1:8899")] {
+        let (ran, device, _) = login_from_shell(shell_base_url);
+
+        assert_eq!(device.unwrap().shell_base_url, None, "{shell_base_url:?}");
+        assert!(
+            !ran.out.contains("ANTHROPIC_BASE_URL"),
+            "{shell_base_url:?}: {}",
+            ran.out
+        );
+    }
+}
+
+#[test]
+fn a_login_run_inside_a_claude_code_session_does_not_keep_the_settings_base_url_it_inherited_as_the_shells()
+ {
+    // #925 review: Claude Code hands its settings' env to the commands it runs, `guard-local login` among them.
+    let theirs = "http://127.0.0.1:8787/v1";
+    let settings = format!("{{\"env\":{{\"ANTHROPIC_BASE_URL\":\"{theirs}\"}}}}");
+
+    let (ran, device, _) = login_from_shell_with_settings(Some(theirs), Some(&settings));
+
+    assert_eq!(device.unwrap().shell_base_url, None);
+    assert!(!ran.out.contains("set in your shell"), "{}", ran.out);
 }
 
 /// A Device id as Warden makes them: a UUID.

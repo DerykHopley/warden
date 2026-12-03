@@ -744,7 +744,7 @@ What goes where, under your home folder (or under `GUARD_LOCAL_ROOT` when it's s
 | The state, and on macOS the service's log | `~/.local/state/guard-local/` |
 | Once linked, this Device's id, kind and Team id (never its token) | `~/.local/state/guard-local/device.json` |
 | Once linked, the Device token | the OS keyring, under service `guard-local` (never a file) |
-| Once linked, Guard Local's hooks (the rest of the file is Claude Code's and yours) | `~/.claude/settings.json` |
+| Once linked, Guard Local's hooks, and while SafeAgents answers its `ANTHROPIC_BASE_URL` (the rest of the file is Claude Code's and yours) | `~/.claude/settings.json` |
 | SafeAgents: its install, uv's cache and Python, its journal and its health file | `~/.local/state/guard-local/safeagents/` |
 | The user service on Linux (`journalctl --user -u guard-local` shows its log) | `~/.config/systemd/user/guard-local.service` |
 | The user service on macOS | `~/Library/LaunchAgents/dev.warden.guard-local.plist` |
@@ -764,8 +764,8 @@ Python and cache, all under `~/.local/state/guard-local/safeagents/` (nothing go
 SafeAgents running: one that stops is started again, waiting 1 second, then longer, up to a minute. Stopping the
 service stops SafeAgents with it. The first install downloads SafeAgents and a Python, so it takes a minute or two.
 Without uv, Guard Local runs without SafeAgents: the install says so, and reports and heartbeats go on as before.
-Install uv, then run the install again. Claude Code isn't pointed at SafeAgents yet, so no model call passes through
-it for now.
+Install uv, then run the install again. Claude Code's model calls go through SafeAgents only once the laptop is
+linked (below).
 
 Then link this laptop to your Team, as yourself (not with `sudo`):
 
@@ -796,10 +796,43 @@ hooks (Warden then doesn't know this laptop's user name, so the HTTP hook couldn
 be stored twice), takes out any an earlier login added, and says why: set `USER` and log in again. Uninstalling
 takes the hooks out and keeps the rest of the file.
 
+While the laptop is linked and SafeAgents answers on `127.0.0.1:8899`, the service also puts
+`"env": {"ANTHROPIC_BASE_URL": "http://127.0.0.1:8899"}` in `~/.claude/settings.json`, so Claude Code's model calls
+(and so each tool call it makes) pass SafeAgents on their way to `https://api.anthropic.com`. Claude Code picks the
+value up from its next turn, in a session already open too. The rest of the file, and the rest of `env`, are kept as
+they were. The service
+takes the value out again when SafeAgents stops, stops answering on 8899, fails to start (8899 held by another
+program, say), or the service stops (before SafeAgents gets its stop), and first thing on its next start, even one
+that then stops (not set up, say), so a SafeAgents that's down never stops your work: new sessions go straight to
+Anthropic. A Claude Code session already open while the value was in keeps calling 8899 until you restart it: taking
+a variable out of the file doesn't unset it in a running session. While SafeAgents runs, the service looks again every second, so a
+login after the service started puts the value in within a few seconds. It changes the file only while no
+`guard-local login`, install or uninstall is changing it too; when one is, it leaves the file for that second and
+says so in its log.
+
+Guard Local stays out of the way of a base URL of your own, such as another proxy:
+
+- In your shell: `guard-local login` reads `ANTHROPIC_BASE_URL` from the shell you run it in (the service never sees
+  your shell), keeps only its origin (scheme, host and port, without a user name, password, path or query) in
+  `device.json`, and says `Claude Code's model calls won't go through SafeAgents: ANTHROPIC_BASE_URL is set in your
+  shell (<origin>). Unset it and run guard-local login again to put SafeAgents in the path.` A base URL you set or
+  unset in your shell after logging in counts only from your next login.
+- In `~/.claude/settings.json`: any `ANTHROPIC_BASE_URL` there other than Guard Local's own is yours. Guard Local
+  never changes or removes it, and takes its own value out while yours is there.
+
 `guard-local status` shows the version, the Warden URL, whether the service is running, SafeAgents, and whether this
 laptop is linked. SafeAgents' line reads `safeagents: running on 127.0.0.1:8899 (flag)`, `starting` (installing or
 starting up), `not running: <why>` (the service isn't running, or SafeAgents stopped and waits to start again), or
-`uv not found: …` with what to do. On a linked laptop it reads the Device token from the keyring and asks Warden which kind it holds for this
+`uv not found: …` with what to do. The `model calls:` line after it says what a new Claude Code session would do,
+from what `~/.claude/settings.json` holds now. It reads `through SafeAgents (http://127.0.0.1:8899)` only while the
+file holds Guard Local's value; `not through SafeAgents yet: …` while the service hasn't written it in (a login is
+changing the file, say); `sent to SafeAgents (http://127.0.0.1:8899) by Guard Local's ANTHROPIC_BASE_URL, still in
+…, though <why>` while a value of Guard Local's is still there when it shouldn't be (while SafeAgents is down, new
+sessions' model calls fail until it answers again or Guard Local takes it out); or `not through SafeAgents: <why>`:
+the laptop isn't linked, SafeAgents isn't running (with `Claude Code sessions started while it was in the path keep
+calling it until they're restarted`), a base URL is set in your shell or in your settings (naming which, and its
+origin), or the settings file can't be changed (and why). On
+a linked laptop it reads the Device token from the keyring and asks Warden which kind it holds for this
 laptop's Device, so a kind an Admin changed on People shows here. The keyring and Warden together get at most 5
 seconds, so a locked keyring or a Keychain prompt with no one there (an install over SSH) doesn't hold it up:
 
@@ -814,7 +847,7 @@ seconds, so a locked keyring or a Keychain prompt with no one there (an install 
   neither the keyring nor Warden is asked.
 
 The token is never printed, and the exit code is the service's: 0 when it's running, 1 when it isn't. To remove Guard
-Local (its service, config, state, keyring entry, Claude Code hooks and binary):
+Local (its service, config, state, keyring entry, Claude Code hooks and base URL, and binary):
 
 ```sh
 curl -fsSL https://<your Warden>/api/guard-local/install.sh | sh -s -- --uninstall

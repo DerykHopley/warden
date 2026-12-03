@@ -16,6 +16,7 @@ use crate::device_api::{
 use crate::device_client::{DeviceClient, Reply, RequestError};
 use crate::device_file::{LinkedDevice, kind_name};
 use crate::lock::{InstallLock, LockError, RUNNING};
+use crate::model_path;
 use crate::origin::Origin;
 use crate::paths::Paths;
 use crate::token_store::TokenStore;
@@ -77,6 +78,9 @@ pub struct Request<'a> {
     /// Sent with the start when it's set and not empty, so Warden links this laptop user's sessions to the person
     /// who approves the login (#804); shown to the person, never kept.
     pub user_name: Option<&'a str>,
+    /// The shell's `ANTHROPIC_BASE_URL`, or `None` when it's unset. Only its origin is kept, in `device.json`: while
+    /// there's one, Claude Code's model calls stay out of SafeAgents (`model_path`).
+    pub shell_base_url: Option<&'a str>,
     pub as_root: bool,
     /// The terminal to ask the kind on; `None` when stdin isn't one.
     pub terminal: Option<&'a mut dyn BufRead>,
@@ -197,6 +201,10 @@ pub fn login(
         device_id: issued.device_id.to_string(),
         kind,
         team: team.to_string(),
+        shell_base_url: model_path::shell_base_url(
+            request.shell_base_url,
+            claude_settings::base_url(paths).ok().flatten().as_deref(),
+        ),
     };
     if let Err(error) = linked.save(paths) {
         // The new token has replaced the old one in the keyring, so an older device.json would say linked with a
@@ -220,8 +228,20 @@ pub fn login(
     for line in wire_hook(paths, body.user_name.is_some(), request.binary) {
         let _ = writeln!(out, "{line}");
     }
+    // The service adds the base URL itself (it never sees this shell), so only a shell one is said here.
+    if let Some(origin) = &linked.shell_base_url {
+        let _ = writeln!(
+            out,
+            "Claude Code's model calls won't go through SafeAgents: ANTHROPIC_BASE_URL is set in your shell \
+             ({origin}). Unset it and run guard-local login again to put SafeAgents in the path."
+        );
+    }
     Ok(())
 }
+
+/// How long a login waits for the install lock before it leaves Claude Code's settings alone: longer than the service
+/// holds it to write its base URL, far shorter than an install or uninstall holds it.
+const HOOK_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// Adds Claude Code's hook when Warden took the laptop user with the start (a Device whose events it can store under
 /// its person), and otherwise takes out the one an earlier login added; says which, ending with whether Claude Code's
@@ -229,8 +249,9 @@ pub fn login(
 fn wire_hook(paths: &Paths, with_user: bool, binary: &Path) -> Vec<String> {
     // Held while it rewrites the file, as an install or uninstall holds it, so an uninstall taking the hook out
     // can't run at the same time and lose this change, or have this one lose its. A lock it can't take at all
-    // (no `flock` here) doesn't stop it, as it doesn't stop an uninstall.
-    let lock = InstallLock::take(paths);
+    // (no `flock` here) doesn't stop it, as it doesn't stop an uninstall. It waits out the service's moment of holding
+    // it while it writes Claude Code's base URL (#925); an install or uninstall holds it for longer.
+    let lock = InstallLock::take_waiting(paths, HOOK_LOCK_WAIT);
     let another_run = matches!(lock, Err(LockError::AnotherRun));
     if !with_user {
         let removed = if another_run {

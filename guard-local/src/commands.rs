@@ -14,6 +14,7 @@ use crate::device_api::{DeviceApiError, DeviceBody, DeviceKind};
 use crate::device_client::{DeviceApi, RequestError};
 use crate::device_file::{LinkedDevice, kind_name};
 use crate::lock::{InstallLock, LockError};
+use crate::model_path;
 use crate::origin::{Origin, parse_origin};
 use crate::paths::Paths;
 use crate::reporter::DEVICE_PATH;
@@ -238,7 +239,8 @@ pub fn uninstall(
     // would send events on a token the laptop no longer keeps. It may also outlast the rest (a login after an
     // uninstall, or Guard Local's folders removed by hand).
     let hook_removed = claude_settings::remove(paths);
-    let hook = hook_line(paths, hook_removed.clone());
+    // With the hook, so it goes even when the uninstall fails further on; and again once the service has stopped.
+    let base_url_removed = claude_settings::remove_base_url(paths);
     let unit = manager.unit_path(paths);
     let leftovers = [unit.clone(), paths.config_dir()];
     let state = manager.state(paths);
@@ -249,16 +251,22 @@ pub fn uninstall(
         None => paths.state_dir().exists(),
     };
     if !known_to_manager && !state_left && !leftovers.iter().any(|path| path.exists()) {
-        if hook_removed != Ok(true) {
+        if hook_removed != Ok(true) && base_url_removed != Ok(true) {
             let _ = writeln!(out, "Guard Local isn't installed here: nothing to remove.");
         }
-        if let Some(line) = hook {
+        for line in settings_lines(paths, hook_removed, base_url_removed) {
             let _ = writeln!(out, "{line}");
         }
         return Ok(());
     }
 
     let stopped = state.and_then(|_| manager.deactivate(paths));
+    // A supervisor re-check while the service was stopping may have put it back.
+    let base_url_removed = match (base_url_removed, claude_settings::remove_base_url(paths)) {
+        (Ok(first), Ok(again)) => Ok(first || again),
+        (_, again) => again,
+    };
+    let settings = settings_lines(paths, hook_removed, base_url_removed);
     // Before the config goes, while it still names the Warden whose token to delete. Only a linked laptop (one with
     // a device.json) has a token, so a laptop that never logged in leaves the keyring alone. Best effort: a keyring
     // that doesn't answer doesn't keep the rest from going.
@@ -286,10 +294,13 @@ pub fn uninstall(
             }
         }
     };
-    // Each failure below still says what became of the hook and where the token may be: the person won't see the
-    // lines further down.
+    // Each failure below still says what became of the hook and the base URL, and where the token may be: the person
+    // won't see the lines further down.
     let say_what_is_left = |failure: Failure| {
-        followed_by(followed_by(failure, hook.as_deref()), token_left.as_deref())
+        settings
+            .iter()
+            .chain(&token_left)
+            .fold(failure, |failure, line| followed_by(failure, Some(line)))
     };
     remove_file(&unit).map_err(say_what_is_left)?;
     let forgotten = stopped.and_then(|()| manager.forget(paths));
@@ -306,13 +317,42 @@ pub fn uninstall(
         "Removed Guard Local's user service, its config and its state. The binary stays; the install script's \
          uninstall removes it."
     );
-    if let Some(line) = hook {
-        let _ = writeln!(out, "{line}");
-    }
-    if let Some(line) = token_left {
+    for line in settings.iter().chain(&token_left) {
         let _ = writeln!(out, "{line}");
     }
     Ok(())
+}
+
+/// What taking Guard Local's hook and its `ANTHROPIC_BASE_URL` out of Claude Code's settings did, a line for each
+/// that was there; a file neither could be changed in for the same reason is said once, naming both.
+fn settings_lines(
+    paths: &Paths,
+    hook_removed: Result<bool, String>,
+    base_url_removed: Result<bool, String>,
+) -> Vec<String> {
+    if let (Err(why), Err(same)) = (&hook_removed, &base_url_removed)
+        && why == same
+    {
+        return vec![format!(
+            "Left Claude Code's settings as they are, so Guard Local's hook and its ANTHROPIC_BASE_URL may still \
+             be there: {why}."
+        )];
+    }
+    let base_url = match base_url_removed {
+        Ok(true) => Some(format!(
+            "Removed Guard Local's ANTHROPIC_BASE_URL from Claude Code's settings ({}).",
+            paths.claude_settings().display()
+        )),
+        Ok(false) => None,
+        Err(why) => Some(format!(
+            "Left Claude Code's settings as they are, so Guard Local's ANTHROPIC_BASE_URL may still be there: \
+             {why}."
+        )),
+    };
+    hook_line(paths, hook_removed)
+        .into_iter()
+        .chain(base_url)
+        .collect()
 }
 
 /// What taking Guard Local's hook out of Claude Code's settings did, in one line; nothing when there was none.
@@ -388,6 +428,7 @@ pub fn status(
         config.as_ref().ok().and_then(Option::as_ref),
         state == Ok(ServiceState::Running),
     );
+    let model_calls = model_path::status_line(paths, state == Ok(ServiceState::Running));
     let linked = match LinkedDevice::load(paths) {
         Ok(Some(device)) => linked_as(device.kind, held(&config, tokens, api, wait)),
         Ok(None) => "no".to_owned(),
@@ -396,7 +437,7 @@ pub fn status(
     let _ = write!(
         out,
         "guard-local {VERSION}\nwarden: {warden}\nservice: {service}\nsafeagents: {safeagents}\n\
-         linked: {linked}\n"
+         model calls: {model_calls}\nlinked: {linked}\n"
     );
     Ok(state == Ok(ServiceState::Running))
 }
@@ -545,6 +586,10 @@ mod tests {
     use std::sync::Mutex;
 
     const EXE: &str = "/opt/guard-local/guard-local";
+
+    /// `status`'s `model calls:` line on a laptop that isn't linked.
+    const NOT_LINKED: &str =
+        "not through SafeAgents: this laptop isn't linked: run guard-local login";
 
     /// Links the sandbox as `login` would: `device.json` of `kind`, and a token in `keyring` for `url`.
     fn link(sandbox: &Sandbox, keyring: &FakeKeyring, url: &str, kind: &str) {
@@ -1319,7 +1364,7 @@ mod tests {
             out,
             format!(
                 "guard-local {VERSION}\nwarden: {NOT_SET_UP}\nservice: not installed\n\
-                 safeagents: not running: not set up\nlinked: no\n"
+                 safeagents: not running: not set up\nmodel calls: {NOT_LINKED}\nlinked: no\n"
             )
         );
         assert_eq!(entries(&sandbox.paths), Vec::<String>::new());
@@ -1342,7 +1387,7 @@ mod tests {
             out,
             format!(
                 "guard-local {VERSION}\nwarden: not set up ({error})\nservice: running\n\
-                 safeagents: not running: not set up\nlinked: no\n"
+                 safeagents: not running: not set up\nmodel calls: {NOT_LINKED}\nlinked: no\n"
             )
         );
     }
@@ -1360,7 +1405,7 @@ mod tests {
             out,
             format!(
                 "guard-local {VERSION}\nwarden: https://warden.test\nservice: running\n\
-                 safeagents: uv not found: {UV_HINT}\nlinked: no\n"
+                 safeagents: uv not found: {UV_HINT}\nmodel calls: {NOT_LINKED}\nlinked: no\n"
             )
         );
     }
@@ -1376,9 +1421,10 @@ mod tests {
         safeagents::write_health(&Layout::new(&sandbox.paths), &Health::Running).unwrap();
         let (_, out) = status_of(&sandbox, &manager);
         assert!(
-            out.contains(
-                "\nservice: running\nsafeagents: running on 127.0.0.1:8899 (flag)\nlinked: no\n"
-            ),
+            out.contains(&format!(
+                "\nservice: running\nsafeagents: running on 127.0.0.1:8899 (flag)\n\
+                 model calls: {NOT_LINKED}\nlinked: no\n"
+            )),
             "{out}"
         );
         manager.state.set(ServiceState::Stopped);
@@ -1387,6 +1433,120 @@ mod tests {
             out.contains("\nsafeagents: not running: the service isn't running\n"),
             "{out}"
         );
+    }
+
+    /// The `model calls:` line of `status`'s `out`.
+    fn model_calls(out: &str) -> &str {
+        out.lines()
+            .find_map(|line| line.strip_prefix("model calls: "))
+            .unwrap_or_else(|| panic!("no model calls line in {out}"))
+    }
+
+    /// A set-up, linked laptop whose SafeAgents answers, with these user settings.
+    fn linked_and_running(settings: Option<&str>) -> (Sandbox, FakeManager) {
+        let (sandbox, manager) = (sandbox(), FakeManager::new());
+        install_with(&sandbox, &manager, "https://warden.test", false)
+            .0
+            .unwrap();
+        write_device(&sandbox, "company");
+        safeagents::write_health(&Layout::new(&sandbox.paths), &Health::Running).unwrap();
+        if let Some(settings) = settings {
+            std::fs::create_dir_all(sandbox.paths.claude_dir()).unwrap();
+            std::fs::write(sandbox.paths.claude_settings(), settings).unwrap();
+        }
+        (sandbox, manager)
+    }
+
+    /// User settings holding Guard Local's base URL, as the supervisor writes it.
+    fn ours_in_settings() -> String {
+        serde_json::json!({ "env": { "ANTHROPIC_BASE_URL": safeagents::base_url() } }).to_string()
+    }
+
+    #[test]
+    fn status_says_model_calls_go_through_safeagents_when_linked_and_it_answers() {
+        let (sandbox, manager) = linked_and_running(Some(&ours_in_settings()));
+        let (_, out) = status_of(&sandbox, &manager);
+        assert!(
+            out.contains(
+                "\nsafeagents: running on 127.0.0.1:8899 (flag)\n\
+                 model calls: through SafeAgents (http://127.0.0.1:8899)\nlinked: "
+            ),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn status_says_through_only_once_user_settings_hold_guard_locals_base_url() {
+        // #925 review: the line comes from the file a new session reads, not from the decision alone.
+        use std::os::unix::fs::PermissionsExt;
+        let (sandbox, manager) = linked_and_running(Some("{}"));
+        let file = sandbox.paths.claude_settings().display().to_string();
+        assert_eq!(
+            model_calls(&status_of(&sandbox, &manager).1),
+            format!(
+                "not through SafeAgents yet: Guard Local hasn't written its ANTHROPIC_BASE_URL into {file}"
+            )
+        );
+        std::fs::set_permissions(
+            sandbox.paths.claude_settings(),
+            std::fs::Permissions::from_mode(0o444),
+        )
+        .unwrap();
+        assert_eq!(
+            model_calls(&status_of(&sandbox, &manager).1),
+            format!(
+                "not through SafeAgents: {file} can't be changed: {file} isn't writable by its owner (mode 444)"
+            )
+        );
+    }
+
+    #[test]
+    fn status_with_guard_locals_base_url_left_while_safeagents_is_down_says_new_sessions_still_call_it()
+     {
+        let (sandbox, manager) = linked_and_running(Some(&ours_in_settings()));
+        manager.state.set(ServiceState::Stopped);
+        let file = sandbox.paths.claude_settings().display().to_string();
+        assert_eq!(
+            model_calls(&status_of(&sandbox, &manager).1),
+            format!(
+                "sent to SafeAgents (http://127.0.0.1:8899) by Guard Local's ANTHROPIC_BASE_URL, still in {file}, \
+                 though SafeAgents isn't running: new Claude Code sessions' model calls fail until it answers \
+                 again or Guard Local takes it out"
+            )
+        );
+    }
+
+    #[test]
+    fn status_names_a_base_url_in_user_settings_and_its_origin() {
+        let (sandbox, manager) = linked_and_running(Some(
+            r#"{"env":{"ANTHROPIC_BASE_URL":"http://dev:secret@127.0.0.1:8787/v1?key=abc"}}"#,
+        ));
+        let (_, out) = status_of(&sandbox, &manager);
+        assert_eq!(
+            model_calls(&out),
+            format!(
+                "not through SafeAgents: ANTHROPIC_BASE_URL is set in {} (http://127.0.0.1:8787), so Guard \
+                 Local stays out of the way",
+                sandbox.paths.claude_settings().display()
+            )
+        );
+        assert!(!out.contains("secret"), "{out}");
+    }
+
+    #[test]
+    fn status_with_safeagents_down_says_open_sessions_keep_calling_it_until_restarted() {
+        let (sandbox, manager) = linked_and_running(None);
+        let open_sessions = "not through SafeAgents: SafeAgents isn't running; Claude Code sessions started \
+                             while it was in the path keep calling it until they're restarted";
+        let health = Health::NotRunning {
+            reason: "it exited (signal: 9)".to_owned(),
+        };
+        safeagents::write_health(&Layout::new(&sandbox.paths), &health).unwrap();
+        assert_eq!(model_calls(&status_of(&sandbox, &manager).1), open_sessions);
+        // A service that isn't running has no SafeAgents, whatever its last health said.
+        safeagents::write_health(&Layout::new(&sandbox.paths), &Health::Running).unwrap();
+        manager.state.set(ServiceState::Stopped);
+        assert_eq!(model_calls(&status_of(&sandbox, &manager).1), open_sessions);
     }
 
     /// A folder holding an executable `uv`, as `PATH` would list it.
@@ -1538,7 +1698,7 @@ mod tests {
             out,
             format!(
                 "guard-local {VERSION}\nwarden: https://warden.test\nservice: unknown ({NO_ANSWER})\n\
-                 safeagents: uv not found: {UV_HINT}\nlinked: no\n"
+                 safeagents: uv not found: {UV_HINT}\nmodel calls: {NOT_LINKED}\nlinked: no\n"
             )
         );
     }
@@ -1770,6 +1930,82 @@ mod tests {
     }
 
     #[test]
+    fn uninstall_takes_out_guard_locals_base_url_keeping_the_rest_and_says_so_beside_the_hook() {
+        let sandbox = sandbox();
+        let manager = FakeManager::new();
+        install_with(&sandbox, &manager, "https://warden.test", false)
+            .0
+            .unwrap();
+        let ours = safeagents::base_url();
+        settings_with_hook(
+            &sandbox,
+            &serde_json::json!({ "model": "opus", "env": { "ANTHROPIC_BASE_URL": ours, "OTHER": "1" } })
+                .to_string(),
+        );
+
+        let out = uninstall_out(&sandbox, &manager);
+
+        assert_eq!(
+            settings_of(&sandbox),
+            serde_json::json!({ "model": "opus", "env": { "OTHER": "1" } })
+        );
+        let file = sandbox.paths.claude_settings().display().to_string();
+        assert!(
+            out.contains(&format!(
+                "Removed Guard Local's hook from Claude Code's settings ({file}).\n\
+                 Removed Guard Local's ANTHROPIC_BASE_URL from Claude Code's settings ({file}).\n"
+            )),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn uninstall_takes_the_base_url_out_again_once_the_service_has_stopped() {
+        let sandbox = sandbox();
+        let manager = FakeManager::new();
+        install_with(&sandbox, &manager, "https://warden.test", false)
+            .0
+            .unwrap();
+        settings_with_hook(&sandbox, r#"{"model":"opus"}"#);
+        // The supervisor's re-check, between the first take-out and the service's stop.
+        let paths = sandbox.paths.clone();
+        manager.during_deactivate(move || {
+            claude_settings::add_base_url(&paths).unwrap();
+        });
+
+        let out = uninstall_out(&sandbox, &manager);
+
+        assert_eq!(
+            settings_of(&sandbox),
+            serde_json::json!({ "model": "opus" })
+        );
+        assert!(
+            out.contains("Removed Guard Local's ANTHROPIC_BASE_URL"),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn uninstall_leaves_another_base_url_and_says_nothing_of_it() {
+        let sandbox = sandbox();
+        let manager = FakeManager::new();
+        install_with(&sandbox, &manager, "https://warden.test", false)
+            .0
+            .unwrap();
+        let theirs = r#"{"env":{"ANTHROPIC_BASE_URL":"http://127.0.0.1:8787"}}"#;
+        std::fs::create_dir_all(sandbox.paths.claude_dir()).unwrap();
+        std::fs::write(sandbox.paths.claude_settings(), theirs).unwrap();
+
+        let out = uninstall_out(&sandbox, &manager);
+
+        assert_eq!(
+            std::fs::read_to_string(sandbox.paths.claude_settings()).unwrap(),
+            theirs
+        );
+        assert!(!out.contains("ANTHROPIC_BASE_URL"), "{out}");
+    }
+
+    #[test]
     fn uninstall_with_only_guard_locals_hook_left_removes_it_rather_than_nothing_to_remove() {
         let sandbox = sandbox();
         settings_with_hook(&sandbox, "{}");
@@ -1842,6 +2078,34 @@ mod tests {
             );
             assert!(line.contains("settings.json"), "{installed}: {out}");
         }
+    }
+
+    #[test]
+    fn uninstall_that_cannot_change_the_settings_file_names_the_hook_and_the_base_url_in_one_line()
+    {
+        // #925 review: one failure for both, said once, naming each thing that may still be there.
+        let sandbox = sandbox();
+        let manager = FakeManager::new();
+        install_with(&sandbox, &manager, "https://warden.test", false)
+            .0
+            .unwrap();
+        std::fs::create_dir_all(sandbox.paths.claude_dir()).unwrap();
+        std::fs::write(sandbox.paths.claude_settings(), "{ \"hooks\": ").unwrap();
+
+        let out = uninstall_out(&sandbox, &manager);
+
+        let left: Vec<&str> = out
+            .lines()
+            .filter(|line| line.starts_with("Left Claude Code's settings"))
+            .collect();
+        assert_eq!(left.len(), 1, "{out}");
+        assert!(
+            left[0].starts_with(
+                "Left Claude Code's settings as they are, so Guard Local's hook and its ANTHROPIC_BASE_URL may \
+                 still be there: "
+            ),
+            "{out}"
+        );
     }
 
     #[test]
