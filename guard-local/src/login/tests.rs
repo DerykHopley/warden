@@ -112,12 +112,13 @@ struct Ran {
 /// Where the running binary is, as `main` reads it.
 const BINARY: &str = "/opt/guard-local/bin/guard-local";
 
-/// A request with these flags, as your own user, with no terminal and no `USER`.
+/// A request with these flags, as your own user, with no terminal, no `USER` and no `ANTHROPIC_BASE_URL`.
 fn request<'a>(team: Option<&'a str>, kind: Option<&'a str>) -> Request<'a> {
     Request {
         team,
         kind,
         user_name: None,
+        shell_base_url: None,
         as_root: false,
         terminal: None,
         binary: Path::new(BINARY),
@@ -796,8 +797,89 @@ fn logging_in_again_replaces_the_token_and_rewrites_device_json() {
             device_id: "dev_second".to_owned(),
             kind: DeviceKind::Personal,
             team: TEAM.to_owned(),
+            shell_base_url: None,
         })
     );
+}
+
+/// A login for `TEAM` as a Company device from a shell whose `ANTHROPIC_BASE_URL` is `shell_base_url`, and the
+/// `device.json` it wrote.
+fn login_from_shell(shell_base_url: Option<&str>) -> (Ran, Option<LinkedDevice>, String) {
+    let stub = Stub::start(vec![
+        answer(201, started(600, 5)),
+        answer(201, issued(DEVICE_ID, TOKEN)),
+    ]);
+    let sandbox = installed(&stub.url);
+    let (keyring, clock) = (FakeKeyring::new(), TestClock::default());
+    let ran = login_with(
+        &sandbox,
+        Request {
+            shell_base_url,
+            ..request(Some(TEAM), Some("company"))
+        },
+        &keyring,
+        &clock,
+    );
+    assert_eq!(ran.result, Ok(()), "{}{}", ran.out, ran.err);
+    let text = std::fs::read_to_string(sandbox.paths.device_file()).unwrap();
+    (ran, LinkedDevice::load(&sandbox.paths).unwrap(), text)
+}
+
+#[test]
+fn a_shell_base_url_is_kept_as_its_origin_alone_and_login_says_model_calls_wont_go_through_safeagents()
+ {
+    let (ran, device, text) = login_from_shell(Some(
+        "https://dev:hunter2@proxy.example:8443/v1/anthropic?key=abc",
+    ));
+
+    assert_eq!(
+        device.unwrap().shell_base_url.as_deref(),
+        Some("https://proxy.example:8443")
+    );
+    for secret in ["hunter2", "dev:", "/v1", "key=abc"] {
+        assert!(!text.contains(secret), "device.json holds {secret}: {text}");
+        assert!(!ran.out.contains(secret), "stdout holds {secret}");
+    }
+    assert!(
+        ran.out.contains(
+            "\nClaude Code's model calls won't go through SafeAgents: ANTHROPIC_BASE_URL is set in your shell \
+             (https://proxy.example:8443). Unset it and run guard-local login again to put SafeAgents in the path.\n"
+        ),
+        "{}",
+        ran.out
+    );
+}
+
+#[test]
+fn a_shell_base_url_that_is_not_a_url_is_kept_as_set_not_a_url() {
+    let (ran, device, _) = login_from_shell(Some("proxy.example:secret"));
+
+    assert_eq!(
+        device.unwrap().shell_base_url.as_deref(),
+        Some("set (not a URL)")
+    );
+    assert!(!ran.out.contains("secret"), "{}", ran.out);
+    assert!(
+        ran.out
+            .contains("ANTHROPIC_BASE_URL is set in your shell (set (not a URL))."),
+        "{}",
+        ran.out
+    );
+}
+
+#[test]
+fn no_shell_base_url_an_empty_one_or_guard_locals_own_is_kept_as_none_and_login_says_nothing_of_it()
+{
+    for shell_base_url in [None, Some(""), Some("http://127.0.0.1:8899")] {
+        let (ran, device, _) = login_from_shell(shell_base_url);
+
+        assert_eq!(device.unwrap().shell_base_url, None, "{shell_base_url:?}");
+        assert!(
+            !ran.out.contains("ANTHROPIC_BASE_URL"),
+            "{shell_base_url:?}: {}",
+            ran.out
+        );
+    }
 }
 
 /// A Device id as Warden makes them: a UUID.

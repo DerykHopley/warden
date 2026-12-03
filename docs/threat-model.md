@@ -228,6 +228,20 @@ Scan of its Device. Numbered on from the downloads' GL1 to GL4.
 | GL7 | A flood of reports or heartbeats | D | A person with a Device token; a broken Guard Local | Scans and Findings writes, or `last_seen_at` writes, slow the database for the Team or everyone | 12 reports per Device an hour and 600 per Team an hour; 60 heartbeats per Device an hour and 3000 per Team an hour, counted apart from reports (#824); each answered 429 `rate_limited` with `Retry-After`, counted in each instance's memory like the sign-in limit (A5); one the Team's limit holds isn't counted against its Device; a report body over 16 KiB answers 413, reading no further, and a heartbeat's body is never read | Guard Local spec, #823, #824 | Built, with tests of each limit on a test clock and one per route over HTTP | SD rate limits |
 | GL8 | Report text reaching a Finding | T, I | A person with a Device token | Words of the attacker's choosing shown on the dashboard as a Finding's evidence | The report's fields are validated by pattern: `login_org` is an 8-4-4-4-12 hex UUID, each hash 64 lower-case hex digits, the version `x.y.z` digits, the agent one of `LaptopProfileAgent`'s values. Only the lower-cased org UUID reaches an outside-org Finding's evidence summary (the agent is named by the Location, `claude-code.login-org`). A hash-mismatch Finding's evidence holds the component's name, Guard Local's version (for that one) and the hash's first 12 hex digits, each pattern-checked; the component is named by the Location too (`guard-local.sha256`, `safeagents.sha256`, `plugin.sha256`) | Guard Local spec, #823, #824 | Built, with unit tests of the evidence and one over HTTP of the 12 digits | #823, #824 |
 
+### SafeAgents in the path (Guard Local spec #562, 15b)
+
+While the laptop is linked and SafeAgents answers, Guard Local writes `env.ANTHROPIC_BASE_URL =
+"http://127.0.0.1:8899"` into Claude Code's user settings, so Claude Code's model calls pass SafeAgents, in flag
+mode, on their way to Anthropic (#925). Numbered on from GL8.
+
+| # | Threat | STRIDE | Who | Impact | Mitigation | Where built | Built or designed | Source |
+|---|---|---|---|---|---|---|---|---|
+| GL9 | Another program holds 8899 | S, I | Another program on the laptop, of the developer's or not | Claude Code's model calls, with their prompts, code and the developer's Anthropic credential, sent to a program posing as SafeAgents | The base URL is written only once Guard Local's own SafeAgents child answers on 8899 (a port another program holds is "already in use by another program", and that SafeAgents isn't started), and it's taken out as soon as that child exits, before the backoff wait, when a start fails, when the service stops, and when it starts again, before SafeAgents is up, in case a killed run left it behind. Another program can still take 8899 in the moment between our child exiting and the value going out; a session started in that moment would call it | Guard Local spec, #925 | Built, with a unit test that a held port leaves the settings file byte for byte as it was, and container tests of a killed SafeAgents and a killed run | #925 |
+| GL10 | Guard Local overrides a developer's own proxy | T | Guard Local itself | A developer's own proxy (and what it does for them: tracing, a company gateway) skipped without their knowing | Guard Local stays out while the shell `login` ran in has an `ANTHROPIC_BASE_URL`, or user settings hold one other than its own, which it never changes or removes; `status` names which, with its origin only. A shell base URL counts from the next login (the service can't see the shell) | Guard Local spec, #925 | Built, with unit tests of the decision and the settings file, and a container test of a shell base URL at login | #925 |
+| GL11 | SafeAgents down stops the developer's work | D | A SafeAgents crash, a failed install, the service stopped | Every model call fails while the base URL points at nothing | Under flag mode, the value is taken out as soon as SafeAgents exits or the service stops, so new sessions go straight to Anthropic. Accepted: a Claude Code session already open keeps calling 8899 until it's restarted (Claude Code reads `env` when a session starts); `status` says so. Block mode, which keeps calls from going around SafeAgents, is slice 17 | Guard Local spec, #925; block, slice 17 | Built (flag); designed (block) | #925 |
+| GL12 | A developer takes the value out, or sets their own | T, R | The developer | Model calls skip SafeAgents | Accepted under flag mode: the settings file is the developer's own, and Guard Local takes its value out rather than fight them. Managed settings, which a developer can't change, are slice 17 | Guard Local spec, #925; slice 17 | Accepted (flag); designed (managed settings) | #925 |
+| GL13 | The journal holds what SafeAgents flagged | I | Whoever reads the developer's files | Flagged calls' raw arguments, and the user turns of every session sent through it, which can hold secrets, read off the laptop | SafeAgents' journal stays on the laptop, in `safeagents/`, which Guard Local makes mode 0700; Guard Local neither reads nor sends it; `service uninstall` deletes it with the state folder. Nothing of it leaves the laptop until slice 16, which sends verdicts, gated by org | Guard Local spec, #923, #925; slice 16 | Built (on the laptop only) | #925 |
+
 ### Secrets and the release (#4, #24)
 
 | # | Threat | STRIDE | Who | Impact | Mitigation | Where built | Built or designed | Source |
@@ -284,6 +298,13 @@ What Warden doesn't protect against, and why. Each names the spec that builds wh
   and tampers with the reporter can send the accepted hashes while running something else. The hash-mismatch Rule
   catches a component replaced or corrupted without the reporter being changed too, not a determined laptop owner;
   proving what runs would need the laptop's own attestation, which Warden doesn't ask for.
+- **Open Claude Code sessions keep calling 8899 after SafeAgents stops** (GL11; Guard Local spec, #925). Guard
+  Local takes its base URL out as soon as SafeAgents exits, but Claude Code reads `env` when a session starts, so a
+  session already open keeps calling 8899, and fails, until the developer restarts it. `status` says so. In flag mode
+  the developer can always restart; block mode (slice 17) decides what happens instead.
+- **A developer can take SafeAgents out of the path** (GL12; Guard Local spec, #925). The base URL lives in the
+  developer's own settings file, and their own `ANTHROPIC_BASE_URL` wins. Managed settings (slice 17) are the
+  control.
 - **The sign-in limit counts per server instance** (A5; slice 5a, #27). The failed sign-ins are kept in each
   instance's memory, so with several Cloud Run instances an address can fail up to 20 times a minute on each, and a
   restart clears the count. A shared store would cost a new service for a limit that only slows token guessing;

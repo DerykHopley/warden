@@ -1,5 +1,6 @@
 //! Claude Code's user settings (`<root>/.claude/settings.json`): `login` adds Guard Local's command hook for each
 //! event `guard-local hook` sends to Warden, and `uninstall` takes it out again, keeping everything else in the file.
+//! The SafeAgents supervisor writes Guard Local's `env.ANTHROPIC_BASE_URL` here, and takes it out (`model_path`).
 
 use std::fmt;
 use std::fs::{self, File, OpenOptions, Permissions};
@@ -11,6 +12,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{Map, Value, json};
 
 use crate::paths::Paths;
+use crate::safeagents;
 
 type Settings = Map<String, Value>;
 
@@ -84,7 +86,7 @@ fn add_with(paths: &Paths, binary: &Path, before_rename: &mut dyn FnMut()) -> Re
                 .expect("read checked each event is a list")
                 .push(Value::Object(group));
         }
-        Some(settings)
+        Ok(Some(settings))
     })
     .map(drop)
 }
@@ -92,9 +94,11 @@ fn add_with(paths: &Paths, binary: &Path, before_rename: &mut dyn FnMut()) -> Re
 /// Takes out Guard Local's hook, and says whether there was any. `Err` says why the file was left as it is, naming it.
 pub fn remove(paths: &Paths) -> Result<bool, String> {
     update(&paths.claude_settings(), &mut || {}, |settings| {
-        let mut settings = settings?;
+        let Some(mut settings) = settings else {
+            return Ok(None);
+        };
         if !take_ours(&mut settings) {
-            return None;
+            return Ok(None);
         }
         if settings
             .get("hooks")
@@ -103,9 +107,93 @@ pub fn remove(paths: &Paths) -> Result<bool, String> {
         {
             settings.shift_remove("hooks");
         }
-        Some(settings)
+        Ok(Some(settings))
     })
     .map_err(|why| why.to_string())
+}
+
+/// The variable that sends Claude Code's model calls elsewhere than Anthropic's API.
+const BASE_URL: &str = "ANTHROPIC_BASE_URL";
+
+/// The `ANTHROPIC_BASE_URL` in user settings' `env`, whoever set it; `None` when there's none. `Err` says why the
+/// file can't be read as Guard Local would change it, naming it.
+pub fn base_url(paths: &Paths) -> Result<Option<String>, String> {
+    let file = paths.claude_settings();
+    let (_, settings) = read(&file)?;
+    let Some(settings) = settings else {
+        return Ok(None);
+    };
+    Ok(env_of(&file, &settings)?
+        .and_then(|env| env.get(BASE_URL))
+        .and_then(Value::as_str)
+        .map(str::to_owned))
+}
+
+/// Writes Guard Local's `ANTHROPIC_BASE_URL` (`safeagents::base_url()`) into user settings' `env`, keeping the rest of
+/// the file; says whether it wrote it. A base URL already there, Guard Local's or another, is left as it is. `Err`
+/// says why the file was left as it is, naming it.
+pub fn add_base_url(paths: &Paths) -> Result<bool, String> {
+    let file = paths.claude_settings();
+    let ours = safeagents::base_url();
+    update(&file, &mut || {}, |settings| {
+        let mut settings = settings.unwrap_or_default();
+        let env = env_of(&file, &settings).map_err(NotAdded::File)?;
+        if env.is_some_and(|env| env.contains_key(BASE_URL)) {
+            return Ok(None);
+        }
+        settings
+            .entry("env")
+            .or_insert_with(|| json!({}))
+            .as_object_mut()
+            .expect("env_of checked env is an object")
+            .insert(BASE_URL.to_owned(), ours.clone().into());
+        Ok(Some(settings))
+    })
+    .map_err(|why| why.to_string())
+}
+
+/// Takes Guard Local's `ANTHROPIC_BASE_URL` out of user settings, and `env` with it when nothing else is left there;
+/// says whether it was there. Another base URL, even one that differs from Guard Local's only in a `/`, isn't its to
+/// take. `Err` says why the file was left as it is, naming it.
+pub fn remove_base_url(paths: &Paths) -> Result<bool, String> {
+    let file = paths.claude_settings();
+    let ours = safeagents::base_url();
+    update(&file, &mut || {}, |settings| {
+        let Some(mut settings) = settings else {
+            return Ok(None);
+        };
+        let env = env_of(&file, &settings).map_err(NotAdded::File)?;
+        if env
+            .and_then(|env| env.get(BASE_URL))
+            .and_then(Value::as_str)
+            != Some(ours.as_str())
+        {
+            return Ok(None);
+        }
+        let env = settings
+            .get_mut("env")
+            .and_then(Value::as_object_mut)
+            .expect("env_of checked env is an object");
+        env.shift_remove(BASE_URL);
+        if env.is_empty() {
+            settings.shift_remove("env");
+        }
+        Ok(Some(settings))
+    })
+    .map_err(|why| why.to_string())
+}
+
+/// The settings' `env`, or `None` when there's none. `Err` for one that isn't an object of strings, as Claude Code
+/// reads it: Guard Local leaves such a file as it is.
+fn env_of<'a>(file: &Path, settings: &'a Settings) -> Result<Option<&'a Settings>, String> {
+    match settings.get("env") {
+        None => Ok(None),
+        Some(Value::Object(env)) if env.values().all(Value::is_string) => Ok(Some(env)),
+        Some(_) => Err(format!(
+            "{}'s \"env\" isn't an object of strings, as Claude Code reads it",
+            file.display()
+        )),
+    }
 }
 
 /// Guard Local's hook, running `binary hook`, or why `binary` can't be written as one: a path that isn't UTF-8, or
@@ -129,18 +217,19 @@ fn hook_for(binary: &Path) -> Result<Value, NotAdded> {
     Ok(hook)
 }
 
-/// Reads the file, changes it with `edit` (given `None` when there's no file; `None` back writes nothing), and
+/// Reads the file, changes it with `edit` (given `None` when there's no file; `None` back writes nothing, and `Err`
+/// leaves the file as it is), and
 /// writes it whole, through a new file moved into place. Just before the move it checks the file is still as it was
 /// read, so a change another program made meanwhile isn't lost: it starts again from that, up to `TRIES` times. Says
 /// whether it wrote the file.
 fn update(
     file: &Path,
     before_rename: &mut dyn FnMut(),
-    edit: impl Fn(Option<Settings>) -> Option<Settings>,
+    edit: impl Fn(Option<Settings>) -> Result<Option<Settings>, NotAdded>,
 ) -> Result<bool, NotAdded> {
     for _ in 0..TRIES {
         let (was, settings) = read(file).map_err(NotAdded::File)?;
-        let Some(settings) = edit(settings) else {
+        let Some(settings) = edit(settings)? else {
             return Ok(false);
         };
         let target = target_of(file).map_err(NotAdded::File)?;
@@ -959,5 +1048,179 @@ mod tests {
         assert_eq!(refusal(&file, &metadata, metadata.uid()), None);
         let why = refusal(&file, &metadata, metadata.uid() + 1).expect("another user's file");
         assert!(why.contains(&file.display().to_string()), "{why}");
+    }
+
+    const OURS: &str = "http://127.0.0.1:8899";
+
+    #[test]
+    fn add_base_url_writes_guard_locals_value_keeping_every_other_key_env_entry_the_hooks_and_the_mode()
+     {
+        let sandbox = sandbox();
+        sandbox.write(
+            &json!({
+                "permissions": { "allow": ["Bash(ls:*)"] },
+                "env": { "DISABLE_TELEMETRY": "1" },
+                "model": "opus"
+            })
+            .to_string(),
+        );
+        add(&sandbox.paths, Path::new(BINARY)).unwrap();
+        let file = sandbox.paths.claude_settings();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o640)).unwrap();
+        let hooks = sandbox.read()["hooks"].clone();
+
+        assert_eq!(add_base_url(&sandbox.paths), Ok(true));
+
+        let settings = sandbox.read();
+        assert_eq!(
+            settings["env"],
+            json!({ "DISABLE_TELEMETRY": "1", "ANTHROPIC_BASE_URL": OURS })
+        );
+        assert_eq!(settings["permissions"], json!({ "allow": ["Bash(ls:*)"] }));
+        assert_eq!(settings["model"], "opus");
+        assert_eq!(settings["hooks"], hooks);
+        assert_eq!(
+            std::fs::metadata(&file).unwrap().permissions().mode() & 0o7777,
+            0o640
+        );
+        assert_eq!(base_url(&sandbox.paths), Ok(Some(OURS.to_owned())));
+        assert_eq!(add_base_url(&sandbox.paths), Ok(false), "already there");
+    }
+
+    #[test]
+    fn add_base_url_with_no_file_or_an_empty_one_writes_only_the_env_entry() {
+        for text in [None, Some(""), Some(" \n")] {
+            let sandbox = sandbox();
+            if let Some(text) = text {
+                sandbox.write(text);
+            }
+            assert_eq!(base_url(&sandbox.paths), Ok(None), "{text:?}");
+            assert_eq!(remove_base_url(&sandbox.paths), Ok(false), "{text:?}");
+
+            assert_eq!(add_base_url(&sandbox.paths), Ok(true), "{text:?}");
+
+            assert_eq!(
+                sandbox.read(),
+                json!({ "env": { "ANTHROPIC_BASE_URL": OURS } }),
+                "{text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn add_base_url_writes_through_a_link_and_keeps_the_link() {
+        let sandbox = sandbox();
+        let dotfiles = sandbox.paths.root().join("dotfiles");
+        std::fs::create_dir_all(&dotfiles).unwrap();
+        std::fs::create_dir_all(sandbox.paths.claude_dir()).unwrap();
+        let target = dotfiles.join("settings.json");
+        std::fs::write(&target, "{\"model\": \"opus\"}").unwrap();
+        let file = sandbox.paths.claude_settings();
+        std::os::unix::fs::symlink(&target, &file).unwrap();
+
+        assert_eq!(add_base_url(&sandbox.paths), Ok(true));
+
+        assert!(
+            std::fs::symlink_metadata(&file)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        let written: Value =
+            serde_json::from_str(&std::fs::read_to_string(&target).unwrap()).unwrap();
+        assert_eq!(
+            written,
+            json!({ "model": "opus", "env": { "ANTHROPIC_BASE_URL": OURS } })
+        );
+    }
+
+    #[test]
+    fn remove_base_url_takes_out_only_guard_locals_value_and_an_env_it_emptied() {
+        let sandbox = sandbox();
+        sandbox.write(
+            &json!({ "env": { "DISABLE_TELEMETRY": "1", "ANTHROPIC_BASE_URL": OURS }, "model": "opus" })
+                .to_string(),
+        );
+
+        assert_eq!(remove_base_url(&sandbox.paths), Ok(true));
+        assert_eq!(
+            sandbox.read(),
+            json!({ "env": { "DISABLE_TELEMETRY": "1" }, "model": "opus" })
+        );
+        assert_eq!(base_url(&sandbox.paths), Ok(None));
+        assert_eq!(remove_base_url(&sandbox.paths), Ok(false), "nothing left");
+
+        sandbox
+            .write(&json!({ "model": "opus", "env": { "ANTHROPIC_BASE_URL": OURS } }).to_string());
+        assert_eq!(remove_base_url(&sandbox.paths), Ok(true));
+        assert_eq!(sandbox.read(), json!({ "model": "opus" }));
+    }
+
+    #[test]
+    fn another_base_url_in_the_settings_is_never_changed_or_removed() {
+        for theirs in [
+            "http://127.0.0.1:8787",
+            "http://127.0.0.1:8899/",
+            "http://localhost:8899",
+            "",
+        ] {
+            let sandbox = sandbox();
+            let text = json!({ "env": { "ANTHROPIC_BASE_URL": theirs } }).to_string();
+            sandbox.write(&text);
+
+            assert_eq!(add_base_url(&sandbox.paths), Ok(false), "{theirs}");
+            assert_eq!(remove_base_url(&sandbox.paths), Ok(false), "{theirs}");
+
+            assert_eq!(
+                std::fs::read_to_string(sandbox.paths.claude_settings()).unwrap(),
+                text,
+                "{theirs}"
+            );
+            assert_eq!(base_url(&sandbox.paths), Ok(Some(theirs.to_owned())));
+        }
+    }
+
+    #[test]
+    fn an_env_that_is_not_an_object_of_strings_leaves_the_file_byte_for_byte_and_says_why() {
+        for text in [
+            "{\"env\": \"ANTHROPIC_BASE_URL=http://127.0.0.1:8899\"}",
+            "{\"env\": [\"ANTHROPIC_BASE_URL\"]}",
+            "{\"env\": {\"MAX_THINKING_TOKENS\": 1024}}",
+            "{\"env\": {\"X\": null, \"ANTHROPIC_BASE_URL\": \"http://127.0.0.1:8899\"}}",
+        ] {
+            let sandbox = sandbox();
+            sandbox.write(text);
+            let file = sandbox.paths.claude_settings();
+
+            let added = add_base_url(&sandbox.paths);
+            let removed = remove_base_url(&sandbox.paths);
+            let read = base_url(&sandbox.paths);
+
+            for result in [added.map(|_| ()), removed.map(|_| ()), read.map(|_| ())] {
+                let why = result.expect_err(text);
+                assert!(why.contains(&file.display().to_string()), "{text}: {why}");
+                assert!(
+                    why.contains("\"env\" isn't an object of strings"),
+                    "{text}: {why}"
+                );
+            }
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+        }
+    }
+
+    #[test]
+    fn a_file_the_base_url_cannot_be_read_from_says_why_naming_it() {
+        for text in NOT_OURS_TO_REWRITE {
+            let sandbox = sandbox();
+            sandbox.write(text);
+
+            let why = base_url(&sandbox.paths).unwrap_err();
+            assert!(why.contains("settings.json"), "{text}: {why}");
+            assert!(add_base_url(&sandbox.paths).is_err(), "{text}");
+            assert_eq!(
+                std::fs::read_to_string(sandbox.paths.claude_settings()).unwrap(),
+                text
+            );
+        }
     }
 }

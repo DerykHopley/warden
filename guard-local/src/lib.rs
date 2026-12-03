@@ -9,6 +9,7 @@ pub mod device_file;
 pub mod hook;
 pub mod lock;
 pub mod login;
+pub mod model_path;
 pub mod origin;
 pub mod paths;
 pub mod report;

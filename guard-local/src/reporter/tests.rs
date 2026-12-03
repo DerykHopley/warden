@@ -203,6 +203,7 @@ impl Laptop {
             device_id: "dev_1".to_owned(),
             kind: DeviceKind::Company,
             team: "org_test".to_owned(),
+            shell_base_url: None,
         }
         .save(&self.machine.paths)
         .unwrap();

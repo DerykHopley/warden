@@ -62,9 +62,14 @@ fn guard_local_in(root: &Path, args: &[&str]) -> Output {
     Command::new(binary())
         .args(args)
         .env(ROOT_VAR, root)
+        // A login keeps the shell's base URL: only a test that sets one has one.
+        .env_remove(BASE_URL_VAR)
         .output()
         .expect("guard-local runs")
 }
+
+/// What points Claude Code at a proxy, in a shell or in its settings' `env`.
+const BASE_URL_VAR: &str = "ANTHROPIC_BASE_URL";
 
 fn guard_local(args: &[&str]) -> Output {
     guard_local_in(Path::new(ROOT), args)
@@ -1885,6 +1890,11 @@ fn running_safeagents(limit: Duration) -> i32 {
 
 /// A model call to SafeAgents, as Claude Code would send it.
 fn model_call() -> Output {
+    model_call_to(&format!("http://127.0.0.1:{SAFEAGENTS_PORT}"))
+}
+
+/// A model call to `base_url`, as Claude Code sends it with `ANTHROPIC_BASE_URL` set to it.
+fn model_call_to(base_url: &str) -> Output {
     Command::new("curl")
         .args(["--silent", "--show-error", "--fail", "--max-time", "20"])
         .args(["--header", "content-type: application/json"])
@@ -1894,7 +1904,7 @@ fn model_call() -> Output {
             "--data",
             r#"{"model":"claude-container-stub","max_tokens":8,"messages":[{"role":"user","content":"hi"}]}"#,
         ])
-        .arg(format!("http://127.0.0.1:{SAFEAGENTS_PORT}/v1/messages"))
+        .arg(format!("{base_url}/v1/messages"))
         .output()
         .expect("curl runs")
 }
@@ -2067,5 +2077,193 @@ fn without_uv_the_service_reports_and_heartbeats_and_status_says_uv_not_found() 
     );
     assert_eq!(safeagents_pids(), Vec::<i32>::new());
     assert!(!Layout::new(&paths()).tool_dir().exists());
+    reset();
+}
+
+// Slice 15b (#925): Claude Code's model calls go through SafeAgents while the laptop is linked and it answers, and
+// stay direct when a base URL is already set.
+
+/// The `ANTHROPIC_BASE_URL` in Claude Code's user settings, if there is one.
+fn settings_base_url() -> Option<String> {
+    let text = std::fs::read_to_string(paths().claude_settings()).ok()?;
+    let settings: serde_json::Value = serde_json::from_str(&text).ok()?;
+    settings["env"][BASE_URL_VAR].as_str().map(str::to_owned)
+}
+
+/// Guard Local's base URL is in user settings.
+fn in_the_path() -> bool {
+    settings_base_url() == Some(guard_local::safeagents::base_url())
+}
+
+/// `status`'s `model calls:` line.
+fn model_calls_line() -> String {
+    let status = text(&guard_local(&["status"]).stdout);
+    status
+        .lines()
+        .find(|line| line.starts_with("model calls: "))
+        .unwrap_or_else(|| panic!("no model calls: line in\n{status}"))
+        .to_owned()
+}
+
+const THROUGH: &str = "model calls: through SafeAgents (http://127.0.0.1:8899)";
+const DOWN: &str = "model calls: not through SafeAgents: SafeAgents isn't running";
+
+/// A login waits this long at most to be in the path: the supervisor's re-check while SafeAgents runs.
+const LOGIN_PICKED_UP: Duration = Duration::from_secs(5);
+
+#[test]
+#[ignore = "container-only: guard-local/scripts/container-test.sh"]
+fn linked_with_safeagents_answering_model_calls_go_through_it_and_not_while_it_is_down_stopped_or_uninstalled()
+ {
+    reset();
+    give_uv();
+    let upstream = StubUpstream::start();
+    point_safeagents_at(&upstream);
+    let warden = StubDeviceWarden::start();
+    std::fs::create_dir_all(paths().claude_dir()).unwrap();
+    let theirs = serde_json::json!({ "model": "opus", "env": { "OTHER": "1" } });
+    std::fs::write(paths().claude_settings(), theirs.to_string()).unwrap();
+    install(&warden.url);
+    let first = running_safeagents(INSTALL_WAIT);
+    assert_eq!(settings_base_url(), None, "in the path before a login");
+    assert!(
+        model_calls_line()
+            .starts_with("model calls: not through SafeAgents: this laptop isn't linked"),
+        "{}",
+        model_calls_line()
+    );
+
+    // A login after the service started puts SafeAgents in the path.
+    succeeds(&["login", "--team", "org_test", "--kind", "company"]);
+    wait_until_within(
+        LOGIN_PICKED_UP,
+        "the login puts the base URL in",
+        in_the_path,
+    );
+    assert_eq!(model_calls_line(), THROUGH);
+
+    // Story 13 (part): a model call to the base URL Claude Code now reads passes SafeAgents to the upstream.
+    let call = model_call_to(&settings_base_url().unwrap());
+    assert!(
+        call.status.success(),
+        "the model call failed ({}): {}{}",
+        call.status,
+        text(&call.stdout),
+        text(&call.stderr)
+    );
+    assert!(text(&call.stdout).contains(STUB_MESSAGE_ID));
+    assert_eq!(upstream.paths(), ["/v1/messages"]);
+
+    // Story 15 (flag): killed, SafeAgents is out of the path until it answers again.
+    send(first, libc::SIGKILL);
+    wait_until(
+        "the base URL is out and status says SafeAgents isn't running",
+        || settings_base_url().is_none() && model_calls_line().starts_with(DOWN),
+    );
+    wait_until(
+        "SafeAgents answers again with a new pid, back in the path",
+        || safeagents_pids().iter().any(|pid| *pid != first) && answers() && in_the_path(),
+    );
+    assert_eq!(model_calls_line(), THROUGH);
+
+    // Stopping the service takes it out; starting it puts it back.
+    let stop = systemctl(&["stop", UNIT]);
+    assert!(stop.status.success(), "{}", text(&stop.stderr));
+    assert_eq!(settings_base_url(), None, "still in the path once stopped");
+    assert!(
+        model_calls_line().starts_with(DOWN),
+        "{}",
+        model_calls_line()
+    );
+    let start = systemctl(&["start", UNIT]);
+    assert!(start.status.success(), "{}", text(&start.stderr));
+    wait_until_within(
+        Duration::from_secs(30),
+        "the started service puts it back",
+        in_the_path,
+    );
+
+    // Uninstall takes it out, with the hook, and leaves the rest of the file.
+    let out = succeeds(&["service", "uninstall"]);
+    assert!(
+        out.contains(&format!(
+            "Removed Guard Local's ANTHROPIC_BASE_URL from Claude Code's settings ({}).",
+            paths().claude_settings().display()
+        )),
+        "{out}"
+    );
+    assert_eq!(claude_settings(), theirs);
+    reset();
+}
+
+#[test]
+#[ignore = "container-only: guard-local/scripts/container-test.sh"]
+fn a_killed_run_takes_the_base_url_out_as_it_restarts_and_a_shell_base_url_at_login_keeps_it_out() {
+    reset();
+    give_uv();
+    let upstream = StubUpstream::start();
+    point_safeagents_at(&upstream);
+    let warden = StubDeviceWarden::start();
+    install_and_log_in(&warden, "company");
+    let first = running_safeagents(INSTALL_WAIT);
+    wait_until_within(LOGIN_PICKED_UP, "SafeAgents is in the path", in_the_path);
+
+    // A SIGKILLed run can't take it out; its restart does, before SafeAgents answers again.
+    send(running_pid(), libc::SIGKILL);
+    let mut seen_out = false;
+    wait_until_within(
+        Duration::from_secs(30),
+        "the restarted run's SafeAgents is back in the path",
+        || {
+            seen_out |= settings_base_url().is_none();
+            property("NRestarts") == "1"
+                && safeagents_pids().iter().any(|pid| *pid != first)
+                && answers()
+                && in_the_path()
+        },
+    );
+    assert!(seen_out, "the base URL stayed in while SafeAgents was down");
+    let said = this_run(&warden.url);
+    let took_out = said
+        .find("took Guard Local's ANTHROPIC_BASE_URL out of")
+        .unwrap_or_else(|| panic!("the restarted run didn't take it out:\n{said}"));
+    let answered = said
+        .find("SafeAgents answers on")
+        .unwrap_or_else(|| panic!("SafeAgents didn't answer:\n{said}"));
+    assert!(took_out < answered, "{said}");
+
+    // A base URL in the login's shell keeps Guard Local out of the way, and status names it by its origin alone.
+    let login = Command::new(binary())
+        .args(["login", "--team", "org_test", "--kind", "company"])
+        .env(ROOT_VAR, ROOT)
+        .env(BASE_URL_VAR, "http://dev:secret@127.0.0.1:8787/v1?key=abc")
+        .output()
+        .expect("guard-local runs");
+    let said = text(&login.stdout);
+    assert!(login.status.success(), "{said}{}", text(&login.stderr));
+    assert!(
+        said.contains(
+            "Claude Code's model calls won't go through SafeAgents: ANTHROPIC_BASE_URL is set in your shell \
+             (http://127.0.0.1:8787). Unset it and run guard-local login again to put SafeAgents in the path."
+        ),
+        "{said}"
+    );
+    wait_until_within(LOGIN_PICKED_UP, "the shell's base URL takes it out", || {
+        settings_base_url().is_none()
+    });
+    assert_eq!(
+        model_calls_line(),
+        "model calls: not through SafeAgents: ANTHROPIC_BASE_URL is set in your shell (http://127.0.0.1:8787), \
+         so Guard Local stays out of the way"
+    );
+    let device = std::fs::read_to_string(paths().device_file()).unwrap();
+    assert!(
+        !device.contains("secret") && !device.contains("abc"),
+        "{device}"
+    );
+
+    // Logged in again without it, SafeAgents is back in the path.
+    succeeds(&["login", "--team", "org_test", "--kind", "company"]);
+    wait_until_within(LOGIN_PICKED_UP, "the login puts it back", in_the_path);
     reset();
 }
