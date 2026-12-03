@@ -261,7 +261,7 @@ export function serve(routes: Routes) {
 export const meIn =
   (team: string, role: Role = "admin", { userId = "user_1" }: { userId?: string } = {}) =>
   () =>
-    json(200, { userId, team, role, level: "quick", firstVisit: false });
+    json(200, { userId, team, role, level: "quick", firstVisit: false, firstDayShown: false });
 
 /** The requests made to one path, as [url, init] pairs. */
 export const callsTo = (path: string) =>

@@ -155,7 +155,13 @@ describe("PseudonymLinksBody (People spec #561, story 9)", () => {
 });
 
 describe("MeBody.firstVisit (People spec #561, story 6)", () => {
-  const me = { userId: "user_a", team: "org_a", role: "member", level: "quick" };
+  const me = {
+    userId: "user_a",
+    team: "org_a",
+    role: "member",
+    level: "quick",
+    firstDayShown: true,
+  };
 
   it.each([true, false])("accepts firstVisit %s", (firstVisit) => {
     expect(MeBody.parse({ ...me, firstVisit })).toEqual({ ...me, firstVisit });
@@ -166,6 +172,10 @@ describe("MeBody.firstVisit (People spec #561, story 6)", () => {
     ["a firstVisit that isn't a boolean", "yes"],
   ])("refuses %s", (_name, firstVisit) => {
     expectRefused(MeBody, { ...me, firstVisit }, "firstVisit");
+  });
+
+  it("refuses no firstDayShown (#945)", () => {
+    expectRefused(MeBody, { ...me, firstVisit: false, firstDayShown: undefined }, "firstDayShown");
   });
 });
 

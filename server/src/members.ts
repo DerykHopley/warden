@@ -143,8 +143,9 @@ export type Opened =
   /**
    * `firstVisit`: their first-day row says they still land on Me, from the visit that wrote their `team_members` row
    * until `firstDay` is first read. False for someone with no first-day row (in the Team before first days were kept).
+   * `firstDayShown`: they haven't hidden their first day (no first-day row: they haven't).
    */
-  | { kind: "in_team"; role: Role; firstVisit: boolean }
+  | { kind: "in_team"; role: Role; firstVisit: boolean; firstDayShown: boolean }
   /**
    * The Organization has no Team row: it wasn't created on Warden. Nothing was written, whatever their Clerk role (a
    * Team is written only by `writeCreatedTeam`).
@@ -645,7 +646,13 @@ export function createMembers({
                 role: clerkRoleOf("admin"),
               });
             }
-            return { kind: "in_team", role: joinedAs, firstVisit: true, joined: true };
+            return {
+              kind: "in_team",
+              role: joinedAs,
+              firstVisit: true,
+              firstDayShown: true,
+              joined: true,
+            };
           },
         );
       } catch (error) {
@@ -677,7 +684,8 @@ export function createMembers({
           });
         }
       }
-      return { kind: "in_team", role: opened.role, firstVisit: opened.firstVisit };
+      const { role, firstVisit, firstDayShown } = opened;
+      return { kind: "in_team", role, firstVisit, firstDayShown };
     },
 
     list: async (team, askedBy) => {
@@ -1095,11 +1103,14 @@ async function roleOf(tx: Transaction<Database>, userId: string): Promise<Role |
 /** The foreign key from a first day to its person's `team_members` row (0025_first_days). */
 const FIRST_DAY_MEMBER_KEY = "first_days_member";
 
-/** The person's Role, and whether they still land on Me (no first-day row: they don't), when they're in the Team. */
+/**
+ * The person's Role, whether they still land on Me (no first-day row: they don't), and whether their first day still
+ * shows (no row: it does), when they're in the Team.
+ */
 async function visitOf(
   tx: Transaction<Database>,
   userId: string,
-): Promise<{ role: Role; firstVisit: boolean } | undefined> {
+): Promise<{ role: Role; firstVisit: boolean; firstDayShown: boolean } | undefined> {
   const row = await tx
     .selectFrom("team_members")
     .leftJoin("first_days", (on) =>
@@ -1107,10 +1118,12 @@ async function visitOf(
         .onRef("first_days.team_id", "=", "team_members.team_id")
         .onRef("first_days.user_id", "=", "team_members.user_id"),
     )
-    .select(["team_members.role", "first_days.lands_on_me"])
+    .select(["team_members.role", "first_days.lands_on_me", "first_days.dismissed_at"])
     .where("team_members.user_id", "=", userId)
     .executeTakeFirst();
-  return row === undefined ? undefined : { role: row.role, firstVisit: row.lands_on_me === true };
+  if (row === undefined) return undefined;
+  const { role, lands_on_me, dismissed_at } = row;
+  return { role, firstVisit: lands_on_me === true, firstDayShown: dismissed_at == null };
 }
 
 async function join(

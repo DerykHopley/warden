@@ -254,7 +254,7 @@ describe("Sign in with Discord, when Clerk already holds a session (#937)", () =
     ["an active session", undefined, "https://clerk.example/refresh?to=/findings"],
     ["one waiting on setup-mfa", { key: "setup-mfa" as const }, "/findings?sign-in=email"],
     // Clerk loads its `taskUrls` address itself for this task; were it to call `navigate`, it goes to that same address.
-    ["one waiting on choose-organization", { key: "choose-organization" as const }, "/setup"],
+    ["one waiting on choose-organization", { key: "choose-organization" as const }, "/me"],
   ])(
     "for %s, goes where Clerk's navigate says: the return path, the choose-organization task's address, or the email form, where Clerk's sign-in shows any other task",
     async (_which, currentTask, expected) => {

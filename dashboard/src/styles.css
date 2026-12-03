@@ -201,6 +201,8 @@ h1[data-focus]:focus-visible,
 .card-line:focus-visible,
 .judge-model-default:focus-visible,
 .next-steps a:focus-visible,
+.module-steps a:focus-visible,
+.module-invite a:focus-visible,
 .install-card-link a:focus-visible,
 .email-sign-in a:focus-visible,
 .first-day h2:focus-visible,
@@ -2512,12 +2514,56 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   list-style: none;
 }
 
-.next-steps a {
+.next-steps a,
+.module-steps a,
+.module-invite a {
   display: inline-flex;
   align-items: center;
   min-height: 44px;
   color: var(--accent);
   border-radius: var(--radius);
+}
+
+/* An Admin's "Where to go next" (#945): a card per module, stacked in the first-day card, each step a link with Done
+   beside it once the Team's data says so, then the invite step under them all. */
+.module-cards {
+  display: grid;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.module-card {
+  min-width: 0;
+  padding: 12px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  overflow-wrap: anywhere;
+}
+
+.module-card h4 {
+  margin: 0;
+  font-family: var(--font-head);
+  font-weight: 600;
+  font-size: 1rem;
+}
+
+.module-card p {
+  margin: 4px 0 0;
+  color: var(--muted);
+}
+
+.module-steps {
+  margin: 4px 0 0;
+  padding-left: 20px;
+}
+
+.step-done {
+  color: var(--ok);
+  font-weight: 600;
+}
+
+.module-invite {
+  margin: 12px 0 0;
 }
 
 .first-day-end {

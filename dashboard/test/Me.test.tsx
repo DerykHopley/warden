@@ -8,6 +8,7 @@ import type { Finding, MeSession, MeSessionsBody, Role, SessionOutcome } from "@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { dayAndTimeWords, dayWords } from "../src/date-words.ts";
 import { FINDING_GONE } from "../src/decisions.ts";
+import { NOTHING_STARTED, type TeamStart } from "../src/first-day.ts";
 import { MePage } from "../src/Me.tsx";
 import type { PanelContext } from "../src/panel.ts";
 import { callsTo, deferred, fetchMock, json, meIn, serve, type Routes } from "./fake-api.ts";
@@ -28,9 +29,9 @@ const NOT_LINKED: MeSessionsBody = { linked: false, sessions: [], more: false, f
 
 /**
  * Renders MePage alone as `role` in org_a, with /api/me (in org_a), the first day (shown, at the Details tier), no
- * link and so no sessions answered unless `routes` says otherwise.
+ * link and so no sessions answered unless `routes` says otherwise; `teamStart` is the shell's read of the Team's start.
  */
-function renderMe(role: Role = "member", routes: Routes = {}) {
+function renderMe(role: Role = "member", routes: Routes = {}, teamStart?: TeamStart) {
   serve({
     me: meIn("org_a", role),
     firstDay: () => json(200, { dismissed: false, privacyTier: "details" }),
@@ -44,6 +45,7 @@ function renderMe(role: Role = "member", routes: Routes = {}) {
     onSessionEnded: vi.fn(),
     refreshMe: vi.fn(),
     panel: { setContext: vi.fn(), open: vi.fn(), uncover: vi.fn() },
+    teamStart,
   };
   const { unmount } = render(<MePage {...props} />);
   return { ...props, unmount };
@@ -110,15 +112,7 @@ describe("MePage", () => {
         ["Overview: where your Team is on the journey", "/overview"],
       ],
     ],
-    [
-      "admin",
-      [
-        ["Findings: what's open in your Team's code", "/findings"],
-        ["Overview: where your Team is on the journey", "/overview"],
-        ["Setup: connect GitHub and turn on the agent hook", "/setup"],
-      ],
-    ],
-  ])("shows a %s where to go next, Setup to an Admin only", async (role, links) => {
+  ])("shows a %s today's where to go next, with no module cards", async (role, links) => {
     renderMe(role);
     await firstDay();
 
@@ -126,6 +120,54 @@ describe("MePage", () => {
     expect(next.getAllByRole("link").map((a) => [a.textContent, a.getAttribute("href")])).toEqual(
       links,
     );
+    expect(screen.queryByRole("region", { name: "Guard" })).not.toBeInTheDocument();
+  });
+
+  it("shows an Admin a card per module, each step a link marked Done from the Team's start, then Invite your Team (#945)", async () => {
+    renderMe("admin", {}, { ...NOTHING_STARTED, githubConnected: true, invited: true });
+    await firstDay();
+
+    const card = (name: string) => within(screen.getByRole("region", { name }));
+    const steps = (name: string) =>
+      card(name)
+        .getAllByRole("listitem")
+        .map((item) => [item.textContent, within(item).getByRole("link").getAttribute("href")]);
+    expect(
+      card("Guard").getByText("See what your AI coding agents and repos are exposed to."),
+    ).toBeVisible();
+    expect(steps("Guard")).toEqual([
+      ["Connect GitHub Done", "/setup#setup-github"],
+      ["Choose Repos", "/setup#setup-repos"],
+      ["See the first Scan's Findings", "/findings?module=guard"],
+      ["Turn on the agent hook (optional)", "/setup#setup-hook"],
+    ]);
+    expect(
+      card("Patch").getByText("Know which shipped software has known vulnerabilities."),
+    ).toBeVisible();
+    expect(steps("Patch")).toEqual([
+      ["Connect GitHub Done", "/setup#setup-github"],
+      ["Add a Product", "/products"],
+      ["See its vulnerability Findings", "/findings?module=patch"],
+    ]);
+    expect(card("Vouch").getByText("See how ready you are for an audit.")).toBeVisible();
+    expect(steps("Vouch")).toEqual([
+      ["Turn on a Catalogue", "/setup#setup-catalogues"],
+      ['See "Are we ready for the audit?" and its Gaps', "/overview#audit"],
+    ]);
+    const invite = screen.getByRole("link", { name: "Invite your Team" });
+    expect(invite).toHaveAttribute("href", "/people");
+    expect(invite.parentElement).toHaveTextContent("For any module: Invite your Team Done");
+    expect(screen.queryByRole("link", { name: /^Findings:/ })).not.toBeInTheDocument();
+  });
+
+  it("shows an Admin the module cards with nothing marked Done before the Team's start is read", async () => {
+    renderMe("admin");
+    await firstDay();
+
+    expect(within(screen.getByRole("region", { name: "Guard" })).getAllByRole("link")).toHaveLength(
+      4,
+    );
+    expect(screen.queryByText("Done")).not.toBeInTheDocument();
   });
 
   it.each<[string, Routes["firstDay"], string]>([
@@ -421,6 +463,23 @@ describe("hiding the first day", () => {
       dismissed: false,
     });
   });
+
+  it.each<[Role, number]>([
+    ["admin", 1],
+    ["member", 0],
+  ])(
+    "asks /api/me again after a hide as %s, %i times, so the header's pages follow (#945)",
+    async (role, asks) => {
+      const props = renderMe(role, {
+        setFirstDay: () => json(200, { dismissed: true, privacyTier: "details" }),
+      });
+      await firstDay();
+      await userEvent.click(screen.getByRole("button", { name: "Hide this" }));
+      await screen.findByRole("button", { name: "Show your first day again" });
+
+      expect(props.refreshMe).toHaveBeenCalledTimes(asks);
+    },
+  );
 
   it("shows only Show your first day again when the server says it's hidden", async () => {
     renderMe("member", { firstDay: () => json(200, { dismissed: true, privacyTier: "details" }) });

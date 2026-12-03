@@ -52,6 +52,11 @@ person's first visit since they joined or rejoined the Team, while the Admin who
 sends at most 20 an hour.
 _Avoid_: invite (as a noun)
 
+**First day**:
+A person's welcome on Me when they join a Team: what Warden collects about them, and where to go next. An Admin's
+first day shows the modules to start with and their steps. It stays until they hide it.
+_Avoid_: onboarding, tour, guide
+
 **Team creation limit**:
 Who may create a new Team from Warden's own "Name your Team" page. A server setting: `discord` (the default) lets
 in members of one Discord server plus the people on the Team creators list; `open` lets anyone in. Checked only when

@@ -27,13 +27,14 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 const header = () => within(screen.getByRole("banner"));
-const me = (team: string | null, role: string | null, firstVisit = false) =>
+const me = (team: string | null, role: string | null, firstVisit = false, firstDayShown = false) =>
   json(200, {
     userId: "user_1",
     team,
     role,
     level: team === null ? null : "quick",
     firstVisit,
+    firstDayShown,
   });
 
 /** The Me page's reads (People spec #561): the first day, not hidden, and no link yet. */
@@ -42,12 +43,12 @@ const meReads = {
   pseudonymLink: () => json(200, { link: null }),
 };
 
-const overview = (team = "org_a") =>
+const overview = (team = "org_a", lastScanAt: string | null = null) =>
   json(200, {
     team,
     level: "quick",
     audit: { answer: "no_catalogue", gaps: 0, waiting: 0, catalogues: [], controls: [] },
-    last_scan_at: null,
+    last_scan_at: lastScanAt,
     has_findings: false,
     period_days: 30,
     agent_sessions: { hook_active: false, judged: 0, needs_human_review: 0 },
@@ -408,6 +409,63 @@ describe("a person's first visit to a Team (People spec #561, story 6)", () => {
 
     expect(await screen.findByRole("heading", { level: 2, name: "Your first day" })).toBeVisible();
     expect(location.pathname).toBe("/me");
+  });
+});
+
+describe("the header while an Admin's first day shows (#945)", () => {
+  const ALWAYS = ["Overview", "People", "Setup", "Me"];
+  const EVERY = ["Findings", "Overview", "Products", "People", "Setup", "Me"];
+  const twoMembers = () =>
+    json(200, {
+      members: [
+        { userId: "user_1", role: "admin", joinedAt: "2026-11-20T09:00:00.000Z" },
+        { userId: "user_2", role: "member", joinedAt: "2026-11-20T09:00:00.000Z" },
+      ],
+    });
+  const scanned = () => overview("org_a", "2026-12-01T09:00:00.000Z");
+  const product = { id: "prod_search", name: "Search", repo_urls: [], dependencies: [] };
+
+  it.each([
+    ["an Admin who hid it", "admin", false, {}, EVERY],
+    ["an Admin whose Team started nothing", "admin", true, {}, ALWAYS],
+    [
+      "an Admin whose Team added a Product",
+      "admin",
+      true,
+      { products: () => json(200, { team: "org_a", products: [product] }) },
+      ["Overview", "Products", "People", "Setup", "Me"],
+    ],
+    [
+      "an Admin whose Team ran a Scan",
+      "admin",
+      true,
+      { overview: scanned },
+      ["Findings", "Overview", "People", "Setup", "Me"],
+    ],
+    ["a Lead whose first day shows", "lead", true, {}, EVERY],
+  ] as const)("shows %s the pages they can start with", async (_, role, shown, more, pages) => {
+    window.history.replaceState(null, "", "/me");
+    clerk.auth.orgId = "org_a";
+    serve({
+      me: () => me("org_a", role, false, shown),
+      ...meReads,
+      installations: () => json(200, { installations: [] }),
+      repos: () => json(200, { repos: [] }),
+      overview: () => overview(),
+      products: () => json(200, { team: "org_a", products: [] }),
+      members: twoMembers,
+      invitations: () => json(200, { invitations: [] }),
+      ...more,
+    });
+    render(<App />);
+
+    expect(await screen.findByRole("heading", { level: 2, name: "Your first day" })).toBeVisible();
+    // The invite step shows Done once the Team's start is read: two members.
+    if (role === "admin" && shown) {
+      expect(await screen.findAllByText("Done")).not.toHaveLength(0);
+    }
+    expect(headerLinks().map(([label]) => label)).toEqual(pages);
+    if (role !== "admin" || !shown) expect(callsTo("/api/repos")).toHaveLength(0);
   });
 });
 

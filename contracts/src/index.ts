@@ -39,6 +39,7 @@ export function startsScans(role: Role | null): boolean {
  * token's active Clerk Organization id), their Role in it from Warden's own table, and the Team's Level. Each is null
  * when the token has no active Organization. `firstVisit` is true from the person's first visit to the Team (or their
  * first since they left it) until the Me page has loaded once (`GET /api/me/first-day`); false with no Team.
+ * `firstDayShown` is true while the person hasn't hidden their first day on Me (#945); false with no Team.
  */
 export const MeBody = z.object({
   userId: z.string().min(1),
@@ -46,6 +47,7 @@ export const MeBody = z.object({
   role: Role.nullable(),
   level: Level.nullable(),
   firstVisit: z.boolean(),
+  firstDayShown: z.boolean(),
 });
 export type MeBody = z.infer<typeof MeBody>;
 

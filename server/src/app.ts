@@ -291,7 +291,7 @@ export function createApp(deps: AppDeps, mount?: MountRoutes): Hono<AppEnv> {
   ): Promise<
     | Response
     | { session: Session; team: null }
-    | { session: Session; team: string; role: Role; firstVisit: boolean }
+    | { session: Session; team: string; role: Role; firstVisit: boolean; firstDayShown: boolean }
   > {
     const session = await signIn(c);
     if (session instanceof Response) return session;
@@ -313,7 +313,8 @@ export function createApp(deps: AppDeps, mount?: MountRoutes): Hono<AppEnv> {
     if (opened.kind === "clerk_unreachable") {
       return c.json({ error: "Clerk couldn't be reached; try again" }, 503);
     }
-    return { session, team: session.team.id, role: opened.role, firstVisit: opened.firstVisit };
+    const { role, firstVisit, firstDayShown } = opened;
+    return { session, team: session.team.id, role, firstVisit, firstDayShown };
   }
 
   const requireRole: RequireRole = (needed) => async (c, next) => {
@@ -333,14 +334,15 @@ export function createApp(deps: AppDeps, mount?: MountRoutes): Hono<AppEnv> {
   });
 
   // Opening Warden joins an existing Team, and answers the person's Team, Role and the Team's Level (each null with
-  // no Team), and whether this is their first visit (false with no Team). The Findings page's Level line reads it
-  // here, so it needs no call of its own.
+  // no Team), and whether this is their first visit and their first day still shows (each false with no Team). The
+  // Findings page's Level line reads it here, so it needs no call of its own.
   app.get("/api/me", async (c) => {
     const opened = await openSession(c);
     if (opened instanceof Response) return opened;
     const { session, team } = opened;
     const role = team === null ? null : opened.role;
     const firstVisit = team === null ? false : opened.firstVisit;
+    const firstDayShown = team === null ? false : opened.firstDayShown;
     // The same facts the Overview reads, over the same period, so the two never disagree.
     const level =
       team === null
@@ -349,7 +351,8 @@ export function createApp(deps: AppDeps, mount?: MountRoutes): Hono<AppEnv> {
             auditReady: await deps.audit.auditReady(team),
             ...standardFacts(await deps.agentSessions.activity(team, OVERVIEW_PERIOD_DAYS)),
           });
-    return c.json({ userId: session.userId, team, role, level, firstVisit } satisfies MeBody);
+    const body = { userId: session.userId, team, role, level, firstVisit, firstDayShown };
+    return c.json(body satisfies MeBody);
   });
 
   // A person's own first-day section on Me (People spec #561, stories 6 and 7): whether they've hidden it, and the

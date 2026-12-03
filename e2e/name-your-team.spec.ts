@@ -1,5 +1,5 @@
-// The Name your Team page (spec #845, stories 3 to 6 and 10, slice 3 #878): a person names a Team and lands on its
-// Setup as its Admin, or reads why Warden won't create it. Each test signs in itself, most with no Team, as Clerk signs
+// The Name your Team page (spec #845, stories 3 to 6 and 10, slice 3 #878): a person names a Team and lands on Me
+// (#945) as its Admin, or reads why Warden won't create it. Each test signs in itself, most with no Team, as Clerk signs
 // in someone in no Organization (`signInWithNoTeamOn`); the stand-in's switch to the new Team is answered by the test.
 // The server's Organization create goes to the Clerk fake (`fake-clerk.ts`), which logs it (`E2E_FAKE_CLERK_LOG`), and
 // its Discord check to the Discord fake (`fake-discord.ts`). Ruth, on the Team creators list, is this file's alone;
@@ -82,17 +82,20 @@ async function create(page: Page, name: string) {
   await button.click();
 }
 
-/** Lands on `/setup`, with `teamName` and "Admin" in the header. */
-async function expectSetupOf(page: Page, baseURL: string, teamName: string) {
-  await expect(page).toHaveURL(new URL("/setup", baseURL).href);
+/** Lands on Me (#945), with `teamName` and "Admin" in the header and the first day's module cards. */
+async function expectMeOf(page: Page, baseURL: string, teamName: string) {
+  await expect(page).toHaveURL(new URL("/me", baseURL).href);
   const banner = page.getByRole("banner");
   await expect(banner).toContainText(teamName);
   await expect(banner).toContainText("Admin");
+  for (const module of ["Guard", "Patch", "Vouch"]) {
+    await expect(page.getByRole("region", { name: module })).toBeVisible();
+  }
 }
 
 test.describe("Name your Team (spec #845)", () => {
   test(
-    "story 3 and 10: a Team creator names a Team with a joiner, lands on its Setup as Admin, then creates a second from New Team",
+    "story 3 and 10: a Team creator names a Team with a joiner, lands on Me with the module cards as Admin, then creates a second from New Team",
     SIGNS_IN_ITSELF,
     async ({ page, baseURL }) => {
       const createsBefore = createsBy(RUTH.userId).length;
@@ -103,7 +106,7 @@ test.describe("Name your Team (spec #845)", () => {
       // An emoji ZWJ sequence: the joiner sits between two visible characters, as #855 allows.
       const first = "Ruth's 👩‍💻 Team";
       await create(page, first);
-      await expectSetupOf(page, baseURL!, first);
+      await expectMeOf(page, baseURL!, first);
       const creates = createsBy(RUTH.userId).slice(createsBefore);
       expect(creates).toHaveLength(1);
       expect(creates[0]!.body).toMatchObject({ name: first, created_by: RUTH.userId });
@@ -116,13 +119,13 @@ test.describe("Name your Team (spec #845)", () => {
 
       const second = "Ruth's second Team";
       await create(page, second);
-      await expectSetupOf(page, baseURL!, second);
+      await expectMeOf(page, baseURL!, second);
       expect(createsBy(RUTH.userId).slice(createsBefore)).toHaveLength(2);
     },
   );
 
   test(
-    "story 4: someone in the Discord server creates a Team and lands on its Setup as Admin",
+    "story 4: someone in the Discord server creates a Team and lands on Me as Admin",
     SIGNS_IN_ITSELF,
     async ({ page, baseURL }) => {
       const createsBefore = createsBy(SHAFI.userId).length;
@@ -130,13 +133,13 @@ test.describe("Name your Team (spec #845)", () => {
       await page.goto("/");
       const name = "Shafi's Team";
       await create(page, name);
-      await expectSetupOf(page, baseURL!, name);
+      await expectMeOf(page, baseURL!, name);
       expect(createsBy(SHAFI.userId).slice(createsBefore)).toHaveLength(1);
     },
   );
 
   test(
-    "#937: a new person whose session waits on Clerk's choose-organization task is sent to Name your Team, not Clerk's task screen, and lands on their Team's Setup",
+    "#937: a new person whose session waits on Clerk's choose-organization task is sent to Name your Team, not Clerk's task screen, and lands on Me in their Team",
     SIGNS_IN_ITSELF,
     async ({ page, baseURL }) => {
       const createsBefore = createsBy(SHAFI.userId).length;
@@ -156,12 +159,46 @@ test.describe("Name your Team (spec #845)", () => {
           (window as { __WARDEN_E2E_TASK_URLS__?: Record<string, string> })
             .__WARDEN_E2E_TASK_URLS__?.["choose-organization"],
       );
-      expect(taskUrl).toBe("/setup");
+      expect(taskUrl).toBe("/me");
 
       const name = "Shafi's first Team";
       await create(page, name);
-      await expectSetupOf(page, baseURL!, name);
+      await expectMeOf(page, baseURL!, name);
       expect(createsBy(SHAFI.userId).slice(createsBefore)).toHaveLength(1);
+    },
+  );
+
+  test(
+    "#945: a creator's first day shows the pages to start with in the header until they hide it, and every page after",
+    SIGNS_IN_ITSELF,
+    async ({ page, baseURL }) => {
+      await signInWithNoTeamOn(page, baseURL!, RUTH);
+      await page.goto("/");
+      await create(page, "Ruth's first-day Team");
+      await expectMeOf(page, baseURL!, "Ruth's first-day Team");
+      const pages = page.getByRole("banner").getByRole("navigation", { name: "Pages" });
+      const links = pages.getByRole("link");
+      // A new Team has no Product and no Scan yet.
+      await expect(links).toHaveText(["Overview", "People", "Setup", "Me"]);
+
+      const firstDay = page.getByRole("region", { name: "Your first day" });
+      const steps = firstDay.locator(".module-steps a, .module-invite a");
+      await expect(steps).toHaveCount(10);
+      await expectTargets(await steps.all());
+      await expectRings(page, await steps.all());
+      for (const width of [390, 1024, 1600]) {
+        await page.setViewportSize({ width, height: 900 });
+        expect(await expectNoSidewaysScroll(page), `at ${width}px`).toBeLessThanOrEqual(width);
+      }
+
+      await firstDay.getByRole("button", { name: "Hide this" }).click();
+      await expect(links).toHaveText(["Findings", "Overview", "Products", "People", "Setup", "Me"]);
+      await page.reload();
+      await expect(links).toHaveText(["Findings", "Overview", "Products", "People", "Setup", "Me"]);
+
+      await page.getByRole("button", { name: "Show your first day again" }).click();
+      await expect(links).toHaveText(["Overview", "People", "Setup", "Me"]);
+      await expect(page.getByRole("region", { name: "Guard" })).toBeVisible();
     },
   );
 

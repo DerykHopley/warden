@@ -24,6 +24,7 @@ describe("GET /api/me", () => {
       role: null,
       level: null,
       firstVisit: false,
+      firstDayShown: false,
     });
   });
 
@@ -42,6 +43,7 @@ describe("GET /api/me", () => {
         role: null,
         level: null,
         firstVisit: false,
+        firstDayShown: false,
       });
     },
   );

@@ -36,6 +36,7 @@ import type { PageProps } from "./App.tsx";
 import { dayAndTimeWords, dayWords } from "./date-words.ts";
 import { FINDING_GONE } from "./decisions.ts";
 import { usePanelFindingFocus } from "./finding-focus.ts";
+import { firstDaySteps, NOTHING_STARTED, type Step, type TeamStart } from "./first-day.ts";
 import { shortId } from "./findings.ts";
 import { HowToDisclosure } from "./HowToDisclosure.tsx";
 import {
@@ -122,7 +123,7 @@ function sayRefused(
 /** What takes focus once the next render lands: Show your first day again, or the section's heading. */
 type FocusTarget = "show" | "heading";
 
-export function MePage({ getToken, me, onSessionEnded, refreshMe, panel }: PageProps) {
+export function MePage({ getToken, me, onSessionEnded, refreshMe, panel, teamStart }: PageProps) {
   const read = useCallback(() => askInTeam(getToken, me.team, readPage), [getToken, me.team]);
   const page = useWardenCall<MeRead>(read, onSessionEnded);
   const { setResult } = page;
@@ -179,6 +180,8 @@ export function MePage({ getToken, me, onSessionEnded, refreshMe, panel }: PageP
         : old,
     );
     focusNext.current = result.dismissed ? "show" : "heading";
+    // An Admin's header shows fewer pages while their first day shows (#945).
+    if (me.role === "admin") refreshMe();
   }
 
   const onLinked = useCallback(
@@ -200,6 +203,7 @@ export function MePage({ getToken, me, onSessionEnded, refreshMe, panel }: PageP
           firstDay={shown.firstDay}
           link={shown.link}
           role={me.role}
+          start={teamStart ?? NOTHING_STARTED}
           headingRef={headingRef}
           busy={busy}
           line={line}
@@ -257,6 +261,7 @@ function FirstDay({
   firstDay: FirstDayBody;
   link: PseudonymLinkBody | null;
   role: PageProps["me"]["role"];
+  start: TeamStart;
   headingRef: RefObject<HTMLHeadingElement | null>;
   busy: boolean;
   line: string | null;
@@ -288,19 +293,18 @@ function FirstDay({
       </ul>
       <LinkStep {...props.linkStep} link={props.link} />
       <h3 id={`${id}-next`}>Where to go next</h3>
-      <ul className="next-steps" aria-labelledby={`${id}-next`}>
-        <li>
-          <a href="/findings">Findings: what's open in your Team's code</a>
-        </li>
-        <li>
-          <a href="/overview">Overview: where your Team is on the journey</a>
-        </li>
-        {props.role === "admin" && (
+      {props.role === "admin" ? (
+        <ModuleCards start={props.start} />
+      ) : (
+        <ul className="next-steps" aria-labelledby={`${id}-next`}>
           <li>
-            <a href="/setup">Setup: connect GitHub and turn on the agent hook</a>
+            <a href="/findings">Findings: what's open in your Team's code</a>
           </li>
-        )}
-      </ul>
+          <li>
+            <a href="/overview">Overview: where your Team is on the journey</a>
+          </li>
+        </ul>
+      )}
       <div className="first-day-end">
         {/* Busy, not disabled: a disabled button drops focus, and a screen reader loses its place. */}
         <button
@@ -319,6 +323,54 @@ function FirstDay({
         )}
       </div>
     </section>
+  );
+}
+
+/** An Admin's "Where to go next" (#945): a card per module, each step a link in any order, then the invite step. */
+function ModuleCards({ start }: { start: TeamStart }) {
+  const id = useId();
+  const { cards, invite } = firstDaySteps(start);
+  return (
+    <>
+      <p className="muted">
+        Start with any module, in any order. The header shows more pages as you start them, and all
+        of them once you hide this.
+      </p>
+      <div className="module-cards">
+        {cards.map((card) => (
+          <section key={card.name} className="module-card" aria-labelledby={`${id}-${card.name}`}>
+            <h4 id={`${id}-${card.name}`}>{card.name}</h4>
+            <p>{card.gives}</p>
+            <ol className="module-steps">
+              {card.steps.map((step) => (
+                <li key={step.words}>
+                  <StepLink step={step} />
+                </li>
+              ))}
+            </ol>
+          </section>
+        ))}
+      </div>
+      <p className="module-invite">
+        For any module: <StepLink step={invite} />
+      </p>
+    </>
+  );
+}
+
+/** A first-day step: its link, "(optional)" when it is, and Done once the Team's data says so. */
+function StepLink({ step }: { step: Step }) {
+  return (
+    <>
+      <a href={step.href}>{step.words}</a>
+      {step.optional && " (optional)"}
+      {step.done && (
+        <>
+          {" "}
+          <span className="step-done">Done</span>
+        </>
+      )}
+    </>
   );
 }
 

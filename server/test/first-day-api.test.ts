@@ -121,6 +121,18 @@ describe("PUT /api/me/first-day: hiding the first-day section and bringing it ba
     expect((await rows(team))[0]!.dismissed_at).toBeNull();
   });
 
+  it("answers /api/me firstDayShown true until it's hidden, false then, and true once it's back (#945)", async () => {
+    const team = await teamOf([["user_ada", "member"]]);
+    // No first-day row: never hidden.
+    expect((await me("user_ada", team)).firstDayShown).toBe(true);
+
+    await change("user_ada", team, { dismissed: true });
+    expect((await me("user_ada", team)).firstDayShown).toBe(false);
+
+    await change("user_ada", team, { dismissed: false });
+    expect((await me("user_ada", team)).firstDayShown).toBe(true);
+  });
+
   it("stores a dismissal for someone stored before first days existed, without making it their first visit", async () => {
     const team = await teamOf([["user_ada", "member"]]);
 

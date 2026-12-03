@@ -9,9 +9,10 @@ import {
   type ComponentType,
   type CSSProperties,
 } from "react";
-import { askAboutTeam, type GetToken } from "./api.ts";
+import { askAboutTeam, type GetToken, type Refused } from "./api.ts";
 import { AskWardenPanel, usePanelState } from "./AskWardenPanel.tsx";
 import { FindingsPage } from "./Findings.tsx";
+import { readTeamStart, shownOnFirstDay, type TeamStart } from "./first-day.ts";
 import { CALLBACK_PAGES, FrameTeamRefused } from "./GitHubCallback.tsx";
 import { READ_APP, WRITE_APP } from "./github-setup.ts";
 import { landingPage, ME_PAGE } from "./landing.ts";
@@ -22,6 +23,7 @@ import { OverviewPage } from "./Overview.tsx";
 import { nothingToDo, type PagePanel, type PanelContext } from "./panel.ts";
 import { PeoplePage } from "./People.tsx";
 import { signedInPersonName } from "./person-name.ts";
+import { askInTeam } from "./products.ts";
 import { ProductsPage } from "./Products.tsx";
 import {
   forgetReturnPath,
@@ -150,6 +152,8 @@ export type PageProps = {
   refreshMe: () => void;
   /** The Ask Warden panel: what the page is talking about, and opening it. Without a context it names the page. */
   panel: PagePanel;
+  /** While an Admin's first day shows, what the Team has started (#945); null until read, absent otherwise. */
+  teamStart?: TeamStart | null;
 };
 
 type Page = { path: string; label: string; Page: ComponentType<PageProps> };
@@ -217,6 +221,9 @@ const ME_RETRYABLE = {
   "clerk-unreachable": "Clerk couldn't be reached, so your Team couldn't be opened.",
 };
 
+/** The shell's read of what an Admin's Team has started, while their first day shows (#945); `off` otherwise. */
+type StartResult = { kind: "start"; start: TeamStart } | { kind: "off" } | Refused;
+
 function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) {
   const { getToken, orgId: activeOrg } = useWardenAuth();
   const orgId = activeOrg ?? null;
@@ -269,7 +276,7 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
     (me.result.kind === "team-not-opened" || me.result.kind === "not-a-team-creator");
   const namesTeam =
     landing === null && path === NEW_TEAM_PATH && (signedIn !== null || outsideATeam);
-  // The Name your Team page moves the address bar to Setup once its Team is the active one; the shell reads the path
+  // The Name your Team page moves the address bar to Me once its Team is the active one; the shell reads the path
   // as it renders, so the move renders it again.
   const [, setCreations] = useState(0);
   const onCreated = useCallback(() => setCreations((count) => count + 1), []);
@@ -298,6 +305,33 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
     setPageContext(null);
   }
   const { openFloating, uncover } = panelState;
+
+  // While an Admin's first day shows (#945), the header shows the pages they can start with, and Me shows each
+  // module step's state: both from what the Team has started. Until it's read, only the pages that always show; a
+  // refused read shows every page.
+  const adminFirstDay = signedIn?.role === "admin" && signedIn.firstDayShown;
+  const askStart = useCallback(
+    (): Promise<StartResult> =>
+      adminFirstDay
+        ? askInTeam(getToken, team, async (inTeam) => ({
+            kind: "start" as const,
+            start: await readTeamStart(inTeam),
+          }))
+        : Promise.resolve({ kind: "off" }),
+    [adminFirstDay, getToken, team],
+  );
+  const startRead = useWardenCall(askStart, onSessionEnded);
+  const teamStart =
+    startRead.result !== "loading" && startRead.result.kind === "start"
+      ? startRead.result.start
+      : null;
+  const startRefused =
+    startRead.result !== "loading" &&
+    startRead.result.kind !== "start" &&
+    startRead.result.kind !== "off";
+  const headerPages = PAGES.filter(
+    ({ path }) => !adminFirstDay || startRefused || shownOnFirstDay(path, teamStart),
+  );
 
   // The floating panel starts below the header, so the header's controls stay reachable while it floats.
   const headerRef = useRef<HTMLElement>(null);
@@ -346,7 +380,7 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
               {!noTeam && (
                 <>
                   <nav className="page-links" aria-label="Pages">
-                    {PAGES.map(({ path, label }) => (
+                    {headerPages.map(({ path, label }) => (
                       <a
                         key={path}
                         href={path}
@@ -407,6 +441,7 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
               onSessionEnded={onSessionEnded}
               refreshMe={me.refresh}
               panel={pagePanel}
+              teamStart={adminFirstDay ? teamStart : undefined}
             />
           )}
         </main>
