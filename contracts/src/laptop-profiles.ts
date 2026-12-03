@@ -5,7 +5,7 @@
 import { z } from "zod";
 import { DecisionReason, laterThanNow, storable } from "./decisions.ts";
 import { DeviceKind } from "./device-kind.ts";
-import { DateTime, Text } from "./finding.ts";
+import { DateTime, ONLY_IF_NO_FAULT_YET, Text } from "./finding.ts";
 
 /**
  * A 404's words for a Laptop profile the session's Team doesn't have, an unknown id or another Team's: the Laptop
@@ -158,8 +158,9 @@ export const StandingAcceptanceSetBody = z.strictObject({
   ruleId: StandingAcceptanceRule,
   deviceKind: DeviceKind,
   reason: DecisionReason,
-  reviewAt: laterThanNow("reviewAt").refine((at) => Date.parse(at) <= aYearFromNow(), {
-    message: "reviewAt must be at most a year from now",
+  reviewAt: laterThanNow.refine((at) => Date.parse(at) <= aYearFromNow(), {
+    message: "is over a year from now",
+    ...ONLY_IF_NO_FAULT_YET,
   }),
 });
 export type StandingAcceptanceSetBody = z.infer<typeof StandingAcceptanceSetBody>;

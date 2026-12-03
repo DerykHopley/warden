@@ -1,7 +1,7 @@
 // A Lead's named decisions on a Finding (ADR 0005), and a Finding's history, as the API takes and answers them. The
 // Team and the Actor come from the session, never the body: each body is strict, so naming either is refused.
 import { z } from "zod";
-import { Actor, DateTime, Id, Severity, Status, Text } from "./finding.ts";
+import { Actor, DateTime, Id, ONLY_IF_NO_FAULT_YET, Severity, Status, Text } from "./finding.ts";
 
 /** A person's named decisions on a Finding: the dashboard's buttons and the reconcile cases' decision steps. */
 export const Decision = z.enum([
@@ -41,19 +41,16 @@ export const ReasonBody = z.strictObject({ reason: DecisionReason });
 export type ReasonBody = z.infer<typeof ReasonBody>;
 
 /**
- * A date-time a body sends that must be later than now, its refusal naming `field`: an acceptance's until, and a
- * Standing acceptance's review date.
+ * A date-time a body sends, refused unless later than now: an acceptance's until, and a Standing acceptance's review
+ * date. The words say what's wrong with it; the refusal puts the field's name first.
  */
-export const laterThanNow = (field: string) =>
-  DateTime.refine((at) => Date.parse(at) > Date.now(), {
-    message: `${field} must be later than now`,
-  });
+export const laterThanNow = DateTime.refine((at) => Date.parse(at) > Date.now(), {
+  message: "isn't later than now",
+  ...ONLY_IF_NO_FAULT_YET,
+});
 
-/** When an acceptance expires, as a body sends it: later than now. */
-const FutureUntil = laterThanNow("until");
-
-/** `POST /api/findings/:id/accept`: the reason, and when the acceptance expires, which must be later than now. */
-export const AcceptBody = z.strictObject({ reason: DecisionReason, until: FutureUntil });
+/** `POST /api/findings/:id/accept`: the reason, and when the acceptance expires, later than now. */
+export const AcceptBody = z.strictObject({ reason: DecisionReason, until: laterThanNow });
 export type AcceptBody = z.infer<typeof AcceptBody>;
 
 /**
@@ -72,7 +69,7 @@ export type ProposalDecision = z.infer<typeof ProposalDecision>;
  * later than now. Who asks is the session's person, never the body's.
  */
 export const ProposeBody = z.discriminatedUnion("decision", [
-  z.strictObject({ decision: z.literal("accept"), reason: DecisionReason, until: FutureUntil }),
+  z.strictObject({ decision: z.literal("accept"), reason: DecisionReason, until: laterThanNow }),
   z.strictObject({ decision: z.literal("mark_false_positive"), reason: DecisionReason }),
 ]);
 export type ProposeBody = z.infer<typeof ProposeBody>;

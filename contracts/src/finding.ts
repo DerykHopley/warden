@@ -69,15 +69,33 @@ const escape = (codePoint: number) => `\\u${codePoint.toString(16).toUpperCase()
 export const NOT_BLANK = new RegExp(
   `[^${BLANK_CODE_POINTS.map((range) => range.map(escape).join("-")).join("")}]`,
 );
-export const NOT_BLANK_MESSAGE = "holds at least one character that isn't whitespace";
+/** What's wrong with a text of only whitespace, after the field's name (#933). */
+export const NOT_BLANK_MESSAGE = "is only whitespace";
 
-/** Free text a person reads, of at most `max` characters, never only whitespace. */
-export const Text = (max: number) => z.string().min(1).max(max).regex(NOT_BLANK, NOT_BLANK_MESSAGE);
+/**
+ * Free text a person reads, of at most `max` characters, never only whitespace. Each check stops the rest once it
+ * fails, so an empty text answers `is empty` alone, not also `is only whitespace` (#933).
+ */
+export const Text = (max: number) =>
+  z
+    .string()
+    .min(1, { abort: true })
+    .max(max, { abort: true })
+    .regex(NOT_BLANK, { message: NOT_BLANK_MESSAGE, abort: true });
 
 export const Title = Text(200);
 
 /** An ISO 8601 date-time, with `Z` or an offset. */
 export const DateTime = z.iso.datetime({ offset: true });
+
+/**
+ * A refinement's option that runs it only on a value with no fault yet, so one fault answers once: a date that isn't
+ * one answers `isn't a date and time` alone, not also each rule on its time (#933). `Text`'s own checks stop the same
+ * way with `abort`; a refinement after `DateTime` needs this instead, as `DateTime`'s format check doesn't abort.
+ */
+export const ONLY_IF_NO_FAULT_YET = {
+  when: (payload: z.core.ParsePayload) => payload.issues.length === 0,
+};
 
 /** A Rule id starts with its module and a slash, such as `guard/agent-can-read-env`. No `|`, which the Fingerprint uses. */
 export const RuleId = z
