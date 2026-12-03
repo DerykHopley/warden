@@ -2,6 +2,10 @@
 // for (#286). Each command runs against a stand-in Postgres on a Unix socket for port 54329 in a folder of its own
 // (`socketPostgres`), with only PATH and HOME from this run's environment, so CI is unset there; a guard that let it
 // through would reach the stand-in, never the owner's database.
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { runCommand } from "./child-process.ts";
@@ -93,16 +97,36 @@ describe("outside CI", () => {
   });
 
   describe("the browser tests", () => {
-    const args = ["e2e"];
+    // Playwright empties its output folder as it starts, before the global setup can refuse, so each run here gets a
+    // throwaway folder of its own: in e2e/test-results it would delete the trace files of a `pnpm e2e` going on
+    // beside this suite in the same checkout (#856).
+    let scratch: string;
+    let output: string;
+    beforeEach(async () => {
+      scratch = await mkdtemp(join(tmpdir(), "warden-owner-database-e2e-"));
+      output = join(scratch, "test-results");
+    });
+    afterEach(() => rm(scratch, { recursive: true, force: true }));
+    const args = () => ["e2e", "--output", output];
+
     it(
       "exit non-zero with PGPORT unset, naming the port and the fix, before any login",
-      () => refusesBeforeAnyLogin(args),
+      () => refusesBeforeAnyLogin(args()),
       60_000,
     );
     it(
       "go on to the database on port 54329 with WARDEN_TEST_OWNER_DB=1",
-      () => goesOnWithTheOptIn(args),
+      () => goesOnWithTheOptIn(args()),
       60_000,
     );
+    it("empty a throwaway output folder, not e2e/test-results (#856)", async () => {
+      const marker = join(output, "marker");
+      await mkdir(output);
+      await writeFile(marker, "");
+
+      await pnpm(args(), { PGHOST: postgres.host });
+
+      expect(existsSync(marker)).toBe(false);
+    }, 60_000);
   });
 });
