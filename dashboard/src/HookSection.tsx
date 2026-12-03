@@ -2,19 +2,14 @@
 // Privacy tier, and copies the managed-settings block Claude Code reads on each developer's laptop. The token a POST
 // answers is shown once and held only in this component's state, never in storage or the address.
 import { PrivacyTier, type HookSettingsBody } from "@warden/contracts";
-import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { refusalWords, type ChangeRefused } from "./change-refused.ts";
 import { dayAndTimeWords } from "./date-words.ts";
-import {
-  blockText,
-  fetchHookSettings,
-  issueHookToken,
-  setPrivacyTier,
-  type HookSettingsResult,
-} from "./hook.ts";
+import { blockText, fetchHookSettings, issueHookToken, setPrivacyTier } from "./hook.ts";
 import { TIER_WORDS } from "./privacy-tier.ts";
+import { askInTeam } from "./products.ts";
 import { useReportAnswered, type SectionProps } from "./setup-section.ts";
-import { CallRefused, TeamRefused, useWardenCall } from "./warden-call.tsx";
+import { CallRefused, TeamRefused, useTeamRead } from "./warden-call.tsx";
 
 const ADMIN_DOES = "An Admin turns on the agent hook.";
 const ONLY_ADMIN = "Only an Admin changes the agent hook.";
@@ -70,8 +65,7 @@ function HookSettings({
   roleChanged,
   onAnswered,
 }: HookSectionProps) {
-  const ask = useCallback(() => fetchHookSettings(getToken), [getToken]);
-  const call = useWardenCall<HookSettingsResult>(ask, onSessionEnded);
+  const call = useTeamRead(fetchHookSettings, { getToken, me, onSessionEnded });
   const { setResult } = call;
   useReportAnswered(call.result !== "loading", "hook", onAnswered);
   // A 403 as the page opens: the person's Role changed since /api/me answered, so Setup asks again, once the page has
@@ -151,7 +145,7 @@ function HookSettings({
     if (result.kind !== "issued" && result.kind !== "session-ended") {
       // Another Admin may have rotated since the settings were read, or this POST may have landed with its answer lost:
       // read them again, busy still, so the next rotation asks first when an older token still works.
-      const reread = await fetchHookSettings(getToken);
+      const reread = await askInTeam(getToken, me.team, fetchHookSettings);
       if (reread.kind === "settings") updateSettings(() => reread.settings);
     }
     issueCall.current = false;

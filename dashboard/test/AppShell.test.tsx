@@ -858,8 +858,9 @@ describe("a Catalogue switch on Setup under way across a Team switch", () => {
 
     expect(await screen.findByText(ON_WORDS)).toBeInTheDocument();
     expect(reads.org_a).toBe(3);
-    // The switch can change the Team's Level (#374): the header reads it again though the page that sent it is gone.
-    await vi.waitFor(() => expect(callsTo("/api/me")).toHaveLength(meReads + 1));
+    // The switch can change the Team's Level (#374): the header reads it again though the page that sent it is gone. The
+    // Catalogues read again asks /api/me first too, as every Setup read does (#820).
+    await vi.waitFor(() => expect(callsTo("/api/me")).toHaveLength(meReads + 2));
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 

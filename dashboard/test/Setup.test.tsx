@@ -156,6 +156,21 @@ function renderSetup(role: Role, routes: Routes = {}) {
   return { ...given, rerender, unmount };
 }
 
+/**
+ * /api/me in Acme while Setup's sections read (each asks it first, #820), then its 429 once `refuse` is called: a later
+ * change's Team check is refused.
+ */
+function meUntilRefused(role: Role) {
+  let refused = false;
+  const inAcme = meIn("org_a", role);
+  return {
+    me: () => (refused ? json(429, { error: "too many" }, { "Retry-After": "30" }) : inAcme()),
+    refuse: () => {
+      refused = true;
+    },
+  };
+}
+
 const github = () => within(screen.getByRole("region", { name: "GitHub" }));
 const repos = () => within(screen.getByRole("region", { name: "Repos" }));
 const grantWrite = () => within(screen.getByRole("region", { name: "Grant write access" }));
@@ -191,6 +206,25 @@ const ANSWERED_BY = {
 };
 
 describe("SetupPage", () => {
+  it("asks none of its sections' reads while /api/me names another Team, the one just left (#820)", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    renderSetup("admin", { me: meIn("org_left", "admin") });
+    await act(() => vi.runAllTimersAsync());
+
+    const READ_PATHS = [
+      "/api/github/app",
+      "/api/github/installations",
+      "/api/github/write-app",
+      "/api/github/write-grant",
+      "/api/repos",
+      "/api/vouch/catalogues",
+      "/api/hook",
+      "/api/judge/model",
+    ];
+    // That each section then reads as not answering is useTeamRead's (warden-call.test.tsx).
+    expect(READ_PATHS.filter((path) => callsTo(path).length > 0)).toEqual([]);
+  });
+
   it("shows an Admin the install link to the App's page on GitHub", async () => {
     renderSetup("admin");
 
@@ -267,6 +301,7 @@ describe("SetupPage", () => {
   it("when the App call answers 403, tells the Admin an Admin connects GitHub, and asks the shell for /api/me again once, after rendering", async () => {
     const errors = vi.spyOn(console, "error");
     serve({
+      me: meIn("org_a", "admin"),
       githubApp: () => json(403, { error: "Only an Admin can do this" }),
       installations: () => json(200, { installations: [] }),
       repos: () => json(200, { repos: [] }),
@@ -1063,13 +1098,16 @@ describe("SetupPage: Scan now (story 2)", () => {
 
   // That no POST goes while /api/me names another Team is github-setup.test.ts's (scanReposInTeam); here, what it says.
   it("on the Team check's 429, says so as an alert and gives the button back (#381)", async () => {
+    const { me, refuse } = meUntilRefused("lead");
     renderSetup("lead", {
-      me: () => json(429, { error: "too many" }, { "Retry-After": "30" }),
+      me,
       repos: reposOf(repo("web", "done")),
       startScan: () => json(202, scan("queued")),
     });
 
-    await userEvent.click(await repos().findByRole("button", { name: "Scan now" }));
+    const button = await repos().findByRole("button", { name: "Scan now" });
+    refuse();
+    await userEvent.click(button);
 
     expect(await repos().findByRole("alert")).toHaveTextContent(
       "Too many sign-in attempts. Try again in 30 seconds.",
@@ -1369,17 +1407,20 @@ describe("SetupPage: Catalogues (spec #341, slice 5)", () => {
 
   // That no PUT goes while /api/me names another Team is vouch.test.ts's (switchCatalogueInTeam); here, what it says.
   it("asks /api/me before the PUT, and on its 429 says so as an alert and sends no PUT", async () => {
-    renderSetup("admin", {
-      me: () => json(429, { error: "too many" }, { "Retry-After": "30" }),
-      switchCatalogue: switched,
-    });
+    const { me, refuse } = meUntilRefused("admin");
+    renderSetup("admin", { me, switchCatalogue: switched });
+    const button = await (await shown()).findByRole("button", { name: "Turn on" });
+    // Every section has read (each asked /api/me first), so the next /api/me is the switch's own.
+    await Promise.all(Object.values(ANSWERED_BY).map((answered) => answered()));
+    const asked = callsTo("/api/me").length;
+    refuse();
 
-    await userEvent.click(await (await shown()).findByRole("button", { name: "Turn on" }));
+    await userEvent.click(button);
 
     expect(await (await shown()).findByRole("alert")).toHaveTextContent(
       "Too many sign-in attempts. Try again in 30 seconds.",
     );
-    expect(callsTo("/api/me")).toHaveLength(1);
+    expect(callsTo("/api/me")).toHaveLength(asked + 1);
     expect(callsTo(PATH)).toEqual([]);
     expect(entry().getByRole("button", { name: "Turn on" })).not.toHaveAttribute("aria-disabled");
   });
@@ -2091,7 +2132,8 @@ describe("SetupPage: Agent hook (story 7)", () => {
 
 function renderGitHubSetup(search: string, role: Role = "admin", routes: Routes = {}) {
   window.history.replaceState(null, "", `/setup/github${search}`);
-  serve({ githubApp: app, ...routes });
+  // The app's settings are read in the Team the page was opened in (#820): the session is in Acme, as `props` says.
+  serve({ me: meIn("org_a", role), githubApp: app, ...routes });
   render(<GitHubSetupPage {...props(role)} />);
 }
 
@@ -2216,7 +2258,7 @@ describe("GitHubSetupPage", () => {
 
 function renderWriteSetup(search: string, role: Role = "admin", routes: Routes = {}) {
   window.history.replaceState(null, "", `/setup/github/write${search}`);
-  serve({ writeApp, ...routes });
+  serve({ me: meIn("org_a", role), writeApp, ...routes });
   const given = props(role);
   render(<WriteAppSetupPage {...given} />);
   return given;

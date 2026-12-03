@@ -2,13 +2,14 @@
 // names the Team's own OpenAI-compatible model (a URL and a model name), or puts the Team back on OpenRouter. The
 // server checks the URL against its URL rule and says why it refuses one; the section shows those words as they come.
 import { type JudgeModelBody, type JudgeModelChange } from "@warden/contracts";
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { refusalWords } from "./change-refused.ts";
 import { dayAndTimeWords } from "./date-words.ts";
 import { useFocusLineWhenButtonGoes } from "./decision-form.tsx";
-import { fetchJudgeModel, setJudgeModel, type JudgeModelResult } from "./judge-model.ts";
+import { fetchJudgeModel, setJudgeModel } from "./judge-model.ts";
+import { askInTeam } from "./products.ts";
 import { useReportAnswered, type SectionProps } from "./setup-section.ts";
-import { CallRefused, TeamRefused, useWardenCall } from "./warden-call.tsx";
+import { CallRefused, TeamRefused, useTeamRead } from "./warden-call.tsx";
 
 const ADMIN_SETS = "An Admin sets the Judge's model.";
 const ONLY_ADMIN = "Only an Admin sets the Judge's model.";
@@ -41,8 +42,7 @@ function JudgeModelSetting({
   roleChanged,
   onAnswered,
 }: JudgeModelSectionProps) {
-  const ask = useCallback(() => fetchJudgeModel(getToken), [getToken]);
-  const call = useWardenCall<JudgeModelResult>(ask, onSessionEnded);
+  const call = useTeamRead(fetchJudgeModel, { getToken, me, onSessionEnded });
   const { setResult } = call;
   useReportAnswered(call.result !== "loading", "judge-model", onAnswered);
   // A 403 as the page opens: the Role changed since /api/me answered, so Setup asks again, once the page has rendered.
@@ -91,7 +91,7 @@ function JudgeModelSetting({
     if (result.kind !== "set" && result.kind !== "session-ended") {
       // Another Admin may have changed it since it was read, or this PUT may have landed with its answer lost: read it
       // again, busy still, so the shown setting is the server's, as the agent hook's rotation does.
-      const reread = await fetchJudgeModel(getToken);
+      const reread = await askInTeam(getToken, me.team, fetchJudgeModel);
       if (reread.kind === "model") showSetting(reread.body);
     }
     changeCall.current = false;
