@@ -979,9 +979,13 @@ Guard Local, the service that runs on a laptop, is the Rust crate in `guard-loca
   `cargo.sh run -- --version`. Cargo's build output goes to one podman volume, `guard-local-cargo-target`, shared by
   every checkout, so a worktree keeps no `guard-local/target` of its own. Inside it, each checkout builds in a folder
   of its own, so a checkout never runs another checkout's build (cargo judges the crate fresh by file times alone);
-  two builds in one checkout wait on cargo's lock. Each checkout's folder holds a full build (a few G), so run
-  `cargo.sh clean` when the volume grows: it empties every checkout's folder, and
-  `cargo.sh copy-out <dir> <file>...` copies a built file out of it (as cargo names it, under `/cargo-target/target/`).
+  two builds in one checkout wait on cargo's lock. Each checkout's folder holds a full build (a few G), so a build
+  removes the folders of checkouts that are gone (a deleted worktree's), never one another build is using: each build
+  records its checkout's path in `~/.local/state/guard-local/cargo-checkouts/`. `cargo.sh clean` is for clearing
+  everything, not routine: it empties every checkout's folder, live ones too. Folders built before builds kept a
+  record are never removed that way, so run `cargo.sh clean` once to clear them.
+  `cargo.sh copy-out <dir> <file>...` copies a built file out of the volume (as cargo names it, under
+  `/cargo-target/target/`).
   With under 20G free on the filesystem holding podman's storage, `cargo.sh` refuses with exit 2 before it builds,
   and names the commands that free space (`cargo.sh clean`, `podman image prune`).
 - `guard-local/scripts/container-test.sh` builds the musl binary and a test image with systemd, D-Bus and a keyring,
