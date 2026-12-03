@@ -14,6 +14,12 @@
 # judges it fresh by file times alone, so with one folder for all, a checkout whose files are older than another
 # checkout's last build would run that build unchanged (#958). Two builds in one checkout wait on cargo's lock.
 # /cargo-target/target is a folder inside the volume, so `cargo clean` can remove it whole.
+# Each build records which checkout its folder belongs to, in ~/.local/state/guard-local/cargo-checkouts/<hash> (under
+# $XDG_STATE_HOME when set) holding the crate's real path, and removes the folders (and records) of checkouts that are
+# gone, inside its own podman run before cargo starts. A build holds its folder's lock, /cargo-target/locks/<hash>,
+# shared while cargo runs, and a gone checkout's folder is removed only under that lock taken exclusive without
+# waiting, so never while a build uses it (#992). Folders built before #992 have no record: `cargo.sh clean` clears
+# them.
 # Under 20G free on the filesystem holding podman's storage, it refuses with exit 2 before calling podman (except for
 # clean and copy-out, which build nothing). CI calls cargo directly instead, from the whole checkout.
 # The image is the pinned Rust image plus musl-tools (scripts/cargo.Containerfile), built here on first use and taken
@@ -25,6 +31,9 @@ image=localhost/guard-local-cargo:1.100.1
 target_volume=guard-local-cargo-target
 target_mount=/cargo-target # where the shared target volume is mounted
 target_dir=$target_mount/target # every checkout's target dir, emptied by clean
+locks_dir=$target_mount/locks   # a lock per checkout's folder, held shared by its builds
+# A record per checkout on this machine, named by its folder's hash and holding the crate's real path.
+records=${XDG_STATE_HOME:-$HOME/.local/state}/guard-local/cargo-checkouts
 needed_gib=20
 scripts=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 crate=$(cd "$scripts/.." && pwd)
@@ -34,16 +43,17 @@ if ! command -v podman >/dev/null 2>&1; then
   exit 2
 fi
 
-# die <message>: stops cargo.sh with exit 2, before podman. The helpers below run in a $(...) substitution, where bash
-# doesn't carry set -e, so each checks its own commands and dies; their callers add `|| exit 2` (#962).
+# die <message>: stops cargo.sh with exit 2, before podman. Each helper below checks its own commands and dies, as bash
+# doesn't carry set -e into a $(...) substitution; a caller that runs one in a substitution adds `|| exit 2` (#962).
 die() {
   echo "cargo.sh: $*" >&2
   exit 2
 }
 
-# This checkout's target dir: the same on every run from this crate folder, by whichever path (pwd -P), and another for
-# any other checkout.
-checkout_target_dir() {
+# find_checkout: sets checkout_real (the crate's real path), checkout_hash (16 hex characters of its sha256) and
+# cargo_target_dir (this checkout's target dir): the same on every run from this crate folder, by whichever path
+# (pwd -P), and another for any other checkout.
+find_checkout() {
   local real hash hash_cmd
   real=$(cd "$crate" && pwd -P) || die "couldn't work out this checkout's build folder: cd into $crate failed."
   if command -v sha256sum >/dev/null 2>&1; then
@@ -58,7 +68,39 @@ checkout_target_dir() {
   hash=${hash:0:16}
   [[ $hash =~ ^[0-9a-f]{16}$ ]] ||
     die "couldn't work out this checkout's build folder: ${hash_cmd[0]} failed or printed no hash."
-  printf '%s/%s\n' "$target_dir" "$hash"
+  checkout_real=$real
+  checkout_hash=$hash
+  cargo_target_dir=$target_dir/$hash
+}
+
+# record_checkout: writes this checkout's record, $records/<hash> holding the crate's real path, so a later build can
+# tell when this checkout is gone. Written to a temporary file there and moved into place, so another run never reads
+# it half-written (the temporary file's name isn't a hash, so a reader skips it).
+record_checkout() {
+  local tmp
+  mkdir -p "$records" 2>/dev/null && [[ -d $records && -w $records ]] ||
+    die "couldn't make the folder recording which checkout each build folder belongs to: $records"
+  tmp=$(mktemp "$records/.tmp.XXXXXX") || die "couldn't write a record in $records"
+  if ! { printf '%s\n' "$checkout_real" >"$tmp" && mv -f "$tmp" "$records/$checkout_hash"; }; then
+    rm -f "$tmp"
+    die "couldn't write this checkout's record in $records"
+  fi
+}
+
+# gone_checkouts: the hashes, space-separated, of the records holding an absolute path that isn't a folder on this
+# machine: checkouts that are gone, whose build folders the run removes. A record with any other name than 16 lowercase
+# hex characters, or empty, or not holding an absolute path, names nothing (it may be another run's file mid-write, or
+# not ours); so does this checkout's own.
+gone_checkouts() {
+  local record name path gone=()
+  for record in "$records"/*; do
+    name=${record##*/}
+    [[ $name =~ ^[0-9a-f]{16}$ && $name != "$checkout_hash" && -f $record ]] || continue
+    path=$(cat -- "$record" 2>/dev/null) || continue
+    [[ $path == /* && ! -d $path ]] || continue
+    gone+=("$name")
+  done
+  printf '%s\n' "${gone[*]}"
 }
 
 # The folder holding podman's storage, as podman's defaults place it (or its nearest folder that exists yet), found
@@ -124,12 +166,29 @@ copy_out() {
     "$image" cp -- "${@:2}" /out/
 }
 
+# In the container, before cargo: removes each gone checkout's folder and then its record, only under that folder's lock
+# taken exclusive without waiting, so never one a build is using (a held lock keeps both, and a later build tries
+# again; a failed rm keeps the record, likewise). Then runs cargo holding this checkout's lock shared. The lock files
+# stay: removing one under its own lock races a build waiting on it. One line, so podman's arguments stay one line.
+build_in_container='mkdir -p '$locks_dir'; for h in $GUARD_LOCAL_GONE_CHECKOUTS; do (flock --exclusive --nonblock 9 && rm -rf "'$target_dir'/$h" && rm -f "/cargo-checkouts/$h") 9>"'$locks_dir'/$h"; done; exec flock --shared "'$locks_dir'/$GUARD_LOCAL_CHECKOUT" "$@"'
+
 case ${1:-} in
   copy-out) copy_out "${@:2}" ;;
-  clean) cargo_target_dir=$target_dir ;; # every checkout's; it frees space, so it runs at any free space
+  clean) # every checkout's folder; it frees space, so it runs at any free space
+    container_args=(--env CARGO_TARGET_DIR="$target_dir" "$image" cargo "$@")
+    ;;
   *)
     check_free_space
-    cargo_target_dir=$(checkout_target_dir) || exit 2
+    find_checkout
+    record_checkout
+    gone=$(gone_checkouts)
+    container_args=(
+      --volume "$records:/cargo-checkouts"
+      --env CARGO_TARGET_DIR="$cargo_target_dir"
+      --env GUARD_LOCAL_CHECKOUT="$checkout_hash"
+      --env GUARD_LOCAL_GONE_CHECKOUTS="$gone"
+      "$image" sh -c "$build_in_container" cargo.sh cargo "$@"
+    )
     ;;
 esac
 
@@ -142,7 +201,6 @@ exec podman run --rm --interactive \
   --volume guard-local-cargo-registry:/usr/local/cargo/registry \
   --volume guard-local-rustup:/usr/local/rustup \
   --volume "$target_volume:$target_mount" \
-  --env CARGO_TARGET_DIR="$cargo_target_dir" \
   --workdir /work \
   --env CARGO_TERM_COLOR="${CARGO_TERM_COLOR:-auto}" \
-  "$image" cargo "$@"
+  "${container_args[@]}"

@@ -99,34 +99,112 @@ assert_equal "the same checkout through a symlinked path: the same target dir" "
   "$(target_dir_of "$(grep '^run ' <<<"$podman")")"
 cargo_sh="$root/guard-local/scripts/cargo.sh"
 
+# Each build records which checkout its folder belongs to, on this machine, named by the hash in its target dir and
+# holding the crate's real path, so a later build can tell when that checkout is gone (#992).
+records=$home/.local/state/guard-local/cargo-checkouts
+this_hash=${this_checkout##*/}
+other_hash=${other_checkout##*/}
+assert_equal "a build's record: named by its target dir's hash, holding the crate's real path" \
+  "$(cd "$crate" && pwd -P)" "$(cat "$records/$this_hash" 2>/dev/null || true)"
+assert_equal "another checkout's record: holds its real path" "$(cd "$other" && pwd -P)" \
+  "$(cat "$records/$other_hash" 2>/dev/null || true)"
+assert_equal "the symlinked path writes the same record, not one of its own: two records" \
+  "$(printf '%s\n' "$this_hash" "$other_hash" | sort)" "$(ls "$records" | sort)"
+
+# A record holding a path that isn't a folder is a gone checkout: the build's podman run removes its folder (the
+# hash is in the run's arguments, and the records folder is mounted so the run removes the record after it). A record
+# holding a checkout that still exists names nothing.
+gone_hash=aaaaaaaaaaaaaaaa
+live_hash=bbbbbbbbbbbbbbbb
+printf '%s\n' "$scratch/gone/guard-local" >"$records/$gone_hash"
+printf '%s\n' "$other" >"$records/$live_hash"
+run_cargo $((100 * gib)) test
+assert_equal "a gone checkout's record: the build still runs, exit 0" 0 "$code"
+run=$(grep '^run ' <<<"$podman" || true)
+assert_line "a gone checkout's record: the run names its hash to remove" "$gone_hash" "$run"
+assert_no_line "a live checkout's record: the run doesn't name its hash" "$live_hash" "$run"
+assert_no_line "another live checkout's record: the run doesn't name its hash" "$other_hash" "$run"
+assert_line "a gone checkout's record: the run mounts the records folder" "--volume $records:" "$run"
+rm "$records/$live_hash"
+
+# A record that isn't a gone checkout's by its name or its contents names nothing and stays: a name that isn't 16
+# lowercase hex characters (it may be another run's file mid-write, or not ours), an empty record, or a relative path.
+not_ours=(ABCDEFABCDEFABCD abcdefabcdef 0123456789abcdef0 .tmp.Xk3q9z)
+for name in "${not_ours[@]}"; do printf '%s\n' "$scratch/gone/guard-local" >"$records/$name"; done
+: >"$records/cccccccccccccccc"
+printf '%s\n' "gone/guard-local" >"$records/dddddddddddddddd"
+run_cargo $((100 * gib)) test
+assert_equal "records that aren't gone checkouts': exit 0" 0 "$code"
+run=$(grep '^run ' <<<"$podman" || true)
+for name in "${not_ours[@]}" cccccccccccccccc dddddddddddddddd; do
+  assert_no_line "a record named $name: the run doesn't name it" "${name:0:12}" "$run"
+  [[ -f $records/$name ]] || fail "a record named $name: left in place"
+  pass "a record named $name: left in place"
+done
+assert_line "the gone checkout's record beside them: still named" "$gone_hash" "$run"
+for name in "${not_ours[@]}" cccccccccccccccc dddddddddddddddd; do rm "$records/$name"; done
+
+# A records folder that can't be written (a file where it should be) stops the build with exit 2 before podman,
+# naming the folder.
+blocked_home=$scratch/blocked-home
+mkdir -p "$blocked_home/.local/state/guard-local"
+: >"$blocked_home/.local/state/guard-local/cargo-checkouts"
+cargo_home=$blocked_home
+run_cargo $((100 * gib)) test
+assert_equal "an unwritable records folder: exit 2" 2 "$code"
+assert_equal "an unwritable records folder: no podman call" "" "$podman"
+assert_line "an unwritable records folder: names it" "$blocked_home/.local/state/guard-local/cargo-checkouts" "$out"
+cargo_home=$home
+
+# The records as they stand, to show a command that should leave them alone does.
+list_records() { ls -A "$records" | sort; }
+
 # Exactly 20G free: still runs.
 run_cargo $((20 * gib)) build
 assert_equal "20G free: exit 0" 0 "$code"
 assert_line "20G free: podman runs cargo build" "cargo build" "$podman"
 
 # 10G free: refuses before calling podman, naming the free space and what frees it.
+before=$(list_records)
 run_cargo $((10 * gib)) test
 assert_equal "10G free: exit 2" 2 "$code"
 assert_equal "10G free: no podman call" "" "$podman"
+assert_equal "10G free: no record written or removed" "$before" "$(list_records)"
+fresh_home=$scratch/fresh-state-home
+mkdir -p "$fresh_home"
+cargo_home=$fresh_home
+run_cargo $((10 * gib)) test
+assert_equal "10G free, no records yet: exit 2" 2 "$code"
+[[ ! -e $fresh_home/.local/state ]] || fail "10G free, no records yet: no records folder made"
+pass "10G free, no records yet: no records folder made"
+cargo_home=$home
 assert_line "10G free: names the free space" "10G free" "$out"
 assert_line "10G free: names the 20G it needs" "20G" "$out"
 assert_line "10G free: names cargo.sh clean" "guard-local/scripts/cargo.sh clean" "$out"
 assert_line "10G free: names podman image prune" "podman image prune" "$out"
 
 # cargo.sh clean empties the shared volume's target dir, and runs at any free space: it's how space is freed.
+before=$(list_records)
 run_cargo $((10 * gib)) clean
 assert_equal "clean at 10G free: exit 0" 0 "$code"
 run=$(grep '^run ' <<<"$podman" || true)
 assert_line "clean: podman runs cargo clean" "cargo clean" "$run"
 assert_line "clean: on the shared target volume" "--volume guard-local-cargo-target:/cargo-target " "$run"
 assert_line "clean: of the shared target dir" "--env CARGO_TARGET_DIR=/cargo-target/target " "$run"
+assert_equal "clean: no record written or removed" "$before" "$(list_records)"
+assert_no_line "clean: names no gone checkout's folder to remove" "$gone_hash" "$run"
+assert_no_line "clean: doesn't mount the records folder" "$records" "$run"
 
 # cargo.sh copy-out copies files cargo built from the shared volume into a folder on this machine, at any free space.
 out_dir=$scratch/stage
 mkdir -p "$out_dir"
+before=$(list_records)
 run_cargo $((10 * gib)) copy-out "$out_dir" /cargo-target/target/x86_64-unknown-linux-musl/debug/guard-local
 assert_equal "copy-out: exit 0" 0 "$code"
 run=$(grep '^run ' <<<"$podman" || true)
+assert_equal "copy-out: no record written or removed" "$before" "$(list_records)"
+assert_no_line "copy-out: names no gone checkout's folder to remove" "$gone_hash" "$run"
+assert_no_line "copy-out: doesn't mount the records folder" "$records" "$run"
 assert_line "copy-out: mounts the shared target volume" "--volume guard-local-cargo-target:/cargo-target " "$run"
 assert_line "copy-out: mounts the folder to copy to" "--volume $out_dir:/out " "$run"
 assert_line "copy-out: copies the file there" \
