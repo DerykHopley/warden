@@ -43,7 +43,10 @@ type Outcome =
    * browser's Back does after a success's link (#977). Nothing is sent, and nothing failed.
    */
   | { kind: "nothing-to-finish" }
-  /** No kept attempt, no code or state, or a state that isn't the attempt's: nothing is sent. */
+  /**
+   * A code or state that isn't the kept attempt's: no kept attempt, a missing code or state, or another state; or a
+   * kept attempt with no query. Nothing is sent.
+   */
   | { kind: "not-started-here" }
   /** GitHub's `error=access_denied`: the person cancelled on GitHub. */
   | { kind: "cancelled" }
@@ -78,7 +81,7 @@ type Callback = {
   notAnswering: string;
   /** The Team check's refusals, in this app's `done` and `step`. */
   teamCheck: ReturnType<typeof teamCheckLines>;
-  /** A sign-in that didn't start here: no kept attempt of this app's, no code or state, or another state. */
+  /** A sign-in that didn't start here: a query that isn't this app's kept attempt's (`not-started-here`). */
   notStartedHere: string;
   send: (getToken: PageProps["getToken"], body: LinkInstallationBody) => Promise<CallbackAnswer>;
 };
