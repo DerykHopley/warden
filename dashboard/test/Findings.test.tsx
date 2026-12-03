@@ -116,7 +116,9 @@ describe("the summary line and the top 5", () => {
 
   it("with no Findings and no linked repos, shows an Admin the summary line and the line to Setup only", async () => {
     open("/findings", [], noRepos, "admin");
-    const summary = await screen.findByText("No Findings yet: they appear after the first Scan.");
+    const summary = await screen.findByText(
+      "No Findings yet: they appear after the first Scan or Spot run.",
+    );
     const setup = await screen.findByText(/^Connect GitHub on/);
 
     expect(setup).toHaveTextContent(/^Connect GitHub on Setup to run the first Scan\.$/);
@@ -159,7 +161,7 @@ describe("the summary line and the top 5", () => {
         },
         role,
       );
-      await screen.findByText("No Findings yet: they appear after the first Scan.");
+      await screen.findByText("No Findings yet: they appear after the first Scan or Spot run.");
 
       await vi.waitFor(() => expect(callsTo("/api/repos")).toHaveLength(1));
       // The repos' answer is read and rendered before the line is looked for: the call alone proves nothing.

@@ -28,7 +28,7 @@ describe("summaryLine", () => {
 
   it("says Nothing open. when every Finding is closed, and when there are none at all, when they appear", () => {
     expect(summaryLine(demoFindings.filter((f) => f.status !== "open"))).toBe("Nothing open.");
-    expect(summaryLine([])).toBe("No Findings yet: they appear after the first Scan.");
+    expect(summaryLine([])).toBe("No Findings yet: they appear after the first Scan or Spot run.");
   });
 });
 
