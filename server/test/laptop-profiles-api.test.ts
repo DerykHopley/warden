@@ -243,6 +243,7 @@ describe("an Admin's Laptop profiles", () => {
   it.each<[string, Record<string, unknown>, string]>([
     ["an empty name", { name: "   " }, "name"],
     ["a name over 80 characters", { name: "n".repeat(81) }, "name"],
+    ["a name holding a NUL", { name: "a\0b" }, "name"],
     ["an agent Guard Local doesn't watch", { agents: ["cursor"] }, "agents"],
     ["no agents", { agents: [] }, "agents"],
     ["a mode that isn't flag or block", { mode: "warn" }, "mode"],
@@ -314,6 +315,26 @@ describe("an Admin's Laptop profiles", () => {
 
     expect(res.status).toBe(400);
     expect((res.body as { error: string }).error).toMatch(/^langfuseHost: /);
+    expect(await profileRows(team)).toEqual([before]);
+  });
+
+  it("refuse a name holding a NUL on an edit with a 400 naming it, and leave the profile as it was", async () => {
+    const app = profilesApp();
+    const team = await newProfilesTeam();
+    const body = profileBody();
+    const { id } = LaptopProfile.parse((await create(app, team, body)).body);
+    const [before] = await profileRows(team);
+
+    const res = await call(app, key, "PUT", `${LAPTOP_PROFILES_PATH}/${id}`, {
+      as: ADMIN,
+      teamId: team,
+      body: { ...body, name: "a\0b" },
+    });
+
+    expect(res.status).toBe(400);
+    expect((res.body as { error: string }).error).toBe(
+      "name: holds a NUL character, which Warden can't store",
+    );
     expect(await profileRows(team)).toEqual([before]);
   });
 

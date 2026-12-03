@@ -3,7 +3,7 @@
 // it allows, and where it sends traces (a Langfuse host and an Application key). The Application key is write-only: the
 // server seals it at rest and no answer carries it, not even its public half. The Team comes from the session.
 import { z } from "zod";
-import { DecisionReason, laterThanNow } from "./decisions.ts";
+import { DecisionReason, laterThanNow, storable } from "./decisions.ts";
 import { DeviceKind } from "./device-kind.ts";
 import { DateTime, Text } from "./finding.ts";
 
@@ -33,8 +33,14 @@ export type LaptopProfileAgent = z.infer<typeof LaptopProfileAgent>;
 export const LaptopProfileMode = z.enum(["flag", "block"]);
 export type LaptopProfileMode = z.infer<typeof LaptopProfileMode>;
 
-/** A Laptop profile's name: 1 to 80 characters once trimmed, which the stored name then is. Unique in the Team. */
-const LaptopProfileName = z.string().trim().pipe(Text(LAPTOP_PROFILE_NAME_MAX));
+/**
+ * A Laptop profile's name: 1 to 80 characters once trimmed, which the stored name then is. Unique in the Team. A NUL
+ * is refused with `NUL_MESSAGE`, as Postgres can't store one in text (#815).
+ */
+const LaptopProfileName = z
+  .string()
+  .trim()
+  .pipe(storable(Text(LAPTOP_PROFILE_NAME_MAX)));
 
 /** The agents a Laptop profile watches: at least one, each listed once. */
 const Agents = z
