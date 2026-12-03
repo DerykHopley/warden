@@ -905,7 +905,7 @@ describe("no answer to a review's POST", () => {
   it("Cancel focuses Override once the read that follows has taken Confirm away", async () => {
     const { card, form, submit } = await noAnswerThenReread("Confirm", savedAfterAll);
     await userEvent.click(submit());
-    await vi.waitFor(() => expect(submit()).toBeEnabled());
+    expect(await (await section("Reviews")).findByText("Confirmed: Not evidenced")).toBeVisible();
 
     await userEvent.click(form.getByRole("button", { name: "Cancel" }));
     expect(card.queryByRole("form")).toBeNull();
