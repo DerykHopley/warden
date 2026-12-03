@@ -9,11 +9,13 @@
 // (`--no-product`), so the Findings their tests count stay the demo ones and their Teams have no Catalogue or Repo
 // Asset.
 //
-// As its own process: `WARDEN_SEED_DEMO=1 pnpm --filter @warden/server seed <team-id> [--no-product]`, the Team being
-// the Clerk Organization id (`org_…`) that the Team's Admin has already opened Warden in. See `seedRefusal` for when
-// it refuses to start. It connects as the PG* variables say (`pnpm seed` sets warden_app), with the server's role
-// check on connect: a role that can get around row-level security exits 1. Exit 0 when seeded or already seeded; 1
-// otherwise, naming why.
+// As its own process: `WARDEN_SEED_DEMO=1 pnpm --filter @warden/server seed <team-id> [--admin <Clerk user id>]
+// [--no-product]`, the Team being its Clerk Organization id (`org_…`). A Team Warden doesn't have yet needs `--admin`:
+// the seed writes it as Warden writes a Team (`writeCreatedTeam`), with that person as its Admin; for a Team Warden
+// has, `--admin` is ignored. The id must look like a Clerk user id (`user_…`), but isn't checked with Clerk: name
+// the Organization's `org:admin`. See `seedRefusal` for when it refuses to start. It connects as the PG* variables
+// say (`pnpm seed` sets warden_app), with the server's role check on connect: a role that can get around row-level
+// security exits 1. Exit 0 when seeded or already seeded; 1 otherwise, naming why.
 import { createHash } from "node:crypto";
 import { statSync } from "node:fs";
 import { join } from "node:path";
@@ -41,6 +43,7 @@ import type pg from "pg";
 import { createPool, guardDatabaseRole } from "./database.ts";
 import { createFindings, type HistoryEntry } from "./findings/index.ts";
 import { createLogger, type Logger } from "./log.ts";
+import { writeCreatedTeam } from "./members.ts";
 import { createRepoAssets } from "./modules/guard/repo-assets.ts";
 import { createProducts } from "./modules/patch/products.ts";
 import { createPatchScan, PATCH_RULE } from "./modules/patch/scan.ts";
@@ -59,7 +62,7 @@ export type SeedResult =
    * has been decided on them since.
    */
   | { kind: "already_seeded"; findings: number }
-  /** Warden has no such Team: its Admin hasn't opened Warden in it yet. */
+  /** Warden has no such Team, and no `admin` was named to write it with. */
   | { kind: "no_team" }
   /** The Team has no Admin or Lead to make the demo decisions. */
   | { kind: "no_lead" }
@@ -277,12 +280,18 @@ function productProblems(product: Product, list: readonly Finding[]): string[] {
 export async function seedDemo({
   pool,
   team,
+  admin,
   now = new Date(),
   withProduct = true,
   logger = createLogger(),
 }: {
   pool: pg.Pool;
   team: string;
+  /**
+   * For a Team Warden doesn't have: once no refusal stops the seed, it writes the Team first, with this person as its
+   * Admin. Ignored otherwise.
+   */
+  admin?: string;
   now?: Date;
   withProduct?: boolean;
   logger?: Logger;
@@ -432,11 +441,17 @@ export async function seedDemo({
         .executeTakeFirstOrThrow(),
       snapshot: await tx.selectFrom("cve_snapshot").select("as_of").executeTakeFirst(),
     }));
-    if (found.team === undefined) return { kind: "no_team" };
-    if (found.lead === undefined) return { kind: "no_lead" };
+    // A Team Warden doesn't have yet is written with `admin` as its Admin, but only once every refusal below has
+    // passed: a refused run writes nothing, so a rerun with a corrected `admin` writes the Team with it. For a Team
+    // Warden has, `admin` is ignored.
+    const toCreate = found.team === undefined ? admin : undefined;
+    if (found.team === undefined && toCreate === undefined) return { kind: "no_team" };
+    const lead = toCreate ?? found.lead?.user_id;
+    if (lead === undefined) return { kind: "no_lead" };
 
     // Whether the Team has its demo Product already: a rerun then has only the Vouch step left, if that.
     let hasProduct = false;
+    let findingsToWrite = false;
     if (found.runs.length > 0) {
       const { list, demo, problems } = await check(found.runs.length);
       if (problems.length > 0) return { kind: "mismatch", problems };
@@ -457,8 +472,13 @@ export async function seedDemo({
       if (withProduct && ownProducts > 0) {
         return { kind: "other_products", products: ownProducts };
       }
-      await writeDemoFindings(found.lead.user_id);
+      findingsToWrite = true;
     }
+
+    // The first write. A Team written since the read above (not by a seed: they hold the lock) throws
+    // TeamAlreadyCreated, and the run fails, having written nothing.
+    if (toCreate !== undefined) await writeCreatedTeam(withTeam, { team, userId: toCreate });
+    if (findingsToWrite) await writeDemoFindings(lead);
 
     if (withProduct) {
       if (!hasProduct) {
@@ -467,7 +487,7 @@ export async function seedDemo({
         await createPatchScan({ findings, logger }).scanProduct(team, { id });
       }
       // After the Product's Scan, so 1.3.4's Verdict counts its CVE Findings.
-      await writeVouch(found.lead.user_id);
+      await writeVouch(lead);
     }
 
     // Every demo run is applied by now: this run applied them, or found them all applied.
@@ -484,6 +504,9 @@ export async function seedDemo({
   }
 }
 
+const USAGE =
+  "pnpm --filter @warden/server seed <team-id> [--admin <Clerk user id>] [--no-product]";
+
 async function main(
   argv: string[],
   env: Record<string, string | undefined>,
@@ -497,22 +520,33 @@ async function main(
   const [first, ...rest] = argv;
   const team = first?.trim();
   if (!team) {
-    logger.error(
-      "Name the Team to seed: pnpm --filter @warden/server seed <team-id> [--no-product] (its Clerk Organization id, org_…)",
-    );
+    logger.error(`Name the Team to seed: ${USAGE} (its Clerk Organization id, org_…)`);
     return 1;
   }
   if (team.startsWith("--")) {
-    logger.error(
-      `Name the Team to seed first, then ${team}: pnpm --filter @warden/server seed <team-id> [--no-product]`,
-    );
+    logger.error(`Name the Team to seed first, then ${team}: ${USAGE}`);
     return 1;
   }
-  const unknown = rest.filter((arg) => arg !== "--no-product");
+  // --admin takes the next argument as its Clerk user id; one that's missing, or is another flag, isn't one.
+  const at = rest.indexOf("--admin");
+  const admin = at === -1 ? undefined : rest[at + 1]?.trim();
+  if (at !== -1 && (!admin || admin.startsWith("--"))) {
+    logger.error(`Name the Admin's Clerk user id after --admin: ${USAGE}`);
+    return 1;
+  }
+  // Only its shape is checked, not with Clerk: an Organization id (org_…) or a typo stops here.
+  if (admin !== undefined && !admin.startsWith("user_")) {
+    logger.error(`--admin takes a Clerk user id (user_…), not ${admin}: ${USAGE}`);
+    return 1;
+  }
+  const unknown = rest.filter(
+    (arg, i) => arg !== "--no-product" && !(at !== -1 && (i === at || i === at + 1)),
+  );
   if (unknown.length > 0) {
-    logger.error("demo seed: unknown argument(s) after the Team id; only --no-product is known", {
-      arguments: unknown,
-    });
+    logger.error(
+      "demo seed: unknown argument(s) after the Team id; only --admin <Clerk user id> and --no-product are known",
+      { arguments: unknown },
+    );
     return 1;
   }
   const withProduct = !rest.includes("--no-product");
@@ -526,7 +560,7 @@ async function main(
     }),
   });
   try {
-    const result = await seedDemo({ pool, team, withProduct, logger });
+    const result = await seedDemo({ pool, team, admin, withProduct, logger });
     switch (result.kind) {
       case "seeded":
         logger.info(
@@ -545,7 +579,7 @@ async function main(
         return 0;
       case "no_team":
         logger.error(
-          "Warden has no such Team. Open Warden as the Team's Admin first, then seed it",
+          "Warden has no such Team: name its Admin with --admin <Clerk user id> to write it, then seed it",
           { team },
         );
         return 1;

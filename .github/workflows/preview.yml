@@ -21,8 +21,9 @@ jobs:
       - uses: actions/checkout@v7
       # Before anything is built: the name must be a Cloud Run tag, and the six variables the deploy reads set.
       # Without GCP_PROJECT_ID or GCP_PREVIEW_DEPLOY_SA it prints a notice naming what's missing and the run stays
-      # green, deploying nothing; with those two but another missing, it fails naming each.
-      - name: preview/<name> must be a Cloud Run tag; the deploy's variables must be set
+      # green, deploying nothing; with those two but another missing, it fails naming each. With all six, the
+      # optional Team creation limit and Discord server are checked as the deploy checks them (#900).
+      - name: preview/<name> must be a Cloud Run tag; the deploy's variables must be set and in form
         id: check
         env:
           GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
@@ -31,6 +32,8 @@ jobs:
           CLOUD_SQL_CONNECTION: ${{ vars.CLOUD_SQL_CONNECTION }}
           VITE_CLERK_PUBLISHABLE_KEY: ${{ vars.VITE_CLERK_PUBLISHABLE_KEY }}
           WARDEN_GITHUB_APP_CLIENT_ID: ${{ vars.WARDEN_GITHUB_APP_CLIENT_ID }}
+          WARDEN_TEAM_CREATION_LIMIT: ${{ vars.WARDEN_TEAM_CREATION_LIMIT }}
+          WARDEN_DISCORD_SERVER_ID: ${{ vars.WARDEN_DISCORD_SERVER_ID }}
         run: scripts/preview-check.sh "$GITHUB_REF_NAME"
 
   # Outside the preview lock, with no Google credentials: the image goes to the deploy job as an artifact.
@@ -106,5 +109,9 @@ jobs:
           WARDEN_GITHUB_WRITE_APP_CLIENT_ID: ${{ vars.WARDEN_GITHUB_WRITE_APP_CLIENT_ID }}
           # The Judge's keys (#482): optional; a preview's Scan Job shares the live keys once they're switched on.
           WARDEN_JUDGE_KEYS: ${{ vars.WARDEN_JUDGE_KEYS }}
+          # Who besides the Team creators list may create a Team (#900): optional, the same two as a release's; unset,
+          # only the list may create one on the preview.
+          WARDEN_TEAM_CREATION_LIMIT: ${{ vars.WARDEN_TEAM_CREATION_LIMIT }}
+          WARDEN_DISCORD_SERVER_ID: ${{ vars.WARDEN_DISCORD_SERVER_ID }}
           PREVIEW_NAME: ${{ needs.check.outputs.name }}
         run: scripts/cloud-run-deploy.sh "$IMAGE" preview "$PREVIEW_NAME"

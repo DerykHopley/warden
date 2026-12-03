@@ -12,10 +12,27 @@ export type TeamRefusal = { kind: "no-team" } | { kind: "team-not-opened" };
 
 export type GetToken = () => Promise<string | null>;
 
+/** The sign-in check's 429 words (the server's `signIn`), which any call can get before its route answers. */
+export const SIGN_IN_LIMIT_WORDS = "Too many sign-in attempts";
+
+/** A 429's Retry-After in whole seconds, or null when it says none. */
+export function retryAfterOf(res: Response): number | null {
+  const seconds = Number(res.headers.get("Retry-After"));
+  return Number.isInteger(seconds) && seconds > 0 ? seconds : null;
+}
+
+/**
+ * `ownLimit`: the route has a 429 of its own, so a 429 comes back as the Response, for the route's module to tell it
+ * from the sign-in check's (`SIGN_IN_LIMIT_WORDS`).
+ */
 export async function callWarden(
   getToken: GetToken,
   path: string,
-  { method = "GET", body }: { method?: string; body?: unknown } = {},
+  {
+    method = "GET",
+    body,
+    ownLimit = false,
+  }: { method?: string; body?: unknown; ownLimit?: boolean } = {},
 ): Promise<Response | Refused> {
   let res: Response;
   try {
@@ -37,12 +54,8 @@ export async function callWarden(
     return { kind: "not-answering" };
   }
   if (res.status === 401) return { kind: "session-ended" };
-  if (res.status === 429) {
-    const seconds = Number(res.headers.get("Retry-After"));
-    return {
-      kind: "too-many-attempts",
-      retryAfter: Number.isInteger(seconds) && seconds > 0 ? seconds : null,
-    };
+  if (res.status === 429 && !ownLimit) {
+    return { kind: "too-many-attempts", retryAfter: retryAfterOf(res) };
   }
   return res;
 }
@@ -84,9 +97,12 @@ export async function askAboutTeam<T extends { kind: string }>(
   }
 }
 
-/** A 409 from any route: the person's Team has no Warden Team yet, and only its Clerk Admin's first visit creates it. */
+/**
+ * A 409 from any route: the person's Organization has no Team row, as it wasn't created on Warden (#859). Only
+ * `POST /api/teams` creates a Team, so waiting changes nothing and the line never says to try again.
+ */
 export const TEAM_NOT_OPENED =
-  "Your Team's Admin must open Warden first. Try again once they have.";
+  "This Team wasn't created on Warden. Create your own Team, or ask for an Invitation.";
 
 /** `/api/me`'s 409 `not_a_team_creator`: the person's Team has no Warden Team, and they may not create one (#723). */
 export const INVITE_ONLY = "Warden is invite-only. Ask your Admin for an invitation.";

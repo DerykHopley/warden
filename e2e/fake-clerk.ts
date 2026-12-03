@@ -17,13 +17,23 @@
 //   anyone outside the Team's people, no memberships, so a first visit opens no Team (#612);
 // - an Organization's whole membership list (no user filter, what a People read checks the Team's rows against): one
 //   membership for each of that Team's people, as the global setup hands them over (`E2E_FAKE_CLERK_PEOPLE`, an
-//   Organization id to its people's user ids), so every People read keeps everyone the global setup opened.
+//   Organization id to its people's user ids), so every People read keeps everyone the global setup opened;
+// - a user's Discord OAuth token (`GET /v1/users/<id>/oauth_access_tokens/oauth_discord`, what the Discord check reads,
+//   #855): for each of the Discord fake's people (`DISCORD_PEOPLE`) with a token, a one-item page of it and its scopes;
+//   for one without, an empty page, as Clerk answers someone who never signed in with Discord; anyone else, 404, as
+//   Clerk's `resource_not_found` for a user it doesn't hold. The token is in the answer only, never in the log;
+// - creating an Organization (`POST /v1/organizations`, what `POST /api/teams` makes, spec #845): a new id that holds
+//   its name (`createdOrganizationName` reads it back, for the browser stand-in's switch), kept in memory, with its
+//   `created_by` user as its one `org:admin` member in every membership read from then on;
+// - deleting an Organization (`DELETE /v1/organizations/<id>`): one created here goes, and Clerk's deleted object
+//   answers; any other answers 404, as Clerk's `resource_not_found`.
 // A user id written to the file `E2E_FAKE_CLERK_LEFT` names (one a line) has left: it's left out of every membership
 // list from then on (story 4). Any other call answers 501, so a test that starts making one fails loudly rather than
 // reaching Clerk. Each call is appended to the file `E2E_FAKE_CLERK_LOG` names (when set) as one JSON line of its
 // method, path (with its query) and JSON body, never its headers, so never its secret key. Only `node:` modules are
-// imported: Node loads this file as it is, types stripped.
+// imported, and the Discord fake, which imports only them: Node loads this file as it is, types stripped.
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { DISCORD_PEOPLE } from "./fake-discord.ts";
 
 /** One call the fake answered, as it logs it. `body` is the request's JSON body, or null when it had none. */
 export type Logged = { method: string; path: string; body: unknown };
@@ -45,6 +55,59 @@ const INVITED_PEOPLE = new Map([[KAREN.userId, KAREN]]);
 const CLERK_HOST = "api.clerk.com";
 const ON_ORGANIZATION = /^\/v1\/organizations\/([^/]+)\/(invitations|memberships)$/;
 const ON_INVITATION_REVOKE = /^\/v1\/organizations\/([^/]+)\/invitations\/([^/]+)\/revoke$/;
+const ON_DISCORD_TOKEN = /^\/v1\/users\/([^/]+)\/oauth_access_tokens\/oauth_discord$/;
+const ON_ONE_ORGANIZATION = /^\/v1\/organizations\/([^/]+)$/;
+
+/** A created Organization's id: when the fake started and its count (so no run reuses one), then its name. */
+const CREATED_ID = /^org_e2e_new_\d+_\d+_(.+)$/;
+
+/** The name an Organization the fake created was given, read back from its id; null for any other id. */
+export function createdOrganizationName(id: string): string | null {
+  const [, name] = CREATED_ID.exec(id) ?? [];
+  return name === undefined ? null : Buffer.from(name, "base64url").toString("utf8");
+}
+
+/** An Organization the fake created. */
+type Created = { id: string; name: string; createdBy: string; createdAt: number };
+
+/** A created Organization as Clerk's SDK reads one. */
+const organizationJson = ({ id, name, createdBy, createdAt }: Created) => ({
+  object: "organization",
+  id,
+  name,
+  slug: id,
+  image_url: "",
+  has_image: false,
+  public_metadata: {},
+  private_metadata: {},
+  max_allowed_memberships: 0,
+  admin_delete_enabled: true,
+  members_count: 1,
+  created_by: createdBy,
+  created_at: createdAt,
+  updated_at: createdAt,
+});
+
+/** Clerk's answer for a user's Discord OAuth token, in its wire format: a page of `oauth_access_token` items. */
+function discordTokenAnswer(userId: string): Response {
+  const person = Object.values(DISCORD_PEOPLE).find((p) => p.userId === userId);
+  if (person === undefined) return refuse(404, "resource_not_found", "not found");
+  const data =
+    person.token === null
+      ? []
+      : [
+          {
+            object: "oauth_access_token",
+            external_account_id: `eac_e2e_${userId}`,
+            provider: "oauth_discord",
+            token: person.token,
+            public_metadata: {},
+            label: null,
+            scopes: person.scopes,
+          },
+        ];
+  return json(200, { data, total_count: data.length });
+}
 
 type Invitation = {
   id: string;
@@ -180,6 +243,8 @@ export function createFakeClerk({
   left?: string | undefined;
 } = {}) {
   const invitations: Invitation[] = [];
+  const created = new Map<string, Created>();
+  let creations = 0;
   const startedAt = Date.now();
 
   return async (request: Request): Promise<Response> => {
@@ -190,6 +255,26 @@ export function createFakeClerk({
       appendFileSync(log, `${JSON.stringify(logged)}\n`);
     }
     const [, organizationId = "", what] = ON_ORGANIZATION.exec(url.pathname) ?? [];
+
+    if (request.method === "POST" && url.pathname === "/v1/organizations") {
+      const sent = (body ?? {}) as Record<string, unknown>;
+      const name = String(sent.name);
+      creations += 1;
+      const organization: Created = {
+        id: `org_e2e_new_${startedAt}_${creations}_${Buffer.from(name).toString("base64url")}`,
+        name,
+        createdBy: String(sent.created_by),
+        createdAt: Date.now(),
+      };
+      created.set(organization.id, organization);
+      return json(200, organizationJson(organization));
+    }
+
+    const [, deleteId] = ON_ONE_ORGANIZATION.exec(url.pathname) ?? [];
+    if (request.method === "DELETE" && deleteId !== undefined) {
+      if (!created.delete(deleteId)) return refuse(404, "resource_not_found", "not found");
+      return json(200, { object: "organization", id: deleteId, deleted: true });
+    }
 
     if (request.method === "POST" && what === "invitations") {
       const sent = (body ?? {}) as Record<string, unknown>;
@@ -236,21 +321,24 @@ export function createFakeClerk({
     if (request.method === "GET" && what === "memberships") {
       const gone = leftIds(left);
       const userId = url.searchParams.get("user_id");
+      // A created Organization's one member is its creator, as its Admin.
+      const creator = created.get(organizationId)?.createdBy;
       const teamMembership = (id: string) =>
         membershipJson({
           id: `orgmem_e2e_${organizationId}_${id}`,
           organizationId,
-          role: "org:member",
+          role: id === creator ? "org:admin" : "org:member",
           publicMetadata: {},
           createdAt: startedAt,
           person: { userId: id },
         });
+      const teamPeople = creator === undefined ? (people[organizationId] ?? []) : [creator];
       if (userId !== null) {
         const person = INVITED_PEOPLE.get(userId);
         const last = invitations.findLast(
           (i) => i.organizationId === organizationId && i.emailAddress === person?.email,
         );
-        const inTeam = (people[organizationId] ?? []).includes(userId);
+        const inTeam = teamPeople.includes(userId);
         const data = gone.has(userId)
           ? []
           : person && last
@@ -261,12 +349,16 @@ export function createFakeClerk({
         return json(200, { data, total_count: data.length });
       }
 
-      const all = (people[organizationId] ?? []).filter((id) => !gone.has(id));
+      const all = teamPeople.filter((id) => !gone.has(id));
       return json(200, {
         data: pageOf(url, all).map(teamMembership),
         total_count: all.length,
       });
     }
+
+    const [, discordUser] = ON_DISCORD_TOKEN.exec(url.pathname) ?? [];
+    if (request.method === "GET" && discordUser !== undefined)
+      return discordTokenAnswer(discordUser);
 
     return refuse(501, "e2e_not_faked", `${request.method} ${url.pathname}`);
   };

@@ -100,11 +100,14 @@ describe("requireRole", () => {
     });
   });
 
-  it("runs the first-use steps: a new Team's first visitor who isn't org:admin gets the 409", async () => {
+  it("runs the first-use steps: an Organization Warden has no Team for gets the 409", async () => {
     const token = await sessionToken(key, "user_x", 60, activeOrganization(`org_${randomUUID()}`));
     expect(await post("/api/test/needs-member", token)).toEqual({
       status: 409,
-      body: { error: "Your Team's Admin must open Warden first", code: "team_not_opened" },
+      body: {
+        error: "This Team wasn't created on Warden: create your own Team, or ask for an Invitation",
+        code: "team_not_opened",
+      },
     });
   });
 });

@@ -11,6 +11,12 @@ export const json = (status: number, body: unknown, headers: Record<string, stri
 /** A 204: no body, as a delete answers. */
 export const noContent = () => new Response(null, { status: 204 });
 
+/** The server's 409 body for an Organization with no Team row, as it wasn't created on Warden (#859), word for word. */
+export const TEAM_NOT_CREATED = {
+  error: "This Team wasn't created on Warden: create your own Team, or ask for an Invitation",
+  code: "team_not_opened",
+};
+
 type Answer = Response | Promise<Response>;
 
 export type Routes = {
@@ -26,6 +32,8 @@ export type Routes = {
   /** GET /api/me/sessions: the person's own Agent sessions and the Findings on them. */
   mySessions?: () => Answer;
   members?: () => Answer;
+  /** POST /api/teams, with the parsed body: a new Team for the person (spec #845). */
+  createTeam?: (body: unknown) => Answer;
   findings?: () => Answer;
   proposals?: () => Answer;
   overview?: () => Answer;
@@ -123,6 +131,9 @@ export function serve(routes: Routes) {
       return routes.mySessions();
     }
     if (url === "/api/team/members" && method === "GET" && routes.members) return routes.members();
+    if (url === "/api/teams" && method === "POST" && routes.createTeam) {
+      return routes.createTeam(sentBody(init));
+    }
     if (url === "/api/findings" && method === "GET" && routes.findings) return routes.findings();
     if (url === "/api/proposals" && method === "GET" && routes.proposals) return routes.proposals();
     if (url === "/api/overview" && method === "GET" && routes.overview) return routes.overview();

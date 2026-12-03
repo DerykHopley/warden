@@ -1,5 +1,6 @@
 // The production Clerk seam: Clerk's Backend API sets a person's Clerk role in an Organization (ADR 0008), sends,
-// lists and revokes its invitations, holds the Role an invitation carried, and lists who is in each Organization.
+// lists and revokes its invitations, holds the Role an invitation carried, and lists who is in each Organization. Team
+// creation creates an Organization, and deletes one it couldn't write a Team for (spec #845).
 import { isClerkAPIResponseError } from "@clerk/backend/errors";
 import type {
   ClerkInvitationRequest,
@@ -8,6 +9,7 @@ import type {
   ClerkPendingInvitation,
   MembershipRoleChange,
 } from "./members.ts";
+import { ClerkRefusedName, type ClerkTeamOrganizations } from "./team-creation.ts";
 
 /** The calls Warden makes, as `createClerkClient(...).organizations` has them. */
 export type OrganizationApi = {
@@ -167,6 +169,91 @@ export function clerkOrganizations(api: OrganizationApi): ClerkOrganizations {
       });
       const membership = memberships.data[0];
       return membership === undefined ? null : (membership.publicMetadata ?? {});
+    },
+  };
+}
+
+/** The calls Team creation makes (spec #845), as `createClerkClient(...).organizations` has them. */
+export type TeamOrganizationApi = {
+  createOrganization(params: { name: string; createdBy: string }): Promise<{ id: string }>;
+  deleteOrganization(organizationId: string): Promise<unknown>;
+};
+
+/**
+ * Clerk's answers to a create that are Warden's setup at fault, not the name: a wrong secret key (401), or Organizations
+ * turned off or a creation limit reached (403). With 429, they throw as they came, read as Clerk not answering.
+ */
+const NOT_THE_NAME = new Set([401, 403, 429]);
+
+/**
+ * Creates and deletes the Organization a new Team is. Clerk refusing the name (any other 4xx) throws ClerkRefusedName,
+ * with Clerk's status and error code; any other refusal throws as it came, which the route reads as Clerk not answering.
+ */
+export function clerkTeamOrganizations(api: TeamOrganizationApi): ClerkTeamOrganizations {
+  return {
+    create: async (name, createdBy) => {
+      try {
+        const { id } = await api.createOrganization({ name, createdBy });
+        return { id };
+      } catch (error) {
+        if (
+          isClerkAPIResponseError(error) &&
+          error.status >= 400 &&
+          error.status < 500 &&
+          !NOT_THE_NAME.has(error.status)
+        ) {
+          throw new ClerkRefusedName(error.status, error.errors[0]?.code, error);
+        }
+        throw error;
+      }
+    },
+    delete: async (id) => {
+      await api.deleteOrganization(id);
+    },
+  };
+}
+
+/**
+ * The call the Discord check makes (spec #845, #855), as `createClerkClient(...).users` has it. The installed SDK adds
+ * the `oauth_` prefix to the provider itself (the prefixed form is deprecated), and asks
+ * `GET /v1/users/<userId>/oauth_access_tokens/oauth_discord`.
+ */
+export type DiscordTokenApi = {
+  getUserOauthAccessToken(
+    userId: string,
+    provider: "discord",
+  ): Promise<{ data: { token: string; scopes?: string[] | undefined }[] }>;
+};
+
+/** The Discord token Clerk keeps for a person's Discord sign-in, with its scopes as Clerk lists them (maybe none). */
+export type ClerkDiscordToken =
+  { kind: "token"; token: string; scopes: string[] | undefined } | { kind: "none" };
+
+/** Reads a person's Discord token from Clerk. */
+export type DiscordTokens = { read(userId: string): Promise<ClerkDiscordToken> };
+
+/**
+ * A person's Discord token from Clerk: the first Clerk lists, or `none` when it lists none or holds no such user (its
+ * 404). Any other refusal throws as it came. It keeps nothing and logs nothing.
+ */
+export function clerkDiscordToken(api: DiscordTokenApi): DiscordTokens {
+  return {
+    read: async (userId) => {
+      let tokens;
+      try {
+        tokens = await api.getUserOauthAccessToken(userId, "discord");
+      } catch (error) {
+        if (isClerkAPIResponseError(error) && error.status === 404) return { kind: "none" };
+        throw error;
+      }
+      const first = tokens.data[0];
+      if (first === undefined) return { kind: "none" };
+      // Clerk's JSON may hold `null` where the SDK's type says absent, so anything but a list is "none listed".
+      return {
+        kind: "token",
+        token: first.token,
+        scopes: Array.isArray(first.scopes) ? first.scopes : undefined,
+      };
     },
   };
 }

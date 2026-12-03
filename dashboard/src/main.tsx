@@ -14,6 +14,10 @@ createRoot(root).render(
       publishableKey={import.meta.env.VITE_CLERK_PUBLISHABLE_KEY}
       appearance={appearance}
       localization={localization}
+      // A redirect URL Clerk reads from the address (`redirect_url`, `sign_in_force_redirect_url`, …) is used only on
+      // Warden's own origin; any other falls back to Clerk's default (#892). Without it, @clerk/shared 4.48.3's default
+      // list (`createAllowedRedirectOrigins`) also allows the Frontend API's site and every subdomain of it.
+      allowedRedirectOrigins={[location.origin]}
     >
       <App />
     </ClerkProvider>

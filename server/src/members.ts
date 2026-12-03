@@ -1,6 +1,7 @@
 // The members module: each person's Role in their Team (ADR 0008). Clerk says who someone is and which Team they're
-// in; Warden's own `team_members` table says their Role. Opening Warden is what puts them there: the Team's Clerk
-// org:admin creates the Team as its Admin, and anyone else joins an existing Team as a Member. Every call reaches the
+// in; Warden's own `team_members` table says their Role. `writeCreatedTeam` writes a Team with its creator as Admin,
+// and opening Warden in an existing Team joins it, as a Member or with the Role an invitation carries; opening an
+// Organization with no Team row writes nothing (spec #845, Q1). Every call reaches the
 // database through withTeam, one transaction each (ADR 0006), and every change appends a Role history row. An Admin
 // gives Roles; a Warden Admin is Clerk's org:admin and nobody else is, kept in step through the Clerk seam, and a Team
 // always keeps one Admin (threat A8).
@@ -131,13 +132,11 @@ export type RoleChanged =
 export type Visitor = {
   team: string;
   userId: string;
-  /** Their Clerk role in the Team, `org:admin` or `org:member`; it decides only who may create the Team. */
-  clerkRole: string | null;
   /**
-   * Whether their Clerk user id is on the Team creators list (WARDEN_TEAM_CREATORS, #723): a Clerk org:admin creates
-   * a Team only when it is.
+   * Their Clerk role in the Team, `org:admin` or `org:member`. It never raises their Warden Role: a joining org:admin
+   * who isn't joining as an Admin is set to org:member.
    */
-  teamCreator: boolean;
+  clerkRole: string | null;
 };
 
 export type Opened =
@@ -146,13 +145,11 @@ export type Opened =
    * until `firstDay` is first read. False for someone with no first-day row (in the Team before first days were kept).
    */
   | { kind: "in_team"; role: Role; firstVisit: boolean }
-  /** The Team has no row yet, and this person isn't the one who may create it. Nothing was written. */
-  | { kind: "team_not_created" }
   /**
-   * The Team has no row yet, and this person is its Clerk org:admin but not on the Team creators list: Warden is
-   * invite-only. Nothing was written.
+   * The Organization has no Team row: it wasn't created on Warden. Nothing was written, whatever their Clerk role (a
+   * Team is written only by `writeCreatedTeam`).
    */
-  | { kind: "not_a_team_creator" }
+  | { kind: "team_not_created" }
   /**
    * Their first visit to an existing Team (or first since a left row), and Clerk has no membership for them: a session
    * token from before they were removed. Answered as someone with no Team; nothing was written.
@@ -272,7 +269,7 @@ export type LinkCleared =
   | { kind: "clerk_refused"; error: unknown };
 
 export type Members = {
-  /** The visitor's Role in their Team, after the first-use steps: create the Team, or join it. */
+  /** The visitor's Role in their Team, after the first-use step: joining it. A Team with no row is never created here. */
   open(visitor: Visitor): Promise<Opened>;
   /**
    * Everyone in `team`, oldest member first, after dropping each person who has left the Clerk Organization (a left
@@ -356,7 +353,7 @@ export type FirstDayChanged =
 const CLERK_ADMIN = "org:admin";
 
 /** How long a call waits for Clerk (mostly while it holds the Team's lock and a connection). */
-const CLERK_TIMEOUT_MS = 5000;
+export const CLERK_TIMEOUT_MS = 5000;
 
 /** How many invitations a Team sends in any hour, whatever became of them: ADR 0008's Team size. Each sends an email. */
 export const INVITATIONS_PER_HOUR = 20;
@@ -366,6 +363,52 @@ const HOUR_MS = 60 * 60 * 1000;
 /** The key of a Team's members lock (`pg_advisory_xact_lock`), which first visits and Role changes take. */
 export function teamLockKey(team: string): string {
   return `team_members:${team}`;
+}
+
+/** Thrown by `writeCreatedTeam` when Warden already has the Team: nothing was written. */
+export class TeamAlreadyCreated extends Error {
+  constructor(team: string) {
+    super(`Warden already has the Team ${team}`);
+    this.name = "TeamAlreadyCreated";
+  }
+}
+
+/**
+ * Writes a new Team with `userId` as its Admin, in one transaction under the Team's lock: its `teams` row, their
+ * `team_members` row, a `created_team` Role history row by their own hand, and a first day that doesn't land on Me,
+ * as its creator lands on Setup (spec #845). The only way a Team is written: by Team creation and by every seed.
+ * Throws TeamAlreadyCreated, writing nothing, when the Team exists, so two writes at once leave one Team.
+ */
+export async function writeCreatedTeam(
+  withTeam: WithTeam,
+  { team, userId }: { team: string; userId: string },
+): Promise<void> {
+  await withTeam(team, async (tx) => {
+    await lockTeam(tx, team);
+    if ((await tx.selectFrom("teams").select("id").executeTakeFirst()) !== undefined) {
+      throw new TeamAlreadyCreated(team);
+    }
+    await tx.insertInto("teams").values({ id: team }).execute();
+    await tx
+      .insertInto("team_members")
+      .values({ team_id: team, user_id: userId, role: "admin" })
+      .execute();
+    await tx
+      .insertInto("role_history")
+      .values({
+        team_id: team,
+        user_id: userId,
+        role_before: null,
+        role_after: "admin",
+        change: "created_team",
+        actor_id: userId,
+      })
+      .execute();
+    await tx
+      .insertInto("first_days")
+      .values({ team_id: team, user_id: userId, lands_on_me: false })
+      .execute();
+  });
 }
 
 /** Thrown inside the transaction so it rolls back, and turned into `clerk_refused` outside it. */
@@ -577,27 +620,15 @@ export function createMembers({
             const known = await visitOf(tx, visitor.userId);
             if (known !== undefined) return { kind: "in_team", ...known };
 
-            // First use, by this person or of this Team: one at a time per Team, so two first visits at once give one
-            // Team and one history row. Read again under the lock, as the other visit may have just written it.
+            // First use by this person: one at a time per Team, so two first visits at once give one history row.
+            // Read again under the lock, as the other visit may have just written it.
             await lockTeam(tx, visitor.team);
             const visit = await visitOf(tx, visitor.userId);
             if (visit !== undefined) return { kind: "in_team", ...visit };
 
+            // An Organization with no Team row wasn't created on Warden: a first visit never creates one (spec #845).
             const team = await tx.selectFrom("teams").select("id").executeTakeFirst();
-            if (team === undefined) {
-              if (visitor.clerkRole !== CLERK_ADMIN) return { kind: "team_not_created" };
-              if (!visitor.teamCreator) {
-                // Logged with their Clerk user id, so the owner can add it to the list.
-                logger.warn("refused to create a Team for someone not on the Team creators list", {
-                  team: visitor.team,
-                  userId: visitor.userId,
-                });
-                return { kind: "not_a_team_creator" };
-              }
-              await tx.insertInto("teams").values({ id: visitor.team }).execute();
-              await join(tx, visitor, "admin", "created_team", visitor.userId);
-              return { kind: "in_team", role: "admin", firstVisit: true };
-            }
+            if (team === undefined) return { kind: "team_not_created" };
             // Their Clerk role doesn't raise this: a Warden Role above Member comes with an Admin's invitation (in its
             // metadata, which only Clerk's Backend API sets), or is given in Warden. Clerk not answering rolls this
             // back, so the invited Role isn't lost by joining them as a Member.
@@ -1086,7 +1117,7 @@ async function join(
   tx: Transaction<Database>,
   visitor: Visitor,
   role: Role,
-  change: "created_team" | "joined",
+  change: "joined",
   actorId: string,
 ) {
   await tx

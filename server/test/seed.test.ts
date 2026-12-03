@@ -209,6 +209,20 @@ async function teamWith(people: [string, "member" | "lead" | "admin"][]) {
   return team;
 }
 
+/** The Team's row, its people and who has a `created_team` history row, read as the Team (in `through`'s database). */
+const teamRows = (team: string, through: WithTeam = withTeam) =>
+  through(team, async (tx) => ({
+    team: await tx.selectFrom("teams").select("id").executeTakeFirst(),
+    members: await tx.selectFrom("team_members").select(["user_id", "role"]).execute(),
+    created: (
+      await tx
+        .selectFrom("role_history")
+        .select("user_id")
+        .where("change", "=", "created_team")
+        .execute()
+    ).map(({ user_id }) => user_id),
+  }));
+
 describe("seedRefusal", () => {
   it("refuses unless WARDEN_SEED_DEMO is set", () => {
     expect(seedRefusal({ PGHOST: "127.0.0.1", PGDATABASE: "warden" })).toMatch(
@@ -1056,6 +1070,79 @@ describe("pnpm seed", () => {
     expect(await findings.list(team)).toEqual([]);
   });
 
+  describe("--admin, for a Team Warden doesn't have yet (spec #845)", () => {
+    it("writes the Team with that person as its Admin, then seeds it", async () => {
+      const team = newTeam();
+
+      const { code, output } = await runInServer(
+        ["node", "src/seed.ts", team, "--admin", "user_founder"],
+        env(),
+      );
+
+      expect(output).toContain(`"message":"demo Findings, demo Product and ISA2027 seeded"`);
+      expect(code).toBe(0);
+      expect(await teamRows(team)).toEqual({
+        team: { id: team },
+        members: [{ user_id: "user_founder", role: "admin" }],
+        created: ["user_founder"],
+      });
+      expect(await demoFindingsOf(team)).toHaveLength(DEMO_COUNT);
+    });
+
+    it("without it, exits 1 naming the flag, writing nothing", async () => {
+      const team = newTeam();
+
+      const { code, output } = await runInServer(["node", "src/seed.ts", team], env());
+
+      expect(code).toBe(1);
+      expect(output).toContain("--admin <Clerk user id>");
+      expect(await teamRows(team)).toEqual({ team: undefined, members: [], created: [] });
+      expect(await findings.list(team)).toEqual([]);
+    });
+
+    it("is ignored for a Team Warden has: its Admin stays, and nobody joins", async () => {
+      const team = await teamWith([["user_admin", "admin"]]);
+
+      const { code } = await runInServer(
+        ["node", "src/seed.ts", team, "--no-product", "--admin", "user_founder"],
+        env(),
+      );
+
+      expect(code).toBe(0);
+      expect(await teamRows(team)).toEqual({
+        team: { id: team },
+        members: [{ user_id: "user_admin", role: "admin" }],
+        created: [],
+      });
+    });
+
+    it("with no id after it, exits 1 naming it, writing nothing", async () => {
+      const team = newTeam();
+
+      const { code, output } = await runInServer(["node", "src/seed.ts", team, "--admin"], env());
+
+      expect(code).toBe(1);
+      expect(output).toContain("--admin");
+      expect(await teamRows(team)).toEqual({ team: undefined, members: [], created: [] });
+    });
+
+    it("with an id that isn't a Clerk user id (user_…), exits 1 naming the flag, writing nothing", async () => {
+      const team = newTeam();
+
+      // The likeliest slip: the Organization's id where its Admin's belongs.
+      const { code, output } = await runInServer(
+        ["node", "src/seed.ts", team, "--admin", "org_founder"],
+        env(),
+      );
+
+      expect(code).toBe(1);
+      expect(output).toContain("--admin");
+      expect(output).toContain("user_");
+      expect(await teamRows(team)).toEqual({ team: undefined, members: [], created: [] });
+      expect(await findings.list(team)).toEqual([]);
+    });
+  });
+
   it("exits 1 for an argument after the Team id it doesn't know, writing nothing", async () => {
     const team = await teamWith([["user_admin", "admin"]]);
 
@@ -1102,7 +1189,7 @@ describe("pnpm seed", () => {
 
     const missing = await runInServer(["node", "src/seed.ts", newTeam()], env());
     expect(missing.code).toBe(1);
-    expect(missing.output).toContain("Open Warden as the Team's Admin first");
+    expect(missing.output).toContain("Warden has no such Team");
 
     const team = await teamWith([["user_admin", "admin"]]);
     await findings.reconcile({ ...demoRuns(team, NOW).scans[0]!, id: "a-real-scan" });
@@ -1181,6 +1268,29 @@ describe("the demo seed with the CVE snapshot not loaded", () => {
     });
     expect(await ownProducts.list(team)).toEqual([]);
     expect(await ownFindings.list(team)).toEqual([]);
+  });
+
+  it("with --admin for a Team Warden doesn't have, refuses before writing the Team, so a corrected rerun's Admin is the one written", async () => {
+    const team = newTeam();
+    const pool = own.pools.warden_app;
+
+    expect(await seedDemo({ pool, team, admin: "user_typo", now: NOW })).toEqual({
+      kind: "no_cve_snapshot",
+    });
+    expect(await teamRows(team, own.withTeamAs.warden_app)).toEqual({
+      team: undefined,
+      members: [],
+      created: [],
+    });
+
+    expect(
+      await seedDemo({ pool, team, admin: "user_founder", now: NOW, withProduct: false }),
+    ).toEqual({ kind: "seeded", findings: DEMO_COUNT });
+    expect(await teamRows(team, own.withTeamAs.warden_app)).toEqual({
+      team: { id: team },
+      members: [{ user_id: "user_founder", role: "admin" }],
+      created: ["user_founder"],
+    });
   });
 
   it("as a command, exits 1 naming load-cves", async () => {

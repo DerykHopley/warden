@@ -28,7 +28,7 @@ import {
   type MountRoutes,
 } from "../src/app.ts";
 import { createClerkVerifier } from "../src/auth.ts";
-import { judgeSettings } from "../src/config.ts";
+import { judgeSettings, type TeamCreationLimit } from "../src/config.ts";
 import {
   createFindings,
   DAILY_JOB_LIMITS,
@@ -37,7 +37,12 @@ import {
 } from "../src/findings/index.ts";
 import { toRow } from "../src/findings/rows.ts";
 import { createLogger, type Logger } from "../src/log.ts";
-import { createMembers, type ClerkOrganizations, type Members } from "../src/members.ts";
+import {
+  createMembers,
+  writeCreatedTeam,
+  type ClerkOrganizations,
+  type Members,
+} from "../src/members.ts";
 import type { AgentSessionTables } from "../src/modules/guard/agent-sessions.ts";
 import { createHookSettings, type HookTables } from "../src/modules/guard/hook-settings.ts";
 import { AGENT_SENDS_SECRETS } from "../src/modules/guard/judge-rules.ts";
@@ -56,6 +61,11 @@ import { createAuditReads } from "../src/modules/vouch/audit.ts";
 import { createVouchDeps } from "../src/modules/vouch/deps.ts";
 import { vouchRoutes } from "../src/modules/vouch/routes.ts";
 import { runJudgeJob } from "../src/scan-job.ts";
+import {
+  createTeamCreation,
+  type ClerkTeamOrganizations,
+  type DiscordChecker,
+} from "../src/team-creation.ts";
 import {
   createScans,
   type AssetChecks,
@@ -248,6 +258,24 @@ export async function seedTeam(
   await withTeam(team, async (tx) => {
     await tx.insertInto("teams").values({ id: team }).execute();
     for (const [user_id, role] of people) {
+      await tx.insertInto("team_members").values({ team_id: team, user_id, role }).execute();
+    }
+  });
+}
+
+/**
+ * A Team written as Warden writes one (spec #845): `writeCreatedTeam` for `admin`, then the others' rows as `seedTeam`
+ * writes them. For a case that reads what an invited person's first visit adds to a created Team.
+ */
+export async function createdTeam(
+  withTeam: WithTeam,
+  team: string,
+  admin: string,
+  others: [userId: string, role: Role][],
+) {
+  await writeCreatedTeam(withTeam, { team, userId: admin });
+  await withTeam(team, async (tx) => {
+    for (const [user_id, role] of others) {
       await tx.insertInto("team_members").values({ team_id: team, user_id, role }).execute();
     }
   });
@@ -627,6 +655,9 @@ export const noClerk: ClerkOrganizations = {
   revokeInvitation: clerkRefuses,
 };
 
+/** Clerk's Organization create and delete for a test that doesn't look at Team creation: both refused. */
+const noTeamClerk: ClerkTeamOrganizations = { create: clerkRefuses, delete: clerkRefuses };
+
 /**
  * The app with a real Clerk verifier over `publicPem`, and the log lines it writes. With `withTeam`, the real members
  * module on it, calling `clerkOrganizations` (a fake) to keep Clerk's org:admin in step, and the real Findings module
@@ -652,8 +683,22 @@ export function testApp(options: {
   scans?: Scans;
   /** The members module, in place of the real one on `withTeam`. */
   members?: Members;
-  /** Config's Team creators list (#723); by default anyone may create a Team, as the other tests' first visits do. */
+  /** Config's Team creators list (#723), as Team creation reads it; empty by default. */
   teamCreators?: string[];
+  /**
+   * Team creation's settings, Clerk and Discord check (spec #845). By default the `discord` limit with no Discord
+   * server, so only `teamCreators` pass, and a Clerk that refuses every call.
+   */
+  teamCreation?: {
+    limit?: TeamCreationLimit;
+    discordServerId?: string;
+    discordCheck?: DiscordChecker;
+    clerk?: ClerkTeamOrganizations;
+    /** How long Team creation waits for Clerk; short in a test of Clerk not answering. */
+    clerkTimeoutMs?: number;
+    /** The rate limit's clock. */
+    now?: () => number;
+  };
   /** Each module's routes, such as Guard's; none by default. */
   moduleRoutes?: MountRoutes[];
   /** Each module's check of a start's Assets; none by default, so any Assets the body's shape allows are queued. */
@@ -689,7 +734,17 @@ export function testApp(options: {
               clerkTimeoutMs: options.clerkTimeoutMs,
             })
           : noMembers),
-      isTeamCreator: (userId) => options.teamCreators?.includes(userId) ?? true,
+      teamCreation: createTeamCreation({
+        withTeam: options.withTeam ?? noDatabase,
+        logger,
+        clerk: options.teamCreation?.clerk ?? noTeamClerk,
+        teamCreators: options.teamCreators ?? [],
+        limit: options.teamCreation?.limit ?? "discord",
+        discordServerId: options.teamCreation?.discordServerId,
+        discordCheck: options.teamCreation?.discordCheck,
+        clerkTimeoutMs: options.teamCreation?.clerkTimeoutMs,
+        now: options.teamCreation?.now,
+      }),
       findings: options.withTeam
         ? createFindings({ withTeam: options.withTeam, moveRules: MOVE_RULES })
         : noFindings,

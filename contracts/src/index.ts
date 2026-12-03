@@ -111,11 +111,11 @@ export const InvitationsBody = z.object({ invitations: z.array(PendingInvitation
 export type InvitationsBody = z.infer<typeof InvitationsBody>;
 
 /**
- * What a members route's 409 is about, so the dashboard tells its causes apart without matching words: the Team's
- * Admin hasn't opened Warden yet, the change would leave no Admin, the address is already invited, the address is
- * already in the Team's Clerk Organization (#634), the person already linked another laptop user name, the
- * pseudonym is linked to someone else in the Team, or a Clerk Admin not on the Team creators list asked to open a
- * Team that has no row yet (#723).
+ * What a members route's 409 is about, so the dashboard tells its causes apart without matching words: the
+ * Organization has no Team row, as it wasn't created on Warden (`team_not_opened`, #859), the change would leave no
+ * Admin, the address is already invited, the address is already in the Team's Clerk Organization (#634), the person
+ * already linked another laptop user name, the pseudonym is linked to someone else in the Team, or a Clerk Admin not
+ * on the Team creators list asked to open a Team that has no row yet (#723).
  */
 export const ConflictCode = z.enum([
   "team_not_opened",
@@ -138,6 +138,74 @@ export type ConflictBody = z.infer<typeof ConflictBody>;
  */
 export const NoTeamBody = z.object({ error: z.string(), code: z.literal("no_team") });
 export type NoTeamBody = z.infer<typeof NoTeamBody>;
+
+/** `CreateTeamBody`'s refusal for no name: a missing, empty or spaces-only name, or a body that isn't an object. */
+const NO_TEAM_NAME = "Give your Team a name";
+
+/**
+ * `POST /api/teams`' body (spec #845): the new Team's name, trimmed, then 1 to 64 characters with no control character
+ * and no invisible format character but the two joiners, each between two visible characters. Clerk names the
+ * Organization with it. Each refusal's message is one plain sentence the person reads as it is, with no field name in
+ * front (#889): the route answers the first one. A body that isn't an object, a missing name and one that isn't a
+ * string read as no name.
+ */
+export const CreateTeamBody = z.object(
+  {
+    name: z
+      .string({ error: NO_TEAM_NAME })
+      .trim()
+      .min(1, NO_TEAM_NAME)
+      .max(64, "A Team name is at most 64 characters")
+      // Control characters (a newline) and format characters (a right-to-left override, U+202E, a zero-width space, the
+      // tag characters) are refused alike, as they can hide or reorder text. The zero-width non-joiner (U+200C) and joiner
+      // (U+200D) are allowed: Persian words and emoji sequences hold them (#855).
+      .regex(
+        /^(?:[^\p{Cc}\p{Cf}]|[\u{200C}\u{200D}])*$/u,
+        "A Team name can't hold a control or invisible character, such as a newline",
+      )
+      // A joiner only between two visible characters (not a joiner, a format or control character, or a space), so a
+      // name of joiners alone, or one with a joiner at its edge, is refused (#855 review). With the trim, this also
+      // means the name holds a visible character: a trimmed name can't start with a space.
+      .regex(
+        /^(?:[^\p{Cc}\p{Cf}\p{Z}](?:[\u{200C}\u{200D}][^\p{Cc}\p{Cf}\p{Z}])*|\p{Z})*$/u,
+        "A Team name can hold an invisible joiner only between two visible characters",
+      ),
+  },
+  { error: NO_TEAM_NAME },
+);
+export type CreateTeamBody = z.infer<typeof CreateTeamBody>;
+
+/** `POST /api/teams`' 201: the new Team, by its Clerk Organization id, and its name. */
+export const CreatedTeamBody = z.object({ team: z.string().min(1), name: z.string() });
+export type CreatedTeamBody = z.infer<typeof CreatedTeamBody>;
+
+/**
+ * Why the Team creation limit refused someone (spec #845): off the Team creators list where only the list counts, not
+ * in the Discord server, or not signed in with Discord.
+ */
+export const TeamCreationRefusalReason = z.enum([
+  "not_on_team_creators_list",
+  "not_in_discord_server",
+  "not_signed_in_with_discord",
+]);
+export type TeamCreationRefusalReason = z.infer<typeof TeamCreationRefusalReason>;
+
+/**
+ * `POST /api/teams`' coded refusal, so the dashboard tells its causes apart without matching words: the limit refused
+ * (403, with its reason), Discord's sign-in needs doing again (403), or Discord or Clerk didn't answer (503: try again).
+ */
+export const TeamCreationRefusalBody = z.discriminatedUnion("code", [
+  z.object({
+    error: z.string(),
+    code: z.literal("team_creation_refused"),
+    reason: TeamCreationRefusalReason,
+  }),
+  z.strictObject({
+    error: z.string(),
+    code: z.enum(["discord_sign_in_again", "discord_unreachable", "clerk_unreachable"]),
+  }),
+]);
+export type TeamCreationRefusalBody = z.infer<typeof TeamCreationRefusalBody>;
 
 /**
  * `PUT /api/me/pseudonym`'s body (People spec #561, story 5): the laptop user name the hook sends as
