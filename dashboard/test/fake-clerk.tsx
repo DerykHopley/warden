@@ -55,6 +55,11 @@ export const clerk = {
    * gives it; null for an active session.
    */
   sessionTask: null as SessionTaskKey | null,
+  /**
+   * The sessions Clerk's client holds, as `useClerk().client.signedInSessions` gives them: one Warden may count as
+   * signed out (a pending one) still makes Clerk refuse a new sign-in with `session_exists` (#937).
+   */
+  clientSessions: [] as { id: string; currentTask?: { key: SessionTaskKey } }[],
   /** `useClerk().setActive`'s answer once the call is recorded: resolving unless a test makes it reject. */
   setActive: (async () => {}) as (params: Record<string, unknown>) => Promise<void>,
   /** Each `useSignIn().signIn.sso` call's params, in order: how a test sees a Discord sign-in started. */
@@ -91,6 +96,7 @@ export function resetClerk() {
   clerk.signInProps = [];
   clerk.setActiveCalls = [];
   clerk.sessionTask = null;
+  clerk.clientSessions = [];
   clerk.setActive = async () => {};
   clerk.ssoCalls = [];
   clerk.sso = async () => ({ error: null });
@@ -123,13 +129,16 @@ export const useAuth = (options?: { treatPendingAsSignedOut?: boolean }) =>
     : clerk.auth;
 
 /**
- * Clerk's own object, as `useClerk` gives it: `setActive`, which records each call and then answers, and the signed-in
- * session's status and current task as they are when read.
+ * Clerk's own object, as `useClerk` gives it: `setActive`, which records each call and then answers, the signed-in
+ * session's status and current task, and the client's sessions, each as they are when read.
  */
 export const useClerk = () => ({
   setActive: (params: Record<string, unknown>) => {
     clerk.setActiveCalls.push(params);
     return clerk.setActive(params);
+  },
+  get client() {
+    return { signedInSessions: clerk.clientSessions };
   },
   get session() {
     if (!clerk.auth.isSignedIn) return null;

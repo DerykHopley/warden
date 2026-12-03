@@ -20,6 +20,9 @@ createRoot(root).render(
       allowedRedirectOrigins={[location.origin]}
       // A session waiting on Clerk's choose-organization task goes to Warden's Name your Team, not Clerk's screen (#937).
       taskUrls={taskUrls}
+      // No Clerk telemetry (#937): the CSP's connect-src (server security-headers.ts) blocks clerk-telemetry.com anyway,
+      // so each event was only an error in the console. Clerk's docs name this prop for a plain React app.
+      telemetry={false}
     >
       <App />
     </ClerkProvider>
