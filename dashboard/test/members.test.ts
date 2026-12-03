@@ -227,7 +227,10 @@ describe("changeMemberLaptopProfile (#818)", () => {
     [
       "a 409 coded team_not_opened as the Team not opened",
       409,
-      { error: "Your Team's Admin must open Warden first", code: "team_not_opened" },
+      {
+        error: "This Team wasn't created on Warden: create your own Team, or ask for an Invitation",
+        code: "team_not_opened",
+      },
       { kind: "team-not-opened" },
     ],
     ["a 409 with no code as not answering", 409, { error: "?" }, { kind: "not-answering" }],
