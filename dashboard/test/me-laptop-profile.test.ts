@@ -3,7 +3,7 @@
 // What Me shows for each is MeConnectStep.test.tsx's.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { claimPseudonym, fetchMyLaptopProfile } from "../src/me.ts";
-import { callsTo, fetchMock, json, serve } from "./fake-api.ts";
+import { callsTo, fetchMock, json, serve, TEAM_NOT_CREATED } from "./fake-api.ts";
 
 beforeEach(() => {
   fetchMock.mockReset();
@@ -14,7 +14,8 @@ afterEach(() => vi.unstubAllGlobals());
 const getToken = async () => "session-token" as string | null;
 
 const NO_TEAM = { error: "Choose a Team first", code: "no_team" };
-const NOT_OPENED = { error: "Your Team's Admin must open Warden first", code: "team_not_opened" };
+/** The server's 409 for an Organization with no Team row (#899). */
+const NOT_OPENED = TEAM_NOT_CREATED;
 
 describe("fetchMyLaptopProfile", () => {
   it.each([true, false])("reads a 200 as whether the person has one (%s)", async (has) => {

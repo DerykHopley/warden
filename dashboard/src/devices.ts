@@ -101,7 +101,7 @@ export type DeviceKindChangeResult =
   | { kind: "not-admin" }
   /** 403 `no_team`: the person asking isn't in the Team any more. */
   | { kind: "no-team" }
-  /** 409: the Team's Admin hasn't opened Warden yet. */
+  /** 409: the Organization has no Team row, as it wasn't created on Warden. */
   | { kind: "team-not-opened" }
   | Refused;
 

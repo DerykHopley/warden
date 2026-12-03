@@ -179,7 +179,7 @@ export type LaptopProfileChangeResult =
   | { kind: "not-admin" }
   /** 403 `no_team`: the person asking isn't in the Team any more (Clerk's membership list no longer holds them). */
   | { kind: "no-team" }
-  /** 409 `team_not_opened`: the Team's Admin hasn't opened Warden yet. */
+  /** 409 `team_not_opened`: the Organization has no Team row, as it wasn't created on Warden. */
   | { kind: "team-not-opened" }
   | Refused;
 
@@ -333,7 +333,7 @@ export type ClaimConfirmResult =
   | { kind: "not-admin" }
   /** 403 `no_team`: the person asking isn't in the Team any more (Clerk's membership list no longer holds them). */
   | { kind: "no-team" }
-  /** 409 `team_not_opened`: the Team's Admin hasn't opened Warden yet. */
+  /** 409 `team_not_opened`: the Organization has no Team row, as it wasn't created on Warden. */
   | { kind: "team-not-opened" }
   /** 502: Clerk's membership list couldn't be read, so nothing was confirmed. */
   | { kind: "clerk-unreachable" }
