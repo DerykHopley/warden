@@ -21,8 +21,8 @@
 // - a user's Discord OAuth token (`GET /v1/users/<id>/oauth_access_tokens/oauth_discord`, what the Discord check reads,
 //   #855): for each of the Discord fake's people (`STAGED_PEOPLE`, both casts) with a token, a one-item page of it and
 //   its scopes; for one without, an empty page, as Clerk answers someone who never signed in with Discord; anyone
-//   else, 404, as Clerk's `resource_not_found` for a user it doesn't hold. The token is in the answer only, never in
-//   the log;
+//   else, 404, as Clerk's `resource_not_found` for a user it doesn't hold. A copy of one of them (their user id, then
+//   `COPY_OF` and any suffix) is answered as they are. The token is in the answer only, never in the log;
 // - creating an Organization (`POST /v1/organizations`, what `POST /api/teams` makes, spec #845): a new id that holds
 //   its name (`createdOrganizationName` reads it back, for the browser stand-in's switch), kept in memory, with its
 //   `created_by` user as its one `org:admin` member in every membership read from then on;
@@ -92,9 +92,16 @@ const organizationJson = ({ id, name, createdBy, createdAt }: Created) => ({
   updated_at: createdAt,
 });
 
+/**
+ * What joins a staged person's user id to a copy's suffix: a test signing in as `<userId>${COPY_OF}<suffix>` is its own
+ * copy of them, so the token reads under that id are its calls alone, also under `--repeat-each` (#1012).
+ */
+export const COPY_OF = "_copy_";
+
 /** Clerk's answer for a user's Discord OAuth token, in its wire format: a page of `oauth_access_token` items. */
 function discordTokenAnswer(userId: string): Response {
-  const person = STAGED_PEOPLE.find((p) => p.userId === userId);
+  const [staged] = userId.split(COPY_OF);
+  const person = STAGED_PEOPLE.find((p) => p.userId === staged);
   if (person === undefined) return refuse(404, "resource_not_found", "not found");
   const data =
     person.token === null
