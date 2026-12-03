@@ -85,6 +85,58 @@ type RunningCheck = { answer: Promise<DiscordCheck>; stop: AbortController; wait
 const DISCORD_UNREACHABLE_CHECK = { kind: "discord_unreachable" } as const satisfies DiscordCheck;
 
 /**
+ * `sharedCheck`, over its own record of each person's running Discord check. `sharedCheck` gives the Discord check a
+ * press waits on: the person's running one, which a retry joins (#906), or a fresh one. A check stopped once every
+ * press waiting on it gave up isn't joined, as its call to Discord is stopped or never sent (#908). The fresh one
+ * starts only once the stopped one settles, so the person still has one check in flight at a time (its Clerk token
+ * read can't be stopped). It takes the stopped one's answer when one came anyway, and starts fresh after
+ * `discord_unreachable` or a throw (#946); it sends nothing when it's stopped too before then. A throw is a bug in the
+ * checker, which answers `discord_unreachable` for Discord or Clerk failing, so it's logged before the fresh one starts.
+ *
+ * Only the newest check is kept: each fresh one follows the one before, so it settles last, and forgetting it frees
+ * the person only once all of theirs have settled. Nothing of a settled check's answer is kept.
+ */
+export function createSharedCheck(logger: Logger) {
+  const runningChecks = new Map<string, RunningCheck>();
+  return function sharedCheck(
+    checker: DiscordChecker,
+    userId: string,
+    serverId: string,
+  ): RunningCheck {
+    const running = runningChecks.get(userId);
+    if (running !== undefined && !running.stop.signal.aborted) return running;
+    const stop = new AbortController();
+    const fresh = () =>
+      stop.signal.aborted
+        ? Promise.resolve(DISCORD_UNREACHABLE_CHECK)
+        : checker.check(userId, serverId, stop.signal);
+    const answer =
+      running === undefined
+        ? fresh()
+        : running.answer.then(
+            (answered) =>
+              (answered as Partial<DiscordCheck> | undefined)?.kind === "discord_unreachable"
+                ? fresh()
+                : answered,
+            (error: unknown) => {
+              logger.error("a stopped Discord check threw; starting a fresh one", {
+                userId,
+                error,
+              });
+              return fresh();
+            },
+          );
+    const check: RunningCheck = { answer, stop, waiting: 0 };
+    runningChecks.set(userId, check);
+    const forget = () => {
+      if (runningChecks.get(userId) === check) runningChecks.delete(userId);
+    };
+    answer.then(forget, forget);
+    return check;
+  };
+}
+
+/**
  * Per Clerk user id, the calls still in flight: each is remembered from `add` until it settles (an answer or a throw),
  * then forgotten, keeping nothing of its answer. A person with two in flight stays remembered until both settle.
  *
@@ -196,43 +248,8 @@ export function createTeamCreation({
   // undici's default `headersTimeout` and `bodyTimeout` (300 s) under Node's fetch, so a Clerk that never answers is
   // given up on after about 5 minutes. `bodyTimeout` counts the gap between body chunks, so a Clerk that drips its body
   // could hold a call longer.
-  const runningChecks = new Map<string, RunningCheck>();
+  const sharedCheck = createSharedCheck(logger);
   const lateCreates = createInFlight<{ id: string }>();
-
-  /**
-   * The Discord check a press waits on: the person's running one, which a retry joins (#906), or a fresh one. A check
-   * stopped once every press waiting on it gave up isn't joined, as its call to Discord is stopped or never sent (#908).
-   * The fresh one starts only once the stopped one settles, so the person still has one check in flight at a time (its
-   * Clerk token read can't be stopped), and takes the stopped one's answer when it came anyway; it sends nothing when
-   * it's stopped too before then.
-   *
-   * Only the newest check is kept: each fresh one follows the one before, so it settles last, and forgetting it frees
-   * the person only once all of theirs have settled. Nothing of a settled check's answer is kept.
-   */
-  function sharedCheck(checker: DiscordChecker, userId: string, serverId: string): RunningCheck {
-    const running = runningChecks.get(userId);
-    if (running !== undefined && !running.stop.signal.aborted) return running;
-    const stop = new AbortController();
-    const fresh = () =>
-      stop.signal.aborted
-        ? Promise.resolve(DISCORD_UNREACHABLE_CHECK)
-        : checker.check(userId, serverId, stop.signal);
-    const answer =
-      running === undefined
-        ? fresh()
-        : running.answer.then((answered) =>
-            (answered as Partial<DiscordCheck> | undefined)?.kind === "discord_unreachable"
-              ? fresh()
-              : answered,
-          );
-    const check: RunningCheck = { answer, stop, waiting: 0 };
-    runningChecks.set(userId, check);
-    const forget = () => {
-      if (runningChecks.get(userId) === check) runningChecks.delete(userId);
-    };
-    answer.then(forget, forget);
-    return check;
-  }
 
   async function passes(userId: string): Promise<LimitAnswer> {
     if (teamCreators.includes(userId)) return undefined;
