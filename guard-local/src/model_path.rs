@@ -140,8 +140,8 @@ fn decide_with(
     )
 }
 
-/// What `status` adds when SafeAgents isn't running: Claude Code reads its settings' `env` at a session's start, and
-/// taking the value out doesn't unset it in a session already running (docs/research/guard-local.md §3).
+/// What `status` adds when SafeAgents isn't running: a value put in reaches an open session from its next turn, but
+/// taking it out doesn't unset it in a session already running (docs/research/guard-local.md §3).
 pub const OPEN_SESSIONS: &str =
     "Claude Code sessions started while it was in the path keep calling it until they're restarted";
 
