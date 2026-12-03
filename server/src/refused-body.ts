@@ -22,10 +22,10 @@ const RECEIVED = /, received .*$/;
 /** Whether the issue's message is zod's own English (its locale's words for it), rather than the schema's. */
 function zodWrote(issue: z.core.$ZodIssue): boolean {
   const locale = z.config().localeError?.({ ...issue, input: undefined });
-  const zods = typeof locale === "string" ? locale : (locale?.message ?? "Invalid input");
+  const zodsMessage = typeof locale === "string" ? locale : (locale?.message ?? "Invalid input");
   return issue.code === "invalid_type"
-    ? issue.message.replace(RECEIVED, "") === zods.replace(RECEIVED, "")
-    : issue.message === zods;
+    ? issue.message.replace(RECEIVED, "") === zodsMessage.replace(RECEIVED, "")
+    : issue.message === zodsMessage;
 }
 
 /** The types a body's field can be, as a person reads them. */
@@ -60,6 +60,23 @@ function oneOf(values: readonly unknown[]): string {
   return words.length === 0 ? `${last}` : `${words.join(", ")} or ${last}`;
 }
 
+/**
+ * A number, or a text, list or set's count, past its bound: `under` a minimum or `over` a maximum, such as
+ * `is over 2000 characters`, `is 0 or under`, or `is empty` for a count under 1.
+ */
+function pastBound(
+  issue: z.core.$ZodIssueTooSmall | z.core.$ZodIssueTooBig,
+  bound: number | bigint,
+  past: "under" | "over",
+): string {
+  const unit = UNITS[issue.origin];
+  if (unit === undefined)
+    return issue.inclusive === false ? `is ${bound} or ${past}` : `is ${past} ${bound}`;
+  if (issue.exact === true) return `isn't exactly ${bound} ${unit}`;
+  if (past === "under" && Number(bound) === 1) return "is empty";
+  return `is ${past} ${bound} ${unit}`;
+}
+
 /** What's wrong with the field, after its name: `is empty`, `isn't an email address`. */
 function plainWords(issue: z.core.$ZodIssue): string {
   switch (issue.code) {
@@ -68,26 +85,10 @@ function plainWords(issue: z.core.$ZodIssue): string {
       if (issue.path.length === 0 && issue.expected === "object") return "isn't a JSON object";
       if (issue.message.endsWith("received undefined")) return "is missing";
       return `isn't ${TYPES[issue.expected] ?? issue.expected}`;
-    case "too_small": {
-      const unit = UNITS[issue.origin];
-      if (unit === undefined) {
-        return issue.inclusive === false
-          ? `is ${issue.minimum} or under`
-          : `is under ${issue.minimum}`;
-      }
-      if (issue.exact === true) return `isn't exactly ${issue.minimum} ${unit}`;
-      return Number(issue.minimum) === 1 ? "is empty" : `is under ${issue.minimum} ${unit}`;
-    }
-    case "too_big": {
-      const unit = UNITS[issue.origin];
-      if (unit === undefined) {
-        return issue.inclusive === false
-          ? `is ${issue.maximum} or over`
-          : `is over ${issue.maximum}`;
-      }
-      if (issue.exact === true) return `isn't exactly ${issue.maximum} ${unit}`;
-      return `is over ${issue.maximum} ${unit}`;
-    }
+    case "too_small":
+      return pastBound(issue, issue.minimum, "under");
+    case "too_big":
+      return pastBound(issue, issue.maximum, "over");
     case "invalid_format": {
       const format = FORMATS[issue.format];
       return format === undefined ? "isn't in a form Warden takes" : `isn't ${format}`;

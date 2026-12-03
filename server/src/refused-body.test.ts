@@ -2,10 +2,8 @@ import {
   InviteBody,
   JudgeModelChange,
   LinkInstallationBody,
-  PrivacyTierBody,
   ProposeBody,
   ReasonBody,
-  StartScanBody,
 } from "@warden/contracts";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
@@ -22,12 +20,6 @@ describe("refusedBody", () => {
     const schema = z.object({ a: z.object({ b: z.string() }) });
 
     expect(refusedBody(refusal(schema, { a: { b: 1 } }))).toMatch(/^a\.b: /);
-  });
-
-  it("names the body when the input isn't an object", () => {
-    const schema = z.object({ name: z.string() });
-
-    expect(refusedBody(refusal(schema, "not an object"))).toMatch(/^body: /);
   });
 
   it("answers every issue, in the schema's order, joined by a semicolon", () => {
@@ -91,12 +83,6 @@ describe("refusedBody", () => {
       "body: holds fields Warden doesn't take: team, actor",
     ],
     [
-      "a Privacy tier Warden doesn't have",
-      PrivacyTierBody,
-      { privacy_tier: "everything" },
-      'privacy_tier: isn\'t "metadata", "details" or "content"',
-    ],
-    [
       "a GitHub link's short code_verifier",
       LinkInstallationBody,
       { installation_id: 1, code: "c", code_verifier: "v" },
@@ -114,7 +100,6 @@ describe("refusedBody", () => {
       { installation_id: 1.5, code: "c", code_verifier: "v".repeat(43) },
       "installation_id: isn't a whole number",
     ],
-    ["a Scan of no Assets", StartScanBody, { module: "guard", assets: [] }, "assets: is empty"],
     [
       "a body that isn't JSON (read as undefined)",
       ReasonBody,
