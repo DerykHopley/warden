@@ -86,6 +86,21 @@ describe("GET /api/me/first-day/start: what the header needs on an Admin's first
     expect(await startOf(team)).toEqual({ productAdded: false, scanRun: true });
   });
 
+  it("never answers a Scan run for a Device's report alone: it's a Scan of a laptop, as on the Overview (#823)", async () => {
+    const team = await newTeam(withTeam);
+    await findings.reconcile({
+      id: `scan-${randomUUID()}`,
+      team,
+      module: "guard",
+      started_at: "2026-12-01T09:00:00Z",
+      assets: [{ kind: "device", ref: randomUUID() }],
+      rules: ["guard/device-login-outside-org"],
+      observations: [],
+    });
+
+    expect((await startOf(team)).scanRun).toBe(false);
+  });
+
   it.each<Role>(["member", "lead"])(
     "answers a %s 403: only an Admin's first day reads it",
     async (role) => {
