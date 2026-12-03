@@ -259,7 +259,8 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
     setSeenTeam(signedIn.team);
     setMovedToMe(seenTeam !== undefined && signedIn.team !== null && signedIn.firstVisit);
   }
-  // At `/`, a first visit or the person's Role picks the page, once /api/me has answered; until then no page shows.
+  // At `/`, a first visit, an Admin's first day or the person's Role picks the page, once /api/me has answered; until
+  // then no page shows.
   // `/sso-callback` is the return path the Discord start kept (#892), `/` without one: Clerk may set the session from a
   // Discord sign-in before its navigation runs. Read as the shell opens, at any path; the effect below forgets it.
   const [ssoReturn] = useState(keptReturnPath);
@@ -267,7 +268,7 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
   const landing = !signedIn?.role
     ? null
     : path === "/"
-      ? landingPage(signedIn.role, signedIn.firstVisit)
+      ? landingPage(signedIn.role, signedIn.firstVisit, signedIn.firstDayShown)
       : movedToMe
         ? ME_PAGE
         : null;

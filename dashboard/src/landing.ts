@@ -18,6 +18,9 @@ export const ME_PAGE = "/me";
  */
 export const CREATED_LANDING = ME_PAGE;
 
-/** A first visit to the Team opens Me; after that, the person's Role picks the page. */
-export const landingPage = (role: Role, firstVisit: boolean): string =>
-  firstVisit ? ME_PAGE : LANDING[role];
+/**
+ * A first visit to the Team opens Me, as does an Admin's return while their first day shows (#952: Me is where it
+ * shows); otherwise the person's Role picks the page. `firstDayShown` is /api/me's: only an Admin's first day moves them.
+ */
+export const landingPage = (role: Role, firstVisit: boolean, firstDayShown: boolean): string =>
+  firstVisit || (role === "admin" && firstDayShown) ? ME_PAGE : LANDING[role];
