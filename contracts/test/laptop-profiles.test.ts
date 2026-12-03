@@ -37,6 +37,20 @@ describe.each<[string, z.ZodType]>([
   it.each([["a\0b"], ["  a\0b  "]])("refuses the name %j, naming the NUL", (name) => {
     expectIssueAt(schema, profileBody({ name }), ["name"], new RegExp(`^${NUL_MESSAGE}$`));
   });
+
+  // A host `new URL` can't parse is refused like any other bad host, not thrown out of `safeParse` (#956).
+  it.each([["not a url"], ["https://"], ["https://a b.com"], ["https://cloud.lang\0fuse.com"]])(
+    "refuses the Langfuse host %j that isn't a URL, without throwing",
+    (langfuseHost) => {
+      expectIssueAt(schema, profileBody({ langfuseHost }), ["langfuseHost"]);
+    },
+  );
+
+  it("keeps a good Langfuse host's origin, in lower case", () => {
+    expect(
+      schema.parse(profileBody({ langfuseHost: "https://Cloud.Langfuse.com/" })),
+    ).toMatchObject({ langfuseHost: "https://cloud.langfuse.com" });
+  });
 });
 
 const tomorrow = () => new Date(Date.now() + 24 * 3600 * 1000).toISOString();

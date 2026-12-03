@@ -265,6 +265,7 @@ describe("an Admin's Laptop profiles", () => {
       { langfuseHost: "https://cloud.langfuse.com/api" },
       "langfuseHost",
     ],
+    ["a Langfuse host that isn't a URL", { langfuseHost: "not a url" }, "langfuseHost"],
     [
       "a public key without its prefix",
       { applicationKey: { publicKey: "lf-1", secretKey: "sk-lf-1" } },
@@ -311,6 +312,24 @@ describe("an Admin's Laptop profiles", () => {
       as: ADMIN,
       teamId: team,
       body: { ...body, langfuseHost: "http://cloud.langfuse.com" },
+    });
+
+    expect(res.status).toBe(400);
+    expect((res.body as { error: string }).error).toMatch(/^langfuseHost: /);
+    expect(await profileRows(team)).toEqual([before]);
+  });
+
+  it("refuse a Langfuse host that isn't a URL on an edit with a 400 naming it, and leave the profile as it was", async () => {
+    const app = profilesApp();
+    const team = await newProfilesTeam();
+    const body = profileBody();
+    const { id } = LaptopProfile.parse((await create(app, team, body)).body);
+    const [before] = await profileRows(team);
+
+    const res = await call(app, key, "PUT", `${LAPTOP_PROFILES_PATH}/${id}`, {
+      as: ADMIN,
+      teamId: team,
+      body: { ...body, langfuseHost: "not a url" },
     });
 
     expect(res.status).toBe(400);
