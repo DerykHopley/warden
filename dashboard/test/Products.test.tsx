@@ -1779,3 +1779,44 @@ describe("ProductsPage opened at a Product's anchor", () => {
     expect(scrolled).toHaveBeenCalledTimes(3);
   });
 });
+
+// #971: a new person couldn't tell what a Product is, or why it has both Repo URLs and frameworks.
+describe("ProductsPage's line under its heading", () => {
+  const EXPLAINER =
+    "A Product is software your Team ships, built from one or more Repos. Add its Repo URLs to tie it to them, and the frameworks it uses with their versions: Warden checks those versions against known vulnerabilities (CVEs) and opens Patch Findings on the Product.";
+
+  /** The element right under the "Products" heading: the line, muted. */
+  function expectLineUnderHeading() {
+    const line = screen.getByRole("heading", { level: 1, name: "Products" }).nextElementSibling;
+    expect(line?.textContent).toBe(EXPLAINER);
+    expect(line).toHaveClass("muted");
+  }
+
+  it.each<Role>(["admin", "lead", "member"])("shows a %s the line", async (role) => {
+    renderProducts(role);
+    await screen.findByRole("heading", { level: 2, name: "Chat assistant" });
+    expectLineUnderHeading();
+  });
+
+  it.each<[string, Routes, () => Promise<unknown>]>([
+    [
+      "while the list loads",
+      { frameworks: () => new Promise<Response>(() => {}) },
+      () => screen.findByText("Loading Products…"),
+    ],
+    [
+      "with no Products",
+      { products: () => productsAnswer([]) },
+      () => screen.findByText("No Products yet."),
+    ],
+    [
+      "when the list is refused",
+      { products: failsWith(403, "Choose a Team first") },
+      () => screen.findByRole("alert"),
+    ],
+  ])("shows the line %s", async (_case, routes, shown) => {
+    renderProducts("member", routes);
+    await shown();
+    expectLineUnderHeading();
+  });
+});
