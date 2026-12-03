@@ -17,6 +17,7 @@ import {
   meIn,
   noContent,
   serve,
+  TEAM_NOT_CREATED,
   type Routes,
 } from "./fake-api.ts";
 import { clerk, resetClerk } from "./fake-clerk.tsx";
@@ -1956,9 +1957,8 @@ describe("Verified links and pending claims (story 7, #849)", () => {
     ],
     [
       "a 409 coded team_not_opened",
-      () =>
-        json(409, { error: "Your Team's Admin must open Warden first", code: "team_not_opened" }),
-      "Your Team's Admin must open Warden first. Try again once they have.",
+      () => json(409, TEAM_NOT_CREATED),
+      "This Team wasn't created on Warden. Create your own Team, or ask for an Invitation.",
     ],
     [
       "a 429",
@@ -2183,9 +2183,8 @@ describe("Laptop profiles (story 2, #818)", () => {
     ],
     [
       "a 409 coded team_not_opened",
-      () =>
-        json(409, { error: "Your Team's Admin must open Warden first", code: "team_not_opened" }),
-      "Your Team's Admin must open Warden first. Try again once they have.",
+      () => json(409, TEAM_NOT_CREATED),
+      "This Team wasn't created on Warden. Create your own Team, or ask for an Invitation.",
     ],
     [
       "a 429",
@@ -2261,9 +2260,8 @@ describe("Laptop profiles (story 2, #818)", () => {
     ],
     [
       "the Team not opened",
-      () =>
-        json(409, { error: "Your Team's Admin must open Warden first", code: "team_not_opened" }),
-      /^Your Team's Admin must open Warden first/,
+      () => json(409, TEAM_NOT_CREATED),
+      /^This Team wasn't created on Warden\. Create your own Team, or ask for an Invitation\.$/,
     ],
   ])(
     "when the laptop links read and the profiles read are both refused for %s, the line shows once",
