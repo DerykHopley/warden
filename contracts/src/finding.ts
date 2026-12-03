@@ -88,6 +88,15 @@ export const Title = Text(200);
 /** An ISO 8601 date-time, with `Z` or an offset. */
 export const DateTime = z.iso.datetime({ offset: true });
 
+/**
+ * A refinement's option that runs it only on a value with no fault yet, so one fault answers once: a date that isn't
+ * one answers `isn't a date and time` alone, not also each rule on its time (#933). `Text`'s own checks stop the same
+ * way with `abort`; a refinement after `DateTime` needs this instead, as `DateTime`'s format check doesn't abort.
+ */
+export const ONLY_IF_NO_FAULT_YET = {
+  when: (payload: z.core.ParsePayload) => payload.issues.length === 0,
+};
+
 /** A Rule id starts with its module and a slash, such as `guard/agent-can-read-env`. No `|`, which the Fingerprint uses. */
 export const RuleId = z
   .string()
