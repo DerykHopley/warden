@@ -1,9 +1,43 @@
-// Standing acceptances' contracts (Guard Local spec #562, story 3; #837): the body an Admin sets one with, what an
-// answer carries, and the Laptop profiles list's field for them.
+// Laptop profiles' contracts (Guard Local spec #562): a profile's create and edit bodies refusing a name Postgres
+// can't store (#815), and Standing acceptances' (story 3; #837): the body an Admin sets one with, what an answer
+// carries, and the Laptop profiles list's field for them.
 import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { LaptopProfilesBody, StandingAcceptance, StandingAcceptanceSetBody } from "../src/index.ts";
+import type { z } from "zod";
+import {
+  LaptopProfileCreateBody,
+  LaptopProfileEditBody,
+  LaptopProfilesBody,
+  NUL_MESSAGE,
+  StandingAcceptance,
+  StandingAcceptanceSetBody,
+} from "../src/index.ts";
 import { expectIssueAt, expectRefused } from "./refused.ts";
+
+const profileBody = (fields: Record<string, unknown> = {}) => ({
+  name: "Contractors",
+  agents: ["claude-code"],
+  mode: "flag",
+  allowedOrgs: [randomUUID()],
+  langfuseHost: "https://cloud.langfuse.com",
+  applicationKey: { publicKey: "pk-lf-1", secretKey: "sk-lf-1" },
+  ...fields,
+});
+
+// Postgres can't store a NUL in text, so a profile's name refuses one, even with spaces around it that trimming keeps
+// (#815).
+describe.each<[string, z.ZodType]>([
+  ["LaptopProfileCreateBody", LaptopProfileCreateBody],
+  ["LaptopProfileEditBody", LaptopProfileEditBody],
+])("%s", (_name, schema) => {
+  it("takes a plain name", () => {
+    expect(schema.parse(profileBody())).toMatchObject({ name: "Contractors" });
+  });
+
+  it.each([["a\0b"], ["  a\0b  "]])("refuses the name %j, naming the NUL", (name) => {
+    expectIssueAt(schema, profileBody({ name }), ["name"], new RegExp(`^${NUL_MESSAGE}$`));
+  });
+});
 
 const tomorrow = () => new Date(Date.now() + 24 * 3600 * 1000).toISOString();
 
