@@ -245,6 +245,31 @@ describe("a session waiting on a Clerk session task (#937)", () => {
       expect(fetchMock).not.toHaveBeenCalled();
     },
   );
+
+  // The device approval page (Guard Local spec #562, story 6) reads the session through the shell's useWardenAuth too.
+  it("at /device on the setup-mfa task, is signed out: no approval form, and the server is asked nothing", () => {
+    window.history.replaceState(null, "", "/device");
+    signIn();
+    clerk.sessionTask = "setup-mfa";
+    render(<App />);
+    expect(discordButton()).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Approve a laptop" })).not.toBeInTheDocument();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("at /device on the choose-organization task, is signed in: the shell asks /api/me", async () => {
+    window.history.replaceState(null, "", "/device");
+    signIn("sess_1", null);
+    clerk.sessionTask = "choose-organization";
+    serve({
+      me: () =>
+        json(200, { userId: "user_1", team: null, role: null, level: null, firstVisit: false }),
+    });
+    render(<App />);
+    expect(await screen.findByRole("banner")).toBeInTheDocument();
+    expect(discordButton()).not.toBeInTheDocument();
+    expect(callsTo("/api/me").length).toBeGreaterThan(0);
+  });
 });
 
 describe("App", () => {
