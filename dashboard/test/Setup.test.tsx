@@ -640,7 +640,7 @@ describe("SetupPage: Grant write access (#224, story 5)", () => {
     expect(refreshMe).toHaveBeenCalledOnce();
   });
 
-  it("shows the not-answering line with Retry when the write app answers 502, and the link after Retry", async () => {
+  it("shows the not-answering line with Retry when the write app answers 502, and the link after Retry, with focus (#1029)", async () => {
     let answer = () => json(502, { error: "GitHub didn't answer" });
     renderSetup("admin", { writeApp: () => answer() });
 
@@ -648,7 +648,7 @@ describe("SetupPage: Grant write access (#224, story 5)", () => {
     answer = writeApp;
     await userEvent.click(write().getByRole("button", { name: "Retry" }));
 
-    expect(await write().findByRole("link", { name: "Install the write app" })).toBeInTheDocument();
+    expect(await write().findByRole("link", { name: "Install the write app" })).toHaveFocus();
   });
 
   it.each<Role>(["lead", "member"])(
@@ -2466,12 +2466,12 @@ describe("LinkInstallation: Last step shows only with Sign in (#986)", () => {
 
 describe("AppNotReady: Retry keeps focus (#1029)", () => {
   type Answer = Response | Promise<Response>;
-  /** The app call's answers in turn: a 500 first, then each `next` a test sets before pressing Retry. */
+  /** The app call's answers in turn: a 500 first, then each one a test sets before pressing Retry. */
   function appAnswers() {
     let next: () => Answer = () => json(500, { error: "Refused" });
     return {
       route: () => next(),
-      then: (answer: () => Answer) => {
+      answerNextWith: (answer: () => Answer) => {
         next = answer;
       },
     };
@@ -2487,31 +2487,24 @@ describe("AppNotReady: Retry keeps focus (#1029)", () => {
       renderConnect(which, answers.route);
       const retry = await screen.findByRole("button", { name: "Retry" });
 
-      answers.then(answered);
+      answers.answerNextWith(answered);
       await userEvent.click(retry);
 
       expect(await screen.findByRole("button", { name: "Sign in with GitHub" })).toHaveFocus();
     },
   );
 
-  it.each<
-    [string, "githubApp" | "writeApp", () => ReturnType<typeof within>, string, () => Response]
-  >([
-    ["GitHub", "githubApp", github, "Install the GitHub app", app],
-    ["Grant write access", "writeApp", grantWrite, "Install the write app", writeApp],
-  ])(
-    "in Setup's %s section, a Retry answered 200 moves focus to the install link",
-    async (_section, route, region, install, answered) => {
-      const answers = appAnswers();
-      renderSetup("admin", { [route]: answers.route });
-      const retry = await region().findByRole("button", { name: "Retry" });
+  // The Grant write access section's Retry is checked by its own test under "SetupPage: Grant write access".
+  it("in Setup's GitHub section, a Retry answered 200 moves focus to the install link", async () => {
+    const answers = appAnswers();
+    renderSetup("admin", { githubApp: answers.route });
+    const retry = await github().findByRole("button", { name: "Retry" });
 
-      answers.then(answered);
-      await userEvent.click(retry);
+    answers.answerNextWith(app);
+    await userEvent.click(retry);
 
-      expect(await region().findByRole("link", { name: install })).toHaveFocus();
-    },
-  );
+    expect(await github().findByRole("link", { name: "Install the GitHub app" })).toHaveFocus();
+  });
 
   it.each<[string, (route: () => Answer) => void, () => ReturnType<typeof within>]>([
     ["the Connect page", (route) => renderConnect("read", route), () => within(document.body)],
@@ -2524,7 +2517,7 @@ describe("AppNotReady: Retry keeps focus (#1029)", () => {
       const retry = await region().findByRole("button", { name: "Retry" });
       const again = deferred<Response>();
 
-      answers.then(() => again.promise);
+      answers.answerNextWith(() => again.promise);
       await userEvent.click(retry);
       expect(retry).toHaveAttribute("aria-busy", "true");
       expect(retry).toHaveFocus();
