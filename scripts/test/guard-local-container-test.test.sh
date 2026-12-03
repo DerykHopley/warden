@@ -59,9 +59,9 @@ run_cwd=$scratch              # the folder it runs in
 
 # The fakes are what the script finds, so a podman installed here is never called.
 assert_equal "the fake podman comes first on the run's PATH" "$fakes/podman" \
-  "$(env -i PATH="$run_path" bash -c 'command -v podman')"
+  "$(env -i PATH="$run_path" bash --norc -c 'command -v podman')"
 assert_equal "the fake cargo comes first on the run's PATH" "$fakes/cargo" \
-  "$(env -i PATH="$run_path" bash -c 'command -v cargo')"
+  "$(env -i PATH="$run_path" bash --norc -c 'command -v cargo')"
 
 # run_container_test: output in $out, exit code in $code (124 when it ran over 20 seconds), podman's calls in $calls
 # (one per line), the XDG_* variables each call got in $xdg (a line per call, empty for none), cargo's calls in $cargo.
@@ -70,7 +70,7 @@ run_container_test() {
   log=$(mktemp -d "$scratch/log.XXXX")
   set +e
   out=$(cd "$run_cwd" && timeout 20 env -i PATH="$run_path" HOME="$scratch/home" TMPDIR="$scratch/tmp" CI=1 \
-    FAKE_LOG="$log" FAKE_ARTIFACTS="$artifacts" "${run_env[@]}" bash "$container_test_sh" 2>&1)
+    FAKE_LOG="$log" FAKE_ARTIFACTS="$artifacts" "${run_env[@]}" bash --norc "$container_test_sh" 2>&1)
   code=$?
   set -e
   calls=$(cut -f1 "$log/podman" 2>/dev/null || true)
