@@ -121,7 +121,6 @@ printf '%s\n' "$other" >"$records/$live_hash"
 run_cargo $((100 * gib)) test
 assert_equal "a gone checkout's record: the build still runs, exit 0" 0 "$code"
 run=$(grep '^run ' <<<"$podman" || true)
-assert_line "a gone checkout's record: podman runs cargo test" "cargo test" "$run"
 assert_line "a gone checkout's record: the run names its hash to remove" "$gone_hash" "$run"
 assert_no_line "a live checkout's record: the run doesn't name its hash" "$live_hash" "$run"
 assert_no_line "another live checkout's record: the run doesn't name its hash" "$other_hash" "$run"

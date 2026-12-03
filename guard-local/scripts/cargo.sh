@@ -43,17 +43,17 @@ if ! command -v podman >/dev/null 2>&1; then
   exit 2
 fi
 
-# die <message>: stops cargo.sh with exit 2, before podman. The helpers below run in a $(...) substitution, where bash
-# doesn't carry set -e, so each checks its own commands and dies; their callers add `|| exit 2` (#962).
+# die <message>: stops cargo.sh with exit 2, before podman. Each helper below checks its own commands and dies, as bash
+# doesn't carry set -e into a $(...) substitution; a caller that runs one in a substitution adds `|| exit 2` (#962).
 die() {
   echo "cargo.sh: $*" >&2
   exit 2
 }
 
-# checkout_target_dir: sets checkout_real (the crate's real path), checkout_hash (16 hex characters of its sha256) and
+# find_checkout: sets checkout_real (the crate's real path), checkout_hash (16 hex characters of its sha256) and
 # cargo_target_dir (this checkout's target dir): the same on every run from this crate folder, by whichever path
 # (pwd -P), and another for any other checkout.
-checkout_target_dir() {
+find_checkout() {
   local real hash hash_cmd
   real=$(cd "$crate" && pwd -P) || die "couldn't work out this checkout's build folder: cd into $crate failed."
   if command -v sha256sum >/dev/null 2>&1; then
@@ -175,14 +175,14 @@ build_in_container='mkdir -p '$locks_dir'; for h in $GUARD_LOCAL_GONE_CHECKOUTS;
 case ${1:-} in
   copy-out) copy_out "${@:2}" ;;
   clean) # every checkout's folder; it frees space, so it runs at any free space
-    run_cargo=(--env CARGO_TARGET_DIR="$target_dir" "$image" cargo "$@")
+    container_args=(--env CARGO_TARGET_DIR="$target_dir" "$image" cargo "$@")
     ;;
   *)
     check_free_space
-    checkout_target_dir
+    find_checkout
     record_checkout
     gone=$(gone_checkouts)
-    run_cargo=(
+    container_args=(
       --volume "$records:/cargo-checkouts"
       --env CARGO_TARGET_DIR="$cargo_target_dir"
       --env GUARD_LOCAL_CHECKOUT="$checkout_hash"
@@ -203,4 +203,4 @@ exec podman run --rm --interactive \
   --volume "$target_volume:$target_mount" \
   --workdir /work \
   --env CARGO_TERM_COLOR="${CARGO_TERM_COLOR:-auto}" \
-  "${run_cargo[@]}"
+  "${container_args[@]}"
