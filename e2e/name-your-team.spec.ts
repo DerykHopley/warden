@@ -3,7 +3,7 @@
 // in someone in no Organization (`signInWithNoTeamOn`); the stand-in's switch to the new Team is answered by the test.
 // The server's Organization create goes to the Clerk fake (`fake-clerk.ts`), which logs it (`E2E_FAKE_CLERK_LOG`), and
 // its Discord check to the Discord fake (`fake-discord.ts`). Ruth, on the Team creators list, is this file's alone;
-// the Discord fake's people are shared with e2e/team-creation-api.spec.ts, each well under the 5 creations an hour.
+// the Discord fake's people (`DISCORD_PEOPLE`) are this file's too: e2e/team-creation-api.spec.ts has its own (#949).
 import { appendFileSync, readFileSync } from "node:fs";
 import type { Page } from "@playwright/test";
 import { expectNoSidewaysScroll, expectRings, expectTargets } from "./a11y.ts";
