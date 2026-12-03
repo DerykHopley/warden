@@ -13,7 +13,8 @@ pub enum Step {
     Answer(u16, Vec<(&'static str, String)>, String),
     /// Sends this status and only the first half of this body, then closes: the connection drops mid-answer.
     CutOff(u16, String),
-    /// Stops listening, so every request after this one finds the port closed.
+    /// From here on, closes each connection at once, unanswered and unrecorded. The stub keeps its port: one it freed
+    /// could be bound by another test's stub, which would then answer in its place (#995).
     Refuse,
 }
 
@@ -61,14 +62,19 @@ impl Stub {
         let mut steps = VecDeque::from(steps);
         std::thread::spawn(move || {
             loop {
-                if matches!(steps.front(), Some(Step::Refuse)) {
-                    return; // drops the listener
-                }
                 let Ok((stream, _)) = listener.accept() else {
                     return;
                 };
-                let step = steps.pop_front();
-                serve(stream, step, &record);
+                if matches!(steps.front(), Some(Step::Refuse)) {
+                    continue; // drops the connection unanswered
+                }
+                // A connection closed before its request line (a port check) takes no step.
+                let Some(request) = read_request(&stream) else {
+                    continue;
+                };
+                let line = request.line.clone();
+                record.lock().unwrap().push(request);
+                respond(stream, steps.pop_front(), &line);
             }
         });
         Stub { url, asked }
@@ -79,11 +85,13 @@ impl Stub {
     }
 }
 
-fn serve(stream: TcpStream, step: Option<Step>, asked: &Mutex<Vec<Asked>>) {
-    let mut reader = BufReader::new(stream.try_clone().unwrap());
+/// The request on `stream`, or `None` when it closed (or failed) before sending a request line.
+fn read_request(stream: &TcpStream) -> Option<Asked> {
+    let mut reader = BufReader::new(stream);
     let mut line = String::new();
-    if reader.read_line(&mut line).is_err() {
-        return;
+    match reader.read_line(&mut line) {
+        Ok(0) | Err(_) => return None,
+        Ok(_) => {}
     }
     let mut headers = Vec::new();
     let mut length = 0;
@@ -105,16 +113,19 @@ fn serve(stream: TcpStream, step: Option<Step>, asked: &Mutex<Vec<Asked>>) {
     }
     let mut body = vec![0; length];
     let _ = reader.read_exact(&mut body);
-    let line = line
-        .split_whitespace()
-        .take(2)
-        .collect::<Vec<_>>()
-        .join(" ");
-    asked.lock().unwrap().push(Asked {
-        line: line.clone(),
+    Some(Asked {
+        line: line
+            .split_whitespace()
+            .take(2)
+            .collect::<Vec<_>>()
+            .join(" "),
         headers,
         body,
-    });
+    })
+}
+
+/// Answers the request whose method and path are `line` with `step`, or with a `500` naming it when no step is left.
+fn respond(mut stream: TcpStream, step: Option<Step>, line: &str) {
     let (status, headers, body, sent) = match step {
         Some(Step::Answer(status, headers, body)) => {
             let sent = body.len();
@@ -140,7 +151,6 @@ fn serve(stream: TcpStream, step: Option<Step>, asked: &Mutex<Vec<Asked>>) {
     }
     response.push_str("\r\n");
     response.push_str(&body[..sent]);
-    let mut stream = stream;
     let _ = stream.write_all(response.as_bytes());
 }
 
@@ -151,6 +161,11 @@ mod tests {
     /// The stub's address, as `host:port`.
     fn address(stub: &Stub) -> String {
         stub.url.as_str().trim_start_matches("http://").to_owned()
+    }
+
+    /// The method and path of each request the stub recorded.
+    fn lines(stub: &Stub) -> Vec<String> {
+        stub.asked().into_iter().map(|asked| asked.line).collect()
     }
 
     /// Sends one request for `path` on a fresh connection, and gives back the whole answer as text.
@@ -172,5 +187,32 @@ mod tests {
         let second = send(&stub, "/second").unwrap();
         assert!(second.starts_with("HTTP/1.1 500 "), "{second}");
         assert!(second.contains("GET /second"), "{second}");
+    }
+
+    #[test]
+    fn after_refuse_its_port_stays_bound_and_no_request_gets_an_answer() {
+        let stub = Stub::start(vec![answer(200, "first".to_owned()), Step::Refuse]);
+        let first = send(&stub, "/first").unwrap();
+        assert!(first.starts_with("HTTP/1.1 200 "), "{first}");
+        for path in ["/second", "/third"] {
+            // A reset before any answer (an error) is no answer either.
+            if let Ok(answer) = send(&stub, path) {
+                assert_eq!(answer, "", "{path} got an answer");
+            }
+        }
+        let bound = TcpListener::bind(address(&stub));
+        assert!(bound.is_err(), "the stub's port was freed: {bound:?}");
+        assert_eq!(lines(&stub), ["GET /first"]);
+    }
+
+    #[test]
+    fn a_connection_closed_before_its_request_line_takes_no_step() {
+        let stub = Stub::start(vec![answer(200, "the only step".to_owned())]);
+        // A port check: connected, then closed with nothing sent.
+        drop(TcpStream::connect(address(&stub)).unwrap());
+        let answer = send(&stub, "/asked").unwrap();
+        assert!(answer.starts_with("HTTP/1.1 200 "), "{answer}");
+        assert!(answer.ends_with("the only step"), "{answer}");
+        assert_eq!(lines(&stub), ["GET /asked"]);
     }
 }

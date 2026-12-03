@@ -306,6 +306,7 @@ mod tests {
     use crate::device_file::LinkedDevice;
     use crate::origin::{Origin, parse_origin};
     use crate::test_support::laptop::{ORG_A, ORG_B, TempLaptop};
+    use crate::test_support::refusing_address;
     use crate::test_support::warden_stub::{Step, Stub, answer, retry_after};
     use crate::token_store::fake::FakeKeyring;
 
@@ -315,6 +316,11 @@ mod tests {
     /// The wall clock at the first run, in seconds since the epoch.
     const T0: u64 = 1_800_000_000;
     const FRESH: u64 = ALLOWED_ORGS_FRESH_FOR.as_secs();
+
+    /// The run's wait in the tests that check what reached Warden, not the wait itself: no CPU load reaches it, so the
+    /// run always ends before the test asserts, and leaves no thread behind to take a later run's step (#995). The
+    /// client keeps `DeviceClient::new()`'s 30 seconds.
+    const TEST_WAIT: Duration = Duration::from_secs(60);
 
     const PROFILE: &str = "GET /api/v1/device/profile";
     const EVENTS: &str = "POST /api/v1/device/events";
@@ -384,13 +390,13 @@ mod tests {
         fn new(laptop: &'a TempLaptop, warden: &Origin) -> Hook<'a> {
             Hook {
                 laptop,
-                api: Arc::new(DeviceClient::waiting_at_most(HOOK_WAIT)),
+                api: Arc::new(DeviceClient::new()),
                 tokens: keyring_for(warden),
                 org_var: None,
                 now: T0,
                 event: EVENT.to_vec(),
                 stdin: None,
-                wait: HOOK_WAIT,
+                wait: TEST_WAIT,
                 thread: std::thread::Builder::new(),
             }
         }
@@ -636,13 +642,8 @@ mod tests {
 
     #[test]
     fn each_refusal_of_the_event_ends_the_run_quietly_with_one_line() {
-        let refused = || {
-            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-            let url = format!("http://{}", listener.local_addr().unwrap());
-            drop(listener);
-            parse_origin(&url).unwrap()
-        };
-        let warden = refused();
+        let refusing = refusing_address();
+        let warden = parse_origin(&format!("http://{}", refusing.address)).unwrap();
         let laptop = laptop_at(&warden);
         keep_allowed_a(&laptop, &warden, T0);
         let stderr = Hook::new(&laptop, &warden).run();
@@ -665,8 +666,11 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let warden = parse_origin(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
         let laptop = laptop_at(&warden);
+        let mut hook = Hook::new(&laptop, &warden);
+        hook.api = Arc::new(DeviceClient::waiting_at_most(HOOK_WAIT));
+        hook.wait = HOOK_WAIT;
         let started = Instant::now();
-        let stderr = Hook::new(&laptop, &warden).run();
+        let stderr = hook.run();
         let took = started.elapsed();
         assert!(took < HOOK_WAIT + Duration::from_millis(500), "{took:?}");
         // The request may have reached Warden before the wait ran out.
@@ -835,7 +839,7 @@ mod tests {
             let laptop = laptop_at(&stub.url);
             let mut hook = Hook::new(&laptop, &stub.url);
             hook.api = Arc::new(UninstalledMidRun {
-                api: DeviceClient::waiting_at_most(HOOK_WAIT),
+                api: DeviceClient::new(),
                 state: laptop.paths.state_dir(),
             });
             let stderr = hook.run();

@@ -5,6 +5,9 @@ pub mod relative_uv;
 pub mod warden_stub;
 
 use std::any::Any;
+use std::io;
+use std::net::{Ipv4Addr, SocketAddr};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::path::Path;
 use std::process::Command;
 
@@ -37,6 +40,69 @@ pub fn executable(file: &Path, text: &str) {
         wrote.status,
         String::from_utf8_lossy(&wrote.stderr).trim()
     );
+}
+
+/// An address on 127.0.0.1 that refuses every connection, held until this is dropped: see `refusing_address`.
+pub struct HeldAddress {
+    pub address: SocketAddr,
+    _socket: OwnedFd,
+}
+
+/// An address that refuses every connection while the returned guard lives, and that no other socket can bind
+/// meanwhile: a socket bound to it, but not listening. A port bound and then freed would refuse too, until another
+/// test's stub bound it and took the connection meant to be refused (#995).
+///
+/// Bound without `SO_REUSEADDR`, which Linux would otherwise let a second socket share while this one doesn't listen.
+/// Panics, naming the call that failed and its OS error, rather than give an address that may be free.
+pub fn refusing_address() -> HeldAddress {
+    fn check(call: &str, result: libc::c_int) {
+        if result < 0 {
+            panic!(
+                "refusing_address: {call} failed: {}",
+                io::Error::last_os_error()
+            );
+        }
+    }
+    // SAFETY: socket() takes no pointers; a negative result is checked before the descriptor is owned.
+    let fd = unsafe { libc::socket(libc::AF_INET, libc::SOCK_STREAM, 0) };
+    check("socket()", fd);
+    // SAFETY: `fd` is a socket just opened and owned by nothing else.
+    let socket = unsafe { OwnedFd::from_raw_fd(fd) };
+    // Not inherited by a child another test starts, which would hold the port after the guard is dropped.
+    // SAFETY: fcntl on a descriptor this function owns, with no pointers.
+    check("fcntl(FD_CLOEXEC)", unsafe {
+        libc::fcntl(socket.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC)
+    });
+    // SAFETY: sockaddr_in is plain data, valid all zeros.
+    let mut address: libc::sockaddr_in = unsafe { std::mem::zeroed() };
+    #[cfg(target_os = "macos")]
+    {
+        address.sin_len = std::mem::size_of::<libc::sockaddr_in>() as u8;
+    }
+    address.sin_family = libc::AF_INET as libc::sa_family_t;
+    address.sin_addr.s_addr = u32::from(Ipv4Addr::LOCALHOST).to_be();
+    address.sin_port = 0; // a spare port, picked by the OS
+    let mut length = std::mem::size_of::<libc::sockaddr_in>() as libc::socklen_t;
+    // SAFETY: `address` is a sockaddr_in of `length` bytes, alive across the call.
+    check("bind(127.0.0.1:0)", unsafe {
+        libc::bind(
+            socket.as_raw_fd(),
+            (&raw const address).cast::<libc::sockaddr>(),
+            length,
+        )
+    });
+    // SAFETY: `address` and `length` are writable and sized for a sockaddr_in.
+    check("getsockname()", unsafe {
+        libc::getsockname(
+            socket.as_raw_fd(),
+            (&raw mut address).cast::<libc::sockaddr>(),
+            &mut length,
+        )
+    });
+    HeldAddress {
+        address: SocketAddr::from((Ipv4Addr::LOCALHOST, u16::from_be(address.sin_port))),
+        _socket: socket,
+    }
 }
 
 /// The text a panic was raised with, as `catch_unwind` hands it back.
@@ -97,6 +163,22 @@ mod tests {
             "{} of {ROUNDS} scripts didn't run: {failures:?}",
             failures.len()
         );
+    }
+
+    #[test]
+    fn a_refusing_address_refuses_connections_and_cannot_be_bound_while_held() {
+        let held = refusing_address();
+        assert!(held.address.ip().is_loopback(), "{}", held.address);
+        for _ in 0..3 {
+            let connected = std::net::TcpStream::connect(held.address);
+            assert_eq!(
+                connected.as_ref().map_err(|error| error.kind()).err(),
+                Some(std::io::ErrorKind::ConnectionRefused),
+                "{connected:?}"
+            );
+        }
+        let bound = std::net::TcpListener::bind(held.address);
+        assert!(bound.is_err(), "bound {}: {bound:?}", held.address);
     }
 
     #[test]
