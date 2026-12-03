@@ -10,14 +10,7 @@ import {
   type LaptopProfileMode,
   type StandingAcceptance,
 } from "@warden/contracts";
-import {
-  useEffect,
-  useId,
-  useRef,
-  useState,
-  type FormEvent,
-  type ReactNode,
-} from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { refusalWords } from "./change-refused.ts";
 import { onEscape, useFormFocus } from "./form-focus.ts";
 import {
