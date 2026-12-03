@@ -1,6 +1,6 @@
 ## Working state
 
-Level: **Build**, review mode: **Throughput**, will become: **product**, phase: **building**. Set by `/rig:project-kickoff` (`~/development/rig`, rig 2026-11-25 @a13e803); rerun it to change either, or to bring in the rig's newer rules.
+Level: **Build**, review mode: **Throughput**, will become: **product**, phase: **live**. Set by `/rig:project-kickoff` (`~/development/rig`, rig 2026-11-25 @a13e803); rerun it to change either, or to bring in the rig's newer rules.
 
 - Work lives in GitHub issues. **Each piece of work is a Fix, a Feature or a Spec (on trial),** chosen when it's triaged, not once per project, so specs come and go without a kickoff:
 
