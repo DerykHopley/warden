@@ -1,6 +1,7 @@
 // What the header reads while an Admin's first day shows (#945): `GET /api/me/first-day/start` answers whether the
 // Team has a Product, whether any module's Scan has run and whether it has any Finding (#951), and nothing else, so
-// every page load reads three facts in place of the whole Overview. Through the real app on the suite's shared database, each case with a Team of its own.
+// every page load reads three facts in place of the whole Overview. Through the real app on the suite's shared
+// database, each case with a Team of its own.
 import { randomUUID } from "node:crypto";
 import {
   FirstDayStartBody,

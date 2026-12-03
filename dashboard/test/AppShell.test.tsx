@@ -3,6 +3,7 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App.tsx";
+import { HEADER_NOTHING_STARTED, type HeaderStart } from "../src/first-day.ts";
 import {
   TEAM_NOT_CREATED,
   callsTo,
@@ -436,11 +437,11 @@ describe("the header while an Admin's first day shows (#945)", () => {
         { userId: "user_2", role: "member", joinedAt: "2026-11-20T09:00:00.000Z" },
       ],
     });
-  /** `GET /api/me/first-day/start`'s answer: the header's three facts. */
+  /** `GET /api/me/first-day/start`'s answer: the header's facts, each false unless given. */
   const started =
-    (start: { productAdded?: boolean; scanRun?: boolean; hasFinding?: boolean } = {}) =>
+    (start: Partial<HeaderStart> = {}) =>
     () =>
-      json(200, { productAdded: false, scanRun: false, hasFinding: false, ...start });
+      json(200, { ...HEADER_NOTHING_STARTED, ...start });
 
   it.each([
     ["an Admin who hid it", "admin", false, {}, EVERY],
