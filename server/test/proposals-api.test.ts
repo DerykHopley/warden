@@ -490,10 +490,13 @@ describe("GET /api/proposals", () => {
     });
   });
 
-  it("answers 409 for a Team not yet opened", async () => {
+  it("answers 409 for an Organization Warden has no Team for", async () => {
     expect(await listProposals("user_new", `org_${randomUUID()}`)).toEqual({
       status: 409,
-      body: { error: "Your Team's Admin must open Warden first", code: "team_not_opened" },
+      body: {
+        error: "This Team wasn't created on Warden: create your own Team, or ask for an Invitation",
+        code: "team_not_opened",
+      },
     });
   });
 });

@@ -118,6 +118,53 @@ describe("docs/data.md", () => {
     expect(guardLocal).toMatch(/Device token[^.]*keyring[^.]*uninstall/);
   });
 
+  it("names the Organization Team creation asks Clerk to create, and the name it sends, in the Clerk row and bullet (#861)", () => {
+    const clerkLeaves = /^- \*\*Clerk:\*\*[\s\S]*?(?=^- \*\*)/m.exec(leaves)?.[0] ?? "";
+    for (const said of [
+      "`POST /api/teams`",
+      "creates a Clerk Organization",
+      "the name the person gives",
+      "#861",
+    ]) {
+      expect(row("Clerk")).toContain(said);
+      expect(clerkLeaves).toContain(said);
+    }
+  });
+
+  it("has a Discord bullet in What leaves the machine: discord.com, the guilds scope, and none of the answer kept (#855)", () => {
+    const discordLeaves = /^- \*\*Discord:\*\*[\s\S]*?(?=^- \*\*)/m.exec(leaves)?.[0] ?? "";
+    for (const said of [
+      "`discord.com`",
+      "`GET /users/@me/guilds`",
+      "`guilds`",
+      "once per Create",
+      "keeps none of the answer",
+      "#855",
+    ]) {
+      expect(discordLeaves).toContain(said);
+    }
+  });
+
+  it("names each Discord check error line, and that none can hold the token (#855 review)", () => {
+    const discordLeaves = /^- \*\*Discord:\*\*[\s\S]*?(?=^- \*\*)/m.exec(leaves)?.[0] ?? "";
+    for (const said of [
+      "a failed call's step, status and code",
+      "an unexpected answer's kind",
+      "for a throw the check passes on or its timeout",
+      "None of them can hold the token",
+    ]) {
+      expect(discordLeaves.replace(/\s+/g, " ")).toContain(said);
+    }
+  });
+
+  it("names the Discord token Clerk keeps and Warden reads, in the Clerk row and bullet (#855)", () => {
+    const clerkLeaves = /^- \*\*Clerk:\*\*[\s\S]*?(?=^- \*\*)/m.exec(leaves)?.[0] ?? "";
+    for (const said of ["Discord sign-in's token", "Warden reads it", "#855"]) {
+      expect(row("Clerk")).toContain(said);
+      expect(clerkLeaves).toContain(said);
+    }
+  });
+
   it("names the agent hook's local pseudonym key in the keyring row (#185)", () => {
     expect(row("The local keyring (development only)")).toContain("`warden-pseudonym-key`");
   });

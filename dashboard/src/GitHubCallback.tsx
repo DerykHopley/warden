@@ -48,6 +48,7 @@ type Outcome =
  * The lines for a Team check before the send that didn't confirm the Team. Nothing was sent, but the kept attempt is
  * used up, so each says what wasn't `done` and to take the app's `step` again from Setup, never to try this page again
  * (#669, #709). `step` is the name the page's sign-in-didn't-start-here line gives it, so one page names it once (#766).
+ * The 409's way on is a Team of one's own or an Invitation instead, as no step from Setup creates the Team (#898).
  */
 const teamCheckLines = (done: string, step: string) => ({
   /** No answer, or /api/me kept naming another Team. */
@@ -55,8 +56,8 @@ const teamCheckLines = (done: string, step: string) => ({
   /** /api/me's 429, and the link or grant call's own: its kept attempt is used up too (#742). */
   tooManySignIns: (retryAfter: number | null) =>
     `Too many tries, so nothing was ${done}. ${step} again from Setup ${whenToComeBack(retryAfter)}.`,
-  /** /api/me's 409. */
-  teamNotOpened: `Your Team's Admin must open Warden first, so nothing was ${done}. ${step} again from Setup once they have.`,
+  /** /api/me's 409: the Organization has no Team row, as it wasn't created on Warden. */
+  teamNotOpened: `This Team wasn't created on Warden, so nothing was ${done}. Create your own Team, or ask for an Invitation.`,
 });
 
 /** What one app's callback sends, and the words that differ between the two apps. */

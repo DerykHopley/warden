@@ -1,11 +1,4 @@
-import {
-  ClerkFailed,
-  OrganizationSwitcher,
-  SignIn,
-  useAuth,
-  useOrganization,
-  useUser,
-} from "@clerk/react";
+import { ClerkFailed, OrganizationSwitcher, useOrganization, useUser } from "@clerk/react";
 import type { Level, Role } from "@warden/contracts";
 import {
   useCallback,
@@ -25,17 +18,32 @@ import { DeviceApprovalPage } from "./DeviceApproval.tsx";
 import { DEVICE_APPROVAL_PAGE, landingPage, ME_PAGE } from "./landing.ts";
 import { MePage } from "./Me.tsx";
 import { fetchMe, type MeResult } from "./me.ts";
+import { NameYourTeamPage } from "./NameYourTeam.tsx";
 import { OverviewPage } from "./Overview.tsx";
 import { nothingToDo, type PagePanel, type PanelContext } from "./panel.ts";
 import { PeoplePage } from "./People.tsx";
 import { signedInPersonName } from "./person-name.ts";
 import { ProductsPage } from "./Products.tsx";
+import {
+  forgetReturnPath,
+  keptReturnPath,
+  returnPathOf,
+  withoutTrailingSlash,
+} from "./return-path.ts";
 import { ROLE_WORDS } from "./roles.ts";
+import { useWardenAuth } from "./session-task.ts";
 import { GitHubSetupPage, SetupPage, WriteAppSetupPage } from "./Setup.tsx";
+import {
+  EmailSignInPage,
+  opensEmailForm,
+  SignedOutOverview,
+  SSO_CALLBACK_PATH,
+  SSOCallbackPage,
+} from "./SignedOutOverview.tsx";
 import { CallRefused, callRefusalShown, useWardenCall } from "./warden-call.tsx";
 
 export function App() {
-  const { isLoaded, isSignedIn, sessionId, signOut } = useAuth();
+  const { isLoaded, isSignedIn, sessionId, signOut } = useWardenAuth();
   // The session the server turned down. Kept after Clerk signs the person out, so the sign-in page says why,
   // and forgotten once a different session signs in.
   const [endedSession, setEndedSession] = useState<string | null>(null);
@@ -49,9 +57,9 @@ export function App() {
   }, [sessionId, signOut]);
 
   if (!isLoaded) return <WaitingForClerk />;
-  // Clerk's sign-in doesn't mount while Clerk still holds the session it is ending.
+  // The signed-out pages don't mount while Clerk still holds the session it is ending.
   if (isSignedIn && sessionId === endedSession) return <Notice text="Signing you out…" />;
-  if (!isSignedIn) return <SignInPage sessionEnded={endedSession !== null} />;
+  if (!isSignedIn) return <SignedOut sessionEnded={endedSession !== null} />;
   return <AppShell onSessionEnded={onSessionEnded} onSignOut={() => void signOut()} />;
 }
 
@@ -108,27 +116,26 @@ function ClerkLoadFailed() {
 }
 
 /**
- * Clerk's sign-in, in its sign-in-or-up flow (`withSignUp`): a new person who opens an invitation's link comes back
- * here with `__clerk_status=sign_up` and signs up on this page, on Warden's origin, rather than on the Account Portal
- * (#636). Who may sign up is still the Clerk instance's sign-up mode. Signed out on any other page (the `/device` a
- * laptop prints), signing in or up comes back to it, with its query, unless Clerk's own `redirect_url` says otherwise;
- * `/` keeps Clerk's default, so an invitation's `__clerk_` query isn't sent back after the sign-up it was for.
+ * Signed out, at any path (spec #845): Clerk's Discord sign-in coming back at `/sso-callback`; the email form for its
+ * own address or an invitation's link; otherwise the signed-out overview. Chosen once, as it mounts: Clerk's sign-in
+ * strips `__clerk_ticket` and `__clerk_status` from the address once it has used them, and a later render mid-sign-up
+ * must keep its form. The return path, where either sign-in comes back to (#892), is the address it opened at, worked
+ * out then for the same reason.
  */
-function SignInPage({ sessionEnded }: { sessionEnded: boolean }) {
-  const back =
-    currentPath() === "/"
-      ? {}
-      : {
-          fallbackRedirectUrl: location.pathname + location.search,
-          signUpFallbackRedirectUrl: location.pathname + location.search,
-        };
-  return (
-    <main className="page">
-      <h1>Warden</h1>
-      {sessionEnded && <p className="notice">Your session has ended: sign in again</p>}
-      <SignIn withSignUp {...back} />
-    </main>
+function SignedOut({ sessionEnded }: { sessionEnded: boolean }) {
+  const [shown] = useState(() =>
+    currentPath() === SSO_CALLBACK_PATH
+      ? "callback"
+      : opensEmailForm(location.search)
+        ? "email"
+        : "overview",
   );
+  const [returnPath] = useState(() => returnPathOf(location.pathname, location.search));
+  if (shown === "callback") return <SSOCallbackPage />;
+  if (shown === "email") {
+    return <EmailSignInPage sessionEnded={sessionEnded} returnPath={returnPath} />;
+  }
+  return <SignedOutOverview sessionEnded={sessionEnded} returnPath={returnPath} />;
 }
 
 /** What the shell gives each page. */
@@ -182,7 +189,11 @@ const PAGES: (Page & {
 ];
 
 /** The address bar's path without a trailing slash; `/` stays `/`. */
-const currentPath = () => location.pathname.replace(/\/+$/, "") || "/";
+const currentPath = () => withoutTrailingSlash(location.pathname);
+
+/** A return path's own path, without its query or a trailing slash, as `currentPath` reads the address bar's. */
+const pathOf = (returnPath: string) =>
+  withoutTrailingSlash(new URL(returnPath, location.origin).pathname);
 
 /** The page at `path`, under its header entry's path, and named by its own label or else its header entry's. */
 function pageAt(path: string): Page | undefined {
@@ -195,8 +206,22 @@ function pageAt(path: string): Page | undefined {
   return undefined;
 }
 
-// "Personal account" is never a choice: Warden works only inside a Team.
-const switcher = <OrganizationSwitcher hidePersonal />;
+/** The Name your Team page's path (spec #845): not a header page link, but "New Team" beside the switcher. */
+export const NEW_TEAM_PATH = "/teams/new";
+
+// "Personal account" is never a choice: Warden works only inside a Team. Clerk's own "Create Team" is hidden, since an
+// Organization made there has no Warden Team: a new Team is made on the Name your Team page. @clerk/react 6.19.5's
+// switcher has no prop for it, so it goes through `appearance`, by the action button's element id.
+const switcher = (
+  <OrganizationSwitcher
+    hidePersonal
+    appearance={{
+      elements: {
+        organizationSwitcherPopoverActionButton__createOrganization: { display: "none" },
+      },
+    }}
+  />
+);
 
 /** /api/me's own answers worth a Retry: Clerk not reached on a first visit is Clerk's, not Warden's server's. */
 const ME_RETRYABLE = {
@@ -204,7 +229,7 @@ const ME_RETRYABLE = {
 };
 
 function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) {
-  const { getToken, orgId: activeOrg } = useAuth();
+  const { getToken, orgId: activeOrg } = useWardenAuth();
   const orgId = activeOrg ?? null;
   const { organization } = useOrganization();
   const { user } = useUser();
@@ -230,7 +255,10 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
   // A switch to a Team the person has never opened moves them to Me (People spec #561, story 6), as `/` would. The
   // Team /api/me last answered with is kept apart from its loading in between, so the switch is seen once it answers.
   // Not from the device approval page: a new invitee a laptop sent there chooses their Team on it, and keeps its form.
-  const path = currentPath();
+  // `/sso-callback` is the return path the Discord start kept (#892), `/` without one: Clerk may set the session from a
+  // Discord sign-in before its navigation runs. Read as the shell opens, at any path; the effect below forgets it.
+  const [ssoReturn] = useState(keptReturnPath);
+  const path = currentPath() === SSO_CALLBACK_PATH ? pathOf(ssoReturn) : currentPath();
   const [seenTeam, setSeenTeam] = useState<string | null | undefined>(undefined);
   const [movedToMe, setMovedToMe] = useState(false);
   if (signedIn !== null && signedIn.team !== seenTeam) {
@@ -251,6 +279,25 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
         ? ME_PAGE
         : null;
   const page = pageAt(landing ?? path);
+  // The Name your Team page, for a person in a Team, or in an Organization with no Team row (/api/me's 409s), where a
+  // Team of their own is still the way on; with no Team it shows at every path.
+  const outsideATeam =
+    me.result !== "loading" &&
+    (me.result.kind === "team-not-opened" || me.result.kind === "not-a-team-creator");
+  const namesTeam =
+    landing === null && path === NEW_TEAM_PATH && (signedIn !== null || outsideATeam);
+  // The Name your Team page moves the address bar to Setup once its Team is the active one; the shell reads the path
+  // as it renders, so the move renders it again.
+  const [, setCreations] = useState(0);
+  const onCreated = useCallback(() => setCreations((count) => count + 1), []);
+  // The kept return path is forgotten wherever the shell opens: Clerk can come back from Discord straight to it,
+  // never opening `/sso-callback`. Signed in at `/sso-callback`, the address becomes the return path at once, whatever
+  // /api/me answers: with no landing page to replace it (no Team, a 409, a refusal), a reload would otherwise run
+  // Clerk's callback again.
+  useEffect(() => {
+    forgetReturnPath();
+    if (currentPath() === SSO_CALLBACK_PATH) history.replaceState(null, "", ssoReturn);
+  }, [ssoReturn]);
   // Replaced, not pushed: the shell doesn't follow Back within the app, so a pushed entry would go back to nothing.
   useEffect(() => {
     if (landing !== null && currentPath() !== landing) history.replaceState(null, "", landing);
@@ -327,7 +374,12 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
                       </a>
                     ))}
                   </nav>
-                  <div className="switcher">{switcher}</div>
+                  <div className="switcher">
+                    {switcher}
+                    <a className="new-team" href={NEW_TEAM_PATH}>
+                      New Team
+                    </a>
+                  </div>
                 </>
               )}
               {person !== null && (
@@ -355,13 +407,15 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
               frameRefused={callRefusalShown(me.result.kind, ME_RETRYABLE)}
             />
           )}
-          {noTeam && (
-            <div className="card">
-              <p>Create a Team, or choose one you've been invited to</p>
-              {switcher}
-            </div>
+          {(noTeam || namesTeam) && (
+            <NameYourTeamPage
+              getToken={getToken}
+              onSessionEnded={onSessionEnded}
+              onCreated={onCreated}
+              invitations={noTeam ? switcher : null}
+            />
           )}
-          {signedIn !== null && !noTeam && page === undefined && (
+          {signedIn !== null && !noTeam && !namesTeam && page === undefined && (
             <p className="muted">There's no page here. Choose one above.</p>
           )}
           {signedIn !== null && !noTeam && page !== undefined && (

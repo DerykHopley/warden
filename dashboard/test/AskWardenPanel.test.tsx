@@ -367,7 +367,14 @@ describe("the detail card's Proposals, from GET /api/proposals", () => {
       },
     ],
     ["answers 403", () => json(403, { error: "Choose a Team first" })],
-    ["answers 409", () => json(409, { error: "Your Team's Admin must open Warden first" })],
+    [
+      "answers 409",
+      () =>
+        json(409, {
+          error:
+            "This Team wasn't created on Warden: create your own Team, or ask for an Invitation",
+        }),
+    ],
     ["answers a body that doesn't parse", () => json(200, { team: TEAM, proposals: [{}] })],
   ])(
     "when the server %s, says Couldn't load Proposals and keeps the Finding's fields",

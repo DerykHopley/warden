@@ -1,7 +1,16 @@
+import type { createClerkClient } from "@clerk/backend";
 import { ClerkAPIResponseError } from "@clerk/backend/errors";
 import { describe, expect, it } from "vitest";
-import { clerkOrganizations, type OrganizationApi } from "./clerk-organizations.ts";
+import {
+  clerkDiscordToken,
+  clerkOrganizations,
+  clerkTeamOrganizations,
+  type DiscordTokenApi,
+  type OrganizationApi,
+  type TeamOrganizationApi,
+} from "./clerk-organizations.ts";
 import type { ClerkInvitationRequest } from "./members.ts";
+import { ClerkRefusedName } from "./team-creation.ts";
 
 const change = { organizationId: "org_1", userId: "user_1", role: "org:member" } as const;
 
@@ -408,5 +417,162 @@ describe("clerkOrganizations' invitedRole", () => {
     );
 
     await expect(seam.invitedRole("org_b", "user_1")).rejects.toThrow(ClerkAPIResponseError);
+  });
+});
+
+describe("clerkTeamOrganizations (spec #845)", () => {
+  it("takes the SDK client's own organizations (pnpm typecheck fails here when the SDK's shape moves)", () => {
+    // index.ts hands in `createClerkClient(...).organizations`, so it must be a TeamOrganizationApi.
+    const fits = (sdk: ReturnType<typeof createClerkClient>): TeamOrganizationApi =>
+      sdk.organizations;
+    expect(fits).toBeTypeOf("function");
+  });
+
+  /** A `TeamOrganizationApi` that keeps each call's arguments, and answers or throws as a case sets. */
+  function teamApi(calls: Partial<TeamOrganizationApi> = {}) {
+    const sent: { create: unknown[]; delete: unknown[] } = { create: [], delete: [] };
+    const api: TeamOrganizationApi = {
+      createOrganization: async (params) => {
+        sent.create.push(params);
+        return calls.createOrganization ? calls.createOrganization(params) : { id: "org_new" };
+      },
+      deleteOrganization: async (id) => {
+        sent.delete.push(id);
+        return calls.deleteOrganization?.(id);
+      },
+    };
+    return { api, sent };
+  }
+
+  it("calls createOrganization with the name and createdBy, and answers its id", async () => {
+    const { api, sent } = teamApi();
+
+    expect(await clerkTeamOrganizations(api).create("Acme", "user_1")).toEqual({ id: "org_new" });
+    expect(sent.create).toEqual([{ name: "Acme", createdBy: "user_1" }]);
+  });
+
+  it("calls deleteOrganization with the id", async () => {
+    const { api, sent } = teamApi();
+
+    await clerkTeamOrganizations(api).delete("org_new");
+    expect(sent.delete).toEqual(["org_new"]);
+  });
+
+  it.each([400, 404, 422])("throws ClerkRefusedName for Clerk's %i", async (status) => {
+    const { api } = teamApi({
+      createOrganization: async () => {
+        throw refusal(status);
+      },
+    });
+
+    await expect(clerkTeamOrganizations(api).create("Acme", "user_1")).rejects.toThrow(
+      ClerkRefusedName,
+    );
+  });
+
+  it("carries Clerk's status and error code on ClerkRefusedName, for the route's log line", async () => {
+    const { api } = teamApi({
+      createOrganization: async () => {
+        throw refusal(422, "form_param_format_invalid");
+      },
+    });
+
+    await expect(clerkTeamOrganizations(api).create("Acme", "user_1")).rejects.toMatchObject({
+      status: 422,
+      clerkCode: "form_param_format_invalid",
+    });
+  });
+
+  // A wrong secret key (401) or Organizations turned off (403) isn't the person's name at fault.
+  it.each([401, 403, 429, 500, 503])(
+    "throws Clerk's %i as it came, for the route to read as Clerk unreachable",
+    async (status) => {
+      const { api } = teamApi({
+        createOrganization: async () => {
+          throw refusal(status);
+        },
+      });
+
+      await expect(clerkTeamOrganizations(api).create("Acme", "user_1")).rejects.toThrow(
+        ClerkAPIResponseError,
+      );
+    },
+  );
+});
+
+describe("clerkDiscordToken (spec #845, #855)", () => {
+  it("takes the SDK client's own users (pnpm typecheck fails here when the SDK's shape moves)", () => {
+    // index.ts hands in `createClerkClient(...).users`, so it must be a DiscordTokenApi.
+    const fits = (sdk: ReturnType<typeof createClerkClient>): DiscordTokenApi => sdk.users;
+    expect(fits).toBeTypeOf("function");
+  });
+
+  /** A `DiscordTokenApi` answering `data` (or throwing `error`), keeping what each call asked for. */
+  function tokenApi(answer: { data: { token: string; scopes?: string[] }[] } | { error: Error }) {
+    const asked: [string, string][] = [];
+    const api: DiscordTokenApi = {
+      getUserOauthAccessToken: async (userId, provider) => {
+        asked.push([userId, provider]);
+        if ("error" in answer) throw answer.error;
+        return answer;
+      },
+    };
+    return { api, asked };
+  }
+
+  it("asks for that person's discord token, and answers the first with its scopes", async () => {
+    const { api, asked } = tokenApi({
+      data: [
+        { token: "tok_first", scopes: ["identify", "guilds"] },
+        { token: "tok_second", scopes: ["identify"] },
+      ],
+    });
+
+    expect(await clerkDiscordToken(api).read("user_1")).toEqual({
+      kind: "token",
+      token: "tok_first",
+      scopes: ["identify", "guilds"],
+    });
+    expect(asked).toEqual([["user_1", "discord"]]);
+  });
+
+  it("answers the token with scopes undefined when Clerk lists none", async () => {
+    const { api } = tokenApi({ data: [{ token: "tok_first" }] });
+
+    const read = await clerkDiscordToken(api).read("user_1");
+
+    expect(read).toEqual({ kind: "token", token: "tok_first", scopes: undefined });
+    expect(read).toHaveProperty("scopes", undefined);
+  });
+
+  it("answers the token with scopes undefined when Clerk's scopes aren't a list (null)", async () => {
+    const { api } = tokenApi({
+      data: [{ token: "tok_first", scopes: null as unknown as string[] }],
+    });
+
+    expect(await clerkDiscordToken(api).read("user_1")).toEqual({
+      kind: "token",
+      token: "tok_first",
+      scopes: undefined,
+    });
+  });
+
+  it("answers none when Clerk holds no Discord token for them", async () => {
+    const { api } = tokenApi({ data: [] });
+
+    expect(await clerkDiscordToken(api).read("user_1")).toEqual({ kind: "none" });
+  });
+
+  it("answers none for Clerk's 404, a user it doesn't hold", async () => {
+    const { api } = tokenApi({ error: refusal(404, "resource_not_found") });
+
+    expect(await clerkDiscordToken(api).read("user_1")).toEqual({ kind: "none" });
+  });
+
+  it("throws Clerk's 500 as it came", async () => {
+    const error = refusal(500, "internal_clerk_error");
+    const { api } = tokenApi({ error });
+
+    await expect(clerkDiscordToken(api).read("user_1")).rejects.toBe(error);
   });
 });

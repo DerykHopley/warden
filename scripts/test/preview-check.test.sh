@@ -196,6 +196,42 @@ for value in "" "user_2abc, user_e2e_ada" $'user_2abc\t,user_e2e_ada'; do
 configured=true" "$outputs"
 done
 
+# --- The Team creation limit and its Discord server (#900): optional, in the form the deploy checks ---
+# A value the deploy refuses would otherwise fail only after the build, so the check refuses it first.
+limit_rule="WARDEN_TEAM_CREATION_LIMIT must be discord or open"
+server_rule="WARDEN_DISCORD_SERVER_ID must be 17 to 20 digits"
+# bad_value <what> <rule> [VAR=value...]: preview/demo with all six set and that value exits 1, with an error
+# naming the variable and its rule, and writes no outputs.
+bad_value() {
+  local what=$1 rule=$2
+  shift 2
+  run_check preview/demo "$@"
+  assert_equal "$what: exit 1" 1 "$code"
+  assert_line "$what: an error naming the variable and its rule" "::error::The preview can't deploy: $rule" "$out"
+  assert_equal "$what: no outputs" "" "$outputs"
+}
+for value in Discord closed open,discord " open"; do
+  bad_value "the limit '$value'" "$limit_rule" WARDEN_TEAM_CREATION_LIMIT="$value"
+done
+for value in abc 1234567890123456 123456789012345678901 " 12345678901234567" "12345678901234567 "; do
+  bad_value "the Discord server '$value'" "$server_rule" WARDEN_DISCORD_SERVER_ID="$value"
+done
+# Under en_US.UTF-8, bash's [0-9] also matches ١ (Arabic-Indic one); the row passes by accident where it doesn't.
+arabic_one=$'\xd9\xa1'
+env -i PATH=/usr/bin:/bin LANG=en_US.UTF-8 bash -c '[[ $1 =~ ^[0-9]$ ]]' _ "$arabic_one" ||
+  fail "under en_US.UTF-8, bash's [0-9] doesn't match ١ here, so the locale row below can't fail: install the locale"
+pass "under en_US.UTF-8, bash's [0-9] matches ١"
+bad_value "under en_US.UTF-8, the Discord server holding ١" "$server_rule" LANG=en_US.UTF-8 \
+  WARDEN_DISCORD_SERVER_ID="1234567890123456$arabic_one"
+
+for setting in "WARDEN_TEAM_CREATION_LIMIT=" "WARDEN_DISCORD_SERVER_ID=" "WARDEN_TEAM_CREATION_LIMIT=discord" \
+  "WARDEN_TEAM_CREATION_LIMIT=open" "WARDEN_DISCORD_SERVER_ID=12345678901234567890"; do
+  run_check preview/demo "$setting"
+  assert_equal "$setting: exit 0" 0 "$code"
+  assert_equal "$setting: deploys demo" "name=demo
+configured=true" "$outputs"
+done
+
 # Both problems at once: each gets its error before the exit, so one push shows both.
 run_check preview/demo VITE_CLERK_PUBLISHABLE_KEY=pk_test_x WARDEN_GUARD_LOCAL_RELEASE_REPO=warden-owner/warden
 assert_equal "a bad key and a lone release repo: exit 1" 1 "$code"
@@ -204,5 +240,35 @@ assert_line "a bad key and a lone release repo: one names the key" "VITE_CLERK_P
   "$(grep '::error::' <<<"$out")"
 assert_line "a bad key and a lone release repo: one names the installation" \
   "set WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID too" "$(grep '::error::' <<<"$out")"
+run_check preview/demo WARDEN_TEAM_CREATION_LIMIT=closed WARDEN_DISCORD_SERVER_ID=abc
+assert_equal "a bad limit and a bad Discord server: exit 1" 1 "$code"
+assert_line "a bad limit and a bad Discord server: the limit's error" \
+  "::error::The preview can't deploy: $limit_rule" "$out"
+assert_line "a bad limit and a bad Discord server: the Discord server's error" \
+  "::error::The preview can't deploy: $server_rule" "$out"
+assert_equal "a bad limit and a bad Discord server: no outputs" "" "$outputs"
+
+# The Team creation settings are one set of checks (spec #562's merge of #732 and #900): the lib's
+# team_creation_settings_problems holds the Team creators list too, first, so the deploy and this check each run it
+# once, and no value is checked twice.
+settings=$(WARDEN_TEAM_CREATORS=owner@example.com WARDEN_TEAM_CREATION_LIMIT=closed WARDEN_DISCORD_SERVER_ID=abc \
+  bash -c 'source "$1/scripts/lib/cloud-run.sh" && team_creation_settings_problems' _ "$root")
+assert_equal "the Team creation settings' checks: three problems, one a line" 3 "$(wc -l <<<"$settings")"
+assert_equal "the Team creation settings' checks: the Team creators list's first" "$creators_rule" \
+  "$(head -n 1 <<<"$settings" | cut -c "1-${#creators_rule}")"
+run_check preview/demo WARDEN_TEAM_CREATORS=owner@example.com WARDEN_TEAM_CREATION_LIMIT=closed \
+  WARDEN_DISCORD_SERVER_ID=abc
+assert_equal "a bad Team creators list, limit and Discord server: exit 1" 1 "$code"
+assert_equal "a bad Team creators list, limit and Discord server: three errors, none twice" 3 \
+  "$(grep -c '::error::' <<<"$out")"
+assert_line "a bad Team creators list, limit and Discord server: the list's error" \
+  "::error::The preview can't deploy: $creators_rule" "$out"
+
+# Not configured: the form is checked only once the six are set, so the run stays green and deploys nothing.
+run_check preview/demo GCP_PROJECT_ID= WARDEN_TEAM_CREATION_LIMIT=closed
+assert_equal "without GCP_PROJECT_ID, a bad limit: exit 0" 0 "$code"
+assert_line "without GCP_PROJECT_ID, a bad limit: the notice" "::notice::No preview deployed" "$out"
+assert_equal "without GCP_PROJECT_ID, a bad limit: nothing deploys" "name=demo
+configured=false" "$outputs"
 
 echo "preview-check: all passed"

@@ -28,7 +28,7 @@ export type MembersResult =
   | { kind: "members"; members: TeamMember[]; notOpened: NotOpenedPerson[] }
   /** 403: the session has no Team (its active Organization went away). */
   | { kind: "no-team" }
-  /** 409: the Team's Admin hasn't opened Warden yet. */
+  /** 409: the Organization has no Team row, as it wasn't created on Warden. */
   | { kind: "team-not-opened" }
   | Refused;
 
@@ -81,7 +81,7 @@ export type RoleChangeResult =
   | { kind: "no-team" }
   /** 409 `last_admin` (or no code): the change would leave the Team with no Admin. */
   | { kind: "last-admin" }
-  /** 409 `team_not_opened`: the Team's Admin hasn't opened Warden yet. */
+  /** 409 `team_not_opened`: the Organization has no Team row, as it wasn't created on Warden. */
   | { kind: "team-not-opened" }
   /** 502: Clerk didn't take the change, or its membership list couldn't be read, so Warden changed nothing. */
   | { kind: "clerk-unreachable" }
@@ -120,7 +120,7 @@ export type InvitationResult =
   | { kind: "already-invited" }
   /** 409 `already_member`: the address is already in the Team's Clerk Organization, opened Warden or not (#634). */
   | { kind: "already-member" }
-  /** 409 `team_not_opened`: the Team's Admin hasn't opened Warden yet. */
+  /** 409 `team_not_opened`: the Organization has no Team row, as it wasn't created on Warden. */
   | { kind: "team-not-opened" }
   /** 502: Clerk refused or didn't answer, so no invitation was sent. */
   | { kind: "clerk-unreachable" }
@@ -179,7 +179,7 @@ export type LaptopProfileChangeResult =
   | { kind: "not-admin" }
   /** 403 `no_team`: the person asking isn't in the Team any more (Clerk's membership list no longer holds them). */
   | { kind: "no-team" }
-  /** 409 `team_not_opened`: the Team's Admin hasn't opened Warden yet. */
+  /** 409 `team_not_opened`: the Organization has no Team row, as it wasn't created on Warden. */
   | { kind: "team-not-opened" }
   | Refused;
 
@@ -211,7 +211,7 @@ export type InvitationsResult =
   | { kind: "not-admin" }
   /** 403 `no_team`: the person isn't in the Team any more (Clerk's membership list no longer holds them). */
   | { kind: "no-team" }
-  /** 409 `team_not_opened`: the Team's Admin hasn't opened Warden yet. */
+  /** 409 `team_not_opened`: the Organization has no Team row, as it wasn't created on Warden. */
   | { kind: "team-not-opened" }
   /** 502: Clerk refused or didn't answer, so nothing was listed. */
   | { kind: "clerk-unreachable" }
@@ -237,7 +237,7 @@ export type RevokeResult =
   | { kind: "not-admin" }
   /** 403 `no_team`: the person isn't in the Team any more (Clerk's membership list no longer holds them). */
   | { kind: "no-team" }
-  /** 409 `team_not_opened`: the Team's Admin hasn't opened Warden yet. */
+  /** 409 `team_not_opened`: the Organization has no Team row, as it wasn't created on Warden. */
   | { kind: "team-not-opened" }
   /** 502: Clerk refused or didn't answer, so nothing was revoked. */
   | { kind: "clerk-unreachable" }
@@ -271,7 +271,7 @@ export type PseudonymLinksResult =
   | { kind: "not-admin" }
   /** 403 `no_team`: the person isn't in the Team any more (Clerk's membership list no longer holds them). */
   | { kind: "no-team" }
-  /** 409 `team_not_opened`: the Team's Admin hasn't opened Warden yet. */
+  /** 409 `team_not_opened`: the Organization has no Team row, as it wasn't created on Warden. */
   | { kind: "team-not-opened" }
   /** 502: Clerk's membership list couldn't be read, so nothing was listed. */
   | { kind: "clerk-unreachable" }
@@ -297,7 +297,7 @@ export type LinkClearResult =
   | { kind: "not-admin" }
   /** 403 `no_team`: the person asking isn't in the Team any more (Clerk's membership list no longer holds them). */
   | { kind: "no-team" }
-  /** 409 `team_not_opened`: the Team's Admin hasn't opened Warden yet. */
+  /** 409 `team_not_opened`: the Organization has no Team row, as it wasn't created on Warden. */
   | { kind: "team-not-opened" }
   /** 502: Clerk's membership list couldn't be read, so nothing was cleared. */
   | { kind: "clerk-unreachable" }
@@ -333,7 +333,7 @@ export type ClaimConfirmResult =
   | { kind: "not-admin" }
   /** 403 `no_team`: the person asking isn't in the Team any more (Clerk's membership list no longer holds them). */
   | { kind: "no-team" }
-  /** 409 `team_not_opened`: the Team's Admin hasn't opened Warden yet. */
+  /** 409 `team_not_opened`: the Organization has no Team row, as it wasn't created on Warden. */
   | { kind: "team-not-opened" }
   /** 502: Clerk's membership list couldn't be read, so nothing was confirmed. */
   | { kind: "clerk-unreachable" }

@@ -642,9 +642,16 @@ chmod +x "$scratch/fake-sleep"
 env PATH=/usr/bin:/bin bash -c 'command -v cloud-sql-proxy' >/dev/null &&
   fail "a cloud-sql-proxy in /usr/bin or /bin would stand in for the stub"
 
-# real_run <name> <state> [VAR=value...]: a real run against the fakes in that state, in its own folder, with only
-# the fakes and /usr/bin and /bin on PATH; its gcloud calls are in $calls. WITHOUT names a fake to leave out, and
-# SETUP_SCRIPT another copy of the script. The folder is gcloud's config folder (CLOUDSDK_CONFIG), holding an
+# A copy of the script in a tree whose server dependencies look installed (#868): the script checks for
+# server/node_modules/pg before any gcloud call, so running it from this checkout made every real run depend on whether
+# `pnpm install` had been run here. CI installs them; a fresh checkout or worktree doesn't. The fake node stands in for
+# the roles script, so the folder only has to exist.
+mkdir -p "$scratch/installed/scripts" "$scratch/installed/server/node_modules/pg"
+cp "$setup" "$scratch/installed/scripts/gcp-setup.sh"
+
+# real_run <name> <state> [VAR=value...]: a real run of that copy against the fakes in that state, in its own folder,
+# with only the fakes and /usr/bin and /bin on PATH; its gcloud calls are in $calls. WITHOUT names a fake to leave out,
+# and SETUP_SCRIPT another copy of the script. The folder is gcloud's config folder (CLOUDSDK_CONFIG), holding an
 # application-default credentials file with no quota project, or with ADC_QUOTA as its quota project.
 real_run() {
   local name=$1 state=$2
@@ -658,7 +665,7 @@ real_run() {
   touch "$dir/calls"
   adc_file "$dir/application_default_credentials.json" "${ADC_QUOTA-}"
   capture setup_with FAKE_STATE="$state" PATH="$dir:/usr/bin:/bin" CLOUDSDK_CONFIG="$dir" "$@" \
-    "${SETUP_SCRIPT:-$setup}" "$project" "$instance"
+    "${SETUP_SCRIPT:-$scratch/installed/scripts/gcp-setup.sh}" "$project" "$instance"
   calls=$(cat "$dir/calls")
 }
 # adc_file <path> [quota project]: an application-default credentials file as gcloud auth application-default login

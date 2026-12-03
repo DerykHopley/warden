@@ -4,9 +4,11 @@
 // (`E2E_FAKE_CLERK_LOG`), so a test reads what Warden sent; Karen accepting her invitation is staged by the fake's
 // membership answer, as Clerk's own email and sign-up are not in the browser tests.
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import type { Page } from "@playwright/test";
 import { expectNoSidewaysScroll, expectRings, expectTargets } from "./a11y.ts";
 import { invitationsTo, logged } from "./fake-clerk.ts";
+import type { Logged as DiscordLogged } from "./fake-discord.ts";
 import {
   expect,
   IRENE,
@@ -26,6 +28,16 @@ signInEachTest(IRENE, IVY);
  * never reads it.
  */
 const SIGN_UP_LANDING = "/?__clerk_ticket=e2e-ticket&__clerk_status=sign_up";
+
+/** Every call the server's Discord fake has logged so far (`E2E_FAKE_DISCORD_LOG`), in the order it answered them. */
+function discordLogged(): DiscordLogged[] {
+  const log = process.env.E2E_FAKE_DISCORD_LOG;
+  if (!log) throw new Error("E2E_FAKE_DISCORD_LOG is unset: run the browser tests with `pnpm e2e`");
+  return readFileSync(log, "utf8")
+    .split("\n")
+    .filter((line) => line !== "")
+    .map((line) => JSON.parse(line) as DiscordLogged);
+}
 
 /** The revoke calls the fake logged for invitations in Ivy's Organization. */
 const revokesInIvy = () =>
@@ -102,6 +114,8 @@ test("a person invited as Lead opens Warden for the first time as a Lead", async
 
   // Karen, in her own browser: two sign-ins on one page have no fixed order.
   const karen = await browser.newContext({ baseURL });
+  const clerkFrom = logged().length;
+  const discordFrom = discordLogged().length;
   try {
     const karenPage = await karen.newPage();
     await signInOn(karenPage, baseURL!, KAREN, IVY);
@@ -112,6 +126,19 @@ test("a person invited as Lead opens Warden for the first time as a Lead", async
   } finally {
     await karen.close();
   }
+
+  // Joining by Invitation asks nothing of Discord, under the e2e server's `discord` limit (spec #845, story 9): no read
+  // of her Discord token from Clerk, and no Discord call for anyone but the Discord fake's staged people, whose calls
+  // are other workers' Team creations.
+  const tokenReads = logged()
+    .slice(clerkFrom)
+    .filter((call) => call.path.startsWith(`/v1/users/${KAREN.userId}/oauth_access_tokens/`));
+  expect(tokenReads).toEqual([]);
+  expect(
+    discordLogged()
+      .slice(discordFrom)
+      .filter((call) => call.userId === null),
+  ).toEqual([]);
 });
 
 test("an Admin sees an invitation not accepted yet under the form, and revokes it (story 2)", async ({

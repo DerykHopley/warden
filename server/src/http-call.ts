@@ -14,11 +14,13 @@ export const timedOut = (error: unknown) =>
   error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError");
 
 /**
- * Why a call threw, as a code safe to log: `timeout` for a timeout, else the first string `code` on the error or its
- * causes (fetch puts a refused connection's ECONNREFUSED on its cause), else undefined.
+ * Why a call threw, as a code safe to log: `stopped` for one its caller's signal stopped, `timeout` for a timeout, else
+ * the first string `code` on the error or its causes (fetch puts a refused connection's ECONNREFUSED on its cause), else
+ * undefined.
  */
 export function failureCode(error: unknown): string | undefined {
   for (let at: unknown = error; at instanceof Error; at = at.cause) {
+    if (at instanceof CallFailed && at.stopped) return "stopped";
     if (timedOut(at)) return "timeout";
     const code = (at as { code?: unknown }).code;
     if (typeof code === "string") return code;
@@ -28,21 +30,32 @@ export function failureCode(error: unknown): string | undefined {
 
 /**
  * A call, or its body's read, that threw: it timed out, or its connection was lost. `status` is the answer's when one
- * came before its body was lost, undefined when none came. Its cause is fetch's own error.
+ * came before its body was lost, undefined when none came. `stopped` when the caller's signal stopped it, not its
+ * timeout. Its cause is fetch's own error.
  */
 export class CallFailed extends Error {
   override name = "CallFailed";
   readonly step: string;
   readonly status: number | undefined;
-  constructor(step: string, status: number | undefined, error: unknown, timeoutMs: number) {
+  readonly stopped: boolean;
+  constructor(
+    step: string,
+    status: number | undefined,
+    error: unknown,
+    timeoutMs: number,
+    stopped = false,
+  ) {
     super(
-      timedOut(error)
-        ? `${step} timed out after ${timeoutMs} ms`
-        : `${step} failed: ${error instanceof Error ? error.message : String(error)}`,
+      stopped
+        ? `${step} was stopped by its caller`
+        : timedOut(error)
+          ? `${step} timed out after ${timeoutMs} ms`
+          : `${step} failed: ${error instanceof Error ? error.message : String(error)}`,
       { cause: error },
     );
     this.step = step;
     this.status = status;
+    this.stopped = stopped;
   }
 }
 
@@ -54,7 +67,11 @@ function parseJson(text: string): unknown {
   }
 }
 
-/** Calls `url` as the named step and reads its JSON body, both within `timeoutMs`; throws CallFailed if either throws. */
+/**
+ * Calls `url` as the named step and reads its JSON body, both within `timeoutMs`; throws CallFailed if either throws.
+ * The caller's `signal`, when it fires first, stops the call and its body's read the same way, as a CallFailed that's
+ * `stopped` (#908).
+ */
 export async function callJson(
   fetch: Fetch,
   {
@@ -62,19 +79,25 @@ export async function callJson(
     url,
     init,
     timeoutMs,
-  }: { step: string; url: string; init: RequestInit; timeoutMs: number },
+    signal,
+  }: { step: string; url: string; init: RequestInit; timeoutMs: number; signal?: AbortSignal },
 ): Promise<Answer> {
+  const timeout = AbortSignal.timeout(timeoutMs);
+  const stopped = () => signal?.aborted === true && !timeout.aborted;
   let response: Response;
   try {
-    response = await fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
+    response = await fetch(url, {
+      ...init,
+      signal: signal === undefined ? timeout : AbortSignal.any([timeout, signal]),
+    });
   } catch (error) {
-    throw new CallFailed(step, undefined, error, timeoutMs);
+    throw new CallFailed(step, undefined, error, timeoutMs, stopped());
   }
   let text: string;
   try {
     text = await response.text();
   } catch (error) {
-    throw new CallFailed(step, response.status, error, timeoutMs);
+    throw new CallFailed(step, response.status, error, timeoutMs, stopped());
   }
   return { status: response.status, ok: response.ok, body: parseJson(text) };
 }

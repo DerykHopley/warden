@@ -118,10 +118,19 @@ test("an Acme person with no Laptop profile approving Acme's code is told to ask
 test("/device signed out shows Warden's sign-in and no form", async ({ page }) => {
   await page.goto("/device");
 
+  // Main's signed-out page (#892): Sign in with Discord, and the email link that keeps /device as the return path.
   await expect(page.getByRole("heading", { name: "Warden" })).toBeVisible();
-  await expect(page.getByText("sign-in, with sign-up")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Sign in with Discord" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Sign in with email" })).toHaveAttribute(
+    "href",
+    "/device?sign-in=email",
+  );
   await expect(codeField(page)).toHaveCount(0);
   await expect(approveButton(page)).toHaveCount(0);
+
+  await page.getByRole("link", { name: "Sign in with email" }).click();
+  await expect(page.getByText("sign-in, with sign-up")).toBeVisible();
+  await expect(codeField(page)).toHaveCount(0);
 });
 
 for (const width of WIDTHS) {

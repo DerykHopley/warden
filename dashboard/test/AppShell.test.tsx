@@ -3,7 +3,15 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App.tsx";
-import { callsTo, deferred, fetchMock, json, noContent, serve } from "./fake-api.ts";
+import {
+  TEAM_NOT_CREATED,
+  callsTo,
+  deferred,
+  fetchMock,
+  json,
+  noContent,
+  serve,
+} from "./fake-api.ts";
 import { clerk, resetClerk } from "./fake-clerk.tsx";
 
 vi.mock("@clerk/react", () => import("./fake-clerk.tsx"));
@@ -49,8 +57,9 @@ const overview = (team = "org_a") =>
     fix_rate: { fixed: 0, of: 0 },
   });
 
+/** The header's page links: the six pages, never "New Team" beside the switcher. */
 const headerLinks = () =>
-  header()
+  within(header().getByRole("navigation", { name: "Pages" }))
     .getAllByRole("link")
     .map((link) => [link.textContent, link.getAttribute("href")]);
 
@@ -144,6 +153,133 @@ describe("the landing page by Role", () => {
 
     late.resolve(me("org_a", "member"));
     await vi.waitFor(() => expect(location.pathname).toBe("/findings"));
+  });
+
+  // Clerk may have set the session before HandleSSOCallback's navigation ran (spec #845, story 2).
+  it.each([
+    ["a Member", false, "/findings", "No Findings yet: they appear after the first Scan."],
+    ["a first visit", true, "/me", "Your first day"],
+  ])(
+    "signed in at /sso-callback, takes %s to their landing page, as at /, replacing the address",
+    async (_who, firstVisit, landing, words) => {
+      window.history.replaceState(null, "", "/sso-callback");
+      clerk.auth.orgId = "org_a";
+      serve({
+        me: () => me("org_a", "member", firstVisit),
+        findings: () => json(200, { team: "org_a", findings: [] }),
+        ...meReads,
+      });
+      const entries = history.length;
+      render(<App />);
+
+      expect(await screen.findByText(words)).toBeInTheDocument();
+      expect(location.pathname).toBe(landing);
+      expect(history.length).toBe(entries);
+      expect(screen.queryByText("There's no page here. Choose one above.")).not.toBeInTheDocument();
+    },
+  );
+
+  // The return path the Discord start kept (#892): Clerk may sign the person in before its navigation runs.
+  it("signed in at /sso-callback with /setup/github?installation_id=1 kept, replaces the address with it and shows Connect GitHub", async () => {
+    sessionStorage.setItem("warden.returnPath", "/setup/github?installation_id=1");
+    window.history.replaceState(null, "", "/sso-callback");
+    clerk.auth.orgId = "org_a";
+    serve({
+      me: () => me("org_a", "member"),
+      repos: () => json(200, { repos: [] }),
+      writeGrant: () => json(200, { installations: [] }),
+      catalogues: () => json(200, { catalogues: [] }),
+    });
+    const entries = history.length;
+    render(<App />);
+
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Connect GitHub" }),
+    ).toBeInTheDocument();
+    expect(location.pathname + location.search).toBe("/setup/github?installation_id=1");
+    expect(history.length).toBe(entries);
+    expect(header().getByRole("link", { name: "Setup" })).toHaveAttribute("aria-current", "page");
+    expect(sessionStorage.getItem("warden.returnPath")).toBeNull();
+  });
+
+  // The address `guard-local login` prints (Guard Local spec #562, story 6) is a signed-out deep link too (#895): a new
+  // invitee's first visit comes back to the approval form, not to Me, and types the code their laptop still shows.
+  it("signed in at /sso-callback with /device kept, on a first visit, replaces the address with it and shows the approval form, not Me", async () => {
+    sessionStorage.setItem("warden.returnPath", "/device");
+    window.history.replaceState(null, "", "/sso-callback");
+    clerk.auth.orgId = "org_a";
+    serve({ me: () => me("org_a", "member", true), ...meReads });
+    const entries = history.length;
+    render(<App />);
+
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Approve a laptop" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Approve" })).toBeInTheDocument();
+    expect(location.pathname + location.search).toBe("/device");
+    expect(history.length).toBe(entries);
+    expect(screen.queryByText("Your first day")).not.toBeInTheDocument();
+    expect(sessionStorage.getItem("warden.returnPath")).toBeNull();
+  });
+
+  // Clerk can come back from Discord straight to the return path, never opening /sso-callback (docs/data.md).
+  it("signed in at /people with /people kept, forgets it and stays on People", async () => {
+    sessionStorage.setItem("warden.returnPath", "/people");
+    window.history.replaceState(null, "", "/people");
+    clerk.auth.orgId = "org_a";
+    serve({ me: () => me("org_a", "member"), members: () => json(200, { members: [] }) });
+    render(<App />);
+
+    expect(
+      await screen.findByText("No one in this Team has opened Warden yet."),
+    ).toBeInTheDocument();
+    expect(location.pathname).toBe("/people");
+    expect(sessionStorage.getItem("warden.returnPath")).toBeNull();
+  });
+
+  // With no landing page to replace it by, the callback's address would stay, and a reload would run the callback again.
+  it.each([
+    ["no Team", null, () => me(null, null), "Or create your own Team"],
+    [
+      "a 409",
+      "org_a",
+      () => json(409, TEAM_NOT_CREATED),
+      "This Team wasn't created on Warden. Create your own Team, or ask for an Invitation.",
+    ],
+    [
+      "a refused /api/me",
+      "org_a",
+      () => json(503, { error: "Clerk couldn't be reached; try again" }),
+      "Clerk couldn't be reached, so your Team couldn't be opened.",
+    ],
+  ])(
+    "signed in at /sso-callback with %s, replaces the address with / without a new history entry",
+    async (_answer, orgId, res, words) => {
+      window.history.replaceState(null, "", "/sso-callback");
+      clerk.auth.orgId = orgId;
+      serve({ me: res });
+      const entries = history.length;
+      render(<App />);
+
+      expect(await screen.findByText(words)).toBeInTheDocument();
+      expect(location.pathname).toBe("/");
+      expect(history.length).toBe(entries);
+    },
+  );
+
+  // The line's "Create your own Team" is the New Team link beside the switcher (#878, #898).
+  it("on a 409 team_not_opened, says the Team wasn't created on Warden beside the New Team link", async () => {
+    clerk.auth.orgId = "org_clerk_only";
+    serve({ me: () => json(409, TEAM_NOT_CREATED) });
+    render(<App />);
+
+    expect(
+      await screen.findByText(
+        "This Team wasn't created on Warden. Create your own Team, or ask for an Invitation.",
+      ),
+    ).toBeInTheDocument();
+    expect(header().getByRole("link", { name: "New Team" })).toHaveAttribute("href", "/teams/new");
+    expect(screen.queryByText(/Try again/)).not.toBeInTheDocument();
   });
 
   it("keeps a page the address names: /people stays People", async () => {
@@ -343,27 +479,139 @@ describe("AppShell", () => {
     expect(header().getByText("ada@example.com")).toBeInTheDocument();
   });
 
-  it("with no active Organization, asks the person to create or choose a Team, shows no Role, and still names them beside Sign out (#633)", async () => {
-    clerk.user = {
-      id: "user_1",
-      firstName: "Ada",
-      lastName: null,
-      primaryEmailAddress: null,
-    };
-    serve({ me: () => me(null, null) });
+  it.each(["/", "/findings"])(
+    "with no active Organization at %s, shows Invitations (the switcher) above Or create your own Team and its form, no Role, and still names them beside Sign out (#633)",
+    async (path) => {
+      window.history.replaceState(null, "", path);
+      clerk.user = {
+        id: "user_1",
+        firstName: "Ada",
+        lastName: null,
+        primaryEmailAddress: null,
+      };
+      serve({ me: () => me(null, null) });
+      render(<App />);
+
+      const main = within(screen.getByRole("main"));
+      const heading = await main.findByRole("heading", { name: "Or create your own Team" });
+      const switcher = main.getByText("Clerk organization switcher");
+      // Invitations first: the switcher, where Clerk lists them, comes before the heading.
+      expect(
+        switcher.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      expect(main.getByRole("form", { name: "Name your Team" })).toBeVisible();
+      expect(main.getByRole("textbox", { name: "Team name" })).toBeVisible();
+      expect(main.getByRole("button", { name: "Create" })).toBeVisible();
+      expect(
+        screen.queryByText("Create a Team, or choose one you've been invited to"),
+      ).not.toBeInTheDocument();
+      expect(screen.queryByText("There's no page here. Choose one above.")).not.toBeInTheDocument();
+      for (const word of ["Member", "Lead", "Admin"]) {
+        expect(screen.queryByText(word)).not.toBeInTheDocument();
+      }
+      expect(callsTo("/api/team/members")).toHaveLength(0);
+      expect(callsTo("/api/findings")).toHaveLength(0);
+      expect(header().queryByRole("link", { name: "New Team" })).not.toBeInTheDocument();
+      expect(header().getByText("Ada")).toBeInTheDocument();
+      expect(header().getByRole("button", { name: "Sign out" })).toBeInTheDocument();
+    },
+  );
+
+  it.each([
+    { state: "in a Team, the header's", team: "org_a", role: "admin" },
+    { state: "with no Team, the main area's", team: null, role: null },
+  ])(
+    "$state switcher hides Clerk's Create Team, and keeps hidePersonal",
+    async ({ team, role }) => {
+      clerk.auth.orgId = team;
+      serve({ me: () => me(team, role), members: () => json(200, { members: [] }) });
+      window.history.replaceState(null, "", "/people");
+      render(<App />);
+
+      await screen.findByText("Clerk organization switcher");
+      await vi.waitFor(() => expect(callsTo("/api/me").length).toBeGreaterThan(0));
+      expect(clerk.switcherProps.length).toBeGreaterThan(0);
+      for (const props of clerk.switcherProps) {
+        expect(props).toMatchObject({
+          hidePersonal: true,
+          appearance: {
+            elements: {
+              organizationSwitcherPopoverActionButton__createOrganization: { display: "none" },
+            },
+          },
+        });
+      }
+    },
+  );
+
+  it("in a Team, has a New Team link to /teams/new beside the switcher", async () => {
+    clerk.auth.orgId = "org_a";
+    serve({
+      me: () => me("org_a", "member"),
+      findings: () => json(200, { team: "org_a", findings: [] }),
+    });
     render(<App />);
 
+    const newTeam = await header().findByRole("link", { name: "New Team" });
+    expect(newTeam).toHaveAttribute("href", "/teams/new");
+    expect(newTeam.closest(".switcher")).not.toBeNull();
     expect(
-      await screen.findByText("Create a Team, or choose one you've been invited to"),
-    ).toBeInTheDocument();
-    expect(screen.getByRole("main")).toHaveTextContent("Clerk organization switcher");
-    for (const word of ["Member", "Lead", "Admin"]) {
-      expect(screen.queryByText(word)).not.toBeInTheDocument();
-    }
-    expect(callsTo("/api/team/members")).toHaveLength(0);
-    expect(header().getByText("Ada")).toBeInTheDocument();
-    expect(header().getByRole("button", { name: "Sign out" })).toBeInTheDocument();
+      within(newTeam.closest(".switcher") as HTMLElement).getByText("Clerk organization switcher"),
+    ).toBeVisible();
   });
+
+  it("in a Team, /teams/new shows the form under the usual header, with no page link current", async () => {
+    window.history.replaceState(null, "", "/teams/new");
+    clerk.auth.orgId = "org_a";
+    serve({ me: () => me("org_a", "member") });
+    render(<App />);
+
+    expect(await screen.findByRole("heading", { level: 1, name: "Name your Team" })).toBeVisible();
+    const main = within(screen.getByRole("main"));
+    expect(main.getByRole("form", { name: "Name your Team" })).toBeVisible();
+    // Their Invitations stay in the header's switcher: the form is alone in the main area.
+    expect(main.queryByText("Clerk organization switcher")).not.toBeInTheDocument();
+    expect(
+      main.queryByRole("heading", { name: "Or create your own Team" }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText("There's no page here. Choose one above.")).not.toBeInTheDocument();
+    expect(await header().findByText("Member")).toBeInTheDocument();
+    expect(header().getByText("Acme")).toBeInTheDocument();
+    expect(headerLinks()).toHaveLength(6);
+    for (const link of within(header().getByRole("navigation", { name: "Pages" })).getAllByRole(
+      "link",
+    )) {
+      expect(link).not.toHaveAttribute("aria-current");
+    }
+    expect(location.pathname).toBe("/teams/new");
+  });
+
+  it.each([
+    { refusal: "team not opened", res: () => json(409, { error: "Team not opened" }) },
+    {
+      refusal: "not a Team creator",
+      res: () => json(409, { error: "Warden is invite-only", code: "not_a_team_creator" }),
+    },
+  ])(
+    "with an active Organization that has no Team ($refusal), New Team's /teams/new shows the form",
+    async ({ res }) => {
+      window.history.replaceState(null, "", "/teams/new");
+      clerk.auth.orgId = "org_clerk_only";
+      serve({ me: res });
+      render(<App />);
+
+      expect(await header().findByRole("link", { name: "New Team" })).toHaveAttribute(
+        "href",
+        "/teams/new",
+      );
+      const main = within(screen.getByRole("main"));
+      expect(await main.findByRole("heading", { level: 1, name: "Name your Team" })).toBeVisible();
+      expect(main.getByRole("form", { name: "Name your Team" })).toBeVisible();
+      // The header's switcher holds their Invitations, as in a Team.
+      expect(main.queryByText("Clerk organization switcher")).not.toBeInTheDocument();
+      expect(location.pathname).toBe("/teams/new");
+    },
+  );
 
   it("on an Organization switch, asks again for the person's Role and the Team's people", async () => {
     window.history.replaceState(null, "", "/people");
@@ -635,8 +883,9 @@ describe("a Catalogue switch on Setup under way across a Team switch", () => {
 
     expect(await screen.findByText(ON_WORDS)).toBeInTheDocument();
     expect(reads.org_a).toBe(3);
-    // The switch can change the Team's Level (#374): the header reads it again though the page that sent it is gone.
-    await vi.waitFor(() => expect(callsTo("/api/me")).toHaveLength(meReads + 1));
+    // The switch can change the Team's Level (#374): the header reads it again though the page that sent it is gone. The
+    // Catalogues read again asks /api/me first too, as every Setup read does (#820).
+    await vi.waitFor(() => expect(callsTo("/api/me")).toHaveLength(meReads + 2));
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 

@@ -38,7 +38,11 @@
 #        Guard Local's install and download routes on; unset or empty, they answer 503. No Scan Job gets them.
 #        WARDEN_TEAM_CREATORS (Clerk user ids, comma-separated; optional, in the form the server reads, checked before
 #        anything changes, never printed): set, the revision gets it as given, and those people may create a new Team;
-#        unset or empty, it gets none, and nobody may. A preview reads the same list. No job gets it.
+#        unset or empty, it gets none, and the list is empty. A preview reads the same list. No job gets it.
+#        WARDEN_TEAM_CREATION_LIMIT (discord or open) and WARDEN_DISCORD_SERVER_ID (17 to 20 digits), each optional
+#        and in the form the server reads, checked before anything changes (#900): set, the revision gets each as
+#        given; unset or empty, it gets none, and the server's default holds (discord with no Discord server: only the
+#        Team creators list may create a Team). A preview reads the same two. No job gets either.
 #        HEALTH_ATTEMPTS and HEALTH_INTERVAL (seconds) bound the health gate. Every check on a value runs in the C
 #        locale, whatever the caller's, so it holds ASCII only, as the server's do.
 # Needs: gcloud signed in as an account that may deploy the mode's job and service and act as its accounts; curl; jq;
@@ -49,8 +53,9 @@ set -euo pipefail
 readonly PROGRAM=cloud-run-deploy
 readonly USAGE="usage: scripts/cloud-run-deploy.sh <image> preview <name> | <image> release"
 # The publishable key's rule (publishable_key_ok, CLERK_KEY_RULE), Guard Local's release pair's checks
-# (guard_local_release_problem) and the Team creators' form (team_creators_problem) live in the lib, which
-# scripts/preview-check.sh runs before a preview's build (#774).
+# (guard_local_release_problem) and the Team creation settings' checks, the Team creators list among them
+# (team_creation_settings_problems), live in the lib, which scripts/preview-check.sh runs before a preview's build
+# (#774, #900).
 # shellcheck source-path=SCRIPTDIR source=lib/cloud-run.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/cloud-run.sh"
 
@@ -168,10 +173,20 @@ deploy_revision() {
       "GUARD_LOCAL_RELEASE_INSTALLATION_ID=$WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID")
   fi
   # Who may create a new Team (#732), only when set, as given (main checked its form): unset or empty, the revision
-  # gets none, so nobody may create a new Team on it. --set-env-vars replaces every value, so a list set by hand on the
+  # gets none, and its list is empty. --set-env-vars replaces every value, so a list set by hand on the
   # service wouldn't outlive the next deploy. The Scan Jobs never get it (update_scan_job).
   if [[ -n ${WARDEN_TEAM_CREATORS:-} ]]; then
     env+=("WARDEN_TEAM_CREATORS=$WARDEN_TEAM_CREATORS")
+  fi
+  # Who besides the Team creators list may create a Team (#900, ADR 0011): each value only when set, as given (main
+  # checked its form). Unset or empty, the revision gets none, and the server's default holds: discord with no Discord
+  # server, the list alone. --set-env-vars replaces every value, so one set by hand on the service wouldn't outlive the
+  # next deploy. No job gets either.
+  if [[ -n ${WARDEN_TEAM_CREATION_LIMIT:-} ]]; then
+    env+=("WARDEN_TEAM_CREATION_LIMIT=$WARDEN_TEAM_CREATION_LIMIT")
+  fi
+  if [[ -n ${WARDEN_DISCORD_SERVER_ID:-} ]]; then
+    env+=("WARDEN_DISCORD_SERVER_ID=$WARDEN_DISCORD_SERVER_ID")
   fi
   gcloud run deploy "$SERVICE" \
     --image="$IMAGE" \
@@ -261,9 +276,12 @@ main() {
   # The publishable key too, the same way, without printing it (#744).
   problem=$(publishable_key_problem)
   [[ -z $problem ]] || usage_error "$problem"
-  # And the Team creators, without printing them (#732).
-  problem=$(team_creators_problem)
-  [[ -z $problem ]] || usage_error "$problem"
+  # The Team creation settings, in the form the server reads, before anything changes: the Team creators list, never
+  # printed (#732), then the limit and its Discord server (#900). scripts/preview-check.sh runs the same checks before
+  # a preview's build.
+  local problems
+  problems=$(team_creation_settings_problems)
+  [[ -z $problems ]] || usage_error "${problems%%$'\n'*}"
   names_for "$mode"
   SUFFIX="$SUFFIX_START-${GITHUB_SHA:0:7}-$GITHUB_RUN_NUMBER-${GITHUB_RUN_ATTEMPT:-1}"
 

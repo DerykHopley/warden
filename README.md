@@ -105,10 +105,14 @@ PGUSER=warden_migrate pnpm --filter @warden/server load-cves
 ```
 
 The data lives in `@warden/contracts/demo`, which the dashboard's tests read too. The Team id is its Clerk
-Organization id (`org_…`, the Organization switcher's Manage screen shows it), and the Team's Admin must have opened
-Warden in it first. It runs as `warden_app` and writes only through the Findings module, the Products store, Guard's
-Repo Assets store and Vouch's Catalogue and review stores (Scans, a Spot run, two decisions, the Product and its Scan,
-the demo Repo's link, ISA2027's switch and three reviews, each made as the Team's oldest Admin or Lead). Run again, it
+Organization id (`org_…`, the Organization switcher's Manage screen shows it). For a Team Warden doesn't have yet, add
+`--admin <Clerk user id>` after the Team id: the seed writes the Team as Warden writes one, with that person as its
+Admin, then seeds it. The id must look like a Clerk user id (`user_…`) but isn't checked with Clerk, so name the
+Organization's `org:admin`. For a Team Warden has, `--admin` is ignored; without it, a Team Warden doesn't have exits 1
+naming the flag, writing nothing. A refused run (the CVE snapshot not loaded, say) writes no Team either. It runs as
+`warden_app` and writes only through the Findings module, the Products store, Guard's Repo Assets store and Vouch's
+Catalogue and review stores (Scans, a Spot run, two decisions, the Product and its Scan, the demo Repo's link,
+ISA2027's switch and three reviews, each made as the Team's oldest Admin or Lead). Run again, it
 says the Team is already seeded; on a Team seeded without the demo Product (with `--no-product`, or before the seed
 made one), it adds the Product and runs its Scan, and on one seeded without the ISA2027 state (before the seed wrote
 it, or a run cut short) it adds what's missing. That rerun works out the Verdicts it confirms as of today, not as of the
@@ -155,7 +159,7 @@ cloud-sql-proxy --port 5433 <project-id>:europe-west1:<instance> &
 PGHOST=127.0.0.1 PGPORT=5433 PGDATABASE=warden_preview PGUSER=warden_preview_app \
   PGPASSWORD="$(gcloud secrets versions access latest --secret warden-db-preview-app-password)" \
   WARDEN_PROFILE_SECRETS_KEY="$(gcloud secrets versions access latest --secret warden-preview-profile-secrets-key)" \
-  WARDEN_SEED_DEMO=warden_preview node server/src/seed.ts <team-id>
+  WARDEN_SEED_DEMO=warden_preview node server/src/seed.ts <team-id> --admin <Clerk user id>
 ```
 
 `pnpm --filter @warden/server expire` runs the daily Job once against the compose database: as `warden_app`, with
@@ -709,7 +713,61 @@ against the Team's Clerk Organization.
   sign-up as well as sign-in, and then opens the invited Team on Me with the Role they were given. Someone who already
   has an account signs in on the same page. Without an authorized origin, the link lands on Clerk's own sign-in page,
   and a new person signs up on Clerk's pages. Who may sign up at all is still the Clerk instance's sign-up mode, and
-  who may create a new Team is `WARDEN_TEAM_CREATORS` ("The image", below).
+  opening Warden never creates a Team ("The image", below).
+
+### Creating a Team
+
+Someone with no Team and no Invitation names their Team on Warden's "Name your Team" page, and Warden creates the
+Clerk Organization and the Team together, with them as its Admin (`POST /api/teams`, ADR 0011). The **Team creation
+limit** decides who may. It's checked only when a Team is created, never when someone joins a Team by Invitation.
+
+**Who passes, in order:**
+
+1. Someone on the Team creators list (`WARDEN_TEAM_CREATORS`, Clerk user ids) always may.
+2. Under `WARDEN_TEAM_CREATION_LIMIT=open`, anyone signed in may.
+3. Under `discord` (the default, when unset or empty) with a Discord server set (`WARDEN_DISCORD_SERVER_ID`),
+   someone signed in with Discord who is in that server may. Warden reads their Discord sign-in from Clerk once, at
+   that moment, and keeps nothing of the answer.
+4. Anyone else is refused, and nothing is written in Clerk or Warden. Under `discord` with no Discord server, only
+   the list passes.
+
+**What a person may see instead of a new Team:**
+
+- `team_creation_refused` (403): they don't pass. Its reason says why: not on the list, not in the Discord server,
+  or not signed in with Discord. They can still join a Team by Invitation. Each refusal is logged by Clerk user id
+  and reason only.
+- `discord_sign_in_again` (403): their Discord sign-in can't list their servers (the `guilds` scope is missing, or
+  Discord refused the token). They sign in with Discord again, then try again.
+- `discord_unreachable` (503): Clerk or Discord didn't answer. They try again; the try isn't counted. A try while
+  an earlier try of theirs is still waiting on Discord or Clerk waits on that one rather than starting another: it
+  gets the Discord check's late answer when it comes in time, and Clerk's `clerk_unreachable` (503) until Clerk
+  answers the earlier create. A Discord check every waiting try gave up on stops its call to Discord, so a try after
+  that checks again once the stopped check ends, still one check at a time.
+- At most `TEAM_CREATIONS_PER_HOUR` (5) tries a person an hour, refusals included: past that, 429 with how long to
+  wait. Each server instance counts on its own.
+
+**Setting the limit and the Discord server.** Both are optional repository variables, read by the next release and
+the next preview (each sets the revision's values afresh, so a value set by hand on the service doesn't last). The
+deploy and the preview check refuse a value in another form before anything changes. Unset, the limit is `discord`
+with no Discord server: the list alone.
+
+```sh
+gh variable set WARDEN_TEAM_CREATION_LIMIT --body discord --repo <owner>/<repo>   # discord or open
+gh variable set WARDEN_DISCORD_SERVER_ID --body <server-id> --repo <owner>/<repo> # 17 to 20 digits
+```
+
+The server id is the Discord server's own id (Discord, User Settings, Advanced, Developer Mode on; then right-click
+the server, "Copy Server ID"). Locally, set the same two in `.envrc` (`.env.example` lists them). The server stops at
+start, naming the variable, on any other value.
+
+**The owner steps they need** (done once, in spec #845's landing ticket):
+
+1. Clerk's Discord connection given custom credentials (the owner's Discord application) and the `guilds` scope, so
+   Warden can see a person's servers.
+2. At landing, Clerk's sign-up mode set to open, so anyone may make an account.
+3. Clerk's "Allow user-created organizations" turned off (and "Create first organization automatically" left off),
+   so `POST /api/teams` is the only way a Team is made.
+4. The two repository variables set, as above.
 
 ## Guard Local
 
@@ -1075,7 +1133,7 @@ GitHub repository that deploys (Warden's own: `coherent-bay-515713-r7`, `warden-
 
    The script doesn't know who may create a new Team, so it prints no line for `WARDEN_TEAM_CREATORS`. Set it
    yourself to the Clerk user ids of those people (yours, at least), comma-separated. It's optional: unset or empty,
-   nobody may create a new Team on a release or a preview ("The image"). The ids sign nobody in, but this public
+   the list is empty on a release or a preview, and only the Team creation limit decides ("Creating a Team"). The ids sign nobody in, but this public
    repo's workflow logs show them, like the client ids:
 
    ```sh
@@ -1105,13 +1163,18 @@ refused. Without it there the server stops at start, naming the variable. Locall
 `X-Forwarded-For` entry, which holds while Warden is reached at its own run.app URL; a load balancer in front would
 need that changed (`docs/threat-model.md`, A5).
 
-Only the people on `WARDEN_TEAM_CREATORS` may create a new Team: their Clerk user ids (`user_...`), comma-separated.
-It fails closed, everywhere, locally too: unset or empty, nobody may, and the Clerk Admin of an Organization Warden
-has no Team for is told "Warden is invite-only. Ask your Admin for an invitation." The server logs each refusal with
-the person's user id, to add to the list. Joining a Team that exists needs no entry, and existing Teams are unchanged
-(#723). On Cloud Run the list comes from the repository variable `WARDEN_TEAM_CREATORS`, which each release and each
-preview hands to its revision (#732); one set by hand on the service is gone at the next release, as each sets the
-revision's values afresh. To set it, `gh variable set WARDEN_TEAM_CREATORS` ("Setting up Google Cloud", step 4).
+Opening Warden never creates a Team (spec #845): anyone who opens it in a Clerk Organization Warden has no Team for,
+its Clerk Admin included, gets a 409 `team_not_opened` ("This Team wasn't created on Warden: create your own Team, or
+ask for an Invitation"), and nothing is written. Joining a Team that exists is unchanged, and existing Teams are
+unchanged. A Team is created only through Team creation (`POST /api/teams`), behind the Team creation limit, which
+reads three variables: `WARDEN_TEAM_CREATORS` (Clerk user ids, `user_...`, comma-separated: someone on it may always
+create a Team), `WARDEN_TEAM_CREATION_LIMIT` (`discord`, the default, or `open`) and `WARDEN_DISCORD_SERVER_ID` (the
+Discord server whose members may create a Team under `discord`; 17 to 20 digits). The server stops at start, naming
+the variable, on a limit or a server id in another form. "Creating a Team", above, says who passes and how to set
+each. On Cloud Run all three come from repository variables of the same names, which each release and each preview
+hands to its revision (#732, #900); one set by hand on the service is gone at the next release, as each sets the
+revision's values afresh. To set the Team creators list, `gh variable set WARDEN_TEAM_CREATORS` ("Setting up Google
+Cloud", step 4).
 
 ## Owner previews
 
@@ -1144,10 +1207,12 @@ replace the preview.
    naming that one. It checks too that `VITE_CLERK_PUBLISHABLE_KEY` holds a Clerk host (`pk_test_` or `pk_live_`,
    then the host in base64, as Clerk's dashboard gives it), without printing the key. `WARDEN_TEAM_CREATORS` is
    optional too: Clerk user ids (`user_` then letters, digits and `_`), comma-separated, spaces around each allowed;
-   unset or empty, nobody may create a new Team on the preview. Set in another form (an empty entry, a trailing
-   comma, an email, an `org_` id), the check fails naming it, without printing the list. With more than one bad
-   value, it names each. The deploy script checks the same values again before it migrates (step 4), as a second
-   line of defence.
+   unset or empty, the preview's Team creators list is empty. Set in another form (an empty entry, a trailing
+   comma, an email, an `org_` id), the check fails naming it, without printing the list. The Team creation limit's
+   `WARDEN_TEAM_CREATION_LIMIT` and `WARDEN_DISCORD_SERVER_ID` are optional too, and each is checked in the form the
+   server reads (`discord` or `open`; 17 to 20 digits): a value in another form fails the run, naming the variable,
+   before anything is built. With more than one bad value, it names each. The deploy script checks the same values
+   again before it migrates (step 4), as a second line of defence.
 2. **Build** the image, with no Google credentials.
 3. Sign in to Google Cloud through Workload Identity Federation (no key) as `warden-preview-deploy`, and push the
    image to the `warden-preview` repository, tagged with the commit.
@@ -1180,8 +1245,11 @@ replace the preview.
    `GUARD_LOCAL_RELEASE_INSTALLATION_ID` from them, which switch Guard Local's install and download routes on (see
    "Releasing Guard Local"; a preview reads the same releases as the live service). Unset or empty, it gets neither,
    and those routes answer 503. The Scan Job never gets them. With the optional repository variable
-   `WARDEN_TEAM_CREATORS` set, it also gets `WARDEN_TEAM_CREATORS`, as given, so those people may create a new Team
-   on the preview; unset or empty, it gets none, and nobody may. No job gets it.
+   `WARDEN_TEAM_CREATORS` set, it also gets `WARDEN_TEAM_CREATORS`, as given, so those people may always create a new
+   Team on the preview; unset or empty, it gets none, and the list is empty. It also gets the repository variables
+   `WARDEN_TEAM_CREATION_LIMIT` and `WARDEN_DISCORD_SERVER_ID` as given, each only when set, the same two a release
+   reads; unset or empty, it gets none, and only the Team creators list may create a Team on the preview ("Creating a
+   Team"). No job gets any of the three.
 7. **Health gate:** call `/api/health` on the tag's URL for up to about 90 seconds (a cold start) until it answers
    200, or fail the run. When the deploy (step 6) or the health gate fails, `warden-scan-preview` already runs this
    image (step 5), and the run says so: every preview's Scans run it until you push a working preview again.
@@ -1251,12 +1319,14 @@ and binaries (step 4, and "Releasing Guard Local"); unset or empty, those routes
 or neither, the repo as `<owner>/<name>` (no `https://github.com/`, no trailing `/` or `.git`) and the installation a
 positive whole number: with one alone, the release fails naming the missing one, and with either in another form,
 naming that one. `WARDEN_TEAM_CREATORS` is optional too: Clerk user ids (`user_` then letters, digits and `_`),
-comma-separated, spaces around each allowed; set, those people may create a new Team (step 4); unset or empty, nobody
-may, even when a list was set on the service by hand. In another form (an empty entry, a trailing comma, an email, an
-`org_` id), the release fails naming it, without printing the list. `VITE_CLERK_PUBLISHABLE_KEY` must hold a Clerk
-host (`pk_test_` or `pk_live_`, then the host in base64, as Clerk's dashboard gives it): otherwise the release fails
-naming it, without printing the key. Each of these fails after the image is pushed, before anything is migrated or
-deployed.
+comma-separated, spaces around each allowed; set, those people may always create a new Team (step 4); unset or empty,
+the list is empty, even when a list was set on the service by hand. In another form (an empty entry, a trailing
+comma, an email, an `org_` id), the release fails naming it, without printing the list. `WARDEN_TEAM_CREATION_LIMIT`
+and `WARDEN_DISCORD_SERVER_ID` are optional too ("Creating a Team"): set, the revision gets each (step 4); unset or
+empty, only the Team creators list may create a Team. A value in another form fails the release, naming the
+variable. `VITE_CLERK_PUBLISHABLE_KEY` must hold a Clerk host (`pk_test_` or `pk_live_`, then the host in base64, as
+Clerk's dashboard gives it): otherwise the release fails naming it, without printing the key. Each of these fails
+after the image is pushed, before anything is migrated or deployed.
 
 **What a release does** (`.github/workflows/release.yml`, then `scripts/cloud-run-deploy.sh <image> release`):
 
@@ -1280,14 +1350,16 @@ deployed.
    `GITHUB_APP_PRIVATE_KEY`, pinned, and the agent hook's `WARDEN_PSEUDONYM_KEY` from `warden-pseudonym-key` and the
    Laptop profiles' `WARDEN_PROFILE_SECRETS_KEY` from `warden-profile-secrets-key`, each pinned, always. With the optional repository variable `WARDEN_GITHUB_WRITE_APP_CLIENT_ID` set, it also
    gets the write app's, for Fix PRs: `GITHUB_WRITE_APP_CLIENT_ID` from it, and the secrets
-   `GITHUB_WRITE_APP_CLIENT_SECRET` and `GITHUB_WRITE_APP_PRIVATE_KEY`, pinned; without it, none of the three. A
+   `GITHUB_WRITE_APP_CLIENT_SECRET` and `GITHUB_WRITE_APP_PRIVATE_KEY`, pinned; without it, none of the three. With
+   `WARDEN_TEAM_CREATION_LIMIT` or `WARDEN_DISCORD_SERVER_ID` set, it gets each as given; unset or empty, none, and
+   the server's default holds (`discord` with no Discord server: the Team creators list alone). No job gets either. A
    preview's revision gets the same, naming `warden-scan-preview` instead (see "Owner previews"). A revision with no Scan Job starts no Scan when an installation is linked.
    With the optional repository variables `WARDEN_GUARD_LOCAL_RELEASE_REPO` and
    `WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID` set, it also gets `GUARD_LOCAL_RELEASE_REPO` and
    `GUARD_LOCAL_RELEASE_INSTALLATION_ID` from them, for Guard Local's install and download routes; without them,
    neither, and those routes answer 503. No job gets them. With the optional repository variable
-   `WARDEN_TEAM_CREATORS` set, it also gets `WARDEN_TEAM_CREATORS`, as given, for who may create a new Team ("The
-   image"); without it, none, and nobody may. No job gets it.
+   `WARDEN_TEAM_CREATORS` set, it also gets `WARDEN_TEAM_CREATORS`, as given, for who may always create a new Team
+   ("Creating a Team"); without it, none, and the list is empty. No job gets it.
 5. **Health gate:** call `/api/health` on the tag's URL (`https://candidate---warden-<project-number>.europe-west1.run.app`)
    for up to about 90 seconds until it answers 200. If it never does, the release fails and the revision gets no
    traffic.

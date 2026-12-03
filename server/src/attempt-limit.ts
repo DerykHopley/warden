@@ -15,6 +15,11 @@ export type AttemptLimit = {
   size(): number;
 };
 
+/**
+ * `attempt` reads `now` exactly once, as it counts, and before its caller goes on: Team creation's tests
+ * (`team-creation-api.test.ts`'s `pressClock`) rely on that read to know a press has reached the Discord check, so a
+ * change to when or how often it reads the clock means changing them too.
+ */
 export function createAttemptLimit(options: {
   /** Attempts let through per window; the next is held back. */
   max: number;

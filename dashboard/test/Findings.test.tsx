@@ -999,11 +999,11 @@ describe("waiting and refusals", () => {
     ).toBeInTheDocument();
   });
 
-  it("says the Team's Admin must open Warden first on a 409", async () => {
+  it("says the Team wasn't created on Warden on a 409", async () => {
     open("/findings", demoFindings, { findings: () => json(409, { error: "Open it first" }) });
     expect(
       await screen.findByText(
-        "Your Team's Admin must open Warden first. Try again once they have.",
+        "This Team wasn't created on Warden. Create your own Team, or ask for an Invitation.",
       ),
     ).toBeInTheDocument();
   });

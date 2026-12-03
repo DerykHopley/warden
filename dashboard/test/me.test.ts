@@ -31,7 +31,10 @@ describe("fetchMe", () => {
 });
 
 const NO_TEAM = { error: "Choose a Team first", code: "no_team" };
-const NOT_OPENED = { error: "Your Team's Admin must open Warden first", code: "team_not_opened" };
+const NOT_OPENED = {
+  error: "This Team wasn't created on Warden: create your own Team, or ask for an Invitation",
+  code: "team_not_opened",
+};
 const LINK = {
   pseudonym: "ab12cd34".repeat(8),
   linkedAt: "2026-11-30T09:00:00.000Z",

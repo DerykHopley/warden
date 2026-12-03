@@ -57,7 +57,11 @@ describe("fetchProducts", () => {
   });
 
   it("reads a 409 as the Team not opened", async () => {
-    answers(json(409, { error: "Your Team's Admin must open Warden first" }));
+    answers(
+      json(409, {
+        error: "This Team wasn't created on Warden: create your own Team, or ask for an Invitation",
+      }),
+    );
     expect(await fetchProducts(getToken)).toEqual({ kind: "team-not-opened" });
   });
 
@@ -236,8 +240,13 @@ describe("deleteProduct", () => {
     [404, { error: "No such Product" }, { kind: "not-found" }],
     [
       409,
-      { error: "Your Team's Admin must open Warden first" },
-      { kind: "conflict", error: "Your Team's Admin must open Warden first" },
+      {
+        error: "This Team wasn't created on Warden: create your own Team, or ask for an Invitation",
+      },
+      {
+        kind: "conflict",
+        error: "This Team wasn't created on Warden: create your own Team, or ask for an Invitation",
+      },
     ],
     [409, {}, { kind: "conflict", error: null }],
     [401, { error: "Not signed in" }, { kind: "session-ended" }],

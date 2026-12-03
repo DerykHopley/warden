@@ -16,6 +16,7 @@ import {
   meIn,
   noContent,
   serve,
+  TEAM_NOT_CREATED,
   type Routes,
 } from "./fake-api.ts";
 import { clerk, resetClerk } from "./fake-clerk.tsx";
@@ -166,15 +167,16 @@ describe("a refused approval", () => {
       () => json(409, { error: "Someone else has approved this code", code: "already_approved" }),
       "Someone else in your Team approved this code. Run guard-local login again on your laptop.",
     ],
+    // An Organization with no Team row, in every page's words (#899).
     [
       "409 team_not_opened",
-      () => json(409, { error: "Not opened", code: "team_not_opened" }),
-      "Your Team's Admin must open Warden first. Try again once they have.",
+      () => json(409, TEAM_NOT_CREATED),
+      "This Team wasn't created on Warden. Create your own Team, or ask for an Invitation.",
     ],
     [
       "409 not_a_team_creator",
       () => json(409, { error: "Invite-only", code: "not_a_team_creator" }),
-      "Your Team's Admin must open Warden first. Try again once they have.",
+      "This Team wasn't created on Warden. Create your own Team, or ask for an Invitation.",
     ],
     [
       "409 with another code",

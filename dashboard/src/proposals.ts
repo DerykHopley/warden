@@ -7,7 +7,7 @@ export type ProposalsResult =
   | { kind: "proposals"; team: string; proposals: PendingProposal[] }
   /** 403: the session has no Team (its active Organization went away). */
   | { kind: "no-team" }
-  /** 409: the Team's Admin hasn't opened Warden yet. */
+  /** 409: the Organization has no Team row, as it wasn't created on Warden. */
   | { kind: "team-not-opened" }
   | Refused;
 
