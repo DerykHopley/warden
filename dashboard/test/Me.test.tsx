@@ -4,7 +4,14 @@
 // itself in the panel is DetailCard.test.tsx's.
 import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { Finding, MeSession, MeSessionsBody, Role, SessionOutcome } from "@warden/contracts";
+import type {
+  Finding,
+  GuidePlace,
+  MeSession,
+  MeSessionsBody,
+  Role,
+  SessionOutcome,
+} from "@warden/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { dayAndTimeWords, dayWords } from "../src/date-words.ts";
 import { FINDING_GONE } from "../src/decisions.ts";
@@ -45,6 +52,7 @@ const NOTHING_STARTED_ROUTES: Routes = {
   products: () => json(200, { team: "org_a", products: [] }),
   members: () => json(200, { members: [ADMIN], notOpened: [] }),
   invitations: () => json(200, { invitations: [] }),
+  saveGuidePlace: (body) => json(200, body),
 };
 
 /**
@@ -54,7 +62,7 @@ const NOTHING_STARTED_ROUTES: Routes = {
 function renderMe(role: Role = "member", routes: Routes = {}) {
   serve({
     me: meIn("org_a", role),
-    firstDay: () => json(200, { dismissed: false, privacyTier: "details" }),
+    firstDay: () => json(200, { dismissed: false, privacyTier: "details", guidePlace: null }),
     pseudonymLink: () => json(200, { link: null }),
     mySessions: () => json(200, NOT_LINKED),
     ...(role === "admin" ? NOTHING_STARTED_ROUTES : {}),
@@ -132,7 +140,7 @@ describe("MePage", () => {
         ["Overview: where your Team is on the journey", "/overview"],
       ],
     ],
-  ])("shows a %s today's where to go next, with no module cards", async (role, links) => {
+  ])("shows a %s today's where to go next, with no guide", async (role, links) => {
     renderMe(role);
     await firstDay();
 
@@ -140,99 +148,19 @@ describe("MePage", () => {
     expect(next.getAllByRole("link").map((a) => [a.textContent, a.getAttribute("href")])).toEqual(
       links,
     );
-    expect(screen.queryByRole("region", { name: "Guard" })).not.toBeInTheDocument();
-  });
-
-  it("shows an Admin a card per module, each step a link marked Done from the Team's start, then Invite your Team (#945)", async () => {
-    renderMe("admin", {
-      installations: () =>
-        json(200, { installations: [{ installation_id: 42, linked_at: "2026-11-24T09:00:00Z" }] }),
-      // Invited, though not yet opened in the Team: Invite your Team is Done.
-      members: () => json(200, { members: [ADMIN], notOpened: [{ userId: "user_2" }] }),
-    });
-    await screen.findAllByText("Done");
-
-    const card = (name: string) => within(screen.getByRole("region", { name }));
-    const steps = (name: string) =>
-      card(name)
-        .getAllByRole("listitem")
-        .map((item) => [item.textContent, within(item).getByRole("link").getAttribute("href")]);
-    expect(
-      card("Guard").getByText("See what your AI coding agents and repos are exposed to."),
-    ).toBeVisible();
-    expect(steps("Guard")).toEqual([
-      ["Connect GitHub Done", "/setup#setup-github"],
-      ["Choose Repos", "/setup#setup-repos"],
-      ["See the first Scan's Findings", "/findings?module=guard"],
-      ["Turn on the agent hook (optional)", "/setup#setup-hook"],
-    ]);
-    expect(
-      card("Patch").getByText("Know which shipped software has known vulnerabilities."),
-    ).toBeVisible();
-    expect(steps("Patch")).toEqual([
-      ["Connect GitHub Done", "/setup#setup-github"],
-      ["Add a Product", "/products"],
-      ["See its vulnerability Findings", "/findings?module=patch"],
-    ]);
-    expect(card("Vouch").getByText("See how ready you are for an audit.")).toBeVisible();
-    expect(steps("Vouch")).toEqual([
-      ["Turn on a Catalogue", "/setup#setup-catalogues"],
-      ['See "Are we ready for the audit?" and its Gaps', "/overview#audit"],
-    ]);
-    const invite = screen.getByRole("link", { name: "Invite your Team" });
-    expect(invite).toHaveAttribute("href", "/people");
-    expect(invite.parentElement).toHaveTextContent("For any module: Invite your Team Done");
-    expect(screen.queryByRole("link", { name: /^Findings:/ })).not.toBeInTheDocument();
-  });
-
-  it("shows an Admin the module cards with nothing marked Done before the Team's start is read", async () => {
-    const late = deferred<Response>();
-    renderMe("admin", { installations: () => late.promise });
-    await firstDay();
-
-    expect(within(screen.getByRole("region", { name: "Guard" })).getAllByRole("link")).toHaveLength(
-      4,
-    );
-    expect(screen.queryByText("Done")).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 3, name: "Link your laptop" })).toBeVisible();
+    expect(screen.queryByRole("list", { name: "Conversation" })).not.toBeInTheDocument();
+    expect(callsTo("/api/repos")).toHaveLength(0);
   });
 
   it("reads no Team start for an Admin whose first day is hidden", async () => {
     renderMe("admin", {
-      firstDay: () => json(200, { dismissed: true, privacyTier: "details" }),
+      firstDay: () => json(200, { dismissed: true, privacyTier: "details", guidePlace: null }),
     });
     await screen.findByRole("button", { name: "Show your first day again" });
 
     expect(callsTo("/api/github/installations")).toHaveLength(0);
     expect(callsTo("/api/team/members")).toHaveLength(0);
-  });
-
-  it("keeps an Admin's Done steps after Show your first day again, while the Team's start is read again (#945)", async () => {
-    const installed = () =>
-      json(200, { installations: [{ installation_id: 42, linked_at: "2026-11-24T09:00:00Z" }] });
-    const second = deferred<Response>();
-    const installations = [installed, () => second.promise];
-    renderMe("admin", {
-      installations: () => (installations.shift() ?? installed)(),
-      setFirstDay: (body) =>
-        json(200, {
-          dismissed: (body as { dismissed: boolean }).dismissed,
-          privacyTier: "details",
-        }),
-    });
-    expect(await screen.findAllByText("Done")).not.toHaveLength(0);
-    await userEvent.click(screen.getByRole("button", { name: "Hide this" }));
-    await userEvent.click(await screen.findByRole("button", { name: "Show your first day again" }));
-    await firstDay();
-
-    expect(callsTo("/api/github/installations")).toHaveLength(2);
-    expect(within(screen.getByRole("region", { name: "Guard" })).getByText("Done")).toBeVisible();
-    second.resolve(installed());
-  });
-
-  it("signs out when a read of the Team's start answers the session ended", async () => {
-    const props = renderMe("admin", { members: () => json(401, { error: "signed out" }) });
-
-    await vi.waitFor(() => expect(props.onSessionEnded).toHaveBeenCalled());
   });
 
   it.each<[string, Routes["firstDay"], string]>([
@@ -257,11 +185,233 @@ describe("MePage", () => {
   });
 
   it("asks the first day again on Retry", async () => {
-    const answers = [json(500, {}), json(200, { dismissed: false, privacyTier: "metadata" })];
+    const answers = [
+      json(500, {}),
+      json(200, { dismissed: false, privacyTier: "metadata", guidePlace: null }),
+    ];
     renderMe("member", { firstDay: () => answers.shift() ?? json(500, {}) });
     await userEvent.click(await screen.findByRole("button", { name: "Retry" }));
 
     expect(await firstDay()).toHaveTextContent("Metadata: tool names and outcomes");
+  });
+});
+
+describe("an Admin's first-day guide (#945)", () => {
+  const INSTALLED = () =>
+    json(200, { installations: [{ installation_id: 42, linked_at: "2026-11-24T09:00:00Z" }] });
+  const GUARD_STEP: GuidePlace = {
+    at: { at: "step", module: "guard", step: "choose-repos" },
+    asked: ["guard"],
+    started: ["guard"],
+  };
+  const conversation = () =>
+    within(screen.getByRole("list", { name: "Conversation" }))
+      .getAllByRole("listitem")
+      .filter((item) => item.parentElement?.getAttribute("aria-label") === "Conversation")
+      .map((item) => [
+        item.className.includes("from-person") ? "person" : "warden",
+        item.textContent,
+      ]);
+  const labels = (group: string) =>
+    [...screen.getByRole("group", { name: group }).querySelectorAll("a, button")].map(
+      (choice) => choice.textContent,
+    );
+  const checklist = (module: string) =>
+    within(screen.getByRole("complementary", { name: `${module} steps` }))
+      .getAllByRole("listitem")
+      .map((item) => [
+        item.textContent,
+        within(item).getByRole("link").getAttribute("href"),
+        item.getAttribute("aria-current"),
+      ]);
+  const saved = () =>
+    callsTo("/api/me/first-day/guide-place").map(([, init]) => JSON.parse(String(init?.body)));
+
+  it("asks an Admin Guard's question first, with tiles and the other ways under them: no module cards, no Link your laptop", async () => {
+    renderMe("admin");
+    await firstDay();
+
+    expect(conversation()).toEqual([
+      [
+        "warden",
+        "Hi, I'm Warden. I'll help you get your Team started, with a few quick questions.",
+      ],
+      ["warden", "Do you build with AI coding agents?"],
+    ]);
+    expect(labels("Your answer")).toEqual(["Yes", "Not now"]);
+    expect(labels("Or")).toEqual([
+      "Go straight to Patch",
+      "Go straight to Vouch",
+      "Just show me around",
+    ]);
+    expect(screen.queryByRole("complementary", { name: /steps$/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Start over" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Link your laptop" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Where to go next" })).not.toBeInTheDocument();
+    expect(screen.getByText("What Warden collects about you")).toBeVisible();
+    expect(saved()).toEqual([]);
+  });
+
+  it("adds a question and its answer to the conversation, moves on, and saves the place", async () => {
+    renderMe("admin");
+    await firstDay();
+
+    await userEvent.click(screen.getByRole("button", { name: "Yes" }));
+
+    expect(conversation().slice(1)).toEqual([
+      ["warden", "Do you build with AI coding agents?"],
+      ["person", "Yes"],
+      [
+        "warden",
+        "Then Guard can secure how you build: it watches your Repos and your coding agents for what they're exposed to.",
+      ],
+      ["warden", "Shall we install it?"],
+      ["warden", "It's 4 short steps, and none waits on another."],
+    ]);
+    expect(labels("Your answer")).toEqual(["Yes, install Guard", "Not now"]);
+    await vi.waitFor(() =>
+      expect(saved()).toEqual([
+        { place: { at: { at: "offer", module: "guard" }, asked: ["guard"], started: [] } },
+      ]),
+    );
+  });
+
+  it("takes the Admin to the first step not done, as a link, beside the module's checklist with Done from the Team's start", async () => {
+    renderMe("admin", {
+      installations: INSTALLED,
+      // Invited, though not yet opened in the Team: Invite your Team is Done.
+      members: () => json(200, { members: [ADMIN], notOpened: [{ userId: "user_2" }] }),
+    });
+    await firstDay();
+    await userEvent.click(screen.getByRole("button", { name: "Yes" }));
+    await screen.findByText("Your Team has done 1 of its 4 steps already.");
+    await userEvent.click(screen.getByRole("button", { name: "Yes, install Guard" }));
+
+    expect(conversation().at(-2)).toEqual(["warden", "Guard, step 2 of 4: Choose Repos"]);
+    expect(screen.getByRole("link", { name: "Take me there" })).toHaveAttribute(
+      "href",
+      "/setup#setup-repos",
+    );
+    expect(checklist("Guard")).toEqual([
+      ["Connect GitHub Done", "/setup#setup-github", null],
+      ["Choose Repos", "/setup#setup-repos", "step"],
+      ["See the first Scan's Findings", "/findings?module=guard", null],
+      ["Turn on the agent hook (optional)", "/setup#setup-hook", null],
+      ["Invite your Team Done", "/people", null],
+    ]);
+  });
+
+  it("carries on from the place saved, and Start over goes back to the first question and saves that", async () => {
+    renderMe("admin", {
+      firstDay: () =>
+        json(200, { dismissed: false, privacyTier: "details", guidePlace: GUARD_STEP }),
+    });
+    await firstDay();
+
+    expect(conversation()).toEqual([
+      ["warden", "Welcome back. Let's carry on where you left off."],
+      ["warden", "Guard, step 2 of 4: Choose Repos"],
+      ["warden", "Pick the Repos Warden should watch. You can change them any time."],
+    ]);
+    await userEvent.click(screen.getByRole("button", { name: "Start over" }));
+
+    expect(conversation()).toEqual([
+      [
+        "warden",
+        "Hi, I'm Warden. I'll help you get your Team started, with a few quick questions.",
+      ],
+      ["warden", "Do you build with AI coding agents?"],
+    ]);
+    expect(screen.queryByRole("button", { name: "Start over" })).not.toBeInTheDocument();
+    await vi.waitFor(() =>
+      expect(saved()).toEqual([
+        { place: { at: { at: "ask", module: "guard" }, asked: [], started: [] } },
+      ]),
+    );
+  });
+
+  it("hides the first day from the guide's end", async () => {
+    renderMe("admin", {
+      firstDay: () =>
+        json(200, {
+          dismissed: false,
+          privacyTier: "details",
+          guidePlace: { at: { at: "end" }, asked: ["guard", "patch", "vouch"], started: ["guard"] },
+        }),
+      setFirstDay: () => json(200, { dismissed: true, privacyTier: "details", guidePlace: null }),
+    });
+    await firstDay();
+
+    await userEvent.click(screen.getByRole("button", { name: "I know my way around: hide this" }));
+
+    expect(await screen.findByRole("button", { name: "Show your first day again" })).toHaveFocus();
+    expect(JSON.parse(String(callsTo("/api/me/first-day").at(-1)?.[1]?.body))).toEqual({
+      dismissed: true,
+    });
+  });
+
+  it("says when a place couldn't be saved, and keeps going", async () => {
+    renderMe("admin", { saveGuidePlace: () => json(500, {}) });
+    await firstDay();
+
+    await userEvent.click(screen.getByRole("button", { name: "Not now" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Warden couldn't save your place, so a reload may start further back.",
+    );
+    expect(
+      screen.getByText(
+        "Do you ship software others use, and want to know when it has a known vulnerability?",
+      ),
+    ).toBeVisible();
+  });
+
+  it("signs out when saving the place answers the session ended", async () => {
+    const props = renderMe("admin", { saveGuidePlace: () => json(401, { error: "signed out" }) });
+    await firstDay();
+
+    await userEvent.click(screen.getByRole("button", { name: "Yes" }));
+
+    await vi.waitFor(() => expect(props.onSessionEnded).toHaveBeenCalled());
+  });
+
+  it("keeps the checklist's Done after Show your first day again, while the Team's start is read again", async () => {
+    const second = deferred<Response>();
+    const installations = [INSTALLED, () => second.promise];
+    renderMe("admin", {
+      firstDay: () =>
+        json(200, { dismissed: false, privacyTier: "details", guidePlace: GUARD_STEP }),
+      installations: () => (installations.shift() ?? INSTALLED)(),
+      setFirstDay: (body) =>
+        json(200, {
+          dismissed: (body as { dismissed: boolean }).dismissed,
+          privacyTier: "details",
+          guidePlace: GUARD_STEP,
+        }),
+    });
+    await screen.findByText("Done");
+    await userEvent.click(screen.getByRole("button", { name: "Hide this" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Show your first day again" }));
+    await firstDay();
+
+    expect(callsTo("/api/github/installations")).toHaveLength(2);
+    expect(checklist("Guard")[0]).toEqual(["Connect GitHub Done", "/setup#setup-github", null]);
+    second.resolve(INSTALLED());
+  });
+
+  it("signs out when a read of the Team's start answers the session ended", async () => {
+    const props = renderMe("admin", { members: () => json(401, { error: "signed out" }) });
+
+    await vi.waitFor(() => expect(props.onSessionEnded).toHaveBeenCalled());
+  });
+
+  it("tells an Admin with no link that no sessions are linked to them, without sending them to link", async () => {
+    renderMe("admin");
+
+    expect(
+      await within(await yourSessions()).findByText("No sessions linked to you yet."),
+    ).toBeVisible();
+    expect(screen.queryByText(/link your laptop/i)).not.toBeInTheDocument();
   });
 });
 
@@ -507,6 +657,7 @@ describe("hiding the first day", () => {
         json(200, {
           dismissed: (body as { dismissed: boolean }).dismissed,
           privacyTier: "details",
+          guidePlace: null,
         }),
     });
     await firstDay();
@@ -536,7 +687,7 @@ describe("hiding the first day", () => {
     "asks /api/me again after a hide as %s, %i times, so the header's pages follow (#945)",
     async (role, asks) => {
       const props = renderMe(role, {
-        setFirstDay: () => json(200, { dismissed: true, privacyTier: "details" }),
+        setFirstDay: () => json(200, { dismissed: true, privacyTier: "details", guidePlace: null }),
       });
       await firstDay();
       await userEvent.click(screen.getByRole("button", { name: "Hide this" }));
@@ -547,7 +698,9 @@ describe("hiding the first day", () => {
   );
 
   it("shows only Show your first day again when the server says it's hidden", async () => {
-    renderMe("member", { firstDay: () => json(200, { dismissed: true, privacyTier: "details" }) });
+    renderMe("member", {
+      firstDay: () => json(200, { dismissed: true, privacyTier: "details", guidePlace: null }),
+    });
 
     expect(
       await screen.findByRole("button", { name: "Show your first day again" }),
@@ -578,7 +731,7 @@ describe("hiding the first day", () => {
 
     expect(hide).toHaveAttribute("aria-busy", "true");
     await userEvent.click(hide);
-    late.resolve(json(200, { dismissed: true, privacyTier: "details" }));
+    late.resolve(json(200, { dismissed: true, privacyTier: "details", guidePlace: null }));
 
     expect(
       await screen.findByRole("button", { name: "Show your first day again" }),
@@ -591,7 +744,7 @@ describe("hiding the first day", () => {
     ["Show your first day again", true],
   ])("on a 403 from %s, asks /api/me again", async (button, dismissed) => {
     const props = renderMe("member", {
-      firstDay: () => json(200, { dismissed, privacyTier: "details" }),
+      firstDay: () => json(200, { dismissed, privacyTier: "details", guidePlace: null }),
       setFirstDay: () => json(403, NO_TEAM),
     });
     await userEvent.click(await screen.findByRole("button", { name: button }));
@@ -607,7 +760,7 @@ describe("hiding the first day", () => {
     let team = "org_a";
     renderMe("member", {
       me: () => meIn(team, "member")(),
-      setFirstDay: () => json(200, { dismissed: true, privacyTier: "details" }),
+      setFirstDay: () => json(200, { dismissed: true, privacyTier: "details", guidePlace: null }),
     });
     await firstDay();
     // Your sessions checks the Team too, once the page's read has answered: let it settle in org_a first, or on a slow
@@ -630,7 +783,7 @@ describe("a Team switch while the page reads", () => {
   it("never shows a first day answered for the Team just left: nothing is read until /api/me names the page's Team", async () => {
     renderMe("member", {
       me: meIn("org_left", "member"),
-      firstDay: () => json(200, { dismissed: false, privacyTier: "content" }),
+      firstDay: () => json(200, { dismissed: false, privacyTier: "content", guidePlace: null }),
     });
 
     expect(await screen.findByRole("alert", {}, { timeout: 3000 })).toHaveTextContent(
@@ -650,7 +803,7 @@ function renderSwitchable(routes: Routes) {
   const at = { team: "org_a" };
   serve({
     me: () => meIn(at.team, "member")(),
-    firstDay: () => json(200, { dismissed: false, privacyTier: "details" }),
+    firstDay: () => json(200, { dismissed: false, privacyTier: "details", guidePlace: null }),
     pseudonymLink: () => json(200, { link: null }),
     mySessions: () => json(200, NOT_LINKED),
     ...routes,
@@ -688,7 +841,7 @@ describe("a Team switch after a hide", () => {
     const late = deferred<Response>();
     const answers = [
       () => late.promise,
-      () => json(200, { dismissed: true, privacyTier: "details" }),
+      () => json(200, { dismissed: true, privacyTier: "details", guidePlace: null }),
     ];
     const switchTo = renderSwitchable({ setFirstDay: () => answers.shift()!() });
     await firstDay();
@@ -902,8 +1055,8 @@ describe("Your sessions", () => {
 
   it("not linked with the first day hidden, points to Show your first day again, until it's shown", async () => {
     renderMe("member", {
-      firstDay: () => json(200, { dismissed: true, privacyTier: "details" }),
-      setFirstDay: () => json(200, { dismissed: false, privacyTier: "details" }),
+      firstDay: () => json(200, { dismissed: true, privacyTier: "details", guidePlace: null }),
+      setFirstDay: () => json(200, { dismissed: false, privacyTier: "details", guidePlace: null }),
     });
     const section = within(await yourSessions());
 
@@ -955,7 +1108,7 @@ describe("Your sessions", () => {
 
   it("is shown with the first day hidden, under Show your first day again", async () => {
     renderMe("member", {
-      firstDay: () => json(200, { dismissed: true, privacyTier: "details" }),
+      firstDay: () => json(200, { dismissed: true, privacyTier: "details", guidePlace: null }),
       mySessions: () => json(200, linkedWith([mySession(SESSION)])),
     });
     const section = await yourSessions();

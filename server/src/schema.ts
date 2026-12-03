@@ -117,6 +117,11 @@ export interface Database {
     user_id: string;
     lands_on_me: boolean;
     dismissed_at: Date | null;
+    /**
+     * An Admin's place in their first day's guide (0027_first_day_guide_place), or null with none. Read as `unknown`:
+     * the members module parses it as a `GuidePlace`, and one the guide's script no longer has reads as none.
+     */
+    guide_place: ColumnType<unknown, string | null | undefined, string | null>;
   };
 
   /** One row per Finding, every Finding v1 field (0003_findings). Written only by the Findings module. */

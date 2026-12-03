@@ -450,7 +450,8 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
           )}
         </main>
       </div>
-      {showsPage && (
+      {/* On Me, an Admin's first day is Warden's guide, a chat of its own: the Ask Warden panel waits until it's hidden. */}
+      {showsPage && !(adminFirstDay && page.path === "/me") && (
         <AskWardenPanel
           panel={panelState}
           context={panelContext}

@@ -1,11 +1,13 @@
 // `fetchMe` reads /api/me's answers into what the shell shows; the first-day and pseudonym calls read the Me page's
 // (People spec #561, stories 5 to 7). What the shell and Me show for each is AppShell.test.tsx's and Me.test.tsx's.
+import type { GuidePlace } from "@warden/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   claimPseudonym,
   fetchFirstDay,
   fetchMe,
   fetchPseudonymLink,
+  saveGuidePlace,
   setFirstDayDismissed,
 } from "../src/me.ts";
 import { callsTo, fetchMock, json, serve } from "./fake-api.ts";
@@ -36,14 +38,22 @@ const NOT_OPENED = {
   code: "team_not_opened",
 };
 const LINK = { pseudonym: "ab12cd34".repeat(8), linkedAt: "2026-11-30T09:00:00.000Z" };
+const INVITE: GuidePlace = {
+  at: { at: "invite" },
+  asked: ["guard", "patch", "vouch"],
+  started: [],
+};
 
 describe("fetchFirstDay", () => {
   it("reads a 200 as the first day: hidden or not, and the Team's Privacy tier", async () => {
-    serve({ firstDay: () => json(200, { dismissed: false, privacyTier: "details" }) });
+    serve({
+      firstDay: () => json(200, { dismissed: false, privacyTier: "details", guidePlace: INVITE }),
+    });
     expect(await fetchFirstDay(getToken)).toEqual({
       kind: "first-day",
       dismissed: false,
       privacyTier: "details",
+      guidePlace: INVITE,
     });
   });
 
@@ -60,12 +70,15 @@ describe("fetchFirstDay", () => {
 
 describe("setFirstDayDismissed", () => {
   it("puts { dismissed } with the session token, and reads the answer as saved", async () => {
-    serve({ setFirstDay: () => json(200, { dismissed: true, privacyTier: "metadata" }) });
+    serve({
+      setFirstDay: () => json(200, { dismissed: true, privacyTier: "metadata", guidePlace: null }),
+    });
 
     expect(await setFirstDayDismissed(getToken, true)).toEqual({
       kind: "saved",
       dismissed: true,
       privacyTier: "metadata",
+      guidePlace: null,
     });
     const [init] = callsTo("/api/me/first-day").map(([, i]) => i);
     expect(init).toMatchObject({
@@ -82,6 +95,29 @@ describe("setFirstDayDismissed", () => {
   ])("reads %s", async (_, status, body, kind) => {
     serve({ setFirstDay: () => json(status, body) });
     expect(await setFirstDayDismissed(getToken, false)).toEqual({ kind });
+  });
+});
+
+describe("saveGuidePlace (#945)", () => {
+  it("puts { place } with the session token, and reads the answer as saved", async () => {
+    serve({ saveGuidePlace: (body) => json(200, body) });
+
+    expect(await saveGuidePlace(getToken, INVITE)).toEqual({ kind: "saved", place: INVITE });
+    const [init] = callsTo("/api/me/first-day/guide-place").map(([, i]) => i);
+    expect(init).toMatchObject({
+      method: "PUT",
+      headers: { Authorization: "Bearer session-token", "Content-Type": "application/json" },
+    });
+    expect(JSON.parse(String(init?.body))).toEqual({ place: INVITE });
+  });
+
+  it.each<[string, number, object, string]>([
+    ["a 403 as no Team", 403, NO_TEAM, "no-team"],
+    ["a 409 as the Team not opened", 409, NOT_OPENED, "team-not-opened"],
+    ["a 500 as not answering", 500, { error: "boom" }, "not-answering"],
+  ])("reads %s", async (_, status, body, kind) => {
+    serve({ saveGuidePlace: () => json(status, body) });
+    expect(await saveGuidePlace(getToken, INVITE)).toEqual({ kind });
   });
 });
 

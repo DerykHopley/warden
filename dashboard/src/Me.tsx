@@ -1,12 +1,14 @@
 // The Me page (People spec #561, stories 5 to 8): the person's own first day in their Team. What Warden collects about
 // them, at the Team's Privacy tier; the link step, which ties their laptop user name to their pseudonym; and where to go
-// next. They hide the section, and bring it back. Under it, Your sessions: their own Agent sessions, each Finding on
-// them opening the detail card. It never names another person. Each read and write is sent only once /api/me confirms
-// the Team the page was opened in, with the token that answer was asked with (#603).
+// next. An Admin's first day is Warden's guide instead (#945), which asks what they want to do and walks them through
+// that module's steps. They hide the section, and bring it back. Under it, Your sessions: their own Agent sessions,
+// each Finding on them opening the detail card. It never names another person. Each read and write is sent only once
+// /api/me confirms the Team the page was opened in, with the token that answer was asked with (#603).
 import {
   MY_SESSIONS_LIMIT,
   type Finding,
   type FirstDayBody,
+  type GuidePlace,
   type MeSession,
   type PseudonymLinkBody,
   type SessionOutcome,
@@ -36,13 +38,8 @@ import type { PageProps } from "./App.tsx";
 import { dayAndTimeWords, dayWords } from "./date-words.ts";
 import { FINDING_GONE } from "./decisions.ts";
 import { usePanelFindingFocus } from "./finding-focus.ts";
-import {
-  firstDaySteps,
-  NOTHING_STARTED,
-  readTeamStart,
-  type Step,
-  type TeamStart,
-} from "./first-day.ts";
+import { NOTHING_STARTED, readTeamStart, type TeamStart } from "./first-day.ts";
+import { FirstDayGuide } from "./FirstDayGuide.tsx";
 import { shortId } from "./findings.ts";
 import { HowToDisclosure } from "./HowToDisclosure.tsx";
 import {
@@ -50,6 +47,7 @@ import {
   fetchFirstDay,
   fetchMySessions,
   fetchPseudonymLink,
+  saveGuidePlace,
   setFirstDayDismissed,
   type MySessionsResult,
 } from "./me.ts";
@@ -84,6 +82,9 @@ const SHELL_PRINTS = (
 
 const NOT_SET_UP = "Linking isn't set up here.";
 
+/** A guide place the server didn't take: the guide goes on, but a reload starts from the last place it took. */
+const PLACE_NOT_SAVED = "Warden couldn't save your place, so a reload may start further back.";
+
 /** The page's one read: the first day and the person's link, or why they couldn't be read. */
 type MeRead =
   { kind: "page"; firstDay: FirstDayBody; link: PseudonymLinkBody | null } | TeamRefusal | Refused;
@@ -93,8 +94,8 @@ async function readPage(getToken: GetToken): Promise<MeRead> {
   const [day, link] = await Promise.all([fetchFirstDay(getToken), fetchPseudonymLink(getToken)]);
   if (day.kind !== "first-day") return day;
   if (link.kind !== "link") return link;
-  const { dismissed, privacyTier } = day;
-  return { kind: "page", firstDay: { dismissed, privacyTier }, link: link.link };
+  const { dismissed, privacyTier, guidePlace } = day;
+  return { kind: "page", firstDay: { dismissed, privacyTier, guidePlace }, link: link.link };
 }
 
 /** The answers every Me write can get, which each acts on alike (`sayRefused`). */
@@ -129,12 +130,12 @@ function sayRefused(
 /** What takes focus once the next render lands: Show your first day again, or the section's heading. */
 type FocusTarget = "show" | "heading";
 
-/** The read of the Team's start for the module cards, or `off` while no first day shows. */
+/** The read of the Team's start for the guide's checklist, or `off` while no first day shows. */
 type StartRead = { kind: "start"; start: TeamStart } | { kind: "off" } | Refused;
 
 /**
- * What an Admin's Team has started, for the module cards (#945), read only while `reading`. While a new read is under
- * way (Show your first day again), the last start read for the same Team stays, so the cards don't drop their Done.
+ * What an Admin's Team has started, for the guide (#945), read only while `reading`. While a new read is under way
+ * (Show your first day again), the last start read for the same Team stays, so the checklist doesn't drop its Done.
  */
 function useTeamStart(
   getToken: GetToken,
@@ -179,12 +180,17 @@ export function MePage({ getToken, me, onSessionEnded, refreshMe, panel }: PageP
   // State lags a render behind a quick second press; the ref doesn't, so that press sends nothing.
   const saving = useRef(new Set<string | null>());
   const [line, setLine] = useState<string | null>(null);
-  // A new Team drops the line at once: one Team's refusal never shows under another's Hide this.
+  // A guide place the server didn't take, said under the guide's answers.
+  const [placeLine, setPlaceLine] = useState<string | null>(null);
+  // A new Team drops the lines at once: one Team's refusal never shows under another's Hide this.
   const [lineTeam, setLineTeam] = useState(me.team);
   if (lineTeam !== me.team) {
     setLineTeam(me.team);
     setLine(null);
+    setPlaceLine(null);
   }
+  // The guide's places are sent one after another, so the last one sent is the one the server keeps.
+  const placeSaves = useRef<Promise<void>>(Promise.resolve());
   const focusNext = useRef<FocusTarget | null>(null);
   const showRef = useRef<HTMLButtonElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -212,14 +218,37 @@ export function MePage({ getToken, me, onSessionEnded, refreshMe, panel }: PageP
       return;
     }
     const { privacyTier } = result;
+    // The guide's place is kept from the page, not the answer: a newer place may still be sending.
     setResult((old) =>
       old !== "loading" && old.kind === "page"
-        ? { ...old, firstDay: { dismissed: result.dismissed, privacyTier } }
+        ? { ...old, firstDay: { ...old.firstDay, dismissed: result.dismissed, privacyTier } }
         : old,
     );
     focusNext.current = result.dismissed ? "show" : "heading";
     // An Admin's header shows fewer pages while their first day shows (#945).
     if (me.role === "admin") refreshMe();
+  }
+
+  // Each new place in the guide: kept on the page at once, so Show your first day again opens the guide where it was,
+  // and saved, so a reload or Take me there comes back to it (#945).
+  function savePlace(place: GuidePlace) {
+    const team = me.team;
+    setResult((old) =>
+      old !== "loading" && old.kind === "page"
+        ? { ...old, firstDay: { ...old.firstDay, guidePlace: place } }
+        : old,
+    );
+    placeSaves.current = placeSaves.current.then(async () => {
+      const result = await writeInTeam(getToken, team, (confirmed) =>
+        saveGuidePlace(confirmed, place),
+      );
+      if (!stillIn(team)) return;
+      setPlaceLine(
+        result.kind === "saved"
+          ? null
+          : sayRefused(result, { onSessionEnded, refreshMe }, PLACE_NOT_SAVED),
+      );
+    });
   }
 
   const onLinked = useCallback(
@@ -242,12 +271,24 @@ export function MePage({ getToken, me, onSessionEnded, refreshMe, panel }: PageP
       {page.result === "loading" && <p className="muted">Loading your page…</p>}
       {page.result !== "loading" && <CallRefused result={page.result} onRetry={page.retry} />}
       {page.result !== "loading" && <TeamRefused result={page.result} />}
-      {shown !== null && !shown.firstDay.dismissed && (
+      {shown !== null && !shown.firstDay.dismissed && me.role === "admin" && (
+        // A Team of its own: the guide opens at that Team's saved place.
+        <FirstDayGuide
+          key={me.team ?? ""}
+          firstDay={shown.firstDay}
+          start={start}
+          headingRef={headingRef}
+          busy={busy}
+          line={line}
+          placeLine={placeLine}
+          onHide={() => void save(true)}
+          onPlace={savePlace}
+        />
+      )}
+      {shown !== null && !shown.firstDay.dismissed && me.role !== "admin" && (
         <FirstDay
           firstDay={shown.firstDay}
           link={shown.link}
-          role={me.role}
-          start={start}
           headingRef={headingRef}
           busy={busy}
           line={line}
@@ -284,6 +325,7 @@ export function MePage({ getToken, me, onSessionEnded, refreshMe, panel }: PageP
           onSessionEnded={onSessionEnded}
           panel={panel}
           firstDayShown={!shown.firstDay.dismissed}
+          admin={me.role === "admin"}
         />
       )}
     </>
@@ -298,14 +340,13 @@ type LinkStepProps = Pick<PageProps, "getToken" | "onSessionEnded" | "refreshMe"
   onLinked: (link: PseudonymLinkBody) => void;
 };
 
+/** A Lead's or a Member's first day: what Warden collects, the link step and where to go next. */
 function FirstDay({
   headingRef,
   ...props
 }: {
   firstDay: FirstDayBody;
   link: PseudonymLinkBody | null;
-  role: PageProps["me"]["role"];
-  start: TeamStart;
   headingRef: RefObject<HTMLHeadingElement | null>;
   busy: boolean;
   line: string | null;
@@ -337,18 +378,14 @@ function FirstDay({
       </ul>
       <LinkStep {...props.linkStep} link={props.link} />
       <h3 id={`${id}-next`}>Where to go next</h3>
-      {props.role === "admin" ? (
-        <ModuleCards start={props.start} />
-      ) : (
-        <ul className="next-steps" aria-labelledby={`${id}-next`}>
-          <li>
-            <a href="/findings">Findings: what's open in your Team's code</a>
-          </li>
-          <li>
-            <a href="/overview">Overview: where your Team is on the journey</a>
-          </li>
-        </ul>
-      )}
+      <ul className="next-steps" aria-labelledby={`${id}-next`}>
+        <li>
+          <a href="/findings">Findings: what's open in your Team's code</a>
+        </li>
+        <li>
+          <a href="/overview">Overview: where your Team is on the journey</a>
+        </li>
+      </ul>
       <div className="first-day-end">
         {/* Busy, not disabled: a disabled button drops focus, and a screen reader loses its place. */}
         <button
@@ -367,54 +404,6 @@ function FirstDay({
         )}
       </div>
     </section>
-  );
-}
-
-/** An Admin's "Where to go next" (#945): a card per module, each step a link in any order, then the invite step. */
-function ModuleCards({ start }: { start: TeamStart }) {
-  const id = useId();
-  const { cards, invite } = firstDaySteps(start);
-  return (
-    <>
-      <p className="muted">
-        Start with any module, in any order. The header shows more pages as you start them, and all
-        of them once you hide this.
-      </p>
-      <div className="module-cards">
-        {cards.map((card) => (
-          <section key={card.name} className="module-card" aria-labelledby={`${id}-${card.name}`}>
-            <h4 id={`${id}-${card.name}`}>{card.name}</h4>
-            <p>{card.gives}</p>
-            <ol className="module-steps">
-              {card.steps.map((step) => (
-                <li key={step.words}>
-                  <StepLink step={step} />
-                </li>
-              ))}
-            </ol>
-          </section>
-        ))}
-      </div>
-      <p className="module-invite">
-        For any module: <StepLink step={invite} />
-      </p>
-    </>
-  );
-}
-
-/** A first-day step: its link, "(optional)" when it is, and Done once the Team's data says so. */
-function StepLink({ step }: { step: Step }) {
-  return (
-    <>
-      <a href={step.href}>{step.words}</a>
-      {step.optional && " (optional)"}
-      {step.done && (
-        <>
-          {" "}
-          <span className="step-done">Done</span>
-        </>
-      )}
-    </>
   );
 }
 
@@ -601,10 +590,13 @@ function YourSessions({
   onSessionEnded,
   panel,
   firstDayShown,
+  admin,
 }: Pick<PageProps, "getToken" | "onSessionEnded" | "panel"> & {
   team: string | null;
   /** Whether Your first day, with its link step, shows above: hidden, the way to link starts at Show it again. */
   firstDayShown: boolean;
+  /** An Admin's first day is the guide, which has no link step (#945), so nothing points them to one. */
+  admin: boolean;
 }) {
   const id = useId();
   const read = useCallback(() => askInTeam(getToken, team, fetchMySessions), [getToken, team]);
@@ -645,9 +637,11 @@ function YourSessions({
       {call.result !== "loading" && <TeamRefused result={call.result} />}
       {answer !== null && !answer.linked && (
         <p>
-          {firstDayShown
-            ? "Link your laptop in Your first day to see your sessions here."
-            : "Show your first day again, then link your laptop there to see your sessions here."}
+          {admin
+            ? "No sessions linked to you yet."
+            : firstDayShown
+              ? "Link your laptop in Your first day to see your sessions here."
+              : "Show your first day again, then link your laptop there to see your sessions here."}
         </p>
       )}
       {answer?.linked && answer.sessions.length === 0 && (

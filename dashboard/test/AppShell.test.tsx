@@ -49,7 +49,7 @@ const startReads = {
 
 /** The Me page's reads (People spec #561): the first day, not hidden, and no link yet. */
 const meReads = {
-  firstDay: () => json(200, { dismissed: false, privacyTier: "details" }),
+  firstDay: () => json(200, { dismissed: false, privacyTier: "details", guidePlace: null }),
   pseudonymLink: () => json(200, { link: null }),
 };
 
@@ -461,7 +461,7 @@ describe("the header while an Admin's first day shows (#945)", () => {
     serve({
       me: () => me("org_a", role, false, shown),
       ...meReads,
-      firstDay: () => json(200, { dismissed: !shown, privacyTier: "details" }),
+      firstDay: () => json(200, { dismissed: !shown, privacyTier: "details", guidePlace: null }),
       installations: () => json(200, { installations: [] }),
       repos: () => json(200, { repos: [] }),
       overview: () => overview(),
@@ -477,13 +477,48 @@ describe("the header while an Admin's first day shows (#945)", () => {
         ? screen.findByRole("heading", { level: 2, name: "Your first day" })
         : screen.findByRole("button", { name: "Show your first day again" })),
     ).toBeVisible();
-    // The invite step shows Done once the Team's start is read: two members.
+    // An Admin's first day is the guide, which reads the Team's start as the header does: the header settles on it.
     if (role === "admin" && shown) {
-      expect(await screen.findAllByText("Done")).not.toHaveLength(0);
+      expect(await screen.findByText("Do you build with AI coding agents?")).toBeVisible();
+      await vi.waitFor(() => expect(callsTo("/api/overview").length).toBeGreaterThan(0));
     }
-    expect(headerLinks().map(([label]) => label)).toEqual(pages);
+    await vi.waitFor(() => expect(headerLinks().map(([label]) => label)).toEqual(pages));
     if (role !== "admin" || !shown) expect(callsTo("/api/repos")).toHaveLength(0);
   });
+
+  it.each([
+    ["an Admin on Me", "admin", "/me", false],
+    ["an Admin off Me", "admin", "/people", true],
+    ["a Lead on Me", "lead", "/me", true],
+  ] as const)(
+    "while the first day shows, offers %s the Ask Warden panel only away from the guide",
+    async (_, role, path, offered) => {
+      window.history.replaceState(null, "", path);
+      clerk.auth.orgId = "org_a";
+      serve({
+        me: () => me("org_a", role, false, true),
+        ...meReads,
+        firstDay: () => json(200, { dismissed: false, privacyTier: "details", guidePlace: null }),
+        installations: () => json(200, { installations: [] }),
+        repos: () => json(200, { repos: [] }),
+        overview: () => overview(),
+        products: () => json(200, { team: "org_a", products: [] }),
+        members: twoMembers,
+        invitations: () => json(200, { invitations: [] }),
+      });
+      render(<App />);
+
+      expect(await header().findByText(role === "admin" ? "Admin" : "Lead")).toBeVisible();
+      expect(await screen.findByRole("heading", { level: 1 })).toBeVisible();
+      if (offered) {
+        expect(await screen.findByRole("button", { name: "Ask Warden" })).toBeVisible();
+      } else {
+        expect(await screen.findByText("Do you build with AI coding agents?")).toBeVisible();
+        expect(screen.queryByRole("button", { name: "Ask Warden" })).toBeNull();
+        expect(screen.queryByRole("complementary", { name: "Ask Warden" })).toBeNull();
+      }
+    },
+  );
 
   it("shows only the pages that always show while /api/me first answers, then adds the rest", async () => {
     window.history.replaceState(null, "", "/people");

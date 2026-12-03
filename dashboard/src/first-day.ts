@@ -1,6 +1,7 @@
-// An Admin's first day on Me, by module (#945): what each of Guard, Patch and Vouch gives, its steps, and which are
-// done, read from the Team's data the way a Level is. Every step is a link; none is required or waits on another.
-// While it shows, the header adds Products and Findings as the Admin starts them.
+// An Admin's first day on Me, by module (#945): each of Guard, Patch and Vouch's steps, and which are done, read from
+// the Team's data the way a Level is. Every step is a link; none is required or waits on another. Me's guide walks
+// them (first-day-guide.ts). While it shows, the header adds Products and Findings as the Admin starts them.
+import type { GuideModule } from "@warden/contracts";
 import type { GetToken } from "./api.ts";
 import { fetchInstallations, fetchRepos, REPOS_ANCHOR } from "./github-setup.ts";
 import { fetchInvitations, fetchMembers } from "./members.ts";
@@ -44,39 +45,58 @@ export const NOTHING_STARTED: TeamStart = {
   invited: false,
 };
 
-export type Step = { words: string; href: string; done: boolean; optional: boolean };
-export type ModuleCard = { name: "Guard" | "Patch" | "Vouch"; gives: string; steps: Step[] };
+/** A module's step, or the invite: its id in the guide's script, its words and link, and whether the Team has done it. */
+export type Step = { id: string; words: string; href: string; done: boolean; optional: boolean };
+export type ModuleSteps = { module: GuideModule; name: string; steps: Step[] };
 
-const step = (words: string, href: string, done: boolean, optional = false): Step => ({
+const step = (id: string, words: string, href: string, done: boolean, optional = false): Step => ({
+  id,
   words,
   href,
   done,
   optional,
 });
 
-/** The module cards, in order, and the step for any module, last: inviting the Team. */
-export function firstDaySteps(start: TeamStart): { cards: ModuleCard[]; invite: Step } {
-  const connect = step("Connect GitHub", "/setup#setup-github", start.githubConnected);
+/** Each module's steps, in order, and the step for any module, last: inviting the Team. */
+export function firstDaySteps(start: TeamStart): { cards: ModuleSteps[]; invite: Step } {
+  const connect = step(
+    "connect-github",
+    "Connect GitHub",
+    "/setup#setup-github",
+    start.githubConnected,
+  );
   return {
     cards: [
       {
+        module: "guard",
         name: "Guard",
-        gives: "See what your AI coding agents and repos are exposed to.",
         steps: [
           connect,
-          step("Choose Repos", `/setup#${REPOS_ANCHOR}`, start.reposChosen),
-          step("See the first Scan's Findings", "/findings?module=guard", start.guardScanRun),
-          step("Turn on the agent hook", "/setup#setup-hook", start.hookSending, true),
+          step("choose-repos", "Choose Repos", `/setup#${REPOS_ANCHOR}`, start.reposChosen),
+          step(
+            "first-scan",
+            "See the first Scan's Findings",
+            "/findings?module=guard",
+            start.guardScanRun,
+          ),
+          step(
+            "agent-hook",
+            "Turn on the agent hook",
+            "/setup#setup-hook",
+            start.hookSending,
+            true,
+          ),
         ],
       },
       {
+        module: "patch",
         name: "Patch",
-        gives: "Know which shipped software has known vulnerabilities.",
         steps: [
           // A Product is linked to its Repos: with none yet, GitHub comes first.
           ...(start.reposChosen ? [] : [connect]),
-          step("Add a Product", "/products", start.productAdded),
+          step("add-product", "Add a Product", "/products", start.productAdded),
           step(
+            "product-findings",
             "See its vulnerability Findings",
             "/findings?module=patch",
             start.productAdded && start.patchScanRun,
@@ -84,11 +104,17 @@ export function firstDaySteps(start: TeamStart): { cards: ModuleCard[]; invite: 
         ],
       },
       {
+        module: "vouch",
         name: "Vouch",
-        gives: "See how ready you are for an audit.",
         steps: [
-          step("Turn on a Catalogue", `/setup#${CATALOGUES_ANCHOR}`, start.catalogueOn),
           step(
+            "catalogue",
+            "Turn on a Catalogue",
+            `/setup#${CATALOGUES_ANCHOR}`,
+            start.catalogueOn,
+          ),
+          step(
+            "audit-ready",
             'See "Are we ready for the audit?" and its Gaps',
             `/overview#${AUDIT_ANCHOR}`,
             start.catalogueOn,
@@ -96,12 +122,12 @@ export function firstDaySteps(start: TeamStart): { cards: ModuleCard[]; invite: 
         ],
       },
     ],
-    invite: step("Invite your Team", "/people", start.invited),
+    invite: step("invite", "Invite your Team", "/people", start.invited),
   };
 }
 
 /**
- * The Team's start, for Me's module cards, from the pages' own reads, all at once. A fact that couldn't be read counts
+ * The Team's start, for Me's guide, from the pages' own reads, all at once. A fact that couldn't be read counts
  * as not done: the step still shows, as a link. Any read that answers the session ended answers that.
  */
 export async function readTeamStart(getToken: GetToken): Promise<TeamStart | SessionEnded> {

@@ -5,7 +5,9 @@
 import {
   ConflictBody,
   FirstDayBody,
+  GuidePlaceChangeBody,
   MeBody,
+  type GuidePlace,
   MeSessionsBody,
   PseudonymLinkBody,
   PseudonymLinkStatusBody,
@@ -76,6 +78,24 @@ export async function setFirstDayDismissed(
   if (refused !== undefined) return refused;
   const body = await parsed(res, FirstDayBody);
   return body === undefined ? { kind: "not-answering" } : { kind: "saved", ...body };
+}
+
+export type GuidePlaceSaveResult = { kind: "saved"; place: GuidePlace } | TeamRefusal | Refused;
+
+/** `PUT /api/me/first-day/guide-place`: saves an Admin's place in their first day's guide (#945). */
+export async function saveGuidePlace(
+  getToken: GetToken,
+  place: GuidePlace,
+): Promise<GuidePlaceSaveResult> {
+  const res = await callWarden(getToken, "/api/me/first-day/guide-place", {
+    method: "PUT",
+    body: { place } satisfies GuidePlaceChangeBody,
+  });
+  if (!(res instanceof Response)) return res;
+  const refused = teamRefusal(res);
+  if (refused !== undefined) return refused;
+  const body = await parsed(res, GuidePlaceChangeBody);
+  return body === undefined ? { kind: "not-answering" } : { kind: "saved", place: body.place };
 }
 
 export type PseudonymLinkResult =

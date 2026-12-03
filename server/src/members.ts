@@ -6,7 +6,7 @@
 // gives Roles; a Warden Admin is Clerk's org:admin and nobody else is, kept in step through the Clerk seam, and a Team
 // always keeps one Admin (threat A8).
 import { sql, type Transaction } from "kysely";
-import { Role, type InvitationBody } from "@warden/contracts";
+import { GuidePlace, Role, type InvitationBody } from "@warden/contracts";
 import { isPgError } from "./database.ts";
 import type { Logger } from "./log.ts";
 import type { Database, RoleChange } from "./schema.ts";
@@ -333,11 +333,20 @@ export type Members = {
    * day is deleted with the person's `team_members` row, so after the leave step this writes nothing (`not_in_team`).
    */
   setFirstDayDismissed(change: FirstDayChange): Promise<FirstDayChanged>;
+  /**
+   * Saves an Admin's place in their first day's guide (#945), the latest replacing the one before, leaving the rest of
+   * their first day as it was. Someone with no first-day row gets one, on no first visit. After the leave step this
+   * writes nothing (`not_in_team`). The caller checks the place is one the guide's script has (`GuidePlace`).
+   */
+  setGuidePlace(change: GuidePlaceChange): Promise<GuidePlaceChanged>;
 };
 
 export type FirstDay =
-  /** Whether they've hidden their first-day section. */
-  | { kind: "in_team"; dismissed: boolean }
+  /**
+   * Whether they've hidden their first-day section, and their place in the guide: null with none, or one the guide's
+   * script no longer has.
+   */
+  | { kind: "in_team"; dismissed: boolean; guidePlace: GuidePlace | null }
   /** The person has no `team_members` row (the leave step dropped them); nothing read or written. */
   | { kind: "not_in_team" };
 
@@ -345,10 +354,24 @@ export type FirstDay =
 export type FirstDayChange = { team: string; userId: string; dismissed: boolean };
 
 export type FirstDayChanged =
-  /** Written. */
-  | { kind: "set"; dismissed: boolean }
+  /** Written; the person's place in the guide as stored. */
+  | { kind: "set"; dismissed: boolean; guidePlace: GuidePlace | null }
   /** The person has no `team_members` row (the leave step dropped them); nothing written. */
   | { kind: "not_in_team" };
+
+/** A person (`userId`) saving their place in their first day's guide in `team`. */
+export type GuidePlaceChange = { team: string; userId: string; place: GuidePlace };
+
+export type GuidePlaceChanged =
+  | { kind: "set"; place: GuidePlace }
+  /** The person has no `team_members` row (the leave step dropped them); nothing written. */
+  | { kind: "not_in_team" };
+
+/** A stored guide place, or null when there's none or the guide's script no longer has it. */
+const guidePlaceOf = (stored: unknown): GuidePlace | null => {
+  const parsed = GuidePlace.safeParse(stored);
+  return parsed.success ? parsed.data : null;
+};
 
 /** Clerk makes whoever creates an Organization its `org:admin`. */
 const CLERK_ADMIN = "org:admin";
@@ -964,7 +987,7 @@ export function createMembers({
               .onRef("first_days.team_id", "=", "team_members.team_id")
               .onRef("first_days.user_id", "=", "team_members.user_id"),
           )
-          .select(["first_days.lands_on_me", "first_days.dismissed_at"])
+          .select(["first_days.lands_on_me", "first_days.dismissed_at", "first_days.guide_place"])
           .where("team_members.user_id", "=", userId)
           .executeTakeFirst();
         if (row === undefined) return { kind: "not_in_team" };
@@ -976,7 +999,11 @@ export function createMembers({
             .where("user_id", "=", userId)
             .execute();
         }
-        return { kind: "in_team", dismissed: row.dismissed_at != null };
+        return {
+          kind: "in_team",
+          dismissed: row.dismissed_at != null,
+          guidePlace: guidePlaceOf(row.guide_place),
+        };
       }),
 
     setFirstDayDismissed: async ({ team, userId, dismissed }) => {
@@ -984,7 +1011,7 @@ export function createMembers({
       const dismissedAt = dismissed ? sql<Date>`now()` : null;
       const keptOrNow = dismissed ? sql<Date>`coalesce(first_days.dismissed_at, now())` : null;
       try {
-        await withTeam(team, (tx) =>
+        const row = await withTeam(team, (tx) =>
           tx
             .insertInto("first_days")
             .values({
@@ -996,6 +1023,28 @@ export function createMembers({
             .onConflict((conflict) =>
               conflict.columns(["team_id", "user_id"]).doUpdateSet({ dismissed_at: keptOrNow }),
             )
+            .returning("guide_place")
+            .executeTakeFirstOrThrow(),
+        );
+        return { kind: "set", dismissed, guidePlace: guidePlaceOf(row.guide_place) };
+      } catch (error) {
+        if (isPgError(error, "23503") && error.constraint === FIRST_DAY_MEMBER_KEY) {
+          return { kind: "not_in_team" };
+        }
+        throw error;
+      }
+    },
+
+    setGuidePlace: async ({ team, userId, place }) => {
+      const stored = JSON.stringify(place);
+      try {
+        await withTeam(team, (tx) =>
+          tx
+            .insertInto("first_days")
+            .values({ team_id: team, user_id: userId, lands_on_me: false, guide_place: stored })
+            .onConflict((conflict) =>
+              conflict.columns(["team_id", "user_id"]).doUpdateSet({ guide_place: stored }),
+            )
             .execute(),
         );
       } catch (error) {
@@ -1004,7 +1053,7 @@ export function createMembers({
         }
         throw error;
       }
-      return { kind: "set", dismissed };
+      return { kind: "set", place };
     },
   };
 

@@ -176,14 +176,22 @@ describe("GET /api/me/first-day: the Team's Privacy tier, for every Role", () =>
       await hookSettings.issueToken(team, { issuedBy: ADMIN });
 
       const before = await read("user_person", team);
-      expect(before.body).toEqual({ dismissed: false, privacyTier: "details" });
+      expect(before.body).toEqual({ dismissed: false, privacyTier: "details", guidePlace: null });
 
       await hookSettings.setPrivacyTier(team, { tier: "content", setBy: ADMIN });
 
       const after = await read("user_person", team);
-      expect(firstDay(after)).toEqual({ dismissed: false, privacyTier: "content" });
-      // Exactly the two fields: nothing of the hook token (its time, when the one before stops working).
-      expect(Object.keys(after.body as object).sort()).toEqual(["dismissed", "privacyTier"]);
+      expect(firstDay(after)).toEqual({
+        dismissed: false,
+        privacyTier: "content",
+        guidePlace: null,
+      });
+      // Exactly these fields: nothing of the hook token (its time, when the one before stops working).
+      expect(Object.keys(after.body as object).sort()).toEqual([
+        "dismissed",
+        "guidePlace",
+        "privacyTier",
+      ]);
     },
   );
 
@@ -194,6 +202,7 @@ describe("GET /api/me/first-day: the Team's Privacy tier, for every Role", () =>
     expect(firstDay(await change("user_person", team, { dismissed: true }))).toEqual({
       dismissed: true,
       privacyTier: "metadata",
+      guidePlace: null,
     });
   });
 });

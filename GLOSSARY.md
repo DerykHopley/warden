@@ -54,7 +54,8 @@ _Avoid_: invite (as a noun)
 
 **First day**:
 A person's welcome on Me when they join a Team: what Warden collects about them, and where to go next. An Admin's
-first day shows the modules to start with and their steps. It stays until they hide it.
+first day asks what they want to do, in plain words, and walks them through the matching module's steps, one at a
+time, carrying on where they left off. It stays until they hide it.
 _Avoid_: onboarding, tour, guide
 
 **Team creation limit**:

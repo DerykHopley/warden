@@ -1,6 +1,6 @@
 // An Admin's first day by module (#945): each step's link, and whether it's done, read from the Team's data the way a
 // Level is. No step waits on another. How Me shows them is Me.test.tsx's; the header's pages, AppShell.test.tsx's.
-import type { OverviewBody } from "@warden/contracts";
+import { GUIDE_STEPS, type OverviewBody } from "@warden/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   firstDaySteps,
@@ -30,14 +30,13 @@ const steps = (start: TeamStart) => {
 };
 
 describe("firstDaySteps", () => {
-  it("gives a new Team each module's line and steps, every step a link and none done", () => {
+  it("gives a new Team each module's steps, by the guide's step ids, every step a link and none done", () => {
     const { cards, invite } = firstDaySteps(NOTHING);
 
-    expect(cards.map(({ name, gives }) => [name, gives])).toEqual([
-      ["Guard", "See what your AI coding agents and repos are exposed to."],
-      ["Patch", "Know which shipped software has known vulnerabilities."],
-      ["Vouch", "See how ready you are for an audit."],
-    ]);
+    // The guide's script names each step by these ids (GUIDE_STEPS); a step missing here isn't one it can reach.
+    expect(
+      Object.fromEntries(cards.map(({ module, steps }) => [module, steps.map(({ id }) => id)])),
+    ).toEqual(GUIDE_STEPS);
     expect(
       cards.map((card) => card.steps.map(({ words, href, optional }) => [words, href, optional])),
     ).toEqual([
@@ -58,6 +57,7 @@ describe("firstDaySteps", () => {
       ],
     ]);
     expect(invite).toEqual({
+      id: "invite",
       words: "Invite your Team",
       href: "/people",
       done: false,

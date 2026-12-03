@@ -82,20 +82,41 @@ async function create(page: Page, name: string) {
   await button.click();
 }
 
-/** Lands on Me (#945), with `teamName` and "Admin" in the header and the first day's module cards. */
+/** Lands on Me (#945), with `teamName` and "Admin" in the header and the first day's guide at its first question. */
 async function expectMeOf(page: Page, baseURL: string, teamName: string) {
   await expect(page).toHaveURL(new URL("/me", baseURL).href);
   const banner = page.getByRole("banner");
   await expect(banner).toContainText(teamName);
   await expect(banner).toContainText("Admin");
-  for (const module of ["Guard", "Patch", "Vouch"]) {
-    await expect(page.getByRole("region", { name: module })).toBeVisible();
-  }
+  await expectGuideStart(page);
 }
+
+/** Warden's guide in the first day, at its first question, its answers as tiles. */
+async function expectGuideStart(page: Page) {
+  const conversation = page.getByRole("list", { name: "Conversation" });
+  await expect(conversation.getByText("Do you build with AI coding agents?")).toBeVisible();
+  await expect(page.getByRole("group", { name: "Your answer" }).getByRole("button")).toHaveText([
+    "Yes",
+    "Not now",
+  ]);
+}
+
+/**
+ * The PUT that saves the guide at `step`: the guide's links load a new page, so a test waits for it before one. Saves
+ * go one after another, so the step is matched: an earlier answer's save can still be on its way.
+ */
+const placeSaved = (page: Page, step: string) =>
+  page.waitForResponse((res) => {
+    const req = res.request();
+    if (new URL(res.url()).pathname !== "/api/me/first-day/guide-place") return false;
+    if (req.method() !== "PUT") return false;
+    const { place } = req.postDataJSON() as { place: { at: { at: string; step?: string } } };
+    return place.at.at === "step" && place.at.step === step;
+  });
 
 test.describe("Name your Team (spec #845)", () => {
   test(
-    "story 3 and 10: a Team creator names a Team with a joiner, lands on Me with the module cards as Admin, then creates a second from New Team",
+    "story 3 and 10: a Team creator names a Team with a joiner, lands on Me with the guide as Admin, then creates a second from New Team",
     SIGNS_IN_ITSELF,
     async ({ page, baseURL }) => {
       const createsBefore = createsBy(RUTH.userId).length;
@@ -181,11 +202,15 @@ test.describe("Name your Team (spec #845)", () => {
       // A new Team has no Product and no Scan yet.
       await expect(links).toHaveText(["Overview", "People", "Setup", "Me"]);
 
+      // The guide's answers and its quiet other ways: each a target, each ringed.
       const firstDay = page.getByRole("region", { name: "Your first day" });
-      const steps = firstDay.locator(".module-steps a, .module-invite a");
-      await expect(steps).toHaveCount(10);
-      await expectTargets(await steps.all());
-      await expectRings(page, await steps.all());
+      const answers = firstDay
+        .getByRole("group", { name: "Your answer" })
+        .getByRole("button")
+        .or(firstDay.getByRole("group", { name: "Or" }).getByRole("button"));
+      await expect(answers).toHaveCount(5);
+      await expectTargets(await answers.all());
+      await expectRings(page, await answers.all());
       for (const width of [390, 1024, 1600]) {
         await page.setViewportSize({ width, height: 900 });
         expect(await expectNoSidewaysScroll(page), `at ${width}px`).toBeLessThanOrEqual(width);
@@ -198,7 +223,55 @@ test.describe("Name your Team (spec #845)", () => {
 
       await page.getByRole("button", { name: "Show your first day again" }).click();
       await expect(links).toHaveText(["Overview", "People", "Setup", "Me"]);
-      await expect(page.getByRole("region", { name: "Guard" })).toBeVisible();
+      await expectGuideStart(page);
+    },
+  );
+
+  // Ruth's fourth Team in this file, under the 5 tries an hour the Team creation limit allows one person.
+  test(
+    "#945: an Admin answers the guide, takes a step's page, comes back, and the guide carries on where she was",
+    SIGNS_IN_ITSELF,
+    async ({ page, baseURL }) => {
+      await signInWithNoTeamOn(page, baseURL!, RUTH);
+      await page.goto("/");
+      await create(page, "Ruth's guided Team");
+      await expectMeOf(page, baseURL!, "Ruth's guided Team");
+      // The guide is a chat of its own: no Ask Warden panel beside it.
+      await expect(page.getByRole("button", { name: "Ask Warden" })).toHaveCount(0);
+
+      const conversation = page.getByRole("list", { name: "Conversation" });
+      const answers = page.getByRole("group", { name: "Your answer" });
+      await answers.getByRole("button", { name: "Yes", exact: true }).click();
+      await expect(conversation.getByText("Shall we install it?")).toBeVisible();
+      const saved = placeSaved(page, "connect-github");
+      await answers.getByRole("button", { name: "Yes, install Guard" }).click();
+      await saved;
+
+      // A new Team has done none of Guard's steps: the guide starts at the first, current in the checklist beside it.
+      await expect(conversation.getByText("Guard, step 1 of 4: Connect GitHub")).toBeVisible();
+      const checklist = page.getByRole("complementary", { name: "Guard steps" });
+      await expect(checklist.locator('li[aria-current="step"]')).toHaveText("Connect GitHub");
+
+      await answers.getByRole("link", { name: "Take me there" }).click();
+      await expect(page).toHaveURL(new URL("/setup#setup-github", baseURL).href);
+      await page.goBack();
+
+      await expect(
+        conversation.getByText("Welcome back. Let's carry on where you left off."),
+      ).toBeVisible();
+      await expect(conversation.getByText("Guard, step 1 of 4: Connect GitHub")).toBeVisible();
+      const next = placeSaved(page, "choose-repos");
+      await answers.getByRole("button", { name: "Skip to the next step" }).click();
+      await next;
+      await expect(conversation.getByText("Guard, step 2 of 4: Choose Repos")).toBeVisible();
+
+      await page.reload();
+      await expect(conversation.getByText("Guard, step 2 of 4: Choose Repos")).toBeVisible();
+      await expect(checklist.locator('li[aria-current="step"]')).toHaveText("Choose Repos");
+
+      await page.getByRole("button", { name: "Start over" }).click();
+      await expectGuideStart(page);
+      await expect(checklist).toHaveCount(0);
     },
   );
 
