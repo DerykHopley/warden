@@ -700,35 +700,47 @@ describe("POST /api/teams: a pending session (#939)", () => {
   });
 
   // #939 review: Clerk answered, so taking the try back would let one person loop the shared key's calls unbounded.
-  it("counts the try when Clerk refuses the lookup (its 429), so the hour's limit bounds the calls to Clerk", async () => {
-    const userId = newUser();
-    const asked: string[] = [];
-    const sessionTasks: SessionTasks = {
-      currentTask: async (sessionId) => {
-        asked.push(sessionId);
-        throw new ClerkRefusedLookup(429);
-      },
-    };
-    const { clerk, sent } = fakeClerk();
-    const { create, lines } = creating({
-      teamCreation: { clerk, limit: "open", sessionTasks, now: () => 0 },
-    });
+  // #1008: so its words say the try counted and to wait, rather than "try again".
+  it.each([401, 429, 500])(
+    "counts the try when Clerk refuses the lookup (its %i), and its words say so",
+    async (status) => {
+      const userId = newUser();
+      const asked: string[] = [];
+      const sessionTasks: SessionTasks = {
+        currentTask: async (sessionId) => {
+          asked.push(sessionId);
+          throw new ClerkRefusedLookup(status);
+        },
+      };
+      const { clerk, sent } = fakeClerk();
+      const { create, lines } = creating({
+        teamCreation: { clerk, limit: "open", sessionTasks, now: () => 0 },
+      });
 
-    for (let i = 0; i < 5; i++) {
-      const answer = await create(userId, { name: "Acme" }, PENDING);
-      expect(answer).toMatchObject({ status: 503, body: { code: "clerk_unreachable" } });
-    }
-    expect((await create(userId, { name: "Acme" }, PENDING)).status).toBe(429);
-    expect(asked).toHaveLength(5);
-    expect(sent.create).toEqual([]);
-    const errors = logged(
-      lines,
-      "ERROR",
-      "Clerk refused to say which task the session waits on; the Team wasn't created",
-    );
-    expect(errors).toHaveLength(5);
-    expect(errors[0]).toMatchObject({ userId, status: 429 });
-  });
+      for (let i = 0; i < 5; i++) {
+        const answer = await create(userId, { name: "Acme" }, PENDING);
+        expect(answer).toEqual({
+          status: 503,
+          body: {
+            error:
+              "Clerk refused to answer; nothing was created, and this try counted toward your 5 an hour. Wait a few minutes before you try again",
+            code: "clerk_unreachable",
+          },
+          retryAfter: null,
+        });
+      }
+      expect((await create(userId, { name: "Acme" }, PENDING)).status).toBe(429);
+      expect(asked).toHaveLength(5);
+      expect(sent.create).toEqual([]);
+      const errors = logged(
+        lines,
+        "ERROR",
+        "Clerk refused to say which task the session waits on; the Team wasn't created",
+      );
+      expect(errors).toHaveLength(5);
+      expect(errors[0]).toMatchObject({ userId, status });
+    },
+  );
 
   it("answers 401 not signed in when Clerk says the session ended (its 404), creating nothing", async () => {
     const userId = newUser();

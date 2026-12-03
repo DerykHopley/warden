@@ -236,6 +236,11 @@ const CLERK_UNREACHABLE = {
   error: "Clerk didn't answer; nothing was created, try again",
   code: "clerk_unreachable",
 } as const satisfies TeamCreationRefusalBody;
+/** Clerk answered the session lookup with a refusal, so the try counted (#939): its words say so, and to wait (#1008). */
+const CLERK_REFUSED_LOOKUP = {
+  error: `Clerk refused to answer; nothing was created, and this try counted toward your ${TEAM_CREATIONS_PER_HOUR} an hour. Wait a few minutes before you try again`,
+  code: "clerk_unreachable",
+} as const satisfies TeamCreationRefusalBody;
 /** A pending session that waits on a task other than choose-organization, or one Clerk can't confirm (#939). */
 const FINISH_SIGNING_IN = {
   error: "Finish signing in first; no Team was created",
@@ -487,7 +492,7 @@ export function createTeamCreation({
             "Clerk refused to say which task the session waits on; the Team wasn't created",
             { userId, status: error.status, error },
           );
-          return c.json(CLERK_UNREACHABLE, 503);
+          return c.json(CLERK_REFUSED_LOOKUP, 503);
         }
         logger.error("Clerk didn't say which task the session waits on; the Team wasn't created", {
           userId,
