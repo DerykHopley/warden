@@ -272,7 +272,7 @@ describe("SetupPage", () => {
     expect(repos().getByText("Loading the Team's repos…")).toBeInTheDocument();
     expect(
       await repos().findByText(
-        "This Team wasn't created on Warden. Create your own Team, or ask for an Invitation.",
+        "This Team wasn't set up on Warden. Choose another Team in the Team switcher, or make one with New Team. To join someone else's Team, ask its Admin for an Invitation.",
       ),
     ).toBeInTheDocument();
   });
