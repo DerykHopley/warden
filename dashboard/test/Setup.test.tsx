@@ -225,6 +225,7 @@ describe("SetupPage", () => {
       "/api/vouch/catalogues",
       "/api/hook",
       "/api/judge/model",
+      "/api/team/laptop-profiles",
     ];
     // That each section then reads as not answering is useTeamRead's (warden-call.test.tsx).
     expect(READ_PATHS.filter((path) => callsTo(path).length > 0)).toEqual([]);

@@ -11,7 +11,6 @@ import {
   type StandingAcceptance,
 } from "@warden/contracts";
 import {
-  useCallback,
   useEffect,
   useId,
   useRef,
@@ -22,7 +21,7 @@ import {
 import { refusalWords } from "./change-refused.ts";
 import { onEscape, useFormFocus } from "./form-focus.ts";
 import {
-  fetchLaptopProfilesInTeam,
+  fetchLaptopProfiles,
   saveLaptopProfile,
   setStandingAcceptance,
   type LaptopProfileSave,
@@ -40,7 +39,7 @@ import {
   withAcceptance,
   type AcceptanceDraft,
 } from "./StandingAcceptances.tsx";
-import { CallRefused, TeamRefused, useLastAnswer, useWardenCall } from "./warden-call.tsx";
+import { CallRefused, TeamRefused, useLastAnswer, useTeamRead } from "./warden-call.tsx";
 
 const ADMIN_SETS_UP = "An Admin sets up Laptop profiles.";
 const ONLY_ADMIN = "Only an Admin changes Laptop profiles.";
@@ -182,8 +181,8 @@ function LaptopProfiles({
   roleChanged,
   onAnswered,
 }: LaptopProfilesSectionProps) {
-  const ask = useCallback(() => fetchLaptopProfilesInTeam(getToken, me.team), [getToken, me.team]);
-  const call = useWardenCall<LaptopProfilesResult>(ask, onSessionEnded);
+  // Asked only once /api/me confirms the Team Setup was opened in, as every Setup section reads (#820).
+  const call = useTeamRead(fetchLaptopProfiles, { getToken, me, onSessionEnded });
   // The last list read, kept on screen (with any open form) when a read again after a save is refused.
   const listed = useLastAnswer(call, "profiles");
   useReportAnswered(call.result !== "loading", "laptop-profiles", onAnswered);
