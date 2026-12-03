@@ -444,6 +444,20 @@ describe("an Admin's first day (#945)", () => {
     ).toBeVisible();
     expect(screen.queryByText(/link your laptop/i)).not.toBeInTheDocument();
   });
+
+  it("offers an Admin with no link the link step under Your sessions once the first day is hidden", async () => {
+    renderMe("admin", {
+      firstDay: () => json(200, { dismissed: true, privacyTier: "details", place: null }),
+    });
+
+    expect(
+      await within(await yourSessions()).findByText(
+        "Link your laptop below to see your sessions here.",
+      ),
+    ).toBeVisible();
+    expect(screen.getByRole("heading", { level: 3, name: "Link your laptop" })).toBeVisible();
+    expect(screen.getByRole("textbox", { name: "Your laptop user name" })).toBeVisible();
+  });
 });
 
 describe("the link step", () => {

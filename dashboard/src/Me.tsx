@@ -350,6 +350,20 @@ export function MePage({ getToken, me, onSessionEnded, refreshMe, panel }: PageP
           admin={me.role === "admin"}
         />
       )}
+      {shown?.firstDay.dismissed && me.role === "admin" && shown.link === null && (
+        // An Admin's first day has no link step (#945), so once it's hidden the link waits here.
+        <section className="card admin-link">
+          <LinkStep
+            getToken={getToken}
+            team={me.team}
+            onSessionEnded={onSessionEnded}
+            refreshMe={refreshMe}
+            stillIn={stillIn}
+            onLinked={onLinked}
+            link={null}
+          />
+        </section>
+      )}
     </>
   );
 }
@@ -660,7 +674,9 @@ function YourSessions({
       {answer !== null && !answer.linked && (
         <p>
           {admin
-            ? "No sessions linked to you yet."
+            ? firstDayShown
+              ? "No sessions linked to you yet."
+              : "Link your laptop below to see your sessions here."
             : firstDayShown
               ? "Link your laptop in Your first day to see your sessions here."
               : "Show your first day again, then link your laptop there to see your sessions here."}
