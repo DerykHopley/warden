@@ -41,18 +41,26 @@ export const ReasonBody = z.strictObject({ reason: DecisionReason });
 export type ReasonBody = z.infer<typeof ReasonBody>;
 
 /**
- * A date-time a body sends that must be later than now, its refusal naming `field`: an acceptance's until, and a
- * Standing acceptance's review date.
+ * A refinement's option that runs it only on a value with no fault yet, so a date that isn't one answers `isn't a date
+ * and time` alone, not also each rule on its time (#933).
  */
-export const laterThanNow = (field: string) =>
-  DateTime.refine((at) => Date.parse(at) > Date.now(), {
-    message: `${field} must be later than now`,
-  });
+export const ONLY_IF_NO_FAULT_YET = {
+  when: (payload: z.core.ParsePayload) => payload.issues.length === 0,
+};
+
+/**
+ * A date-time a body sends, refused unless later than now: an acceptance's until, and a Standing acceptance's review
+ * date. The words say what's wrong with it; the refusal puts the field's name first.
+ */
+export const laterThanNow = DateTime.refine((at) => Date.parse(at) > Date.now(), {
+  message: "isn't later than now",
+  ...ONLY_IF_NO_FAULT_YET,
+});
 
 /** When an acceptance expires, as a body sends it: later than now. */
-const FutureUntil = laterThanNow("until");
+const FutureUntil = laterThanNow;
 
-/** `POST /api/findings/:id/accept`: the reason, and when the acceptance expires, which must be later than now. */
+/** `POST /api/findings/:id/accept`: the reason, and when the acceptance expires, later than now. */
 export const AcceptBody = z.strictObject({ reason: DecisionReason, until: FutureUntil });
 export type AcceptBody = z.infer<typeof AcceptBody>;
 

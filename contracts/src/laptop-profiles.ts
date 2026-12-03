@@ -3,7 +3,7 @@
 // it allows, and where it sends traces (a Langfuse host and an Application key). The Application key is write-only: the
 // server seals it at rest and no answer carries it, not even its public half. The Team comes from the session.
 import { z } from "zod";
-import { DecisionReason, laterThanNow, storable } from "./decisions.ts";
+import { DecisionReason, laterThanNow, ONLY_IF_NO_FAULT_YET, storable } from "./decisions.ts";
 import { DeviceKind } from "./device-kind.ts";
 import { DateTime, Text } from "./finding.ts";
 
@@ -158,8 +158,9 @@ export const StandingAcceptanceSetBody = z.strictObject({
   ruleId: StandingAcceptanceRule,
   deviceKind: DeviceKind,
   reason: DecisionReason,
-  reviewAt: laterThanNow("reviewAt").refine((at) => Date.parse(at) <= aYearFromNow(), {
-    message: "reviewAt must be at most a year from now",
+  reviewAt: laterThanNow.refine((at) => Date.parse(at) <= aYearFromNow(), {
+    message: "is over a year from now",
+    ...ONLY_IF_NO_FAULT_YET,
   }),
 });
 export type StandingAcceptanceSetBody = z.infer<typeof StandingAcceptanceSetBody>;

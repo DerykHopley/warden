@@ -206,7 +206,7 @@ export interface Findings {
   // doesn't have, and DecisionRefused for a Status the call doesn't take; after any of them nothing is written. Each
   // returns the Finding as changed, parsed with Finding v1.
 
-  /** Open or Accepted (renewing) to Accepted, until `until`, which must be later than now. */
+  /** Open or Accepted (renewing) to Accepted, until `until`, a time later than now. */
   accept: DecisionMethod<"accept">;
   /** Open or Accepted to False positive. */
   markFalsePositive: DecisionMethod<"markFalsePositive">;

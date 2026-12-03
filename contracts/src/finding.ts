@@ -69,10 +69,19 @@ const escape = (codePoint: number) => `\\u${codePoint.toString(16).toUpperCase()
 export const NOT_BLANK = new RegExp(
   `[^${BLANK_CODE_POINTS.map((range) => range.map(escape).join("-")).join("")}]`,
 );
-export const NOT_BLANK_MESSAGE = "holds at least one character that isn't whitespace";
+/** What's wrong with a text of only whitespace, after the field's name (#933). */
+export const NOT_BLANK_MESSAGE = "is only whitespace";
 
-/** Free text a person reads, of at most `max` characters, never only whitespace. */
-export const Text = (max: number) => z.string().min(1).max(max).regex(NOT_BLANK, NOT_BLANK_MESSAGE);
+/**
+ * Free text a person reads, of at most `max` characters, never only whitespace. Each check stops the rest once it
+ * fails, so an empty text answers `is empty` alone, not also `is only whitespace` (#933).
+ */
+export const Text = (max: number) =>
+  z
+    .string()
+    .min(1, { abort: true })
+    .max(max, { abort: true })
+    .regex(NOT_BLANK, { message: NOT_BLANK_MESSAGE, abort: true });
 
 export const Title = Text(200);
 

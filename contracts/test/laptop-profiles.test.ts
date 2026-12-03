@@ -106,21 +106,21 @@ describe("StandingAcceptanceSetBody", () => {
     expectRefused(StandingAcceptanceSetBody, setBody(fields), field);
   });
 
-  it("words a review date over a year ahead as the review date's", () => {
+  it("words a review date over a year ahead as what's wrong with it", () => {
     expectIssueAt(
       StandingAcceptanceSetBody,
       setBody({ reviewAt: yearsAhead(2) }),
       ["reviewAt"],
-      /^reviewAt must be at most a year from now$/,
+      /^is over a year from now$/,
     );
   });
 
-  it("words a past review date as the review date's", () => {
+  it("words a past review date as what's wrong with it", () => {
     expectIssueAt(
       StandingAcceptanceSetBody,
       setBody({ reviewAt: new Date(Date.now() - 3600_000).toISOString() }),
       ["reviewAt"],
-      /^reviewAt must be later than now$/,
+      /^isn't later than now$/,
     );
   });
 
