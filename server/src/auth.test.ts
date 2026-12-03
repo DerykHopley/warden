@@ -90,8 +90,31 @@ describe("a pending session's token", () => {
     });
 
   it("with no Organization claim is signed in with no Team, so a choose-organization session can name its Team", async () => {
-    const token = await sessionToken(key, "user_abc", 60, { v: 2, sts: "pending" });
-    expect(await verify()(token)).toEqual({ userId: "user_abc", team: null });
+    const token = await sessionToken(key, "user_abc", 60, {
+      v: 2,
+      sts: "pending",
+      sid: "sess_pending",
+    });
+    // Its session id, so Team creation can ask Clerk which task it waits on (#939).
+    expect(await verify()(token)).toEqual({
+      userId: "user_abc",
+      team: null,
+      pendingSessionId: "sess_pending",
+    });
+  });
+
+  it.each([
+    ["no session id", { sid: undefined }],
+    ["a blank session id", { sid: "" }],
+    ["a session id that isn't text", { sid: 7 }],
+  ])("with %s is refused, as not signed in (#939)", async (_name, claims) => {
+    const token = await sessionToken(key, "user_abc", 60, { v: 2, sts: "pending", ...claims });
+    expect(await verify()(token)).toBeNull();
+  });
+
+  it("an active one carries no pending session id (#939)", async () => {
+    const token = await sessionToken(key, "user_abc", 60, { v: 2, sts: "active" });
+    expect(await verify()(token)).toStrictEqual({ userId: "user_abc", team: null });
   });
 
   it.each([

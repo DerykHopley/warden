@@ -1,6 +1,7 @@
 // Team creation (spec #845): `POST /api/teams` creates a Clerk Organization and the Team with it, its creator as
 // Admin. The Team creation limit decides who may: the Team creators list, then `open`, then the Discord check. Clerk's
-// Organization and Warden's Team are made together: when the write fails, the Organization is deleted again.
+// Organization and Warden's Team are made together: when the write fails, the Organization is deleted again. A pending
+// session creates one only when Clerk confirms its task is choose-organization (#939).
 import {
   CreateTeamBody,
   type CreatedTeamBody,
@@ -11,6 +12,7 @@ import { isClerkAPIResponseError } from "@clerk/backend/errors";
 import type { Context } from "hono";
 import type { AppEnv } from "./app.ts";
 import { createAttemptLimit } from "./attempt-limit.ts";
+import type { Session } from "./auth.ts";
 import type { TeamCreationLimit } from "./config.ts";
 import type { Logger } from "./log.ts";
 import { CLERK_TIMEOUT_MS, TeamAlreadyCreated, writeCreatedTeam } from "./members.ts";
@@ -64,9 +66,23 @@ export class ClerkRefusedName extends Error {
   }
 }
 
-/** `POST /api/teams`, for the signed-in person `userId`; app.ts signs them in first. */
+/**
+ * Clerk's lookup of the task a pending session waits on (#939): its current task's key, or undefined when Clerk lists
+ * none. It throws when Clerk can't be asked.
+ */
+export type SessionTasks = {
+  currentTask(sessionId: string): Promise<string | undefined>;
+};
+
+/** The one Clerk session task a Team's creation finishes: the person names their Team, which becomes their Organization. */
+const CHOOSE_ORGANIZATION = "choose-organization";
+
+/** `POST /api/teams`, for the signed-in person's `session`; app.ts signs them in first. */
 export type TeamCreation = {
-  answer(c: Context<AppEnv>, userId: string): Promise<Response>;
+  answer(
+    c: Context<AppEnv>,
+    session: Pick<Session, "userId" | "pendingSessionId">,
+  ): Promise<Response>;
 };
 
 /** Thrown when Clerk or the Discord check takes longer than the timeout; the call it raced may still answer. */
@@ -193,6 +209,11 @@ const CLERK_UNREACHABLE = {
   error: "Clerk didn't answer; nothing was created, try again",
   code: "clerk_unreachable",
 } as const satisfies TeamCreationRefusalBody;
+/**
+ * A pending session that waits on a task other than choose-organization, or one Clerk can't confirm (#939): plain
+ * words with no code, as the 400s have, so the contracts' refusal codes stay as they are.
+ */
+const FINISH_SIGNING_IN = { error: "Finish signing in first; no Team was created" } as const;
 
 /**
  * Who passes the Team creation limit: an HTTP refusal, or undefined for someone who may create a Team. Each 403 is a
@@ -213,6 +234,7 @@ export function createTeamCreation({
   withTeam,
   logger,
   clerk,
+  sessionTasks,
   teamCreators,
   limit,
   discordServerId,
@@ -223,6 +245,8 @@ export function createTeamCreation({
   withTeam: WithTeam;
   logger: Logger;
   clerk: ClerkTeamOrganizations;
+  /** Asked which task a pending session waits on; an active session's creation never asks it (#939). */
+  sessionTasks: SessionTasks;
   /** Config's `WARDEN_TEAM_CREATORS`: Clerk user ids who may always create a Team. */
   teamCreators: string[];
   limit: TeamCreationLimit;
@@ -406,7 +430,7 @@ export function createTeamCreation({
   }
 
   return {
-    async answer(c, userId) {
+    async answer(c, { userId, pendingSessionId }) {
       // A body that isn't JSON parses as undefined, which the schema refuses. Not counted: nothing was asked. The page
       // shows these words to the person, so it answers the schema's first message as it is, a plain sentence, rather
       // than `refusedBody`'s line of fields (#889).
@@ -423,6 +447,29 @@ export function createTeamCreation({
           },
           429,
         );
+      }
+
+      // A pending session creates a Team only when Clerk confirms it waits on choose-organization; an active one is
+      // never asked about (#939). Asked after the rate limit, so a refused task still counts as a try.
+      if (pendingSessionId !== undefined) {
+        let task: string | undefined;
+        try {
+          task = await inTime("Clerk", sessionTasks.currentTask(pendingSessionId));
+        } catch (error) {
+          logger.error(
+            "Clerk didn't say which task the session waits on; the Team wasn't created",
+            {
+              userId,
+              error,
+            },
+          );
+          attempts.takeBack(userId);
+          return c.json(CLERK_UNREACHABLE, 503);
+        }
+        if (task !== CHOOSE_ORGANIZATION) {
+          logger.info("Team creation refused", { userId, reason: "pending_session_task", task });
+          return c.json(FINISH_SIGNING_IN, 403);
+        }
       }
 
       const refusal = await passes(userId);
