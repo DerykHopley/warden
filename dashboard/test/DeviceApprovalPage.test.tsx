@@ -171,12 +171,12 @@ describe("a refused approval", () => {
     [
       "409 team_not_opened",
       () => json(409, TEAM_NOT_CREATED),
-      "This Team wasn't created on Warden. Create your own Team, or ask for an Invitation.",
+      "This Team wasn't set up on Warden. Choose another Team in the Team switcher, or make one with New Team. To join someone else's Team, ask its Admin for an Invitation.",
     ],
     [
       "409 not_a_team_creator",
       () => json(409, { error: "Invite-only", code: "not_a_team_creator" }),
-      "This Team wasn't created on Warden. Create your own Team, or ask for an Invitation.",
+      "This Team wasn't set up on Warden. Choose another Team in the Team switcher, or make one with New Team. To join someone else's Team, ask its Admin for an Invitation.",
     ],
     [
       "409 with another code",

@@ -265,7 +265,7 @@ describe("a session waiting on a Clerk session task (#937)", () => {
     clerk.sessionTask = "choose-organization";
     serve({
       me: () =>
-        json(200, { userId: "user_1", team: null, role: null, level: null, firstVisit: false }),
+        json(200, { userId: "user_1", ...NO_TEAM_ME }),
     });
     render(<App />);
     expect(await screen.findByRole("banner")).toBeInTheDocument();
@@ -586,7 +586,7 @@ describe("App", () => {
       signIn("sess_1", null);
       serve({
         me: () =>
-          json(200, { userId: "user_1", team: null, role: null, level: null, firstVisit: false }),
+          json(200, { userId: "user_1", ...NO_TEAM_ME }),
       });
       const { rerender } = render(<App />);
       await screen.findByRole("heading", { name: "Or create your own Team" });
@@ -600,6 +600,7 @@ describe("App", () => {
             role: "member",
             level: "quick",
             firstVisit: true,
+            firstDayShown: true,
           }),
       });
       rerender(<App />);

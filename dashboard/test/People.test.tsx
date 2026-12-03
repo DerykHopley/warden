@@ -2019,7 +2019,7 @@ describe("Verified links and pending claims (story 7, #849)", () => {
     [
       "a 409 coded team_not_opened",
       () => json(409, TEAM_NOT_CREATED),
-      "This Team wasn't created on Warden. Create your own Team, or ask for an Invitation.",
+      "This Team wasn't set up on Warden. Choose another Team in the Team switcher, or make one with New Team. To join someone else's Team, ask its Admin for an Invitation.",
     ],
     [
       "a 429",
@@ -2245,7 +2245,7 @@ describe("Laptop profiles (story 2, #818)", () => {
     [
       "a 409 coded team_not_opened",
       () => json(409, TEAM_NOT_CREATED),
-      "This Team wasn't created on Warden. Create your own Team, or ask for an Invitation.",
+      "This Team wasn't set up on Warden. Choose another Team in the Team switcher, or make one with New Team. To join someone else's Team, ask its Admin for an Invitation.",
     ],
     [
       "a 429",
@@ -2322,7 +2322,7 @@ describe("Laptop profiles (story 2, #818)", () => {
     [
       "the Team not opened",
       () => json(409, TEAM_NOT_CREATED),
-      /^This Team wasn't created on Warden\. Create your own Team, or ask for an Invitation\.$/,
+      /^This Team wasn't set up on Warden\. Choose another Team in the Team switcher, or make one with New Team\. To join someone else's Team, ask its Admin for an Invitation\.$/,
     ],
   ])(
     "when the laptop links read and the profiles read are both refused for %s, the line shows once",
