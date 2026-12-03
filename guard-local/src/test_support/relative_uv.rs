@@ -7,7 +7,8 @@ pub struct RelativeUv {
     /// The temp folder holding it, in the system's temp folder, so a test run leaves nothing in the checkout (#965),
     /// and a killed one leaves it there, never in the checkout.
     _dir: tempfile::TempDir,
-    /// `../../tmp/<temp>/uv`: one `..` for each part of the working folder's real path, then the temp folder's.
+    /// One `..` for each part of the working folder's real path, then the temp folder's path and `uv`: from `/work`
+    /// (under `cargo.sh`), `../tmp/.tmpXXXX/uv`.
     pub path: PathBuf,
 }
 
@@ -33,6 +34,7 @@ pub fn relative_uv() -> RelativeUv {
     RelativeUv { _dir: dir, path }
 }
 
+#[cfg(test)]
 mod tests {
     use super::relative_uv;
     use std::path::Component;
