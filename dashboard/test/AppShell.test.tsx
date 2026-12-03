@@ -236,7 +236,7 @@ describe("the landing page by Role", () => {
       "a 409",
       "org_a",
       () => json(409, TEAM_NOT_CREATED),
-      "This Team wasn't created on Warden. Create your own Team, or ask for an Invitation.",
+      "This Team wasn't set up on Warden. Choose another Team in the Team switcher, or make one with New Team. To join someone else's Team, ask its Admin for an Invitation.",
     ],
     [
       "a refused /api/me",
@@ -259,17 +259,18 @@ describe("the landing page by Role", () => {
     },
   );
 
-  // The line's "Create your own Team" is the New Team link beside the switcher (#878, #898).
-  it("on a 409 team_not_opened, says the Team wasn't created on Warden beside the New Team link", async () => {
+  // The line names the Team switcher and the New Team link beside it, the ways out it gives (#878, #898, #966).
+  it("on a 409 team_not_opened, says the Team wasn't set up on Warden beside the New Team link", async () => {
     clerk.auth.orgId = "org_clerk_only";
     serve({ me: () => json(409, TEAM_NOT_CREATED) });
     render(<App />);
 
     expect(
       await screen.findByText(
-        "This Team wasn't created on Warden. Create your own Team, or ask for an Invitation.",
+        "This Team wasn't set up on Warden. Choose another Team in the Team switcher, or make one with New Team. To join someone else's Team, ask its Admin for an Invitation.",
       ),
     ).toBeInTheDocument();
+    expect(header().getByText("Clerk organization switcher")).toBeInTheDocument();
     expect(header().getByRole("link", { name: "New Team" })).toHaveAttribute("href", "/teams/new");
     expect(screen.queryByText(/Try again/)).not.toBeInTheDocument();
   });

@@ -101,10 +101,13 @@ export async function askAboutTeam<T extends { kind: string }>(
 
 /**
  * A 409 from any route: the person's Organization has no Team row, as it wasn't created on Warden (#859). Only
- * `POST /api/teams` creates a Team, so waiting changes nothing and the line never says to try again.
+ * `POST /api/teams` creates a Team, so waiting changes nothing and the line never says to try again. It gives the
+ * ways out instead: the person may already have another Team, or make one, or be invited to someone else's (#966).
  */
-export const TEAM_NOT_OPENED =
-  "This Team wasn't created on Warden. Create your own Team, or ask for an Invitation.";
+export const TEAM_NOT_OPENED_WAYS_OUT =
+  "Choose another Team in the Team switcher, or make one with New Team. To join someone else's Team, ask its Admin for an Invitation.";
+
+export const TEAM_NOT_OPENED = `This Team wasn't set up on Warden. ${TEAM_NOT_OPENED_WAYS_OUT}`;
 
 /** `/api/me`'s 409 `not_a_team_creator`: the person's Team has no Warden Team, and they may not create one (#723). */
 export const INVITE_ONLY = "Warden is invite-only. Ask your Admin for an invitation.";

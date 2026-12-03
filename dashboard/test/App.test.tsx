@@ -348,7 +348,7 @@ describe("App", () => {
 
     expect(
       await screen.findByText(
-        "This Team wasn't created on Warden. Create your own Team, or ask for an Invitation.",
+        "This Team wasn't set up on Warden. Choose another Team in the Team switcher, or make one with New Team. To join someone else's Team, ask its Admin for an Invitation.",
       ),
     ).toBeInTheDocument();
     expect(screen.queryByText(/Try again/)).not.toBeInTheDocument();
@@ -372,11 +372,11 @@ describe("App", () => {
       it.each([
         [
           "/setup/github/callback",
-          "This Team wasn't created on Warden, so nothing was linked. Create your own Team, or ask for an Invitation.",
+          "This Team wasn't set up on Warden, so nothing was linked. Choose another Team in the Team switcher, or make one with New Team. To join someone else's Team, ask its Admin for an Invitation.",
         ],
         [
           "/setup/github/write/callback",
-          "This Team wasn't created on Warden, so nothing was granted. Create your own Team, or ask for an Invitation.",
+          "This Team wasn't set up on Warden, so nothing was granted. Choose another Team in the Team switcher, or make one with New Team. To join someone else's Team, ask its Admin for an Invitation.",
         ],
       ])(
         "at %s, says the callback's line with Back to Setup, and no Try again",
@@ -477,7 +477,7 @@ describe("App", () => {
     ).toBeInTheDocument();
     expect(
       screen.queryByText(
-        "This Team wasn't created on Warden. Create your own Team, or ask for an Invitation.",
+        "This Team wasn't set up on Warden. Choose another Team in the Team switcher, or make one with New Team. To join someone else's Team, ask its Admin for an Invitation.",
       ),
     ).not.toBeInTheDocument();
     expect(clerk.auth.signOut).not.toHaveBeenCalled();

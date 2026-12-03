@@ -178,7 +178,7 @@ describe("MePage", () => {
     [
       "the Team not opened",
       () => json(409, { error: "x", code: "team_not_opened" }),
-      "This Team wasn't created on Warden. Create your own Team, or ask for an Invitation.",
+      "This Team wasn't set up on Warden. Choose another Team in the Team switcher, or make one with New Team. To join someone else's Team, ask its Admin for an Invitation.",
     ],
   ])("says a refused first-day read as People does: %s", async (_, answer, words) => {
     renderMe("member", { firstDay: answer });
@@ -553,7 +553,7 @@ describe("the link step", () => {
     [
       "the Team not opened",
       () => json(409, { error: "x", code: "team_not_opened" }),
-      "This Team wasn't created on Warden. Create your own Team, or ask for an Invitation.",
+      "This Team wasn't set up on Warden. Choose another Team in the Team switcher, or make one with New Team. To join someone else's Team, ask its Admin for an Invitation.",
     ],
   ])("on a %s, says why under the field and keeps what was typed", async (_, answer, words) => {
     await linkAda({ claimPseudonym: answer });
@@ -1038,7 +1038,7 @@ describe("Your sessions", () => {
     [
       "the Team not opened",
       () => json(409, { error: "x", code: "team_not_opened" }),
-      "This Team wasn't created on Warden. Create your own Team, or ask for an Invitation.",
+      "This Team wasn't set up on Warden. Choose another Team in the Team switcher, or make one with New Team. To join someone else's Team, ask its Admin for an Invitation.",
     ],
   ])("says a refused read as the page's own read does: %s", async (_, answer, words) => {
     renderMe("member", { mySessions: answer });

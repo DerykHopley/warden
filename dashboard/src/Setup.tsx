@@ -107,7 +107,7 @@ type AppWords = {
   onlyAdmin: string;
   install: string;
   noInstallation: string;
-  /** The Connect page's line above "Sign in with GitHub". */
+  /** The Connect page's line above "Sign in with GitHub": the install is done, and this sign-in is the last step (#967). */
   through: (installationId: number, team: string) => string;
 };
 
@@ -120,7 +120,8 @@ const READ_WORDS: AppWords = {
   onlyAdmin: "Only an Admin links GitHub to the Team.",
   install: "Install the GitHub app",
   noInstallation: "GitHub didn't say which installation. Install the app again.",
-  through: (id, team) => `Link installation ${id} to ${team}`,
+  through: (id, team) =>
+    `GitHub installed the app. Last step: sign in with GitHub so Warden can check you manage installation ${id}, and link it to ${team}.`,
 };
 
 /** The write app (#224, story 5): the second GitHub app, which Fix PRs go through. */
@@ -133,7 +134,8 @@ const WRITE_WORDS: AppWords = {
   onlyAdmin: "Only an Admin grants write access to the Team.",
   install: "Install the write app",
   noInstallation: "GitHub didn't say which installation. Install the write app again.",
-  through: (id, team) => `Grant write access through installation ${id} to ${team}`,
+  through: (id, team) =>
+    `GitHub installed the write app. Last step: sign in with GitHub so Warden can check you manage installation ${id}, and grant ${team} write access through it.`,
 };
 
 /** `call`, run at most once however often it's called. */

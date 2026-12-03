@@ -261,7 +261,7 @@ describe("ProductsPage", () => {
       frameworks: () => new Promise<Response>(() => {}),
     });
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "This Team wasn't created on Warden. Create your own Team, or ask for an Invitation.",
+      "This Team wasn't set up on Warden. Choose another Team in the Team switcher, or make one with New Team. To join someone else's Team, ask its Admin for an Invitation.",
     );
     expect(screen.queryByText("Loading Products…")).not.toBeInTheDocument();
   });
@@ -335,7 +335,7 @@ describe("ProductsPage", () => {
       ),
     });
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "This Team wasn't created on Warden. Create your own Team, or ask for an Invitation.",
+      "This Team wasn't set up on Warden. Choose another Team in the Team switcher, or make one with New Team. To join someone else's Team, ask its Admin for an Invitation.",
     );
     expect(screen.queryByText(/isn't answering/)).not.toBeInTheDocument();
   });

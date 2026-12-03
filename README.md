@@ -167,7 +167,8 @@ the app's Setup URL and callback URL on GitHub must be this Warden's `/setup/git
 
 1. Open **Setup** in the header, and choose **Install the GitHub app**.
 2. On GitHub, install the app on the account or organization, for all repos or the ones Warden should scan. GitHub
-   sends you back to Warden's Connect GitHub page, which names the installation and the Team.
+   sends you back to Warden's Connect GitHub page, which names the installation and the Team, and says signing in is
+   the last step.
 3. Choose **Sign in with GitHub**, and authorize the app. Warden checks, with your own sign-in, that you can reach the
    installation, and links the repos you can read in it. The page says how many; Setup lists them under Repos.
 
@@ -276,7 +277,7 @@ Warden." and shows an Admin these steps, open, under "How to set up the write ap
      each secret pinned to a version; until then, it runs with Fix PRs off.
 3. **Install and link it.** On Setup, choose **Install the write app**, and install it on the account or organization
    whose repos should get Fix PRs. GitHub sends you to the Grant write access page; choose **Sign in with GitHub**
-   there. Setup then lists the grant under "Grant write access".
+   there, the last step. Setup then lists the grant under "Grant write access".
 
 Only an Admin grants write access; a Lead or a Member sees "An Admin grants write access." and the Team's grant.
 
