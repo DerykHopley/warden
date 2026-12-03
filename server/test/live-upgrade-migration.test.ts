@@ -2,11 +2,10 @@
 // aren't the first ones in file-name order, so a migration added on a branch that sorts below one live has already
 // run stops the release's migration job. Live's set is named here, file by file, as main shipped it: a name cut-off
 // would also take in any file added since that sorts below it, which is the case this test is for.
-import { readdir } from "node:fs/promises";
 import type pg from "pg";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { migrate, MIGRATIONS_FOLDER } from "../src/migrate.ts";
-import { createTestDatabase, migrationsNamed, poolAs } from "./databases.ts";
+import { migrate } from "../src/migrate.ts";
+import { createTestDatabase, migrationsNamed, poolAs, shippedMigrationNames } from "./databases.ts";
 
 /** The migrations live has run: main's set at 0236116 (Feature #945). */
 const LIVE_MIGRATIONS = [
@@ -54,10 +53,7 @@ beforeAll(async () => {
 afterAll(() => end?.(), 30_000);
 
 it("takes a database at live's migrations to every shipped migration, in file-name order, with no refusal", async () => {
-  const shipped = (await readdir(MIGRATIONS_FOLDER))
-    .filter((file) => file.endsWith(".sql"))
-    .map((file) => file.slice(0, -".sql".length))
-    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const shipped = await shippedMigrationNames();
   const live = await migrationsNamed(LIVE_MIGRATIONS);
   try {
     const atLive = await migrate(pool, live.folder);
