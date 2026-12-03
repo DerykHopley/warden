@@ -173,10 +173,16 @@ export function clerkOrganizations(api: OrganizationApi): ClerkOrganizations {
   };
 }
 
-/** The calls Team creation makes (spec #845), as `createClerkClient(...).organizations` has them. */
+/**
+ * The calls Team creation makes (spec #845), as `clerkBackendApi` sends them, each stopped by the route's `signal`
+ * (#908): the SDK's own client takes none.
+ */
 export type TeamOrganizationApi = {
-  createOrganization(params: { name: string; createdBy: string }): Promise<{ id: string }>;
-  deleteOrganization(organizationId: string): Promise<unknown>;
+  createOrganization(
+    params: { name: string; createdBy: string },
+    signal?: AbortSignal,
+  ): Promise<{ id: string }>;
+  deleteOrganization(organizationId: string, signal?: AbortSignal): Promise<unknown>;
 };
 
 /**
@@ -191,9 +197,9 @@ const NOT_THE_NAME = new Set([401, 403, 429]);
  */
 export function clerkTeamOrganizations(api: TeamOrganizationApi): ClerkTeamOrganizations {
   return {
-    create: async (name, createdBy) => {
+    create: async (name, createdBy, signal) => {
       try {
-        const { id } = await api.createOrganization({ name, createdBy });
+        const { id } = await api.createOrganization({ name, createdBy }, signal);
         return { id };
       } catch (error) {
         if (
@@ -207,21 +213,21 @@ export function clerkTeamOrganizations(api: TeamOrganizationApi): ClerkTeamOrgan
         throw error;
       }
     },
-    delete: async (id) => {
-      await api.deleteOrganization(id);
+    delete: async (id, signal) => {
+      await api.deleteOrganization(id, signal);
     },
   };
 }
 
 /**
- * The call the Discord check makes (spec #845, #855), as `createClerkClient(...).users` has it. The installed SDK adds
- * the `oauth_` prefix to the provider itself (the prefixed form is deprecated), and asks
- * `GET /v1/users/<userId>/oauth_access_tokens/oauth_discord`.
+ * The call the Discord check makes (spec #845, #855), as `clerkBackendApi` sends it, stopped by the route's `signal`
+ * (#908): `GET /v1/users/<userId>/oauth_access_tokens/oauth_discord`, as the SDK asks it.
  */
 export type DiscordTokenApi = {
   getUserOauthAccessToken(
     userId: string,
     provider: "discord",
+    signal?: AbortSignal,
   ): Promise<{ data: { token: string; scopes?: string[] | undefined }[] }>;
 };
 
@@ -229,8 +235,10 @@ export type DiscordTokenApi = {
 export type ClerkDiscordToken =
   { kind: "token"; token: string; scopes: string[] | undefined } | { kind: "none" };
 
-/** Reads a person's Discord token from Clerk. */
-export type DiscordTokens = { read(userId: string): Promise<ClerkDiscordToken> };
+/** Reads a person's Discord token from Clerk, stopped when `signal` fires. */
+export type DiscordTokens = {
+  read(userId: string, signal?: AbortSignal): Promise<ClerkDiscordToken>;
+};
 
 /**
  * A person's Discord token from Clerk: the first Clerk lists, or `none` when it lists none or holds no such user (its
@@ -238,10 +246,10 @@ export type DiscordTokens = { read(userId: string): Promise<ClerkDiscordToken> }
  */
 export function clerkDiscordToken(api: DiscordTokenApi): DiscordTokens {
   return {
-    read: async (userId) => {
+    read: async (userId, signal) => {
       let tokens;
       try {
-        tokens = await api.getUserOauthAccessToken(userId, "discord");
+        tokens = await api.getUserOauthAccessToken(userId, "discord", signal);
       } catch (error) {
         if (isClerkAPIResponseError(error) && error.status === 404) return { kind: "none" };
         throw error;

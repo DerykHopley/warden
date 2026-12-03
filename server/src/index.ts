@@ -5,6 +5,7 @@ import { createClerkClient } from "@clerk/backend";
 import { serve } from "@hono/node-server";
 import { createApp, type AppDeps } from "./app.ts";
 import { createClerkVerifier } from "./auth.ts";
+import { clerkBackendApi } from "./clerk-backend-api.ts";
 import {
   clerkDiscordToken,
   clerkOrganizations,
@@ -107,6 +108,9 @@ pool.query("select 1").catch((error: unknown) => {
 });
 // Clerk's Backend API, with the secret key: a Warden Admin is Clerk's org:admin too (ADR 0008).
 const clerk = createClerkClient({ secretKey: config.clerk.secretKey });
+// Team creation's Clerk calls go through Warden's own client instead, as the SDK's can't be stopped: the route's
+// signal stops a call it gave up on (#908).
+const clerkTeamApi = clerkBackendApi({ secretKey: config.clerk.secretKey });
 const withTeam = createWithTeam(pool);
 const repoAssets = createRepoAssets({ withTeam });
 const hookSettings = createHookSettings({ withTeam });
@@ -143,12 +147,12 @@ const appDeps: AppDeps = {
   teamCreation: createTeamCreation({
     withTeam,
     logger,
-    clerk: clerkTeamOrganizations(clerk.organizations),
+    clerk: clerkTeamOrganizations(clerkTeamApi),
     teamCreators: config.teamCreators,
     limit: config.teamCreationLimit,
     discordServerId: config.discordServerId,
     discordCheck: createDiscordCheck({
-      discordToken: clerkDiscordToken(clerk.users),
+      discordToken: clerkDiscordToken(clerkTeamApi),
       discordServers: discordServers(),
       logger,
     }),

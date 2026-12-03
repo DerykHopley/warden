@@ -54,7 +54,10 @@ function parseJson(text: string): unknown {
   }
 }
 
-/** Calls `url` as the named step and reads its JSON body, both within `timeoutMs`; throws CallFailed if either throws. */
+/**
+ * Calls `url` as the named step and reads its JSON body, both within `timeoutMs`; throws CallFailed if either throws.
+ * The caller's `signal`, when it fires first, stops the call and its body's read the same way (#908).
+ */
 export async function callJson(
   fetch: Fetch,
   {
@@ -62,11 +65,16 @@ export async function callJson(
     url,
     init,
     timeoutMs,
-  }: { step: string; url: string; init: RequestInit; timeoutMs: number },
+    signal,
+  }: { step: string; url: string; init: RequestInit; timeoutMs: number; signal?: AbortSignal },
 ): Promise<Answer> {
+  const timeout = AbortSignal.timeout(timeoutMs);
   let response: Response;
   try {
-    response = await fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
+    response = await fetch(url, {
+      ...init,
+      signal: signal === undefined ? timeout : AbortSignal.any([timeout, signal]),
+    });
   } catch (error) {
     throw new CallFailed(step, undefined, error, timeoutMs);
   }

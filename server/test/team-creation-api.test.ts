@@ -9,8 +9,11 @@ import type { Hono } from "hono";
 import { ClerkAPIResponseError } from "@clerk/backend/errors";
 import { CreatedTeamBody, TeamCreationRefusalBody } from "@warden/contracts";
 import type { AppEnv } from "../src/app.ts";
+import { clerkBackendApi } from "../src/clerk-backend-api.ts";
 import { clerkDiscordToken, clerkTeamOrganizations } from "../src/clerk-organizations.ts";
 import { createDiscordCheck } from "../src/discord-check.ts";
+import { discordServers } from "../src/discord.ts";
+import type { Fetch } from "../src/http-call.ts";
 import { createLogger } from "../src/log.ts";
 import { writeCreatedTeam } from "../src/members.ts";
 import type { ClerkTeamOrganizations, DiscordCheck, DiscordChecker } from "../src/team-creation.ts";
@@ -40,15 +43,15 @@ const SERVER_ID = "123456789012345678";
 /** A fake Clerk that keeps each call, creating a fresh Organization unless a case says what `create` does. */
 function fakeClerk(
   calls: {
-    create?: (name: string, createdBy: string) => Promise<{ id: string }>;
+    create?: (name: string, createdBy: string, signal?: AbortSignal) => Promise<{ id: string }>;
     delete?: (id: string) => Promise<void>;
   } = {},
 ) {
   const sent = { create: [] as { name: string; createdBy: string }[], delete: [] as string[] };
   const clerk: ClerkTeamOrganizations = {
-    create: async (name, createdBy) => {
+    create: async (name, createdBy, signal) => {
       sent.create.push({ name, createdBy });
-      return calls.create ? calls.create(name, createdBy) : { id: newTeam() };
+      return calls.create ? calls.create(name, createdBy, signal) : { id: newTeam() };
     },
     delete: async (id) => {
       sent.delete.push(id);
@@ -80,6 +83,34 @@ function deferred<T>() {
     reject = rej;
   });
   return { promise, resolve, reject };
+}
+
+/** A call that never answers, and rejects with the signal's reason once it fires (as fetch does); none never settles. */
+/**
+ * A fetch that hangs until its signal fires (rejecting with the signal's reason, as fetch does), or answers what
+ * `answer` gives for the URL. `sent` holds each request's method, URL and whether its signal had fired once the route
+ * answered, read when the test reads it.
+ */
+function hangingFetch(answer: (url: string) => Response | undefined = () => undefined) {
+  const requests: { method: string; url: string; signal: AbortSignal }[] = [];
+  const fetch: Fetch = (url, init) => {
+    requests.push({ method: init.method ?? "GET", url, signal: init.signal! });
+    const answered = answer(url);
+    if (answered !== undefined) return Promise.resolve(answered);
+    return untilAborted(init.signal ?? undefined);
+  };
+  return {
+    fetch,
+    get sent() {
+      return requests.map(({ method, url, signal }) => [method, url, signal.aborted] as const);
+    },
+  };
+}
+
+function untilAborted<T>(signal: AbortSignal | undefined): Promise<T> {
+  return new Promise<T>((_, reject) => {
+    signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+  });
 }
 
 /** A Discord check that answers only when a case says: each call is one of `running`, in the order asked. */
@@ -561,6 +592,58 @@ describe("POST /api/teams: when Clerk or the write fails", () => {
     );
   });
 
+  // #908: the create the route stopped waiting for is stopped too, so nothing of it runs once the route has answered.
+  const STOPPED_CREATE =
+    "Clerk didn't answer the create in time, so it was stopped; an Organization Clerk made anyway has no Team: find it in Clerk by its creator's user id and delete it";
+  it("stops a create Clerk doesn't answer in time: its signal fires as the route answers 503, and the next press isn't held", async () => {
+    const founder = newUser();
+    const signals: AbortSignal[] = [];
+    let creates = 0;
+    const { clerk, sent } = fakeClerk({
+      create: (_name, _createdBy, signal) => {
+        if (creates++ > 0) return Promise.resolve({ id: newTeam() });
+        if (signal !== undefined) signals.push(signal);
+        return untilAborted(signal);
+      },
+    });
+    const { create, lines } = creating({
+      teamCreators: [founder],
+      teamCreation: { clerk, clerkTimeoutMs: 20, now: () => 0 },
+    });
+
+    const answer = await create(founder, { name: "Acme" });
+
+    expect(answer).toMatchObject({ status: 503, body: { code: "clerk_unreachable" } });
+    expect(signals.map((s) => s.aborted)).toEqual([true]);
+    // Clerk may have made the Organization before the stop reached it, and Warden can't learn its id to delete it.
+    expect(logged(lines, "ERROR", STOPPED_CREATE)).toEqual([
+      expect.objectContaining({ userId: founder }),
+    ]);
+    // The stopped create settled with the answer, so the person's next press goes to Clerk at once.
+    expect((await create(founder, { name: "Acme" })).status).toBe(201);
+    expect(sent.create).toHaveLength(2);
+    expect(sent.delete).toEqual([]);
+  });
+
+  it("stops the create's request at Clerk through the real client: its fetch sees the abort as the route answers 503", async () => {
+    const founder = newUser();
+    const hung = hangingFetch();
+    const { create } = creating({
+      teamCreators: [founder],
+      teamCreation: {
+        clerk: clerkTeamOrganizations(clerkBackendApi({ secretKey: "sk_test", fetch: hung.fetch })),
+        clerkTimeoutMs: 20,
+        now: () => 0,
+      },
+    });
+
+    expect(await create(founder, { name: "Acme" })).toMatchObject({
+      status: 503,
+      body: { code: "clerk_unreachable" },
+    });
+    expect(hung.sent).toEqual([["POST", "https://api.clerk.com/v1/organizations", true]]);
+  });
+
   // #906: each press while Clerk is slow would send one more create, and make (then delete) one more Organization.
   it("answers 503 clerk_unreachable without a second create while that person's late create is in flight, then calls Clerk again once it settles", async () => {
     const founder = newUser();
@@ -806,8 +889,72 @@ describe("POST /api/teams: a Discord check that doesn't answer", () => {
     expect(sent.create).toEqual([]);
   });
 
-  // #906: a timed-out check runs on, so each retry starting one more would let one person start any number of them.
   const unreachable = { status: 503, body: { code: "discord_unreachable" } };
+
+  // #908: the check the route stopped waiting for is stopped too, so nothing of it runs once the route has answered.
+  it("stops a check that doesn't answer in time: its signal fires as the route answers 503, and the next press checks afresh", async () => {
+    const signals: AbortSignal[] = [];
+    const asked: string[] = [];
+    const discordCheck: DiscordChecker = {
+      check: (userId, _serverId, signal) => {
+        asked.push(userId);
+        if (signal !== undefined) signals.push(signal);
+        return untilAborted(signal);
+      },
+    };
+    const { create } = creating({
+      teamCreation: {
+        clerk: fakeClerk().clerk,
+        discordServerId: SERVER_ID,
+        discordCheck,
+        clerkTimeoutMs: 20,
+        now: () => 0,
+      },
+    });
+    const userId = newUser();
+
+    expect(await create(userId, { name: "Acme" })).toMatchObject(unreachable);
+    expect(signals.map((s) => s.aborted)).toEqual([true]);
+    expect(await create(userId, { name: "Acme" })).toMatchObject(unreachable);
+    expect(asked).toEqual([userId, userId]);
+  });
+
+  it.each([
+    ["Clerk's token read", "https://api.clerk.com/v1/users/"],
+    ["Discord's server list", "https://discord.com/api/v10/users/@me/guilds"],
+  ])(
+    "stops %s through the real check: its fetch sees the abort as the route answers 503",
+    async (_, hangsAt) => {
+      const hung = hangingFetch((url) =>
+        url.startsWith(hangsAt)
+          ? undefined
+          : Response.json({ data: [{ token: "tok_discord", scopes: ["guilds"] }] }),
+      );
+      const discordCheck = createDiscordCheck({
+        discordToken: clerkDiscordToken(
+          clerkBackendApi({ secretKey: "sk_test", fetch: hung.fetch }),
+        ),
+        discordServers: discordServers({ fetch: hung.fetch }),
+        logger: createLogger(() => {}),
+      });
+      const { create } = creating({
+        teamCreation: {
+          clerk: fakeClerk().clerk,
+          discordServerId: SERVER_ID,
+          discordCheck,
+          clerkTimeoutMs: 20,
+          now: () => 0,
+        },
+      });
+
+      expect(await create(newUser(), { name: "Acme" })).toMatchObject(unreachable);
+      const [hanging] = hung.sent.filter(([, url]) => url.startsWith(hangsAt));
+      expect(hanging?.[2]).toBe(true);
+    },
+  );
+
+  // #906: a check that doesn't heed its signal runs on, so each retry starting one more would let one person start any
+  // number of them.
 
   /** The app under discord with a server id, its Discord check `slow`'s and its timeout short. */
   const slowly = (

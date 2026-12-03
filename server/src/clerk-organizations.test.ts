@@ -1,4 +1,3 @@
-import type { createClerkClient } from "@clerk/backend";
 import { ClerkAPIResponseError } from "@clerk/backend/errors";
 import { describe, expect, it } from "vitest";
 import {
@@ -421,28 +420,36 @@ describe("clerkOrganizations' invitedRole", () => {
 });
 
 describe("clerkTeamOrganizations (spec #845)", () => {
-  it("takes the SDK client's own organizations (pnpm typecheck fails here when the SDK's shape moves)", () => {
-    // index.ts hands in `createClerkClient(...).organizations`, so it must be a TeamOrganizationApi.
-    const fits = (sdk: ReturnType<typeof createClerkClient>): TeamOrganizationApi =>
-      sdk.organizations;
-    expect(fits).toBeTypeOf("function");
-  });
-
-  /** A `TeamOrganizationApi` that keeps each call's arguments, and answers or throws as a case sets. */
+  /** A `TeamOrganizationApi` that keeps each call's arguments and signal, and answers or throws as a case sets. */
   function teamApi(calls: Partial<TeamOrganizationApi> = {}) {
-    const sent: { create: unknown[]; delete: unknown[] } = { create: [], delete: [] };
+    const sent: { create: unknown[]; delete: unknown[]; signals: (AbortSignal | undefined)[] } = {
+      create: [],
+      delete: [],
+      signals: [],
+    };
     const api: TeamOrganizationApi = {
-      createOrganization: async (params) => {
+      createOrganization: async (params, signal) => {
         sent.create.push(params);
+        sent.signals.push(signal);
         return calls.createOrganization ? calls.createOrganization(params) : { id: "org_new" };
       },
-      deleteOrganization: async (id) => {
+      deleteOrganization: async (id, signal) => {
         sent.delete.push(id);
+        sent.signals.push(signal);
         return calls.deleteOrganization?.(id);
       },
     };
     return { api, sent };
   }
+
+  it("hands the route's signal to createOrganization and deleteOrganization, so a timed-out call stops (#908)", async () => {
+    const { api, sent } = teamApi();
+    const signal = new AbortController().signal;
+
+    await clerkTeamOrganizations(api).create("Acme", "user_1", signal);
+    await clerkTeamOrganizations(api).delete("org_new", signal);
+    expect(sent.signals).toEqual([signal, signal]);
+  });
 
   it("calls createOrganization with the name and createdBy, and answers its id", async () => {
     const { api, sent } = teamApi();
@@ -501,24 +508,28 @@ describe("clerkTeamOrganizations (spec #845)", () => {
 });
 
 describe("clerkDiscordToken (spec #845, #855)", () => {
-  it("takes the SDK client's own users (pnpm typecheck fails here when the SDK's shape moves)", () => {
-    // index.ts hands in `createClerkClient(...).users`, so it must be a DiscordTokenApi.
-    const fits = (sdk: ReturnType<typeof createClerkClient>): DiscordTokenApi => sdk.users;
-    expect(fits).toBeTypeOf("function");
-  });
-
-  /** A `DiscordTokenApi` answering `data` (or throwing `error`), keeping what each call asked for. */
+  /** A `DiscordTokenApi` answering `data` (or throwing `error`), keeping what each call asked for and its signal. */
   function tokenApi(answer: { data: { token: string; scopes?: string[] }[] } | { error: Error }) {
     const asked: [string, string][] = [];
+    const signals: (AbortSignal | undefined)[] = [];
     const api: DiscordTokenApi = {
-      getUserOauthAccessToken: async (userId, provider) => {
+      getUserOauthAccessToken: async (userId, provider, signal) => {
         asked.push([userId, provider]);
+        signals.push(signal);
         if ("error" in answer) throw answer.error;
         return answer;
       },
     };
-    return { api, asked };
+    return { api, asked, signals };
   }
+
+  it("hands the Discord check's signal to the token read, so a timed-out read stops (#908)", async () => {
+    const { api, signals } = tokenApi({ data: [] });
+    const signal = new AbortController().signal;
+
+    await clerkDiscordToken(api).read("user_1", signal);
+    expect(signals).toEqual([signal]);
+  });
 
   it("asks for that person's discord token, and answers the first with its scopes", async () => {
     const { api, asked } = tokenApi({

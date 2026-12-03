@@ -34,13 +34,21 @@ export type DiscordCheck =
   /** Clerk or Discord didn't answer. */
   | { kind: "discord_unreachable" };
 
-/** Whether a person is in the Discord server, as #855's check answers. */
-export type DiscordChecker = { check(userId: string, serverId: string): Promise<DiscordCheck> };
+/**
+ * Whether a person is in the Discord server, as #855's check answers. `signal` fires when the route stops waiting, and
+ * stops each call the check is making (#908).
+ */
+export type DiscordChecker = {
+  check(userId: string, serverId: string, signal?: AbortSignal): Promise<DiscordCheck>;
+};
 
-/** Clerk's Organization calls Team creation makes: `createdBy` becomes the Organization's `org:admin`. */
+/**
+ * Clerk's Organization calls Team creation makes: `createdBy` becomes the Organization's `org:admin`. `signal` fires
+ * when the route stops waiting, and stops the call (#908).
+ */
 export type ClerkTeamOrganizations = {
-  create(name: string, createdBy: string): Promise<{ id: string }>;
-  delete(id: string): Promise<void>;
+  create(name: string, createdBy: string, signal?: AbortSignal): Promise<{ id: string }>;
+  delete(id: string, signal?: AbortSignal): Promise<void>;
 };
 
 /**
@@ -64,8 +72,12 @@ export type TeamCreation = {
   answer(c: Context<AppEnv>, userId: string): Promise<Response>;
 };
 
-/** Thrown when Clerk or the Discord check takes longer than the timeout; the call it raced may still answer. */
+/**
+ * Thrown when Clerk or the Discord check takes longer than the timeout, and the reason its signal fires with (#908).
+ * Named as `AbortSignal.timeout`'s throw is, so a call that reads timeouts by name (`http-call.ts`) reads it as one.
+ */
 class TimedOut extends Error {
+  override name = "TimeoutError";
   constructor(what: string, ms: number) {
     super(`${what} didn't answer within ${ms} ms`);
   }
@@ -76,9 +88,9 @@ class TimedOut extends Error {
  * then forgotten, keeping nothing of its answer. A person with two in flight stays remembered until both settle.
  *
  * No cap on its keys, unlike the rate limit's (`createAttemptLimit`'s `maxKeys`): an entry lives only while its call
- * runs (a Clerk call has no timeout of its own, so up to about 5 minutes), so it holds no more than the calls running,
- * and the rate limit bounds those per person (it counts presses sent at once). Forgetting a person whose call still
- * runs would let them start another, the very thing this is for (#906).
+ * runs, and a timed-out call is stopped as the route answers (#908), so it holds no more than the calls running, and
+ * the rate limit bounds those per person (it counts presses sent at once). Forgetting a person whose call still runs
+ * would let them start another, the very thing this is for (#906).
  */
 function createInFlight<T>() {
   const calls = new Map<string, Set<Promise<T>>>();
@@ -170,18 +182,27 @@ export function createTeamCreation({
 }): TeamCreation {
   // Kept in this instance's memory, keyed by Clerk user id: each Cloud Run instance counts on its own (threat A5).
   const attempts = createAttemptLimit({ max: TEAM_CREATIONS_PER_HOUR, windowMs: HOUR_MS, now });
-  // A timed-out call runs on, and its 503 is taken back, so each retry starting one more would let one person start any
-  // number of them (#906). Per Clerk user id, these hold the one slow call of each kind that person has in flight, and
-  // forget it as it settles: the Discord check, which a retry joins, and a timed-out Organization create, which a retry
-  // can't join (its name may differ), so it waits on it with a 503.
+  // A 503 is taken back, so a slow call that each retry started one more of would let one person start any number of
+  // them (#906). A timed-out call is stopped as the route answers (#908); until it settles, these hold, per Clerk user
+  // id, the one slow call of each kind that person has in flight, and forget it as it settles: the Discord check, which
+  // a retry joins, and a timed-out Organization create, which a retry can't join (its name may differ), so it waits on
+  // it with a 503.
   const runningChecks = createInFlight<DiscordCheck>();
   const lateCreates = createInFlight<{ id: string }>();
 
-  /** The person's running Discord check, or a fresh one; it's forgotten as it settles, keeping nothing of its answer. */
-  function sharedCheck(checker: DiscordChecker, userId: string, serverId: string) {
+  /**
+   * The person's running Discord check, or a fresh one stopped by `signal`; it's forgotten as it settles, keeping
+   * nothing of its answer. A retry that joins it waits on the first press's signal, which fires first.
+   */
+  function sharedCheck(
+    checker: DiscordChecker,
+    userId: string,
+    serverId: string,
+    signal: AbortSignal,
+  ) {
     const running = runningChecks.get(userId);
     if (running !== undefined) return running;
-    const check = checker.check(userId, serverId);
+    const check = checker.check(userId, serverId, signal);
     runningChecks.add(userId, check);
     return check;
   }
@@ -198,15 +219,12 @@ export function createTeamCreation({
     }
     let checked: DiscordCheck;
     try {
-      // After this timeout the check isn't stopped: it may page on through Discord (each page has its own timeout, at
-      // most MAX_PAGES of them) and log its own "didn't answer" line beside this route's. Stopping it means an
-      // AbortSignal through `DiscordChecker.check`, `DiscordServers.includes` and `callJson`'s timeout, a change to
-      // slice 1b's interface and the shared HTTP call, so it's left for its own ticket (#855 review). A retry while it
-      // runs joins it instead of starting another, so one person has at most one running (#906).
-      checked = await inTime(
-        "The Discord check",
-        sharedCheck(discordCheck, userId, discordServerId),
-      );
+      // At this timeout the check is stopped: its signal ends Clerk's token read or Discord's page in flight (#908), and
+      // it logs its own "didn't answer" line beside this route's. A retry while it runs joins it instead of starting
+      // another, so one person has at most one running (#906).
+      checked = await timed("The Discord check", (signal) =>
+        sharedCheck(discordCheck, userId, discordServerId, signal),
+      ).answer;
     } catch (error) {
       logger.error("the Discord check failed; the Team wasn't created", { userId, error });
       return { status: 503, body: DISCORD_UNREACHABLE };
@@ -243,17 +261,23 @@ export function createTeamCreation({
     return { status: 503, body: DISCORD_UNREACHABLE };
   }
 
-  /** `call`'s answer, or a TimedOut throw after `clerkTimeoutMs`. */
-  async function inTime<T>(what: string, call: Promise<T>): Promise<T> {
+  /**
+   * The call `start` makes with a signal that fires after `clerkTimeoutMs`, stopping it (#908), and `answer`: its
+   * answer, or a TimedOut throw as the signal fires, even from a call that doesn't heed it.
+   */
+  function timed<T>(what: string, start: (signal: AbortSignal) => Promise<T>) {
+    const controller = new AbortController();
+    const call = start(controller.signal);
     let timer: NodeJS.Timeout | undefined;
     const timeout = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new TimedOut(what, clerkTimeoutMs)), clerkTimeoutMs);
+      timer = setTimeout(() => {
+        const timedOut = new TimedOut(what, clerkTimeoutMs);
+        controller.abort(timedOut);
+        reject(timedOut);
+      }, clerkTimeoutMs);
     });
-    try {
-      return await Promise.race([call, timeout]);
-    } finally {
-      clearTimeout(timer);
-    }
+    const answer = Promise.race([call, timeout]).finally(() => clearTimeout(timer));
+    return { call, answer };
   }
 
   /** Whether Warden has the Team `organization`, read back after its write failed; undefined when that read fails. */
@@ -271,7 +295,7 @@ export function createTeamCreation({
   /** Deletes an Organization the Team wasn't written for, logging an error with its id when Clerk won't. */
   async function deleteOrganization(organization: string, userId: string) {
     try {
-      await inTime("Clerk", clerk.delete(organization));
+      await timed("Clerk", (signal) => clerk.delete(organization, signal)).answer;
       return true;
     } catch (error) {
       logger.error("couldn't delete a Clerk Organization with no Team; delete it in Clerk", {
@@ -315,8 +339,9 @@ export function createTeamCreation({
   }
 
   /**
-   * A create Clerk answers after the timeout made an Organization nobody was told of: it's deleted as it arrives. Until
-   * the create settles, the person's presses wait on it rather than send Clerk another (#906).
+   * A create Clerk answers after the timeout made an Organization nobody was told of: it's deleted as it arrives. Its
+   * signal stopped it (#908), so it answers only when the answer was already on its way. Until the create settles, the
+   * person's presses wait on it rather than send Clerk another (#906).
    */
   function deleteWhenCreated(created: Promise<{ id: string }>, userId: string) {
     lateCreates.add(userId, created);
@@ -375,10 +400,12 @@ export function createTeamCreation({
       }
 
       const { name } = parsed.data;
-      const created = clerk.create(name, userId);
+      const { call: created, answer } = timed("Clerk", (signal) =>
+        clerk.create(name, userId, signal),
+      );
       let organization: string;
       try {
-        ({ id: organization } = await inTime("Clerk", created));
+        ({ id: organization } = await answer);
       } catch (error) {
         if (error instanceof ClerkRefusedName) {
           // Still counted against the rate limit, so nobody can send Clerk unlimited bad names.
@@ -390,8 +417,14 @@ export function createTeamCreation({
           return c.json({ error: error.message }, 400);
         }
         if (error instanceof TimedOut) deleteWhenCreated(created, userId);
-        // A 401 or 403 lands here too: Warden's Clerk key or settings, not the person's name, so they may try again.
-        logger.error("Clerk didn't create the Organization; nothing was written", {
+        // A 401 or 403 lands here too: Warden's Clerk key or settings, not the person's name, so they may try again. A
+        // create stopped at the timeout (#908) may still have made an Organization Warden can't learn the id of, so its
+        // line says where to find it.
+        const message =
+          error instanceof TimedOut
+            ? "Clerk didn't answer the create in time, so it was stopped; an Organization Clerk made anyway has no Team: find it in Clerk by its creator's user id and delete it"
+            : "Clerk didn't create the Organization; nothing was written";
+        logger.error(message, {
           userId,
           ...clerkAnswer(error),
           error,

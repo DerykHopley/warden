@@ -35,23 +35,31 @@ function checkWith({
 }) {
   const read: string[] = [];
   const asked: [string, string][] = [];
+  const signals: (AbortSignal | undefined)[] = [];
   const discordToken: DiscordTokens = {
-    read: async (userId) => {
+    read: async (userId, signal) => {
       read.push(userId);
+      signals.push(signal);
       if ("throws" in token) throw token.throws;
       return token;
     },
   };
   const discordServers: DiscordServers = {
-    includes: async (sent, serverId) => {
+    includes: async (sent, serverId, signal) => {
       asked.push([sent, serverId]);
+      signals.push(signal);
       if (typeof discord === "object") throw discord.throws;
       return discord;
     },
   };
   const logger = createLogger((line) => lines.push(line));
   const check = createDiscordCheck({ discordToken, discordServers, logger });
-  return { check: () => check.check(USER, SERVER_ID), read, asked };
+  return {
+    check: (signal?: AbortSignal) => check.check(USER, SERVER_ID, signal),
+    read,
+    asked,
+    signals,
+  };
 }
 
 describe("the Discord check's answers", () => {
@@ -196,6 +204,16 @@ describe("the Discord check when Clerk or Discord doesn't answer (story 6)", () 
     const { check } = checkWith({ discord: { throws: bug } });
 
     await expect(check()).rejects.toBe(bug);
+  });
+});
+
+describe("the Discord check's signal (#908)", () => {
+  it("hands its signal to Clerk's token read and Discord's server list, so a timed-out check stops both", async () => {
+    const { check, signals } = checkWith({ discord: "in_server" });
+    const signal = new AbortController().signal;
+
+    expect(await check(signal)).toEqual({ kind: "in_discord_server" });
+    expect(signals).toEqual([signal, signal]);
   });
 });
 

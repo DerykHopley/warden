@@ -137,6 +137,31 @@ describe("discordServers", () => {
     expect(error.message).toContain("timed out after 50 ms");
   });
 
+  it("stops a page Discord hasn't answered when the caller's signal fires, closing its connection (#908)", async () => {
+    const closed: Promise<void>[] = [];
+    let arrived!: () => void;
+    const asked = new Promise<void>((resolve) => (arrived = resolve));
+    const { fetch, requests } = await stubDiscord((_request, res) => {
+      closed.push(new Promise((resolve) => res.on("close", () => resolve())));
+      arrived();
+      // Never answers.
+    });
+    const caller = new AbortController();
+    const call = discordServers({ fetch, timeoutMs: 10_000 }).includes(
+      TOKEN,
+      SERVER_ID,
+      caller.signal,
+    );
+    await asked;
+    caller.abort();
+
+    const error = await unavailable(call);
+    expect(error).toMatchObject({ step: "Discord's server list, page 1", status: undefined });
+    expect(error.message).toContain("was stopped");
+    await closed[0];
+    expect(requests).toHaveLength(1);
+  });
+
   it("throws DiscordUnavailable for a lost connection (story 6)", async () => {
     const { fetch } = await stubDiscord((_request, _res, req) => req.socket.destroy());
     const error = await unavailable(

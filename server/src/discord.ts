@@ -26,9 +26,10 @@ export type DiscordServerAnswer = "in_server" | "not_in_server" | "token_refused
 export interface DiscordServers {
   /**
    * Whether the servers of `token`'s person include `serverId`. Answers as soon as a page holds it, and reads no
-   * further page. Throws DiscordUnavailable when Discord doesn't answer which.
+   * further page. Throws DiscordUnavailable when Discord doesn't answer which, or when `signal` fires first: it stops
+   * the page being read, and reads no further page (#908).
    */
-  includes(token: string, serverId: string): Promise<DiscordServerAnswer>;
+  includes(token: string, serverId: string, signal?: AbortSignal): Promise<DiscordServerAnswer>;
 }
 
 /**
@@ -75,7 +76,7 @@ export function discordServers({
   timeoutMs?: number;
 } = {}): DiscordServers {
   return {
-    async includes(token, serverId) {
+    async includes(token, serverId, signal) {
       let after: string | undefined;
       for (let page = 1; page <= MAX_PAGES; page++) {
         const step = `Discord's server list, page ${page}`;
@@ -89,12 +90,14 @@ export function discordServers({
             url: url.href,
             init: { headers: { Authorization: `Bearer ${token}`, Accept: "application/json" } },
             timeoutMs,
+            signal,
           });
         } catch (error) {
           if (!(error instanceof CallFailed)) throw error;
           const code = failureCode(error);
-          const why =
-            code === "timeout"
+          const why = signal?.aborted
+            ? "was stopped by its caller"
+            : code === "timeout"
               ? `timed out after ${timeoutMs} ms`
               : `failed (${code ?? "no code"})`;
           throw new DiscordUnavailable(step, error.status, why, code);
