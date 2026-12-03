@@ -57,14 +57,6 @@ export async function fetchCatalogues(getToken: GetToken): Promise<CataloguesRes
     : { kind: "catalogues", catalogues: body.catalogues };
 }
 
-/**
- * Reads the Catalogues as `fetchCatalogues` does, but only once /api/me says the session is in `team`, the Team Setup
- * was opened in, and with the token that answer was asked with (`askInTeam`, #820): each Catalogue's state is the
- * Team's, and the answer names no Team. While /api/me names another Team, or gives no answer, nothing is read.
- */
-export const fetchCataloguesInTeam = (getToken: GetToken, team: string | null) =>
-  askInTeam(getToken, team, fetchCatalogues);
-
 export type SwitchResult =
   | { kind: "switched"; catalogue: TeamCatalogue }
   /** 403: the person isn't an Admin (any more), or has no Team. */

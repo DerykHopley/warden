@@ -221,9 +221,8 @@ describe("SetupPage", () => {
       "/api/hook",
       "/api/judge/model",
     ];
+    // That each section then reads as not answering is useTeamRead's (warden-call.test.tsx).
     expect(READ_PATHS.filter((path) => callsTo(path).length > 0)).toEqual([]);
-    // Each section says Warden isn't answering, with Retry, in place of another Team's answer.
-    expect(screen.getAllByText("Warden's server isn't answering")).toHaveLength(READ_PATHS.length);
   });
 
   it("shows an Admin the install link to the App's page on GitHub", async () => {

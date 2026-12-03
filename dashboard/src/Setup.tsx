@@ -15,15 +15,15 @@ import {
   type TeamCatalogue,
 } from "@warden/contracts";
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { NOT_ANSWERING, TEAM_NOT_OPENED, tryAgainIn, type GetToken } from "./api.ts";
+import { NOT_ANSWERING, TEAM_NOT_OPENED, tryAgainIn, type GetToken, type Refused } from "./api.ts";
 import type { PageProps } from "./App.tsx";
 import { calendarDayWords, dayAndTimeWords } from "./date-words.ts";
 import { useFocusLineWhenButtonGoes } from "./decision-form.tsx";
 import {
-  fetchGitHubAppInTeam,
-  fetchInstallationsInTeam,
-  fetchReposInTeam,
-  fetchWriteGrantsInTeam,
+  fetchGitHubApp,
+  fetchInstallations,
+  fetchRepos,
+  fetchWriteGrants,
   installationIdFrom,
   installUrl,
   READ_APP,
@@ -32,7 +32,6 @@ import {
   startSignIn,
   tooManyTries,
   WRITE_APP,
-  type GitHubAppResult,
   type ReposResult,
   type WardenApp,
 } from "./github-setup.ts";
@@ -51,12 +50,12 @@ import {
 import {
   CATALOGUES_ANCHOR,
   cataloguesChanged,
-  fetchCataloguesInTeam,
+  fetchCatalogues,
   switchCatalogueInTeam,
   watchCatalogues,
   type CataloguesResult,
 } from "./vouch.ts";
-import { CallRefused, TeamRefused, useLastAnswer, useWardenCall } from "./warden-call.tsx";
+import { CallRefused, TeamRefused, useLastAnswer, useTeamRead } from "./warden-call.tsx";
 
 /** How long after each answer the repo list is read again while a listed Scan is queued or running. */
 const READ_AGAIN_MS = 5_000;
@@ -228,16 +227,15 @@ function AppSection(props: AppSectionProps) {
 
 /**
  * The app's settings, asked for only by an Admin: a Lead or a Member never calls the app's settings route. Like every
- * Setup read, it's asked only once /api/me confirms the Team the page was opened in (#820).
+ * Setup read, it's asked only once /api/me confirms the Team the page was opened in (`useTeamRead`, #820).
  */
 function useGitHubApp({ getToken, me, onSessionEnded, refreshMe, words }: AppProps) {
   const { app: wardenApp } = words;
-  const { team } = me;
-  const ask = useCallback(
-    () => fetchGitHubAppInTeam(getToken, team, wardenApp),
-    [getToken, team, wardenApp],
+  const read = useCallback(
+    (confirmed: GetToken) => fetchGitHubApp(confirmed, wardenApp),
+    [wardenApp],
   );
-  const app = useWardenCall<GitHubAppResult>(ask, onSessionEnded);
+  const app = useTeamRead(read, { getToken, me, onSessionEnded });
   // A 403: the person's Role changed since /api/me answered, so the shell asks again, once the page has rendered.
   const notAdmin = app.result !== "loading" && app.result.kind === "not-admin";
   useEffect(() => {
@@ -469,7 +467,7 @@ function LinkedInstallationList(props: SectionProps) {
   return (
     <InstallationLines
       {...props}
-      read={fetchInstallationsInTeam}
+      read={fetchInstallations}
       section="installations"
       loading="Loading the Team's GitHub link…"
       linesOf={(result) => (result.kind === "installations" ? result.installations : undefined)}
@@ -485,7 +483,7 @@ function WriteGrantList(props: SectionProps) {
   return (
     <InstallationLines
       {...props}
-      read={fetchWriteGrantsInTeam}
+      read={fetchWriteGrants}
       section="grants"
       loading="Loading the Team's write access…"
       empty="No write access granted."
@@ -499,8 +497,8 @@ function WriteGrantList(props: SectionProps) {
 
 /**
  * One line per installation in a Team's read, in `words`, for every Role: `loading` until it answers, then the
- * refusals every call shows, or `empty` (when given, else nothing) for none. `read` asks in the Team Setup was opened
- * in; `linesOf` picks the installations out of an answer, or undefined for a refusal; `section` tells Setup it has
+ * refusals every call shows, or `empty` (when given, else nothing) for none. `read` is asked in the Team Setup was
+ * opened in (`useTeamRead`); `linesOf` picks the installations out of an answer, or undefined for a refusal; `section` tells Setup it has
  * answered.
  */
 function InstallationLines<R extends { kind: string }, Line extends { installation_id: number }>({
@@ -515,16 +513,14 @@ function InstallationLines<R extends { kind: string }, Line extends { installati
   linesOf,
   words,
 }: SectionProps & {
-  read: (getToken: GetToken, team: string | null) => Promise<R>;
+  read: (getToken: GetToken) => Promise<R>;
   section: AskingSection;
   loading: string;
   empty?: string;
-  linesOf: (result: R) => Line[] | undefined;
+  linesOf: (result: R | Refused) => Line[] | undefined;
   words: (line: Line) => string;
 }) {
-  const { team } = me;
-  const ask = useCallback(() => read(getToken, team), [read, getToken, team]);
-  const call = useWardenCall<R>(ask, onSessionEnded);
+  const call = useTeamRead(read, { getToken, me, onSessionEnded });
   useReportAnswered(call.result !== "loading", section, onAnswered);
   if (call.result === "loading") return <p className="muted">{loading}</p>;
   const lines = linesOf(call.result);
@@ -578,9 +574,7 @@ function withScan(list: ReposResult | "loading", scan: ScanBody): ReposResult | 
 }
 
 function RepoList({ getToken, me, onSessionEnded, refreshMe, onAnswered }: SectionProps) {
-  const { team } = me;
-  const ask = useCallback(() => fetchReposInTeam(getToken, team), [getToken, team]);
-  const list = useWardenCall<ReposResult>(ask, onSessionEnded);
+  const list = useTeamRead(fetchRepos, { getToken, me, onSessionEnded });
   const { refresh } = list;
   // The last list read. While a Scan in it is under way, a read that fails keeps it on screen and the reading goes on.
   const repos = useLastAnswer(list, "repos");
@@ -725,12 +719,11 @@ function withCatalogue(
  */
 function CatalogueSection({ onAnswered, ...props }: SectionProps) {
   const { getToken, me, onSessionEnded } = props;
-  const { team } = me;
-  const ask = useCallback(() => fetchCataloguesInTeam(getToken, team), [getToken, team]);
-  const list = useWardenCall<CataloguesResult>(ask, onSessionEnded);
+  const list = useTeamRead(fetchCatalogues, { getToken, me, onSessionEnded });
   const { refresh, setResult } = list;
   // A switch a Team switch dropped (its page gone before the answer) that changed the Team shown now reads the
   // Catalogues again, whether this page sent it or one the switch replaced.
+  const { team } = me;
   useEffect(
     () =>
       watchCatalogues((changedIn) => {

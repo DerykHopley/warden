@@ -1,8 +1,11 @@
-// `useLastAnswer`, the one place a page keeps the last good answer of a `useWardenCall` through a failed refresh (#698).
-// Its pages' own tests (Setup's repo list, People's members list) show it on screen; these pin the rule itself.
-import { act, renderHook } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
-import { useLastAnswer, type WardenCall } from "../src/warden-call.tsx";
+// `useLastAnswer`, the one place a page keeps the last good answer of a `useWardenCall` through a failed refresh (#698),
+// and `useTeamRead`, the one way Setup's sections read their Team (#820). Their pages' own tests (Setup's sections,
+// People's members list) show them on screen; these pin the rules themselves.
+import { act, renderHook, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { GetToken } from "../src/api.ts";
+import { useLastAnswer, useTeamRead, type WardenCall } from "../src/warden-call.tsx";
+import { fetchMock, meIn, serve } from "./fake-api.ts";
 
 type Answer = { kind: "items"; items: string[] } | { kind: "not-answering" };
 
@@ -71,5 +74,50 @@ describe("useLastAnswer", () => {
     hook.rerender();
     expect(read()).toBe(REFUSED);
     expect(hook.result.current.last).toEqual({ kind: "items", items: ["b"] });
+  });
+});
+
+describe("useTeamRead (#820)", () => {
+  beforeEach(() => {
+    fetchMock.mockReset();
+    vi.stubGlobal("fetch", fetchMock);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  /** A read that answers with the token it was handed, so a test sees which one that was. */
+  const read = vi.fn(async (getToken: GetToken) => ({ kind: "read", token: await getToken() }));
+  beforeEach(() => {
+    read.mockClear();
+  });
+  // One `onSessionEnded` for every render, as a page holds it: a new one would ask again.
+  const renderTeamRead = (getToken: GetToken) => {
+    const given = { getToken, me: { team: "org_a" }, onSessionEnded: vi.fn() };
+    return renderHook(() => useTeamRead(read, given));
+  };
+
+  it("reads with the token /api/me confirmed the Team with, not a later one", async () => {
+    let tokens = 0;
+    serve({ me: meIn("org_a") });
+
+    const hook = renderTeamRead(async () => `token-${++tokens}`);
+
+    await waitFor(() =>
+      expect(hook.result.current.result).toEqual({ kind: "read", token: "token-1" }),
+    );
+    expect(read).toHaveBeenCalledOnce();
+  });
+
+  it("reads nothing while /api/me names another Team, and counts as not answering", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    serve({ me: meIn("org_left") });
+
+    const hook = renderTeamRead(async () => "session-token");
+    await act(() => vi.runAllTimersAsync());
+
+    expect(hook.result.current.result).toEqual({ kind: "not-answering" });
+    expect(read).not.toHaveBeenCalled();
   });
 });

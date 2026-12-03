@@ -25,7 +25,7 @@ import {
   type Schema,
   type TeamRefusal,
 } from "./api.ts";
-import { askInTeam, confirmTeam, type TeamCheckRefused } from "./products.ts";
+import { confirmTeam, type TeamCheckRefused } from "./products.ts";
 
 /** Where the read app's sign-in attempt is kept: `sessionStorage`, this tab's only, gone when it closes. */
 export const ATTEMPT_KEY = "warden.githubSignIn";
@@ -89,15 +89,6 @@ export async function fetchGitHubApp(getToken: GetToken, app: WardenApp): Promis
 }
 
 /**
- * Reads an app's settings as `fetchGitHubApp` does, but only once /api/me says the session is in `team`, the Team Setup
- * was opened in, and with the token that answer was asked with (`askInTeam`): right after a Team switch Clerk can still
- * hand out a token for the Team just left, and the answer names no Team. While /api/me names another Team, or gives no
- * answer, nothing is read. Each Setup read below has an `InTeam` form the same way (#820).
- */
-export const fetchGitHubAppInTeam = (getToken: GetToken, team: string | null, app: WardenApp) =>
-  askInTeam(getToken, team, (confirmed) => fetchGitHubApp(confirmed, app));
-
-/**
  * A Team's `GET path`, read by anyone in it: 403 and 409 as every page reads them, and a 2xx body parsed by `schema`
  * and handed to `answer`; a body that doesn't parse, or any other answer, is not answering.
  */
@@ -125,10 +116,6 @@ export function fetchRepos(getToken: GetToken): Promise<ReposResult> {
   }));
 }
 
-/** Reads the Team's repos as `fetchRepos` does, only once /api/me confirms `team` (as `fetchGitHubAppInTeam`). */
-export const fetchReposInTeam = (getToken: GetToken, team: string | null) =>
-  askInTeam(getToken, team, fetchRepos);
-
 export type InstallationsResult =
   { kind: "installations"; installations: ReadInstallationBody[] } | TeamRefusal | Refused;
 
@@ -139,10 +126,6 @@ export function fetchInstallations(getToken: GetToken): Promise<InstallationsRes
     installations: body.installations,
   }));
 }
-
-/** Reads the linked installations as `fetchInstallations` does, only once /api/me confirms `team`. */
-export const fetchInstallationsInTeam = (getToken: GetToken, team: string | null) =>
-  askInTeam(getToken, team, fetchInstallations);
 
 export type LinkResult =
   | { kind: "linked"; installationId: number; repoCount: number }
@@ -183,10 +166,6 @@ export function fetchWriteGrants(getToken: GetToken): Promise<WriteGrantsResult>
     grants: body.installations,
   }));
 }
-
-/** Reads the write grants as `fetchWriteGrants` does, only once /api/me confirms `team`. */
-export const fetchWriteGrantsInTeam = (getToken: GetToken, team: string | null) =>
-  askInTeam(getToken, team, fetchWriteGrants);
 
 export type GrantResult =
   /** 201 for a new grant, 200 for one the Team already held. */
