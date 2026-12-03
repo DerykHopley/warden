@@ -3,14 +3,14 @@
 # (guard-local/tests/container/), starts it with --systemd=always, and runs the in-container script there, as root
 # for the as-root test and as the test user for the rest. Nothing reaches this machine's own user services.
 #   guard-local/scripts/container-test.sh
-# Builds through scripts/cargo.sh (cargo under podman) on a laptop, and with cargo directly when CI is set.
+# Builds through scripts/cargo.sh (cargo under podman) on a laptop, and with cargo directly when CI is set. What the
+# test container runs is staged in a temporary folder, removed when it ends.
 set -euo pipefail
 
 crate=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 target=x86_64-unknown-linux-musl
 image=localhost/guard-local-test:latest
 name=guard-local-test-$$
-stage=$crate/target/container-test
 
 for tool in podman jq; do
   if ! command -v "$tool" >/dev/null 2>&1; then
@@ -19,13 +19,30 @@ for tool in podman jq; do
   fi
 done
 
+# copy_out <dir> <file>...: copies files cargo built, named as cargo names them, into <dir>.
 if [[ -n "${CI:-}" ]]; then
   cargo=(cargo)
-  inside=$crate
+  target_dir=$crate/target
+  copy_out() { cp -- "${@:2}" "$1/"; }
 else
   cargo=("$crate/scripts/cargo.sh")
-  inside=/work # where cargo.sh mounts the crate
+  target_dir=/cargo-target/target # where cargo.sh keeps cargo's target dir, in its shared volume
+  copy_out() { "$crate/scripts/cargo.sh" copy-out "$@"; }
 fi
+
+stage=$(mktemp -d)
+chmod 755 "$stage" # mktemp's 0700 would keep the test user in the container out
+cleanup() {
+  local status=$?
+  if [[ $status -ne 0 ]] && podman container exists "$name"; then
+    echo "--- the container's journal, for the failure above" >&2
+    podman exec "$name" journalctl --no-pager --lines=80 >&2 || true
+  fi
+  podman rm --force --time 0 "$name" >/dev/null 2>&1 || true
+  rm -rf "$stage"
+  exit "$status"
+}
+trap cleanup EXIT
 
 echo "--- building the musl binary and the container-only tests"
 "${cargo[@]}" build --locked --target "$target"
@@ -33,10 +50,8 @@ tests=$("${cargo[@]}" test --locked --no-run --target "$target" --test container
   | jq -r 'select(.reason == "compiler-artifact" and .target.name == "container" and .executable != null) | .executable')
 [[ -n "$tests" ]] || { echo "container-test.sh: cargo built no container test executable" >&2; exit 1; }
 
-rm -rf "$stage"
-mkdir -p "$stage"
-cp "$crate/target/$target/debug/guard-local" "$stage/guard-local"
-cp "$crate${tests#"$inside"}" "$stage/container-tests"
+copy_out "$stage" "$target_dir/$target/debug/guard-local" "$tests"
+mv "$stage/${tests##*/}" "$stage/container-tests"
 cp "$crate/tests/container/in-container.sh" "$stage/in-container.sh"
 # The install script's tests: its template as the repo holds it, and the binary as a release ships it, an archive
 # holding one file, guard-local (as scripts/archive.sh makes it), with its SHA256SUMS line.
@@ -46,17 +61,6 @@ tar -czf "$stage/guard-local-$target.tar.gz" -C "$stage" guard-local
 
 echo "--- building the test image"
 podman build --quiet --tag "$image" "$crate/tests/container" >/dev/null
-
-cleanup() {
-  local status=$?
-  if [[ $status -ne 0 ]] && podman container exists "$name"; then
-    echo "--- the container's journal, for the failure above" >&2
-    podman exec "$name" journalctl --no-pager --lines=80 >&2 || true
-  fi
-  podman rm --force --time 0 "$name" >/dev/null 2>&1 || true
-  exit "$status"
-}
-trap cleanup EXIT
 
 echo "--- starting the container"
 podman run --detach --name "$name" --systemd=always \

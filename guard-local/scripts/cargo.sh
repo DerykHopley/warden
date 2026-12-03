@@ -1,15 +1,27 @@
 #!/usr/bin/env bash
 # Runs cargo for Guard Local inside the pinned Rust image under podman, so nothing Rust is installed on the laptop.
 #   guard-local/scripts/cargo.sh <cargo args>      e.g. cargo.sh test, cargo.sh run -- --version
+#   guard-local/scripts/cargo.sh clean             empties the shared target dir (below), for every checkout
+#   guard-local/scripts/cargo.sh copy-out <dir> <file>...
+#                                                  copies files cargo built (as cargo names them, under
+#                                                  /cargo-target/target/) into <dir> on this machine
 # The crate is mounted at /work and the repository's contracts/ read-only at /contracts, where the crate finds it as
-# ../contracts (the Device API drift test reads its OpenAPI document there); the cargo registry and rustup's
-# toolchains (with rust-toolchain.toml's components and targets) stay in two named podman volumes between runs, and
-# target/ stays in the crate folder. CI calls cargo directly instead, from the whole checkout.
+# ../contracts (the Device API drift test reads its OpenAPI document there). The cargo registry, rustup's toolchains
+# (with rust-toolchain.toml's components and targets) and cargo's target dir stay in named podman volumes between
+# runs. The target dir is one volume shared by every checkout, so worktrees don't each keep a full target/ in the
+# crate folder: two builds at once wait on cargo's lock on it, and a build from another branch rebuilds what changed.
+# It's /cargo-target/target, a folder inside the volume, so `cargo clean` can remove it whole.
+# Under 20G free on the filesystem holding podman's storage, it refuses with exit 2 before calling podman (except for
+# clean and copy-out, which build nothing). CI calls cargo directly instead, from the whole checkout.
 # The image is the pinned Rust image plus musl-tools (scripts/cargo.Containerfile), built here on first use and taken
 # from podman's cache after that.
+# Tested by scripts/test/guard-local-cargo.test.sh.
 set -euo pipefail
 
 image=localhost/guard-local-cargo:1.100.1
+target_volume=guard-local-cargo-target
+target_dir=/cargo-target/target
+needed_gib=20
 scripts=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 crate=$(cd "$scripts/.." && pwd)
 
@@ -18,15 +30,68 @@ if ! command -v podman >/dev/null 2>&1; then
   exit 2
 fi
 
+# The folder holding podman's storage, as podman's defaults place it (or its nearest folder that exists yet), found
+# without calling podman.
+storage() {
+  local dir
+  if [[ $(id -u) -eq 0 ]]; then
+    dir=/var/lib/containers/storage
+  else
+    dir=${XDG_DATA_HOME:-$HOME/.local/share}/containers/storage
+  fi
+  while [[ ! -d $dir ]]; do dir=$(dirname "$dir"); done
+  printf '%s\n' "$dir"
+}
+
+# Refuses, with exit 2, when the filesystem holding podman's storage has under $needed_gib G free.
+check_free_space() {
+  local dir free_kb
+  dir=$(storage)
+  free_kb=$(df -Pk "$dir" | awk 'NR == 2 { print $4 }')
+  if ((free_kb < needed_gib * 1048576)); then
+    {
+      echo "cargo.sh: only $((free_kb / 1048576))G free on the filesystem holding podman's storage ($dir); a build needs ${needed_gib}G."
+      echo "Free space first, then run it again:"
+      echo "  guard-local/scripts/cargo.sh clean   # empties Guard Local's shared build folder"
+      echo "  podman image prune                   # removes images no container uses"
+    } >&2
+    exit 2
+  fi
+}
+
+case ${1:-} in
+  clean) ;;
+  copy-out)
+    out=${2:?usage: cargo.sh copy-out <dir> <file under $target_dir/>...}
+    out=$(cd "$out" && pwd) # podman mounts an absolute path only
+    files=("${@:3}")
+    ((${#files[@]})) || { echo "usage: cargo.sh copy-out <dir> <file under $target_dir/>..." >&2; exit 2; }
+    for file in "${files[@]}"; do
+      [[ $file == "$target_dir"/* ]] || { echo "cargo.sh copy-out: $file isn't under $target_dir/" >&2; exit 2; }
+    done
+    ;;
+  *) check_free_space ;;
+esac
+
 podman build --quiet --tag "$image" --file "$scripts/cargo.Containerfile" "$scripts" >/dev/null
 
-# label=disable: no SELinux relabel of the crate (and its target/) on every run.
+if [[ ${1:-} == copy-out ]]; then
+  exec podman run --rm \
+    --security-opt label=disable \
+    --volume "$target_volume:${target_dir%/*}" \
+    --volume "$out:/out" \
+    "$image" cp -- "${files[@]}" /out/
+fi
+
+# label=disable: no SELinux relabel of the crate on every run.
 exec podman run --rm --interactive \
   --security-opt label=disable \
   --volume "$crate:/work" \
   --volume "$crate/../contracts:/contracts:ro" \
   --volume guard-local-cargo-registry:/usr/local/cargo/registry \
   --volume guard-local-rustup:/usr/local/rustup \
+  --volume "$target_volume:${target_dir%/*}" \
+  --env CARGO_TARGET_DIR="$target_dir" \
   --workdir /work \
   --env CARGO_TERM_COLOR="${CARGO_TERM_COLOR:-auto}" \
   "$image" cargo "$@"
