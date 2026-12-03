@@ -4,7 +4,9 @@
 #   - the build output goes to the one shared podman volume, never the crate folder of the checkout running it;
 #   - under 20G free on podman's storage it refuses with exit 2 before calling podman, naming the clean-up commands;
 #   - `cargo.sh clean` empties the shared volume, and `cargo.sh copy-out` copies a built file out of it, at any free
-#     space.
+#     space;
+#   - with a tool it needs missing or failing (no sha256sum or shasum, or a failing sha256sum, id or dirname) it stops
+#     before podman rather than building with an empty value.
 # Stops at the first failed assertion, exiting 1.
 # Run from anywhere: scripts/test/guard-local-cargo.test.sh
 set -euo pipefail
@@ -38,13 +40,17 @@ chmod +x "$scratch/bin/podman" "$scratch/bin/df"
 
 gib=1048576 # kilobytes
 
-# run_cargo <free KB> <cargo.sh args...>: output in $out, exit code in $code, podman's calls in $podman, the folder
-# df was asked about in $df.
+default_path=$scratch/bin:/usr/bin:/bin
+cargo_path=$default_path # the PATH cargo.sh runs with
+cargo_home=$home         # the HOME cargo.sh runs with
+
+# run_cargo <free KB> <cargo.sh args...>: output in $out, exit code in $code (124 when it ran over 10 seconds),
+# podman's calls in $podman, the folder df was asked about in $df.
 run_cargo() {
   local log
   log=$(mktemp -d "$scratch/log.XXXX")
   set +e
-  out=$(env -i PATH="$scratch/bin:/usr/bin:/bin" HOME="$home" FAKE_LOG="$log" FAKE_FREE_KB="$1" \
+  out=$(timeout 10 env -i PATH="$cargo_path" HOME="$cargo_home" FAKE_LOG="$log" FAKE_FREE_KB="$1" \
     bash "$cargo_sh" "${@:2}" 2>&1)
   code=$?
   set -e
@@ -70,6 +76,9 @@ assert_no_line "100G free: cargo's target dir isn't the crate's" "CARGO_TARGET_D
 # another checkout's last build would run that build unchanged (#958).
 target_dir_of() { grep -o 'CARGO_TARGET_DIR=[^ ]*' <<<"$1"; }
 this_checkout=$(target_dir_of "$run")
+[[ $this_checkout =~ ^CARGO_TARGET_DIR=/cargo-target/target/[0-9a-f]{16}$ ]] ||
+  fail "100G free: cargo's target dir is the shared one plus 16 hex characters, not $this_checkout"
+pass "100G free: cargo's target dir is the shared one plus 16 hex characters"
 other=$scratch/other/guard-local # a second checkout of the crate
 mkdir -p "$other/scripts"
 cp "$cargo_sh" "$other/scripts/cargo.sh"
@@ -149,5 +158,84 @@ assert_equal "copy-out with no files: the usage, once" 1 "$(grep -c '^usage: car
 run_cargo $((100 * gib)) copy-out
 assert_equal "copy-out with no folder: exit 2" 2 "$code"
 assert_equal "copy-out with no folder: the usage, once" 1 "$(grep -c '^usage: cargo.sh copy-out' <<<"$out")"
+
+# A value a build depends on that cargo.sh can't work out stops it with exit 2 before podman, naming the tool that
+# failed, rather than building with an empty value (#962): bash doesn't carry set -e into a $(...) substitution.
+
+# fake_tool <bin folder> <name> <exit code>: a <name> there that prints nothing and exits with that code.
+fake_tool() {
+  mkdir -p "$1"
+  printf '#!/usr/bin/env bash\nexit %s\n' "$3" >"$1/$2"
+  chmod +x "$1/$2"
+}
+
+# No hash tool: a PATH of only the tools cargo.sh needs besides sha256sum and shasum, plus the fake podman and df.
+nohash=$scratch/nohash-bin
+mkdir -p "$nohash"
+for tool in bash dirname id awk cat; do ln -s "$(command -v "$tool")" "$nohash/$tool"; done
+ln -s "$scratch/bin/podman" "$nohash/podman"
+ln -s "$scratch/bin/df" "$nohash/df"
+cargo_path=$nohash
+run_cargo $((100 * gib)) test
+assert_equal "no hash tool: exit 2" 2 "$code"
+assert_equal "no hash tool: no podman call" "" "$podman"
+assert_line "no hash tool: names sha256sum" "sha256sum" "$out"
+assert_line "no hash tool: names shasum" "shasum" "$out"
+
+# No hash tool: clean and copy-out work out no checkout's folder, so they still run.
+run_cargo $((100 * gib)) clean
+assert_equal "no hash tool, clean: exit 0" 0 "$code"
+run=$(grep '^run ' <<<"$podman" || true)
+assert_line "no hash tool, clean: podman runs cargo clean" "cargo clean" "$run"
+assert_line "no hash tool, clean: of the shared target dir" "--env CARGO_TARGET_DIR=/cargo-target/target " "$run"
+run_cargo $((100 * gib)) copy-out "$out_dir" /cargo-target/target/x86_64-unknown-linux-musl/debug/guard-local
+assert_equal "no hash tool, copy-out: exit 0" 0 "$code"
+assert_line "no hash tool, copy-out: copies the file" "cp -- /cargo-target/target/" "$(grep '^run ' <<<"$podman" || true)"
+
+# A sha256sum that fails: no folder of this checkout's, so no build.
+fake_tool "$scratch/failing-hash-bin" sha256sum 1
+cargo_path=$scratch/failing-hash-bin:$default_path
+run_cargo $((100 * gib)) test
+assert_equal "a failing sha256sum: exit 2" 2 "$code"
+assert_equal "a failing sha256sum: no podman call" "" "$podman"
+assert_line "a failing sha256sum: names it" "sha256sum" "$out"
+
+# An id that fails: cargo.sh can't tell where podman's storage is, so it stops rather than guess root's.
+fake_tool "$scratch/failing-id-bin" id 1
+cargo_path=$scratch/failing-id-bin:$default_path
+run_cargo $((100 * gib)) test
+assert_equal "a failing id: exit 2" 2 "$code"
+assert_equal "a failing id: no podman call" "" "$podman"
+assert_no_line "a failing id: df isn't asked about root's storage" "/var/lib/containers/storage" "$df"
+assert_line "a failing id: names id -u" "id -u" "$out"
+
+# A dirname that fails, with a podman storage folder that doesn't exist yet: it stops rather than looping for ever.
+fake_tool "$scratch/failing-dirname-bin" dirname 1
+cargo_path=$scratch/failing-dirname-bin:$default_path
+cargo_home=$scratch/fresh-home # no .local/share/containers/storage yet
+mkdir -p "$cargo_home"
+run_cargo $((100 * gib)) test
+[[ $code != 124 ]] || fail "a failing dirname: stops within 10 seconds"
+pass "a failing dirname: stops within 10 seconds"
+[[ $code != 0 ]] || fail "a failing dirname: a non-zero exit"
+pass "a failing dirname: a non-zero exit"
+assert_equal "a failing dirname: no podman call" "" "$podman"
+# The case above stops at cargo.sh's first line, where bash refuses `cd ""`. A dirname that works for cargo.sh's own
+# path and fails for every other reaches storage()'s walk up to a folder that exists, which looped for ever before
+# #962.
+mkdir -p "$scratch/storage-dirname-bin"
+cat >"$scratch/storage-dirname-bin/dirname" <<EOF
+#!/usr/bin/env bash
+case \$1 in */cargo.sh) exec $(command -v dirname) "\$@" ;; esac
+exit 1
+EOF
+chmod +x "$scratch/storage-dirname-bin/dirname"
+cargo_path=$scratch/storage-dirname-bin:$default_path
+run_cargo $((100 * gib)) test
+assert_equal "a dirname failing in storage's walk up: exit 2, within 10 seconds" 2 "$code"
+assert_equal "a dirname failing in storage's walk up: no podman call" "" "$podman"
+assert_line "a dirname failing in storage's walk up: names dirname" "dirname" "$out"
+cargo_path=$default_path
+cargo_home=$home
 
 echo "guard-local-cargo: all passed"
