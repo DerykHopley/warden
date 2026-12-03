@@ -253,18 +253,43 @@ function BackToSetup() {
   );
 }
 
+/** A success's next step (#968), above "Back to Setup", dressed as it is. */
+function SeeFindings() {
+  return (
+    <p className="setup-link">
+      <a href="/findings">See Findings</a>
+    </p>
+  );
+}
+
 function Said({ outcome, callback }: { outcome: Outcome | "waiting"; callback: Callback }) {
   if (outcome === "waiting") return <p className="muted">{callback.waiting}</p>;
   switch (outcome.kind) {
-    case "linked":
+    case "linked": {
+      const one = outcome.repoCount === 1;
+      // Only a link that started a Scan says what comes next: with no Scan, nothing will show on Findings (#968).
       return (
-        <p>
-          Linked installation {outcome.installationId}: {outcome.repoCount}{" "}
-          {outcome.repoCount === 1 ? "repo" : "repos"}.
-        </p>
+        <>
+          <p>
+            Linked installation {outcome.installationId}: {outcome.repoCount}{" "}
+            {one ? "repo" : "repos"}.
+            {outcome.scanStarted &&
+              ` Warden is scanning ${one ? "it" : "them"} now; what it finds shows on Findings.`}
+          </p>
+          {outcome.scanStarted && <SeeFindings />}
+        </>
       );
+    }
     case "granted":
-      return <p>Write access granted through installation {outcome.installationId}.</p>;
+      return (
+        <>
+          <p>
+            Write access granted through installation {outcome.installationId}. Open a Fix PR from a
+            Finding's card on Findings.
+          </p>
+          <SeeFindings />
+        </>
+      );
     case "refused":
       return <Alert words={outcome.words} />;
     case "too-many-attempts":
