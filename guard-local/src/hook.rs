@@ -556,9 +556,10 @@ mod tests {
         assert_eq!(lines(&stub), [PROFILE], "{stderr}");
         assert!(stderr.contains("503"), "{stderr}");
         // With no file, and the connection refused.
-        let stub = Stub::start(vec![Step::Refuse]);
-        let laptop = laptop_at(&stub.url);
-        let stderr = Hook::new(&laptop, &stub.url).run();
+        let refusing = refusing_address();
+        let warden = parse_origin(&format!("http://{}", refusing.address)).unwrap();
+        let laptop = laptop_at(&warden);
+        let stderr = Hook::new(&laptop, &warden).run();
         assert!(!stderr.is_empty());
         assert!(!laptop.paths.allowed_orgs_file().exists());
     }

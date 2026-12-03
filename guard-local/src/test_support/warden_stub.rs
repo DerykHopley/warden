@@ -13,9 +13,10 @@ pub enum Step {
     Answer(u16, Vec<(&'static str, String)>, String),
     /// Sends this status and only the first half of this body, then closes: the connection drops mid-answer.
     CutOff(u16, String),
-    /// From here on, closes each connection at once, unanswered and unrecorded. The stub keeps its port: one it freed
-    /// could be bound by another test's stub, which would then answer in its place (#995).
-    Refuse,
+    /// From here on, accepts each connection and closes it at once, unanswered and unrecorded: the client connects,
+    /// then gets no answer. The connection is made, so this is no refusal: for one, see `refusing_address`. The stub
+    /// keeps its port: one it freed could be bound by another test's stub, which would then answer in its place (#995).
+    CloseUnanswered,
 }
 
 pub fn answer(status: u16, body: String) -> Step {
@@ -65,7 +66,7 @@ impl Stub {
                 let Ok((stream, _)) = listener.accept() else {
                     return;
                 };
-                if matches!(steps.front(), Some(Step::Refuse)) {
+                if matches!(steps.front(), Some(Step::CloseUnanswered)) {
                     continue; // drops the connection unanswered
                 }
                 // A connection closed before its request line (a port check) takes no step.
@@ -190,8 +191,8 @@ mod tests {
     }
 
     #[test]
-    fn after_refuse_its_port_stays_bound_and_no_request_gets_an_answer() {
-        let stub = Stub::start(vec![answer(200, "first".to_owned()), Step::Refuse]);
+    fn after_close_unanswered_its_port_stays_bound_and_no_request_gets_an_answer() {
+        let stub = Stub::start(vec![answer(200, "first".to_owned()), Step::CloseUnanswered]);
         let first = send(&stub, "/first").unwrap();
         assert!(first.starts_with("HTTP/1.1 200 "), "{first}");
         for path in ["/second", "/third"] {

@@ -580,8 +580,8 @@ mod tests {
     use crate::lock::ANOTHER_RUN;
     use crate::safeagents::{Health, Layout, NO_UV_LINE, UV_HINT};
     use crate::service::fake::FakeManager;
-    use crate::test_support::TEST_WAIT;
     use crate::test_support::warden_stub::{Step, Stub, answer};
+    use crate::test_support::{TEST_WAIT, refusing_address};
     use crate::token_store::fake::FakeKeyring;
     use crate::token_store::{KEYRING_SERVICE, TokenStore};
     use std::sync::Mutex;
@@ -651,14 +651,20 @@ mod tests {
     fn status_says_why_warden_s_kind_could_not_be_read() {
         let refusal = |code: &str, error: &str| format!(r#"{{"error":"{error}","code":"{code}"}}"#);
         // Each row runs `status` twice: with the service running, then stopped.
-        fn twice(step: impl Fn() -> Step) -> Vec<Step> {
-            vec![step(), step()]
+        fn twice(step: impl Fn() -> Step) -> Warden {
+            Warden::Stub(vec![step(), step()])
         }
-        /// One case: what Warden answers (no steps: it's never asked), what the keyring holds, and what the
-        /// `linked:` line starts with and says.
+        /// What is at the Warden URL.
+        enum Warden {
+            /// A stub that takes these steps (no steps: it's never asked).
+            Stub(Vec<Step>),
+            /// An address that refuses every connection.
+            Refusing,
+        }
+        /// One case: what Warden is, what the keyring holds, and what the `linked:` line starts with and says.
         struct Row {
             name: &'static str,
-            warden: Vec<Step>,
+            warden: Warden,
             keyring: Keyring,
             starts: &'static str,
             says: &'static [&'static str],
@@ -697,21 +703,28 @@ mod tests {
             },
             Row {
                 name: "no token",
-                warden: vec![],
+                warden: Warden::Stub(vec![]),
                 keyring: Keyring::Empty,
                 starts: UNREAD,
                 says: &["no Device token"],
             },
             Row {
                 name: "keyring not answering",
-                warden: vec![],
+                warden: Warden::Stub(vec![]),
                 keyring: Keyring::NotAnswering,
                 starts: UNREAD,
                 says: &["the Secret Service is locked"],
             },
             Row {
                 name: "refused connection",
-                warden: vec![Step::Refuse],
+                warden: Warden::Refusing,
+                keyring: Keyring::Token,
+                starts: UNREAD,
+                says: &["no answer from"],
+            },
+            Row {
+                name: "connection closed unanswered",
+                warden: Warden::Stub(vec![Step::CloseUnanswered]),
                 keyring: Keyring::Token,
                 starts: UNREAD,
                 says: &["no answer from"],
@@ -726,10 +739,21 @@ mod tests {
         ];
         for row in rows {
             let name = row.name;
-            let asks_warden = !row.warden.is_empty();
-            let stub = Stub::start(row.warden);
+            let never_asked = matches!(&row.warden, Warden::Stub(steps) if steps.is_empty());
+            // Each held for the whole row: the refusing address keeps any other socket off its port meanwhile.
+            let (url, stub, _refusing) = match row.warden {
+                Warden::Stub(steps) => {
+                    let stub = Stub::start(steps);
+                    (stub.url.clone(), Some(stub), None)
+                }
+                Warden::Refusing => {
+                    let held = refusing_address();
+                    let url = parse_origin(&format!("http://{}", held.address)).unwrap();
+                    (url, None, Some(held))
+                }
+            };
             let (sandbox, manager) = (sandbox(), FakeManager::new());
-            install_with(&sandbox, &manager, stub.url.as_str(), false)
+            install_with(&sandbox, &manager, url.as_str(), false)
                 .0
                 .unwrap();
             write_device(&sandbox, "company");
@@ -738,7 +762,7 @@ mod tests {
                 Keyring::Empty => FakeKeyring::new(),
                 Keyring::Token => {
                     let keyring = FakeKeyring::new();
-                    keyring.save(&stub.url, "wdt_token").unwrap();
+                    keyring.save(&url, "wdt_token").unwrap();
                     keyring
                 }
             });
@@ -765,12 +789,9 @@ mod tests {
                 device,
                 "{name}"
             );
-            if !asks_warden {
-                assert!(
-                    stub.asked().is_empty(),
-                    "{name}: {:?}: {outs:?}",
-                    stub.asked()
-                );
+            if never_asked {
+                let asked = stub.map(|stub| stub.asked()).unwrap_or_default();
+                assert!(asked.is_empty(), "{name}: {asked:?}: {outs:?}");
             }
         }
     }

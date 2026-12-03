@@ -5,7 +5,9 @@ use std::path::Path;
 
 use super::*;
 use crate::config::Config;
+use crate::origin::parse_origin;
 use crate::safeagents;
+use crate::test_support::refusing_address;
 use crate::test_support::warden_stub::{Step, Stub, answer, retry_after};
 use crate::token_store::fake::FakeKeyring;
 
@@ -183,8 +185,8 @@ fn contains(haystack: &[u8], needle: &str) -> bool {
 }
 
 /// Nothing stored, no `device.json`.
-fn assert_nothing_kept(sandbox: &Sandbox, keyring: &FakeKeyring, stub: &Stub) {
-    assert_eq!(keyring.token(stub.url.as_str()), None);
+fn assert_nothing_kept(sandbox: &Sandbox, keyring: &FakeKeyring, warden: &Origin) {
+    assert_eq!(keyring.token(warden.as_str()), None);
     assert!(!sandbox.paths.device_file().exists());
 }
 
@@ -1228,18 +1230,20 @@ fn a_503_is_polled_again_at_the_interval_with_one_line_on_stderr() {
 }
 
 #[test]
-fn a_refused_connection_is_polled_again_at_the_interval_with_one_line_on_stderr() {
-    let stub = Stub::start(vec![answer(201, started(15, 5)), Step::Refuse]);
+fn a_poll_with_no_answer_is_tried_again_at_the_interval_with_one_line_on_stderr() {
+    // Each poll's connection is closed unanswered: a refused one would need the start's port to stop listening, and a
+    // freed port could be taken by another test's stub (#995). Both reach the same `RequestError::NoAnswer`.
+    let stub = Stub::start(vec![answer(201, started(15, 5)), Step::CloseUnanswered]);
     let sandbox = installed(&stub.url);
     let (keyring, clock) = (FakeKeyring::new(), TestClock::default());
     let ran = login_as(&sandbox, &keyring, &clock);
-    // Refused until the code expires: polled at 5 and 10 seconds, and expired at 15.
+    // No answer until the code expires: polled at 5 and 10 seconds, and expired at 15.
     let failure = ran.result.unwrap_err();
     assert!(failure.message.contains("guard-local login"), "{failure}");
     assert_eq!(clock.waits(), [5, 5, 5]);
     assert_eq!(ran.err.lines().count(), 1, "{}", ran.err);
     assert!(ran.err.contains(stub.url.as_str()), "{}", ran.err);
-    assert_nothing_kept(&sandbox, &keyring, &stub);
+    assert_nothing_kept(&sandbox, &keyring, &stub.url);
 }
 
 #[test]
@@ -1255,7 +1259,7 @@ fn a_code_used_or_expired_on_the_server_stops_saying_to_log_in_again() {
     assert_eq!(failure.code, 1);
     assert!(failure.message.contains("expired or was used"), "{failure}");
     assert!(failure.message.contains("guard-local login"), "{failure}");
-    assert_nothing_kept(&sandbox, &keyring, &stub);
+    assert_nothing_kept(&sandbox, &keyring, &stub.url);
 }
 
 #[test]
@@ -1272,21 +1276,27 @@ fn a_code_that_expires_on_the_laptops_clock_stops_saying_to_log_in_again() {
         3,
         "the start and two polls, none after 15 seconds"
     );
-    assert_nothing_kept(&sandbox, &keyring, &stub);
+    assert_nothing_kept(&sandbox, &keyring, &stub.url);
 }
 
 /// Runs a login whose start gets `step`, and returns its failure, checking it stored nothing.
 fn start_refused(step: Step) -> (Failure, Origin) {
     let stub = Stub::start(vec![step]);
-    let sandbox = installed(&stub.url);
+    (start_failing_at(&stub.url), stub.url.clone())
+}
+
+/// Runs a login against `warden` whose start fails, and returns its failure, checking it stored nothing and didn't
+/// wait.
+fn start_failing_at(warden: &Origin) -> Failure {
+    let sandbox = installed(warden);
     let (keyring, clock) = (FakeKeyring::new(), TestClock::default());
     let ran = login_as(&sandbox, &keyring, &clock);
     let failure = ran.result.unwrap_err();
     assert_eq!(failure.code, 1);
     assert_eq!(keyring.calls(), ["check"]);
-    assert_nothing_kept(&sandbox, &keyring, &stub);
+    assert_nothing_kept(&sandbox, &keyring, warden);
     assert!(clock.waits().is_empty());
-    (failure, stub.url.clone())
+    failure
 }
 
 #[test]
@@ -1313,9 +1323,11 @@ fn a_bad_request_says_the_servers_error() {
 }
 
 #[test]
-fn a_start_with_no_answer_names_the_warden_url() {
-    let (failure, url) = start_refused(Step::Refuse);
-    assert!(failure.message.contains(url.as_str()), "{failure}");
+fn a_start_whose_connection_is_refused_names_the_warden_url() {
+    let refusing = refusing_address();
+    let warden = parse_origin(&format!("http://{}", refusing.address)).unwrap();
+    let failure = start_failing_at(&warden);
+    assert!(failure.message.contains(warden.as_str()), "{failure}");
 }
 
 #[test]
@@ -1416,7 +1428,7 @@ fn a_token_answer_cut_off_mid_body_stops_saying_a_device_may_be_registered_not_e
         2,
         "no poll after the cut-off token answer"
     );
-    assert_nothing_kept(&sandbox, &keyring, &stub);
+    assert_nothing_kept(&sandbox, &keyring, &stub.url);
 }
 
 #[test]
@@ -1450,7 +1462,7 @@ fn a_redirect_is_not_followed_and_says_the_warden_url_redirects() {
     assert!(failure.message.contains("redirects"), "{failure}");
     assert!(failure.message.contains("308"), "{failure}");
     assert!(other.asked().is_empty(), "it followed the redirect");
-    assert_nothing_kept(&sandbox, &keyring, &stub);
+    assert_nothing_kept(&sandbox, &keyring, &stub.url);
 }
 
 /// Runs `login` with `request`, against a stub with no answers, and returns its failure: none of these may
