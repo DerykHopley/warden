@@ -2241,7 +2241,7 @@ describe("GitHubSetupPage", () => {
     renderGitHubSetup("?installation_id=42&setup_action=install");
 
     expect(
-      screen.getByText(
+      await screen.findByText(
         "GitHub installed the app. Last step: sign in with GitHub so Warden can check you manage installation 42, and link it to Acme.",
       ),
     ).toBeInTheDocument();
@@ -2375,7 +2375,7 @@ describe("WriteAppSetupPage (#224, story 5)", () => {
       screen.getByRole("heading", { level: 1, name: "Grant write access" }),
     ).toBeInTheDocument();
     expect(
-      screen.getByText(
+      await screen.findByText(
         "GitHub installed the write app. Last step: sign in with GitHub so Warden can check you manage installation 42, and grant Acme write access through it.",
       ),
     ).toBeInTheDocument();
@@ -2441,4 +2441,47 @@ describe("WriteAppSetupPage (#224, story 5)", () => {
     await screen.findByText(words);
     expect(screen.queryByRole("button", { name: "Sign in with GitHub" })).toBeNull();
   });
+});
+
+type ConnectApp = "read" | "write";
+
+/** A Connect page for installation 42, opened by an Admin, with the app call answered by `app`. */
+function renderConnect(which: ConnectApp, app: Routes["githubApp"]) {
+  const search = "?installation_id=42&setup_action=install";
+  if (which === "read") renderGitHubSetup(search, "admin", { githubApp: app });
+  else renderWriteSetup(search, "admin", { writeApp: app });
+}
+
+describe("LinkInstallation: Last step shows only with Sign in (#986)", () => {
+  it.each<[ConnectApp, number, string]>([
+    ["read", 503, "GitHub isn't set up on this Warden."],
+    ["read", 403, "An Admin connects GitHub."],
+    ["read", 500, "Warden's server isn't answering"],
+    ["write", 503, "Fix PRs aren't set up on this Warden."],
+    ["write", 403, "An Admin grants write access."],
+    ["write", 500, "Warden's server isn't answering"],
+  ])(
+    "on the %s app's Connect page, when the app answers %i, shows only its line, with no Last step",
+    async (which, status, words) => {
+      renderConnect(which, () => json(status, { error: "Refused" }));
+
+      expect(await screen.findByText(words)).toBeInTheDocument();
+      expect(screen.queryByText(/Last step/)).toBeNull();
+      expect(screen.queryByRole("button", { name: "Sign in with GitHub" })).toBeNull();
+    },
+  );
+
+  it.each<[ConnectApp, string]>([
+    ["read", "GitHub installed the app. Last step:"],
+    ["write", "GitHub installed the write app. Last step:"],
+  ])(
+    "on the %s app's Connect page, with the app answered, shows Last step above Sign in",
+    async (which, through) => {
+      renderConnect(which, which === "read" ? app : writeApp);
+
+      const signIn = await screen.findByRole("button", { name: "Sign in with GitHub" });
+      const line = screen.getByText((text) => text.startsWith(through));
+      expect(line.compareDocumentPosition(signIn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    },
+  );
 });

@@ -1032,6 +1032,9 @@ function LinkInstallation(props: AppProps) {
       </>
     );
   }
+  // "Last step: sign in" shows only with the button it points to: while the app call waits or is refused, only
+  // `AppNotReady`'s line shows (#986).
+  if (ready === null) return <AppNotReady app={app} words={words} />;
   return (
     <>
       <p>{words.through(installationId, teamName)}</p>
@@ -1040,19 +1043,15 @@ function LinkInstallation(props: AppProps) {
           {CANT_START}
         </p>
       )}
-      {ready !== null ? (
-        <button
-          type="button"
-          className="primary"
-          aria-disabled={leaving ? "true" : undefined}
-          aria-busy={leaving}
-          onClick={() => void signIn(ready.client_id, installationId)}
-        >
-          {SIGN_IN}
-        </button>
-      ) : (
-        <AppNotReady app={app} words={words} />
-      )}
+      <button
+        type="button"
+        className="primary"
+        aria-disabled={leaving ? "true" : undefined}
+        aria-busy={leaving}
+        onClick={() => void signIn(ready.client_id, installationId)}
+      >
+        {SIGN_IN}
+      </button>
     </>
   );
 }
