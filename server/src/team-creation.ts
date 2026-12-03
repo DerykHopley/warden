@@ -130,7 +130,8 @@ const DISCORD_UNREACHABLE_CHECK = { kind: "discord_unreachable" } as const satis
  * starts only once the stopped one settles, so the person still has one check in flight at a time (its Clerk token
  * read can't be stopped). It takes the stopped one's answer when one came anyway, and starts fresh after
  * `discord_unreachable` or a throw (#946); it sends nothing when it's stopped too before then. A throw is a bug in the
- * checker, which answers `discord_unreachable` for Discord or Clerk failing, so it's logged before the fresh one starts.
+ * checker, which answers `discord_unreachable` for Discord or Clerk failing, so it's logged before the fresh one starts,
+ * or, when every press has given up by then, logged saying none starts (#1004).
  *
  * Only the newest check is kept: each fresh one follows the one before, so it settles last, and forgetting it frees
  * the person only once all of theirs have settled. Nothing of a settled check's answer is kept.
@@ -158,10 +159,13 @@ export function createSharedCheck(logger: Logger) {
                 ? fresh()
                 : answered,
             (error: unknown) => {
-              logger.error("a stopped Discord check threw; starting a fresh one", {
-                userId,
-                error,
-              });
+              // The line claims a fresh check only when one starts: a press still waits (#1004).
+              logger.error(
+                stop.signal.aborted
+                  ? "a stopped Discord check threw; no press waits, so none starts"
+                  : "a stopped Discord check threw; starting a fresh one",
+                { userId, error },
+              );
               return fresh();
             },
           );
