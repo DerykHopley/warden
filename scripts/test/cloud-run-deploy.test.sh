@@ -680,7 +680,7 @@ done
 
 # --- Who may create a new Team (#732): optional, one plain value for the service alone ---
 # Set, the revision gets WARDEN_TEAM_CREATORS as given, its comma and space included (dict's @ keeps it whole); unset
-# or empty, it gets none, so nobody may create a new Team on it. No job (migration, Scan or daily) ever gets it. The
+# or empty, it gets none, and its list is empty. No job (migration, Scan or daily) ever gets it. The
 # list is config.test.ts's valid one, with a space after the comma.
 team_creators="user_2abc, user_e2e_ada"
 for mode in preview release; do

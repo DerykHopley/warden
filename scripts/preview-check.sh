@@ -18,10 +18,10 @@
 # - With all six set, the deploy's own form checks, from scripts/lib/cloud-run.sh, before the build rather than after
 #   it (#774, #900): a publishable key holding no Clerk Frontend API host (publishable_key_problem) is an error naming
 #   the variable and its rule, never the key; Guard Local's pair set one alone, or either in another form, is an error
-#   naming what to fix (guard_local_release_problem); a Team creators list set in another form than Clerk user ids,
-#   comma-separated, is an error naming the variable and its rule, never the list (team_creators_problem, #732); a Team
-#   creation limit other than discord or open, or a Discord server other than 17 to 20 digits
-#   (team_creation_settings_problems), is an error naming the variable and its rule. Each problem gets its error, then
+#   naming what to fix (guard_local_release_problem); among the Team creation settings
+#   (team_creation_settings_problems), a Team creators list set in another form than Clerk user ids, comma-separated,
+#   is an error naming the variable and its rule, never the list (#732), and so is a Team creation limit other than
+#   discord or open, or a Discord server other than 17 to 20 digits (#900). Each problem gets its error, then
 #   exit 1. The deploy still checks each itself.
 # Every check on a value runs in the C locale, through ascii_match, so it holds ASCII only, as the server's do.
 # Writes name=<name> and configured=true|false to GITHUB_OUTPUT, only when it exits 0.
@@ -62,8 +62,7 @@ else
   # The deploy's own form checks, with its messages: a bad value would otherwise fail only after the build. A check
   # may print several problems, one per line.
   bad=false
-  for check in publishable_key_problem guard_local_release_problem team_creators_problem \
-    team_creation_settings_problems; do
+  for check in publishable_key_problem guard_local_release_problem team_creation_settings_problems; do
     problems=$("$check")
     if [[ -n $problems ]]; then
       while IFS= read -r problem; do

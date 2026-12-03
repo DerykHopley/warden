@@ -53,8 +53,9 @@ set -euo pipefail
 readonly PROGRAM=cloud-run-deploy
 readonly USAGE="usage: scripts/cloud-run-deploy.sh <image> preview <name> | <image> release"
 # The publishable key's rule (publishable_key_ok, CLERK_KEY_RULE), Guard Local's release pair's checks
-# (guard_local_release_problem) and the Team creators' form (team_creators_problem) live in the lib, which
-# scripts/preview-check.sh runs before a preview's build (#774).
+# (guard_local_release_problem) and the Team creation settings' checks, the Team creators list among them
+# (team_creation_settings_problems), live in the lib, which scripts/preview-check.sh runs before a preview's build
+# (#774, #900).
 # shellcheck source-path=SCRIPTDIR source=lib/cloud-run.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/cloud-run.sh"
 
@@ -172,7 +173,7 @@ deploy_revision() {
       "GUARD_LOCAL_RELEASE_INSTALLATION_ID=$WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID")
   fi
   # Who may create a new Team (#732), only when set, as given (main checked its form): unset or empty, the revision
-  # gets none, so nobody may create a new Team on it. --set-env-vars replaces every value, so a list set by hand on the
+  # gets none, and its list is empty. --set-env-vars replaces every value, so a list set by hand on the
   # service wouldn't outlive the next deploy. The Scan Jobs never get it (update_scan_job).
   if [[ -n ${WARDEN_TEAM_CREATORS:-} ]]; then
     env+=("WARDEN_TEAM_CREATORS=$WARDEN_TEAM_CREATORS")
@@ -275,11 +276,9 @@ main() {
   # The publishable key too, the same way, without printing it (#744).
   problem=$(publishable_key_problem)
   [[ -z $problem ]] || usage_error "$problem"
-  # And the Team creators, without printing them (#732).
-  problem=$(team_creators_problem)
-  [[ -z $problem ]] || usage_error "$problem"
-  # The optional values, in the form the server reads, before anything changes (#900): scripts/preview-check.sh runs
-  # the same checks before a preview's build.
+  # The Team creation settings, in the form the server reads, before anything changes: the Team creators list, never
+  # printed (#732), then the limit and its Discord server (#900). scripts/preview-check.sh runs the same checks before
+  # a preview's build.
   local problems
   problems=$(team_creation_settings_problems)
   [[ -z $problems ]] || usage_error "${problems%%$'\n'*}"

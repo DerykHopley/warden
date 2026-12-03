@@ -248,6 +248,22 @@ assert_line "a bad limit and a bad Discord server: the Discord server's error" \
   "::error::The preview can't deploy: $server_rule" "$out"
 assert_equal "a bad limit and a bad Discord server: no outputs" "" "$outputs"
 
+# The Team creation settings are one set of checks (spec #562's merge of #732 and #900): the lib's
+# team_creation_settings_problems holds the Team creators list too, first, so the deploy and this check each run it
+# once, and no value is checked twice.
+settings=$(WARDEN_TEAM_CREATORS=owner@example.com WARDEN_TEAM_CREATION_LIMIT=closed WARDEN_DISCORD_SERVER_ID=abc \
+  bash -c 'source "$1/scripts/lib/cloud-run.sh" && team_creation_settings_problems' _ "$root")
+assert_equal "the Team creation settings' checks: three problems, one a line" 3 "$(wc -l <<<"$settings")"
+assert_equal "the Team creation settings' checks: the Team creators list's first" "$creators_rule" \
+  "$(head -n 1 <<<"$settings" | cut -c "1-${#creators_rule}")"
+run_check preview/demo WARDEN_TEAM_CREATORS=owner@example.com WARDEN_TEAM_CREATION_LIMIT=closed \
+  WARDEN_DISCORD_SERVER_ID=abc
+assert_equal "a bad Team creators list, limit and Discord server: exit 1" 1 "$code"
+assert_equal "a bad Team creators list, limit and Discord server: three errors, none twice" 3 \
+  "$(grep -c '::error::' <<<"$out")"
+assert_line "a bad Team creators list, limit and Discord server: the list's error" \
+  "::error::The preview can't deploy: $creators_rule" "$out"
+
 # Not configured: the form is checked only once the six are set, so the run stays green and deploys nothing.
 run_check preview/demo GCP_PROJECT_ID= WARDEN_TEAM_CREATION_LIMIT=closed
 assert_equal "without GCP_PROJECT_ID, a bad limit: exit 0" 0 "$code"

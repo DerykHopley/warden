@@ -2,9 +2,9 @@
 # What the Cloud Run deploy and rollback scripts share: the region, the daily Job and the Scan Job and how each is
 # configured, the pinned secret versions, the service's URLs and serving revision, and the health check; and, with
 # scripts/preview-check.sh too, the preview name's rule, the C-locale match, the publishable key's rule
-# (publishable_key_ok), Guard Local's release pair's checks (guard_local_release_problem), the Team creators' form
-# (team_creators_problem) and the Team creation settings' form checks (team_creation_settings_problems), so a preview
-# refuses before its build what the deploy would refuse after it (#774, #900). Sourced, never run; the script
+# (publishable_key_ok), Guard Local's release pair's checks (guard_local_release_problem) and the Team creation
+# settings' form checks, the Team creators list among them (team_creation_settings_problems), so a preview refuses
+# before its build what the deploy would refuse after it (#774, #732, #900). Sourced, never run; the script
 # sets PROGRAM (its name, for messages) and USAGE first, GCP_PROJECT_ID and CLOUD_SQL_CONNECTION before calling
 # anything that reaches gcloud, and WARDEN_GITHUB_APP_CLIENT_ID (and, once the Judge's three secrets exist,
 # WARDEN_JUDGE_KEYS) before update_scan_job.
@@ -78,9 +78,11 @@ discord_server_id_problem() {
   fi
 }
 
-# Prints each problem with the Team creation settings, one per line, or nothing when every one is unset, empty or in
-# form: the one list of these checks. The deploy stops at the first; scripts/preview-check.sh reports them all.
+# Prints each problem with the Team creation settings (the Team creators list, #732; the limit and its Discord server,
+# #900), one per line, or nothing when every one is unset, empty or in form: the one list of these checks. The deploy
+# stops at the first; scripts/preview-check.sh reports them all.
 team_creation_settings_problems() {
+  team_creators_problem
   team_creation_limit_problem
   discord_server_id_problem
 }
@@ -173,7 +175,7 @@ readonly TEAM_CREATORS_PATTERN="^$TEAM_CREATOR_ID(,$TEAM_CREATOR_ID)*\$"
 readonly TEAM_CREATORS_RULE="Clerk user ids (user_ then letters, digits and _), comma-separated, with no empty entry, \
 and only ASCII spaces or tabs around an id (no newlines, CRs or other blanks)"
 
-# Prints the problem with WARDEN_TEAM_CREATORS, or nothing when it's unset or empty (nobody may create a new Team) or
+# Prints the problem with WARDEN_TEAM_CREATORS, or nothing when it's unset or empty (an empty list) or
 # in the form loadConfig reads (TEAM_CREATORS_RULE): a list the server refuses would stop the revision at its start,
 # after the database was migrated. The list itself is never printed.
 team_creators_problem() {
