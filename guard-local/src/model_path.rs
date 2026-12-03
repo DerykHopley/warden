@@ -3,6 +3,7 @@
 //! one in Claude Code's user settings. `apply` makes the settings file match it, `status` shows it, and the supervisor
 //! applies it each time SafeAgents' health changes, and again while it runs.
 
+use std::ffi::OsStr;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -396,9 +397,13 @@ impl Applier {
 /// The shell's `ANTHROPIC_BASE_URL` as `login` keeps it: its origin (`origin`), or `None` for no value, an empty one,
 /// or Guard Local's own. A value equal to the one in user settings still counts (#950): a proxy the developer set in
 /// both places is theirs, and a login run inside a Claude Code session, which inherits settings' `env`, keeps Guard
-/// Local out of the path until the next login from a shell without it.
-pub fn shell_base_url(value: Option<&str>) -> Option<String> {
+/// Local out of the path until the next login from a shell without it. A value that isn't valid UTF-8 is set and not a
+/// URL (#964), never converted lossily, whose U+FFFD could still parse to some origin.
+pub fn shell_base_url(value: Option<&OsStr>) -> Option<String> {
     let value = value.filter(|value| !value.is_empty())?;
+    let Some(value) = value.to_str() else {
+        return Some(NOT_A_URL.to_owned());
+    };
     (value != safeagents::base_url()).then(|| origin(value))
 }
 
@@ -640,14 +645,28 @@ mod tests {
 
     #[test]
     fn the_shell_base_url_is_none_when_unset_empty_or_guard_locals_own() {
+        let shell = |value: &str| shell_base_url(Some(OsStr::new(value)));
         assert_eq!(shell_base_url(None), None);
-        assert_eq!(shell_base_url(Some("")), None);
-        assert_eq!(shell_base_url(Some(OURS)), None);
+        assert_eq!(shell(""), None);
+        assert_eq!(shell(OURS), None);
         assert_eq!(
-            shell_base_url(Some("http://u:p@127.0.0.1:8787/x")).as_deref(),
+            shell("http://u:p@127.0.0.1:8787/x").as_deref(),
             Some("http://127.0.0.1:8787")
         );
-        assert_eq!(shell_base_url(Some("junk")).as_deref(), Some(NOT_A_URL));
+        assert_eq!(shell("junk").as_deref(), Some(NOT_A_URL));
+    }
+
+    #[test]
+    fn a_shell_base_url_that_is_not_valid_utf8_is_set_and_not_a_url() {
+        // #964: never read as unset, and never converted lossily, whose U+FFFD could still parse to an origin.
+        use std::os::unix::ffi::OsStrExt;
+        for bytes in [&b"\xff"[..], b"http://127.0.0.1:8787/\xff"] {
+            assert_eq!(
+                shell_base_url(Some(OsStr::from_bytes(bytes))).as_deref(),
+                Some(NOT_A_URL),
+                "{bytes:?}"
+            );
+        }
     }
 
     #[test]

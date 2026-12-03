@@ -4,9 +4,11 @@
 //! test user (and `as_root_…` as root), one at a time: they share the one user service.
 
 use std::collections::BTreeMap;
+use std::ffi::OsStr;
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
 use std::num::NonZeroU64;
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -2334,6 +2336,29 @@ fn a_killed_run_takes_the_base_url_out_as_it_restarts_and_a_shell_base_url_at_lo
         !device.contains("secret") && !device.contains("abc"),
         "{device}"
     );
+
+    // One that isn't valid UTF-8 is set all the same, not a URL, and keeps it out (#964).
+    let login = Command::new(binary())
+        .args(["login", "--team", "org_test", "--kind", "company"])
+        .env(ROOT_VAR, ROOT)
+        .env(BASE_URL_VAR, OsStr::from_bytes(b"\xff"))
+        .output()
+        .expect("guard-local runs");
+    let said = text(&login.stdout);
+    assert!(login.status.success(), "{said}{}", text(&login.stderr));
+    assert!(
+        said.contains(
+            "Claude Code's model calls won't go through SafeAgents: ANTHROPIC_BASE_URL is set in your shell \
+             (not a URL). Unset it and run guard-local login again to put SafeAgents in the path."
+        ),
+        "{said}"
+    );
+    assert_eq!(
+        model_calls_line(),
+        "model calls: not through SafeAgents: ANTHROPIC_BASE_URL is set in your shell (not a URL), \
+         so Guard Local stays out of the way"
+    );
+    assert_eq!(settings_base_url(), None);
 
     // Logged in again without it, SafeAgents is back in the path.
     succeeds(&["login", "--team", "org_test", "--kind", "company"]);
