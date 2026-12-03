@@ -19,6 +19,7 @@ import type {
   DiscordChecker,
   SessionTasks,
 } from "../src/team-creation.ts";
+import { ClerkRefusedLookup, ClerkSessionEnded } from "../src/team-creation.ts";
 import { createWithTeam, type WithTeam } from "../src/with-team.ts";
 import { poolAs } from "./databases.ts";
 import { activeOrganization, logEntries, sessionToken, testApp, testKey } from "./helpers.ts";
@@ -599,7 +600,10 @@ describe("POST /api/teams: a pending session (#939)", () => {
 
       expect(answer).toEqual({
         status: 403,
-        body: { error: "Finish signing in first; no Team was created" },
+        body: {
+          error: "Finish signing in first; no Team was created",
+          code: "session_task_pending",
+        },
         retryAfter: null,
       });
       expect(asked).toEqual(["sess_pending_939"]);
@@ -626,7 +630,10 @@ describe("POST /api/teams: a pending session (#939)", () => {
     const answer = await create(newUser(), { name: "Acme" }, PENDING);
 
     expect(answer.status).toBe(403);
-    expect(answer.body).toEqual({ error: "Finish signing in first; no Team was created" });
+    expect(answer.body).toEqual({
+      error: "Finish signing in first; no Team was created",
+      code: "session_task_pending",
+    });
     expect(sent.create).toEqual([]);
   });
 
@@ -690,6 +697,94 @@ describe("POST /api/teams: a pending session (#939)", () => {
     for (let i = 0; i < 5; i++) await create(userId, { name: "Acme" }, PENDING);
     expect((await create(userId, { name: "Acme" }, PENDING)).status).toBe(429);
     expect(asked).toHaveLength(5);
+  });
+
+  // #939 review: Clerk answered, so taking the try back would let one person loop the shared key's calls unbounded.
+  it("counts the try when Clerk refuses the lookup (its 429), so the hour's limit bounds the calls to Clerk", async () => {
+    const userId = newUser();
+    const asked: string[] = [];
+    const sessionTasks: SessionTasks = {
+      currentTask: async (sessionId) => {
+        asked.push(sessionId);
+        throw new ClerkRefusedLookup(429);
+      },
+    };
+    const { clerk, sent } = fakeClerk();
+    const { create, lines } = creating({
+      teamCreation: { clerk, limit: "open", sessionTasks, now: () => 0 },
+    });
+
+    for (let i = 0; i < 5; i++) {
+      const answer = await create(userId, { name: "Acme" }, PENDING);
+      expect(answer).toMatchObject({ status: 503, body: { code: "clerk_unreachable" } });
+    }
+    expect((await create(userId, { name: "Acme" }, PENDING)).status).toBe(429);
+    expect(asked).toHaveLength(5);
+    expect(sent.create).toEqual([]);
+    const errors = logged(
+      lines,
+      "ERROR",
+      "Clerk refused to say which task the session waits on; the Team wasn't created",
+    );
+    expect(errors).toHaveLength(5);
+    expect(errors[0]).toMatchObject({ userId, status: 429 });
+  });
+
+  it("answers 401 not signed in when Clerk says the session ended (its 404), creating nothing", async () => {
+    const userId = newUser();
+    const { clerk, sent } = fakeClerk();
+    const sessionTasks: SessionTasks = {
+      currentTask: () => Promise.reject(new ClerkSessionEnded()),
+    };
+    const { create, lines } = creating({ teamCreation: { clerk, limit: "open", sessionTasks } });
+
+    const answer = await create(userId, { name: "Acme" }, PENDING);
+
+    // The words signing in answers, so the dashboard takes its session-ended path.
+    expect(answer).toEqual({ status: 401, body: { error: "Not signed in" }, retryAfter: null });
+    expect(sent.create).toEqual([]);
+    expect(logged(lines, "INFO", "Team creation refused")).toEqual([
+      expect.objectContaining({ userId, reason: "session_ended" }),
+    ]);
+  });
+
+  it("refuses a pending session with no session id with session_task_pending, asking Clerk nothing", async () => {
+    const { clerk, sent } = fakeClerk();
+    const { sessionTasks, asked } = fakeSessionTasks("choose-organization");
+    const { create } = creating({ teamCreation: { clerk, limit: "open", sessionTasks } });
+
+    const answer = await create(
+      newUser(),
+      { name: "Acme" },
+      { v: 2, sts: "pending", sid: undefined },
+    );
+
+    expect(answer).toEqual({
+      status: 403,
+      body: { error: "Finish signing in first; no Team was created", code: "session_task_pending" },
+      retryAfter: null,
+    });
+    expect(TeamCreationRefusalBody.parse(answer.body)).toEqual(answer.body);
+    expect(asked).toEqual([]);
+    expect(sent.create).toEqual([]);
+  });
+
+  it("stops the lookup's call once it doesn't answer in time", async () => {
+    let signal: AbortSignal | undefined;
+    const sessionTasks: SessionTasks = {
+      currentTask: (_sessionId, given) => {
+        signal = given;
+        return new Promise(() => {});
+      },
+    };
+    const { create } = creating({
+      teamCreation: { clerk: fakeClerk().clerk, limit: "open", sessionTasks, clerkTimeoutMs: 20 },
+    });
+
+    const answer = await create(newUser(), { name: "Acme" }, PENDING);
+
+    expect(answer).toMatchObject({ status: 503, body: { code: "clerk_unreachable" } });
+    expect(signal?.aborted).toBe(true);
   });
 });
 

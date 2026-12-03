@@ -6,7 +6,7 @@
 import { z } from "zod";
 import { callJson, type Fetch } from "./http-call.ts";
 import { CLERK_TIMEOUT_MS } from "./members.ts";
-import type { SessionTasks } from "./team-creation.ts";
+import { ClerkRefusedLookup, ClerkSessionEnded, type SessionTasks } from "./team-creation.ts";
 
 /** The Backend API version @clerk/backend 3.32.0 sends (`SUPPORTED_BAPI_VERSION`), whose Session lists its tasks. */
 const CLERK_API_VERSION = "2026-05-12";
@@ -16,8 +16,9 @@ const SessionWithTasks = z.object({ tasks: z.array(z.object({ key: z.string() })
 
 /**
  * A pending session's current task's key (`choose-organization`, `setup-mfa`, `reset-password`), or undefined when
- * Clerk lists none, holds no such session (its 404), or answers a Session it can't read. Any other refusal, or a call
- * that fails or times out, throws, naming the status but never the secret key.
+ * Clerk lists none or answers a Session it can't read. It throws ClerkSessionEnded when Clerk holds no such session (its
+ * 404), ClerkRefusedLookup on any other refusal, and CallFailed when the call fails, times out or the caller's signal
+ * stops it; each names the status at most, never the secret key.
  */
 export function clerkSessionTasks({
   secretKey,
@@ -32,7 +33,7 @@ export function clerkSessionTasks({
   timeoutMs?: number;
 }): SessionTasks {
   return {
-    currentTask: async (sessionId) => {
+    currentTask: async (sessionId, signal) => {
       const answer = await callJson(fetch, {
         step: "Clerk's session lookup",
         url: `${apiUrl}/v1/sessions/${encodeURIComponent(sessionId)}`,
@@ -41,9 +42,10 @@ export function clerkSessionTasks({
           headers: { Authorization: `Bearer ${secretKey}`, "Clerk-API-Version": CLERK_API_VERSION },
         },
         timeoutMs,
+        signal,
       });
-      if (answer.status === 404) return undefined;
-      if (!answer.ok) throw new Error(`Clerk's session lookup answered ${answer.status}`);
+      if (answer.status === 404) throw new ClerkSessionEnded();
+      if (!answer.ok) throw new ClerkRefusedLookup(answer.status);
       const session = SessionWithTasks.safeParse(answer.body);
       return session.success ? session.data.tasks?.[0]?.key : undefined;
     },

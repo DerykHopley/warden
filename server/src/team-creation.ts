@@ -66,12 +66,35 @@ export class ClerkRefusedName extends Error {
   }
 }
 
+/** Thrown by the session lookup when Clerk holds no such session (its 404): it ended, or was revoked (#939). */
+export class ClerkSessionEnded extends Error {
+  constructor() {
+    super("Clerk holds no such session; it ended");
+    this.name = "ClerkSessionEnded";
+  }
+}
+
+/**
+ * Thrown by the session lookup when Clerk answers it with a refusal (any status but 404, such as its 429): Clerk was
+ * reached, so the try still counts, and the hour's limit bounds the calls one person sends Clerk (#939 review).
+ */
+export class ClerkRefusedLookup extends Error {
+  readonly status: number;
+
+  constructor(status: number) {
+    super(`Clerk's session lookup answered ${status}`);
+    this.name = "ClerkRefusedLookup";
+    this.status = status;
+  }
+}
+
 /**
  * Clerk's lookup of the task a pending session waits on (#939): its current task's key, or undefined when Clerk lists
- * none. It throws when Clerk can't be asked.
+ * none. It throws ClerkSessionEnded when the session ended, ClerkRefusedLookup when Clerk refuses, and anything else
+ * when Clerk can't be reached. `signal` fires when the route stops waiting, and stops the call.
  */
 export type SessionTasks = {
-  currentTask(sessionId: string): Promise<string | undefined>;
+  currentTask(sessionId: string, signal?: AbortSignal): Promise<string | undefined>;
 };
 
 /** The one Clerk session task a Team's creation finishes: the person names their Team, which becomes their Organization. */
@@ -209,11 +232,13 @@ const CLERK_UNREACHABLE = {
   error: "Clerk didn't answer; nothing was created, try again",
   code: "clerk_unreachable",
 } as const satisfies TeamCreationRefusalBody;
-/**
- * A pending session that waits on a task other than choose-organization, or one Clerk can't confirm (#939): plain
- * words with no code, as the 400s have, so the contracts' refusal codes stay as they are.
- */
-const FINISH_SIGNING_IN = { error: "Finish signing in first; no Team was created" } as const;
+/** A pending session that waits on a task other than choose-organization, or one Clerk can't confirm (#939). */
+const FINISH_SIGNING_IN = {
+  error: "Finish signing in first; no Team was created",
+  code: "session_task_pending",
+} as const satisfies TeamCreationRefusalBody;
+/** A pending session Clerk holds no more (its 404): signing in's own 401, so the dashboard says the session ended. */
+const NOT_SIGNED_IN = { error: "Not signed in" } as const;
 
 /**
  * Who passes the Team creation limit: an HTTP refusal, or undefined for someone who may create a Team. Each 403 is a
@@ -429,6 +454,50 @@ export function createTeamCreation({
     );
   }
 
+  /**
+   * A pending session creates a Team only when Clerk confirms it waits on choose-organization (#939): undefined when it
+   * does, else the answer refusing it. One with no session id can't be asked about, so it's refused unasked. Only a
+   * lookup Clerk never answered (a timeout, a failed call) takes the try back: when Clerk answered, even with a refusal
+   * such as its 429, the try counts, so the hour's limit bounds the lookups one person sends on the shared key.
+   */
+  async function pendingSessionRefusal(
+    c: Context<AppEnv>,
+    userId: string,
+    sessionId: string | null,
+  ): Promise<Response | undefined> {
+    let task: string | undefined;
+    if (sessionId !== null) {
+      const stop = new AbortController();
+      try {
+        // At the timeout the press gives up, and stops the lookup's call to Clerk with it.
+        task = await inTime("Clerk", sessionTasks.currentTask(sessionId, stop.signal), () =>
+          stop.abort(),
+        );
+      } catch (error) {
+        if (error instanceof ClerkSessionEnded) {
+          logger.info("Team creation refused", { userId, reason: "session_ended" });
+          return c.json(NOT_SIGNED_IN, 401);
+        }
+        if (error instanceof ClerkRefusedLookup) {
+          logger.error(
+            "Clerk refused to say which task the session waits on; the Team wasn't created",
+            { userId, status: error.status, error },
+          );
+          return c.json(CLERK_UNREACHABLE, 503);
+        }
+        logger.error("Clerk didn't say which task the session waits on; the Team wasn't created", {
+          userId,
+          error,
+        });
+        attempts.takeBack(userId);
+        return c.json(CLERK_UNREACHABLE, 503);
+      }
+    }
+    if (task === CHOOSE_ORGANIZATION) return undefined;
+    logger.info("Team creation refused", { userId, reason: "pending_session_task", task });
+    return c.json(FINISH_SIGNING_IN, 403);
+  }
+
   return {
     async answer(c, { userId, pendingSessionId }) {
       // A body that isn't JSON parses as undefined, which the schema refuses. Not counted: nothing was asked. The page
@@ -449,27 +518,10 @@ export function createTeamCreation({
         );
       }
 
-      // A pending session creates a Team only when Clerk confirms it waits on choose-organization; an active one is
-      // never asked about (#939). Asked after the rate limit, so a refused task still counts as a try.
+      // An active session is never asked about (#939). Asked after the rate limit, so a refused task still counts.
       if (pendingSessionId !== undefined) {
-        let task: string | undefined;
-        try {
-          task = await inTime("Clerk", sessionTasks.currentTask(pendingSessionId));
-        } catch (error) {
-          logger.error(
-            "Clerk didn't say which task the session waits on; the Team wasn't created",
-            {
-              userId,
-              error,
-            },
-          );
-          attempts.takeBack(userId);
-          return c.json(CLERK_UNREACHABLE, 503);
-        }
-        if (task !== CHOOSE_ORGANIZATION) {
-          logger.info("Team creation refused", { userId, reason: "pending_session_task", task });
-          return c.json(FINISH_SIGNING_IN, 403);
-        }
+        const pendingRefusal = await pendingSessionRefusal(c, userId, pendingSessionId);
+        if (pendingRefusal !== undefined) return pendingRefusal;
       }
 
       const refusal = await passes(userId);

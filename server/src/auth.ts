@@ -14,9 +14,9 @@ export type Session = {
   team: { id: string; clerkRole: string | null } | null;
   /**
    * A pending session's Clerk session id (its token's `sid`), so Team creation can ask Clerk which task it waits on
-   * (#939); absent for an active session.
+   * (#939); null for a pending token with no usable `sid`, which Team creation refuses; absent for an active session.
    */
-  pendingSessionId?: string;
+  pendingSessionId?: string | null;
 };
 
 /**
@@ -88,9 +88,10 @@ export function createClerkVerifier(options: {
       if (typeof payload.sub !== "string" || payload.sub === "") return null;
       if (payload.sts !== "pending") return { userId: payload.sub, team: teamOf(payload) };
       if (namesOrganization(payload)) return null;
-      // Clerk puts the session id on every session token; a pending one without it couldn't be asked about (#939).
-      if (typeof payload.sid !== "string" || payload.sid === "") return null;
-      return { userId: payload.sub, team: null, pendingSessionId: payload.sid };
+      // Clerk puts the session id on every session token. A pending one without it is still signed in, as before #939,
+      // so routes that need no Team answer it; Team creation can't ask Clerk about it, so it refuses it.
+      const sid = typeof payload.sid === "string" && payload.sid !== "" ? payload.sid : null;
+      return { userId: payload.sub, team: null, pendingSessionId: sid };
     } catch (error) {
       if (error instanceof TokenVerificationError && TOKEN_FAILURES.has(error.reason)) return null;
       throw error;

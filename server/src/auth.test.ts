@@ -107,10 +107,17 @@ describe("a pending session's token", () => {
     ["no session id", { sid: undefined }],
     ["a blank session id", { sid: "" }],
     ["a session id that isn't text", { sid: 7 }],
-  ])("with %s is refused, as not signed in (#939)", async (_name, claims) => {
-    const token = await sessionToken(key, "user_abc", 60, { v: 2, sts: "pending", ...claims });
-    expect(await verify()(token)).toBeNull();
-  });
+  ])(
+    "with %s is still signed in, with a null pending session id Team creation refuses (#939 review)",
+    async (_name, claims) => {
+      const token = await sessionToken(key, "user_abc", 60, { v: 2, sts: "pending", ...claims });
+      expect(await verify()(token)).toStrictEqual({
+        userId: "user_abc",
+        team: null,
+        pendingSessionId: null,
+      });
+    },
+  );
 
   it("an active one carries no pending session id (#939)", async () => {
     const token = await sessionToken(key, "user_abc", 60, { v: 2, sts: "active" });

@@ -3,6 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { clerkSessionTasks } from "./clerk-sessions.ts";
 import type { Fetch } from "./http-call.ts";
+import { ClerkSessionEnded } from "./team-creation.ts";
 
 // Built at run time, so no secret-shaped literal sits in the repo.
 const secretKey = ["sk", "test", "notARealKey"].join("_");
@@ -74,10 +75,40 @@ describe("clerkSessionTasks", () => {
     expect(await clerkSessionTasks({ secretKey, fetch }).currentTask("sess_1")).toBeUndefined();
   });
 
-  it("answers no task when Clerk holds no such session (its 404)", async () => {
+  it("throws ClerkSessionEnded when Clerk holds no such session (its 404), so the route answers not signed in", async () => {
     const { fetch } = answering(404, { errors: [{ code: "resource_not_found" }] });
 
-    expect(await clerkSessionTasks({ secretKey, fetch }).currentTask("sess_1")).toBeUndefined();
+    await expect(
+      clerkSessionTasks({ secretKey, fetch }).currentTask("sess_1"),
+    ).rejects.toBeInstanceOf(ClerkSessionEnded);
+  });
+
+  it.each([[401], [429], [500]])(
+    "throws ClerkRefusedLookup with Clerk's %i, so the route counts the try",
+    async (status) => {
+      const { fetch } = answering(status, { errors: [{ code: "x" }] });
+
+      await expect(
+        clerkSessionTasks({ secretKey, fetch }).currentTask("sess_1"),
+      ).rejects.toMatchObject({ name: "ClerkRefusedLookup", status });
+    },
+  );
+
+  it("stops the call when the caller's signal fires", async () => {
+    let sent: AbortSignal | undefined;
+    const fetch: Fetch = (_url, init) => {
+      sent = init.signal ?? undefined;
+      return new Promise((_resolve, reject) => {
+        init.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+      });
+    };
+    const stop = new AbortController();
+
+    const call = clerkSessionTasks({ secretKey, fetch }).currentTask("sess_1", stop.signal);
+    stop.abort();
+
+    await expect(call).rejects.toThrow("stopped by its caller");
+    expect(sent?.aborted).toBe(true);
   });
 
   it.each([[401], [429], [500]])(
