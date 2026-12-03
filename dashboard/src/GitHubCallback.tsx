@@ -38,6 +38,11 @@ type Outcome =
    * up, so only a new sign-in from Setup can finish (#669).
    */
   | { kind: "team-check-not-answering" }
+  /**
+   * No query from GitHub at all and no kept attempt: the page loaded again after its sign-in was finished, as the
+   * browser's Back does after a success's link (#977). Nothing is sent, and nothing failed.
+   */
+  | { kind: "nothing-to-finish" }
   /** No kept attempt, no code or state, or a state that isn't the attempt's: nothing is sent. */
   | { kind: "not-started-here" }
   /** GitHub's `error=access_denied`: the person cancelled on GitHub. */
@@ -123,6 +128,9 @@ async function finishSignIn(props: PageProps, callback: Callback): Promise<Outco
     return { kind: "github-refused", error: ERROR_CODE.test(error) ? error : null };
   }
   const code = query.get("code");
+  if (attempt === undefined && code === null && query.get("state") === null) {
+    return { kind: "nothing-to-finish" };
+  }
   if (
     attempt === undefined ||
     code === null ||
@@ -304,6 +312,9 @@ function Said({ outcome, callback }: { outcome: Outcome | "waiting"; callback: C
       return <Alert words={callback.notAnswering} />;
     case "team-check-not-answering":
       return <Alert words={callback.teamCheck.notAnswering} />;
+    // Quiet, as the waiting line is: the sign-in this page was for is already finished (#977).
+    case "nothing-to-finish":
+      return <p className="muted">Nothing to finish here.</p>;
     case "not-started-here":
       return <Alert words={callback.notStartedHere} />;
     case "cancelled":

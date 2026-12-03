@@ -93,6 +93,62 @@ test("an Admin installs the app, signs in with GitHub and links installation 42 
   await expect(page.getByRole("link", { name: "Back to Setup" })).toHaveAttribute("href", "/setup");
 });
 
+// #977: See Findings is a full page load, so Back loads the callback again, with its query gone and its kept attempt
+// used up. The link worked, so the page reads no failure: a quiet line, or the success line where the browser kept the
+// page as it was.
+test("an Admin who links, follows See Findings and presses Back sees no failure", async ({
+  page,
+  signIn,
+  baseURL,
+}) => {
+  await signIn(ADA);
+  await page.route("**/api/github/app", (route) => route.fulfill({ json: APP }));
+  await page.route("https://github.com/login/oauth/authorize**", (route) => {
+    const signInUrl = new URL(route.request().url());
+    const back = new URL("/setup/github/callback", baseURL);
+    back.searchParams.set("code", "the-code");
+    back.searchParams.set("state", signInUrl.searchParams.get("state") ?? "");
+    return route.fulfill({
+      contentType: "text/html",
+      body: `<script>location.replace(${JSON.stringify(back.toString())})</script>`,
+    });
+  });
+  // A link that started the repos' first Scan, so the page offers See Findings (#968).
+  await page.route("**/api/github/installations", (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    return route.fulfill({
+      status: 201,
+      json: {
+        installation_id: 42,
+        repos: [repo("web"), repo("api")],
+        scan: {
+          id: "0b6f1e9c-2d1f-4c55-9a3e-7f1d2c3b4a5e",
+          module: "guard",
+          state: "queued",
+          assets: [repo("web").asset, repo("api").asset],
+          rules: ["guard/secret-in-repo"],
+          queued_at: "2026-11-25T09:00:00.000Z",
+          started_at: null,
+          ended_at: null,
+        },
+      },
+    });
+  });
+  const linked = page.getByText("Linked installation 42: 2 repos.");
+
+  await page.goto("/setup/github?installation_id=42&setup_action=install");
+  await page.getByRole("button", { name: "Sign in with GitHub" }).click();
+  await expect(linked).toBeVisible();
+  await page.getByRole("link", { name: "See Findings" }).click();
+  await expect(page).toHaveURL(new URL("/findings", baseURL).toString());
+  await page.goBack();
+
+  await expect(page).toHaveURL(new URL("/setup/github/callback", baseURL).toString());
+  await expect(page.getByText("Nothing to finish here.").or(linked)).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Back to Setup" })).toHaveAttribute("href", "/setup");
+});
+
 // Story 5 (#224): an Admin grants write access from Setup, with Warden's second GitHub app, the write app. The e2e
 // server's write app reaches only the GitHub fake (`fake-github.ts`), which answers no sign-in, so the write app's
 // settings and the grant's answer are faked in the browser, as story 1's are; GitHub's sign-in page is faked the same
