@@ -247,10 +247,12 @@ test.describe("Name your Team (spec #845)", () => {
       await answers.getByRole("button", { name: "Yes, install Guard" }).click();
       await saved;
 
-      // A new Team has done none of Guard's steps: the conversation starts at the first, current in the checklist beside it.
+      // A new Team has done none of Guard's steps: the conversation starts at the first, current in Guard's card under it.
       await expect(conversation.getByText("Guard, step 1 of 4: Connect GitHub")).toBeVisible();
-      const checklist = page.getByRole("complementary", { name: "Guard steps" });
-      await expect(checklist.locator('li[aria-current="step"]')).toHaveText("Connect GitHub");
+      const yourModules = page.getByRole("region", { name: "Your modules" });
+      const guard = yourModules.getByRole("region", { name: "Guard" });
+      await expect(guard.getByText("0 of 4 done")).toBeVisible();
+      await expect(guard.locator('li[aria-current="step"]')).toHaveText("Connect GitHub");
 
       await answers.getByRole("link", { name: "Take me there" }).click();
       await expect(page).toHaveURL(new URL("/setup#setup-github", baseURL).href);
@@ -267,11 +269,12 @@ test.describe("Name your Team (spec #845)", () => {
 
       await page.reload();
       await expect(conversation.getByText("Guard, step 2 of 4: Choose Repos")).toBeVisible();
-      await expect(checklist.locator('li[aria-current="step"]')).toHaveText("Choose Repos");
+      await expect(guard.locator('li[aria-current="step"]')).toHaveText("Choose Repos");
 
+      // Start over drops Guard from the place, and the new Team has done none of its steps: no module is started.
       await page.getByRole("button", { name: "Start over" }).click();
       await expectFirstDayStart(page);
-      await expect(checklist).toHaveCount(0);
+      await expect(yourModules).toHaveCount(0);
     },
   );
 

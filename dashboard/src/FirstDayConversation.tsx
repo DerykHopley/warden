@@ -1,22 +1,19 @@
-// An Admin's first day on Me (#945): Warden's conversation, a chat in the middle of the page. Warden asks what the Admin wants
-// to do, need first, and walks them through the matching module's steps, with that module's checklist beside the chat.
-// Answers are big tiles; nothing is typed yet. The script and the one reducer are first-day-conversation.ts's: this view only
-// renders the messages and choices, and hands each new place to Me, which saves it.
+// An Admin's first day on Me (#945): Warden's conversation, a chat across the card. Warden asks what the Admin wants to
+// do, need first, and walks them through the matching module's steps; the started modules' steps are Your modules', under
+// it on Me. Answers are big tiles; nothing is typed yet. The script and the one reducer are first-day-conversation.ts's:
+// this view only renders the messages and choices, and hands each new place to Me, which saves it.
 import type { FirstDayBody, FirstDayPlace } from "@warden/contracts";
 import { useEffect, useId, useRef, useState, type MouseEvent, type RefObject } from "react";
-import { firstDaySteps, type TeamStart } from "./first-day.ts";
+import type { TeamStart } from "./first-day.ts";
 import {
   atStart,
   converse,
-  moduleName,
   resumeConversation,
-  stepsOf,
   turnAt,
   type FirstDayChoice,
   type ConversationEvent,
   type FirstDayMessage,
   type ConversationState,
-  type FirstDayTurn,
 } from "./first-day-conversation.ts";
 import { goTo } from "./navigate.ts";
 import { TIER_WORDS } from "./privacy-tier.ts";
@@ -110,55 +107,52 @@ export function FirstDayConversation({
           {line}
         </p>
       )}
-      <div className={`conversation-grid${turn.checklist ? " has-checklist" : ""}`}>
-        <div className="conversation-chat">
-          <ol className="chat-messages conversation-log" ref={logRef} aria-label="Conversation">
-            {[...state.log, ...turn.says].map((message, index) => (
-              <Message key={index} message={message} />
+      <div className="conversation-chat">
+        <ol className="chat-messages conversation-log" ref={logRef} aria-label="Conversation">
+          {[...state.log, ...turn.says].map((message, index) => (
+            <Message key={index} message={message} />
+          ))}
+        </ol>
+        <div className="conversation-answers">
+          <div
+            className="conversation-tiles"
+            role="group"
+            aria-label="Your answer"
+            ref={answersRef}
+          >
+            {turn.choices.map((choice) => (
+              <Choice
+                key={choice.id}
+                choice={choice}
+                onChoose={choose}
+                onLeave={onLeave}
+                busy={busy}
+              />
             ))}
-          </ol>
-          <div className="conversation-answers">
-            <div
-              className="conversation-tiles"
-              role="group"
-              aria-label="Your answer"
-              ref={answersRef}
-            >
-              {turn.choices.map((choice) => (
-                <Choice
+          </div>
+          {turn.besides.length > 0 && (
+            <div className="conversation-besides" role="group" aria-label="Or">
+              <span className="muted" aria-hidden="true">
+                Or:
+              </span>
+              {turn.besides.map((choice) => (
+                <button
                   key={choice.id}
-                  choice={choice}
-                  onChoose={choose}
-                  onLeave={onLeave}
-                  busy={busy}
-                />
+                  type="button"
+                  className="text-button"
+                  onClick={() => choose(choice)}
+                >
+                  {choice.label}
+                </button>
               ))}
             </div>
-            {turn.besides.length > 0 && (
-              <div className="conversation-besides" role="group" aria-label="Or">
-                <span className="muted" aria-hidden="true">
-                  Or:
-                </span>
-                {turn.besides.map((choice) => (
-                  <button
-                    key={choice.id}
-                    type="button"
-                    className="text-button"
-                    onClick={() => choose(choice)}
-                  >
-                    {choice.label}
-                  </button>
-                ))}
-              </div>
-            )}
-            {placeLine !== null && (
-              <p className="notice me-line" role="alert">
-                {placeLine}
-              </p>
-            )}
-          </div>
+          )}
+          {placeLine !== null && (
+            <p className="notice me-line" role="alert">
+              {placeLine}
+            </p>
+          )}
         </div>
-        {turn.checklist && <Checklist checklist={turn.checklist} start={start} />}
       </div>
       <Collects firstDay={firstDay} />
     </section>
@@ -219,57 +213,6 @@ function Choice(props: {
     >
       {choice.label}
     </button>
-  );
-}
-
-/** The module the conversation is on: each step a link, Done from the Team's data, the conversation's step current; then the invite. */
-function Checklist({
-  checklist,
-  start,
-}: {
-  checklist: NonNullable<FirstDayTurn["checklist"]>;
-  start: TeamStart;
-}) {
-  const id = useId();
-  const steps = stepsOf(checklist.module, start);
-  const { invite } = firstDaySteps(start);
-  const name = moduleName(checklist.module);
-  const done = steps.filter((step) => step.done).length;
-  return (
-    <aside className="conversation-checklist" aria-label={`${name} steps`}>
-      <h3 id={`${id}-heading`}>
-        {name}{" "}
-        <span className="muted">
-          {done} of {steps.length} done
-        </span>
-      </h3>
-      <ol className="conversation-steps">
-        {[...steps, invite].map((step, index) => (
-          <li
-            key={step.id}
-            aria-current={step.id === checklist.current ? "step" : undefined}
-            className={step.id === invite.id ? "conversation-invite" : undefined}
-          >
-            {/* The mark is drawn from data-mark in CSS, so it adds no words to the step's text. */}
-            <span
-              className={`conversation-mark${step.done ? " is-done" : ""}`}
-              data-mark={step.done ? "✓" : step.id === invite.id ? "+" : String(index + 1)}
-              aria-hidden="true"
-            />
-            <span>
-              <a href={step.href}>{step.words}</a>
-              {step.optional && " (optional)"}
-              {step.done && (
-                <>
-                  {" "}
-                  <span className="step-done">Done</span>
-                </>
-              )}
-            </span>
-          </li>
-        ))}
-      </ol>
-    </aside>
   );
 }
 

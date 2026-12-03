@@ -202,7 +202,7 @@ h1[data-focus]:focus-visible,
 .judge-model-default:focus-visible,
 .next-steps a:focus-visible,
 .conversation-pages a:focus-visible,
-.conversation-steps a:focus-visible,
+.module-steps a:focus-visible,
 a.conversation-tile:focus-visible,
 .conversation-collects summary:focus-visible,
 .install-card-link a:focus-visible,
@@ -2531,9 +2531,9 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   font-weight: 600;
 }
 
-/* An Admin's first day (#945): Warden's conversation. A wider card: the chat in the middle, its log bounded and
-   scrolling, the answers as big tiles under it, the quiet other ways under them. Once a module is chosen, its checklist
-   sits beside the chat from 900px of column, and under it below that. */
+/* An Admin's first day (#945): Warden's conversation. A wider card: the chat across it, its log bounded and scrolling,
+   the answers as big tiles under it, the quiet other ways under them. The started modules' steps are Your modules',
+   under the card. */
 .first-day.conversation {
   max-width: 1040px;
 }
@@ -2548,18 +2548,6 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
 
 .conversation-head h2 {
   margin: 0 auto 0 0;
-}
-
-.conversation-grid {
-  display: grid;
-  gap: 16px;
-}
-
-@container app-column (min-width: 900px) {
-  .conversation-grid.has-checklist {
-    grid-template-columns: minmax(0, 1fr) minmax(260px, 340px);
-    align-items: start;
-  }
 }
 
 .conversation-chat {
@@ -2588,7 +2576,7 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
 }
 
 .conversation-pages a,
-.conversation-steps a {
+.module-steps a {
   color: var(--accent);
   border-radius: var(--radius);
 }
@@ -2649,32 +2637,61 @@ button.text-button {
   text-underline-offset: 3px;
 }
 
-.conversation-checklist {
-  min-width: 0;
-  padding: 16px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
+/* Your modules (Me, #945): an Admin's started modules, one card each, in a row as wide as the conversation's card.
+   Each track at least 260px, three to the row at full width (a lone card keeps a third), one under another on a phone. */
+.your-modules {
+  max-width: 1040px;
+  margin-top: 32px;
 }
 
-.first-day .conversation-checklist h3 {
-  margin: 0 0 8px;
+.your-modules h2 {
+  margin: 0 0 12px;
+  font-family: var(--font-head);
+  font-weight: 600;
+  font-size: 1.25rem;
+}
+
+.module-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr));
+  gap: 16px;
+}
+
+.module-card {
+  min-width: 0;
+  max-width: none;
+  padding: 20px;
+}
+
+.module-card h3 {
+  margin: 0;
   font-family: var(--font-head);
   font-size: 1.125rem;
 }
 
-.conversation-checklist h3 .muted {
-  font-family: var(--font-body);
+.module-gives {
+  margin: 4px 0 0;
   font-size: 0.875rem;
-  font-weight: 400;
 }
 
-.conversation-steps {
+.module-state {
+  margin: 8px 0;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.module-state.is-set-up {
+  color: var(--ok);
+  font-weight: 600;
+}
+
+.module-steps {
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
-.conversation-steps li {
+.module-steps li {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -2683,24 +2700,20 @@ button.text-button {
   overflow-wrap: anywhere;
 }
 
-/* The step the conversation is at: the quiet focus fill. */
-.conversation-steps li[aria-current="step"] {
+/* The step the conversation is at, while it shows: the quiet focus fill. */
+.module-steps li[aria-current="step"] {
   background: var(--focus-bg);
   outline: 1px solid var(--focus-line);
 }
 
-.conversation-steps li.conversation-invite {
-  margin-top: 8px;
-}
-
-.conversation-steps a {
+.module-steps a {
   display: inline-flex;
   align-items: center;
   min-height: 44px;
 }
 
-/* A step's mark: its number, ✓ once Done, + for the invite; drawn from data-mark, so it adds no words to the step. */
-.conversation-mark {
+/* A step's mark: its number, or ✓ once Done; drawn from data-mark, so it adds no words to the step. */
+.step-mark {
   flex: none;
   display: inline-flex;
   align-items: center;
@@ -2713,11 +2726,11 @@ button.text-button {
   font-size: 0.75rem;
 }
 
-.conversation-mark::before {
+.step-mark::before {
   content: attr(data-mark);
 }
 
-.conversation-mark.is-done {
+.step-mark.is-done {
   color: var(--surface);
   background: var(--ok);
   border-color: var(--ok);

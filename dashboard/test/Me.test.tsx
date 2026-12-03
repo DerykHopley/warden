@@ -17,7 +17,7 @@ import { dayAndTimeWords, dayWords } from "../src/date-words.ts";
 import { FINDING_GONE } from "../src/decisions.ts";
 import { MePage } from "../src/Me.tsx";
 import { goTo } from "../src/navigate.ts";
-import { NO_CATALOGUE, overviewBody } from "./audit-fixture.ts";
+import { NO_CATALOGUE, isaOn, overviewBody } from "./audit-fixture.ts";
 import type { PanelContext } from "../src/panel.ts";
 import { callsTo, deferred, fetchMock, json, meIn, serve, type Routes } from "./fake-api.ts";
 import { finding } from "./findings-fixture.ts";
@@ -154,17 +154,32 @@ describe("MePage", () => {
     );
     expect(screen.getByRole("heading", { level: 3, name: "Link your laptop" })).toBeVisible();
     expect(screen.queryByRole("list", { name: "Conversation" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Your modules" })).not.toBeInTheDocument();
     expect(callsTo("/api/repos")).toHaveLength(0);
   });
 
-  it("reads no Team start for an Admin whose first day is hidden", async () => {
+  it("reads the Team's start for an Admin whose first day is hidden, for Your modules: a module the Team started shows", async () => {
     renderMe("admin", {
       firstDay: () => json(200, { dismissed: true, privacyTier: "details", place: null }),
+      overview: () =>
+        json(
+          200,
+          overviewBody("org_a", {
+            audit: isaOn(),
+            last_scan_at: null,
+            last_scan_at_by_module: { guard: null, patch: null, vouch: null },
+          }),
+        ),
     });
     await screen.findByRole("button", { name: "Show your first day again" });
 
-    expect(callsTo("/api/github/installations")).toHaveLength(0);
-    expect(callsTo("/api/team/members")).toHaveLength(0);
+    const block = await screen.findByRole("region", { name: "Your modules" });
+    expect(
+      within(block)
+        .getAllByRole("heading", { level: 3 })
+        .map((h) => h.textContent),
+    ).toEqual(["Vouch"]);
+    expect(within(block).getByText("Set up")).toBeVisible();
   });
 
   it.each<[string, Routes["firstDay"], string]>([
@@ -220,14 +235,37 @@ describe("an Admin's first day (#945)", () => {
     [...screen.getByRole("group", { name: group }).querySelectorAll("a, button")].map(
       (choice) => choice.textContent,
     );
-  const checklist = (module: string) =>
-    within(screen.getByRole("complementary", { name: `${module} steps` }))
+  const yourModules = () => screen.queryByRole("region", { name: "Your modules" });
+  /** Each card in Your modules: its name, its one line and its state. */
+  const moduleCards = () =>
+    within(yourModules()!)
+      .getAllByRole("region")
+      .map((card) => [
+        within(card).getByRole("heading", { level: 3 }).textContent,
+        card.querySelector(".module-gives")?.textContent,
+        card.querySelector(".module-state")?.textContent,
+      ]);
+  /** A module's steps in its card: the step's text, its link and whether the conversation is at it. */
+  const moduleSteps = (module: string) =>
+    within(within(yourModules()!).getByRole("region", { name: module }))
       .getAllByRole("listitem")
       .map((item) => [
         item.textContent,
         within(item).getByRole("link").getAttribute("href"),
         item.getAttribute("aria-current"),
       ]);
+  const catalogueOn = () =>
+    json(
+      200,
+      overviewBody("org_a", {
+        audit: isaOn(),
+        last_scan_at: null,
+        last_scan_at_by_module: { guard: null, patch: null, vouch: null },
+      }),
+    );
+  /** Whether `a` comes before `b` in the page. */
+  const before = (a: HTMLElement, b: HTMLElement) =>
+    (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
   const saved = () =>
     callsTo("/api/me/first-day/place").map(([, init]) => JSON.parse(String(init?.body)));
 
@@ -248,7 +286,8 @@ describe("an Admin's first day (#945)", () => {
       "Go straight to Vouch",
       "Just show me around",
     ]);
-    expect(screen.queryByRole("complementary", { name: /steps$/ })).not.toBeInTheDocument();
+    // Nothing started: no Your modules.
+    expect(yourModules()).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Start over" })).not.toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Link your laptop" })).not.toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Where to go next" })).not.toBeInTheDocument();
@@ -282,7 +321,7 @@ describe("an Admin's first day (#945)", () => {
 
   // Which step comes next, and each step's Done, are first-day-conversation.test.ts's and first-day.test.ts's; here,
   // only that the Team's start as Me reads it reaches them.
-  it("walks the Admin from the Team's start as read: Take me there and the checklist's Done", async () => {
+  it("walks the Admin from the Team's start as read: Take me there and Your modules' Done", async () => {
     renderMe("admin", { installations: INSTALLED });
     await firstDay();
     await userEvent.click(screen.getByRole("button", { name: "Yes" }));
@@ -292,7 +331,53 @@ describe("an Admin's first day (#945)", () => {
       "href",
       "/setup#setup-repos",
     );
-    expect(checklist("Guard")[0]).toEqual(["Connect GitHub Done", "/setup#setup-github", null]);
+    expect(moduleSteps("Guard")[0]).toEqual(["Connect GitHub Done", "/setup#setup-github", null]);
+  });
+
+  it("shows Your modules under the conversation, apart from it: only the started modules, each with its state and the step the conversation is at", async () => {
+    renderMe("admin", {
+      firstDay: () => json(200, { dismissed: false, privacyTier: "details", place: GUARD_STEP }),
+      installations: INSTALLED,
+      overview: catalogueOn,
+    });
+    const conversationCard = await firstDay();
+    const block = await screen.findByRole("region", { name: "Your modules" });
+
+    // Guard was started in the conversation; Vouch, from the Team's Catalogue; Patch, neither.
+    expect(moduleCards()).toEqual([
+      ["Guard", "See what your AI coding agents and Repos are exposed to.", "1 of 4 done"],
+      ["Vouch", "See how ready you are for an audit.", "Set up"],
+    ]);
+    expect(moduleSteps("Guard")).toEqual([
+      ["Connect GitHub Done", "/setup#setup-github", null],
+      ["Choose Repos", "/setup#setup-repos", "step"],
+      ["See the first Scan's Findings", "/findings?module=guard", null],
+      ["Turn on the agent hook (optional)", "/setup#setup-hook", null],
+    ]);
+    expect(moduleSteps("Vouch").map(([, , current]) => current)).toEqual([null, null]);
+    // The conversation keeps no checklist of its own, and the block sits under it, above Your sessions.
+    expect(within(conversationCard).queryByRole("list", { name: /steps/ })).toBeNull();
+    expect(within(conversationCard).queryByText("Choose Repos")).toBeNull();
+    expect(before(conversationCard, block)).toBe(true);
+    expect(before(block, await yourSessions())).toBe(true);
+  });
+
+  it("keeps Your modules after Hide this, with no step marked, above Your sessions", async () => {
+    renderMe("admin", {
+      firstDay: () => json(200, { dismissed: false, privacyTier: "details", place: GUARD_STEP }),
+      installations: INSTALLED,
+      setFirstDay: () => json(200, { dismissed: true, privacyTier: "details", place: GUARD_STEP }),
+    });
+    await screen.findByRole("region", { name: "Your modules" });
+
+    await userEvent.click(screen.getByRole("button", { name: "Hide this" }));
+    await screen.findByRole("button", { name: "Show your first day again" });
+
+    expect(moduleCards()).toEqual([
+      ["Guard", "See what your AI coding agents and Repos are exposed to.", "1 of 4 done"],
+    ]);
+    expect(moduleSteps("Guard").map(([, , current]) => current)).toEqual([null, null, null, null]);
+    expect(before(yourModules()!, await yourSessions())).toBe(true);
   });
 
   it("opens the conversation only once the Team's start is read, so no answer is taken against a start not read", async () => {
@@ -407,12 +492,10 @@ describe("an Admin's first day (#945)", () => {
     await vi.waitFor(() => expect(props.onSessionEnded).toHaveBeenCalled());
   });
 
-  it("keeps the checklist's Done after Show your first day again, while the Team's start is read again", async () => {
-    const second = deferred<Response>();
-    const installations = [INSTALLED, () => second.promise];
+  it("keeps the Team's start across Hide this and Show your first day again: Your modules keeps its Done, with no read again", async () => {
     renderMe("admin", {
       firstDay: () => json(200, { dismissed: false, privacyTier: "details", place: GUARD_STEP }),
-      installations: () => (installations.shift() ?? INSTALLED)(),
+      installations: INSTALLED,
       setFirstDay: (body) =>
         json(200, {
           dismissed: (body as { dismissed: boolean }).dismissed,
@@ -425,9 +508,9 @@ describe("an Admin's first day (#945)", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Show your first day again" }));
     await firstDay();
 
-    expect(callsTo("/api/github/installations")).toHaveLength(2);
-    expect(checklist("Guard")[0]).toEqual(["Connect GitHub Done", "/setup#setup-github", null]);
-    second.resolve(INSTALLED());
+    expect(callsTo("/api/github/installations")).toHaveLength(1);
+    expect(moduleSteps("Guard")[0]).toEqual(["Connect GitHub Done", "/setup#setup-github", null]);
+    expect(moduleSteps("Guard")[1]?.[2]).toBe("step");
   });
 
   it("signs out when a read of the Team's start answers the session ended", async () => {

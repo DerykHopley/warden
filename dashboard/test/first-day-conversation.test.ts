@@ -193,19 +193,25 @@ describe("turnAt: what Warden says and offers at each place", () => {
     ]);
   });
 
-  it("follows the module being set up in the checklist, and marks the step it's at", () => {
-    expect(turnAt(FIRST_DAY_START, NOTHING).checklist).toBeNull();
-    expect(turnAt(at({ at: "offer", module: "patch" }), NOTHING).checklist).toEqual({
+  it("says which module it's on, and the step it's at", () => {
+    expect(turnAt(FIRST_DAY_START, NOTHING).onModule).toBeNull();
+    expect(turnAt(at({ at: "offer", module: "patch" }), NOTHING).onModule).toEqual({
       module: "patch",
       current: null,
     });
     expect(
-      turnAt(at({ at: "step", module: "vouch", step: "audit-ready" }), NOTHING).checklist,
+      turnAt(at({ at: "step", module: "vouch", step: "audit-ready" }), NOTHING).onModule,
     ).toEqual({ module: "vouch", current: "audit-ready" });
-    // Past the module, the checklist stays on the last one started.
+    // Showing the pages, it's still on the module it'll carry on with; past the modules, it's on none.
     expect(
-      turnAt(at({ at: "invite" }, { started: ["guard", "vouch"] }), NOTHING).checklist,
-    ).toEqual({ module: "vouch", current: null });
+      turnAt(
+        at({ at: "pages", back: { at: "step", module: "guard", step: "first-scan" } }),
+        NOTHING,
+      ).onModule,
+    ).toEqual({ module: "guard", current: "first-scan" });
+    expect(
+      turnAt(at({ at: "invite" }, { started: ["guard", "vouch"] }), NOTHING).onModule,
+    ).toBeNull();
   });
 });
 
@@ -387,7 +393,7 @@ describe("converse: the person answered, so the conversation moves on", () => {
     const start = { ...NOTHING, githubConnected: true, reposChosen: true };
 
     expect(says(place, start)[0]).toBe("Patch, step 1 of 2: Add a Product");
-    expect(turnAt(place, start).checklist).toEqual({ module: "patch", current: "add-product" });
+    expect(turnAt(place, start).onModule).toEqual({ module: "patch", current: "add-product" });
     expect(converse(stateAt(place), { type: "answer", id: "next" }, start).place.at).toEqual({
       at: "step",
       module: "patch",

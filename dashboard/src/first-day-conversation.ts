@@ -28,13 +28,13 @@ export type FirstDayChoice =
 
 /**
  * What the conversation shows at a place: Warden's messages, the answers (as tiles), the side ways out (quietly under them),
- * and the module the checklist beside the chat follows, with the step the conversation is at, or null with no module chosen.
+ * and the module the conversation is on, with the step it's at (Your modules marks it), or null when it's on no module.
  */
 export type FirstDayTurn = {
   says: FirstDayMessage[];
   choices: FirstDayChoice[];
   besides: FirstDayChoice[];
-  checklist: { module: Module; current: FirstDayStep | null } | null;
+  onModule: { module: Module; current: FirstDayStep | null } | null;
 };
 
 /** The conversation: where it is, and the conversation so far (this visit's; a saved place keeps only where it is). */
@@ -83,7 +83,7 @@ const MODULES: Record<
 /** What to do on each step's page, shown until the Team has done it. */
 const HINTS: Record<FirstDayStep, string> = {
   "connect-github":
-    "On Setup, install Warden's GitHub App on your Organization. Warden only reads.",
+    "On Setup, press Install the GitHub app and choose your Organization. Warden only reads.",
   "choose-repos": "Pick the Repos Warden should watch. You can change them any time.",
   "first-scan": "Once the first Scan runs, its Findings show here, worst first.",
   "agent-hook":
@@ -180,7 +180,6 @@ export function turnAt(place: FirstDayPlace, start: TeamStart): FirstDayTurn {
         go({ at: "offer", module }, { asked: withModule(place.asked, module) }),
       ),
     );
-  const lastStarted = place.started.at(-1) ?? null;
 
   switch (position.at) {
     case "ask": {
@@ -193,7 +192,7 @@ export function turnAt(place: FirstDayPlace, start: TeamStart): FirstDayTurn {
           answer("not-now", "Not now", nextQuestion({ ...place, asked })),
         ],
         besides: [...straightTo(module), showAround],
-        checklist: null,
+        onModule: null,
       };
     }
     case "offer": {
@@ -221,7 +220,7 @@ export function turnAt(place: FirstDayPlace, start: TeamStart): FirstDayTurn {
           answer("not-now", "Not now", nextQuestion(place)),
         ],
         besides: [...straightTo(module), showAround],
-        checklist: { module, current: null },
+        onModule: { module, current: null },
       };
     }
     case "step": {
@@ -257,7 +256,7 @@ export function turnAt(place: FirstDayPlace, start: TeamStart): FirstDayTurn {
             : answer("next", `I'm done with ${name}`, nextQuestion(place)),
         ],
         besides: [...straightTo(module), showAround],
-        checklist: { module, current: step.id as FirstDayStep },
+        onModule: { module, current: step.id as FirstDayStep },
       };
     }
     case "pages":
@@ -268,7 +267,7 @@ export function turnAt(place: FirstDayPlace, start: TeamStart): FirstDayTurn {
         ],
         choices: [answer("carry-on", "Carry on", go(position.back))],
         besides: [],
-        checklist: checklistOf(position.back, lastStarted),
+        onModule: onModuleAt(position.back),
       };
     case "invite": {
       const invite = firstDaySteps(start).invite;
@@ -292,7 +291,7 @@ export function turnAt(place: FirstDayPlace, start: TeamStart): FirstDayTurn {
           answer("not-now", invite.done ? "Next" : "Not now", go({ at: "end" })),
         ],
         besides: [...straightTo(null), showAround],
-        checklist: checklistOf(position, lastStarted),
+        onModule: null,
       };
     }
     case "end":
@@ -309,17 +308,15 @@ export function turnAt(place: FirstDayPlace, start: TeamStart): FirstDayTurn {
           { kind: "hide", id: "hide", label: "I know my way around: hide this" },
         ],
         besides: [showAround],
-        checklist: checklistOf(position, lastStarted),
+        onModule: null,
       };
   }
 }
 
 /** The module's steps as the Team's start shows them, done marks and all. */
-export function stepsOf(module: Module, start: TeamStart): Step[] {
+function stepsOf(module: Module, start: TeamStart): Step[] {
   return firstDaySteps(start).cards.find((card) => card.module === module)!.steps;
 }
-
-export const moduleName = (module: Module) => MODULES[module].name;
 
 /** After a module: the first question not yet asked, or the invite once all three are. */
 function nextQuestion(place: FirstDayPlace): FirstDayPlace {
@@ -327,11 +324,11 @@ function nextQuestion(place: FirstDayPlace): FirstDayPlace {
   return { ...place, at: module ? { at: "ask", module } : { at: "invite" } };
 }
 
-/** The checklist follows the module a stop is about, or else the last one started. */
-function checklistOf(stop: FirstDayStop, lastStarted: Module | null): FirstDayTurn["checklist"] {
+/** The module a stop is about, with its step; the questions, the invite and the end are on none. */
+function onModuleAt(stop: FirstDayStop): FirstDayTurn["onModule"] {
   if (stop.at === "offer") return { module: stop.module, current: null };
   if (stop.at === "step") return { module: stop.module, current: stop.step };
-  return lastStarted ? { module: lastStarted, current: null } : null;
+  return null;
 }
 
 /** The stop Carry on goes back to: the place itself, as the pages are never offered from the pages. */

@@ -1,7 +1,8 @@
 // The Me page (People spec #561, stories 5 to 8): the person's own first day in their Team. What Warden collects about
 // them, at the Team's Privacy tier; the link step, which ties their laptop user name to their pseudonym; and where to go
 // next. An Admin's first day is Warden's conversation instead (#945), which asks what they want to do and walks them through
-// that module's steps; its places are saved by first-day-saves.ts. They hide the section, and bring it back. Under it, Your sessions: their own Agent sessions,
+// that module's steps; its places are saved by first-day-saves.ts. They hide the section, and bring it back. Under it, an
+// Admin's started modules (Your modules), shown or hidden alike. Then Your sessions: their own Agent sessions,
 // each Finding on them opening the detail card. It never names another person. Each read and write is sent only once
 // /api/me confirms the Team the page was opened in, with the token that answer was asked with (#603).
 import {
@@ -56,6 +57,8 @@ import { TIER_WORDS } from "./privacy-tier.ts";
 import { askInTeam, writeInTeam, type TeamCheckRefused } from "./products.ts";
 import { SeverityPill } from "./SeverityPill.tsx";
 import { CallRefused, TeamRefused, useWardenCall } from "./warden-call.tsx";
+import { yourModules } from "./your-modules.ts";
+import { YourModules } from "./YourModules.tsx";
 
 /** A hide or a show the server didn't take. */
 const NOT_SAVED = "Warden couldn't save that. Try again.";
@@ -131,14 +134,14 @@ function sayRefused(
 /** What takes focus once the next render lands: Show your first day again, or the section's heading. */
 type FocusTarget = "show" | "heading";
 
-/** The read of the Team's start for the conversation's checklist, or `off` while no first day shows. */
+/** The read of the Team's start for the conversation and Your modules, or `off` for anyone but an Admin. */
 type StartRead = { kind: "start"; start: TeamStart } | { kind: "off" } | Refused;
 
 /**
- * What an Admin's Team has started, for the conversation (#945), read only while `reading`; null until the first read
- * answers, so no answer is taken against a start not yet read. While a new read is under way (Show your first day
- * again), the last start read for the same Team stays, so the checklist doesn't drop its Done. A refused read counts
- * as nothing started: every step still shows, as a link.
+ * What an Admin's Team has started, for the conversation and Your modules (#945), read only while `reading`; null
+ * until the first read answers, so no answer is taken against a start not yet read. While a new read is under way, the
+ * last start read for the same Team stays, so Your modules doesn't drop its Done. A refused read counts as nothing
+ * started: every step still shows, as a link.
  */
 function useTeamStart(
   getToken: GetToken,
@@ -272,10 +275,14 @@ export function MePage({ getToken, me, onSessionEnded, refreshMe, panel }: PageP
   );
 
   const shown = page.result !== "loading" && page.result.kind === "page" ? page.result : null;
-  const adminFirstDay = me.role === "admin" && shown !== null && !shown.firstDay.dismissed;
-  const start = useTeamStart(getToken, me.team, adminFirstDay, onSessionEnded);
+  const admin = me.role === "admin" && shown !== null;
+  const adminFirstDay = admin && !shown.firstDay.dismissed;
+  // Read for an Admin whether or not their first day shows: Your modules stays once it's hidden.
+  const start = useTeamStart(getToken, me.team, admin, onSessionEnded);
   // The conversation opens once the Team's start is read: its answers pick the first step not done from it.
   const conversation = adminFirstDay && start !== null ? { firstDay: shown.firstDay, start } : null;
+  const modules =
+    admin && start !== null ? yourModules(start, shown.firstDay.place, conversation !== null) : [];
 
   // The conversation is a chat of its own, so the shell's Ask Warden panel waits while it shows (#945).
   const conversationShown = conversation !== null;
@@ -338,6 +345,8 @@ export function MePage({ getToken, me, onSessionEnded, refreshMe, panel }: PageP
           )}
         </div>
       )}
+      {/* An Admin's started modules, under the first day, shown or hidden (#945). */}
+      {modules.length > 0 && <YourModules cards={modules} />}
       {shown !== null && (
         // A new link is a new list: linking in the link step asks for the sessions again, with no reload.
         <YourSessions
