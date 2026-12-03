@@ -47,6 +47,8 @@ export const clerk = {
   signInProps: [] as Record<string, unknown>[],
   /** Each `setActive` call's params, in order: how a test sees the active Organization switched. */
   setActiveCalls: [] as Record<string, unknown>[],
+  /** The session's status, as `useClerk().session` gives it: `pending` while it waits on a session task (#937). */
+  sessionStatus: "active" as "active" | "pending",
   /** `useClerk().setActive`'s answer once the call is recorded: resolving unless a test makes it reject. */
   setActive: (async () => {}) as (params: Record<string, unknown>) => Promise<void>,
   /** Each `useSignIn().signIn.sso` call's params, in order: how a test sees a Discord sign-in started. */
@@ -82,6 +84,7 @@ export function resetClerk() {
   clerk.switcherProps = [];
   clerk.signInProps = [];
   clerk.setActiveCalls = [];
+  clerk.sessionStatus = "active";
   clerk.setActive = async () => {};
   clerk.ssoCalls = [];
   clerk.sso = async () => ({ error: null });
@@ -106,11 +109,17 @@ export const HandleSSOCallback = (props: SSOCallbackProps) => {
 
 export const useAuth = () => clerk.auth;
 
-/** Clerk's own object, as `useClerk` gives it: only `setActive`, which records each call and then answers. */
+/**
+ * Clerk's own object, as `useClerk` gives it: `setActive`, which records each call and then answers, and the session's
+ * status as it is when read.
+ */
 export const useClerk = () => ({
   setActive: (params: Record<string, unknown>) => {
     clerk.setActiveCalls.push(params);
     return clerk.setActive(params);
+  },
+  get session() {
+    return { status: clerk.sessionStatus };
   },
 });
 

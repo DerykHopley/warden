@@ -40,8 +40,14 @@ import {
 } from "./SignedOutOverview.tsx";
 import { CallRefused, callRefusalShown, useWardenCall } from "./warden-call.tsx";
 
+/**
+ * A session waiting on Clerk's choose-organization task (#937) is signed in to Warden, with no Team: the shell shows it
+ * Name your Team. Clerk's hooks count it as signed out unless told otherwise.
+ */
+const PENDING_IS_SIGNED_IN = { treatPendingAsSignedOut: false };
+
 export function App() {
-  const { isLoaded, isSignedIn, sessionId, signOut } = useAuth();
+  const { isLoaded, isSignedIn, sessionId, signOut } = useAuth(PENDING_IS_SIGNED_IN);
   // The session the server turned down. Kept after Clerk signs the person out, so the sign-in page says why,
   // and forgotten once a different session signs in.
   const [endedSession, setEndedSession] = useState<string | null>(null);
@@ -217,7 +223,7 @@ const ME_RETRYABLE = {
 };
 
 function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) {
-  const { getToken, orgId: activeOrg } = useAuth();
+  const { getToken, orgId: activeOrg } = useAuth(PENDING_IS_SIGNED_IN);
   const orgId = activeOrg ?? null;
   const { organization } = useOrganization();
   const { user } = useUser();

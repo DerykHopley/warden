@@ -135,6 +135,32 @@ test.describe("Name your Team (spec #845)", () => {
     },
   );
 
+  test(
+    "#937: a new person whose session waits on Clerk's choose-organization task is sent to Name your Team, not Clerk's task screen, and lands on their Team's Setup",
+    SIGNS_IN_ITSELF,
+    async ({ page, baseURL }) => {
+      const createsBefore = createsBy(SHAFI.userId).length;
+      await signInWithNoTeamOn(page, baseURL!, SHAFI, "choose-organization");
+      // Clerk's sign-in, once it has made a session with the task, loads the ClerkProvider's `taskUrls` address for it;
+      // with none, it shows its own task screen inside the sign-in.
+      await page.goto("/");
+      const taskUrl = await page.evaluate(
+        () =>
+          (window as { __WARDEN_E2E_TASK_URLS__?: Record<string, string> })
+            .__WARDEN_E2E_TASK_URLS__?.["choose-organization"],
+      );
+      expect(taskUrl).toBeDefined();
+      await page.goto(taskUrl!);
+      await expect(page.getByRole("heading", { name: "Or create your own Team" })).toBeVisible();
+      await expect(page.getByRole("main").getByText(INVITATIONS)).toBeVisible();
+
+      const name = "Shafi's first Team";
+      await create(page, name);
+      await expectSetupOf(page, baseURL!, name);
+      expect(createsBy(SHAFI.userId).slice(createsBefore)).toHaveLength(1);
+    },
+  );
+
   for (const { story, person, words, before } of [
     {
       story: "story 5",

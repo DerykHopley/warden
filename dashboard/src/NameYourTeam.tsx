@@ -9,8 +9,11 @@ import { createTeam } from "./teams.ts";
 /** The 64 characters `CreateTeamBody` allows a name. */
 const NAME_MAX = 64;
 
-/** Where the creator lands once their new Team is the active one. */
-const CREATED_LANDING = "/setup";
+/**
+ * Where the creator lands once their new Team is the active one. Also Clerk's address for its choose-organization task
+ * (clerk-setup.ts `taskUrls`), which Clerk loads once the switch has finished the task (#937).
+ */
+export const CREATED_LANDING = "/setup";
 
 /**
  * The line when the Team exists but the page can't make it the active one: Clerk's switch rejected or never settled,
@@ -51,7 +54,7 @@ export function NameYourTeamPage(props: {
    */
   invitations: ReactNode | null;
 }) {
-  const { setActive } = useClerk();
+  const clerk = useClerk();
   const [name, setName] = useState("");
   // `created`: the Team exists but isn't the active one (`SWITCH_FAILED`), so Create sends nothing more.
   const [phase, setPhase] = useState<"idle" | "creating" | "created">("idle");
@@ -68,15 +71,20 @@ export function NameYourTeamPage(props: {
     setLine(null);
     const result = await createTeam(props.getToken, { name });
     if (result.kind === "created" || result.kind === "created-unread") {
+      // A session waiting on Clerk's choose-organization task (#937): Clerk's switch finishes the task by loading its
+      // task address, which is `CREATED_LANDING`, and renders nothing new before the page goes.
+      const clerkMoves = clerk.session?.status === "pending";
       if (
         result.kind === "created-unread" ||
-        !(await switchedWithin(setActive({ organization: result.team })))
+        !(await switchedWithin(clerk.setActive({ organization: result.team })))
       ) {
         // The Team exists, so Create isn't the way on (it stays off, and `sending` stays set); the switcher above is.
         setPhase("created");
         setLine(SWITCH_FAILED);
         return;
       }
+      // Create stays busy until the page goes: a move of the page's own would race Clerk's load.
+      if (clerkMoves) return;
       // Replaced, not pushed, as the shell's landing is: it doesn't follow Back within the app.
       history.replaceState(null, "", CREATED_LANDING);
       props.onCreated();

@@ -65,6 +65,26 @@ describe("NameYourTeamPage", () => {
     expect(props.onCreated).toHaveBeenCalledOnce();
   });
 
+  it("from a session waiting on Clerk's choose-organization task, leaves the move to Clerk's own and stays busy until the page goes (#937)", async () => {
+    // Clerk's switch finishes the task by loading its task address (clerk-setup.ts `taskUrls`), Setup, and renders
+    // nothing new before the page goes: a move of the page's own would race that load.
+    serve({ createTeam: () => json(201, { team: "org_new", name: "Night Owls" }) });
+    clerk.sessionStatus = "pending";
+    const switched = deferred<void>();
+    clerk.setActive = () => switched.promise;
+    const props = renderPage();
+
+    await createTeamNamed("Night Owls");
+    await vi.waitFor(() => expect(clerk.setActiveCalls).toEqual([{ organization: "org_new" }]));
+    switched.resolve();
+    await new Promise((settled) => setTimeout(settled, 0));
+
+    expect(location.pathname).toBe("/teams/new");
+    expect(props.onCreated).not.toHaveBeenCalled();
+    expect(createButton()).toHaveAttribute("aria-busy", "true");
+    expect(screen.getByRole("alert")).toBeEmptyDOMElement();
+  });
+
   it("while a create runs, Create is busy and a second press or Enter sends nothing", async () => {
     const answer = deferred<Response>();
     serve({ createTeam: () => answer.promise });
