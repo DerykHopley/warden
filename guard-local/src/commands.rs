@@ -580,6 +580,7 @@ mod tests {
     use crate::lock::ANOTHER_RUN;
     use crate::safeagents::{Health, Layout, NO_UV_LINE, UV_HINT};
     use crate::service::fake::FakeManager;
+    use crate::test_support::TEST_WAIT;
     use crate::test_support::warden_stub::{Step, Stub, answer};
     use crate::token_store::fake::FakeKeyring;
     use crate::token_store::{KEYRING_SERVICE, TokenStore};
@@ -639,8 +640,8 @@ mod tests {
             assert!(out.ends_with(&format!("\nlinked: yes, {said}\n")), "{out}");
             assert_eq!(std::fs::read(sandbox.paths.device_file()).unwrap(), device);
             let asked = stub.asked();
-            assert_eq!(asked.len(), 1, "{asked:?}");
-            assert_eq!(asked[0].line, "GET /api/v1/device");
+            assert_eq!(asked.len(), 1, "{asked:?}: {out}");
+            assert_eq!(asked[0].line, "GET /api/v1/device", "{out}");
             assert_eq!(asked[0].header("authorization"), Some("Bearer wdt_token"));
             assert!(!out.contains("wdt_token"), "{out}");
         }
@@ -743,12 +744,14 @@ mod tests {
             });
             let device = std::fs::read(sandbox.paths.device_file()).unwrap();
 
+            let mut outs = Vec::new();
             for (state, exits_running) in [
                 (ServiceState::Running, true),
                 (ServiceState::Stopped, false),
             ] {
                 manager.state.set(state);
                 let (running, out) = status_asking(&sandbox, &manager, &keyring);
+                outs.push(out.clone());
                 assert_eq!(running, exits_running, "{name}: {out}");
                 let line = out.lines().last().unwrap();
                 assert!(line.starts_with(row.starts), "{name}: {out}");
@@ -763,7 +766,11 @@ mod tests {
                 "{name}"
             );
             if !asks_warden {
-                assert!(stub.asked().is_empty(), "{name}: {:?}", stub.asked());
+                assert!(
+                    stub.asked().is_empty(),
+                    "{name}: {:?}: {outs:?}",
+                    stub.asked()
+                );
             }
         }
     }
@@ -1194,14 +1201,20 @@ mod tests {
         status_asking(sandbox, manager, &Arc::new(FakeKeyring::new()))
     }
 
-    /// `status` with `keyring`, asking Warden over real HTTP.
+    /// `status` with `keyring`, asking Warden over real HTTP, with `TEST_WAIT` rather than `STATUS_WAIT`. The wait has
+    /// tests of its own, which call `status_with`.
     fn status_asking(
         sandbox: &Sandbox,
         manager: &FakeManager,
         keyring: &Arc<FakeKeyring>,
     ) -> (bool, String) {
-        let api = DeviceClient::waiting_at_most(STATUS_WAIT);
-        status_with(sandbox, manager, keyring.clone(), api, STATUS_WAIT)
+        status_with(
+            sandbox,
+            manager,
+            keyring.clone(),
+            DeviceClient::new(),
+            TEST_WAIT,
+        )
     }
 
     /// `status` with any keyring and client, giving them `wait` together.
