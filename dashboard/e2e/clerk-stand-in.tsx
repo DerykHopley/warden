@@ -13,9 +13,7 @@
 // switch finishes the task by loading the ClerkProvider's `taskUrls` address for it, as Clerk's `setActive` does.
 // Nothing here calls Clerk.
 import { useSyncExternalStore, type ReactNode } from "react";
-
-/** The session task the stand-in stages: the one Clerk sets for someone in no Team while a Team is required. */
-type SessionTask = "choose-organization";
+import type { SessionTask } from "./session-task.ts";
 
 export type StandInSession = {
   token: string;
@@ -133,15 +131,16 @@ async function setActiveOf({ organization }: { organization?: string | null }): 
   for (const listener of listeners) listener();
 }
 
-/** Clerk's own object: its switch, and the session's status, `pending` while it waits on a task. */
+/** Clerk's own object: its switch, and the session's status, `pending` while it waits on its current task. */
 export function useClerk() {
   return {
     setActive: setActiveOf,
     get session() {
       const current = session();
-      return current === undefined
-        ? null
-        : { status: current.task === undefined ? "active" : "pending" };
+      if (current === undefined) return null;
+      return current.task === undefined
+        ? { status: "active" as const }
+        : { status: "pending" as const, currentTask: { key: current.task } };
     },
   };
 }

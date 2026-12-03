@@ -4,16 +4,12 @@
 import { useClerk } from "@clerk/react";
 import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import { NOT_ANSWERING, tryAgainIn, type GetToken } from "./api.ts";
+import { CREATED_LANDING } from "./landing.ts";
+import { waitsOnTeamTask } from "./session-task.ts";
 import { createTeam } from "./teams.ts";
 
 /** The 64 characters `CreateTeamBody` allows a name. */
 const NAME_MAX = 64;
-
-/**
- * Where the creator lands once their new Team is the active one. Also Clerk's address for its choose-organization task
- * (clerk-setup.ts `taskUrls`), which Clerk loads once the switch has finished the task (#937).
- */
-export const CREATED_LANDING = "/setup";
 
 /**
  * The line when the Team exists but the page can't make it the active one: Clerk's switch rejected or never settled,
@@ -21,8 +17,14 @@ export const CREATED_LANDING = "/setup";
  */
 export const SWITCH_FAILED = "Your Team was created. Choose it from the switcher above.";
 
-/** How long Clerk's switch has to settle before the page stops waiting and points to the switcher. */
+/**
+ * How long Clerk's switch has to settle before the page stops waiting and points to the switcher; also how long Clerk's
+ * load of its task address has to end the page before the page moves itself (#937).
+ */
 export const SWITCH_WAIT_MS = 10_000;
+
+/** Resolves after `ms`. */
+const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 /** Whether Clerk's switch settled well within `SWITCH_WAIT_MS`: a rejection, or no answer by then, is false. */
 async function switchedWithin(switching: Promise<unknown>): Promise<boolean> {
@@ -73,7 +75,7 @@ export function NameYourTeamPage(props: {
     if (result.kind === "created" || result.kind === "created-unread") {
       // A session waiting on Clerk's choose-organization task (#937): Clerk's switch finishes the task by loading its
       // task address, which is `CREATED_LANDING`, and renders nothing new before the page goes.
-      const clerkMoves = clerk.session?.status === "pending";
+      const clerkLoadsTaskUrl = waitsOnTeamTask(clerk.session);
       if (
         result.kind === "created-unread" ||
         !(await switchedWithin(clerk.setActive({ organization: result.team })))
@@ -83,8 +85,9 @@ export function NameYourTeamPage(props: {
         setLine(SWITCH_FAILED);
         return;
       }
-      // Create stays busy until the page goes: a move of the page's own would race Clerk's load.
-      if (clerkMoves) return;
+      // Create stays busy while Clerk's load goes ahead: a move of the page's own would race it. A load that hasn't
+      // ended the page within `SWITCH_WAIT_MS` isn't coming, and the switch did finish, so the page moves itself.
+      if (clerkLoadsTaskUrl) await pause(SWITCH_WAIT_MS);
       // Replaced, not pushed, as the shell's landing is: it doesn't follow Back within the app.
       history.replaceState(null, "", CREATED_LANDING);
       props.onCreated();

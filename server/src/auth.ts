@@ -43,6 +43,15 @@ function teamOf(payload: Record<string, unknown>): Session["team"] {
   return v1.success ? { id: v1.data.org_id, clerkRole: v1.data.org_role ?? null } : null;
 }
 
+/**
+ * A pending session's token (`sts: "pending"`, @clerk/shared 4.48.3's `SessionStatusClaim`) that names an Organization,
+ * in either token version. A pending session waits on a Clerk session task (#937): Warden finishes only the
+ * choose-organization one, whose token has no Organization by definition. One naming an Organization waits on another
+ * task (MFA setup, a password reset) the person hasn't done, so it gets nothing a Team holds.
+ */
+const pendingWithOrganization = (payload: Record<string, unknown>) =>
+  payload.sts === "pending" && (payload.o !== undefined || payload.org_id !== undefined);
+
 /** The reasons that are about the token itself; any other failure is the server's. */
 const TOKEN_FAILURES = new Set<string>([
   "token-expired",
@@ -71,6 +80,7 @@ export function createClerkVerifier(options: {
     try {
       const payload = await verifyToken(token, { secretKey, jwtKey, authorizedParties, apiUrl });
       if (typeof payload.sub !== "string" || payload.sub === "") return null;
+      if (pendingWithOrganization(payload)) return null;
       return { userId: payload.sub, team: teamOf(payload) };
     } catch (error) {
       if (error instanceof TokenVerificationError && TOKEN_FAILURES.has(error.reason)) return null;

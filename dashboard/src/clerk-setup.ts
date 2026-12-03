@@ -1,7 +1,7 @@
 // How Clerk's own screens (sign-in, the Organization switcher and its Manage screens) look and speak in Warden.
 import type { ClerkProvider } from "@clerk/react";
 import type { ComponentProps } from "react";
-import { CREATED_LANDING } from "./NameYourTeam.tsx";
+import { CREATED_LANDING } from "./landing.ts";
 
 type ProviderProps = ComponentProps<typeof ClerkProvider>;
 
@@ -61,8 +61,8 @@ export const localization = {
     action__createOrganization: "Create Team",
   },
   // The choose-organization session task, which Clerk shows inside Warden's sign-in when a session needs a Team
-  // (#636), unless `taskUrls` sends it elsewhere, as it does now (#937). Its other words (Join, Cancel, Name, Sign out)
-  // keep Clerk's English.
+  // (#636). Kept as a fallback now `taskUrls` sends the task to Warden (#937): Clerk's docs don't say the sign-in's own
+  // task screen never shows. Its other words (Join, Cancel, Name, Sign out) keep Clerk's English.
   taskChooseOrganization: {
     chooseOrganization: {
       title: "Choose a Team",

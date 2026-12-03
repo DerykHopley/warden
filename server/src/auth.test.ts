@@ -78,6 +78,43 @@ describe("the Session a valid token gives", () => {
   });
 });
 
+// A pending session (`sts: "pending"`) waits on a Clerk session task (#937). Only the choose-organization task is
+// Warden's to finish, and a token waiting on it has no Organization by definition; one that names an Organization waits
+// on another task (MFA setup, a password reset) and gets nothing a Team holds.
+describe("a pending session's token", () => {
+  const verify = () =>
+    createClerkVerifier({
+      secretKey: "unused",
+      jwtKey: publicPem,
+      authorizedParties: ["http://localhost:5173"],
+    });
+
+  it("with no Organization claim is signed in with no Team, so a choose-organization session can name its Team", async () => {
+    const token = await sessionToken(key, "user_abc", 60, { v: 2, sts: "pending" });
+    expect(await verify()(token)).toEqual({ userId: "user_abc", team: null });
+  });
+
+  it.each([
+    ["a v2 Organization", { sts: "pending", ...activeOrganization("org_1", "admin") }],
+    ["a v1 Organization", { sts: "pending", org_id: "org_1", org_role: "org:admin" }],
+    ["an Organization claim that names no Team", { v: 2, sts: "pending", o: { id: " " } }],
+  ])("carrying %s is refused, as not signed in", async (_name, claims) => {
+    const token = await sessionToken(key, "user_abc", 60, claims);
+    expect(await verify()(token)).toBeNull();
+  });
+
+  it("an active one with an Organization still carries its Team", async () => {
+    const token = await sessionToken(key, "user_abc", 60, {
+      sts: "active",
+      ...activeOrganization("org_1", "admin"),
+    });
+    expect(await verify()(token)).toEqual({
+      userId: "user_abc",
+      team: { id: "org_1", clerkRole: "org:admin" },
+    });
+  });
+});
+
 // Built at run time, so no secret-shaped literal sits in the repo.
 const secretKey = ["sk", "test", "notARealKey"].join("_");
 

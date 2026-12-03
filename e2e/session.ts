@@ -10,6 +10,7 @@ import {
   type ProductInput,
 } from "@warden/contracts";
 import { importJWK, SignJWT, type JWK } from "jose";
+import type { SessionTask } from "../dashboard/e2e/session-task.ts";
 import { HOOK_EVENTS_PATH } from "../server/src/modules/guard/managed-settings.ts";
 import { createdOrganizationName, KAREN } from "./fake-clerk.ts";
 
@@ -438,17 +439,17 @@ export async function sessionToken(
 
 /**
  * A v2 session token for `userId` with no Team, as Clerk writes one for someone in no Organization: no `o` claim. What
- * a person creating their first Team signs in with (spec #845). `pending`: the session waits on a task, as Clerk's does
- * while a Team is required (#937), which Clerk's token says with `sts`.
+ * a person creating their first Team signs in with (spec #845). `task`: the session waits on it, as Clerk's does while
+ * a Team is required (#937), which Clerk's token says with `sts: "pending"`.
  */
 export async function noTeamSessionToken(
   key: CryptoKey | Uint8Array,
   origin: string,
   userId: string,
-  pending = false,
+  task?: SessionTask,
 ): Promise<string> {
   const now = Math.floor(Date.now() / 1000);
-  const status = pending ? { sts: "pending" } : {};
+  const status = task === undefined ? {} : { sts: "pending" };
   return new SignJWT({ sid: `sess_${userId}`, azp: origin, v: 2, ...status })
     .setProtectedHeader({ alg: "RS256", kid: "ins_e2e", typ: "JWT", cat: "cl_B7d4PD111AAA" })
     .setSubject(userId)
@@ -615,13 +616,14 @@ export async function signInOn(page: Page, baseURL: string, person: Person, team
  * Signs `who` in on `page` with no Team, from its next load, as Clerk does for someone in no Organization (spec #845):
  * a session token with no `o` claim. The stand-in's switch to a Team (`useClerk().setActive`) is answered here, with a
  * session of `who` as that Team's Admin, named as the Clerk fake named it: whoever creates a Team is its Admin.
- * `task`: the session waits on Clerk's choose-organization task, as it does on live, where a Team is required (#937).
+ * `task`: the session waits on it, as it does on live for Clerk's choose-organization task, where a Team is required
+ * (#937).
  */
 export async function signInWithNoTeamOn(
   page: Page,
   baseURL: string,
   who: Person,
-  task?: "choose-organization",
+  task?: SessionTask,
 ) {
   const origin = new URL(baseURL).origin;
   const key = await signingKey();
@@ -636,7 +638,7 @@ export async function signInWithNoTeamOn(
     memberships,
   }));
   const session = {
-    token: await noTeamSessionToken(key, origin, who.userId, task !== undefined),
+    token: await noTeamSessionToken(key, origin, who.userId, task),
     userId: who.userId,
     orgId: null,
     orgName: null,

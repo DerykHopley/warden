@@ -69,7 +69,7 @@ describe("NameYourTeamPage", () => {
     // Clerk's switch finishes the task by loading its task address (clerk-setup.ts `taskUrls`), Setup, and renders
     // nothing new before the page goes: a move of the page's own would race that load.
     serve({ createTeam: () => json(201, { team: "org_new", name: "Night Owls" }) });
-    clerk.sessionStatus = "pending";
+    clerk.sessionTask = "choose-organization";
     const switched = deferred<void>();
     clerk.setActive = () => switched.promise;
     const props = renderPage();
@@ -83,6 +83,30 @@ describe("NameYourTeamPage", () => {
     expect(props.onCreated).not.toHaveBeenCalled();
     expect(createButton()).toHaveAttribute("aria-busy", "true");
     expect(screen.getByRole("alert")).toBeEmptyDOMElement();
+  });
+
+  it("from a session waiting on Clerk's choose-organization task, goes to Setup itself when Clerk's load hasn't ended the page after a wait (#937)", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      serve({ createTeam: () => json(201, { team: "org_new", name: "Night Owls" }) });
+      clerk.sessionTask = "choose-organization";
+      const props = renderPage();
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      await user.type(nameField(), "Night Owls");
+      await user.click(createButton());
+      await vi.waitFor(() => expect(clerk.setActiveCalls).toHaveLength(1));
+      await vi.advanceTimersByTimeAsync(SWITCH_WAIT_MS / 2);
+      expect(location.pathname).toBe("/teams/new");
+      expect(createButton()).toHaveAttribute("aria-busy", "true");
+
+      await vi.advanceTimersByTimeAsync(SWITCH_WAIT_MS / 2);
+
+      expect(location.pathname).toBe("/setup");
+      expect(props.onCreated).toHaveBeenCalledOnce();
+      expect(screen.getByRole("alert")).toBeEmptyDOMElement();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("while a create runs, Create is busy and a second press or Enter sends nothing", async () => {

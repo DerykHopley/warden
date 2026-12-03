@@ -20,6 +20,9 @@ type SignedInUser = {
   primaryEmailAddress: { emailAddress: string } | null;
 };
 
+/** Clerk's session task keys (@clerk/shared 4.48.3's `SessionTask["key"]`). */
+type SessionTaskKey = "choose-organization" | "reset-password" | "setup-mfa";
+
 export const clerk = {
   /** Clerk's load status, as `<ClerkFailed>` reads it: `error` when Clerk reported that it failed to load. */
   status: "ready" as "loading" | "error" | "ready",
@@ -47,8 +50,11 @@ export const clerk = {
   signInProps: [] as Record<string, unknown>[],
   /** Each `setActive` call's params, in order: how a test sees the active Organization switched. */
   setActiveCalls: [] as Record<string, unknown>[],
-  /** The session's status, as `useClerk().session` gives it: `pending` while it waits on a session task (#937). */
-  sessionStatus: "active" as "active" | "pending",
+  /**
+   * The session task the signed-in session waits on, which makes it pending (#937), as `useClerk().session.currentTask`
+   * gives it; null for an active session.
+   */
+  sessionTask: null as SessionTaskKey | null,
   /** `useClerk().setActive`'s answer once the call is recorded: resolving unless a test makes it reject. */
   setActive: (async () => {}) as (params: Record<string, unknown>) => Promise<void>,
   /** Each `useSignIn().signIn.sso` call's params, in order: how a test sees a Discord sign-in started. */
@@ -84,7 +90,7 @@ export function resetClerk() {
   clerk.switcherProps = [];
   clerk.signInProps = [];
   clerk.setActiveCalls = [];
-  clerk.sessionStatus = "active";
+  clerk.sessionTask = null;
   clerk.setActive = async () => {};
   clerk.ssoCalls = [];
   clerk.sso = async () => ({ error: null });
@@ -107,11 +113,18 @@ export const HandleSSOCallback = (props: SSOCallbackProps) => {
   return <div>Clerk SSO callback</div>;
 };
 
-export const useAuth = () => clerk.auth;
+/**
+ * As Clerk's (@clerk/shared 4.48.3's `resolveAuthState`): a session waiting on a task counts as signed out, with no
+ * session or Team, unless the caller says otherwise (`treatPendingAsSignedOut: false`).
+ */
+export const useAuth = (options?: { treatPendingAsSignedOut?: boolean }) =>
+  clerk.sessionTask !== null && options?.treatPendingAsSignedOut !== false
+    ? { ...clerk.auth, isSignedIn: false, sessionId: null, orgId: null }
+    : clerk.auth;
 
 /**
- * Clerk's own object, as `useClerk` gives it: `setActive`, which records each call and then answers, and the session's
- * status as it is when read.
+ * Clerk's own object, as `useClerk` gives it: `setActive`, which records each call and then answers, and the signed-in
+ * session's status and current task as they are when read.
  */
 export const useClerk = () => ({
   setActive: (params: Record<string, unknown>) => {
@@ -119,7 +132,10 @@ export const useClerk = () => ({
     return clerk.setActive(params);
   },
   get session() {
-    return { status: clerk.sessionStatus };
+    if (!clerk.auth.isSignedIn) return null;
+    return clerk.sessionTask === null
+      ? { status: "active" as const }
+      : { status: "pending" as const, currentTask: { key: clerk.sessionTask } };
   },
 });
 
