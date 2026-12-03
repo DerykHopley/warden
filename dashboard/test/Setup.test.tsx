@@ -2139,10 +2139,15 @@ function renderGitHubSetup(search: string, role: Role = "admin", routes: Routes 
 
 describe("GitHubSetupPage", () => {
   // What GitHub's sign-in URL holds is `signInUrl`'s, tested in github-setup.test.ts.
-  it("asks an Admin to link GitHub's installation to the Team, and leaves for GitHub's sign-in with an attempt for it", async () => {
+  it("tells an Admin the install is done and signing in is the last step to link it to the Team, and leaves for GitHub's sign-in with an attempt for it (#967)", async () => {
     renderGitHubSetup("?installation_id=42&setup_action=install");
 
-    expect(screen.getByText("Link installation 42 to Acme")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "GitHub installed the app. Last step: sign in with GitHub so Warden can check you manage installation 42, and link it to Acme.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Link installation 42 to Acme")).toBeNull();
     await userEvent.click(await screen.findByRole("button", { name: "Sign in with GitHub" }));
 
     await vi.waitFor(() => expect(goTo).toHaveBeenCalledOnce());
@@ -2265,15 +2270,18 @@ function renderWriteSetup(search: string, role: Role = "admin", routes: Routes =
 }
 
 describe("WriteAppSetupPage (#224, story 5)", () => {
-  it("asks an Admin to grant write access through GitHub's installation, and leaves for the write app's sign-in", async () => {
+  it("tells an Admin the write app is installed and signing in is the last step to grant write access, and leaves for the write app's sign-in (#967)", async () => {
     renderWriteSetup("?installation_id=42&setup_action=install");
 
     expect(
       screen.getByRole("heading", { level: 1, name: "Grant write access" }),
     ).toBeInTheDocument();
     expect(
-      screen.getByText("Grant write access through installation 42 to Acme"),
+      screen.getByText(
+        "GitHub installed the write app. Last step: sign in with GitHub so Warden can check you manage installation 42, and grant Acme write access through it.",
+      ),
     ).toBeInTheDocument();
+    expect(screen.queryByText("Grant write access through installation 42 to Acme")).toBeNull();
     await userEvent.click(await screen.findByRole("button", { name: "Sign in with GitHub" }));
 
     await vi.waitFor(() => expect(goTo).toHaveBeenCalledOnce());
