@@ -15,16 +15,14 @@
 # checkout's last build would run that build unchanged (#958). Two builds in one checkout wait on cargo's lock.
 # /cargo-target/target is a folder inside the volume, so `cargo clean` can remove it whole.
 # Each build records which checkout its folder belongs to, in ~/.local/state/guard-local/cargo-checkouts/<hash> (under
-# $XDG_STATE_HOME when it's an absolute path) holding the crate's real path, and
+# $XDG_STATE_HOME when set) holding the crate's real path, and
 # removes the folders (and records) of checkouts that are gone, inside its own podman run before cargo starts. A build holds its folder's lock, /cargo-target/locks/<hash>,
 # shared while cargo runs, and a gone checkout's folder is removed only under that lock taken exclusive without
 # waiting, so never while a build uses it (#992). Folders built before #992 have no record: `cargo.sh clean` clears
 # them.
 # Under 20G free on the filesystem holding podman's storage, it refuses with exit 2 before calling podman (except for
 # clean and copy-out, which build nothing). CI calls cargo directly instead, from the whole checkout.
-# A relative XDG_DATA_HOME, XDG_CONFIG_HOME, XDG_RUNTIME_DIR or XDG_STATE_HOME is ignored, as the XDG Base Directory
-# spec says: cargo.sh unsets it before reading it or calling podman, so podman runs as with it unset. An absolute one
-# reaches podman unchanged.
+# A relative XDG base directory is ignored (see the loop below the settings).
 # The image is the pinned Rust image plus musl-tools (scripts/cargo.Containerfile), built here on first use and taken
 # from podman's cache after that.
 # Tested by scripts/test/guard-local-cargo.test.sh.
@@ -35,9 +33,9 @@ target_volume=guard-local-cargo-target
 target_mount=/cargo-target # where the shared target volume is mounted
 target_dir=$target_mount/target # every checkout's target dir, emptied by clean
 locks_dir=$target_mount/locks   # a lock per checkout's folder, held shared by its builds
-# A relative (or empty) XDG base directory is ignored all the way through, as the XDG Base Directory spec says ("it
-# should consider the path invalid and ignore it"): removed from the environment before anything reads it, so cargo.sh
-# and every podman call run as with it unset. Podman would read a relative one against its current folder: its storage
+# A relative (or empty) XDG_DATA_HOME, XDG_CONFIG_HOME, XDG_RUNTIME_DIR or XDG_STATE_HOME is ignored all the way
+# through, as the XDG Base Directory spec says ("it should consider the path invalid and ignore it"): removed from the
+# environment before anything reads it, so cargo.sh and every podman call run as with it unset. Podman would read a relative one against its current folder: its storage
 # under ./rel, its config from ./rel/containers, or no runtime dir at all (#998, #1000). An absolute one passes through.
 for xdg_var in XDG_DATA_HOME XDG_CONFIG_HOME XDG_RUNTIME_DIR XDG_STATE_HOME; do
   [[ ${!xdg_var:-} == /* ]] || unset "$xdg_var"
