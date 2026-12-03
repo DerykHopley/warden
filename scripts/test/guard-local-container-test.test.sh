@@ -1,0 +1,147 @@
+#!/usr/bin/env bash
+# Guard Local's container-test script (guard-local/scripts/container-test.sh), against a fake podman that records
+# each call and the XDG_* variables it got, and a fake cargo (with CI set, so the script calls cargo directly) that
+# prints the two compiler-artifact lines the script reads. It builds no Rust and starts no container:
+#   - a relative or empty XDG_DATA_HOME, XDG_CONFIG_HOME, XDG_RUNTIME_DIR or XDG_STATE_HOME is ignored: no podman call
+#     gets it (podman reads a relative one against its current folder), and no rel/ folder is made (#1021);
+#   - an absolute one reaches every podman call unchanged;
+#   - on a failing run, the cleanup's podman calls get the same cleaned environment.
+# Stops at the first failed assertion, exiting 1.
+# Run from anywhere: scripts/test/guard-local-container-test.test.sh
+set -euo pipefail
+
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+container_test_sh="$root/guard-local/scripts/container-test.sh"
+# shellcheck source=lib/assert.sh
+source "$root/scripts/test/lib/assert.sh"
+
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT
+
+fakes=$scratch/bin
+artifacts=$scratch/artifacts # the files the fake cargo says it built
+mkdir -p "$fakes" "$artifacts" "$scratch/home" "$scratch/tmp"
+printf 'binary\n' >"$artifacts/guard-local"
+printf 'tests\n' >"$artifacts/container-0123456789abcdef"
+
+# A fake podman: records each call as a line of its arguments, a tab, and the XDG_* variables it got (NAME=value,
+# sorted, space-separated). Like podman, it makes its image store under XDG_DATA_HOME when that's set, so a relative
+# one shows up as a folder under the current one. `exec ... systemctl is-system-running` answers running; `exec` of
+# in-container.sh exits FAKE_IN_CONTAINER_STATUS (0 when unset); everything else exits 0.
+cat >"$fakes/podman" <<'EOF'
+#!/usr/bin/env bash
+vars=$(env | grep '^XDG_' | sort | paste -sd ' ' -)
+printf '%s\t%s\n' "$*" "$vars" >>"$FAKE_LOG/podman"
+[[ -z ${XDG_DATA_HOME+set} ]] || mkdir -p "$XDG_DATA_HOME/containers/storage"
+if [[ $1 == exec ]]; then
+  case " $* " in
+    *" systemctl is-system-running "*) echo running ;;
+    *"/in-container.sh "*) exit "${FAKE_IN_CONTAINER_STATUS:-0}" ;;
+  esac
+fi
+exit 0
+EOF
+# A fake cargo: records each call, and prints the compiler-artifact lines for the guard-local binary and the container
+# test executable, as cargo's --message-format=json does, pointing at the files in $FAKE_ARTIFACTS.
+cat >"$fakes/cargo" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$FAKE_LOG/cargo"
+printf '{"reason":"compiler-artifact","target":{"name":"guard-local","kind":["bin"]},"executable":"%s"}\n' \
+  "$FAKE_ARTIFACTS/guard-local"
+printf '{"reason":"compiler-artifact","target":{"name":"container","kind":["test"]},"executable":"%s"}\n' \
+  "$FAKE_ARTIFACTS/container-0123456789abcdef"
+EOF
+chmod +x "$fakes/podman" "$fakes/cargo"
+
+run_path=$fakes:/usr/bin:/bin # the PATH container-test.sh runs with: the fakes first
+run_env=()                    # more NAME=value pairs it runs with
+run_cwd=$scratch              # the folder it runs in
+
+# The fakes are what the script finds, so a podman installed here is never called.
+assert_equal "the fake podman comes first on the run's PATH" "$fakes/podman" \
+  "$(env -i PATH="$run_path" bash -c 'command -v podman')"
+assert_equal "the fake cargo comes first on the run's PATH" "$fakes/cargo" \
+  "$(env -i PATH="$run_path" bash -c 'command -v cargo')"
+
+# run_container_test: output in $out, exit code in $code (124 when it ran over 20 seconds), podman's calls in $calls
+# (one per line), the XDG_* variables each call got in $xdg (a line per call, empty for none), cargo's calls in $cargo.
+run_container_test() {
+  local log
+  log=$(mktemp -d "$scratch/log.XXXX")
+  set +e
+  out=$(cd "$run_cwd" && timeout 20 env -i PATH="$run_path" HOME="$scratch/home" TMPDIR="$scratch/tmp" CI=1 \
+    FAKE_LOG="$log" FAKE_ARTIFACTS="$artifacts" "${run_env[@]}" bash "$container_test_sh" 2>&1)
+  code=$?
+  set -e
+  calls=$(cut -f1 "$log/podman" 2>/dev/null || true)
+  xdg=$(cut -f2 "$log/podman" 2>/dev/null || true)
+  cargo=$(cat "$log/cargo" 2>/dev/null || true)
+}
+
+# assert_each_xdg <what> <expected>: every podman call got exactly <expected> as its XDG_* variables.
+assert_each_xdg() {
+  local count expected_lines
+  count=$(grep -c . <<<"$calls" || true)
+  expected_lines=$(for ((i = 0; i < count; i++)); do printf '%s\n' "$2"; done)
+  assert_equal "$1" "$expected_lines" "$xdg"
+}
+
+# assert_full_run <what>: the run built the image, started the container, waited for systemd, ran the in-container
+# script as root and as the test user, and removed the container, all through podman; it built through cargo directly.
+assert_full_run() {
+  assert_equal "$1: exit 0" 0 "$code"
+  assert_line "$1: cargo builds the binary directly (CI)" "build --locked --target x86_64-unknown-linux-musl" "$cargo"
+  assert_line "$1: cargo builds the container tests directly (CI)" "test --locked --no-run" "$cargo"
+  assert_line "$1: podman builds the test image" "build --quiet --tag localhost/guard-local-test:latest" "$calls"
+  assert_line "$1: podman starts the container" "run --detach --name guard-local-test-" "$calls"
+  assert_line "$1: podman waits for systemd" "systemctl is-system-running --wait" "$calls"
+  assert_line "$1: podman runs the tests as root" "/opt/guard-local/in-container.sh root" "$calls"
+  assert_line "$1: podman runs the tests as the test user" "/opt/guard-local/in-container.sh tester" "$calls"
+  assert_line "$1: podman removes the container" "rm --force --time 0 guard-local-test-" "$calls"
+}
+
+# Relative values, run from a scratch folder: ignored, as the XDG Base Directory spec says, so the run goes on as with
+# them unset, and podman makes nothing under the current folder.
+rel_cwd=$scratch/rel-cwd
+mkdir -p "$rel_cwd"
+run_cwd=$rel_cwd
+run_env=(XDG_DATA_HOME=rel XDG_CONFIG_HOME=rel XDG_RUNTIME_DIR=rel XDG_STATE_HOME=rel)
+run_container_test
+assert_full_run "relative XDG base directories"
+assert_each_xdg "relative XDG base directories: no podman call (build, run, each exec, rm) gets any of them" ""
+[[ ! -e $rel_cwd/rel ]] || fail "relative XDG base directories: no rel/ folder under the folder it ran from"
+pass "relative XDG base directories: no rel/ folder under the folder it ran from"
+
+# Empty values: ignored the same way.
+run_env=(XDG_DATA_HOME= XDG_CONFIG_HOME= XDG_RUNTIME_DIR= XDG_STATE_HOME=)
+run_container_test
+assert_full_run "empty XDG base directories"
+assert_each_xdg "empty XDG base directories: no podman call gets any of them" ""
+
+# Absolute values: every podman call gets all four unchanged.
+abs_data=$scratch/abs-data
+abs_config=$scratch/abs-config
+abs_runtime=$scratch/abs-runtime
+abs_state=$scratch/abs-state
+run_cwd=$scratch
+run_env=(XDG_DATA_HOME=$abs_data XDG_CONFIG_HOME=$abs_config XDG_RUNTIME_DIR=$abs_runtime XDG_STATE_HOME=$abs_state)
+run_container_test
+assert_full_run "absolute XDG base directories"
+assert_each_xdg "absolute XDG base directories: every podman call gets all four unchanged" \
+  "XDG_CONFIG_HOME=$abs_config XDG_DATA_HOME=$abs_data XDG_RUNTIME_DIR=$abs_runtime XDG_STATE_HOME=$abs_state"
+
+# A failing run (the in-container script exits 1) with relative values: the script fails, and its cleanup's podman
+# calls (whether the container exists, its journal, removing it) get none of them either.
+run_cwd=$rel_cwd
+run_env=(XDG_DATA_HOME=rel XDG_CONFIG_HOME=rel XDG_RUNTIME_DIR=rel XDG_STATE_HOME=rel FAKE_IN_CONTAINER_STATUS=1)
+run_container_test
+[[ $code != 0 && $code != 124 ]] || fail "a failing run: exits non-zero within 20 seconds, not $code"
+pass "a failing run: exits non-zero within 20 seconds"
+assert_line "a failing run: the cleanup asks whether the container exists" "container exists guard-local-test-" "$calls"
+assert_line "a failing run: the cleanup prints the container's journal" "journalctl --no-pager" "$calls"
+assert_line "a failing run: the cleanup removes the container" "rm --force --time 0 guard-local-test-" "$calls"
+assert_each_xdg "a failing run: no podman call, the cleanup's included, gets any of them" ""
+[[ ! -e $rel_cwd/rel ]] || fail "a failing run: no rel/ folder under the folder it ran from"
+pass "a failing run: no rel/ folder under the folder it ran from"
+
+echo "guard-local-container-test: all passed"
