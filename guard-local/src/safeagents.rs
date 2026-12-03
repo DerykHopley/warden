@@ -1415,6 +1415,50 @@ mod tests {
         }
     }
 
+    type Run = JoinHandle<Result<ExitStatus, Halt>>;
+
+    /// Waits, as `wait_for` does, for the stand-in's `started` file, and hands `run` back. When `run_once` ends first,
+    /// it fails at once with `run_once`'s result, so the failure names its own cause rather than timing out (#979).
+    fn wait_for_the_stand_in(started: &Path, run: Run) -> Run {
+        wait_for("the stand-in to start", || {
+            started.exists() || run.is_finished()
+        });
+        if !started.exists() {
+            match run.join() {
+                Ok(ran) => panic!("run_once ended before the stand-in started: {ran:?}"),
+                Err(panic) => panic!(
+                    "run_once panicked before the stand-in started: {}",
+                    crate::test_support::panic_message(&*panic)
+                ),
+            }
+        }
+        run
+    }
+
+    #[test]
+    fn a_run_that_ends_before_the_stand_in_starts_fails_the_wait_at_once_with_its_result() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = linked_with_settings(dir.path(), "{}\n");
+        let started = dir.path().join("started");
+        stand_in(&paths, &started, &dir.path().join("seen"));
+        // run_once finds the address answering and returns before it starts the stand-in.
+        let held = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let (_sender, run) = run_once_on_a_thread(&paths, held.local_addr().unwrap());
+        let waiting = Instant::now();
+        let Err(panic) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            wait_for_the_stand_in(&started, run)
+        })) else {
+            panic!("expected the wait to fail");
+        };
+        assert!(
+            waiting.elapsed() < Duration::from_secs(2),
+            "the wait failed only after {:?}",
+            waiting.elapsed()
+        );
+        let message = crate::test_support::panic_message(&*panic);
+        assert!(message.contains("already in use"), "{message}");
+    }
+
     fn holds_ours(paths: &Paths) -> bool {
         crate::claude_settings::base_url(paths) == Ok(Some(base_url()))
     }
@@ -1428,7 +1472,7 @@ mod tests {
         stand_in(&paths, &started, &dir.path().join("seen"));
         let address = free_address();
         let (sender, run) = run_once_on_a_thread(&paths, address);
-        wait_for("the stand-in to start", || started.exists());
+        let run = wait_for_the_stand_in(&started, run);
         let answering = std::net::TcpListener::bind(address).unwrap();
         wait_for("Guard Local's base URL in", || holds_ours(&paths));
 
@@ -1449,10 +1493,7 @@ mod tests {
     }
 
     /// `run_once` on its own thread, as `supervise` runs it. A test that fails drops the sender, which stops it.
-    fn run_once_on_a_thread(
-        paths: &Paths,
-        address: SocketAddr,
-    ) -> (Sender<()>, JoinHandle<Result<ExitStatus, Halt>>) {
+    fn run_once_on_a_thread(paths: &Paths, address: SocketAddr) -> (Sender<()>, Run) {
         let (sender, stop) = Stop::channel();
         let layout = Layout::new(paths);
         let mut applier = model_path::Applier::new(paths);
@@ -1471,7 +1512,7 @@ mod tests {
         stand_in(&paths, &started, &seen);
         let address = free_address();
         let (sender, run) = run_once_on_a_thread(&paths, address);
-        wait_for("the stand-in to start", || started.exists());
+        let run = wait_for_the_stand_in(&started, run);
         let _answering = std::net::TcpListener::bind(address).unwrap();
         wait_for("Guard Local's base URL in", || holds_ours(&paths));
         sender.send(()).unwrap();
