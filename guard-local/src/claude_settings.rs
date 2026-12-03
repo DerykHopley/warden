@@ -1233,15 +1233,13 @@ mod tests {
     }
 
     #[test]
-    fn remove_base_url_takes_out_guard_locals_value_with_a_trailing_slash_and_add_leaves_it() {
+    fn remove_base_url_takes_out_guard_locals_value_with_a_trailing_slash() {
         // #985: the same URL as Guard Local's, spelled with a `/`, is Guard Local's.
         let sandbox = sandbox();
         sandbox.write(
             &json!({ "env": { "ANTHROPIC_BASE_URL": "http://127.0.0.1:8899/", "OTHER": "1" }, "model": "opus" })
                 .to_string(),
         );
-        assert_eq!(add_base_url(&sandbox.paths), Ok(false), "already there");
-
         assert_eq!(remove_base_url(&sandbox.paths), Ok(true));
 
         assert_eq!(

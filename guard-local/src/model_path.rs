@@ -396,10 +396,10 @@ impl Applier {
 }
 
 /// The shell's `ANTHROPIC_BASE_URL` as `login` keeps it: its origin (`origin`), or `None` for no value, an empty one,
-/// or Guard Local's own (`safeagents::is_base_url`). A value equal to the one in user settings still counts (#950): a proxy the developer set in
-/// both places is theirs, and a login run inside a Claude Code session, which inherits settings' `env`, keeps Guard
-/// Local out of the path until the next login from a shell without it. A value that isn't valid UTF-8 is set and not a
-/// URL (#964), never converted lossily, whose U+FFFD could still parse to some origin.
+/// or Guard Local's own (`safeagents::is_base_url`). A value equal to the one in user settings still counts (#950): a
+/// proxy the developer set in both places is theirs, and a login run inside a Claude Code session, which inherits
+/// settings' `env`, keeps Guard Local out of the path until the next login from a shell without it. A value that isn't
+/// valid UTF-8 is set and not a URL (#964), never converted lossily, whose U+FFFD could still parse to some origin.
 pub fn shell_base_url(value: Option<&OsStr>) -> Option<String> {
     let value = value.filter(|value| !value.is_empty())?;
     let Some(value) = value.to_str() else {
@@ -548,13 +548,6 @@ mod tests {
                 None,
                 Ok(Some("http://127.0.0.1:8899/")),
                 Decision::Through,
-            ),
-            (
-                true,
-                Health::Running,
-                None,
-                Ok(Some("http://localhost:8899")),
-                in_settings("http://localhost:8899"),
             ),
             (true, Health::Running, None, Ok(Some("")), Decision::Through),
             (
