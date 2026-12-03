@@ -15,8 +15,8 @@
 # checkout's last build would run that build unchanged (#958). Two builds in one checkout wait on cargo's lock.
 # /cargo-target/target is a folder inside the volume, so `cargo clean` can remove it whole.
 # Each build records which checkout its folder belongs to, in ~/.local/state/guard-local/cargo-checkouts/<hash> (under
-# $XDG_STATE_HOME when set) holding the crate's real path, and removes the folders (and records) of checkouts that are
-# gone, inside its own podman run before cargo starts. A build holds its folder's lock, /cargo-target/locks/<hash>,
+# $XDG_STATE_HOME when it's an absolute path; a relative one is ignored, #998) holding the crate's real path, and
+# removes the folders (and records) of checkouts that are gone, inside its own podman run before cargo starts. A build holds its folder's lock, /cargo-target/locks/<hash>,
 # shared while cargo runs, and a gone checkout's folder is removed only under that lock taken exclusive without
 # waiting, so never while a build uses it (#992). Folders built before #992 have no record: `cargo.sh clean` clears
 # them.
@@ -32,8 +32,11 @@ target_volume=guard-local-cargo-target
 target_mount=/cargo-target # where the shared target volume is mounted
 target_dir=$target_mount/target # every checkout's target dir, emptied by clean
 locks_dir=$target_mount/locks   # a lock per checkout's folder, held shared by its builds
-# A record per checkout on this machine, named by its folder's hash and holding the crate's real path.
-records=${XDG_STATE_HOME:-$HOME/.local/state}/guard-local/cargo-checkouts
+# A record per checkout on this machine, named by its folder's hash and holding the crate's real path. A relative
+# XDG_STATE_HOME is ignored, as the XDG Base Directory spec says (podman would read a relative path as a volume name).
+state_home=${XDG_STATE_HOME:-}
+[[ $state_home == /* ]] || state_home=$HOME/.local/state
+records=$state_home/guard-local/cargo-checkouts
 needed_gib=20
 scripts=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 crate=$(cd "$scripts/.." && pwd)
@@ -106,13 +109,15 @@ gone_checkouts() {
 # The folder holding podman's storage, as podman's defaults place it (or its nearest folder that exists yet), found
 # without calling podman.
 storage() {
-  local uid dir parent
+  local uid dir parent data_home
   uid=$(id -u) || uid= # an empty uid would compare equal to 0 and pass for root
   [[ $uid =~ ^[0-9]+$ ]] || die "\`id -u\` failed, so it can't tell where podman keeps its storage to check its free space."
   if ((uid == 0)); then
     dir=/var/lib/containers/storage
   else
-    dir=${XDG_DATA_HOME:-$HOME/.local/share}/containers/storage
+    data_home=${XDG_DATA_HOME:-}
+    [[ $data_home == /* ]] || data_home=$HOME/.local/share # a relative one is ignored, as for XDG_STATE_HOME
+    dir=$data_home/containers/storage
   fi
   while [[ ! -d $dir ]]; do
     parent=$(dirname "$dir") || parent=

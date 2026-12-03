@@ -5,6 +5,7 @@
 #   - under 20G free on podman's storage it refuses with exit 2 before calling podman, naming the clean-up commands;
 #   - `cargo.sh clean` empties the shared volume, and `cargo.sh copy-out` copies a built file out of it, at any free
 #     space;
+#   - a relative XDG_STATE_HOME or XDG_DATA_HOME is ignored, so podman mounts the records by an absolute path;
 #   - with a tool it needs missing or failing (no sha256sum or shasum, or a failing sha256sum, id or dirname) it stops
 #     before podman rather than building with an empty value.
 # Stops at the first failed assertion, exiting 1.
@@ -43,6 +44,8 @@ gib=1048576 # kilobytes
 default_path=$scratch/bin:/usr/bin:/bin
 cargo_path=$default_path # the PATH cargo.sh runs with
 cargo_home=$home         # the HOME cargo.sh runs with
+cargo_env=()             # more NAME=value pairs cargo.sh runs with
+cargo_cwd=$PWD           # the folder cargo.sh runs in
 
 # run_cargo <free KB> <cargo.sh args...>: output in $out, exit code in $code (124 when it ran over 10 seconds),
 # podman's calls in $podman, the folder df was asked about in $df.
@@ -50,8 +53,8 @@ run_cargo() {
   local log
   log=$(mktemp -d "$scratch/log.XXXX")
   set +e
-  out=$(timeout 10 env -i PATH="$cargo_path" HOME="$cargo_home" FAKE_LOG="$log" FAKE_FREE_KB="$1" \
-    bash "$cargo_sh" "${@:2}" 2>&1)
+  out=$(cd "$cargo_cwd" && timeout 10 env -i PATH="$cargo_path" HOME="$cargo_home" FAKE_LOG="$log" FAKE_FREE_KB="$1" \
+    "${cargo_env[@]}" bash "$cargo_sh" "${@:2}" 2>&1)
   code=$?
   set -e
   podman=$(cat "$log/podman" 2>/dev/null || true)
@@ -155,6 +158,31 @@ assert_equal "an unwritable records folder: exit 2" 2 "$code"
 assert_equal "an unwritable records folder: no podman call" "" "$podman"
 assert_line "an unwritable records folder: names it" "$blocked_home/.local/state/guard-local/cargo-checkouts" "$out"
 cargo_home=$home
+
+# A relative XDG_STATE_HOME or XDG_DATA_HOME is ignored, as the XDG Base Directory spec says, so the records go under
+# $HOME/.local/state and podman mounts them by an absolute path (podman reads a relative one as a volume name), and df
+# checks podman's storage under $HOME/.local/share (#998). An absolute one is still used.
+rel_cwd=$scratch/rel-cwd
+mkdir -p "$rel_cwd"
+cargo_cwd=$rel_cwd
+cargo_env=(XDG_STATE_HOME=rel XDG_DATA_HOME=rel)
+run_cargo $((100 * gib)) test
+assert_equal "a relative XDG_STATE_HOME: exit 0" 0 "$code"
+run=$(grep '^run ' <<<"$podman" || true)
+assert_line "a relative XDG_STATE_HOME: podman mounts the records under \$HOME/.local/state" \
+  "--volume $records:/cargo-checkouts " "$run"
+assert_equal "a relative XDG_STATE_HOME: the record is written under \$HOME/.local/state" \
+  "$(cd "$crate" && pwd -P)" "$(cat "$records/$this_hash" 2>/dev/null || true)"
+[[ ! -e $rel_cwd/rel ]] || fail "a relative XDG_STATE_HOME: no rel/ folder under the current folder"
+pass "a relative XDG_STATE_HOME: no rel/ folder under the current folder"
+assert_equal "a relative XDG_DATA_HOME: df checks podman's storage under \$HOME/.local/share" "$storage" "$df"
+abs_state=$scratch/abs-state
+cargo_env=(XDG_STATE_HOME=$abs_state)
+run_cargo $((100 * gib)) test
+assert_line "an absolute XDG_STATE_HOME: podman mounts the records there" \
+  "--volume $abs_state/guard-local/cargo-checkouts:/cargo-checkouts " "$(grep '^run ' <<<"$podman" || true)"
+cargo_env=()
+cargo_cwd=$PWD
 
 # The records as they stand, to show a command that should leave them alone does.
 list_records() { ls -A "$records" | sort; }
