@@ -2,7 +2,7 @@ import { ClerkProvider } from "@clerk/react";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App.tsx";
-import { appearance, localization } from "./clerk-setup.ts";
+import { appearance, localization, taskUrls } from "./clerk-setup.ts";
 import "./styles.css";
 
 const root = document.getElementById("root");
@@ -18,6 +18,11 @@ createRoot(root).render(
       // Warden's own origin; any other falls back to Clerk's default (#892). Without it, @clerk/shared 4.48.3's default
       // list (`createAllowedRedirectOrigins`) also allows the Frontend API's site and every subdomain of it.
       allowedRedirectOrigins={[location.origin]}
+      // A session waiting on Clerk's choose-organization task goes to Warden's Name your Team, not Clerk's screen (#937).
+      taskUrls={taskUrls}
+      // No Clerk telemetry (#937): the CSP's connect-src (server security-headers.ts) blocks clerk-telemetry.com anyway,
+      // so each event was only an error in the console. Clerk's docs name this prop for a plain React app.
+      telemetry={false}
     >
       <App />
     </ClerkProvider>

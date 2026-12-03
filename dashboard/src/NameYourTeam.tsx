@@ -4,13 +4,13 @@
 import { useClerk } from "@clerk/react";
 import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import { NOT_ANSWERING, tryAgainIn, type GetToken } from "./api.ts";
+import { CREATED_LANDING } from "./landing.ts";
+import { goTo } from "./navigate.ts";
+import { waitsOnTeamTask } from "./session-task.ts";
 import { createTeam } from "./teams.ts";
 
 /** The 64 characters `CreateTeamBody` allows a name. */
 const NAME_MAX = 64;
-
-/** Where the creator lands once their new Team is the active one. */
-const CREATED_LANDING = "/setup";
 
 /**
  * The line when the Team exists but the page can't make it the active one: Clerk's switch rejected or never settled,
@@ -20,6 +20,9 @@ export const SWITCH_FAILED = "Your Team was created. Choose it from the switcher
 
 /** How long Clerk's switch has to settle before the page stops waiting and points to the switcher. */
 export const SWITCH_WAIT_MS = 10_000;
+
+/** The address the page is at: where a Create started, so the page moves only a person still there. */
+const here = () => location.pathname + location.search;
 
 /** Whether Clerk's switch settled well within `SWITCH_WAIT_MS`: a rejection, or no answer by then, is false. */
 async function switchedWithin(switching: Promise<unknown>): Promise<boolean> {
@@ -51,7 +54,7 @@ export function NameYourTeamPage(props: {
    */
   invitations: ReactNode | null;
 }) {
-  const { setActive } = useClerk();
+  const clerk = useClerk();
   const [name, setName] = useState("");
   // `created`: the Team exists but isn't the active one (`SWITCH_FAILED`), so Create sends nothing more.
   const [phase, setPhase] = useState<"idle" | "creating" | "created">("idle");
@@ -64,17 +67,30 @@ export function NameYourTeamPage(props: {
     event.preventDefault();
     if (sending.current) return;
     sending.current = true;
+    const startedAt = here();
     setPhase("creating");
     setLine(null);
     const result = await createTeam(props.getToken, { name });
     if (result.kind === "created" || result.kind === "created-unread") {
+      // A session waiting on Clerk's choose-organization task (#937): Clerk's switch finishes the task, then loads its
+      // task address and renders nothing new before the page goes (clerk-js 6.49.0 and 6.50.0's `setActive`).
+      const pending = waitsOnTeamTask(clerk.session);
       if (
         result.kind === "created-unread" ||
-        !(await switchedWithin(setActive({ organization: result.team })))
+        !(await switchedWithin(clerk.setActive({ organization: result.team })))
       ) {
         // The Team exists, so Create isn't the way on (it stays off, and `sending` stays set); the switcher above is.
         setPhase("created");
         setLine(SWITCH_FAILED);
+        return;
+      }
+      // A person whose address changed while the switch ran has moved on: the page doesn't pull them to Setup. Not
+      // whether the page is still shown: the switch's own new session unmounts it in a Team's view before it settles.
+      if (here() !== startedAt) return;
+      if (pending) {
+        // The page loads Setup afresh itself, as Clerk's load of its task address does: rendered here, Setup would read
+        // the session Clerk never sent. Create stays busy until the page goes.
+        goTo(CREATED_LANDING);
         return;
       }
       // Replaced, not pushed, as the shell's landing is: it doesn't follow Back within the app.

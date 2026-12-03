@@ -135,6 +135,36 @@ test.describe("Name your Team (spec #845)", () => {
     },
   );
 
+  test(
+    "#937: a new person whose session waits on Clerk's choose-organization task is sent to Name your Team, not Clerk's task screen, and lands on their Team's Setup",
+    SIGNS_IN_ITSELF,
+    async ({ page, baseURL }) => {
+      const createsBefore = createsBy(SHAFI.userId).length;
+      await signInWithNoTeamOn(page, baseURL!, SHAFI, "choose-organization");
+      // Where a new person signs in: the email form, then the signed-out overview. The shell shows a session that waits
+      // on the task Name your Team at the address it's at, with nothing navigating for it first.
+      for (const address of ["/?sign-in=email", "/"]) {
+        await page.goto(address);
+        await expect(page.getByRole("heading", { name: "Or create your own Team" })).toBeVisible();
+        await expect(page.getByRole("main").getByText(INVITATIONS)).toBeVisible();
+        await expect(page).toHaveURL(new URL(address, baseURL).href);
+      }
+      // Clerk's own sign-in, once it has made a session with the task, loads the ClerkProvider's `taskUrls` address for
+      // it; with none, it shows its own task screen. The stand-in can't stage that, so the test reads the address.
+      const taskUrl = await page.evaluate(
+        () =>
+          (window as { __WARDEN_E2E_TASK_URLS__?: Record<string, string> })
+            .__WARDEN_E2E_TASK_URLS__?.["choose-organization"],
+      );
+      expect(taskUrl).toBe("/setup");
+
+      const name = "Shafi's first Team";
+      await create(page, name);
+      await expectSetupOf(page, baseURL!, name);
+      expect(createsBy(SHAFI.userId).slice(createsBefore)).toHaveLength(1);
+    },
+  );
+
   for (const { story, person, words, before } of [
     {
       story: "story 5",

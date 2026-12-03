@@ -218,6 +218,35 @@ describe("signed out (spec #845, stories 1 and 2)", () => {
   );
 });
 
+// A pending session waits on a Clerk session task (#937). Warden finishes only the choose-organization one, with Name
+// your Team; any other (MFA setup, a password reset) is Clerk's to finish, so Warden counts that session signed out.
+describe("a session waiting on a Clerk session task (#937)", () => {
+  it("on the choose-organization task, is signed in with no Team: Name your Team", async () => {
+    signIn("sess_1", null);
+    clerk.sessionTask = "choose-organization";
+    serve({
+      me: () =>
+        json(200, { userId: "user_1", team: null, role: null, level: null, firstVisit: false }),
+    });
+    render(<App />);
+    expect(
+      await screen.findByRole("heading", { name: "Or create your own Team" }),
+    ).toBeInTheDocument();
+  });
+
+  it.each(["setup-mfa", "reset-password"] as const)(
+    "on the %s task, is signed out, even with an active Team, and asks the server nothing",
+    (task) => {
+      signIn();
+      clerk.sessionTask = task;
+      render(<App />);
+      expect(discordButton()).toBeInTheDocument();
+      expect(screen.queryByRole("banner")).not.toBeInTheDocument();
+      expect(fetchMock).not.toHaveBeenCalled();
+    },
+  );
+});
+
 describe("App", () => {
   it("asks the server who the person is with their session token, and signs out from the header", async () => {
     signIn();

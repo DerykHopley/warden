@@ -2,9 +2,11 @@
 // sees, changes and sends where (INSTALL_CARDS), then "Sign in with Discord" and a link to the email form. Not the
 // Overview page (`/overview`), which is a signed-in Team's. Also the email form, which an invitation's link opens at
 // once, and the page Clerk's Discord sign-in comes back to.
-import { HandleSSOCallback, SignIn, useSignIn } from "@clerk/react";
+import { HandleSSOCallback, SignIn, useClerk, useSignIn } from "@clerk/react";
+import { isClerkAPIResponseError } from "@clerk/react/errors";
 import { useEffect, useId, useRef, useState } from "react";
 import { DATA_DOC_URL, INSTALL_CARDS, type InstallCard } from "./install-cards.ts";
+import { CREATED_LANDING } from "./landing.ts";
 import { goTo } from "./navigate.ts";
 import {
   emailSignInAt,
@@ -13,6 +15,7 @@ import {
   keptReturnPath,
   SSO_CALLBACK_PATH,
 } from "./return-path.ts";
+import { waitsOnTeamTask } from "./session-task.ts";
 
 export { SSO_CALLBACK_PATH };
 
@@ -90,10 +93,12 @@ function InstallCardView({ card }: { card: InstallCard }) {
  * Starts Clerk's Discord sign-in, which leaves for Discord once it answers without an error: the button stays busy
  * until the page goes, or comes back from the back/forward cache. An error, or a throw (Clerk's Discord connection off, a lost connection), is one line under it.
  * A session made comes back to `returnPath`; one that needs more comes back to `/sso-callback`, which reads the
- * return path this keeps in the tab.
+ * return path this keeps in the tab. A refusal because Clerk already holds a session (`session_exists`) takes the
+ * person on with that session instead (`continueHeldSession`).
  */
 function DiscordSignIn({ returnPath }: { returnPath: string }) {
   const { signIn } = useSignIn();
+  const clerk = useClerk();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   // State lags a render behind a quick second press; the ref doesn't, so that press starts nothing.
@@ -117,7 +122,7 @@ function DiscordSignIn({ returnPath }: { returnPath: string }) {
     starting.current = true;
     setBusy(true);
     setFailed(false);
-    let started = false;
+    let failure: unknown;
     keepReturnPath(returnPath);
     try {
       // Paths, as Clerk's own custom-flow guide passes them: Clerk resolves them on Warden's origin.
@@ -126,11 +131,13 @@ function DiscordSignIn({ returnPath }: { returnPath: string }) {
         redirectUrl: returnPath,
         redirectCallbackUrl: SSO_CALLBACK_PATH,
       });
-      started = error == null;
-    } catch {
+      if (error == null) return;
+      failure = error;
+    } catch (error) {
       // A throw is a sign-in that didn't start, as an error answer is.
+      failure = error;
     }
-    if (started) return;
+    if (sessionExists(failure) && (await continueHeldSession(clerk, returnPath))) return;
     starting.current = false;
     setBusy(false);
     setFailed(true);
@@ -154,6 +161,55 @@ function DiscordSignIn({ returnPath }: { returnPath: string }) {
       </p>
     </div>
   );
+}
+
+/**
+ * Whether Clerk refused the sign-in because its client already holds a session: a 400 from its sign-in create, with
+ * `session_exists` (@clerk/shared 4.48.3's `ERROR_CODES.SESSION_EXISTS`). `sso` answers with it, as clerk-js 6.49.0's
+ * `SignInFuture.sso` catches the throw; a throw is read the same way. `isClerkAPIResponseError` matches by the class's
+ * `kind`, so it holds for clerk-js's own copy of the class, loaded from Clerk's CDN.
+ */
+function sessionExists(error: unknown): boolean {
+  return (
+    error != null &&
+    isClerkAPIResponseError(error) &&
+    error.errors.some((apiError) => apiError.code === "session_exists")
+  );
+}
+
+/**
+ * Takes a person on with the session Clerk's client already holds (#937): a first Discord sign-up can leave one pending
+ * on a task while Warden still counts the person signed out. It sets that session active. Clerk then loads the task
+ * address itself for a task in `taskUrls` (clerk-js 6.49.0's `setActive`): choose-organization's is Setup, where the
+ * shell shows Name your Team. Otherwise Clerk calls `navigate`: an active session goes to `returnPath`, a
+ * choose-organization one to that same Setup, and a session on any other task to the email form, whose Clerk sign-in
+ * shows that task. With no session in the client to set,
+ * the page loads `returnPath` again, so Clerk reads its client afresh. False when setting it active fails.
+ */
+async function continueHeldSession(
+  clerk: ReturnType<typeof useClerk>,
+  returnPath: string,
+): Promise<boolean> {
+  forgetReturnPath();
+  // Clerk answers `session_exists` in single-session mode, where its client holds at most one signed-in session.
+  const held = clerk.client?.signedInSessions[0];
+  if (held === undefined) {
+    goTo(returnPath);
+    return true;
+  }
+  try {
+    await clerk.setActive({
+      session: held.id,
+      navigate: ({ session, decorateUrl }) => {
+        // Choose-organization's is the same address Clerk's `taskUrls` would load, undecorated as Clerk loads it.
+        if (waitsOnTeamTask(session)) goTo(CREATED_LANDING);
+        else goTo(session.currentTask ? emailSignInAt(returnPath) : decorateUrl(returnPath));
+      },
+    });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**
