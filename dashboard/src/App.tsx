@@ -15,7 +15,7 @@ import { FindingsPage } from "./Findings.tsx";
 import { readHeaderStart, shownOnFirstDay, type HeaderStart } from "./first-day.ts";
 import { CALLBACK_PAGES, FrameTeamRefused } from "./GitHubCallback.tsx";
 import { READ_APP, WRITE_APP } from "./github-setup.ts";
-import { landingPage, ME_PAGE } from "./landing.ts";
+import { adminFirstDayShows, landingPage, ME_PAGE } from "./landing.ts";
 import { MePage } from "./Me.tsx";
 import { fetchMe, type MeResult } from "./me.ts";
 import { NameYourTeamPage } from "./NameYourTeam.tsx";
@@ -259,7 +259,8 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
     setSeenTeam(signedIn.team);
     setMovedToMe(seenTeam !== undefined && signedIn.team !== null && signedIn.firstVisit);
   }
-  // At `/`, a first visit or the person's Role picks the page, once /api/me has answered; until then no page shows.
+  // At `/`, a first visit, an Admin's first day or the person's Role picks the page, once /api/me has answered; until
+  // then no page shows.
   // `/sso-callback` is the return path the Discord start kept (#892), `/` without one: Clerk may set the session from a
   // Discord sign-in before its navigation runs. Read as the shell opens, at any path; the effect below forgets it.
   const [ssoReturn] = useState(keptReturnPath);
@@ -267,7 +268,7 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
   const landing = !signedIn?.role
     ? null
     : path === "/"
-      ? landingPage(signedIn.role, signedIn.firstVisit)
+      ? landingPage({ ...signedIn, role: signedIn.role })
       : movedToMe
         ? ME_PAGE
         : null;
@@ -313,7 +314,7 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
   // started; pages read it again after a change that may add one (`refreshStart`). Until /api/me first answers, and
   // until the start is read, only the pages that always show, so links are only ever added as the shell opens; a
   // refused read shows every page, as does a Team switch while /api/me answers again.
-  const adminFirstDay = signedIn?.role === "admin" && signedIn.firstDayShown;
+  const adminFirstDay = signedIn !== null && adminFirstDayShows(signedIn);
   const askStart = useCallback(
     (): Promise<StartResult> =>
       adminFirstDay

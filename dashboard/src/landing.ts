@@ -1,5 +1,5 @@
 // The page a person lands on at `/` (docs/design.md, Roles): the one place this map lives.
-import type { Role } from "@warden/contracts";
+import type { MeBody, Role } from "@warden/contracts";
 
 /** Member → Findings; Lead and Admin → Overview. */
 const LANDING: Record<Role, string> = {
@@ -18,6 +18,17 @@ export const ME_PAGE = "/me";
  */
 export const CREATED_LANDING = ME_PAGE;
 
-/** A first visit to the Team opens Me; after that, the person's Role picks the page. */
-export const landingPage = (role: Role, firstVisit: boolean): string =>
-  firstVisit ? ME_PAGE : LANDING[role];
+/**
+ * Whether this is an Admin whose first day shows on Me (#945), from /api/me: only an Admin's first day moves their
+ * landing (#952) and trims the header's pages. No Role (no Team) is never one.
+ */
+export const adminFirstDayShows = (me: Pick<MeBody, "role" | "firstDayShown">): boolean =>
+  me.role === "admin" && me.firstDayShown;
+
+/**
+ * A first visit to the Team opens Me, as does an Admin's return while their first day shows (#952: Me is where it
+ * shows); otherwise the person's Role picks the page. The fields are /api/me's, once it has given a Role.
+ */
+export const landingPage = (
+  me: Pick<MeBody, "firstVisit" | "firstDayShown"> & { role: Role },
+): string => (me.firstVisit || adminFirstDayShows(me) ? ME_PAGE : LANDING[me.role]);
