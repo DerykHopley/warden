@@ -1297,9 +1297,10 @@ function PersonRow(props: {
             {state.message}
           </p>
         )}
-        {/* Story 2: under the Role, in the same cell, so it shows at every width. Its visible label starts its name,
-            so a speech-input user's "click Laptop profile" reaches it (WCAG 2.5.3). */}
-        {props.picker && props.profiles.length > 0 && (
+        {/* Story 2: under the Role, in the same cell, so it shows at every width; on every row of an Admin's page, the
+            Team's only Admin's too, whose Role has no picker (#970). Its visible label starts its name, so a
+            speech-input user's "click Laptop profile" reaches it (WCAG 2.5.3). */}
+        {props.adminPage && props.profiles.length > 0 && (
           <label className="profile-picker">
             <span className="field-label">Laptop profile</span>
             <select
@@ -1314,7 +1315,7 @@ function PersonRow(props: {
             </select>
           </label>
         )}
-        {props.picker && profileState.message !== undefined && (
+        {props.adminPage && profileState.message !== undefined && (
           <p className="row-message" role="alert">
             {profileState.message}
           </p>
