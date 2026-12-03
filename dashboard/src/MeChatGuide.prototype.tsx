@@ -3,8 +3,10 @@
 // Three structurally different variants on the existing /me route, switched with ?variant=A|B|C (default A) and the
 // floating pill at the bottom. Scripted: no model calls. Answers live in memory only (a reload or a "Take me there"
 // starts the guide again). Step done-ness and links come from firstDaySteps, read-only.
+// Round 2 (owner): lead with what the person wants to do in plain words, one question at a time (yes / not now), and
+// name the module only after a yes: Guard, then Patch, then Vouch, then "Invite your Team?".
 //   A: one centred chat column, bubbles and answer chips; Me's other sections collapsed below it.
-//   B: a bounded chat panel with a live checklist of the chosen module's steps beside it.
+//   B: a bounded chat panel; once a module is chosen, a live checklist of its steps appears beside it.
 //   C: one question at a time, a full-width card with big choices; earlier answers as a thin trail above.
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { firstDaySteps, type ModuleCard, type Step, type TeamStart } from "./first-day.ts";
@@ -13,6 +15,7 @@ import type { FirstDayBody } from "@warden/contracts";
 import "./me-chat-guide.prototype.css";
 
 type ModuleName = ModuleCard["name"];
+const ORDER: ModuleName[] = ["Guard", "Patch", "Vouch"];
 
 export const VARIANTS = ["A", "B", "C"] as const;
 export type Variant = (typeof VARIANTS)[number];
@@ -29,14 +32,18 @@ export function readVariant(): Variant {
 
 /** Where the guide is in its script. */
 type Pos =
-  | { at: "choose" }
-  | { at: "tour" }
+  | { at: "ask"; module: ModuleName }
+  | { at: "offer"; module: ModuleName }
   | { at: "step"; module: ModuleName; index: number }
-  | { at: "invite"; module: ModuleName }
-  | { at: "end"; module: ModuleName };
+  | { at: "tour" }
+  | { at: "invite" }
+  | { at: "end" };
 
+const FIRST: Pos = { at: "ask", module: "Guard" };
+
+/** `minor` choices are the side ways out (go straight to a module, show me around), shown apart from the answers. */
 type Choice =
-  | { kind: "go"; label: string; sub?: string; to: Pos; primary?: boolean }
+  | { kind: "go"; label: string; trail?: string; to: Pos; primary?: boolean; minor?: boolean }
   | { kind: "link"; label: string; href: string; primary?: boolean }
   | { kind: "hide"; label: string };
 
@@ -69,8 +76,54 @@ function chatLines(turn: Turn): { line: ReactNode; headline: boolean }[] {
   ];
 }
 
-/** One past turn and the answer given to it. */
-type Said = { pos: Pos; answer: string };
+/** One past turn and the answer given to it; `trail` is the answer as C's trail shows it. */
+type Said = { pos: Pos; answer: string; trail: string };
+
+/**
+ * The plain-need script per module: the question asked first (no module name), and once answered yes, what the
+ * module does and the offer. Prototype wording, decided for the owner on #945.
+ */
+const NEEDS: Record<
+  ModuleName,
+  { ask: string; topic: string; then: ReactNode; offer: string; yes: string }
+> = {
+  Guard: {
+    ask: "Do you build with AI coding agents?",
+    topic: "Coding agents",
+    then: (
+      <>
+        Then <strong>Guard</strong> can secure how you build: it watches your Repos and your coding
+        agents for what they're exposed to.
+      </>
+    ),
+    offer: "Shall we install it?",
+    yes: "Yes, install Guard",
+  },
+  Patch: {
+    ask: "Do you ship software others use, and want to know when it has a known vulnerability?",
+    topic: "Software you ship",
+    then: (
+      <>
+        Then <strong>Patch</strong> can watch your Products, the software you ship, for known
+        vulnerabilities in their Dependencies.
+      </>
+    ),
+    offer: "Shall we set it up?",
+    yes: "Yes, set up Patch",
+  },
+  Vouch: {
+    ask: "Do you need to show an auditor you meet a standard, like TISAX or ISO 27001?",
+    topic: "Audits",
+    then: (
+      <>
+        Then <strong>Vouch</strong> can show how ready your Team is for an audit, against the
+        Catalogue you choose, such as ISA 2027.1 for TISAX.
+      </>
+    ),
+    offer: "Shall we set it up?",
+    yes: "Yes, set up Vouch",
+  },
+};
 
 /** Prototype wording: what you'll do where a step's link lands. */
 const HINTS: Record<string, string> = {
@@ -82,14 +135,14 @@ const HINTS: Record<string, string> = {
     "Add the hook to your coding agents' settings, so Warden sees what they do. You can skip it.",
   "Add a Product": "Name a Product you ship and the Repos it's built from.",
   "See its vulnerability Findings":
-    "Warden checks the Product's dependencies against known vulnerabilities.",
-  "Turn on a Catalogue": "Choose the standard you'll be audited against.",
+    "Warden checks the Product's Dependencies against known vulnerabilities.",
+  "Turn on a Catalogue": "Choose the Catalogue you'll be audited against.",
   'See "Are we ready for the audit?" and its Gaps': "Overview answers it, with each Gap to close.",
 };
 
 const TOUR: [string, string][] = [
   ["Overview", "where your Team is, and whether you're ready for an audit."],
-  ["Findings", "what's open in your code, agents and Products, worst first."],
+  ["Findings", "what's open in your Repos, coding agents and Products, worst first."],
   ["Products", "the software you ship, for Patch."],
   ["People", "who's in your Team, and inviting more."],
   ["Setup", "GitHub, Repos, the agent hook and Catalogues."],
@@ -99,29 +152,98 @@ const TOUR: [string, string][] = [
 const doneCount = (card: ModuleCard) => card.steps.filter((s) => s.done).length;
 const progress = (card: ModuleCard) => `${doneCount(card)} of ${card.steps.length} done`;
 
-function moduleChoices(cards: ModuleCard[], except: ModuleName[] = []): Choice[] {
-  return cards
-    .filter((c) => !except.includes(c.name))
-    .map((c) => ({
-      kind: "go" as const,
-      label: c.name,
-      sub: `${c.gives} ${progress(c)}.`,
-      to: { at: "step" as const, module: c.name, index: 0 },
-    }));
+/** Modules already asked about, offered or started, in this conversation. */
+function seenModules(history: Said[], pos: Pos): ModuleName[] {
+  return [...history.map((h) => h.pos), pos].flatMap((p) => ("module" in p ? [p.module] : []));
 }
 
-/** The script: what Warden says at `pos`, from the Team's start. */
+/** The next plain-need question not yet asked, or "Invite your Team?" after the three. */
+function nextAfter(history: Said[], pos: Pos): Pos {
+  const seen = seenModules(history, pos);
+  const next = ORDER.find((m) => !seen.includes(m));
+  return next ? { at: "ask", module: next } : { at: "invite" };
+}
+
+/** The side ways out: straight to each other module's offer, and the page tour. */
+function sideWays(except: ModuleName[], tour = true): Choice[] {
+  return [
+    ...ORDER.filter((m) => !except.includes(m)).map((m) => ({
+      kind: "go" as const,
+      label: `Go straight to ${m}`,
+      trail: m,
+      to: { at: "offer" as const, module: m },
+      minor: true,
+    })),
+    ...(tour
+      ? [
+          {
+            kind: "go" as const,
+            label: "Just show me around",
+            trail: "Show me around",
+            to: { at: "tour" } as Pos,
+            minor: true,
+          },
+        ]
+      : []),
+  ];
+}
+
+/** The script: what Warden says at `pos`, from the Team's start and what was said before. */
 function turnAt(pos: Pos, start: TeamStart, history: Said[]): Turn {
   const { cards, invite } = firstDaySteps(start);
   const card = (name: ModuleName) => cards.find((c) => c.name === name)!;
-  const tourChoice: Choice = { kind: "go", label: "Just show me around", to: { at: "tour" } };
+  const notNow = (topic: string): Choice => ({
+    kind: "go",
+    label: "Not now",
+    trail: `${topic}: not now`,
+    to: nextAfter(history, pos),
+  });
   switch (pos.at) {
-    case "choose":
+    case "ask": {
+      const need = NEEDS[pos.module];
       return {
-        intro: history.length === 0 ? ["Hi, I'm Warden. I'll help you get your Team started."] : [],
-        headline: "What would you like Warden to help with first?",
-        choices: [...moduleChoices(cards), tourChoice],
+        intro:
+          history.length === 0
+            ? ["Hi, I'm Warden. I'll help you get your Team started, with a few quick questions."]
+            : [],
+        headline: need.ask,
+        choices: [
+          {
+            kind: "go",
+            label: "Yes",
+            trail: `${need.topic}: yes`,
+            to: { at: "offer", module: pos.module },
+            primary: true,
+          },
+          notNow(need.topic),
+          ...sideWays([pos.module]),
+        ],
       };
+    }
+    case "offer": {
+      const need = NEEDS[pos.module];
+      const c = card(pos.module);
+      const done = doneCount(c);
+      return {
+        intro: [need.then],
+        headline: need.offer,
+        detail:
+          done > 0
+            ? `Your Team has done ${done} of its ${c.steps.length} steps already.`
+            : `It's ${c.steps.length} short steps, and none waits on another.`,
+        choices: [
+          {
+            kind: "go",
+            label: need.yes,
+            trail: pos.module,
+            to: { at: "step", module: pos.module, index: 0 },
+            primary: true,
+          },
+          notNow(pos.module),
+          ...sideWays([pos.module]),
+        ],
+      };
+    }
     case "tour":
       return {
         intro: [
@@ -134,22 +256,25 @@ function turnAt(pos: Pos, start: TeamStart, history: Said[]): Turn {
             ))}
           </ul>,
         ],
-        headline: "Where would you like to start?",
-        choices: moduleChoices(cards),
+        headline: "Shall we carry on with the questions?",
+        choices: [
+          {
+            kind: "go",
+            label: "Carry on",
+            // Back to the question you left for the tour.
+            to: history.at(-1)?.pos ?? FIRST,
+            primary: true,
+          },
+          ...sideWays([], false),
+        ],
       };
     case "step": {
       const c = card(pos.module);
       const step = c.steps[pos.index]!;
       const last = pos.index === c.steps.length - 1;
       return {
-        intro:
-          pos.index === 0
-            ? [
-                `${c.name}: ${c.gives}`,
-                `${c.steps.length} steps. Take them in any order; none waits on another.`,
-              ]
-            : [],
-        eyebrow: `Step ${pos.index + 1} of ${c.steps.length}`,
+        intro: [],
+        eyebrow: `${c.name}, step ${pos.index + 1} of ${c.steps.length}`,
         headline: `${step.words}${step.optional ? " (optional)" : ""}`,
         detail: step.done ? "Your Team has done this already." : HINTS[step.words],
         step,
@@ -167,16 +292,24 @@ function turnAt(pos: Pos, start: TeamStart, history: Said[]): Turn {
               : step.done
                 ? "Next step"
                 : "Skip to the next step",
-            to: last ? { at: "invite", module: c.name } : { ...pos, index: pos.index + 1 },
+            trail: last ? `${c.name} done` : `Step ${pos.index + 2}`,
+            to: last ? nextAfter(history, pos) : { ...pos, index: pos.index + 1 },
             primary: step.done,
           },
-          { kind: "go", label: "Choose another module", to: { at: "choose" } },
+          ...sideWays([pos.module]),
         ],
       };
     }
-    case "invite":
+    case "invite": {
+      const started = ORDER.filter((m) =>
+        history.some((h) => h.pos.at === "step" && h.pos.module === m),
+      );
       return {
-        intro: [`That's ${pos.module} started.`],
+        intro: [
+          started.length > 0
+            ? `That's ${started.join(" and ")} started.`
+            : "That's the questions. You can start any of them later, from here or from Setup.",
+        ],
         headline: "Invite your Team?",
         detail: invite.done
           ? "Your Team already has others in it. You can invite more on People."
@@ -189,20 +322,23 @@ function turnAt(pos: Pos, start: TeamStart, history: Said[]): Turn {
             href: invite.href,
             primary: !invite.done,
           },
-          { kind: "go", label: "Not now", to: { at: "end", module: pos.module } },
+          { kind: "go", label: "Not now", trail: "Invite: not now", to: { at: "end" } },
         ],
       };
+    }
     case "end": {
-      const seen = history.flatMap((h) => ("module" in h.pos ? [h.pos.module] : []));
+      const started = ORDER.filter((m) =>
+        history.some((h) => h.pos.at === "step" && h.pos.module === m),
+      );
       return {
         intro: [],
         headline: "What next?",
         choices: [
-          ...moduleChoices(cards, [...seen, pos.module]).map((c) => ({
-            ...c,
-            label: `Start ${c.label}`,
-          })),
-          tourChoice,
+          ...sideWays(started).map((c) =>
+            c.kind === "go" && c.to.at === "offer"
+              ? { ...c, label: `Start ${c.to.module}`, minor: false }
+              : c,
+          ),
           { kind: "hide", label: "I know my way around: hide this" },
         ],
       };
@@ -213,16 +349,16 @@ function turnAt(pos: Pos, start: TeamStart, history: Said[]): Turn {
 /** The guide's memory: what was said, and where it is now. */
 function useGuide() {
   const [history, setHistory] = useState<Said[]>([]);
-  const [pos, setPos] = useState<Pos>({ at: "choose" });
+  const [pos, setPos] = useState<Pos>(FIRST);
   return {
     history,
     pos,
     answer(choice: Extract<Choice, { kind: "go" }>) {
-      setHistory((h) => [...h, { pos, answer: choice.label }]);
+      setHistory((h) => [...h, { pos, answer: choice.label, trail: choice.trail ?? choice.label }]);
       setPos(choice.to);
     },
     jump(to: Pos, label: string) {
-      setHistory((h) => [...h, { pos, answer: label }]);
+      setHistory((h) => [...h, { pos, answer: label, trail: label }]);
       setPos(to);
     },
     /** Back to the turn at `index` in the history, dropping what came after. */
@@ -232,7 +368,7 @@ function useGuide() {
     },
     restart() {
       setHistory([]);
-      setPos({ at: "choose" });
+      setPos(FIRST);
     },
   };
 }
@@ -253,6 +389,8 @@ export function MeChatGuidePrototype(props: GuideProps & { variant: Variant }) {
 }
 
 type Guide = ReturnType<typeof useGuide>;
+
+const isMinor = (c: Choice) => c.kind === "go" && c.minor === true;
 
 /** A choice as a button, a link, or Hide this. */
 function ChoiceButton({
@@ -286,8 +424,28 @@ function ChoiceButton({
   return (
     <button type="button" className={cls} onClick={() => guide.answer(choice)}>
       <span className="proto-choice-label">{choice.label}</span>
-      {choice.sub && <span className="proto-choice-sub">{choice.sub}</span>}
     </button>
+  );
+}
+
+/** The side ways out, as a quiet row of text buttons under the answers. */
+function MinorWays({ choices, guide }: { choices: Choice[]; guide: Guide }) {
+  const minor = choices.filter(isMinor);
+  if (minor.length === 0) return null;
+  return (
+    <p className="proto-minor">
+      <span className="muted">Or: </span>
+      {minor.map((c) => (
+        <button
+          key={c.label}
+          type="button"
+          className="proto-text-button"
+          onClick={() => c.kind === "go" && guide.answer(c)}
+        >
+          {c.label}
+        </button>
+      ))}
+    </p>
   );
 }
 
@@ -373,16 +531,21 @@ function VariantA({ guide, ...props }: GuideProps & { guide: Guide }) {
             <WardenBubbles turn={turn} />
           </li>
         </ol>
-        <div className="proto-a-chips" ref={follow} role="group" aria-label="Your answer">
-          {turn.choices.map((c) => (
-            <ChoiceButton
-              key={c.label}
-              choice={c}
-              guide={guide}
-              onHide={props.onHide}
-              className="proto-chip"
-            />
-          ))}
+        <div className="proto-a-answer" ref={follow}>
+          <div className="proto-a-chips" role="group" aria-label="Your answer">
+            {turn.choices
+              .filter((c) => !isMinor(c))
+              .map((c) => (
+                <ChoiceButton
+                  key={c.label}
+                  choice={c}
+                  guide={guide}
+                  onHide={props.onHide}
+                  className="proto-chip"
+                />
+              ))}
+          </div>
+          <MinorWays choices={turn.choices} guide={guide} />
         </div>
         {guide.history.length > 0 && (
           <button type="button" className="proto-text-button" onClick={guide.restart}>
@@ -448,19 +611,29 @@ function VariantB({ guide, ...props }: GuideProps & { guide: Guide }) {
     if (log) log.scrollTop = log.scrollHeight;
   }, [guide.history.length]);
   const { cards, invite } = firstDaySteps(props.start);
-  const lastModule = [guide.pos, ...[...guide.history].reverse().map((h) => h.pos)].find(
-    (p): p is Extract<Pos, { module: ModuleName }> => "module" in p,
+  // The checklist appears once a module is chosen (its first step reached), and follows the latest one.
+  const chosen = [guide.pos, ...[...guide.history].reverse().map((h) => h.pos)].find(
+    (p): p is Extract<Pos, { at: "step" }> => p.at === "step",
   )?.module;
-  const focusCard = cards.find((c) => c.name === lastModule);
+  const focusCard = cards.find((c) => c.name === chosen);
   const currentIndex = guide.pos.at === "step" ? guide.pos.index : null;
 
   return (
     <section className="proto-b" aria-labelledby={`${id}-h`}>
       <div className="proto-b-head">
         <h2 id={`${id}-h`}>Your first day</h2>
+        {guide.history.length > 0 && (
+          <button
+            type="button"
+            className="proto-text-button proto-b-restart"
+            onClick={guide.restart}
+          >
+            Start again
+          </button>
+        )}
         <HideThis {...props} />
       </div>
-      <div className="proto-b-grid">
+      <div className={`proto-b-grid${focusCard ? " has-list" : ""}`}>
         <div className="proto-b-chat">
           <ol className="proto-b-log" ref={logRef} aria-label="Conversation">
             {guide.history.map((said, i) => (
@@ -473,86 +646,87 @@ function VariantB({ guide, ...props }: GuideProps & { guide: Guide }) {
               <WardenBubbles turn={turn} />
             </li>
           </ol>
-          <div className="proto-b-answers" role="group" aria-label="Your answer">
-            {turn.choices.map((c) => (
-              <ChoiceButton
-                key={c.label}
-                choice={c}
-                guide={guide}
-                onHide={props.onHide}
-                className="proto-chip"
-              />
-            ))}
+          <div className="proto-b-answers">
+            <div className="proto-b-chips" role="group" aria-label="Your answer">
+              {turn.choices
+                .filter((c) => !isMinor(c))
+                .map((c) => (
+                  <ChoiceButton
+                    key={c.label}
+                    choice={c}
+                    guide={guide}
+                    onHide={props.onHide}
+                    className="proto-chip"
+                  />
+                ))}
+            </div>
+            <MinorWays choices={turn.choices} guide={guide} />
           </div>
         </div>
-        <aside className="proto-b-list" aria-label="Checklist">
-          {focusCard ? (
-            <>
-              <h3>
-                {focusCard.name} <span className="muted">{progress(focusCard)}</span>
-              </h3>
-              <ol className="proto-b-steps">
-                {focusCard.steps.map((s, i) => (
-                  <li
-                    key={s.words}
-                    aria-current={
-                      guide.pos.at === "step" &&
-                      guide.pos.module === focusCard.name &&
-                      currentIndex === i
-                        ? "step"
-                        : undefined
-                    }
-                  >
-                    <span className={`proto-mark${s.done ? " is-done" : ""}`} aria-hidden="true">
-                      {s.done ? "✓" : i + 1}
-                    </span>
-                    <button
-                      type="button"
-                      className="proto-text-button"
-                      onClick={() =>
-                        guide.jump(
-                          { at: "step", module: focusCard.name, index: i },
-                          `Go to: ${s.words}`,
-                        )
-                      }
-                    >
-                      {s.words}
-                      {s.optional && " (optional)"}
-                    </button>
-                    {s.done && <span className="proto-sr"> Done</span>}
-                  </li>
-                ))}
-                <li aria-current={guide.pos.at === "invite" ? "step" : undefined}>
-                  <span className={`proto-mark${invite.done ? " is-done" : ""}`} aria-hidden="true">
-                    {invite.done ? "✓" : "+"}
+        {focusCard && (
+          <aside className="proto-b-list" aria-label="Checklist">
+            <h3>
+              {focusCard.name} <span className="muted">{progress(focusCard)}</span>
+            </h3>
+            <ol className="proto-b-steps">
+              {focusCard.steps.map((s, i) => (
+                <li
+                  key={s.words}
+                  aria-current={
+                    guide.pos.at === "step" &&
+                    guide.pos.module === focusCard.name &&
+                    currentIndex === i
+                      ? "step"
+                      : undefined
+                  }
+                >
+                  <span className={`proto-mark${s.done ? " is-done" : ""}`} aria-hidden="true">
+                    {s.done ? "✓" : i + 1}
                   </span>
-                  <a href={invite.href}>Invite your Team</a>
-                </li>
-              </ol>
-              <h4>Other modules</h4>
-            </>
-          ) : (
-            <h3>Modules</h3>
-          )}
-          <ul className="proto-b-modules">
-            {cards
-              .filter((c) => c !== focusCard)
-              .map((c) => (
-                <li key={c.name}>
                   <button
                     type="button"
                     className="proto-text-button"
-                    onClick={() => guide.jump({ at: "step", module: c.name, index: 0 }, c.name)}
+                    onClick={() =>
+                      guide.jump(
+                        { at: "step", module: focusCard.name, index: i },
+                        `Go to: ${s.words}`,
+                      )
+                    }
                   >
-                    {c.name}
-                  </button>{" "}
-                  <span className="muted">{progress(c)}</span>
+                    {s.words}
+                    {s.optional && " (optional)"}
+                  </button>
+                  {s.done && <span className="proto-sr"> Done</span>}
                 </li>
               ))}
-          </ul>
-          <Collects firstDay={props.firstDay} />
-        </aside>
+              <li aria-current={guide.pos.at === "invite" ? "step" : undefined}>
+                <span className={`proto-mark${invite.done ? " is-done" : ""}`} aria-hidden="true">
+                  {invite.done ? "✓" : "+"}
+                </span>
+                <a href={invite.href}>Invite your Team</a>
+              </li>
+            </ol>
+            <h4>Other modules</h4>
+            <ul className="proto-b-modules">
+              {cards
+                .filter((c) => c !== focusCard)
+                .map((c) => (
+                  <li key={c.name}>
+                    <button
+                      type="button"
+                      className="proto-text-button"
+                      onClick={() => guide.jump({ at: "offer", module: c.name }, c.name)}
+                    >
+                      {c.name}
+                    </button>{" "}
+                    <span className="muted">{progress(c)}</span>
+                  </li>
+                ))}
+            </ul>
+          </aside>
+        )}
       </div>
+      <Collects firstDay={props.firstDay} />
     </section>
   );
 }
@@ -573,11 +747,11 @@ function VariantC({ guide, ...props }: GuideProps & { guide: Guide }) {
   }, [guide.history.length]);
   const { cards } = firstDaySteps(props.start);
   const card =
-    "module" in guide.pos
-      ? cards.find((c) => "module" in guide.pos && c.name === guide.pos.module)
+    guide.pos.at === "step"
+      ? cards.find((c) => guide.pos.at === "step" && c.name === guide.pos.module)
       : undefined;
-  const big = turn.choices.filter((c) => c.kind === "go" && c.sub);
-  const small = turn.choices.filter((c) => !(c.kind === "go" && c.sub));
+  // Before any module: where you are in the three questions.
+  const question = guide.pos.at === "ask" ? ORDER.indexOf(guide.pos.module) + 1 : null;
 
   return (
     <section className="proto-c" aria-labelledby={`${id}-h`}>
@@ -595,7 +769,7 @@ function VariantC({ guide, ...props }: GuideProps & { guide: Guide }) {
             <span key={i}>
               <span aria-hidden="true"> › </span>
               <button type="button" className="proto-text-button" onClick={() => guide.backTo(i)}>
-                {said.answer}
+                {said.trail}
               </button>
             </span>
           ))}
@@ -614,6 +788,7 @@ function VariantC({ guide, ...props }: GuideProps & { guide: Guide }) {
             ))}
           </ol>
         )}
+        {question !== null && <p className="proto-c-eyebrow">Question {question} of 3</p>}
         {turn.intro.map((l, i) => (
           <div key={i} className="proto-c-lead">
             {l}
@@ -624,30 +799,20 @@ function VariantC({ guide, ...props }: GuideProps & { guide: Guide }) {
           {turn.headline} <DoneMark step={turn.step} />
         </h2>
         {turn.detail && <p className="proto-c-detail">{turn.detail}</p>}
-        {big.length > 0 && (
-          <div className="proto-c-tiles">
-            {big.map((c) => (
+        <div className="proto-c-actions">
+          {turn.choices
+            .filter((c) => !isMinor(c))
+            .map((c) => (
               <ChoiceButton
                 key={c.label}
                 choice={c}
                 guide={guide}
                 onHide={props.onHide}
-                className="proto-tile"
+                className="proto-big"
               />
             ))}
-          </div>
-        )}
-        <div className="proto-c-actions">
-          {small.map((c) => (
-            <ChoiceButton
-              key={c.label}
-              choice={c}
-              guide={guide}
-              onHide={props.onHide}
-              className="proto-big"
-            />
-          ))}
         </div>
+        <MinorWays choices={turn.choices} guide={guide} />
       </div>
       <Collects firstDay={props.firstDay} />
     </section>

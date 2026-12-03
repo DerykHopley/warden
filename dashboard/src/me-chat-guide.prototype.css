@@ -201,12 +201,26 @@ a.proto-big {
   gap: 8px;
 }
 
-.proto-a-chips {
+.proto-a-answer {
+  margin: 14px 0 0 42px;
+  scroll-margin-bottom: 96px;
+}
+
+.proto-a-chips,
+.proto-b-chips {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  margin: 14px 0 0 42px;
-  scroll-margin-bottom: 96px;
+}
+
+/* The side ways out (go straight to a module, show me around): quiet, under the answers. */
+.proto-minor {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 16px;
+  margin: 8px 0 0;
+  font-size: 0.875rem;
 }
 
 /* ---------------------------------------------------------------- B: chat panel + live checklist */
@@ -217,7 +231,7 @@ a.proto-big {
 }
 
 @container app-column (min-width: 900px) {
-  .proto-b-grid {
+  .proto-b-grid.has-list {
     grid-template-columns: minmax(0, 1fr) minmax(260px, 340px);
     align-items: start;
   }
@@ -252,10 +266,11 @@ a.proto-big {
   gap: 8px;
 }
 
+.proto-b-restart {
+  margin-left: auto;
+}
+
 .proto-b-answers {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
   padding: 12px 16px;
   border-top: 1px solid var(--line);
 }
