@@ -65,18 +65,22 @@ const AllowedOrgs = z
 /**
  * The Langfuse host traces go to: an `https://` origin, with no path, query, fragment or user name. A trailing `/` is
  * taken, and the origin is what's kept, so `https://Cloud.Langfuse.com/` is stored as `https://cloud.langfuse.com`.
+ *
+ * Zod still runs the refine and the transform on a string `z.url` has refused, so each guards its `new URL`: an
+ * unguarded one threw out of `safeParse`, and the routes answered 500 (#956).
  */
 const LangfuseHost = z
   .url({ protocol: /^https$/ })
   .max(2000)
   .refine(
     (value) => {
+      if (!URL.canParse(value)) return false;
       const url = new URL(value);
       return url.href === `${url.origin}/`;
     },
     { message: "must be an https:// origin, with no path, query or user name" },
   )
-  .transform((value) => new URL(value).origin);
+  .transform((value) => (URL.canParse(value) ? new URL(value).origin : value));
 
 /** A Langfuse Application key: its public key (`pk-lf-…`) and secret key (`sk-lf-…`), each at most 256 characters. */
 export const ApplicationKey = z.strictObject({
