@@ -1,4 +1,4 @@
-import { ClerkFailed, OrganizationSwitcher, useAuth, useOrganization, useUser } from "@clerk/react";
+import { ClerkFailed, OrganizationSwitcher, useOrganization, useUser } from "@clerk/react";
 import type { Level, Role } from "@warden/contracts";
 import {
   useCallback,
@@ -30,6 +30,7 @@ import {
   withoutTrailingSlash,
 } from "./return-path.ts";
 import { ROLE_WORDS } from "./roles.ts";
+import { useWardenAuth } from "./session-task.ts";
 import { GitHubSetupPage, SetupPage, WriteAppSetupPage } from "./Setup.tsx";
 import {
   EmailSignInPage,
@@ -41,7 +42,7 @@ import {
 import { CallRefused, callRefusalShown, useWardenCall } from "./warden-call.tsx";
 
 export function App() {
-  const { isLoaded, isSignedIn, sessionId, signOut } = useAuth();
+  const { isLoaded, isSignedIn, sessionId, signOut } = useWardenAuth();
   // The session the server turned down. Kept after Clerk signs the person out, so the sign-in page says why,
   // and forgotten once a different session signs in.
   const [endedSession, setEndedSession] = useState<string | null>(null);
@@ -217,7 +218,7 @@ const ME_RETRYABLE = {
 };
 
 function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) {
-  const { getToken, orgId: activeOrg } = useAuth();
+  const { getToken, orgId: activeOrg } = useWardenAuth();
   const orgId = activeOrg ?? null;
   const { organization } = useOrganization();
   const { user } = useUser();

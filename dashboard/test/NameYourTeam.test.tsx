@@ -2,18 +2,21 @@
 // Clerk's own switch makes the new Team the active Organization and the page goes to Setup. Every other answer is
 // one line under the form, with the name kept. The page is rendered alone, with spy props; AppShell.test.tsx covers
 // where the shell shows it.
-import { render, screen } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NOT_ANSWERING } from "../src/api.ts";
 import { NameYourTeamPage, SWITCH_FAILED, SWITCH_WAIT_MS } from "../src/NameYourTeam.tsx";
+import { goTo } from "../src/navigate.ts";
 import { callsTo, deferred, fetchMock, json, serve } from "./fake-api.ts";
 import { clerk, resetClerk } from "./fake-clerk.tsx";
 
 vi.mock("@clerk/react", () => import("./fake-clerk.tsx"));
+vi.mock("../src/navigate.ts", () => ({ goTo: vi.fn() }));
 
 beforeEach(() => {
   resetClerk();
+  vi.mocked(goTo).mockReset();
   clerk.auth.isSignedIn = true;
   fetchMock.mockReset();
   vi.stubGlobal("fetch", fetchMock);
@@ -62,6 +65,75 @@ describe("NameYourTeamPage", () => {
     expect(init.method).toBe("POST");
     expect(JSON.parse(String(init.body))).toEqual({ name: "Night Owls" });
     expect(clerk.setActiveCalls).toEqual([{ organization: "org_new" }]);
+    expect(props.onCreated).toHaveBeenCalledOnce();
+  });
+
+  it("from a session waiting on Clerk's choose-organization task, loads Setup itself once the switch has finished, and stays busy until the page goes (#937)", async () => {
+    // Clerk's switch finishes the task and renders nothing new before the page goes, so the page loads Setup afresh
+    // (as clerk-js's own load of its task address does), rather than render the stale session there.
+    serve({ createTeam: () => json(201, { team: "org_new", name: "Night Owls" }) });
+    clerk.sessionTask = "choose-organization";
+    const switched = deferred<void>();
+    clerk.setActive = () => switched.promise;
+    const props = renderPage();
+
+    await createTeamNamed("Night Owls");
+    await vi.waitFor(() => expect(clerk.setActiveCalls).toEqual([{ organization: "org_new" }]));
+    expect(goTo).not.toHaveBeenCalled();
+    switched.resolve();
+
+    await vi.waitFor(() => expect(goTo).toHaveBeenCalledWith("/setup"));
+    expect(goTo).toHaveBeenCalledOnce();
+    expect(location.pathname).toBe("/teams/new");
+    expect(props.onCreated).not.toHaveBeenCalled();
+    expect(createButton()).toHaveAttribute("aria-busy", "true");
+    expect(screen.getByRole("alert")).toBeEmptyDOMElement();
+  });
+
+  for (const { session, task } of [
+    { session: "an active session", task: null },
+    { session: "a session waiting on the choose-organization task", task: "choose-organization" },
+  ] as const) {
+    it(`from ${session}, moves nowhere when the person's address has moved on before Clerk's switch settles, however long after (#937)`, async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        serve({ createTeam: () => json(201, { team: "org_new", name: "Night Owls" }) });
+        clerk.sessionTask = task;
+        const switched = deferred<void>();
+        clerk.setActive = () => switched.promise;
+        const props = renderPage();
+        const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+        await user.type(nameField(), "Night Owls");
+        await user.click(createButton());
+        await vi.waitFor(() => expect(clerk.setActiveCalls).toHaveLength(1));
+
+        window.history.pushState(null, "", "/findings");
+        cleanup();
+        switched.resolve();
+        await vi.advanceTimersByTimeAsync(SWITCH_WAIT_MS * 2);
+
+        expect(location.pathname).toBe("/findings");
+        expect(goTo).not.toHaveBeenCalled();
+        expect(props.onCreated).not.toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  }
+
+  it("still goes to Setup when Clerk's switch unmounts the page before it settles, the address unchanged (#937)", async () => {
+    // The switch's new session puts the shell in the Team's view, which unmounts this page, before `setActive` settles.
+    serve({ createTeam: () => json(201, { team: "org_new", name: "Night Owls" }) });
+    const switched = deferred<void>();
+    clerk.setActive = () => switched.promise;
+    const props = renderPage();
+    await createTeamNamed("Night Owls");
+    await vi.waitFor(() => expect(clerk.setActiveCalls).toHaveLength(1));
+
+    cleanup();
+    switched.resolve();
+
+    await vi.waitFor(() => expect(location.pathname).toBe("/setup"));
     expect(props.onCreated).toHaveBeenCalledOnce();
   });
 

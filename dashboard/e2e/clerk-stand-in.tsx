@@ -8,8 +8,12 @@
 // active Organization (`useClerk().setActive`, spec #845) asks the test for the new session through
 // `window.__WARDEN_E2E_SWITCH__`, a function the test exposes (Playwright's exposeFunction), and every hook renders it.
 // The switched session outlives a page load in the tab's sessionStorage, as Clerk's active Organization does, so it
-// wins over the one the test set; signing out clears it. Nothing here calls Clerk.
+// wins over the one the test set; signing out clears it. A session can wait on Clerk's choose-organization task (#937),
+// as Clerk's does for someone in no Team while the instance requires one: `useAuth` treats it as Clerk does, and a
+// switch finishes the task by loading the ClerkProvider's `taskUrls` address for it, as Clerk's `setActive` does.
+// Nothing here calls Clerk.
 import { useSyncExternalStore, type ReactNode } from "react";
+import type { SessionTask } from "./session-task.ts";
 
 export type StandInSession = {
   token: string;
@@ -17,6 +21,8 @@ export type StandInSession = {
   /** The active Organization, or null for someone in no Team (spec #845). */
   orgId: string | null;
   orgName: string | null;
+  /** The task the session waits on, which makes it a pending session (#937); none for an active one. */
+  task?: SessionTask;
   /** The Organization's people as Clerk would list them, for the People page's names. */
   memberships: {
     userId: string;
@@ -33,6 +39,8 @@ declare global {
     __WARDEN_E2E_SWITCH__?: (orgId: string) => Promise<StandInSession>;
     /** Each `useSignIn().signIn.sso` call's params, in order, for a test to read (spec #845, story 2). */
     __WARDEN_E2E_SSO_CALLS__?: Record<string, unknown>[];
+    /** The ClerkProvider's `taskUrls`, for a test to read where Clerk sends a session with a task (#937). */
+    __WARDEN_E2E_TASK_URLS__?: Partial<Record<SessionTask, string>>;
   }
 }
 
@@ -55,12 +63,31 @@ function subscribe(listener: () => void) {
 }
 const useSession = () => useSyncExternalStore(subscribe, session);
 
-export function ClerkProvider({ children }: { children?: ReactNode }) {
+/** Where `setActive` and a test read the ClerkProvider's `taskUrls`. */
+function keepTaskUrls(taskUrls: Partial<Record<SessionTask, string>> | undefined) {
+  window.__WARDEN_E2E_TASK_URLS__ = taskUrls;
+}
+
+/** Keeps its `taskUrls` as it renders, before anything reads them; nothing else it's given matters here. */
+export function ClerkProvider({
+  children,
+  taskUrls,
+}: {
+  children?: ReactNode;
+  taskUrls?: Partial<Record<SessionTask, string>>;
+}) {
+  keepTaskUrls(taskUrls);
   return <>{children}</>;
 }
 
-export function useAuth() {
-  const signedIn = useSession();
+/**
+ * As Clerk's: a session waiting on a task counts as signed out, unless the caller says otherwise
+ * (`treatPendingAsSignedOut: false`); then it's signed in, with no active Organization.
+ */
+export function useAuth(options?: { treatPendingAsSignedOut?: boolean }) {
+  const current = useSession();
+  const signedIn =
+    current?.task !== undefined && options?.treatPendingAsSignedOut !== false ? undefined : current;
   return {
     isLoaded: true,
     isSignedIn: signedIn !== undefined,
@@ -82,20 +109,40 @@ async function signOutOf(): Promise<void> {
   location.reload();
 }
 
-/** Clerk's switch of the active Organization, by its id: the session the test answers with, rendered by every hook. */
+/**
+ * Clerk's switch of the active Organization, by its id: the session the test answers with, rendered by every hook. A
+ * session waiting on a task with an address in `taskUrls` finishes it as Clerk's (clerk-js 6.50.0's `setActive`): the
+ * page loads that address, and nothing renders the new session before it goes.
+ */
 async function setActiveOf({ organization }: { organization?: string | null }): Promise<void> {
   const ask = window.__WARDEN_E2E_SWITCH__;
   if (ask === undefined || typeof organization !== "string") {
     throw new Error("The test gave the stand-in no switch to this Organization");
   }
+  const task = session()?.task;
+  const taskUrl = task === undefined ? undefined : window.__WARDEN_E2E_TASK_URLS__?.[task];
   const next = await ask(organization);
   sessionStorage.setItem(SWITCHED, JSON.stringify(next));
+  if (taskUrl !== undefined) {
+    location.assign(taskUrl);
+    return;
+  }
   window.__WARDEN_E2E_SESSION__ = next;
   for (const listener of listeners) listener();
 }
 
+/** Clerk's own object: its switch, and the session's status, `pending` while it waits on its current task. */
 export function useClerk() {
-  return { setActive: setActiveOf };
+  return {
+    setActive: setActiveOf,
+    get session() {
+      const current = session();
+      if (current === undefined) return null;
+      return current.task === undefined
+        ? { status: "active" as const }
+        : { status: "pending" as const, currentTask: { key: current.task } };
+    },
+  };
 }
 
 export function useOrganization() {

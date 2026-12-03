@@ -11,6 +11,13 @@ const LANDING: Record<Role, string> = {
 /** The Me page, which a person's first visit to a Team opens (People spec #561, story 6). */
 export const ME_PAGE = "/me";
 
+/**
+ * Where a Team's creator lands once their new Team is the active one (spec #845's decision 3). Also Clerk's address for
+ * its choose-organization task (clerk-setup.ts `taskUrls`), which Clerk loads once the switch has finished the task
+ * (#937).
+ */
+export const CREATED_LANDING = "/setup";
+
 /** A first visit to the Team opens Me; after that, the person's Role picks the page. */
 export const landingPage = (role: Role, firstVisit: boolean): string =>
   firstVisit ? ME_PAGE : LANDING[role];

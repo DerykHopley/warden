@@ -1,10 +1,12 @@
 // The signed-out overview (spec #845, stories 1 and 2): the four install cards from INSTALL_CARDS, each linking to
 // docs/data.md's "What leaves the machine", and "Sign in with Discord", which starts Clerk's Discord sign-in. The page
 // is rendered alone; App.test.tsx covers where the app shows it.
+import { ClerkAPIResponseError } from "@clerk/react/errors";
 import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { INSTALL_CARDS } from "../src/install-cards.ts";
+import { goTo } from "../src/navigate.ts";
 import {
   DISCORD_FAILED,
   EMAIL_SIGN_IN,
@@ -15,10 +17,12 @@ import { deferred } from "./fake-api.ts";
 import { clerk, resetClerk } from "./fake-clerk.tsx";
 
 vi.mock("@clerk/react", () => import("./fake-clerk.tsx"));
+vi.mock("../src/navigate.ts", () => ({ goTo: vi.fn() }));
 
 beforeEach(() => {
   resetClerk();
   sessionStorage.clear();
+  vi.mocked(goTo).mockReset();
 });
 
 const DATA_DOC =
@@ -198,4 +202,105 @@ describe("Sign in with Discord", () => {
       expect(clerk.ssoCalls).toHaveLength(2);
     },
   );
+});
+
+/** Clerk's answer to a new sign-in while its client already holds a session: a 400 with `session_exists`. */
+const sessionExists = () =>
+  new ClerkAPIResponseError("Session already exists", {
+    data: [
+      {
+        code: "session_exists",
+        message: "Session already exists",
+        long_message: "You're already signed in.",
+      },
+    ],
+    status: 400,
+  });
+
+// A first Discord sign-up can leave its session pending on a task while the page still counts the person signed out;
+// a second press then makes Clerk refuse the sign-in with `session_exists` (#937). That session is the person's, so
+// the button takes them on with it rather than saying the sign-in couldn't start.
+describe("Sign in with Discord, when Clerk already holds a session (#937)", () => {
+  it.each([
+    ["answers", async () => ({ error: sessionExists() })],
+    [
+      "throws",
+      async () => {
+        throw sessionExists();
+      },
+    ],
+  ])(
+    "when sso %s session_exists for a session waiting on choose-organization, sets it active (Clerk loads its task address) and says nothing failed",
+    async (_how, answer) => {
+      clerk.sso = answer;
+      clerk.clientSessions = [{ id: "sess_new", currentTask: { key: "choose-organization" } }];
+      const user = userEvent.setup();
+      render(<SignedOutOverview sessionEnded={false} returnPath="/" />);
+
+      await user.click(discordButton());
+      await vi.waitFor(() =>
+        expect(clerk.setActiveCalls).toEqual([
+          { session: "sess_new", navigate: expect.any(Function) },
+        ]),
+      );
+      await act(async () => {});
+      expect(screen.queryByText(DISCORD_FAILED)).not.toBeInTheDocument();
+      // The page is leaving for the task address, as it does for Discord.
+      expect(discordButton()).toHaveAttribute("aria-busy", "true");
+    },
+  );
+
+  it.each([
+    ["an active session", undefined, "https://clerk.example/refresh?to=/findings"],
+    ["one waiting on setup-mfa", { key: "setup-mfa" as const }, "/findings?sign-in=email"],
+    // Clerk loads its `taskUrls` address itself for this task; were it to call `navigate`, it goes to that same address.
+    ["one waiting on choose-organization", { key: "choose-organization" as const }, "/setup"],
+  ])(
+    "for %s, goes where Clerk's navigate says: the return path, the choose-organization task's address, or the email form, where Clerk's sign-in shows any other task",
+    async (_which, currentTask, expected) => {
+      clerk.sso = async () => ({ error: sessionExists() });
+      clerk.clientSessions = [{ id: "sess_1", currentTask }];
+      clerk.setActive = async (params) => {
+        const navigate = params.navigate as (p: {
+          session: unknown;
+          decorateUrl: (url: string) => string;
+        }) => Promise<void> | void;
+        await navigate({
+          session: { id: "sess_1", currentTask },
+          decorateUrl: (url) => `https://clerk.example/refresh?to=${url}`,
+        });
+      };
+      const user = userEvent.setup();
+      render(<SignedOutOverview sessionEnded={false} returnPath="/findings" />);
+
+      await user.click(discordButton());
+      await vi.waitFor(() => expect(goTo).toHaveBeenCalledWith(expected));
+      expect(screen.queryByText(DISCORD_FAILED)).not.toBeInTheDocument();
+    },
+  );
+
+  it("with no session in Clerk's client to set active, loads the return path again, so Clerk reads its client afresh", async () => {
+    clerk.sso = async () => ({ error: sessionExists() });
+    const user = userEvent.setup();
+    render(<SignedOutOverview sessionEnded={false} returnPath="/findings" />);
+
+    await user.click(discordButton());
+    await vi.waitFor(() => expect(goTo).toHaveBeenCalledWith("/findings"));
+    expect(clerk.setActiveCalls).toEqual([]);
+    expect(screen.queryByText(DISCORD_FAILED)).not.toBeInTheDocument();
+  });
+
+  it("when setting the session active fails, says the sign-in couldn't start, and the button can be pressed again", async () => {
+    clerk.sso = async () => ({ error: sessionExists() });
+    clerk.clientSessions = [{ id: "sess_new", currentTask: { key: "choose-organization" } }];
+    clerk.setActive = async () => {
+      throw new TypeError("Failed to fetch");
+    };
+    const user = userEvent.setup();
+    render(<SignedOutOverview sessionEnded={false} returnPath="/" />);
+
+    await user.click(discordButton());
+    expect(await screen.findByText(DISCORD_FAILED)).toBeInTheDocument();
+    expect(discordButton()).not.toHaveAttribute("aria-busy");
+  });
 });
