@@ -302,7 +302,7 @@ test.describe("Name your Team (spec #845)", () => {
     },
   );
 
-  // Shafi's third Team in this file: Ruth's tries this hour are all taken.
+  // Shafi's third Team in this file: Team creation allows one person 5 tries an hour, and this file uses all of Ruth's.
   test(
     "#952: a returning Admin whose first day shows lands on Me at /, and on Overview once she hides it",
     SIGNS_IN_ITSELF,

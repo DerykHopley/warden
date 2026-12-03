@@ -2,7 +2,7 @@
 // (#952), and otherwise their Role picks the page. How the shell follows it is AppShell.test.tsx's.
 import type { Role } from "@warden/contracts";
 import { describe, expect, it } from "vitest";
-import { landingPage } from "../src/landing.ts";
+import { adminFirstDayShows, landingPage } from "../src/landing.ts";
 
 describe("landingPage", () => {
   it.each<[string, Role, boolean, boolean, string]>([
@@ -21,7 +21,20 @@ describe("landingPage", () => {
   ])(
     "%s: landingPage(%s, firstVisit %s, firstDayShown %s) is %s",
     (_who, role, firstVisit, firstDayShown, page) => {
-      expect(landingPage(role, firstVisit, firstDayShown)).toBe(page);
+      expect(landingPage({ role, firstVisit, firstDayShown })).toBe(page);
     },
   );
+});
+
+describe("adminFirstDayShows", () => {
+  it.each<[Role | null, boolean, boolean]>([
+    ["admin", true, true],
+    ["admin", false, false],
+    ["lead", true, false],
+    ["member", true, false],
+    // No Team, so no Role: /api/me says false then, but the rule doesn't lean on it.
+    [null, true, false],
+  ])("role %s, firstDayShown %s: %s", (role, firstDayShown, shows) => {
+    expect(adminFirstDayShows({ role, firstDayShown })).toBe(shows);
+  });
 });
