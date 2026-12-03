@@ -632,7 +632,7 @@ const warnings = (lines: string[]) =>
 describe("an invited person's first visit, with the Laptop profile their invitation carries (#809, story 2)", () => {
   it("gives them the profile by the inviter's hand, with the invited Role, and nothing more at a second visit", async () => {
     const team = newTeam();
-    await me("user_founder", team, "admin");
+    await created(team);
     const profile = await makeLaptopProfile(withTeam, team);
     const { open, lines } = invitingClerk({
       [`${team}/user_new`]: {
@@ -653,7 +653,7 @@ describe("an invited person's first visit, with the Laptop profile their invitat
 
   it("gives it in the join's transaction: when the join is rolled back, so is the profile", async () => {
     const team = newTeam();
-    await me("user_founder", team, "admin");
+    await created(team);
     const profile = await makeLaptopProfile(withTeam, team);
     const { open, down } = invitingClerk({
       [`${team}/user_new`]: {
@@ -697,7 +697,7 @@ describe("an invited person's first visit, with the Laptop profile their invitat
 
   it("joins them with no profile, and logs a warning, when the invited profile has been deleted since", async () => {
     const team = newTeam();
-    await me("user_founder", team, "admin");
+    await created(team);
     const profile = await makeLaptopProfile(withTeam, team);
     await withTeam(team, (tx) =>
       tx
@@ -726,7 +726,7 @@ describe("an invited person's first visit, with the Laptop profile their invitat
     ["a number", 7],
   ])("joins them with no profile, and logs a warning, for %s", async (_name, named) => {
     const team = newTeam();
-    await me("user_founder", team, "admin");
+    await created(team);
     const other = newTeam();
     await seedTeam(withTeam, other, [["user_other_admin", "admin"]]);
     const laptopProfileId = named === "other" ? await makeLaptopProfile(withTeam, other) : named;
