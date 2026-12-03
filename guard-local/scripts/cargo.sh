@@ -44,20 +44,20 @@ die() {
 # This checkout's target dir: the same on every run from this crate folder, by whichever path (pwd -P), and another for
 # any other checkout.
 checkout_target_dir() {
-  local real hash tool
+  local real hash hash_cmd
   real=$(cd "$crate" && pwd -P) || die "couldn't work out this checkout's build folder: cd into $crate failed."
   if command -v sha256sum >/dev/null 2>&1; then
-    tool=sha256sum
-    hash=$(printf '%s\n' "$real" | sha256sum) || hash=
+    hash_cmd=(sha256sum)
   elif command -v shasum >/dev/null 2>&1; then
-    tool=shasum # macOS
-    hash=$(printf '%s\n' "$real" | shasum -a 256) || hash=
+    hash_cmd=(shasum -a 256) # macOS
   else
     die "neither sha256sum nor shasum is on PATH; a build needs one of them to name this checkout's build folder" \
       "(sha256sum comes with coreutils on Linux; macOS ships shasum)."
   fi
+  hash=$(printf '%s\n' "$real" | "${hash_cmd[@]}") || hash=
   hash=${hash:0:16}
-  [[ $hash =~ ^[0-9a-f]{16}$ ]] || die "couldn't work out this checkout's build folder: $tool failed or printed no hash."
+  [[ $hash =~ ^[0-9a-f]{16}$ ]] ||
+    die "couldn't work out this checkout's build folder: ${hash_cmd[0]} failed or printed no hash."
   printf '%s/%s\n' "$target_dir" "$hash"
 }
 

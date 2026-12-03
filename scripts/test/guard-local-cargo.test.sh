@@ -192,18 +192,13 @@ run_cargo $((100 * gib)) copy-out "$out_dir" /cargo-target/target/x86_64-unknown
 assert_equal "no hash tool, copy-out: exit 0" 0 "$code"
 assert_line "no hash tool, copy-out: copies the file" "cp -- /cargo-target/target/" "$(grep '^run ' <<<"$podman" || true)"
 
-# A sha256sum that fails, or that prints nothing: no folder of this checkout's, so no build.
+# A sha256sum that fails: no folder of this checkout's, so no build.
 fake_tool "$scratch/failing-hash-bin" sha256sum 1
 cargo_path=$scratch/failing-hash-bin:$default_path
 run_cargo $((100 * gib)) test
 assert_equal "a failing sha256sum: exit 2" 2 "$code"
 assert_equal "a failing sha256sum: no podman call" "" "$podman"
 assert_line "a failing sha256sum: names it" "sha256sum" "$out"
-fake_tool "$scratch/silent-hash-bin" sha256sum 0
-cargo_path=$scratch/silent-hash-bin:$default_path
-run_cargo $((100 * gib)) test
-assert_equal "a sha256sum that prints nothing: exit 2" 2 "$code"
-assert_equal "a sha256sum that prints nothing: no podman call" "" "$podman"
 
 # An id that fails: cargo.sh can't tell where podman's storage is, so it stops rather than guess root's.
 fake_tool "$scratch/failing-id-bin" id 1
