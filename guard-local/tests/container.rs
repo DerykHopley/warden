@@ -2094,10 +2094,7 @@ fn a_reinstall_that_finds_no_uv_drops_a_relative_one_from_a_hand_edited_config()
     let mut config = guard_local::config::load(&paths()).unwrap().unwrap();
     config.uv = Some(PathBuf::from("uv"));
     guard_local::config::save(&paths(), &config).unwrap();
-    let here = tempfile::Builder::new().tempdir_in("/var/tmp").unwrap();
-    let uv = here.path().join("uv");
-    std::fs::write(&uv, "#!/bin/sh\n").unwrap();
-    std::fs::set_permissions(&uv, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let here = stub_tools(&[("uv", "")]);
 
     let out = Command::new(binary())
         .args(["service", "install", "--warden-url", "https://warden.test"])

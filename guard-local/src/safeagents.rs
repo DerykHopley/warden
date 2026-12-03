@@ -145,9 +145,8 @@ pub fn find_uv(paths: &Paths, search_path: Option<&OsStr>) -> Option<PathBuf> {
     let on_path = search_path.into_iter().flat_map(std::env::split_paths);
     on_path
         .chain([paths.root().join(".local/bin")])
-        .filter(|dir| dir.is_absolute())
         .map(|dir| dir.join("uv"))
-        .find(|file| is_executable(file))
+        .find(|uv| usable_uv(uv))
 }
 
 /// A recorded `uv` the service can run: an absolute path to an executable file. A relative one (only a hand edit
@@ -806,6 +805,7 @@ fn run_once(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::executable;
     use std::os::unix::fs::PermissionsExt;
 
     const OTHER_PIN: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -819,12 +819,6 @@ mod tests {
             .get_args()
             .map(|arg| arg.to_string_lossy().into_owned())
             .collect()
-    }
-
-    fn executable(file: &Path, text: &str) {
-        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-        std::fs::write(file, text).unwrap();
-        std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
 
     #[test]

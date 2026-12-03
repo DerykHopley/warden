@@ -1,7 +1,6 @@
 //! An executable `uv` named by a path relative to the working folder, as a hand-edited `config.json` might record
 //! it: `is_executable` finds it from here, but a service running from another folder wouldn't.
 
-use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 
 pub struct RelativeUv {
@@ -18,8 +17,7 @@ pub fn relative_uv() -> RelativeUv {
     std::fs::create_dir_all(&target).unwrap();
     let dir = tempfile::Builder::new().tempdir_in(&target).unwrap();
     let path = dir.path().strip_prefix(&here).unwrap().join("uv");
-    std::fs::write(&path, "#!/bin/sh\n").unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    super::executable(&path, "#!/bin/sh\n");
     assert!(path.is_relative(), "{}", path.display());
     assert!(
         crate::safeagents::is_executable(&path),
