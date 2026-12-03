@@ -7,10 +7,13 @@
 #                                                  /cargo-target/target/) into <dir> on this machine
 # The crate is mounted at /work and the repository's contracts/ read-only at /contracts, where the crate finds it as
 # ../contracts (the Device API drift test reads its OpenAPI document there). The cargo registry, rustup's toolchains
-# (with rust-toolchain.toml's components and targets) and cargo's target dir stay in named podman volumes between
-# runs. The target dir is one volume shared by every checkout, so worktrees don't each keep a full target/ in the
-# crate folder: two builds at once wait on cargo's lock on it, and a build from another branch rebuilds what changed.
-# It's /cargo-target/target, a folder inside the volume, so `cargo clean` can remove it whole.
+# (with rust-toolchain.toml's components and targets) and cargo's target dirs stay in named podman volumes between
+# runs. The target dirs are in one volume shared by every checkout, so worktrees don't each keep a full target/ in the
+# crate folder, and `cargo.sh clean` empties it for all of them. Each checkout builds in a folder of its own there,
+# /cargo-target/target/<hash of the crate's real path>: cargo names the crate's build the same in every checkout and
+# judges it fresh by file times alone, so with one folder for all, a checkout whose files are older than another
+# checkout's last build would run that build unchanged (#958). Two builds in one checkout wait on cargo's lock.
+# /cargo-target/target is a folder inside the volume, so `cargo clean` can remove it whole.
 # Under 20G free on the filesystem holding podman's storage, it refuses with exit 2 before calling podman (except for
 # clean and copy-out, which build nothing). CI calls cargo directly instead, from the whole checkout.
 # The image is the pinned Rust image plus musl-tools (scripts/cargo.Containerfile), built here on first use and taken
@@ -21,7 +24,7 @@ set -euo pipefail
 image=localhost/guard-local-cargo:1.100.1
 target_volume=guard-local-cargo-target
 target_mount=/cargo-target # where the shared target volume is mounted
-target_dir=$target_mount/target
+target_dir=$target_mount/target # every checkout's target dir, emptied by clean
 needed_gib=20
 scripts=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 crate=$(cd "$scripts/.." && pwd)
@@ -30,6 +33,18 @@ if ! command -v podman >/dev/null 2>&1; then
   echo "cargo.sh: podman isn't installed; it runs cargo in a container, so install podman first." >&2
   exit 2
 fi
+
+# This checkout's target dir: the same on every run from this crate folder, by whichever path (pwd -P), and another for
+# any other checkout.
+checkout_target_dir() {
+  local hash
+  if command -v sha256sum >/dev/null 2>&1; then
+    hash=$( (cd "$crate" && pwd -P) | sha256sum)
+  else
+    hash=$( (cd "$crate" && pwd -P) | shasum -a 256) # macOS
+  fi
+  printf '%s/%s\n' "$target_dir" "${hash:0:16}"
+}
 
 # The folder holding podman's storage, as podman's defaults place it (or its nearest folder that exists yet), found
 # without calling podman.
@@ -89,8 +104,11 @@ copy_out() {
 
 case ${1:-} in
   copy-out) copy_out "${@:2}" ;;
-  clean) ;; # frees space, so it runs at any free space
-  *) check_free_space ;;
+  clean) cargo_target_dir=$target_dir ;; # every checkout's; it frees space, so it runs at any free space
+  *)
+    check_free_space
+    cargo_target_dir=$(checkout_target_dir)
+    ;;
 esac
 
 build_image
@@ -102,7 +120,7 @@ exec podman run --rm --interactive \
   --volume guard-local-cargo-registry:/usr/local/cargo/registry \
   --volume guard-local-rustup:/usr/local/rustup \
   --volume "$target_volume:$target_mount" \
-  --env CARGO_TARGET_DIR="$target_dir" \
+  --env CARGO_TARGET_DIR="$cargo_target_dir" \
   --workdir /work \
   --env CARGO_TERM_COLOR="${CARGO_TERM_COLOR:-auto}" \
   "$image" cargo "$@"

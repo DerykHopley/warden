@@ -61,9 +61,34 @@ assert_line "100G free: podman runs cargo test" "cargo test" "$run"
 assert_line "100G free: the shared target volume is mounted" \
   "--volume guard-local-cargo-target:/cargo-target " "$run"
 assert_line "100G free: cargo's target dir is in the shared volume" \
-  "--env CARGO_TARGET_DIR=/cargo-target/target " "$run"
+  "--env CARGO_TARGET_DIR=/cargo-target/target/" "$run"
 assert_no_line "100G free: nothing mounts the crate's target folder" "$crate/target" "$run"
 assert_no_line "100G free: cargo's target dir isn't the crate's" "CARGO_TARGET_DIR=/work" "$run"
+
+# Each checkout builds in a folder of its own inside the shared volume. Cargo names the crate's build the same in every
+# checkout and judges it fresh by file times alone, so with one folder for all, a checkout whose files are older than
+# another checkout's last build would run that build unchanged (#958).
+target_dir_of() { grep -o 'CARGO_TARGET_DIR=[^ ]*' <<<"$1"; }
+this_checkout=$(target_dir_of "$run")
+other=$scratch/other/guard-local # a second checkout of the crate
+mkdir -p "$other/scripts"
+cp "$cargo_sh" "$other/scripts/cargo.sh"
+cargo_sh=$other/scripts/cargo.sh
+run_cargo $((100 * gib)) test
+other_checkout=$(target_dir_of "$(grep '^run ' <<<"$podman")")
+assert_line "another checkout: its target dir is in the shared volume too" "CARGO_TARGET_DIR=/cargo-target/target/" \
+  "$other_checkout"
+[[ $other_checkout != "$this_checkout" ]] || fail "another checkout: a target dir of its own, not $this_checkout"
+pass "another checkout: a target dir of its own"
+run_cargo $((100 * gib)) test
+assert_equal "the same checkout again: the same target dir, so it builds on its last build" "$other_checkout" \
+  "$(target_dir_of "$(grep '^run ' <<<"$podman")")"
+ln -s "$scratch/other" "$scratch/other-link"
+cargo_sh=$scratch/other-link/guard-local/scripts/cargo.sh
+run_cargo $((100 * gib)) test
+assert_equal "the same checkout through a symlinked path: the same target dir" "$other_checkout" \
+  "$(target_dir_of "$(grep '^run ' <<<"$podman")")"
+cargo_sh="$root/guard-local/scripts/cargo.sh"
 
 # Exactly 20G free: still runs.
 run_cargo $((20 * gib)) build
