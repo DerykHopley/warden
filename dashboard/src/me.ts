@@ -16,7 +16,7 @@ import { callWarden, parsed, type GetToken, type Refused, type TeamRefusal } fro
 
 export type MeResult =
   | ({ kind: "signed-in" } & MeBody)
-  /** 409: the person's Team has no Warden Team yet, and only its Clerk Admin's first visit creates it. */
+  /** 409: the person's Organization has no Team row, as it wasn't created on Warden (#859). */
   | { kind: "team-not-opened" }
   /** 409 `not_a_team_creator`: they're the Team's Clerk Admin, but not on the server's Team creators list (#723). */
   | { kind: "not-a-team-creator" }

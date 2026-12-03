@@ -497,8 +497,8 @@ describe("each callback confirms the person's Team before it sends (#603)", () =
       [
         "409",
         () => json(409, { error: "Team not opened" }),
-        (done, step) =>
-          `Your Team's Admin must open Warden first, so nothing was ${done}. ${step} again from Setup once they have.`,
+        (done) =>
+          `This Team wasn't created on Warden, so nothing was ${done}. Create your own Team, or ask for an Invitation.`,
       ],
       [
         "429",
@@ -546,7 +546,8 @@ describe("each callback confirms the person's Team before it sends (#603)", () =
 
       // Another Team is asked again a few times (about 750 ms) before the check gives up.
       const alert = await screen.findByRole("alert", {}, { timeout: 3000 });
-      expect(alert).toHaveTextContent(/from Setup/);
+      // Each names a way on other than this page: the step from Setup, or for a 409 a Team of one's own (#898).
+      expect(alert).toHaveTextContent(/from Setup|Create your own Team/);
       expect(alert).not.toHaveTextContent(/try again/i);
       expect(backToSetup()).toHaveAttribute("href", "/setup");
     },

@@ -84,6 +84,16 @@ const Env = z.object({
     }
     return ids;
   }),
+  /**
+   * The Team creation limit (spec #845, ADR 0011): `discord` (the default, unset or empty) lets in the Discord server's
+   * members and the Team creators list; `open` lets anyone in. Any other value, in any case, stops the start.
+   */
+  WARDEN_TEAM_CREATION_LIMIT: z.enum(["discord", "open"]).default("discord"),
+  /** The Discord server whose members may create a Team under `discord` (spec #845): a Discord id, 17 to 20 digits. */
+  WARDEN_DISCORD_SERVER_ID: z
+    .string()
+    .regex(/^\d{17,20}$/)
+    .optional(),
 });
 
 /** The App's private key as GitHub downloads it (PKCS#1 PEM): it signs the App's JWTs, so it must be RSA. */
@@ -210,7 +220,14 @@ export type Config = {
   judgeLocalhost: boolean;
   /** WARDEN_TEAM_CREATORS: the Clerk user ids who may create a new Team; empty, nobody may. */
   teamCreators: string[];
+  /** WARDEN_TEAM_CREATION_LIMIT: who besides the Team creators list may create a Team (spec #845). */
+  teamCreationLimit: TeamCreationLimit;
+  /** WARDEN_DISCORD_SERVER_ID: the Discord server `discord` checks; none, and `discord` is the Team creators list alone. */
+  discordServerId: string | undefined;
 };
+
+/** Who besides the Team creators list may create a Team: the Discord server's members, or anyone (spec #845). */
+export type TeamCreationLimit = "discord" | "open";
 
 /**
  * WARDEN_JUDGE_LOCALHOST, which lets a Team's own Judge model be on `localhost`, `127.0.0.1` or `[::1]`: `1` turns it
@@ -277,6 +294,8 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     profileSecretsKey: data.WARDEN_PROFILE_SECRETS_KEY,
     judgeLocalhost,
     teamCreators: data.WARDEN_TEAM_CREATORS,
+    teamCreationLimit: data.WARDEN_TEAM_CREATION_LIMIT,
+    discordServerId: data.WARDEN_DISCORD_SERVER_ID,
   };
 }
 

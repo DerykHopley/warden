@@ -10,8 +10,9 @@ import {
   type ProductInput,
 } from "@warden/contracts";
 import { importJWK, SignJWT, type JWK } from "jose";
+import type { SessionTask } from "../dashboard/e2e/session-task.ts";
 import { HOOK_EVENTS_PATH } from "../server/src/modules/guard/managed-settings.ts";
-import { KAREN } from "./fake-clerk.ts";
+import { createdOrganizationName, KAREN } from "./fake-clerk.ts";
 
 /** The Clerk Frontend API host the test publishable key names. Nothing is ever fetched from it. */
 export const FRONTEND_API_HOST = "warden-e2e.clerk.accounts.dev";
@@ -359,6 +360,17 @@ export const MAPLE = {
 /** The Laptop profile the global setup makes in Maple and gives Rachel (story 8, #896). */
 export const MAPLE_LAPTOPS = "Maple laptops";
 
+/**
+ * The one person on the e2e server's Team creators list (`WARDEN_TEAM_CREATORS`, spec #845): in no Team and none of
+ * the Discord fake's people, so only the list lets her create. Her Teams are e2e/name-your-team.spec.ts's alone.
+ */
+export const RUTH: Person = {
+  userId: "user_e2e_ruth",
+  firstName: "Ruth",
+  lastName: "Teitelbaum",
+  email: "ruth@creators.test",
+};
+
 /** The developer name Hazel's sessions send in `X-Warden-Developer`: stored only as a pseudonym, never shown. */
 export const HAZEL_DEVELOPER = "octavia-e2e-laptop";
 
@@ -490,8 +502,8 @@ export const exactly = (text: string) =>
 export async function sessionToken(
   key: CryptoKey | Uint8Array,
   origin: string,
-  person: Person,
-  team: Team,
+  person: Pick<Person, "userId">,
+  team: Pick<Team, "id">,
   clerkRole: "admin" | "member",
 ): Promise<string> {
   const now = Math.floor(Date.now() / 1000);
@@ -511,6 +523,29 @@ export async function sessionToken(
       .setExpirationTime(now + 3600)
       .sign(key)
   );
+}
+
+/**
+ * A v2 session token for `userId` with no Team, as Clerk writes one for someone in no Organization: no `o` claim. What
+ * a person creating their first Team signs in with (spec #845). `task`: the session waits on it, as Clerk's does while
+ * a Team is required (#937), which Clerk's token says with `sts: "pending"`.
+ */
+export async function noTeamSessionToken(
+  key: CryptoKey | Uint8Array,
+  origin: string,
+  userId: string,
+  task?: SessionTask,
+): Promise<string> {
+  const now = Math.floor(Date.now() / 1000);
+  const status = task === undefined ? {} : { sts: "pending" };
+  return new SignJWT({ sid: `sess_${userId}`, azp: origin, v: 2, ...status })
+    .setProtectedHeader({ alg: "RS256", kid: "ins_e2e", typ: "JWT", cat: "cl_B7d4PD111AAA" })
+    .setSubject(userId)
+    .setIssuer(`https://${FRONTEND_API_HOST}`)
+    .setIssuedAt(now - 60)
+    .setNotBefore(now - 60)
+    .setExpirationTime(now + 3600)
+    .sign(key);
 }
 
 /** The signing key the global setup made, from the environment it left for the test workers. */
@@ -659,6 +694,44 @@ export async function signInOn(page: Page, baseURL: string, person: Person, team
       lastName: p.lastName,
       identifier: p.email,
     })),
+  };
+  await page.addInitScript((value) => {
+    (window as unknown as { __WARDEN_E2E_SESSION__: object }).__WARDEN_E2E_SESSION__ = value;
+  }, session);
+}
+
+/**
+ * Signs `who` in on `page` with no Team, from its next load, as Clerk does for someone in no Organization (spec #845):
+ * a session token with no `o` claim. The stand-in's switch to a Team (`useClerk().setActive`) is answered here, with a
+ * session of `who` as that Team's Admin, named as the Clerk fake named it: whoever creates a Team is its Admin.
+ * `task`: the session waits on it, as it does on live for Clerk's choose-organization task, where a Team is required
+ * (#937).
+ */
+export async function signInWithNoTeamOn(
+  page: Page,
+  baseURL: string,
+  who: Person,
+  task?: SessionTask,
+) {
+  const origin = new URL(baseURL).origin;
+  const key = await signingKey();
+  const memberships = [
+    { userId: who.userId, firstName: who.firstName, lastName: who.lastName, identifier: who.email },
+  ];
+  await page.exposeFunction("__WARDEN_E2E_SWITCH__", async (orgId: string) => ({
+    token: await sessionToken(key, origin, who, { id: orgId }, "admin"),
+    userId: who.userId,
+    orgId,
+    orgName: createdOrganizationName(orgId) ?? orgId,
+    memberships,
+  }));
+  const session = {
+    token: await noTeamSessionToken(key, origin, who.userId, task),
+    userId: who.userId,
+    orgId: null,
+    orgName: null,
+    memberships,
+    ...(task === undefined ? {} : { task }),
   };
   await page.addInitScript((value) => {
     (window as unknown as { __WARDEN_E2E_SESSION__: object }).__WARDEN_E2E_SESSION__ = value;

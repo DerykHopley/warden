@@ -52,10 +52,17 @@ person's first visit since they joined or rejoined the Team, while the Admin who
 sends at most 20 an hour.
 _Avoid_: invite (as a noun)
 
+**Team creation limit**:
+Who may create a new Team from Warden's own "Name your Team" page. A server setting: `discord` (the default) lets
+in members of one Discord server plus the people on the Team creators list; `open` lets anyone in. Checked only when
+a Team is created, never when someone joins a Team by Invitation (#845, ADR 0011).
+_Avoid_: alpha gate, sign-up gate, whitelist
+
 **Not opened yet**:
 A person in the Team's Clerk Organization who has no Role yet, because they haven't visited Warden since they joined
 or rejoined it. People lists them under its table, as "Hasn't opened Warden yet", with no Role, until their first
-visit gives them one. Not the same as a Team not opened, where the Team's Admin hasn't opened Warden yet, so no Role can be given.
+visit gives them one. Not the same as a Team not opened: an Organization Warden has no Team for, as it wasn't created
+on Warden, so no Role can be given.
 _Avoid_: pending member, inactive member
 
 **Assessor**:

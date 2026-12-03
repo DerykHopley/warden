@@ -492,6 +492,46 @@ describe("loadConfig", () => {
     });
   });
 
+  describe("the Team creation limit (WARDEN_TEAM_CREATION_LIMIT, spec #845)", () => {
+    it.each(["discord", "open"] as const)("reads %s", (limit) => {
+      expect(loadConfig({ ...env, WARDEN_TEAM_CREATION_LIMIT: limit }).teamCreationLimit).toBe(
+        limit,
+      );
+    });
+
+    it("is discord when unset or empty", () => {
+      expect(loadConfig(env).teamCreationLimit).toBe("discord");
+      expect(loadConfig({ ...env, WARDEN_TEAM_CREATION_LIMIT: "" }).teamCreationLimit).toBe(
+        "discord",
+      );
+    });
+
+    it.each(["Discord", "closed", "open,discord"])("refuses %s, naming the variable", (value) => {
+      const error = configError(() => loadConfig({ ...env, WARDEN_TEAM_CREATION_LIMIT: value }));
+      expect(error.variables).toEqual(["WARDEN_TEAM_CREATION_LIMIT"]);
+    });
+  });
+
+  describe("the Discord server (WARDEN_DISCORD_SERVER_ID, spec #845)", () => {
+    it.each(["12345678901234567", "12345678901234567890"])("reads %s", (id) => {
+      expect(loadConfig({ ...env, WARDEN_DISCORD_SERVER_ID: id }).discordServerId).toBe(id);
+    });
+
+    it("is none when unset or empty", () => {
+      expect(loadConfig(env).discordServerId).toBeUndefined();
+      expect(loadConfig({ ...env, WARDEN_DISCORD_SERVER_ID: "" }).discordServerId).toBeUndefined();
+    });
+
+    it.each([
+      ["letters", "abc"],
+      ["a 16-digit id", "1234567890123456"],
+      ["a 21-digit id", "123456789012345678901"],
+    ])("refuses %s, naming the variable", (_name, value) => {
+      const error = configError(() => loadConfig({ ...env, WARDEN_DISCORD_SERVER_ID: value }));
+      expect(error.variables).toEqual(["WARDEN_DISCORD_SERVER_ID"]);
+    });
+  });
+
   it.each([
     ["a path", "https://warden.example/app"],
     ["no scheme", "warden.example"],

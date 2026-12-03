@@ -1,8 +1,21 @@
 // How Clerk's own screens (sign-in, the Organization switcher and its Manage screens) look and speak in Warden.
 import type { ClerkProvider } from "@clerk/react";
 import type { ComponentProps } from "react";
+import { CREATED_LANDING } from "./landing.ts";
 
 type ProviderProps = ComponentProps<typeof ClerkProvider>;
+
+/**
+ * Where Clerk sends a session that waits on a session task (#937). Clerk requires a Team for a session, and Clerk's own
+ * Team creation is off (#903), so a new person's session waits on the choose-organization task, which Clerk would show
+ * as its own screen inside the sign-in. Sent here instead, they see Warden's Name your Team, which the shell shows at
+ * every address to someone in no Team. Clerk loads this same address again once a switch finishes the task (clerk-js
+ * 6.49.0 and 6.50.0's `setActive`), as Name your Team does after Create, so it's where a creator lands: Setup
+ * (`CREATED_LANDING`), never `/teams/new`, where someone in a Team is offered another one.
+ */
+export const taskUrls = {
+  "choose-organization": CREATED_LANDING,
+} satisfies ProviderProps["taskUrls"];
 
 // They take Warden's tokens, so they follow light and dark with the rest of the page. Clerk mixes shades from these
 // with color-mix(); a browser without it keeps Clerk's own. Not mapped: colorDanger and colorWarning (Warden has no
@@ -48,7 +61,8 @@ export const localization = {
     action__createOrganization: "Create Team",
   },
   // The choose-organization session task, which Clerk shows inside Warden's sign-in when a session needs a Team
-  // (#636). Its other words (Join, Cancel, Name, Sign out) keep Clerk's English.
+  // (#636). Kept as a fallback now `taskUrls` sends the task to Warden (#937): Clerk's docs don't say the sign-in's own
+  // task screen never shows. Its other words (Join, Cancel, Name, Sign out) keep Clerk's English.
   taskChooseOrganization: {
     chooseOrganization: {
       title: "Choose a Team",

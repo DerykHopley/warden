@@ -2,11 +2,12 @@
 # What the Cloud Run deploy and rollback scripts share: the region, the daily Job and the Scan Job and how each is
 # configured, the pinned secret versions, the service's URLs and serving revision, and the health check; and, with
 # scripts/preview-check.sh too, the preview name's rule, the C-locale match, the publishable key's rule
-# (publishable_key_ok), Guard Local's release pair's checks (guard_local_release_problem) and the Team creators' form
-# (team_creators_problem), so a preview refuses before its build what the deploy would refuse after it (#774).
-# Sourced, never run; the script sets PROGRAM (its name, for messages) and USAGE first, GCP_PROJECT_ID and
-# CLOUD_SQL_CONNECTION before calling anything that reaches gcloud, and WARDEN_GITHUB_APP_CLIENT_ID (and, once the
-# Judge's three secrets exist, WARDEN_JUDGE_KEYS) before update_scan_job.
+# (publishable_key_ok), Guard Local's release pair's checks (guard_local_release_problem), the Team creators' form
+# (team_creators_problem) and the Team creation settings' form checks (team_creation_settings_problems), so a preview
+# refuses before its build what the deploy would refuse after it (#774, #900). Sourced, never run; the script
+# sets PROGRAM (its name, for messages) and USAGE first, GCP_PROJECT_ID and CLOUD_SQL_CONNECTION before calling
+# anything that reaches gcloud, and WARDEN_GITHUB_APP_CLIENT_ID (and, once the Judge's three secrets exist,
+# WARDEN_JUDGE_KEYS) before update_scan_job.
 #
 # Every secret is a reference to a pinned version (secret_version below), never `latest` (ADR 0009): a new version
 # reaches a revision or a job only through a PR that moves its number here.
@@ -50,6 +51,38 @@ secret_version() {
       exit 1
       ;;
   esac
+}
+
+# The Team creation limit (#900, ADR 0011), as loadConfig reads WARDEN_TEAM_CREATION_LIMIT: exactly one of its two
+# words. A value the server refuses would stop the revision at its start, after the database was migrated.
+readonly TEAM_CREATION_LIMIT_RULE="discord or open, in lower case with nothing around it"
+# The Discord server whose members may create a Team under discord, as loadConfig reads WARDEN_DISCORD_SERVER_ID.
+readonly DISCORD_SERVER_ID_RULE="17 to 20 digits (0 to 9) with nothing around them"
+
+# Prints the problem with WARDEN_TEAM_CREATION_LIMIT, or nothing when it's unset or empty (the server's default,
+# discord) or in form (TEAM_CREATION_LIMIT_RULE). A case pattern of plain words matches them alone, in any locale.
+team_creation_limit_problem() {
+  case ${WARDEN_TEAM_CREATION_LIMIT:-} in
+    "" | discord | open) ;;
+    *) echo "WARDEN_TEAM_CREATION_LIMIT must be $TEAM_CREATION_LIMIT_RULE" ;;
+  esac
+}
+
+# Prints the problem with WARDEN_DISCORD_SERVER_ID, or nothing when it's unset or empty (no Discord server: under
+# discord, the Team creators list alone) or in form (DISCORD_SERVER_ID_RULE). The digits are listed, not a range:
+# under en_US.UTF-8, bash's [0-9] also matches other scripts' digits, such as ١, which the server's \d doesn't.
+discord_server_id_problem() {
+  local id=${WARDEN_DISCORD_SERVER_ID:-}
+  if [[ -n $id && ! $id =~ ^[0123456789]{17,20}$ ]]; then
+    echo "WARDEN_DISCORD_SERVER_ID must be $DISCORD_SERVER_ID_RULE"
+  fi
+}
+
+# Prints each problem with the Team creation settings, one per line, or nothing when every one is unset, empty or in
+# form: the one list of these checks. The deploy stops at the first; scripts/preview-check.sh reports them all.
+team_creation_settings_problems() {
+  team_creation_limit_problem
+  discord_server_id_problem
 }
 
 # <message>: the message and the usage line, then exit 1.

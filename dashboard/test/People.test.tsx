@@ -365,15 +365,19 @@ describe("PeoplePage", () => {
     expect(select).toHaveValue("admin");
   });
 
-  it("on a 409 coded team_not_opened, says the Team's Admin must open Warden first, not the last-Admin line", async () => {
+  it("on a 409 coded team_not_opened, says the Team wasn't created on Warden, not the last-Admin line", async () => {
     const { select } = await openGracePicker({
       changeRole: () =>
-        json(409, { error: "Your Team's Admin must open Warden first", code: "team_not_opened" }),
+        json(409, {
+          error:
+            "This Team wasn't created on Warden: create your own Team, or ask for an Invitation",
+          code: "team_not_opened",
+        }),
     });
     await userEvent.selectOptions(select, "Lead");
 
     expect(await row("grace@example.com").findByRole("alert")).toHaveTextContent(
-      "Your Team's Admin must open Warden first. Try again once they have.",
+      "This Team wasn't created on Warden. Create your own Team, or ask for an Invitation.",
     );
     expect(screen.queryByText("A Team needs at least one Admin.")).not.toBeInTheDocument();
     expect(select).toHaveValue("member");
@@ -652,11 +656,16 @@ describe("PeoplePage", () => {
     expect(screen.queryByText(/isn't answering/)).not.toBeInTheDocument();
   });
 
-  it("when the list answers 409, says the Team's Admin must open Warden first", async () => {
-    renderPeople("member", { members: failsWith(409, "Your Team's Admin must open Warden first") });
+  it("when the list answers 409, says the Team wasn't created on Warden", async () => {
+    renderPeople("member", {
+      members: failsWith(
+        409,
+        "This Team wasn't created on Warden: create your own Team, or ask for an Invitation",
+      ),
+    });
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Your Team's Admin must open Warden first. Try again once they have.",
+      "This Team wasn't created on Warden. Create your own Team, or ask for an Invitation.",
     );
     expect(screen.queryByText(/isn't answering/)).not.toBeInTheDocument();
   });
@@ -810,8 +819,12 @@ describe("The invitation form", () => {
     [
       "a 409 for a Team not opened",
       () =>
-        json(409, { error: "Your Team's Admin must open Warden first", code: "team_not_opened" }),
-      "Your Team's Admin must open Warden first. Try again once they have.",
+        json(409, {
+          error:
+            "This Team wasn't created on Warden: create your own Team, or ask for an Invitation",
+          code: "team_not_opened",
+        }),
+      "This Team wasn't created on Warden. Create your own Team, or ask for an Invitation.",
     ],
     [
       "a 403 for someone Clerk no longer lists in the Team",
@@ -1669,8 +1682,12 @@ describe("Laptop links (story 9)", () => {
     [
       "a 409 coded team_not_opened",
       () =>
-        json(409, { error: "Your Team's Admin must open Warden first", code: "team_not_opened" }),
-      "Your Team's Admin must open Warden first. Try again once they have.",
+        json(409, {
+          error:
+            "This Team wasn't created on Warden: create your own Team, or ask for an Invitation",
+          code: "team_not_opened",
+        }),
+      "This Team wasn't created on Warden. Create your own Team, or ask for an Invitation.",
       false,
     ],
   ])(
@@ -2465,11 +2482,16 @@ describe("People's writes confirm the Team first (#603)", () => {
   it.each(writes)(
     "%s shows the Team-not-opened words for the Team check's 409, and sends nothing",
     async (_, write) => {
-      await renderWith(() => json(409, { error: "Your Team's Admin must open Warden first" }));
+      await renderWith(() =>
+        json(409, {
+          error:
+            "This Team wasn't created on Warden: create your own Team, or ask for an Invitation",
+        }),
+      );
       const where = await write();
 
       expect(await within(where).findByRole("alert")).toHaveTextContent(
-        "Your Team's Admin must open Warden first. Try again once they have.",
+        "This Team wasn't created on Warden. Create your own Team, or ask for an Invitation.",
       );
       expect(writeCalls()).toHaveLength(0);
     },
@@ -2502,8 +2524,12 @@ describe("People's writes confirm the Team first (#603)", () => {
   it.each<[string, () => Response, string]>([
     [
       "409",
-      () => json(409, { error: "Your Team's Admin must open Warden first" }),
-      "Your Team's Admin must open Warden first. Try again once they have.",
+      () =>
+        json(409, {
+          error:
+            "This Team wasn't created on Warden: create your own Team, or ask for an Invitation",
+        }),
+      "This Team wasn't created on Warden. Create your own Team, or ask for an Invitation.",
     ],
     [
       "429",

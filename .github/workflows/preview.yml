@@ -22,8 +22,8 @@ jobs:
       # Before anything is built: the name must be a Cloud Run tag, and the six variables the deploy reads set.
       # Without GCP_PROJECT_ID or GCP_PREVIEW_DEPLOY_SA it prints a notice naming what's missing and the run stays
       # green, deploying nothing; with those two but another missing, it fails naming each. With all six, the
-      # publishable key's form, Guard Local's optional release pair and the optional Team creators list are checked as
-      # the deploy checks them (#774, #732).
+      # publishable key's form, Guard Local's optional release pair, the optional Team creators list and the optional
+      # Team creation limit and Discord server are checked as the deploy checks them (#774, #732, #900).
       - name: preview/<name> must be a Cloud Run tag; the deploy's variables must be set and in form
         id: check
         env:
@@ -36,6 +36,8 @@ jobs:
           WARDEN_GUARD_LOCAL_RELEASE_REPO: ${{ vars.WARDEN_GUARD_LOCAL_RELEASE_REPO }}
           WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID: ${{ vars.WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID }}
           WARDEN_TEAM_CREATORS: ${{ vars.WARDEN_TEAM_CREATORS }}
+          WARDEN_TEAM_CREATION_LIMIT: ${{ vars.WARDEN_TEAM_CREATION_LIMIT }}
+          WARDEN_DISCORD_SERVER_ID: ${{ vars.WARDEN_DISCORD_SERVER_ID }}
         run: scripts/preview-check.sh "$GITHUB_REF_NAME"
 
   # Outside the preview lock, with no Google credentials: the image goes to the deploy job as an artifact.
@@ -115,8 +117,12 @@ jobs:
           # same releases as the live service, and its Guard Local routes answer 503 while they're unset.
           WARDEN_GUARD_LOCAL_RELEASE_REPO: ${{ vars.WARDEN_GUARD_LOCAL_RELEASE_REPO }}
           WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID: ${{ vars.WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID }}
-          # Who may create a new Team (#732): optional, the same list as the live service's; unset, nobody may create
-          # one on the preview.
+          # The Team creators list (#732): optional, the same list as the live service's; unset, the preview's list is
+          # empty.
           WARDEN_TEAM_CREATORS: ${{ vars.WARDEN_TEAM_CREATORS }}
+          # Who besides the Team creators list may create a Team (#900): optional, the same two as a release's; unset,
+          # only the list may create one on the preview.
+          WARDEN_TEAM_CREATION_LIMIT: ${{ vars.WARDEN_TEAM_CREATION_LIMIT }}
+          WARDEN_DISCORD_SERVER_ID: ${{ vars.WARDEN_DISCORD_SERVER_ID }}
           PREVIEW_NAME: ${{ needs.check.outputs.name }}
         run: scripts/cloud-run-deploy.sh "$IMAGE" preview "$PREVIEW_NAME"

@@ -1,8 +1,16 @@
 // A page's call to Warden's server, kept as React state, a card's Retry for it, and the notice for the answers every
 // call shares.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
-import { CHOOSE_A_TEAM, INVITE_ONLY, TEAM_NOT_OPENED, tryAgainIn } from "./api.ts";
+import {
+  CHOOSE_A_TEAM,
+  INVITE_ONLY,
+  TEAM_NOT_OPENED,
+  tryAgainIn,
+  type GetToken,
+  type Refused,
+} from "./api.ts";
 import { focusIsFree } from "./decision-form.tsx";
+import { askInTeam } from "./products.ts";
 
 export type WardenCall<T> = {
   result: T | "loading";
@@ -46,6 +54,24 @@ export function useWardenCall<T extends { kind: string }>(
     refresh();
   }, [refresh]);
   return { result, setResult, refresh, retry };
+}
+
+/**
+ * A `useWardenCall` for a read of the Team the page was opened in, `me.team`: `read` is asked only once /api/me says the
+ * session is in it, and with the token that answer was asked with (`askInTeam`), as Setup's sections read (#820).
+ * Right after a Team switch Clerk can still hand out a token for the Team just left, and a read that names no Team
+ * would answer that Team's: while /api/me names another Team, or gives no answer, nothing is read. Memoize `read`.
+ */
+export function useTeamRead<T extends { kind: string }>(
+  read: (getToken: GetToken) => Promise<T>,
+  {
+    getToken,
+    me: { team },
+    onSessionEnded,
+  }: { getToken: GetToken; me: { team: string | null }; onSessionEnded: () => void },
+): WardenCall<T | Refused> {
+  const ask = useCallback(() => askInTeam(getToken, team, read), [getToken, team, read]);
+  return useWardenCall(ask, onSessionEnded);
 }
 
 /**
@@ -196,7 +222,7 @@ export function CallRefused({
   return null;
 }
 
-/** What a Team's call shows when the session has no Team (403), the Team's Admin hasn't opened Warden (409), or Warden
+/** What a Team's call shows when the session has no Team (403), the Organization has no Team row (409), or Warden
  * won't create their Team as they aren't on its Team creators list (`/api/me`'s 409, #723); else nothing. */
 export function TeamRefused(props: { result: { kind: string } }) {
   if (props.result.kind === "no-team") {
