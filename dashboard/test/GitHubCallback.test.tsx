@@ -503,6 +503,41 @@ describe("WriteAppCallbackPage (#224, story 5)", () => {
   });
 });
 
+// #977: following a success's link (See Findings, Back to Setup) is a full page load, so the browser's Back loads the
+// callback afresh: no query (it left the address bar as it was read), nothing kept (it was used up), and none of this
+// page load's visits. That isn't a failed sign-in, so it says so quietly, never as an alert; a query that doesn't match
+// the kept attempt still says the sign-in didn't start here (above).
+describe("a callback loaded with no query and nothing kept (#977)", () => {
+  it.each([
+    ["read", "/setup/github/callback", "GitHubCallbackPage"],
+    ["write", WRITE_CALLBACK, "WriteAppCallbackPage"],
+  ] as const)(
+    "the %s callback says there's nothing to finish, with no alert, and sends nothing",
+    async (_app, path, page) => {
+      // A fresh module, as a page load has: an earlier test's visit to this callback isn't this load's.
+      vi.resetModules();
+      const Page = (await import("../src/GitHubCallback.tsx"))[page];
+      window.history.replaceState(null, "", path);
+      serve({ me: meIn(TEAM), linkInstallation: linked(2), grantWrite: granted(201) });
+      render(
+        <Page
+          getToken={vi.fn(sessionToken)}
+          me={{ userId: "user_1", team: TEAM, role: "admin", level: "quick" }}
+          onSessionEnded={vi.fn()}
+          refreshMe={vi.fn()}
+          panel={{ setContext: vi.fn(), open: vi.fn(), uncover: vi.fn() }}
+        />,
+      );
+
+      expect(await screen.findByText("Nothing to finish here.")).toBeInTheDocument();
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(backToSetup()).toHaveAttribute("href", "/setup");
+      expect(links()).toEqual([]);
+      expect(grants()).toEqual([]);
+    },
+  );
+});
+
 // #603: right after a Team switch Clerk can still hand out a token for the Team just left, and the server takes the
 // Team from the token. Each callback sends GitHub's code only once /api/me names the person's Team, and with the token
 // that answer was asked with. Both callbacks send through one finishSignIn, so the read app's stands for both; the
