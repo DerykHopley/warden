@@ -15,8 +15,8 @@
 # checkout's last build would run that build unchanged (#958). Two builds in one checkout wait on cargo's lock.
 # /cargo-target/target is a folder inside the volume, so `cargo clean` can remove it whole.
 # Each build records which checkout its folder belongs to, in ~/.local/state/guard-local/cargo-checkouts/<hash> (under
-# $XDG_STATE_HOME when it's an absolute path; a relative one is ignored, #998) holding the crate's real path, and removes the folders (and records) of checkouts that are
-# gone, inside its own podman run before cargo starts. A build holds its folder's lock, /cargo-target/locks/<hash>,
+# $XDG_STATE_HOME when it's an absolute path; a relative one is ignored, #998) holding the crate's real path, and
+# removes the folders (and records) of checkouts that are gone, inside its own podman run before cargo starts. A build holds its folder's lock, /cargo-target/locks/<hash>,
 # shared while cargo runs, and a gone checkout's folder is removed only under that lock taken exclusive without
 # waiting, so never while a build uses it (#992). Folders built before #992 have no record: `cargo.sh clean` clears
 # them.
