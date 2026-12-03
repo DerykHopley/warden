@@ -20,6 +20,7 @@ import {
   type Routes,
 } from "./fake-api.ts";
 import { clerk, resetClerk } from "./fake-clerk.tsx";
+import { whenShown } from "./when-shown.ts";
 
 vi.mock("@clerk/react", () => import("./fake-clerk.tsx"));
 
@@ -126,6 +127,17 @@ describe("DeviceApprovalPage", () => {
     expect(approved).toHaveFocus();
     expect(screen.queryByRole("form", { name: "Code from your laptop" })).not.toBeInTheDocument();
     expect(approvals()).toHaveLength(1);
+  });
+
+  it("the Approved line has focus in the commit that shows it, never the page body between (#1010)", async () => {
+    const shown = whenShown(
+      () => screen.queryByText(APPROVED),
+      (line) => ({ line, focused: document.activeElement }),
+    );
+    await approve("ABCD-EFGH", { approveDeviceCode: () => noContent() });
+
+    const { line, focused } = await shown;
+    expect(focused).toBe(line);
   });
 
   it("sends the code with the token /api/me confirmed the page's Team with", async () => {

@@ -14,6 +14,7 @@ import {
 } from "./fake-api.ts";
 import { clerk, resetClerk } from "./fake-clerk.tsx";
 import { finding } from "./findings-fixture.ts";
+import { whenShown } from "./when-shown.ts";
 
 vi.mock("@clerk/react", () => import("./fake-clerk.tsx"));
 
@@ -462,6 +463,23 @@ describe("the header while an Admin's first day shows (#945)", () => {
     (start: { productAdded?: boolean; scanRun?: boolean } = {}) =>
     () =>
       json(200, { productAdded: false, scanRun: false, ...start });
+  /** Opens `path` as `role` in Acme, with the first day showing and a Team that has started nothing. */
+  const openWithFirstDay = (role: "admin" | "lead", path: string) => {
+    window.history.replaceState(null, "", path);
+    clerk.auth.orgId = "org_a";
+    serve({
+      me: () => me("org_a", role, false, true),
+      ...meReads,
+      firstDay: () => json(200, { dismissed: false, privacyTier: "details", place: null }),
+      installations: () => json(200, { installations: [] }),
+      repos: () => json(200, { repos: [] }),
+      overview: () => overview(),
+      products: () => json(200, { team: "org_a", products: [] }),
+      members: twoMembers,
+      invitations: () => json(200, { invitations: [] }),
+      firstDayStart: started(),
+    });
+  };
 
   it.each([
     ["an Admin who hid it", "admin", false, {}, EVERY],
@@ -519,20 +537,7 @@ describe("the header while an Admin's first day shows (#945)", () => {
   ] as const)(
     "while the first day shows, offers %s the Ask Warden panel only away from the conversation",
     async (_, role, path, offered) => {
-      window.history.replaceState(null, "", path);
-      clerk.auth.orgId = "org_a";
-      serve({
-        me: () => me("org_a", role, false, true),
-        ...meReads,
-        firstDay: () => json(200, { dismissed: false, privacyTier: "details", place: null }),
-        installations: () => json(200, { installations: [] }),
-        repos: () => json(200, { repos: [] }),
-        overview: () => overview(),
-        products: () => json(200, { team: "org_a", products: [] }),
-        members: twoMembers,
-        invitations: () => json(200, { invitations: [] }),
-        firstDayStart: started(),
-      });
+      openWithFirstDay(role, path);
       render(<App />);
 
       expect(await header().findByText(role === "admin" ? "Admin" : "Lead")).toBeVisible();
@@ -546,6 +551,17 @@ describe("the header while an Admin's first day shows (#945)", () => {
       }
     },
   );
+
+  it("never shows an Admin on Me the conversation and the Ask Warden button together, not for one commit (#1010)", async () => {
+    openWithFirstDay("admin", "/me");
+    const buttonBesideQuestion = whenShown(
+      () => screen.queryByText("Do you build with AI coding agents?"),
+      () => screen.queryByRole("button", { name: "Ask Warden" }),
+    );
+    render(<App />);
+
+    expect(await buttonBesideQuestion).toBeNull();
+  });
 
   it("opens the Ask Warden panel on a Finding pressed in Your sessions, beside the conversation", async () => {
     window.history.replaceState(null, "", "/me");
