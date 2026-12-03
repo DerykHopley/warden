@@ -202,6 +202,26 @@ describe("the landing page by Role", () => {
     expect(sessionStorage.getItem("warden.returnPath")).toBeNull();
   });
 
+  // The address `guard-local login` prints (Guard Local spec #562, story 6) is a signed-out deep link too (#895): a new
+  // invitee's first visit comes back to the approval form, not to Me, and types the code their laptop still shows.
+  it("signed in at /sso-callback with /device kept, on a first visit, replaces the address with it and shows the approval form, not Me", async () => {
+    sessionStorage.setItem("warden.returnPath", "/device");
+    window.history.replaceState(null, "", "/sso-callback");
+    clerk.auth.orgId = "org_a";
+    serve({ me: () => me("org_a", "member", true), ...meReads });
+    const entries = history.length;
+    render(<App />);
+
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Approve a laptop" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Approve" })).toBeInTheDocument();
+    expect(location.pathname + location.search).toBe("/device");
+    expect(history.length).toBe(entries);
+    expect(screen.queryByText("Your first day")).not.toBeInTheDocument();
+    expect(sessionStorage.getItem("warden.returnPath")).toBeNull();
+  });
+
   // Clerk can come back from Discord straight to the return path, never opening /sso-callback (docs/data.md).
   it("signed in at /people with /people kept, forgets it and stays on People", async () => {
     sessionStorage.setItem("warden.returnPath", "/people");
