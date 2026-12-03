@@ -385,26 +385,30 @@ export function MePage({ getToken, me, onSessionEnded, refreshMe, panel }: PageP
           admin={me.role === "admin"}
         />
       )}
-      {shown?.firstDay.dismissed && me.role === "admin" && shown.link === null && (
-        // An Admin's first day has no link step (#945), so once it's hidden the link waits here: with a Laptop profile,
-        // the Connect step in the form's place, as on a Lead's or a Member's first day (#910).
-        <section className="card admin-link">
-          {shown.hasLaptopProfile && me.team !== null ? (
-            <ConnectStep team={me.team} headingRef={connectRef} />
-          ) : (
-            <LinkStep
-              getToken={getToken}
-              team={me.team}
-              onSessionEnded={onSessionEnded}
-              refreshMe={refreshMe}
-              stillIn={stillIn}
-              onLinked={onLinked}
-              onHasLaptopProfile={readAgainForProfile}
-              link={null}
-            />
-          )}
-        </section>
-      )}
+      {shown?.firstDay.dismissed &&
+        me.role === "admin" &&
+        (shown.link === null || !shown.link.verified) && (
+          // An Admin's first day has no link step (#945), so once it's hidden the link waits here, as on a Lead's or a
+          // Member's first day: a typed link stays, unverified, until Guard Local verifies it (#849), and with a Laptop
+          // profile the Connect step takes the form's place (#910). A verified link leaves nothing to do here.
+          <section className="card admin-link">
+            {(shown.link !== null || !shown.hasLaptopProfile) && (
+              <LinkStep
+                getToken={getToken}
+                team={me.team}
+                onSessionEnded={onSessionEnded}
+                refreshMe={refreshMe}
+                stillIn={stillIn}
+                onLinked={onLinked}
+                onHasLaptopProfile={readAgainForProfile}
+                link={shown.link}
+              />
+            )}
+            {shown.hasLaptopProfile && me.team !== null && (
+              <ConnectStep team={me.team} headingRef={connectRef} />
+            )}
+          </section>
+        )}
     </>
   );
 }
