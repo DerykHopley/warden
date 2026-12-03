@@ -874,9 +874,14 @@ Guard Local stays out of the way of a base URL of your own, such as another prox
   your shell), keeps only its origin (scheme, host and port, without a user name, password, path or query) in
   `device.json`, and says `Claude Code's model calls won't go through SafeAgents: ANTHROPIC_BASE_URL is set in your
   shell (<origin>). Unset it and run guard-local login again to put SafeAgents in the path.` A base URL you set or
-  unset in your shell after logging in counts only from your next login.
+  unset in your shell after logging in counts only from your next login. It counts even when
+  `~/.claude/settings.json` holds the same value, so a login run inside a Claude Code session, which hands its
+  settings' `env` to the commands it runs, keeps Guard Local out too, until you log in again from a shell without it.
 - In `~/.claude/settings.json`: any `ANTHROPIC_BASE_URL` there other than Guard Local's own is yours. Guard Local
   never changes or removes it, and takes its own value out while yours is there.
+
+An empty `ANTHROPIC_BASE_URL` counts as none in either place; Guard Local writes its own value over an empty one in
+`~/.claude/settings.json`.
 
 `guard-local status` shows the version, the Warden URL, whether the service is running, SafeAgents, and whether this
 laptop is linked. SafeAgents' line reads `safeagents: running on 127.0.0.1:8899 (flag)`, `starting` (installing or

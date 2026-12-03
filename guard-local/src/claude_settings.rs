@@ -115,30 +115,35 @@ pub fn remove(paths: &Paths) -> Result<bool, String> {
 /// The variable that sends Claude Code's model calls elsewhere than Anthropic's API.
 const BASE_URL: &str = "ANTHROPIC_BASE_URL";
 
-/// The `ANTHROPIC_BASE_URL` in user settings' `env`, whoever set it; `None` when there's none. `Err` says why the
-/// file can't be read as Guard Local would change it, naming it.
+/// The `ANTHROPIC_BASE_URL` in user settings' `env`, whoever set it; `None` when there's none, or an empty one, as an
+/// empty one in the shell is none (#950). `Err` says why the file can't be read as Guard Local would change it, naming
+/// it.
 pub fn base_url(paths: &Paths) -> Result<Option<String>, String> {
     let file = paths.claude_settings();
     let (_, settings) = read(&file)?;
     let Some(settings) = settings else {
         return Ok(None);
     };
-    Ok(env_of(&file, &settings)?
-        .and_then(|env| env.get(BASE_URL))
+    Ok(set_base_url(env_of(&file, &settings)?).map(str::to_owned))
+}
+
+/// The non-empty `ANTHROPIC_BASE_URL` in `env`, if any.
+fn set_base_url(env: Option<&Settings>) -> Option<&str> {
+    env.and_then(|env| env.get(BASE_URL))
         .and_then(Value::as_str)
-        .map(str::to_owned))
+        .filter(|url| !url.is_empty())
 }
 
 /// Writes Guard Local's `ANTHROPIC_BASE_URL` (`safeagents::base_url()`) into user settings' `env`, keeping the rest of
-/// the file; says whether it wrote it. A base URL already there, Guard Local's or another, is left as it is. `Err`
-/// says why the file was left as it is, naming it.
+/// the file; says whether it wrote it. An empty one is written over, in its place; a base URL already there, Guard
+/// Local's or another, is left as it is. `Err` says why the file was left as it is, naming it.
 pub fn add_base_url(paths: &Paths) -> Result<bool, String> {
     let file = paths.claude_settings();
     let ours = safeagents::base_url();
     update(&file, &mut || {}, |settings| {
         let mut settings = settings.unwrap_or_default();
         let env = env_of(&file, &settings).map_err(NotAdded::File)?;
-        if env.is_some_and(|env| env.contains_key(BASE_URL)) {
+        if set_base_url(env).is_some() {
             return Ok(None);
         }
         settings
@@ -1194,12 +1199,45 @@ mod tests {
     }
 
     #[test]
+    fn an_empty_base_url_counts_as_none_and_add_base_url_writes_over_it_in_its_place() {
+        // #950: as an empty one in the shell does.
+        let sandbox = sandbox();
+        sandbox.write(
+            &json!({ "env": { "ANTHROPIC_BASE_URL": "", "OTHER": "1" }, "model": "opus" })
+                .to_string(),
+        );
+        assert_eq!(base_url(&sandbox.paths), Ok(None));
+
+        assert_eq!(add_base_url(&sandbox.paths), Ok(true));
+
+        let settings = sandbox.read();
+        assert_eq!(
+            settings,
+            json!({ "env": { "ANTHROPIC_BASE_URL": OURS, "OTHER": "1" }, "model": "opus" })
+        );
+        let keys: Vec<&String> = settings["env"].as_object().unwrap().keys().collect();
+        assert_eq!(keys, ["ANTHROPIC_BASE_URL", "OTHER"], "kept in its place");
+        assert_eq!(base_url(&sandbox.paths), Ok(Some(OURS.to_owned())));
+        assert_eq!(
+            add_base_url(&sandbox.paths),
+            Ok(false),
+            "ours is left as it is"
+        );
+
+        assert_eq!(remove_base_url(&sandbox.paths), Ok(true));
+        assert_eq!(
+            sandbox.read(),
+            json!({ "env": { "OTHER": "1" }, "model": "opus" }),
+            "the empty value isn't put back"
+        );
+    }
+
+    #[test]
     fn another_base_url_in_the_settings_is_never_changed_or_removed() {
         for theirs in [
             "http://127.0.0.1:8787",
             "http://127.0.0.1:8899/",
             "http://localhost:8899",
-            "",
         ] {
             let sandbox = sandbox();
             let text = json!({ "env": { "ANTHROPIC_BASE_URL": theirs } }).to_string();

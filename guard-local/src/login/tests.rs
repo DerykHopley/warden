@@ -5,6 +5,7 @@ use std::path::Path;
 
 use super::*;
 use crate::config::Config;
+use crate::safeagents;
 use crate::test_support::warden_stub::{Step, Stub, answer, retry_after};
 use crate::token_store::fake::FakeKeyring;
 
@@ -837,6 +838,15 @@ fn login_from_shell_with_settings(
     shell_base_url: Option<&str>,
     settings: Option<&str>,
 ) -> (Ran, Option<LinkedDevice>, String) {
+    let (_sandbox, ran, device, text) = logged_in_from_shell(shell_base_url, settings);
+    (ran, device, text)
+}
+
+/// `login_from_shell_with_settings`, giving back the laptop it ran on as well.
+fn logged_in_from_shell(
+    shell_base_url: Option<&str>,
+    settings: Option<&str>,
+) -> (Sandbox, Ran, Option<LinkedDevice>, String) {
     let stub = Stub::start(vec![
         answer(201, started(600, 5)),
         answer(201, issued(DEVICE_ID, TOKEN)),
@@ -858,7 +868,8 @@ fn login_from_shell_with_settings(
     );
     assert_eq!(ran.result, Ok(()), "{}{}", ran.out, ran.err);
     let text = std::fs::read_to_string(sandbox.paths.device_file()).unwrap();
-    (ran, LinkedDevice::load(&sandbox.paths).unwrap(), text)
+    let device = LinkedDevice::load(&sandbox.paths).unwrap();
+    (sandbox, ran, device, text)
 }
 
 #[test]
@@ -897,10 +908,11 @@ fn a_shell_base_url_that_is_not_a_url_is_kept_as_set_not_a_url() {
     assert!(!ran.out.contains("secret"), "{}", ran.out);
     assert!(
         ran.out
-            .contains("ANTHROPIC_BASE_URL is set in your shell (set (not a URL))."),
+            .contains("ANTHROPIC_BASE_URL is set in your shell (not a URL)."),
         "{}",
         ran.out
     );
+    assert!(!ran.out.contains("(set (not a URL))"), "{}", ran.out);
 }
 
 #[test]
@@ -918,17 +930,61 @@ fn no_shell_base_url_an_empty_one_or_guard_locals_own_is_kept_as_none_and_login_
     }
 }
 
+/// The developer's own proxy, set in the shell and in user settings alike (#950).
+const THEIR_PROXY: &str = "http://127.0.0.1:8787";
+
+/// User settings whose `env` holds only `THEIR_PROXY` as the base URL.
+fn settings_with_their_proxy() -> String {
+    format!("{{\"env\":{{\"ANTHROPIC_BASE_URL\":\"{THEIR_PROXY}\"}}}}")
+}
+
 #[test]
-fn a_login_run_inside_a_claude_code_session_does_not_keep_the_settings_base_url_it_inherited_as_the_shells()
- {
-    // #925 review: Claude Code hands its settings' env to the commands it runs, `guard-local login` among them.
-    let theirs = "http://127.0.0.1:8787/v1";
-    let settings = format!("{{\"env\":{{\"ANTHROPIC_BASE_URL\":\"{theirs}\"}}}}");
+fn a_shell_base_url_equal_to_the_one_in_user_settings_is_kept_as_the_shells_and_login_says_so() {
+    // #950: a proxy the developer set in both places is theirs, a login inside a Claude Code session included.
+    let (ran, device, _) =
+        login_from_shell_with_settings(Some(THEIR_PROXY), Some(&settings_with_their_proxy()));
 
-    let (ran, device, _) = login_from_shell_with_settings(Some(theirs), Some(&settings));
+    assert_eq!(device.unwrap().shell_base_url.as_deref(), Some(THEIR_PROXY));
+    assert!(
+        ran.out.contains(
+            "Claude Code's model calls won't go through SafeAgents: ANTHROPIC_BASE_URL is set in your shell \
+             (http://127.0.0.1:8787). Unset it and run guard-local login again to put SafeAgents in the path."
+        ),
+        "{}",
+        ran.out
+    );
+}
 
-    assert_eq!(device.unwrap().shell_base_url, None);
-    assert!(!ran.out.contains("set in your shell"), "{}", ran.out);
+#[test]
+fn a_shell_base_url_kept_at_login_keeps_guard_local_out_after_settings_lose_theirs() {
+    // #950, the verifier's steps on #925: the entry taken out of user settings, the shell's still counts.
+    let (sandbox, _, _, _) =
+        logged_in_from_shell(Some(THEIR_PROXY), Some(&settings_with_their_proxy()));
+    std::fs::write(sandbox.paths.claude_settings(), "{}").unwrap();
+
+    let applied = model_path::apply(&sandbox.paths, &safeagents::Health::Running);
+
+    let in_shell = model_path::Reason::InShell {
+        origin: THEIR_PROXY.to_owned(),
+    };
+    assert_eq!(
+        applied,
+        model_path::Applied {
+            decision: model_path::Decision::NotThrough(in_shell),
+            change: model_path::Change::None,
+        }
+    );
+    assert_eq!(claude_settings::base_url(&sandbox.paths), Ok(None));
+    safeagents::write_health(
+        &safeagents::Layout::new(&sandbox.paths),
+        &safeagents::Health::Running,
+    )
+    .unwrap();
+    assert_eq!(
+        model_path::status_line(&sandbox.paths, true),
+        "not through SafeAgents: ANTHROPIC_BASE_URL is set in your shell (http://127.0.0.1:8787), so Guard \
+         Local stays out of the way"
+    );
 }
 
 /// A Device id as Warden makes them: a UUID.
