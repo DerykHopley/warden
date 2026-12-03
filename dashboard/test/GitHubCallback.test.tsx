@@ -27,12 +27,26 @@ const repo = (name: string) => ({
   installation_id: 42,
   listed_at: "2026-11-25T09:00:00.000Z",
 });
-const linked = (count: number) => () =>
-  json(201, {
-    installation_id: 42,
-    repos: ["web", "api"].slice(0, count).map(repo),
-    scan: null,
-  });
+/** The first Scan a link of repos starts, as the server answers it (story 2). */
+const firstScan = (count: number) => ({
+  id: "0b6f1e9c-2d1f-4c55-9a3e-7f1d2c3b4a5e",
+  module: "guard",
+  state: "queued",
+  assets: ["web", "api"].slice(0, count).map((name) => repo(name).asset),
+  rules: ["guard/secret-in-repo"],
+  queued_at: "2026-11-25T09:00:00.000Z",
+  started_at: null,
+  ended_at: null,
+});
+/** The link's answer for `count` repos: with the first Scan it started, or none (no repos, or the hourly Scan limit). */
+const linked =
+  (count: number, { scanStarted = count > 0 }: { scanStarted?: boolean } = {}) =>
+  () =>
+    json(201, {
+      installation_id: 42,
+      repos: ["web", "api"].slice(0, count).map(repo),
+      scan: scanStarted ? firstScan(count) : null,
+    });
 
 beforeEach(() => {
   resetClerk();
@@ -88,13 +102,28 @@ const LINK_PATH = "/api/github/installations";
 const links = () => callsTo(LINK_PATH);
 const grants = () => callsTo("/api/github/write-installations");
 const backToSetup = () => screen.getByRole("link", { name: "Back to Setup" });
+const seeFindings = () => screen.queryByRole("link", { name: "See Findings" });
+
+/** #968: a success's next step, the link to Findings, sits above "Back to Setup". */
+function expectSeeFindingsAboveBackToSetup() {
+  const link = seeFindings();
+  expect(link).toHaveAttribute("href", "/findings");
+  expect(link!.compareDocumentPosition(backToSetup()) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
+    Node.DOCUMENT_POSITION_FOLLOWING,
+  );
+}
+
+/** A link of 2 repos that started their first Scan says so, and where its Findings show (#968). */
+const LINKED =
+  "Linked installation 42: 2 repos. Warden is scanning them now; what it finds shows on Findings.";
 
 describe("GitHubCallbackPage", () => {
-  it("links the kept installation with GitHub's code and the kept verifier, and says how many repos", async () => {
+  it("links the kept installation with GitHub's code and the kept verifier, says how many repos are being scanned, and links to Findings", async () => {
     keep();
     renderCallback("?code=the-code&state=the-state");
 
-    expect(await screen.findByText("Linked installation 42: 2 repos.")).toBeInTheDocument();
+    expect(await screen.findByText(LINKED)).toBeInTheDocument();
+    expectSeeFindingsAboveBackToSetup();
     expect(backToSetup()).toHaveAttribute("href", "/setup");
     expect(links()).toHaveLength(1);
     expect(JSON.parse(String(links()[0]![1]!.body))).toEqual({
@@ -108,7 +137,30 @@ describe("GitHubCallbackPage", () => {
     keep();
     renderCallback("?code=the-code&state=the-state", { linkInstallation: linked(1) });
 
-    expect(await screen.findByText("Linked installation 42: 1 repo.")).toBeInTheDocument();
+    expect(
+      await screen.findByText(
+        "Linked installation 42: 1 repo. Warden is scanning it now; what it finds shows on Findings.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  // #968: nothing is being scanned, so no scanning words and no link to Findings: a link of 0 repos, or one that
+  // started no Scan as the Team was at its hourly Scan limit.
+  it.each([
+    ["0 repos", linked(0), "Linked installation 42: 0 repos."],
+    [
+      "repos but no Scan started",
+      linked(2, { scanStarted: false }),
+      "Linked installation 42: 2 repos.",
+    ],
+  ])("with %s, says the link alone, with no See Findings link", async (_name, answer, words) => {
+    keep();
+    renderCallback("?code=the-code&state=the-state", { linkInstallation: answer });
+
+    expect(await screen.findByText(words)).toBeInTheDocument();
+    expect(screen.queryByText(/scanning/)).toBeNull();
+    expect(seeFindings()).toBeNull();
+    expect(backToSetup()).toHaveAttribute("href", "/setup");
   });
 
   it("sends one POST under StrictMode, and the kept attempt is gone after it", async () => {
@@ -123,7 +175,7 @@ describe("GitHubCallbackPage", () => {
     await vi.waitFor(() => expect(links()).toHaveLength(1));
     expect(sessionStorage.getItem(ATTEMPT_KEY)).toBeNull();
     answer.resolve(linked(2)());
-    expect(await screen.findByText("Linked installation 42: 2 repos.")).toBeInTheDocument();
+    expect(await screen.findByText(LINKED)).toBeInTheDocument();
     expect(links()).toHaveLength(1);
   });
 
@@ -187,7 +239,7 @@ describe("GitHubCallbackPage", () => {
     renderCallback("?code=the-code&state=the-state");
 
     expect(address()).toBe("/setup/github/callback");
-    await screen.findByText("Linked installation 42: 2 repos.");
+    await screen.findByText(LINKED);
     expect(history.length).toBe(before);
   });
 
@@ -203,7 +255,7 @@ describe("GitHubCallbackPage", () => {
 
     renderCallback(null);
 
-    expect(await screen.findByText("Linked installation 42: 2 repos.")).toBeInTheDocument();
+    expect(await screen.findByText(LINKED)).toBeInTheDocument();
     expect(links()).toHaveLength(2);
   });
 
@@ -219,12 +271,12 @@ describe("GitHubCallbackPage", () => {
     renderCallback(null, { linkInstallation: () => answer.promise });
     answer.resolve(linked(2)());
 
-    expect(await screen.findByText("Linked installation 42: 2 repos.")).toBeInTheDocument();
+    expect(await screen.findByText(LINKED)).toBeInTheDocument();
     expect(links()).toHaveLength(1);
   });
 
   it.each([400, 403, 409, 502, 503])(
-    "shows a %s in the server's words, as an alert, with a link back to Setup",
+    "shows a %s in the server's words, as an alert, with a link back to Setup and none to Findings",
     async (status) => {
       keep();
       renderCallback("?code=the-code&state=the-state", {
@@ -236,6 +288,7 @@ describe("GitHubCallbackPage", () => {
         "This installation is linked to another Team",
       );
       expect(backToSetup()).toHaveAttribute("href", "/setup");
+      expect(seeFindings()).toBeNull();
     },
   );
 
@@ -325,14 +378,16 @@ function renderWriteCallback(search: string | null, routes: Routes = {}) {
   return { ...props, unmount };
 }
 
-const GRANTED = "Write access granted through installation 42.";
+/** A grant says what it's for, and where (#968). */
+const GRANTED =
+  "Write access granted through installation 42. Open a Fix PR from a Finding's card on Findings.";
 /** The write callback's own words for a sign-in that didn't start here (#224, story 16). */
 const NOT_STARTED_HERE =
   "This GitHub sign-in didn't start here. Grant write access again from Setup.";
 
 describe("WriteAppCallbackPage (#224, story 5)", () => {
   it.each([201, 200] as const)(
-    "on a %s, grants write access through the kept installation, posting once, with no query left",
+    "on a %s, grants write access through the kept installation, posting once, with no query left, and links to Findings",
     async (status) => {
       keepWrite();
       renderWriteCallback("?code=the-code&state=the-state", { grantWrite: granted(status) });
@@ -341,6 +396,7 @@ describe("WriteAppCallbackPage (#224, story 5)", () => {
         screen.getByRole("heading", { level: 1, name: "Grant write access" }),
       ).toBeInTheDocument();
       expect(await screen.findByText(GRANTED)).toBeInTheDocument();
+      expectSeeFindingsAboveBackToSetup();
       expect(backToSetup()).toHaveAttribute("href", "/setup");
       expect(address()).toBe(WRITE_CALLBACK);
       expect(grants()).toHaveLength(1);
@@ -462,7 +518,7 @@ describe("each callback confirms the person's Team before it sends (#603)", () =
       { getToken: async () => `token-${++tokens}` },
     );
 
-    expect(await screen.findByText("Linked installation 42: 2 repos.")).toBeInTheDocument();
+    expect(await screen.findByText(LINKED)).toBeInTheDocument();
     const meAsked = authorizations("/api/me");
     expect(meAsked).toHaveLength(2);
     expect(authorizations(LINK_PATH)).toEqual([meAsked[1]]);
@@ -498,7 +554,7 @@ describe("each callback confirms the person's Team before it sends (#603)", () =
         "409",
         () => json(409, { error: "Team not opened" }),
         (done) =>
-          `This Team wasn't created on Warden, so nothing was ${done}. Create your own Team, or ask for an Invitation.`,
+          `This Team wasn't set up on Warden, so nothing was ${done}. Choose another Team in the Team switcher, or make one with New Team. To join someone else's Team, ask its Admin for an Invitation.`,
       ],
       [
         "429",
@@ -546,8 +602,9 @@ describe("each callback confirms the person's Team before it sends (#603)", () =
 
       // Another Team is asked again a few times (about 750 ms) before the check gives up.
       const alert = await screen.findByRole("alert", {}, { timeout: 3000 });
-      // Each names a way on other than this page: the step from Setup, or for a 409 a Team of one's own (#898).
-      expect(alert).toHaveTextContent(/from Setup|Create your own Team/);
+      // Each names a way on other than this page: the step from Setup, or for a 409 another Team or a new one (#898,
+      // #966).
+      expect(alert).toHaveTextContent(/from Setup|Team switcher/);
       expect(alert).not.toHaveTextContent(/try again/i);
       expect(backToSetup()).toHaveAttribute("href", "/setup");
     },

@@ -4,16 +4,28 @@
 // itself in the panel is DetailCard.test.tsx's.
 import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { Finding, MeSession, MeSessionsBody, Role, SessionOutcome } from "@warden/contracts";
+import type {
+  Finding,
+  FirstDayPlace,
+  MeSession,
+  MeSessionsBody,
+  Role,
+  SessionOutcome,
+} from "@warden/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { dayAndTimeWords, dayWords } from "../src/date-words.ts";
 import { FINDING_GONE } from "../src/decisions.ts";
 import { MePage } from "../src/Me.tsx";
+import { goTo } from "../src/navigate.ts";
+import { NO_CATALOGUE, isaOn, overviewBody } from "./audit-fixture.ts";
 import type { PanelContext } from "../src/panel.ts";
 import { callsTo, deferred, fetchMock, json, meIn, serve, type Routes } from "./fake-api.ts";
 import { finding } from "./findings-fixture.ts";
 
+vi.mock("../src/navigate.ts", () => ({ goTo: vi.fn() }));
+
 beforeEach(() => {
+  vi.mocked(goTo).mockReset();
   fetchMock.mockReset();
   vi.stubGlobal("fetch", fetchMock);
 });
@@ -26,17 +38,39 @@ const NO_TEAM = { error: "Choose a Team first", code: "no_team" };
 /** GET /api/me/sessions with no link: nothing of the person's to list. */
 const NOT_LINKED: MeSessionsBody = { linked: false, sessions: [], more: false, findings: [] };
 
+const ADMIN = { userId: "user_1", role: "admin", joinedAt: "2026-11-24T09:00:00Z" };
+
+/** The reads of an Admin's Team start (#945), for a Team that has started nothing: the module cards' facts. */
+const NOTHING_STARTED_ROUTES: Routes = {
+  installations: () => json(200, { installations: [] }),
+  repos: () => json(200, { repos: [] }),
+  overview: () =>
+    json(
+      200,
+      overviewBody("org_a", {
+        audit: NO_CATALOGUE,
+        last_scan_at: null,
+        last_scan_at_by_module: { guard: null, patch: null, vouch: null },
+      }),
+    ),
+  products: () => json(200, { team: "org_a", products: [] }),
+  members: () => json(200, { members: [ADMIN], notOpened: [] }),
+  invitations: () => json(200, { invitations: [] }),
+  saveFirstDayPlace: (body) => json(200, body),
+};
+
 /**
  * Renders MePage alone as `role` in org_a, with /api/me (in org_a), the first day (shown, at the Details tier), no
- * link and so no sessions answered unless `routes` says otherwise.
+ * link and so no sessions answered unless `routes` says otherwise; for an Admin, a Team start with nothing started.
  */
 function renderMe(role: Role = "member", routes: Routes = {}) {
   serve({
     me: meIn("org_a", role),
-    firstDay: () => json(200, { dismissed: false, privacyTier: "details" }),
+    firstDay: () => json(200, { dismissed: false, privacyTier: "details", place: null }),
     pseudonymLink: () => json(200, { link: null }),
     myLaptopProfile: () => json(200, { hasLaptopProfile: false }),
     mySessions: () => json(200, NOT_LINKED),
+    ...(role === "admin" ? NOTHING_STARTED_ROUTES : {}),
     ...routes,
   });
   const props = {
@@ -111,15 +145,7 @@ describe("MePage", () => {
         ["Overview: where your Team is on the journey", "/overview"],
       ],
     ],
-    [
-      "admin",
-      [
-        ["Findings: what's open in your Team's code", "/findings"],
-        ["Overview: where your Team is on the journey", "/overview"],
-        ["Setup: connect GitHub and turn on the agent hook", "/setup"],
-      ],
-    ],
-  ])("shows a %s where to go next, Setup to an Admin only", async (role, links) => {
+  ])("shows a %s today's where to go next, with no conversation", async (role, links) => {
     renderMe(role);
     await firstDay();
 
@@ -127,6 +153,34 @@ describe("MePage", () => {
     expect(next.getAllByRole("link").map((a) => [a.textContent, a.getAttribute("href")])).toEqual(
       links,
     );
+    expect(screen.getByRole("heading", { level: 3, name: "Link your laptop" })).toBeVisible();
+    expect(screen.queryByRole("list", { name: "Conversation" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Your modules" })).not.toBeInTheDocument();
+    expect(callsTo("/api/repos")).toHaveLength(0);
+  });
+
+  it("reads the Team's start for an Admin whose first day is hidden, for Your modules: a module the Team started shows", async () => {
+    renderMe("admin", {
+      firstDay: () => json(200, { dismissed: true, privacyTier: "details", place: null }),
+      overview: () =>
+        json(
+          200,
+          overviewBody("org_a", {
+            audit: isaOn(),
+            last_scan_at: null,
+            last_scan_at_by_module: { guard: null, patch: null, vouch: null },
+          }),
+        ),
+    });
+    await screen.findByRole("button", { name: "Show your first day again" });
+
+    const block = await screen.findByRole("region", { name: "Your modules" });
+    expect(
+      within(block)
+        .getAllByRole("heading", { level: 3 })
+        .map((h) => h.textContent),
+    ).toEqual(["Vouch"]);
+    expect(within(block).getByText("Set up")).toBeVisible();
   });
 
   it.each<[string, Routes["firstDay"], string]>([
@@ -140,7 +194,7 @@ describe("MePage", () => {
     [
       "the Team not opened",
       () => json(409, { error: "x", code: "team_not_opened" }),
-      "This Team wasn't created on Warden. Create your own Team, or ask for an Invitation.",
+      "This Team wasn't set up on Warden. Choose another Team in the Team switcher, or make one with New Team. To join someone else's Team, ask its Admin for an Invitation.",
     ],
   ])("says a refused first-day read as People does: %s", async (_, answer, words) => {
     renderMe("member", { firstDay: answer });
@@ -151,11 +205,421 @@ describe("MePage", () => {
   });
 
   it("asks the first day again on Retry", async () => {
-    const answers = [json(500, {}), json(200, { dismissed: false, privacyTier: "metadata" })];
+    const answers = [
+      json(500, {}),
+      json(200, { dismissed: false, privacyTier: "metadata", place: null }),
+    ];
     renderMe("member", { firstDay: () => answers.shift() ?? json(500, {}) });
     await userEvent.click(await screen.findByRole("button", { name: "Retry" }));
 
     expect(await firstDay()).toHaveTextContent("Metadata: tool names and outcomes");
+  });
+});
+
+describe("an Admin's first day (#945)", () => {
+  const INSTALLED = () =>
+    json(200, { installations: [{ installation_id: 42, linked_at: "2026-11-24T09:00:00Z" }] });
+  const GUARD_STEP: FirstDayPlace = {
+    at: { at: "step", module: "guard", step: "choose-repos" },
+    asked: ["guard"],
+    started: ["guard"],
+  };
+  const conversation = () =>
+    within(screen.getByRole("list", { name: "Conversation" }))
+      .getAllByRole("listitem")
+      .filter((item) => item.parentElement?.getAttribute("aria-label") === "Conversation")
+      .map((item) => [
+        item.className.includes("from-person") ? "person" : "warden",
+        item.textContent,
+      ]);
+  const labels = (group: string) =>
+    [...screen.getByRole("group", { name: group }).querySelectorAll("a, button")].map(
+      (choice) => choice.textContent,
+    );
+  const yourModules = () => screen.queryByRole("region", { name: "Your modules" });
+  /** Each card in Your modules: its name, its one line and its state. */
+  const moduleCards = () =>
+    within(yourModules()!)
+      .getAllByRole("region")
+      .map((card) => [
+        within(card).getByRole("heading", { level: 3 }).textContent,
+        card.querySelector(".module-gives")?.textContent,
+        card.querySelector(".module-state")?.textContent,
+      ]);
+  /** A module's steps in its card: the step's text, its link and whether the conversation is at it. */
+  const moduleSteps = (module: string) =>
+    within(within(yourModules()!).getByRole("region", { name: module }))
+      .getAllByRole("listitem")
+      .map((item) => [
+        item.textContent,
+        within(item).getByRole("link").getAttribute("href"),
+        item.getAttribute("aria-current"),
+      ]);
+  const catalogueOn = () =>
+    json(
+      200,
+      overviewBody("org_a", {
+        audit: isaOn(),
+        last_scan_at: null,
+        last_scan_at_by_module: { guard: null, patch: null, vouch: null },
+      }),
+    );
+  /** Whether `a` comes before `b` in the page. */
+  const before = (a: HTMLElement, b: HTMLElement) =>
+    (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+  const saved = () =>
+    callsTo("/api/me/first-day/place").map(([, init]) => JSON.parse(String(init?.body)));
+
+  it("asks an Admin Guard's question first, with tiles and the other ways under them: no module cards, no Link your laptop", async () => {
+    renderMe("admin");
+    await firstDay();
+
+    expect(conversation()).toEqual([
+      [
+        "warden",
+        "Hi, I'm Warden. I'll help you get your Team started, with a few quick questions.",
+      ],
+      ["warden", "Do you build with AI coding agents?"],
+    ]);
+    expect(labels("Your answer")).toEqual(["Yes", "Not now"]);
+    expect(labels("Or")).toEqual([
+      "Go straight to Patch",
+      "Go straight to Vouch",
+      "Just show me around",
+    ]);
+    // Nothing started: no Your modules.
+    expect(yourModules()).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Start over" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Link your laptop" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Where to go next" })).not.toBeInTheDocument();
+    expect(screen.getByText("What Warden collects about you")).toBeVisible();
+    expect(saved()).toEqual([]);
+  });
+
+  it("adds a question and its answer to the conversation, moves on, and saves the place", async () => {
+    renderMe("admin");
+    await firstDay();
+
+    await userEvent.click(screen.getByRole("button", { name: "Yes" }));
+
+    expect(conversation().slice(1)).toEqual([
+      ["warden", "Do you build with AI coding agents?"],
+      ["person", "Yes"],
+      [
+        "warden",
+        "Then Guard can secure how you build: it watches your Repos and your coding agents for what they're exposed to.",
+      ],
+      ["warden", "Shall we install it?"],
+      ["warden", "It's 4 short steps, and none waits on another."],
+    ]);
+    expect(labels("Your answer")).toEqual(["Yes, install Guard", "Not now"]);
+    await vi.waitFor(() =>
+      expect(saved()).toEqual([
+        { place: { at: { at: "offer", module: "guard" }, asked: ["guard"], started: [] } },
+      ]),
+    );
+  });
+
+  // Which step comes next, and each step's Done, are first-day-conversation.test.ts's and first-day.test.ts's; here,
+  // only that the Team's start as Me reads it reaches them.
+  it("walks the Admin from the Team's start as read: Take me there and Your modules' Done", async () => {
+    renderMe("admin", { installations: INSTALLED });
+    await firstDay();
+    await userEvent.click(screen.getByRole("button", { name: "Yes" }));
+    await userEvent.click(screen.getByRole("button", { name: "Yes, install Guard" }));
+
+    expect(screen.getByRole("link", { name: "Take me there" })).toHaveAttribute(
+      "href",
+      "/setup#setup-repos",
+    );
+    expect(moduleSteps("Guard")[0]).toEqual(["Connect GitHub Done", "/setup#setup-github", null]);
+  });
+
+  it("shows Your modules after the conversation, apart from it: only the started modules, each with its state and the step the conversation is at", async () => {
+    renderMe("admin", {
+      firstDay: () => json(200, { dismissed: false, privacyTier: "details", place: GUARD_STEP }),
+      installations: INSTALLED,
+      overview: catalogueOn,
+    });
+    const conversationCard = await firstDay();
+    const block = await screen.findByRole("region", { name: "Your modules" });
+
+    // Guard was started in the conversation; Vouch, from the Team's Catalogue; Patch, neither.
+    expect(moduleCards()).toEqual([
+      ["Guard", "See what your AI coding agents and Repos are exposed to.", "1 of 4 done"],
+      ["Vouch", "See how ready you are for an audit.", "Set up"],
+    ]);
+    expect(moduleSteps("Guard")).toEqual([
+      ["Connect GitHub Done", "/setup#setup-github", null],
+      ["Choose Repos", "/setup#setup-repos", "step"],
+      ["See the first Scan's Findings", "/findings?module=guard", null],
+      ["Turn on the agent hook (optional)", "/setup#setup-hook", null],
+    ]);
+    expect(moduleSteps("Vouch").map(([, , current]) => current)).toEqual([null, null]);
+    // The conversation keeps no checklist of its own, and the block sits under it, above Your sessions.
+    expect(within(conversationCard).queryByRole("list", { name: /steps/ })).toBeNull();
+    expect(within(conversationCard).queryByText("Choose Repos")).toBeNull();
+    expect(before(conversationCard, block)).toBe(true);
+    expect(before(block, await yourSessions())).toBe(true);
+  });
+
+  it("keeps Your modules after Hide this, with no step marked, above Your sessions", async () => {
+    renderMe("admin", {
+      firstDay: () => json(200, { dismissed: false, privacyTier: "details", place: GUARD_STEP }),
+      installations: INSTALLED,
+      setFirstDay: () => json(200, { dismissed: true, privacyTier: "details", place: GUARD_STEP }),
+    });
+    await screen.findByRole("region", { name: "Your modules" });
+
+    await userEvent.click(screen.getByRole("button", { name: "Hide this" }));
+    await screen.findByRole("button", { name: "Show your first day again" });
+
+    expect(moduleCards()).toEqual([
+      ["Guard", "See what your AI coding agents and Repos are exposed to.", "1 of 4 done"],
+    ]);
+    expect(moduleSteps("Guard").map(([, , current]) => current)).toEqual([null, null, null, null]);
+    expect(before(yourModules()!, await yourSessions())).toBe(true);
+  });
+
+  it("opens the conversation only once the Team's start is read, so no answer is taken against a start not read", async () => {
+    const installations = deferred<Response>();
+    renderMe("admin", { installations: () => installations.promise });
+
+    await vi.waitFor(() => expect(callsTo("/api/github/installations")).toHaveLength(1));
+    expect(screen.getByText("Loading your page…")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Yes" })).not.toBeInTheDocument();
+    installations.resolve(INSTALLED());
+
+    expect(await screen.findByRole("button", { name: "Yes" })).toBeVisible();
+    expect(screen.queryByText("Loading your page…")).not.toBeInTheDocument();
+  });
+
+  it("Take me there leaves only once the place still saving is saved", async () => {
+    const first = deferred<Response>();
+    const answers = [() => first.promise];
+    renderMe("admin", {
+      saveFirstDayPlace: (body) => (answers.shift() ?? (() => json(200, body)))(),
+    });
+    await firstDay();
+    await userEvent.click(screen.getByRole("button", { name: "Yes" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Yes, install Guard" }));
+
+    await userEvent.click(screen.getByRole("link", { name: "Take me there" }));
+
+    expect(goTo).not.toHaveBeenCalled();
+    first.resolve(json(200, {}));
+    await vi.waitFor(() => expect(goTo).toHaveBeenCalledWith("/setup#setup-github"));
+    expect(saved().at(-1)).toEqual({
+      place: {
+        at: { at: "step", module: "guard", step: "connect-github" },
+        asked: ["guard"],
+        started: ["guard"],
+      },
+    });
+  });
+
+  it("carries on from the place saved, and Start over goes back to the first question and saves that", async () => {
+    renderMe("admin", {
+      firstDay: () => json(200, { dismissed: false, privacyTier: "details", place: GUARD_STEP }),
+    });
+    await firstDay();
+
+    expect(conversation()).toEqual([
+      ["warden", "Welcome back. Let's carry on where you left off."],
+      ["warden", "Guard, step 2 of 4: Choose Repos"],
+      ["warden", "Pick the Repos Warden should watch. You can change them any time."],
+    ]);
+    await userEvent.click(screen.getByRole("button", { name: "Start over" }));
+
+    expect(conversation()).toEqual([
+      [
+        "warden",
+        "Hi, I'm Warden. I'll help you get your Team started, with a few quick questions.",
+      ],
+      ["warden", "Do you build with AI coding agents?"],
+    ]);
+    expect(screen.queryByRole("button", { name: "Start over" })).not.toBeInTheDocument();
+    await vi.waitFor(() =>
+      expect(saved()).toEqual([
+        { place: { at: { at: "ask", module: "guard" }, asked: [], started: [] } },
+      ]),
+    );
+  });
+
+  it("hides the first day from the conversation's end", async () => {
+    renderMe("admin", {
+      firstDay: () =>
+        json(200, {
+          dismissed: false,
+          privacyTier: "details",
+          place: { at: { at: "end" }, asked: ["guard", "patch", "vouch"], started: ["guard"] },
+        }),
+      setFirstDay: () => json(200, { dismissed: true, privacyTier: "details", place: null }),
+    });
+    await firstDay();
+
+    await userEvent.click(screen.getByRole("button", { name: "I know my way around: hide this" }));
+
+    expect(await screen.findByRole("button", { name: "Show your first day again" })).toHaveFocus();
+    expect(JSON.parse(String(callsTo("/api/me/first-day").at(-1)?.[1]?.body))).toEqual({
+      dismissed: true,
+    });
+  });
+
+  it("says when a place couldn't be saved, and keeps going", async () => {
+    renderMe("admin", { saveFirstDayPlace: () => json(500, {}) });
+    await firstDay();
+
+    await userEvent.click(screen.getByRole("button", { name: "Not now" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Warden couldn't save your place, so a reload may start further back.",
+    );
+    expect(
+      screen.getByText(
+        "Do you ship software others use, and want to know when it has a known vulnerability?",
+      ),
+    ).toBeVisible();
+  });
+
+  it("signs out when saving the place answers the session ended", async () => {
+    const props = renderMe("admin", {
+      saveFirstDayPlace: () => json(401, { error: "signed out" }),
+    });
+    await firstDay();
+
+    await userEvent.click(screen.getByRole("button", { name: "Yes" }));
+
+    await vi.waitFor(() => expect(props.onSessionEnded).toHaveBeenCalled());
+  });
+
+  it("keeps the Team's start across Hide this and Show your first day again: Your modules keeps its Done, with no read again", async () => {
+    renderMe("admin", {
+      firstDay: () => json(200, { dismissed: false, privacyTier: "details", place: GUARD_STEP }),
+      installations: INSTALLED,
+      setFirstDay: (body) =>
+        json(200, {
+          dismissed: (body as { dismissed: boolean }).dismissed,
+          privacyTier: "details",
+          place: GUARD_STEP,
+        }),
+    });
+    await screen.findByText("Done");
+    await userEvent.click(screen.getByRole("button", { name: "Hide this" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Show your first day again" }));
+    await firstDay();
+
+    expect(callsTo("/api/github/installations")).toHaveLength(1);
+    expect(moduleSteps("Guard")[0]).toEqual(["Connect GitHub Done", "/setup#setup-github", null]);
+    expect(moduleSteps("Guard")[1]?.[2]).toBe("step");
+  });
+
+  it("signs out when a read of the Team's start answers the session ended", async () => {
+    const props = renderMe("admin", { members: () => json(401, { error: "signed out" }) });
+
+    await vi.waitFor(() => expect(props.onSessionEnded).toHaveBeenCalled());
+  });
+
+  it("tells an Admin with no link that no sessions are linked to them, without sending them to link", async () => {
+    renderMe("admin");
+
+    expect(
+      await within(await yourSessions()).findByText("No sessions linked to you yet."),
+    ).toBeVisible();
+    expect(screen.queryByText(/link your laptop/i)).not.toBeInTheDocument();
+  });
+
+  it("offers an Admin with no link the link step under Your sessions once the first day is hidden", async () => {
+    renderMe("admin", {
+      firstDay: () => json(200, { dismissed: true, privacyTier: "details", place: null }),
+    });
+
+    expect(
+      await within(await yourSessions()).findByText(
+        "Link your laptop below to see your sessions here.",
+      ),
+    ).toBeVisible();
+    expect(screen.getByRole("heading", { level: 3, name: "Link your laptop" })).toBeVisible();
+    expect(screen.getByRole("textbox", { name: "Your laptop user name" })).toBeVisible();
+  });
+
+  it("keeps an Admin's typed link there, unverified, until Guard Local verifies it (story 7, #849)", async () => {
+    renderMe("admin", {
+      firstDay: () => json(200, { dismissed: true, privacyTier: "details", place: null }),
+      claimPseudonym: () => json(201, LINK),
+    });
+    await userEvent.type(
+      await screen.findByRole("textbox", { name: "Your laptop user name" }),
+      "ada",
+    );
+    await userEvent.click(linkButton());
+
+    expect(await screen.findByText(/^Linked on /)).toHaveTextContent(/the pseudonym ab12cd34\.$/);
+    expect(
+      screen.getByText(
+        "Unverified: you typed this user name in. Logging in with Guard Local verifies it.",
+      ),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole("textbox", { name: "Your laptop user name" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows an Admin with a verified link no link card", async () => {
+    renderMe("admin", {
+      firstDay: () => json(200, { dismissed: true, privacyTier: "details", place: null }),
+      pseudonymLink: () => json(200, { link: { ...LINK, verified: true } }),
+    });
+    await yourSessions();
+    await screen.findByRole("button", { name: "Show your first day again" });
+
+    expect(screen.queryByText(/^Linked on /)).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("heading", { level: 3, name: "Link your laptop" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("offers an Admin with a Laptop profile the Connect step there instead, with no form (#910)", async () => {
+    renderMe("admin", {
+      firstDay: () => json(200, { dismissed: true, privacyTier: "details", place: null }),
+      myLaptopProfile: () => json(200, { hasLaptopProfile: true }),
+    });
+
+    expect(
+      await within(await yourSessions()).findByText(
+        "Connect your laptop below to see your sessions here.",
+      ),
+    ).toBeVisible();
+    expect(screen.getByRole("heading", { level: 3, name: "Connect your laptop" })).toBeVisible();
+    expect(
+      screen.queryByRole("textbox", { name: "Your laptop user name" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("reads an Admin's page again on a 409 has_laptop_profile there, so the Connect step takes the form's place", async () => {
+    const answers = [{ hasLaptopProfile: false }, { hasLaptopProfile: true }];
+    renderMe("admin", {
+      firstDay: () => json(200, { dismissed: true, privacyTier: "details", place: null }),
+      myLaptopProfile: () => json(200, answers.shift() ?? { hasLaptopProfile: true }),
+      claimPseudonym: () =>
+        json(409, {
+          error:
+            "You have a Laptop profile, so your laptop links when you log in with Guard Local.",
+          code: "has_laptop_profile",
+        }),
+    });
+    await userEvent.type(
+      await screen.findByRole("textbox", { name: "Your laptop user name" }),
+      "ada",
+    );
+    await userEvent.click(linkButton());
+
+    expect(
+      await screen.findByRole("heading", { level: 3, name: "Connect your laptop" }),
+    ).toHaveFocus();
+    expect(
+      screen.queryByRole("textbox", { name: "Your laptop user name" }),
+    ).not.toBeInTheDocument();
   });
 });
 
@@ -286,7 +750,7 @@ describe("the link step", () => {
     [
       "the Team not opened",
       () => json(409, { error: "x", code: "team_not_opened" }),
-      "This Team wasn't created on Warden. Create your own Team, or ask for an Invitation.",
+      "This Team wasn't set up on Warden. Choose another Team in the Team switcher, or make one with New Team. To join someone else's Team, ask its Admin for an Invitation.",
     ],
   ])("on a %s, says why under the field and keeps what was typed", async (_, answer, words) => {
     await linkAda({ claimPseudonym: answer });
@@ -421,6 +885,7 @@ describe("hiding the first day", () => {
         json(200, {
           dismissed: (body as { dismissed: boolean }).dismissed,
           privacyTier: "details",
+          place: null,
         }),
     });
     await firstDay();
@@ -443,8 +908,27 @@ describe("hiding the first day", () => {
     });
   });
 
+  it.each<[Role, number]>([
+    ["admin", 1],
+    ["member", 0],
+  ])(
+    "asks /api/me again after a hide as %s, %i times, so the header's pages follow (#945)",
+    async (role, asks) => {
+      const props = renderMe(role, {
+        setFirstDay: () => json(200, { dismissed: true, privacyTier: "details", place: null }),
+      });
+      await firstDay();
+      await userEvent.click(screen.getByRole("button", { name: "Hide this" }));
+      await screen.findByRole("button", { name: "Show your first day again" });
+
+      expect(props.refreshMe).toHaveBeenCalledTimes(asks);
+    },
+  );
+
   it("shows only Show your first day again when the server says it's hidden", async () => {
-    renderMe("member", { firstDay: () => json(200, { dismissed: true, privacyTier: "details" }) });
+    renderMe("member", {
+      firstDay: () => json(200, { dismissed: true, privacyTier: "details", place: null }),
+    });
 
     expect(
       await screen.findByRole("button", { name: "Show your first day again" }),
@@ -475,7 +959,7 @@ describe("hiding the first day", () => {
 
     expect(hide).toHaveAttribute("aria-busy", "true");
     await userEvent.click(hide);
-    late.resolve(json(200, { dismissed: true, privacyTier: "details" }));
+    late.resolve(json(200, { dismissed: true, privacyTier: "details", place: null }));
 
     expect(
       await screen.findByRole("button", { name: "Show your first day again" }),
@@ -488,7 +972,7 @@ describe("hiding the first day", () => {
     ["Show your first day again", true],
   ])("on a 403 from %s, asks /api/me again", async (button, dismissed) => {
     const props = renderMe("member", {
-      firstDay: () => json(200, { dismissed, privacyTier: "details" }),
+      firstDay: () => json(200, { dismissed, privacyTier: "details", place: null }),
       setFirstDay: () => json(403, NO_TEAM),
     });
     await userEvent.click(await screen.findByRole("button", { name: button }));
@@ -504,7 +988,7 @@ describe("hiding the first day", () => {
     let team = "org_a";
     renderMe("member", {
       me: () => meIn(team, "member")(),
-      setFirstDay: () => json(200, { dismissed: true, privacyTier: "details" }),
+      setFirstDay: () => json(200, { dismissed: true, privacyTier: "details", place: null }),
     });
     await firstDay();
     // Your sessions checks the Team too, once the page's read has answered: let it settle in org_a first, or on a slow
@@ -527,7 +1011,7 @@ describe("a Team switch while the page reads", () => {
   it("never shows a first day answered for the Team just left: nothing is read until /api/me names the page's Team", async () => {
     renderMe("member", {
       me: meIn("org_left", "member"),
-      firstDay: () => json(200, { dismissed: false, privacyTier: "content" }),
+      firstDay: () => json(200, { dismissed: false, privacyTier: "content", place: null }),
     });
 
     expect(await screen.findByRole("alert", {}, { timeout: 3000 })).toHaveTextContent(
@@ -547,7 +1031,7 @@ function renderSwitchable(routes: Routes) {
   const at = { team: "org_a" };
   serve({
     me: () => meIn(at.team, "member")(),
-    firstDay: () => json(200, { dismissed: false, privacyTier: "details" }),
+    firstDay: () => json(200, { dismissed: false, privacyTier: "details", place: null }),
     pseudonymLink: () => json(200, { link: null }),
     myLaptopProfile: () => json(200, { hasLaptopProfile: false }),
     mySessions: () => json(200, NOT_LINKED),
@@ -586,7 +1070,7 @@ describe("a Team switch after a hide", () => {
     const late = deferred<Response>();
     const answers = [
       () => late.promise,
-      () => json(200, { dismissed: true, privacyTier: "details" }),
+      () => json(200, { dismissed: true, privacyTier: "details", place: null }),
     ];
     const switchTo = renderSwitchable({ setFirstDay: () => answers.shift()!() });
     await firstDay();
@@ -752,7 +1236,7 @@ describe("Your sessions", () => {
     [
       "the Team not opened",
       () => json(409, { error: "x", code: "team_not_opened" }),
-      "This Team wasn't created on Warden. Create your own Team, or ask for an Invitation.",
+      "This Team wasn't set up on Warden. Choose another Team in the Team switcher, or make one with New Team. To join someone else's Team, ask its Admin for an Invitation.",
     ],
   ])("says a refused read as the page's own read does: %s", async (_, answer, words) => {
     renderMe("member", { mySessions: answer });
@@ -800,8 +1284,8 @@ describe("Your sessions", () => {
 
   it("not linked with the first day hidden, points to Show your first day again, until it's shown", async () => {
     renderMe("member", {
-      firstDay: () => json(200, { dismissed: true, privacyTier: "details" }),
-      setFirstDay: () => json(200, { dismissed: false, privacyTier: "details" }),
+      firstDay: () => json(200, { dismissed: true, privacyTier: "details", place: null }),
+      setFirstDay: () => json(200, { dismissed: false, privacyTier: "details", place: null }),
     });
     const section = within(await yourSessions());
 
@@ -853,7 +1337,7 @@ describe("Your sessions", () => {
 
   it("is shown with the first day hidden, under Show your first day again", async () => {
     renderMe("member", {
-      firstDay: () => json(200, { dismissed: true, privacyTier: "details" }),
+      firstDay: () => json(200, { dismissed: true, privacyTier: "details", place: null }),
       mySessions: () => json(200, linkedWith([mySession(SESSION)])),
     });
     const section = await yourSessions();

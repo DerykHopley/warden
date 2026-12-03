@@ -545,6 +545,10 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
       return identifier ? [identifier.toLowerCase()] : [];
     }),
   );
+  // The Team's only Admin, counting a kept last Admin who left, can't be given another Role (the server refuses it as
+  // `last_admin`), so their row shows the Role without a picker (#970).
+  const admins = (members ?? []).filter((m) => m.role === "admin");
+  const onlyAdmin = admins.length === 1 ? admins[0]?.userId : undefined;
   const linksRead =
     links.result !== "loading" && links.result.kind === "links" ? links.result : null;
   // Whether this answer comes from a read asked before the person's link was cleared here answered.
@@ -651,12 +655,7 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
       )}
       {members !== null && members.length > 0 && (
         // Focusable but out of the Tab order: a Retry above it that an answer took away leaves focus here (#714).
-        <table
-          ref={tableRef}
-          tabIndex={-1}
-          className={me.role === "admin" ? "people with-picker" : "people"}
-          aria-label="The Team's people"
-        >
+        <table ref={tableRef} tabIndex={-1} className="people" aria-label="The Team's people">
           <thead>
             <tr>
               <th scope="col">Name</th>
@@ -673,7 +672,8 @@ export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProp
                 member={member}
                 clerkUser={clerkUsers.get(member.userId)}
                 state={rows[member.userId] ?? {}}
-                picker={me.role === "admin"}
+                adminPage={me.role === "admin"}
+                picker={me.role === "admin" && member.userId !== onlyAdmin}
                 onChange={(role) => void change(member.userId, role)}
                 link={linkOf.get(member.userId)}
                 linkState={linkRows[member.userId] ?? {}}
@@ -1166,9 +1166,12 @@ function PersonRow(props: {
   member: TeamMember;
   clerkUser: ClerkUser | undefined;
   state: RowState;
+  /** True on an Admin's page. */
+  adminPage: boolean;
+  /** A Role picker in place of the Role's word: on an Admin's page, for anyone but the Team's only Admin (#970). */
   picker: boolean;
   onChange: (role: Role) => void;
-  /** The person's laptop link, on an Admin's page (`picker`); undefined when unlinked, or for anyone else. */
+  /** The person's laptop link, on an Admin's page; undefined when unlinked, or for anyone else. */
   link: LinkedPerson | undefined;
   linkState: LinkRowState;
   onClear: () => void;
@@ -1203,7 +1206,8 @@ function PersonRow(props: {
   );
 
   return (
-    <tr>
+    // A row with a picker lines its other cells up with the picker's middle; one without is laid out as a Lead's page.
+    <tr className={props.picker ? "with-picker" : undefined}>
       {/* A user id (no Clerk membership found) shows as code. The kept last Admin who left the Clerk Organization is
           marked beside their name, until another Admin is made (story 4). A linked laptop is marked under the name,
           with Clear link, so it shows at every width (story 9); a typed one says it's unverified, and a pending claim
@@ -1234,7 +1238,7 @@ function PersonRow(props: {
           </div>
         )}
         {/* A 404's line stays once the marker goes, until a fresh read lists the person again. */}
-        {props.picker && props.link === undefined && linkState.noLink && linkLine}
+        {props.adminPage && props.link === undefined && linkState.noLink && linkLine}
         {claim !== undefined && (
           <div className="laptop-link">
             <p className="muted">
@@ -1267,7 +1271,7 @@ function PersonRow(props: {
           </div>
         )}
         {/* A 404's line stays once the claim goes, until a fresh read lists a claim of theirs again. */}
-        {props.picker && claim === undefined && claimState.noClaim && claimLine}
+        {props.adminPage && claim === undefined && claimState.noClaim && claimLine}
       </td>
       <td className="role-cell">
         {props.picker ? (
@@ -1293,9 +1297,10 @@ function PersonRow(props: {
             {state.message}
           </p>
         )}
-        {/* Story 2: under the Role, in the same cell, so it shows at every width. Its visible label starts its name,
-            so a speech-input user's "click Laptop profile" reaches it (WCAG 2.5.3). */}
-        {props.picker && props.profiles.length > 0 && (
+        {/* Story 2: under the Role, in the same cell, so it shows at every width; on every row of an Admin's page, the
+            Team's only Admin's too, whose Role has no picker (#970). Its visible label starts its name, so a
+            speech-input user's "click Laptop profile" reaches it (WCAG 2.5.3). */}
+        {props.adminPage && props.profiles.length > 0 && (
           <label className="profile-picker">
             <span className="field-label">Laptop profile</span>
             <select
@@ -1310,7 +1315,7 @@ function PersonRow(props: {
             </select>
           </label>
         )}
-        {props.picker && profileState.message !== undefined && (
+        {props.adminPage && profileState.message !== undefined && (
           <p className="row-message" role="alert">
             {profileState.message}
           </p>

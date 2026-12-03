@@ -67,7 +67,11 @@ test("an Admin installs the app, signs in with GitHub and links installation 42 
 
   // GitHub sends the Admin back to the App's Setup URL once the app is installed.
   await page.goto("/setup/github?installation_id=42&setup_action=install");
-  await expect(page.getByText("Link installation 42 to Acme")).toBeVisible();
+  await expect(
+    page.getByText(
+      "GitHub installed the app. Last step: sign in with GitHub so Warden can check you manage installation 42, and link it to Acme.",
+    ),
+  ).toBeVisible();
   await page.getByRole("button", { name: "Sign in with GitHub" }).click();
 
   // The callback came back with the sign-in's own `state` (the fake GitHub above echoes it), and linked only because it
@@ -161,7 +165,11 @@ test("an Admin installs the write app, signs in with GitHub and grants write acc
   // GitHub sends the Admin back to the write app's Setup URL once it is installed.
   await page.goto("/setup/github/write?installation_id=77&setup_action=install");
   await expect(page.getByRole("heading", { level: 1, name: "Grant write access" })).toBeVisible();
-  await expect(page.getByText("Grant write access through installation 77 to Acme")).toBeVisible();
+  await expect(
+    page.getByText(
+      "GitHub installed the write app. Last step: sign in with GitHub so Warden can check you manage installation 77, and grant Acme write access through it.",
+    ),
+  ).toBeVisible();
   await page.getByRole("button", { name: "Sign in with GitHub" }).click();
 
   await expect(page.getByText("Write access granted through installation 77.")).toBeVisible();

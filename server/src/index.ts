@@ -15,6 +15,7 @@ import { connectionFailure, createHealthCheck, createPool, guardDatabaseRole } f
 import { createDiscordCheck } from "./discord-check.ts";
 import { discordServers } from "./discord.ts";
 import { createFindings } from "./findings/index.ts";
+import { createFirstDayStart } from "./first-day-start.ts";
 import { createLogger } from "./log.ts";
 import { createMembers, linkVerified } from "./members.ts";
 import { createAgentSessions } from "./modules/guard/agent-sessions.ts";
@@ -316,6 +317,8 @@ const appDeps: AppDeps = {
   privacyTierOf: hookSettings.privacyTier,
   // Whether an invitation's Laptop profile is the Team's.
   laptopProfiles,
+  // The header's two facts while an Admin's first day shows: a Product, and any Scan run.
+  firstDayStartOf: createFirstDayStart({ withTeam }),
 };
 const app = createApp(appDeps);
 

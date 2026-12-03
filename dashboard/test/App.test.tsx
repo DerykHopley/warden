@@ -33,6 +33,9 @@ function signOut() {
 
 const header = () => within(screen.getByRole("banner"));
 
+/** /api/me's answer, past the user id, to someone in no Team. */
+const NO_TEAM_ME = { team: null, role: null, level: null, firstVisit: false, firstDayShown: false };
+
 /** The signed-out overview's four install cards, by their headings, in order. */
 const CARD_NAMES = [
   "Read-only GitHub App",
@@ -225,8 +228,7 @@ describe("a session waiting on a Clerk session task (#937)", () => {
     signIn("sess_1", null);
     clerk.sessionTask = "choose-organization";
     serve({
-      me: () =>
-        json(200, { userId: "user_1", team: null, role: null, level: null, firstVisit: false }),
+      me: () => json(200, { userId: "user_1", ...NO_TEAM_ME }),
     });
     render(<App />);
     expect(
@@ -262,8 +264,7 @@ describe("a session waiting on a Clerk session task (#937)", () => {
     signIn("sess_1", null);
     clerk.sessionTask = "choose-organization";
     serve({
-      me: () =>
-        json(200, { userId: "user_1", team: null, role: null, level: null, firstVisit: false }),
+      me: () => json(200, { userId: "user_1", ...NO_TEAM_ME }),
     });
     render(<App />);
     expect(await screen.findByRole("banner")).toBeInTheDocument();
@@ -322,8 +323,7 @@ describe("App", () => {
     rerender(<App />);
 
     serve({
-      me: () =>
-        json(200, { userId: "user_again", team: null, role: null, level: null, firstVisit: false }),
+      me: () => json(200, { userId: "user_again", ...NO_TEAM_ME }),
     });
     signIn("sess_2", null);
     rerender(<App />);
@@ -372,7 +372,7 @@ describe("App", () => {
 
     expect(
       await screen.findByText(
-        "This Team wasn't created on Warden. Create your own Team, or ask for an Invitation.",
+        "This Team wasn't set up on Warden. Choose another Team in the Team switcher, or make one with New Team. To join someone else's Team, ask its Admin for an Invitation.",
       ),
     ).toBeInTheDocument();
     expect(screen.queryByText(/Try again/)).not.toBeInTheDocument();
@@ -396,11 +396,11 @@ describe("App", () => {
       it.each([
         [
           "/setup/github/callback",
-          "This Team wasn't created on Warden, so nothing was linked. Create your own Team, or ask for an Invitation.",
+          "This Team wasn't set up on Warden, so nothing was linked. Choose another Team in the Team switcher, or make one with New Team. To join someone else's Team, ask its Admin for an Invitation.",
         ],
         [
           "/setup/github/write/callback",
-          "This Team wasn't created on Warden, so nothing was granted. Create your own Team, or ask for an Invitation.",
+          "This Team wasn't set up on Warden, so nothing was granted. Choose another Team in the Team switcher, or make one with New Team. To join someone else's Team, ask its Admin for an Invitation.",
         ],
       ])(
         "at %s, says the callback's line with Back to Setup, and no Try again",
@@ -501,7 +501,7 @@ describe("App", () => {
     ).toBeInTheDocument();
     expect(
       screen.queryByText(
-        "This Team wasn't created on Warden. Create your own Team, or ask for an Invitation.",
+        "This Team wasn't set up on Warden. Choose another Team in the Team switcher, or make one with New Team. To join someone else's Team, ask its Admin for an Invitation.",
       ),
     ).not.toBeInTheDocument();
     expect(clerk.auth.signOut).not.toHaveBeenCalled();
@@ -584,8 +584,7 @@ describe("App", () => {
     try {
       signIn("sess_1", null);
       serve({
-        me: () =>
-          json(200, { userId: "user_1", team: null, role: null, level: null, firstVisit: false }),
+        me: () => json(200, { userId: "user_1", ...NO_TEAM_ME }),
       });
       const { rerender } = render(<App />);
       await screen.findByRole("heading", { name: "Or create your own Team" });
@@ -599,6 +598,7 @@ describe("App", () => {
             role: "member",
             level: "quick",
             firstVisit: true,
+            firstDayShown: true,
           }),
       });
       rerender(<App />);

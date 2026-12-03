@@ -142,6 +142,7 @@ describe("GET /api/overview", () => {
       audit: NO_CATALOGUE,
       agent_sessions: { hook_active: false, judged: 0, needs_human_review: 0 },
       last_scan_at: "2026-11-24T09:00:00Z",
+      last_scan_at_by_module: { guard: "2026-11-24T09:00:00Z", patch: null, vouch: null },
       has_findings: true,
       period_days: 30,
       open_at_start: 0,

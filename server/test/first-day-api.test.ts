@@ -121,6 +121,18 @@ describe("PUT /api/me/first-day: hiding the first-day section and bringing it ba
     expect((await rows(team))[0]!.dismissed_at).toBeNull();
   });
 
+  it("answers /api/me firstDayShown true until it's hidden, false then, and true once it's back (#945)", async () => {
+    const team = await teamOf([["user_ada", "member"]]);
+    // No first-day row: never hidden.
+    expect((await me("user_ada", team)).firstDayShown).toBe(true);
+
+    await change("user_ada", team, { dismissed: true });
+    expect((await me("user_ada", team)).firstDayShown).toBe(false);
+
+    await change("user_ada", team, { dismissed: false });
+    expect((await me("user_ada", team)).firstDayShown).toBe(true);
+  });
+
   it("stores a dismissal for someone stored before first days existed, without making it their first visit", async () => {
     const team = await teamOf([["user_ada", "member"]]);
 
@@ -164,14 +176,22 @@ describe("GET /api/me/first-day: the Team's Privacy tier, for every Role", () =>
       await hookSettings.issueToken(team, { issuedBy: ADMIN });
 
       const before = await read("user_person", team);
-      expect(before.body).toEqual({ dismissed: false, privacyTier: "details" });
+      expect(before.body).toEqual({ dismissed: false, privacyTier: "details", place: null });
 
       await hookSettings.setPrivacyTier(team, { tier: "content", setBy: ADMIN });
 
       const after = await read("user_person", team);
-      expect(firstDay(after)).toEqual({ dismissed: false, privacyTier: "content" });
-      // Exactly the two fields: nothing of the hook token (its time, when the one before stops working).
-      expect(Object.keys(after.body as object).sort()).toEqual(["dismissed", "privacyTier"]);
+      expect(firstDay(after)).toEqual({
+        dismissed: false,
+        privacyTier: "content",
+        place: null,
+      });
+      // Exactly these fields: nothing of the hook token (its time, when the one before stops working).
+      expect(Object.keys(after.body as object).sort()).toEqual([
+        "dismissed",
+        "place",
+        "privacyTier",
+      ]);
     },
   );
 
@@ -182,6 +202,7 @@ describe("GET /api/me/first-day: the Team's Privacy tier, for every Role", () =>
     expect(firstDay(await change("user_person", team, { dismissed: true }))).toEqual({
       dismissed: true,
       privacyTier: "metadata",
+      place: null,
     });
   });
 });

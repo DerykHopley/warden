@@ -1,6 +1,6 @@
 // The Guard Local spec's story 7, end to end (#849): a typed laptop link is unverified until a Guard Local login
-// verifies it. In Larch, as Hertha, its Admin, who holds no Laptop profile: she types a laptop user name on her Me, and
-// People and Me say the link is unverified. A laptop then logs in with that user name, played over HTTP as
+// verifies it. In Larch, as Hertha, its Admin, who holds no Laptop profile: she types a laptop user name on her Me (in
+// the link card an Admin's hidden first day leaves, #945), and People and Me say the link is unverified. A laptop then logs in with that user name, played over HTTP as
 // e2e/device-login.spec.ts plays it, and Lise, Larch's Member, who holds a Laptop profile, approves it at /device: the
 // name is Hertha's, so the login leaves a pending claim. Hertha confirms it on People, the link moves to Lise, verified,
 // and Hertha's Me asks for a link again. The words, states and refusals are People.test.tsx's and Me.test.tsx's.
@@ -65,17 +65,14 @@ test("a typed link is unverified until a Guard Local login claims it and an Admi
 }) => {
   await signIn(HERTHA, LARCH);
 
-  // Hertha types her laptop user name on Me: the link is unverified.
+  // Hertha types her laptop user name on Me: the link is unverified. An Admin's first day is the conversation, hidden
+  // in this Team (#945), so her link step waits under Your sessions.
   await page.goto("/me");
-  const firstDay = page.getByRole("region", { name: "Your first day" });
-  await firstDay.getByRole("textbox", { name: "Your laptop user name" }).fill(USER_NAME);
-  await firstDay.getByRole("button", { name: "Link" }).click();
-  await expect(firstDay.getByText(/^Linked on /)).toBeVisible();
-  await expect(firstDay.getByText(UNVERIFIED)).toBeVisible();
-  await expectFloor(page, [
-    page.getByRole("button", { name: "Hide this" }),
-    ...(await firstDay.getByRole("list", { name: "Where to go next" }).getByRole("link").all()),
-  ]);
+  await page.getByRole("textbox", { name: "Your laptop user name" }).fill(USER_NAME);
+  await page.getByRole("button", { name: "Link" }).click();
+  await expect(page.getByText(/^Linked on /)).toBeVisible();
+  await expect(page.getByText(UNVERIFIED)).toBeVisible();
+  await expectFloor(page, [page.getByRole("button", { name: "Show your first day again" })]);
 
   // People says so in her row, with Clear link.
   await page.goto("/people");
@@ -127,10 +124,6 @@ test("a typed link is unverified until a Guard Local login claims it and an Admi
 
   // Hertha's Me asks for a link again.
   await page.goto("/me");
-  await expect(
-    page
-      .getByRole("region", { name: "Your first day" })
-      .getByRole("textbox", { name: "Your laptop user name" }),
-  ).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Your laptop user name" })).toBeVisible();
   await expect(page.getByText(UNVERIFIED)).toHaveCount(0);
 });

@@ -477,6 +477,17 @@ for (const { path, ready } of SETUP_PAGES) {
           started = true;
           return route.fulfill({ status: 502, json: { error: "The Scan couldn't be started" } });
         });
+        // Setup with a linked read-only installation (#969), so its next step's Findings link and the renamed install
+        // link are measured too. Only Setup's: the callback pages' sign-in posts to the same path, and shows its refusal.
+        if (path === "/setup") {
+          await page.route("**/api/github/installations", (route) =>
+            route.fulfill({
+              json: {
+                installations: [{ installation_id: 42, linked_at: "2026-11-27T09:14:00.000Z" }],
+              },
+            }),
+          );
+        }
         await page.setViewportSize({ width, height: 900 });
         await page.goto(path);
         await expect(ready(page)).toBeVisible();
@@ -484,7 +495,9 @@ for (const { path, ready } of SETUP_PAGES) {
           await expect(page.locator(".repo-list li")).toHaveCount(2);
           await expect(page.getByText(/^Failed, /)).toBeVisible();
           await expect(page.getByText("Never scanned")).toBeVisible();
-          await expect(page.getByRole("link", { name: "Install the GitHub app" })).toBeVisible();
+          await expect(
+            page.getByRole("link", { name: "Install the GitHub app on another account" }),
+          ).toBeVisible();
           await expect(page.getByText(/^Write access granted: installation 77, /)).toBeVisible();
           // Both apps answer here, so their how-tos start closed: open them, so their URLs are measured too.
           await page.getByText("How to set up the read-only app").click();

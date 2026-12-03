@@ -1,5 +1,5 @@
-// The Name your Team page (spec #845, stories 3 to 6 and 10, slice 3 #878): a person names a Team and lands on its
-// Setup as its Admin, or reads why Warden won't create it. Each test signs in itself, most with no Team, as Clerk signs
+// The Name your Team page (spec #845, stories 3 to 6 and 10, slice 3 #878): a person names a Team and lands on Me
+// (#945) as its Admin, or reads why Warden won't create it. Each test signs in itself, most with no Team, as Clerk signs
 // in someone in no Organization (`signInWithNoTeamOn`); the stand-in's switch to the new Team is answered by the test.
 // The server's Organization create goes to the Clerk fake (`fake-clerk.ts`), which logs it (`E2E_FAKE_CLERK_LOG`), and
 // its Discord check to the Discord fake (`fake-discord.ts`). Ruth, on the Team creators list, is this file's alone;
@@ -82,17 +82,41 @@ async function create(page: Page, name: string) {
   await button.click();
 }
 
-/** Lands on `/setup`, with `teamName` and "Admin" in the header. */
-async function expectSetupOf(page: Page, baseURL: string, teamName: string) {
-  await expect(page).toHaveURL(new URL("/setup", baseURL).href);
+/** Lands on Me (#945), with `teamName` and "Admin" in the header and the first day at its first question. */
+async function expectMeOf(page: Page, baseURL: string, teamName: string) {
+  await expect(page).toHaveURL(new URL("/me", baseURL).href);
   const banner = page.getByRole("banner");
   await expect(banner).toContainText(teamName);
   await expect(banner).toContainText("Admin");
+  await expectFirstDayStart(page);
 }
+
+/** Warden's conversation in the first day, at its first question, its answers as tiles. */
+async function expectFirstDayStart(page: Page) {
+  const conversation = page.getByRole("list", { name: "Conversation" });
+  await expect(conversation.getByText("Do you build with AI coding agents?")).toBeVisible();
+  await expect(page.getByRole("group", { name: "Your answer" }).getByRole("button")).toHaveText([
+    "Yes",
+    "Not now",
+  ]);
+}
+
+/**
+ * The PUT that saves the conversation at `step`: the conversation's links load a new page, so a test waits for it before one. Saves
+ * go one after another, so the step is matched: an earlier answer's save can still be on its way.
+ */
+const placeSaved = (page: Page, step: string) =>
+  page.waitForResponse((res) => {
+    const req = res.request();
+    if (new URL(res.url()).pathname !== "/api/me/first-day/place") return false;
+    if (req.method() !== "PUT") return false;
+    const { place } = req.postDataJSON() as { place: { at: { at: string; step?: string } } };
+    return place.at.at === "step" && place.at.step === step;
+  });
 
 test.describe("Name your Team (spec #845)", () => {
   test(
-    "story 3 and 10: a Team creator names a Team with a joiner, lands on its Setup as Admin, then creates a second from New Team",
+    "story 3 and 10: a Team creator names a Team with a joiner, lands on Me with the conversation as Admin, then creates a second from New Team",
     SIGNS_IN_ITSELF,
     async ({ page, baseURL }) => {
       const createsBefore = createsBy(RUTH.userId).length;
@@ -103,7 +127,7 @@ test.describe("Name your Team (spec #845)", () => {
       // An emoji ZWJ sequence: the joiner sits between two visible characters, as #855 allows.
       const first = "Ruth's 👩‍💻 Team";
       await create(page, first);
-      await expectSetupOf(page, baseURL!, first);
+      await expectMeOf(page, baseURL!, first);
       const creates = createsBy(RUTH.userId).slice(createsBefore);
       expect(creates).toHaveLength(1);
       expect(creates[0]!.body).toMatchObject({ name: first, created_by: RUTH.userId });
@@ -116,13 +140,13 @@ test.describe("Name your Team (spec #845)", () => {
 
       const second = "Ruth's second Team";
       await create(page, second);
-      await expectSetupOf(page, baseURL!, second);
+      await expectMeOf(page, baseURL!, second);
       expect(createsBy(RUTH.userId).slice(createsBefore)).toHaveLength(2);
     },
   );
 
   test(
-    "story 4: someone in the Discord server creates a Team and lands on its Setup as Admin",
+    "story 4: someone in the Discord server creates a Team and lands on Me as Admin",
     SIGNS_IN_ITSELF,
     async ({ page, baseURL }) => {
       const createsBefore = createsBy(SHAFI.userId).length;
@@ -130,13 +154,13 @@ test.describe("Name your Team (spec #845)", () => {
       await page.goto("/");
       const name = "Shafi's Team";
       await create(page, name);
-      await expectSetupOf(page, baseURL!, name);
+      await expectMeOf(page, baseURL!, name);
       expect(createsBy(SHAFI.userId).slice(createsBefore)).toHaveLength(1);
     },
   );
 
   test(
-    "#937: a new person whose session waits on Clerk's choose-organization task is sent to Name your Team, not Clerk's task screen, and lands on their Team's Setup",
+    "#937: a new person whose session waits on Clerk's choose-organization task is sent to Name your Team, not Clerk's task screen, and lands on Me in their Team",
     SIGNS_IN_ITSELF,
     async ({ page, baseURL }) => {
       const createsBefore = createsBy(SHAFI.userId).length;
@@ -156,12 +180,125 @@ test.describe("Name your Team (spec #845)", () => {
           (window as { __WARDEN_E2E_TASK_URLS__?: Record<string, string> })
             .__WARDEN_E2E_TASK_URLS__?.["choose-organization"],
       );
-      expect(taskUrl).toBe("/setup");
+      expect(taskUrl).toBe("/me");
 
       const name = "Shafi's first Team";
       await create(page, name);
-      await expectSetupOf(page, baseURL!, name);
+      await expectMeOf(page, baseURL!, name);
       expect(createsBy(SHAFI.userId).slice(createsBefore)).toHaveLength(1);
+    },
+  );
+
+  test(
+    "#945: a creator's first day shows the pages to start with in the header until they hide it, and every page after",
+    SIGNS_IN_ITSELF,
+    async ({ page, baseURL }) => {
+      await signInWithNoTeamOn(page, baseURL!, RUTH);
+      await page.goto("/");
+      await create(page, "Ruth's first-day Team");
+      await expectMeOf(page, baseURL!, "Ruth's first-day Team");
+      const pages = page.getByRole("banner").getByRole("navigation", { name: "Pages" });
+      const links = pages.getByRole("link");
+      // A new Team has no Product and no Scan yet.
+      await expect(links).toHaveText(["Overview", "People", "Setup", "Me"]);
+
+      // The conversation's answers and its quiet other ways: each a target, each ringed.
+      const firstDay = page.getByRole("region", { name: "Your first day" });
+      const answers = firstDay
+        .getByRole("group", { name: "Your answer" })
+        .getByRole("button")
+        .or(firstDay.getByRole("group", { name: "Or" }).getByRole("button"));
+      await expect(answers).toHaveCount(5);
+      await expectTargets(await answers.all());
+      await expectRings(page, await answers.all());
+      for (const width of [390, 1024, 1600]) {
+        await page.setViewportSize({ width, height: 900 });
+        expect(await expectNoSidewaysScroll(page), `at ${width}px`).toBeLessThanOrEqual(width);
+      }
+
+      await firstDay.getByRole("button", { name: "Hide this" }).click();
+      await expect(links).toHaveText(["Findings", "Overview", "Products", "People", "Setup", "Me"]);
+      await page.reload();
+      await expect(links).toHaveText(["Findings", "Overview", "Products", "People", "Setup", "Me"]);
+
+      await page.getByRole("button", { name: "Show your first day again" }).click();
+      await expect(links).toHaveText(["Overview", "People", "Setup", "Me"]);
+      await expectFirstDayStart(page);
+    },
+  );
+
+  // Ruth's fourth Team in this file, under the 5 tries an hour the Team creation limit allows one person.
+  test(
+    "#945: an Admin answers the conversation, takes a step's page, comes back, and the conversation carries on where she was",
+    SIGNS_IN_ITSELF,
+    async ({ page, baseURL }) => {
+      await signInWithNoTeamOn(page, baseURL!, RUTH);
+      await page.goto("/");
+      await create(page, "Ruth's first-day Team");
+      await expectMeOf(page, baseURL!, "Ruth's first-day Team");
+      // The conversation is a chat of its own: no Ask Warden panel beside it.
+      await expect(page.getByRole("button", { name: "Ask Warden" })).toHaveCount(0);
+
+      const conversation = page.getByRole("list", { name: "Conversation" });
+      const answers = page.getByRole("group", { name: "Your answer" });
+      await answers.getByRole("button", { name: "Yes", exact: true }).click();
+      await expect(conversation.getByText("Shall we install it?")).toBeVisible();
+      const saved = placeSaved(page, "connect-github");
+      await answers.getByRole("button", { name: "Yes, install Guard" }).click();
+      await saved;
+
+      // A new Team has done none of Guard's steps: the conversation starts at the first, current in Guard's card under it.
+      await expect(conversation.getByText("Guard, step 1 of 4: Connect GitHub")).toBeVisible();
+      const yourModules = page.getByRole("region", { name: "Your modules" });
+      const guard = yourModules.getByRole("region", { name: "Guard" });
+      await expect(guard.getByText("0 of 4 done")).toBeVisible();
+      await expect(guard.locator('li[aria-current="step"]')).toHaveText("Connect GitHub");
+
+      // Me's full width: at 1600px Your modules is a column beside the chat, reaching the content's right edge (1480px,
+      // centred), with no empty strip; at 1024 and 390px it stacks under the chat.
+      const firstDay = page.getByRole("region", { name: "Your first day" });
+      for (const { width, beside } of [
+        { width: 1600, beside: true },
+        { width: 1024, beside: false },
+        { width: 390, beside: false },
+      ]) {
+        await page.setViewportSize({ width, height: 900 });
+        const chat = (await firstDay.boundingBox())!;
+        const modules = (await yourModules.boundingBox())!;
+        if (beside) {
+          expect(modules.x, `at ${width}px`).toBeGreaterThanOrEqual(chat.x + chat.width);
+          expect(modules.x + modules.width, `at ${width}px`).toBeCloseTo(
+            (width + 1480) / 2 - 16,
+            0,
+          );
+        } else {
+          expect(modules.y, `at ${width}px`).toBeGreaterThanOrEqual(chat.y + chat.height);
+        }
+        expect(await expectNoSidewaysScroll(page), `at ${width}px`).toBeLessThanOrEqual(width);
+      }
+      await page.setViewportSize({ width: 1280, height: 720 });
+
+      await answers.getByRole("link", { name: "Take me there" }).click();
+      await expect(page).toHaveURL(new URL("/setup#setup-github", baseURL).href);
+      await page.goBack();
+
+      await expect(
+        conversation.getByText("Welcome back. Let's carry on where you left off."),
+      ).toBeVisible();
+      await expect(conversation.getByText("Guard, step 1 of 4: Connect GitHub")).toBeVisible();
+      const next = placeSaved(page, "choose-repos");
+      await answers.getByRole("button", { name: "Skip to the next step" }).click();
+      await next;
+      await expect(conversation.getByText("Guard, step 2 of 4: Choose Repos")).toBeVisible();
+
+      await page.reload();
+      await expect(conversation.getByText("Guard, step 2 of 4: Choose Repos")).toBeVisible();
+      await expect(guard.locator('li[aria-current="step"]')).toHaveText("Choose Repos");
+
+      // Start over drops Guard from the place, and the new Team has done none of its steps: no module is started.
+      await page.getByRole("button", { name: "Start over" }).click();
+      await expectFirstDayStart(page);
+      await expect(yourModules).toHaveCount(0);
     },
   );
 

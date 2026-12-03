@@ -37,7 +37,7 @@ const HAS_PROFILE_409 = {
 function renderMe(routes: Routes, at = { team: "org_a" }, role: Role = "member") {
   serve({
     me: () => meIn(at.team, role)(),
-    firstDay: () => json(200, { dismissed: false, privacyTier: "details" }),
+    firstDay: () => json(200, { dismissed: false, privacyTier: "details", place: null }),
     pseudonymLink: () => json(200, { link: null }),
     mySessions: () => json(200, NOT_LINKED),
     ...routes,
@@ -247,7 +247,7 @@ describe("a typed link from someone given a profile while Me is open", () => {
     async (_, refusedAgain) => {
       // Each read answers as the page opens, then as `refusedAgain` says when the page is read again.
       const answers: Required<Pick<Routes, "firstDay" | "pseudonymLink" | "myLaptopProfile">> = {
-        firstDay: () => json(200, { dismissed: false, privacyTier: "details" }),
+        firstDay: () => json(200, { dismissed: false, privacyTier: "details", place: null }),
         pseudonymLink: () => json(200, { link: null }),
         myLaptopProfile: () => json(200, NO_PROFILE),
       };
@@ -316,7 +316,7 @@ describe("Your sessions, not linked, for a person with a profile", () => {
   it("with the first day hidden, says to show it again, then connect there", async () => {
     renderMe({
       myLaptopProfile: () => json(200, HAS_PROFILE),
-      firstDay: () => json(200, { dismissed: true, privacyTier: "details" }),
+      firstDay: () => json(200, { dismissed: true, privacyTier: "details", place: null }),
     });
 
     expect(
