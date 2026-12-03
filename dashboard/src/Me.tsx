@@ -386,17 +386,23 @@ export function MePage({ getToken, me, onSessionEnded, refreshMe, panel }: PageP
         />
       )}
       {shown?.firstDay.dismissed && me.role === "admin" && shown.link === null && (
-        // An Admin's first day has no link step (#945), so once it's hidden the link waits here.
+        // An Admin's first day has no link step (#945), so once it's hidden the link waits here: with a Laptop profile,
+        // the Connect step in the form's place, as on a Lead's or a Member's first day (#910).
         <section className="card admin-link">
-          <LinkStep
-            getToken={getToken}
-            team={me.team}
-            onSessionEnded={onSessionEnded}
-            refreshMe={refreshMe}
-            stillIn={stillIn}
-            onLinked={onLinked}
-            link={null}
-          />
+          {shown.hasLaptopProfile && me.team !== null ? (
+            <ConnectStep team={me.team} headingRef={connectRef} />
+          ) : (
+            <LinkStep
+              getToken={getToken}
+              team={me.team}
+              onSessionEnded={onSessionEnded}
+              refreshMe={refreshMe}
+              stillIn={stillIn}
+              onLinked={onLinked}
+              onHasLaptopProfile={readAgainForProfile}
+              link={null}
+            />
+          )}
         </section>
       )}
     </>
@@ -724,13 +730,15 @@ const NOT_JUDGED_YET = "Not judged yet";
 /**
  * Your sessions' line with no link: where to link, or with a Laptop profile, where to connect (#910). An Admin's first
  * day is the conversation, which has no link step (#945): while it shows nothing points them to one, and once it's
- * hidden the link waits below.
+ * hidden the link, or the Connect step, waits below.
  */
 function notLinkedWords(firstDayShown: boolean, hasLaptopProfile: boolean, admin: boolean): string {
-  if (admin)
-    return firstDayShown
-      ? "No sessions linked to you yet."
+  if (admin) {
+    if (firstDayShown) return "No sessions linked to you yet.";
+    return hasLaptopProfile
+      ? "Connect your laptop below to see your sessions here."
       : "Link your laptop below to see your sessions here.";
+  }
   if (hasLaptopProfile)
     return firstDayShown
       ? "Connect your laptop in Your first day to see your sessions here."

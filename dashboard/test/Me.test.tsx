@@ -542,6 +542,49 @@ describe("an Admin's first day (#945)", () => {
     expect(screen.getByRole("heading", { level: 3, name: "Link your laptop" })).toBeVisible();
     expect(screen.getByRole("textbox", { name: "Your laptop user name" })).toBeVisible();
   });
+
+  it("offers an Admin with a Laptop profile the Connect step there instead, with no form (#910)", async () => {
+    renderMe("admin", {
+      firstDay: () => json(200, { dismissed: true, privacyTier: "details", place: null }),
+      myLaptopProfile: () => json(200, { hasLaptopProfile: true }),
+    });
+
+    expect(
+      await within(await yourSessions()).findByText(
+        "Connect your laptop below to see your sessions here.",
+      ),
+    ).toBeVisible();
+    expect(screen.getByRole("heading", { level: 3, name: "Connect your laptop" })).toBeVisible();
+    expect(
+      screen.queryByRole("textbox", { name: "Your laptop user name" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("reads an Admin's page again on a 409 has_laptop_profile there, so the Connect step takes the form's place", async () => {
+    const answers = [{ hasLaptopProfile: false }, { hasLaptopProfile: true }];
+    renderMe("admin", {
+      firstDay: () => json(200, { dismissed: true, privacyTier: "details", place: null }),
+      myLaptopProfile: () => json(200, answers.shift() ?? { hasLaptopProfile: true }),
+      claimPseudonym: () =>
+        json(409, {
+          error:
+            "You have a Laptop profile, so your laptop links when you log in with Guard Local.",
+          code: "has_laptop_profile",
+        }),
+    });
+    await userEvent.type(
+      await screen.findByRole("textbox", { name: "Your laptop user name" }),
+      "ada",
+    );
+    await userEvent.click(linkButton());
+
+    expect(
+      await screen.findByRole("heading", { level: 3, name: "Connect your laptop" }),
+    ).toHaveFocus();
+    expect(
+      screen.queryByRole("textbox", { name: "Your laptop user name" }),
+    ).not.toBeInTheDocument();
+  });
 });
 
 describe("the link step", () => {
