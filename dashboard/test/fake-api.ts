@@ -25,6 +25,10 @@ export type Routes = {
   firstDay?: () => Answer;
   /** PUT /api/me/first-day, with the parsed body. */
   setFirstDay?: (body: unknown) => Answer;
+  /** PUT /api/me/first-day/place, with the parsed body: an Admin's place in their first day (#945). */
+  saveFirstDayPlace?: (body: unknown) => Answer;
+  /** GET /api/me/first-day/start: whether the Team has a Product and a Scan ran, for the header (#945). */
+  firstDayStart?: () => Answer;
   /** GET /api/me/pseudonym: the person's own link in their Team, or null. */
   pseudonymLink?: () => Answer;
   /** PUT /api/me/pseudonym, with the parsed body. */
@@ -141,6 +145,12 @@ export function serve(routes: Routes) {
       return routes.firstDay();
     if (url === "/api/me/first-day" && method === "PUT" && routes.setFirstDay) {
       return routes.setFirstDay(sentBody(init));
+    }
+    if (url === "/api/me/first-day/place" && method === "PUT" && routes.saveFirstDayPlace) {
+      return routes.saveFirstDayPlace(sentBody(init));
+    }
+    if (url === "/api/me/first-day/start" && method === "GET" && routes.firstDayStart) {
+      return routes.firstDayStart();
     }
     if (url === "/api/me/pseudonym" && method === "GET" && routes.pseudonymLink) {
       return routes.pseudonymLink();
@@ -315,7 +325,7 @@ export function serve(routes: Routes) {
 export const meIn =
   (team: string, role: Role = "admin", { userId = "user_1" }: { userId?: string } = {}) =>
   () =>
-    json(200, { userId, team, role, level: "quick", firstVisit: false });
+    json(200, { userId, team, role, level: "quick", firstVisit: false, firstDayShown: false });
 
 /** The requests made to one path, as [url, init] pairs. */
 export const callsTo = (path: string) =>

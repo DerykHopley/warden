@@ -5,6 +5,7 @@
 // same steps with its own kept attempt, granting write access instead of linking.
 import type { LinkInstallationBody } from "@warden/contracts";
 import { useEffect, useState, type ComponentType } from "react";
+import { TEAM_NOT_OPENED_WAYS_OUT } from "./api.ts";
 import type { PageProps } from "./App.tsx";
 import {
   grantWriteAccess,
@@ -48,7 +49,8 @@ type Outcome =
  * The lines for a Team check before the send that didn't confirm the Team. Nothing was sent, but the kept attempt is
  * used up, so each says what wasn't `done` and to take the app's `step` again from Setup, never to try this page again
  * (#669, #709). `step` is the name the page's sign-in-didn't-start-here line gives it, so one page names it once (#766).
- * The 409's way on is a Team of one's own or an Invitation instead, as no step from Setup creates the Team (#898).
+ * The 409's way on is another Team, a Team of one's own or an Invitation instead, as no step from Setup creates the
+ * Team (#898, #966).
  */
 const teamCheckLines = (done: string, step: string) => ({
   /** No answer, or /api/me kept naming another Team. */
@@ -57,7 +59,7 @@ const teamCheckLines = (done: string, step: string) => ({
   tooManySignIns: (retryAfter: number | null) =>
     `Too many tries, so nothing was ${done}. ${step} again from Setup ${whenToComeBack(retryAfter)}.`,
   /** /api/me's 409: the Organization has no Team row, as it wasn't created on Warden. */
-  teamNotOpened: `This Team wasn't created on Warden, so nothing was ${done}. Create your own Team, or ask for an Invitation.`,
+  teamNotOpened: `This Team wasn't set up on Warden, so nothing was ${done}. ${TEAM_NOT_OPENED_WAYS_OUT}`,
 });
 
 /** What one app's callback sends, and the words that differ between the two apps. */
@@ -253,18 +255,43 @@ function BackToSetup() {
   );
 }
 
+/** A success's next step (#968), above "Back to Setup", dressed as it is. */
+function SeeFindings() {
+  return (
+    <p className="setup-link">
+      <a href="/findings">See Findings</a>
+    </p>
+  );
+}
+
 function Said({ outcome, callback }: { outcome: Outcome | "waiting"; callback: Callback }) {
   if (outcome === "waiting") return <p className="muted">{callback.waiting}</p>;
   switch (outcome.kind) {
-    case "linked":
+    case "linked": {
+      const one = outcome.repoCount === 1;
+      // Only a link that started a Scan says what comes next: with no Scan, nothing will show on Findings (#968).
       return (
-        <p>
-          Linked installation {outcome.installationId}: {outcome.repoCount}{" "}
-          {outcome.repoCount === 1 ? "repo" : "repos"}.
-        </p>
+        <>
+          <p>
+            Linked installation {outcome.installationId}: {outcome.repoCount}{" "}
+            {one ? "repo" : "repos"}.
+            {outcome.scanStarted &&
+              ` Warden is scanning ${one ? "it" : "them"} now; what it finds shows on Findings.`}
+          </p>
+          {outcome.scanStarted && <SeeFindings />}
+        </>
       );
+    }
     case "granted":
-      return <p>Write access granted through installation {outcome.installationId}.</p>;
+      return (
+        <>
+          <p>
+            Write access granted through installation {outcome.installationId}. Open a Fix PR from a
+            Finding's card on Findings.
+          </p>
+          <SeeFindings />
+        </>
+      );
     case "refused":
       return <Alert words={outcome.words} />;
     case "too-many-attempts":

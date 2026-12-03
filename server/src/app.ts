@@ -6,6 +6,7 @@ import {
   AcceptBody,
   atLeast,
   FirstDayChangeBody,
+  FirstDayPlaceChangeBody,
   InviteBody,
   MarkMovedBody,
   NO_SUCH_LAPTOP_PROFILE,
@@ -20,6 +21,7 @@ import {
   type Finding,
   type FindingsBody,
   type FirstDayBody,
+  type FirstDayStartBody,
   type HealthBody,
   type ConflictBody,
   type HistoryBody,
@@ -41,6 +43,7 @@ import {
 } from "@warden/contracts";
 import type { z } from "zod";
 import type { Session, VerifySessionToken } from "./auth.ts";
+import type { FirstDayStartOf } from "./first-day-start.ts";
 import {
   DecisionRefused,
   FindingNotFound,
@@ -121,6 +124,8 @@ export type AppDeps = {
   privacyTierOf: (team: string) => Promise<PrivacyTier>;
   /** What the app reads of the Team's Laptop profiles (#809), built by the Guard module (ADR 0005). */
   laptopProfiles: LaptopProfileReads;
+  /** Whether the Team has a Product and any Scan has run: the header's two facts on an Admin's first day (#945). */
+  firstDayStartOf: FirstDayStartOf;
 };
 
 /**
@@ -301,7 +306,7 @@ export function createApp(deps: AppDeps, mount?: MountRoutes): Hono<AppEnv> {
   ): Promise<
     | Response
     | { session: Session; team: null }
-    | { session: Session; team: string; role: Role; firstVisit: boolean }
+    | { session: Session; team: string; role: Role; firstVisit: boolean; firstDayShown: boolean }
   > {
     const session = await signIn(c);
     if (session instanceof Response) return session;
@@ -323,7 +328,8 @@ export function createApp(deps: AppDeps, mount?: MountRoutes): Hono<AppEnv> {
     if (opened.kind === "clerk_unreachable") {
       return c.json({ error: "Clerk couldn't be reached; try again" }, 503);
     }
-    return { session, team: session.team.id, role: opened.role, firstVisit: opened.firstVisit };
+    const { role, firstVisit, firstDayShown } = opened;
+    return { session, team: session.team.id, role, firstVisit, firstDayShown };
   }
 
   const requireRole: RequireRole = (needed) => async (c, next) => {
@@ -343,14 +349,15 @@ export function createApp(deps: AppDeps, mount?: MountRoutes): Hono<AppEnv> {
   });
 
   // Opening Warden joins an existing Team, and answers the person's Team, Role and the Team's Level (each null with
-  // no Team), and whether this is their first visit (false with no Team). The Findings page's Level line reads it
-  // here, so it needs no call of its own.
+  // no Team), and whether this is their first visit and their first day still shows (each false with no Team). The
+  // Findings page's Level line reads it here, so it needs no call of its own.
   app.get("/api/me", async (c) => {
     const opened = await openSession(c);
     if (opened instanceof Response) return opened;
     const { session, team } = opened;
     const role = team === null ? null : opened.role;
     const firstVisit = team === null ? false : opened.firstVisit;
+    const firstDayShown = team === null ? false : opened.firstDayShown;
     // The same facts the Overview reads, over the same period, so the two never disagree.
     const level =
       team === null
@@ -359,7 +366,8 @@ export function createApp(deps: AppDeps, mount?: MountRoutes): Hono<AppEnv> {
             auditReady: await deps.audit.auditReady(team),
             ...standardFacts(await deps.agentSessions.activity(team, OVERVIEW_PERIOD_DAYS)),
           });
-    return c.json({ userId: session.userId, team, role, level, firstVisit } satisfies MeBody);
+    const body = { userId: session.userId, team, role, level, firstVisit, firstDayShown };
+    return c.json(body satisfies MeBody);
   });
 
   // A person's own first-day section on Me (People spec #561, stories 6 and 7): whether they've hidden it, and the
@@ -372,6 +380,7 @@ export function createApp(deps: AppDeps, mount?: MountRoutes): Hono<AppEnv> {
     return c.json({
       dismissed: firstDay.dismissed,
       privacyTier: await deps.privacyTierOf(team),
+      place: firstDay.place,
     } satisfies FirstDayBody);
   });
 
@@ -390,7 +399,35 @@ export function createApp(deps: AppDeps, mount?: MountRoutes): Hono<AppEnv> {
     });
     // The leave step dropped them while their session token still holds the Team.
     if (result.kind === "not_in_team") return c.json(NO_TEAM, 403);
-    return c.json({ dismissed: result.dismissed, privacyTier } satisfies FirstDayBody);
+    return c.json({
+      dismissed: result.dismissed,
+      privacyTier,
+      place: result.place,
+    } satisfies FirstDayBody);
+  });
+
+  // What the header needs while an Admin's first day shows (#945): whether the Team has a Product, and whether a Scan
+  // has run. Only an Admin's first day changes the header.
+  app.get("/api/me/first-day/start", requireRole("admin"), async (c) =>
+    c.json((await deps.firstDayStartOf(c.get("team"))) satisfies FirstDayStartBody),
+  );
+
+  // An Admin saves their own place in their first day (#945), so they carry on where they left off. Only an Admin's
+  // first day has the conversation. The person is always the session's: the body holds the place and nothing else,
+  // and only a place the first day's script has.
+  app.put("/api/me/first-day/place", requireRole("admin"), async (c) => {
+    // A body that isn't JSON parses as undefined, which the schema refuses like a missing place.
+    const parsed = FirstDayPlaceChangeBody.safeParse(await c.req.json().catch(() => undefined));
+    if (!parsed.success)
+      return c.json({ error: "Send JSON with a place the conversation has" }, 400);
+    const result = await deps.members.setFirstDayPlace({
+      team: c.get("team"),
+      userId: c.get("session").userId,
+      place: parsed.data.place,
+    });
+    // The leave step dropped them while their session token still holds the Team.
+    if (result.kind === "not_in_team") return c.json(NO_TEAM, 403);
+    return c.json({ place: result.place } satisfies FirstDayPlaceChangeBody);
   });
 
   // A person links their laptop user name to their pseudonym, once, first come (People spec #561, story 5). The Team

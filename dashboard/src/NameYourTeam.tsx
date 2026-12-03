@@ -1,6 +1,6 @@
 // The Name your Team page (spec #845, stories 3 to 6 and 10), at `/teams/new`: a Team name and Create. On the 201,
-// Clerk's own switch makes the new Team the active Organization and the page goes to Setup, where the creator lands
-// (the spec's decision 3). Every other answer is one line under the form, with the typed name kept.
+// Clerk's own switch makes the new Team the active Organization and the page goes to Me, where the creator lands on
+// their first day (#945). Every other answer is one line under the form, with the typed name kept.
 import { useClerk } from "@clerk/react";
 import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import { NOT_ANSWERING, tryAgainIn, type GetToken } from "./api.ts";
@@ -46,7 +46,7 @@ async function switchedWithin(switching: Promise<unknown>): Promise<boolean> {
 export function NameYourTeamPage(props: {
   getToken: GetToken;
   onSessionEnded: () => void;
-  /** Called once the page has moved to Setup, so the shell renders what's at the path now. */
+  /** Called once the page has moved to Me, so the shell renders what's at the path now. */
   onCreated: () => void;
   /**
    * With no Team, the person's Invitations (Clerk's switcher, where it lists them), shown first, and the form under
@@ -84,11 +84,11 @@ export function NameYourTeamPage(props: {
         setLine(SWITCH_FAILED);
         return;
       }
-      // A person whose address changed while the switch ran has moved on: the page doesn't pull them to Setup. Not
+      // A person whose address changed while the switch ran has moved on: the page doesn't pull them to Me. Not
       // whether the page is still shown: the switch's own new session unmounts it in a Team's view before it settles.
       if (here() !== startedAt) return;
       if (pending) {
-        // The page loads Setup afresh itself, as Clerk's load of its task address does: rendered here, Setup would read
+        // The page loads Me afresh itself, as Clerk's load of its task address does: rendered here, Me would read
         // the session Clerk never sent. Create stays busy until the page goes.
         goTo(CREATED_LANDING);
         return;

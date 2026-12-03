@@ -77,6 +77,7 @@ function renderProducts(role: Role, routes: Routes = {}) {
     me: { userId: "user_1", team: "org_a", role, level: "quick" as const, firstVisit: false },
     onSessionEnded: vi.fn(),
     refreshMe: vi.fn(),
+    refreshStart: vi.fn(),
     panel: { setContext: vi.fn(), open: vi.fn(), uncover: vi.fn() },
   };
   const page = render(<ProductsPage {...props} />);
@@ -260,7 +261,7 @@ describe("ProductsPage", () => {
       frameworks: () => new Promise<Response>(() => {}),
     });
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "This Team wasn't created on Warden. Create your own Team, or ask for an Invitation.",
+      "This Team wasn't set up on Warden. Choose another Team in the Team switcher, or make one with New Team. To join someone else's Team, ask its Admin for an Invitation.",
     );
     expect(screen.queryByText("Loading Products…")).not.toBeInTheDocument();
   });
@@ -334,7 +335,7 @@ describe("ProductsPage", () => {
       ),
     });
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "This Team wasn't created on Warden. Create your own Team, or ask for an Invitation.",
+      "This Team wasn't set up on Warden. Choose another Team in the Team switcher, or make one with New Team. To join someone else's Team, ask its Admin for an Invitation.",
     );
     expect(screen.queryByText(/isn't answering/)).not.toBeInTheDocument();
   });
@@ -1050,6 +1051,22 @@ describe("ProductsPage's Product form", () => {
       ]),
     );
     expect(listReads()).toHaveLength(2);
+  });
+
+  it("after a save, asks the header's first-day start again, as a Product (and its Patch Scan) may add pages (#945)", async () => {
+    const props = await openAdd({ saveProduct: () => json(201, DOCS_BOT) });
+    await userEvent.type(form().getByRole("textbox", { name: "Name" }), "Docs bot");
+    await userEvent.click(form().getByRole("button", { name: "Save" }));
+
+    await vi.waitFor(() => expect(props.refreshStart).toHaveBeenCalledTimes(1));
+  });
+
+  it("after a refused save, asks the header's start nothing", async () => {
+    const props = await openEdit({ saveProduct: refusesWith(409) });
+    await userEvent.click(form().getByRole("button", { name: "Save" }));
+
+    await screen.findByRole("alert");
+    expect(props.refreshStart).not.toHaveBeenCalled();
   });
 
   it("after Edit's save, puts focus on the Product's new name", async () => {
@@ -1777,5 +1794,46 @@ describe("ProductsPage opened at a Product's anchor", () => {
     expect(nameOf("Chat assistant")).toHaveFocus();
     // One landing per page open plus one for the change: a listener the first page left behind would add a fourth.
     expect(scrolled).toHaveBeenCalledTimes(3);
+  });
+});
+
+// #971: a new person couldn't tell what a Product is, or why it has both Repo URLs and frameworks.
+describe("ProductsPage's line under its heading", () => {
+  const EXPLAINER =
+    "A Product is software your Team ships, built from one or more Repos. Add its Repo URLs to tie it to them, and the frameworks it uses with their versions: Warden checks those versions against known vulnerabilities (CVEs) and opens Patch Findings on the Product.";
+
+  /** The element right under the "Products" heading: the line, muted. */
+  function expectLineUnderHeading() {
+    const line = screen.getByRole("heading", { level: 1, name: "Products" }).nextElementSibling;
+    expect(line?.textContent).toBe(EXPLAINER);
+    expect(line).toHaveClass("muted");
+  }
+
+  it.each<Role>(["admin", "lead", "member"])("shows a %s the line", async (role) => {
+    renderProducts(role);
+    await screen.findByRole("heading", { level: 2, name: "Chat assistant" });
+    expectLineUnderHeading();
+  });
+
+  it.each<[string, Routes, () => Promise<unknown>]>([
+    [
+      "while the list loads",
+      { frameworks: () => new Promise<Response>(() => {}) },
+      () => screen.findByText("Loading Products…"),
+    ],
+    [
+      "with no Products",
+      { products: () => productsAnswer([]) },
+      () => screen.findByText("No Products yet."),
+    ],
+    [
+      "when the list is refused",
+      { products: failsWith(403, "Choose a Team first") },
+      () => screen.findByRole("alert"),
+    ],
+  ])("shows the line %s", async (_case, routes, shown) => {
+    renderProducts("member", routes);
+    await shown();
+    expectLineUnderHeading();
   });
 });
