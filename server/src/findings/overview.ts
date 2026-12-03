@@ -12,11 +12,18 @@ export const OVERVIEW_PERIOD_DAYS = 30;
 /** What the Findings module answers for the Overview: everything in `OverviewBody` that comes from the Findings. */
 export type FindingsOverview = Pick<
   OverviewBody,
-  "last_scan_at" | "has_findings" | "open_at_start" | "open_now" | "fix_rate"
+  | "last_scan_at"
+  | "last_scan_at_by_module"
+  | "has_findings"
+  | "open_at_start"
+  | "open_now"
+  | "fix_rate"
 >;
 
+const dateTime = (date: Date | null) => (date === null ? null : isoDateTime(date));
+
 /**
- * The Team's latest Scan (Spot runs don't count), whether it has any Finding at all, its Open Findings at the start of
+ * The Team's latest Scan (Spot runs and Devices' reports don't count), and each module's, whether it has any Finding at all, its Open Findings at the start of
  * the last `days` days and now, and the Fix rate over them: `of` is each Finding Open at the start, or opened or
  * reopened since, once; `fixed` is those of them that moved into Fixed since and are Fixed now, with no Unconfirmed
  * fix. A Finding merged into another counts in neither, nor does one a Device close left Fixed (#886: its Device
@@ -35,9 +42,20 @@ export async function readOverview(
     of: string;
     fixed: string;
     last_scan_at: Date | null;
+    last_guard_scan_at: Date | null;
+    last_patch_scan_at: Date | null;
+    last_vouch_scan_at: Date | null;
   }>`
     with period as (
       select clock_timestamp() - make_interval(days => ${days}::int) as since
+    ),
+    -- A Device's report is a Scan of a laptop (#823), not of the Team's repos, so it is no module's last Scan here.
+    repo_scans as (
+      select s.started_at, s.module from scans s
+       where s.team_id = ${team} and s.kind = 'scan'
+         and not exists (select 1 from scan_coverage c
+                          where c.team_id = s.team_id and c.scan_id = s.id
+                            and c.asset_kind = 'device')
     ),
     at_start as (
       select distinct on (h.finding_id) h.finding_id, h.status_after
@@ -86,16 +104,19 @@ export async function readOverview(
          join fixed_during d on d.finding_id = c.finding_id
          join findings f on f.team_id = ${team} and f.id = c.finding_id
         where f.status = 'fixed' and f.unconfirmed_fix is null) as fixed,
-      -- A Device's report is a Scan of a laptop (#823), not of the Team's repos, so it isn't the Overview's last Scan.
-      (select max(s.started_at) from scans s
-        where s.team_id = ${team} and s.kind = 'scan'
-          and not exists (select 1 from scan_coverage c
-                           where c.team_id = s.team_id and c.scan_id = s.id
-                             and c.asset_kind = 'device')) as last_scan_at
+      (select max(started_at) from repo_scans) as last_scan_at,
+      (select max(started_at) from repo_scans where module = 'guard') as last_guard_scan_at,
+      (select max(started_at) from repo_scans where module = 'patch') as last_patch_scan_at,
+      (select max(started_at) from repo_scans where module = 'vouch') as last_vouch_scan_at
   `.execute(tx);
   const row = rows[0]!;
   return {
-    last_scan_at: row.last_scan_at === null ? null : isoDateTime(row.last_scan_at),
+    last_scan_at: dateTime(row.last_scan_at),
+    last_scan_at_by_module: {
+      guard: dateTime(row.last_guard_scan_at),
+      patch: dateTime(row.last_patch_scan_at),
+      vouch: dateTime(row.last_vouch_scan_at),
+    },
     has_findings: row.has_findings,
     open_at_start: Number(row.open_at_start),
     open_now: Number(row.open_now),

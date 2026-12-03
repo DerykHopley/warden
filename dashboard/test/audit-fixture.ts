@@ -63,6 +63,7 @@ export const overviewBody = (team: string, fields: Partial<OverviewBody> = {}): 
   level: "quick",
   audit: isaOn(),
   last_scan_at: "2026-11-24T09:14:00Z",
+  last_scan_at_by_module: { guard: "2026-11-24T09:14:00Z", patch: null, vouch: null },
   has_findings: true,
   period_days: 30,
   agent_sessions: { hook_active: false, judged: 0, needs_human_review: 0 },

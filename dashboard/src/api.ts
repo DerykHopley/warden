@@ -23,7 +23,8 @@ export function retryAfterOf(res: Response): number | null {
 
 /**
  * `ownLimit`: the route has a 429 of its own, so a 429 comes back as the Response, for the route's module to tell it
- * from the sign-in check's (`SIGN_IN_LIMIT_WORDS`, or by its body; `retryAfterOf` reads the wait).
+ * from the sign-in check's (`SIGN_IN_LIMIT_WORDS`, or by its body; `retryAfterOf` reads the wait). `keepalive`: the
+ * request is sent through even if the page goes meanwhile (a link pressed), for a small write the next page relies on.
  */
 export async function callWarden(
   getToken: GetToken,
@@ -32,7 +33,8 @@ export async function callWarden(
     method = "GET",
     body,
     ownLimit = false,
-  }: { method?: string; body?: unknown; ownLimit?: boolean } = {},
+    keepalive = false,
+  }: { method?: string; body?: unknown; ownLimit?: boolean; keepalive?: boolean } = {},
 ): Promise<Response | Refused> {
   let res: Response;
   try {
@@ -40,16 +42,16 @@ export async function callWarden(
     const token = await getToken();
     if (token === null) return { kind: "session-ended" };
     const authorization = { Authorization: `Bearer ${token}` };
-    res = await fetch(
-      path,
-      body === undefined
+    res = await fetch(path, {
+      ...(body === undefined
         ? { method, headers: authorization }
         : {
             method,
             headers: { ...authorization, "Content-Type": "application/json" },
             body: JSON.stringify(body),
-          },
-    );
+          }),
+      ...(keepalive ? { keepalive } : {}),
+    });
   } catch {
     return { kind: "not-answering" };
   }
@@ -99,10 +101,13 @@ export async function askAboutTeam<T extends { kind: string }>(
 
 /**
  * A 409 from any route: the person's Organization has no Team row, as it wasn't created on Warden (#859). Only
- * `POST /api/teams` creates a Team, so waiting changes nothing and the line never says to try again.
+ * `POST /api/teams` creates a Team, so waiting changes nothing and the line never says to try again. It gives the
+ * ways out instead: the person may already have another Team, or make one, or be invited to someone else's (#966).
  */
-export const TEAM_NOT_OPENED =
-  "This Team wasn't created on Warden. Create your own Team, or ask for an Invitation.";
+export const TEAM_NOT_OPENED_WAYS_OUT =
+  "Choose another Team in the Team switcher, or make one with New Team. To join someone else's Team, ask its Admin for an Invitation.";
+
+export const TEAM_NOT_OPENED = `This Team wasn't set up on Warden. ${TEAM_NOT_OPENED_WAYS_OUT}`;
 
 /** `/api/me`'s 409 `not_a_team_creator`: the person's Team has no Warden Team, and they may not create one (#723). */
 export const INVITE_ONLY = "Warden is invite-only. Ask your Admin for an invitation.";

@@ -180,7 +180,7 @@ type ChangeRefused = Exclude<
   { kind: "saved" | "invalid" | "not-found" | "maybe-saved" | "deleted" }
 >;
 
-export function ProductsPage({ getToken, me, onSessionEnded, refreshMe }: PageProps) {
+export function ProductsPage({ getToken, me, onSessionEnded, refreshMe, refreshStart }: PageProps) {
   // Both calls at once. A refusal of the list shows as soon as it comes. The list itself waits for the frameworks'
   // names, so a framework's id doesn't show for a moment before its name; without them in time, it shows the ids.
   const team = me.team;
@@ -425,6 +425,8 @@ export function ProductsPage({ getToken, me, onSessionEnded, refreshMe }: PagePr
       case "saved":
         list.setResult((old) => withSaved(old, result.product));
         list.refresh();
+        // A Product, and the Patch Scan its save ran, may add Products and Findings to the header (#945).
+        refreshStart?.();
         focusOn(`name:${result.product.id}`);
         setOpen(null);
         return;
@@ -485,6 +487,12 @@ export function ProductsPage({ getToken, me, onSessionEnded, refreshMe }: PagePr
       <h1 tabIndex={-1} data-focus="heading">
         Products
       </h1>
+      {/* For every Role and in every state, so a new person can tell what the form is for (#971). */}
+      <p className="muted">
+        A Product is software your Team ships, built from one or more Repos. Add its Repo URLs to
+        tie it to them, and the frameworks it uses with their versions: Warden checks those versions
+        against known vulnerabilities (CVEs) and opens Patch Findings on the Product.
+      </p>
       {gone && (
         <p className="notice" role="alert">
           {PRODUCT_GONE}

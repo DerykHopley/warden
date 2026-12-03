@@ -1644,7 +1644,7 @@ describe("the card's writes confirm the Finding's Team first (#603)", () => {
     [
       "409",
       () => json(409, { error: "Team not opened" }),
-      "This Team wasn't created on Warden. Create your own Team, or ask for an Invitation.",
+      "This Team wasn't set up on Warden. Choose another Team in the Team switcher, or make one with New Team. To join someone else's Team, ask its Admin for an Invitation.",
     ],
     [
       "429",

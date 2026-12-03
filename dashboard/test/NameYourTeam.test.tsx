@@ -1,5 +1,5 @@
 // The Name your Team page (spec #845, slice 3): Create sends the typed name to `POST /api/teams`, and on its 201
-// Clerk's own switch makes the new Team the active Organization and the page goes to Setup. Every other answer is
+// Clerk's own switch makes the new Team the active Organization and the page goes to Me (#945). Every other answer is
 // one line under the form, with the name kept. The page is rendered alone, with spy props; AppShell.test.tsx covers
 // where the shell shows it.
 import { cleanup, render, screen } from "@testing-library/react";
@@ -54,13 +54,13 @@ describe("NameYourTeamPage", () => {
     expect(createButton()).toHaveClass("primary");
   });
 
-  it("sends the typed name, switches the active Organization to the answered Team, and goes to Setup", async () => {
+  it("sends the typed name, switches the active Organization to the answered Team, and goes to Me (#945)", async () => {
     serve({ createTeam: () => json(201, { team: "org_new", name: "Night Owls" }) });
     const props = renderPage();
 
     await createTeamNamed("Night Owls");
 
-    await vi.waitFor(() => expect(location.pathname).toBe("/setup"));
+    await vi.waitFor(() => expect(location.pathname).toBe("/me"));
     const [[, init]] = callsTo("/api/teams") as [[unknown, RequestInit]];
     expect(init.method).toBe("POST");
     expect(JSON.parse(String(init.body))).toEqual({ name: "Night Owls" });
@@ -68,8 +68,8 @@ describe("NameYourTeamPage", () => {
     expect(props.onCreated).toHaveBeenCalledOnce();
   });
 
-  it("from a session waiting on Clerk's choose-organization task, loads Setup itself once the switch has finished, and stays busy until the page goes (#937)", async () => {
-    // Clerk's switch finishes the task and renders nothing new before the page goes, so the page loads Setup afresh
+  it("from a session waiting on Clerk's choose-organization task, loads Me itself once the switch has finished, and stays busy until the page goes (#937)", async () => {
+    // Clerk's switch finishes the task and renders nothing new before the page goes, so the page loads Me afresh
     // (as clerk-js's own load of its task address does), rather than render the stale session there.
     serve({ createTeam: () => json(201, { team: "org_new", name: "Night Owls" }) });
     clerk.sessionTask = "choose-organization";
@@ -82,7 +82,7 @@ describe("NameYourTeamPage", () => {
     expect(goTo).not.toHaveBeenCalled();
     switched.resolve();
 
-    await vi.waitFor(() => expect(goTo).toHaveBeenCalledWith("/setup"));
+    await vi.waitFor(() => expect(goTo).toHaveBeenCalledWith("/me"));
     expect(goTo).toHaveBeenCalledOnce();
     expect(location.pathname).toBe("/teams/new");
     expect(props.onCreated).not.toHaveBeenCalled();
@@ -121,7 +121,7 @@ describe("NameYourTeamPage", () => {
     });
   }
 
-  it("still goes to Setup when Clerk's switch unmounts the page before it settles, the address unchanged (#937)", async () => {
+  it("still goes to Me when Clerk's switch unmounts the page before it settles, the address unchanged (#937)", async () => {
     // The switch's new session puts the shell in the Team's view, which unmounts this page, before `setActive` settles.
     serve({ createTeam: () => json(201, { team: "org_new", name: "Night Owls" }) });
     const switched = deferred<void>();
@@ -133,7 +133,7 @@ describe("NameYourTeamPage", () => {
     cleanup();
     switched.resolve();
 
-    await vi.waitFor(() => expect(location.pathname).toBe("/setup"));
+    await vi.waitFor(() => expect(location.pathname).toBe("/me"));
     expect(props.onCreated).toHaveBeenCalledOnce();
   });
 
@@ -154,7 +154,7 @@ describe("NameYourTeamPage", () => {
     expect(callsTo("/api/teams")).toHaveLength(1);
 
     answer.resolve(json(201, { team: "org_new", name: "Night Owls" }));
-    await vi.waitFor(() => expect(location.pathname).toBe("/setup"));
+    await vi.waitFor(() => expect(location.pathname).toBe("/me"));
     expect(callsTo("/api/teams")).toHaveLength(1);
     expect(clerk.setActiveCalls).toHaveLength(1);
   });

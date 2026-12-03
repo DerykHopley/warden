@@ -33,6 +33,7 @@ const overview = (fields: Partial<OverviewBody> = {}): OverviewBody => ({
   level: "quick",
   audit: NO_CATALOGUE,
   last_scan_at: SCANNED,
+  last_scan_at_by_module: { guard: SCANNED, patch: null, vouch: null },
   has_findings: true,
   period_days: 30,
   agent_sessions: { hook_active: false, judged: 0, needs_human_review: 0 },
@@ -129,6 +130,34 @@ describe("the page", () => {
     );
     expect(within(audit).queryAllByRole("row")).toEqual([]);
     expect(within(audit).queryAllByRole("listitem")).toEqual([]);
+  });
+
+  describe("opened at #audit, the first day's Vouch step (#945)", () => {
+    // jsdom lays nothing out, so it has no scrollIntoView: each test gives Element one, and records what it was called on.
+    const scrolled = vi.fn<(this: Element, options?: ScrollIntoViewOptions) => void>();
+    beforeEach(() => {
+      scrolled.mockReset();
+      Element.prototype.scrollIntoView = scrolled;
+    });
+    afterEach(() => {
+      delete (Element.prototype as Partial<Element>).scrollIntoView;
+      window.history.replaceState(null, "", "/overview");
+    });
+
+    it("brings the audit heading into view once the Overview answers", async () => {
+      const read = deferred<Response>();
+      open({}, { overview: () => read.promise });
+      window.history.replaceState(null, "", "/overview#audit");
+
+      await vi.waitFor(() => expect(callsTo("/api/overview")).toHaveLength(1));
+      expect(scrolled).not.toHaveBeenCalled();
+      read.resolve(answer());
+
+      await vi.waitFor(() => expect(scrolled).toHaveBeenCalledTimes(1));
+      expect(scrolled.mock.contexts[0]).toBe(
+        screen.getByRole("heading", { level: 2, name: "Are we ready for the audit?" }),
+      );
+    });
   });
 });
 
@@ -886,7 +915,7 @@ describe("waiting and refusals", () => {
     open({}, { overview: () => json(409, { error: "Open it first" }) });
     expect(
       await screen.findByText(
-        "This Team wasn't created on Warden. Create your own Team, or ask for an Invitation.",
+        "This Team wasn't set up on Warden. Choose another Team in the Team switcher, or make one with New Team. To join someone else's Team, ask its Admin for an Invitation.",
       ),
     ).toBeInTheDocument();
     expect(screen.queryByRole("list", { name: "The journey" })).not.toBeInTheDocument();

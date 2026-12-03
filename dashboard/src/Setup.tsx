@@ -58,7 +58,13 @@ import {
   watchCatalogues,
   type CataloguesResult,
 } from "./vouch.ts";
-import { CallRefused, TeamRefused, useLastAnswer, useTeamRead } from "./warden-call.tsx";
+import {
+  CallRefused,
+  TeamRefused,
+  useLastAnswer,
+  useTeamRead,
+  type WardenCall,
+} from "./warden-call.tsx";
 
 /** How long after each answer the repo list is read again while a listed Scan is queued or running. */
 const READ_AGAIN_MS = 5_000;
@@ -111,7 +117,7 @@ type AppWords = {
   onlyAdmin: string;
   install: string;
   noInstallation: string;
-  /** The Connect page's line above "Sign in with GitHub". */
+  /** The Connect page's line above "Sign in with GitHub": the install is done, and this sign-in is the last step (#967). */
   through: (installationId: number, team: string) => string;
 };
 
@@ -124,7 +130,14 @@ const READ_WORDS: AppWords = {
   onlyAdmin: "Only an Admin links GitHub to the Team.",
   install: "Install the GitHub app",
   noInstallation: "GitHub didn't say which installation. Install the app again.",
-  through: (id, team) => `Link installation ${id} to ${team}`,
+  through: (id, team) =>
+    `GitHub installed the app. Last step: sign in with GitHub so Warden can check you manage installation ${id}, and link it to ${team}.`,
+};
+
+/** The read app's words while the Team has a linked installation (#969): the install link adds another account. */
+const READ_WORDS_LINKED: AppWords = {
+  ...READ_WORDS,
+  install: "Install the GitHub app on another account",
 };
 
 /** The write app (#224, story 5): the second GitHub app, which Fix PRs go through. */
@@ -137,7 +150,8 @@ const WRITE_WORDS: AppWords = {
   onlyAdmin: "Only an Admin grants write access to the Team.",
   install: "Install the write app",
   noInstallation: "GitHub didn't say which installation. Install the write app again.",
-  through: (id, team) => `Grant write access through installation ${id} to ${team}`,
+  through: (id, team) =>
+    `GitHub installed the write app. Last step: sign in with GitHub so Warden can check you manage installation ${id}, and grant ${team} write access through it.`,
 };
 
 /** `call`, run at most once however often it's called. */
@@ -174,13 +188,7 @@ export function SetupPage(props: PageProps) {
       <h1>Setup</h1>
       <section className="setup-section" aria-labelledby="setup-github">
         <h2 id="setup-github">GitHub</h2>
-        <AppSection
-          {...sectionProps}
-          refreshMe={roleChanged}
-          words={READ_WORDS}
-          HowTo={ReadAppHowTo}
-        />
-        <LinkedInstallationList {...sectionProps} />
+        <GitHubSection {...sectionProps} refreshMe={roleChanged} />
       </section>
       <section className="setup-section" aria-labelledby="setup-write">
         <h2 id="setup-write">Grant write access</h2>
@@ -468,21 +476,42 @@ function WriteAppHowTo({ notSetUp }: { notSetUp: boolean }) {
 }
 
 /**
- * The Team's linked read-only installations, shown to every Role as the write grants are (#413); none shows no line,
- * as the Repos section already says when no repos are linked.
+ * Setup's GitHub section. With a linked read-only installation it leads with it, for every Role as the write grants
+ * show (#413), then the next step, then the install link or who installs it (#969). With none, the install link comes
+ * first, and the installations' waiting line or refusal stays under it (and under an Admin's how-to); none linked shows
+ * no line, as the Repos section already says when no repos are linked. Each part keeps its place in the tree, so the
+ * install link and its how-to aren't asked again when the answer moves the linked lines above them.
  */
-function LinkedInstallationList(props: SectionProps) {
+function GitHubSection(props: SectionProps) {
+  const installations = useSectionRead(fetchInstallations, "installations", props);
+  const { result } = installations;
+  const linked =
+    result !== "loading" && result.kind === "installations" ? result.installations : [];
   return (
-    <InstallationLines
-      {...props}
-      read={fetchInstallations}
-      section="installations"
-      loading="Loading the Team's GitHub link…"
-      linesOf={(result) => (result.kind === "installations" ? result.installations : undefined)}
-      words={(installation) =>
-        `GitHub linked: installation ${installation.installation_id}, ${dayAndTimeWords(installation.linked_at)}`
-      }
-    />
+    <>
+      {linked.length > 0 && (
+        <>
+          {linked.map(({ installation_id, linked_at }) => (
+            <p key={installation_id}>
+              <strong>GitHub is linked</strong>: installation {installation_id}, since{" "}
+              {dayAndTimeWords(linked_at)}.
+            </p>
+          ))}
+          <p className="setup-line">
+            Warden scans the linked repos (see Repos below). What it finds shows on{" "}
+            <a href="/findings">Findings</a>.
+          </p>
+        </>
+      )}
+      <AppSection
+        {...props}
+        words={linked.length > 0 ? READ_WORDS_LINKED : READ_WORDS}
+        HowTo={ReadAppHowTo}
+      />
+      {linked.length === 0 && (
+        <ReadNotReady call={installations} loading="Loading the Team's GitHub link…" />
+      )}
+    </>
   );
 }
 
@@ -490,9 +519,7 @@ function LinkedInstallationList(props: SectionProps) {
 function WriteGrantList(props: SectionProps) {
   return (
     <InstallationLines
-      {...props}
-      read={fetchWriteGrants}
-      section="grants"
+      call={useSectionRead(fetchWriteGrants, "grants", props)}
       loading="Loading the Team's write access…"
       empty="No write access granted."
       linesOf={(result) => (result.kind === "grants" ? result.grants : undefined)}
@@ -504,42 +531,55 @@ function WriteGrantList(props: SectionProps) {
 }
 
 /**
- * One line per installation in a Team's read, in `words`, for every Role: `loading` until it answers, then the
- * refusals every call shows, or `empty` (when given, else nothing) for none. `read` is asked in the Team Setup was
- * opened in (`useTeamRead`); `linesOf` picks the installations out of an answer, or undefined for a refusal; `section` tells Setup it has
- * answered.
+ * `read`, asked in the Team Setup was opened in (`useTeamRead`); `section` tells Setup once it has answered.
+ */
+function useSectionRead<R extends { kind: string }>(
+  read: (getToken: GetToken) => Promise<R>,
+  section: AskingSection,
+  { getToken, me, onSessionEnded, onAnswered }: SectionProps,
+): WardenCall<R | Refused> {
+  const call = useTeamRead(read, { getToken, me, onSessionEnded });
+  useReportAnswered(call.result !== "loading", section, onAnswered);
+  return call;
+}
+
+/** A Team's read (`call`) before its lines: `loading` until it answers, then the refusals every call shows, else nothing. */
+function ReadNotReady({
+  call,
+  loading,
+}: {
+  call: Pick<WardenCall<{ kind: string }>, "result" | "retry">;
+  loading: string;
+}) {
+  if (call.result === "loading") return <p className="muted">{loading}</p>;
+  return (
+    <>
+      <CallRefused result={call.result} onRetry={call.retry} />
+      <TeamRefused result={call.result} />
+    </>
+  );
+}
+
+/**
+ * One line per installation in a Team's read (`call`), in `words`, for every Role: what `ReadNotReady` shows until
+ * it has lines, or `empty` (when given, else nothing) for none. `linesOf` picks the installations out of an answer, or
+ * undefined for a refusal.
  */
 function InstallationLines<R extends { kind: string }, Line extends { installation_id: number }>({
-  getToken,
-  me,
-  onSessionEnded,
-  onAnswered,
-  read,
-  section,
+  call,
   loading,
   empty,
   linesOf,
   words,
-}: SectionProps & {
-  read: (getToken: GetToken) => Promise<R>;
-  section: AskingSection;
+}: {
+  call: WardenCall<R | Refused>;
   loading: string;
   empty?: string;
   linesOf: (result: R | Refused) => Line[] | undefined;
   words: (line: Line) => string;
 }) {
-  const call = useTeamRead(read, { getToken, me, onSessionEnded });
-  useReportAnswered(call.result !== "loading", section, onAnswered);
-  if (call.result === "loading") return <p className="muted">{loading}</p>;
-  const lines = linesOf(call.result);
-  if (lines === undefined) {
-    return (
-      <>
-        <CallRefused result={call.result} onRetry={call.retry} />
-        <TeamRefused result={call.result} />
-      </>
-    );
-  }
+  const lines = call.result === "loading" ? undefined : linesOf(call.result);
+  if (lines === undefined) return <ReadNotReady call={call} loading={loading} />;
   if (lines.length === 0) return empty === undefined ? null : <p className="muted">{empty}</p>;
   return (
     <>
@@ -581,7 +621,14 @@ function withScan(list: ReposResult | "loading", scan: ScanBody): ReposResult | 
   };
 }
 
-function RepoList({ getToken, me, onSessionEnded, refreshMe, onAnswered }: SectionProps) {
+function RepoList({
+  getToken,
+  me,
+  onSessionEnded,
+  refreshMe,
+  refreshStart,
+  onAnswered,
+}: SectionProps) {
   const list = useTeamRead(fetchRepos, { getToken, me, onSessionEnded });
   const { refresh } = list;
   // The last list read. While a Scan in it is under way, a read that fails keeps it on screen and the reading goes on.
@@ -611,6 +658,13 @@ function RepoList({ getToken, me, onSessionEnded, refreshMe, onAnswered }: Secti
     const next = setTimeout(refresh, READ_AGAIN_MS);
     return () => clearTimeout(next);
   }, [underWay, list.result, refresh]);
+
+  // A Scan that ends may add Findings to an Admin's first-day header (#945), so the shell reads its start again.
+  const wasUnderWay = useRef(false);
+  useEffect(() => {
+    if (wasUnderWay.current && !underWay) refreshStart?.();
+    wasUnderWay.current = underWay;
+  }, [underWay, refreshStart]);
 
   useReportAnswered(list.result !== "loading", "repos", onAnswered);
 

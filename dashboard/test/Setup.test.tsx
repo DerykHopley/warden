@@ -69,6 +69,7 @@ function props(role: Role) {
     me: { userId: "user_1", team: "org_a", role, level: "quick" as const, firstVisit: false },
     onSessionEnded: vi.fn(),
     refreshMe: vi.fn(),
+    refreshStart: vi.fn(),
     panel: { setContext: vi.fn(), open: vi.fn(), uncover: vi.fn() },
   };
 }
@@ -278,7 +279,7 @@ describe("SetupPage", () => {
     expect(repos().getByText("Loading the Team's repos…")).toBeInTheDocument();
     expect(
       await repos().findByText(
-        "This Team wasn't created on Warden. Create your own Team, or ask for an Invitation.",
+        "This Team wasn't set up on Warden. Choose another Team in the Team switcher, or make one with New Team. To join someone else's Team, ask its Admin for an Invitation.",
       ),
     ).toBeInTheDocument();
   });
@@ -359,25 +360,92 @@ describe("SetupPage: the linked read-only installation (#413)", () => {
         installations: ids.map((id) => ({ installation_id: id, linked_at: LINKED_AT })),
       });
 
-  it.each<Role>(["admin", "lead", "member"])(
-    "shows the %s which installation is linked, and when, as the write grant's line does",
-    async (role) => {
+  /** Each "GitHub is linked" line in the GitHub section: its words run across the bold part, so it's found as a whole. */
+  const linkedLines = () =>
+    github().queryAllByText(
+      (_, element) =>
+        element?.tagName === "P" && /^GitHub is linked: /.test(element.textContent ?? ""),
+    );
+  const NEXT_STEP =
+    "Warden scans the linked repos (see Repos below). What it finds shows on Findings.";
+  /** The GitHub section's lines, in order, once nothing in it is still waiting. */
+  const sectionLines = () =>
+    [...screen.getByRole("region", { name: "GitHub" }).querySelectorAll(":scope > p")].map(
+      (line) => line.textContent,
+    );
+
+  it.each<[Role, string]>([
+    ["admin", "Install the GitHub app on another account"],
+    ["lead", "An Admin connects GitHub."],
+    ["member", "An Admin connects GitHub."],
+  ])(
+    "leads the %s's GitHub section with which installation is linked, and since when, then its next step, then %j (#969)",
+    async (role, then) => {
       renderSetup(role, { installations: linkedOf(42) });
 
-      expect(
-        await github().findByText(`GitHub linked: installation 42, ${dayAndTimeWords(LINKED_AT)}`),
-      ).toBeInTheDocument();
+      await vi.waitFor(() => expect(linkedLines()).toHaveLength(1));
+      if (role === "admin") {
+        await github().findByRole("link", { name: then });
+        // The linked lines moving above it don't make the install link ask for the App again.
+        expect(callsTo("/api/github/app")).toHaveLength(1);
+      }
+      expect(sectionLines()).toEqual([
+        `GitHub is linked: installation 42, since ${dayAndTimeWords(LINKED_AT)}.`,
+        NEXT_STEP,
+        then,
+      ]);
+      expect(within(linkedLines()[0]!).getByText("GitHub is linked").tagName).toBe("STRONG");
     },
   );
 
-  it("shows one line per linked installation", async () => {
+  it("shows one line per linked installation, both above the next step", async () => {
     renderSetup("member", { installations: linkedOf(42, 77) });
 
-    expect(await github().findAllByText(/^GitHub linked: installation /)).toHaveLength(2);
+    await vi.waitFor(() => expect(linkedLines()).toHaveLength(2));
+    expect(sectionLines().slice(0, 3)).toEqual([
+      `GitHub is linked: installation 42, since ${dayAndTimeWords(LINKED_AT)}.`,
+      `GitHub is linked: installation 77, since ${dayAndTimeWords(LINKED_AT)}.`,
+      NEXT_STEP,
+    ]);
   });
 
   it.each<Role>(["admin", "member"])(
-    "shows the %s no GitHub linked line for a Team with no installation",
+    "shows the %s the next step once under the linked installation, its Findings a link to /findings (#969)",
+    async (role) => {
+      renderSetup(role, { installations: linkedOf(42) });
+
+      const findings = await github().findByRole("link", { name: "Findings" });
+      expect(findings).toHaveAttribute("href", "/findings");
+      expect(findings.closest("p")).toHaveTextContent(NEXT_STEP);
+      expect(github().getAllByRole("link", { name: "Findings" })).toHaveLength(1);
+    },
+  );
+
+  it.each<[string, string, Routes, string]>([
+    [
+      "a linked installation",
+      "Install the GitHub app on another account",
+      { installations: linkedOf(42) },
+      "Install the GitHub app",
+    ],
+    [
+      "no linked installation",
+      "Install the GitHub app",
+      {},
+      "Install the GitHub app on another account",
+    ],
+  ])("with %s, names an Admin's install link %j (#969)", async (_, name, routes, notName) => {
+    renderSetup("admin", routes);
+    await vi.waitFor(() =>
+      expect(github().queryByText("Loading the Team's GitHub link…")).toBeNull(),
+    );
+
+    expect(await github().findByRole("link", { name })).toHaveAttribute("href", INSTALL_URL);
+    expect(github().queryByRole("link", { name: notName })).toBeNull();
+  });
+
+  it.each<Role>(["admin", "member"])(
+    "shows the %s no GitHub is linked line and no next step for a Team with no installation",
     async (role) => {
       renderSetup(role);
       expect(github().getByText("Loading the Team's GitHub link…")).toBeInTheDocument();
@@ -385,9 +453,22 @@ describe("SetupPage: the linked read-only installation (#413)", () => {
       await vi.waitFor(() =>
         expect(github().queryByText("Loading the Team's GitHub link…")).toBeNull(),
       );
-      expect(screen.queryByText(/GitHub linked/)).toBeNull();
+      expect(screen.queryByText(/GitHub is linked/)).toBeNull();
+      expect(github().queryByText(/What it finds shows on/)).toBeNull();
+      expect(github().queryByRole("link", { name: "Findings" })).toBeNull();
     },
   );
+
+  it("shows the installations' waiting line under an Admin's install link and how-to, where it showed before (#969)", async () => {
+    const installations = deferred<Response>();
+    renderSetup("admin", { installations: () => installations.promise });
+
+    const link = await github().findByRole("link", { name: "Install the GitHub app" });
+    const waiting = github().getByText("Loading the Team's GitHub link…");
+    const howTo = github().getByText("How to set up the read-only app").closest("details")!;
+    expect(link.compareDocumentPosition(waiting)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(howTo.compareDocumentPosition(waiting)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
 
   it("shows the not-answering line with Retry when the installations can't be read, and the line after Retry", async () => {
     let answer = (): Response => {
@@ -399,7 +480,8 @@ describe("SetupPage: the linked read-only installation (#413)", () => {
     answer = linkedOf(42);
     await userEvent.click(github().getByRole("button", { name: "Retry" }));
 
-    expect(await github().findByText(/^GitHub linked: installation 42, /)).toBeInTheDocument();
+    await vi.waitFor(() => expect(linkedLines()).toHaveLength(1));
+    expect(linkedLines()[0]).toHaveTextContent(/^GitHub is linked: installation 42, since /);
   });
 });
 
@@ -1149,6 +1231,22 @@ describe("SetupPage: Scan now (story 2)", () => {
       );
       await act(() => vi.advanceTimersByTimeAsync(20_000));
       expect(callsTo("/api/repos")).toHaveLength(3);
+    });
+
+    it("asks the header's first-day start again once, when the Scan under way ends (#945)", async () => {
+      const states: ScanState[] = ["running", "failed"];
+      let reads = 0;
+      const given = renderSetup("admin", {
+        repos: () => reposOf(repo("web", states[Math.min(reads++, states.length - 1)]!))(),
+      });
+      await vi.waitFor(() => expect(repos().getByText("Running")).toBeInTheDocument());
+      expect(given.refreshStart).not.toHaveBeenCalled();
+
+      await act(() => vi.advanceTimersByTimeAsync(5_100));
+      await vi.waitFor(() =>
+        expect(repos().getByText(`Failed, ${dayAndTimeWords(ENDED)}`)).toBeInTheDocument(),
+      );
+      expect(given.refreshStart).toHaveBeenCalledTimes(1);
     });
 
     it("keeps the last list on screen, and reading every 5 s, when one read while a Scan is under way fails", async () => {
@@ -2148,10 +2246,15 @@ function renderGitHubSetup(search: string, role: Role = "admin", routes: Routes 
 
 describe("GitHubSetupPage", () => {
   // What GitHub's sign-in URL holds is `signInUrl`'s, tested in github-setup.test.ts.
-  it("asks an Admin to link GitHub's installation to the Team, and leaves for GitHub's sign-in with an attempt for it", async () => {
+  it("tells an Admin the install is done and signing in is the last step to link it to the Team, and leaves for GitHub's sign-in with an attempt for it (#967)", async () => {
     renderGitHubSetup("?installation_id=42&setup_action=install");
 
-    expect(screen.getByText("Link installation 42 to Acme")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "GitHub installed the app. Last step: sign in with GitHub so Warden can check you manage installation 42, and link it to Acme.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Link installation 42 to Acme")).toBeNull();
     await userEvent.click(await screen.findByRole("button", { name: "Sign in with GitHub" }));
 
     await vi.waitFor(() => expect(goTo).toHaveBeenCalledOnce());
@@ -2274,15 +2377,18 @@ function renderWriteSetup(search: string, role: Role = "admin", routes: Routes =
 }
 
 describe("WriteAppSetupPage (#224, story 5)", () => {
-  it("asks an Admin to grant write access through GitHub's installation, and leaves for the write app's sign-in", async () => {
+  it("tells an Admin the write app is installed and signing in is the last step to grant write access, and leaves for the write app's sign-in (#967)", async () => {
     renderWriteSetup("?installation_id=42&setup_action=install");
 
     expect(
       screen.getByRole("heading", { level: 1, name: "Grant write access" }),
     ).toBeInTheDocument();
     expect(
-      screen.getByText("Grant write access through installation 42 to Acme"),
+      screen.getByText(
+        "GitHub installed the write app. Last step: sign in with GitHub so Warden can check you manage installation 42, and grant Acme write access through it.",
+      ),
     ).toBeInTheDocument();
+    expect(screen.queryByText("Grant write access through installation 42 to Acme")).toBeNull();
     await userEvent.click(await screen.findByRole("button", { name: "Sign in with GitHub" }));
 
     await vi.waitFor(() => expect(goTo).toHaveBeenCalledOnce());
