@@ -972,8 +972,10 @@ Guard Local, the service that runs on a laptop, is the Rust crate in `guard-loca
   `guard-local/scripts/cargo.Containerfile` on first use; the musl target's TLS library needs its C compiler), with
   the crate mounted and the cargo cache in named podman volumes: `cargo.sh test`, `cargo.sh clippy --all-targets -- -D warnings`, `cargo.sh fmt`,
   `cargo.sh run -- --version`. Cargo's build output goes to one podman volume, `guard-local-cargo-target`, shared by
-  every checkout, so a worktree keeps no `guard-local/target` of its own: two builds at once wait on cargo's lock, and
-  a build from another branch rebuilds what changed. `cargo.sh clean` empties that volume, and
+  every checkout, so a worktree keeps no `guard-local/target` of its own. Inside it, each checkout builds in a folder
+  of its own, so a checkout never runs another checkout's build (cargo judges the crate fresh by file times alone);
+  two builds in one checkout wait on cargo's lock. Each checkout's folder holds a full build (a few G), so run
+  `cargo.sh clean` when the volume grows: it empties every checkout's folder, and
   `cargo.sh copy-out <dir> <file>...` copies a built file out of it (as cargo names it, under `/cargo-target/target/`).
   With under 20G free on the filesystem holding podman's storage, `cargo.sh` refuses with exit 2 before it builds,
   and names the commands that free space (`cargo.sh clean`, `podman image prune`).
