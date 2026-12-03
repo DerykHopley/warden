@@ -2463,3 +2463,77 @@ describe("LinkInstallation: Last step shows only with Sign in (#986)", () => {
     },
   );
 });
+
+describe("AppNotReady: Retry keeps focus (#1029)", () => {
+  type Answer = Response | Promise<Response>;
+  /** The app call's answers in turn: a 500 first, then each `next` a test sets before pressing Retry. */
+  function appAnswers() {
+    let next: () => Answer = () => json(500, { error: "Refused" });
+    return {
+      route: () => next(),
+      then: (answer: () => Answer) => {
+        next = answer;
+      },
+    };
+  }
+
+  it.each<[ConnectApp, () => Response]>([
+    ["read", app],
+    ["write", writeApp],
+  ])(
+    "on the %s app's Connect page, a Retry answered 200 moves focus to Sign in with GitHub",
+    async (which, answered) => {
+      const answers = appAnswers();
+      renderConnect(which, answers.route);
+      const retry = await screen.findByRole("button", { name: "Retry" });
+
+      answers.then(answered);
+      await userEvent.click(retry);
+
+      expect(await screen.findByRole("button", { name: "Sign in with GitHub" })).toHaveFocus();
+    },
+  );
+
+  it.each<
+    [string, "githubApp" | "writeApp", () => ReturnType<typeof within>, string, () => Response]
+  >([
+    ["GitHub", "githubApp", github, "Install the GitHub app", app],
+    ["Grant write access", "writeApp", grantWrite, "Install the write app", writeApp],
+  ])(
+    "in Setup's %s section, a Retry answered 200 moves focus to the install link",
+    async (_section, route, region, install, answered) => {
+      const answers = appAnswers();
+      renderSetup("admin", { [route]: answers.route });
+      const retry = await region().findByRole("button", { name: "Retry" });
+
+      answers.then(answered);
+      await userEvent.click(retry);
+
+      expect(await region().findByRole("link", { name: install })).toHaveFocus();
+    },
+  );
+
+  it.each<[string, (route: () => Answer) => void, () => ReturnType<typeof within>]>([
+    ["the Connect page", (route) => renderConnect("read", route), () => within(document.body)],
+    ["Setup's GitHub section", (route) => renderSetup("admin", { githubApp: route }), github],
+  ])(
+    "on %s, Retry is busy while it asks, and a Retry answered 500 again keeps focus on Retry",
+    async (_page, renderWith, region) => {
+      const answers = appAnswers();
+      renderWith(answers.route);
+      const retry = await region().findByRole("button", { name: "Retry" });
+      const again = deferred<Response>();
+
+      answers.then(() => again.promise);
+      await userEvent.click(retry);
+      expect(retry).toHaveAttribute("aria-busy", "true");
+      expect(retry).toHaveFocus();
+      await act(async () => again.resolve(json(500, { error: "Refused" })));
+
+      await vi.waitFor(() => expect(retry).not.toHaveAttribute("aria-busy"));
+      expect(region().getByRole("button", { name: "Retry" })).toBe(retry);
+      expect(retry).toHaveFocus();
+      expect(screen.queryByRole("button", { name: "Sign in with GitHub" })).toBeNull();
+    },
+  );
+});
