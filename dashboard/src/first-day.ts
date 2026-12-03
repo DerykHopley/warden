@@ -25,8 +25,11 @@ export type TeamStart = {
   invited: boolean;
 };
 
-/** What the header needs while an Admin's first day shows: whether a Product exists, and any module's Scan ran. */
-export type HeaderStart = { productAdded: boolean; scanRun: boolean };
+/**
+ * What the header needs while an Admin's first day shows: whether a Product exists, any module's Scan ran, and the Team
+ * has any Finding (a Spot run's too, with no Scan behind it, #951).
+ */
+export type HeaderStart = { productAdded: boolean; scanRun: boolean; hasFinding: boolean };
 
 /** A read that answered the session ended, so the shell signs the person out. */
 type SessionEnded = { kind: "session-ended" };
@@ -174,16 +177,19 @@ export async function readTeamStart(getToken: GetToken): Promise<TeamStart | Ses
 export async function readHeaderStart(getToken: GetToken): Promise<HeaderStart | SessionEnded> {
   const start = await fetchFirstDayStart(getToken);
   if (sessionEnded(start)) return SESSION_ENDED;
-  if (start.kind !== "first-day-start") return { productAdded: false, scanRun: false };
-  return { productAdded: start.productAdded, scanRun: start.scanRun };
+  if (start.kind !== "first-day-start") {
+    return { productAdded: false, scanRun: false, hasFinding: false };
+  }
+  return { productAdded: start.productAdded, scanRun: start.scanRun, hasFinding: start.hasFinding };
 }
 
 /**
  * Whether the header shows the page at `path` while an Admin's first day shows: Products once a Product exists,
- * Findings once a Scan has run, every other page always. Before the Team's start is read (`null`), neither.
+ * Findings once a Scan has run or the Team has a Finding, every other page always. Before the Team's start is read
+ * (`null`), neither.
  */
 export function shownOnFirstDay(path: string, start: HeaderStart | null): boolean {
   if (path === "/products") return start?.productAdded === true;
-  if (path === "/findings") return start?.scanRun === true;
+  if (path === "/findings") return start?.scanRun === true || start?.hasFinding === true;
   return true;
 }

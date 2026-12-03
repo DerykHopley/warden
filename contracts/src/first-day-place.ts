@@ -72,10 +72,12 @@ export type FirstDayPlaceChangeBody = z.infer<typeof FirstDayPlaceChangeBody>;
 
 /**
  * `GET /api/me/first-day/start`'s answer: what the header needs while an Admin's first day shows, and no more. Whether
- * the Team has a Product, and whether any module's Scan has run.
+ * the Team has a Product, whether any module's Scan has run, and whether the Team has any Finding, whatever run brought
+ * it (a Spot run's too, #951).
  */
 export const FirstDayStartBody = z.strictObject({
   productAdded: z.boolean(),
   scanRun: z.boolean(),
+  hasFinding: z.boolean(),
 });
 export type FirstDayStartBody = z.infer<typeof FirstDayStartBody>;

@@ -74,8 +74,8 @@ describe("FirstDayBody", () => {
 });
 
 describe("FirstDayStartBody", () => {
-  it("answers only whether a Product exists and a Scan ran", () => {
-    const body = { productAdded: true, scanRun: false };
+  it("answers only whether a Product exists, a Scan ran and the Team has a Finding", () => {
+    const body = { productAdded: true, scanRun: false, hasFinding: true };
 
     expect(FirstDayStartBody.parse(body)).toEqual(body);
     expect(FirstDayStartBody.safeParse({ ...body, reposChosen: true }).success).toBe(false);

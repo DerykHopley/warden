@@ -436,15 +436,15 @@ describe("the header while an Admin's first day shows (#945)", () => {
         { userId: "user_2", role: "member", joinedAt: "2026-11-20T09:00:00.000Z" },
       ],
     });
-  /** `GET /api/me/first-day/start`'s answer: the header's two facts. */
+  /** `GET /api/me/first-day/start`'s answer: the header's three facts. */
   const started =
-    (start: { productAdded?: boolean; scanRun?: boolean } = {}) =>
+    (start: { productAdded?: boolean; scanRun?: boolean; hasFinding?: boolean } = {}) =>
     () =>
-      json(200, { productAdded: false, scanRun: false, ...start });
+      json(200, { productAdded: false, scanRun: false, hasFinding: false, ...start });
 
   it.each([
     ["an Admin who hid it", "admin", false, {}, EVERY],
-    ["an Admin whose Team started nothing", "admin", true, {}, ALWAYS],
+    ["an Admin whose Team has no Product, no Scan and no Finding", "admin", true, {}, ALWAYS],
     [
       "an Admin whose Team added a Product",
       "admin",
@@ -457,6 +457,13 @@ describe("the header while an Admin's first day shows (#945)", () => {
       "admin",
       true,
       { firstDayStart: started({ scanRun: true }) },
+      ["Findings", "Overview", "People", "Setup", "Me"],
+    ],
+    [
+      "an Admin whose Team's only Finding came from a Spot run (#951)",
+      "admin",
+      true,
+      { firstDayStart: started({ hasFinding: true }) },
       ["Findings", "Overview", "People", "Setup", "Me"],
     ],
     ["a Lead whose first day shows", "lead", true, {}, EVERY],
