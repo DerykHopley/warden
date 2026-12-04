@@ -477,10 +477,11 @@ fn trace_reason(
     if device.shell_telemetry.is_none() {
         return Some(TraceReason::NoShellCheck);
     }
-    if device.kind == DeviceKind::Personal {
-        return Some(TraceReason::Personal);
-    }
+    // The service's wiring already says Personal: Warden gives a Personal device no target. The kind in `device.json`
+    // is the one login saw and is never updated, so only `status`, which can't see the wiring, reads a kind, and it
+    // puts Warden's there when Warden answered (`traces_line`).
     match wiring {
+        None if device.kind == DeviceKind::Personal => Some(TraceReason::Personal),
         None => Some(TraceReason::ServiceUnknown),
         Some(wiring) if !wiring.target => Some(TraceReason::NoTarget),
         Some(wiring) if !wiring.relay_bound => Some(TraceReason::NoRelay),
@@ -1779,28 +1780,37 @@ mod tests {
     #[test]
     fn a_personal_device_a_shell_with_telemetry_or_no_shell_check_keeps_the_trace_variables_out() {
         let names = vec!["OTEL_EXPORTER_OTLP_HEADERS".to_owned()];
-        // (what device.json says) → why they're out
-        type Row = (&'static str, fn(&mut LinkedDevice), TraceReason);
+        // A Personal device's profile has `langfuse: null`, a definite no: its round holds no target, whatever
+        // `device.json` says of its kind.
+        let personal = Wiring {
+            target: false,
+            relay_bound: true,
+        };
+        // (what device.json says, the service's wiring) → why they're out
+        type Row = (&'static str, fn(&mut LinkedDevice), Wiring, TraceReason);
         let rows: [Row; 3] = [
             (
                 "a Personal device",
                 |device| device.kind = crate::device_api::DeviceKind::Personal,
-                TraceReason::Personal,
+                personal,
+                TraceReason::NoTarget,
             ),
             (
                 "a name login kept from its shell",
                 |device| {
                     device.shell_telemetry = Some(vec!["OTEL_EXPORTER_OTLP_HEADERS".to_owned()])
                 },
+                WIRED,
                 TraceReason::InShell(Vec::new()),
             ),
             (
                 "a device.json from before login checked the shell",
                 |device| device.shell_telemetry = None,
+                WIRED,
                 TraceReason::NoShellCheck,
             ),
         ];
-        for (case, change, why) in rows {
+        for (case, change, wiring, why) in rows {
             let why = match why {
                 TraceReason::InShell(_) => TraceReason::InShell(names.clone()),
                 why => why,
@@ -1809,7 +1819,7 @@ mod tests {
             let laptop = laptop(true, None, Some("{}"));
             laptop.device(change);
 
-            let applied = apply_wired(&laptop.paths, &Health::Running, WIRED);
+            let applied = apply_wired(&laptop.paths, &Health::Running, wiring);
 
             assert_eq!(applied.change, Change::Added, "{case}");
             assert_eq!(applied.traces, Change::None, "{case}");
@@ -1824,7 +1834,7 @@ mod tests {
             let text = serde_json::json!({"env": env_with_traces(serde_json::json!({"ANTHROPIC_BASE_URL": OURS}))});
             std::fs::write(laptop.paths.claude_settings(), text.to_string()).unwrap();
 
-            let applied = apply_wired(&laptop.paths, &Health::Running, WIRED);
+            let applied = apply_wired(&laptop.paths, &Health::Running, wiring);
 
             assert_eq!(applied.traces, Change::Removed, "{case}");
             assert_eq!(applied.not_sent, Some(why), "{case}");
@@ -1834,6 +1844,30 @@ mod tests {
                 "{case}"
             );
         }
+    }
+
+    #[test]
+    fn a_device_an_admin_switched_to_company_after_a_personal_login_gets_the_trace_variables() {
+        // `device.json` keeps the kind login saw, never updated; Warden's Langfuse target says what it is now.
+        let laptop = laptop(true, None, Some("{}"));
+        laptop.device(|device| device.kind = crate::device_api::DeviceKind::Personal);
+
+        let applied = apply_wired(&laptop.paths, &Health::Running, WIRED);
+
+        assert_eq!(applied.traces, Change::Added, "{applied:?}");
+        assert_eq!(applied.not_sent, None);
+        assert_eq!(
+            laptop.settings_json(),
+            serde_json::json!({"env": env_with_traces(serde_json::json!({"ANTHROPIC_BASE_URL": OURS}))})
+        );
+        assert_eq!(
+            traces_line(
+                &laptop.paths,
+                true,
+                Some(crate::device_api::DeviceKind::Company)
+            ),
+            traces_sent()
+        );
     }
 
     #[test]

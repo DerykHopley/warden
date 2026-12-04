@@ -2692,9 +2692,14 @@ mod tests {
 
         let out = uninstall_out(&sandbox, &manager);
 
+        // Beside telemetry of the developer's own, the two switches it needs on stay.
         assert_eq!(
             settings_of(&sandbox),
-            serde_json::json!({ "model": "opus", "env": { "OTEL_LOG_USER_PROMPTS": "0" } })
+            serde_json::json!({ "model": "opus", "env": {
+                "OTEL_LOG_USER_PROMPTS": "0",
+                "CLAUDE_CODE_ENABLE_TELEMETRY": "1",
+                "CLAUDE_CODE_ENHANCED_TELEMETRY_BETA": "1",
+            } })
         );
         let file = sandbox.paths.claude_settings().display().to_string();
         assert!(
