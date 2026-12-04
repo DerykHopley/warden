@@ -48,7 +48,8 @@ pub struct Built {
     pub notes: Vec<String>,
 }
 
-/// The report, or `Err` with a sentence when the running binary can't be hashed: then no report goes this round.
+/// The report, or `Err` with a sentence when the running binary can't be hashed, or `device.json` can't be read so
+/// which Claude Code settings folder login routed isn't known: then no report goes this round.
 pub fn build_report(inputs: &Inputs) -> Result<Built, String> {
     let mut notes = Vec::new();
     let sha256 = sha256_file(inputs.binary).map_err(|error| {
@@ -67,7 +68,9 @@ pub fn build_report(inputs: &Inputs) -> Result<Built, String> {
             .map_err(|error| format!("this binary's version isn't one Warden reads: {error}"))?,
     };
     let mut agents = Vec::new();
-    let folder = routed_claude_folder(inputs.paths);
+    // Which settings folder login routed is unknown: the default's org could be another login's, so none goes.
+    let folder = routed_claude_folder(inputs.paths)
+        .map_err(|why| format!("no report goes this round: {why}"))?;
     if claude_code_installed(&folder) {
         let org = login_org(&folder, inputs.org_var.as_ref(), &mut notes);
         let listed = match (inputs.kind, &org) {
@@ -517,5 +520,22 @@ mod tests {
         })
         .unwrap_err();
         assert!(error.contains("couldn't hash this binary"), "{error}");
+    }
+
+    #[test]
+    fn a_device_json_it_cannot_read_builds_no_report_rather_than_the_default_folders_org() {
+        // #930 review: the default folder may be another login's, signed in to another org.
+        let laptop = Laptop::signed_in_to(ORG_B);
+        std::fs::create_dir_all(laptop.paths.state_dir()).unwrap();
+        std::fs::write(laptop.paths.device_file(), "not json").unwrap();
+        let error = build_report(&Inputs {
+            paths: &laptop.paths,
+            org_var: None,
+            binary: &laptop.binary(),
+            kind: Kind::Company,
+        })
+        .unwrap_err();
+        assert!(error.contains("no report goes this round"), "{error}");
+        assert!(error.contains("device.json"), "{error}");
     }
 }

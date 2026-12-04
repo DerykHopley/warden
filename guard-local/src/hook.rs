@@ -45,6 +45,8 @@ pub struct Setup {
     pub tokens: Arc<dyn TokenStore + Send + Sync>,
     /// `CLAUDE_CODE_ORGANIZATION_UUID` as Claude Code passed it to the hook.
     pub org_var: Option<OsString>,
+    /// `CLAUDE_CONFIG_DIR` as Claude Code passed it to the hook: the settings folder of the Claude Code that ran it.
+    pub config_dir: Option<OsString>,
     /// The wall clock, as time since the Unix epoch: the allowed orgs' file is judged fresh by it across runs.
     pub now: Duration,
 }
@@ -135,6 +137,22 @@ fn send_event(setup: &Setup, mut stdin: Box<dyn Read + Send>) -> Option<String> 
         Err(why) => return Some(why),
     };
     let folder = device.claude_folder(&setup.paths);
+    // A hook left in a folder login no longer routes would gate that folder's events on the routed folder's org,
+    // which may be another org's: only the routed folder's Claude Code sends (#930 review).
+    let running = setup.paths.claude_folder(
+        setup
+            .config_dir
+            .as_deref()
+            .filter(|dir| !dir.is_empty())
+            .map(Path::new),
+    );
+    if running.settings() != folder.settings() {
+        return Some(format!(
+            "this Claude Code's settings folder ({}) isn't the one Guard Local routes ({})",
+            running.dir().display(),
+            folder.dir().display()
+        ));
+    }
     let link = Link {
         warden_url: warden.as_str().to_owned(),
         device_id: device.device_id,
@@ -377,6 +395,8 @@ mod tests {
         api: Arc<dyn DeviceApi + Send + Sync>,
         tokens: Arc<dyn TokenStore + Send + Sync>,
         org_var: Option<&'a str>,
+        /// The `CLAUDE_CONFIG_DIR` of the Claude Code running the hook; unset (the default folder) when `None`.
+        config_dir: Option<std::path::PathBuf>,
         now: u64,
         event: Vec<u8>,
         /// Read in place of `event` when set.
@@ -392,6 +412,7 @@ mod tests {
                 api: Arc::new(DeviceClient::new()),
                 tokens: keyring_for(warden),
                 org_var: None,
+                config_dir: None,
                 now: T0,
                 event: EVENT.to_vec(),
                 stdin: None,
@@ -414,6 +435,7 @@ mod tests {
                     api: self.api,
                     tokens: self.tokens,
                     org_var: self.org_var.map(OsString::from),
+                    config_dir: self.config_dir.map(OsString::from),
                     now: Duration::from_secs(self.now),
                 },
                 stdin,
@@ -487,8 +509,63 @@ mod tests {
         )
         .unwrap();
 
-        let stderr = Hook::new(&laptop, &stub.url).run();
+        let mut hook = Hook::new(&laptop, &stub.url);
+        hook.config_dir = Some(work);
+        let stderr = hook.run();
 
+        assert_eq!(lines(&stub), [PROFILE, EVENTS], "{stderr}");
+    }
+
+    #[test]
+    fn a_hook_run_from_a_folder_login_does_not_route_sends_nothing() {
+        // #930 review: a hook left in another folder would gate that folder's events on the routed folder's org.
+        // (the routed folder under the laptop's temp dir, or the default; the folder the hook ran from, or the default)
+        let cases: [(Option<&str>, Option<&str>); 3] = [
+            (Some(".claude-work"), None),
+            (None, Some(".claude-personal")),
+            (Some(".claude-work"), Some(".claude-personal")),
+        ];
+        for (routed, running) in cases {
+            let stub = Stub::start(vec![profile_allowing_a(), accepted()]);
+            // Both folders signed in to an allowed org, so only the folder stops the event.
+            let laptop = laptop(&stub.url, DeviceKind::Company, Some(ORG_A));
+            for dir in [routed, running].into_iter().flatten() {
+                let dir = laptop.dir.path().join(dir);
+                std::fs::create_dir_all(&dir).unwrap();
+                std::fs::write(
+                    dir.join(".claude.json"),
+                    format!(r#"{{"oauthAccount":{{"organizationUuid":"{ORG_A}"}}}}"#),
+                )
+                .unwrap();
+            }
+            if let Some(routed) = routed {
+                laptop.route(&laptop.dir.path().join(routed));
+            }
+            let mut hook = Hook::new(&laptop, &stub.url);
+            hook.config_dir = running.map(|dir| laptop.dir.path().join(dir));
+
+            let stderr = hook.run();
+
+            assert!(
+                stub.asked().is_empty(),
+                "{routed:?} {running:?}: {:?}",
+                lines(&stub)
+            );
+            assert!(
+                stderr.contains("isn't the one Guard Local routes")
+                    && stderr.ends_with(", so the event wasn't sent\n"),
+                "{routed:?} {running:?}: {stderr}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_hook_run_with_an_empty_claude_config_dir_counts_as_the_default_folder() {
+        let stub = Stub::start(vec![profile_allowing_a(), accepted()]);
+        let laptop = laptop(&stub.url, DeviceKind::Company, Some(ORG_A));
+        let mut hook = Hook::new(&laptop, &stub.url);
+        hook.config_dir = Some(std::path::PathBuf::new());
+        let stderr = hook.run();
         assert_eq!(lines(&stub), [PROFILE, EVENTS], "{stderr}");
     }
 

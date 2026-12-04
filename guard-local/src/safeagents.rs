@@ -283,18 +283,16 @@ fn make_dir(layout: &Layout) -> io::Result<()> {
 /// SafeAgents isn't running yet. Logs only a change, or a value it couldn't take out; a value of anyone else's stays.
 pub fn take_ours_out_at_start(paths: &Paths) {
     let applied = model_path::apply(paths, &Health::Starting);
-    let file = applied.file;
+    let file = model_path::shown_file(applied.file.as_deref());
     match applied.change {
         model_path::Change::Removed => eprintln!(
-            "guard-local: Claude Code's model calls: took Guard Local's ANTHROPIC_BASE_URL out of {}, left by an earlier run",
-            file.display()
+            "guard-local: Claude Code's model calls: took Guard Local's ANTHROPIC_BASE_URL out of {file}, left by an earlier run"
         ),
         model_path::Change::NotRemoved(why) => eprintln!(
             "guard-local: Claude Code's model calls: couldn't take Guard Local's ANTHROPIC_BASE_URL out: {why}"
         ),
         model_path::Change::Busy => eprintln!(
-            "guard-local: Claude Code's model calls: left {} as it is for now: {}",
-            file.display(),
+            "guard-local: Claude Code's model calls: left {file} as it is for now: {}",
             crate::lock::RUNNING
         ),
         model_path::Change::None | model_path::Change::Added => {}

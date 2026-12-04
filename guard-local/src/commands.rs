@@ -235,14 +235,19 @@ pub fn uninstall(
         Err(LockError::AnotherRun) => return Err(Failure::new(LockError::AnotherRun.to_string())),
         Err(LockError::Failed(_)) => None,
     };
-    // The settings folder login routed, read from device.json before the state folder (and device.json) goes.
+    // The settings folder login routed, read from device.json before the state folder (and device.json) goes. One it
+    // can't read leaves every settings file alone, rather than maybe the wrong one, and says where to look.
     let folder = routed_claude_folder(paths);
+    let in_folder = |change: fn(&ClaudeFolder) -> Result<bool, String>| match &folder {
+        Ok(folder) => change(folder),
+        Err(_) => Ok(false),
+    };
     // First, so an uninstall that fails further on still takes it out: with the service gone, a hook left behind
     // would send events on a token the laptop no longer keeps. It may also outlast the rest (a login after an
     // uninstall, or Guard Local's folders removed by hand).
-    let hook_removed = claude_settings::remove(&folder);
+    let hook_removed = in_folder(claude_settings::remove);
     // With the hook, so it goes even when the uninstall fails further on; and again once the service has stopped.
-    let base_url_removed = claude_settings::remove_base_url(&folder);
+    let base_url_removed = in_folder(claude_settings::remove_base_url);
     let unit = manager.unit_path(paths);
     let leftovers = [unit.clone(), paths.config_dir()];
     let state = manager.state(paths);
@@ -256,7 +261,7 @@ pub fn uninstall(
         if hook_removed != Ok(true) && base_url_removed != Ok(true) {
             let _ = writeln!(out, "Guard Local isn't installed here: nothing to remove.");
         }
-        for line in settings_lines(&folder, hook_removed, base_url_removed) {
+        for line in settings_lines(paths, &folder, hook_removed, base_url_removed) {
             let _ = writeln!(out, "{line}");
         }
         return Ok(());
@@ -264,11 +269,14 @@ pub fn uninstall(
 
     let stopped = state.and_then(|_| manager.deactivate(paths));
     // A supervisor re-check while the service was stopping may have put it back.
-    let base_url_removed = match (base_url_removed, claude_settings::remove_base_url(&folder)) {
+    let base_url_removed = match (
+        base_url_removed,
+        in_folder(claude_settings::remove_base_url),
+    ) {
         (Ok(first), Ok(again)) => Ok(first || again),
         (_, again) => again,
     };
-    let settings = settings_lines(&folder, hook_removed, base_url_removed);
+    let settings = settings_lines(paths, &folder, hook_removed, base_url_removed);
     // Before the config goes, while it still names the Warden whose token to delete. Only a linked laptop (one with
     // a device.json) has a token, so a laptop that never logged in leaves the keyring alone. Best effort: a keyring
     // that doesn't answer doesn't keep the rest from going.
@@ -326,12 +334,25 @@ pub fn uninstall(
 }
 
 /// What taking Guard Local's hook and its `ANTHROPIC_BASE_URL` out of Claude Code's settings did, a line for each
-/// that was there; a file neither could be changed in for the same reason is said once, naming both.
+/// that was there; a file neither could be changed in for the same reason is said once, naming both. With no routed
+/// `folder` known (`device.json` can't be read), one line says why every file was left, and where to look.
 fn settings_lines(
-    folder: &ClaudeFolder,
+    paths: &Paths,
+    folder: &Result<ClaudeFolder, String>,
     hook_removed: Result<bool, String>,
     base_url_removed: Result<bool, String>,
 ) -> Vec<String> {
+    let folder = match folder {
+        Ok(folder) => folder,
+        Err(why) => {
+            return vec![format!(
+                "Left Claude Code's settings as they are: Guard Local can't tell which settings folder login routed \
+                 ({why}). Its hook and its ANTHROPIC_BASE_URL may still be in {}, or in settings.json in the \
+                 CLAUDE_CONFIG_DIR `guard-local login` ran with: take them out of that file by hand.",
+                paths.claude_settings().display()
+            )];
+        }
+    };
     if let (Err(why), Err(same)) = (&hook_removed, &base_url_removed)
         && why == same
     {
@@ -1570,6 +1591,23 @@ mod tests {
     }
 
     #[test]
+    fn status_with_a_device_json_it_cannot_read_says_model_calls_are_unknown_as_claude_settings_are()
+     {
+        // #930 review: not the default folder's settings judged as if routed.
+        let (sandbox, manager) = linked_and_running(Some(&ours_in_settings()));
+        std::fs::write(sandbox.paths.device_file(), "not json").unwrap();
+
+        let (_, out) = status_of(&sandbox, &manager);
+
+        assert!(claude_settings_line(&out).starts_with("unknown ("), "{out}");
+        let model_calls = model_calls(&out);
+        assert!(model_calls.starts_with("unknown: "), "{out}");
+        assert!(model_calls.contains("device.json"), "{out}");
+        let default = sandbox.paths.claude_settings().display().to_string();
+        assert!(!model_calls.contains(&default), "{out}");
+    }
+
+    #[test]
     fn status_reads_model_calls_from_the_routed_folders_settings_not_the_defaults() {
         let (sandbox, manager) = linked_and_running(Some(&ours_in_settings()));
         let work = sandbox.paths.root().join(".claude-work");
@@ -2116,6 +2154,42 @@ mod tests {
             )),
             "{out}"
         );
+    }
+
+    #[test]
+    fn uninstall_with_a_device_json_it_cannot_read_leaves_every_settings_file_and_says_where_to_look()
+     {
+        // #930 review: the default folder may not be the one login routed, so it isn't touched either.
+        let sandbox = sandbox();
+        let manager = FakeManager::new();
+        install_with(&sandbox, &manager, "https://warden.test", false)
+            .0
+            .unwrap();
+        let ours = serde_json::json!({ "env": { "ANTHROPIC_BASE_URL": safeagents::base_url() } });
+        settings_with_hook(&sandbox, &ours.to_string());
+        let default_before = settings_of(&sandbox);
+        std::fs::write(sandbox.paths.device_file(), "not json").unwrap();
+
+        let out = uninstall_out(&sandbox, &manager);
+
+        assert_eq!(settings_of(&sandbox), default_before);
+        let file = sandbox.paths.claude_settings().display().to_string();
+        assert!(
+            out.contains(&format!(
+                "Left Claude Code's settings as they are: Guard Local can't tell which settings folder login \
+                 routed ({}",
+                sandbox.paths.device_file().display()
+            )),
+            "{out}"
+        );
+        assert!(
+            out.contains(&format!(
+                "Its hook and its ANTHROPIC_BASE_URL may still be in {file}, or in settings.json in the \
+                 CLAUDE_CONFIG_DIR `guard-local login` ran with: take them out of that file by hand.\n"
+            )),
+            "{out}"
+        );
+        assert!(!out.contains("Removed Guard Local's hook"), "{out}");
     }
 
     #[test]

@@ -169,6 +169,7 @@ fn hook() {
         api: std::sync::Arc::new(DeviceClient::waiting_at_most(hook::HOOK_WAIT)),
         tokens: std::sync::Arc::new(Keyring::new()),
         org_var: std::env::var_os(ORG_VAR),
+        config_dir: std::env::var_os(CLAUDE_CONFIG_DIR),
         now,
     };
     hook::run(

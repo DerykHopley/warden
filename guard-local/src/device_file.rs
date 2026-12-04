@@ -26,13 +26,13 @@ pub struct LinkedDevice {
 }
 
 /// The Claude Code settings folder the laptop's login routed, read from `device.json` now: the default with no
-/// `device.json`, one from before Guard Local kept the folder, or one it can't read (`status` says why on its `linked:`
-/// line).
-pub fn routed_claude_folder(paths: &Paths) -> ClaudeFolder {
-    match LinkedDevice::load(paths) {
-        Ok(Some(device)) => device.claude_folder(paths),
-        Ok(None) | Err(_) => paths.default_claude_folder(),
-    }
+/// `device.json`, or one from before Guard Local kept the folder. `Err` says why `device.json` can't be read: then
+/// which folder is routed isn't known, and Guard Local changes no settings file rather than maybe the wrong one.
+pub fn routed_claude_folder(paths: &Paths) -> Result<ClaudeFolder, String> {
+    Ok(match LinkedDevice::load(paths)? {
+        Some(device) => device.claude_folder(paths),
+        None => paths.default_claude_folder(),
+    })
 }
 
 impl LinkedDevice {
@@ -115,7 +115,10 @@ mod tests {
     fn a_device_json_from_before_the_claude_config_dir_routes_the_default_folder() {
         let dir = tempfile::tempdir().unwrap();
         let paths = Paths::at(dir.path().to_path_buf()).unwrap();
-        assert_eq!(routed_claude_folder(&paths), paths.default_claude_folder());
+        assert_eq!(
+            routed_claude_folder(&paths),
+            Ok(paths.default_claude_folder())
+        );
         std::fs::create_dir_all(paths.state_dir()).unwrap();
         std::fs::write(
             paths.device_file(),
@@ -124,7 +127,21 @@ mod tests {
         .unwrap();
         let device = LinkedDevice::load(&paths).unwrap().unwrap();
         assert_eq!(device.claude_config_dir, None);
-        assert_eq!(routed_claude_folder(&paths), paths.default_claude_folder());
+        assert_eq!(
+            routed_claude_folder(&paths),
+            Ok(paths.default_claude_folder())
+        );
+    }
+
+    #[test]
+    fn a_device_json_it_cannot_read_routes_no_folder_and_says_why() {
+        // #930 review: not the default, which may not be the folder login routed.
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path().to_path_buf()).unwrap();
+        std::fs::create_dir_all(paths.state_dir()).unwrap();
+        std::fs::write(paths.device_file(), "not json").unwrap();
+        let why = routed_claude_folder(&paths).unwrap_err();
+        assert!(why.contains("device.json"), "{why}");
     }
 
     #[test]
@@ -141,7 +158,7 @@ mod tests {
         }
         .save(&paths)
         .unwrap();
-        let routed = routed_claude_folder(&paths);
+        let routed = routed_claude_folder(&paths).unwrap();
         assert_eq!(routed.dir(), work);
         assert!(routed.from_config_dir());
     }

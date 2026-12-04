@@ -576,13 +576,12 @@ fn a_login_waits_out_a_moments_hold_of_the_lock_and_adds_its_hook() {
     });
 
     let folder = paths.default_claude_folder();
-    let routing = Routing {
-        folder: &folder,
-        earlier: None,
-    };
-    let lines = wire_hook(&paths, routing, true, Path::new(BINARY));
+    let lock = hook_lock(&paths);
+    let another_run = matches!(lock, Err(crate::lock::LockError::AnotherRun));
+    let lines = wire_hook(&folder, another_run, true, Path::new(BINARY));
 
     letting_go.join().unwrap();
+    assert!(lock.is_ok());
     assert_eq!(
         lines,
         [format!(
@@ -1005,7 +1004,7 @@ fn a_shell_base_url_kept_at_login_keeps_guard_local_out_after_settings_lose_thei
         model_path::Applied {
             decision: model_path::Decision::NotThrough(in_shell),
             change: model_path::Change::None,
-            file: sandbox.paths.claude_settings(),
+            file: Some(sandbox.paths.claude_settings()),
         }
     );
     assert_eq!(
@@ -1198,16 +1197,111 @@ fn logging_in_again_from_another_folder_whose_old_settings_cannot_be_changed_say
 
     let ran = login_routing(&sandbox, &keyring, Some(second.as_os_str()));
 
+    // #930 review: the first folder stays the routed one, so device.json still names the file that may hold Guard
+    // Local, and `uninstall` and the next login find it.
+    let line = ran
+        .out
+        .lines()
+        .find(|line| line.starts_with("Couldn't take"))
+        .unwrap_or_else(|| panic!("{}", ran.out));
+    assert!(
+        line.starts_with(&format!(
+            "Couldn't take Guard Local's hook and its ANTHROPIC_BASE_URL out of {}, the settings an earlier login \
+             routed (",
+            first.join("settings.json").display()
+        )),
+        "{line}"
+    );
+    assert!(
+        line.ends_with(&format!(
+            "), so this laptop still routes {}, not {}: fix the file, then run `guard-local login` again.",
+            first.display(),
+            second.display()
+        )),
+        "{line}"
+    );
+    let device = LinkedDevice::load(&sandbox.paths).unwrap().unwrap();
+    assert_eq!(device.claude_config_dir.as_deref(), Some(first.as_path()));
+    assert!(!second.join("settings.json").exists());
+}
+
+#[test]
+fn logging_in_again_from_another_folder_says_only_what_it_took_out_of_the_first() {
+    // #930 review: the first folder held the hook alone (no service base URL yet), so the line names the hook alone.
+    let stub = stub_for_logins(2);
+    let sandbox = installed(&stub.url);
+    let keyring = FakeKeyring::new();
+    let first = sandbox.paths.root().join(".claude-first");
+    let second = sandbox.paths.root().join(".claude-second");
+    login_routing(&sandbox, &keyring, Some(first.as_os_str()));
+
+    let ran = login_routing(&sandbox, &keyring, Some(second.as_os_str()));
+
+    let file = first.join("settings.json");
     assert!(
         ran.out.contains(&format!(
-            "Left {}, the settings an earlier login routed, as it is, so Guard Local's hook and its \
-             ANTHROPIC_BASE_URL may still be there: ",
+            "Took Guard Local's hook out of {}, the settings an earlier login routed.\n",
+            file.display()
+        )),
+        "{}",
+        ran.out
+    );
+    assert!(
+        !ran.out.contains("ANTHROPIC_BASE_URL out of"),
+        "{}",
+        ran.out
+    );
+    assert!(!has_our_hook(&json_at(&file)));
+    assert!(has_our_hook(&json_at(&second.join("settings.json"))));
+}
+
+#[test]
+fn logging_in_again_from_another_folder_holding_only_the_base_url_says_so() {
+    let stub = stub_for_logins(2);
+    let sandbox = installed(&stub.url);
+    let keyring = FakeKeyring::new();
+    let first = sandbox.paths.root().join(".claude-first");
+    let second = sandbox.paths.root().join(".claude-second");
+    login_routing(&sandbox, &keyring, Some(first.as_os_str()));
+    let folder = sandbox.paths.claude_folder(Some(&first));
+    claude_settings::remove(&folder).unwrap();
+    claude_settings::add_base_url(&folder).unwrap();
+
+    let ran = login_routing(&sandbox, &keyring, Some(second.as_os_str()));
+
+    assert!(
+        ran.out.contains(&format!(
+            "Took Guard Local's ANTHROPIC_BASE_URL out of {}, the settings an earlier login routed.\n",
             first.join("settings.json").display()
         )),
         "{}",
         ran.out
     );
-    assert!(has_our_hook(&json_at(&second.join("settings.json"))));
+}
+
+#[test]
+fn logging_in_again_while_another_run_holds_the_lock_keeps_the_first_folder_routed() {
+    // #930 review: nothing can be taken out of the first folder, so device.json goes on naming it.
+    let stub = stub_for_logins(2);
+    let sandbox = installed(&stub.url);
+    let keyring = FakeKeyring::new();
+    let first = sandbox.paths.root().join(".claude-first");
+    let second = sandbox.paths.root().join(".claude-second");
+    login_routing(&sandbox, &keyring, Some(first.as_os_str()));
+    let held = crate::lock::InstallLock::take(&sandbox.paths).unwrap();
+
+    let ran = login_routing(&sandbox, &keyring, Some(second.as_os_str()));
+    drop(held);
+
+    assert!(
+        ran.out.contains("so this laptop still routes"),
+        "{}",
+        ran.out
+    );
+    let device = LinkedDevice::load(&sandbox.paths).unwrap().unwrap();
+    assert_eq!(device.claude_config_dir.as_deref(), Some(first.as_path()));
+    assert!(has_our_hook(&json_at(&first.join("settings.json"))));
+    assert!(!second.join("settings.json").exists());
 }
 
 /// A Device id as Warden makes them: a UUID.
@@ -1598,6 +1692,74 @@ fn a_device_json_that_cannot_be_written_on_a_second_login_leaves_nothing_linked(
     // Neither the new token nor the first login's device.json is left: status mustn't say linked with no token.
     assert_eq!(keyring.token(stub.url.as_str()), None);
     assert_eq!(LinkedDevice::load(&sandbox.paths), Ok(None));
+}
+
+/// A second login from the routed folder `first`, whose `device.json` can't be written, after the service wrote its
+/// base URL into `first`; `settings` replaces `first`'s settings before it when given.
+fn a_second_login_that_cannot_save_from(first: &Path, settings: Option<&str>) -> (Sandbox, Ran) {
+    let stub = stub_for_logins(2);
+    let sandbox = installed(&stub.url);
+    let keyring = FakeKeyring::new();
+    login_routing(&sandbox, &keyring, Some(first.as_os_str()));
+    claude_settings::add_base_url(&sandbox.paths.claude_folder(Some(first))).unwrap();
+    if let Some(settings) = settings {
+        std::fs::write(first.join("settings.json"), settings).unwrap();
+    }
+    std::fs::create_dir(sandbox.paths.device_file().with_extension("json.new")).unwrap();
+    let ran = login_with(
+        &sandbox,
+        Request {
+            user_name: Some("ada"),
+            claude_config_dir: Some(first.as_os_str()),
+            ..request(Some(TEAM), Some("company"))
+        },
+        &keyring,
+        &TestClock::default(),
+    );
+    assert_eq!(keyring.token(stub.url.as_str()), None);
+    (sandbox, ran)
+}
+
+#[test]
+fn a_device_json_that_cannot_be_written_takes_guard_local_out_of_the_routed_folder_before_unlinking()
+ {
+    // #930 review: with device.json gone the default is routed, so nothing would ever take Guard Local out of a
+    // CLAUDE_CONFIG_DIR folder left with its hook and base URL.
+    let root = tempfile::tempdir().unwrap();
+    let first = root.path().join(".claude-first");
+
+    let (sandbox, ran) = a_second_login_that_cannot_save_from(&first, None);
+
+    let failure = ran.result.unwrap_err();
+    assert!(failure.message.contains("isn't linked"), "{failure}");
+    assert_eq!(LinkedDevice::load(&sandbox.paths), Ok(None));
+    let settings = json_at(&first.join("settings.json"));
+    assert!(!has_our_hook(&settings), "{settings}");
+    assert_eq!(
+        claude_settings::base_url(&sandbox.paths.claude_folder(Some(&first))),
+        Ok(None)
+    );
+}
+
+#[test]
+fn a_device_json_that_cannot_be_written_is_kept_while_the_routed_folder_cannot_be_cleaned() {
+    let root = tempfile::tempdir().unwrap();
+    let first = root.path().join(".claude-first");
+
+    let (sandbox, ran) = a_second_login_that_cannot_save_from(&first, Some("[\"hooks\"]"));
+
+    let failure = ran.result.unwrap_err();
+    assert!(
+        failure.message.contains(&format!(
+            "{} is left as it is, naming {}, as Guard Local's hook and its ANTHROPIC_BASE_URL may still be in {} (",
+            sandbox.paths.device_file().display(),
+            first.display(),
+            first.join("settings.json").display()
+        )),
+        "{failure}"
+    );
+    let device = LinkedDevice::load(&sandbox.paths).unwrap().unwrap();
+    assert_eq!(device.claude_config_dir.as_deref(), Some(first.as_path()));
 }
 
 #[test]
