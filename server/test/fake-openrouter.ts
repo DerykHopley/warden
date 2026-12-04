@@ -74,15 +74,18 @@ export const refusalPiece = (refusal: string) => ({
 
 /**
  * The last chunk before `[DONE]`: OpenRouter's usage chunk, with one choice holding an empty delta and the stream's
- * finish reason (unlike OpenAI's empty `choices`).
+ * finish reason, `stop` unless given (`length` at `max_tokens`, `content_filter`; unlike OpenAI's empty `choices`).
  */
-export const usagePiece = (usage: {
-  prompt_tokens: number;
-  completion_tokens: number;
-  cost?: number;
-}) => ({
+export const usagePiece = (
+  usage: {
+    prompt_tokens: number;
+    completion_tokens: number;
+    cost?: number;
+  },
+  finishReason = "stop",
+) => ({
   ...piece(""),
-  choices: [{ index: 0, delta: { role: "assistant", content: "" }, finish_reason: "stop" }],
+  choices: [{ index: 0, delta: { role: "assistant", content: "" }, finish_reason: finishReason }],
   usage: { ...usage, total_tokens: usage.prompt_tokens + usage.completion_tokens },
 });
 

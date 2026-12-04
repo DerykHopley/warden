@@ -15,6 +15,7 @@ import { createFindings, type Findings } from "../src/findings/index.ts";
 import { createLogger } from "../src/log.ts";
 import { CHAT_MODEL, chatStreamingModel } from "../src/modules/chat/answers.ts";
 import {
+  CHAT_BODY_MAX_BYTES,
   CHAT_FAILED,
   CHAT_NOT_SET_UP,
   CHAT_QUESTIONS_PER_HOUR,
@@ -296,6 +297,23 @@ describe("POST /api/chat/answers answering a question (stories 1 and 2)", () => 
     expect(answer.events).toEqual([{ type: "refused" }]);
   });
 
+  it("ends an answer cut off at its max_tokens cap with done marked truncated, so the panel can say so", async () => {
+    const { team, finding } = await guardTeam();
+    const { app } = chatApp({
+      reply: () =>
+        streamed([piece("Revoke the key, "), piece("then"), usagePiece(USAGE, "length"), "[DONE]"]),
+    });
+
+    const answer = await ask(app, team, MEMBER, {
+      finding_id: finding.id,
+      question: "What is this?",
+    });
+
+    expect(answer.status).toBe(200);
+    expect(joined(answer.events)).toBe("Revoke the key, then");
+    expect(answer.events.at(-1)).toEqual({ type: "done", truncated: true });
+  });
+
   it("ends the stream with failed and its words when the connection is cut mid-answer, keeping the reservation", async () => {
     const { team, finding } = await guardTeam();
     const { app, calls } = chatApp({
@@ -525,6 +543,22 @@ describe("POST /api/chat/answers's refusals, each with no call and no reservatio
 
     expect(answer.status).toBe(400);
     expect(answer.body).toEqual({ error: expect.stringContaining(words) });
+    expect(calls).toHaveLength(0);
+    expect(await ledger(team)).toEqual([]);
+  });
+
+  it(`answers 413 for a body over ${CHAT_BODY_MAX_BYTES} bytes, before reading it whole, saying how long a question may be`, async () => {
+    const { team, finding } = await guardTeam();
+    const { app, calls } = chatApp();
+    expect(CHAT_BODY_MAX_BYTES).toBe(64 * 1024);
+
+    const answer = await ask(app, team, MEMBER, {
+      finding_id: finding.id,
+      question: "a".repeat(CHAT_BODY_MAX_BYTES),
+    });
+
+    expect(answer.status).toBe(413);
+    expect(answer.body).toEqual({ error: "A question can be at most 2000 characters" });
     expect(calls).toHaveLength(0);
     expect(await ledger(team)).toEqual([]);
   });

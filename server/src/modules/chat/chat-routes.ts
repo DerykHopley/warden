@@ -10,6 +10,7 @@ import {
   type ChatLimit,
   type ChatLimitedBody,
 } from "@warden/contracts";
+import { bodyLimit } from "hono/body-limit";
 import type { MountRoutes } from "../../app.ts";
 import { createAttemptLimit } from "../../attempt-limit.ts";
 import { FindingNotFound, type Findings } from "../../findings/index.ts";
@@ -30,6 +31,12 @@ import { createChatMessages, QuestionRefused } from "./answers.ts";
 export const CHAT_QUESTIONS_PER_HOUR = 20;
 
 const HOUR_MS = 60 * 60_000;
+
+/**
+ * The largest question body the route reads, in bytes; a bigger one is refused 413 before it's read whole. A question
+ * at QUESTION_MAX_LENGTH fits even escaped at worst (12 bytes a character, as a `\u` surrogate pair), with room.
+ */
+export const CHAT_BODY_MAX_BYTES = 64 * 1024;
 
 /** The 503 on a server with no OpenRouter key. */
 export const CHAT_NOT_SET_UP = "Ask Warden isn't set up on this Warden";
@@ -107,7 +114,11 @@ export function chatRoutes(deps: {
           try {
             const answered = await answer.read((text) => send({ type: "text", text }));
             await settle(team, reservation, answeredCost(answered.usage));
-            end = answered.refusal ? { type: "refused" } : { type: "done" };
+            end = answered.refusal
+              ? { type: "refused" }
+              : answered.truncated
+                ? { type: "done", truncated: true }
+                : { type: "done" };
           } catch (error) {
             // It may have run: its reservation stands, as the Judge's does.
             logger.warn("Ask Warden's answer failed", {
@@ -130,8 +141,13 @@ export function chatRoutes(deps: {
   }
 
   return (app, requireRole) => {
-    // Every Role asks (spec #1072, Q11).
-    app.post("/api/chat/answers", requireRole("member"), async (c) => {
+    // Every Role asks (spec #1072, Q11). The body is bounded before it's read: a question too big to be one is refused
+    // with the too-long words, so nothing holds it whole.
+    const bounded = bodyLimit({
+      maxSize: CHAT_BODY_MAX_BYTES,
+      onError: (c) => c.json({ error: new QuestionRefused("too_long").message }, 413),
+    });
+    app.post("/api/chat/answers", requireRole("member"), bounded, async (c) => {
       if (model === undefined) return c.json({ error: CHAT_NOT_SET_UP }, 503);
       const team = c.get("team");
       const person = c.get("session").userId;

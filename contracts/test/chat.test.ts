@@ -29,6 +29,7 @@ describe("ChatEvent", () => {
   it.each([
     { type: "text", text: "Upgrade " },
     { type: "done" },
+    { type: "done", truncated: true },
     { type: "refused" },
     { type: "failed", error: "Warden's model didn't finish this answer. Try again." },
   ])("takes %j", (event) => {
@@ -39,6 +40,7 @@ describe("ChatEvent", () => {
     ["an unknown type", "type", { type: "other" }],
     ["a text event with no text", "text", { type: "text" }],
     ["a done event with more", "text", { type: "done", text: "x" }],
+    ["a done event marked not truncated", "truncated", { type: "done", truncated: false }],
   ])("refuses %s", (_case, field, event) => {
     expectRefused(ChatEvent, event, field);
   });

@@ -52,6 +52,40 @@ describe("openRouterStreamingModel's stream", () => {
     expect(await answer).toEqual(expect.objectContaining({ refusal: true }));
   });
 
+  it("answers an answer cut off at max_tokens (finish reason length) as truncated, its text kept", async () => {
+    const { answer } = await streamedCall(
+      streamed([piece("Upgrade "), piece("lod"), usagePiece(USAGE, "length"), "[DONE]"]),
+    );
+
+    expect(await answer).toEqual({
+      refusal: false,
+      content: "Upgrade lod",
+      truncated: true,
+      usage: { inputTokens: 900, outputTokens: 60, costUsd: 0.0012 },
+    });
+  });
+
+  it("answers a refusal for a stream stopped by the content filter after some text, with its usage", async () => {
+    const { answer, pieces } = await streamedCall(
+      streamed([piece("Upgrade "), usagePiece(USAGE, "content_filter"), "[DONE]"]),
+    );
+
+    expect(await answer).toEqual({
+      refusal: true,
+      usage: { inputTokens: 900, outputTokens: 60, costUsd: 0.0012 },
+    });
+    expect(pieces).toEqual(["Upgrade "]);
+  });
+
+  it("reads the last finish reason the stream gave, a chunk with none leaving it as it was", async () => {
+    const stopped = { ...piece(""), choices: [{ index: 0, delta: {}, finish_reason: "length" }] };
+    const { answer } = await streamedCall(
+      streamed([piece("Upgrade "), stopped, { ...piece(""), usage: USAGE }, "[DONE]"]),
+    );
+
+    expect(await answer).toEqual(expect.objectContaining({ truncated: true }));
+  });
+
   it.each([
     [
       "an error chunk after a piece, naming its code",

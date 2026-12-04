@@ -147,6 +147,9 @@ export function createChatMessages({
   return async (team, { findingId, question }) => {
     const asked = question.trim();
     if (asked === "") throw new QuestionRefused("empty");
+    // A code point is at most two UTF-16 code units, so a question this long is too long whatever it holds: refused
+    // before it's spread into code points.
+    if (asked.length > QUESTION_MAX_LENGTH * 2) throw new QuestionRefused("too_long");
     // Code points, not `length`'s UTF-16 code units, so an emoji counts as one character.
     if ([...asked].length > QUESTION_MAX_LENGTH) throw new QuestionRefused("too_long");
 

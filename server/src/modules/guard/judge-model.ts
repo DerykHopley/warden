@@ -315,7 +315,13 @@ const openRouterExtraBody = ({
  * `onText` does with the pieces. A stream that fails after it began (an error chunk, a lost connection, the timeout,
  * a chunk that isn't one, or an end with no `[DONE]`) throws ModelCallFailed, billed, as the call may have run.
  */
-export type ModelStream = { read(onText: (text: string) => void): Promise<ModelAnswer> };
+export type ModelStream = { read(onText: (text: string) => void): Promise<StreamedAnswer> };
+
+/**
+ * A streamed answer, as `ModelAnswer`; `truncated` when it stopped at its `max_tokens` cap (finish reason `length`),
+ * so its text ends mid-way.
+ */
+export type StreamedAnswer = ModelAnswer & { truncated?: true };
 
 /** A paid model whose answers stream (Ask Warden's, spec #1072): one call per `stream`, never retried. */
 export interface StreamingModel {
@@ -384,7 +390,9 @@ async function* sseData(
  * A model on OpenRouter whose answers stream (`stream: true`, spec #1072): the same routing as `openRouterModel`
  * (`OPENROUTER_PROVIDER`, pinned to `only` when given), `maxTokens` as `max_tokens`, and its usage read from the
  * stream's last chunk, which OpenRouter always sends before `[DONE]` (openrouter.ai/docs/api/reference/streaming). A
- * refusal is a delta's `refusal`, or an answer with no text. One timeout covers the call and the whole stream. Paid.
+ * refusal is a delta's `refusal`, the last finish reason `content_filter` (whatever text came before it), or an answer
+ * with no text; a last finish reason `length` marks the answer `truncated`. One timeout covers the call and the whole
+ * stream. Paid.
  * Its failures name the call as `step` and say only the status or code, never the prompt or the answer.
  */
 export function openRouterStreamingModel({
@@ -409,10 +417,12 @@ export function openRouterStreamingModel({
   /** A stream that failed after it began: it may have run, so it was billed. */
   const brokenOff = (why: string) => new ModelCallFailed(`${step} ${why}`);
 
-  async function read(response: Response, onText: (text: string) => void): Promise<ModelAnswer> {
+  async function read(response: Response, onText: (text: string) => void): Promise<StreamedAnswer> {
     let content = "";
     let refused = false;
     let usage: ModelUsage | undefined;
+    /** The last finish reason a chunk gave; OpenRouter repeats it in the usage chunk. */
+    let finishReason: string | undefined;
     let ended = false;
     for await (const data of sseData(response.body!, failure(response.status))) {
       if (data === "[DONE]") {
@@ -433,6 +443,7 @@ export function openRouterStreamingModel({
         throw brokenOff(`failed mid-stream: ${String(error?.code ?? "error")}`);
       }
       if (choice?.delta?.refusal) refused = true;
+      if (choice?.finish_reason) finishReason = choice.finish_reason;
       const text = choice?.delta?.content;
       if (text) {
         content += text;
@@ -442,8 +453,11 @@ export function openRouterStreamingModel({
     }
     if (!ended) throw brokenOff("stream ended before [DONE]");
     const stated = usage === undefined ? {} : { usage };
-    if (refused || !content.trim()) return { refusal: true, ...stated };
-    return { refusal: false, content, ...stated };
+    if (refused || finishReason === "content_filter" || !content.trim()) {
+      return { refusal: true, ...stated };
+    }
+    const truncated = finishReason === "length" ? { truncated: true as const } : {};
+    return { refusal: false, content, ...truncated, ...stated };
   }
 
   return {

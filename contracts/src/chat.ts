@@ -17,12 +17,12 @@ export type ChatQuestion = z.infer<typeof ChatQuestion>;
 
 /**
  * One line of an answer's stream (`application/x-ndjson`): each piece of the answer's text as the model sends it, then
- * exactly one end: `done`, `refused` (the model refused), or `failed` with words a person reads (the call failed after
- * the stream began).
+ * exactly one end: `done` (with `truncated` when the answer reached its length cap, so it ends mid-way), `refused` (the
+ * model refused), or `failed` with words a person reads (the call failed after the stream began).
  */
 export const ChatEvent = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("text"), text: z.string() }),
-  z.strictObject({ type: z.literal("done") }),
+  z.strictObject({ type: z.literal("done"), truncated: z.literal(true).optional() }),
   z.strictObject({ type: z.literal("refused") }),
   z.strictObject({ type: z.literal("failed"), error: z.string() }),
 ]);
