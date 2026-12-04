@@ -1,5 +1,6 @@
 //! The local trace relay: `POST http://127.0.0.1:RELAY_PORT/v1/traces` takes OTLP/HTTP JSON, adds each span's org tag,
-//! and forwards it to the company's Langfuse with the target the service holds.
+//! and forwards it to the company's Langfuse with the target the service holds. `POST .../v1/safeagents-checks` takes
+//! one SafeAgents check from the hook, answers `202` at once, and hands it to the checks thread (`checks`).
 //!
 //! One request at a time, on a blocking thread of its own, each connection read within its own deadline. It answers
 //! only a request whose `Host` is its own address, so a web page can't reach it through DNS rebinding. It forwards
@@ -8,15 +9,20 @@
 
 use std::io::{self, BufRead, BufReader, ErrorKind, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
+use std::sync::mpsc::{SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Map, Value};
 
+use super::checks::{PostedCheck, Received};
 use super::{HeldTarget, LangfuseTarget, OTEL_TRACES_PATH, langfuse_host_from, say};
 
 /// The path Claude Code and the hook post traces to: OTLP/HTTP's default.
 pub const TRACES_PATH: &str = "/v1/traces";
+
+/// The path the hook posts each SafeAgents check to, as a `checks::PostedCheck`.
+pub const CHECKS_PATH: &str = "/v1/safeagents-checks";
 
 /// The largest body the relay reads, after any chunked framing.
 pub const MAX_BODY: usize = 4 * 1024 * 1024;
@@ -145,6 +151,10 @@ pub struct Relay {
     client: Option<Result<reqwest::blocking::Client, String>>,
     last_failure: Option<String>,
     log: Box<dyn Write + Send>,
+    /// Where it hands each SafeAgents check it takes: the checks thread. With none, it takes no checks.
+    checks: Option<SyncSender<Received>>,
+    /// Why the last check the checks thread couldn't take was dropped: logged once until it changes.
+    last_dropped_check: Option<&'static str>,
 }
 
 impl Relay {
@@ -163,7 +173,15 @@ impl Relay {
             client: None,
             last_failure: None,
             log,
+            checks: None,
+            last_dropped_check: None,
         }
+    }
+
+    /// The relay, taking SafeAgents checks at `CHECKS_PATH` and handing each to `checks`.
+    pub fn with_checks(mut self, checks: SyncSender<Received>) -> Relay {
+        self.checks = Some(checks);
+        self
     }
 
     /// Answers each connection on `listener` in turn, for as long as the process runs.
@@ -210,7 +228,12 @@ impl Relay {
         if !head.names_the_relay(port) {
             return Some(Answer::refusal(421));
         }
-        if head.method != "POST" || head.path() != TRACES_PATH {
+        let check = match head.path() {
+            TRACES_PATH => false,
+            CHECKS_PATH if self.checks.is_some() => true,
+            _ => return Some(Answer::refusal(404)),
+        };
+        if head.method != "POST" {
             return Some(Answer::refusal(404));
         }
         if !head.is_json() {
@@ -231,6 +254,9 @@ impl Relay {
             Err(BodyError::Bad) => return Some(Answer::refused_unread(400)),
             Err(BodyError::Stopped) => return None,
         };
+        if check {
+            return Some(self.take_check(&body));
+        }
         let Ok(mut traces) = serde_json::from_slice::<Value>(&body) else {
             return Some(Answer::read(400, "{}"));
         };
@@ -246,6 +272,40 @@ impl Relay {
             body
         };
         Some(self.forward(&target, body))
+    }
+
+    /// Hands the SafeAgents check in `body` to the checks thread, and answers at once: `202 {}`, without waiting for
+    /// Langfuse. A body that isn't a `PostedCheck` is `400`; with no target held, `403` and the check is dropped; with
+    /// the thread's queue full (or the thread gone), `503 {}` and the check is dropped, with a log line naming which,
+    /// once until the cause changes or a check is handed over.
+    fn take_check(&mut self, body: &[u8]) -> Answer {
+        let Ok(check) = serde_json::from_slice::<PostedCheck>(body) else {
+            return Answer::read(400, "{}");
+        };
+        if self.held.get().is_none() {
+            return Answer::read(403, NO_TARGET);
+        }
+        let at = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default();
+        let handed = match &self.checks {
+            Some(checks) => checks.try_send(Received { check, at }),
+            // `answer` routes no check here without a checks thread.
+            None => return Answer::refusal(404),
+        };
+        let why = match handed {
+            Ok(()) => {
+                self.last_dropped_check = None;
+                return Answer::read(202, "{}");
+            }
+            Err(TrySendError::Full(_)) => "the checks' queue is full",
+            Err(TrySendError::Disconnected(_)) => "the checks' thread has stopped",
+        };
+        if self.last_dropped_check != Some(why) {
+            say(&mut self.log, &format!("dropped a SafeAgents check: {why}"));
+            self.last_dropped_check = Some(why);
+        }
+        Answer::read(503, "{}")
     }
 
     /// Sends `body` to the target's Langfuse, and gives back `200 {}` when it took it, else `502 {}`.
@@ -302,7 +362,7 @@ impl Relay {
 pub const NO_TARGET: &str = r#"{"error":"no_langfuse_target"}"#;
 
 /// Why a forward got no answer, by kind alone: the error's own text could name more than the kind.
-fn failure_kind(error: &reqwest::Error, wait: Duration) -> String {
+pub(super) fn failure_kind(error: &reqwest::Error, wait: Duration) -> String {
     if error.is_timeout() {
         format!("it didn't answer within {}", seconds(wait))
     } else if error.is_connect() {

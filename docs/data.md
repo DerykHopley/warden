@@ -285,7 +285,7 @@ Each outside service, what Warden sends it, and when.
     its own check. Each entry goes at most once, recorded as sent before its request, so one Warden didn't answer
     isn't sent again. No journal, a journal it can't read, a line that doesn't parse, an entry neither flagged nor
     suspicious, an older entry or no match: the event goes and no check, and the hook says nothing.
-  - **The company's Langfuse (traces built, #1109; the SafeAgents checks designed, slice 18b-3):** from a Company
+  - **The company's Langfuse (traces built, #1109; the SafeAgents checks built, slice 18b-3a, #1127):** from a Company
     device only, Claude Code's traces of the sessions whose model calls pass SafeAgents go to the company's Langfuse:
     the host its Laptop profile names, with the profile's Application key, which Warden sends that Device (#1093).
     - **What leaves:** Claude Code's spans as Claude Code sends them, which carry its standard attributes, among them
@@ -302,7 +302,22 @@ Each outside service, what Warden sends it, and when.
     - **When:** only on a Company device, while its model calls go through SafeAgents and Warden's last answer gave a
       Langfuse target, and never past telemetry of the developer's own set in their shell at login or in Claude
       Code's settings: Guard Local then stays out of the way, and `guard-local status`'s `traces:` line says why.
-    - **A Personal device sends nothing:** Warden gives it no key, and Guard Local writes no trace variables.
+    - **SafeAgents checks (#1127):** each SafeAgents check the hook takes from the journal (the section above), for
+      an event from the routed folder's Claude Code on a linked laptop, goes to the same Langfuse too, whatever the
+      org and whether or not Warden took the event. What leaves for each: whether SafeAgents flagged the call or found
+      it suspicious, its reason (cut to 1,000 characters, as Warden gets it) and its signals, the tool's name, the
+      `tool_use_id`, the session id and the login org the hook read. Never the call's arguments, the judge's answer,
+      the model or the user turns. How: the hook posts them to Guard Local's relay on `127.0.0.1:8898`
+      (`/v1/safeagents-checks`), never holding the key; the service sends each as a `safeagents.check` span on a
+      trace of its own, in the session's traces by its `session.id` and tagged `anthropic-org:<org>`, then as a
+      categorical `safeagents.check` score on that span, both with the Application key. The hook posts to that port
+      whoever holds it, so it posts only on a laptop linked as a Company device (the kind `login` linked it as): there,
+      a program holding 8898 before the service would be sent the checks (threat model GL17). When: on a Company
+      device only, while Warden's last answer gave a Langfuse target, as traces; a check the relay can't take then, or
+      Langfuse refuses or doesn't answer, is dropped, with no retry and nothing kept on disk.
+    - **A Personal device sends nothing:** Warden gives it no key, and Guard Local writes no trace variables; its
+      hook posts no check to the relay. A Company device Warden has since made Personal still posts until its next
+      login, and its relay, holding no target, turns each check away.
     - **Warden keeps none of it:** the traces go from the laptop to the company's Langfuse project, never through
       Warden, and that project's own retention applies.
     - **The limit, telemetry set in the shell after login:** Guard Local reads the shell only at login, so it

@@ -9,6 +9,7 @@
 //! file, never a log line. `LangfuseTarget` prints the host alone; the generated `DeviceLangfuseTarget` is converted the
 //! moment it's read and never logged.
 
+pub mod checks;
 pub mod relay;
 #[cfg(test)]
 mod testing;

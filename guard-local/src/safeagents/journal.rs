@@ -38,7 +38,7 @@ pub const SIGNALS_MAX: usize = 20;
 pub const SIGNAL_FIELD_MAX_CHARS: usize = 256;
 
 /// How long a run waits for another to let go of the sent-checks lock before it gives the check up: well under
-/// `HOOK_WAIT`, as the event was sent first.
+/// `HOOK_WAIT`, as the hook takes the check before it sends the event.
 pub const LOCK_WAIT: Duration = Duration::from_millis(500);
 
 /// One journal line, as much of it as the hook reads.
@@ -278,7 +278,7 @@ pub fn take_check(layout: &Layout, call: &ToolCall, now: Duration) -> Option<Saf
 }
 
 /// The sent-checks lock, held until dropped. Its file is made in the SafeAgents folder, never the folder itself. Held
-/// by another run for longer than `LOCK_WAIT` (one stuck on a slow disk), it's given up: the event already went, and
+/// by another run for longer than `LOCK_WAIT` (one stuck on a slow disk), it's given up: the event still goes, and
 /// the hook must end within `HOOK_WAIT`.
 fn lock(layout: &Layout) -> io::Result<File> {
     use std::fs::TryLockError;
