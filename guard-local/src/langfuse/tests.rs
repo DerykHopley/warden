@@ -403,6 +403,35 @@ fn a_keyring_that_doesnt_answer_holds_no_target() {
 }
 
 #[test]
+fn a_locked_keyring_is_never_asked_to_unlock_and_holds_no_target() {
+    // `load` would raise the unlock prompt, and the round would wait on it holding the last target.
+    let laptop = Laptop {
+        keyring: FakeKeyring {
+            locked: true,
+            ..FakeKeyring::new()
+        },
+        ..Laptop::linked()
+    };
+    laptop.keyring.save(&warden(), TOKEN).unwrap();
+    let api = FakeWarden::answering(vec![with_target()]);
+    let held = HeldTarget::default();
+    let mut log = laptop.log.clone();
+    laptop.round(&api, &held, None).round(&mut log);
+
+    assert!(
+        held.get().is_none(),
+        "held a target read past a locked keyring"
+    );
+    assert_eq!(laptop.keyring.calls(), ["save", "load_without_prompt"]);
+    assert!(api.reads().is_empty(), "read the profile with no token");
+    assert!(
+        laptop.said().contains(crate::token_store::LOCKED),
+        "{}",
+        laptop.said()
+    );
+}
+
+#[test]
 fn a_reason_is_logged_once_until_it_changes() {
     let laptop = Laptop::linked();
     let down = || reply(500, "oops");

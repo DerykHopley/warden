@@ -199,7 +199,9 @@ impl<'a> LangfuseRound<'a> {
             Ok(None) => return Err("this laptop isn't linked".to_owned()),
             Err(why) => return Err(why),
         }
-        let token = match tokens.load(warden) {
+        // Never `load`: an unlock prompt would hold the round, and the target with it, until the person answers it. A
+        // locked keyring holds no target.
+        let token = match tokens.load_without_prompt(warden) {
             Ok(Some(token)) => token,
             Ok(None) => return Err("no Device token in the keyring".to_owned()),
             Err(why) => return Err(format!("the keyring didn't answer: {why}")),

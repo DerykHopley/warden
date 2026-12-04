@@ -1,13 +1,15 @@
 //! The local trace relay: `POST http://127.0.0.1:RELAY_PORT/v1/traces` takes OTLP/HTTP JSON, adds each span's org tag,
 //! and forwards it to the company's Langfuse with the target the service holds.
 //!
-//! One request at a time, on a blocking thread of its own. It forwards nothing while no target is held, and passes
-//! back none of Langfuse's answer: `200 {}`, `502 {}`, or its own refusal. Neither the key nor the body goes in a log
-//! line or an answer.
+//! One request at a time, on a blocking thread of its own, each connection read within its own deadline. It answers
+//! only a request whose `Host` is its own address, so a web page can't reach it through DNS rebinding. It forwards
+//! nothing while no target is held, and passes back none of Langfuse's answer: `200 {}`, `502 {}`, or its own
+//! refusal. Neither the key nor the body goes in a log line or an answer.
 
 use std::io::{self, BufRead, BufReader, ErrorKind, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value};
 
@@ -22,6 +24,9 @@ pub const MAX_BODY: usize = 4 * 1024 * 1024;
 /// The largest request line and headers the relay reads.
 const MAX_HEAD: usize = 64 * 1024;
 
+/// The most a chunked body's framing (its chunk-size lines and trailers, together) may take, on top of `MAX_BODY`.
+const MAX_FRAMING: usize = MAX_HEAD;
+
 /// The trace attribute Langfuse reads tags from: a string array.
 pub const TAGS_KEY: &str = "langfuse.trace.tags";
 
@@ -35,6 +40,9 @@ pub struct Waits {
     pub forward: Duration,
     /// For each read from, or write to, the caller: a request that sends nothing for this long is closed.
     pub idle: Duration,
+    /// For everything the relay reads from one connection, from when it's accepted: a caller that sends too slowly
+    /// is closed, however steadily it sends.
+    pub total: Duration,
 }
 
 impl Default for Waits {
@@ -42,9 +50,13 @@ impl Default for Waits {
         Waits {
             forward: Duration::from_secs(10),
             idle: Duration::from_secs(5),
+            total: Duration::from_secs(15),
         }
     }
 }
+
+/// Starts a thread that runs `work`.
+type Spawn<'a> = dyn Fn(Box<dyn FnOnce() + Send>) -> io::Result<()> + 'a;
 
 /// The relay, before its port is bound: the service tries the bind at each Langfuse round until it holds the port.
 pub struct RelayListen {
@@ -63,47 +75,66 @@ impl RelayListen {
     }
 
     /// Binds the address and starts the relay's thread, and says whether it's done (`true`), or should be tried again
-    /// at the next round. A bind that fails for the same reason as last time adds no log line.
+    /// at the next round: the port is held, or the thread didn't start. A failure for the same reason as last time adds
+    /// no log line.
     pub fn try_start(&mut self, log: &mut dyn Write) -> bool {
-        match TcpListener::bind(self.address) {
+        self.start_with(log, &|work| {
+            std::thread::Builder::new()
+                .name("langfuse-relay".to_owned())
+                .spawn(work)
+                .map(drop)
+        })
+    }
+
+    /// `try_start`, with `spawn` starting the relay's thread.
+    fn start_with(&mut self, log: &mut dyn Write, spawn: &Spawn<'_>) -> bool {
+        let why = match TcpListener::bind(self.address) {
             Ok(listener) => {
                 let Some(relay) = self.relay.take() else {
                     return true;
                 };
-                let started = std::thread::Builder::new()
-                    .name("langfuse-relay".to_owned())
-                    .spawn(move || relay.serve(listener));
+                // The thread takes the relay from here, so one that never started leaves it for the next try.
+                let slot = Arc::new(Mutex::new(Some(relay)));
+                let theirs = Arc::clone(&slot);
+                let started = spawn(Box::new(move || {
+                    if let Some(relay) = take(&theirs) {
+                        relay.serve(listener);
+                    }
+                }));
                 match started {
-                    Ok(_) => say(log, &format!("relaying traces on {}", self.address)),
-                    Err(error) => say(
-                        log,
-                        &format!(
-                            "couldn't start the trace relay, so traces aren't relayed: {error}"
-                        ),
-                    ),
+                    Ok(()) => {
+                        say(log, &format!("relaying traces on {}", self.address));
+                        return true;
+                    }
+                    Err(error) => {
+                        self.relay = take(&slot);
+                        format!("couldn't start the trace relay, so traces aren't relayed: {error}")
+                    }
                 }
-                true
             }
-            Err(error) => {
-                let why = if error.kind() == ErrorKind::AddrInUse {
-                    format!(
-                        "port {} is already in use by another program, so traces aren't relayed",
-                        self.address.port()
-                    )
-                } else {
-                    format!(
-                        "couldn't listen on {}, so traces aren't relayed: {error}",
-                        self.address
-                    )
-                };
-                if self.last_said.as_deref() != Some(why.as_str()) {
-                    say(log, &why);
-                    self.last_said = Some(why);
-                }
-                false
-            }
+            Err(error) if error.kind() == ErrorKind::AddrInUse => format!(
+                "port {} is already in use by another program, so traces aren't relayed",
+                self.address.port()
+            ),
+            Err(error) => format!(
+                "couldn't listen on {}, so traces aren't relayed: {error}",
+                self.address
+            ),
+        };
+        if self.last_said.as_deref() != Some(why.as_str()) {
+            say(log, &why);
+            self.last_said = Some(why);
         }
+        false
     }
+}
+
+/// What `slot` holds, leaving it empty.
+fn take<T>(slot: &Mutex<Option<T>>) -> Option<T> {
+    // A panic while it was held can't leave it half-written: it's taken whole.
+    slot.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take()
 }
 
 /// What the relay sends with, and where it logs.
@@ -146,30 +177,39 @@ impl Relay {
         }
     }
 
-    /// Reads one request from `stream`, answers it, and closes the connection.
+    /// Reads one request from `stream`, answers it, and closes the connection. Everything read from the caller, the
+    /// drain after a refusal included, stops at the connection's deadline, `Waits::total` from now: the relay serves
+    /// one connection at a time, so a caller that sends slowly holds up every other.
     fn handle(&mut self, stream: TcpStream) {
-        let _ = stream.set_read_timeout(Some(self.waits.idle));
+        let deadline = Instant::now() + self.waits.total;
+        let port = stream.local_addr().map_or(0, |address| address.port());
         let _ = stream.set_write_timeout(Some(self.waits.idle));
-        let mut reader = BufReader::new(&stream);
-        let Some(answer) = self.answer(&mut reader) else {
+        let mut reader = BufReader::new(Timed {
+            stream: &stream,
+            idle: self.waits.idle,
+            deadline,
+        });
+        let Some(answer) = self.answer(&mut reader, port) else {
             return; // the caller stopped sending, or closed: no one to answer
         };
         let drain = answer.drain;
         let _ = (&stream).write_all(answer.to_http().as_bytes());
         let _ = stream.shutdown(Shutdown::Write);
-        if drain {
-            // An unread request body would turn the close into a reset, which can lose the answer just sent.
-            let _ = io::copy(&mut reader.take(MAX_BODY as u64), &mut io::sink());
-        }
+        // An unread request body would turn the close into a reset, which can lose the answer just sent.
+        let _ = io::copy(&mut reader.take(drain), &mut io::sink());
     }
 
-    /// The answer to the request on `reader`, or `None` when it closes or stalls before it's whole.
-    fn answer(&mut self, reader: &mut impl BufRead) -> Option<Answer> {
+    /// The answer to the request on `reader`, which arrived on the relay's `port`, or `None` when it closes or stalls
+    /// before it's whole.
+    fn answer(&mut self, reader: &mut impl BufRead, port: u16) -> Option<Answer> {
         let head = match read_head(reader) {
             Ok(head) => head,
             Err(HeadError::Closed) => return None,
             Err(HeadError::Bad) => return Some(Answer::refusal(400)),
         };
+        if !head.names_the_relay(port) {
+            return Some(Answer::refusal(421));
+        }
         if head.method != "POST" || head.path() != TRACES_PATH {
             return Some(Answer::refusal(404));
         }
@@ -183,7 +223,7 @@ impl Relay {
         if let Framing::Length(length) = framing
             && length > MAX_BODY
         {
-            return Some(Answer::refused_unread(413));
+            return Some(Answer::refusal(413));
         }
         let body = match read_body(reader, framing) {
             Ok(body) => body,
@@ -282,12 +322,38 @@ fn seconds(wait: Duration) -> String {
     }
 }
 
+/// The most of an unread body the relay reads and throws away after a refusal: more than any body it takes, so a
+/// caller that sends a body just over `MAX_BODY` still reads its 413. The connection's deadline bounds it too.
+const MAX_DRAIN: u64 = 2 * MAX_BODY as u64;
+
+/// The caller's side of a connection: each read waits at most the idle limit, and none starts after the deadline.
+struct Timed<'a> {
+    stream: &'a TcpStream,
+    idle: Duration,
+    deadline: Instant,
+}
+
+impl Read for Timed<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let left = self.deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(io::Error::new(
+                ErrorKind::TimedOut,
+                "the connection's time is up",
+            ));
+        }
+        self.stream.set_read_timeout(Some(left.min(self.idle)))?;
+        let mut stream = self.stream;
+        stream.read(buf)
+    }
+}
+
 /// One answer to the caller: always JSON, always closing the connection.
 struct Answer {
     status: u16,
     body: &'static str,
-    /// Whether the request's body may be left unread, to be read and thrown away after the answer.
-    drain: bool,
+    /// How much of the request's unread body to read and throw away after the answer.
+    drain: u64,
 }
 
 impl Answer {
@@ -296,7 +362,7 @@ impl Answer {
         Answer {
             status,
             body: "{}",
-            drain: true,
+            drain: MAX_DRAIN,
         }
     }
 
@@ -305,7 +371,7 @@ impl Answer {
         Answer {
             status,
             body: "{}",
-            drain: false,
+            drain: 0,
         }
     }
 
@@ -314,7 +380,7 @@ impl Answer {
         Answer {
             status,
             body,
-            drain: false,
+            drain: 0,
         }
     }
 
@@ -363,6 +429,18 @@ impl Head {
 
     fn path(&self) -> &str {
         self.target.split('?').next().unwrap_or_default()
+    }
+
+    /// One `Host`, of `127.0.0.1:<port>` or `localhost:<port>`: the relay's own address. A web page that reaches the
+    /// relay through DNS rebinding sends its own host name, so it's refused (docs/threat-model.md, GL17).
+    fn names_the_relay(&self, port: u16) -> bool {
+        let mut hosts = self.values("host");
+        match (hosts.next(), hosts.next()) {
+            (Some(host), None) => ["127.0.0.1", "localhost"]
+                .iter()
+                .any(|name| host.eq_ignore_ascii_case(&format!("{name}:{port}"))),
+            _ => false,
+        }
     }
 
     /// A JSON `Content-Type`, and no `Content-Encoding` but `identity`.
@@ -484,25 +562,31 @@ fn read_body(reader: &mut impl BufRead, framing: Framing) -> Result<Vec<u8>, Bod
     }
 }
 
-/// A chunked body, refused as soon as its chunks pass `limit` bytes together.
+/// A chunked body, refused as soon as its chunks pass `limit` bytes together, or its chunk-size lines and trailers
+/// pass `MAX_FRAMING` together.
 fn read_chunked(reader: &mut impl BufRead, limit: usize) -> Result<Vec<u8>, BodyError> {
     let mut body = Vec::new();
-    loop {
-        let line = match read_line(reader, 1024) {
+    let mut framing_left = MAX_FRAMING;
+    let mut framing_line = |reader: &mut _, line_limit| -> Result<String, BodyError> {
+        let line = match read_line(reader, line_limit) {
             Ok(Some(line)) => line,
             Ok(None) => return Err(BodyError::Stopped),
             Err(_) => return Err(BodyError::Bad),
         };
+        framing_left = framing_left
+            .checked_sub(line.len() + 2)
+            .ok_or(BodyError::TooLarge)?;
+        Ok(line)
+    };
+    loop {
+        let line = framing_line(reader, 1024)?;
         let size = line.split(';').next().unwrap_or_default().trim();
         let size = usize::from_str_radix(size, 16).map_err(|_| BodyError::Bad)?;
         if size == 0 {
             // Trailers, if any, then the blank line that ends the body.
             loop {
-                match read_line(reader, MAX_HEAD) {
-                    Ok(Some(line)) if line.is_empty() => return Ok(body),
-                    Ok(Some(_)) => {}
-                    Ok(None) => return Err(BodyError::Stopped),
-                    Err(_) => return Err(BodyError::Bad),
+                if framing_line(reader, MAX_HEAD)?.is_empty() {
+                    return Ok(body);
                 }
             }
         }

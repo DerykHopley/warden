@@ -61,6 +61,7 @@ pub fn test_waits() -> Waits {
     Waits {
         forward: Duration::from_secs(10),
         idle: Duration::from_secs(2),
+        total: Duration::from_secs(10),
     }
 }
 
@@ -122,7 +123,7 @@ pub fn post_traces(address: SocketAddr, body: &str) -> Answered {
     send(
         address,
         format!(
-            "POST /v1/traces HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+            "POST /v1/traces HTTP/1.1\r\nHost: {address}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
             body.len()
         )
         .as_bytes(),

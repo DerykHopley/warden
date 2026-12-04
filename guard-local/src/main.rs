@@ -225,7 +225,7 @@ fn run(paths: &Paths) -> Result<(), Failure> {
             config.warden_url
         );
         start_reporter(paths.clone(), config.warden_url.clone())?;
-        start_langfuse(paths.clone(), config.warden_url.clone())?;
+        start_langfuse(paths.clone(), config.warden_url.clone());
         // SafeAgents failing to start never stops the reports: Guard Local runs on without it.
         let supervisor =
             match safeagents::Supervisor::start(paths, config.uv.clone(), safeagents::upstream()) {
@@ -275,9 +275,10 @@ fn start_reporter(paths: Paths, warden: Origin) -> Result<(), Failure> {
 /// Starts the Langfuse round on a thread of its own, beside the reporter: it reads the profile at once and each
 /// heartbeat interval, holds a Company device's Langfuse target in memory, and binds the trace relay on
 /// `127.0.0.1:RELAY_PORT` at its first round (or a later one, while another program holds the port). Not joined, like
-/// the reporter's.
-fn start_langfuse(paths: Paths, warden: Origin) -> Result<(), Failure> {
-    std::thread::Builder::new()
+/// the reporter's. A thread that doesn't start is logged, and the reports, the heartbeat and SafeAgents run on without
+/// it, as they do without SafeAgents' supervisor.
+fn start_langfuse(paths: Paths, warden: Origin) {
+    let started = std::thread::Builder::new()
         .name("langfuse".to_owned())
         .spawn(move || {
             let (api, tokens, clock) = (DeviceClient::new(), Keyring::new(), SystemClock::new());
@@ -298,9 +299,12 @@ fn start_langfuse(paths: Paths, warden: Origin) -> Result<(), Failure> {
             let listen = relay::RelayListen::new(langfuse::relay_address(), relay);
             LangfuseRound::new(setup, held, Some(listen))
                 .run_forever(&clock, &mut std::io::stderr())
-        })
-        .map(drop)
-        .map_err(|error| Failure::new(format!("couldn't start the Langfuse round: {error}")))
+        });
+    if let Err(error) = started {
+        eprintln!(
+            "guard-local: couldn't start the Langfuse round, so no traces are relayed: {error}"
+        );
+    }
 }
 
 /// `run` isn't set up: exit `NOT_SET_UP_EXIT`, which the systemd unit lists in both RestartPreventExitStatus (so

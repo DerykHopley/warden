@@ -33,10 +33,11 @@ const FORWARDED_HEADERS: [&str; 6] = [
 fn it_forwards_with_the_key_and_its_own_headers_and_none_of_the_callers() {
     let (relay, langfuse) = relay_with_target(vec![answer(200, ACCEPTED.to_owned())], test_waits());
     let body = traces(None, None).to_string();
+    let address = relay.address;
     let answered = send(
         relay.address,
         format!(
-            "POST /v1/traces HTTP/1.1\r\nHost: 127.0.0.1:8898\r\nContent-Type: application/json\r\n\
+            "POST /v1/traces HTTP/1.1\r\nHost: {address}\r\nContent-Type: application/json\r\n\
              Authorization: Bearer caller-own-token\r\nX-Caller-Header: caller-own-value\r\n\
              User-Agent: caller-agent\r\nContent-Length: {}\r\n\r\n{body}",
             body.len()
@@ -247,10 +248,13 @@ fn after_a_success_the_same_failure_is_logged_again() {
 
 #[test]
 fn it_refuses_what_isnt_an_otlp_json_post_and_forwards_none_of_it() {
+    // One relay for every row: none of them forwards, and each is answered on a connection of its own.
+    let (relay, langfuse) = relay_with_target(Vec::new(), test_waits());
+    let host = relay.address;
     let traces_body = traces(None, None).to_string();
     let post = |content_type: &str, extra: &str, body: &str| {
         format!(
-            "POST /v1/traces HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: {content_type}\r\n{extra}Content-Length: {}\r\n\r\n{body}",
+            "POST /v1/traces HTTP/1.1\r\nHost: {host}\r\nContent-Type: {content_type}\r\n{extra}Content-Length: {}\r\n\r\n{body}",
             body.len()
         )
     };
@@ -258,7 +262,7 @@ fn it_refuses_what_isnt_an_otlp_json_post_and_forwards_none_of_it() {
     let rows = [
         (
             "a GET",
-            "GET /v1/traces HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n".to_owned(),
+            format!("GET /v1/traces HTTP/1.1\r\nHost: {host}\r\n\r\n"),
             404,
         ),
         (
@@ -269,15 +273,20 @@ fn it_refuses_what_isnt_an_otlp_json_post_and_forwards_none_of_it() {
         (
             "a Content-Length over 4 MiB",
             format!(
-                "POST /v1/traces HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n",
+                "POST /v1/traces HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n",
                 MAX_BODY + 1
             ),
             413,
         ),
         (
+            "a Content-Length over 4 MiB, with its body sent",
+            post("application/json", "", &"a".repeat(MAX_BODY + 1)),
+            413,
+        ),
+        (
             "a chunk over 4 MiB",
             format!(
-                "POST /v1/traces HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n{:x}\r\n",
+                "POST /v1/traces HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n{:x}\r\n",
                 MAX_BODY + 1
             ),
             413,
@@ -322,8 +331,6 @@ fn it_refuses_what_isnt_an_otlp_json_post_and_forwards_none_of_it() {
         ),
     ];
     for (row, request, status) in rows {
-        let (relay, langfuse) =
-            relay_with_target(vec![answer(200, ACCEPTED.to_owned())], test_waits());
         let answered = send(relay.address, request.as_bytes());
         assert_eq!(answered.status, status, "{row}: {answered:?}");
         assert!(
@@ -337,6 +344,9 @@ fn it_refuses_what_isnt_an_otlp_json_post_and_forwards_none_of_it() {
 
 #[test]
 fn a_content_length_body_and_a_chunked_body_are_both_forwarded() {
+    let accepted = || answer(200, ACCEPTED.to_owned());
+    let (relay, langfuse) = relay_with_target(vec![accepted(), accepted()], test_waits());
+    let host = relay.address;
     let body = traces(None, Some(json!([attribute("organization.id", ORG_A)])));
     let text = body.to_string();
     let (first, second) = text.split_at(text.len() / 2);
@@ -344,14 +354,14 @@ fn a_content_length_body_and_a_chunked_body_are_both_forwarded() {
         (
             "Content-Length",
             format!(
-                "POST /v1/traces HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\n\r\n{text}",
+                "POST /v1/traces HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\n\r\n{text}",
                 text.len()
             ),
         ),
         (
             "chunked",
             format!(
-                "POST /v1/traces HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n\
+                "POST /v1/traces HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n\
                  {:x}\r\n{first}\r\n{:x};ext=1\r\n{second}\r\n0\r\n\r\n",
                 first.len(),
                 second.len()
@@ -360,14 +370,12 @@ fn a_content_length_body_and_a_chunked_body_are_both_forwarded() {
     ];
     let mut expected = body.clone();
     assert_eq!(tag_orgs(&mut expected), Ok(true));
-    for (row, request) in rows {
-        let (relay, langfuse) =
-            relay_with_target(vec![answer(200, ACCEPTED.to_owned())], test_waits());
+    for (sent, (row, request)) in rows.into_iter().enumerate() {
         let answered = send(relay.address, request.as_bytes());
         assert_eq!(answered.status, 200, "{row}: {answered:?}");
         let asked = langfuse.asked();
-        assert_eq!(asked.len(), 1, "{row}");
-        assert_eq!(asked[0].json(), expected, "{row}");
+        assert_eq!(asked.len(), sent + 1, "{row}");
+        assert_eq!(asked[sent].json(), expected, "{row}");
     }
 }
 
@@ -383,7 +391,13 @@ fn a_request_that_stops_sending_is_closed_and_the_next_one_is_answered() {
         .set_read_timeout(Some(crate::test_support::TEST_WAIT))
         .unwrap();
     stalled
-        .write_all(b"POST /v1/traces HTTP/1.1\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{")
+        .write_all(
+            format!(
+                "POST /v1/traces HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{{",
+                relay.address
+            )
+            .as_bytes(),
+        )
         .unwrap();
     let mut said = Vec::new();
     // Closed unanswered: an end of file, or a reset.
@@ -425,4 +439,170 @@ fn a_header_too_long_is_refused() {
     );
     assert_eq!(answered.status, 400, "{answered:?}");
     assert!(langfuse.asked().is_empty());
+}
+
+#[test]
+fn a_request_naming_another_host_is_refused_and_forwards_nothing() {
+    let (relay, langfuse) = relay_with_target(vec![answer(200, ACCEPTED.to_owned())], test_waits());
+    let port = relay.address.port();
+    let body = traces(None, None).to_string();
+    let post = |host_lines: &str| {
+        format!(
+            "POST /v1/traces HTTP/1.1\r\n{host_lines}Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        )
+    };
+    // (row, its Host lines). A web page that reaches the relay through DNS rebinding sends its own host name.
+    let rows = [
+        (
+            "a web page's host name, by DNS rebinding",
+            format!("Host: attacker.example:{port}\r\n"),
+        ),
+        ("no Host", String::new()),
+        (
+            "127.0.0.1 without its port",
+            "Host: 127.0.0.1\r\n".to_owned(),
+        ),
+        (
+            "another port",
+            format!("Host: 127.0.0.1:{}\r\n", port.checked_add(1).unwrap_or(1)),
+        ),
+        (
+            "two Hosts",
+            format!("Host: 127.0.0.1:{port}\r\nHost: attacker.example:{port}\r\n"),
+        ),
+    ];
+    for (row, host_lines) in rows {
+        let answered = send(relay.address, post(&host_lines).as_bytes());
+        assert_eq!(
+            (answered.status, answered.body.as_str()),
+            (421, "{}"),
+            "{row}: {answered:?}"
+        );
+        assert_no_secret(&answered.text);
+    }
+    assert!(
+        langfuse.asked().is_empty(),
+        "forwarded {:?}",
+        langfuse.asked()
+    );
+
+    let answered = send(
+        relay.address,
+        post(&format!("Host: LocalHost:{port}\r\n")).as_bytes(),
+    );
+    assert_eq!(answered.status, 200, "localhost: {answered:?}");
+    assert_eq!(langfuse.asked().len(), 1);
+}
+
+/// Connects and sends `head`, then one byte of body every 100 ms for `how_long`. Says how soon a write failed (the
+/// relay closed the connection), if one did.
+fn trickle(
+    address: SocketAddr,
+    head: String,
+    how_long: Duration,
+) -> std::thread::JoinHandle<Option<Duration>> {
+    // Connected here, so the relay takes it before any later connection.
+    let mut stream = TcpStream::connect(address).unwrap();
+    stream.write_all(head.as_bytes()).unwrap();
+    std::thread::spawn(move || {
+        let started = Instant::now();
+        while started.elapsed() < how_long {
+            if stream.write_all(b"a").is_err() {
+                return Some(started.elapsed());
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        None
+    })
+}
+
+#[test]
+fn a_caller_that_sends_too_slowly_is_cut_off_at_the_connections_deadline() {
+    // Each byte comes well within the idle limit; the connection as a whole takes longer than its total.
+    let waits = Waits {
+        idle: Duration::from_millis(500),
+        total: Duration::from_secs(1),
+        ..test_waits()
+    };
+    let trickling = Duration::from_secs(8);
+    // (row, the slow request's path): a body the relay reads, or one it drains after refusing the request.
+    let rows = [
+        ("a body the relay reads", "/v1/traces"),
+        ("a body drained after a 404", "/v1/logs"),
+    ];
+    for (row, path) in rows {
+        let (relay, langfuse) = relay_with_target(vec![answer(200, ACCEPTED.to_owned())], waits);
+        let head = format!(
+            "POST {path} HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nContent-Length: 100000\r\n\r\n",
+            relay.address
+        );
+        let slow = trickle(relay.address, head, trickling);
+        let started = Instant::now();
+        let answered = post_traces(relay.address, &traces(None, None).to_string());
+        let waited = started.elapsed();
+
+        assert_eq!(answered.status, 200, "{row}: {answered:?}");
+        assert!(
+            waited < Duration::from_secs(5),
+            "{row}: the next request waited {waited:?} behind the slow one"
+        );
+        assert!(
+            slow.join().unwrap().is_some(),
+            "{row}: the slow request was never closed"
+        );
+        assert_eq!(langfuse.asked().len(), 1, "{row}");
+    }
+}
+
+#[test]
+fn chunk_size_lines_and_trailers_count_against_a_budget_of_their_own() {
+    // Trailers with no end: each line is short, together they pass the budget.
+    let mut trailers = b"1\r\na\r\n0\r\n".to_vec();
+    trailers.extend("X-Trailer: 1\r\n".repeat(MAX_FRAMING / 14 + 1).as_bytes());
+    trailers.extend(b"\r\n");
+    assert_eq!(
+        read_chunked(&mut Cursor::new(trailers), MAX_BODY),
+        Err(BodyError::TooLarge)
+    );
+
+    // One-byte chunks: the body stays small, its size lines don't.
+    let mut chunks = "1\r\na\r\n".repeat(MAX_FRAMING / 3 + 1).into_bytes();
+    chunks.extend(b"0\r\n\r\n");
+    assert_eq!(
+        read_chunked(&mut Cursor::new(chunks), MAX_BODY),
+        Err(BodyError::TooLarge)
+    );
+}
+
+#[test]
+fn a_relay_thread_that_doesnt_start_is_kept_and_started_at_a_later_round() {
+    let langfuse = Stub::start(vec![answer(200, ACCEPTED.to_owned())]);
+    let held = HeldTarget::default();
+    held.replace(Some(target()));
+    // A spare port, freed at once.
+    let address = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    let mut listen = RelayListen::new(
+        address,
+        relay_for(&held, &langfuse, test_waits(), &SharedLog::default()),
+    );
+    let mut log = SharedLog::default();
+    let no_threads_left = |_: Box<dyn FnOnce() + Send>| Err(io::Error::other("no threads left"));
+
+    assert!(
+        !listen.start_with(&mut log, &no_threads_left),
+        "a relay that never started was taken as started"
+    );
+    assert!(!listen.start_with(&mut log, &no_threads_left));
+    assert_eq!(
+        log.text(),
+        "guard-local: couldn't start the trace relay, so traces aren't relayed: no threads left\n"
+    );
+
+    assert!(listen.try_start(&mut log), "{}", log.text());
+    let answered = post_traces(address, &traces(None, None).to_string());
+    assert_eq!(answered.status, 200, "{answered:?}");
 }
