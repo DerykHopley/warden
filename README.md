@@ -1538,9 +1538,10 @@ executions (`gcloud run jobs executions list --job warden-migrate --region europ
 Guard Local's binaries release apart from the app, through `.github/workflows/guard-local-release.yml`; a
 `guard-local-v*` tag never starts `release.yml`. To release:
 
-1. Set the version in `guard-local/Cargo.toml` (and `Cargo.lock`, with `guard-local/scripts/cargo.sh check`), and
-   give it a heading in `guard-local/CHANGELOG.md`, `## <version> (unreleased)`, listing what changed on the laptop.
-   Date the heading, `## <version> (YYYY-MM-DD)`, only once everything the release sends Warden is deployed on the
+1. `guard-local/Cargo.toml` already holds the version to release, with its `## <version> (unreleased)` heading in
+   `guard-local/CHANGELOG.md` (step 5 of the last release set both): keep that heading listing what changed on the
+   laptop. To release another version than that one (a minor rather than a patch), change Cargo.toml (and
+   `Cargo.lock`, with `guard-local/scripts/cargo.sh check`) and the heading together. Date the heading, `## <version> (YYYY-MM-DD)`, only once everything the release sends Warden is deployed on the
    live app (a spec's server changes landed and on live): a laptop on a release that sends fields or events the live
    Warden doesn't know yet has them refused or dropped. Merge it.
 2. On the commit to tag, run `guard-local/scripts/container-test.sh`: the fresh install and the upgrade from the
@@ -1570,9 +1571,14 @@ Guard Local's binaries release apart from the app, through `.github/workflows/gu
    two hashes under one tag and target (a hand edit) is refused before anything is downloaded, naming that label and
    its hashes: fix the list by hand, keeping the hash the release's `BINARY_SHA256SUMS` gives. A pre-release (`-rc`)
    tag's binaries can't be accepted (the script refuses its tag), so every report from one opens a hash mismatch.
-5. Move the upgrade test's last release to the one just published: in `guard-local/scripts/container-test.sh`, set
-   `last_release_tag` to the new tag and `last_release_sha256` to its Linux `x86_64` archive's line in the release's
-   `SHA256SUMS`, and land it through a PR.
+5. Start the next version, in one PR: set `guard-local/Cargo.toml` (and `Cargo.lock`, with `cargo.sh check`) to the
+   next version, add its `## <next version> (unreleased)` heading at the top of `CHANGELOG.md`, and move the upgrade
+   test's last release to the one just published (in `guard-local/scripts/container-test.sh`, `last_release_tag` to
+   the new tag and `last_release_sha256` to its Linux `x86_64` archive's line in the release's `SHA256SUMS`). All
+   three land together: the upgrade test refuses a last release with Cargo.toml's own version, so a pin moved before
+   the version is bumped turns every container run red. The first time the pin is 0.3.0 or later, change the upgrade
+   test's last checks in the same PR: it says no hook and no Claude Code settings file only because a 0.2.0 login
+   adds no hook, and a 0.3.0 login does.
 
 GitHub may cancel the macOS job when its macOS runners run short ("The job was not acquired by Runner of type
 hosted"); then rerun the failed jobs of the same run ("Re-run failed jobs"). When a tag's run still can't publish,

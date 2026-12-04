@@ -70,12 +70,22 @@ for record in "${existing[@]}"; do
   label=${record% *}
   [[ -z ${named[$label]-} ]] || continue
   named[$label]=1
-  hashes=()
+  entries=0
+  hashes=() # the label's distinct hashes, in the list's order
   for old in "${existing[@]}"; do
-    [[ ${old% *} != "$label" ]] || hashes+=("${old##* }")
+    [[ ${old% *} == "$label" ]] || continue
+    entries=$((entries + 1))
+    [[ " ${hashes[*]} " == *" ${old##* } "* ]] || hashes+=("${old##* }")
   done
-  ((${#hashes[@]} > 1)) || continue
+  ((entries > 1)) || continue
   duplicates=$((duplicates + 1))
+  if ((${#hashes[@]} == 1)); then
+    times="$entries times"
+    ((entries > 2)) || times=twice
+    printf 'accept-release-hashes.sh: %s lists %s %s with the same hash, %s; delete one entry\n' \
+      "$hashes_ts" "$label" "$times" "${hashes[0]}" >&2
+    continue
+  fi
   times="${#hashes[@]} times"
   ((${#hashes[@]} > 2)) || times=twice
   joined=$(printf ' and as %s' "${hashes[@]}")

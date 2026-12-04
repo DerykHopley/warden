@@ -143,6 +143,24 @@ assert_equal "a tag whose heading is neither dated nor unreleased: exit 1" 1 "$c
 assert_line "a tag whose heading is neither dated nor unreleased: shows the heading" \
   "## 1.2.3 (soon)" "$(grep '::error::' <<<"$out")"
 
+# A date in the heading's shape that no calendar has is refused, naming it, with or without a tag; a 29 February in a
+# leap year passes.
+for date in 2026-13-45 2026-00-10 2026-04-31 2026-02-29 2100-02-29 2026-01-00; do
+  changelog "## 1.2.3 ($date)"
+  for tag in guard-local-v1.2.3 ""; do
+    run_check "$toml" "$tag"
+    assert_equal "a heading dated $date (tag '$tag'): exit 1" 1 "$code"
+    assert_line "a heading dated $date (tag '$tag'): says it isn't a real date" \
+      "$date, which isn't a real date" "$(grep '::error::' <<<"$out")"
+    assert_equal "a heading dated $date (tag '$tag'): outputs nothing" "" "$outputs"
+  done
+done
+for date in 2028-02-29 2000-02-29 2026-12-31; do
+  changelog "## 1.2.3 ($date)"
+  run_check "$toml" guard-local-v1.2.3
+  assert_equal "a heading dated $date: exit 0" 0 "$code"
+done
+
 # With no tag (a PR, or a run by hand), Cargo.toml's version needs a heading, and (unreleased) is enough.
 changelog '## 1.2.2 (2026-01-01)'
 run_check "$toml"

@@ -25,11 +25,11 @@ image=localhost/guard-local-test:latest
 name=guard-local-test-$$
 
 # The last published release, for the upgrade test (#1097): its tag, and its Linux x86_64 archive's SHA-256 from that
-# release's SHA256SUMS. After publishing a release, move both to it (README, "Releasing Guard Local").
-# GUARD_LOCAL_TEST_LAST_RELEASE_SHA256 replaces the hash for this script's own test only, whose fake curl serves
-# other bytes.
+# release's SHA256SUMS. After publishing a release, move both to it in the PR that bumps Cargo.toml to the next
+# version (README, "Releasing Guard Local", step 5). Nothing in the environment replaces them: this script's own test
+# runs a copy with its fake archive's hash written in.
 last_release_tag=guard-local-v0.2.0
-last_release_sha256=${GUARD_LOCAL_TEST_LAST_RELEASE_SHA256:-a33e4f480ef4b81ad3ffc8c060d02e27818ddfbfb1df1c69e731fb12d187f7a4}
+last_release_sha256=a33e4f480ef4b81ad3ffc8c060d02e27818ddfbfb1df1c69e731fb12d187f7a4
 last_release_url=https://github.com/DerykHopley/warden/releases/download/$last_release_tag/guard-local-$target.tar.gz
 
 for tool in podman jq curl sha256sum; do

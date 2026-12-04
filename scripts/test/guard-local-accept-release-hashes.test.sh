@@ -315,6 +315,25 @@ cmp -s "$scratch/before-duplicate" "$repo/$hashes_ts" || fail "a duplicate label
 pass "a duplicate label under another tag: the file is byte for byte the same"
 assert_equal "a duplicate label under another tag: gh is never called, so nothing is downloaded" "" \
   "$(cat "$releases/calls")"
+
+# The same label listed twice with the same hash: refused, saying to delete one entry, never "as H and as H".
+reset_repo
+run_accept -- guard-local-v1.0.0
+assert_equal "a label listed twice with the same hash: accepting guard-local-v1.0.0 first: exit 0" 0 "$code"
+add_by_hand guard-local-v1.0.0 x86_64-unknown-linux-musl "${v100[3]%% *}"
+cp "$repo/$hashes_ts" "$scratch/before-duplicate"
+: >"$releases/calls"
+refused "a label listed twice with the same hash" \
+  "release-hashes.ts lists guard-local-v1.0.0 x86_64-unknown-linux-musl twice with the same hash, ${v100[3]%% *}; delete one entry" \
+  -- guard-local-v1.0.1
+assert_no_line "a label listed twice with the same hash: doesn't name the hash twice" \
+  "as ${v100[3]%% *} and as ${v100[3]%% *}" "$out"
+assert_no_line "a label listed twice with the same hash: doesn't call it a rebuild" "rebuilt binary" "$out"
+cmp -s "$scratch/before-duplicate" "$repo/$hashes_ts" ||
+  fail "a label listed twice with the same hash: the file changed"
+pass "a label listed twice with the same hash: the file is byte for byte the same"
+assert_equal "a label listed twice with the same hash: gh is never called, so nothing is downloaded" "" \
+  "$(cat "$releases/calls")"
 rm -rf "$releases/guard-local-v1.0.0" "$releases/guard-local-v1.0.1"
 
 reset_repo

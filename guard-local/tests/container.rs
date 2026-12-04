@@ -2027,7 +2027,10 @@ fn an_upgrade_from_the_last_release_keeps_the_device_token_and_link() {
         "a login started after the upgrade"
     );
 
-    // No hook and no settings file: only a login adds the hook (the README's upgrade part).
+    // No hook and no settings file: only a login adds the hook (the README's upgrade part). This holds only for a
+    // 0.2.0 baseline in this container, which has no uv: a 0.2.0 login adds no hook, and with no SafeAgents the 0.3.0
+    // service writes no base URL into the settings. Once the pinned last release is 0.3.0 or later, its login adds
+    // the hook before the upgrade, so these two checks change ("Releasing Guard Local", step 5).
     assert_eq!(listing(&paths().claude_dir()), claude_folder);
     assert!(!paths().claude_settings().exists());
     reset_script();

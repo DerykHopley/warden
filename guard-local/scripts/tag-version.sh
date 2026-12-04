@@ -47,8 +47,25 @@ date=${heading#"## $version"}
 if [[ "$date" == " (unreleased)" ]]; then
   [[ -z "$tag" ]] ||
     error "CHANGELOG.md's heading for $version still says (unreleased) ($changelog): date it when releasing, as \"## $version (YYYY-MM-DD)\", then tag again."
-elif ! [[ "$date" =~ ^\ \([0-9]{4}-[0-9]{2}-[0-9]{2}\)$ ]]; then
+elif ! [[ "$date" =~ ^\ \(([0-9]{4})-([0-9]{2})-([0-9]{2})\)$ ]]; then
   error "CHANGELOG.md's heading for $version ($changelog) is \"$heading\": write \"## $version (YYYY-MM-DD)\", or \"## $version (unreleased)\" until it's released."
+else
+  # A real date, checked in bash alone (no GNU date, so it runs the same with macOS's bash 3.2 by hand). 10# reads
+  # 08 and 09 as decimal.
+  year=$((10#${BASH_REMATCH[1]}))
+  month=$((10#${BASH_REMATCH[2]}))
+  day=$((10#${BASH_REMATCH[3]}))
+  days_in_month=31
+  case $month in
+    4 | 6 | 9 | 11) days_in_month=30 ;;
+    2)
+      days_in_month=28
+      if ((year % 4 == 0 && (year % 100 != 0 || year % 400 == 0))); then days_in_month=29; fi
+      ;;
+  esac
+  if ((month < 1 || month > 12 || day < 1 || day > days_in_month)); then
+    error "CHANGELOG.md's heading for $version ($changelog) dates it ${date:2:10}, which isn't a real date: write the day it's released, as \"## $version (YYYY-MM-DD)\"."
+  fi
 fi
 
 if [[ -n "$tag" ]]; then
