@@ -446,8 +446,9 @@ function reason(line: ChatEvalResultLine): string {
  *
  * Anthropic's calls start on the key the settings chose (#1137). When the first key runs out of credit mid-run and the
  * backup is set, that call is made again on the backup, every later Anthropic call uses it, and the run says so once;
- * each line and grader says which key paid (`anthropic_key`). With no backup left, the case's line is saved with its
- * error and the run stops before the next case, with `outOfCredit` naming the key's variable.
+ * each line and grader says which key paid (`anthropic_key`), and a line whose grader call failed which key that call was
+ * on (`grader_anthropic_key`, #1129). With no backup left, the case's line is saved with its error and the run stops
+ * before the next case, with `outOfCredit` naming the key's variable and, in its line, the model whose call ran it out.
  *
  * A case's cost is saved with its line, as the case ends. A run that dies mid-case (killed, or a thrown error) saves
  * no line for that case, so the next run's cap doesn't count what its finished calls cost: at most one case's calls,
@@ -525,12 +526,19 @@ export async function runChatEval({
     return { results, ran, team: undefined, capped: undefined, outOfCredit: undefined };
   }
   if (settings.backupNotice !== undefined) log(settings.backupNotice);
-  /** After a saved line: the stop when its call ran an Anthropic key out of credit with no backup left (#1137). */
-  const outOfCredit = (c: ChatCase, model: ChatEvalModel) => {
+  /**
+   * After a saved line: the stop when its call ran an Anthropic key out of credit with no backup left (#1137), naming
+   * the model whose call ran it out (#1129): the answer's, or the grader's when `graded` (a regrade, or a case whose
+   * answer call answered, so only its grader call could have).
+   */
+  const outOfCredit = (c: ChatCase, model: ChatEvalModel, graded: boolean) => {
     if (keys?.outOfCredit === undefined) return undefined;
     const variable = ANTHROPIC_KEY_VARIABLES[keys.outOfCredit];
+    const after = graded
+      ? `grading ${c.name} on ${settings.grader.model}`
+      : `${c.name} on ${model.model}`;
     const message =
-      `stopped after ${c.name} on ${model.model}: ${variable} is out of credit, with no backup key to switch ` +
+      `stopped after ${after}: ${variable} is out of credit, with no backup key to switch ` +
       "to; a rerun carries on from the results file";
     log(message);
     printCounts();
@@ -635,7 +643,7 @@ export async function runChatEval({
           `${line.provider} ${model.model} ${c.name}: ${line.pass === true ? "pass" : "FAIL"}` +
             ` (regraded by ${settings.grader.model}: ${reason(line)})`,
         );
-        const stopped = outOfCredit(c, model);
+        const stopped = outOfCredit(c, model, true);
         if (stopped !== undefined)
           return { results, ran, team: seed.team, capped: undefined, outOfCredit: stopped };
         continue;
@@ -729,7 +737,7 @@ export async function runChatEval({
         `${model.provider} ${model.model} ${c.name}: ${line.pass === true ? "pass" : "FAIL"}` +
           ` (${reason(line)}, ${line.ms} ms)`,
       );
-      const stopped = outOfCredit(c, model);
+      const stopped = outOfCredit(c, model, line.checks !== null);
       if (stopped !== undefined)
         return { results, ran, team: seed.team, capped: undefined, outOfCredit: stopped };
     }
@@ -763,8 +771,10 @@ type Grading = {
 
 /**
  * `answer` graded against `record` by `grading`'s grader, and `checks` passed again with its verdict: the line's pass,
- * its grader field (empty when there's no verdict) and its error (a failed or invalid grader call's). A refused answer
- * (`null`) makes no grader call. A ModelCallFailed is the case's error; anything else thrown is the harness's own fault.
+ * its grader field and its error (a failed or invalid grader call's). The grader field is the verdict, or, when the call
+ * failed, which Anthropic key it was on (`grader_anthropic_key`, #1129) for an `anthropic` grader, else empty. A refused
+ * answer (`null`) makes no grader call. A ModelCallFailed is the case's error; anything else thrown is the harness's
+ * own fault.
  */
 async function gradeCase(
   { grader, model, tally, keys }: Grading,
@@ -773,7 +783,7 @@ async function gradeCase(
   checks: CaseOutcome["checks"],
 ): Promise<{
   pass: boolean | null;
-  graderField: Pick<ChatEvalResultLine, "grader">;
+  graderField: Pick<ChatEvalResultLine, "grader" | "grader_anthropic_key">;
   error: string | null;
 }> {
   let graded: Graded | undefined;
@@ -793,14 +803,17 @@ async function gradeCase(
     error,
     record,
   });
-  return {
-    pass,
-    graderField:
-      graded === undefined
-        ? {}
-        : { grader: { ...graderOf(model, graded, cleared, tally.grader), ...paidBy(model, keys) } },
-    error,
-  };
+  let graderField: Pick<ChatEvalResultLine, "grader" | "grader_anthropic_key"> = {};
+  if (graded !== undefined)
+    graderField = {
+      grader: { ...graderOf(model, graded, cleared, tally.grader), ...paidBy(model, keys) },
+    };
+  else if (error !== null) {
+    // The key the failed call was last made on: the backup when it switched to it before failing.
+    const { anthropic_key: key } = paidBy(model, keys);
+    if (key !== undefined) graderField = { grader_anthropic_key: key };
+  }
+  return { pass, graderField, error };
 }
 
 /**
