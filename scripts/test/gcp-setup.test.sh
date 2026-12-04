@@ -77,7 +77,8 @@ bindings_to() {
 # The write app's two secrets (#334): only the two services read them, so Fix PRs open from the service alone. No
 # Scan Job reads either: Scans stay read-only.
 write_secrets="warden-github-write-app-client-secret warden-github-write-app-private-key"
-# The Judge's three keys (#482), made by hand: the Scan Jobs call OpenRouter and trace to Langfuse with them.
+# The Judge's three keys (#482), made by hand: the Scan Jobs call OpenRouter and trace to Langfuse with them, and so
+# do the services, for Ask Warden (#1135).
 judge_secrets="warden-openrouter-api-key warden-langfuse-public-key warden-langfuse-secret-key"
 # assert_write_secrets_services_only <label> <text>: in the text (a dry run's output, or a real run's recorded calls),
 # each write-app secret is granted to warden-run and warden-preview-run, and to no other account.
@@ -95,7 +96,7 @@ assert_write_secrets_services_only() {
   done
 }
 
-assert_equal "warden-run gets Cloud SQL client, eight secrets and the Scan Job's executor with overrides, nothing else" \
+assert_equal "warden-run gets Cloud SQL client, eleven secrets (the Judge's three among them) and the Scan Job's executor with overrides, nothing else" \
   "projects $project roles/cloudsql.client
 run warden-scan roles/run.jobsExecutorWithOverrides
 secrets warden-clerk-jwt-key roles/secretmanager.secretAccessor
@@ -105,6 +106,9 @@ secrets warden-github-app-client-secret roles/secretmanager.secretAccessor
 secrets warden-github-app-private-key roles/secretmanager.secretAccessor
 secrets warden-github-write-app-client-secret roles/secretmanager.secretAccessor
 secrets warden-github-write-app-private-key roles/secretmanager.secretAccessor
+secrets warden-langfuse-public-key roles/secretmanager.secretAccessor
+secrets warden-langfuse-secret-key roles/secretmanager.secretAccessor
+secrets warden-openrouter-api-key roles/secretmanager.secretAccessor
 secrets warden-pseudonym-key roles/secretmanager.secretAccessor" \
   "$(bindings_to warden-run)"
 # The pseudonym keys (#185): the live service reads the live key, a preview its own, and nothing else reads either.
@@ -149,10 +153,13 @@ secrets warden-langfuse-public-key roles/secretmanager.secretAccessor
 secrets warden-langfuse-secret-key roles/secretmanager.secretAccessor
 secrets warden-openrouter-api-key roles/secretmanager.secretAccessor" \
   "$(bindings_to warden-scan)"
-# The Judge's keys (#482): the two Scan Jobs' accounts only, never a service's.
+# The Judge's keys (#482): the two Scan Jobs' accounts, and the two services' for Ask Warden (#1135). No other account:
+# the daily Job starts Judge runs as warden-scan, and no migration or deploy account calls a model.
 for secret in $judge_secrets; do
-  assert_equal "only warden-scan and warden-preview-scan read $secret" \
-    "--member=serviceAccount:warden-preview-scan@$project.iam.gserviceaccount.com
+  assert_equal "only warden-scan, warden-preview-scan, warden-run and warden-preview-run read $secret" \
+    "--member=serviceAccount:warden-preview-run@$project.iam.gserviceaccount.com
+--member=serviceAccount:warden-preview-scan@$project.iam.gserviceaccount.com
+--member=serviceAccount:warden-run@$project.iam.gserviceaccount.com
 --member=serviceAccount:warden-scan@$project.iam.gserviceaccount.com" \
     "$(grep -F "add-iam-policy-binding $secret " <<<"$output" | grep -o -- '--member=[^ ]*' | sort)"
 done
@@ -197,7 +204,7 @@ assert_equal "only warden-daily reads the admin password" \
   "--member=serviceAccount:warden-daily@$project.iam.gserviceaccount.com" \
   "$(grep -F 'add-iam-policy-binding warden-db-admin-password' <<<"$output" | grep -o -- '--member=[^ ]*')"
 
-assert_equal "warden-preview-run gets Cloud SQL client, the preview app password, the Clerk and GitHub app secrets, the preview pseudonym key and the preview Scan Job's executor with overrides, nothing else" \
+assert_equal "warden-preview-run gets Cloud SQL client, the preview app password, the Clerk and GitHub app secrets, the Judge's three, the preview pseudonym key and the preview Scan Job's executor with overrides, nothing else" \
   "projects $project roles/cloudsql.client
 run warden-scan-preview roles/run.jobsExecutorWithOverrides
 secrets warden-clerk-jwt-key roles/secretmanager.secretAccessor
@@ -207,6 +214,9 @@ secrets warden-github-app-client-secret roles/secretmanager.secretAccessor
 secrets warden-github-app-private-key roles/secretmanager.secretAccessor
 secrets warden-github-write-app-client-secret roles/secretmanager.secretAccessor
 secrets warden-github-write-app-private-key roles/secretmanager.secretAccessor
+secrets warden-langfuse-public-key roles/secretmanager.secretAccessor
+secrets warden-langfuse-secret-key roles/secretmanager.secretAccessor
+secrets warden-openrouter-api-key roles/secretmanager.secretAccessor
 secrets warden-preview-pseudonym-key roles/secretmanager.secretAccessor" \
   "$(bindings_to warden-preview-run)"
 
@@ -386,7 +396,7 @@ WARDEN_GITHUB_WRITE_APP_CLIENT_ID
 WARDEN_JUDGE_KEYS" \
   "$variables"
 # The Judge's three secrets exist once preflight passes, so the line that lets a deploy pin them is printed (#482).
-assert_line "the Judge's keys variable switches them on for the Scan Jobs" \
+assert_line "the Judge's keys variable switches them on for the Scan Jobs and the services" \
   "gh variable set WARDEN_JUDGE_KEYS --body on --repo $repo"
 write_variable="gh variable set WARDEN_GITHUB_WRITE_APP_CLIENT_ID --body \"\$(secret-tool lookup service warden-github-write-app-client-id)\" --repo $repo"
 assert_equal "the write app's client id is read from the keyring when the line is pasted" \

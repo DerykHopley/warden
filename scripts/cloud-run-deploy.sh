@@ -28,13 +28,16 @@
 #        Actions sets, name the revision. WARDEN_GITHUB_WRITE_APP_CLIENT_ID (the write GitHub app's client id, public;
 #        optional): set, the revision also gets it and the write app's two secrets, and opens Fix PRs; unset or empty,
 #        Fix PRs stay off. A preview shares the live write app; no Scan Job gets it. WARDEN_JUDGE_KEYS (optional, any
-#        non-empty value): set, the Scan Job also gets the Judge's OpenRouter and Langfuse keys (#482); unset or
-#        empty, as until those three secrets exist, it gets none, and a Judge run stops naming OPENROUTER_API_KEY. A
-#        preview shares the live keys; no revision gets them. WARDEN_TEAM_CREATION_LIMIT (discord or open) and
-#        WARDEN_DISCORD_SERVER_ID (17 to 20 digits), each optional and in the form the server reads, checked before
-#        anything changes (#900): set, the revision gets each as given; unset or empty, it gets none, and the server's
-#        default holds (discord with no Discord server: only the Team creators list may create a Team). A preview reads
-#        the same two. No job gets either. HEALTH_ATTEMPTS and HEALTH_INTERVAL (seconds) bound the health gate.
+#        non-empty value): set, the Scan Job and the revision also get the Judge's OpenRouter and Langfuse keys (#482,
+#        #1135: Ask Warden calls OpenRouter from the service); unset or empty, as until those three secrets exist,
+#        neither gets them, a Judge run stops naming OPENROUTER_API_KEY, and Ask Warden answers 503. A preview shares
+#        the live keys. Set it only once gcp-setup.sh has let the run accounts read them (README.md, "Setting up
+#        Google Cloud"): Cloud Run checks that as it deploys. WARDEN_TEAM_CREATION_LIMIT (discord or
+#        open) and WARDEN_DISCORD_SERVER_ID (17 to 20 digits), each optional and in the form the server reads, checked
+#        before anything changes (#900): set, the revision gets each as given; unset or empty, it gets none, and the
+#        server's default holds (discord with no Discord server: only the Team creators list may create a Team). A
+#        preview reads the same two. No job gets either. HEALTH_ATTEMPTS and HEALTH_INTERVAL (seconds) bound the
+#        health gate.
 # Needs: gcloud signed in as an account that may deploy the mode's job and service and act as its accounts; curl; jq;
 #        git, for a release.
 # The secret versions it pins, and what it shares with the rollback, are in scripts/lib/cloud-run.sh.
@@ -145,6 +148,17 @@ deploy_revision() {
     write_key=$(pinned "$GITHUB_WRITE_APP_PRIVATE_KEY") || exit 1
     env+=("GITHUB_WRITE_APP_CLIENT_ID=$WARDEN_GITHUB_WRITE_APP_CLIENT_ID")
     secrets+=("GITHUB_WRITE_APP_CLIENT_SECRET=$write_secret" "GITHUB_WRITE_APP_PRIVATE_KEY=$write_key")
+  fi
+  # The Judge's three, only when WARDEN_JUDGE_KEYS is set, as for the Scan Job (update_scan_job): Ask Warden (#1135)
+  # calls OpenRouter with the key, and its trace goes to the Langfuse project. A preview shares them, under the key's
+  # $15 cap. Unset or empty, the revision gets none, and Ask Warden answers 503 (not set up).
+  if [[ -n ${WARDEN_JUDGE_KEYS:-} ]]; then
+    local openrouter_key langfuse_public langfuse_secret
+    openrouter_key=$(pinned warden-openrouter-api-key) || exit 1
+    langfuse_public=$(pinned warden-langfuse-public-key) || exit 1
+    langfuse_secret=$(pinned warden-langfuse-secret-key) || exit 1
+    secrets+=("OPENROUTER_API_KEY=$openrouter_key" "LANGFUSE_PUBLIC_KEY=$langfuse_public"
+      "LANGFUSE_SECRET_KEY=$langfuse_secret")
   fi
   # Who besides the Team creators list may create a Team (#900, ADR 0011): each value only when set, as given (main
   # checked its form). Unset or empty, the revision gets none, and the server's default holds: discord with no Discord
