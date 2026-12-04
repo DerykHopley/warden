@@ -132,7 +132,7 @@ fn login_with(
     sandbox: &Sandbox,
     request: Request,
     keyring: &FakeKeyring,
-    clock: &TestClock,
+    clock: &dyn Clock,
 ) -> Ran {
     let client = DeviceClient::new();
     let (mut out, mut err) = (Vec::new(), Vec::new());
@@ -1339,6 +1339,208 @@ fn logging_in_again_while_another_run_holds_the_lock_keeps_the_first_folder_rout
     assert!(!second.join("settings.json").exists());
 }
 
+/// Asserts `failure` is login's refusal over a `device.json` it can't read, for `why`, the reason
+/// `LinkedDevice::load` gives: it names the file and the reason, where Guard Local's hook may still be, and what to do.
+fn assert_unreadable_device_file(sandbox: &Sandbox, failure: &Failure, why: &str) {
+    assert_eq!(failure.code, 1, "{failure}");
+    let message = &failure.message;
+    assert!(
+        message.contains("can't tell which Claude Code settings folder an earlier login routed"),
+        "{message}"
+    );
+    assert!(message.contains(why), "{why}: {message}");
+    assert!(
+        message.contains(&sandbox.paths.claude_settings().display().to_string()),
+        "{message}"
+    );
+    assert!(message.contains("CLAUDE_CONFIG_DIR"), "{message}");
+    assert!(
+        message.contains(&format!(
+            "delete {} and run `guard-local login` again",
+            sandbox.paths.device_file().display()
+        )),
+        "{message}"
+    );
+}
+
+/// Guard Local's hook and its base URL are still in `first`'s settings, and none were written into `second`'s.
+fn assert_first_still_routed(sandbox: &Sandbox, first: &Path, second: &Path) {
+    let settings = json_at(&first.join("settings.json"));
+    assert!(has_our_hook(&settings), "{settings}");
+    let base_url = claude_settings::base_url(&sandbox.paths.claude_folder(Some(first)));
+    assert!(matches!(base_url, Ok(Some(_))), "{base_url:?}");
+    assert!(!second.join("settings.json").exists());
+}
+
+#[test]
+fn a_login_over_a_device_json_it_cannot_read_is_refused_leaving_the_earlier_folder_routed() {
+    // #1046: read as "no earlier login", it forgot the folder an earlier login routed and wrote over the only file
+    // naming it, so nothing would ever take Guard Local out of that folder.
+    // SAFETY: geteuid has no preconditions and can't fail.
+    let as_root = unsafe { libc::geteuid() } == 0;
+    for case in ["not JSON", "mode 000", "a directory"] {
+        if case == "mode 000" && as_root {
+            // Root reads it anyway.
+            continue;
+        }
+        let stub = stub_for_logins(2);
+        let sandbox = installed(&stub.url);
+        let first = sandbox.paths.root().join(".claude-first");
+        let second = sandbox.paths.root().join(".claude-second");
+        login_routing(&sandbox, &FakeKeyring::new(), Some(first.as_os_str()));
+        // The service's base URL, as it writes it into the routed folder.
+        claude_settings::add_base_url(&sandbox.paths.claude_folder(Some(&first))).unwrap();
+        let file = sandbox.paths.device_file();
+        let earlier = std::fs::read(&file).unwrap();
+        match case {
+            "not JSON" => std::fs::write(&file, "{ not json").unwrap(),
+            "mode 000" => {
+                std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap()
+            }
+            _ => {
+                std::fs::remove_file(&file).unwrap();
+                std::fs::create_dir(&file).unwrap();
+            }
+        }
+        let why = LinkedDevice::load(&sandbox.paths).unwrap_err();
+
+        let ran = login_with(
+            &sandbox,
+            Request {
+                user_name: Some("ada"),
+                claude_config_dir: Some(second.as_os_str()),
+                ..request(Some(TEAM), Some("company"))
+            },
+            &FakeKeyring::new(),
+            &TestClock::default(),
+        );
+
+        let failure = ran.result.unwrap_err();
+        assert_unreadable_device_file(&sandbox, &failure, &why);
+        assert_eq!(
+            stub.asked().len(),
+            2,
+            "{case}: the second login asked Warden"
+        );
+        match case {
+            "not JSON" => assert_eq!(std::fs::read(&file).unwrap(), b"{ not json"),
+            "mode 000" => {
+                let mode = std::fs::metadata(&file).unwrap().permissions().mode();
+                assert_eq!(mode & 0o777, 0, "{mode:o}");
+                std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+                assert_eq!(std::fs::read(&file).unwrap(), earlier);
+            }
+            _ => assert_eq!(std::fs::read_dir(&file).unwrap().count(), 0),
+        }
+        assert_first_still_routed(&sandbox, &first, &second);
+    }
+}
+
+#[test]
+fn a_device_json_it_cannot_read_is_refused_before_the_keyring_the_kind_question_and_warden() {
+    let stub = Stub::start(Vec::new());
+    let sandbox = installed(&stub.url);
+    write_device_file(&sandbox, "{ not json");
+    let keyring = FakeKeyring::new();
+    let mut terminal: &[u8] = b"Personal\n";
+
+    let ran = login_with(
+        &sandbox,
+        Request {
+            terminal: Some(&mut terminal),
+            ..request(Some(TEAM), None)
+        },
+        &keyring,
+        &TestClock::default(),
+    );
+
+    let failure = ran.result.unwrap_err();
+    assert_unreadable_device_file(&sandbox, &failure, "isn't one Guard Local wrote");
+    assert!(
+        stub.asked().is_empty(),
+        "it asked Warden: {:?}",
+        stub.asked()
+    );
+    assert!(keyring.calls().is_empty(), "{:?}", keyring.calls());
+    assert_eq!(terminal, b"Personal\n", "it asked the kind");
+    assert!(!ran.out.contains(KIND_QUESTION), "{}", ran.out);
+}
+
+/// Time that passes only when the login sleeps, as `TestClock`'s, writing `contents` into `file` each time it does,
+/// as another process might while the login polls.
+struct RewritingClock<'a> {
+    time: TestClock,
+    file: &'a Path,
+    contents: &'a str,
+}
+
+impl Clock for RewritingClock<'_> {
+    fn now(&self) -> Duration {
+        self.time.now()
+    }
+
+    fn sleep(&self, wait: Duration) {
+        self.time.sleep(wait);
+        std::fs::write(self.file, self.contents).unwrap();
+    }
+}
+
+#[test]
+fn a_device_json_that_becomes_unreadable_while_the_login_polls_fails_it_changing_no_settings_and_keeping_no_token()
+ {
+    // #1046: the read under the install lock, after the start, is handled as the one before it, not as no earlier
+    // login.
+    let stub = Stub::start(vec![
+        answer(201, started(600, 5)),
+        answer(
+            201,
+            issued_linking(DEVICE_ID, TOKEN, Some(DeviceLink::Verified)),
+        ),
+        answer(201, started(600, 5)),
+        pending(),
+        answer(
+            201,
+            issued_linking("dev_second", "wdt_second", Some(DeviceLink::Verified)),
+        ),
+    ]);
+    let sandbox = installed(&stub.url);
+    let keyring = FakeKeyring::new();
+    let first = sandbox.paths.root().join(".claude-first");
+    let second = sandbox.paths.root().join(".claude-second");
+    login_routing(&sandbox, &keyring, Some(first.as_os_str()));
+    claude_settings::add_base_url(&sandbox.paths.claude_folder(Some(&first))).unwrap();
+    let file = sandbox.paths.device_file();
+    let clock = RewritingClock {
+        time: TestClock::default(),
+        file: &file,
+        contents: "{ not json",
+    };
+
+    let ran = login_with(
+        &sandbox,
+        Request {
+            user_name: Some("ada"),
+            claude_config_dir: Some(second.as_os_str()),
+            ..request(Some(TEAM), Some("company"))
+        },
+        &keyring,
+        &clock,
+    );
+
+    let failure = ran.result.unwrap_err();
+    assert_eq!(
+        stub.asked().len(),
+        5,
+        "the second login didn't get its token"
+    );
+    let why = LinkedDevice::load(&sandbox.paths).unwrap_err();
+    assert_unreadable_device_file(&sandbox, &failure, &why);
+    assert!(failure.message.contains(REGISTERED), "{failure}");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "{ not json");
+    assert_first_still_routed(&sandbox, &first, &second);
+    assert_eq!(keyring.token(stub.url.as_str()), None);
+}
+
 /// A Device id as Warden makes them: a UUID.
 const EARLIER_DEVICE: &str = "0b6c3f1e-8d2a-4c5b-9e7f-1a2b3c4d5e6f";
 
@@ -1377,13 +1579,13 @@ fn the_start_names_the_device_this_laptop_had_in_the_same_team() {
         start_after(Some(&linked_json(EARLIER_DEVICE, TEAM))),
         serde_json::json!({ "team": TEAM, "kind": "company", "replaces_device_id": EARLIER_DEVICE })
     );
-    // None to name: no device.json, another Team's Device, an unreadable file, an id that isn't a UUID.
+    // None to name: no device.json, another Team's Device, an id that isn't a UUID. (An unreadable file refuses the
+    // login before its start, #1046.)
     let other_team = linked_json(EARLIER_DEVICE, "org_other");
     let not_a_uuid = linked_json("dev_first", TEAM);
     for (case, contents) in [
         ("no device.json", None),
         ("another Team's", Some(other_team.as_str())),
-        ("an unreadable file", Some("{ not json")),
         ("an id that isn't a UUID", Some(not_a_uuid.as_str())),
     ] {
         assert_eq!(
