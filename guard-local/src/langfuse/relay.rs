@@ -15,13 +15,12 @@
 use std::io::{self, BufRead, BufReader, ErrorKind, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc::{SyncSender, TrySendError};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Map, Value};
 
-use super::checks::{Handed, PostedCheck, Received, ToolSpan};
+use super::checks::{Hand, PostedCheck, Received, Refused, ToolSpan};
 use super::{HeldTarget, LangfuseTarget, OTEL_TRACES_PATH, langfuse_host_from, say};
 
 /// The path Claude Code and the hook post traces to: OTLP/HTTP's default.
@@ -171,7 +170,7 @@ pub struct Relay {
     log: Mutex<Box<dyn Write + Send>>,
     /// Where it hands each SafeAgents check it takes, and the tool spans of each trace batch Langfuse took: the checks
     /// thread. With none, it takes no checks and reads no tool spans.
-    checks: Option<SyncSender<Handed>>,
+    checks: Option<Hand>,
     /// Why the last check the checks thread couldn't take was dropped: logged once until it changes.
     last_dropped_check: Mutex<Option<&'static str>>,
     /// Held while a connection parses a trace body, tags it and writes it out again, and for nothing else: a body
@@ -220,7 +219,7 @@ impl Relay {
 
     /// The relay, taking SafeAgents checks at `CHECKS_PATH` and handing each to `checks`, with the tool spans of each
     /// trace batch Langfuse took.
-    pub fn with_checks(mut self, checks: SyncSender<Handed>) -> Relay {
+    pub fn with_checks(mut self, checks: Hand) -> Relay {
         self.checks = Some(checks);
         self
     }
@@ -411,11 +410,11 @@ impl Relay {
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default();
         let handed = match &self.checks {
-            Some(checks) => checks.try_send(Handed::Check(Received {
+            Some(checks) => checks.check(Received {
                 check,
                 at,
                 taken: Instant::now(),
-            })),
+            }),
             // `answer` routes no check here without a checks thread.
             None => return Answer::refusal(404),
         };
@@ -424,8 +423,8 @@ impl Relay {
                 *lock(&self.last_dropped_check) = None;
                 return Answer::read(202, "{}");
             }
-            Err(TrySendError::Full(_)) => "the checks' queue is full",
-            Err(TrySendError::Disconnected(_)) => "the checks' thread has stopped",
+            Err(Refused::Full) => "the checks' queue is full",
+            Err(Refused::Stopped) => "the checks' thread has stopped",
         };
         // Compared and set under one lock, so two connections dropping for one cause log one line.
         let mut last = lock(&self.last_dropped_check);
@@ -437,7 +436,8 @@ impl Relay {
     }
 
     /// Sends `body` to the target's Langfuse, and gives back `200 {}` when it took it, else `502 {}`. Once it took it,
-    /// hands `tool_spans` to the checks thread, or drops them when its queue is full: the relay never waits on it.
+    /// hands `tool_spans` to the checks thread, or drops them when its queue's room for tool spans is full, which is
+    /// apart from its checks' room: the relay never waits on it, and tool spans never turn a check away.
     fn forward(&self, target: &LangfuseTarget, body: Vec<u8>, tool_spans: Vec<ToolSpan>) -> Answer {
         let url = format!(
             "{}{OTEL_TRACES_PATH}",
@@ -473,7 +473,7 @@ impl Relay {
             && let Some(checks) = &self.checks
         {
             // Their checks go on traces of their own when it can't take them now.
-            let _ = checks.try_send(Handed::Spans(tool_spans));
+            let _ = checks.spans(target.clone(), tool_spans);
         }
         // Compared and set under one lock, taken only once Langfuse has answered or not, so two connections failing for
         // one cause log one line.

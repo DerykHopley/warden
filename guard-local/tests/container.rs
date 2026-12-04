@@ -2964,7 +2964,9 @@ fn a_company_device_sends_claude_codes_traces_to_its_langfuse_through_the_relay_
     assert_eq!(export_a_span(ORG_A), "403");
     assert_eq!(post_a_check(ORG_A), "403");
     a_flagged_call_runs_the_hook(2, "toolu_1127_personal", ORG_A);
-    // Long enough for a check the relay had taken to reach Langfuse, as the first one did.
+    // Its tool span is refused too. Had the relay taken the check and the span, the check would join the span and
+    // reach Langfuse at once, as the first one did, rather than at its 30 s wait: this is long enough for that.
+    assert_eq!(export_a_tool_span(ORG_A, "toolu_1127_personal"), "403");
     std::thread::sleep(CHECK_SETTLES);
     assert_eq!(langfuse.requests().len(), 4, "{:?}", langfuse.requests());
     assert_eq!(

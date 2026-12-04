@@ -6,6 +6,7 @@ use serde_json::json;
 
 use super::*;
 use crate::hook::RELAY_WAIT;
+use crate::langfuse::checks::handover;
 use crate::langfuse::testing::*;
 use crate::test_support::laptop::{ORG_A, ORG_B};
 use crate::test_support::warden_stub::{Step, Stub, answer};
@@ -777,7 +778,7 @@ fn a_check_the_checks_thread_cant_take_is_dropped_with_one_line_per_cause() {
     held.replace(Some(target()));
     let log = SharedLog::default();
     // A checks thread with room for one check, which reads none: the first is taken, the next find it full.
-    let (hand, checks) = std::sync::mpsc::sync_channel(1);
+    let (hand, checks) = handover(1, 1);
     let relay = relay_for(&held, &langfuse, test_waits(), &log).with_checks(hand);
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
@@ -955,12 +956,12 @@ fn a_tool_span_langfuse_refused_or_with_ids_that_arent_lowercase_hex_isnt_kept()
 }
 
 #[test]
-fn a_full_checks_channel_drops_the_tool_spans_and_the_forward_doesnt_wait_for_it() {
+fn a_full_queue_for_tool_spans_drops_them_and_the_forward_doesnt_wait_for_it() {
     let langfuse = Stub::start(vec![answer(200, ACCEPTED.to_owned())]);
     let held = HeldTarget::default();
     held.replace(Some(target()));
-    // A checks thread that takes nothing: every handover finds it full.
-    let (hand, _checks) = std::sync::mpsc::sync_channel(0);
+    // A checks thread with no room for tool spans: every handover of them finds it full.
+    let (hand, _checks) = handover(1, 0);
     let relay = relay_for(&held, &langfuse, test_waits(), &SharedLog::default()).with_checks(hand);
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
@@ -975,6 +976,28 @@ fn a_full_checks_channel_drops_the_tool_spans_and_the_forward_doesnt_wait_for_it
 
     assert_eq!(answered.status, 200, "{answered:?}");
     assert!(waited < RELAY_WAIT, "the trace POST waited {waited:?}");
+}
+
+#[test]
+fn tool_spans_waiting_for_the_checks_thread_never_turn_a_check_away() {
+    let langfuse = Stub::start(vec![answer(200, ACCEPTED.to_owned())]);
+    let held = HeldTarget::default();
+    held.replace(Some(target()));
+    // A checks thread with room for one check and one batch of tool spans, which reads nothing: the batch waits first.
+    let (hand, _checks) = handover(1, 1);
+    let relay = relay_for(&held, &langfuse, test_waits(), &SharedLog::default()).with_checks(hand);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    std::thread::spawn(move || relay.serve(listener));
+
+    let forwarded = post_traces(
+        address,
+        &tool_traces("claude_code.tool", TOOL_TRACE, TOOL_SPAN),
+    );
+    assert_eq!(forwarded.status, 200, "{forwarded:?}");
+    let answered = post_check(address, &check_body().to_string());
+
+    assert_eq!(answered.status, 202, "{answered:?}");
 }
 
 // Connections served at once (#1108): a slow connection holds only itself.
