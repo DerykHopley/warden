@@ -7,13 +7,17 @@
 # alone. One rule for every `bash -c`, env -i or not, so the check stays a plain line check:
 #   - fixtures: `bash -c`, `bash -ec`, `bash -e -c`, `bash -c --norc` (there --norc is the command string), an
 #     `env -i \` line followed by `bash -c`, `bash --rcfile <file> -c`, `bash --init-file <file> -c`,
-#     `bash -c true # note`, `bash -c true;# note`, `x=a#b bash -c true`, a bash -c after a quoted "(#N)" label and
-#     `echo $(true)# x; bash -c y` are each named as file:line; `bash --norc -c`, `bash <script file>`, a comment, a
-#     bash -c in a trailing comment, `bash --norc --rcfile <file> -c`, `bash --rcfile <file> --norc -c`, and a bash -c
-#     in a comment straight after ;, & or | (`true;# bash -c x`, `true&#`, `true |#`, `bash --norc -c true;#`) aren't
-#     (a line stops at its first word that starts with #, or at a # straight after ;, & or |, not after ( or ), since
-#     "(#N)" cites an issue in a quoted label and `$(...)#` is one word; so a # word, or a ;#, &# or |#, inside a quoted
-#     string hides a bash -c after it on that line);
+#     `bash -c true # note`, `bash -c true;# note`, `x=a#b bash -c true`, a bash -c after a quoted "(#N)" label,
+#     `echo $(true)# x; bash -c y`, a bash -c after an escaped `\;#`, `\&#`, `\|#` or `\ #`, and one after a `;#` or
+#     ` #` inside ${...} (`y=${x%;#*}; bash -c z`, `y=${x%% #*}`) are each named as file:line; `bash --norc -c`,
+#     `bash <script file>`, a comment, a bash -c in a trailing comment, `bash --norc --rcfile <file> -c`,
+#     `bash --rcfile <file> --norc -c`, a bash -c in a comment straight after ;, & or | (`true;# bash -c x`, `true&#`,
+#     `true |#`, `bash --norc -c true;#`), one after an escaped backslash (`echo a\\;# bash -c y`) and one after a closed
+#     ${...} (`y=${x%;#*}; true;# bash -c z`) aren't (a line stops at its first word that starts with #, or at a #
+#     straight after ;, & or |, not after ( or ), since "(#N)" cites an issue in a quoted label and `$(...)#` is one
+#     word; nor after a ;, &, | or space escaped with a backslash, or at a # inside ${...} on that line, where bash
+#     never starts a comment; a # word, or a ;#, &# or |#, inside a quoted string still hides a bash -c after it on
+#     that line);
 #   - the repo: no scripts/test/*.test.sh or scripts/test/lib/*.sh line is named (this file is left out: its fixtures
 #     and the socket case run `bash -c` on purpose);
 #   - the socket case: with a socket on stdin (python3's socketpair) and a scratch HOME whose .bashrc puts a real/
@@ -37,13 +41,34 @@ trap 'rm -rf "$scratch"' EXIT
 # first word that starts with #, or at a # straight after ;, & or | inside a word (bash starts a word after those, so
 # `true;# x` is a comment), as the shell's comment does. A # after ( or ) doesn't stop it: the script tests cite issues
 # as "(#N)" inside quoted labels, where stopping would hide a real bash -c later on the line, and `$(...)#` is still
-# one word to bash. It sees one line at a time and only an unquoted word, so it can't see a -c on the line after
-# `bash \`, a quoted "bash" -c, or bash called through a variable; and a # word, or a ;#, &# or |#, inside a quoted
-# string also stops the line, so a bash -c after it on that line isn't seen.
+# one word to bash. Nor does a # stop it when the ;, &, | or space before it is escaped with a backslash (`a\;#` and
+# `a\ #b` are words to bash; a backslash escaped itself, `\\`, escapes nothing), or when it sits inside ${...}, counted
+# from ${ to its matching } on that line (`${x%;#*}`, `${x%% #*}`). It sees one line at a time and only an unquoted
+# word, so it can't see a -c on the line after `bash \`, a quoted "bash" -c, or bash called through a variable;
+# and a # word, or a ;#, &# or |#, inside a quoted string also stops the line, so a bash -c after it on that line isn't
+# seen.
 missing_norc() {
   awk '
     {
-      n = split($0, w, /[ \t]+/)
+      # m is the line with what bash never reads as a comment masked to _: a space, tab, ;, & or | escaped with a
+      # backslash (a \\ pair escapes nothing), and a # inside ${...} (from ${ to its matching }, on this line).
+      m = ""; depth = 0; len = length($0)
+      for (p = 1; p <= len; p++) {
+        c = substr($0, p, 1)
+        if (c == "\\" && p < len) {
+          d = substr($0, ++p, 1)
+          m = m c (index(" \t;&|", d) ? "_" : d)
+          continue
+        }
+        if (depth == 0 && c == "$" && substr($0, p + 1, 1) == "{") { m = m "${"; p++; depth = 1; continue }
+        if (depth > 0) {
+          if (c == "{") depth++
+          else if (c == "}") depth--
+          else if (c == "#") c = "_"
+        }
+        m = m c
+      }
+      n = split(m, w, /[ \t]+/)
       for (k = 1; k <= n; k++) {
         if (w[k] ~ /^#/) { n = k - 1; break }
         if (match(w[k], /[;&|]#/)) { w[k] = substr(w[k], 1, RSTART); n = k; break }
@@ -144,6 +169,18 @@ fixture label-issue.sh "assert_equal \"label (#1036)\" \"\$(env -i bash -c true)
 assert_named "bash -c after an issue reference (#N) in a quoted label" label-issue.sh 1
 fixture paren-hash.sh "echo \$(true)# x; bash -c y"
 assert_named "bash -c after \$(...)# (one word to bash, not a comment)" paren-hash.sh 1
+fixture esc-semi-hash.sh 'echo a\;# ; bash -c y'
+assert_named "bash -c after an escaped \\;# (a word to bash, not a comment)" esc-semi-hash.sh 1
+fixture esc-amp-hash.sh 'echo a\&# ; bash -c y'
+assert_named "bash -c after an escaped \\&# (a word to bash, not a comment)" esc-amp-hash.sh 1
+fixture esc-pipe-hash.sh 'echo a\|# ; bash -c y'
+assert_named "bash -c after an escaped \\|# (a word to bash, not a comment)" esc-pipe-hash.sh 1
+fixture esc-space-hash.sh 'echo a\ #b; bash -c y'
+assert_named "bash -c after an escaped space before # (one word to bash, not a comment)" esc-space-hash.sh 1
+fixture brace-semi-hash.sh 'y=${x%;#*}; bash -c z'
+assert_named "bash -c after a ;# inside \${...} (not a comment)" brace-semi-hash.sh 1
+fixture brace-space-hash.sh 'y=${x%% #*}; bash -c z'
+assert_named "bash -c after a space-# inside \${...} (not a comment)" brace-space-hash.sh 1
 
 fixture norc-c.sh "out=\$(env -i PATH=/usr/bin bash --norc -c 'command -v tool')"
 assert_not_named "bash --norc -c" norc-c.sh
@@ -166,6 +203,10 @@ cat"
 assert_not_named "a bash -c in a comment straight after |" pipe-comment.sh
 fixture norc-semi-comment.sh "bash --norc -c true;# bash -c x"
 assert_not_named "bash --norc -c, then a bash -c in a ;# comment" norc-semi-comment.sh
+fixture esc-backslash-comment.sh 'echo a\\;# bash -c y'
+assert_not_named "a bash -c in a ;# comment after an escaped backslash (\\\\ escapes nothing)" esc-backslash-comment.sh
+fixture brace-then-comment.sh 'y=${x%;#*}; true;# bash -c z'
+assert_not_named "a bash -c in a ;# comment after a closed \${...}" brace-then-comment.sh
 
 # --- The repo's script tests ---
 files=()
