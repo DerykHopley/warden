@@ -50,6 +50,8 @@ describe("every route in the Device API document", () => {
             behindCloudRun: true,
             pseudonymOf: undefined,
             requireDevice,
+            profileSecretsKey: undefined,
+            logger,
           }),
           hookEventRoutes({
             hookSettings: createHookSettings({ withTeam }),

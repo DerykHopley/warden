@@ -453,7 +453,10 @@ mod tests {
     const EVENTS: &str = "POST /api/v1/device/events";
 
     fn profile_allowing_a() -> Step {
-        answer(200, format!(r#"{{"allowed_orgs":["{ORG_A}"]}}"#))
+        answer(
+            200,
+            format!(r#"{{"allowed_orgs":["{ORG_A}"],"langfuse":null}}"#),
+        )
     }
 
     fn accepted() -> Step {
@@ -577,7 +580,10 @@ mod tests {
     }
 
     fn profile_allowing_b() -> Step {
-        answer(200, format!(r#"{{"allowed_orgs":["{ORG_B}"]}}"#))
+        answer(
+            200,
+            format!(r#"{{"allowed_orgs":["{ORG_B}"],"langfuse":null}}"#),
+        )
     }
 
     /// The `*.new` files left in the state folder.
@@ -817,6 +823,29 @@ mod tests {
             .permissions()
             .mode();
         assert_eq!(mode & 0o777, 0o600);
+    }
+
+    #[test]
+    fn a_company_profile_with_a_langfuse_target_keeps_only_the_allowed_orgs_on_disk() {
+        // A Company device's profile answer carries the Langfuse host and Application key (#1093); the hook reads the
+        // allowed orgs from it, and the file it keeps holds them and nothing of the target.
+        let stub = Stub::start(vec![
+            answer(
+                200,
+                format!(
+                    r#"{{"allowed_orgs":["{ORG_A}"],"langfuse":{{"host":"https://langfuse.example.com","public_key":"pk-lf-kept-off-disk","secret_key":"sk-lf-kept-off-disk"}}}}"#
+                ),
+            ),
+            accepted(),
+        ]);
+        let laptop = laptop(&stub.url, DeviceKind::Company, Some(ORG_A));
+        assert_eq!(Hook::new(&laptop, &stub.url).run(), "");
+        assert_eq!(lines(&stub), [PROFILE, EVENTS]);
+        let kept = std::fs::read_to_string(laptop.paths.allowed_orgs_file()).unwrap();
+        assert!(kept.contains(ORG_A), "{kept}");
+        for target in ["langfuse", "pk-lf-", "sk-lf-"] {
+            assert!(!kept.contains(target), "{kept}");
+        }
     }
 
     #[test]

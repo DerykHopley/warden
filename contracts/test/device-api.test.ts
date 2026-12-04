@@ -79,10 +79,24 @@ describe("deviceApiV1Routes", () => {
 const SHA = "a".repeat(64);
 const ORG = "0b5c3e1a-7d2f-4c8e-9a6b-1f2e3d4c5b6a";
 
+/** A Company device's Langfuse target; `fields` replace any. */
+const target = (fields: Record<string, unknown> = {}) => ({
+  host: "https://cloud.langfuse.com",
+  public_key: "pk-lf-1234",
+  secret_key: "sk-lf-5678",
+  ...fields,
+});
+
 describe("DeviceProfileBody", () => {
   it.each([
     ["allowed orgs in either case", { allowed_orgs: [ORG, ORG.toUpperCase()] }],
     ["no allowed orgs", { allowed_orgs: [] }],
+    ["a Personal device's answer: no Langfuse target", { allowed_orgs: [ORG], langfuse: null }],
+    ["a Company device's answer: its Langfuse target", { allowed_orgs: [ORG], langfuse: target() }],
+    [
+      "a self-hosted Langfuse on its own port",
+      { allowed_orgs: [ORG], langfuse: target({ host: "https://langfuse.example.com:8443" }) },
+    ],
   ])("accepts %s", (_name, body) => {
     expect(DeviceProfileBody.parse(body)).toEqual(body);
   });
@@ -93,6 +107,25 @@ describe("DeviceProfileBody", () => {
     ["a list that isn't one", { allowed_orgs: ORG }],
   ])("refuses %s", (_name, body) => {
     expect(DeviceProfileBody.safeParse(body).success).toBe(false);
+  });
+
+  it.each([
+    ["a host over http", { langfuse: target({ host: "http://cloud.langfuse.com" }) }],
+    ["a host with a path", { langfuse: target({ host: "https://cloud.langfuse.com/api" }) }],
+    ["a host with a trailing slash", { langfuse: target({ host: "https://cloud.langfuse.com/" }) }],
+    ["a host with a query", { langfuse: target({ host: "https://cloud.langfuse.com?a=1" }) }],
+    ["a host with a user name", { langfuse: target({ host: "https://me@cloud.langfuse.com" }) }],
+    ["a host that isn't a URL", { langfuse: target({ host: "cloud.langfuse.com" }) }],
+    ["a public key not starting pk-lf-", { langfuse: target({ public_key: "lf-1234" }) }],
+    ["a secret key not starting sk-lf-", { langfuse: target({ secret_key: "pk-lf-5678" }) }],
+    ["a key with a space", { langfuse: target({ secret_key: "sk-lf-56 78" }) }],
+    ["a key over 256 characters", { langfuse: target({ public_key: `pk-lf-${"a".repeat(251)}` }) }],
+    [
+      "a target missing its secret key",
+      { langfuse: { host: target().host, public_key: "pk-lf-1" } },
+    ],
+  ])("refuses a Langfuse target with %s", (_name, fields) => {
+    expect(DeviceProfileBody.safeParse({ allowed_orgs: [ORG], ...fields }).success).toBe(false);
   });
 });
 

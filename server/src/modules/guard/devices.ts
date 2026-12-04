@@ -24,6 +24,8 @@ import {
   holdsProfile,
   inTeam,
   type LaptopProfileTables,
+  profileWithLangfuseOf,
+  type SealedLangfuseTarget,
 } from "./laptop-profiles.ts";
 import { standingCoversFor } from "./standing-acceptances.ts";
 import { hashOfSecret, newTeamSecret, teamOfSecret } from "./team-secret.ts";
@@ -156,6 +158,14 @@ export type ReportAllowance =
   /** The Device's person has no Laptop profile in the Team. */
   | { kind: "no_profile" };
 
+/**
+ * A Device's Laptop profile as `GET /device/profile` answers it: its allowed orgs, and on a Company device its
+ * profile's Langfuse target, still sealed (null on a Personal device); or why it can't be answered.
+ */
+export type DeviceProfile =
+  | { kind: "allowed"; orgs: string[]; langfuse: SealedLangfuseTarget | null }
+  | Exclude<ReportAllowance, { kind: "allowed" }>;
+
 /** A Device as its own `GET /api/v1/device` reads it, or why it can't be answered (as `ReportAllowance` says). */
 export type DeviceRead =
   { kind: "device"; device: Device } | Exclude<ReportAllowance, { kind: "allowed" }>;
@@ -231,8 +241,11 @@ export interface Devices {
   /**
    * The allowed orgs (lower case) of the Laptop profile `device`'s person holds in its Team, for `GET /device/profile`
    * (#827), read as `reportAllowance` reads them for a report: no Device when it's gone, no profile when they hold none.
+   * On a Company device, by the kind read in the same transaction, the profile's Langfuse target too, its key still
+   * sealed (#1093), read with the orgs in one statement so the answer's orgs and target are always one profile's; on
+   * a Personal device, none is read.
    */
-  profile(device: Pick<Device, "team" | "id" | "userId">): Promise<ReportAllowance>;
+  profile(device: Pick<Device, "team" | "id" | "userId">): Promise<DeviceProfile>;
   /**
    * Whether `pseudonym` (64 hex digits) is a laptop user whose events come through `guard-local hook` in `team`, so the
    * managed HTTP hook stores none (#913): it's linked, verified or typed, to a person there who holds a Laptop profile
@@ -583,7 +596,21 @@ export function createDevices({
         return (await markSeen(tx, device, at)) ? "seen" : "no_device";
       }),
 
-    profile: (device) => withTeam(device.team, (tx) => reportAllowance(tx, device)),
+    profile: (device) =>
+      withTeam(device.team, async (tx): Promise<DeviceProfile> => {
+        const allowance = await reportAllowance(tx, device);
+        if (allowance.kind !== "allowed") return allowance;
+        // Only a Company device's target is read: a Personal device's key never leaves the database (#1093).
+        if (allowance.deviceKind !== "company") {
+          return { kind: "allowed", orgs: allowance.orgs, langfuse: null };
+        }
+        // Its orgs are read again with the target, in one statement, so both are one profile's: reportAllowance's
+        // read came a statement earlier, and the profile may have changed since. Locked, so the assignment is there.
+        const read = await profileWithLangfuseOf(tx, device.userId);
+        return read === undefined
+          ? { kind: "no_profile" }
+          : { kind: "allowed", orgs: read.orgs, langfuse: read.langfuse };
+      }),
 
     coversPseudonym: (team, pseudonym) =>
       withTeam(team, async (tx) => {

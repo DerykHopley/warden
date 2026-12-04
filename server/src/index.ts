@@ -275,13 +275,16 @@ const appDeps: AppDeps = {
     // Device-code login: the Device API's start and poll (no token) and GET /api/v1/device (the Device token), and a
     // signed-in person's approval of a code; and a Device's report (the Device token), reconciled as a Guard Scan of
     // it. Their limits count in this instance's memory. A login's laptop user is kept only as its pseudonym, which the
-    // issue of its Device links to the approver (#804); without WARDEN_PSEUDONYM_KEY, logins make no link.
+    // issue of its Device links to the approver (#804); without WARDEN_PSEUDONYM_KEY, logins make no link. A Company
+    // device's profile answer carries its Langfuse target, opened with WARDEN_PROFILE_SECRETS_KEY; without it, none.
     deviceRoutes({
       devices,
       findings,
       behindCloudRun: config.behindCloudRun,
       pseudonymOf,
       requireDevice,
+      profileSecretsKey: config.profileSecretsKey,
+      logger,
     }),
     // The Team's Devices with their latest reports, for a Lead or an Admin, and an Admin's change of a Device's kind.
     teamDeviceRoutes({ devices }),

@@ -2,8 +2,13 @@
 // the report tests and the heartbeat tests: the app with the Devices routes on one test clock, a Device API request,
 // a Team with a Laptop profile, a linked Device, a report body, the Devices' last seen, and the leave step. Each takes
 // the suite's key, public key and `withTeam`, made in its `beforeAll`.
-import { randomBytes } from "node:crypto";
-import { DeviceApiError, DeviceCodeStarted, DeviceTokenIssued, type Role } from "@warden/contracts";
+import {
+  DeviceApiError,
+  DeviceCodeStarted,
+  DeviceTokenIssued,
+  type LaptopProfileCreateBody,
+  type Role,
+} from "@warden/contracts";
 import type { Hono } from "hono";
 import type { CryptoKey } from "jose";
 import { expect } from "vitest";
@@ -12,6 +17,7 @@ import { createFindings, type Findings } from "../src/findings/index.ts";
 import { type ClerkOrganizations, linkVerified, type LinkVerified } from "../src/members.ts";
 import { deviceRoutes } from "../src/modules/guard/device-routes.ts";
 import { createDevices, type DeviceTables, type Devices } from "../src/modules/guard/devices.ts";
+import { createLogger } from "../src/log.ts";
 import { pseudonymOfUserName } from "../src/modules/guard/pseudonym.ts";
 import { laptopProfileRoutes } from "../src/modules/guard/laptop-profile-routes.ts";
 import { createLaptopProfiles } from "../src/modules/guard/laptop-profiles.ts";
@@ -49,6 +55,12 @@ type App = Hono<AppEnv>;
 /** The test Warden's pseudonym key: the one `devicesApp` turns laptop user names into pseudonyms with. */
 export const PSEUDONYM_KEY = Buffer.alloc(32, 7);
 
+/**
+ * The test Warden's profile secrets key (`WARDEN_PROFILE_SECRETS_KEY`): `teamWithProfile` seals each Application key
+ * with it, and `devicesApp`'s routes open them with it, so a Company device's profile answer carries the pair.
+ */
+export const PROFILE_SECRETS_KEY = Buffer.alloc(32, 9);
+
 /** The pseudonym `userName` gives in `team` under `PSEUDONYM_KEY`, as the app turns it. */
 export const pseudonymIn = (team: string, userName: string) =>
   pseudonymOfUserName(PSEUDONYM_KEY)(team, userName);
@@ -64,7 +76,9 @@ export const pseudonymIn = (team: string, userName: string) =>
  * same Findings, so a case can set a Standing acceptance and then report (#837). Laptop user names give pseudonyms
  * under `PSEUDONYM_KEY`, at login and on a typed link, unless `linking` is false (no pseudonym key); `wrapLink` swaps
  * the login's link write (#804). `closesLeavers: false` leaves the leave step's close unwired, as a test's
- * `createMembers` without it.
+ * `createMembers` without it. The routes seal and open Application keys with `profileSecretsKey`
+ * (`PROFILE_SECRETS_KEY` by default; null runs them with none set). The Device routes' own log lines are
+ * `routeLines`, apart from the app's `lines` (#1093).
  */
 export function devicesApp(
   { publicPem, withTeam }: DeviceSuite,
@@ -76,6 +90,7 @@ export function devicesApp(
     linking = true,
     wrapLink = (link) => link,
     closesLeavers = true,
+    profileSecretsKey = PROFILE_SECRETS_KEY,
   }: {
     wrap?: (devices: Devices) => Devices;
     wrapFindings?: (findings: Findings) => Findings;
@@ -84,8 +99,12 @@ export function devicesApp(
     linking?: boolean;
     wrapLink?: (link: LinkVerified) => LinkVerified;
     closesLeavers?: boolean;
+    profileSecretsKey?: Buffer | null;
   } = {},
 ) {
+  const secretsKey = profileSecretsKey ?? undefined;
+  const routeLines: string[] = [];
+  const logger = createLogger((line) => routeLines.push(line));
   const pseudonymOf = linking ? pseudonymOfUserName(PSEUDONYM_KEY) : undefined;
   const clock = { at: Date.parse("2026-12-01T09:00:00Z") };
   const now = () => clock.at;
@@ -102,15 +121,21 @@ export function devicesApp(
     pseudonymOf,
     ...(closesLeavers ? { closeLeaversDevices: devices.closeLeaversDevices } : {}),
     moduleRoutes: [
-      deviceRoutes({ devices, findings, behindCloudRun: true, now, acceptedHashes, pseudonymOf }),
+      deviceRoutes({
+        devices,
+        findings,
+        behindCloudRun: true,
+        now,
+        acceptedHashes,
+        pseudonymOf,
+        profileSecretsKey: secretsKey,
+        logger,
+      }),
       teamDeviceRoutes({ devices }),
       ...(laptopProfiles
         ? [
             laptopProfileRoutes({
-              laptopProfiles: createLaptopProfiles({
-                withTeam,
-                profileSecretsKey: randomBytes(32),
-              }),
+              laptopProfiles: createLaptopProfiles({ withTeam, profileSecretsKey: secretsKey }),
               standingAcceptances: createStandingAcceptances({ withTeam }),
               findings,
             }),
@@ -118,7 +143,7 @@ export function devicesApp(
         : []),
     ],
   });
-  return { app, lines, clock, inClerk, findings };
+  return { app, lines, routeLines, clock, inClerk, findings };
 }
 
 /** A Device API request with no session: `body` as JSON (or as it is, a string), `token` as the bearer. */
@@ -141,6 +166,7 @@ export async function device(
   return {
     status: res.status,
     retryAfter: res.headers.get("Retry-After"),
+    cacheControl: res.headers.get("Cache-Control"),
     body: text === "" ? undefined : (JSON.parse(text) as unknown),
     text,
   };
@@ -192,16 +218,25 @@ export const linked = (
 
 /**
  * A new Team with its Admin and Alice, a Member given a Laptop profile allowing only `allowedOrgs`, and `others` in it
- * too, with no profile.
+ * too, with no profile. `profile` replaces any of the profile's other fields (its Langfuse host, its Application key);
+ * the key is sealed with `sealedWith`, `PROFILE_SECRETS_KEY` by default, as `devicesApp`'s routes open it.
  */
 export async function teamWithProfile(
   { withTeam }: DeviceSuite,
   allowedOrgs: string[],
   others: [userId: string, role: Role][] = [],
+  {
+    profile = {},
+    sealedWith = PROFILE_SECRETS_KEY,
+  }: { profile?: Partial<LaptopProfileCreateBody>; sealedWith?: Buffer } = {},
 ) {
   const t = await newTeam(withTeam, [[ADMIN, "admin"], [ALICE, "member"], ...others]);
-  const laptopProfiles = createLaptopProfiles({ withTeam, profileSecretsKey: randomBytes(32) });
-  const created = await laptopProfiles.create(t, laptopProfileInput({ allowedOrgs }), ADMIN);
+  const laptopProfiles = createLaptopProfiles({ withTeam, profileSecretsKey: sealedWith });
+  const created = await laptopProfiles.create(
+    t,
+    laptopProfileInput({ allowedOrgs, ...profile }),
+    ADMIN,
+  );
   if (created.kind !== "created") throw new Error(`No Laptop profile made: ${created.kind}`);
   expect(await laptopProfiles.give(t, ALICE, created.profile.id, ADMIN)).toBe("given");
   return t;

@@ -159,7 +159,8 @@ _Avoid_: device policy, config
 
 **Application key**:
 The Langfuse key pair, a public key and a secret key, that a Laptop profile sends its traces with. Write-only: an
-Admin sets or replaces it, and Warden never shows it again, not even the public key.
+Admin sets or replaces it, and Warden never shows it again, not even the public key. Warden sends it only to the
+Company devices of the profile's people, for their traces; never to a Personal device.
 _Avoid_: API key, Langfuse credentials
 
 **Fingerprint**:

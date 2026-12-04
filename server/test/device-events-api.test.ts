@@ -108,7 +108,16 @@ function eventsApp({ startJudgeJob }: { startJudgeJob?: JudgeJobStarter } = {}) 
     members,
     pseudonymOf,
     moduleRoutes: [
-      deviceRoutes({ devices, findings, behindCloudRun: true, now, pseudonymOf, requireDevice }),
+      deviceRoutes({
+        devices,
+        findings,
+        behindCloudRun: true,
+        now,
+        pseudonymOf,
+        requireDevice,
+        profileSecretsKey: undefined,
+        logger,
+      }),
       hookEventRoutes({
         hookSettings,
         agentSessions,

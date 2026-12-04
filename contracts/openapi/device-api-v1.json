@@ -136,7 +136,7 @@
     },
     "/device/profile": {
       "get": {
-        "summary": "The Laptop profile of the Device's person: its allowed orgs",
+        "summary": "The Laptop profile of the Device's person: its allowed orgs, and on a Company device its Langfuse target",
         "responses": {
           "200": {
             "description": "The profile",
@@ -390,10 +390,24 @@
               "type": "string",
               "pattern": "^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$"
             }
+          },
+          "langfuse": {
+            "nullable": true,
+            "allOf": [{ "$ref": "#/components/schemas/DeviceLangfuseTarget" }]
           }
         },
         "required": ["allowed_orgs"],
-        "description": "The Laptop profile of the Device's person: the org UUIDs it allows, lower case."
+        "description": "The Laptop profile of the Device's person: the org UUIDs it allows, lower case, and on a Company device its Langfuse target (null otherwise)."
+      },
+      "DeviceLangfuseTarget": {
+        "type": "object",
+        "properties": {
+          "host": { "type": "string", "maxLength": 2000, "pattern": "^https:\\/\\/[^\\s/?#@]+$" },
+          "public_key": { "type": "string", "maxLength": 256, "pattern": "^pk-lf-\\S+$" },
+          "secret_key": { "type": "string", "maxLength": 256, "pattern": "^sk-lf-\\S+$" }
+        },
+        "required": ["host", "public_key", "secret_key"],
+        "description": "The company's Langfuse host (an https:// origin) and the Laptop profile's Application key, for a Company device."
       },
       "DeviceReportBody": {
         "type": "object",

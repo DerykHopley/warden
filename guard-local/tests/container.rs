@@ -1275,6 +1275,7 @@ impl StubDeviceWarden {
         .unwrap();
         let profile = serde_json::to_vec(&DeviceProfileBody {
             allowed_orgs: vec![ORG_A.try_into().unwrap()],
+            langfuse: None,
         })
         .unwrap();
         let stub = StubDeviceWarden {

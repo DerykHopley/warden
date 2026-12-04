@@ -4,12 +4,13 @@
 // which `createRequireDevice` makes and later routes reuse, as `POST /api/v1/device/reports` does (#823): a Device's
 // report, reconciled as one Guard Scan of it. `POST /api/v1/device/heartbeat` (#824) only sets the Device's
 // `last_seen_at`, which an accepted report sets too. `GET /api/v1/device/profile` (#827) answers the allowed orgs of
-// the Laptop profile the Device's person holds, so a Personal device reports only the agents in them. Every route
+// the Laptop profile the Device's person holds, so a Personal device reports only the agents in them, and on a Company
+// device only, the profile's Langfuse host and Application key (#1093). Every route
 // behind the token answers 403 `no_laptop_profile` while the Device's person holds no profile, and an accepted report
 // is stored as the Device's latest (#870). On the dashboard
 // API: a signed-in person, at any Role, approves a user code for their own Team (`POST /api/me/device-codes/approve`).
-// Every refusal is a `DeviceApiError`. The app's request line is the only line these write, and it holds no body, so
-// no code or token is logged.
+// Every refusal is a `DeviceApiError`. The app's request line, which holds no body, is the only line these write but
+// one: an Application key that won't open, logged by its profile's id alone. No code, token or key is logged.
 import {
   DEVICE_CODE_BODY_LIMIT_BYTES,
   DEVICE_REPORT_BODY_LIMIT_BYTES,
@@ -19,6 +20,7 @@ import {
   DeviceCodePollBody,
   DeviceCodeStartBody,
   type DeviceCodeStarted,
+  type DeviceLangfuseTarget,
   type DeviceProfileBody,
   DeviceReportBody,
   type DeviceTokenIssued,
@@ -28,6 +30,7 @@ import type { Context } from "hono";
 import type { AppEnv, MountRoutes } from "../../app.ts";
 import { boundedBody, TOO_LARGE } from "../../bounded-body.ts";
 import type { Findings } from "../../findings/index.ts";
+import type { Logger } from "../../log.ts";
 import { refusedBody } from "../../refused-body.ts";
 import { createSignInLimit, requestAddress } from "../../sign-in-limit.ts";
 import { createDeviceLimits, DEVICE_TOKEN_REFUSALS_PER_MINUTE } from "./device-limits.ts";
@@ -42,8 +45,41 @@ import {
   type ReportAllowance,
   reportAllowance,
 } from "./devices.ts";
+import type { SealedLangfuseTarget } from "./laptop-profiles.ts";
+import { openApplicationKey } from "./profile-secrets.ts";
 import { ACCEPTED_RELEASE_HASHES, type AcceptedReleaseHashes } from "./release-hashes.ts";
 import { standingCoversFor } from "./standing-acceptances.ts";
+
+/**
+ * A Company device's Langfuse target as its profile answer carries it: the host and the Application key, opened under
+ * the profile secrets key. Null with no key set; null, and one line naming only the profile, when the key won't open
+ * (another key sealed it, or its bytes are spoilt), so the allowed orgs are still answered (#1093).
+ */
+function openedTarget(
+  target: SealedLangfuseTarget | null,
+  team: string,
+  profileSecretsKey: Buffer | undefined,
+  logger: Logger,
+): DeviceLangfuseTarget | null {
+  if (target === null || profileSecretsKey === undefined) return null;
+  try {
+    const pair = openApplicationKey(
+      profileSecretsKey,
+      { team, profile: target.profileId },
+      target.sealedKey,
+    );
+    return { host: target.host, public_key: pair.publicKey, secret_key: pair.secretKey };
+  } catch {
+    // Neither the error nor anything of the profile but its id: the line must never carry the key or the host.
+    logger.warn(
+      "A Laptop profile's Application key would not open; its Device got no Langfuse target",
+      {
+        profile: target.profileId,
+      },
+    );
+    return null;
+  }
+}
 
 type RefusalStatus = 400 | 401 | 403 | 404 | 409 | 413 | 429;
 
@@ -149,9 +185,18 @@ export function deviceRoutes({
   now = Date.now,
   acceptedHashes = ACCEPTED_RELEASE_HASHES,
   pseudonymOf,
+  profileSecretsKey,
+  logger,
   requireDevice = createRequireDevice({ devices, behindCloudRun, now }),
 }: {
   devices: Devices;
+  /**
+   * WARDEN_PROFILE_SECRETS_KEY's 32 bytes, which open a Company device's Application key for its profile answer, or
+   * undefined when this server has none: the answer then carries no Langfuse target (#1093).
+   */
+  profileSecretsKey: Buffer | undefined;
+  /** Where the profile route says a key wouldn't open, naming only the profile. */
+  logger: Logger;
   /**
    * The Device token check, shared with every other route behind the token (`POST /api/v1/device/events` is mounted
    * by `hookEventRoutes`), so an address's refused tokens are counted once. Left out, the routes make their own.
@@ -268,7 +313,8 @@ export function deviceRoutes({
       }
     });
 
-    // The profile is always the token's person's, read in the token's Team. Reading it isn't being seen.
+    // The profile is always the token's person's, read in the token's Team. Reading it isn't being seen. A Company
+    // device's answer carries the Application key, so no answer is kept by a cache on the way (#1093).
     app.get("/api/v1/device/profile", async (c) => {
       const device = await requireDevice(c);
       if (device instanceof Response) return device;
@@ -279,7 +325,11 @@ export function deviceRoutes({
         case "no_profile":
           return refuse(c, 403, NO_LAPTOP_PROFILE, "no_laptop_profile");
         case "allowed":
-          return c.json({ allowed_orgs: profile.orgs } satisfies DeviceProfileBody);
+          c.header("Cache-Control", "no-store");
+          return c.json({
+            allowed_orgs: profile.orgs,
+            langfuse: openedTarget(profile.langfuse, device.team, profileSecretsKey, logger),
+          } satisfies DeviceProfileBody);
       }
     });
 

@@ -406,6 +406,45 @@ export async function allowedOrgsOf(
   return row?.allowed_orgs;
 }
 
+/** A Laptop profile's Langfuse target as it's stored: its host, and its Application key still sealed under its id. */
+export type SealedLangfuseTarget = { profileId: string; host: string; sealedKey: Buffer };
+
+/**
+ * The allowed orgs (lower case) and the Langfuse target, its key still sealed, of the Laptop profile `userId` holds in
+ * the Team `tx` runs as, or undefined when they hold none (#1093). One statement reads them all, so they are one
+ * profile's as it stood at one moment: a person given another profile, or an Admin's edit of theirs, committing
+ * meanwhile can't pair one profile's orgs with another's host or key. The assignment's `for key share` lock only
+ * holds off a take-away; it doesn't stop either of those. Locked as `allowedOrgsOf` locks it.
+ */
+export async function profileWithLangfuseOf(
+  tx: Transaction<Database>,
+  userId: string,
+): Promise<{ orgs: string[]; langfuse: SealedLangfuseTarget } | undefined> {
+  const row = await tx
+    .$extendTables<LaptopProfileTables>()
+    .selectFrom("laptop_profile_assignments")
+    .innerJoin(
+      "laptop_profiles",
+      "laptop_profiles.id",
+      "laptop_profile_assignments.laptop_profile_id",
+    )
+    .select([
+      "laptop_profiles.allowed_orgs",
+      "laptop_profiles.id",
+      "laptop_profiles.langfuse_host",
+      "laptop_profiles.application_key",
+    ])
+    .where("laptop_profile_assignments.user_id", "=", userId)
+    .forKeyShare("laptop_profile_assignments")
+    .executeTakeFirst();
+  return row === undefined
+    ? undefined
+    : {
+        orgs: row.allowed_orgs,
+        langfuse: { profileId: row.id, host: row.langfuse_host, sealedKey: row.application_key },
+      };
+}
+
 /**
  * Whether the Team `tx` runs as has the profile `id` (a UUID). With `lock`, the profile is held against a delete (`for
  * key share`) until `tx` ends, so what the caller writes on a yes still names a profile.
