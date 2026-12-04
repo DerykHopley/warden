@@ -51,10 +51,36 @@ export const chatLine = (
     ...change,
   });
 
-/** What a line laid over `chatLine` holds for a grader's no: a fail. */
-export const saidNo = (claim = "a made-up claim"): Partial<ChatEvalResultLine> => ({
+/** The reply a grader gives for `verdict`, as `gradeAnswer` saves it since #1105. */
+export const replyOf = (verdict: { supported: "yes" | "no"; unsupported_claims: string[] }) =>
+  JSON.stringify(verdict);
+
+/**
+ * What a line laid over `chatLine` holds for a grader's no: a fail, with the grader's reply saved (#1105); `rawReply`
+ * null leaves it out, as a line from before #1105 has none.
+ */
+export const saidNo = (
+  claim = "a made-up claim",
+  rawReply: string | null = replyOf({ supported: "no", unsupported_claims: [claim] }),
+): Partial<ChatEvalResultLine> => ({
   pass: false,
-  grader: sonnetSaid({ supported: "no", unsupported_claims: [claim] }),
+  grader: sonnetSaid({
+    supported: "no",
+    unsupported_claims: [claim],
+    ...(rawReply === null ? {} : { raw_reply: rawReply }),
+  }),
+});
+
+/**
+ * What a line laid over `chatLine` holds when a regrade of its saved answer failed at the grader call (`regrade` in
+ * `harness.ts`): the saved answer and checks, no verdict, the grader's error, and the grader call's cost alone.
+ */
+export const failedRegrade = (costUsd: number, at: string): Partial<ChatEvalResultLine> => ({
+  pass: null,
+  grader: undefined,
+  cost_usd: costUsd,
+  error: "Ask Warden's grader call answered no valid verdict",
+  at,
 });
 
 /** What a line laid over `chatLine` holds for a failed answer call: no answer, no checks, no pass, its error. */

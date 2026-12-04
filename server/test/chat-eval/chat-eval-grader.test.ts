@@ -286,6 +286,34 @@ describe("gradeAnswer: one grader call, its verdict read", () => {
     },
   );
 
+  it.each([
+    ["an empty reply", ""],
+    ["a whitespace-only reply", "  \n"],
+  ])(
+    "throws exactly the grader's no-verdict message at %s, with no dangling colon",
+    async (_row, content) => {
+      const { model } = grader({ refusal: false, content });
+
+      const thrown = await gradeAnswer(model, "the record", "the answer").catch((e: unknown) => e);
+      expect(thrown).toBeInstanceOf(ModelCallFailed);
+      expect((thrown as Error).message).toBe("Ask Warden's grader call answered no valid verdict");
+    },
+  );
+
+  it("cuts an invalid reply on a code point, never splitting an emoji that straddles the cut", async () => {
+    const content = `${"a".repeat(1999)}😀${"b".repeat(10)}`;
+    const { model } = grader({ refusal: false, content });
+
+    const thrown = await gradeAnswer(model, "the record", "the answer").catch((e: unknown) => e);
+    const message = (thrown as Error).message;
+    expect(message).toBe(
+      `Ask Warden's grader call answered no valid verdict: ${"a".repeat(1999)}😀…`,
+    );
+    expect(message).not.toMatch(
+      /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/,
+    );
+  });
+
   it("cuts an invalid reply to its first 2,000 characters in the error", async () => {
     const content = `${"a".repeat(2000)}${"b".repeat(500)}`;
     const { model } = grader({ refusal: false, content });
