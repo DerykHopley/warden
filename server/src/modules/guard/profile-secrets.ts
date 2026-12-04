@@ -1,7 +1,8 @@
 // A Laptop profile's Application key, sealed at rest (Guard Local spec #562, story 1; #807). The pair is sealed with
 // AES-256-GCM under WARDEN_PROFILE_SECRETS_KEY (Config.profileSecretsKey), with a fresh 12-byte IV per seal and the
 // Team id and the profile id as additional data, so a sealed pair copied onto another profile's row, or another
-// Team's, doesn't open. What's stored is IV, then auth tag, then ciphertext. No answer ever carries it.
+// Team's, doesn't open. What's stored is IV, then auth tag, then ciphertext. No dashboard answer ever carries it; it's
+// opened only for a Company device's `GET /api/v1/device/profile` (#1093).
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import type { ApplicationKey } from "@warden/contracts";
 

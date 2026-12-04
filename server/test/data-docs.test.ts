@@ -61,14 +61,16 @@ describe("docs/data.md", () => {
     expect(guardLocal).toMatch(/Device token[^.]*once[^.]*laptop that polled/);
   });
 
-  it("has a Laptop profiles row, its Application key sealed and never answered, deleted with the Team (#807)", () => {
+  it("has a Laptop profiles row, its Application key sealed and sent only to Company devices, deleted with the Team (#807, #1093)", () => {
     const profiles = row("Cloud SQL: Laptop profiles");
     for (const said of [
       "`laptop_profiles`",
       "Application key",
       "`WARDEN_PROFILE_SECRETS_KEY`",
       "AES-256-GCM",
-      "never answered",
+      "only to the Company devices",
+      "never to a Personal device",
+      "never shown in the dashboard",
       "Deleting the Team removes them",
     ]) {
       expect(profiles).toContain(said);

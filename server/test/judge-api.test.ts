@@ -173,7 +173,16 @@ async function teamPostingFromDevice(posted: Record<string, unknown>[], tier: Pr
     members,
     pseudonymOf,
     moduleRoutes: [
-      deviceRoutes({ devices, findings, behindCloudRun: true, now, pseudonymOf, requireDevice }),
+      deviceRoutes({
+        devices,
+        findings,
+        behindCloudRun: true,
+        now,
+        pseudonymOf,
+        requireDevice,
+        profileSecretsKey: undefined,
+        logger,
+      }),
       hookEventRoutes({
         hookSettings,
         agentSessions: createAgentSessions({ withTeam }),

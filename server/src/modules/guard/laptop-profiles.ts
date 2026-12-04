@@ -406,6 +406,37 @@ export async function allowedOrgsOf(
   return row?.allowed_orgs;
 }
 
+/** A Laptop profile's Langfuse target as it's stored: its host, and its Application key still sealed under its id. */
+export type SealedLangfuseTarget = { profileId: string; host: string; sealedKey: Buffer };
+
+/**
+ * The Langfuse target of the Laptop profile `userId` holds in the Team `tx` runs as, its key still sealed, or undefined
+ * when they hold none (#1093). Read only for a Company device, after `reportAllowance` has locked the assignment.
+ */
+export async function sealedLangfuseOf(
+  tx: Transaction<Database>,
+  userId: string,
+): Promise<SealedLangfuseTarget | undefined> {
+  const row = await tx
+    .$extendTables<LaptopProfileTables>()
+    .selectFrom("laptop_profile_assignments")
+    .innerJoin(
+      "laptop_profiles",
+      "laptop_profiles.id",
+      "laptop_profile_assignments.laptop_profile_id",
+    )
+    .select([
+      "laptop_profiles.id",
+      "laptop_profiles.langfuse_host",
+      "laptop_profiles.application_key",
+    ])
+    .where("laptop_profile_assignments.user_id", "=", userId)
+    .executeTakeFirst();
+  return row === undefined
+    ? undefined
+    : { profileId: row.id, host: row.langfuse_host, sealedKey: row.application_key };
+}
+
 /**
  * Whether the Team `tx` runs as has the profile `id` (a UUID). With `lock`, the profile is held against a delete (`for
  * key share`) until `tx` ends, so what the caller writes on a yes still names a profile.

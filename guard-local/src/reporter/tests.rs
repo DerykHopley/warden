@@ -104,6 +104,7 @@ impl FakeWarden {
                 200,
                 &serde_json::to_string(&DeviceProfileBody {
                     allowed_orgs: vec![ORG_A.try_into().unwrap()],
+                    langfuse: None,
                 })
                 .unwrap(),
             )),

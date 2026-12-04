@@ -247,7 +247,11 @@ beside the dashboard API, which stays unversioned. No route takes a Clerk sessio
   as that kind.
 - **The profile:** `GET /device/profile` answers `DeviceProfileBody`: `allowed_orgs`, the org UUIDs (lower case) the
   Laptop profile of the Device's person allows, read in the token's Team. 403 `no_laptop_profile` when they hold none.
-  A Personal device reports only the agents signed in to one of them. Reading it doesn't count as seen.
+  A Personal device reports only the agents signed in to one of them. Reading it doesn't count as seen. `langfuse`
+  (`DeviceLangfuseTarget`) is the profile's Langfuse `host` (an `https://` origin) and its Application key
+  (`public_key`, `secret_key`) on a Company device only, by the kind read with the profile; a Personal device gets
+  `null`, as does a Company device when the server has no profile secrets key or the key won't open. Optional in the
+  schema, so an answer from a Warden before it still reads; Warden always sends it. Answered `Cache-Control: no-store`.
 
 - **The routes:** `deviceApiV1Routes` (in `src/device-api.ts`) lists each route's method, path, request body and
   answers. Each schema a route names is registered in `contractsRegistry`, and the document names it by that id.

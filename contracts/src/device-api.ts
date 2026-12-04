@@ -7,7 +7,7 @@ import { z } from "zod";
 import { DeviceKind } from "./device-kind.ts";
 import { contractsRegistry, NOT_BLANK, NOT_BLANK_MESSAGE, uniqueItemsRegistry } from "./finding.ts";
 import { SESSION_ID_PATTERN, SESSION_ID_RULE } from "./hook.ts";
-import { LaptopProfileAgent } from "./laptop-profiles.ts";
+import { APPLICATION_KEY_MAX, LaptopProfileAgent } from "./laptop-profiles.ts";
 
 /** The body every Device API refusal answers: words to show, and an optional code to tell the cause by. */
 export const DeviceApiError = z
@@ -167,15 +167,55 @@ export const DEVICE_REPORT_OTHER_CLAUDE_FOLDERS_MAX = 100;
 const OrgUuid = z.string().regex(UUID_PATTERN, "an org UUID");
 
 /**
+ * A Langfuse host as a Laptop profile stores it: an `https://` origin (a host, and a port when it isn't 443), with no
+ * path, trailing `/`, query, fragment or user name. A pattern rather than `z.url()`, so the Rust types need no URL
+ * crate; the profile's own schema (`LangfuseHost`) already turned what the Admin typed into this.
+ */
+const LangfuseOrigin = z
+  .string()
+  .max(2000)
+  .regex(/^https:\/\/[^\s/?#@]+$/, "an https:// origin, with no path, query or user name");
+
+/** One half of a Langfuse Application key, as `ApplicationKey` shapes it: its prefix, then no spaces. */
+const applicationKeyHalf = (prefix: "pk-lf-" | "sk-lf-") =>
+  z
+    .string()
+    .max(APPLICATION_KEY_MAX)
+    .regex(new RegExp(`^${prefix}\\S+$`), `must start ${prefix} with no spaces`);
+
+/**
+ * Where a Company device sends its traces (#1093): the company's Langfuse host and the Application key its Laptop
+ * profile holds, opened for this one answer. Only a Company device's profile answer carries it.
+ */
+export const DeviceLangfuseTarget = z
+  .object({
+    host: LangfuseOrigin,
+    public_key: applicationKeyHalf("pk-lf-"),
+    secret_key: applicationKeyHalf("sk-lf-"),
+  })
+  .register(contractsRegistry, {
+    id: "DeviceLangfuseTarget",
+    description:
+      "The company's Langfuse host (an https:// origin) and the Laptop profile's Application key, for a Company device.",
+  });
+export type DeviceLangfuseTarget = z.infer<typeof DeviceLangfuseTarget>;
+
+/**
  * `GET /device/profile`: the Laptop profile the Device's person holds, read in the token's Team. Its allowed orgs are
- * lower case, as Warden stores them: a Personal device reports only the agents signed in to one of them. Slices 15 to
- * 18 add the profile's mode and Langfuse target beside them.
+ * lower case, as Warden stores them: a Personal device reports only the agents signed in to one of them. `langfuse` is
+ * the profile's Langfuse target on a Company device, and null on a Personal device (its use stays private, story 11)
+ * or when the key can't be opened. Warden always sends it; it's optional so an answer from an older Warden still
+ * reads. The profile's mode is #984's.
  */
 export const DeviceProfileBody = z
-  .object({ allowed_orgs: z.array(OrgUuid) })
+  .object({
+    allowed_orgs: z.array(OrgUuid),
+    langfuse: DeviceLangfuseTarget.nullable().optional(),
+  })
   .register(contractsRegistry, {
     id: "DeviceProfileBody",
-    description: "The Laptop profile of the Device's person: the org UUIDs it allows, lower case.",
+    description:
+      "The Laptop profile of the Device's person: the org UUIDs it allows, lower case, and on a Company device its Langfuse target (null otherwise).",
   });
 export type DeviceProfileBody = z.infer<typeof DeviceProfileBody>;
 
@@ -376,7 +416,8 @@ export const deviceApiV1Routes: readonly DeviceApiRoute[] = [
   {
     method: "get",
     path: "/device/profile",
-    summary: "The Laptop profile of the Device's person: its allowed orgs",
+    summary:
+      "The Laptop profile of the Device's person: its allowed orgs, and on a Company device its Langfuse target",
     answers: [
       { status: 200, description: "The profile", schema: DeviceProfileBody },
       refusal(401, "No Device token, or one that's no longer valid (code bad_token)"),
