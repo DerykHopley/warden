@@ -616,6 +616,25 @@ describe("renderChatReport: cleared hits", () => {
   ])("writes %s so GitHub shows it", (_, value, markdown) => {
     expect(clearedRow(value)).toContain(` | ${markdown} | yes |`);
   });
+
+  // Inside a code span GitHub keeps backslashes as they are, after taking the cell's `\|` as its pipe (#1115): there
+  // only the `|` is escaped (`gh api markdown -f mode=gfm` renders `` `a\\|b` `` as `<code>a\|b</code>`).
+  it.each([
+    ["a code span holding a backslash before a |", "`a\\|b`", "`a\\\\|b`"],
+    ["a code span holding two backslashes before a |", "`a\\\\|b`", "`a\\\\\\|b`"],
+    ["a double-backtick code span holding a backslash before a |", "``a\\|b``", "``a\\\\|b``"],
+    [
+      "a cell mixing a code span and plain text",
+      "use `a\\|b`, not a\\|b",
+      "use `a\\\\|b`, not a\\\\\\|b",
+    ],
+    ["a backtick with no closing run, as plain text", "`a\\|b", "`a\\\\\\|b"],
+    ["a backtick run closed only by a longer run, as plain text", "`a\\|b``", "`a\\\\\\|b``"],
+    ["an escaped backtick, which opens no code span", "\\`a\\|b`", "\\`a\\\\\\|b`"],
+    ["a backtick after an escaped backslash, which opens one", "\\\\`a\\|b`", "\\\\`a\\\\|b`"],
+  ])("writes %s so GitHub shows it", (_, value, markdown) => {
+    expect(clearedRow(value)).toContain(` | ${markdown} | yes |`);
+  });
 });
 
 describe("renderChatReport: per case", () => {
