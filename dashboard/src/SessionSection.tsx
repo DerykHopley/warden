@@ -4,7 +4,12 @@
 // from the Finding alone, so it shows at once. The hash of every event the Judge read, how many it read and relied on,
 // then each event it relied on, in `seq` order: its place, time, name, tool and text. Every event's text is shown as
 // text, never as markup, with its line breaks kept.
-import type { AgentSessionBody, Finding, SessionEvidence } from "@warden/contracts";
+import {
+  SAFEAGENTS_FLAGGED_RULE,
+  type AgentSessionBody,
+  type Finding,
+  type SessionEvidence,
+} from "@warden/contracts";
 import { useCallback, useId } from "react";
 import {
   fetchSessionRecordInTeam,
@@ -21,11 +26,18 @@ import { sentence, tryAgainIn, type GetToken } from "./api.ts";
 import { dayAndTimeWords } from "./date-words.ts";
 import { useRetryFocus, useWardenCall } from "./warden-call.tsx";
 
-/** "The Judge read 42 events and relied on these 2.", in the singular for one of either. */
-export function readAndReliedWords(read: number, kept: number): string {
+/**
+ * "The Judge read 42 events and relied on these 2.", in the singular for one of either. A SafeAgents-flagged Finding
+ * is Warden's own read, never the model's (#1078): "Warden read 42 events and found these 2 SafeAgents checks.".
+ */
+export function readAndReliedWords(ruleId: string, read: number, kept: number): string {
   const events = read === 1 ? "1 event" : `${read} events`;
-  const relied = kept === 1 ? "this 1" : `these ${kept}`;
-  return `The Judge read ${events} and relied on ${relied}.`;
+  const these = kept === 1 ? "this 1" : `these ${kept}`;
+  if (ruleId === SAFEAGENTS_FLAGGED_RULE) {
+    const checks = kept === 1 ? "SafeAgents check" : "SafeAgents checks";
+    return `Warden read ${events} and found ${these} ${checks}.`;
+  }
+  return `The Judge read ${events} and relied on ${these}.`;
 }
 
 export function SessionSection(props: {
@@ -91,7 +103,7 @@ export function SessionSection(props: {
         <dt>Events</dt>
         <dd>
           <p className="session-read">
-            {readAndReliedWords(session.events_read, session.events.length)}
+            {readAndReliedWords(finding.rule_id, session.events_read, session.events.length)}
           </p>
           {/* `SessionEvidence` keeps them in `seq` order: its parse refuses any other. */}
           <ul className="session-events">

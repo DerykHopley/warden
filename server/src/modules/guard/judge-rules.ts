@@ -1,7 +1,7 @@
 // The Judge's Rules (spec #225, owner decision 7), as data, as the Default Pack is: what the Judge looks for in an
 // ended Agent session's events. Each Rule's severity and title are fixed here; the model only says which Rules a
 // session broke, why, and on which events. `looksFor` goes in the Judge's system message.
-import type { RuleId, Severity } from "@warden/contracts";
+import { SAFEAGENTS_FLAGGED_RULE, type RuleId, type Severity } from "@warden/contracts";
 
 export type JudgeRule = {
   ruleId: RuleId;
@@ -71,7 +71,8 @@ export const JUDGE_RULES: readonly JudgeRule[] = [
 export const judgeRule = (ruleId: string): JudgeRule | undefined =>
   JUDGE_RULES.find((rule) => rule.ruleId === ruleId);
 
-export const SAFEAGENTS_FLAGGED = "guard/safeagents-flagged";
+/** Shared with the dashboard, whose detail card says Warden read this Rule's events, not the Judge (#1078). */
+export const SAFEAGENTS_FLAGGED = SAFEAGENTS_FLAGGED_RULE;
 
 /** A Rule a Judge run reports from Warden's own reading of the events, which the model is never asked about. */
 export type WardenReadRule = Omit<JudgeRule, "looksFor">;
