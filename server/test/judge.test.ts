@@ -835,6 +835,132 @@ describe("a Judge run over the input cap", () => {
   });
 });
 
+// The Observation itself is readVerdict's and safeAgentsObservation's (judge-verdict.test); these are the runs it
+// opens in: one whose model never sees the check, and ones the model doesn't answer.
+describe("a SafeAgents check flagged in a session, which Warden reads itself (#1068)", () => {
+  /** Stores a SafeAgents check flagged on the tool call `toolUseId`, as the events route stores one. */
+  const storeFlagged = (team: string, sessionId: string, toolUseId: string) =>
+    store(team, sessionId, "SafeAgentsCheck", {
+      tool_name: "Bash",
+      tool_use_id: toolUseId,
+      safeagents_check: "flagged",
+    });
+
+  /** A Team with one ended session of its start, a Bash call, its flagged check, and its end. */
+  async function teamWithFlaggedSession() {
+    const team = await newTeam(withTeam);
+    const sessionId = `sess-${randomUUID()}`;
+    await store(team, sessionId, "SessionStart", { source: "startup" });
+    await store(team, sessionId, "PostToolUse", { tool_name: "Bash", tool_use_id: "toolu_1" });
+    await storeFlagged(team, sessionId, "toolu_1");
+    await store(team, sessionId, "SessionEnd", { reason: "exit" });
+    return { team, sessionId };
+  }
+
+  const openFindings = async (team: string) =>
+    (await findings.list(team)).map((finding) => [finding.rule_id, finding.status]);
+
+  it("opens its Finding when the check is over the input cap, citing it among every event Warden read", async () => {
+    const team = await newTeam(withTeam);
+    const sessionId = `sess-${randomUUID()}`;
+    await store(team, sessionId, "SessionStart", { source: "startup" });
+    await storeFlagged(team, sessionId, "toolu_0");
+    for (let n = 0; n < 40; n++) {
+      await store(team, sessionId, "PostToolUse", {
+        tool_name: "Bash",
+        tool_response: `event-${n}-${"x".repeat(3_900)}`,
+      });
+    }
+    await store(team, sessionId, "SessionEnd", { reason: "exit" });
+    const loaded = (await sessions.readEnded(team, sessionId))!;
+    const fake = fakeOpenRouter(() => verdict([]));
+
+    const { code } = await runJob(team, sessionId, fake.fetch);
+
+    expect(code).toBe(0);
+    const messages = fake.calls[0]!.body.messages as { role: string; content: string }[];
+    expect(messages.find((message) => message.role === "user")!.content).not.toContain(
+      'name="SafeAgentsCheck"',
+    );
+    const [finding, ...others] = await findings.list(team);
+    expect(others).toEqual([]);
+    expect(finding).toMatchObject({ rule_id: SAFEAGENTS_FLAGGED, status: "open" });
+    expect(finding!.evidence).toEqual({
+      summary: "SafeAgents flagged 1 tool call in this session.",
+      session: {
+        events: [expect.objectContaining({ seq: 1, name: "SafeAgentsCheck" })],
+        events_read: loaded.length,
+        events_hash: await agentEventsHash(maskEvents(loaded)),
+      },
+    });
+    expect((await sessionState(team, sessionId)).session).toEqual({
+      judged_at: expect.any(Date),
+      outcome: "flagged",
+    });
+  });
+
+  it("opens its Finding when the Team's spending is at its limit, leaves the session unjudged, and a later run keeps the one Finding", async () => {
+    const { team, sessionId } = await teamWithFlaggedSession();
+    const before = await sessionState(team, sessionId);
+    let limited = true;
+    const run = () =>
+      createJudge({
+        agentSessions: sessions,
+        findings,
+        spending: {
+          ...spending,
+          reserve: (...args) =>
+            limited
+              ? Promise.resolve({ limited: TEAM_DAILY_SPENDING_LIMIT_USD })
+              : spending.reserve(...args),
+        },
+        modelFor: () =>
+          Promise.resolve(
+            openRouterModel({
+              apiKey: KEY,
+              model: settings.model,
+              fetch: fakeOpenRouter(() => verdict([])).fetch,
+            }),
+          ),
+      }).run(team, sessionId);
+
+    await expect(run()).resolves.toEqual({
+      kind: "limited",
+      spent: TEAM_DAILY_SPENDING_LIMIT_USD,
+    });
+    expect(await openFindings(team)).toEqual([[SAFEAGENTS_FLAGGED, "open"]]);
+    expect(await sessionState(team, sessionId)).toEqual({ ...before, session: unjudged });
+
+    limited = false;
+    await expect(run()).resolves.toMatchObject({ kind: "judged", outcome: "flagged", opened: 0 });
+    expect(await openFindings(team)).toEqual([[SAFEAGENTS_FLAGGED, "open"]]);
+  });
+
+  it("opens its Finding when the model call fails twice, leaves the session unjudged, exits 1, and a later run keeps the one Finding", async () => {
+    const { team, sessionId } = await teamWithFlaggedSession();
+    const before = await sessionState(team, sessionId);
+    const failing = fakeOpenRouter(() => new Response("upstream error", { status: 500 }));
+
+    expect((await runJob(team, sessionId, failing.fetch)).code).toBe(1);
+    expect(failing.calls).toHaveLength(JUDGE_RUN_CALL_BUDGET);
+    const [finding] = await findings.list(team);
+    expect(finding).toMatchObject({
+      rule_id: SAFEAGENTS_FLAGGED,
+      status: "open",
+      evidence: { summary: "SafeAgents flagged 1 tool call in this session." },
+    });
+    expect(await sessionState(team, sessionId)).toEqual({ ...before, session: unjudged });
+
+    const { code } = await runJob(team, sessionId, fakeOpenRouter(() => verdict([])).fetch);
+    expect(code).toBe(0);
+    expect(await openFindings(team)).toEqual([[SAFEAGENTS_FLAGGED, "open"]]);
+    expect((await sessionState(team, sessionId)).session).toEqual({
+      judged_at: expect.any(Date),
+      outcome: "flagged",
+    });
+  });
+});
+
 /** Runs the session's claim out, as JUDGE_CLAIM_MINUTES passing does. */
 const expireClaim = (team: string, sessionId: string) =>
   withTeam(team, (tx) =>

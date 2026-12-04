@@ -4,7 +4,7 @@
 #[path = "support/device_api_generator.rs"]
 mod generator;
 
-use guard_local::device_api::DeviceApiError;
+use guard_local::device_api::{DeviceApiError, DeviceEventsBody};
 
 #[test]
 fn the_committed_module_matches_the_document() {
@@ -126,6 +126,31 @@ fn device_api_error_reads_the_servers_refusals() {
         .expect("a field it doesn't know is ignored");
     assert_eq!(&*coded.error, "x");
     assert_eq!(coded.code.as_deref(), Some("y"));
+}
+
+#[test]
+fn an_events_body_named_safeagents_check_is_a_check_or_refused() {
+    let check = r#"{"session_id":"s-1","hook_event_name":"SafeAgentsCheck","tool_name":"Bash",
+        "safeagents_check":"flagged","safeagents_reason":null,"safeagents_signals":[]}"#;
+    assert!(matches!(
+        serde_json::from_str::<DeviceEventsBody>(check),
+        Ok(DeviceEventsBody::SafeAgentsCheckEvent(_))
+    ));
+    let hook_event = r#"{"session_id":"s-1","hook_event_name":"PostToolUse","tool_name":"Bash"}"#;
+    assert!(matches!(
+        serde_json::from_str::<DeviceEventsBody>(hook_event),
+        Ok(DeviceEventsBody::DeviceAgentEventBody(_))
+    ));
+    // The server answers 400 to these: the hook event's name pattern leaves SafeAgentsCheck to the check (#1068).
+    for body in [
+        check.replace("flagged", "passed"),
+        check.replace(r#","safeagents_signals":[]"#, ""),
+    ] {
+        assert!(
+            serde_json::from_str::<DeviceEventsBody>(&body).is_err(),
+            "{body} was read"
+        );
+    }
 }
 
 #[test]

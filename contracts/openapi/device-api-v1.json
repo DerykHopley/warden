@@ -498,7 +498,7 @@
         "type": "object",
         "properties": {
           "session_id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,128}$" },
-          "hook_event_name": { "type": "string" }
+          "hook_event_name": { "type": "string", "pattern": "^(?!SafeAgentsCheck$)" }
         },
         "required": ["session_id", "hook_event_name"],
         "additionalProperties": {},

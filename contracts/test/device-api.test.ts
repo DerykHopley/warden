@@ -243,8 +243,33 @@ describe("SafeAgentsCheckEvent", () => {
         ],
       }),
     ],
+    // An emoji is two UTF-16 units and one code point: the lengths count code points, as the OpenAPI document's
+    // maxLength and the Rust types do, so what the laptop's types take the server takes too.
+    ["a reason of 1,000 emoji", check({ safeagents_reason: "🔑".repeat(1000) })],
+    [
+      "a signal's fields of 256 emoji",
+      check({
+        safeagents_signals: [
+          { id: "🔑".repeat(256), severity: "🔥".repeat(256), title: "🚨".repeat(256) },
+        ],
+      }),
+    ],
   ])("accepts %s", (_name, body) => {
     expect(SafeAgentsCheckEvent.parse(body)).toEqual(body);
+  });
+
+  it.each([
+    ["a reason of 1,001 emoji", check({ safeagents_reason: "🔑".repeat(1001) })],
+    [
+      "a signal's id of 257 emoji",
+      check({ safeagents_signals: [{ ...signal, id: "🔑".repeat(257) }] }),
+    ],
+    [
+      "a signal's severity of 257 emoji",
+      check({ safeagents_signals: [{ ...signal, severity: "🔥".repeat(257) }] }),
+    ],
+  ])("refuses %s, over its length in code points", (_name, body) => {
+    expect(SafeAgentsCheckEvent.safeParse(body).success).toBe(false);
   });
 
   it.each([
@@ -270,6 +295,45 @@ describe("SafeAgentsCheckEvent", () => {
     ["a field it doesn't read", check({ arguments: "{}" })],
   ])("refuses %s", (_name, body) => {
     expect(SafeAgentsCheckEvent.safeParse(body).success).toBe(false);
+  });
+});
+
+describe("DeviceEventsBody", () => {
+  const event = (fields: Record<string, unknown> = {}) => ({
+    session_id: "s-1",
+    hook_event_name: "PostToolUse",
+    tool_name: "Bash",
+    ...fields,
+  });
+  const check = {
+    session_id: "s-1",
+    hook_event_name: "SafeAgentsCheck",
+    tool_name: "Bash",
+    safeagents_check: "flagged",
+    safeagents_reason: null,
+    safeagents_signals: [],
+  };
+
+  it.each([
+    ["a hook event, with fields it doesn't name", event({ tool_response: { ok: true } })],
+    [
+      "a hook event whose name starts SafeAgentsCheck",
+      event({ hook_event_name: "SafeAgentsCheckX" }),
+    ],
+    ["a SafeAgents check", check],
+  ])("accepts %s", (_name, body) => {
+    expect(DeviceEventsBody.parse(body)).toEqual(body);
+  });
+
+  // The server answers 400 to these; the hook event's schema leaves SafeAgentsCheck to the check's, so the document
+  // and the Rust types refuse them too (#1068).
+  it.each([
+    ["a check that's neither flagged nor suspicious", { ...check, safeagents_check: "passed" }],
+    ["a check with no signals list", without(check, "safeagents_signals")],
+    ["a check with a field it doesn't read", { ...check, arguments: "{}" }],
+  ])("refuses %s, which the hook event's schema doesn't take either", (_name, body) => {
+    expect(DeviceAgentEventBody.safeParse(body).success).toBe(false);
+    expect(DeviceEventsBody.safeParse(body).success).toBe(false);
   });
 });
 

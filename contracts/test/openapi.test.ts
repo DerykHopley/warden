@@ -120,6 +120,29 @@ describe("the committed Device API document", () => {
     expect(SafeAgentsSignal.required).toEqual(["id", "severity", "title"]);
   });
 
+  it("keeps a SafeAgents check's lengths as maxLength, which counts code points as the server does (#1068)", async () => {
+    const { SafeAgentsCheckEvent, SafeAgentsSignal } = JSON.parse(await renderOpenApi()).components
+      .schemas;
+    expect(SafeAgentsCheckEvent.properties.safeagents_reason).toEqual({
+      type: "string",
+      maxLength: 1000,
+      nullable: true,
+    });
+    for (const field of ["id", "severity", "title"]) {
+      expect(SafeAgentsSignal.properties[field]).toEqual({ type: "string", maxLength: 256 });
+    }
+  });
+
+  it("leaves a body named SafeAgentsCheck to the check's schema: the hook event's name pattern refuses it (#1068)", async () => {
+    const { DeviceAgentEventBody } = JSON.parse(await renderOpenApi()).components.schemas;
+    const { pattern } = DeviceAgentEventBody.properties.hook_event_name;
+    const name = new RegExp(pattern, "u");
+    expect(name.test("SafeAgentsCheck")).toBe(false);
+    for (const taken of ["PostToolUse", "SessionEnd", "SafeAgentsCheckX", "XSafeAgentsCheck"]) {
+      expect(name.test(taken)).toBe(true);
+    }
+  });
+
   it("marks a report's agents uniqueItems, as near as JSON Schema says 'each agent once' (#823)", async () => {
     const { agents } = JSON.parse(await renderOpenApi()).components.schemas.DeviceReportBody
       .properties;

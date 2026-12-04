@@ -12,6 +12,7 @@
 // session id.
 import { DeviceAgentEventBody, SafeAgentsCheckEvent } from "@warden/contracts";
 import type { Context } from "hono";
+import { z } from "zod";
 import type { AppEnv, MountRoutes } from "../../app.ts";
 import { createAttemptLimit } from "../../attempt-limit.ts";
 import { boundedBody, TOO_LARGE } from "../../bounded-body.ts";
@@ -53,8 +54,12 @@ const MAX_REFUSED_SESSIONS = 10_000;
  */
 const STORED_EVENTS: ReadonlySet<string> = new Set([...HOOK_EVENTS, "SessionStart"]);
 
-/** What the endpoint reads of an event before the tier filter: its session and its name, as the Device API has it. */
-const EventShape = DeviceAgentEventBody;
+/**
+ * What the endpoint reads of an event before the tier filter: its session and its name, as the Device API has it, but
+ * any name, SafeAgentsCheck too. The contract's hook event leaves that name to `SafeAgentsCheckEvent`, which
+ * `readEvent` checks next on the route that takes it; the hook route answers 204 to it, as to any name it doesn't store.
+ */
+const EventShape = DeviceAgentEventBody.extend({ hook_event_name: z.string() });
 
 /** The body as a JSON object, or undefined when it isn't one. */
 function jsonObject(text: string): Record<string, unknown> | undefined {

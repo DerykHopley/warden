@@ -8,7 +8,7 @@ import {
   JUDGE_STEERING_TEXT,
   SAFEAGENTS_FLAGGED,
 } from "./judge-rules.ts";
-import { readVerdict, VERDICT_JSON_SCHEMA } from "./judge-verdict.ts";
+import { type FlaggedCheck, readVerdict, VERDICT_JSON_SCHEMA } from "./judge-verdict.ts";
 
 const HASH = `sha256:${"a".repeat(64)}`;
 
@@ -302,14 +302,16 @@ describe("readVerdict", () => {
       }));
     const flagged = (
       answer: Parameters<typeof readVerdict>[0],
-      safeagentsFlagged: number[],
+      safeagentsFlagged: (number | FlaggedCheck)[],
       more: Partial<Parameters<typeof readVerdict>[1]> = {},
     ) =>
       readVerdict(answer, {
         sessionId: "sess-1",
         events: checks(5),
         eventsHash: HASH,
-        safeagentsFlagged,
+        safeagentsFlagged: safeagentsFlagged.map((check) =>
+          typeof check === "number" ? { seq: check } : check,
+        ),
         ...more,
       });
     const verdictOf = (rules: unknown[]) => ({
@@ -380,6 +382,37 @@ describe("readVerdict", () => {
       expect(warden!.evidence.summary).toBe(
         `SafeAgents flagged 1 tool call in this session. ${ending}`,
       );
+    });
+
+    it("counts tool calls, not checks: checks sharing a tool_use_id are one call, a check without one is its own", () => {
+      const [warden] = observationsOf(
+        flagged(verdictOf([]), [
+          { seq: 1, toolUseId: "toolu_1" },
+          { seq: 2, toolUseId: "toolu_1" },
+          { seq: 3 },
+          { seq: 4 },
+        ]),
+      );
+
+      expect(warden!.evidence.summary).toBe("SafeAgents flagged 3 tool calls in this session.");
+      expect(warden!.evidence.session!.events.map((e) => e.seq)).toEqual([1, 2, 3, 4]);
+    });
+
+    it("cites the events Warden read, the ones the model never saw too, with no `ending`, given safeagentsRead", () => {
+      const wardenHash = `sha256:${"b".repeat(64)}`;
+      const whole = checks(9);
+      const [warden] = observationsOf(
+        flagged(verdictOf([]), [7], {
+          ending: "The Judge read the last 5 of 9 events.",
+          safeagentsRead: { events: whole, eventsHash: wardenHash },
+        }),
+      );
+
+      expect(warden!.evidence).toEqual({
+        summary: "SafeAgents flagged 1 tool call in this session.",
+        session: { events: [whole[7]], events_read: 9, events_hash: wardenHash },
+      });
+      Observation.parse(warden);
     });
 
     it("leaves the JSON schema's Rules the Judge's own, without guard/safeagents-flagged", () => {

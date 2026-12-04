@@ -237,15 +237,27 @@ export const DeviceReportBody = z
   });
 export type DeviceReportBody = z.infer<typeof DeviceReportBody>;
 
+/** A SafeAgents check's event name (#1068): the one name `DeviceAgentEventBody` leaves to `SafeAgentsCheckEvent`. */
+const SAFEAGENTS_CHECK_EVENT = "SafeAgentsCheck";
+
+/**
+ * Any event name but SAFEAGENTS_CHECK_EVENT, as a pattern, so the OpenAPI document and the Rust types refuse a
+ * malformed check as the server does, rather than reading it as a hook event.
+ */
+const NOT_A_SAFEAGENTS_CHECK = new RegExp(`^(?!${SAFEAGENTS_CHECK_EVENT}$)`);
+
 /**
  * `POST /device/events`' body: one Claude Code hook event, as Claude Code writes it on a command hook's stdin. Only its
  * session and its name are read before the Team's Privacy tier filter; every other field is kept as sent, for the
- * filter and the redaction to judge. The Team and the person come from the token, never from the body.
+ * filter and the redaction to judge. The Team and the person come from the token, never from the body. A body named
+ * SafeAgentsCheck is a `SafeAgentsCheckEvent`, never this.
  */
 export const DeviceAgentEventBody = z
   .looseObject({
     session_id: z.string().regex(SESSION_ID_PATTERN, SESSION_ID_RULE),
-    hook_event_name: z.string(),
+    hook_event_name: z
+      .string()
+      .regex(NOT_A_SAFEAGENTS_CHECK, `is ${SAFEAGENTS_CHECK_EVENT}, a SafeAgentsCheckEvent`),
   })
   .register(contractsRegistry, {
     id: "DeviceAgentEventBody",
@@ -283,7 +295,7 @@ export type SafeAgentsSignal = z.infer<typeof SafeAgentsSignal>;
 export const SafeAgentsCheckEvent = z
   .strictObject({
     session_id: z.string().regex(SESSION_ID_PATTERN, SESSION_ID_RULE),
-    hook_event_name: z.literal("SafeAgentsCheck"),
+    hook_event_name: z.literal(SAFEAGENTS_CHECK_EVENT),
     tool_name: z.string(),
     tool_use_id: z.string().optional(),
     safeagents_check: z.enum(["flagged", "suspicious"]),
