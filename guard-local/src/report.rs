@@ -90,7 +90,11 @@ pub fn build_report(inputs: &Inputs) -> Result<Built, String> {
     }
     // Story 11: a second folder on a Personal device is the developer's own, so its count isn't sent.
     let other_claude_folders = match inputs.kind {
-        Kind::Company => Some(other_claude_folders(inputs.paths, &folder, &mut notes)),
+        Kind::Company => Some(other_claude_folders_count(
+            inputs.paths,
+            &folder,
+            &mut notes,
+        )),
         Kind::Personal { .. } => None,
     };
     let safeagents = safeagents_hash(inputs.paths, &mut notes);
@@ -112,7 +116,11 @@ const OTHER_CLAUDE_FOLDERS_MAX: usize = 100;
 /// How many Claude settings folders this laptop has besides `routed` (`paths::other_claude_folders`, #1053), up to
 /// `OTHER_CLAUDE_FOLDERS_MAX`: a count, never a path. When the root can't be listed, only the default folder is
 /// checked (1 when `<root>/.claude.json` exists and the default isn't `routed`), with a note naming the root and why.
-fn other_claude_folders(paths: &Paths, routed: &ClaudeFolder, notes: &mut Vec<String>) -> i64 {
+fn other_claude_folders_count(
+    paths: &Paths,
+    routed: &ClaudeFolder,
+    notes: &mut Vec<String>,
+) -> i64 {
     let count = match paths::other_claude_folders(paths, routed) {
         Ok(found) => found.len(),
         Err(why) => {
@@ -560,6 +568,25 @@ mod tests {
         }
         let built = build(&laptop, Kind::Company, None);
         assert_eq!(sent(&built)["other_claude_folders"], 100);
+    }
+
+    /// `OTHER_CLAUDE_FOLDERS_MAX` is the contract's `DEVICE_REPORT_OTHER_CLAUDE_FOLDERS_MAX`, read from the committed
+    /// `/v1` OpenAPI document (`../contracts`, as the drift test in `tests/device_api.rs` reads it).
+    #[test]
+    fn the_most_other_claude_folders_sent_is_the_contracts_maximum() {
+        let document = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../contracts/openapi/device-api-v1.json");
+        let text = std::fs::read_to_string(&document)
+            .unwrap_or_else(|error| panic!("{}: {error}", document.display()));
+        let json: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let maximum = &json["components"]["schemas"]["DeviceReportBody"]["properties"]["other_claude_folders"]
+            ["maximum"];
+        assert_eq!(
+            maximum.as_u64(),
+            Some(OTHER_CLAUDE_FOLDERS_MAX as u64),
+            "{} says {maximum}",
+            document.display()
+        );
     }
 
     #[test]

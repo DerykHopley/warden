@@ -208,10 +208,11 @@ Each outside service, what Warden sends it, and when.
   linked laptop's heartbeat (built, #824 and #827) sends Warden nothing but its Device token, and Warden keeps only
   the time it came, as the Device's `last_seen_at`. A linked laptop's report (built, #823 and #827) sends Warden, with
   its Device token: each agent it watches and the Anthropic org UUID that agent's login is in (or none when signed
-  out), Guard Local's version and SHA-256, and SafeAgents' and the plugin's SHA-256 (or none when not installed). From a
-  Company device only, it also sends how many other Claude settings folders the laptop has (`other_claude_folders`, a
-  count from 0 to 100, #1053; below). No file, prompt, path, folder name or person's name. Warden keeps none of it beyond the Scan it reconciles, the Findings that Scan
-  opens (kept like other Findings, above), and its time of receipt as the Device's `last_seen_at`.
+  out), Guard Local's version and SHA-256, and SafeAgents' and the plugin's SHA-256 (or none when not installed). From
+  a Company device only, it also sends how many other Claude settings folders the laptop has (`other_claude_folders`,
+  a count from 0 to 100, #1053; below). No file, prompt, path, folder name or person's name. Warden keeps none of it
+  beyond the Scan it reconciles, the Findings that Scan opens (kept like other Findings, above), and its time of
+  receipt as the Device's `last_seen_at`.
   - **What Guard Local reads on the laptop for it:** whether the routed folder's `.claude.json` or the routed folder
     itself exists (Claude Code installed; the routed folder is the one `device.json` names, `<root>/.claude` and
     `<root>/.claude.json` by default, #930), and the org its login is in: the service's `CLAUDE_CODE_ORGANIZATION_UUID`

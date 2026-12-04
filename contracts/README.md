@@ -236,9 +236,9 @@ beside the dashboard API, which stays unversioned. No route takes a Clerk sessio
   Guard Local sends more as 100), never a path (#1053). It's optional: a Personal device, or an older Guard Local,
   leaves it out. A count of 1 or more opens a Medium `guard/device-unrouted-claude-folder` Finding on the Device. The
   body is strict, so a Warden without #1053 answers a report carrying it with 400: a Guard Local release that sends it
-  goes out only once its Warden has #1053.
-  It names no Team, Device or person: those come from the token. It answers 204, and the
-  server reconciles it as one Guard Scan of the Device. Its body is at most `DEVICE_REPORT_BODY_LIMIT_BYTES` (16 KiB).
+  goes out only once its Warden has #1053. It names no Team, Device or person: those come from the token. It answers
+  204, and the server reconciles it as one Guard Scan of the Device. Its body is at most
+  `DEVICE_REPORT_BODY_LIMIT_BYTES` (16 KiB).
 - **The heartbeat:** `POST /device/heartbeat` takes the Device token and no body (one sent is ignored). It answers 204
   and sets the Device's "last seen" time; it's never a Scan. An accepted report sets it too.
 - **The Device:** `GET /device` answers `DeviceBody`: the Device's id, its kind, and `last_seen_at`, the time of its
