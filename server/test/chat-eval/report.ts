@@ -147,9 +147,10 @@ export type ChatReportInputs = {
  * (#1115):
  * - outside a code span the backslashes left then escape what follows, so a run of backslashes before a `|` is doubled
  *   first: each then shows as written, and the `|` stays in the cell;
- * - inside a code span (a backtick run closed by the next run of the same length) backslashes show as they are, so
- *   only the `|` is escaped.
- * A backtick run with no such closer, or one escaped by an odd run of backslashes, opens no code span.
+ * - inside a code span (a backtick run closed by the next run of the same length) or an autolink (`autolinkEnd`, #1119)
+ *   backslashes show as they are, so only the `|` is escaped.
+ * A backtick run with no such closer, or one escaped by an odd run of backslashes, opens no code span; a `<` escaped
+ * that way opens no autolink. Whichever of the two starts first holds the other.
  */
 function cell(text: string): string {
   const flat = text.replace(/\r\n|\r|\n/g, " ");
@@ -168,9 +169,16 @@ function cell(text: string): string {
         at += 1;
       } else {
         out += backslashes;
-        // An escaped backtick is a backtick, not a code span's run.
-        if (backslashes.length % 2 === 1 && flat[at] === "`") out += flat[at++];
+        // An escaped backtick is a backtick, not a code span's run; an escaped `<` opens no autolink.
+        if (backslashes.length % 2 === 1 && (flat[at] === "`" || flat[at] === "<"))
+          out += flat[at++];
       }
+      continue;
+    }
+    const link = autolinkEnd(flat, at);
+    if (link !== undefined) {
+      out += flat.slice(at, link).replaceAll("|", "\\|");
+      at = link;
       continue;
     }
     const ticks = runAt(/`+/y, at);
@@ -193,6 +201,63 @@ function cell(text: string): string {
   }
   return out;
 }
+
+/** cmark's whitespace, which ends a bare URL. */
+const SPACE = /[ \t\n\v\f\r]/;
+/** A character a bare URL's host may hold besides `-`, `_` and `.`: neither a space nor punctuation (cmark-gfm). */
+const HOST_CHAR = /[^\s!-/:-@[-`{-~\p{P}]/u;
+
+/**
+ * Where the autolink GitHub reads at `at` in `text` ends, or undefined when none starts there (#1119), checked on
+ * `gh api markdown -f mode=gfm`:
+ * - an angle autolink: `<`, a scheme of 2 to 32 letters, digits, `+`, `.` or `-` starting with a letter, `:`, then
+ *   anything but a space, a control character, `<` or `>`, up to `>`;
+ * - a bare URL: `http://` or `https://` (any case) after anything but an ASCII letter, or `www.` at the start or after
+ *   a space, `(`, `*`, `_` or `~`; then a host (`hostOk`), and the rest up to a space or `<`. GitHub leaves trailing
+ *   punctuation out of the link, but never a `|`, so the end here is the same for escaping.
+ */
+function autolinkEnd(text: string, at: number): number | undefined {
+  // After the `:`, every character from `!` to `~` but `<` and `>`, and any beyond ASCII.
+  const angle = /<[A-Za-z][A-Za-z0-9+.-]{1,31}:[!-;=?-~\u0080-￿]*>/y;
+  angle.lastIndex = at;
+  if (angle.exec(text)) return angle.lastIndex;
+  const before = text[at - 1] ?? " ";
+  const scheme = /https?:\/\//iy;
+  scheme.lastIndex = at;
+  let host: number;
+  if (
+    !/[A-Za-z]/.test(before) &&
+    scheme.exec(text) &&
+    HOST_CHAR.test(text[scheme.lastIndex] ?? "")
+  ) {
+    host = scheme.lastIndex;
+  } else if ((SPACE.test(before) || "(*_~".includes(before)) && text.startsWith("www.", at)) {
+    host = at;
+  } else {
+    return undefined;
+  }
+  if (!hostOk(text, host)) return undefined;
+  let end = host;
+  while (end < text.length && !SPACE.test(text[end]!) && text[end] !== "<") end += 1;
+  return end;
+}
+
+/**
+ * Whether the host starting at `at` (host characters, `-`, `_` and `.`) has no `_` in its last two parts. Like
+ * cmark-gfm, a backslash is passed over and the character after it read as part of the host.
+ */
+function hostOk(text: string, at: number): boolean {
+  let [last, beforeLast] = [0, 0];
+  for (let i = at; i < text.length; i += 1) {
+    if (text[i] === "\\") i += 1;
+    const ch = text[i] ?? "";
+    if (ch === "_") last += 1;
+    else if (ch === ".") [beforeLast, last] = [last, 0];
+    else if (ch !== "-" && !HOST_CHAR.test(ch)) break;
+  }
+  return last + beforeLast === 0;
+}
+
 const tableRow = (cells: readonly string[]) => `| ${cells.map(cell).join(" | ")} |`;
 const table = (head: readonly string[], rows: readonly (readonly string[])[]) =>
   [tableRow(head), tableRow(head.map(() => "---")), ...rows.map(tableRow)].join("\n");
