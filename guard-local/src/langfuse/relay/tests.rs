@@ -5,6 +5,7 @@ use std::io::Cursor;
 use serde_json::json;
 
 use super::*;
+use crate::hook::RELAY_WAIT;
 use crate::langfuse::testing::*;
 use crate::test_support::laptop::{ORG_A, ORG_B};
 use crate::test_support::warden_stub::{Step, Stub, answer};
@@ -544,7 +545,7 @@ fn a_caller_that_sends_too_slowly_is_cut_off_at_the_connections_deadline() {
 
         assert_eq!(answered.status, 200, "{row}: {answered:?}");
         assert!(
-            waited < Duration::from_secs(5),
+            waited < RELAY_WAIT,
             "{row}: the next request waited {waited:?} behind the slow one"
         );
         assert!(
@@ -802,4 +803,297 @@ fn a_check_the_checks_thread_cant_take_is_dropped_with_one_line_per_cause() {
         "{text}"
     );
     assert!(langfuse.asked().is_empty());
+}
+
+// Connections served at once (#1108): a slow connection holds only itself.
+
+/// `call`'s result, and how long it took.
+fn timed<T>(call: impl FnOnce() -> T) -> (T, Duration) {
+    let started = Instant::now();
+    let result = call();
+    (result, started.elapsed())
+}
+
+/// `n` connections that send nothing, open until dropped. Connected in turn, so the relay takes them in that order.
+fn idle_connections(address: SocketAddr, n: usize) -> Vec<TcpStream> {
+    (0..n)
+        .map(|_| TcpStream::connect(address).unwrap())
+        .collect()
+}
+
+/// A trace POST, then a check POST, each answered as it should be within the hook's wait.
+fn assert_a_trace_and_a_check_are_answered_at_once(address: SocketAddr, case: &str) {
+    let (answered, waited) = timed(|| post_traces(address, &traces(None, None).to_string()));
+    assert_eq!(answered.status, 200, "{case}: {answered:?}");
+    assert!(
+        waited < RELAY_WAIT,
+        "{case}: the trace POST waited {waited:?}"
+    );
+    let (answered, waited) = timed(|| post_check(address, &check_body().to_string()));
+    assert_eq!(answered.status, 202, "{case}: {answered:?}");
+    assert!(
+        waited < RELAY_WAIT,
+        "{case}: the check POST waited {waited:?}"
+    );
+}
+
+#[test]
+fn idle_connections_dont_hold_up_a_trace_or_a_check_beside_them() {
+    let waits = Waits {
+        idle: Duration::from_secs(2),
+        ..test_waits()
+    };
+    let (relay, _langfuse) = relay_with_target(vec![answer(200, ACCEPTED.to_owned())], waits);
+    let _idle = idle_connections(relay.address, 4);
+
+    assert_a_trace_and_a_check_are_answered_at_once(relay.address, "4 idle connections");
+}
+
+#[test]
+fn a_trace_batch_waiting_on_a_slow_langfuse_doesnt_hold_up_a_check() {
+    let waits = Waits {
+        forward: Duration::from_secs(3),
+        ..test_waits()
+    };
+    let (relay, langfuse) = relay_with_target(vec![Step::Stall(Duration::from_secs(5))], waits);
+    let address = relay.address;
+    let stalled = std::thread::spawn(move || post_traces(address, &traces(None, None).to_string()));
+    // Its forward has reached Langfuse, which doesn't answer.
+    assert_eq!(wait_for_asked(&langfuse, 1).len(), 1);
+
+    let (answered, waited) = timed(|| post_check(address, &check_body().to_string()));
+    assert_eq!(answered.status, 202, "{answered:?}");
+    assert!(waited < RELAY_WAIT, "the check POST waited {waited:?}");
+
+    let stalled = stalled.join().unwrap();
+    assert_eq!(
+        (stalled.status, stalled.body.as_str()),
+        (502, "{}"),
+        "{stalled:?}"
+    );
+}
+
+#[test]
+fn a_caller_that_never_reads_its_answer_doesnt_hold_up_a_check() {
+    let (relay, langfuse) = relay_with_target(vec![answer(200, ACCEPTED.to_owned())], test_waits());
+    let body = traces(None, None).to_string();
+    // A whole trace POST, its answer never read: the connection stays open until the test ends.
+    let mut unread = TcpStream::connect(relay.address).unwrap();
+    unread
+        .write_all(
+            format!(
+                "POST /v1/traces HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                relay.address,
+                body.len()
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+    assert_eq!(wait_for_asked(&langfuse, 1).len(), 1);
+
+    let (answered, waited) = timed(|| post_check(relay.address, &check_body().to_string()));
+    assert_eq!(answered.status, 202, "{answered:?}");
+    assert!(waited < RELAY_WAIT, "the check POST waited {waited:?}");
+    drop(unread);
+}
+
+/// What the relay sent back on `stream` before it closed: empty when it closed unanswered, with an end of file or a
+/// reset.
+fn said_on(mut stream: TcpStream) -> String {
+    stream
+        .set_read_timeout(Some(crate::test_support::TEST_WAIT))
+        .unwrap();
+    let mut said = Vec::new();
+    let _ = stream.read_to_end(&mut said);
+    String::from_utf8_lossy(&said).into_owned()
+}
+
+/// A trace POST on a fresh connection, sent again each time the relay closes it unanswered, until it's answered or
+/// `TEST_WAIT` passes. Gives back the answer.
+fn post_traces_until_answered(address: SocketAddr) -> String {
+    let body = traces(None, None).to_string();
+    let request = format!(
+        "POST /v1/traces HTTP/1.1\r\nHost: {address}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    let until = Instant::now() + crate::test_support::TEST_WAIT;
+    loop {
+        let mut stream = TcpStream::connect(address).unwrap();
+        // A connection the relay already closed may refuse the write: it's sent again.
+        let _ = stream.write_all(request.as_bytes());
+        let said = said_on(stream);
+        if !said.is_empty() || Instant::now() > until {
+            return said;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn a_connection_over_the_cap_is_closed_unanswered_at_once_and_logged_once() {
+    // Long enough that the idle connections are still open when the extra ones come.
+    let waits = Waits {
+        idle: Duration::from_secs(10),
+        total: Duration::from_secs(20),
+        ..test_waits()
+    };
+    let (relay, _langfuse) = relay_with_target(vec![answer(200, ACCEPTED.to_owned())], waits);
+    let mut idle = idle_connections(relay.address, MAX_CONNECTIONS);
+
+    for extra in 1..=2 {
+        let over = TcpStream::connect(relay.address).unwrap();
+        let (said, waited) = timed(|| said_on(over));
+        assert!(said.is_empty(), "extra connection {extra}: {said:?}");
+        assert!(
+            waited < waits.idle / 4,
+            "extra connection {extra} was held {waited:?}"
+        );
+    }
+    let line = format!(
+        "guard-local: the trace relay is already serving {MAX_CONNECTIONS} connections, so it closed one unanswered\n"
+    );
+    assert_eq!(relay.log.text(), line);
+
+    // One idle connection closes, which frees its place.
+    drop(idle.pop());
+    let answered = post_traces_until_answered(relay.address);
+    assert!(answered.starts_with("HTTP/1.1 200 "), "{answered:?}");
+    assert_eq!(relay.log.text(), line);
+}
+
+#[test]
+fn a_connection_whose_thread_wont_start_is_closed_unanswered_and_logged_once() {
+    let langfuse = Stub::start(vec![answer(200, ACCEPTED.to_owned())]);
+    let held = HeldTarget::default();
+    held.replace(Some(target()));
+    let log = SharedLog::default();
+    let relay = relay_for(&held, &langfuse, test_waits(), &log);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    // The first two connections' threads won't start; the next ones' do.
+    std::thread::spawn(move || {
+        let tried = AtomicUsize::new(0);
+        relay.serve_with(listener, &|work| {
+            if tried.fetch_add(1, Ordering::SeqCst) < 2 {
+                return Err(io::Error::other("no threads left"));
+            }
+            std::thread::Builder::new().spawn(work).map(drop)
+        });
+    });
+    let body = traces(None, None).to_string();
+
+    for refused in 1..=2 {
+        let mut stream = TcpStream::connect(address).unwrap();
+        let _ = stream.write_all(
+            format!(
+                "POST /v1/traces HTTP/1.1\r\nHost: {address}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            )
+            .as_bytes(),
+        );
+        let said = said_on(stream);
+        assert!(said.is_empty(), "connection {refused}: {said:?}");
+    }
+    assert_eq!(
+        log.text(),
+        "guard-local: couldn't start a thread for a trace relay connection: no threads left\n"
+    );
+
+    let answered = post_traces(address, &body);
+    assert_eq!(answered.status, 200, "{answered:?}");
+    assert_eq!(langfuse.asked().len(), 1);
+}
+
+#[test]
+fn trace_bodies_are_parsed_one_at_a_time_and_a_check_doesnt_wait_for_one() {
+    // The trace's forward, and what the checks thread sends for the check, in either order.
+    let langfuse = Stub::start((0..4).map(|_| answer(200, ACCEPTED.to_owned())).collect());
+    let held = HeldTarget::default();
+    held.replace(Some(target()));
+    let log = SharedLog::default();
+    let checks = crate::langfuse::checks::Checks::new(
+        held.clone(),
+        Some(langfuse.url.to_string()),
+        test_waits().forward,
+        Box::new(log.clone()),
+    )
+    .start()
+    .unwrap();
+    let relay = Arc::new(relay_for(&held, &langfuse, test_waits(), &log).with_checks(checks));
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let serving = Arc::clone(&relay);
+    std::thread::spawn(move || {
+        serving.serve_shared(listener, &|work| {
+            std::thread::Builder::new().spawn(work).map(drop)
+        });
+    });
+
+    // Another connection's trace body is being parsed.
+    let parsing = lock(&relay.parsing);
+    let waiting = std::thread::spawn(move || post_traces(address, &traces(None, None).to_string()));
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(
+        !waiting.is_finished(),
+        "a trace body was parsed beside another"
+    );
+
+    let (answered, waited) = timed(|| post_check(address, &check_body().to_string()));
+    assert_eq!(answered.status, 202, "{answered:?}");
+    assert!(waited < RELAY_WAIT, "the check POST waited {waited:?}");
+    assert!(!waiting.is_finished());
+
+    drop(parsing);
+    let answered = waiting.join().unwrap();
+    assert_eq!(answered.status, 200, "{answered:?}");
+}
+
+#[test]
+fn two_failures_with_one_cause_at_once_still_log_one_line() {
+    let unauthorized = || answer(401, "{}".to_owned());
+    // (row, Langfuse's two answers, the wait, the line)
+    let rows = [
+        (
+            "a 401",
+            vec![unauthorized(), unauthorized()],
+            test_waits(),
+            "it answered 401 Unauthorized",
+        ),
+        (
+            "no answer in time",
+            vec![
+                Step::Stall(Duration::from_secs(2)),
+                Step::Stall(Duration::from_secs(2)),
+            ],
+            Waits {
+                forward: Duration::from_millis(300),
+                ..test_waits()
+            },
+            "it didn't answer within 300 ms",
+        ),
+    ];
+    for (row, steps, waits, line) in rows {
+        let (relay, langfuse) = relay_with_target(steps, waits);
+        let body = traces(None, None).to_string();
+        let posts: Vec<_> = (0..2)
+            .map(|_| {
+                let (address, body) = (relay.address, body.clone());
+                std::thread::spawn(move || post_traces(address, &body))
+            })
+            .collect();
+        for post in posts {
+            let answered = post.join().unwrap();
+            assert_eq!(
+                (answered.status, answered.body.as_str()),
+                (502, "{}"),
+                "{row}: {answered:?}"
+            );
+        }
+        assert_eq!(
+            relay.log.text(),
+            format!("guard-local: couldn't relay traces to Langfuse: {line}\n"),
+            "{row}"
+        );
+        drop(langfuse);
+    }
 }

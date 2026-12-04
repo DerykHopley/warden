@@ -2,15 +2,19 @@
 //! and forwards it to the company's Langfuse with the target the service holds. `POST .../v1/safeagents-checks` takes
 //! one SafeAgents check from the hook, answers `202` at once, and hands it to the checks thread (`checks`).
 //!
-//! One request at a time, on a blocking thread of its own, each connection read within its own deadline. It answers
-//! only a request whose `Host` is its own address, so a web page can't reach it through DNS rebinding. It forwards
-//! nothing while no target is held, and passes back none of Langfuse's answer: `200 {}`, `502 {}`, or its own
-//! refusal. Neither the key nor the body goes in a log line or an answer.
+//! Each connection takes one request, on a blocking thread of its own, up to `MAX_CONNECTIONS` at once, and is read
+//! within its own deadline: a connection that's idle, sends slowly, waits on a slow Langfuse or doesn't read its
+//! answer holds only itself. One accepted while `MAX_CONNECTIONS` are served is closed at once, unanswered
+//! (docs/threat-model.md, GL17). A trace body, once read whole, is parsed and tagged by one connection at a time, so
+//! however many are served, only one body's parsed form is in memory. It answers only a request whose `Host` is its own address, so a web page can't reach
+//! it through DNS rebinding. It forwards nothing while no target is held, and passes back none of Langfuse's answer:
+//! `200 {}`, `502 {}`, or its own refusal. Neither the key nor the body goes in a log line or an answer.
 
 use std::io::{self, BufRead, BufReader, ErrorKind, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{SyncSender, TrySendError};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Map, Value};
@@ -29,6 +33,10 @@ pub const MAX_BODY: usize = 4 * 1024 * 1024;
 
 /// The largest request line and headers the relay reads.
 const MAX_HEAD: usize = 64 * 1024;
+
+/// The most connections the relay serves at once, each on a thread of its own: well above what a few Claude Code
+/// sessions and their hooks open together.
+pub const MAX_CONNECTIONS: usize = 16;
 
 /// The most a chunked body's framing (its chunk-size lines and trailers, together) may take, on top of `MAX_BODY`.
 const MAX_FRAMING: usize = MAX_HEAD;
@@ -138,23 +146,51 @@ impl RelayListen {
 /// What `slot` holds, leaving it empty.
 fn take<T>(slot: &Mutex<Option<T>>) -> Option<T> {
     // A panic while it was held can't leave it half-written: it's taken whole.
-    slot.lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .take()
+    lock(slot).take()
 }
 
-/// What the relay sends with, and where it logs.
+/// `mutex`, locked. A connection's thread that panicked while holding it left only a whole value: each is set in one
+/// step.
+fn lock<T: ?Sized>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// What the relay sends with, and where it logs: shared by the threads of the connections it serves at once. None of
+/// its locks is held while a connection reads from its caller, writes to it, or forwards to Langfuse.
 pub struct Relay {
     held: HeldTarget,
     test_host: Option<String>,
     waits: Waits,
-    client: Option<Result<reqwest::blocking::Client, String>>,
-    last_failure: Option<String>,
-    log: Box<dyn Write + Send>,
+    client: OnceLock<Result<reqwest::blocking::Client, String>>,
+    /// Why the last forward failed: logged once until it changes, or a forward succeeds.
+    last_failure: Mutex<Option<String>>,
+    log: Mutex<Box<dyn Write + Send>>,
     /// Where it hands each SafeAgents check it takes: the checks thread. With none, it takes no checks.
     checks: Option<SyncSender<Received>>,
     /// Why the last check the checks thread couldn't take was dropped: logged once until it changes.
-    last_dropped_check: Option<&'static str>,
+    last_dropped_check: Mutex<Option<&'static str>>,
+    /// Held while a connection parses a trace body, tags it and writes it out again, and for nothing else: a body
+    /// parsed into a `serde_json::Value` can take many times its size, so one at a time keeps that to one body's worth
+    /// however many connections are served. Never held while reading from a caller, writing to one, or forwarding.
+    parsing: Mutex<()>,
+}
+
+/// One connection being served: counted in `serving` until it's dropped, when its thread ends (or never started).
+struct Serving(Arc<AtomicUsize>);
+
+impl Serving {
+    fn start(serving: &Arc<AtomicUsize>) -> Serving {
+        serving.fetch_add(1, Ordering::SeqCst);
+        Serving(Arc::clone(serving))
+    }
+}
+
+impl Drop for Serving {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 impl Relay {
@@ -170,11 +206,12 @@ impl Relay {
             held,
             test_host,
             waits,
-            client: None,
-            last_failure: None,
-            log,
+            client: OnceLock::new(),
+            last_failure: Mutex::new(None),
+            log: Mutex::new(log),
             checks: None,
-            last_dropped_check: None,
+            last_dropped_check: Mutex::new(None),
+            parsing: Mutex::new(()),
         }
     }
 
@@ -184,21 +221,83 @@ impl Relay {
         self
     }
 
-    /// Answers each connection on `listener` in turn, for as long as the process runs.
-    pub fn serve(mut self, listener: TcpListener) {
+    /// Answers each connection on `listener` on a thread of its own, up to `MAX_CONNECTIONS` at once, for as long as
+    /// the process runs.
+    pub fn serve(self, listener: TcpListener) {
+        self.serve_with(listener, &|work| {
+            std::thread::Builder::new()
+                // Linux keeps 15 bytes of a thread's name.
+                .name("relay-conn".to_owned())
+                .spawn(work)
+                .map(drop)
+        });
+    }
+
+    /// `serve`, with `spawn` starting each connection's thread.
+    fn serve_with(self, listener: TcpListener, spawn: &Spawn<'_>) {
+        Arc::new(self).serve_shared(listener, spawn);
+    }
+
+    /// `serve_with`, for a relay its caller holds too.
+    fn serve_shared(self: Arc<Self>, listener: TcpListener, spawn: &Spawn<'_>) {
+        let relay = self;
+        let serving = Arc::new(AtomicUsize::new(0));
+        // Whether the cap, or a thread that wouldn't start, was logged since a connection was last served.
+        let mut said_full = false;
+        let mut said_no_thread = false;
         loop {
-            match listener.accept() {
-                Ok((stream, _)) => self.handle(stream),
-                // A failed accept (too many open files, say) is tried again shortly, not in a tight loop.
-                Err(_) => std::thread::sleep(Duration::from_millis(100)),
+            let stream = match listener.accept() {
+                Ok((stream, _)) => stream,
+                Err(_) => {
+                    // A failed accept (too many open files, say) is tried again shortly, not in a tight loop.
+                    std::thread::sleep(Duration::from_millis(100));
+                    continue;
+                }
+            };
+            // Only this loop adds to `serving`, so it can't pass the cap between this check and the add.
+            if serving.load(Ordering::SeqCst) >= MAX_CONNECTIONS {
+                drop(stream); // closed unread and unanswered
+                if !said_full {
+                    relay.say(&format!(
+                        "the trace relay is already serving {MAX_CONNECTIONS} connections, so it closed one unanswered"
+                    ));
+                    said_full = true;
+                }
+                continue;
+            }
+            let counted = Serving::start(&serving);
+            let theirs = Arc::clone(&relay);
+            // A thread that never starts drops `work`, which closes the stream unanswered and uncounts it.
+            let started = spawn(Box::new(move || {
+                let _counted = counted;
+                theirs.handle(stream);
+            }));
+            match started {
+                Ok(()) => {
+                    said_full = false;
+                    said_no_thread = false;
+                }
+                Err(error) => {
+                    if !said_no_thread {
+                        relay.say(&format!(
+                            "couldn't start a thread for a trace relay connection: {error}"
+                        ));
+                        said_no_thread = true;
+                    }
+                }
             }
         }
     }
 
+    /// Writes `line` to the relay's log.
+    fn say(&self, line: &str) {
+        say(&mut **lock(&self.log), line);
+    }
+
     /// Reads one request from `stream`, answers it, and closes the connection. Everything read from the caller, the
-    /// drain after a refusal included, stops at the connection's deadline, `Waits::total` from now: the relay serves
-    /// one connection at a time, so a caller that sends slowly holds up every other.
-    fn handle(&mut self, stream: TcpStream) {
+    /// drain after a refusal included, stops at the connection's deadline, `Waits::total` from now, and each read or
+    /// write waits at most `Waits::idle`: limits on this connection alone, as each has a thread of its own.
+    fn handle(&self, stream: TcpStream) {
         let deadline = Instant::now() + self.waits.total;
         let port = stream.local_addr().map_or(0, |address| address.port());
         let _ = stream.set_write_timeout(Some(self.waits.idle));
@@ -219,7 +318,7 @@ impl Relay {
 
     /// The answer to the request on `reader`, which arrived on the relay's `port`, or `None` when it closes or stalls
     /// before it's whole.
-    fn answer(&mut self, reader: &mut impl BufRead, port: u16) -> Option<Answer> {
+    fn answer(&self, reader: &mut impl BufRead, port: u16) -> Option<Answer> {
         let head = match read_head(reader) {
             Ok(head) => head,
             Err(HeadError::Closed) => return None,
@@ -257,28 +356,40 @@ impl Relay {
         if check {
             return Some(self.take_check(&body));
         }
-        let Ok(mut traces) = serde_json::from_slice::<Value>(&body) else {
-            return Some(Answer::read(400, "{}"));
-        };
-        let Ok(tagged) = tag_orgs(&mut traces) else {
-            return Some(Answer::read(400, "{}"));
+        let body = match self.tagged(body) {
+            Ok(body) => body,
+            Err(refusal) => return Some(refusal),
         };
         let Some(target) = self.held.get() else {
             return Some(Answer::read(403, NO_TARGET));
         };
-        let body = if tagged {
+        Some(self.forward(&target, body))
+    }
+
+    /// The trace batch in `body` with each span's org tag added (`body` itself when none was), or `400 {}` when it
+    /// isn't JSON in the OTLP shape. Done under `parsing`, after the whole body is read: one connection at a time, each
+    /// waiting only on another's parse, never on a caller or Langfuse.
+    fn tagged(&self, body: Vec<u8>) -> Result<Vec<u8>, Answer> {
+        let _parsing = lock(&self.parsing);
+        // Declared after the lock, so dropped before it: the parsed form is gone when the next connection parses.
+        let Ok(mut traces) = serde_json::from_slice::<Value>(&body) else {
+            return Err(Answer::read(400, "{}"));
+        };
+        let Ok(tagged) = tag_orgs(&mut traces) else {
+            return Err(Answer::read(400, "{}"));
+        };
+        Ok(if tagged {
             serde_json::to_vec(&traces).unwrap_or(body)
         } else {
             body
-        };
-        Some(self.forward(&target, body))
+        })
     }
 
     /// Hands the SafeAgents check in `body` to the checks thread, and answers at once: `202 {}`, without waiting for
     /// Langfuse. A body that isn't a `PostedCheck` is `400`; with no target held, `403` and the check is dropped; with
     /// the thread's queue full (or the thread gone), `503 {}` and the check is dropped, with a log line naming which,
     /// once until the cause changes or a check is handed over.
-    fn take_check(&mut self, body: &[u8]) -> Answer {
+    fn take_check(&self, body: &[u8]) -> Answer {
         let Ok(check) = serde_json::from_slice::<PostedCheck>(body) else {
             return Answer::read(400, "{}");
         };
@@ -295,27 +406,29 @@ impl Relay {
         };
         let why = match handed {
             Ok(()) => {
-                self.last_dropped_check = None;
+                *lock(&self.last_dropped_check) = None;
                 return Answer::read(202, "{}");
             }
             Err(TrySendError::Full(_)) => "the checks' queue is full",
             Err(TrySendError::Disconnected(_)) => "the checks' thread has stopped",
         };
-        if self.last_dropped_check != Some(why) {
-            say(&mut self.log, &format!("dropped a SafeAgents check: {why}"));
-            self.last_dropped_check = Some(why);
+        // Compared and set under one lock, so two connections dropping for one cause log one line.
+        let mut last = lock(&self.last_dropped_check);
+        if *last != Some(why) {
+            self.say(&format!("dropped a SafeAgents check: {why}"));
+            *last = Some(why);
         }
         Answer::read(503, "{}")
     }
 
     /// Sends `body` to the target's Langfuse, and gives back `200 {}` when it took it, else `502 {}`.
-    fn forward(&mut self, target: &LangfuseTarget, body: Vec<u8>) -> Answer {
+    fn forward(&self, target: &LangfuseTarget, body: Vec<u8>) -> Answer {
         let url = format!(
             "{}{OTEL_TRACES_PATH}",
             langfuse_host_from(target.host(), self.test_host.clone())
         );
         let forward = self.waits.forward;
-        let client = self.client.get_or_insert_with(|| {
+        let client = self.client.get_or_init(|| {
             reqwest::blocking::Client::builder()
                 .timeout(forward)
                 // The key goes to the target's host alone.
@@ -339,18 +452,18 @@ impl Relay {
             Ok(answer) => Some(format!("it answered {}", answer.status())),
             Err(why) => Some(why),
         };
+        // Compared and set under one lock, taken only once Langfuse has answered or not, so two connections failing for
+        // one cause log one line.
+        let mut last = lock(&self.last_failure);
         match failure {
             None => {
-                self.last_failure = None;
+                *last = None;
                 Answer::read(200, "{}")
             }
             Some(why) => {
-                if self.last_failure.as_deref() != Some(why.as_str()) {
-                    say(
-                        &mut self.log,
-                        &format!("couldn't relay traces to Langfuse: {why}"),
-                    );
-                    self.last_failure = Some(why);
+                if last.as_deref() != Some(why.as_str()) {
+                    self.say(&format!("couldn't relay traces to Langfuse: {why}"));
+                    *last = Some(why);
                 }
                 Answer::read(502, "{}")
             }
