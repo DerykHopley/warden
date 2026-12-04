@@ -662,17 +662,18 @@ describe("renderChatReport: cleared hits", () => {
     expect(clearedRow(value)).toContain(` | ${markdown} | yes |`);
   });
 
-  // The characters #1129's and #1150's rows put in a bare URL's host, made from their code points so none hides in the
-  // source.
-  const [BOM, LINE_SEP, PARA_SEP, ZWSP, NBSP, IDEOGRAPHIC_SPACE, VT, E_ACUTE] = [
-    0xfeff, 0x2028, 0x2029, 0x200b, 0xa0, 0x3000, 0x0b, 0xe9,
+  // The characters #1129's and #1150's rows put in a bare URL's host, and #1158's in an angle autolink, made from their
+  // code points so none hides in the source.
+  const [BOM, LINE_SEP, PARA_SEP, ZWSP, NBSP, IDEOGRAPHIC_SPACE, VT, E_ACUTE, DEL] = [
+    0xfeff, 0x2028, 0x2029, 0x200b, 0xa0, 0x3000, 0x0b, 0xe9, 0x7f,
   ].map((code) => String.fromCodePoint(code));
 
-  // A cell holds no autolink (#1150): GitHub shows an autolink's backslashes as they are, so no one escape of a `|`
-  // reads the same in a link and in plain text. Outside a code span each `://` is written `\://`, each `www.` (any
-  // case) `www\.`, and each `<` that opens an angle autolink `\<`; GitHub shows none of those backslashes, links
-  // nothing, and the plain-text rule for a `|` holds (`gh api markdown -f mode=gfm` renders `http\://x.test/a\\\|b` as
-  // `<td>http://x.test/a\|b</td>`). A value that already escapes one is written as it is.
+  // A cell holds no autolink (#1150) and no HTML (#1158): GitHub shows an autolink's backslashes as they are, so no one
+  // escape of a `|` reads the same in a link and in plain text, and markup it reads hides the value. Outside a code span
+  // each `://` is written `\://`, each `www.` (any case) `www\.`, and every `<`, whatever follows it, `\<`; GitHub shows
+  // none of those backslashes, links nothing, renders no tag, and the plain-text rule for a `|` holds (`gh api markdown
+  // -f mode=gfm` renders `http\://x.test/a\\\|b` as `<td>http://x.test/a\|b</td>`). A value that already escapes one is
+  // written as it is.
   it.each([
     [
       "an angle autolink holding a backslash before a |",
@@ -698,7 +699,7 @@ describe("renderChatReport: cleared hits", () => {
       "see \\<http\\://x.test/a\\\\\\|b> and a\\\\\\|b",
     ],
     ["an angle autolink with a two-letter scheme", "<ab:x\\|y>", "\\<ab:x\\\\\\|y>"],
-    ["angle brackets with no scheme, kept as they are", "<a\\|b>", "<a\\\\\\|b>"],
+    ["angle brackets with no scheme", "<a\\|b>", "\\<a\\\\\\|b>"],
     ["a letter before http://", "xhttp://x.test/a\\|b", "xhttp\\://x.test/a\\\\\\|b"],
     [
       "an autolink inside a code span, as the code span's",
@@ -714,7 +715,7 @@ describe("renderChatReport: cleared hits", () => {
     [
       "a bare URL then < and plain text",
       "http://x.test/a\\|b<c\\|d",
-      "http\\://x.test/a\\\\\\|b<c\\\\\\|d",
+      "http\\://x.test/a\\\\\\|b\\<c\\\\\\|d",
     ],
     [
       "an escaped < before a bare URL, kept as it is",
@@ -722,6 +723,33 @@ describe("renderChatReport: cleared hits", () => {
       "\\<http\\://x.test/a\\\\\\|b>",
     ],
     ["an escaped < before a scheme, kept as it is", "\\<ab:x\\|y>", "\\<ab:x\\\\\\|y>"],
+    // #1158's rows: every `<` outside a code span is written `\<`, whatever follows it.
+    ["an angle autolink holding U+007F", `<ab:x${DEL}\\|y>`, `\\<ab:x${DEL}\\\\\\|y>`],
+    [
+      "a raw HTML link",
+      '<a href="http://x.test/a">t</a> a\\|b',
+      '\\<a href="http\\://x.test/a">t\\</a> a\\\\\\|b',
+    ],
+    [
+      "a raw HTML image",
+      '<img src="http://x.test/a.png" alt="p"> a\\|b',
+      '\\<img src="http\\://x.test/a.png" alt="p"> a\\\\\\|b',
+    ],
+    ["an HTML comment", "<!-- c --> a\\|b", "\\<!-- c --> a\\\\\\|b"],
+    ["a closing tag alone", "</b> a\\|b", "\\</b> a\\\\\\|b"],
+    ["a processing instruction", "<?php x ?> a\\|b", "\\<?php x ?> a\\\\\\|b"],
+    ["CDATA", "<![CDATA[x]]> a\\|b", "\\<![CDATA[x]]> a\\\\\\|b"],
+    ["a declaration", "<!DOCTYPE html> a\\|b", "\\<!DOCTYPE html> a\\\\\\|b"],
+    ["a <br> tag", "x<br>y a\\|b", "x\\<br>y a\\\\\\|b"],
+    [
+      "a <script> element",
+      "<script>alert(1)</script> a\\|b",
+      "\\<script>alert(1)\\</script> a\\\\\\|b",
+    ],
+    ["a lone <", "a < b \\| c", "a \\< b \\\\\\| c"],
+    ["a < at the value's end", "a\\|b<", "a\\\\\\|b\\<"],
+    ["an escaped backslash before <, which escapes none", "\\\\<ab:x\\|y>", "\\\\\\<ab:x\\\\\\|y>"],
+    ["a < before a code span", "<`a\\|b`>", "\\<`a\\\\|b`>"],
     ["an escaped ://, kept as it is", "http\\://x.test/a\\|b", "http\\://x.test/a\\\\\\|b"],
     ["an escaped www., kept as it is", "www\\.x.test/a\\|b", "www\\.x.test/a\\\\\\|b"],
     [
