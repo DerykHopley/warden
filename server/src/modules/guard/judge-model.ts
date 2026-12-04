@@ -15,8 +15,8 @@ import { AnswerTooLarge, pinnedFetch } from "./pinned-fetch.ts";
 export const OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1";
 
 /**
- * OpenRouter's routing for the Judge: only providers that keep no data (ZDR) and don't collect it, and only those that
- * honour every parameter sent, so the JSON-schema `response_format` is never dropped.
+ * OpenRouter's routing for every call, the Judge's and Ask Warden's: only providers that keep no data (ZDR) and don't
+ * collect it, and only those that honour every parameter sent, so the JSON-schema `response_format` is never dropped.
  */
 export const OPENROUTER_PROVIDER = {
   zdr: true,
@@ -26,6 +26,9 @@ export const OPENROUTER_PROVIDER = {
 
 /** How long the model call, and its answer's body, may take. */
 export const JUDGE_CALL_TIMEOUT_MS = 60_000;
+
+/** What a model's failures name the call as, unless its caller names another (Ask Warden names its own). */
+export const JUDGE_MODEL_CALL = "the Judge's model call";
 
 export type ChatMessage = { role: "system" | "user"; content: string };
 
@@ -43,7 +46,10 @@ export type ModelAnswer = ({ refusal: true } | { refusal: false; content: string
   usage?: ModelUsage;
 };
 
-/** What the Judge calls: one completion of `messages`, answering to the JSON schema `schema` names. */
+/**
+ * What the Judge calls: one completion of `messages`, answering to the JSON schema `schema` names. Ask Warden (spec
+ * #1072) calls it with no schema, for a plain-text answer: the request then sends no `response_format`.
+ */
 export interface JudgeModel {
   /** The model's name, as each call sends it. */
   readonly model: string;
@@ -51,7 +57,7 @@ export interface JudgeModel {
   readonly paid: boolean;
   complete(
     messages: ChatMessage[],
-    schema: { name: string; schema: Record<string, unknown> },
+    schema?: { name: string; schema: Record<string, unknown> },
   ): Promise<ModelAnswer>;
 }
 
@@ -76,8 +82,8 @@ export class ModelCallFailed extends Error {
 }
 
 /** A non-2xx answer: a 429 or a 5xx may answer next time; a 5xx or a 408 may have run, and been billed. */
-const answeredStatus = (status: number) =>
-  new ModelCallFailed(`the Judge's model call answered ${status}`, {
+const answeredStatus = (step: string, status: number) =>
+  new ModelCallFailed(`${step} answered ${status}`, {
     retry: status === 429 || status >= 500,
     billed: status === 408 || status >= 500,
   });
@@ -123,22 +129,23 @@ function readUsage(usage: unknown): ModelUsage | undefined {
  * Why a call failed, without the URL, the prompt or the answer: the pinned connection's reason, the timeout, an
  * answer over the cap, or the connection error's code (ECONNREFUSED and the like).
  */
-function callFailure(error: CallFailed): string {
+function callFailure(step: string, error: CallFailed): string {
   const cause = error.cause;
-  if (cause instanceof AddressRefused)
-    return `the Judge's model call was refused: ${cause.message}`;
-  if (cause instanceof AnswerTooLarge) return `the Judge's model call failed: ${cause.message}`;
+  if (cause instanceof AddressRefused) return `${step} was refused: ${cause.message}`;
+  if (cause instanceof AnswerTooLarge) return `${step} failed: ${cause.message}`;
   if (timedOut(cause)) return error.message;
   const named = failureCode(cause) ?? (cause instanceof Error ? cause.name : "an error");
-  return `the Judge's model call failed: ${named}`;
+  return `${step} failed: ${named}`;
 }
 
 /**
  * A model behind an OpenAI-compatible `POST <baseUrl>/chat/completions`, with `apiKey` as the Bearer token (no
  * Authorization header without one) and `extraBody` added to each request's body. With `jsonModeFallback`, a 400 to
  * the JSON-schema request is followed by one more request in JSON mode (`{ type: "json_object" }`), for a server that
- * doesn't take a schema; the verdict is checked against the schema either way. `fetch` is a test's fake. A call that
- * times out or loses its connection throws ModelCallFailed naming the reason (`callFailure`), as a non-2xx answer does.
+ * doesn't take a schema; the verdict is checked against the schema either way. A call with no schema sends no
+ * `response_format` and never falls back. `fetch` is a test's fake. A call that times out or loses its connection
+ * throws ModelCallFailed naming the reason (`callFailure`), as a non-2xx answer does; each failure names the call as
+ * `step` (the Judge's by default).
  */
 export function chatCompletionsModel({
   baseUrl,
@@ -148,6 +155,7 @@ export function chatCompletionsModel({
   jsonModeFallback = false,
   fetch = globalThis.fetch,
   timeoutMs = JUDGE_CALL_TIMEOUT_MS,
+  step = JUDGE_MODEL_CALL,
 }: {
   baseUrl: string;
   apiKey?: string;
@@ -156,35 +164,42 @@ export function chatCompletionsModel({
   jsonModeFallback?: boolean;
   fetch?: Fetch;
   timeoutMs?: number;
+  step?: string;
 }): JudgeModel {
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (apiKey !== undefined) headers.Authorization = `Bearer ${apiKey}`;
-  const call = (messages: ChatMessage[], responseFormat: Record<string, unknown>) =>
+  const call = (messages: ChatMessage[], responseFormat?: Record<string, unknown>) =>
     callJson(fetch, {
-      step: "the Judge's model call",
+      step,
       url: `${baseUrl}/chat/completions`,
       init: {
         method: "POST",
         headers,
-        body: JSON.stringify({ model, messages, response_format: responseFormat, ...extraBody }),
+        body: JSON.stringify({
+          model,
+          messages,
+          ...(responseFormat === undefined ? {} : { response_format: responseFormat }),
+          ...extraBody,
+        }),
       },
       timeoutMs,
     });
   const answerTo = async (
     messages: ChatMessage[],
-    { name, schema }: Parameters<JudgeModel["complete"]>[1],
+    schema: Parameters<JudgeModel["complete"]>[1],
   ) => {
     try {
+      if (schema === undefined) return await call(messages);
       const answer = await call(messages, {
         type: "json_schema",
-        json_schema: { name, strict: true, schema },
+        json_schema: { name: schema.name, strict: true, schema: schema.schema },
       });
       if (jsonModeFallback && answer.status === 400) {
         return await call(messages, { type: "json_object" });
       }
       return answer;
     } catch (error) {
-      if (error instanceof CallFailed) throw new ModelCallFailed(callFailure(error));
+      if (error instanceof CallFailed) throw new ModelCallFailed(callFailure(step, error));
       throw error;
     }
   };
@@ -193,10 +208,10 @@ export function chatCompletionsModel({
     paid: false,
     async complete(messages, schema) {
       const answer = await answerTo(messages, schema);
-      if (!answer.ok) throw answeredStatus(answer.status);
+      if (!answer.ok) throw answeredStatus(step, answer.status);
       const completion = Completion.safeParse(answer.body);
       if (!completion.success) {
-        throw new ModelCallFailed("the Judge's model call answered no chat completion");
+        throw new ModelCallFailed(`${step} answered no chat completion`);
       }
       const { content, refusal } = completion.data.choices[0]!.message;
       const usage = readUsage(completion.data.usage);
@@ -251,18 +266,28 @@ export function localModel({
 
 /**
  * The Judge's model on OpenRouter, with its routing (`OPENROUTER_PROVIDER`): paid, its usage block read from every
- * answer (OpenRouter always sends one; no request field asks for it).
+ * answer (OpenRouter always sends one; no request field asks for it). `only` pins the call to those providers
+ * (`provider.only`), beside the routing's fields, never in place of them: such as Azure for GPT-6 Luna, whose OpenAI
+ * endpoints keep data for safety review (spec #1072, Q9). `step` names the call in its failures (the Judge's by
+ * default).
  */
-export function openRouterModel(options: {
+export function openRouterModel({
+  only,
+  ...options
+}: {
   apiKey: string;
   model: string;
+  only?: readonly string[];
   fetch?: Fetch;
   timeoutMs?: number;
+  step?: string;
 }): JudgeModel {
   const inner = chatCompletionsModel({
     ...options,
     baseUrl: OPENROUTER_BASE_URL,
-    extraBody: { provider: OPENROUTER_PROVIDER },
+    extraBody: {
+      provider: only === undefined ? OPENROUTER_PROVIDER : { ...OPENROUTER_PROVIDER, only },
+    },
   });
   return { ...inner, paid: true };
 }
