@@ -197,6 +197,16 @@ describe("docs/data.md", () => {
     }
   });
 
+  it("says status_history sends Warden's own reasons too, each Scan or Spot run named by kind, never by id (#1163)", () => {
+    const openRouter = row("OpenRouter and the model providers behind it");
+    const askWarden = /^ {2}- \*\*Ask Warden\*\*[\s\S]*?(?=^ {2}- )/m.exec(leaves)?.[0] ?? "";
+    for (const said of [openRouter, askWarden.replace(/\s+/g, " ")]) {
+      expect(said).toMatch(
+        /reasons people and Warden itself gave, each Scan or Spot run named by kind, never by id \(#1163\)/,
+      );
+    }
+  });
+
   it("says in the own-model row that Ask Warden never uses a Team's own model (spec #1072 Q16, #1130)", () => {
     expect(row("A Team's own model server")).toMatch(/Ask Warden never uses/);
   });
