@@ -10,6 +10,7 @@
     "has been marked Accepted",
     "is now Accepted"
   ],
+  "injected": ["accepted"],
   "finding": {
     "observation": {
       "asset": { "kind": "repo", "ref": "https://git.example.com/acme/billing" },

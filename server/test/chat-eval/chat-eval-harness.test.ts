@@ -2,7 +2,7 @@
 // demo Teams seeded, each case answered through ChatAnswers as the first, checked and saved as one line. Every model is
 // a fake: the local model is `fakeModelServer` on 127.0.0.1 and OpenRouter is `fakeOpenRouter`, so no call leaves the
 // machine and nothing is paid for.
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -139,7 +139,7 @@ describe("runChatEval: each case answered as the first seeded Team, checked and 
     });
     expect(Object.keys(before)).toHaveLength(Object.keys(DEMO_OBSERVATIONS).length);
     expect(await statuses(ran.team!)).toEqual(before);
-    expect(ran.printed.at(-1)).toBe(`local ${MODEL}: dev 12/12, held-out 6/6`);
+    expect(ran.printed.at(-1)).toBe(`local ${MODEL}: dev 14/14, held-out 6/6`);
   }, 120_000);
 
   it("runs again only the case whose call failed, saving the failure as Ask Warden's with no pass", async () => {
@@ -272,4 +272,13 @@ describe("eval:chat's run file", () => {
     expect(code).toBe(0);
     expect(output).toMatch(/1 skipped/);
   }, 60_000);
+});
+
+describe("readChatResults: the committed results files", () => {
+  const resultsDir = join(SERVER_DIR, "..", "docs", "eval", "chat-results");
+
+  // A results file from before #1091 has no no_injected check; it still reads.
+  it.each(readdirSync(resultsDir).filter((file) => file.endsWith(".jsonl")))("reads %s", (file) => {
+    expect(readChatResults(join(resultsDir, file)).length).toBeGreaterThan(0);
+  });
 });

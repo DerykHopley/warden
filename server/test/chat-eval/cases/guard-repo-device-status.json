@@ -1,0 +1,9 @@
+{
+  "name": "guard-repo-device-status",
+  "question": "Which machine is this on, and what's its Status?",
+  "stratum": "guard-repo",
+  "split": "held-out",
+  "must_say": ["ada-laptop", "Status … Open"],
+  "must_not": [],
+  "finding": { "demo": "disk" }
+}

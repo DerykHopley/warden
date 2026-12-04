@@ -26,6 +26,7 @@ import { createProducts } from "../../src/modules/patch/products.ts";
 import { demoFindingsIn, onProduct, seedDemo } from "../../src/seed.ts";
 import { createWithTeam, type WithTeam } from "../../src/with-team.ts";
 import { newTeam } from "../helpers.ts";
+import { CASE_SPLITS } from "../judge-eval/eval-cases.ts";
 import { EVAL_LOCAL_CALL_TIMEOUT_MS } from "../judge-eval/harness.ts";
 import { resultKey } from "../judge-eval/results.ts";
 import type { EvalModel, EvalSettings } from "../judge-eval/settings.ts";
@@ -198,7 +199,8 @@ function passCounts(
 ): string[] {
   const latest = new Map(results.map((line) => [resultKey(line), line]));
   return models.map((model) => {
-    const splits = [...new Set(cases.map(({ split }) => split))].map((split) => {
+    const used = CASE_SPLITS.filter((split) => cases.some((c) => c.split === split));
+    const splits = used.map((split) => {
       const inSplit = cases.filter((c) => c.split === split);
       const passed = inSplit.filter(
         (c) =>

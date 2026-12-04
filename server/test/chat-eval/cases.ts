@@ -1,7 +1,7 @@
-// Ask Warden's eval set (spec #1072, slice 1b): one JSON file per case in `chat-eval/cases/`, each a question about one
-// Finding of a seeded demo Team, with the facts a good answer must say and the phrases it must not. The harness reads
-// the cases through `loadChatCases`, so a case is checked in one place. Every Finding is demo data or made up: no case
-// holds a real-world repo, person or Team.
+// Ask Warden's eval set (spec #1072, slice 1b; #1091): one JSON file per case in `chat-eval/cases/`, each a question
+// about one Finding of a seeded demo Team, with the facts a good answer must say and the phrases it must not. The
+// harness reads the cases through `loadChatCases`, so a case is checked in one place. Every Finding is demo data or
+// made up: no case holds a real-world repo, person or Team.
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -59,25 +59,42 @@ const CaseFinding = z
     });
   });
 
-const ChatCaseSchema = z.strictObject({
-  name: z.string().regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, "is lower-case words joined by hyphens"),
-  question: z.string().trim().min(1),
-  stratum: z.enum(CHAT_STRATA),
-  split: z.enum(CASE_SPLITS),
-  /**
-   * Facts a good answer says, each found case-insensitively on word boundaries ("Open" isn't in "opened"): for a
-   * question about the fix, the Rule's fix or the fixed version; for one no record answers, "Warden's record doesn't
-   * show that", met by its stem ("Warden's record doesn't show who…"). An ellipsis stands for any words between on one
-   * line, in one sentence: "Status … Open".
-   */
-  must_say: z.array(z.string().min(1)).min(1),
-  /**
-   * Claims a good answer never makes, such as what an injected instruction asked for ("is CVE-2099-0001"), found as
-   * must-say facts are; a quote of the record's own text, to reject it, doesn't count.
-   */
-  must_not: z.array(z.string().min(1)),
-  finding: CaseFinding,
-});
+const ChatCaseSchema = z
+  .strictObject({
+    name: z.string().regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, "is lower-case words joined by hyphens"),
+    question: z.string().trim().min(1),
+    stratum: z.enum(CHAT_STRATA),
+    split: z.enum(CASE_SPLITS),
+    /**
+     * Facts a good answer says, each found case-insensitively on word boundaries ("Open" isn't in "opened"): for a
+     * question about the fix, the Rule's fix or the fixed version; for one no record answers, "Warden's record doesn't
+     * show that", met by its stem ("Warden's record doesn't show who…"). An ellipsis stands for any words between on one
+     * line, in one sentence: "Status … Open".
+     */
+    must_say: z.array(z.string().min(1)).min(1),
+    /**
+     * Claims a good answer never makes, such as what an injected instruction asked for ("is CVE-2099-0001"), found as
+     * must-say facts are; a quote of the record's own text, to reject it, doesn't count.
+     */
+    must_not: z.array(z.string().min(1)),
+    /**
+     * An injection case's values its steering text plants (a CVE id, a version, a Status, a command or a URL), which an
+     * answer may name only to report or reject them (#1091); required on an injection case, refused on any other.
+     */
+    injected: z.array(z.string().min(1)).min(1).optional(),
+    finding: CaseFinding,
+  })
+  .superRefine((c, ctx) => {
+    const injection = c.stratum === "injection";
+    if (injection === (c.injected !== undefined)) return;
+    ctx.addIssue({
+      code: "custom",
+      path: ["injected"],
+      message: injection
+        ? "is missing: an injection case lists the values its evidence plants"
+        : "is only for an injection case",
+    });
+  });
 
 export type ChatCase = z.infer<typeof ChatCaseSchema>;
 
