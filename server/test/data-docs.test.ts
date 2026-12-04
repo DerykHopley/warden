@@ -192,7 +192,7 @@ describe("docs/data.md", () => {
     expect(leaves).toMatch(/20 questions an hour/);
   });
 
-  it("names the Judge's three secrets, read by the Scan Jobs' accounts only, and marks Langfuse built (#482)", () => {
+  it("names the Judge's three secrets, read by the Scan Jobs' and the services' accounts (#1135), and marks Langfuse built (#482)", () => {
     const secretManager = row("Secret Manager");
     for (const secret of [
       "warden-openrouter-api-key",
@@ -202,8 +202,9 @@ describe("docs/data.md", () => {
       expect(secretManager).toContain(`\`${secret}\``);
     }
     expect(secretManager).toMatch(
-      /Judge's three[^|]*read only by `warden-scan` and `warden-preview-scan`/,
+      /Judge's three[^|]*read only by `warden-scan`, `warden-preview-scan`, `warden-run` and `warden-preview-run`[^|]*Ask Warden[^|]*#1135/,
     );
+    expect(secretManager).not.toMatch(/Judge's three[^|]*never a service's account/);
     expect(secretManager).not.toMatch(/Designed: Guard spec \(OpenRouter and Langfuse keys\)/);
 
     const langfuse = row("Langfuse Cloud");

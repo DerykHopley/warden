@@ -679,11 +679,14 @@ main() {
   # (#188). It works inside one Team and lists none, so it never needs the admin password; and it never gets the
   # GitHub app's client secret, so it can't sign anyone in to GitHub.
   grant_secrets "$project" "$scan_sa" warden-db-app-password warden-github-app-private-key
-  # The Judge's three (#482): a Judge run, in the Scan Job, calls OpenRouter and traces to Langfuse. The Scan Jobs'
-  # accounts only, never a service's; a preview shares the key and the Langfuse project.
+  # The Judge's three (#482): a Judge run, in the Scan Job, calls OpenRouter and traces to Langfuse, and so does Ask
+  # Warden, in the service (#1135). The two Scan Jobs' accounts and the two services' (below), no other; a preview
+  # shares the key and the Langfuse project.
   grant_secrets "$project" "$scan_sa" ${JUDGE_SECRETS[@]+"${JUDGE_SECRETS[@]}"}
+  grant_secrets "$project" "$run_sa" ${JUDGE_SECRETS[@]+"${JUDGE_SECRETS[@]}"}
   grant_secrets "$project" "$preview_run_sa" warden-clerk-secret warden-clerk-jwt-key warden-db-preview-app-password
   grant_secrets "$project" "$preview_run_sa" warden-github-app-client-secret warden-github-app-private-key
+  grant_secrets "$project" "$preview_run_sa" ${JUDGE_SECRETS[@]+"${JUDGE_SECRETS[@]}"}
   grant_secrets "$project" "$preview_migrate_sa" warden-db-preview-migrate-password
   # warden-preview-scan (the preview Scan Job, #275): warden-scan's twin, with the preview app password.
   grant_secrets "$project" "$preview_scan_sa" warden-db-preview-app-password warden-github-app-private-key
@@ -822,7 +825,8 @@ main() {
     note "Fix PRs stay off: the write app's secrets ${WRITE_APP_SECRETS[0]} and ${WRITE_APP_SECRETS[1]} don't exist." \
       "Make both (README.md, \"Granting write access\"), then run this script again"
   fi
-  # The Judge's three exist (preflight checked them), so the Scan Jobs may pin them: a deploy does once it's set (#482).
+  # The Judge's three exist (preflight checked them), so the Scan Jobs and the services may pin them: a deploy does
+  # once it's set (#482, #1135).
   print_command gh variable set WARDEN_JUDGE_KEYS --body on --repo "$GITHUB_REPO"
 }
 
