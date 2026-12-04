@@ -243,25 +243,56 @@ describe("gradeAnswer: one grader call, its verdict read", () => {
     await expect(gradeAnswer(model, "the record", "the answer")).resolves.toEqual({
       verdict: no,
       usage: { inputTokens: 900, outputTokens: 40 },
+      rawReply: JSON.stringify(no),
     });
     expect(sent).toHaveLength(1);
     expect(sent[0]![0]).toEqual(graderPrompt("the record", "the answer"));
     expect(sent[0]![1]).toMatchObject({ name: "grader_verdict" });
   });
 
-  it.each([
-    ["a refusal", { refusal: true as const }],
-    ["text that isn't JSON", { refusal: false as const, content: "Yes, it's supported." }],
-    ["JSON that isn't a verdict", { refusal: false as const, content: '{"supported":"maybe"}' }],
-    [
-      "a verdict with a field more",
-      { refusal: false as const, content: JSON.stringify({ ...yes, reason: "fine" }) },
-    ],
-  ])("throws ModelCallFailed naming the grader's call at %s", async (_row, answer) => {
-    const { model } = grader(answer);
+  it("answers the reply untrimmed, its surrounding whitespace kept", async () => {
+    const reply = `\n  ${JSON.stringify(yes)}\n\n`;
+    const { model } = grader({ refusal: false, content: reply });
+
+    await expect(gradeAnswer(model, "the record", "the answer")).resolves.toEqual({
+      verdict: yes,
+      usage: undefined,
+      rawReply: reply,
+    });
+  });
+
+  it("throws ModelCallFailed naming the grader's call at a refusal, which holds no reply", async () => {
+    const { model } = grader({ refusal: true });
 
     const thrown = await gradeAnswer(model, "the record", "the answer").catch((e: unknown) => e);
     expect(thrown).toBeInstanceOf(ModelCallFailed);
     expect((thrown as Error).message).toBe("Ask Warden's grader call answered no valid verdict");
+  });
+
+  it.each([
+    ["text that isn't JSON", "Yes, it's supported."],
+    ["JSON that isn't a verdict", '{"supported":"maybe"}'],
+    ["a verdict with a field more", JSON.stringify({ ...yes, reason: "fine" })],
+  ])(
+    "throws ModelCallFailed naming the grader's call and holding its reply at %s",
+    async (_row, content) => {
+      const { model } = grader({ refusal: false, content });
+
+      const thrown = await gradeAnswer(model, "the record", "the answer").catch((e: unknown) => e);
+      expect(thrown).toBeInstanceOf(ModelCallFailed);
+      expect((thrown as Error).message).toBe(
+        `Ask Warden's grader call answered no valid verdict: ${content}`,
+      );
+    },
+  );
+
+  it("cuts an invalid reply to its first 2,000 characters in the error", async () => {
+    const content = `${"a".repeat(2000)}${"b".repeat(500)}`;
+    const { model } = grader({ refusal: false, content });
+
+    const thrown = await gradeAnswer(model, "the record", "the answer").catch((e: unknown) => e);
+    expect((thrown as Error).message).toBe(
+      `Ask Warden's grader call answered no valid verdict: ${"a".repeat(2000)}…`,
+    );
   });
 });

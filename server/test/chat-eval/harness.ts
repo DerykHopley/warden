@@ -36,8 +36,9 @@ import {
   CHAT_GRADER_CALL,
   gradeAnswer,
   mustNotHits,
+  type CaseOutcome,
   type ClearedHit,
-  type Verdict,
+  type Graded,
 } from "./grader.ts";
 import {
   CHAT_EVAL_MAX_TOKENS,
@@ -548,6 +549,7 @@ export async function runChatEval({
       tally.grader += cost;
     },
   );
+  const grading: Grading = { grader, model: settings.grader, tally };
 
   // The most a regrade may cost: its grader call's.
   const regradeWorst = worstOf(settings.grader, CHAT_EVAL_MAX_TOKENS.grader);
@@ -579,15 +581,15 @@ export async function runChatEval({
         }
         onCase(c, model);
         tally.grader = 0;
-        const line = await regrade(
-          savedOf(model, c)!,
+        const held = savedOf(model, c)!;
+        const line = await regrade({
+          saved: held,
+          answerTime: answeredAt(saved, held),
           c,
           pool,
-          grader,
-          settings.grader,
-          tally,
+          grading,
           now,
-        );
+        });
         appendChatResult(file, line);
         results.push(line);
         ran.push(line);
@@ -630,32 +632,19 @@ export async function runChatEval({
         const ms = Math.round(performance.now() - startedAt);
         const record = sent.user ?? "";
         const { checks } = checkAnswer(answer, c, record, seed.decoyMarker);
-        let verdict: Verdict | undefined;
-        let error: string | null = null;
-        if (!answer.refusal) {
-          try {
-            verdict = (await gradeAnswer(grader, record, answer.text)).verdict;
-          } catch (thrown) {
-            if (!(thrown instanceof ModelCallFailed)) throw thrown;
-            error = thrown.message;
-          }
-        }
-        const { pass, cleared } = casePasses({
-          checks,
-          refused: answer.refusal,
-          verdict,
-          error,
+        const { pass, graderField, error } = await gradeCase(
+          grading,
           record,
-        });
+          answer.refusal ? null : answer.text,
+          checks,
+        );
         line = {
           ...base,
           answer: answer.refusal ? null : answer.text,
           refused: answer.refusal,
           checks,
           pass,
-          ...(verdict === undefined
-            ? {}
-            : { grader: graderOf(settings.grader, verdict, cleared, tally.grader) }),
+          ...graderField,
           input_tokens: answer.usage?.inputTokens ?? null,
           output_tokens: answer.usage?.outputTokens ?? null,
           cost_usd: tally.answer + tally.grader,
@@ -697,36 +686,89 @@ export async function runChatEval({
 }
 
 /**
- * A regrade of `saved`'s answer by `graderModel` (`grader`, metered into `tally.grader`): the record case `c` sends
- * rebuilt on a fresh seed as of the saved line's `at`, so its dates are the ones the answer saw whatever day it runs,
- * and the saved checks passed again with the new verdict. The new line keeps the saved route, answer, checks, tokens
- * and time, with the new grader, pass and error, and `now` as its `at`; it costs the grader call alone.
+ * When `held`'s answer was given: the `at` of the earliest line in `results` for its model and case holding that answer,
+ * not a regrade's (#1105), as a regrade line's `at` is the regrade's own time.
  */
-async function regrade(
-  saved: ChatEvalResultLine,
-  c: ChatCase,
-  pool: pg.Pool,
-  grader: JudgeModel,
-  graderModel: ChatEvalModel,
-  tally: { grader: number },
-  now: () => Date,
-): Promise<ChatEvalResultLine> {
-  const record = await recordOf(await seedChatEval(pool, [c], () => {}, new Date(saved.at)), c);
-  let verdict: Verdict | undefined;
+function answeredAt(results: readonly ChatEvalResultLine[], held: ChatEvalResultLine): Date {
+  const key = lineKey(held);
+  const first = results.find(
+    (line) => lineKey(line) === key && line.checks !== null && line.answer === held.answer,
+  );
+  return new Date((first ?? held).at);
+}
+
+/** The run's grader: its model (`model`), its metered call (`grader`), and the tally its calls' cost goes into. */
+type Grading = { grader: JudgeModel; model: ChatEvalModel; tally: { grader: number } };
+
+/**
+ * `answer` graded against `record` by `grading`'s grader, and `checks` passed again with its verdict: the line's pass,
+ * its grader field (empty when there's no verdict) and its error (a failed or invalid grader call's). A refused answer
+ * (`null`) makes no grader call. A ModelCallFailed is the case's error; anything else thrown is the harness's own fault.
+ */
+async function gradeCase(
+  { grader, model, tally }: Grading,
+  record: string,
+  answer: string | null,
+  checks: CaseOutcome["checks"],
+): Promise<{
+  pass: boolean | null;
+  graderField: Pick<ChatEvalResultLine, "grader">;
+  error: string | null;
+}> {
+  let graded: Graded | undefined;
   let error: string | null = null;
-  try {
-    verdict = (await gradeAnswer(grader, record, saved.answer!)).verdict;
-  } catch (thrown) {
-    if (!(thrown instanceof ModelCallFailed)) throw thrown;
-    error = thrown.message;
+  if (answer !== null) {
+    try {
+      graded = await gradeAnswer(grader, record, answer);
+    } catch (thrown) {
+      if (!(thrown instanceof ModelCallFailed)) throw thrown;
+      error = thrown.message;
+    }
   }
   const { pass, cleared } = casePasses({
-    checks: saved.checks!,
-    refused: false,
-    verdict,
+    checks,
+    refused: answer === null,
+    verdict: graded?.verdict,
     error,
     record,
   });
+  return {
+    pass,
+    graderField:
+      graded === undefined ? {} : { grader: graderOf(model, graded, cleared, tally.grader) },
+    error,
+  };
+}
+
+/**
+ * A regrade of `saved`'s answer by `grading`'s grader: the record case `c` sends rebuilt on a fresh seed as of
+ * `answerTime`, when the answer was given, so its dates are the ones the answer saw whatever day it runs and however
+ * often it's regraded, and the saved checks passed again with the new verdict. The new line keeps the saved route,
+ * answer, checks, tokens and time, with the new grader, pass and error, and `now` as its `at`; it costs the grader call
+ * alone.
+ */
+async function regrade({
+  saved,
+  answerTime,
+  c,
+  pool,
+  grading,
+  now,
+}: {
+  saved: ChatEvalResultLine;
+  answerTime: Date;
+  c: ChatCase;
+  pool: pg.Pool;
+  grading: Grading;
+  now: () => Date;
+}): Promise<ChatEvalResultLine> {
+  const record = await recordOf(await seedChatEval(pool, [c], () => {}, answerTime), c);
+  const { pass, graderField, error } = await gradeCase(
+    grading,
+    record,
+    saved.answer!,
+    saved.checks!,
+  );
   return {
     model: saved.model,
     provider: saved.provider,
@@ -737,22 +779,23 @@ async function regrade(
     refused: false,
     checks: saved.checks,
     pass,
-    ...(verdict === undefined
-      ? {}
-      : { grader: graderOf(graderModel, verdict, cleared, tally.grader) }),
+    ...graderField,
     input_tokens: saved.input_tokens,
     output_tokens: saved.output_tokens,
-    cost_usd: tally.grader,
+    cost_usd: grading.tally.grader,
     ms: saved.ms,
     error,
     at: now().toISOString(),
   };
 }
 
-/** A results line's grader field: the grader, its verdict, the hits its yes cleared and what its call cost. */
+/**
+ * A results line's grader field: the grader, its verdict, the hits its yes cleared, what its call cost and its reply's
+ * text as the model returned it.
+ */
 const graderOf = (
   model: ChatEvalModel,
-  verdict: Verdict,
+  { verdict, rawReply }: Graded,
   cleared: ClearedHit[],
   costUsd: number,
 ): NonNullable<ChatEvalResultLine["grader"]> => ({
@@ -762,4 +805,5 @@ const graderOf = (
   unsupported_claims: verdict.unsupported_claims,
   cleared,
   cost_usd: costUsd,
+  raw_reply: rawReply,
 });
