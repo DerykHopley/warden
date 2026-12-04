@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { App } from "../src/App.tsx";
 import { controlDetail, overviewBody } from "./audit-fixture.ts";
 import {
+  answerStream,
   callsTo,
   fetchMock,
   json,
@@ -541,34 +542,6 @@ describe("the context line", () => {
   });
 });
 
-/**
- * A 200 answer whose NDJSON body the test feeds one event at a time, and ends when it chooses. A line sent after the
- * reader has gone is dropped.
- */
-function answerStream() {
-  const encoder = new TextEncoder();
-  let controller!: ReadableStreamDefaultController<Uint8Array>;
-  const body = new ReadableStream<Uint8Array>({
-    start(c) {
-      controller = c;
-    },
-  });
-  return {
-    response: new Response(body, {
-      status: 200,
-      headers: { "Content-Type": "application/x-ndjson" },
-    }),
-    send: (event: unknown) => {
-      try {
-        controller.enqueue(encoder.encode(`${JSON.stringify(event)}\n`));
-      } catch {
-        // The reader cancelled the body.
-      }
-    },
-    end: () => controller.close(),
-  };
-}
-
 const messageList = () => within(panel()).getByRole("list", { name: "Messages" });
 /** Each message in the chat, as who sent it and its text. */
 const messagesShown = () =>
@@ -787,6 +760,141 @@ describe("the chat, with a Finding in focus", () => {
 
     expect(linesOf(wardenMessage())).toEqual(["lodash 4.17.20 has a known vulnerability."]);
     expect(wardenMessage()).toHaveAttribute("aria-busy", "false");
+  });
+
+  it("keeps an answer streaming while a refused /api/me hides the page and the panel, and shows it whole once Retry brings them back", async () => {
+    const answer = answerStream();
+    const signals: (AbortSignal | undefined)[] = [];
+    let meDown = false;
+    open(`/findings?finding=${ID.lodash}`, {
+      me: () => (meDown ? json(500, {}) : meIn(TEAM, "lead", { userId: "user_ada" })()),
+      chatAnswer: (_body, signal) => {
+        signals.push(signal);
+        return answer.response;
+      },
+      // The server says the Role is too low, so the shell asks /api/me again, which isn't answering now.
+      findingAction: () => {
+        meDown = true;
+        return json(403, { error: "Only a Lead or Admin can do that" });
+      },
+    });
+    await screen.findByRole("complementary", { name: "Ask Warden" });
+    await send("What is this?");
+    answer.send({ type: "text", text: "lodash 4.17.20 " });
+    await vi.waitFor(() => expect(linesOf(wardenMessage())).toEqual(["lodash 4.17.20 "]));
+
+    await userEvent.click(within(card()).getByRole("button", { name: "Accept" }));
+    const form = within(within(card()).getByRole("form", { name: "Accept" }));
+    await userEvent.type(form.getByRole("textbox", { name: "Why accept this risk?" }), "Dev only");
+    fireEvent.change(form.getByLabelText("Reopens on"), { target: { value: "2099-01-15" } });
+    await userEvent.click(form.getByRole("button", { name: "Accept" }));
+    await vi.waitFor(() => expect(queryPanel()).not.toBeInTheDocument());
+    answer.send({ type: "text", text: "has a known vulnerability." });
+    answer.send({ type: "done" });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(signals[0]?.aborted).toBe(false);
+
+    meDown = false;
+    await userEvent.click(await screen.findByRole("button", { name: "Retry" }));
+
+    await screen.findByRole("complementary", { name: "Ask Warden" });
+    expect(linesOf(wardenMessage())).toEqual(["lodash 4.17.20 has a known vulnerability."]);
+    expect(wardenMessage()).toHaveAttribute("aria-busy", "false");
+    expect(callsTo("/api/chat/answers")).toHaveLength(1);
+  });
+
+  it("an answer that ends while the panel is closed is scrolled into view when it opens again", async () => {
+    // jsdom lays nothing out: the chat's body says it's 900px tall, so a jump to its bottom edge shows in scrollTop.
+    vi.spyOn(Element.prototype, "scrollHeight", "get").mockReturnValue(900);
+    onTestFinished(() => {
+      vi.restoreAllMocks();
+    });
+    const answer = answerStream();
+    await openWithFocus(() => answer.response);
+    await send("What is this?");
+    answer.send({ type: "text", text: "lodash 4.17.20 " });
+    await vi.waitFor(() => expect(linesOf(wardenMessage())).toEqual(["lodash 4.17.20 "]));
+
+    await userEvent.click(within(panel()).getByRole("button", { name: "Close Ask Warden" }));
+    answer.send({ type: "text", text: "has a known vulnerability." });
+    answer.send({ type: "done" });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await userEvent.click(askWardenButton("Ask Warden · 1 message"));
+
+    expect(panel().querySelector(".panel-body")!.scrollTop).toBe(900);
+  });
+
+  it("when what's above the chat grows after the panel opens, the chat stays at its newest message until the person scrolls", async () => {
+    // jsdom lays nothing out and has no ResizeObserver: the body's height is set by hand, and each growth is told to
+    // every observer the app made, as a browser does once the card's Proposals arrive.
+    let height = 900;
+    vi.spyOn(Element.prototype, "scrollHeight", "get").mockImplementation(() => height);
+    const observers: { grew: () => void; connected: boolean }[] = [];
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        connected = true;
+        readonly callback: () => void;
+        constructor(callback: () => void) {
+          this.callback = callback;
+          observers.push(this);
+        }
+        grew() {
+          if (this.connected) this.callback();
+        }
+        observe() {}
+        unobserve() {}
+        disconnect() {
+          this.connected = false;
+        }
+      },
+    );
+    onTestFinished(() => {
+      vi.restoreAllMocks();
+    });
+    const grow = (to: number) => {
+      height = to;
+      for (const observer of observers) observer.grew();
+    };
+    const answer = answerStream();
+    await openWithFocus(() => answer.response);
+    await send("What is this?");
+    answer.send({ type: "text", text: "lodash 4.17.20 has a known vulnerability." });
+    answer.send({ type: "done" });
+    await vi.waitFor(() => expect(wardenMessage()).toHaveAttribute("aria-busy", "false"));
+    await userEvent.click(within(panel()).getByRole("button", { name: "Close Ask Warden" }));
+    await userEvent.click(askWardenButton("Ask Warden · 1 message"));
+    const body = panel().querySelector(".panel-body")!;
+    expect(body.scrollTop).toBe(900);
+
+    grow(1008);
+    expect(body.scrollTop).toBe(1008);
+
+    fireEvent.wheel(body);
+    grow(1100);
+    expect(body.scrollTop).toBe(1008);
+  });
+
+  it("while /api/me names another Team, asks nothing and says Warden's server isn't answering", async () => {
+    let switched = false;
+    const meNow = (team: string) => meIn(team, "member", { userId: "user_grace" })();
+    open(`/findings?finding=${ID.lodash}`, {
+      me: () => meNow(switched ? "org_b" : TEAM),
+      chatAnswer: () => answerStream().response,
+    });
+    await screen.findByRole("complementary", { name: "Ask Warden" });
+    await screen.findByRole("table");
+    // Clerk hands out a token for another Team from now on, and /api/me answers about that one.
+    switched = true;
+
+    await send("What is this?");
+
+    await vi.waitFor(() => expect(wardenMessage()).toHaveAttribute("aria-busy", "false"), {
+      timeout: 3000,
+    });
+    expect(linesOf(wardenMessage())).toEqual(["Warden's server isn't answering. Try again."]);
+    expect(callsTo("/api/chat/answers")).toHaveLength(0);
+    expect(sendButton()).toBeEnabled();
   });
 });
 

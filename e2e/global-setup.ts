@@ -16,8 +16,9 @@
 // on its own model, a fake OpenAI-compatible server on 127.0.0.1 run here (`startHazelModel`), so a session it sends
 // is judged without OpenRouter (story 9); the server reaches OpenRouter only through its fake (`fake-openrouter.ts`,
 // installed by `fake-openrouter-preload.ts`), with a stand-in key, so Ask Warden answers with the fake's canned stream
-// and logs each request to `E2E_FAKE_OPENROUTER_LOG` as the GitHub fake does (spec #1072), and any other Judge run's
-// call gets the fake's 400; Ivy is opened by Irene, its Admin, and Jean, its Member, and never by
+// and the server's own requests are logged to `E2E_FAKE_OPENROUTER_LOG` as the GitHub fake does (spec #1072); any
+// other Judge run's call gets the fake's 400, unlogged, as a Judge run is a child process the log's variable isn't
+// handed on to; Ivy is opened by Irene, its Admin, and Jean, its Member, and never by
 // Karen, whom the invitation tests invite and open Warden as (spec #561, stories 1 and 3), the server's Clerk calls
 // answered by the Clerk fake (`fake-clerk.ts`, installed by `fake-clerk-preload.ts`), which logs them to
 // `E2E_FAKE_CLERK_LOG` as the GitHub fake does, answers each Team's membership list from its people here
@@ -493,8 +494,9 @@ export default async function globalSetup() {
           WARDEN_TEAM_CREATORS: RUTH.userId,
           // A key made for this run, so the hook endpoint stores events (story 7): no other copy of it exists.
           WARDEN_PSEUDONYM_KEY: randomBytes(32).toString("hex"),
-          // The Judge's model URL rule lets an Admin name localhost, so Setup can save one (#464), and Hazel's Judge
-          // calls its fake model on 127.0.0.1 (story 9).
+          // The Judge's model URL rule lets an Admin name localhost: Hazel's own-model Judge, seeded here, calls its
+          // fake model on 127.0.0.1 (story 9), and `PUT /api/judge/model` may still save one (Setup's section is
+          // hidden, spec #1072 Q16).
           WARDEN_JUDGE_LOCALHOST: "1",
           // Handed on to each Scan Job: the fake in both, and the delay, which holds a Scan Job before it runs and
           // lets the server run at once.

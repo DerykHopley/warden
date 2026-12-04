@@ -1,11 +1,10 @@
 // The OpenRouter fake (`fake-openrouter.ts`, spec #1072, slice 2b-i): a streamed request gets the canned answer's
-// pieces, OpenRouter's usage chunk and `[DONE]`, which Ask Warden's own streaming model reads whole; any other request
-// gets a 400; and the log holds each request's body, never its key. These call the fake's own handler, with their own
-// log, as discord-fake.spec.ts tests its fake: no page, no sign-in, and nothing the e2e server's own fake holds changes.
+// pieces, OpenRouter's usage chunk and `[DONE]`; any other request gets a 400; and the log holds each request's body,
+// never its key. These call the fake's own handler, with their own log, as discord-fake.spec.ts tests its fake: no
+// page, no sign-in, and nothing the e2e server's own fake holds changes. How the server reads OpenRouter's stream is
+// the server's own tests'; the story test (ask-warden.spec.ts) reads this fake's answer through the server.
 import { readFileSync, writeFileSync } from "node:fs";
-import { chatStreamingModel } from "../server/src/modules/chat/answers.ts";
 import {
-  ANSWER,
   ANSWER_PIECES,
   ANSWER_USAGE,
   createFakeOpenRouter,
@@ -44,12 +43,14 @@ test(
   SIGNS_IN_ITSELF,
   // eslint-disable-next-line no-empty-pattern
   async ({}, testInfo) => {
-    const fetch = fetchOverFake(testInfo.outputPath("fake-openrouter.jsonl"));
+    const log = testInfo.outputPath("fake-openrouter.jsonl");
+    const fetch = fetchOverFake(log);
 
     const res = await post(fetch, {
       model: "anthropic/claude-haiku-5.5",
       messages: [{ role: "user", content: "What is this?" }],
       stream: true,
+      provider: { zdr: true },
     });
 
     expect(res.status).toBe(200);
@@ -70,26 +71,7 @@ test(
     const usage = chunks.at(-1)!;
     expect(usage.choices[0]!.finish_reason).toBe("stop");
     expect(usage.usage).toMatchObject(ANSWER_USAGE);
-  },
-);
-
-test(
-  "Ask Warden's streaming model reads the fake's answer whole, each piece as it comes, with its stated cost",
-  SIGNS_IN_ITSELF,
-  // eslint-disable-next-line no-empty-pattern
-  async ({}, testInfo) => {
-    const log = testInfo.outputPath("fake-openrouter.jsonl");
-    const model = chatStreamingModel({ apiKey: KEY, fetch: fetchOverFake(log) });
-
-    const pieces: string[] = [];
-    const stream = await model.stream([{ role: "user", content: "What is this?" }]);
-    const answer = await stream.read((text) => pieces.push(text));
-
-    expect(pieces).toEqual([...ANSWER_PIECES]);
-    expect(answer).toMatchObject({ refusal: false, content: ANSWER });
-    expect(answer).not.toHaveProperty("truncated");
-    expect(answer.usage).toMatchObject({ costUsd: ANSWER_USAGE.cost });
-    // The log holds the request's body, as the server sent it, and never its key.
+    // The log holds the request's body, as it was sent, and never its key.
     const text = readFileSync(log, "utf8");
     expect(text).not.toContain(KEY);
     const [logged] = text

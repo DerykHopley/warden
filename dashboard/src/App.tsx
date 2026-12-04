@@ -10,7 +10,7 @@ import {
   type CSSProperties,
 } from "react";
 import { askAboutTeam, type GetToken, type Refused } from "./api.ts";
-import { AskWardenPanel, usePanelState } from "./AskWardenPanel.tsx";
+import { AskWardenPanel, useAskWardenChat, usePanelState } from "./AskWardenPanel.tsx";
 import { FindingsPage } from "./Findings.tsx";
 import { readHeaderStart, shownOnFirstDay, type HeaderStart } from "./first-day.ts";
 import { CALLBACK_PAGES, FrameTeamRefused } from "./GitHubCallback.tsx";
@@ -301,6 +301,10 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
   // page clears its context as it unmounts, and a new Team clears it at once, so one Team's Finding never shows in
   // another's detail card.
   const panelState = usePanelState();
+  // The chat outlives the panel: an Admin's first day on Me hides the panel once the Finding's focus is cleared, and a
+  // refused /api/me hides the page, while an answer keeps streaming. It's about the active Organization, so a switch
+  // empties it.
+  const chat = useAskWardenChat({ getToken, team: orgId, onSessionEnded });
   const [pageContext, setPageContext] = useState<PanelContext | null>(null);
   const team = signedIn?.team ?? null;
   const [contextTeam, setContextTeam] = useState(team);
@@ -465,6 +469,7 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
           userId={signedIn?.userId ?? null}
           refreshMe={me.refresh}
           onSessionEnded={onSessionEnded}
+          chat={chat}
         />
       )}
     </div>

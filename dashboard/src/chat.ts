@@ -2,6 +2,8 @@
 // `POST /api/chat/answers` with the Finding's id and nothing else of the page (Q11), and its answer read line by line
 // as it streams in (`application/x-ndjson`, each line a `ChatEvent`). The panel shows each piece of text as it's handed
 // on, then the line the answer ends with; a question refused before any answer gets its words in the answer's place.
+// The panel asks through `askWardenInTeam`, so a question is only ever sent with a token /api/me confirmed the
+// Finding's Team with.
 import { ChatEvent, ChatLimitedBody, type ChatQuestion } from "@warden/contracts";
 import {
   callWarden,
@@ -15,6 +17,7 @@ import {
   type GetToken,
 } from "./api.ts";
 import { FINDING_GONE } from "./decisions.ts";
+import { teamCheckWords, writeInTeam } from "./products.ts";
 
 /** Warden's message until the first piece of the answer arrives. */
 export const ASKING = "Warden is reading the Finding…";
@@ -45,11 +48,15 @@ export type AskResult =
 
 const ANSWERS_PATH = "/api/chat/answers";
 
-/** The line after the text for each end event. */
-function endingOf(event: Exclude<ChatEvent, { type: "text" }>): string | null {
+/**
+ * The line after the text for each end event. A `done` answer with no words in it says Warden couldn't answer, so the
+ * message is never an empty bubble.
+ */
+function endingOf(event: Exclude<ChatEvent, { type: "text" }>, said: string): string | null {
   switch (event.type) {
     case "done":
-      return event.truncated ? ANSWER_CUT : null;
+      if (event.truncated) return ANSWER_CUT;
+      return said.trim() === "" ? ANSWER_REFUSED : null;
     case "refused":
       return ANSWER_REFUSED;
     case "failed":
@@ -115,15 +122,18 @@ async function readAnswer(
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let buffered = "";
+  /** The text handed on so far. */
+  let said = "";
   /** The end the line gives, or undefined to read on; text is handed on. */
   const take = (line: string): AskResult | undefined => {
     const event = eventOf(line);
     if (event === null) return undefined;
     if (event.type === "text") {
+      said += event.text;
       onText(event.text);
       return undefined;
     }
-    return { kind: "answered", ending: endingOf(event) };
+    return { kind: "answered", ending: endingOf(event, said) };
   };
   try {
     for (;;) {
@@ -175,4 +185,33 @@ export async function askWarden(
   if (res.status !== 200) return { kind: "refused", words: await refusalWords(res) };
   if (res.body === null) return { kind: "answered", ending: STOPPED };
   return readAnswer(res.body, signal, onText);
+}
+
+/**
+ * Asks as `askWarden` does, but only once /api/me says the session is in `team`, the Team of the Finding asked about,
+ * and with the token that answer was asked with (`writeInTeam`): right after a Team switch Clerk can still hand out a
+ * token for the Team just left, and the server reads the Team from the token, so a question sent with a later token
+ * could be answered about the other Team's Finding. While /api/me names another Team, or gives no answer, nothing is
+ * sent and the Team check's refusal is worded in the answer's place.
+ */
+export async function askWardenInTeam(
+  getToken: GetToken,
+  team: string | null,
+  question: ChatQuestion,
+  asking: { signal: AbortSignal; onText: (text: string) => void },
+): Promise<AskResult> {
+  const result = await writeInTeam(getToken, team, (confirmed) =>
+    asking.signal.aborted
+      ? Promise.resolve({ kind: "aborted" } as const)
+      : askWarden(confirmed, question, asking),
+  );
+  if (asking.signal.aborted) return { kind: "aborted" };
+  switch (result.kind) {
+    case "too-many-sign-ins":
+    case "team-not-opened":
+    case "not-answering":
+      return { kind: "refused", words: teamCheckWords(result) };
+    default:
+      return result;
+  }
 }

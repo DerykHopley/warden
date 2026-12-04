@@ -8,8 +8,10 @@
 // cost (so a Team's daily limit is never reached) and `[DONE]`. Any other request, the Judge's unstreamed call among
 // them, gets a 400, which the Judge reads as an unbilled refusal. Each request is appended to the file `log` names
 // (`E2E_FAKE_OPENROUTER_LOG`), when set, as one JSON line of its method, path and JSON body, as the GitHub fake logs,
-// never its headers, so never its Authorization. Only `node:` modules are imported: Node loads this file as it is, types
-// stripped.
+// never its headers, so never its Authorization. Only the server's own requests are logged: a Judge run is a child
+// process that gets only the variables the server's starter names (`HANDED_ON` and `JUDGE_VARIABLES` in
+// `local-scan-job-starter.ts`), so the fake, loaded there too through NODE_OPTIONS, answers a Judge run's request
+// without logging it. Only `node:` modules are imported: Node loads this file as it is, types stripped.
 import { appendFileSync } from "node:fs";
 
 /** One request the fake answered, as it logs it. `body` is the request's JSON body, or null when it had none. */

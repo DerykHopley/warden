@@ -2,8 +2,9 @@
 // arrives: a line that isn't a ChatEvent skipped, and a body that ends or breaks before its end event kept as far as it
 // got, then STOPPED. What the panel shows for each end and each refusal is AskWardenPanel.test.tsx's.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { askWarden, STOPPED } from "../src/chat.ts";
-import { callsTo, fetchMock, serve } from "./fake-api.ts";
+import { NOT_ANSWERING } from "../src/api.ts";
+import { ANSWER_REFUSED, askWarden, askWardenInTeam, STOPPED } from "../src/chat.ts";
+import { authorizations, callsTo, fetchMock, json, meIn, serve } from "./fake-api.ts";
 
 beforeEach(() => {
   fetchMock.mockReset();
@@ -124,5 +125,76 @@ describe("askWarden", () => {
     serve({ chatAnswer: () => ndjson(["{}\n", "[1, 2]\n", "nope"]) });
 
     expect(await ask()).toEqual({ result: { kind: "answered", ending: STOPPED }, texts: [] });
+  });
+
+  it.each([
+    ["no text at all", [line({ type: "done" })], []],
+    [
+      "only blank text",
+      [
+        line({ type: "text", text: "  " }),
+        line({ type: "text", text: "\n" }),
+        line({ type: "done" }),
+      ],
+      ["  ", "\n"],
+    ],
+  ])("ends with ANSWER_REFUSED's words for a done answer with %s", async (_why, chunks, texts) => {
+    serve({ chatAnswer: () => ndjson(chunks) });
+
+    expect(await ask()).toEqual({ result: { kind: "answered", ending: ANSWER_REFUSED }, texts });
+  });
+});
+
+describe("askWardenInTeam", () => {
+  const question = { finding_id: FINDING, question: "What is this?" };
+  const asking = () => ({ signal: new AbortController().signal, onText: () => {} });
+
+  it("posts with the token /api/me confirmed the Team with, not a later one", async () => {
+    let tokens = 0;
+    const freshTokens = async () => `token-${++tokens}` as string | null;
+    serve({
+      me: meIn("org_a"),
+      chatAnswer: () => ndjson([line({ type: "text", text: "A secret." }), line({ type: "done" })]),
+    });
+
+    expect(await askWardenInTeam(freshTokens, "org_a", question, asking())).toEqual({
+      kind: "answered",
+      ending: null,
+    });
+    expect(authorizations("/api/chat/answers")).toEqual(["Bearer token-1"]);
+  });
+
+  it("posts nothing while /api/me names another Team, and says Warden's server isn't answering", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      serve({ me: meIn("org_left"), chatAnswer: () => ndjson([line({ type: "done" })]) });
+      const answer = askWardenInTeam(getToken, "org_a", question, asking());
+      await vi.runAllTimersAsync();
+
+      expect(await answer).toEqual({ kind: "refused", words: NOT_ANSWERING });
+      expect(callsTo("/api/chat/answers")).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("ends the session when /api/me says it has ended, and posts nothing", async () => {
+    serve({ me: () => json(401, {}), chatAnswer: () => ndjson([line({ type: "done" })]) });
+
+    expect(await askWardenInTeam(getToken, "org_a", question, asking())).toEqual({
+      kind: "session-ended",
+    });
+    expect(callsTo("/api/chat/answers")).toHaveLength(0);
+  });
+
+  it("posts nothing once the question was stopped during the Team check", async () => {
+    serve({ me: meIn("org_a"), chatAnswer: () => ndjson([line({ type: "done" })]) });
+    const stop = new AbortController();
+    stop.abort();
+
+    expect(
+      await askWardenInTeam(getToken, "org_a", question, { signal: stop.signal, onText: () => {} }),
+    ).toEqual({ kind: "aborted" });
+    expect(callsTo("/api/chat/answers")).toHaveLength(0);
   });
 });
