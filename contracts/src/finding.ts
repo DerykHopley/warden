@@ -227,7 +227,7 @@ export const EventsHash = z
  * The Rule a Judge run reports from Warden's own read of the session's flagged SafeAgents checks, never the model's
  * (#1068): the server opens it, and the detail card says Warden, not the Judge, read its events (#1078).
  */
-export const SAFEAGENTS_FLAGGED_RULE = "guard/safeagents-flagged";
+export const SAFEAGENTS_FLAGGED_RULE: RuleId = "guard/safeagents-flagged";
 
 /** What a Judge's Finding keeps of an Agent session after its events are dropped (ADR 0007, threat J8). */
 export const SessionEvidence = z

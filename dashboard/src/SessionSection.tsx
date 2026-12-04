@@ -6,6 +6,7 @@
 // text, never as markup, with its line breaks kept.
 import {
   SAFEAGENTS_FLAGGED_RULE,
+  type RuleId,
   type AgentSessionBody,
   type Finding,
   type SessionEvidence,
@@ -30,7 +31,7 @@ import { useRetryFocus, useWardenCall } from "./warden-call.tsx";
  * "The Judge read 42 events and relied on these 2.", in the singular for one of either. A SafeAgents-flagged Finding
  * is Warden's own read, never the model's (#1078): "Warden read 42 events and found these 2 SafeAgents checks.".
  */
-export function readAndReliedWords(ruleId: string, read: number, kept: number): string {
+export function eventsReadWords(ruleId: RuleId, read: number, kept: number): string {
   const events = read === 1 ? "1 event" : `${read} events`;
   const these = kept === 1 ? "this 1" : `these ${kept}`;
   if (ruleId === SAFEAGENTS_FLAGGED_RULE) {
@@ -103,7 +104,7 @@ export function SessionSection(props: {
         <dt>Events</dt>
         <dd>
           <p className="session-read">
-            {readAndReliedWords(finding.rule_id, session.events_read, session.events.length)}
+            {eventsReadWords(finding.rule_id, session.events_read, session.events.length)}
           </p>
           {/* `SessionEvidence` keeps them in `seq` order: its parse refuses any other. */}
           <ul className="session-events">

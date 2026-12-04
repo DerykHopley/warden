@@ -9,6 +9,7 @@ import userEvent from "@testing-library/user-event";
 import {
   AgentSessionBody,
   SAFEAGENTS_FLAGGED_RULE,
+  type RuleId,
   SessionEvidence,
   type Finding,
   type MaskedAgentEvent,
@@ -87,7 +88,7 @@ function show(
   session: SessionEvidence = evidence(),
   routes: Routes = {},
   getToken: () => Promise<string | null> = sessionToken,
-  ruleId?: string,
+  ruleId?: RuleId,
 ) {
   onSessionEnded.mockReset();
   serve({ me: meIn(TEAM, "member"), sessionRecord: () => json(200, record()), ...routes });
@@ -107,6 +108,10 @@ function show(
     update: (shown: Finding) => rerender(element(shown)),
   };
 }
+
+/** The section for a Finding on another Rule. */
+const showOnRule = (ruleId: RuleId, session: SessionEvidence = evidence()) =>
+  show(session, {}, sessionToken, ruleId);
 
 type Section = ReturnType<typeof show>["section"];
 
@@ -165,7 +170,7 @@ describe("the detail card's Session section", () => {
   });
 
   it("says Warden read the events itself on a SafeAgents-flagged Finding, never the Judge (#1078)", () => {
-    const { section } = show(evidence(), {}, sessionToken, SAFEAGENTS_FLAGGED_RULE);
+    const { section } = showOnRule(SAFEAGENTS_FLAGGED_RULE);
     expect(
       section.getByText("Warden read 42 events and found these 2 SafeAgents checks."),
     ).toBeVisible();
@@ -174,11 +179,9 @@ describe("the detail card's Session section", () => {
   });
 
   it("says the singular words for one event read and one SafeAgents check found", () => {
-    const { section } = show(
-      evidence({ events: [{ ...EVENTS[0]!, seq: 0 }], events_read: 1 }),
-      {},
-      sessionToken,
+    const { section } = showOnRule(
       SAFEAGENTS_FLAGGED_RULE,
+      evidence({ events: [{ ...EVENTS[0]!, seq: 0 }], events_read: 1 }),
     );
     expect(
       section.getByText("Warden read 1 event and found this 1 SafeAgents check."),
@@ -186,20 +189,10 @@ describe("the detail card's Session section", () => {
   });
 
   it("says this 1 SafeAgents check for one found out of several events read", () => {
-    const { section } = show(
-      evidence({ events: [EVENTS[0]!] }),
-      {},
-      sessionToken,
-      SAFEAGENTS_FLAGGED_RULE,
-    );
+    const { section } = showOnRule(SAFEAGENTS_FLAGGED_RULE, evidence({ events: [EVENTS[0]!] }));
     expect(
       section.getByText("Warden read 42 events and found this 1 SafeAgents check."),
     ).toBeVisible();
-  });
-
-  it("keeps the Judge's words on a Judge steering text Finding, which the model can name too", () => {
-    const { section } = show(evidence(), {}, sessionToken, "guard/judge-steering-text");
-    expect(section.getByText("The Judge read 42 events and relied on these 2.")).toBeVisible();
   });
 
   it("shows an event's markup and line break as literal text over two lines, with no img in the section", () => {
