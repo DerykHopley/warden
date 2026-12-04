@@ -635,6 +635,77 @@ describe("renderChatReport: cleared hits", () => {
   ])("writes %s so GitHub shows it", (_, value, markdown) => {
     expect(clearedRow(value)).toContain(` | ${markdown} | yes |`);
   });
+
+  // An autolink is the other place GitHub keeps backslashes as they are (#1119): an angle autolink (`<scheme:…>`), or a
+  // bare URL GitHub links (`http://`, `https://` or `www.`, up to a space or `<`). There too only the `|` is escaped
+  // (`gh api markdown -f mode=gfm` renders `<http://x.test/a\\|b>` as a link to `http://x.test/a%5C%7Cb`).
+  it.each([
+    [
+      "an autolink holding a backslash before a |",
+      "<http://x.test/a\\|b>",
+      "<http://x.test/a\\\\|b>",
+    ],
+    [
+      "an autolink holding two backslashes before a |",
+      "<http://x.test/a\\\\|b>",
+      "<http://x.test/a\\\\\\|b>",
+    ],
+    [
+      "a bare http URL holding a backslash before a |",
+      "http://x.test/a\\|b",
+      "http://x.test/a\\\\|b",
+    ],
+    ["a bare www URL holding a backslash before a |", "www.x.test/a\\|b", "www.x.test/a\\\\|b"],
+    [
+      "a cell mixing an autolink and plain text",
+      "see <http://x.test/a\\|b> and a\\|b",
+      "see <http://x.test/a\\\\|b> and a\\\\\\|b",
+    ],
+    ["angle brackets with no scheme, as plain text", "<a\\|b>", "<a\\\\\\|b>"],
+    ["a letter before http://, as plain text", "xhttp://x.test/a\\|b", "xhttp://x.test/a\\\\\\|b"],
+    [
+      "an autolink inside a code span, as the code span's",
+      "`<http://x.test/a\\|b>`",
+      "`<http://x.test/a\\\\|b>`",
+    ],
+    // What GitHub links beyond the ticket's list, checked on `gh api markdown -f mode=gfm`.
+    [
+      "a digit before http://, which GitHub still links",
+      "1http://x.test/a\\|b",
+      "1http://x.test/a\\\\|b",
+    ],
+    [
+      "a bare URL ended by a space, then plain text",
+      "http://x.test/a\\|b c\\|d",
+      "http://x.test/a\\\\|b c\\\\\\|d",
+    ],
+    [
+      "a bare URL ended by <, then plain text",
+      "http://x.test/a\\|b<c\\|d",
+      "http://x.test/a\\\\|b<c\\\\\\|d",
+    ],
+    [
+      "an escaped <, which opens no autolink, before a bare URL",
+      "\\<http://x.test/a\\|b>",
+      "\\<http://x.test/a\\\\|b>",
+    ],
+    ["an escaped < before a scheme, which opens no autolink", "\\<ab:x\\|y>", "\\<ab:x\\\\\\|y>"],
+    ["a quote before www., as plain text", '"www.x.test/a\\|b', '"www.x.test/a\\\\\\|b'],
+    ["a ( before www.", "(www.x.test/a\\|b)", "(www.x.test/a\\\\|b)"],
+    [
+      "a bare URL whose host has an underscore in its last two parts, as plain text",
+      "http://x_y.test/a\\|b",
+      "http://x_y.test/a\\\\\\|b",
+    ],
+    [
+      "a bare URL whose host has an escaped underscore in its last two parts, as plain text",
+      "http://x.a\\_b.test/a\\|b",
+      "http://x.a\\_b.test/a\\\\\\|b",
+    ],
+    ["a bare URL with no host, as plain text", "http://\\|b", "http://\\\\\\|b"],
+  ])("writes %s so GitHub shows it", (_, value, markdown) => {
+    expect(clearedRow(value)).toContain(` | ${markdown} | yes |`);
+  });
 });
 
 describe("renderChatReport: per case", () => {
