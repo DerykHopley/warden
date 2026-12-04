@@ -538,7 +538,11 @@ impl StubWarden {
 }
 
 fn release_path(asset: &str) -> String {
-    format!("/api/guard-local/releases/{TAG}/{asset}")
+    release_path_of(TAG, asset)
+}
+
+fn release_path_of(tag: &str, asset: &str) -> String {
+    format!("/api/guard-local/releases/{tag}/{asset}")
 }
 
 fn asset(target: &str) -> String {
@@ -589,15 +593,20 @@ fn answer(stream: TcpStream, serve: Serve, archive: &[u8], sums: &str, asked: &M
     reply(stream, status, &body);
 }
 
-/// The template as Warden serves it: only its two assignment lines' values replaced.
+/// The template as Warden serves it for this build's release: only its two assignment lines' values replaced.
 fn rendered(url: &str) -> String {
+    rendered_for(url, TAG)
+}
+
+/// The template as Warden serves it when `release` is the newest release.
+fn rendered_for(url: &str, release: &str) -> String {
     let template = std::fs::read_to_string(Path::new(STAGE).join("install.sh")).unwrap();
     let (warden, tag) = ("'@WARDEN_URL@'", "'@RELEASE_TAG@'");
     assert_eq!(template.matches(warden).count(), 1);
     assert_eq!(template.matches(tag).count(), 1);
     template
         .replace(warden, &format!("'{url}'"))
-        .replace(tag, &format!("'{TAG}'"))
+        .replace(tag, &format!("'{release}'"))
 }
 
 /// Runs `script` the way `curl … | sh -s -- <args>` does, on `sh`'s stdin, with `GUARD_LOCAL_ROOT` at the sandbox
@@ -1220,12 +1229,16 @@ const DEVICE_ID: &str = "5d4c3b2a-1f0e-4d9c-8b7a-695847362514";
 /// A Warden that answers a device-code login (the start, then 202 to the first poll and the token to the next) and
 /// the service's Device routes: `GET /device` with the kind it's set to, `GET /device/profile` allowing org A, and
 /// 204 to reports, heartbeats and the hook's Agent events. Its answers are the generated `device_api` types, so a change to the contract fails
-/// to compile them. It records every request, and leaves the one to a held path unanswered.
+/// to compile them. It records every request, and leaves the one to a held path unanswered. Once told to, it also
+/// serves a release's assets, as Warden's release routes do, so one origin is both the install script's Warden and the
+/// Device's (the keyring entry and `refuse_a_new_warden_while_linked` both key on the Warden URL).
 struct StubDeviceWarden {
     url: String,
     asked: Arc<Mutex<Vec<Request>>>,
     kind: Arc<Mutex<DeviceKind>>,
     hold: Arc<Mutex<Option<&'static str>>>,
+    /// The release assets it serves, by path.
+    assets: Arc<Mutex<BTreeMap<String, Vec<u8>>>>,
 }
 
 /// One request the stub received; `held` when it was left unanswered.
@@ -1269,11 +1282,13 @@ impl StubDeviceWarden {
             asked: Arc::new(Mutex::new(Vec::new())),
             kind: Arc::new(Mutex::new(DeviceKind::Company)),
             hold: Arc::new(Mutex::new(None)),
+            assets: Arc::new(Mutex::new(BTreeMap::new())),
         };
-        let (record, kind, hold) = (
+        let (record, kind, hold, assets) = (
             Arc::clone(&stub.asked),
             Arc::clone(&stub.kind),
             Arc::clone(&stub.hold),
+            Arc::clone(&stub.assets),
         );
         std::thread::spawn(move || {
             let mut polls = 0;
@@ -1310,7 +1325,10 @@ impl StubDeviceWarden {
                     DEVICE_PATH => ("200 OK", device()),
                     PROFILE_PATH => ("200 OK", profile.clone()),
                     REPORTS_PATH | HEARTBEAT_PATH | EVENTS_PATH => ("204 No Content", Vec::new()),
-                    _ => ("404 Not Found", b"{\"error\":\"not found\"}".to_vec()),
+                    _ => match assets.lock().unwrap().get(&path) {
+                        Some(asset) => ("200 OK", asset.clone()),
+                        None => ("404 Not Found", b"{\"error\":\"not found\"}".to_vec()),
+                    },
                 };
                 reply(stream, status, &body);
             }
@@ -1348,6 +1366,15 @@ impl StubDeviceWarden {
 
     fn set_kind(&self, kind: DeviceKind) {
         *self.kind.lock().unwrap() = kind;
+    }
+
+    /// Serves the release `tag`'s Linux x86_64 archive and its SHA256SUMS from the folder `dir` holding both.
+    fn serve_release(&self, tag: &str, dir: &Path) {
+        let mut assets = self.assets.lock().unwrap();
+        for name in [LINUX_ASSET, "SHA256SUMS"] {
+            let bytes = std::fs::read(dir.join(name)).unwrap();
+            assets.insert(release_path_of(tag, name), bytes);
+        }
     }
 }
 
@@ -1884,6 +1911,126 @@ fn a_company_device_reports_claude_code_its_org_and_the_running_binarys_hash() {
     });
     assert_the_token_went_only_to_warden(&stub);
     reset();
+}
+
+// Story 19 on the laptop (#1097): the same install command upgrades a laptop linked under the last published release,
+// keeping its Device token and its link, with the real keyring and that release's own binary.
+
+/// Where `container-test.sh` stages the last release: its Linux x86_64 archive, its SHA256SUMS line and its tag.
+const LAST_RELEASE: &str = "/opt/guard-local/last-release";
+
+fn last_release_tag() -> String {
+    let tag = std::fs::read_to_string(Path::new(LAST_RELEASE).join("tag")).unwrap();
+    tag.trim().to_owned()
+}
+
+/// The placed binary, run under the sandbox root as the person would run it.
+fn placed_says(args: &[&str]) -> String {
+    let out = Command::new(placed())
+        .args(args)
+        .env(ROOT_VAR, ROOT)
+        .env_remove(BASE_URL_VAR)
+        .output()
+        .expect("the placed guard-local runs");
+    assert!(out.status.success(), "{args:?} failed: {}", said(&out));
+    text(&out.stdout)
+}
+
+#[test]
+#[ignore = "container-only: guard-local/scripts/container-test.sh"]
+fn an_upgrade_from_the_last_release_keeps_the_device_token_and_link() {
+    reset_script();
+    let last = last_release_tag();
+    assert_ne!(last, TAG, "the last release is this build's own version");
+    let stub = StubDeviceWarden::start();
+    stub.serve_release(&last, Path::new(LAST_RELEASE));
+    stub.serve_release(TAG, Path::new(STAGE));
+    let set = systemctl(&[
+        "set-environment",
+        &format!("{TEST_INTERVALS_VAR}={FAST_INTERVALS}"),
+    ]);
+    assert!(set.status.success(), "{}", text(&set.stderr));
+    sign_claude_code_in_to(ORG_A);
+    std::fs::create_dir_all(paths().claude_dir()).unwrap();
+
+    // The last release, installed by the install script and linked by its own binary's login.
+    let old = run_script(&rendered_for(&stub.url, &last), &[], |_| {});
+    let old_said = said(&old);
+    assert!(old.status.success(), "{}: {old_said}", old.status);
+    let old_version = last.strip_prefix("guard-local-v").unwrap();
+    assert!(
+        old_said.contains(&format!("guard-local {old_version}\n")),
+        "{old_said}"
+    );
+    placed_says(&["login", "--team", "org_test", "--kind", "company"]);
+    let token = keyring_lookup(&stub.url);
+    assert_eq!(token, DEVICE_TOKEN);
+    let device = std::fs::read(paths().device_file()).unwrap();
+    let claude_folder = listing(&paths().claude_dir());
+    let old_pid = running_pid();
+    let upgraded_at = Instant::now();
+
+    // The same command, now that Warden serves this build.
+    let new = run_script(&rendered(&stub.url), &[], |_| {});
+    let new_said = said(&new);
+    assert!(new.status.success(), "{}: {new_said}", new.status);
+
+    assert_eq!(keyring_lookup(&stub.url), token, "the token changed");
+    assert_eq!(
+        std::fs::read(paths().device_file()).unwrap(),
+        device,
+        "device.json changed"
+    );
+    let version = env!("CARGO_PKG_VERSION");
+    let status = placed_says(&["status"]);
+    assert!(
+        status.starts_with(&format!("guard-local {version}\n")),
+        "{status}"
+    );
+    assert!(status.contains("service: running\n"), "{status}");
+    assert!(
+        status.ends_with("linked: yes, a Company device\n"),
+        "{status}"
+    );
+    let new_pid = running_pid();
+    assert_ne!(new_pid, old_pid, "the service wasn't restarted");
+    let exec_start = property("ExecStart");
+    assert!(
+        exec_start.contains(&format!("path={} ;", placed().display())),
+        "{exec_start}"
+    );
+
+    // This build's service reports on the same token.
+    let this_build = |request: &Request| {
+        request.path == REPORTS_PATH
+            && request.at > upgraded_at
+            && request.body["guard_local"]["version"] == version
+    };
+    wait_until("a report from this build", || {
+        stub.requests().iter().any(this_build)
+    });
+    let report = stub.requests().into_iter().find(this_build).unwrap();
+    assert_eq!(
+        report.authorization,
+        Some(format!("Bearer {DEVICE_TOKEN}")),
+        "{report:?}"
+    );
+    assert_eq!(
+        report.body["guard_local"]["sha256"],
+        sha256sum(&placed()),
+        "{report:?}"
+    );
+    assert!(
+        stub.requests()
+            .iter()
+            .all(|request| request.path != START_PATH || request.at < upgraded_at),
+        "a login started after the upgrade"
+    );
+
+    // No hook and no settings file: only a login adds the hook (the README's upgrade part).
+    assert_eq!(listing(&paths().claude_dir()), claude_folder);
+    assert!(!paths().claude_settings().exists());
+    reset_script();
 }
 
 // Slice 15a (#923): SafeAgents installed from its pin and kept running by the service, on its own port, in flag mode.
