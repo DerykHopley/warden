@@ -207,6 +207,19 @@ describe("docs/data.md", () => {
     }
   });
 
+  it("names what pack_rules and scan_coverage send OpenRouter, and what scan_coverage never sends (#1169)", () => {
+    const openRouter = row("OpenRouter and the model providers behind it");
+    const askWarden = /^ {2}- \*\*Ask Warden\*\*[\s\S]*?(?=^ {2}- )/m.exec(leaves)?.[0] ?? "";
+    for (const said of [openRouter, askWarden.replace(/\s+/g, " ")]) {
+      expect(said).toMatch(/`pack_rules`[^|]*Default Pack[^|]*no Team data/);
+      expect(said).toMatch(
+        /`scan_coverage`[^|]*focused Finding's Asset[^|]*Rule id[^|]*newest[^|]*Scan's start time[^|]*Open Findings/,
+      );
+      expect(said).toMatch(/never a Scan's id[^|]*never another Asset/);
+      expect(said).toContain("#1169");
+    }
+  });
+
   it("says in the own-model row that Ask Warden never uses a Team's own model (spec #1072 Q16, #1130)", () => {
     expect(row("A Team's own model server")).toMatch(/Ask Warden never uses/);
   });

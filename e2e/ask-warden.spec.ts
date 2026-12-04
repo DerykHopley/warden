@@ -2,8 +2,8 @@
 // Esc, full screen on a phone, pinning and the divider, a person's choice kept over a reload, and stories 9 and 3 end
 // to end: a Member's detail card for a chosen Finding, and the Proposal she made in it; and stories 1 and 2 of spec
 // #1072: her question about a Finding answered by the OpenRouter fake's canned stream (`fake-openrouter.ts`), and the
-// one-Finding reply on Overview, which sends nothing; and its stories 4 and 3 (#1157): the agent's `status_history`
-// and `fix_pr` tools, called when the fake is asked to by a marker in the question.
+// one-Finding reply on Overview, which sends nothing; and its stories 4, 3 and 5 (#1157, #1169): the agent's
+// `status_history`, `fix_pr` and `scan_coverage` tools, called when the fake is asked to by a marker in the question.
 import { readFileSync } from "node:fs";
 import type { Page } from "@playwright/test";
 import { DEMO_OBSERVATIONS, DEMO_OUTCOME } from "@warden/contracts/demo";
@@ -394,6 +394,31 @@ test("story 4: a Member asks why Acme's False positive is one; the agent reads i
   expect(result).toMatch(/^<status_history>\n[\s\S]*\n<\/status_history>$/);
   expect(result).toContain(DEMO_OUTCOME.push.decidedReason!);
   expect(result).toContain("False positive");
+});
+
+test("story 5: a Member asks what the last Scan covered on one of Acme's Guard repo Findings; the agent reads its Scan coverage, then answers", async ({
+  page,
+  baseURL,
+}) => {
+  const origin = new URL(baseURL!).origin;
+  const token = await sessionToken(await signingKey(), origin, GRACE, ACME, "member");
+  const findings = (await (
+    await fetch(`${origin}/api/findings`, { headers: { Authorization: `Bearer ${token}` } })
+  ).json()) as { findings: { id: string; title: string; rule_id: string }[] };
+  // The demo seed's Open secret, on the demo Repo both demo Guard Scans covered.
+  const target = findings.findings.find((f) => f.rule_id === DEMO_OBSERVATIONS.secret.rule_id)!;
+  expect(target).toBeDefined();
+  const question = `What did the last Scan cover on this repo? ${callsTool("scan_coverage")} (${test.info().project.name})`;
+
+  const sent = await askWithTool(page, target.id, target.title, question);
+
+  expect(sent).toHaveLength(2);
+  expect(toolResults(sent[0]!)).toEqual([]);
+  const [result] = toolResults(sent[1]!);
+  expect(result).toMatch(/^<scan_coverage>\n[\s\S]*\n<\/scan_coverage>$/);
+  expect(result).toMatch(
+    new RegExp(`^${DEMO_OBSERVATIONS.secret.rule_id}: newest covering Scan started `, "m"),
+  );
 });
 
 test(
