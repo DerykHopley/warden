@@ -8,6 +8,8 @@ import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
   AgentSessionBody,
+  SAFEAGENTS_FLAGGED_RULE,
+  type RuleId,
   SessionEvidence,
   type Finding,
   type MaskedAgentEvent,
@@ -50,10 +52,16 @@ const ID = "7c1e5a90-0000-4000-8000-000000000001";
 const OTHER_ID = "7c1e5a90-0000-4000-8000-000000000002";
 const SESSION_PATH = `/api/guard/findings/${ID}/session`;
 
-/** An Agent session Finding, as the Judge opens one. */
-const SESSION_FINDING = (id = ID): Finding => {
+/** An Agent session Finding, as the Judge opens one, on the printed Rule unless `ruleId` names another. */
+const SESSION_FINDING = (id = ID, ruleId?: string): Finding => {
   const { asset, location, rule_id, title } = DEMO_OBSERVATIONS.printed;
-  return finding(id, { asset, location, rule_id, title, evidence: { summary: "s" } });
+  return finding(id, {
+    asset,
+    location,
+    rule_id: ruleId ?? rule_id,
+    title,
+    evidence: { summary: "s" },
+  });
 };
 
 const PSEUDONYM = "a3f9c27e1b04d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0";
@@ -73,12 +81,14 @@ const sessionToken = () => Promise.resolve("session-token" as string | null);
 
 /**
  * Renders the section for `session` on the Agent session Finding, with the server's routes `routes` (/api/me says the
- * session is in the Finding's Team, and the record answers, unless `routes` says otherwise).
+ * session is in the Finding's Team, and the record answers, unless `routes` says otherwise). `ruleId` names the
+ * Finding's Rule in place of the printed one.
  */
 function show(
   session: SessionEvidence = evidence(),
   routes: Routes = {},
   getToken: () => Promise<string | null> = sessionToken,
+  ruleId?: RuleId,
 ) {
   onSessionEnded.mockReset();
   serve({ me: meIn(TEAM, "member"), sessionRecord: () => json(200, record()), ...routes });
@@ -90,7 +100,7 @@ function show(
       onSessionEnded={onSessionEnded}
     />
   );
-  const { container, rerender } = render(element(SESSION_FINDING()));
+  const { container, rerender } = render(element(SESSION_FINDING(ID, ruleId)));
   return {
     section: within(screen.getByRole("region", { name: "Session" })),
     container,
@@ -98,6 +108,10 @@ function show(
     update: (shown: Finding) => rerender(element(shown)),
   };
 }
+
+/** The section for a Finding on another Rule. */
+const showOnRule = (ruleId: RuleId, session: SessionEvidence = evidence()) =>
+  show(session, {}, sessionToken, ruleId);
 
 type Section = ReturnType<typeof show>["section"];
 
@@ -153,6 +167,32 @@ describe("the detail card's Session section", () => {
   it("says this 1 for one event relied on out of several read", () => {
     const { section } = show(evidence({ events: [EVENTS[0]!] }));
     expect(section.getByText("The Judge read 42 events and relied on this 1.")).toBeVisible();
+  });
+
+  it("says Warden read the events itself on a SafeAgents-flagged Finding, never the Judge (#1078)", () => {
+    const { section } = showOnRule(SAFEAGENTS_FLAGGED_RULE);
+    expect(
+      section.getByText("Warden read 42 events and found these 2 SafeAgents checks."),
+    ).toBeVisible();
+    expect(section.queryByText(/The Judge/)).toBeNull();
+    expect(items(section)).toHaveLength(2);
+  });
+
+  it("says the singular words for one event read and one SafeAgents check found", () => {
+    const { section } = showOnRule(
+      SAFEAGENTS_FLAGGED_RULE,
+      evidence({ events: [{ ...EVENTS[0]!, seq: 0 }], events_read: 1 }),
+    );
+    expect(
+      section.getByText("Warden read 1 event and found this 1 SafeAgents check."),
+    ).toBeVisible();
+  });
+
+  it("says this 1 SafeAgents check for one found out of several events read", () => {
+    const { section } = showOnRule(SAFEAGENTS_FLAGGED_RULE, evidence({ events: [EVENTS[0]!] }));
+    expect(
+      section.getByText("Warden read 42 events and found this 1 SafeAgents check."),
+    ).toBeVisible();
   });
 
   it("shows an event's markup and line break as literal text over two lines, with no img in the section", () => {
