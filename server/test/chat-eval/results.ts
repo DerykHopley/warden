@@ -6,7 +6,7 @@ import { z } from "zod";
 import { CASE_SPLITS, firstIssue } from "../judge-eval/eval-cases.ts";
 import { CHAT_STRATA } from "./cases.ts";
 import { CHAT_CHECKS, type ChatCheckName } from "./check.ts";
-import { CHAT_EVAL_PROVIDERS } from "./settings.ts";
+import { CHAT_EVAL_PROVIDERS, type ChatEvalModel, type ChatEvalProvider } from "./settings.ts";
 
 const Count = z.number().int().nonnegative();
 
@@ -108,4 +108,52 @@ export function readChatResults(file: string): ChatEvalResultLine[] {
 /** Adds `result` to the results file, checked, as one line. */
 export function appendChatResult(file: string, result: ChatEvalResultLine): void {
   appendFileSync(file, `${JSON.stringify(ChatEvalResultLine.parse(result))}\n`);
+}
+
+/** A model as the current-line rule tells models apart: its name and who answers it. */
+type ModelRef = Pick<ChatEvalModel, "provider" | "model">;
+
+/** Whether a model is local or paid: a paid model is one model whichever route (Anthropic or OpenRouter) took it. */
+export const kindOf = (provider: ChatEvalProvider) => (provider === "local" ? "local" : "paid");
+
+/**
+ * The model and case a line is the result of, not the route: a later line for the same one replaces it. A local model
+ * stays apart from a paid one of the same name.
+ */
+export const lineKey = (line: Pick<ChatEvalResultLine, "provider" | "model" | "case">) =>
+  JSON.stringify([kindOf(line.provider), line.model, line.case]);
+
+/**
+ * Whether `graded` is the verdict of `grader`: the same model, matched by model rather than route. No grader (`null`,
+ * the eval report's run from before the grader) graded nothing.
+ */
+export const gradedBy = (graded: ChatEvalResultLine["grader"], grader: ModelRef | null) =>
+  graded !== undefined &&
+  grader !== null &&
+  graded.model === grader.model &&
+  kindOf(graded.provider) === kindOf(grader.provider);
+
+/**
+ * Each (model, case)'s current line on a run whose grader is `grader`: its latest, except that a line with no answer
+ * (a failed answer call) never replaces one holding an answer, as a saved answer isn't answered again; and a line with
+ * an error (a failed grader call) never replaces an error-free one `grader` graded, as that verdict still stands. The
+ * eval run (`runChatEval`) and its report (`renderChatReport`) both read lines through it, so they can't disagree.
+ */
+export function currentLines(
+  results: readonly ChatEvalResultLine[],
+  grader: ModelRef | null,
+): Map<string, ChatEvalResultLine> {
+  const current = new Map<string, ChatEvalResultLine>();
+  for (const line of results) {
+    const key = lineKey(line);
+    const held = current.get(key);
+    const keepsAnswer = line.checks === null && held !== undefined && held.checks !== null;
+    const keepsVerdict =
+      line.error !== null &&
+      held !== undefined &&
+      held.error === null &&
+      gradedBy(held.grader, grader);
+    if (!keepsAnswer && !keepsVerdict) current.set(key, line);
+  }
+  return current;
 }

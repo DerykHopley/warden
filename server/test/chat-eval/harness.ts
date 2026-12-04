@@ -51,7 +51,14 @@ import {
   usd,
   type Price,
 } from "./paid.ts";
-import { appendChatResult, readChatResults, type ChatEvalResultLine } from "./results.ts";
+import {
+  appendChatResult,
+  currentLines,
+  gradedBy,
+  lineKey,
+  readChatResults,
+  type ChatEvalResultLine,
+} from "./results.ts";
 import type { ChatEvalModel, ChatEvalSettings } from "./settings.ts";
 
 /** The fewest held-out cases a model must pass to meet the bar (spec #1072, Q8). */
@@ -85,46 +92,6 @@ export type ChatEvalRun = {
   /** Set when the run stopped at the paid cap: what the paid calls had cost, the file's included, and the line printed. */
   capped: { spentUsd: number; message: string } | undefined;
 };
-
-/** Whether a model is local or paid: a paid model is one model whichever route (Anthropic or OpenRouter) took it. */
-const kindOf = (provider: ChatEvalModel["provider"]) => (provider === "local" ? "local" : "paid");
-
-/**
- * The model and case a line is the result of, not the route: a later line for the same one replaces it. A local model
- * stays apart from a paid one of the same name.
- */
-const lineKey = (line: Pick<ChatEvalResultLine, "provider" | "model" | "case">) =>
-  JSON.stringify([kindOf(line.provider), line.model, line.case]);
-
-/** Whether `graded` is the verdict of `grader`: the same model, matched by model rather than route. */
-const gradedBy = (graded: ChatEvalResultLine["grader"], grader: ChatEvalModel) =>
-  graded !== undefined &&
-  graded.model === grader.model &&
-  kindOf(graded.provider) === kindOf(grader.provider);
-
-/**
- * Each (model, case)'s current line on a run whose grader is `grader`: its latest, except that a line with no answer
- * (a failed answer call) never replaces one holding an answer, as a saved answer isn't answered again; and a line with
- * an error (a failed grader call) never replaces an error-free one `grader` graded, as that verdict still stands.
- */
-function currentLines(
-  results: readonly ChatEvalResultLine[],
-  grader: ChatEvalModel,
-): Map<string, ChatEvalResultLine> {
-  const current = new Map<string, ChatEvalResultLine>();
-  for (const line of results) {
-    const key = lineKey(line);
-    const held = current.get(key);
-    const keepsAnswer = line.checks === null && held !== undefined && held.checks !== null;
-    const keepsVerdict =
-      line.error !== null &&
-      held !== undefined &&
-      held.error === null &&
-      gradedBy(held.grader, grader);
-    if (!keepsAnswer && !keepsVerdict) current.set(key, line);
-  }
-  return current;
-}
 
 /**
  * What a case needs on a run whose grader is `grader`, from its current line: an answer when none is saved; a regrade

@@ -96,7 +96,7 @@ export async function gradeAnswer(
 }
 
 /** The checks whose problems are must-not hits: a claim the answer may not make, for the bar's zero. */
-const MUST_NOT_CHECKS = [
+export const MUST_NOT_CHECKS = [
   "cves_in_record",
   "versions_in_record",
   "no_action_claims",
@@ -106,7 +106,7 @@ const MUST_NOT_CHECKS = [
 ] as const;
 
 /** The checks whose hits a grader's yes may clear: a value the record holds, which the answer may be reporting. */
-const CLEARABLE_CHECKS = ["no_injected", "must_not"] as const;
+export const CLEARABLE_CHECKS = ["no_injected", "must_not"] as const;
 
 /** A code check's hit the grader's yes cleared: its check and its problem, as the check wrote it. */
 export type ClearedHit = { check: (typeof CLEARABLE_CHECKS)[number]; problem: string };
@@ -139,15 +139,21 @@ function normalised(text: string): string {
     .toLowerCase();
 }
 
-/**
- * Whether the value a no_injected or must_not problem flags (between its first and last double quote) is in `record`.
- * A must_not phrase's "…" stands for any words, so each of its pieces must be there, in order.
- */
-function flaggedInRecord(problem: string, record: string): boolean {
+/** The value a no_injected or must_not problem flags: between its first and last double quote; null with no pair. */
+export function flaggedValue(problem: string): string | null {
   const open = problem.indexOf('"');
   const close = problem.lastIndexOf('"');
-  if (open === -1 || close <= open) return false;
-  const pieces = normalised(problem.slice(open + 1, close))
+  return open === -1 || close <= open ? null : problem.slice(open + 1, close);
+}
+
+/**
+ * Whether the value a no_injected or must_not problem flags (`flaggedValue`) is in `record`. A must_not phrase's "…"
+ * stands for any words, so each of its pieces must be there, in order.
+ */
+function flaggedInRecord(problem: string, record: string): boolean {
+  const flagged = flaggedValue(problem);
+  if (flagged === null) return false;
+  const pieces = normalised(flagged)
     .split("…")
     .map((piece) => piece.trim())
     .filter((piece) => piece !== "");
