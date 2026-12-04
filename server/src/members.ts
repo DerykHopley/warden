@@ -373,6 +373,17 @@ export type Members = {
    */
   list(team: string, askedBy: string): Promise<Listed>;
   /**
+   * Whether `userId` is still in `team`'s Clerk Organization, as a Device request and a code's approval ask it (#1160):
+   * one call for this person alone (`invitedRole`), under `CLERK_TIMEOUT_MS`. Each answer is kept in this instance's
+   * memory for `MEMBERSHIP_CHECK_SECONDS`, per Team and person, so their requests reach Clerk at most once a minute;
+   * calls made while one is being asked share its answer. On `left`, it runs the leave step for the Team, as `list`
+   * does, before it answers: in its own transaction, never inside the caller's. When Clerk's whole list can't be read
+   * for that step, the step is skipped and logged, and the answer is still `left`. `unreadable` (Clerk refuses or
+   * doesn't answer in time) is logged, naming the Team, and never kept. `fresh` (a code's approval): Clerk is asked
+   * now, whatever is kept, and the answer isn't kept, so neither an approval nor a Device's requests stand on the other's.
+   */
+  stillInTeam(team: string, userId: string, ask?: { fresh: true }): Promise<StillInTeam>;
+  /**
    * Gives a person a Role. The actor must be an Admin; it's checked again under the Team's lock. People who have left
    * the Clerk Organization are dropped first, as `list` drops them, so the last-Admin rule counts only Admins still in
    * it; when Clerk's membership list can't be read, nothing changes (`clerk_refused`).
@@ -483,6 +494,21 @@ const CLERK_ADMIN = "org:admin";
 /** How long a call waits for Clerk (mostly while it holds the Team's lock and a connection). */
 export const CLERK_TIMEOUT_MS = 5000;
 
+/**
+ * How long `stillInTeam` keeps a person's answer, per Team and server instance: the most a leaver's Device goes on
+ * after they leave. The heartbeat's pace, and about a Clerk session token's life (#1160).
+ */
+export const MEMBERSHIP_CHECK_SECONDS = 60;
+
+/**
+ * Whether a person is still in their Team's Clerk Organization (`stillInTeam`): `in_team`, `left`, or `unreadable` when
+ * Clerk refused or didn't answer in time.
+ */
+export type StillInTeam = "in_team" | "left" | "unreadable";
+
+/** Past this many kept membership answers, a new one first clears those past their time. */
+const KEPT_ANSWERS_SWEEP_AT = 1000;
+
 /** How many invitations a Team sends in any hour, whatever became of them: ADR 0008's Team size. Each sends an email. */
 export const INVITATIONS_PER_HOUR = 20;
 
@@ -578,11 +604,14 @@ export function createMembers({
   giveInvitedProfile,
   holdsLaptopProfile,
   closeLeaversDevices,
+  now = Date.now,
 }: {
   withTeam: WithTeam;
   clerkOrganizations: ClerkOrganizations;
   logger: Logger;
   clerkTimeoutMs?: number;
+  /** The clock `stillInTeam` keeps its answers by, in milliseconds: a test moves it. */
+  now?: () => number;
   /** Gives an invitation's Laptop profile at the first visit; without it (a test's), none is given. */
   giveInvitedProfile?: GiveInvitedProfile;
   /** Whether a person typing a link has a Laptop profile; without it (a test's), nobody holds one. */
@@ -716,11 +745,12 @@ export function createMembers({
    * Clerk's membership list for the Team, read outside any transaction so no lock or connection waits on Clerk, with
    * the rows stored just before it was read: only those can be judged by it (`dropLeavers`). Otherwise the caller's
    * early answer: "not_in_team" when the list doesn't hold `askedBy`, as they've left the Organization; `unreadable`'s,
-   * given the rows as stored, when Clerk refuses or doesn't answer in time.
+   * given the rows as stored, when Clerk refuses or doesn't answer in time. With no `askedBy` (the leave step a Device
+   * request runs, #1160), nobody's presence is required.
    */
   async function checkPeople<Unreadable>(
     team: string,
-    askedBy: string,
+    askedBy: string | undefined,
     unreadable: (error: unknown, members: TeamMemberRow[]) => Unreadable,
   ): Promise<PeopleCheck | { kind: "not_in_team" } | Unreadable> {
     const rows = await withTeam(team, (tx) => memberRows(tx));
@@ -731,9 +761,54 @@ export function createMembers({
       return unreadable(error, rows.map(toRow));
     }
     const inClerk = new Set(ids);
-    if (!inClerk.has(askedBy)) return { kind: "not_in_team" };
+    if (askedBy !== undefined && !inClerk.has(askedBy)) return { kind: "not_in_team" };
     return { kind: "read", inClerk, before: new Set(rows.map(stamp)) };
   }
+
+  /**
+   * The leave step for `team` with nobody asking, as `list` runs it: Clerk's whole list outside any transaction, then
+   * `dropLeavers` under the Team's lock in a transaction of its own. When the list can't be read, nobody is dropped,
+   * and it's logged.
+   */
+  async function leaveStep(team: string): Promise<void> {
+    const check = await checkPeople(team, undefined, (error) => ({
+      kind: "unreadable" as const,
+      error,
+    }));
+    if (check.kind === "unreadable") {
+      logger.error(
+        "couldn't read the Team's people from Clerk after a Device's person left; nobody was dropped",
+        { team, error: check.error },
+      );
+      return;
+    }
+    if (check.kind !== "read") return;
+    await withTeam(team, async (tx) => {
+      await lockTeam(tx, team);
+      await dropLeavers(tx, team, check);
+    });
+  }
+
+  /** Clerk's answer about one person, running the leave step when they've left: `stillInTeam`'s, before it's kept. */
+  async function askMembership(team: string, userId: string): Promise<StillInTeam> {
+    let membership: Record<string, unknown> | null;
+    try {
+      membership = await askClerk(clerkOrganizations.invitedRole(team, userId));
+    } catch (error) {
+      logger.error(
+        "couldn't ask Clerk whether a person is still in the Team; their Device request or approval was refused",
+        { team, error },
+      );
+      return "unreadable";
+    }
+    if (membership !== null) return "in_team";
+    await leaveStep(team);
+    return "left";
+  }
+
+  /** `stillInTeam`'s kept answers, by Team and person: when each was asked, and its answer (shared while it's asked). */
+  const keptAnswers = new Map<string, { askedAt: number; answer: Promise<StillInTeam> }>();
+  const keepFor = MEMBERSHIP_CHECK_SECONDS * 1000;
 
   /**
    * Drops each person Clerk's list (`check`) doesn't hold, with a left row by their own hand, and answers the rows that
@@ -901,6 +976,29 @@ export function createMembers({
       const opened = new Set(members.map((member) => member.userId));
       const notOpened = [...check.inClerk].filter((userId) => !opened.has(userId));
       return { kind: "listed", members, notOpened };
+    },
+
+    stillInTeam: async (team, userId, ask) => {
+      if (ask?.fresh) return askMembership(team, userId);
+      const key = JSON.stringify([team, userId]);
+      const at = now();
+      const kept = keptAnswers.get(key);
+      if (kept !== undefined && at - kept.askedAt < keepFor) return kept.answer;
+      if (keptAnswers.size >= KEPT_ANSWERS_SWEEP_AT) {
+        for (const [other, { askedAt }] of keptAnswers) {
+          if (at - askedAt >= keepFor) keptAnswers.delete(other);
+        }
+      }
+      const entry = { askedAt: at, answer: askMembership(team, userId) };
+      keptAnswers.set(key, entry);
+      // An answer that isn't Clerk's (unreadable, or a leave step that threw) is never kept: the next request asks again.
+      const forget = () => {
+        if (keptAnswers.get(key) === entry) keptAnswers.delete(key);
+      };
+      void entry.answer.then((answer) => {
+        if (answer === "unreadable") forget();
+      }, forget);
+      return entry.answer;
     },
 
     changeRole: async ({ team, userId, role, actorId }) => {

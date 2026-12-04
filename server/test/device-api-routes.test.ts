@@ -38,14 +38,15 @@ describe("every route in the Device API document", () => {
       const logger = createLogger(() => {});
       const findings = createFindings({ withTeam, moveRules: MOVE_RULES });
       const devices = createDevices({ withTeam, linkVerified, findings });
-      const requireDevice = createRequireDevice({ devices, behindCloudRun: true });
       const members = createMembers({ withTeam, clerkOrganizations: noClerk, logger });
+      const requireDevice = createRequireDevice({ devices, members, behindCloudRun: true });
       const { app } = testApp({
         publicPem,
         withTeam,
         moduleRoutes: [
           deviceRoutes({
             devices,
+            members,
             findings,
             behindCloudRun: true,
             pseudonymOf: undefined,

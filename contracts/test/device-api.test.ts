@@ -53,26 +53,30 @@ describe("deviceApiV1Routes", () => {
     const route = deviceApiV1Routes.find((r) => r.path === "/device/events");
     expect(route?.body).toBe(DeviceEventsBody);
     expect(DeviceEventsBody.options).toEqual([SafeAgentsCheckEvent, DeviceAgentEventBody]);
-    expect(route?.answers.map((answer) => answer.status)).toEqual([204, 400, 401, 403, 413, 429]);
+    expect(route?.answers.map((answer) => answer.status)).toEqual([
+      204, 400, 401, 403, 413, 429, 503,
+    ]);
   });
 
   it("gives the report route its body and every answer it makes", () => {
     const route = deviceApiV1Routes.find((r) => r.path === "/device/reports");
     expect(route?.body).toBe(DeviceReportBody);
-    expect(route?.answers.map((answer) => answer.status)).toEqual([204, 400, 401, 403, 413, 429]);
+    expect(route?.answers.map((answer) => answer.status)).toEqual([
+      204, 400, 401, 403, 413, 429, 503,
+    ]);
   });
 
   it("gives the profile route no body, its answer's schema, and every answer it makes", () => {
     const route = deviceApiV1Routes.find((r) => r.path === "/device/profile");
     expect(route?.body).toBeUndefined();
-    expect(route?.answers.map((answer) => answer.status)).toEqual([200, 401, 403, 429]);
+    expect(route?.answers.map((answer) => answer.status)).toEqual([200, 401, 403, 429, 503]);
     expect(route?.answers[0]?.schema).toBe(DeviceProfileBody);
   });
 
   it("gives the heartbeat no body, and every answer it makes", () => {
     const route = deviceApiV1Routes.find((r) => r.path === "/device/heartbeat");
     expect(route?.body).toBeUndefined();
-    expect(route?.answers.map((answer) => answer.status)).toEqual([204, 401, 403, 429]);
+    expect(route?.answers.map((answer) => answer.status)).toEqual([204, 401, 403, 429, 503]);
   });
 });
 

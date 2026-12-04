@@ -364,6 +364,15 @@ const refusal = (status: number, description: string): DeviceApiAnswer => ({
   schema: DeviceApiError,
 });
 
+/**
+ * The 503 every route behind the Device token gives while Warden can't ask Clerk whether the Device's person is still
+ * in the Team, and holds no answer from the last minute (#1160): nothing is served or stored.
+ */
+const MEMBERSHIP_UNCHECKED = refusal(
+  503,
+  "Clerk couldn't be asked whether the Device's person is still in the Team: nothing was served or stored; try again after Retry-After (code membership_unchecked)",
+);
+
 /** Every `/v1` route, which the OpenAPI document is built from. */
 export const deviceApiV1Routes: readonly DeviceApiRoute[] = [
   {
@@ -411,6 +420,7 @@ export const deviceApiV1Routes: readonly DeviceApiRoute[] = [
       refusal(401, "No Device token, or one that's no longer valid (code bad_token)"),
       refusal(403, "The Device's person has no Laptop profile (code no_laptop_profile)"),
       refusal(429, "Too many refused Device tokens from this address (code rate_limited)"),
+      MEMBERSHIP_UNCHECKED,
     ],
   },
   {
@@ -423,6 +433,7 @@ export const deviceApiV1Routes: readonly DeviceApiRoute[] = [
       refusal(401, "No Device token, or one that's no longer valid (code bad_token)"),
       refusal(403, "The Device's person has no Laptop profile (code no_laptop_profile)"),
       refusal(429, "Too many refused Device tokens from this address (code rate_limited)"),
+      MEMBERSHIP_UNCHECKED,
     ],
   },
   {
@@ -440,6 +451,7 @@ export const deviceApiV1Routes: readonly DeviceApiRoute[] = [
         429,
         "Too many reports from this Device or its Team, or too many refused Device tokens from this address (code rate_limited)",
       ),
+      MEMBERSHIP_UNCHECKED,
     ],
   },
   {
@@ -454,6 +466,7 @@ export const deviceApiV1Routes: readonly DeviceApiRoute[] = [
         429,
         "Too many heartbeats from this Device or its Team, or too many refused Device tokens from this address (code rate_limited)",
       ),
+      MEMBERSHIP_UNCHECKED,
     ],
   },
   {
@@ -479,6 +492,7 @@ export const deviceApiV1Routes: readonly DeviceApiRoute[] = [
         429,
         "Too many events from the Team in a minute, or too many refused Device tokens from this address (code rate_limited)",
       ),
+      MEMBERSHIP_UNCHECKED,
     ],
   },
 ];

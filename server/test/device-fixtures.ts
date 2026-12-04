@@ -14,9 +14,17 @@ import type { CryptoKey } from "jose";
 import { expect } from "vitest";
 import type { AppEnv } from "../src/app.ts";
 import { createFindings, type Findings } from "../src/findings/index.ts";
-import { type ClerkOrganizations, linkVerified, type LinkVerified } from "../src/members.ts";
-import { deviceRoutes } from "../src/modules/guard/device-routes.ts";
+import {
+  type ClerkOrganizations,
+  createMembers,
+  linkVerified,
+  type LinkVerified,
+} from "../src/members.ts";
+import { createAgentSessions } from "../src/modules/guard/agent-sessions.ts";
+import { createRequireDevice, deviceRoutes } from "../src/modules/guard/device-routes.ts";
 import { createDevices, type DeviceTables, type Devices } from "../src/modules/guard/devices.ts";
+import { hookEventRoutes } from "../src/modules/guard/hook-event-routes.ts";
+import { createHookSettings } from "../src/modules/guard/hook-settings.ts";
 import { createLogger } from "../src/log.ts";
 import { pseudonymOfUserName } from "../src/modules/guard/pseudonym.ts";
 import { laptopProfileRoutes } from "../src/modules/guard/laptop-profile-routes.ts";
@@ -66,10 +74,12 @@ export const pseudonymIn = (team: string, userName: string) =>
   pseudonymOfUserName(PSEUDONYM_KEY)(team, userName);
 
 /**
- * The app with the Devices routes on one test clock (the Device API's and the Team's Devices on the dashboard API,
- * on one Devices store), and Clerk's membership list as `inClerk` holds it (the Admin,
- * Alice, Bob and Carol), so a case can drop a person and let the leave step run, which closes their Device Findings
- * through the Devices store as index.ts wires it (#1063). Each app counts its limits afresh.
+ * The app with the Devices routes on one test clock (the Device API's, `POST /api/v1/device/events` on the same token
+ * check, and the Team's Devices on the dashboard API, on one Devices store), and Clerk's membership list as `inClerk`
+ * holds it (the Admin, Alice, Bob and Carol), so a case can drop a person and let the leave step run, which closes
+ * their Device Findings through the Devices store as index.ts wires it (#1063). Clerk's one-person read answers from
+ * `inClerk` too, so a Device request after a drop finds its person gone (#1160); the members module's kept answers run
+ * on the test clock, and its log lines are `memberLines`. Each app counts its limits afresh.
  * `wrap` swaps parts of the Devices store, and `wrapFindings` parts of the Findings, so a case can make a call throw,
  * or run something just before it. `acceptedHashes` is the routes' list of accepted release hashes; left out, they use
  * the committed `ACCEPTED_RELEASE_HASHES`. With `laptopProfiles`, the Laptop profiles routes are mounted too, on the
@@ -91,8 +101,14 @@ export function devicesApp(
     wrapLink = (link) => link,
     closesLeavers = true,
     profileSecretsKey = PROFILE_SECRETS_KEY,
+    wrapClerk = (clerk) => clerk,
+    clerkTimeoutMs,
   }: {
     wrap?: (devices: Devices) => Devices;
+    /** Swaps parts of the Clerk fake, so a case can count its calls or make one throw or hang. */
+    wrapClerk?: (clerk: ClerkOrganizations) => ClerkOrganizations;
+    /** How long the members module waits for Clerk; short in a case of Clerk not answering. */
+    clerkTimeoutMs?: number;
     wrapFindings?: (findings: Findings) => Findings;
     acceptedHashes?: AcceptedReleaseHashes;
     laptopProfiles?: boolean;
@@ -109,20 +125,35 @@ export function devicesApp(
   const clock = { at: Date.parse("2026-12-01T09:00:00Z") };
   const now = () => clock.at;
   const inClerk = new Set([ADMIN, ALICE, BOB, CAROL]);
-  const clerk: ClerkOrganizations = { ...noClerk, memberIds: async () => [...inClerk] };
+  // One person's membership is null exactly when Clerk's list doesn't hold them, as Clerk answers it (#1160).
+  const clerk = wrapClerk({
+    ...noClerk,
+    memberIds: async () => [...inClerk],
+    invitedRole: async (_organizationId, userId) => (inClerk.has(userId) ? {} : null),
+  });
   const findings = wrapFindings(createFindings({ withTeam, moveRules: MOVE_RULES }));
   const devices = wrap(
     createDevices({ withTeam, now, linkVerified: wrapLink(linkVerified), findings }),
   );
+  const memberLines: string[] = [];
+  const members = createMembers({
+    withTeam,
+    clerkOrganizations: clerk,
+    logger: createLogger((line) => memberLines.push(line)),
+    ...(clerkTimeoutMs === undefined ? {} : { clerkTimeoutMs }),
+    ...(closesLeavers ? { closeLeaversDevices: devices.closeLeaversDevices } : {}),
+    now,
+  });
+  const requireDevice = createRequireDevice({ devices, members, behindCloudRun: true, now });
   const { app, lines } = testApp({
     publicPem,
     withTeam,
-    clerkOrganizations: clerk,
+    members,
     pseudonymOf,
-    ...(closesLeavers ? { closeLeaversDevices: devices.closeLeaversDevices } : {}),
     moduleRoutes: [
       deviceRoutes({
         devices,
+        members,
         findings,
         behindCloudRun: true,
         now,
@@ -130,6 +161,17 @@ export function devicesApp(
         pseudonymOf,
         profileSecretsKey: secretsKey,
         logger,
+        requireDevice,
+      }),
+      // `POST /api/v1/device/events`, on the same token check, as index.ts mounts it.
+      hookEventRoutes({
+        hookSettings: createHookSettings({ withTeam }),
+        agentSessions: createAgentSessions({ withTeam }),
+        pseudonymKey: PSEUDONYM_KEY,
+        behindCloudRun: true,
+        logger,
+        now,
+        device: { requireDevice, devices, pseudonymLink: members.pseudonymLink },
       }),
       teamDeviceRoutes({ devices }),
       ...(laptopProfiles
@@ -143,7 +185,7 @@ export function devicesApp(
         : []),
     ],
   });
-  return { app, lines, routeLines, clock, inClerk, findings };
+  return { app, lines, routeLines, memberLines, clock, inClerk, findings };
 }
 
 /** A Device API request with no session: `body` as JSON (or as it is, a string), `token` as the bearer. */
