@@ -12,11 +12,13 @@ use crate::claude_settings;
 use crate::config::{self, Config};
 use crate::device_api::{DeviceApiError, DeviceBody, DeviceKind};
 use crate::device_client::{DeviceApi, RequestError};
-use crate::device_file::{LinkedDevice, kind_name, routed_claude_folder};
+use crate::device_file::{
+    LinkedDevice, kind_name, routed_claude_folder, routed_claude_folder_from,
+};
 use crate::lock::{InstallLock, LockError};
 use crate::model_path;
 use crate::origin::{Origin, parse_origin};
-use crate::paths::{ClaudeFolder, Paths};
+use crate::paths::{ClaudeFolder, Paths, other_claude_folders};
 use crate::reporter::DEVICE_PATH;
 use crate::safeagents;
 use crate::service::{ServiceManager, ServiceState};
@@ -457,6 +459,10 @@ pub fn status(
         Ok(None) => NONE_ROUTED.to_owned(),
         Err(error) => format!("unknown ({error})"),
     };
+    let other_claude_settings = others_line(
+        routed_claude_folder_from(paths, &device)
+            .and_then(|routed| other_claude_folders(paths, &routed)),
+    );
     let model_calls = model_path::status_line(paths, state == Ok(ServiceState::Running));
     let linked = match device {
         Ok(Some(device)) => linked_as(device.kind, held(&config, tokens, api, wait)),
@@ -466,9 +472,25 @@ pub fn status(
     let _ = write!(
         out,
         "guard-local {VERSION}\nwarden: {warden}\nservice: {service}\nsafeagents: {safeagents}\n\
-         claude settings: {claude_settings}\nmodel calls: {model_calls}\nlinked: {linked}\n"
+         claude settings: {claude_settings}\nother claude settings: {other_claude_settings}\n\
+         model calls: {model_calls}\nlinked: {linked}\n"
     );
     Ok(state == Ok(ServiceState::Running))
+}
+
+/// `status`'s `other claude settings:` line: the settings folders nothing routes, compared with the routed one (the
+/// default on a laptop that isn't linked), or why they aren't known. It prints only on the laptop, so the paths stay
+/// there.
+fn others_line(others: Result<Vec<ClaudeFolder>, String>) -> String {
+    match others {
+        Ok(others) if others.is_empty() => "none".to_owned(),
+        Ok(others) => others
+            .iter()
+            .map(|folder| format!("{} (not routed)", folder.dir().display()))
+            .collect::<Vec<_>>()
+            .join(", "),
+        Err(why) => format!("unknown ({why})"),
+    }
 }
 
 /// `status`'s `claude settings:` line on a laptop that isn't linked: login routes a folder.
@@ -1439,7 +1461,7 @@ mod tests {
             out,
             format!(
                 "guard-local {VERSION}\nwarden: {NOT_SET_UP}\nservice: not installed\n\
-                 safeagents: not running: not set up\nclaude settings: {NONE_ROUTED}\n\
+                 safeagents: not running: not set up\nclaude settings: {NONE_ROUTED}\nother claude settings: none\n\
                  model calls: {NOT_LINKED}\nlinked: no\n"
             )
         );
@@ -1463,7 +1485,7 @@ mod tests {
             out,
             format!(
                 "guard-local {VERSION}\nwarden: not set up ({error})\nservice: running\n\
-                 safeagents: not running: not set up\nclaude settings: {NONE_ROUTED}\n\
+                 safeagents: not running: not set up\nclaude settings: {NONE_ROUTED}\nother claude settings: none\n\
                  model calls: {NOT_LINKED}\nlinked: no\n"
             )
         );
@@ -1482,7 +1504,7 @@ mod tests {
             out,
             format!(
                 "guard-local {VERSION}\nwarden: https://warden.test\nservice: running\n\
-                 safeagents: uv not found: {UV_HINT}\nclaude settings: {NONE_ROUTED}\n\
+                 safeagents: uv not found: {UV_HINT}\nclaude settings: {NONE_ROUTED}\nother claude settings: none\n\
                  model calls: {NOT_LINKED}\nlinked: no\n"
             )
         );
@@ -1501,7 +1523,7 @@ mod tests {
         assert!(
             out.contains(&format!(
                 "\nservice: running\nsafeagents: running on 127.0.0.1:8899 (flag)\n\
-                 claude settings: {NONE_ROUTED}\nmodel calls: {NOT_LINKED}\nlinked: no\n"
+                 claude settings: {NONE_ROUTED}\nother claude settings: none\nmodel calls: {NOT_LINKED}\nlinked: no\n"
             )),
             "{out}"
         );
@@ -1587,6 +1609,52 @@ mod tests {
         assert_eq!(
             claude_settings_line(&status_of(&sandbox, &manager).1),
             "none routed: this laptop isn't linked"
+        );
+    }
+
+    /// The `other claude settings:` line of `status`'s `out`, which comes right after `claude settings:`.
+    fn other_claude_settings_line(out: &str) -> &str {
+        let mut lines = out.lines();
+        lines
+            .find(|line| line.starts_with("claude settings: "))
+            .unwrap_or_else(|| panic!("no claude settings line in {out}"));
+        lines
+            .next()
+            .and_then(|line| line.strip_prefix("other claude settings: "))
+            .unwrap_or_else(|| {
+                panic!("no other claude settings line after claude settings in {out}")
+            })
+    }
+
+    #[test]
+    fn status_says_none_with_no_other_claude_settings_folder() {
+        let (sandbox, manager) = linked_and_running(None);
+        assert_eq!(
+            other_claude_settings_line(&status_of(&sandbox, &manager).1),
+            "none"
+        );
+    }
+
+    #[test]
+    fn status_lists_another_claude_settings_folder_as_not_routed() {
+        let (sandbox, manager) = linked_and_running(None);
+        let personal = sandbox.paths.root().join(".claude-personal");
+        std::fs::create_dir_all(&personal).unwrap();
+        std::fs::write(personal.join(".claude.json"), "{}").unwrap();
+        assert_eq!(
+            other_claude_settings_line(&status_of(&sandbox, &manager).1),
+            format!("{} (not routed)", personal.display())
+        );
+    }
+
+    #[test]
+    fn status_says_other_claude_settings_are_unknown_with_a_device_json_that_is_not_json() {
+        let (sandbox, manager) = linked_and_running(None);
+        std::fs::write(sandbox.paths.device_file(), "not json").unwrap();
+        let (_, out) = status_of(&sandbox, &manager);
+        assert!(
+            other_claude_settings_line(&out).starts_with("unknown ("),
+            "{out}"
         );
     }
 
@@ -1859,7 +1927,7 @@ mod tests {
             out,
             format!(
                 "guard-local {VERSION}\nwarden: https://warden.test\nservice: unknown ({NO_ANSWER})\n\
-                 safeagents: uv not found: {UV_HINT}\nclaude settings: {NONE_ROUTED}\n\
+                 safeagents: uv not found: {UV_HINT}\nclaude settings: {NONE_ROUTED}\nother claude settings: none\n\
                  model calls: {NOT_LINKED}\nlinked: no\n"
             )
         );

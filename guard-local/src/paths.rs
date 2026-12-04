@@ -216,6 +216,45 @@ impl ClaudeFolder {
     }
 }
 
+/// The Claude Code settings folders on this laptop other than `routed`: nothing routes them, so Guard Local only flags
+/// them (#1040). Each counts once, however many paths lead to it (`ClaudeFolder::same_as`).
+///
+/// The candidates are the default folder, when `<root>/.claude.json` exists, and each directory directly in the root
+/// whose name starts with `.claude` and holds a `.claude.json` (the marker a `CLAUDE_CONFIG_DIR` folder has). Only
+/// whether files exist is checked: no file is opened, so a `.claude.json` that isn't JSON still counts. A folder
+/// elsewhere, or named otherwise (`~/work/claude`), isn't found. `Err` names the root when it can't be listed.
+pub fn other_claude_folders(
+    paths: &Paths,
+    routed: &ClaudeFolder,
+) -> Result<Vec<ClaudeFolder>, String> {
+    let root = paths.root();
+    let unlisted = |error: std::io::Error| format!("couldn't list {}: {error}", root.display());
+    let mut entries = Vec::new();
+    for entry in std::fs::read_dir(root).map_err(unlisted)? {
+        let entry = entry.map_err(unlisted)?;
+        if entry.file_name().to_string_lossy().starts_with(".claude") {
+            entries.push(entry.path());
+        }
+    }
+    entries.sort();
+
+    let default = paths.default_claude_folder();
+    let default = default.claude_json().exists().then_some(default);
+    let named = entries
+        .iter()
+        .filter(|dir| dir.is_dir())
+        .map(|dir| paths.claude_folder(Some(dir)))
+        .filter(|folder| folder.claude_json().exists());
+
+    let mut found: Vec<ClaudeFolder> = Vec::new();
+    for candidate in default.into_iter().chain(named) {
+        if !candidate.same_as(routed) && !found.iter().any(|seen| seen.same_as(&candidate)) {
+            found.push(candidate);
+        }
+    }
+    Ok(found)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -354,5 +393,136 @@ mod tests {
         let link = paths.claude_folder(Some(&link));
         assert!(real.same_as(&link));
         assert!(link.same_as(&real));
+    }
+
+    /// A throwaway root.
+    fn throwaway_root() -> (tempfile::TempDir, Paths) {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path().to_path_buf()).unwrap();
+        (dir, paths)
+    }
+
+    /// Writes `contents` to `<root>/<at>`, making its folder first.
+    fn write(paths: &Paths, at: &str, contents: &str) {
+        let file = paths.root().join(at);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, contents).unwrap();
+    }
+
+    /// `<root>/<name>` as the settings folder a login with `CLAUDE_CONFIG_DIR` set to it routes.
+    fn named(paths: &Paths, name: &str) -> ClaudeFolder {
+        paths.claude_folder(Some(&paths.root().join(name)))
+    }
+
+    /// The folders found besides `routed`, as their paths.
+    fn others(paths: &Paths, routed: &ClaudeFolder) -> Vec<PathBuf> {
+        other_claude_folders(paths, routed)
+            .unwrap()
+            .iter()
+            .map(|folder| folder.dir().to_path_buf())
+            .collect()
+    }
+
+    #[test]
+    fn with_the_default_routed_a_claude_personal_holding_claude_json_is_found() {
+        let (_dir, paths) = throwaway_root();
+        write(&paths, ".claude-personal/.claude.json", "{}");
+        assert_eq!(
+            others(&paths, &paths.default_claude_folder()),
+            [paths.root().join(".claude-personal")]
+        );
+    }
+
+    #[test]
+    fn a_claude_folder_without_claude_json_is_not_found() {
+        let (_dir, paths) = throwaway_root();
+        write(&paths, ".claude-x/settings.json", "{}");
+        assert_eq!(
+            others(&paths, &paths.default_claude_folder()),
+            Vec::<PathBuf>::new()
+        );
+    }
+
+    #[test]
+    fn the_top_level_claude_json_with_the_default_routed_is_not_another() {
+        let (_dir, paths) = throwaway_root();
+        write(&paths, ".claude.json", "{}");
+        assert_eq!(
+            others(&paths, &paths.default_claude_folder()),
+            Vec::<PathBuf>::new()
+        );
+    }
+
+    #[test]
+    fn a_symlink_to_the_routed_folder_is_not_another() {
+        let (_dir, paths) = throwaway_root();
+        write(&paths, ".claude-personal/.claude.json", "{}");
+        std::os::unix::fs::symlink(
+            paths.root().join(".claude-personal"),
+            paths.root().join(".claude-alias"),
+        )
+        .unwrap();
+        assert_eq!(
+            others(&paths, &named(&paths, ".claude-personal")),
+            Vec::<PathBuf>::new()
+        );
+    }
+
+    #[test]
+    fn a_symlink_to_an_unrouted_folder_counts_once_with_it() {
+        let (_dir, paths) = throwaway_root();
+        write(&paths, ".claude-work/.claude.json", "{}");
+        std::os::unix::fs::symlink(
+            paths.root().join(".claude-work"),
+            paths.root().join(".claude-old"),
+        )
+        .unwrap();
+        assert_eq!(others(&paths, &paths.default_claude_folder()).len(), 1);
+    }
+
+    #[test]
+    fn with_another_folder_routed_the_default_is_found_by_its_top_level_claude_json() {
+        let (_dir, paths) = throwaway_root();
+        write(&paths, ".claude-personal/.claude.json", "{}");
+        write(&paths, ".claude.json", "{}");
+        assert_eq!(
+            other_claude_folders(&paths, &named(&paths, ".claude-personal")).unwrap(),
+            [paths.default_claude_folder()]
+        );
+    }
+
+    #[test]
+    fn with_claude_config_dir_naming_the_default_folder_the_default_is_not_counted() {
+        let (_dir, paths) = throwaway_root();
+        write(&paths, ".claude/.claude.json", "{}");
+        let routed = named(&paths, ".claude");
+        assert_eq!(others(&paths, &routed), Vec::<PathBuf>::new());
+        // Nor with the default's own `.claude.json` beside it: its folder is the routed one too.
+        write(&paths, ".claude.json", "{}");
+        assert_eq!(others(&paths, &routed), Vec::<PathBuf>::new());
+    }
+
+    #[test]
+    fn a_claude_json_that_is_not_json_or_is_empty_still_counts_as_only_its_existence_is_checked() {
+        let (_dir, paths) = throwaway_root();
+        write(&paths, ".claude-garbled/.claude.json", "not json");
+        write(&paths, ".claude-empty/.claude.json", "");
+        assert_eq!(
+            others(&paths, &paths.default_claude_folder()),
+            [
+                paths.root().join(".claude-empty"),
+                paths.root().join(".claude-garbled")
+            ]
+        );
+    }
+
+    #[test]
+    fn a_root_that_cannot_be_listed_is_an_error_naming_it() {
+        let (dir, _) = throwaway_root();
+        let file = dir.path().join("not-a-folder");
+        std::fs::write(&file, "").unwrap();
+        let paths = Paths::at(file.clone()).unwrap();
+        let why = other_claude_folders(&paths, &paths.default_claude_folder()).unwrap_err();
+        assert!(why.contains(&file.display().to_string()), "{why}");
     }
 }
