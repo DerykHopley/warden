@@ -40,7 +40,8 @@ fi
 changelog="$(dirname "$cargo_toml")/CHANGELOG.md"
 [[ -f "$changelog" ]] ||
   error "there's no CHANGELOG.md beside $cargo_toml (looked for $changelog): each release has a changelog entry."
-heading=$(awk -v v="$version" 'index($0, "## " v " ") == 1 || $0 == "## " v { print; exit }' "$changelog")
+# A CRLF changelog's lines end in a carriage return: one is dropped first, so it passes and fails as with LF (#1099).
+heading=$(awk -v v="$version" '{ sub(/\r$/, "") } index($0, "## " v " ") == 1 || $0 == "## " v { print; exit }' "$changelog")
 [[ -n "$heading" ]] ||
   error "CHANGELOG.md ($changelog) has no heading for $version: add \"## $version (unreleased)\" with what changed, and date it when releasing."
 date=${heading#"## $version"}

@@ -183,6 +183,53 @@ for tag in guard-local-v1.2.3 ""; do
     "$scratch/CHANGELOG.md" "$(grep '::error::' <<<"$out")"
 done
 
+# --- A CHANGELOG.md with CRLF line endings passes and fails as the same one with LF does (#1099) ---
+
+# changelog_crlf <heading>...: changelog's file, every line ending in CRLF.
+changelog_crlf() {
+  changelog "$@"
+  awk '{ printf "%s\r\n", $0 }' "$scratch/CHANGELOG.md" >"$scratch/CHANGELOG.crlf"
+  mv "$scratch/CHANGELOG.crlf" "$scratch/CHANGELOG.md"
+  grep -q $'\r$' "$scratch/CHANGELOG.md" || fail "changelog_crlf wrote no carriage returns"
+}
+
+cargo_toml 'version = "0.3.0"'
+
+changelog_crlf '## 0.3.0 (2026-12-05)' '## 0.2.0 (2026-11-01)'
+run_check "$toml" guard-local-v0.3.0
+assert_equal "a CRLF changelog with a dated heading and a tag: exit 0" 0 "$code"
+assert_equal "a CRLF changelog with a dated heading and a tag: outputs the version" "version=0.3.0" "$outputs"
+
+changelog_crlf '## 0.3.0 (unreleased)' '## 0.2.0 (2026-11-01)'
+run_check "$toml"
+assert_equal "a CRLF changelog with an unreleased heading and no tag: exit 0" 0 "$code"
+assert_equal "a CRLF changelog with an unreleased heading and no tag: outputs the version" "version=0.3.0" "$outputs"
+run_check "$toml" guard-local-v0.3.0
+assert_equal "a CRLF changelog with an unreleased heading and a tag: exit 1" 1 "$code"
+assert_line "a CRLF changelog with an unreleased heading and a tag: says it still says (unreleased)" \
+  "CHANGELOG.md's heading for 0.3.0 still says (unreleased)" "$(grep '::error::' <<<"$out")"
+assert_equal "a CRLF changelog with an unreleased heading and a tag: outputs nothing" "" "$outputs"
+
+# A bare heading is refused for its form, as with LF, not as missing.
+changelog '## 0.3.0'
+run_check "$toml" guard-local-v0.3.0
+lf_code=$code lf_out=$out
+changelog_crlf '## 0.3.0'
+run_check "$toml" guard-local-v0.3.0
+assert_equal "a CRLF changelog with a bare heading: exit 1" 1 "$code"
+assert_line "a CRLF changelog with a bare heading: refused for its form" \
+  'is "## 0.3.0":' "$(grep '::error::' <<<"$out")"
+assert_equal "a CRLF changelog with a bare heading: the LF refusal" "$lf_code $lf_out" "$code $out"
+
+changelog_crlf '## 0.3.0 (2026-02-30)'
+for tag in guard-local-v0.3.0 ""; do
+  run_check "$toml" "$tag"
+  assert_equal "a CRLF heading dated 2026-02-30 (tag '$tag'): exit 1" 1 "$code"
+  assert_line "a CRLF heading dated 2026-02-30 (tag '$tag'): says it isn't a real date" \
+    "2026-02-30, which isn't a real date" "$(grep '::error::' <<<"$out")"
+  assert_equal "a CRLF heading dated 2026-02-30 (tag '$tag'): outputs nothing" "" "$outputs"
+done
+
 # The crate's own Cargo.toml, as the workflow calls it: its version reads back.
 run_check "$root/guard-local/Cargo.toml"
 assert_equal "the crate's Cargo.toml: exit 0" 0 "$code"
