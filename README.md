@@ -844,6 +844,11 @@ Without uv, Guard Local runs without SafeAgents: the install says so, and report
 Install uv, then run the install again. Claude Code's model calls go through SafeAgents only once the laptop is
 linked (below).
 
+When SafeAgents flags a tool call, or finds it suspicious, and the call then runs, Guard Local's hook sends Warden a
+SafeAgents check for it, beside the call's event: the verdict, SafeAgents' reason and its signals, never the call's
+arguments, the model or your prompts. It sends each check once, and only for a Team whose events it sends. Warden
+reads it as the `SafeAgentsCheck` event above.
+
 Then link this laptop to your Team, as yourself (not with `sudo`):
 
 ```sh
