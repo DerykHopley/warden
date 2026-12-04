@@ -7,6 +7,7 @@ pub mod device_api;
 pub mod device_client;
 pub mod device_file;
 pub mod hook;
+pub mod langfuse;
 pub mod lock;
 pub mod login;
 pub mod model_path;

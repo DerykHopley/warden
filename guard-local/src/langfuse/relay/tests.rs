@@ -1,0 +1,428 @@
+//! The relay over real HTTP on loopback, with `test_support`'s `Stub` as Langfuse and a target already held.
+
+use std::io::Cursor;
+
+use serde_json::json;
+
+use super::*;
+use crate::langfuse::testing::*;
+use crate::test_support::laptop::{ORG_A, ORG_B};
+use crate::test_support::warden_stub::{Step, Stub, answer};
+
+const ACCEPTED: &str = r#"{"partialSuccess":{}}"#;
+
+/// A relay holding the test target, and the Langfuse stub it sends to.
+fn relay_with_target(steps: Vec<Step>, waits: Waits) -> (RunningRelay, Stub) {
+    let langfuse = Stub::start(steps);
+    let held = HeldTarget::default();
+    held.replace(Some(target()));
+    (start_relay(&held, &langfuse, waits), langfuse)
+}
+
+/// The headers the forward may carry: its own three, and what HTTP itself needs.
+const FORWARDED_HEADERS: [&str; 6] = [
+    "authorization",
+    "x-langfuse-ingestion-version",
+    "content-type",
+    "content-length",
+    "host",
+    "accept",
+];
+
+#[test]
+fn it_forwards_with_the_key_and_its_own_headers_and_none_of_the_callers() {
+    let (relay, langfuse) = relay_with_target(vec![answer(200, ACCEPTED.to_owned())], test_waits());
+    let body = traces(None, None).to_string();
+    let answered = send(
+        relay.address,
+        format!(
+            "POST /v1/traces HTTP/1.1\r\nHost: 127.0.0.1:8898\r\nContent-Type: application/json\r\n\
+             Authorization: Bearer caller-own-token\r\nX-Caller-Header: caller-own-value\r\n\
+             User-Agent: caller-agent\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        )
+        .as_bytes(),
+    );
+
+    assert_eq!(
+        (answered.status, answered.body.as_str()),
+        (200, "{}"),
+        "{answered:?}"
+    );
+    let asked = langfuse.asked();
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    let forward = &asked[0];
+    assert_eq!(forward.line, "POST /api/public/otel/v1/traces");
+    assert_eq!(forward.header("authorization"), Some(BASIC));
+    assert_eq!(forward.header("x-langfuse-ingestion-version"), Some("4"));
+    assert_eq!(forward.header("content-type"), Some("application/json"));
+    for (name, value) in &forward.headers {
+        assert!(
+            FORWARDED_HEADERS.contains(&name.as_str()),
+            "forwarded {name}: {value}"
+        );
+        assert!(
+            !value.contains("caller"),
+            "forwarded the caller's {name}: {value}"
+        );
+    }
+    assert_eq!(
+        forward.body,
+        body.as_bytes(),
+        "a body with no org goes as it came"
+    );
+    assert_no_secret(&answered.text);
+    assert_no_secret(&relay.log.text());
+}
+
+#[test]
+fn it_tags_each_span_with_its_org_where_one_is_known() {
+    let org = ORG_A.to_ascii_uppercase();
+    let tag = format!("anthropic-org:{ORG_A}");
+    let tag = tag.as_str();
+    let with_org = || json!([attribute("organization.id", &org)]);
+    // (row, posted, forwarded)
+    let rows = [
+        (
+            "the span's own organization.id",
+            traces(None, Some(with_org())),
+            traces(
+                None,
+                Some(json!([attribute("organization.id", &org), tags(&[tag])])),
+            ),
+        ),
+        (
+            "the resource's organization.id",
+            traces(Some(with_org()), None),
+            traces(Some(with_org()), Some(json!([tags(&[tag])]))),
+        ),
+        (
+            "a span already tagged",
+            traces(
+                None,
+                Some(json!([
+                    attribute("organization.id", &org),
+                    tags(&["team:x"])
+                ])),
+            ),
+            traces(
+                None,
+                Some(json!([
+                    attribute("organization.id", &org),
+                    tags(&["team:x", tag])
+                ])),
+            ),
+        ),
+        (
+            "no organization.id",
+            traces(None, Some(json!([attribute("session.id", "s-1")]))),
+            traces(None, Some(json!([attribute("session.id", "s-1")]))),
+        ),
+        (
+            "an organization.id that isn't a UUID",
+            traces(
+                None,
+                Some(json!([attribute("organization.id", "org-not-a-uuid")])),
+            ),
+            traces(
+                None,
+                Some(json!([attribute("organization.id", "org-not-a-uuid")])),
+            ),
+        ),
+    ];
+    for (row, posted, forwarded) in rows {
+        let (relay, langfuse) =
+            relay_with_target(vec![answer(200, ACCEPTED.to_owned())], test_waits());
+        let answered = post_traces(relay.address, &posted.to_string());
+        assert_eq!(answered.status, 200, "{row}: {answered:?}");
+        let asked = langfuse.asked();
+        assert_eq!(asked.len(), 1, "{row}");
+        assert_eq!(asked[0].json(), forwarded, "{row}");
+    }
+}
+
+#[test]
+fn a_tag_already_there_isnt_added_twice() {
+    let tag = format!("anthropic-org:{ORG_B}");
+    let mut posted = traces(
+        None,
+        Some(json!([
+            attribute("organization.id", ORG_B),
+            tags(&[tag.as_str()])
+        ])),
+    );
+    let before = posted.clone();
+    assert_eq!(tag_orgs(&mut posted), Ok(false));
+    assert_eq!(posted, before);
+}
+
+#[test]
+fn langfuse_refusing_or_not_answering_gives_502_and_one_log_line_per_cause() {
+    let unauthorized = || {
+        answer(
+            401,
+            r#"{"message":"Invalid credentials pk-lf-test-public"}"#.to_owned(),
+        )
+    };
+    let failing = || answer(500, "Internal Server Error".to_owned());
+    // (row, Langfuse's two answers, the wait, the line)
+    let rows = [
+        (
+            "a 401",
+            vec![unauthorized(), unauthorized()],
+            test_waits(),
+            "it answered 401 Unauthorized",
+        ),
+        (
+            "a 500",
+            vec![failing(), failing()],
+            test_waits(),
+            "it answered 500 Internal Server Error",
+        ),
+        (
+            "no answer in time",
+            vec![
+                Step::Stall(Duration::from_secs(2)),
+                Step::Stall(Duration::from_secs(2)),
+            ],
+            Waits {
+                forward: Duration::from_millis(300),
+                ..test_waits()
+            },
+            "it didn't answer within 300 ms",
+        ),
+    ];
+    for (row, steps, waits, line) in rows {
+        let (relay, langfuse) = relay_with_target(steps, waits);
+        let body = traces(None, None).to_string();
+        for _ in 0..2 {
+            let answered = post_traces(relay.address, &body);
+            assert_eq!(
+                (answered.status, answered.body.as_str()),
+                (502, "{}"),
+                "{row}: {answered:?}"
+            );
+            assert_no_secret(&answered.text);
+            assert!(
+                !answered.text.contains("Invalid credentials"),
+                "{row}: {answered:?}"
+            );
+        }
+        let log = relay.log.text();
+        assert_eq!(
+            log,
+            format!("guard-local: couldn't relay traces to Langfuse: {line}\n"),
+            "{row}"
+        );
+        assert_no_secret(&log);
+        drop(langfuse);
+    }
+}
+
+#[test]
+fn after_a_success_the_same_failure_is_logged_again() {
+    let unauthorized = || answer(401, "{}".to_owned());
+    let (relay, _langfuse) = relay_with_target(
+        vec![
+            unauthorized(),
+            answer(200, ACCEPTED.to_owned()),
+            unauthorized(),
+        ],
+        test_waits(),
+    );
+    let body = traces(None, None).to_string();
+    let statuses: Vec<u16> = (0..3)
+        .map(|_| post_traces(relay.address, &body).status)
+        .collect();
+    assert_eq!(statuses, [502, 200, 502]);
+    assert_eq!(
+        relay
+            .log
+            .text()
+            .matches("it answered 401 Unauthorized")
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn it_refuses_what_isnt_an_otlp_json_post_and_forwards_none_of_it() {
+    let traces_body = traces(None, None).to_string();
+    let post = |content_type: &str, extra: &str, body: &str| {
+        format!(
+            "POST /v1/traces HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: {content_type}\r\n{extra}Content-Length: {}\r\n\r\n{body}",
+            body.len()
+        )
+    };
+    // (row, the request, the status)
+    let rows = [
+        (
+            "a GET",
+            "GET /v1/traces HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n".to_owned(),
+            404,
+        ),
+        (
+            "another path",
+            post("application/json", "", &traces_body).replace("/v1/traces", "/v1/logs"),
+            404,
+        ),
+        (
+            "a Content-Length over 4 MiB",
+            format!(
+                "POST /v1/traces HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n",
+                MAX_BODY + 1
+            ),
+            413,
+        ),
+        (
+            "a chunk over 4 MiB",
+            format!(
+                "POST /v1/traces HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n{:x}\r\n",
+                MAX_BODY + 1
+            ),
+            413,
+        ),
+        (
+            "a text Content-Type",
+            post("text/plain", "", &traces_body),
+            415,
+        ),
+        (
+            "a gzip Content-Encoding",
+            post(
+                "application/json",
+                "Content-Encoding: gzip\r\n",
+                &traces_body,
+            ),
+            415,
+        ),
+        (
+            "a body that isn't JSON",
+            post("application/json", "", "{\"resourceSpans\": ["),
+            400,
+        ),
+        (
+            "JSON without resourceSpans",
+            post("application/json", "", r#"{"spans":[]}"#),
+            400,
+        ),
+        (
+            "resourceSpans that isn't an array",
+            post("application/json", "", r#"{"resourceSpans":{}}"#),
+            400,
+        ),
+        (
+            "a span that isn't an object",
+            post(
+                "application/json",
+                "",
+                r#"{"resourceSpans":[{"scopeSpans":[{"spans":[7]}]}]}"#,
+            ),
+            400,
+        ),
+    ];
+    for (row, request, status) in rows {
+        let (relay, langfuse) =
+            relay_with_target(vec![answer(200, ACCEPTED.to_owned())], test_waits());
+        let answered = send(relay.address, request.as_bytes());
+        assert_eq!(answered.status, status, "{row}: {answered:?}");
+        assert!(
+            langfuse.asked().is_empty(),
+            "{row}: forwarded {:?}",
+            langfuse.asked()
+        );
+        assert_no_secret(&answered.text);
+    }
+}
+
+#[test]
+fn a_content_length_body_and_a_chunked_body_are_both_forwarded() {
+    let body = traces(None, Some(json!([attribute("organization.id", ORG_A)])));
+    let text = body.to_string();
+    let (first, second) = text.split_at(text.len() / 2);
+    let rows = [
+        (
+            "Content-Length",
+            format!(
+                "POST /v1/traces HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\n\r\n{text}",
+                text.len()
+            ),
+        ),
+        (
+            "chunked",
+            format!(
+                "POST /v1/traces HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n\
+                 {:x}\r\n{first}\r\n{:x};ext=1\r\n{second}\r\n0\r\n\r\n",
+                first.len(),
+                second.len()
+            ),
+        ),
+    ];
+    let mut expected = body.clone();
+    assert_eq!(tag_orgs(&mut expected), Ok(true));
+    for (row, request) in rows {
+        let (relay, langfuse) =
+            relay_with_target(vec![answer(200, ACCEPTED.to_owned())], test_waits());
+        let answered = send(relay.address, request.as_bytes());
+        assert_eq!(answered.status, 200, "{row}: {answered:?}");
+        let asked = langfuse.asked();
+        assert_eq!(asked.len(), 1, "{row}");
+        assert_eq!(asked[0].json(), expected, "{row}");
+    }
+}
+
+#[test]
+fn a_request_that_stops_sending_is_closed_and_the_next_one_is_answered() {
+    let waits = Waits {
+        idle: Duration::from_millis(300),
+        ..test_waits()
+    };
+    let (relay, langfuse) = relay_with_target(vec![answer(200, ACCEPTED.to_owned())], waits);
+    let mut stalled = TcpStream::connect(relay.address).unwrap();
+    stalled
+        .set_read_timeout(Some(crate::test_support::TEST_WAIT))
+        .unwrap();
+    stalled
+        .write_all(b"POST /v1/traces HTTP/1.1\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{")
+        .unwrap();
+    let mut said = Vec::new();
+    // Closed unanswered: an end of file, or a reset.
+    let _ = stalled.read_to_end(&mut said);
+    assert!(said.is_empty(), "{:?}", String::from_utf8_lossy(&said));
+
+    let answered = post_traces(relay.address, &traces(None, None).to_string());
+    assert_eq!(answered.status, 200, "{answered:?}");
+    assert_eq!(langfuse.asked().len(), 1);
+}
+
+#[test]
+fn a_chunked_body_is_refused_as_soon_as_it_passes_the_limit() {
+    let mut over = Cursor::new(b"4\r\nabcd\r\n4\r\nefgh\r\n0\r\n\r\n".to_vec());
+    assert_eq!(read_chunked(&mut over, 7), Err(BodyError::TooLarge));
+    assert_eq!(
+        over.position(),
+        12,
+        "read past the size of the chunk that passed the limit"
+    );
+
+    let mut within = Cursor::new(b"4\r\nabcd\r\n4\r\nefgh\r\n0\r\n\r\n".to_vec());
+    assert_eq!(read_chunked(&mut within, 8), Ok(b"abcdefgh".to_vec()));
+
+    let mut trailers = Cursor::new(b"1\r\na\r\n0\r\nX-Trailer: 1\r\n\r\n".to_vec());
+    assert_eq!(read_chunked(&mut trailers, 8), Ok(b"a".to_vec()));
+
+    let mut bad = Cursor::new(b"zz\r\nabcd\r\n".to_vec());
+    assert_eq!(read_chunked(&mut bad, 8), Err(BodyError::Bad));
+}
+
+#[test]
+fn a_header_too_long_is_refused() {
+    let (relay, langfuse) = relay_with_target(vec![answer(200, ACCEPTED.to_owned())], test_waits());
+    let long = "a".repeat(MAX_HEAD + 1);
+    let answered = send(
+        relay.address,
+        format!("POST /v1/traces HTTP/1.1\r\nX-Long: {long}\r\n\r\n").as_bytes(),
+    );
+    assert_eq!(answered.status, 400, "{answered:?}");
+    assert!(langfuse.asked().is_empty());
+}
