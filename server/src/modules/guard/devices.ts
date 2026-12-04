@@ -24,8 +24,8 @@ import {
   holdsProfile,
   inTeam,
   type LaptopProfileTables,
+  profileWithLangfuseOf,
   type SealedLangfuseTarget,
-  sealedLangfuseOf,
 } from "./laptop-profiles.ts";
 import { standingCoversFor } from "./standing-acceptances.ts";
 import { hashOfSecret, newTeamSecret, teamOfSecret } from "./team-secret.ts";
@@ -242,7 +242,8 @@ export interface Devices {
    * The allowed orgs (lower case) of the Laptop profile `device`'s person holds in its Team, for `GET /device/profile`
    * (#827), read as `reportAllowance` reads them for a report: no Device when it's gone, no profile when they hold none.
    * On a Company device, by the kind read in the same transaction, the profile's Langfuse target too, its key still
-   * sealed (#1093); on a Personal device, none is read.
+   * sealed (#1093), read with the orgs in one statement so the answer's orgs and target are always one profile's; on
+   * a Personal device, none is read.
    */
   profile(device: Pick<Device, "team" | "id" | "userId">): Promise<DeviceProfile>;
   /**
@@ -600,11 +601,15 @@ export function createDevices({
         const allowance = await reportAllowance(tx, device);
         if (allowance.kind !== "allowed") return allowance;
         // Only a Company device's target is read: a Personal device's key never leaves the database (#1093).
-        const langfuse =
-          allowance.deviceKind === "company"
-            ? ((await sealedLangfuseOf(tx, device.userId)) ?? null)
-            : null;
-        return { kind: "allowed", orgs: allowance.orgs, langfuse };
+        if (allowance.deviceKind !== "company") {
+          return { kind: "allowed", orgs: allowance.orgs, langfuse: null };
+        }
+        // Its orgs are read again with the target, in one statement, so both are one profile's: reportAllowance's
+        // read came a statement earlier, and the profile may have changed since. Locked, so the assignment is there.
+        const read = await profileWithLangfuseOf(tx, device.userId);
+        return read === undefined
+          ? { kind: "no_profile" }
+          : { kind: "allowed", orgs: read.orgs, langfuse: read.langfuse };
       }),
 
     coversPseudonym: (team, pseudonym) =>

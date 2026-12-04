@@ -410,13 +410,16 @@ export async function allowedOrgsOf(
 export type SealedLangfuseTarget = { profileId: string; host: string; sealedKey: Buffer };
 
 /**
- * The Langfuse target of the Laptop profile `userId` holds in the Team `tx` runs as, its key still sealed, or undefined
- * when they hold none (#1093). Read only for a Company device, after `reportAllowance` has locked the assignment.
+ * The allowed orgs (lower case) and the Langfuse target, its key still sealed, of the Laptop profile `userId` holds in
+ * the Team `tx` runs as, or undefined when they hold none (#1093). One statement reads them all, so they are one
+ * profile's as it stood at one moment: a person given another profile, or an Admin's edit of theirs, committing
+ * meanwhile can't pair one profile's orgs with another's host or key. The assignment's `for key share` lock only
+ * holds off a take-away; it doesn't stop either of those. Locked as `allowedOrgsOf` locks it.
  */
-export async function sealedLangfuseOf(
+export async function profileWithLangfuseOf(
   tx: Transaction<Database>,
   userId: string,
-): Promise<SealedLangfuseTarget | undefined> {
+): Promise<{ orgs: string[]; langfuse: SealedLangfuseTarget } | undefined> {
   const row = await tx
     .$extendTables<LaptopProfileTables>()
     .selectFrom("laptop_profile_assignments")
@@ -426,15 +429,20 @@ export async function sealedLangfuseOf(
       "laptop_profile_assignments.laptop_profile_id",
     )
     .select([
+      "laptop_profiles.allowed_orgs",
       "laptop_profiles.id",
       "laptop_profiles.langfuse_host",
       "laptop_profiles.application_key",
     ])
     .where("laptop_profile_assignments.user_id", "=", userId)
+    .forKeyShare("laptop_profile_assignments")
     .executeTakeFirst();
   return row === undefined
     ? undefined
-    : { profileId: row.id, host: row.langfuse_host, sealedKey: row.application_key };
+    : {
+        orgs: row.allowed_orgs,
+        langfuse: { profileId: row.id, host: row.langfuse_host, sealedKey: row.application_key },
+      };
 }
 
 /**
