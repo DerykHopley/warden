@@ -1,6 +1,7 @@
-//! Claude Code's user settings (`<root>/.claude/settings.json`): `login` adds Guard Local's command hook for each
-//! event `guard-local hook` sends to Warden, and `uninstall` takes it out again, keeping everything else in the file.
-//! The SafeAgents supervisor writes Guard Local's `env.ANTHROPIC_BASE_URL` here, and takes it out (`model_path`).
+//! Claude Code's user settings (`settings.json` in the settings folder `login` routed: `<root>/.claude`, or the
+//! `CLAUDE_CONFIG_DIR` login's shell had): `login` adds Guard Local's command hook for each event `guard-local hook`
+//! sends to Warden, and `uninstall` takes it out again, keeping everything else in the file. The SafeAgents supervisor
+//! writes Guard Local's `env.ANTHROPIC_BASE_URL` here, and takes it out (`model_path`).
 
 use std::fmt;
 use std::fs::{self, File, OpenOptions, Permissions};
@@ -11,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value, json};
 
-use crate::paths::Paths;
+use crate::paths::ClaudeFolder;
 use crate::safeagents;
 
 type Settings = Map<String, Value>;
@@ -58,14 +59,18 @@ const TRIES: usize = 2;
 
 /// Adds Guard Local's hook, running `binary hook`, for each of `EVENTS`, in place of any it added before. `Err` says
 /// why the file was left as it is.
-pub fn add(paths: &Paths, binary: &Path) -> Result<(), NotAdded> {
-    add_with(paths, binary, &mut || {})
+pub fn add(folder: &ClaudeFolder, binary: &Path) -> Result<(), NotAdded> {
+    add_with(folder, binary, &mut || {})
 }
 
 /// `add`, running `before_rename` just before each new file is moved into place: the tests change the file there.
-fn add_with(paths: &Paths, binary: &Path, before_rename: &mut dyn FnMut()) -> Result<(), NotAdded> {
+fn add_with(
+    folder: &ClaudeFolder,
+    binary: &Path,
+    before_rename: &mut dyn FnMut(),
+) -> Result<(), NotAdded> {
     let hook = hook_for(binary)?;
-    update(&paths.claude_settings(), before_rename, |settings| {
+    update(&folder.settings(), before_rename, |settings| {
         let mut settings = settings.unwrap_or_default();
         take_ours(&mut settings);
         let events = settings
@@ -92,8 +97,8 @@ fn add_with(paths: &Paths, binary: &Path, before_rename: &mut dyn FnMut()) -> Re
 }
 
 /// Takes out Guard Local's hook, and says whether there was any. `Err` says why the file was left as it is, naming it.
-pub fn remove(paths: &Paths) -> Result<bool, String> {
-    update(&paths.claude_settings(), &mut || {}, |settings| {
+pub fn remove(folder: &ClaudeFolder) -> Result<bool, String> {
+    update(&folder.settings(), &mut || {}, |settings| {
         let Some(mut settings) = settings else {
             return Ok(None);
         };
@@ -118,8 +123,8 @@ const BASE_URL: &str = "ANTHROPIC_BASE_URL";
 /// The `ANTHROPIC_BASE_URL` in user settings' `env`, whoever set it; `None` when there's none, or an empty one, as an
 /// empty one in the shell is none (#950). `Err` says why the file can't be read as Guard Local would change it, naming
 /// it.
-pub fn base_url(paths: &Paths) -> Result<Option<String>, String> {
-    let file = paths.claude_settings();
+pub fn base_url(folder: &ClaudeFolder) -> Result<Option<String>, String> {
+    let file = folder.settings();
     let (_, settings) = read(&file)?;
     let Some(settings) = settings else {
         return Ok(None);
@@ -137,8 +142,8 @@ fn set_base_url(env: Option<&Settings>) -> Option<&str> {
 /// Writes Guard Local's `ANTHROPIC_BASE_URL` (`safeagents::base_url()`) into user settings' `env`, keeping the rest of
 /// the file; says whether it wrote it. An empty one is written over, in its place; a base URL already there, Guard
 /// Local's or another, is left as it is. `Err` says why the file was left as it is, naming it.
-pub fn add_base_url(paths: &Paths) -> Result<bool, String> {
-    let file = paths.claude_settings();
+pub fn add_base_url(folder: &ClaudeFolder) -> Result<bool, String> {
+    let file = folder.settings();
     let ours = safeagents::base_url();
     update(&file, &mut || {}, |settings| {
         let mut settings = settings.unwrap_or_default();
@@ -161,8 +166,8 @@ pub fn add_base_url(paths: &Paths) -> Result<bool, String> {
 /// says whether it was there. Guard Local's is any spelling of its own URL (`safeagents::is_base_url`), a trailing `/`
 /// included; another base URL, `localhost` or another path say, isn't its to take. `Err` says why the file was left as
 /// it is, naming it.
-pub fn remove_base_url(paths: &Paths) -> Result<bool, String> {
-    let file = paths.claude_settings();
+pub fn remove_base_url(folder: &ClaudeFolder) -> Result<bool, String> {
+    let file = folder.settings();
     update(&file, &mut || {}, |settings| {
         let Some(mut settings) = settings else {
             return Ok(None);
@@ -275,8 +280,8 @@ fn refusal(file: &Path, metadata: &fs::Metadata, me: u32) -> Option<String> {
 
 /// Why a write of user settings would leave the file as it is, found without writing: a link to nothing, or a target
 /// `refusal` turns down. `None` when nothing stops a write (no file yet counts as writable); `status` reads it.
-pub fn cant_write(paths: &Paths) -> Option<String> {
-    let file = paths.claude_settings();
+pub fn cant_write(folder: &ClaudeFolder) -> Option<String> {
+    let file = folder.settings();
     let target = match target_of(&file) {
         Ok(target) => target,
         Err(why) => return Some(why),
@@ -507,17 +512,25 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
+    use crate::paths::Paths;
 
     struct Sandbox {
         _dir: tempfile::TempDir,
         paths: Paths,
+        /// The default settings folder, `<root>/.claude`.
+        folder: ClaudeFolder,
     }
 
     fn sandbox() -> Sandbox {
         let dir = tempfile::tempdir().unwrap();
         let paths = Paths::at(dir.path().join("home")).unwrap();
         std::fs::create_dir_all(paths.root()).unwrap();
-        Sandbox { _dir: dir, paths }
+        let folder = paths.default_claude_folder();
+        Sandbox {
+            _dir: dir,
+            paths,
+            folder,
+        }
     }
 
     impl Sandbox {
@@ -569,7 +582,7 @@ mod tests {
             .to_string(),
         );
 
-        add(&sandbox.paths, Path::new(BINARY)).unwrap();
+        add(&sandbox.folder, Path::new(BINARY)).unwrap();
 
         let settings = sandbox.read();
         assert_eq!(settings["permissions"], json!({ "allow": ["Bash(ls:*)"] }));
@@ -598,7 +611,7 @@ mod tests {
     fn the_command_quotes_the_binary_so_the_shell_runs_it_whole() {
         let sandbox = sandbox();
         let binary = "/home/o'brien/my tools/guard-local";
-        add(&sandbox.paths, Path::new(binary)).unwrap();
+        add(&sandbox.folder, Path::new(binary)).unwrap();
         let command = sandbox.read()["hooks"]["SessionStart"][0]["hooks"][0]["command"].clone();
         let command = command.as_str().unwrap();
         assert_eq!(command, r"'/home/o'\''brien/my tools/guard-local' hook");
@@ -616,9 +629,9 @@ mod tests {
     fn adding_again_from_another_path_leaves_one_entry_per_event_with_the_new_path() {
         let sandbox = sandbox();
         sandbox.write(&json!({ "hooks": { "PostToolUse": [other_tool()] } }).to_string());
-        add(&sandbox.paths, Path::new("/old/place/guard-local")).unwrap();
+        add(&sandbox.folder, Path::new("/old/place/guard-local")).unwrap();
 
-        add(&sandbox.paths, Path::new(BINARY)).unwrap();
+        add(&sandbox.folder, Path::new(BINARY)).unwrap();
 
         let settings = sandbox.read();
         for (event, _) in EVENTS {
@@ -637,7 +650,7 @@ mod tests {
         let sandbox = sandbox();
         assert!(!sandbox.paths.claude_dir().exists());
 
-        add(&sandbox.paths, Path::new(BINARY)).unwrap();
+        add(&sandbox.folder, Path::new(BINARY)).unwrap();
 
         let settings = sandbox.read();
         assert_eq!(settings.as_object().unwrap().len(), 1, "{settings}");
@@ -662,13 +675,13 @@ mod tests {
             let file = sandbox.paths.claude_settings();
             std::fs::set_permissions(&file, std::fs::Permissions::from_mode(mode)).unwrap();
 
-            add(&sandbox.paths, Path::new(BINARY)).unwrap();
+            add(&sandbox.folder, Path::new(BINARY)).unwrap();
             assert_eq!(
                 std::fs::metadata(&file).unwrap().permissions().mode() & 0o7777,
                 mode,
                 "add {mode:o}"
             );
-            remove(&sandbox.paths).unwrap();
+            remove(&sandbox.folder).unwrap();
             assert_eq!(
                 std::fs::metadata(&file).unwrap().permissions().mode() & 0o7777,
                 mode,
@@ -686,7 +699,7 @@ mod tests {
         std::fs::create_dir_all(sandbox.paths.claude_dir()).unwrap();
         std::os::unix::fs::symlink(&target, sandbox.paths.claude_settings()).unwrap();
 
-        add(&sandbox.paths, Path::new(BINARY)).unwrap();
+        add(&sandbox.folder, Path::new(BINARY)).unwrap();
 
         let link = std::fs::symlink_metadata(sandbox.paths.claude_settings()).unwrap();
         assert!(link.file_type().is_symlink());
@@ -714,7 +727,7 @@ mod tests {
             let sandbox = sandbox();
             sandbox.write(text);
 
-            let NotAdded::File(why) = add(&sandbox.paths, Path::new(BINARY)).unwrap_err() else {
+            let NotAdded::File(why) = add(&sandbox.folder, Path::new(BINARY)).unwrap_err() else {
                 panic!("{text}: not the file's fault");
             };
 
@@ -735,9 +748,9 @@ mod tests {
             })
             .to_string(),
         );
-        add(&sandbox.paths, Path::new(BINARY)).unwrap();
+        add(&sandbox.folder, Path::new(BINARY)).unwrap();
 
-        assert_eq!(remove(&sandbox.paths), Ok(true));
+        assert_eq!(remove(&sandbox.folder), Ok(true));
 
         assert_eq!(
             sandbox.read(),
@@ -747,7 +760,7 @@ mod tests {
             })
         );
         assert_eq!(
-            remove(&sandbox.paths),
+            remove(&sandbox.folder),
             Ok(false),
             "nothing left to take out"
         );
@@ -759,7 +772,7 @@ mod tests {
         let shared = json!({ "matcher": "*", "hooks": [ours(BINARY), { "type": "command", "command": "logger" }] });
         sandbox.write(&json!({ "hooks": { "PostToolUse": [shared] } }).to_string());
 
-        assert_eq!(remove(&sandbox.paths), Ok(true));
+        assert_eq!(remove(&sandbox.folder), Ok(true));
 
         assert_eq!(
             sandbox.read(),
@@ -770,9 +783,9 @@ mod tests {
     #[test]
     fn remove_with_only_guard_locals_hook_leaves_the_file_without_hooks() {
         let sandbox = sandbox();
-        add(&sandbox.paths, Path::new(BINARY)).unwrap();
+        add(&sandbox.folder, Path::new(BINARY)).unwrap();
 
-        assert_eq!(remove(&sandbox.paths), Ok(true));
+        assert_eq!(remove(&sandbox.folder), Ok(true));
 
         assert_eq!(sandbox.read(), json!({}));
     }
@@ -789,7 +802,7 @@ mod tests {
         ]);
         sandbox.write(&json!({ "hooks": { "SessionStart": [{ "hooks": others }] } }).to_string());
 
-        assert_eq!(remove(&sandbox.paths), Ok(false));
+        assert_eq!(remove(&sandbox.folder), Ok(false));
         assert_eq!(sandbox.read()["hooks"]["SessionStart"][0]["hooks"], others);
     }
 
@@ -799,7 +812,7 @@ mod tests {
             let sandbox = sandbox();
             sandbox.write(text);
 
-            let why = remove(&sandbox.paths).unwrap_err();
+            let why = remove(&sandbox.folder).unwrap_err();
 
             assert_eq!(
                 std::fs::read_to_string(sandbox.paths.claude_settings()).unwrap(),
@@ -821,7 +834,7 @@ mod tests {
             let file = sandbox.paths.claude_settings();
             std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
 
-            add(&sandbox.paths, Path::new(BINARY)).unwrap();
+            add(&sandbox.folder, Path::new(BINARY)).unwrap();
 
             let settings = sandbox.read();
             assert_eq!(
@@ -851,7 +864,7 @@ mod tests {
         let sandbox = sandbox();
         sandbox.write("");
 
-        assert_eq!(remove(&sandbox.paths), Ok(false));
+        assert_eq!(remove(&sandbox.folder), Ok(false));
 
         assert_eq!(
             std::fs::read(sandbox.paths.claude_settings()).unwrap(),
@@ -863,7 +876,7 @@ mod tests {
     #[test]
     fn remove_with_no_settings_file_has_nothing_to_take_out_and_writes_nothing() {
         let sandbox = sandbox();
-        assert_eq!(remove(&sandbox.paths), Ok(false));
+        assert_eq!(remove(&sandbox.folder), Ok(false));
         assert!(!sandbox.paths.claude_dir().exists());
     }
 
@@ -888,7 +901,7 @@ mod tests {
         let file = sandbox.paths.claude_settings();
         let mut changes = 0;
 
-        add_with(&sandbox.paths, Path::new(BINARY), &mut || {
+        add_with(&sandbox.folder, Path::new(BINARY), &mut || {
             if changes == 0 {
                 std::fs::write(&file, r#"{"model":"sonnet"}"#).unwrap();
             }
@@ -913,7 +926,7 @@ mod tests {
         let file = sandbox.paths.claude_settings();
         let mut changes = 0;
 
-        let why = add_with(&sandbox.paths, Path::new(BINARY), &mut || {
+        let why = add_with(&sandbox.folder, Path::new(BINARY), &mut || {
             changes += 1;
             std::fs::write(&file, format!(r#"{{"change":{changes}}}"#)).unwrap();
         })
@@ -936,7 +949,7 @@ mod tests {
         let theirs = sandbox.paths.claude_dir().join("settings.json.new");
         std::fs::write(&theirs, "half written").unwrap();
 
-        add(&sandbox.paths, Path::new(BINARY)).unwrap();
+        add(&sandbox.folder, Path::new(BINARY)).unwrap();
 
         assert_eq!(std::fs::read_to_string(&theirs).unwrap(), "half written");
         assert_eq!(sandbox.others_in_claude_dir(), ["settings.json.new"]);
@@ -953,9 +966,9 @@ mod tests {
         sandbox.write(&json!({ "hooks": { "PostToolUse": [other_tool()] } }).to_string());
         let mut second_ran = false;
 
-        add_with(&sandbox.paths, Path::new(BINARY), &mut || {
+        add_with(&sandbox.folder, Path::new(BINARY), &mut || {
             if !std::mem::replace(&mut second_ran, true) {
-                add(&sandbox.paths, Path::new(BINARY)).unwrap();
+                add(&sandbox.folder, Path::new(BINARY)).unwrap();
             }
         })
         .unwrap();
@@ -982,7 +995,7 @@ mod tests {
             let sandbox = sandbox();
             sandbox.write(r#"{"model":"opus"}"#);
 
-            let why = add(&sandbox.paths, Path::new(binary)).unwrap_err();
+            let why = add(&sandbox.folder, Path::new(binary)).unwrap_err();
 
             assert!(
                 matches!(&why, NotAdded::Binary(why) if why.contains(binary)),
@@ -1008,7 +1021,7 @@ mod tests {
         )
         .unwrap();
 
-        let why = add(&sandbox.paths, Path::new(BINARY)).unwrap_err();
+        let why = add(&sandbox.folder, Path::new(BINARY)).unwrap_err();
 
         let link = std::fs::symlink_metadata(sandbox.paths.claude_settings()).unwrap();
         assert!(link.file_type().is_symlink());
@@ -1025,19 +1038,19 @@ mod tests {
                     && why.contains(&points_at.display().to_string())),
             "{why:?}"
         );
-        assert_eq!(remove(&sandbox.paths), Ok(false), "nothing to take out");
+        assert_eq!(remove(&sandbox.folder), Ok(false), "nothing to take out");
     }
 
     #[test]
     fn a_file_its_owner_may_not_write_is_left_byte_for_byte() {
         let sandbox = sandbox();
-        add(&sandbox.paths, Path::new(BINARY)).unwrap();
+        add(&sandbox.folder, Path::new(BINARY)).unwrap();
         let file = sandbox.paths.claude_settings();
         let before = std::fs::read_to_string(&file).unwrap();
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o444)).unwrap();
 
-        let added = add(&sandbox.paths, Path::new("/elsewhere/guard-local"));
-        let removed = remove(&sandbox.paths);
+        let added = add(&sandbox.folder, Path::new("/elsewhere/guard-local"));
+        let removed = remove(&sandbox.folder);
 
         assert!(
             matches!(&added, Err(NotAdded::File(why)) if why.contains(&file.display().to_string())),
@@ -1073,13 +1086,13 @@ mod tests {
     fn cant_write_says_why_a_file_would_be_left_before_it_is_tried() {
         let sandbox = sandbox();
         let file = sandbox.paths.claude_settings();
-        assert_eq!(cant_write(&sandbox.paths), None, "no file yet");
+        assert_eq!(cant_write(&sandbox.folder), None, "no file yet");
         sandbox.write("{}");
-        assert_eq!(cant_write(&sandbox.paths), None);
+        assert_eq!(cant_write(&sandbox.folder), None);
 
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o444)).unwrap();
         assert_eq!(
-            cant_write(&sandbox.paths),
+            cant_write(&sandbox.folder),
             Some(format!(
                 "{} isn't writable by its owner (mode 444)",
                 file.display()
@@ -1088,7 +1101,7 @@ mod tests {
 
         std::fs::remove_file(&file).unwrap();
         std::os::unix::fs::symlink("../dotfiles/settings.json", &file).unwrap();
-        let why = cant_write(&sandbox.paths).expect("a link to nothing");
+        let why = cant_write(&sandbox.folder).expect("a link to nothing");
         assert!(why.contains("which isn't there"), "{why}");
     }
 
@@ -1106,12 +1119,12 @@ mod tests {
             })
             .to_string(),
         );
-        add(&sandbox.paths, Path::new(BINARY)).unwrap();
+        add(&sandbox.folder, Path::new(BINARY)).unwrap();
         let file = sandbox.paths.claude_settings();
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o640)).unwrap();
         let hooks = sandbox.read()["hooks"].clone();
 
-        assert_eq!(add_base_url(&sandbox.paths), Ok(true));
+        assert_eq!(add_base_url(&sandbox.folder), Ok(true));
 
         let settings = sandbox.read();
         assert_eq!(
@@ -1125,8 +1138,8 @@ mod tests {
             std::fs::metadata(&file).unwrap().permissions().mode() & 0o7777,
             0o640
         );
-        assert_eq!(base_url(&sandbox.paths), Ok(Some(OURS.to_owned())));
-        assert_eq!(add_base_url(&sandbox.paths), Ok(false), "already there");
+        assert_eq!(base_url(&sandbox.folder), Ok(Some(OURS.to_owned())));
+        assert_eq!(add_base_url(&sandbox.folder), Ok(false), "already there");
     }
 
     #[test]
@@ -1136,10 +1149,10 @@ mod tests {
             if let Some(text) = text {
                 sandbox.write(text);
             }
-            assert_eq!(base_url(&sandbox.paths), Ok(None), "{text:?}");
-            assert_eq!(remove_base_url(&sandbox.paths), Ok(false), "{text:?}");
+            assert_eq!(base_url(&sandbox.folder), Ok(None), "{text:?}");
+            assert_eq!(remove_base_url(&sandbox.folder), Ok(false), "{text:?}");
 
-            assert_eq!(add_base_url(&sandbox.paths), Ok(true), "{text:?}");
+            assert_eq!(add_base_url(&sandbox.folder), Ok(true), "{text:?}");
 
             assert_eq!(
                 sandbox.read(),
@@ -1160,7 +1173,7 @@ mod tests {
         let file = sandbox.paths.claude_settings();
         std::os::unix::fs::symlink(&target, &file).unwrap();
 
-        assert_eq!(add_base_url(&sandbox.paths), Ok(true));
+        assert_eq!(add_base_url(&sandbox.folder), Ok(true));
 
         assert!(
             std::fs::symlink_metadata(&file)
@@ -1184,17 +1197,17 @@ mod tests {
                 .to_string(),
         );
 
-        assert_eq!(remove_base_url(&sandbox.paths), Ok(true));
+        assert_eq!(remove_base_url(&sandbox.folder), Ok(true));
         assert_eq!(
             sandbox.read(),
             json!({ "env": { "DISABLE_TELEMETRY": "1" }, "model": "opus" })
         );
-        assert_eq!(base_url(&sandbox.paths), Ok(None));
-        assert_eq!(remove_base_url(&sandbox.paths), Ok(false), "nothing left");
+        assert_eq!(base_url(&sandbox.folder), Ok(None));
+        assert_eq!(remove_base_url(&sandbox.folder), Ok(false), "nothing left");
 
         sandbox
             .write(&json!({ "model": "opus", "env": { "ANTHROPIC_BASE_URL": OURS } }).to_string());
-        assert_eq!(remove_base_url(&sandbox.paths), Ok(true));
+        assert_eq!(remove_base_url(&sandbox.folder), Ok(true));
         assert_eq!(sandbox.read(), json!({ "model": "opus" }));
     }
 
@@ -1206,9 +1219,9 @@ mod tests {
             &json!({ "env": { "ANTHROPIC_BASE_URL": "", "OTHER": "1" }, "model": "opus" })
                 .to_string(),
         );
-        assert_eq!(base_url(&sandbox.paths), Ok(None));
+        assert_eq!(base_url(&sandbox.folder), Ok(None));
 
-        assert_eq!(add_base_url(&sandbox.paths), Ok(true));
+        assert_eq!(add_base_url(&sandbox.folder), Ok(true));
 
         let settings = sandbox.read();
         assert_eq!(
@@ -1217,14 +1230,14 @@ mod tests {
         );
         let keys: Vec<&String> = settings["env"].as_object().unwrap().keys().collect();
         assert_eq!(keys, ["ANTHROPIC_BASE_URL", "OTHER"], "kept in its place");
-        assert_eq!(base_url(&sandbox.paths), Ok(Some(OURS.to_owned())));
+        assert_eq!(base_url(&sandbox.folder), Ok(Some(OURS.to_owned())));
         assert_eq!(
-            add_base_url(&sandbox.paths),
+            add_base_url(&sandbox.folder),
             Ok(false),
             "ours is left as it is"
         );
 
-        assert_eq!(remove_base_url(&sandbox.paths), Ok(true));
+        assert_eq!(remove_base_url(&sandbox.folder), Ok(true));
         assert_eq!(
             sandbox.read(),
             json!({ "env": { "OTHER": "1" }, "model": "opus" }),
@@ -1240,7 +1253,7 @@ mod tests {
             &json!({ "env": { "ANTHROPIC_BASE_URL": "http://127.0.0.1:8899/", "OTHER": "1" }, "model": "opus" })
                 .to_string(),
         );
-        assert_eq!(remove_base_url(&sandbox.paths), Ok(true));
+        assert_eq!(remove_base_url(&sandbox.folder), Ok(true));
 
         assert_eq!(
             sandbox.read(),
@@ -1259,15 +1272,15 @@ mod tests {
             let text = json!({ "env": { "ANTHROPIC_BASE_URL": theirs } }).to_string();
             sandbox.write(&text);
 
-            assert_eq!(add_base_url(&sandbox.paths), Ok(false), "{theirs}");
-            assert_eq!(remove_base_url(&sandbox.paths), Ok(false), "{theirs}");
+            assert_eq!(add_base_url(&sandbox.folder), Ok(false), "{theirs}");
+            assert_eq!(remove_base_url(&sandbox.folder), Ok(false), "{theirs}");
 
             assert_eq!(
                 std::fs::read_to_string(sandbox.paths.claude_settings()).unwrap(),
                 text,
                 "{theirs}"
             );
-            assert_eq!(base_url(&sandbox.paths), Ok(Some(theirs.to_owned())));
+            assert_eq!(base_url(&sandbox.folder), Ok(Some(theirs.to_owned())));
         }
     }
 
@@ -1283,9 +1296,9 @@ mod tests {
             sandbox.write(text);
             let file = sandbox.paths.claude_settings();
 
-            let added = add_base_url(&sandbox.paths);
-            let removed = remove_base_url(&sandbox.paths);
-            let read = base_url(&sandbox.paths);
+            let added = add_base_url(&sandbox.folder);
+            let removed = remove_base_url(&sandbox.folder);
+            let read = base_url(&sandbox.folder);
 
             for result in [added.map(|_| ()), removed.map(|_| ()), read.map(|_| ())] {
                 let why = result.expect_err(text);
@@ -1305,9 +1318,9 @@ mod tests {
             let sandbox = sandbox();
             sandbox.write(text);
 
-            let why = base_url(&sandbox.paths).unwrap_err();
+            let why = base_url(&sandbox.folder).unwrap_err();
             assert!(why.contains("settings.json"), "{text}: {why}");
-            assert!(add_base_url(&sandbox.paths).is_err(), "{text}");
+            assert!(add_base_url(&sandbox.folder).is_err(), "{text}");
             assert_eq!(
                 std::fs::read_to_string(sandbox.paths.claude_settings()).unwrap(),
                 text

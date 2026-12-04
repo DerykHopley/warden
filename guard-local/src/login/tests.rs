@@ -121,6 +121,7 @@ fn request<'a>(team: Option<&'a str>, kind: Option<&'a str>) -> Request<'a> {
         kind,
         user_name: None,
         shell_base_url: None,
+        claude_config_dir: None,
         as_root: false,
         terminal: None,
         binary: Path::new(BINARY),
@@ -574,7 +575,12 @@ fn a_login_waits_out_a_moments_hold_of_the_lock_and_adds_its_hook() {
         drop(held);
     });
 
-    let lines = wire_hook(&paths, true, Path::new(BINARY));
+    let folder = paths.default_claude_folder();
+    let routing = Routing {
+        folder: &folder,
+        earlier: None,
+    };
+    let lines = wire_hook(&paths, routing, true, Path::new(BINARY));
 
     letting_go.join().unwrap();
     assert_eq!(
@@ -824,6 +830,7 @@ fn logging_in_again_replaces_the_token_and_rewrites_device_json() {
             kind: DeviceKind::Personal,
             team: TEAM.to_owned(),
             shell_base_url: None,
+            claude_config_dir: None,
         })
     );
 }
@@ -998,9 +1005,13 @@ fn a_shell_base_url_kept_at_login_keeps_guard_local_out_after_settings_lose_thei
         model_path::Applied {
             decision: model_path::Decision::NotThrough(in_shell),
             change: model_path::Change::None,
+            file: sandbox.paths.claude_settings(),
         }
     );
-    assert_eq!(claude_settings::base_url(&sandbox.paths), Ok(None));
+    assert_eq!(
+        claude_settings::base_url(&sandbox.paths.default_claude_folder()),
+        Ok(None)
+    );
     safeagents::write_health(
         &safeagents::Layout::new(&sandbox.paths),
         &safeagents::Health::Running,
@@ -1011,6 +1022,192 @@ fn a_shell_base_url_kept_at_login_keeps_guard_local_out_after_settings_lose_thei
         "not through SafeAgents: ANTHROPIC_BASE_URL is set in your shell (http://127.0.0.1:8787), so Guard \
          Local stays out of the way"
     );
+}
+
+/// A stub Warden answering `logins` logins in a row, each linking the laptop user.
+fn stub_for_logins(logins: usize) -> Stub {
+    let mut steps = Vec::new();
+    for _ in 0..logins {
+        steps.push(answer(201, started(600, 5)));
+        steps.push(answer(
+            201,
+            issued_linking(DEVICE_ID, TOKEN, Some(DeviceLink::Verified)),
+        ));
+    }
+    Stub::start(steps)
+}
+
+/// A login for `TEAM` as a Company device with `USER` ada, from a shell whose `CLAUDE_CONFIG_DIR` is `dir`.
+fn login_routing(sandbox: &Sandbox, keyring: &FakeKeyring, dir: Option<&OsStr>) -> Ran {
+    let ran = login_with(
+        sandbox,
+        Request {
+            user_name: Some("ada"),
+            claude_config_dir: dir,
+            ..request(Some(TEAM), Some("company"))
+        },
+        keyring,
+        &TestClock::default(),
+    );
+    assert_eq!(ran.result, Ok(()), "{}{}", ran.out, ran.err);
+    ran
+}
+
+fn json_at(file: &Path) -> serde_json::Value {
+    serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap()
+}
+
+/// Whether `settings` hold Guard Local's hook, as a login from `BINARY` adds it.
+fn has_our_hook(settings: &serde_json::Value) -> bool {
+    settings["hooks"]["SessionStart"]
+        .as_array()
+        .is_some_and(|groups| {
+            groups
+                .iter()
+                .any(|group| group["hooks"] == serde_json::json!([our_hook(BINARY)]))
+        })
+}
+
+#[test]
+fn with_claude_config_dir_set_login_routes_that_folder_and_leaves_the_default_alone() {
+    let stub = stub_for_logins(1);
+    let sandbox = installed(&stub.url);
+    std::fs::create_dir_all(sandbox.paths.claude_dir()).unwrap();
+    std::fs::write(sandbox.paths.claude_settings(), r#"{"model":"opus"}"#).unwrap();
+    let work = sandbox.paths.root().join("work/.claude-work");
+
+    let ran = login_routing(&sandbox, &FakeKeyring::new(), Some(work.as_os_str()));
+
+    let device = LinkedDevice::load(&sandbox.paths).unwrap().unwrap();
+    assert_eq!(device.claude_config_dir.as_deref(), Some(work.as_path()));
+    let routed = work.join("settings.json");
+    assert!(has_our_hook(&json_at(&routed)), "{}", ran.out);
+    assert_eq!(
+        std::fs::read_to_string(sandbox.paths.claude_settings()).unwrap(),
+        r#"{"model":"opus"}"#
+    );
+    assert_eq!(
+        last_line(&ran.out),
+        format!(
+            "Claude Code's events now go to Warden through Guard Local (in {}).",
+            routed.display()
+        )
+    );
+}
+
+#[test]
+fn with_claude_config_dir_unset_or_empty_login_routes_the_default_and_keeps_no_folder() {
+    for dir in [None, shell("")] {
+        let stub = stub_for_logins(1);
+        let sandbox = installed(&stub.url);
+
+        login_routing(&sandbox, &FakeKeyring::new(), dir);
+
+        let text = std::fs::read_to_string(sandbox.paths.device_file()).unwrap();
+        assert!(!text.contains("claude_config_dir"), "{dir:?}: {text}");
+        assert!(has_our_hook(&settings_of(&sandbox)), "{dir:?}");
+    }
+}
+
+#[test]
+fn a_relative_claude_config_dir_is_refused_before_any_request_naming_it_and_asking_for_an_absolute_path()
+ {
+    for dir in ["~/.claude-x", "rel/dir"] {
+        let failure = refused_before_any_request(
+            None,
+            Request {
+                claude_config_dir: shell(dir),
+                ..request(Some(TEAM), Some("company"))
+            },
+            &FakeKeyring::new(),
+        );
+        assert!(
+            failure.message.contains("CLAUDE_CONFIG_DIR"),
+            "{dir}: {failure}"
+        );
+        assert!(
+            failure.message.contains(&format!("{dir:?}")),
+            "{dir}: {failure}"
+        );
+        assert!(
+            failure.message.contains("absolute path"),
+            "{dir}: {failure}"
+        );
+    }
+}
+
+#[test]
+fn a_claude_config_dir_that_is_not_valid_utf8_is_refused_before_any_request() {
+    // device.json can't hold it: refused before the token is issued, not after.
+    use std::os::unix::ffi::OsStrExt;
+    let failure = refused_before_any_request(
+        None,
+        Request {
+            claude_config_dir: Some(OsStr::from_bytes(b"/home/ada/\xff")),
+            ..request(Some(TEAM), Some("company"))
+        },
+        &FakeKeyring::new(),
+    );
+    assert!(failure.message.contains("CLAUDE_CONFIG_DIR"), "{failure}");
+    assert!(failure.message.contains("UTF-8"), "{failure}");
+}
+
+#[test]
+fn logging_in_again_from_another_folder_takes_guard_local_out_of_the_first_and_adds_the_hook_to_the_second()
+ {
+    let stub = stub_for_logins(2);
+    let sandbox = installed(&stub.url);
+    let keyring = FakeKeyring::new();
+    let first = sandbox.paths.root().join(".claude-first");
+    let second = sandbox.paths.root().join(".claude-second");
+    std::fs::create_dir_all(&first).unwrap();
+    std::fs::write(first.join("settings.json"), r#"{"model":"opus"}"#).unwrap();
+    login_routing(&sandbox, &keyring, Some(first.as_os_str()));
+    // The service's base URL, as it writes it into the routed folder.
+    claude_settings::add_base_url(&sandbox.paths.claude_folder(Some(&first))).unwrap();
+
+    let ran = login_routing(&sandbox, &keyring, Some(second.as_os_str()));
+
+    assert_eq!(
+        json_at(&first.join("settings.json")),
+        serde_json::json!({ "model": "opus" })
+    );
+    assert!(has_our_hook(&json_at(&second.join("settings.json"))));
+    assert!(
+        ran.out.contains(&format!(
+            "Took Guard Local's hook and its ANTHROPIC_BASE_URL out of {}, the settings an earlier login \
+             routed.\n",
+            first.join("settings.json").display()
+        )),
+        "{}",
+        ran.out
+    );
+    let device = LinkedDevice::load(&sandbox.paths).unwrap().unwrap();
+    assert_eq!(device.claude_config_dir.as_deref(), Some(second.as_path()));
+}
+
+#[test]
+fn logging_in_again_from_another_folder_whose_old_settings_cannot_be_changed_says_so_and_links() {
+    let stub = stub_for_logins(2);
+    let sandbox = installed(&stub.url);
+    let keyring = FakeKeyring::new();
+    let first = sandbox.paths.root().join(".claude-first");
+    login_routing(&sandbox, &keyring, Some(first.as_os_str()));
+    std::fs::write(first.join("settings.json"), "[\"hooks\"]").unwrap();
+    let second = sandbox.paths.root().join(".claude-second");
+
+    let ran = login_routing(&sandbox, &keyring, Some(second.as_os_str()));
+
+    assert!(
+        ran.out.contains(&format!(
+            "Left {}, the settings an earlier login routed, as it is, so Guard Local's hook and its \
+             ANTHROPIC_BASE_URL may still be there: ",
+            first.join("settings.json").display()
+        )),
+        "{}",
+        ran.out
+    );
+    assert!(has_our_hook(&json_at(&second.join("settings.json"))));
 }
 
 /// A Device id as Warden makes them: a UUID.

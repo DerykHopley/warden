@@ -282,8 +282,9 @@ fn make_dir(layout: &Layout) -> io::Result<()> {
 /// What `run` does first, before anything else can fail: takes out a base URL of Guard Local's a killed run left, as
 /// SafeAgents isn't running yet. Logs only a change, or a value it couldn't take out; a value of anyone else's stays.
 pub fn take_ours_out_at_start(paths: &Paths) {
-    let file = paths.claude_settings();
-    match model_path::apply(paths, &Health::Starting).change {
+    let applied = model_path::apply(paths, &Health::Starting);
+    let file = applied.file;
+    match applied.change {
         model_path::Change::Removed => eprintln!(
             "guard-local: Claude Code's model calls: took Guard Local's ANTHROPIC_BASE_URL out of {}, left by an earlier run",
             file.display()
@@ -1379,6 +1380,7 @@ mod tests {
             kind: crate::device_api::DeviceKind::Company,
             team: "org_test".to_owned(),
             shell_base_url: None,
+            claude_config_dir: None,
         }
         .save(&paths)
         .unwrap();
@@ -1489,8 +1491,13 @@ mod tests {
         assert!(message.contains("already in use"), "{message}");
     }
 
+    /// The base URL in the default folder's settings: these laptops route no other.
+    fn base_url_in(paths: &Paths) -> Result<Option<String>, String> {
+        crate::claude_settings::base_url(&paths.default_claude_folder())
+    }
+
     fn holds_ours(paths: &Paths) -> bool {
-        crate::claude_settings::base_url(paths) == Ok(Some(base_url()))
+        base_url_in(paths) == Ok(Some(base_url()))
     }
 
     #[test]
@@ -1508,7 +1515,7 @@ mod tests {
 
         drop(answering);
         wait_for("Guard Local's base URL out", || {
-            crate::claude_settings::base_url(&paths) == Ok(None)
+            base_url_in(&paths) == Ok(None)
         });
         let Some(Health::NotRunning { reason }) = read_health(&layout) else {
             panic!("expected not running, got {:?}", read_health(&layout));
@@ -1560,7 +1567,7 @@ mod tests {
         let ours = format!("{{\"env\":{{\"ANTHROPIC_BASE_URL\":\"{}\"}}}}", base_url());
         let paths = linked_with_settings(dir.path(), &ours);
         take_ours_out_at_start(&paths);
-        assert_eq!(crate::claude_settings::base_url(&paths), Ok(None));
+        assert_eq!(base_url_in(&paths), Ok(None));
 
         let theirs = "{\"env\":{\"ANTHROPIC_BASE_URL\":\"http://127.0.0.1:8787\"}}";
         std::fs::write(paths.claude_settings(), theirs).unwrap();
@@ -1577,14 +1584,14 @@ mod tests {
         let ours = format!("{{\"env\":{{\"ANTHROPIC_BASE_URL\":\"{}\"}}}}", base_url());
         let paths = linked_with_settings(dir.path(), &ours);
         supervisor_failed(&paths, &io::Error::other("no threads left"));
-        assert_eq!(crate::claude_settings::base_url(&paths), Ok(None));
+        assert_eq!(base_url_in(&paths), Ok(None));
 
         std::fs::write(paths.claude_settings(), &ours).unwrap();
         // No uv and no install: the supervisor starts no thread, and the value still goes.
         Supervisor::start(&paths, None, SAFEAGENTS_UPSTREAM.to_owned())
             .unwrap()
             .stop();
-        assert_eq!(crate::claude_settings::base_url(&paths), Ok(None));
+        assert_eq!(base_url_in(&paths), Ok(None));
     }
 
     #[test]

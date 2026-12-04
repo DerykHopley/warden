@@ -8,7 +8,7 @@ use guard_local::device_client::DeviceClient;
 use guard_local::hook;
 use guard_local::login::{self, Clock, SystemClock};
 use guard_local::origin::Origin;
-use guard_local::paths::Paths;
+use guard_local::paths::{CLAUDE_CONFIG_DIR, Paths};
 use guard_local::report::ORG_VAR;
 use guard_local::reporter::{Intervals, Reporter, Setup};
 use guard_local::safeagents;
@@ -129,6 +129,8 @@ fn login(paths: &Paths, team: Option<&str>, kind: Option<&str>) -> Result<(), Fa
     // Read here, in the person's shell: the service starts with its manager's environment, never this one.
     // As raw bytes: one that isn't valid UTF-8 is still set, and keeps Guard Local out of the path (#964).
     let shell_base_url = std::env::var_os("ANTHROPIC_BASE_URL");
+    // The Claude Code settings folder this shell's sessions use, which login routes (#930).
+    let claude_config_dir = std::env::var_os(CLAUDE_CONFIG_DIR);
     // What Claude Code's hook runs, found before anything is asked of Warden.
     let binary = current_exe()?;
     let request = login::Request {
@@ -136,6 +138,7 @@ fn login(paths: &Paths, team: Option<&str>, kind: Option<&str>) -> Result<(), Fa
         kind,
         user_name: user.as_deref(),
         shell_base_url: shell_base_url.as_deref(),
+        claude_config_dir: claude_config_dir.as_deref(),
         as_root: running_as_root(),
         terminal: terminal.as_mut().map(|lock| lock as &mut dyn BufRead),
         binary: &binary,

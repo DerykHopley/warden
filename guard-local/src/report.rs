@@ -15,7 +15,8 @@ use crate::device_api::{
     DeviceAgentLogin, DeviceAgentLoginAgent, DeviceAgentLoginLoginOrg, DeviceReportBody,
     GuardLocalBuild, InstalledHash, InstalledHashSha256,
 };
-use crate::paths::Paths;
+use crate::device_file::routed_claude_folder;
+use crate::paths::{ClaudeFolder, Paths};
 use crate::safeagents;
 
 /// The variable Claude Code's login org can be set by, which wins over `.claude.json` (recommendation 9).
@@ -66,8 +67,9 @@ pub fn build_report(inputs: &Inputs) -> Result<Built, String> {
             .map_err(|error| format!("this binary's version isn't one Warden reads: {error}"))?,
     };
     let mut agents = Vec::new();
-    if claude_code_installed(inputs.paths) {
-        let org = login_org(inputs.paths, inputs.org_var.as_ref(), &mut notes);
+    let folder = routed_claude_folder(inputs.paths);
+    if claude_code_installed(&folder) {
+        let org = login_org(&folder, inputs.org_var.as_ref(), &mut notes);
         let listed = match (inputs.kind, &org) {
             (Kind::Company, _) => true,
             (Kind::Personal { allowed_orgs }, Some(org)) => allowed_orgs
@@ -114,17 +116,17 @@ fn safeagents_hash(paths: &Paths, notes: &mut Vec<String>) -> Option<InstalledHa
     }
 }
 
-/// Claude Code is installed when the root holds `.claude.json` or a `.claude` folder.
-fn claude_code_installed(paths: &Paths) -> bool {
-    paths.claude_json().exists() || paths.claude_dir().is_dir()
+/// Claude Code is installed when the routed settings folder, or its `.claude.json`, is there.
+fn claude_code_installed(folder: &ClaudeFolder) -> bool {
+    folder.claude_json().exists() || folder.dir().is_dir()
 }
 
-/// Claude Code's login's org, lower case: the variable when set and not empty, else `.claude.json`'s
-/// `oauthAccount.organizationUuid`, else `None` (signed out). A source that's there but unusable counts as `None`,
-/// with a note; a bad variable doesn't fall back to the file, as Claude Code itself would use the variable.
-/// `guard-local hook` reads it the same way, to send only an org session's events.
+/// Claude Code's login's org, lower case: the variable when set and not empty, else the routed folder's
+/// `.claude.json`'s `oauthAccount.organizationUuid`, else `None` (signed out). A source that's there but unusable
+/// counts as `None`, with a note; a bad variable doesn't fall back to the file, as Claude Code itself would use the
+/// variable. `guard-local hook` reads it the same way, to send only an org session's events.
 pub fn login_org(
-    paths: &Paths,
+    folder: &ClaudeFolder,
     org_var: Option<&OsString>,
     notes: &mut Vec<String>,
 ) -> Option<DeviceAgentLoginLoginOrg> {
@@ -137,14 +139,14 @@ pub fn login_org(
         }
         return org;
     }
-    let file = paths.claude_json();
+    let file = folder.claude_json();
     let unusable = |why: &str| {
         format!(
             "{} {why}, so Claude Code's login is reported as signed out",
             file.display()
         )
     };
-    let text = match std::fs::read(&file) {
+    let text = match std::fs::read(file) {
         Ok(text) => text,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return None,
         Err(error) => {
@@ -256,6 +258,26 @@ mod tests {
         let json = serde_json::to_value(&built.report).unwrap();
         assert_eq!(json["safeagents"], serde_json::Value::Null);
         assert_eq!(json["plugin"], serde_json::Value::Null);
+    }
+
+    #[test]
+    fn with_a_routed_folder_the_agent_and_its_org_come_from_its_claude_json_not_the_roots() {
+        let laptop = Laptop::signed_in_to(ORG_B);
+        let work = laptop.dir.path().join("work/.claude-work");
+        laptop.route(&work);
+        let before = agents(&build(&laptop, Kind::Company, None));
+        assert!(before.is_empty(), "not there yet: {before:?}");
+
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::write(
+            work.join(".claude.json"),
+            format!(r#"{{"oauthAccount":{{"organizationUuid":"{ORG_A}"}}}}"#),
+        )
+        .unwrap();
+
+        let built = build(&laptop, Kind::Company, None);
+        assert_eq!(agents(&built), claude_code(Some(ORG_A)));
+        assert!(built.notes.is_empty(), "{:?}", built.notes);
     }
 
     /// SafeAgents' files where uv installs them under the laptop's root; its `site-packages`.

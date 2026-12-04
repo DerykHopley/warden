@@ -129,16 +129,19 @@ fn send_event(setup: &Setup, mut stdin: Box<dyn Read + Send>) -> Option<String> 
         Ok(None) => return None,
         Err(error) => return Some(error.to_string()),
     };
-    let link = match LinkedDevice::load(&setup.paths) {
-        Ok(Some(device)) => Link {
-            warden_url: warden.as_str().to_owned(),
-            device_id: device.device_id,
-        },
+    let device = match LinkedDevice::load(&setup.paths) {
+        Ok(Some(device)) => device,
         Ok(None) => return None,
         Err(why) => return Some(why),
     };
-    // Only an org session leaves the laptop; signed out, there's nothing to send.
-    let org = report::login_org(&setup.paths, setup.org_var.as_ref(), &mut Vec::new())?;
+    let folder = device.claude_folder(&setup.paths);
+    let link = Link {
+        warden_url: warden.as_str().to_owned(),
+        device_id: device.device_id,
+    };
+    // Only an org session leaves the laptop; signed out, there's nothing to send. Read from the routed folder's
+    // `.claude.json`, the one Claude Code running this hook keeps its login in.
+    let org = report::login_org(&folder, setup.org_var.as_ref(), &mut Vec::new())?;
     if load::<Refused>(&setup.paths.refused_file())
         .is_some_and(|refused| refused.link == link && fresh(refused.refused_at, setup.now))
     {
@@ -356,6 +359,7 @@ mod tests {
             kind,
             team: "team_1".to_owned(),
             shell_base_url: None,
+            claude_config_dir: None,
         }
         .save(&laptop.paths)
         .unwrap();
@@ -467,6 +471,25 @@ mod tests {
             );
         }
         assert_eq!(asked[1].body, EVENT);
+    }
+
+    #[test]
+    fn the_org_gate_reads_the_routed_folders_claude_json_not_the_roots() {
+        // The root's `.claude.json` is signed in to ORG_B, outside the allowed orgs; the routed folder's to ORG_A.
+        let stub = Stub::start(vec![profile_allowing_a(), accepted()]);
+        let laptop = laptop(&stub.url, DeviceKind::Personal, Some(ORG_B));
+        let work = laptop.dir.path().join(".claude-work");
+        laptop.route(&work);
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::write(
+            work.join(".claude.json"),
+            format!(r#"{{"oauthAccount":{{"organizationUuid":"{ORG_A}"}}}}"#),
+        )
+        .unwrap();
+
+        let stderr = Hook::new(&laptop, &stub.url).run();
+
+        assert_eq!(lines(&stub), [PROFILE, EVENTS], "{stderr}");
     }
 
     #[test]
@@ -747,6 +770,7 @@ mod tests {
             kind: DeviceKind::Personal,
             team: "team_1".to_owned(),
             shell_base_url: None,
+            claude_config_dir: None,
         }
         .save(&laptop.paths)
         .unwrap();

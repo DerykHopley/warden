@@ -1,8 +1,10 @@
 //! A laptop under a temp root, for the `report` and `reporter` tests: the root Guard Local reads (`Paths`), a file
 //! standing in for Guard Local's binary beside it, and Claude Code's `.claude.json`.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
+use crate::device_api::DeviceKind;
+use crate::device_file::LinkedDevice;
 use crate::paths::Paths;
 
 /// Two org UUIDs: a profile's allowed org, and one outside it.
@@ -40,6 +42,22 @@ impl TempLaptop {
 
     pub fn claude_json(&self, text: &str) {
         std::fs::write(self.paths.claude_json(), text).unwrap();
+    }
+
+    /// Routes the Claude Code settings folder `dir`, as a login with `CLAUDE_CONFIG_DIR` set to it would: keeps the
+    /// rest of `device.json`, or links a Company device when there's none.
+    pub fn route(&self, dir: &Path) {
+        let mut device = LinkedDevice::load(&self.paths)
+            .unwrap()
+            .unwrap_or_else(|| LinkedDevice {
+                device_id: "dev_1".to_owned(),
+                kind: DeviceKind::Company,
+                team: "team_1".to_owned(),
+                shell_base_url: None,
+                claude_config_dir: None,
+            });
+        device.claude_config_dir = Some(dir.to_path_buf());
+        device.save(&self.paths).unwrap();
     }
 
     /// The stand-in for Guard Local's running binary.

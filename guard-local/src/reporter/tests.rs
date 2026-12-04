@@ -204,6 +204,7 @@ impl Laptop {
             kind: DeviceKind::Company,
             team: "org_test".to_owned(),
             shell_base_url: None,
+            claude_config_dir: None,
         }
         .save(&self.machine.paths)
         .unwrap();
