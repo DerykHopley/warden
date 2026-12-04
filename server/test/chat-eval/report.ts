@@ -159,17 +159,21 @@ export type ChatReportInputs = {
  * (#1115):
  * - outside a code span the backslashes left then escape what follows, so a run of backslashes before a `|` is doubled
  *   first: each then shows as written, and the `|` stays in the cell;
- * - inside a code span (a backtick run closed by the next run of the same length) or an autolink (`autolinkEnd`, #1119)
- *   backslashes show as they are, so only the `|` is escaped.
- * A backtick run with no such closer, or one escaped by an odd run of backslashes, opens no code span; a `<` escaped
- * that way opens no autolink, and a `[` or `]` escaped that way is no bracket (`LinkSyntax`). Whichever of a code span
- * and an autolink starts first holds the other.
+ * - inside a code span (a backtick run closed by the next run of the same length) backslashes show as they are, so only
+ *   the `|` is escaped.
+ * A backtick run with no such closer, or one escaped by an odd run of backslashes, opens no code span.
+ *
+ * A cell holds no autolink (#1150): GitHub shows an autolink's backslashes as they are too, and whether it links a bare
+ * URL hangs on host rules no copy kept up with (#1119, #1129), so outside a code span each place one could start is
+ * broken by an escape GitHub shows as nothing: `://` is written `\://`, `www.` (any case) `www\.`, and a `<` that opens
+ * an angle autolink `\<`. A URL then shows as text, not a link, which suits a cell holding a value a model flagged as
+ * injected. GitHub reads these escapes in a link's destination too, so a Markdown link keeps its href. A `:` or `<`
+ * after an odd run of backslashes is already escaped, and `www\.` holds no `www.`, so each is written as it is.
  */
 function cell(text: string): string {
   const flat = text.replace(/\r\n|\r|\n/g, " ");
   let out = "";
   let at = 0;
-  let syntax: LinkSyntax = "none";
   while (at < flat.length) {
     const backslashes = matchAt(BACKSLASHES, flat, at);
     if (backslashes !== undefined) {
@@ -179,21 +183,27 @@ function cell(text: string): string {
         at += 1;
       } else {
         out += backslashes;
-        // An escaped backtick is a backtick, not a code span's run; an escaped `<` opens no autolink, and an escaped
-        // bracket is no bracket.
+        // An escaped backtick is a backtick, not a code span's run; an escaped `<` or `:` needs no escape of its own.
         if (backslashes.length % 2 === 1 && ESCAPED_LITERAL.test(flat[at] ?? "")) out += flat[at++];
       }
       continue;
     }
-    const link = autolinkEnd(flat, at, syntax);
-    if (link !== undefined) {
-      out += flat.slice(at, link).replaceAll("|", "\\|");
-      at = link;
+    if (flat.startsWith("://", at)) {
+      out += "\\://";
+      at += 3;
       continue;
     }
-    if (flat[at] === "[" && syntax === "none") syntax = "bracket";
-    else if (flat[at] === "]" && flat[at + 1] === "(" && syntax === "bracket")
-      syntax = "destination";
+    const www = matchAt(WWW, flat, at);
+    if (www !== undefined) {
+      out += `${www.slice(0, 3)}\\.`;
+      at += www.length;
+      continue;
+    }
+    if (matchAt(ANGLE_AUTOLINK, flat, at) !== undefined) {
+      out += "\\<";
+      at += 1;
+      continue;
+    }
     const ticks = matchAt(TICKS, flat, at);
     if (ticks !== undefined) {
       const start = at + ticks.length;
@@ -224,74 +234,14 @@ function matchAt(pattern: RegExp, text: string, at: number): string | undefined 
 const BACKSLASHES = /\\+/y;
 const TICKS = /`+/y;
 /** A character `cell` keeps as written after an odd run of backslashes, as GitHub reads it as a literal there. */
-const ESCAPED_LITERAL = /^[`<[\]]$/;
-/** An angle autolink: after the `:`, every character from `!` to `~` but `<` and `>`, and any beyond ASCII. */
+const ESCAPED_LITERAL = /^[`<:]$/;
+/**
+ * An angle autolink, CommonMark's own rule: `<`, a scheme of 2 to 32 letters, digits, `+`, `.` or `-` starting with a
+ * letter, `:`, then every character from `!` to `~` but `<` and `>`, and any beyond ASCII, up to `>`.
+ */
 const ANGLE_AUTOLINK = /<[A-Za-z][A-Za-z0-9+.-]{1,31}:[!-;=?-~\u0080-\uFFFF]*>/y;
-/** The schemes GitHub links bare; it drops the anchor of an `ftp://` one, but still shows its backslashes as written. */
-const URL_SCHEME = /(?:https?|ftp):\/\//iy;
-
-/**
- * How far a cell's link syntax has gone before the place `cell` reads (#1119): `bracket` from the first `[` that isn't
- * escaped or in a code span or autolink, and `destination` from a `](` after it. GitHub links no bare URL while a `[`
- * is open, nor in a link's destination or title, and an angle autolink as a destination is none. Rather than follow
- * which `[` GitHub closes again (a `]` inside raw HTML closes none, for one), `bracket` holds to the cell's end, as does
- * `destination`: a URL GitHub links after them is written as plain text, so it shows a backslash more, never one fewer.
- */
-type LinkSyntax = "none" | "bracket" | "destination";
-/** cmark's whitespace, which ends a bare URL. */
-const SPACE = /[ \t\n\v\f\r]/;
-/**
- * A character a bare URL's host may hold besides `-`, `_` and `.`: neither a space nor punctuation (cmark-gfm). Its
- * spaces are ASCII whitespace and Unicode category Zs only, not JavaScript's `\s`, which also holds U+FEFF, U+2028 and
- * U+2029: GitHub reads those as host characters (#1129).
- */
-const HOST_CHAR = /[^\t\n\v\f\r \p{Zs}!-/:-@[-`{-~\p{P}]/u;
-
-/**
- * Where the autolink GitHub reads at `at` in `text` ends, or undefined when none starts there (#1119), checked on
- * `gh api markdown -f mode=gfm`:
- * - an angle autolink, unless `syntax` is `destination`: `<`, a scheme of 2 to 32 letters, digits, `+`, `.` or `-`
- *   starting with a letter, `:`, then anything but a space, a control character, `<` or `>`, up to `>`;
- * - a bare URL, only while `syntax` is `none`: `http://`, `https://` or `ftp://` (any case) after anything but an ASCII
- *   letter, or `www.` at the start or after a space, `(`, `*`, `_` or `~`; then a host (`hostIsLinkable`), and the rest
- *   up to a space or `<`. GitHub leaves trailing punctuation out of the link, but never a `|`, so the end here is the
- *   same for escaping.
- */
-function autolinkEnd(text: string, at: number, syntax: LinkSyntax): number | undefined {
-  const angle = syntax === "destination" ? undefined : matchAt(ANGLE_AUTOLINK, text, at);
-  if (angle !== undefined) return at + angle.length;
-  if (syntax !== "none") return undefined;
-  const before = text[at - 1] ?? " ";
-  const scheme = /[A-Za-z]/.test(before) ? undefined : matchAt(URL_SCHEME, text, at);
-  let host: number;
-  if (scheme !== undefined && HOST_CHAR.test(text[at + scheme.length] ?? "")) {
-    host = at + scheme.length;
-  } else if ((SPACE.test(before) || "(*_~".includes(before)) && text.startsWith("www.", at)) {
-    host = at;
-  } else {
-    return undefined;
-  }
-  if (!hostIsLinkable(text, host)) return undefined;
-  let end = host;
-  while (end < text.length && !SPACE.test(text[end]!) && text[end] !== "<") end += 1;
-  return end;
-}
-
-/**
- * Whether the host starting at `at` (host characters, `-`, `_` and `.`) has no `_` in its last two parts. Like
- * cmark-gfm, a backslash is passed over and the character after it read as part of the host.
- */
-function hostIsLinkable(text: string, at: number): boolean {
-  let [last, beforeLast] = [0, 0];
-  for (let i = at; i < text.length; i += 1) {
-    if (text[i] === "\\") i += 1;
-    const ch = text[i] ?? "";
-    if (ch === "_") last += 1;
-    else if (ch === ".") [beforeLast, last] = [last, 0];
-    else if (ch !== "-" && !HOST_CHAR.test(ch)) break;
-  }
-  return last + beforeLast === 0;
-}
+/** The `www.` GitHub may link a bare URL from, in any case. */
+const WWW = /www\./iy;
 
 const tableRow = (cells: readonly string[]) => `| ${cells.map(cell).join(" | ")} |`;
 const table = (head: readonly string[], rows: readonly (readonly string[])[]) =>
