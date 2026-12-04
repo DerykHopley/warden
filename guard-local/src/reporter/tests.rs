@@ -206,6 +206,7 @@ impl Laptop {
             team: "org_test".to_owned(),
             shell_base_url: None,
             claude_config_dir: None,
+            shell_telemetry: Some(Vec::new()),
         }
         .save(&self.machine.paths)
         .unwrap();

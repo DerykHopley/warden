@@ -122,6 +122,7 @@ fn request<'a>(team: Option<&'a str>, kind: Option<&'a str>) -> Request<'a> {
         user_name: None,
         shell_base_url: None,
         claude_config_dir: None,
+        shell_vars: Vec::new(),
         as_root: false,
         terminal: None,
         binary: Path::new(BINARY),
@@ -239,7 +240,7 @@ fn login_starts_a_code_prints_where_to_approve_it_polls_and_keeps_the_token() {
     let file = sandbox.paths.device_file();
     assert_eq!(
         serde_json::from_slice::<serde_json::Value>(&std::fs::read(&file).unwrap()).unwrap(),
-        serde_json::json!({ "device_id": DEVICE_ID, "kind": "company", "team": TEAM })
+        serde_json::json!({ "device_id": DEVICE_ID, "kind": "company", "team": TEAM, "shell_telemetry": [] })
     );
     let mode = std::fs::metadata(&file).unwrap().permissions().mode();
     assert_eq!(mode & 0o777, 0o600, "{mode:o}");
@@ -830,6 +831,7 @@ fn logging_in_again_replaces_the_token_and_rewrites_device_json() {
             team: TEAM.to_owned(),
             shell_base_url: None,
             claude_config_dir: None,
+            shell_telemetry: Some(Vec::new()),
         })
     );
 }
@@ -1004,6 +1006,8 @@ fn a_shell_base_url_kept_at_login_keeps_guard_local_out_after_settings_lose_thei
         model_path::Applied {
             decision: model_path::Decision::NotThrough(in_shell),
             change: model_path::Change::None,
+            traces: model_path::Change::None,
+            not_sent: Some(model_path::TraceReason::NotThrough),
             file: Some(sandbox.paths.claude_settings()),
         }
     );
@@ -1021,6 +1025,113 @@ fn a_shell_base_url_kept_at_login_keeps_guard_local_out_after_settings_lose_thei
         "not through SafeAgents: ANTHROPIC_BASE_URL is set in your shell (http://127.0.0.1:8787), so Guard \
          Local stays out of the way"
     );
+}
+
+/// A shell environment of these variables.
+fn shell_vars(vars: &[(&str, &str)]) -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
+    vars.iter()
+        .map(|(name, value)| (name.into(), value.into()))
+        .collect()
+}
+
+/// A login for `TEAM` as a device of `kind`, from a shell holding `vars`, and the `device.json` it wrote, as text and
+/// loaded.
+fn login_from_shell_vars(
+    kind: &str,
+    vars: Vec<(std::ffi::OsString, std::ffi::OsString)>,
+) -> (Ran, String, LinkedDevice) {
+    let stub = Stub::start(vec![
+        answer(201, started(600, 5)),
+        answer(201, issued(DEVICE_ID, TOKEN)),
+    ]);
+    let sandbox = installed(&stub.url);
+    let ran = login_with(
+        &sandbox,
+        Request {
+            shell_vars: vars,
+            ..request(Some(TEAM), Some(kind))
+        },
+        &FakeKeyring::new(),
+        &TestClock::default(),
+    );
+    assert_eq!(ran.result, Ok(()), "{}{}", ran.out, ran.err);
+    let text = std::fs::read_to_string(sandbox.paths.device_file()).unwrap();
+    let device = LinkedDevice::load(&sandbox.paths).unwrap().unwrap();
+    (ran, text, device)
+}
+
+#[test]
+fn login_keeps_the_names_of_the_shells_telemetry_never_their_values_and_a_company_login_says_so() {
+    let (ran, text, device) = login_from_shell_vars(
+        "company",
+        shell_vars(&[
+            ("PATH", "/usr/bin"),
+            ("OTEL_TRACES_EXPORTER", "otlp"),
+            ("OTEL_EXPORTER_OTLP_HEADERS", "Authorization=secret-value"),
+            ("CLAUDE_CODE_ENABLE_TELEMETRY", "1"),
+            ("OTEL_LOGS_EXPORTER", ""),
+            ("HOME", "/home/ada"),
+        ]),
+    );
+
+    assert_eq!(
+        device.shell_telemetry,
+        Some(vec![
+            "CLAUDE_CODE_ENABLE_TELEMETRY".to_owned(),
+            "OTEL_EXPORTER_OTLP_HEADERS".to_owned(),
+            "OTEL_TRACES_EXPORTER".to_owned(),
+        ])
+    );
+    for value in ["secret-value", "Authorization", "otlp", "/usr/bin", "PATH"] {
+        assert!(!text.contains(value), "device.json holds {value}: {text}");
+        assert!(
+            !ran.out.contains(value),
+            "stdout holds {value}: {}",
+            ran.out
+        );
+    }
+    assert!(
+        ran.out.contains(
+            "\nClaude Code's traces won't go to your company's Langfuse: CLAUDE_CODE_ENABLE_TELEMETRY, \
+             OTEL_EXPORTER_OTLP_HEADERS, OTEL_TRACES_EXPORTER set in your shell. Unset them and run guard-local \
+             login again.\n"
+        ),
+        "{}",
+        ran.out
+    );
+}
+
+#[test]
+fn a_shell_holding_only_guard_locals_own_trace_values_keeps_an_empty_list_and_says_nothing_of_traces()
+ {
+    // A login run inside a Claude Code session inherits settings' `env`: Guard Local's own values aren't the developer's.
+    let own: Vec<(String, String)> = claude_settings::trace_variables()
+        .into_iter()
+        .map(|(name, value)| (name.to_owned(), value))
+        .collect();
+    let own: Vec<(&str, &str)> = own
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .collect();
+    for kind in ["company", "personal"] {
+        let (ran, _, device) = login_from_shell_vars(kind, shell_vars(&own));
+
+        assert_eq!(device.shell_telemetry, Some(Vec::new()), "{kind}");
+        assert!(!ran.out.contains("traces"), "{kind}: {}", ran.out);
+    }
+}
+
+#[test]
+fn a_personal_login_says_nothing_of_traces_whatever_its_shell_sets() {
+    let (ran, _, device) =
+        login_from_shell_vars("personal", shell_vars(&[("OTEL_TRACES_EXPORTER", "otlp")]));
+
+    assert_eq!(
+        device.shell_telemetry,
+        Some(vec!["OTEL_TRACES_EXPORTER".to_owned()])
+    );
+    assert!(!ran.out.contains("traces"), "{}", ran.out);
+    assert!(!ran.out.contains("Langfuse"), "{}", ran.out);
 }
 
 /// A stub Warden answering `logins` logins in a row, each linking the laptop user.
@@ -1186,6 +1297,100 @@ fn logging_in_again_from_another_folder_takes_guard_local_out_of_the_first_and_a
 }
 
 #[test]
+fn logging_in_again_from_another_folder_takes_the_trace_variables_out_of_the_first_with_the_rest() {
+    let stub = stub_for_logins(2);
+    let sandbox = installed(&stub.url);
+    let keyring = FakeKeyring::new();
+    let first = sandbox.paths.root().join(".claude-first");
+    let second = sandbox.paths.root().join(".claude-second");
+    std::fs::create_dir_all(&first).unwrap();
+    std::fs::write(
+        first.join("settings.json"),
+        r#"{"model":"opus","env":{"OTHER":"1"}}"#,
+    )
+    .unwrap();
+    login_routing(&sandbox, &keyring, Some(first.as_os_str()));
+    // The service's base URL and trace variables, as it writes them into the routed folder.
+    let folder = sandbox.paths.claude_folder(Some(&first));
+    claude_settings::add_base_url(&folder).unwrap();
+    assert_eq!(claude_settings::add_trace_variables(&folder), Ok(true));
+
+    let ran = login_routing(&sandbox, &keyring, Some(second.as_os_str()));
+
+    assert_eq!(
+        json_at(&first.join("settings.json")),
+        serde_json::json!({ "model": "opus", "env": { "OTHER": "1" } })
+    );
+    assert!(
+        ran.out.contains(&format!(
+            "Took Guard Local's hook, its ANTHROPIC_BASE_URL and its trace variables out of {}, the settings an \
+             earlier login routed.\n",
+            first.join("settings.json").display()
+        )),
+        "{}",
+        ran.out
+    );
+    let device = LinkedDevice::load(&sandbox.paths).unwrap().unwrap();
+    assert_eq!(device.claude_config_dir.as_deref(), Some(second.as_path()));
+}
+
+#[test]
+fn logging_in_again_from_another_folder_holding_only_the_trace_variables_says_so() {
+    let stub = stub_for_logins(2);
+    let sandbox = installed(&stub.url);
+    let keyring = FakeKeyring::new();
+    let first = sandbox.paths.root().join(".claude-first");
+    let second = sandbox.paths.root().join(".claude-second");
+    login_routing(&sandbox, &keyring, Some(first.as_os_str()));
+    let folder = sandbox.paths.claude_folder(Some(&first));
+    claude_settings::remove(&folder).unwrap();
+    assert_eq!(claude_settings::add_trace_variables(&folder), Ok(true));
+
+    let ran = login_routing(&sandbox, &keyring, Some(second.as_os_str()));
+
+    assert!(
+        ran.out.contains(&format!(
+            "Took Guard Local's trace variables out of {}, the settings an earlier login routed.\n",
+            first.join("settings.json").display()
+        )),
+        "{}",
+        ran.out
+    );
+}
+
+#[test]
+fn of_ours_names_each_entry_it_is_given_in_one_phrase() {
+    let rows: [([bool; 3], Option<&str>); 8] = [
+        ([false, false, false], None),
+        ([true, false, false], Some("Guard Local's hook")),
+        (
+            [false, true, false],
+            Some("Guard Local's ANTHROPIC_BASE_URL"),
+        ),
+        ([false, false, true], Some("Guard Local's trace variables")),
+        (
+            [true, true, false],
+            Some("Guard Local's hook and its ANTHROPIC_BASE_URL"),
+        ),
+        (
+            [true, false, true],
+            Some("Guard Local's hook and its trace variables"),
+        ),
+        (
+            [false, true, true],
+            Some("Guard Local's ANTHROPIC_BASE_URL and its trace variables"),
+        ),
+        (
+            [true, true, true],
+            Some("Guard Local's hook, its ANTHROPIC_BASE_URL and its trace variables"),
+        ),
+    ];
+    for (marked, said) in rows {
+        assert_eq!(of_ours(marked).as_deref(), said, "{marked:?}");
+    }
+}
+
+#[test]
 fn logging_in_again_from_the_routed_folder_through_a_symlinked_parent_leaves_guard_local_in_it() {
     // #1048: the same folder written another way isn't an earlier, different folder.
     let stub = stub_for_logins(2);
@@ -1241,8 +1446,8 @@ fn logging_in_again_from_another_folder_whose_old_settings_cannot_be_changed_say
         .unwrap_or_else(|| panic!("{}", ran.out));
     assert!(
         line.starts_with(&format!(
-            "Couldn't take Guard Local's hook and its ANTHROPIC_BASE_URL out of {}, the settings an earlier login \
-             routed (",
+            "Couldn't take Guard Local's hook, its ANTHROPIC_BASE_URL and its trace variables out of {}, the \
+             settings an earlier login routed (",
             first.join("settings.json").display()
         )),
         "{line}"
@@ -1354,6 +1559,11 @@ fn assert_unreadable_device_file(sandbox: &Sandbox, failure: &Failure, why: &str
         "{message}"
     );
     assert!(message.contains("CLAUDE_CONFIG_DIR"), "{message}");
+    assert!(
+        message
+            .contains("Its hook, its ANTHROPIC_BASE_URL and its trace variables may still be in"),
+        "{message}"
+    );
     assert!(
         message.contains(&format!(
             "delete {} and run `guard-local login` again",
@@ -2014,7 +2224,8 @@ fn a_device_json_that_cannot_be_written_is_kept_while_the_routed_folder_cannot_b
     let failure = ran.result.unwrap_err();
     assert!(
         failure.message.contains(&format!(
-            "{} is left as it is, naming {}, as Guard Local's hook and its ANTHROPIC_BASE_URL may still be in {} (",
+            "{} is left as it is, naming {}, as Guard Local's hook, its ANTHROPIC_BASE_URL and its trace variables \
+             may still be in {} (",
             sandbox.paths.device_file().display(),
             first.display(),
             first.join("settings.json").display()

@@ -136,6 +136,8 @@ struct Laptop {
     machine: TempLaptop,
     keyring: FakeKeyring,
     log: SharedLog,
+    /// What the round says to `model_path`.
+    wiring: TraceWiring,
 }
 
 impl Laptop {
@@ -144,6 +146,7 @@ impl Laptop {
             machine: TempLaptop::signed_in_to(ORG_A),
             keyring: FakeKeyring::new(),
             log: SharedLog::default(),
+            wiring: TraceWiring::default(),
         };
         LinkedDevice {
             device_id: "dev_1".to_owned(),
@@ -151,6 +154,7 @@ impl Laptop {
             team: "org_test".to_owned(),
             shell_base_url: None,
             claude_config_dir: None,
+            shell_telemetry: Some(Vec::new()),
         }
         .save(&laptop.machine.paths)
         .unwrap();
@@ -173,6 +177,7 @@ impl Laptop {
                 interval: HEARTBEAT_INTERVAL,
             },
             held.clone(),
+            self.wiring.clone(),
             relay,
         )
     }
@@ -379,6 +384,111 @@ fn each_answer_that_doesnt_confirm_the_target_drops_it_at_that_round() {
         assert_no_secret(&said);
         assert_no_secret(&refused.text);
     }
+}
+
+#[test]
+fn only_a_definite_no_takes_the_target_out_of_the_trace_wiring() {
+    // A definite no (Warden's null, a refusal, no link, no token) takes Guard Local's trace variables out; no answer
+    // leaves them, while the relay, holding no target, sends nothing.
+    type Change = fn(&Laptop);
+    let nothing: Change = |_| {};
+    let rows: [(&str, Change, Result<Reply, RequestError>, bool); 11] = [
+        ("a 200 holding none", nothing, profile(None), false),
+        (
+            "a 401",
+            nothing,
+            refusal(401, "unauthorized", "Device token revoked"),
+            false,
+        ),
+        (
+            "a 403",
+            nothing,
+            refusal(403, "no_laptop_profile", "No Laptop profile"),
+            false,
+        ),
+        (
+            "no device.json",
+            |laptop| std::fs::remove_file(laptop.machine.paths.device_file()).unwrap(),
+            with_target(),
+            false,
+        ),
+        (
+            "no token in the keyring",
+            |laptop| laptop.keyring.delete(&warden()).unwrap(),
+            with_target(),
+            false,
+        ),
+        ("a 500", nothing, reply(500, "oops"), true),
+        ("a 503", nothing, refusal(503, "unavailable", "Down"), true),
+        (
+            "a 429",
+            nothing,
+            refusal(429, "rate_limited", "Too many requests"),
+            true,
+        ),
+        (
+            "a network error",
+            nothing,
+            Err(RequestError::NoAnswer("connection refused".to_owned())),
+            true,
+        ),
+        (
+            "an unreadable 200 body",
+            nothing,
+            reply(200, r#"{"allowed_orgs":"x"}"#),
+            true,
+        ),
+        (
+            "an unreadable device.json",
+            |laptop| std::fs::write(laptop.machine.paths.device_file(), "{").unwrap(),
+            with_target(),
+            true,
+        ),
+    ];
+    for (row, change, second, target) in rows {
+        let laptop = Laptop::linked();
+        let api = FakeWarden::answering(vec![with_target(), second]);
+        let held = HeldTarget::default();
+        let mut round = laptop.round(&api, &held, None);
+        let mut log = laptop.log.clone();
+        assert_eq!(laptop.wiring.now(), Wiring::default(), "{row}");
+
+        round.round(&mut log);
+        assert!(laptop.wiring.now().target, "{row}");
+        change(&laptop);
+        round.round(&mut log);
+
+        assert_eq!(
+            laptop.wiring.now(),
+            Wiring {
+                target,
+                relay_bound: false
+            },
+            "{row}"
+        );
+        assert!(
+            held.get().is_none(),
+            "{row}: the relay holds none either way"
+        );
+    }
+
+    let laptop = Laptop {
+        keyring: FakeKeyring::not_answering("no D-Bus session"),
+        wiring: TraceWiring::of(Wiring {
+            target: true,
+            relay_bound: true,
+        }),
+        ..Laptop::linked()
+    };
+    let api = FakeWarden::answering(vec![profile(None)]);
+    let mut log = laptop.log.clone();
+    laptop
+        .round(&api, &HeldTarget::default(), None)
+        .round(&mut log);
+    assert!(
+        laptop.wiring.now().wired(),
+        "a keyring that didn't answer is no answer"
+    );
 }
 
 #[test]
@@ -605,6 +715,53 @@ fn with_its_port_held_the_relay_says_so_once_and_binds_it_on_a_later_round() {
     assert_eq!(langfuse.asked().len(), 1);
     assert_no_secret(&laptop.said());
     assert_no_secret(&relay_log.text());
+}
+
+#[test]
+fn with_its_port_held_the_trace_variables_stay_out_until_a_later_round_binds_it() {
+    use crate::model_path::{Change, apply_wired};
+    use crate::safeagents::Health;
+    let laptop = Laptop::linked();
+    let api = FakeWarden::answering(vec![with_target(), with_target(), with_target()]);
+    let held = HeldTarget::default();
+    let langfuse = Stub::start(vec![answer(200, ACCEPTED.to_owned())]);
+    let other_program = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = other_program.local_addr().unwrap();
+    let relay_log = SharedLog::default();
+    let relay = RelayListen::new(
+        address,
+        relay_for(&held, &langfuse, test_waits(), &relay_log),
+    );
+    let mut round = laptop.round(&api, &held, Some(relay));
+    let mut log = laptop.log.clone();
+    let paths = &laptop.machine.paths;
+    let settings = || std::fs::read_to_string(paths.claude_settings()).unwrap_or_default();
+
+    round.round(&mut log);
+    assert_eq!(
+        laptop.wiring.now(),
+        Wiring {
+            target: true,
+            relay_bound: false
+        }
+    );
+    let applied = apply_wired(paths, &Health::Running, laptop.wiring.now());
+    assert_eq!(applied.traces, Change::None, "{applied:?}");
+    assert!(!settings().contains("OTEL_"), "{}", settings());
+
+    drop(other_program);
+    round.round(&mut log);
+    assert!(laptop.wiring.now().wired());
+    let applied = apply_wired(paths, &Health::Running, laptop.wiring.now());
+    assert_eq!(applied.traces, Change::Added, "{applied:?}");
+    assert!(
+        settings().contains(
+            "\"OTEL_EXPORTER_OTLP_TRACES_ENDPOINT\": \"http://127.0.0.1:8898/v1/traces\""
+        ),
+        "{}",
+        settings()
+    );
+    assert_no_secret(&settings());
 }
 
 #[test]

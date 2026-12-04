@@ -23,6 +23,11 @@ pub struct LinkedDevice {
     /// Guard Local routes. `None` routes the default folder, as does a `device.json` from before Guard Local kept it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub claude_config_dir: Option<PathBuf>,
+    /// The names of the developer's own telemetry variables set in the shell `login` ran in
+    /// (`model_path::shell_telemetry`), sorted, never their values: Guard Local adds its trace variables only with
+    /// none. `None` in a `device.json` from before Guard Local checked, which keeps them out until a login checks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shell_telemetry: Option<Vec<String>>,
 }
 
 /// The Claude Code settings folder the laptop's login routed, read from `device.json` now: the default with no
@@ -165,6 +170,7 @@ mod tests {
             team: "org_1".to_owned(),
             shell_base_url: None,
             claude_config_dir: Some(work.clone()),
+            shell_telemetry: None,
         }
         .save(&paths)
         .unwrap();
@@ -183,6 +189,7 @@ mod tests {
             team: "org_1".to_owned(),
             shell_base_url: Some("http://127.0.0.1:8787".to_owned()),
             claude_config_dir: Some(dir.path().join(".claude-work")),
+            shell_telemetry: None,
         };
         device.save(&paths).unwrap();
         assert_eq!(LinkedDevice::load(&paths), Ok(Some(device.clone())));
@@ -192,5 +199,28 @@ mod tests {
         let text = std::fs::read_to_string(paths.device_file()).unwrap();
         assert!(!text.contains("shell_base_url"), "{text}");
         assert!(!text.contains("claude_config_dir"), "{text}");
+    }
+
+    #[test]
+    fn the_shell_telemetry_names_are_kept_and_a_device_json_without_them_loads_with_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path().to_path_buf()).unwrap();
+        std::fs::create_dir_all(paths.state_dir()).unwrap();
+        std::fs::write(
+            paths.device_file(),
+            r#"{"device_id":"dev_1","kind":"company","team":"org_1"}"#,
+        )
+        .unwrap();
+        let old = LinkedDevice::load(&paths).unwrap().unwrap();
+        assert_eq!(old.shell_telemetry, None, "a device.json from before");
+
+        for names in [vec![], vec!["OTEL_TRACES_EXPORTER".to_owned()]] {
+            let device = LinkedDevice {
+                shell_telemetry: Some(names),
+                ..old.clone()
+            };
+            device.save(&paths).unwrap();
+            assert_eq!(LinkedDevice::load(&paths), Ok(Some(device)));
+        }
     }
 }

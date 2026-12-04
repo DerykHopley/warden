@@ -6,7 +6,7 @@ use guard_local::commands::{self, Failure, VERSION};
 use guard_local::config::{self, Unusable};
 use guard_local::device_client::DeviceClient;
 use guard_local::hook;
-use guard_local::langfuse::{self, HeldTarget, LangfuseRound, relay};
+use guard_local::langfuse::{self, HeldTarget, LangfuseRound, TraceWiring, relay};
 use guard_local::login::{self, Clock, SystemClock};
 use guard_local::origin::Origin;
 use guard_local::paths::{CLAUDE_CONFIG_DIR, Paths};
@@ -140,6 +140,8 @@ fn login(paths: &Paths, team: Option<&str>, kind: Option<&str>) -> Result<(), Fa
         user_name: user.as_deref(),
         shell_base_url: shell_base_url.as_deref(),
         claude_config_dir: claude_config_dir.as_deref(),
+        // Only the names of the developer's own telemetry variables are kept, never a value.
+        shell_vars: std::env::vars_os().collect(),
         as_root: running_as_root(),
         terminal: terminal.as_mut().map(|lock| lock as &mut dyn BufRead),
         binary: &binary,
@@ -225,16 +227,22 @@ fn run(paths: &Paths) -> Result<(), Failure> {
             config.warden_url
         );
         start_reporter(paths.clone(), config.warden_url.clone())?;
-        start_langfuse(paths.clone(), config.warden_url.clone());
+        // What the Langfuse round tells SafeAgents' supervisor, which puts Claude Code's trace variables in or out.
+        let wiring = TraceWiring::default();
+        start_langfuse(paths.clone(), config.warden_url.clone(), wiring.clone());
         // SafeAgents failing to start never stops the reports: Guard Local runs on without it.
-        let supervisor =
-            match safeagents::Supervisor::start(paths, config.uv.clone(), safeagents::upstream()) {
-                Ok(supervisor) => Some(supervisor),
-                Err(error) => {
-                    safeagents::supervisor_failed(paths, &error);
-                    None
-                }
-            };
+        let supervisor = match safeagents::Supervisor::start(
+            paths,
+            config.uv.clone(),
+            safeagents::upstream(),
+            wiring,
+        ) {
+            Ok(supervisor) => Some(supervisor),
+            Err(error) => {
+                safeagents::supervisor_failed(paths, &error);
+                None
+            }
+        };
         tokio::select! {
             _ = terminate.recv() => eprintln!("guard-local: stopping on SIGTERM"),
             _ = interrupt.recv() => eprintln!("guard-local: stopping on SIGINT"),
@@ -277,7 +285,7 @@ fn start_reporter(paths: Paths, warden: Origin) -> Result<(), Failure> {
 /// `127.0.0.1:RELAY_PORT` at its first round (or a later one, while another program holds the port). Not joined, like
 /// the reporter's. A thread that doesn't start is logged, and the reports, the heartbeat and SafeAgents run on without
 /// it, as they do without SafeAgents' supervisor.
-fn start_langfuse(paths: Paths, warden: Origin) {
+fn start_langfuse(paths: Paths, warden: Origin, wiring: TraceWiring) {
     let started = std::thread::Builder::new()
         .name("langfuse".to_owned())
         .spawn(move || {
@@ -297,7 +305,7 @@ fn start_langfuse(paths: Paths, warden: Origin) {
                 interval: Intervals::from_env().heartbeat,
             };
             let listen = relay::RelayListen::new(langfuse::relay_address(), relay);
-            LangfuseRound::new(setup, held, Some(listen))
+            LangfuseRound::new(setup, held, wiring, Some(listen))
                 .run_forever(&clock, &mut std::io::stderr())
         });
     if let Err(error) = started {

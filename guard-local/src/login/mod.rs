@@ -2,7 +2,7 @@
 //! every precondition before it asks Warden for anything, prints the page and the code for the person to approve,
 //! polls until they do, keeps the Device token in the OS keyring and writes `device.json`, which never holds it.
 
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -86,6 +86,10 @@ pub struct Request<'a> {
     /// The shell's `CLAUDE_CONFIG_DIR`, or `None` when it's unset, as the raw value: the Claude Code settings folder
     /// this login routes (#930). Unset or empty routes the default, `<root>/.claude`; a relative one is refused.
     pub claude_config_dir: Option<&'a OsStr>,
+    /// The shell's whole environment (`std::env::vars_os`), from which only the names of the developer's own telemetry
+    /// variables are kept (`model_path::shell_telemetry`), never a value: `OTEL_EXPORTER_OTLP_HEADERS` carries
+    /// credentials.
+    pub shell_vars: Vec<(OsString, OsString)>,
     pub as_root: bool,
     /// The terminal to ask the kind on; `None` when stdin isn't one.
     pub terminal: Option<&'a mut dyn BufRead>,
@@ -245,6 +249,7 @@ pub fn login(
         team: team.to_string(),
         shell_base_url: model_path::shell_base_url(request.shell_base_url),
         claude_config_dir: routed_dir,
+        shell_telemetry: Some(model_path::shell_telemetry(request.shell_vars)),
     };
     if let Err(error) = linked.save(paths) {
         // The new token comes back out of the keyring (`not_linked`), so an older device.json would say linked with
@@ -253,11 +258,10 @@ pub fn login(
         // The default folder is the one routed with no device.json, so it's never lost.
         let kept = match (&left, earlier_folder.as_ref()) {
             (Left::Same | Left::Kept(_), Some(earlier)) if earlier.from_config_dir() => {
-                let (hook, base_url) = take_out(earlier, another_run);
-                hook.and(base_url).err().map(|why| {
+                take_out(earlier, another_run).all().err().map(|why| {
                     format!(
-                        " {} is left as it is, naming {}, as Guard Local's hook and its ANTHROPIC_BASE_URL may \
-                         still be in {} ({why}).",
+                        " {} is left as it is, naming {}, as Guard Local's hook, its ANTHROPIC_BASE_URL and its \
+                         trace variables may still be in {} ({why}).",
                         paths.device_file().display(),
                         earlier.dir().display(),
                         earlier.settings().display()
@@ -312,6 +316,18 @@ pub fn login(
              again to put SafeAgents in the path."
         );
     }
+    // Only a Company device sends traces, so only its login says what keeps them out.
+    match &linked.shell_telemetry {
+        Some(names) if kind == DeviceKind::Company && !names.is_empty() => {
+            let _ = writeln!(
+                out,
+                "Claude Code's traces won't go to your company's Langfuse: {} set in your shell. Unset them and run \
+                 guard-local login again.",
+                names.join(", ")
+            );
+        }
+        _ => {}
+    }
     Ok(())
 }
 
@@ -347,8 +363,9 @@ fn routed_dir(given: Option<&OsStr>) -> Result<Option<PathBuf>, Failure> {
 /// than maybe the wrong one, and writes no `device.json` over the only file that may name that folder (#1046).
 fn unreadable_device_file(paths: &Paths, why: &str) -> String {
     format!(
-        "Guard Local can't tell which Claude Code settings folder an earlier login routed ({why}). Its hook and its \
-         ANTHROPIC_BASE_URL may still be in {}, or in settings.json in the CLAUDE_CONFIG_DIR an earlier \
+        "Guard Local can't tell which Claude Code settings folder an earlier login routed ({why}). Its hook, its \
+         ANTHROPIC_BASE_URL and its trace variables may still be in {}, or in settings.json in the CLAUDE_CONFIG_DIR \
+         an earlier \
          `guard-local login` ran with: take them out of that file by hand, then delete {} and run `guard-local login` \
          again.",
         paths.claude_settings().display(),
@@ -389,34 +406,75 @@ enum Left {
     Kept(String),
 }
 
-/// Takes Guard Local's hook and its `ANTHROPIC_BASE_URL` out of `folder`: for each, whether it was there, or why it
-/// wasn't taken out (`another_run` takes out neither).
-fn take_out(
-    folder: &ClaudeFolder,
-    another_run: bool,
-) -> (Result<bool, String>, Result<bool, String>) {
+/// What `take_out` did with each of Guard Local's entries: whether it was there, or why it wasn't taken out.
+struct TakenOut {
+    hook: Result<bool, String>,
+    base_url: Result<bool, String>,
+    traces: Result<bool, String>,
+}
+
+impl TakenOut {
+    /// Each entry, as `of_ours` takes them, for which `which` holds.
+    fn which(&self, which: impl Fn(&Result<bool, String>) -> bool) -> [bool; 3] {
+        [
+            which(&self.hook),
+            which(&self.base_url),
+            which(&self.traces),
+        ]
+    }
+
+    /// The first reason one wasn't taken out, if one wasn't.
+    fn all(&self) -> Result<(), String> {
+        for taken in [&self.hook, &self.base_url, &self.traces] {
+            taken.clone()?;
+        }
+        Ok(())
+    }
+}
+
+/// Takes Guard Local's hook, its `ANTHROPIC_BASE_URL` and its trace variables out of `folder` (`another_run` takes
+/// out none of them).
+fn take_out(folder: &ClaudeFolder, another_run: bool) -> TakenOut {
     if another_run {
-        return (Err(RUNNING.to_owned()), Err(RUNNING.to_owned()));
+        let running = || Err(RUNNING.to_owned());
+        return TakenOut {
+            hook: running(),
+            base_url: running(),
+            traces: running(),
+        };
     }
-    (
-        claude_settings::remove(folder),
-        claude_settings::remove_base_url(folder),
-    )
-}
-
-/// Guard Local's hook, its `ANTHROPIC_BASE_URL`, or both, in words; `None` for neither.
-fn of_ours(hook: bool, base_url: bool) -> Option<&'static str> {
-    match (hook, base_url) {
-        (true, true) => Some("Guard Local's hook and its ANTHROPIC_BASE_URL"),
-        (true, false) => Some("Guard Local's hook"),
-        (false, true) => Some("Guard Local's ANTHROPIC_BASE_URL"),
-        (false, false) => None,
+    TakenOut {
+        hook: claude_settings::remove(folder),
+        base_url: claude_settings::remove_base_url(folder),
+        traces: claude_settings::remove_trace_variables(folder),
     }
 }
 
-/// Takes Guard Local's hook and its `ANTHROPIC_BASE_URL` out of the folder an earlier login routed (`earlier`), when
-/// this login routes another (`folder`), so only one folder is ever routed; says what it did, naming the file. When
-/// either can't be taken out, the earlier folder stays the routed one.
+/// Guard Local's hook, its `ANTHROPIC_BASE_URL` and its trace variables, those of them that `[hook, base_url, traces]`
+/// marks, in words: `Guard Local's hook, its ANTHROPIC_BASE_URL and its trace variables`; `None` for none of them.
+pub(crate) fn of_ours(marked: [bool; 3]) -> Option<String> {
+    let names = ["hook", "ANTHROPIC_BASE_URL", "trace variables"];
+    let mut said: Vec<String> = names
+        .iter()
+        .zip(marked)
+        .filter(|(_, marked)| *marked)
+        .enumerate()
+        .map(|(at, (name, _))| {
+            let whose = if at == 0 { "Guard Local's" } else { "its" };
+            format!("{whose} {name}")
+        })
+        .collect();
+    let last = said.pop()?;
+    Some(if said.is_empty() {
+        last
+    } else {
+        format!("{} and {last}", said.join(", "))
+    })
+}
+
+/// Takes Guard Local's hook, its `ANTHROPIC_BASE_URL` and its trace variables out of the folder an earlier login
+/// routed (`earlier`), when this login routes another (`folder`), so only one folder is ever routed; says what it did,
+/// naming the file. When any can't be taken out, the earlier folder stays the routed one.
 fn leave_earlier_folder(
     earlier: Option<&ClaudeFolder>,
     folder: &ClaudeFolder,
@@ -426,10 +484,10 @@ fn leave_earlier_folder(
         return Left::Same;
     };
     let file = earlier.settings();
-    let (hook, base_url) = take_out(earlier, another_run);
-    let taken = of_ours(hook == Ok(true), base_url == Ok(true));
-    let not_taken = of_ours(hook.is_err(), base_url.is_err());
-    let (Some(not_taken), Err(why)) = (not_taken, hook.and(base_url)) else {
+    let taken_out = take_out(earlier, another_run);
+    let taken = of_ours(taken_out.which(|taken| *taken == Ok(true)));
+    let not_taken = of_ours(taken_out.which(Result::is_err));
+    let (Some(not_taken), Err(why)) = (not_taken, taken_out.all()) else {
         return Left::Taken(taken.map(|taken| {
             format!(
                 "Took {taken} out of {}, the settings an earlier login routed.",

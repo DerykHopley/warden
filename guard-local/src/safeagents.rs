@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::config::Config;
+use crate::langfuse::TraceWiring;
 use crate::model_path;
 use crate::paths::Paths;
 use crate::report::sha256_file;
@@ -291,24 +292,49 @@ fn make_dir(layout: &Layout) -> io::Result<()> {
     std::fs::set_permissions(&layout.dir, std::fs::Permissions::from_mode(0o700))
 }
 
-/// What `run` does first, before anything else can fail: takes out a base URL of Guard Local's a killed run left, as
-/// SafeAgents isn't running yet. Logs only a change, or a value it couldn't take out; a value of anyone else's stays.
+/// What `run` does first, before anything else can fail: takes out a base URL and trace variables of Guard Local's a
+/// killed run left, as SafeAgents isn't running yet and the relay isn't listening. Logs only a change, or a value it
+/// couldn't take out; a value of anyone else's stays.
 pub fn take_ours_out_at_start(paths: &Paths) {
+    for line in taken_out_at_start(paths) {
+        eprintln!("guard-local: {line}");
+    }
+}
+
+/// `take_ours_out_at_start`'s lines.
+fn taken_out_at_start(paths: &Paths) -> Vec<String> {
     let applied = model_path::apply(paths, &Health::Starting);
     let file = model_path::shown_file(applied.file.as_deref());
+    let mut lines = Vec::new();
+    let model_calls_busy = applied.change == model_path::Change::Busy;
     match applied.change {
-        model_path::Change::Removed => eprintln!(
-            "guard-local: Claude Code's model calls: took Guard Local's ANTHROPIC_BASE_URL out of {file}, left by an earlier run"
-        ),
-        model_path::Change::NotRemoved(why) => eprintln!(
-            "guard-local: Claude Code's model calls: couldn't take Guard Local's ANTHROPIC_BASE_URL out: {why}"
-        ),
-        model_path::Change::Busy => eprintln!(
-            "guard-local: Claude Code's model calls: left {file} as it is for now: {}",
+        model_path::Change::Removed => lines.push(format!(
+            "Claude Code's model calls: took Guard Local's ANTHROPIC_BASE_URL out of {file}, left by an earlier run"
+        )),
+        model_path::Change::NotRemoved(why) => lines.push(format!(
+            "Claude Code's model calls: couldn't take Guard Local's ANTHROPIC_BASE_URL out: {why}"
+        )),
+        model_path::Change::Busy => lines.push(format!(
+            "Claude Code's model calls: left {file} as it is for now: {}",
             crate::lock::RUNNING
-        ),
-        model_path::Change::None | model_path::Change::Added => {}
+        )),
+        model_path::Change::None | model_path::Change::Added | model_path::Change::NotAdded(_) => {}
     }
+    match applied.traces {
+        model_path::Change::Removed => lines.push(format!(
+            "Claude Code's traces: took Guard Local's trace variables out of {file}, left by an earlier run"
+        )),
+        model_path::Change::NotRemoved(why) => lines.push(format!(
+            "Claude Code's traces: couldn't take Guard Local's trace variables out: {why}"
+        )),
+        // The model calls' line says it when both wait.
+        model_path::Change::Busy if !model_calls_busy => lines.push(format!(
+            "Claude Code's traces: left {file} as it is for now: {}",
+            crate::lock::RUNNING
+        )),
+        _ => {}
+    }
+    lines
 }
 
 /// When `run` couldn't start the supervisor: says so in the log and to `status`, in place of what an earlier run said,
@@ -318,7 +344,10 @@ pub fn supervisor_failed(paths: &Paths, error: &io::Error) {
     eprintln!("guard-local: SafeAgents won't run: {reason}");
     let health = Health::NotRunning { reason };
     log_health(&Layout::new(paths), &health);
-    apply_path(&mut model_path::Applier::new(paths), &health);
+    apply_path(
+        &mut model_path::Applier::new(paths, TraceWiring::default()),
+        &health,
+    );
 }
 
 /// Puts Claude Code's model calls through SafeAgents, or takes them out, to match `health` and the rest of
@@ -647,11 +676,17 @@ pub struct Supervisor {
 
 impl Supervisor {
     /// Starts the supervisor. With no `uv` it runs SafeAgents from a complete install at the pin; with no `uv` and none there, it says
-    /// so in the log and in the health file, and starts nothing. A `uv` that fails `usable_uv` counts as none.
-    pub fn start(paths: &Paths, uv: Option<PathBuf>, upstream: String) -> io::Result<Supervisor> {
+    /// so in the log and in the health file, and starts nothing. A `uv` that fails `usable_uv` counts as none. `wiring`
+    /// is the Langfuse round's, which says whether Claude Code's traces have somewhere to go.
+    pub fn start(
+        paths: &Paths,
+        uv: Option<PathBuf>,
+        upstream: String,
+        wiring: TraceWiring,
+    ) -> io::Result<Supervisor> {
         let uv = uv.filter(|uv| usable_uv(uv));
         let layout = Layout::new(paths);
-        let mut applier = model_path::Applier::new(paths);
+        let mut applier = model_path::Applier::new(paths, wiring);
         let (sender, stop) = Stop::channel();
         if uv.is_none() && !complete_at_pin(&layout) {
             let reason = uv_not_found();
@@ -1372,7 +1407,7 @@ mod tests {
             SAFEAGENTS_UPSTREAM,
             held.local_addr().unwrap(),
             &stop,
-            &mut model_path::Applier::new(&paths(dir.path())),
+            &mut model_path::Applier::new(&paths(dir.path()), TraceWiring::default()),
         );
         let Err(Halt::Failed(why)) = ran else {
             panic!("expected a failure, got {ran:?}");
@@ -1391,6 +1426,7 @@ mod tests {
             team: "org_test".to_owned(),
             shell_base_url: None,
             claude_config_dir: None,
+            shell_telemetry: Some(Vec::new()),
         }
         .save(&paths)
         .unwrap();
@@ -1408,7 +1444,7 @@ mod tests {
         executable(&layout.executable(), "#!/bin/sh\nexec sleep 30\n");
         let held = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let (_keep, stop) = Stop::channel();
-        let mut applier = model_path::Applier::new(&paths);
+        let mut applier = model_path::Applier::new(&paths, TraceWiring::default());
         let ran = run_once(
             &layout,
             SAFEAGENTS_UPSTREAM,
@@ -1543,7 +1579,7 @@ mod tests {
     fn run_once_on_a_thread(paths: &Paths, address: SocketAddr) -> (Sender<()>, Run) {
         let (sender, stop) = Stop::channel();
         let layout = Layout::new(paths);
-        let mut applier = model_path::Applier::new(paths);
+        let mut applier = model_path::Applier::new(paths, TraceWiring::default());
         let run = std::thread::spawn(move || {
             run_once(&layout, SAFEAGENTS_UPSTREAM, address, &stop, &mut applier)
         });
@@ -1589,6 +1625,41 @@ mod tests {
     }
 
     #[test]
+    fn a_run_starting_takes_out_the_trace_variables_a_killed_run_left_and_leaves_the_developers() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut env = serde_json::Map::new();
+        env.insert("ANTHROPIC_BASE_URL".to_owned(), base_url().into());
+        env.insert("OTHER".to_owned(), "1".into());
+        for (name, value) in crate::claude_settings::trace_variables() {
+            env.insert(name.to_owned(), value.into());
+        }
+        let left = serde_json::json!({ "theme": "dark", "env": env }).to_string();
+        let paths = linked_with_settings(dir.path(), &left);
+        let file = paths.claude_settings();
+
+        assert_eq!(
+            taken_out_at_start(&paths),
+            [
+                format!(
+                    "Claude Code's model calls: took Guard Local's ANTHROPIC_BASE_URL out of {}, left by an earlier run",
+                    file.display()
+                ),
+                format!(
+                    "Claude Code's traces: took Guard Local's trace variables out of {}, left by an earlier run",
+                    file.display()
+                ),
+            ]
+        );
+        let now: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        assert_eq!(
+            now,
+            serde_json::json!({ "theme": "dark", "env": { "OTHER": "1" } })
+        );
+        assert!(taken_out_at_start(&paths).is_empty(), "a second start");
+    }
+
+    #[test]
     fn a_run_that_stops_or_fails_to_start_its_supervisor_takes_guard_locals_base_url_out() {
         let dir = tempfile::tempdir().unwrap();
         let ours = format!("{{\"env\":{{\"ANTHROPIC_BASE_URL\":\"{}\"}}}}", base_url());
@@ -1598,9 +1669,14 @@ mod tests {
 
         std::fs::write(paths.claude_settings(), &ours).unwrap();
         // No uv and no install: the supervisor starts no thread, and the value still goes.
-        Supervisor::start(&paths, None, SAFEAGENTS_UPSTREAM.to_owned())
-            .unwrap()
-            .stop();
+        Supervisor::start(
+            &paths,
+            None,
+            SAFEAGENTS_UPSTREAM.to_owned(),
+            TraceWiring::default(),
+        )
+        .unwrap()
+        .stop();
         assert_eq!(base_url_in(&paths), Ok(None));
     }
 
@@ -1615,6 +1691,7 @@ mod tests {
             &paths,
             Some(relative.path.clone()),
             SAFEAGENTS_UPSTREAM.to_owned(),
+            TraceWiring::default(),
         )
         .unwrap();
         assert_eq!(

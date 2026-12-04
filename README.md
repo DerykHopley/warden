@@ -831,7 +831,7 @@ What goes where, under your home folder (or under `GUARD_LOCAL_ROOT` when it's s
 | The state, and on macOS the service's log | `~/.local/state/guard-local/` |
 | Once linked, this Device's id, kind and Team id (never its token) | `~/.local/state/guard-local/device.json` |
 | Once linked, the Device token | the OS keyring, under service `guard-local` (never a file) |
-| Once linked, Guard Local's hooks, and while SafeAgents answers its `ANTHROPIC_BASE_URL` (the rest of the file is Claude Code's and yours) | `settings.json` in the Claude Code settings folder login routed (below): `~/.claude/settings.json`, or `$CLAUDE_CONFIG_DIR/settings.json` when login's shell set it |
+| Once linked, Guard Local's hooks; while SafeAgents answers, its `ANTHROPIC_BASE_URL`; and on a Company device, its trace variables (below; the rest of the file is Claude Code's and yours) | `settings.json` in the Claude Code settings folder login routed (below): `~/.claude/settings.json`, or `$CLAUDE_CONFIG_DIR/settings.json` when login's shell set it |
 | SafeAgents: its install, uv's cache and Python, its journal and its health file | `~/.local/state/guard-local/safeagents/` |
 | The user service on Linux (`journalctl --user -u guard-local` shows its log) | `~/.config/systemd/user/guard-local.service` |
 | The user service on macOS | `~/Library/LaunchAgents/dev.warden.guard-local.plist` |
@@ -882,8 +882,8 @@ use that folder's `settings.json`, and Claude Code's login (`.claude.json`) is r
 (`$CLAUDE_CONFIG_DIR/.claude.json`, or `~/.claude.json` for the default). `CLAUDE_CONFIG_DIR` must be an absolute
 path: a relative one, or a quoted `~/…` your shell didn't expand, is refused before login asks Warden anything. A
 folder that doesn't exist yet is created. Only one folder is routed at a time. To route another, run `guard-local
-login` again with `CLAUDE_CONFIG_DIR` set to it (or unset, for the default): login takes Guard Local's hooks and
-its `ANTHROPIC_BASE_URL` out of the folder it routed before (or says it couldn't, naming the file), and the service
+login` again with `CLAUDE_CONFIG_DIR` set to it (or unset, for the default): login takes Guard Local's hooks,
+its `ANTHROPIC_BASE_URL` and its trace variables out of the folder it routed before (or says it couldn't, naming the file), and the service
 moves to the new folder within a few seconds, with no restart.
 
 Once linked, login adds Guard Local's hooks to Claude Code's user settings, the routed folder's `settings.json`, and
@@ -930,6 +930,40 @@ An empty `ANTHROPIC_BASE_URL` counts as none in either place; Guard Local writes
 the routed folder's `settings.json`. Guard Local's own value counts as its own in either place with or without a trailing `/`
 (`http://127.0.0.1:8899/`); `localhost`, another port or a path is yours.
 
+On a Company device, Claude Code's traces of the sessions that go through SafeAgents also go to your company's
+Langfuse: the host your Laptop profile names, with its Application key, which Warden sends a Company device only. The
+service puts Guard Local's **trace variables** in the routed folder's `settings.json` `env`:
+`CLAUDE_CODE_ENABLE_TELEMETRY=1`, `CLAUDE_CODE_ENHANCED_TELEMETRY_BETA=1`, `OTEL_TRACES_EXPORTER=otlp`,
+`OTEL_EXPORTER_OTLP_TRACES_PROTOCOL=http/json` and `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://127.0.0.1:8898/v1/traces`.
+Claude Code then sends its spans to Guard Local's relay on `127.0.0.1:8898`, which adds the key (never written to a
+file) and tags each span with its org. They go in and out with the base URL above, and only while Warden's last
+answer gave this Device a Langfuse target and the relay holds 8898; Warden saying no (a Personal device, say) takes
+them out at the service's next read of it, once each heartbeat (every 5 minutes); Warden not answering leaves them
+as they are. Guard Local sets none of Claude Code's `OTEL_LOG_*` flags, so your prompts and tool
+details aren't in the spans (what is: `docs/data.md`, "The company's Langfuse"). A Personal device sends no traces.
+
+Guard Local stays out of the way of telemetry of your own, as it does for a base URL. Any `OTEL_*` variable,
+`CLAUDE_CODE_ENABLE_TELEMETRY` or `CLAUDE_CODE_ENHANCED_TELEMETRY_BETA` set in the shell you log in from keeps its
+trace variables out. Guard Local's own values count as yours too, unless its endpoint
+(`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://127.0.0.1:8898/v1/traces`) is set beside them, as in a login run inside a
+Claude Code session: so `CLAUDE_CODE_ENABLE_TELEMETRY=1` alone in your shell keeps Guard Local out. Login keeps their
+names, never their values, in `device.json`, and on a Company device says `Claude Code's traces won't go to your
+company's Langfuse: <names> set in your shell. Unset them and run guard-local login again.` So does any of them in
+the routed folder's `settings.json` `env`, or an `otelHeadersHelper` there; Guard Local never changes or removes
+yours. When you add telemetry of your own there beside Guard Local's, it takes out only its trace-only entries (the
+endpoint, its protocol and `OTEL_TRACES_EXPORTER`) and leaves `CLAUDE_CODE_ENABLE_TELEMETRY` and
+`CLAUDE_CODE_ENHANCED_TELEMETRY_BETA`, which your telemetry needs on; they then count as yours, so take them out
+yourself if you drop your telemetry. Telemetry you set in your shell after logging in isn't seen until your next
+login, and for a variable set in both, Claude Code's settings win over your shell, so until then new sessions' traces
+still go to the relay. A `device.json` from before Guard Local read the shell's telemetry keeps traces out until you
+log in again.
+
+Guard Local doesn't read a project's `.claude/settings.json` or `.claude/settings.local.json`. From Claude Code
+v2.1.282, a project's settings can't set telemetry export variables anyway, apart from off values:
+`OTEL_TRACES_EXPORTER=none` there keeps that project's traces from going anywhere. On an older Claude Code, a
+project's own `OTEL_EXPORTER_OTLP_ENDPOINT` loses, for traces, to Guard Local's traces endpoint, so that project's
+traces go to your company's Langfuse; upgrade Claude Code, or set your telemetry in your shell before logging in.
+
 `guard-local status` shows the version, the Warden URL, whether the service is running, SafeAgents, and whether this
 laptop is linked. SafeAgents' line reads `safeagents: running on 127.0.0.1:8899 (flag)`, `starting` (installing or
 starting up), `not running: <why>` (the service isn't running, or SafeAgents stopped and waits to start again), or
@@ -950,7 +984,13 @@ changing the file, say); `sent to SafeAgents (http://127.0.0.1:8899) by Guard Lo
 sessions' model calls fail until it answers again or Guard Local takes it out); or `not through SafeAgents: <why>`:
 the laptop isn't linked, SafeAgents isn't running (with `Claude Code sessions started while it was in the path keep
 calling it until they're restarted`), a base URL is set in your shell or in your settings (naming which, and its
-origin), or the settings file can't be changed (and why). On
+origin), or the settings file can't be changed (and why). The `traces:` line after it says where a new session's
+traces go, from the same file, never with a key, a value or the Langfuse host: `traces: to your company's Langfuse,
+through Guard Local's relay (http://127.0.0.1:8898)`; `traces: Guard Local's trace variables are still in …, though
+the service isn't running: new Claude Code sessions' traces go nowhere`; or `traces: not sent: <why>`, the first of:
+the laptop isn't linked; model calls don't go through SafeAgents; telemetry of your own set in your shell at login
+or in the file (naming the variables); log in again so Guard Local can check your shell; a Personal device; or the
+service holds no Langfuse target from Warden, or its relay can't listen on 8898 (its log says which). On
 a linked laptop it reads the Device token from the keyring and asks Warden which kind it holds for this
 laptop's Device, so a kind an Admin changed on People shows here. The keyring and Warden together get at most 5
 seconds, so a locked keyring or a Keychain prompt with no one there (an install over SSH) doesn't hold it up:
@@ -966,7 +1006,7 @@ seconds, so a locked keyring or a Keychain prompt with no one there (an install 
   neither the keyring nor Warden is asked.
 
 The token is never printed, and the exit code is the service's: 0 when it's running, 1 when it isn't. To remove Guard
-Local (its service, config, state, keyring entry, Claude Code hooks and base URL, and binary):
+Local (its service, config, state, keyring entry, Claude Code hooks, base URL and trace variables, and binary):
 
 ```sh
 curl -fsSL https://<your Warden>/api/guard-local/install.sh | sh -s -- --uninstall

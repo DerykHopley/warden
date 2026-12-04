@@ -15,11 +15,14 @@ use std::process::{Command, Output, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use guard_local::claude_settings::trace_variables;
 use guard_local::device_api::{
-    DeviceBody, DeviceCodeStarted, DeviceKind, DeviceProfileBody, DeviceReportBody,
-    DeviceTokenIssued,
+    DeviceBody, DeviceCodeStarted, DeviceKind, DeviceLangfuseTarget, DeviceProfileBody,
+    DeviceReportBody, DeviceTokenIssued,
 };
 use guard_local::hook::EVENTS_PATH;
+use guard_local::langfuse::relay::{ORG_KEY, TAGS_KEY, TRACES_PATH};
+use guard_local::langfuse::{OTEL_TRACES_PATH, RELAY_PORT, TEST_HOST_VAR};
 use guard_local::lock::{ANOTHER_RUN, TEST_HOLD_VAR};
 use guard_local::login::{APPROVE_PATH, POLL_PATH, START_PATH};
 use guard_local::paths::{Paths, ROOT_VAR, SYSTEMD_UNIT as UNIT};
@@ -156,12 +159,17 @@ fn send(pid: i32, signal: libc::c_int) {
     assert_eq!(unsafe { libc::kill(pid, signal) }, 0, "kill {pid} failed");
 }
 
-/// Starts each test from nothing installed: no service, no shortened intervals, no stub upstream for SafeAgents, no
-/// uv where `service install` looks, no Claude Code under the root.
+/// Starts each test from nothing installed: no service, no shortened intervals, no stub upstream for SafeAgents or
+/// stub Langfuse for the relay, no uv where `service install` looks, no Claude Code under the root.
 fn reset() {
     require_container();
     succeeds(&["service", "uninstall"]);
-    let unset = systemctl(&["unset-environment", TEST_INTERVALS_VAR, TEST_UPSTREAM_VAR]);
+    let unset = systemctl(&[
+        "unset-environment",
+        TEST_INTERVALS_VAR,
+        TEST_UPSTREAM_VAR,
+        TEST_HOST_VAR,
+    ]);
     assert!(unset.status.success(), "{}", text(&unset.stderr));
     let _ = std::fs::remove_file(uv_link());
     let _ = std::fs::remove_file(paths().claude_json());
@@ -1256,6 +1264,14 @@ struct Request {
 const ORG_A: &str = "0f1e2d3c-4b5a-4968-8776-655443322110";
 const ORG_B: &str = "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d";
 
+/// The Langfuse target the stub gives a Company device. Its host is never asked: the service sends to `StubLangfuse`
+/// instead, through `TEST_HOST_VAR`.
+const LANGFUSE_HOST: &str = "https://langfuse.container.invalid";
+const LANGFUSE_PUBLIC_KEY: &str = "pk-lf-container";
+const LANGFUSE_SECRET_KEY: &str = "sk-lf-container";
+/// `Basic` and base64 of `pk-lf-container:sk-lf-container`, as Langfuse's OTLP endpoint takes the key.
+const LANGFUSE_BASIC: &str = "Basic cGstbGYtY29udGFpbmVyOnNrLWxmLWNvbnRhaW5lcg==";
+
 impl StubDeviceWarden {
     fn start() -> StubDeviceWarden {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -1273,11 +1289,18 @@ impl StubDeviceWarden {
             link: None,
         })
         .unwrap();
-        let profile = serde_json::to_vec(&DeviceProfileBody {
-            allowed_orgs: vec![ORG_A.try_into().unwrap()],
-            langfuse: None,
-        })
-        .unwrap();
+        // A Company device's profile holds the company's Langfuse target; a Personal device's holds none (#1109).
+        let profile = |kind: DeviceKind| {
+            serde_json::to_vec(&DeviceProfileBody {
+                allowed_orgs: vec![ORG_A.try_into().unwrap()],
+                langfuse: (kind == DeviceKind::Company).then(|| DeviceLangfuseTarget {
+                    host: LANGFUSE_HOST.try_into().unwrap(),
+                    public_key: LANGFUSE_PUBLIC_KEY.try_into().unwrap(),
+                    secret_key: LANGFUSE_SECRET_KEY.try_into().unwrap(),
+                }),
+            })
+            .unwrap()
+        };
         let stub = StubDeviceWarden {
             url,
             asked: Arc::new(Mutex::new(Vec::new())),
@@ -1324,7 +1347,7 @@ impl StubDeviceWarden {
                         }
                     }
                     DEVICE_PATH => ("200 OK", device()),
-                    PROFILE_PATH => ("200 OK", profile.clone()),
+                    PROFILE_PATH => ("200 OK", profile(*kind.lock().unwrap())),
                     REPORTS_PATH | HEARTBEAT_PATH | EVENTS_PATH => ("204 No Content", Vec::new()),
                     _ => match assets.lock().unwrap().get(&path) {
                         Some(asset) => ("200 OK", asset.clone()),
@@ -2616,5 +2639,207 @@ fn a_killed_run_takes_the_base_url_out_as_it_restarts_and_a_shell_base_url_at_lo
     // Logged in again without it, SafeAgents is back in the path.
     succeeds(&["login", "--team", "org_test", "--kind", "company"]);
     wait_until_within(LOGIN_PICKED_UP, "the login puts it back", in_the_path);
+    reset();
+}
+
+// Slice 18b-2 (#1109): Claude Code's traces reach the company's Langfuse through Guard Local's relay, on a Company
+// device only.
+
+/// A Langfuse standing in for the company's: answers every request 200 with `{}`, and records each.
+struct StubLangfuse {
+    url: String,
+    asked: Arc<Mutex<Vec<Request>>>,
+}
+
+impl StubLangfuse {
+    fn start() -> StubLangfuse {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let record = Arc::clone(&asked);
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let Some(request) = read_request(&stream) else {
+                    continue;
+                };
+                record.lock().unwrap().push(request);
+                reply(stream, "200 OK", b"{}");
+            }
+        });
+        StubLangfuse { url, asked }
+    }
+
+    fn requests(&self) -> Vec<Request> {
+        self.asked.lock().unwrap().clone()
+    }
+}
+
+/// The service's relay sends to `stub` instead of the target's host (the test-only variable, in the manager's
+/// environment).
+fn point_the_relay_at(stub: &StubLangfuse) {
+    let set = systemctl(&["set-environment", &format!("{TEST_HOST_VAR}={}", stub.url)]);
+    assert!(set.status.success(), "{}", text(&set.stderr));
+}
+
+/// Every one of Guard Local's trace variables is in Claude Code's user settings, with its own value.
+fn traces_wired() -> bool {
+    let settings = claude_settings();
+    trace_variables()
+        .iter()
+        .all(|(name, value)| settings["env"][*name].as_str() == Some(value.as_str()))
+}
+
+/// None of Guard Local's trace variables is in Claude Code's user settings.
+fn no_trace_variables() -> bool {
+    let settings = claude_settings();
+    trace_variables()
+        .iter()
+        .all(|(name, _)| settings["env"].get(*name).is_none())
+}
+
+/// `status`'s `traces:` line.
+fn traces_line() -> String {
+    let status = text(&guard_local(&["status"]).stdout);
+    status
+        .lines()
+        .find(|line| line.starts_with("traces: "))
+        .unwrap_or_else(|| panic!("no traces: line in\n{status}"))
+        .to_owned()
+}
+
+/// One OTLP JSON export of a span from `org`, posted to the relay as Claude Code's exporter sends it. Gives the HTTP
+/// status code the relay answered.
+fn export_a_span(org: &str) -> String {
+    let span = serde_json::json!({
+        "resourceSpans": [{
+            "resource": { "attributes": [{ "key": "service.name", "value": { "stringValue": "claude-code" } }] },
+            "scopeSpans": [{
+                "spans": [{
+                    "traceId": "5b8efff798038103d269b633813fc60c",
+                    "spanId": "eee19b7ec3c1b174",
+                    "name": "claude_code.interaction",
+                    "kind": 1,
+                    "startTimeUnixNano": "1544712660000000000",
+                    "endTimeUnixNano": "1544712661000000000",
+                    "attributes": [{ "key": ORG_KEY, "value": { "stringValue": org } }],
+                }],
+            }],
+        }],
+    });
+    let out = Command::new("curl")
+        .args(["--silent", "--show-error", "--max-time", "20"])
+        .args(["--output", "/dev/null", "--write-out", "%{http_code}"])
+        .args(["--header", "content-type: application/json"])
+        .args(["--data", &span.to_string()])
+        .arg(format!("http://127.0.0.1:{RELAY_PORT}{TRACES_PATH}"))
+        .output()
+        .expect("curl runs");
+    text(&out.stdout)
+}
+
+/// The tags on the first span of an OTLP JSON export.
+fn span_tags(export: &serde_json::Value) -> Vec<String> {
+    export["resourceSpans"][0]["scopeSpans"][0]["spans"][0]["attributes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|attribute| attribute["key"] == TAGS_KEY)
+        .flat_map(|attribute| {
+            attribute["value"]["arrayValue"]["values"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+        })
+        .filter_map(|tag| tag["stringValue"].as_str().map(str::to_owned))
+        .collect()
+}
+
+/// Long enough for the service to see Warden's new answer: one heartbeat round (a second here), and a few more for
+/// its supervisor to take the variables out.
+const ROUND_PICKED_UP: Duration = Duration::from_secs(8);
+
+#[test]
+#[ignore = "container-only: guard-local/scripts/container-test.sh"]
+fn a_company_device_sends_claude_codes_traces_to_its_langfuse_through_the_relay_and_a_personal_one_sends_none()
+ {
+    reset();
+    give_uv();
+    let upstream = StubUpstream::start();
+    point_safeagents_at(&upstream);
+    let langfuse = StubLangfuse::start();
+    point_the_relay_at(&langfuse);
+    let warden = StubDeviceWarden::start();
+    std::fs::create_dir_all(paths().claude_dir()).unwrap();
+    let theirs = serde_json::json!({ "model": "opus", "env": { "OTHER": "1" } });
+    std::fs::write(paths().claude_settings(), theirs.to_string()).unwrap();
+    install_and_log_in(&warden, "company");
+    running_safeagents(INSTALL_WAIT);
+
+    // A Company device with its target held: the base URL and the trace variables are in, and status says so.
+    wait_until_within(
+        LOGIN_PICKED_UP + ROUND_PICKED_UP,
+        "the base URL and the trace variables are in Claude Code's settings",
+        || in_the_path() && traces_wired(),
+    );
+    assert_eq!(
+        traces_line(),
+        "traces: to your company's Langfuse, through Guard Local's relay (http://127.0.0.1:8898)"
+    );
+    assert_eq!(claude_settings()["env"]["OTHER"], "1");
+
+    // An export to the relay reaches Langfuse's OTLP endpoint, with the key as Basic auth and the span tagged with
+    // its org.
+    assert_eq!(export_a_span(ORG_A), "200");
+    let sent = langfuse.requests();
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(sent[0].method, "POST");
+    assert_eq!(sent[0].path, OTEL_TRACES_PATH);
+    assert_eq!(sent[0].authorization.as_deref(), Some(LANGFUSE_BASIC));
+    assert_eq!(span_tags(&sent[0].body), [format!("anthropic-org:{ORG_A}")]);
+
+    // Warden now holds it as Personal: the variables are gone within a round, the relay refuses a new export, and
+    // Langfuse gets nothing more.
+    warden.set_kind(DeviceKind::Personal);
+    wait_until_within(
+        ROUND_PICKED_UP,
+        "the trace variables are out of Claude Code's settings",
+        no_trace_variables,
+    );
+    assert_eq!(export_a_span(ORG_A), "403");
+    assert_eq!(langfuse.requests().len(), 1);
+    assert_eq!(
+        traces_line(),
+        "traces: not sent: a Personal device sends no traces"
+    );
+
+    // Company again, they're back. Stopping the service takes them out with the base URL; starting it puts them back.
+    warden.set_kind(DeviceKind::Company);
+    wait_until_within(
+        ROUND_PICKED_UP,
+        "the trace variables are back",
+        traces_wired,
+    );
+    let stop = systemctl(&["stop", UNIT]);
+    assert!(stop.status.success(), "{}", text(&stop.stderr));
+    assert!(no_trace_variables(), "{}", claude_settings());
+    assert_eq!(settings_base_url(), None);
+    let start = systemctl(&["start", UNIT]);
+    assert!(start.status.success(), "{}", text(&start.stderr));
+    wait_until_within(
+        Duration::from_secs(30),
+        "the started service puts them back",
+        || in_the_path() && traces_wired(),
+    );
+
+    // Uninstall takes them out with the rest and leaves the developer's own entries.
+    let out = succeeds(&["service", "uninstall"]);
+    assert!(
+        out.contains(&format!(
+            "Removed Guard Local's trace variables from Claude Code's settings ({}).",
+            paths().claude_settings().display()
+        )),
+        "{out}"
+    );
+    assert_eq!(claude_settings(), theirs);
     reset();
 }
