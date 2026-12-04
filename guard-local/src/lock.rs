@@ -1,7 +1,9 @@
 //! The lock `service install` and `service uninstall` hold while they run (#684), so two runs can't both change the
-//! service and both say they set it up. A second run refuses rather than waits: one that waited would replace the
-//! first's URL after the first had already said it was running for it. `login` holds it too, while it changes Claude
-//! Code's settings, so an uninstall can't take the hook out at the same time (#915).
+//! service and both say they set it up. A second install or uninstall refuses rather than waits: one that waited would
+//! replace the first's URL after the first had already said it was running for it. `login` holds it too, while it
+//! changes Claude Code's settings, so an uninstall can't take the hook out at the same time (#915), and so does the
+//! service while it writes them. Those two are brief writers (`take_waiting`): an install or uninstall waits a moment
+//! for one, as a caller may already see what it wrote (#1109).
 //!
 //! It's an exclusive `flock` on the lock file in the state folder. The holder removes the file when it's done, so
 //! a run that opened the file before then may lock a file that's no longer there; `take` sees that and opens the
@@ -10,7 +12,7 @@
 use std::fmt;
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io;
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{FileExt, MetadataExt};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -63,20 +65,20 @@ pub struct InstallLock {
 
 impl InstallLock {
     /// Makes the state folder if it's missing, then locks the lock file in it, or refuses with `AnotherRun`. When
-    /// it can't, it takes away what it made first, so a run that stops here leaves the root as it found it.
+    /// it can't, it takes away what it made first, so a run that stops here leaves the root as it found it. For an
+    /// install or uninstall: it waits up to `BRIEF_WAIT` while a brief writer (`take_waiting`) holds the lock, whose
+    /// writes a caller may already see (#1109), and refuses at once while any other run does.
     pub fn take(paths: &Paths) -> Result<InstallLock, LockError> {
-        let lock = take_with(paths, File::try_lock)?;
-        hold_for_tests();
-        Ok(lock)
+        take_after_brief(paths, BRIEF_WAIT)
     }
 
     /// `take`, trying again every `RETRY` for up to `wait` while another run holds the lock. For the writers that hold
     /// it only for a moment, so each can wait out the other's write: `login` writing its hook, and the service writing
-    /// Claude Code's base URL (#925). An install or uninstall still refuses at once.
+    /// Claude Code's base URL and trace variables (#925). It marks the lock as a brief writer's while it holds it.
     pub fn take_waiting(paths: &Paths, wait: Duration) -> Result<InstallLock, LockError> {
         let deadline = Instant::now() + wait;
         loop {
-            match InstallLock::take(paths) {
+            match take_marked(paths, true) {
                 Err(LockError::AnotherRun) if Instant::now() < deadline => {
                     std::thread::sleep(RETRY.min(deadline - Instant::now()));
                 }
@@ -94,6 +96,44 @@ impl InstallLock {
     pub fn keep_folders(&mut self) {
         self.keep_folders = true;
     }
+}
+
+/// What a brief writer (`take_waiting`) puts in the lock file while it holds it, so an install or uninstall that finds
+/// the lock held can tell it may wait. Any other holder empties the file.
+const BRIEF: &[u8] = b"brief\n";
+
+/// How long an install or uninstall waits for a brief writer to let go: far longer than the service holds the lock to
+/// write Claude Code's settings, or a login to write its hook.
+pub const BRIEF_WAIT: Duration = Duration::from_secs(2);
+
+/// `take`, waiting up to `wait` while a brief writer holds the lock: the tests wait less.
+fn take_after_brief(paths: &Paths, wait: Duration) -> Result<InstallLock, LockError> {
+    let deadline = Instant::now() + wait;
+    loop {
+        match take_marked(paths, false) {
+            Err(LockError::AnotherRun) if Instant::now() < deadline && held_briefly(paths) => {
+                std::thread::sleep(RETRY.min(deadline - Instant::now()));
+            }
+            taken => return taken,
+        }
+    }
+}
+
+/// Takes the lock without waiting, and marks the lock file as a `brief` writer's, or not.
+fn take_marked(paths: &Paths, brief: bool) -> Result<InstallLock, LockError> {
+    let lock = take_with(paths, File::try_lock)?;
+    // Best effort: a holder not marked brief is only refused at once, as every holder was before #1109.
+    let _ = lock.file.set_len(0);
+    if brief {
+        let _ = lock.file.write_all_at(BRIEF, 0);
+    }
+    hold_for_tests();
+    Ok(lock)
+}
+
+/// Whether the lock file says a brief writer holds the lock.
+fn held_briefly(paths: &Paths) -> bool {
+    std::fs::read(paths.lock_file()).is_ok_and(|held| held == BRIEF)
 }
 
 /// `take`, locking each file it opens with `try_lock`: the unit tests stand in a lock that fails.
@@ -248,6 +288,49 @@ mod tests {
         );
         drop(held);
         InstallLock::take(&paths).unwrap();
+    }
+
+    #[test]
+    fn an_install_waits_for_a_brief_writer_that_lets_go_within_its_wait() {
+        // #1109 verify: the service's applier held the lock across its two writes, so an uninstall run once the base
+        // URL showed was refused.
+        let (_dir, paths) = sandbox();
+        let brief = InstallLock::take_waiting(&paths, Duration::ZERO).unwrap();
+        let writer = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            drop(brief);
+        });
+        let taken = take_after_brief(&paths, Duration::from_secs(5));
+        writer.join().unwrap();
+        taken.unwrap();
+    }
+
+    #[test]
+    fn a_brief_writer_holding_past_the_wait_still_refuses_an_install() {
+        let (_dir, paths) = sandbox();
+        let _brief = InstallLock::take_waiting(&paths, Duration::ZERO).unwrap();
+        let started = Instant::now();
+        assert_eq!(
+            take_after_brief(&paths, Duration::from_millis(200)).unwrap_err(),
+            LockError::AnotherRun
+        );
+        assert!(started.elapsed() >= Duration::from_millis(200));
+    }
+
+    #[test]
+    fn an_install_holding_it_refuses_another_at_once_even_over_a_killed_writers_file() {
+        // A brief writer killed while it held the lock leaves its lock file: the install that takes it next is no
+        // brief writer, so a second install is refused at once, as #684 has it.
+        let (_dir, paths) = sandbox();
+        std::fs::create_dir_all(paths.state_dir()).unwrap();
+        std::fs::write(paths.lock_file(), BRIEF).unwrap();
+        let _install = InstallLock::take(&paths).unwrap();
+        let started = Instant::now();
+        assert_eq!(
+            take_after_brief(&paths, Duration::from_secs(5)).unwrap_err(),
+            LockError::AnotherRun
+        );
+        assert!(started.elapsed() < Duration::from_secs(1));
     }
 
     #[test]

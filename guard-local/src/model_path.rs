@@ -294,24 +294,23 @@ pub fn traces_line(paths: &Paths, service_running: bool, kind: Option<DeviceKind
         Ok(telemetry) => telemetry,
         Err(why) => return format!("unknown: {why}"),
     };
-    match (telemetry.ours_to_take, service_running) {
-        (true, true) => return traces_sent(),
-        (true, false) => {
-            return format!(
-                "Guard Local's trace variables are still in {}, though the service isn't running: new Claude Code \
-                 sessions' traces go nowhere",
-                file.display()
-            );
-        }
-        _ => {}
+    if telemetry.ours_to_take && !service_running {
+        return format!(
+            "Guard Local's trace variables are still in {}, though the service isn't running: new Claude Code \
+             sessions' traces go nowhere",
+            file.display()
+        );
     }
     if let (Some(device), Some(kind)) = (laptop.device.as_mut(), kind) {
         device.kind = kind;
     }
     let decision = laptop.decide(&health, &claude_settings::base_url(&laptop.folder));
-    let why =
-        trace_reason(&laptop, &decision, &telemetry, None).unwrap_or(TraceReason::ServiceUnknown);
-    format!("not sent: {why}")
+    // Read as the service's next re-check reads it (`Plan::now`): Guard Local's variables in the file while a reason
+    // holds are about to come out, so they're "not sent" already. Only the service's wiring, unseen here, is assumed.
+    match trace_reason(&laptop, &decision, &telemetry, None) {
+        None | Some(TraceReason::ServiceUnknown) if telemetry.ours_to_take => traces_sent(),
+        why => format!("not sent: {}", why.unwrap_or(TraceReason::ServiceUnknown)),
+    }
 }
 
 /// The names of the developer's own telemetry variables in the shell `login` runs in (`claude_settings::theirs`),
@@ -1860,6 +1859,9 @@ mod tests {
             laptop.settings_json(),
             serde_json::json!({"env": env_with_traces(serde_json::json!({"ANTHROPIC_BASE_URL": OURS}))})
         );
+        // `status` reads the health the service wrote, as the re-check above was given it.
+        safeagents::write_health(&safeagents::Layout::new(&laptop.paths), &Health::Running)
+            .unwrap();
         assert_eq!(
             traces_line(
                 &laptop.paths,

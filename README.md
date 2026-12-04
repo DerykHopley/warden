@@ -950,10 +950,11 @@ Claude Code session: so `CLAUDE_CODE_ENABLE_TELEMETRY=1` alone in your shell kee
 names, never their values, in `device.json`, and on a Company device says `Claude Code's traces won't go to your
 company's Langfuse: <names> set in your shell. Unset them and run guard-local login again.` So does any of them in
 the routed folder's `settings.json` `env`, or an `otelHeadersHelper` there; Guard Local never changes or removes
-yours. When you add telemetry of your own there beside Guard Local's, it takes out only its trace-only entries (the
-endpoint, its protocol and `OTEL_TRACES_EXPORTER`) and leaves `CLAUDE_CODE_ENABLE_TELEMETRY` and
+yours. When you add an exporter or endpoint of your own there beside Guard Local's, it takes out only its trace-only
+entries (the endpoint, its protocol and `OTEL_TRACES_EXPORTER`) and leaves `CLAUDE_CODE_ENABLE_TELEMETRY` and
 `CLAUDE_CODE_ENHANCED_TELEMETRY_BETA`, which your telemetry needs on; they then count as yours, so take them out
-yourself if you drop your telemetry. Telemetry you set in your shell after logging in isn't seen until your next
+yourself if you drop your telemetry. Beside a setting of yours that sends nothing by itself, such as
+`OTEL_LOG_USER_PROMPTS` or `otelHeadersHelper`, it takes the two switches out too. Telemetry you set in your shell after logging in isn't seen until your next
 login, and for a variable set in both, Claude Code's settings win over your shell, so until then new sessions' traces
 still go to the relay. A `device.json` from before Guard Local read the shell's telemetry keeps traces out until you
 log in again.
