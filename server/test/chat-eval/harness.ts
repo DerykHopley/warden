@@ -138,6 +138,12 @@ const paidBy = (
   model.provider === "anthropic" && keys !== undefined ? { anthropic_key: keys.on } : {};
 
 /**
+ * Whether `line`'s answer call answered (an answer or a refusal, checked): a line whose answer call failed holds no
+ * checks. Only a line that answered holds an answer to grade, so only its grader call can have run a key out.
+ */
+const answerCallAnswered = (line: ChatEvalResultLine): boolean => line.checks !== null;
+
+/**
  * What a case needs on a run whose grader is `grader`, from its current line: an answer when none is saved; a regrade
  * (a grader call on the saved answer) when the saved answer has no verdict from `grader` or its grader call failed;
  * nothing when it's graded by `grader`, or is a refusal, which is never graded.
@@ -146,7 +152,7 @@ function needOf(
   line: ChatEvalResultLine | undefined,
   grader: ChatEvalModel,
 ): "answer" | "regrade" | "done" {
-  if (line === undefined || line.checks === null) return "answer";
+  if (line === undefined || !answerCallAnswered(line)) return "answer";
   if (line.refused) return "done";
   return line.error === null && gradedBy(line.grader, grader) ? "done" : "regrade";
 }
@@ -512,7 +518,7 @@ export async function runChatEval({
     const routes = new Map<string, number>();
     for (const c of selected) {
       const line = savedOf(model, c);
-      if (line !== undefined && line.checks !== null && line.provider !== model.provider)
+      if (line !== undefined && answerCallAnswered(line) && line.provider !== model.provider)
         routes.set(line.provider, (routes.get(line.provider) ?? 0) + 1);
     }
     for (const [route, n] of routes)
@@ -528,17 +534,13 @@ export async function runChatEval({
   if (settings.backupNotice !== undefined) log(settings.backupNotice);
   /**
    * After a saved line: the stop when its call ran an Anthropic key out of credit with no backup left (#1137), naming
-   * the model whose call ran it out (#1129): the answer's, or the grader's when `graded` (a regrade, or a case whose
-   * answer call answered, so only its grader call could have).
+   * `model`, whose call ran it out (#1129), after `step`, the caller's words for what that call did.
    */
-  const outOfCredit = (c: ChatCase, model: ChatEvalModel, graded: boolean) => {
+  const outOfCredit = (step: string, model: ChatEvalModel) => {
     if (keys?.outOfCredit === undefined) return undefined;
     const variable = ANTHROPIC_KEY_VARIABLES[keys.outOfCredit];
-    const after = graded
-      ? `grading ${c.name} on ${settings.grader.model}`
-      : `${c.name} on ${model.model}`;
     const message =
-      `stopped after ${after}: ${variable} is out of credit, with no backup key to switch ` +
+      `stopped after ${step} on ${model.model}: ${variable} is out of credit, with no backup key to switch ` +
       "to; a rerun carries on from the results file";
     log(message);
     printCounts();
@@ -643,7 +645,8 @@ export async function runChatEval({
           `${line.provider} ${model.model} ${c.name}: ${line.pass === true ? "pass" : "FAIL"}` +
             ` (regraded by ${settings.grader.model}: ${reason(line)})`,
         );
-        const stopped = outOfCredit(c, model, true);
+        // A regrade makes only the grader's call.
+        const stopped = outOfCredit(`grading ${c.name}`, settings.grader);
         if (stopped !== undefined)
           return { results, ran, team: seed.team, capped: undefined, outOfCredit: stopped };
         continue;
@@ -737,7 +740,10 @@ export async function runChatEval({
         `${model.provider} ${model.model} ${c.name}: ${line.pass === true ? "pass" : "FAIL"}` +
           ` (${reason(line)}, ${line.ms} ms)`,
       );
-      const stopped = outOfCredit(c, model, line.checks !== null);
+      // A case whose answer call answered can only have run the key out on its grader call.
+      const stopped = answerCallAnswered(line)
+        ? outOfCredit(`grading ${c.name}`, settings.grader)
+        : outOfCredit(c.name, model);
       if (stopped !== undefined)
         return { results, ran, team: seed.team, capped: undefined, outOfCredit: stopped };
     }
@@ -753,7 +759,7 @@ export async function runChatEval({
 function answeredAt(results: readonly ChatEvalResultLine[], held: ChatEvalResultLine): Date {
   const key = lineKey(held);
   const first = results.find(
-    (line) => lineKey(line) === key && line.checks !== null && line.answer === held.answer,
+    (line) => lineKey(line) === key && answerCallAnswered(line) && line.answer === held.answer,
   );
   return new Date((first ?? held).at);
 }

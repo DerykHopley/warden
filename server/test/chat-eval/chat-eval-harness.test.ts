@@ -28,7 +28,7 @@ import { CveNotInSnapshot, PatchFindingNotFound } from "../../src/modules/patch/
 import { anthropicMessage, fakePaid, modelsList, type PaidCall, type Reply } from "./fake-paid.ts";
 import { assessedCve, runChatEval } from "./harness.ts";
 import { CHAT_EVAL_PAID_CAP_USD } from "./paid.ts";
-import { appendChatResult, readChatResults } from "./results.ts";
+import { appendChatResult, readChatResults, type ChatEvalResultLine } from "./results.ts";
 import { readChatEvalSettings, type ChatEvalSettings } from "./settings.ts";
 
 const CASES = loadChatCases();
@@ -920,6 +920,45 @@ describe("runChatEval: paid models, each call to the provider its key allows, es
         { status: 500 },
       );
 
+    /** Anthropic answering its first call with a 500, then as `anthropicReplies` does. */
+    const failsOnce = (): Reply => {
+      let made = 0;
+      return (call, init) => (++made === 1 ? serverError() : anthropicReplies()(call, init));
+    };
+
+    /** The stop line when `variable`'s key ran out on the grader's call for case `name` (#1129). */
+    const gradingStop = (name: string, variable: string) =>
+      `stopped after grading ${name} on ${SONNET}: ${variable} is out of credit, with no backup key to switch to; ` +
+      "a rerun carries on from the results file";
+
+    /**
+     * After a run whose first Anthropic call (case `a`'s grader call) answered 500 and the next graded case `b`, both on
+     * `apiKey`: `failed` holds the failed call's key `on` and no grader, `graded` its grader with that key, and no stop.
+     */
+    const expectFailedThenGraded = (
+      ran: { outOfCredit: unknown },
+      anthropicCalls: readonly PaidCall[],
+      [failed, graded]: readonly ChatEvalResultLine[],
+      apiKey: string,
+      on: string,
+    ) => {
+      expect(anthropicCalls.map((call) => call.headers.get("x-api-key"))).toEqual([apiKey, apiKey]);
+      expect(ran.outOfCredit).toBeUndefined();
+      expect(failed).toMatchObject({
+        case: a!.name,
+        pass: null,
+        grader_anthropic_key: on,
+        error: "Ask Warden's grader call answered 500",
+      });
+      expect(failed).not.toHaveProperty("grader");
+      expect(graded).toMatchObject({
+        case: b!.name,
+        pass: true,
+        grader: { model: SONNET, anthropic_key: on },
+      });
+      expect(graded).not.toHaveProperty("grader_anthropic_key");
+    };
+
     /** Answers on GPT-OSS through OpenRouter, graded by Sonnet through Anthropic on the key `keys` start it on. */
     const ossGradedBySonnet = (keys: Record<string, string>) => ({
       WARDEN_EVAL_OPENROUTER_MODELS: OSS,
@@ -964,9 +1003,7 @@ describe("runChatEval: paid models, each call to the provider its key allows, es
           fetch: paid.fetch,
         });
 
-        const message =
-          `stopped after grading ${b!.name} on ${SONNET}: ${variable} is out of credit, with no backup key to ` +
-          "switch to; a rerun carries on from the results file";
+        const message = gradingStop(b!.name, variable);
         expect(ran.outOfCredit).toEqual({ variable, message });
         expect(ran.printed).toContain(message);
         expect(ran.started).toEqual([a!.name, b!.name]);
@@ -995,10 +1032,8 @@ describe("runChatEval: paid models, each call to the provider its key allows, es
       "at a grader call answered 500, %s, saves the case with the grader's key and goes on (#1129)",
       async (_row, keys, apiKey, on) => {
         const file = resultsPath();
-        let made = 0;
         const paid = fakePaid({
-          anthropic: (call, init) =>
-            ++made === 1 ? serverError() : anthropicReplies()(call, init),
+          anthropic: failsOnce(),
           openRouter: openRouterReplies(),
           models: () => modelsList(PRICES),
         });
@@ -1007,21 +1042,7 @@ describe("runChatEval: paid models, each call to the provider its key allows, es
           fetch: paid.fetch,
         });
 
-        expect(paid.calls.anthropic.map((call) => call.headers.get("x-api-key"))).toEqual([
-          apiKey,
-          apiKey,
-        ]);
-        expect(ran.outOfCredit).toBeUndefined();
-        const [failed, graded] = readChatResults(file);
-        expect(failed).toMatchObject({
-          case: a!.name,
-          pass: null,
-          grader_anthropic_key: on,
-          error: "Ask Warden's grader call answered 500",
-        });
-        expect(failed).not.toHaveProperty("grader");
-        expect(graded).toMatchObject({ case: b!.name, pass: true, grader: { anthropic_key: on } });
-        expect(graded).not.toHaveProperty("grader_anthropic_key");
+        expectFailedThenGraded(ran, paid.calls.anthropic, readChatResults(file), apiKey, on);
       },
       120_000,
     );
@@ -1083,9 +1104,7 @@ describe("runChatEval: paid models, each call to the provider its key allows, es
             fetch: paid.fetch,
           });
 
-          const message =
-            `stopped after grading ${a!.name} on ${SONNET}: ${variable} is out of credit, with no backup key to ` +
-            "switch to; a rerun carries on from the results file";
+          const message = gradingStop(a!.name, variable);
           expect(ran.outOfCredit).toEqual({ variable, message });
           expect(ran.printed).toContain(message);
           expect(ran.started).toEqual([a!.name]);
@@ -1108,36 +1127,15 @@ describe("runChatEval: paid models, each call to the provider its key allows, es
         "answered 500 %s, saves the regrade with the grader's key and goes on",
         async (_row, keys, apiKey, on) => {
           const file = await answeredByOss();
-          let made = 0;
-          const paid = fakePaid({
-            anthropic: (call, init) =>
-              ++made === 1 ? serverError() : anthropicReplies()(call, init),
-            models: () => modelsList(PRICES),
-          });
+          const paid = fakePaid({ anthropic: failsOnce(), models: () => modelsList(PRICES) });
 
           const ran = await run(settingsFrom(ossGradedBySonnet(keys), file, [a!, b!]), {
             fetch: paid.fetch,
           });
 
-          expect(paid.calls.anthropic.map((call) => call.headers.get("x-api-key"))).toEqual([
-            apiKey,
-            apiKey,
-          ]);
-          expect(ran.outOfCredit).toBeUndefined();
-          const [failed, graded] = readChatResults(file).slice(2);
-          expect(failed).toMatchObject({
-            case: a!.name,
-            pass: null,
-            grader_anthropic_key: on,
-            error: "Ask Warden's grader call answered 500",
-          });
-          expect(failed).not.toHaveProperty("grader");
-          expect(graded).toMatchObject({
-            case: b!.name,
-            pass: true,
-            grader: { model: SONNET, anthropic_key: on },
-          });
-          expect(graded).not.toHaveProperty("grader_anthropic_key");
+          // The first two lines are the saved answers; the regrades follow.
+          const regrades = readChatResults(file).slice(2);
+          expectFailedThenGraded(ran, paid.calls.anthropic, regrades, apiKey, on);
         },
         120_000,
       );
