@@ -16,6 +16,7 @@ use crate::device_file::{
     LinkedDevice, kind_name, routed_claude_folder, routed_claude_folder_from,
 };
 use crate::lock::{InstallLock, LockError};
+use crate::login;
 use crate::model_path;
 use crate::origin::{Origin, parse_origin};
 use crate::paths::{ClaudeFolder, Paths, other_claude_folders};
@@ -250,6 +251,8 @@ pub fn uninstall(
     let hook_removed = in_folder(claude_settings::remove);
     // With the hook, so it goes even when the uninstall fails further on; and again once the service has stopped.
     let base_url_removed = in_folder(claude_settings::remove_base_url);
+    // The same for its trace variables: with the service gone, new sessions would export to a relay nobody runs.
+    let traces_removed = in_folder(claude_settings::remove_trace_variables);
     let unit = manager.unit_path(paths);
     let leftovers = [unit.clone(), paths.config_dir()];
     let state = manager.state(paths);
@@ -260,25 +263,33 @@ pub fn uninstall(
         None => paths.state_dir().exists(),
     };
     if !known_to_manager && !state_left && !leftovers.iter().any(|path| path.exists()) {
-        if hook_removed != Ok(true) && base_url_removed != Ok(true) {
+        let removed = [hook_removed, base_url_removed, traces_removed];
+        if !removed.contains(&Ok(true)) {
             let _ = writeln!(out, "Guard Local isn't installed here: nothing to remove.");
         }
-        for line in settings_lines(paths, &folder, hook_removed, base_url_removed) {
+        for line in settings_lines(paths, &folder, removed) {
             let _ = writeln!(out, "{line}");
         }
         return Ok(());
     }
 
     let stopped = state.and_then(|_| manager.deactivate(paths));
-    // A supervisor re-check while the service was stopping may have put it back.
-    let base_url_removed = match (
-        base_url_removed,
-        in_folder(claude_settings::remove_base_url),
-    ) {
-        (Ok(first), Ok(again)) => Ok(first || again),
-        (_, again) => again,
-    };
-    let settings = settings_lines(paths, &folder, hook_removed, base_url_removed);
+    // A supervisor re-check while the service was stopping may have put them back.
+    let again =
+        |first: Result<bool, String>, change: fn(&ClaudeFolder) -> Result<bool, String>| match (
+            first,
+            in_folder(change),
+        ) {
+            (Ok(first), Ok(again)) => Ok(first || again),
+            (_, again) => again,
+        };
+    let base_url_removed = again(base_url_removed, claude_settings::remove_base_url);
+    let traces_removed = again(traces_removed, claude_settings::remove_trace_variables);
+    let settings = settings_lines(
+        paths,
+        &folder,
+        [hook_removed, base_url_removed, traces_removed],
+    );
     // Before the config goes, while it still names the Warden whose token to delete. Only a linked laptop (one with
     // a device.json) has a token, so a laptop that never logged in leaves the keyring alone. Best effort: a keyring
     // that doesn't answer doesn't keep the rest from going.
@@ -335,49 +346,62 @@ pub fn uninstall(
     Ok(())
 }
 
-/// What taking Guard Local's hook and its `ANTHROPIC_BASE_URL` out of Claude Code's settings did, a line for each
-/// that was there; a file neither could be changed in for the same reason is said once, naming both. With no routed
-/// `folder` known (`device.json` can't be read), one line says why every file was left, and where to look.
+/// What taking Guard Local's hook, its `ANTHROPIC_BASE_URL` and its trace variables out of Claude Code's settings
+/// did (`removed`, in that order), a line for each that was there; those that couldn't be taken out for the same
+/// reason are said once, naming each. With no routed `folder` known (`device.json` can't be read), one line says why
+/// every file was left, and where to look.
 fn settings_lines(
     paths: &Paths,
     folder: &Result<ClaudeFolder, String>,
-    hook_removed: Result<bool, String>,
-    base_url_removed: Result<bool, String>,
+    removed: [Result<bool, String>; 3],
 ) -> Vec<String> {
     let folder = match folder {
         Ok(folder) => folder,
         Err(why) => {
             return vec![format!(
                 "Left Claude Code's settings as they are: Guard Local can't tell which settings folder login routed \
-                 ({why}). Its hook and its ANTHROPIC_BASE_URL may still be in {}, or in settings.json in the \
-                 CLAUDE_CONFIG_DIR `guard-local login` ran with: take them out of that file by hand.",
+                 ({why}). Its hook, its ANTHROPIC_BASE_URL and its trace variables may still be in {}, or in \
+                 settings.json in the CLAUDE_CONFIG_DIR `guard-local login` ran with: take them out of that file \
+                 by hand.",
                 paths.claude_settings().display()
             )];
         }
     };
-    if let (Err(why), Err(same)) = (&hook_removed, &base_url_removed)
-        && why == same
-    {
-        return vec![format!(
-            "Left Claude Code's settings as they are, so Guard Local's hook and its ANTHROPIC_BASE_URL may still \
-             be there: {why}."
-        )];
+    let names = ["ANTHROPIC_BASE_URL", "trace variables"];
+    let mut said = [false; 3];
+    let mut lines = Vec::new();
+    for at in 0..removed.len() {
+        if said[at] {
+            continue;
+        }
+        if let Err(why) = &removed[at] {
+            let same = std::array::from_fn(|other| removed[other].as_ref().err() == Some(why));
+            if same.iter().filter(|&&same| same).count() > 1
+                && let Some(ours) = login::of_ours(same)
+            {
+                lines.push(format!(
+                    "Left Claude Code's settings as they are, so {ours} may still be there: {why}."
+                ));
+                said = std::array::from_fn(|other| said[other] || same[other]);
+                continue;
+            }
+        }
+        let line = match (at, &removed[at]) {
+            (0, removed) => hook_line(folder, removed.clone()),
+            (_, Ok(true)) => Some(format!(
+                "Removed Guard Local's {} from Claude Code's settings ({}).",
+                names[at - 1],
+                folder.settings().display()
+            )),
+            (_, Ok(false)) => None,
+            (_, Err(why)) => Some(format!(
+                "Left Claude Code's settings as they are, so Guard Local's {} may still be there: {why}.",
+                names[at - 1]
+            )),
+        };
+        lines.extend(line);
     }
-    let base_url = match base_url_removed {
-        Ok(true) => Some(format!(
-            "Removed Guard Local's ANTHROPIC_BASE_URL from Claude Code's settings ({}).",
-            folder.settings().display()
-        )),
-        Ok(false) => None,
-        Err(why) => Some(format!(
-            "Left Claude Code's settings as they are, so Guard Local's ANTHROPIC_BASE_URL may still be there: \
-             {why}."
-        )),
-    };
-    hook_line(folder, hook_removed)
-        .into_iter()
-        .chain(base_url)
-        .collect()
+    lines
 }
 
 /// What taking Guard Local's hook out of Claude Code's settings did, in one line; nothing when there was none.
@@ -464,16 +488,25 @@ pub fn status(
             .and_then(|routed| other_claude_folders(paths, &routed)),
     );
     let model_calls = model_path::status_line(paths, state == Ok(ServiceState::Running));
-    let linked = match device {
-        Ok(Some(device)) => linked_as(device.kind, held(&config, tokens, api, wait)),
-        Ok(None) => "no".to_owned(),
-        Err(error) => format!("unknown ({error})"),
+    // The kind Warden holds, when it answered: the `traces:` line goes by it, as the `linked:` line does.
+    let (linked, warden_kind) = match device {
+        Ok(Some(device)) => {
+            let held = held(&config, tokens, api, wait);
+            let kind = match &held {
+                Held::Kind(kind) => Some(*kind),
+                _ => None,
+            };
+            (linked_as(device.kind, held), kind)
+        }
+        Ok(None) => ("no".to_owned(), None),
+        Err(error) => (format!("unknown ({error})"), None),
     };
+    let traces = model_path::traces_line(paths, state == Ok(ServiceState::Running), warden_kind);
     let _ = write!(
         out,
         "guard-local {VERSION}\nwarden: {warden}\nservice: {service}\nsafeagents: {safeagents}\n\
          claude settings: {claude_settings}\nother claude settings: {other_claude_settings}\n\
-         model calls: {model_calls}\nlinked: {linked}\n"
+         model calls: {model_calls}\ntraces: {traces}\nlinked: {linked}\n"
     );
     Ok(state == Ok(ServiceState::Running))
 }
@@ -655,6 +688,9 @@ mod tests {
     /// `status`'s `model calls:` line on a laptop that isn't linked.
     const NOT_LINKED: &str =
         "not through SafeAgents: this laptop isn't linked: run guard-local login";
+
+    /// `status`'s `traces:` line on a laptop that isn't linked.
+    const NO_TRACES: &str = "not sent: this laptop isn't linked";
 
     /// Links the sandbox as `login` would: `device.json` of `kind`, and a token in `keyring` for `url`.
     fn link(sandbox: &Sandbox, keyring: &FakeKeyring, url: &str, kind: &str) {
@@ -1462,7 +1498,7 @@ mod tests {
             format!(
                 "guard-local {VERSION}\nwarden: {NOT_SET_UP}\nservice: not installed\n\
                  safeagents: not running: not set up\nclaude settings: {NONE_ROUTED}\nother claude settings: none\n\
-                 model calls: {NOT_LINKED}\nlinked: no\n"
+                 model calls: {NOT_LINKED}\ntraces: {NO_TRACES}\nlinked: no\n"
             )
         );
         assert_eq!(entries(&sandbox.paths), Vec::<String>::new());
@@ -1486,7 +1522,7 @@ mod tests {
             format!(
                 "guard-local {VERSION}\nwarden: not set up ({error})\nservice: running\n\
                  safeagents: not running: not set up\nclaude settings: {NONE_ROUTED}\nother claude settings: none\n\
-                 model calls: {NOT_LINKED}\nlinked: no\n"
+                 model calls: {NOT_LINKED}\ntraces: {NO_TRACES}\nlinked: no\n"
             )
         );
     }
@@ -1505,7 +1541,7 @@ mod tests {
             format!(
                 "guard-local {VERSION}\nwarden: https://warden.test\nservice: running\n\
                  safeagents: uv not found: {UV_HINT}\nclaude settings: {NONE_ROUTED}\nother claude settings: none\n\
-                 model calls: {NOT_LINKED}\nlinked: no\n"
+                 model calls: {NOT_LINKED}\ntraces: {NO_TRACES}\nlinked: no\n"
             )
         );
     }
@@ -1523,7 +1559,7 @@ mod tests {
         assert!(
             out.contains(&format!(
                 "\nservice: running\nsafeagents: running on 127.0.0.1:8899 (flag)\n\
-                 claude settings: {NONE_ROUTED}\nother claude settings: none\nmodel calls: {NOT_LINKED}\nlinked: no\n"
+                 claude settings: {NONE_ROUTED}\nother claude settings: none\nmodel calls: {NOT_LINKED}\ntraces: {NO_TRACES}\nlinked: no\n"
             )),
             "{out}"
         );
@@ -1571,7 +1607,197 @@ mod tests {
             "{out}"
         );
         assert!(
-            out.contains("\nmodel calls: through SafeAgents (http://127.0.0.1:8899)\nlinked: "),
+            out.contains("\nmodel calls: through SafeAgents (http://127.0.0.1:8899)\ntraces: "),
+            "{out}"
+        );
+    }
+
+    /// The `traces:` line of `status`'s `out`, which comes right after `model calls:`.
+    fn traces(out: &str) -> &str {
+        let mut lines = out.lines();
+        lines
+            .find(|line| line.starts_with("model calls: "))
+            .unwrap_or_else(|| panic!("no model calls line in {out}"));
+        lines
+            .next()
+            .and_then(|line| line.strip_prefix("traces: "))
+            .unwrap_or_else(|| panic!("no traces line after model calls in {out}"))
+    }
+
+    /// Sets what login found of the developer's own telemetry in its shell; `None` is a device.json from before it
+    /// looked.
+    fn shell_had(sandbox: &Sandbox, names: Option<&[&str]>) {
+        let mut device = LinkedDevice::load(&sandbox.paths).unwrap().unwrap();
+        device.shell_telemetry =
+            names.map(|names| names.iter().map(|&name| name.to_owned()).collect());
+        device.save(&sandbox.paths).unwrap();
+    }
+
+    /// User settings holding Guard Local's base URL and its trace variables, beside `env`'s other entries.
+    fn ours_and_traces(others: serde_json::Value) -> String {
+        let mut env = env_with_traces(others);
+        env["ANTHROPIC_BASE_URL"] = safeagents::base_url().into();
+        serde_json::json!({ "env": env }).to_string()
+    }
+
+    #[test]
+    fn status_says_where_claude_codes_traces_go_or_why_not_one_row_per_wording() {
+        const RELAY: &str = "127.0.0.1:8898";
+        /// One case: user settings, what login found in its shell, device.json's kind, and whether the service runs.
+        struct Row {
+            settings: String,
+            shell: Option<&'static [&'static str]>,
+            kind: &'static str,
+            running: bool,
+            /// The `traces:` line, given the settings file.
+            said: fn(&str) -> String,
+        }
+        let checked: Option<&'static [&'static str]> = Some(&[]);
+        let rows = [
+            Row {
+                settings: ours_and_traces(serde_json::json!({})),
+                shell: checked,
+                kind: "company",
+                running: true,
+                said: |_| {
+                    format!(
+                        "to your company's Langfuse, through Guard Local's relay (http://{RELAY})"
+                    )
+                },
+            },
+            Row {
+                settings: ours_and_traces(serde_json::json!({})),
+                shell: checked,
+                kind: "company",
+                running: false,
+                said: |file| {
+                    format!(
+                        "Guard Local's trace variables are still in {file}, though the service isn't running: new \
+                         Claude Code sessions' traces go nowhere"
+                    )
+                },
+            },
+            Row {
+                settings: r#"{"env":{"ANTHROPIC_BASE_URL":"http://127.0.0.1:8787"}}"#.to_owned(),
+                shell: checked,
+                kind: "company",
+                running: true,
+                said: |_| {
+                    "not sent: Claude Code's model calls don't go through SafeAgents (the `model calls:` line says \
+                     why)"
+                        .to_owned()
+                },
+            },
+            Row {
+                settings: ours_in_settings(),
+                shell: Some(&["CLAUDE_CODE_ENABLE_TELEMETRY", "OTEL_TRACES_EXPORTER"]),
+                kind: "company",
+                running: true,
+                said: |_| {
+                    "not sent: CLAUDE_CODE_ENABLE_TELEMETRY, OTEL_TRACES_EXPORTER set in your shell at login, so \
+                     Guard Local stays out of the way"
+                        .to_owned()
+                },
+            },
+            Row {
+                settings: serde_json::json!({ "env": {
+                    "ANTHROPIC_BASE_URL": safeagents::base_url(),
+                    "OTEL_TRACES_EXPORTER": "otlp",
+                } })
+                .to_string(),
+                shell: checked,
+                kind: "company",
+                running: true,
+                said: |file| {
+                    format!(
+                        "not sent: OTEL_TRACES_EXPORTER set in {file}, so Guard Local stays out of the way"
+                    )
+                },
+            },
+            Row {
+                settings: ours_in_settings(),
+                shell: None,
+                kind: "company",
+                running: true,
+                said: |_| {
+                    "not sent: log in again so Guard Local can check your shell for telemetry of your own"
+                        .to_owned()
+                },
+            },
+            Row {
+                settings: ours_in_settings(),
+                shell: checked,
+                kind: "personal",
+                running: true,
+                said: |_| "not sent: a Personal device sends no traces".to_owned(),
+            },
+            Row {
+                settings: ours_in_settings(),
+                shell: checked,
+                kind: "company",
+                running: true,
+                said: |_| {
+                    format!(
+                        "not sent: the service holds no Langfuse target from Warden, or its relay can't listen on \
+                         {RELAY}: its log says which"
+                    )
+                },
+            },
+        ];
+        let mut outs = Vec::new();
+        for row in rows {
+            let (sandbox, manager) = linked_and_running(Some(&row.settings));
+            write_device(&sandbox, row.kind);
+            shell_had(&sandbox, row.shell);
+            if !row.running {
+                manager.state.set(ServiceState::Stopped);
+            }
+            let file = sandbox.paths.claude_settings().display().to_string();
+            let (_, out) = status_of(&sandbox, &manager);
+            assert_eq!(traces(&out), (row.said)(&file), "{out}");
+            outs.push(out);
+        }
+        // Not linked.
+        let (sandbox, manager) = (sandbox(), FakeManager::new());
+        let (_, out) = status_of(&sandbox, &manager);
+        assert_eq!(traces(&out), "not sent: this laptop isn't linked", "{out}");
+        outs.push(out);
+
+        for out in outs {
+            let line = traces(&out);
+            for never in [
+                "pk-lf-",
+                "sk-lf-",
+                "langfuse.",
+                "https://",
+                "otlp",
+                "http/json",
+            ] {
+                assert!(!line.contains(never), "{never} in {line}");
+            }
+        }
+    }
+
+    #[test]
+    fn status_says_traces_are_not_sent_from_a_device_warden_holds_as_personal() {
+        // device.json still says Company; Warden's answer wins, as it does on the `linked:` line.
+        let stub = Stub::start(vec![answer(200, device_body(DeviceKind::Personal))]);
+        let (sandbox, manager) = (sandbox(), FakeManager::new());
+        let keyring = Arc::new(FakeKeyring::new());
+        install_with(&sandbox, &manager, stub.url.as_str(), false)
+            .0
+            .unwrap();
+        link(&sandbox, &keyring, stub.url.as_str(), "company");
+        shell_had(&sandbox, Some(&[]));
+        safeagents::write_health(&Layout::new(&sandbox.paths), &Health::Running).unwrap();
+        std::fs::create_dir_all(sandbox.paths.claude_dir()).unwrap();
+        std::fs::write(sandbox.paths.claude_settings(), ours_in_settings()).unwrap();
+
+        let (_, out) = status_asking(&sandbox, &manager, &keyring);
+
+        assert_eq!(
+            traces(&out),
+            "not sent: a Personal device sends no traces",
             "{out}"
         );
     }
@@ -1928,7 +2154,7 @@ mod tests {
             format!(
                 "guard-local {VERSION}\nwarden: https://warden.test\nservice: unknown ({NO_ANSWER})\n\
                  safeagents: uv not found: {UV_HINT}\nclaude settings: {NONE_ROUTED}\nother claude settings: none\n\
-                 model calls: {NOT_LINKED}\nlinked: no\n"
+                 model calls: {NOT_LINKED}\ntraces: {NO_TRACES}\nlinked: no\n"
             )
         );
     }
@@ -2252,8 +2478,9 @@ mod tests {
         );
         assert!(
             out.contains(&format!(
-                "Its hook and its ANTHROPIC_BASE_URL may still be in {file}, or in settings.json in the \
-                 CLAUDE_CONFIG_DIR `guard-local login` ran with: take them out of that file by hand.\n"
+                "Its hook, its ANTHROPIC_BASE_URL and its trace variables may still be in {file}, or in \
+                 settings.json in the CLAUDE_CONFIG_DIR `guard-local login` ran with: take them out of that file by \
+                 hand.\n"
             )),
             "{out}"
         );
@@ -2431,9 +2658,107 @@ mod tests {
         assert_eq!(left.len(), 1, "{out}");
         assert!(
             left[0].starts_with(
-                "Left Claude Code's settings as they are, so Guard Local's hook and its ANTHROPIC_BASE_URL may \
-                 still be there: "
+                "Left Claude Code's settings as they are, so Guard Local's hook, its ANTHROPIC_BASE_URL and its \
+                 trace variables may still be there: "
             ),
+            "{out}"
+        );
+    }
+
+    /// Guard Local's trace variables as `env` entries, beside `others`.
+    fn env_with_traces(others: serde_json::Value) -> serde_json::Value {
+        let mut env = others.as_object().cloned().unwrap_or_default();
+        for (name, value) in claude_settings::trace_variables() {
+            env.insert(name.to_owned(), value.into());
+        }
+        serde_json::Value::Object(env)
+    }
+
+    #[test]
+    fn uninstall_takes_out_guard_locals_trace_variables_keeping_the_developers_and_says_so_beside_the_rest()
+     {
+        let sandbox = sandbox();
+        let manager = FakeManager::new();
+        install_with(&sandbox, &manager, "https://warden.test", false)
+            .0
+            .unwrap();
+        let env = env_with_traces(
+            serde_json::json!({ "ANTHROPIC_BASE_URL": safeagents::base_url(), "OTEL_LOG_USER_PROMPTS": "0" }),
+        );
+        settings_with_hook(
+            &sandbox,
+            &serde_json::json!({ "model": "opus", "env": env }).to_string(),
+        );
+
+        let out = uninstall_out(&sandbox, &manager);
+
+        assert_eq!(
+            settings_of(&sandbox),
+            serde_json::json!({ "model": "opus", "env": { "OTEL_LOG_USER_PROMPTS": "0" } })
+        );
+        let file = sandbox.paths.claude_settings().display().to_string();
+        assert!(
+            out.contains(&format!(
+                "Removed Guard Local's hook from Claude Code's settings ({file}).\n\
+                 Removed Guard Local's ANTHROPIC_BASE_URL from Claude Code's settings ({file}).\n\
+                 Removed Guard Local's trace variables from Claude Code's settings ({file}).\n"
+            )),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn uninstall_takes_the_trace_variables_out_again_once_the_service_has_stopped() {
+        let sandbox = sandbox();
+        let manager = FakeManager::new();
+        install_with(&sandbox, &manager, "https://warden.test", false)
+            .0
+            .unwrap();
+        settings_with_hook(&sandbox, r#"{"model":"opus"}"#);
+        // The supervisor's re-check, between the first take-out and the service's stop.
+        let paths = sandbox.paths.clone();
+        manager.during_deactivate(move || {
+            claude_settings::add_trace_variables(&paths.default_claude_folder()).unwrap();
+        });
+
+        let out = uninstall_out(&sandbox, &manager);
+
+        assert_eq!(
+            settings_of(&sandbox),
+            serde_json::json!({ "model": "opus" })
+        );
+        assert!(
+            out.contains("Removed Guard Local's trace variables from Claude Code's settings ("),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn uninstall_that_cannot_take_out_only_the_trace_variables_names_them_in_its_line() {
+        use std::os::unix::fs::PermissionsExt;
+        let sandbox = sandbox();
+        let manager = FakeManager::new();
+        install_with(&sandbox, &manager, "https://warden.test", false)
+            .0
+            .unwrap();
+        std::fs::create_dir_all(sandbox.paths.claude_dir()).unwrap();
+        let text = serde_json::json!({ "env": env_with_traces(serde_json::json!({})) }).to_string();
+        std::fs::write(sandbox.paths.claude_settings(), &text).unwrap();
+        let file = sandbox.paths.claude_settings();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o444)).unwrap();
+
+        let out = uninstall_out(&sandbox, &manager);
+
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+        let left: Vec<&str> = out
+            .lines()
+            .filter(|line| line.starts_with("Left Claude Code's settings"))
+            .collect();
+        assert_eq!(left.len(), 1, "{out}");
+        assert!(
+            left[0].starts_with(
+                "Left Claude Code's settings as they are, so Guard Local's trace variables may still be there: "
+            ) && left[0].ends_with("isn't writable by its owner (mode 444)."),
             "{out}"
         );
     }

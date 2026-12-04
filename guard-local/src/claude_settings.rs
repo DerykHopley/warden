@@ -193,6 +193,181 @@ pub fn remove_base_url(folder: &ClaudeFolder) -> Result<bool, String> {
     .map_err(|why| why.to_string())
 }
 
+/// The variable naming where Claude Code sends its traces: Guard Local knows its trace variables by this one holding
+/// its relay's address, so a developer's own `CLAUDE_CODE_ENABLE_TELEMETRY=1` is never taken out.
+const TRACES_ENDPOINT: &str = "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT";
+
+/// The settings key naming a developer's own command for OpenTelemetry headers.
+const HEADERS_HELPER: &str = "otelHeadersHelper";
+
+/// The trace variables Guard Local writes into user settings' `env`, with their values: Claude Code's traces, as
+/// OTLP JSON, to Guard Local's relay (`langfuse::relay`), which adds the company's Langfuse keys.
+pub fn trace_variables() -> [(&'static str, String); 5] {
+    [
+        ("CLAUDE_CODE_ENABLE_TELEMETRY", "1".to_owned()),
+        ("CLAUDE_CODE_ENHANCED_TELEMETRY_BETA", "1".to_owned()),
+        ("OTEL_TRACES_EXPORTER", "otlp".to_owned()),
+        ("OTEL_EXPORTER_OTLP_TRACES_PROTOCOL", "http/json".to_owned()),
+        (
+            TRACES_ENDPOINT,
+            format!(
+                "http://{}{}",
+                crate::langfuse::relay_address(),
+                crate::langfuse::relay::TRACES_PATH
+            ),
+        ),
+    ]
+}
+
+/// Whether a variable is one of Claude Code's telemetry settings: any `OTEL_` one, or its switches (the beta one's
+/// older name included).
+pub fn is_telemetry_name(name: &str) -> bool {
+    name.starts_with("OTEL_")
+        || matches!(
+            name,
+            "CLAUDE_CODE_ENABLE_TELEMETRY"
+                | "CLAUDE_CODE_ENHANCED_TELEMETRY_BETA"
+                | "ENABLE_ENHANCED_TELEMETRY_BETA"
+        )
+}
+
+/// Whether `value` is the one Guard Local writes for `name`.
+fn is_own_trace_value(name: &str, value: &str) -> bool {
+    trace_variables()
+        .iter()
+        .any(|(own, own_value)| *own == name && own_value == value)
+}
+
+/// The names of the developer's own telemetry among `vars` (name, value), sorted, never their values: each telemetry
+/// name that is set (an empty one is unset), apart from one holding Guard Local's own value beside Guard Local's relay
+/// endpoint. Without that endpoint, `CLAUDE_CODE_ENABLE_TELEMETRY=1` or `OTEL_TRACES_EXPORTER=otlp` is the developer's
+/// own, sending somewhere of theirs; with it, they're what a login run inside a Claude Code session inherits from
+/// settings' `env`.
+pub fn theirs(vars: &[(&str, &str)]) -> Vec<String> {
+    let endpoint = &trace_variables()[4].1;
+    let anchored = vars
+        .iter()
+        .any(|(name, value)| *name == TRACES_ENDPOINT && value == endpoint);
+    let mut names: Vec<String> = vars
+        .iter()
+        .filter(|(name, value)| {
+            is_telemetry_name(name)
+                && !value.is_empty()
+                && !(anchored && is_own_trace_value(name, value))
+        })
+        .map(|(name, _)| (*name).to_owned())
+        .collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// What user settings hold of Claude Code's telemetry.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Telemetry {
+    /// All of Guard Local's trace variables, each with its own value.
+    pub all_ours: bool,
+    /// Guard Local's trace variables are there to take out: its relay's endpoint is.
+    pub ours_to_take: bool,
+    /// The names of the developer's own telemetry settings, sorted: `theirs` of `env`, and a set
+    /// `otelHeadersHelper`. Never their values.
+    pub theirs: Vec<String>,
+}
+
+/// What user settings hold of Claude Code's telemetry. `Err` says why the file can't be read as Guard Local would
+/// change it, naming it.
+pub fn telemetry(folder: &ClaudeFolder) -> Result<Telemetry, String> {
+    let file = folder.settings();
+    let (_, settings) = read(&file)?;
+    let Some(settings) = settings else {
+        return Ok(Telemetry::default());
+    };
+    let env = env_of(&file, &settings)?;
+    Ok(telemetry_of(&settings, env))
+}
+
+fn telemetry_of(settings: &Settings, env: Option<&Settings>) -> Telemetry {
+    let value = |name: &str| env.and_then(|env| env.get(name)).and_then(Value::as_str);
+    let vars: Vec<(&str, &str)> = env
+        .into_iter()
+        .flatten()
+        .map(|(name, value)| (name.as_str(), value.as_str().unwrap_or_default()))
+        .collect();
+    let mut theirs = theirs(&vars);
+    if settings
+        .get(HEADERS_HELPER)
+        .is_some_and(|helper| !helper.is_null() && *helper != "")
+    {
+        theirs.push(HEADERS_HELPER.to_owned());
+    }
+    theirs.sort();
+    let ours = trace_variables();
+    Telemetry {
+        all_ours: ours
+            .iter()
+            .all(|(name, own)| value(name) == Some(own.as_str())),
+        ours_to_take: value(TRACES_ENDPOINT) == Some(ours[4].1.as_str()),
+        theirs,
+    }
+}
+
+/// Writes Guard Local's trace variables (`trace_variables`) into user settings' `env`, keeping the rest of the file;
+/// says whether it wrote them. An empty one is written over, in its place. A file holding the developer's own
+/// telemetry (`Telemetry::theirs`) is left as it is: Guard Local stays out of the way. `Err` says why the file was left
+/// as it is, naming it.
+pub fn add_trace_variables(folder: &ClaudeFolder) -> Result<bool, String> {
+    let file = folder.settings();
+    update(&file, &mut || {}, |settings| {
+        let mut settings = settings.unwrap_or_default();
+        let env = env_of(&file, &settings).map_err(NotAdded::File)?;
+        let found = telemetry_of(&settings, env);
+        if found.all_ours || !found.theirs.is_empty() {
+            return Ok(None);
+        }
+        let env = settings
+            .entry("env")
+            .or_insert_with(|| json!({}))
+            .as_object_mut()
+            .expect("env_of checked env is an object");
+        for (name, value) in trace_variables() {
+            env.insert(name.to_owned(), value.into());
+        }
+        Ok(Some(settings))
+    })
+    .map_err(|why| why.to_string())
+}
+
+/// Takes Guard Local's trace variables out of user settings, and `env` with them when nothing else is left there;
+/// says whether they were there. They're Guard Local's only beside its relay's endpoint, and then only those holding
+/// Guard Local's own value: a developer's own entry stays as it is. `Err` says why the file was left as it is, naming
+/// it.
+pub fn remove_trace_variables(folder: &ClaudeFolder) -> Result<bool, String> {
+    let file = folder.settings();
+    update(&file, &mut || {}, |settings| {
+        let Some(mut settings) = settings else {
+            return Ok(None);
+        };
+        let env = env_of(&file, &settings).map_err(NotAdded::File)?;
+        if !telemetry_of(&settings, env).ours_to_take {
+            return Ok(None);
+        }
+        let env = settings
+            .get_mut("env")
+            .and_then(Value::as_object_mut)
+            .expect("env_of checked env is an object");
+        for (name, value) in trace_variables() {
+            if env.get(name).and_then(Value::as_str) == Some(value.as_str()) {
+                env.shift_remove(name);
+            }
+        }
+        if env.is_empty() {
+            settings.shift_remove("env");
+        }
+        Ok(Some(settings))
+    })
+    .map_err(|why| why.to_string())
+}
+
 /// The settings' `env`, or `None` when there's none. `Err` for one that isn't an object of strings, as Claude Code
 /// reads it: Guard Local leaves such a file as it is.
 fn env_of<'a>(file: &Path, settings: &'a Settings) -> Result<Option<&'a Settings>, String> {
@@ -1310,6 +1485,334 @@ mod tests {
             }
             assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
         }
+    }
+
+    /// Guard Local's trace variables, as the file holds them once `add_trace_variables` wrote them.
+    fn our_traces() -> Value {
+        json!({
+            "CLAUDE_CODE_ENABLE_TELEMETRY": "1",
+            "CLAUDE_CODE_ENHANCED_TELEMETRY_BETA": "1",
+            "OTEL_TRACES_EXPORTER": "otlp",
+            "OTEL_EXPORTER_OTLP_TRACES_PROTOCOL": "http/json",
+            "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": "http://127.0.0.1:8898/v1/traces",
+        })
+    }
+
+    /// `env` holding Guard Local's trace variables and `extra`'s entries.
+    fn env_with_ours(extra: &Value) -> Value {
+        let mut env = our_traces();
+        for (name, value) in extra.as_object().unwrap() {
+            env[name] = value.clone();
+        }
+        env
+    }
+
+    #[test]
+    fn add_trace_variables_writes_guard_locals_five_keeping_every_other_key_and_env_entry() {
+        let sandbox = sandbox();
+        sandbox.write(
+            &json!({
+                "permissions": { "allow": ["Bash(ls:*)"] },
+                "env": { "ANTHROPIC_BASE_URL": OURS, "DISABLE_AUTOUPDATER": "1" },
+                "model": "opus"
+            })
+            .to_string(),
+        );
+        assert_eq!(
+            telemetry(&sandbox.folder),
+            Ok(Telemetry::default()),
+            "none yet"
+        );
+
+        assert_eq!(add_trace_variables(&sandbox.folder), Ok(true));
+
+        let settings = sandbox.read();
+        assert_eq!(
+            settings,
+            json!({
+                "permissions": { "allow": ["Bash(ls:*)"] },
+                "env": env_with_ours(&json!({ "ANTHROPIC_BASE_URL": OURS, "DISABLE_AUTOUPDATER": "1" })),
+                "model": "opus"
+            })
+        );
+        assert_eq!(
+            telemetry(&sandbox.folder),
+            Ok(Telemetry {
+                all_ours: true,
+                ours_to_take: true,
+                theirs: Vec::new(),
+            })
+        );
+        assert_eq!(
+            add_trace_variables(&sandbox.folder),
+            Ok(false),
+            "already there"
+        );
+    }
+
+    #[test]
+    fn add_trace_variables_with_no_file_or_empty_values_writes_them_in_place() {
+        let none = sandbox();
+        assert_eq!(add_trace_variables(&none.folder), Ok(true));
+        assert_eq!(none.read(), json!({ "env": our_traces() }));
+
+        // An empty value is unset, in the shell and in settings: not the developer's, so written over in its place.
+        let sandbox = sandbox();
+        sandbox.write(&json!({ "env": { "OTEL_TRACES_EXPORTER": "", "OTHER": "1" } }).to_string());
+        assert_eq!(
+            telemetry(&sandbox.folder).unwrap().theirs,
+            Vec::<String>::new()
+        );
+        assert_eq!(add_trace_variables(&sandbox.folder), Ok(true));
+        let env = sandbox.read()["env"].clone();
+        assert_eq!(env, env_with_ours(&json!({ "OTHER": "1" })));
+        let keys: Vec<&String> = env.as_object().unwrap().keys().take(2).collect();
+        assert_eq!(keys, ["OTEL_TRACES_EXPORTER", "OTHER"], "kept in its place");
+    }
+
+    #[test]
+    fn remove_trace_variables_takes_out_only_guard_locals_and_an_env_it_emptied() {
+        let sandbox = sandbox();
+        sandbox.write(
+            &json!({ "env": env_with_ours(&json!({ "ANTHROPIC_BASE_URL": OURS })), "model": "opus" })
+                .to_string(),
+        );
+
+        assert_eq!(remove_trace_variables(&sandbox.folder), Ok(true));
+        assert_eq!(
+            sandbox.read(),
+            json!({ "env": { "ANTHROPIC_BASE_URL": OURS }, "model": "opus" })
+        );
+        assert_eq!(telemetry(&sandbox.folder), Ok(Telemetry::default()));
+        assert_eq!(
+            remove_trace_variables(&sandbox.folder),
+            Ok(false),
+            "nothing left"
+        );
+
+        sandbox.write(&json!({ "model": "opus", "env": our_traces() }).to_string());
+        assert_eq!(remove_trace_variables(&sandbox.folder), Ok(true));
+        assert_eq!(sandbox.read(), json!({ "model": "opus" }));
+    }
+
+    #[test]
+    fn the_developers_own_telemetry_keeps_guard_locals_out_and_is_left_byte_for_byte() {
+        // (row, the developer's entries: in `env`, or at the top level, and the names it reads as)
+        let rows = [
+            (
+                "an OTEL_ exporter",
+                json!({ "env": { "OTEL_METRICS_EXPORTER": "otlp" } }),
+                ["OTEL_METRICS_EXPORTER"],
+            ),
+            (
+                "OTLP headers",
+                json!({ "env": { "OTEL_EXPORTER_OTLP_HEADERS": "Authorization=Bearer secret-value" } }),
+                ["OTEL_EXPORTER_OTLP_HEADERS"],
+            ),
+            (
+                "the switch, set other than Guard Local's",
+                json!({ "env": { "CLAUDE_CODE_ENABLE_TELEMETRY": "true" } }),
+                ["CLAUDE_CODE_ENABLE_TELEMETRY"],
+            ),
+            (
+                "the beta switch, set other than Guard Local's",
+                json!({ "env": { "CLAUDE_CODE_ENHANCED_TELEMETRY_BETA": "0" } }),
+                ["CLAUDE_CODE_ENHANCED_TELEMETRY_BETA"],
+            ),
+            (
+                "otelHeadersHelper",
+                json!({ "otelHeadersHelper": "/usr/local/bin/otel-headers" }),
+                ["otelHeadersHelper"],
+            ),
+        ];
+        for (row, theirs, names) in rows {
+            // Alone in the file: never added to, byte for byte.
+            let sandbox = sandbox();
+            let text = theirs.to_string();
+            sandbox.write(&text);
+            assert_eq!(telemetry(&sandbox.folder).unwrap().theirs, names, "{row}");
+            assert_eq!(add_trace_variables(&sandbox.folder), Ok(false), "{row}");
+            assert_eq!(remove_trace_variables(&sandbox.folder), Ok(false), "{row}");
+            assert_eq!(
+                std::fs::read_to_string(sandbox.paths.claude_settings()).unwrap(),
+                text,
+                "{row}"
+            );
+
+            // Beside Guard Local's own: those come out, and the developer's entry stays as it was.
+            let mut both = theirs.clone();
+            let env = both
+                .as_object_mut()
+                .unwrap()
+                .entry("env")
+                .or_insert_with(|| json!({}));
+            *env = env_with_ours(env);
+            sandbox.write(&both.to_string());
+            let found = telemetry(&sandbox.folder).unwrap();
+            assert_eq!(found.theirs, names, "{row}");
+            assert!(found.ours_to_take, "{row}");
+            assert_eq!(add_trace_variables(&sandbox.folder), Ok(false), "{row}");
+
+            assert_eq!(remove_trace_variables(&sandbox.folder), Ok(true), "{row}");
+
+            let mut left = sandbox.read();
+            if left["env"] == json!({}) {
+                left.as_object_mut().unwrap().remove("env");
+            }
+            assert_eq!(left, theirs, "{row}");
+        }
+    }
+
+    #[test]
+    fn the_developers_own_trace_endpoint_keeps_their_entries_whatever_their_values() {
+        // Guard Local knows its entries by its endpoint: `1`, `otlp` and `http/json` beside another endpoint are the
+        // developer's, so uninstall never takes them.
+        let sandbox = sandbox();
+        let text = json!({ "env": {
+            "CLAUDE_CODE_ENABLE_TELEMETRY": "1",
+            "OTEL_TRACES_EXPORTER": "otlp",
+            "OTEL_EXPORTER_OTLP_TRACES_PROTOCOL": "http/json",
+            "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": "https://otel.example.com/v1/traces",
+        } })
+        .to_string();
+        sandbox.write(&text);
+
+        assert_eq!(
+            telemetry(&sandbox.folder),
+            Ok(Telemetry {
+                all_ours: false,
+                ours_to_take: false,
+                theirs: vec![
+                    "CLAUDE_CODE_ENABLE_TELEMETRY".to_owned(),
+                    "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT".to_owned(),
+                    "OTEL_EXPORTER_OTLP_TRACES_PROTOCOL".to_owned(),
+                    "OTEL_TRACES_EXPORTER".to_owned(),
+                ],
+            })
+        );
+        assert_eq!(add_trace_variables(&sandbox.folder), Ok(false));
+        assert_eq!(remove_trace_variables(&sandbox.folder), Ok(false));
+        assert_eq!(
+            std::fs::read_to_string(sandbox.paths.claude_settings()).unwrap(),
+            text
+        );
+    }
+
+    #[test]
+    fn a_file_whose_env_cannot_be_changed_leaves_the_trace_variables_byte_for_byte_and_says_why() {
+        for text in [
+            "{\"env\": {\"OTEL_TRACES_EXPORTER\": 1}}",
+            "{\"env\": \"OTEL_TRACES_EXPORTER=otlp\"}",
+            "[]",
+        ] {
+            let sandbox = sandbox();
+            sandbox.write(text);
+            let file = sandbox.paths.claude_settings().display().to_string();
+
+            for result in [
+                add_trace_variables(&sandbox.folder),
+                remove_trace_variables(&sandbox.folder),
+                telemetry(&sandbox.folder).map(|_| true),
+            ] {
+                let why = result.expect_err(text);
+                assert!(why.contains(&file), "{text}: {why}");
+            }
+            assert_eq!(
+                std::fs::read_to_string(sandbox.paths.claude_settings()).unwrap(),
+                text
+            );
+        }
+    }
+
+    #[test]
+    fn telemetry_names_are_otel_ones_and_claude_codes_two_switches() {
+        for name in [
+            "OTEL_EXPORTER_OTLP_HEADERS",
+            "OTEL_TRACES_EXPORTER",
+            "OTEL_LOG_USER_PROMPTS",
+            "CLAUDE_CODE_ENABLE_TELEMETRY",
+            "CLAUDE_CODE_ENHANCED_TELEMETRY_BETA",
+            "ENABLE_ENHANCED_TELEMETRY_BETA",
+        ] {
+            assert!(is_telemetry_name(name), "{name}");
+        }
+        for name in [
+            "OTEL",
+            "otel_traces_exporter",
+            "ANTHROPIC_BASE_URL",
+            "DISABLE_TELEMETRY",
+            "MY_OTEL_X",
+        ] {
+            assert!(!is_telemetry_name(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn guard_locals_own_values_are_theirs_unless_guard_locals_endpoint_is_beside_them() {
+        let endpoint = (TRACES_ENDPOINT, "http://127.0.0.1:8898/v1/traces");
+        // (vars) → the developer's names
+        type Row<'a> = (&'a [(&'a str, &'a str)], &'a [&'a str]);
+        let rows: [Row; 6] = [
+            (
+                &[("OTEL_TRACES_EXPORTER", "console")],
+                &["OTEL_TRACES_EXPORTER"],
+            ),
+            (
+                &[
+                    ("CLAUDE_CODE_ENABLE_TELEMETRY", "1"),
+                    ("OTEL_TRACES_EXPORTER", "otlp"),
+                ],
+                &["CLAUDE_CODE_ENABLE_TELEMETRY", "OTEL_TRACES_EXPORTER"],
+            ),
+            (
+                &[
+                    ("OTEL_TRACES_EXPORTER", "otlp"),
+                    ("CLAUDE_CODE_ENABLE_TELEMETRY", "1"),
+                    endpoint,
+                ],
+                &[],
+            ),
+            (
+                &[
+                    ("OTEL_TRACES_EXPORTER", "otlp"),
+                    ("OTEL_EXPORTER_OTLP_HEADERS", "x=1"),
+                    endpoint,
+                ],
+                &["OTEL_EXPORTER_OTLP_HEADERS"],
+            ),
+            (
+                &[("OTEL_TRACES_EXPORTER", ""), ("OTEL_METRICS_EXPORTER", "")],
+                &[],
+            ),
+            (
+                &[
+                    ("ANTHROPIC_BASE_URL", "http://127.0.0.1:8787"),
+                    ("PATH", "/usr/bin"),
+                ],
+                &[],
+            ),
+        ];
+        for (vars, names) in rows {
+            assert_eq!(theirs(vars), names, "{vars:?}");
+        }
+    }
+
+    #[test]
+    fn a_developers_own_switch_at_guard_locals_value_keeps_guard_local_out_and_stays() {
+        let sandbox = sandbox();
+        let text = json!({ "env": { "CLAUDE_CODE_ENABLE_TELEMETRY": "1" } }).to_string();
+        sandbox.write(&text);
+
+        assert_eq!(
+            telemetry(&sandbox.folder).unwrap().theirs,
+            ["CLAUDE_CODE_ENABLE_TELEMETRY"]
+        );
+        assert_eq!(add_trace_variables(&sandbox.folder), Ok(false));
+        assert_eq!(remove_trace_variables(&sandbox.folder), Ok(false));
+        assert_eq!(
+            std::fs::read_to_string(sandbox.paths.claude_settings()).unwrap(),
+            text
+        );
     }
 
     #[test]

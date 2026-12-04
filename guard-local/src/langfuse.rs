@@ -98,6 +98,81 @@ impl HeldTarget {
     }
 }
 
+/// What decides whether Guard Local's trace variables belong in Claude Code's settings, as the round last found it
+/// (`model_path::apply_wired` reads it). Never the key.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Wiring {
+    /// Warden's last answer gave a Langfuse target. Only a definite no (a 200 holding none, a 401 or 403, no link or
+    /// no token) makes it false; no answer leaves it as it was, so a Warden that's briefly away doesn't take the trace
+    /// variables out, while the relay, holding no target, sends nothing.
+    pub target: bool,
+    /// The relay is listening on its port.
+    pub relay_bound: bool,
+}
+
+impl Wiring {
+    /// Both hold: Claude Code's traces have somewhere to go.
+    pub fn wired(self) -> bool {
+        self.target && self.relay_bound
+    }
+}
+
+/// The round's `Wiring`, shared with the thread that applies Claude Code's settings.
+#[derive(Clone, Default)]
+pub struct TraceWiring(Arc<Mutex<Wiring>>);
+
+impl TraceWiring {
+    /// The wiring now.
+    pub fn now(&self) -> Wiring {
+        *self.lock()
+    }
+
+    /// A wiring that holds `wiring`, for the tests.
+    #[cfg(test)]
+    pub(crate) fn of(wiring: Wiring) -> TraceWiring {
+        TraceWiring(Arc::new(Mutex::new(wiring)))
+    }
+
+    /// Sets the wiring to `wiring`, as a round would, for the tests.
+    #[cfg(test)]
+    pub(crate) fn set(&self, wiring: Wiring) {
+        self.change(|now| *now = wiring);
+    }
+
+    fn change(&self, change: impl FnOnce(&mut Wiring)) {
+        change(&mut self.lock());
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Wiring> {
+        // Two flags, each written whole: a panic while it was held can't leave them half-written.
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+/// Why the round holds no target: what it logs, and whether Warden (or the laptop) said no for certain.
+struct NoTarget {
+    why: String,
+    definite: bool,
+}
+
+impl NoTarget {
+    fn definite(why: impl Into<String>) -> NoTarget {
+        NoTarget {
+            why: why.into(),
+            definite: true,
+        }
+    }
+
+    fn unanswered(why: impl Into<String>) -> NoTarget {
+        NoTarget {
+            why: why.into(),
+            definite: false,
+        }
+    }
+}
+
 /// The address the service's relay listens on: `127.0.0.1:RELAY_PORT`.
 pub fn relay_address() -> SocketAddr {
     SocketAddr::from((Ipv4Addr::LOCALHOST, RELAY_PORT))
@@ -142,21 +217,24 @@ pub struct Setup<'a> {
 pub struct LangfuseRound<'a> {
     setup: Setup<'a>,
     held: HeldTarget,
+    wiring: TraceWiring,
     relay: Option<RelayListen>,
     last_said: Option<String>,
 }
 
 impl<'a> LangfuseRound<'a> {
-    /// A round that holds its target in `held`, and binds `relay`'s port at its first round (or a later one, while
-    /// another program holds it).
+    /// A round that holds its target in `held`, says in `wiring` whether there's one and whether the relay listens,
+    /// and binds `relay`'s port at its first round (or a later one, while another program holds it).
     pub fn new(
         setup: Setup<'a>,
         held: HeldTarget,
+        wiring: TraceWiring,
         relay: Option<RelayListen>,
     ) -> LangfuseRound<'a> {
         LangfuseRound {
             setup,
             held,
+            wiring,
             relay,
             last_said: None,
         }
@@ -177,16 +255,25 @@ impl<'a> LangfuseRound<'a> {
             && relay.try_start(log)
         {
             self.relay = None;
+            self.wiring.change(|wiring| wiring.relay_bound = true);
         }
         match self.read_target() {
-            Ok(target) => self.hold(target, log),
-            Err(why) => self.hold_none(why, log),
+            Ok(target) => {
+                self.wiring.change(|wiring| wiring.target = true);
+                self.hold(target, log);
+            }
+            Err(NoTarget { why, definite }) => {
+                if definite {
+                    self.wiring.change(|wiring| wiring.target = false);
+                }
+                self.hold_none(why, log);
+            }
         }
         self.setup.interval
     }
 
     /// The target Warden confirms this round, or why there's none.
-    fn read_target(&self) -> Result<LangfuseTarget, String> {
+    fn read_target(&self) -> Result<LangfuseTarget, NoTarget> {
         let Setup {
             paths,
             warden,
@@ -196,38 +283,46 @@ impl<'a> LangfuseRound<'a> {
         } = &self.setup;
         match LinkedDevice::load(paths) {
             Ok(Some(_)) => {}
-            Ok(None) => return Err("this laptop isn't linked".to_owned()),
-            Err(why) => return Err(why),
+            Ok(None) => return Err(NoTarget::definite("this laptop isn't linked")),
+            Err(why) => return Err(NoTarget::unanswered(why)),
         }
         // Never `load`: an unlock prompt would hold the round, and the target with it, until the person answers it. A
         // locked keyring holds no target.
         let token = match tokens.load_without_prompt(warden) {
             Ok(Some(token)) => token,
-            Ok(None) => return Err("no Device token in the keyring".to_owned()),
-            Err(why) => return Err(format!("the keyring didn't answer: {why}")),
+            Ok(None) => return Err(NoTarget::definite("no Device token in the keyring")),
+            Err(why) => {
+                return Err(NoTarget::unanswered(format!(
+                    "the keyring didn't answer: {why}"
+                )));
+            }
         };
         let reply = api
             .get(warden, PROFILE_PATH, &token)
-            .map_err(|why| why.to_string())?;
+            .map_err(|why| NoTarget::unanswered(why.to_string()))?;
         if reply.status != 200 {
             let error = serde_json::from_slice::<DeviceApiError>(&reply.body)
                 .map(|error| format!(": {}", *error.error))
                 .unwrap_or_default();
-            return Err(format!(
-                "GET {PROFILE_PATH} answered {}{error}",
-                reply.status_line()
-            ));
+            let why = format!("GET {PROFILE_PATH} answered {}{error}", reply.status_line());
+            // A refusal is Warden's answer; a 5xx or a 429 is no answer yet.
+            return Err(if matches!(reply.status, 401 | 403) {
+                NoTarget::definite(why)
+            } else {
+                NoTarget::unanswered(why)
+            });
         }
         // The parse error isn't logged: it could quote a value from the body.
         let Ok(profile) = serde_json::from_slice::<DeviceProfileBody>(&reply.body) else {
-            return Err(format!(
+            return Err(NoTarget::unanswered(format!(
                 "GET {PROFILE_PATH} answered 200 OK with a body Guard Local doesn't read"
-            ));
+            )));
         };
         profile.langfuse.map(LangfuseTarget::from).ok_or_else(|| {
-            "Warden's profile answer holds none (the Device isn't a Company device, or its Laptop profile has no \
-             Application key that opens)"
-                .to_owned()
+            NoTarget::definite(
+                "Warden's profile answer holds none (the Device isn't a Company device, or its Laptop profile has \
+                 no Application key that opens)",
+            )
         })
     }
 

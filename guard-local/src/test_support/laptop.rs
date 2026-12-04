@@ -55,6 +55,7 @@ impl TempLaptop {
                 team: "team_1".to_owned(),
                 shell_base_url: None,
                 claude_config_dir: None,
+                shell_telemetry: Some(Vec::new()),
             });
         device.claude_config_dir = Some(dir.to_path_buf());
         device.save(&self.paths).unwrap();

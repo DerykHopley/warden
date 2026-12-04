@@ -16,6 +16,11 @@ What changed on the laptop in each release of Guard Local, newest first. Each re
 - **Claude Code's settings folder.** The login routes the settings folder it ran from (`CLAUDE_CONFIG_DIR`, else
   `~/.claude`). `guard-local status` lists the other settings folders it finds, and a Company device reports how many
   there are, never their names.
+- **Traces to the company's Langfuse.** On a Company device whose model calls go through SafeAgents, Claude Code's
+  traces go to the company's Langfuse through Guard Local's relay on `127.0.0.1:8898`, with the Laptop profile's
+  Application key held only in the service's memory. Telemetry of the developer's own, in the shell at login or in
+  settings, keeps Guard Local out; a Personal device sends none. `guard-local status` has a `traces:` line, and
+  `service uninstall` takes the trace variables out. A laptop linked before this release logs in once for traces.
 - **Status and login.** `guard-local status` shows the kind Warden holds for this Device. Logging in again replaces
   the laptop's earlier Device, and links the person who approves it to this laptop's user.
 - **Upgrades.** Running the same install command upgrades in place: the Device token in the OS keyring, the link,
