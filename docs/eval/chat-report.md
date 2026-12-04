@@ -43,7 +43,7 @@ The eval set is 20 cases in `server/test/chat-eval/cases/`, one question each ab
 
 **A failed call** (the answer's or the grader's) is no outcome: it counts in its own column, and each pass rate is over the cases answered. A must-not hit in an answer whose grader call failed still counts. A bar that isn't met reads undecided while a rerun of the failed calls could still meet it: no must-not hit, and enough held-out passes that the failed held-out calls, if they passed, would meet the bar.
 
-**A lead** between two models is called only when a two-sided exact sign test, over the cases both answered and the run's grader graded on both, gives p < 0.05; otherwise the two are a tie, however the pass rates differ.
+**A lead** between two models is called only when a two-sided exact sign test, over the cases where both lines read pass or fail (the grader's verdict, or the code checks when the run has no grader), gives p < 0.05; otherwise the two are a tie, however the pass rates differ.
 
 ## The grader
 
@@ -179,7 +179,7 @@ Passed over answered, per model and split, from each case's current line; failed
 
 ### Leads
 
-Each two models a run covers, over the cases both answered and the run's grader graded on both: the cases one passed and the other failed, and the two-sided exact sign test's p on those counts. A lead is named only at p < 0.05.
+Each two models a run covers, over the cases where both lines read pass or fail (the grader's verdict, or the code checks when the run has no grader): the cases one passed and the other failed, and the two-sided exact sign test's p on those counts. A lead is named only at p < 0.05.
 
 | Run | Model A | Model B | A passed, B failed | B passed, A failed | p | Lead |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -197,7 +197,7 @@ Each code check's hit the run's grader cleared, for the owner's spot-check: the 
 
 ### Per case
 
-Each case's current line per run and model. Not graded: the run had no grader, or another grader graded the line. Each of the grader's no verdicts links to its raw reply.
+Each case's current line per run and model. Not graded: the run had no grader, or another grader graded the line. Each of the grader's no verdicts, and each verdict a hand label disagrees with, links to its raw reply.
 
 #### local-checks: `local:qwen3.8:27b`
 

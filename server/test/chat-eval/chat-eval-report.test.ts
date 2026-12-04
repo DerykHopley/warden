@@ -19,6 +19,7 @@ import {
   HAIKU,
   noProblems,
   OSS,
+  replyOf,
   saidNo,
   sonnetSaid,
   SONNET,
@@ -175,6 +176,18 @@ describe("renderChatReport: the headings", () => {
     expect(criteria).toMatch(
       /A lead\*\* between two models is called only when .*sign test.*p < 0\.05/,
     );
+  });
+
+  it("says a lead's cases are those where both lines read pass or fail, by the code checks when a run has no grader", () => {
+    const text = render([{ name: "first" }], { first: passingFile() });
+    const where =
+      "the cases where both lines read pass or fail (the grader's verdict, or the code checks when the run has no " +
+      "grader)";
+
+    for (const part of [section(text, "## Success criteria"), section(text, "### Leads")]) {
+      expect(part).toContain(where);
+      expect(part).not.toContain("graded on both");
+    }
   });
 });
 
@@ -710,9 +723,8 @@ describe("renderChatReport: raw grader replies", () => {
 
     const replies = section(text, "## Raw grader replies");
     const block = replies.slice(replies.indexOf(`<a id="${anchor}"></a>`));
-    expect(block).toMatch(
-      new RegExp(`^<a id="${anchor}"></a>\\*\\*first\\*\\*, \`${HAIKU}\`, ${linked.name}:`),
-    );
+    const heading = `<a id="${anchor}"></a>**first**, \`${HAIKU}\`, ${linked.name}:`;
+    expect(block.slice(0, heading.length)).toBe(heading);
     expect(block).toContain(`\n\n\`\`\`\n${REPLY}\n\`\`\``);
     expect(replies.match(/<a id=/g)).toHaveLength(1);
   });
@@ -927,6 +939,26 @@ describe("renderChatReport: the grader", () => {
     expect(anchor, "a link to the raw reply").toBeDefined();
     expect(section(text, "## Raw grader replies")).toContain(`<a id="${anchor}"></a>`);
     expect(grader).not.toMatch(new RegExp(`^.*${agrees.name}`, "m"));
+  });
+
+  it("links the per-case cell of a disagreement where the grader said yes to its raw reply block", () => {
+    const c = DEV[0]!;
+    const reply = replyOf({ supported: "yes", unsupported_claims: [] });
+    const text = render(
+      [{ name: "first" }],
+      {
+        first: fullFile(CASES, (one) =>
+          one === c ? { grader: sonnetSaid({ raw_reply: reply }) } : {},
+        ),
+      },
+      [{ run: "first", model: HAIKU, case: c.name, supported: "no", note: "A fact isn't there." }],
+    );
+    const table = section(section(text, "### Per case"), `#### first: \`${HAIKU}\``);
+    const cell = rowOf(table, c.name)[columnOf(table, "Case", "Grader's verdict")]!;
+
+    const anchor = cell.match(/^yes \(\[raw reply\]\(#([\w-]+)\)\)$/)?.[1];
+    expect(anchor, `a link in the verdict cell "${cell}"`).toBeDefined();
+    expect(section(text, "## Raw grader replies")).toContain(`<a id="${anchor}"></a>`);
   });
 });
 

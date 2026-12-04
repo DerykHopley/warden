@@ -3,12 +3,13 @@
 // the committed report is checked against a fresh render, so a run list or results file changed without a re-render
 // fails.
 import {
+  existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
-  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -97,7 +98,7 @@ function reportFolder(
 const folderBytes = (folder: string) =>
   Object.fromEntries(
     readdirSync(folder, { recursive: true, encoding: "utf8" })
-      .filter((path) => statSync(join(folder, path)).isFile())
+      .filter((path) => lstatSync(join(folder, path)).isFile())
       .map((path) => [path, readFileSync(join(folder, path), "utf8")]),
   );
 
@@ -282,6 +283,50 @@ describe("eval:chat-report: refuses bad input with exit 2, naming it and writing
     expect(stdout).toBe("");
     expect(stderr).toBe(`${labelsFile} is one of eval:chat-report's inputs\n`);
     expect(folderBytes(folder.folder)).toEqual(before);
+  });
+
+  it("at a hand-labels file it can't read, naming the read error", async () => {
+    const folder = reportFolder(RUN_LIST, FILES, null);
+    const labelsFile = join(folder.folder, "chat-hand-labels.json");
+    mkdirSync(labelsFile);
+    const before = folderBytes(folder.folder);
+
+    const { code, stdout, stderr } = await chatReport([folder.runsFile, folder.report]);
+
+    expect(code).toBe(2);
+    expect(stdout).toBe("");
+    expect(stderr).toContain(`can't read the hand labels ${labelsFile}: EISDIR`);
+    expect(stderr).not.toContain("isn't JSON");
+    expect(folderBytes(folder.folder)).toEqual(before);
+  });
+
+  it("at a report path linked to a results file no run names, which keeps its bytes", async () => {
+    const folder = reportFolder(RUN_LIST, { ...FILES, "other.jsonl": fullFile(CASES) });
+    const link = join(folder.folder, "link.md");
+    symlinkSync(join(folder.folder, "chat-results", "other.jsonl"), link);
+    const before = folderBytes(folder.folder);
+
+    const { code, stdout, stderr } = await chatReport([folder.runsFile, link]);
+
+    expect(code).toBe(2);
+    expect(stdout).toBe("");
+    expect(stderr).toBe(`${link} is inside chat-results/, which holds the raw results\n`);
+    expect(folderBytes(folder.folder)).toEqual(before);
+  });
+
+  it("at a report path that is a dangling link to the missing hand-labels file, which stays missing", async () => {
+    const folder = reportFolder(RUN_LIST, FILES, null);
+    const link = join(folder.folder, "link.md");
+    symlinkSync("chat-hand-labels.json", link);
+    const before = folderBytes(folder.folder);
+
+    const { code, stdout, stderr } = await chatReport([folder.runsFile, link]);
+
+    expect(code).toBe(2);
+    expect(stdout).toBe("");
+    expect(stderr).toBe(`${link} is one of eval:chat-report's inputs\n`);
+    expect(folderBytes(folder.folder)).toEqual(before);
+    expect(existsSync(join(folder.folder, "chat-hand-labels.json"))).toBe(false);
   });
 
   it("at a report path inside chat-results/ that no run names, which keeps its bytes", async () => {

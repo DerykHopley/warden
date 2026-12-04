@@ -7,7 +7,15 @@
 // line whose case isn't in the case set or whose split or stratum isn't its case's, a model the run covers missing a
 // case (a run's `models` names those it covers; with none named, it covers every model in its file), and a hand label
 // with no line its run's grader graded.
-import { existsSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  lstatSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  realpathSync,
+  writeFileSync,
+} from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { firstIssue } from "../judge-eval/eval-cases.ts";
@@ -148,9 +156,17 @@ const HAND_LABELS_NAME = "chat-hand-labels.json";
 /** The hand labels in `file`, or none when it's missing. Throws naming the file when it isn't `ChatHandLabels`. */
 function readHandLabels(file: string): ChatHandLabels {
   if (!existsSync(file)) return { labels: [] };
+  let text: string;
+  try {
+    text = readFileSync(file, "utf8");
+  } catch (error) {
+    throw new Error(`can't read the hand labels ${file}: ${(error as Error).message}`, {
+      cause: error,
+    });
+  }
   let value: unknown;
   try {
-    value = JSON.parse(readFileSync(file, "utf8"));
+    value = JSON.parse(text);
   } catch {
     throw new Error(`${file} isn't JSON`);
   }
@@ -159,20 +175,36 @@ function readHandLabels(file: string): ChatHandLabels {
   return parsed.data;
 }
 
-/** `path` with its folder's links resolved, as far as that folder exists: what a write to it would land on. */
-function realFolderOf(path: string): string {
+/** Links followed before giving up on a chain of dangling links, as the kernel gives up with ELOOP. */
+const MAX_LINKS = 40;
+
+/**
+ * The file a write to `path` would land on, with every link resolved: the whole path's when it exists, the target of
+ * a dangling link (followed on), or else its folder's, as far as that folder exists. `writeFileSync` follows a link,
+ * so a link anywhere on the path, or the path itself as a link, lands on its target.
+ */
+function writeTarget(path: string, links = 0): string {
+  if (existsSync(path)) return realpathSync(path);
+  let link = false;
+  try {
+    link = lstatSync(path).isSymbolicLink();
+  } catch {
+    // Nothing at the path: the write makes it, in its folder.
+  }
+  if (link && links < MAX_LINKS)
+    return writeTarget(resolve(dirname(path), readlinkSync(path)), links + 1);
   const folder = dirname(path);
   return existsSync(folder) ? join(realpathSync(folder), basename(path)) : path;
 }
 
 /**
- * Whether `reportFile` lies inside the `chat-results/` folder beside `runsFile` (#1110): a report written there would
- * sit among the raw results it's rendered from, or overwrite one no run names yet.
+ * Whether `target` (a `writeTarget`) lies inside the `chat-results/` folder beside `runsFile` (#1110): a report
+ * written there would sit among the raw results it's rendered from, or overwrite one no run names yet.
  */
-function insideResults(reportFile: string, runsFile: string): boolean {
+function insideResults(target: string, runsFile: string): boolean {
   const folder = join(dirname(runsFile), "chat-results");
   const from = existsSync(folder) ? realpathSync(folder) : folder;
-  const inside = relative(from, realFolderOf(reportFile));
+  const inside = relative(from, target);
   return inside !== "" && !inside.startsWith("..") && !isAbsolute(inside);
 }
 
@@ -190,15 +222,12 @@ function main(argv: readonly string[]): number {
       : args.map((given) => resolve(from, given));
   try {
     const { inputs, files } = readChatReportInputs(runsFile!);
-    // By the file on disk, not its spelling: a symlink or a hard link to an input is that input. A missing hand-labels
-    // file is an input too: the next render would read the report as its labels.
-    if (
-      files.some(
-        (file) => sameFile(reportFile!, file) || realFolderOf(reportFile!) === realFolderOf(file),
-      )
-    )
+    // By the file a write lands on, not its spelling: a symlink (dangling or not) or a hard link to an input is that
+    // input. A missing hand-labels file is an input too: the next render would read the report as its labels.
+    const target = writeTarget(reportFile!);
+    if (files.some((file) => sameFile(reportFile!, file) || target === writeTarget(file)))
       throw new Error(`${reportFile} is one of eval:chat-report's inputs`);
-    if (insideResults(reportFile!, runsFile!))
+    if (insideResults(target, runsFile!))
       throw new Error(`${reportFile} is inside chat-results/, which holds the raw results`);
     writeFileSync(reportFile!, renderChatReport(inputs));
     console.log(`wrote ${reportFile}`);

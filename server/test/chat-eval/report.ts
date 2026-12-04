@@ -348,6 +348,10 @@ function medianTime(view: ModelView): string {
 /** The p under which a lead between two models is called real. */
 const LEAD_P = 0.05;
 
+/** The cases a lead is tested over, as the report words it: `leads` counts a case only when both outcomes are counted. */
+const LEAD_CASES =
+  "the cases where both lines read pass or fail (the grader's verdict, or the code checks when the run has no grader)";
+
 /**
  * The two-sided exact sign test (#1110) on the cases where one model passed and the other failed: model A alone
  * passed `aOnly` of them, model B alone `bOnly`. Its p is the chance of a split at least this uneven if neither model
@@ -381,6 +385,10 @@ const linkKey = (run: string, model: ModelView, c: string) => JSON.stringify([ru
 /** Where a linked line's verdict points: its raw reply block, or the words saying none was saved. */
 const linkTo = (linked: Linked | undefined) =>
   linked?.anchor == null ? "no raw reply saved" : `[raw reply](#${linked.anchor})`;
+
+/** A per-case verdict cell: the verdict, with its link when the line is linked (a no, or a hand-check disagreement). */
+const withLink = (verdict: string, linked: Linked | undefined) =>
+  linked === undefined ? verdict : `${verdict} (${linkTo(linked)})`;
 
 /** Whether `line` reads as the run's grader's no in the per-case table. */
 const saidNoOn = (line: ChatEvalResultLine, grader: GraderRef | null) =>
@@ -593,8 +601,8 @@ function leads(views: readonly RunView[], cases: readonly ChatCase[]): string {
   );
   return [
     "### Leads",
-    "Each two models a run covers, over the cases both answered and the run's grader graded on both: the cases one " +
-      `passed and the other failed, and the two-sided exact sign test's p on those counts. A lead is named only at p < ${LEAD_P}.`,
+    `Each two models a run covers, over ${LEAD_CASES}: the cases one passed and the other failed, and the two-sided ` +
+      `exact sign test's p on those counts. A lead is named only at p < ${LEAD_P}.`,
     rows.length === 0
       ? "No run covers two models."
       : table(
@@ -703,9 +711,8 @@ function successCriteria(cases: readonly ChatCase[]): string {
       "is over the cases answered. A must-not hit in an answer whose grader call failed still counts. A bar that " +
       "isn't met reads undecided while a rerun of the failed calls could still meet it: no must-not hit, and enough " +
       "held-out passes that the failed held-out calls, if they passed, would meet the bar.",
-    "**A lead** between two models is called only when a two-sided exact sign test, over the cases both answered " +
-      `and the run's grader graded on both, gives p < ${LEAD_P}; otherwise the two are a tie, however the pass ` +
-      "rates differ.",
+    `**A lead** between two models is called only when a two-sided exact sign test, over ${LEAD_CASES}, gives ` +
+      `p < ${LEAD_P}; otherwise the two are a tie, however the pass rates differ.`,
   ].join("\n\n");
 }
 
@@ -942,7 +949,7 @@ function perCase(
   return [
     "### Per case",
     "Each case's current line per run and model. Not graded: the run had no grader, or another grader graded the line. " +
-      "Each of the grader's no verdicts links to its raw reply.",
+      "Each of the grader's no verdicts, and each verdict a hand label disagrees with, links to its raw reply.",
     ...views.flatMap(({ run, grader, models }) =>
       models.map((model) =>
         [
@@ -959,9 +966,7 @@ function perCase(
                   c.stratum,
                   outcomeOf(line, grader),
                   checksLeft(line, grader),
-                  saidNoOn(line, grader)
-                    ? `${verdictOf(line, grader)} (${linkTo(linked.get(linkKey(run.name, model, c.name)))})`
-                    : verdictOf(line, grader),
+                  withLink(verdictOf(line, grader), linked.get(linkKey(run.name, model, c.name))),
                 ],
               ];
             }),
