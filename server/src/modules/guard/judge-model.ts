@@ -27,6 +27,9 @@ export const OPENROUTER_PROVIDER = {
 /** How long the model call, and its answer's body, may take. */
 export const JUDGE_CALL_TIMEOUT_MS = 60_000;
 
+/** What a model's failures name the call as, unless its caller names another (Ask Warden names its own). */
+export const JUDGE_MODEL_CALL = "the Judge's model call";
+
 export type ChatMessage = { role: "system" | "user"; content: string };
 
 /**
@@ -79,8 +82,8 @@ export class ModelCallFailed extends Error {
 }
 
 /** A non-2xx answer: a 429 or a 5xx may answer next time; a 5xx or a 408 may have run, and been billed. */
-const answeredStatus = (status: number) =>
-  new ModelCallFailed(`the Judge's model call answered ${status}`, {
+const answeredStatus = (step: string, status: number) =>
+  new ModelCallFailed(`${step} answered ${status}`, {
     retry: status === 429 || status >= 500,
     billed: status === 408 || status >= 500,
   });
@@ -126,14 +129,13 @@ function readUsage(usage: unknown): ModelUsage | undefined {
  * Why a call failed, without the URL, the prompt or the answer: the pinned connection's reason, the timeout, an
  * answer over the cap, or the connection error's code (ECONNREFUSED and the like).
  */
-function callFailure(error: CallFailed): string {
+function callFailure(step: string, error: CallFailed): string {
   const cause = error.cause;
-  if (cause instanceof AddressRefused)
-    return `the Judge's model call was refused: ${cause.message}`;
-  if (cause instanceof AnswerTooLarge) return `the Judge's model call failed: ${cause.message}`;
+  if (cause instanceof AddressRefused) return `${step} was refused: ${cause.message}`;
+  if (cause instanceof AnswerTooLarge) return `${step} failed: ${cause.message}`;
   if (timedOut(cause)) return error.message;
   const named = failureCode(cause) ?? (cause instanceof Error ? cause.name : "an error");
-  return `the Judge's model call failed: ${named}`;
+  return `${step} failed: ${named}`;
 }
 
 /**
@@ -142,7 +144,8 @@ function callFailure(error: CallFailed): string {
  * the JSON-schema request is followed by one more request in JSON mode (`{ type: "json_object" }`), for a server that
  * doesn't take a schema; the verdict is checked against the schema either way. A call with no schema sends no
  * `response_format` and never falls back. `fetch` is a test's fake. A call that times out or loses its connection
- * throws ModelCallFailed naming the reason (`callFailure`), as a non-2xx answer does.
+ * throws ModelCallFailed naming the reason (`callFailure`), as a non-2xx answer does; each failure names the call as
+ * `step` (the Judge's by default).
  */
 export function chatCompletionsModel({
   baseUrl,
@@ -152,6 +155,7 @@ export function chatCompletionsModel({
   jsonModeFallback = false,
   fetch = globalThis.fetch,
   timeoutMs = JUDGE_CALL_TIMEOUT_MS,
+  step = JUDGE_MODEL_CALL,
 }: {
   baseUrl: string;
   apiKey?: string;
@@ -160,12 +164,13 @@ export function chatCompletionsModel({
   jsonModeFallback?: boolean;
   fetch?: Fetch;
   timeoutMs?: number;
+  step?: string;
 }): JudgeModel {
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (apiKey !== undefined) headers.Authorization = `Bearer ${apiKey}`;
   const call = (messages: ChatMessage[], responseFormat?: Record<string, unknown>) =>
     callJson(fetch, {
-      step: "the Judge's model call",
+      step,
       url: `${baseUrl}/chat/completions`,
       init: {
         method: "POST",
@@ -194,7 +199,7 @@ export function chatCompletionsModel({
       }
       return answer;
     } catch (error) {
-      if (error instanceof CallFailed) throw new ModelCallFailed(callFailure(error));
+      if (error instanceof CallFailed) throw new ModelCallFailed(callFailure(step, error));
       throw error;
     }
   };
@@ -203,10 +208,10 @@ export function chatCompletionsModel({
     paid: false,
     async complete(messages, schema) {
       const answer = await answerTo(messages, schema);
-      if (!answer.ok) throw answeredStatus(answer.status);
+      if (!answer.ok) throw answeredStatus(step, answer.status);
       const completion = Completion.safeParse(answer.body);
       if (!completion.success) {
-        throw new ModelCallFailed("the Judge's model call answered no chat completion");
+        throw new ModelCallFailed(`${step} answered no chat completion`);
       }
       const { content, refusal } = completion.data.choices[0]!.message;
       const usage = readUsage(completion.data.usage);
@@ -263,7 +268,8 @@ export function localModel({
  * The Judge's model on OpenRouter, with its routing (`OPENROUTER_PROVIDER`): paid, its usage block read from every
  * answer (OpenRouter always sends one; no request field asks for it). `only` pins the call to those providers
  * (`provider.only`), beside the routing's fields, never in place of them: such as Azure for GPT-6 Luna, whose OpenAI
- * endpoints keep data for safety review (spec #1072, Q9).
+ * endpoints keep data for safety review (spec #1072, Q9). `step` names the call in its failures (the Judge's by
+ * default).
  */
 export function openRouterModel({
   only,
@@ -274,6 +280,7 @@ export function openRouterModel({
   only?: readonly string[];
   fetch?: Fetch;
   timeoutMs?: number;
+  step?: string;
 }): JudgeModel {
   const inner = chatCompletionsModel({
     ...options,

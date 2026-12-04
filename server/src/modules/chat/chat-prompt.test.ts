@@ -129,4 +129,48 @@ describe("chatPrompt's input budget", () => {
     // One more event would not have fitted.
     expect(user.length + events[0]!.text.length).toBeGreaterThan(CHAT_USER_MESSAGE_MAX_CHARS);
   });
+
+  /** A record whose text alone is over the budget once escaped: `&` is five characters as `&amp;`. */
+  const overBudget = (session?: Finding["evidence"]["session"]) => {
+    const observation = DEMO_OBSERVATIONS.envSettings;
+    return {
+      ...findingFrom(observation),
+      title: "T".repeat(6_000),
+      evidence: { summary: "&".repeat(9_000), ...(session === undefined ? {} : { session }) },
+    } as Finding;
+  };
+
+  it("is a hard cap: with no events left to cut, it cuts the record's longest text, keeping each line's label and the question whole", () => {
+    const question = "<".repeat(2_000);
+
+    const { user } = chatPrompt({ finding: overBudget(), assessment: null }, question);
+
+    expect(user.length).toBeLessThanOrEqual(CHAT_USER_MESSAGE_MAX_CHARS);
+    const record = recordIn(user);
+    expect(record).toContain("Rule id: guard/agent-can-read-env");
+    expect(record).toContain(`The Rule's fix: ${packRule("guard/agent-can-read-env").fix}`);
+    expect(record).toMatch(/Evidence summary: (&amp;)+… \[cut to fit\]\n/);
+    expect(user).toContain(`<question>${"&lt;".repeat(2_000)}</question>`);
+  });
+
+  it("cuts every event before it cuts the record's text", () => {
+    const { session } = DEMO_OBSERVATIONS.printed.evidence;
+    const finding = overBudget(session);
+
+    const { user } = chatPrompt({ finding, assessment: null }, QUESTION);
+
+    expect(user.length).toBeLessThanOrEqual(CHAT_USER_MESSAGE_MAX_CHARS);
+    expect(user).not.toContain("<agent_event");
+    expect(user).toContain(`the ${session.events.length} oldest left out to fit`);
+    expect(user).toContain("… [cut to fit]");
+  });
+
+  it("leaves a record that fits as it is, with nothing cut", () => {
+    const { user } = chatPrompt(
+      { finding: findingFrom(DEMO_OBSERVATIONS.envSettings), assessment: null },
+      QUESTION,
+    );
+
+    expect(user).not.toContain("cut to fit");
+  });
 });

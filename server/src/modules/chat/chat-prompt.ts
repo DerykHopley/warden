@@ -16,10 +16,10 @@ import { DEFAULT_PACK } from "../guard/default-pack.ts";
 export interface ChatRecord {
   finding: Finding;
   /**
-   * Patch's assessment of the Finding's CVE; null for another module's Finding, or a Patch Finding whose CVE the CVE
-   * snapshot doesn't hold.
+   * Patch's assessment of the Finding's CVE; "not_in_snapshot" for a Patch Finding whose CVE the CVE snapshot doesn't
+   * hold; null for another module's Finding, or a Patch Finding that names no CVE.
    */
-  assessment: PatchAssessment | null;
+  assessment: PatchAssessment | "not_in_snapshot" | null;
 }
 
 /**
@@ -109,11 +109,13 @@ function findingLines(finding: Finding): string[] {
   ];
 }
 
-/** A Patch Finding's CVE record from its assessment, or the line that says the snapshot doesn't hold it. */
-function cveLines(finding: Finding, assessment: PatchAssessment | null): string[] {
-  if (assessment === null) {
-    return finding.module === "patch" ? ["The CVE record: not in Warden's CVE snapshot"] : [];
-  }
+/**
+ * A Patch Finding's CVE record from its assessment, the line that says the snapshot doesn't hold it, or nothing for a
+ * Finding that names no CVE.
+ */
+function cveLines(assessment: ChatRecord["assessment"]): string[] {
+  if (assessment === null) return [];
+  if (assessment === "not_in_snapshot") return ["The CVE record: not in Warden's CVE snapshot"];
   const { epss, kev, priority } = assessment;
   return [
     `CVE: ${assessment.cve_id}, NVD page ${assessment.links.nvd}`,
@@ -151,18 +153,78 @@ function eventTag(event: MaskedAgentEvent): string {
   return `<agent_event ${attributes}>${escapeText(event.text)}</agent_event>`;
 }
 
+/** What ends a text cut to fit the budget. */
+const CUT_MARK = "… [cut to fit]";
+
+/** `text`'s first `keep` characters, never half of a surrogate pair, then the cut mark. */
+function cutTo(text: string, keep: number): string {
+  const end = /[\uD800-\uDBFF]/.test(text[keep - 1] ?? "") ? keep - 1 : keep;
+  return text.slice(0, end) + CUT_MARK;
+}
+
+/** The largest whole number from `low` to `high` that `holds` (true at `low`, false at `high`), found by halving. */
+function largest(low: number, high: number, holds: (n: number) => boolean): number {
+  while (high - low > 1) {
+    const middle = Math.floor((low + high) / 2);
+    if (holds(middle)) low = middle;
+    else high = middle;
+  }
+  return low;
+}
+
+/**
+ * `texts` with their longest ones (by escaped length) cut, one at a time, each keeping the most of itself that lets
+ * `fits` hold, and never less than its first `floor(text)` characters (a line's label). When every text cut to its
+ * floor still doesn't fit, they come back cut that far.
+ */
+function cutLongest(
+  texts: string[],
+  floor: (text: string) => number,
+  fits: (texts: string[]) => boolean,
+): string[] {
+  const kept = [...texts];
+  const left = new Set(texts.keys());
+  while (!fits(kept)) {
+    const longest = [...left].reduce<number | undefined>(
+      (best, i) =>
+        best === undefined || escapeText(kept[i]!).length > escapeText(kept[best]!).length
+          ? i
+          : best,
+      undefined,
+    );
+    if (longest === undefined) break;
+    left.delete(longest);
+    const text = kept[longest]!;
+    const lowest = floor(text);
+    if (cutTo(text, lowest).length >= text.length) continue;
+    const cutAt = (keep: number) => kept.map((t, i) => (i === longest ? cutTo(text, keep) : t));
+    kept[longest] = fits(cutAt(lowest))
+      ? cutTo(
+          text,
+          largest(lowest, text.length, (keep) => fits(cutAt(keep))),
+        )
+      : cutTo(text, lowest);
+  }
+  return kept;
+}
+
+/** A record line's label (`Title: ` and the like), which a cut keeps. */
+const labelOf = (line: string) => line.indexOf(": ") + 2;
+
 /**
  * Ask Warden's two messages for `question` about `record`: the instructions, then the record and question as tagged
- * data. A session Finding's events are its last ones, kept whole, that let the user message fit
- * `CHAT_USER_MESSAGE_MAX_CHARS`; the record says how many oldest ones were left out.
+ * data. The user message is never over `CHAT_USER_MESSAGE_MAX_CHARS`. A session Finding's events are its last ones,
+ * kept whole, that let it fit, and the record says how many oldest ones were left out. With every event left out and
+ * still over, the record's longest lines are cut, each keeping its label and ending in a cut mark; and only then the
+ * question (never for one `ChatAnswers` takes, as its limit leaves room).
  */
 export function chatPrompt(record: ChatRecord, question: string): { system: string; user: string } {
   const { finding, assessment } = record;
-  const lines = [...findingLines(finding), ...cveLines(finding, assessment)].map(escapeText);
+  const lines = [...findingLines(finding), ...cveLines(assessment)];
   const session = finding.evidence.session;
   const events = session?.events ?? [];
 
-  const userWith = (kept: number) => {
+  const userWith = (kept: number, recordLines: string[], asked: string) => {
     const eventLines =
       session === undefined
         ? []
@@ -173,23 +235,28 @@ export function chatPrompt(record: ChatRecord, question: string): { system: stri
           ];
     return [
       "<finding_record>",
-      ...lines,
+      ...recordLines.map(escapeText),
       ...eventLines,
       "</finding_record>",
-      `<question>${escapeText(question)}</question>`,
+      `<question>${escapeText(asked)}</question>`,
     ].join("\n");
   };
+  const fitting = (user: string) => user.length <= CHAT_USER_MESSAGE_MAX_CHARS;
+  const answer = (user: string) => ({ system: SYSTEM, user });
 
-  // More events never make a shorter message, so the most that fit is found by halving: `low` fits, `high` doesn't.
-  if (userWith(events.length).length <= CHAT_USER_MESSAGE_MAX_CHARS) {
-    return { system: SYSTEM, user: userWith(events.length) };
+  if (fitting(userWith(events.length, lines, question))) {
+    return answer(userWith(events.length, lines, question));
   }
-  let low = 0;
-  let high = events.length;
-  while (high - low > 1) {
-    const middle = Math.floor((low + high) / 2);
-    if (userWith(middle).length <= CHAT_USER_MESSAGE_MAX_CHARS) low = middle;
-    else high = middle;
+  if (fitting(userWith(0, lines, question))) {
+    // More events never make a shorter message, so the most that fit is found by halving.
+    const kept = largest(0, events.length, (n) => fitting(userWith(n, lines, question)));
+    return answer(userWith(kept, lines, question));
   }
-  return { system: SYSTEM, user: userWith(low) };
+  const cutLines = cutLongest(lines, labelOf, (texts) => fitting(userWith(0, texts, question)));
+  const [asked] = cutLongest(
+    [question],
+    () => 0,
+    ([text]) => fitting(userWith(0, cutLines, text!)),
+  );
+  return answer(userWith(0, cutLines, asked!));
 }
