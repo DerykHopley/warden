@@ -640,7 +640,7 @@ describe("SetupPage: Grant write access (#224, story 5)", () => {
     expect(refreshMe).toHaveBeenCalledOnce();
   });
 
-  it("shows the not-answering line with Retry when the write app answers 502, and the link after Retry", async () => {
+  it("shows the not-answering line with Retry when the write app answers 502, and the link after Retry, with focus (#1029)", async () => {
     let answer = () => json(502, { error: "GitHub didn't answer" });
     renderSetup("admin", { writeApp: () => answer() });
 
@@ -648,7 +648,7 @@ describe("SetupPage: Grant write access (#224, story 5)", () => {
     answer = writeApp;
     await userEvent.click(write().getByRole("button", { name: "Retry" }));
 
-    expect(await write().findByRole("link", { name: "Install the write app" })).toBeInTheDocument();
+    expect(await write().findByRole("link", { name: "Install the write app" })).toHaveFocus();
   });
 
   it.each<Role>(["lead", "member"])(
@@ -2460,6 +2460,73 @@ describe("LinkInstallation: Last step shows only with Sign in (#986)", () => {
       const signIn = await screen.findByRole("button", { name: "Sign in with GitHub" });
       const line = screen.getByText((text) => text.startsWith(through));
       expect(line.compareDocumentPosition(signIn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    },
+  );
+});
+
+describe("AppNotReady: Retry keeps focus (#1029)", () => {
+  type Answer = Response | Promise<Response>;
+  /** The app call's answers in turn: a 500 first, then each one a test sets before pressing Retry. */
+  function appAnswers() {
+    let next: () => Answer = () => json(500, { error: "Refused" });
+    return {
+      route: () => next(),
+      answerNextWith: (answer: () => Answer) => {
+        next = answer;
+      },
+    };
+  }
+
+  it.each<[ConnectApp, () => Response]>([
+    ["read", app],
+    ["write", writeApp],
+  ])(
+    "on the %s app's Connect page, a Retry answered 200 moves focus to Sign in with GitHub",
+    async (which, answered) => {
+      const answers = appAnswers();
+      renderConnect(which, answers.route);
+      const retry = await screen.findByRole("button", { name: "Retry" });
+
+      answers.answerNextWith(answered);
+      await userEvent.click(retry);
+
+      expect(await screen.findByRole("button", { name: "Sign in with GitHub" })).toHaveFocus();
+    },
+  );
+
+  // The Grant write access section's Retry is checked by its own test under "SetupPage: Grant write access".
+  it("in Setup's GitHub section, a Retry answered 200 moves focus to the install link", async () => {
+    const answers = appAnswers();
+    renderSetup("admin", { githubApp: answers.route });
+    const retry = await github().findByRole("button", { name: "Retry" });
+
+    answers.answerNextWith(app);
+    await userEvent.click(retry);
+
+    expect(await github().findByRole("link", { name: "Install the GitHub app" })).toHaveFocus();
+  });
+
+  it.each<[string, (route: () => Answer) => void, () => ReturnType<typeof within>]>([
+    ["the Connect page", (route) => renderConnect("read", route), () => within(document.body)],
+    ["Setup's GitHub section", (route) => renderSetup("admin", { githubApp: route }), github],
+  ])(
+    "on %s, Retry is busy while it asks, and a Retry answered 500 again keeps focus on Retry",
+    async (_page, renderWith, region) => {
+      const answers = appAnswers();
+      renderWith(answers.route);
+      const retry = await region().findByRole("button", { name: "Retry" });
+      const again = deferred<Response>();
+
+      answers.answerNextWith(() => again.promise);
+      await userEvent.click(retry);
+      expect(retry).toHaveAttribute("aria-busy", "true");
+      expect(retry).toHaveFocus();
+      await act(async () => again.resolve(json(500, { error: "Refused" })));
+
+      await vi.waitFor(() => expect(retry).not.toHaveAttribute("aria-busy"));
+      expect(region().getByRole("button", { name: "Retry" })).toBe(retry);
+      expect(retry).toHaveFocus();
+      expect(screen.queryByRole("button", { name: "Sign in with GitHub" })).toBeNull();
     },
   );
 });
