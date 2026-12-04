@@ -63,8 +63,8 @@ export const pseudonymIn = (team: string, userName: string) =>
  * the committed `ACCEPTED_RELEASE_HASHES`. With `laptopProfiles`, the Laptop profiles routes are mounted too, on the
  * same Findings, so a case can set a Standing acceptance and then report (#837). Laptop user names give pseudonyms
  * under `PSEUDONYM_KEY`, at login and on a typed link, unless `linking` is false (no pseudonym key); `wrapLink` swaps
- * the login's link write (#804). `clerk` adds Clerk calls to the membership list (each other one refused), and
- * `closesLeavers: false` leaves the leave step's close unwired, as a test's `createMembers` without it.
+ * the login's link write (#804). `closesLeavers: false` leaves the leave step's close unwired, as a test's
+ * `createMembers` without it.
  */
 export function devicesApp(
   { publicPem, withTeam }: DeviceSuite,
@@ -75,7 +75,6 @@ export function devicesApp(
     laptopProfiles = false,
     linking = true,
     wrapLink = (link) => link,
-    clerk: clerkCalls = {},
     closesLeavers = true,
   }: {
     wrap?: (devices: Devices) => Devices;
@@ -84,7 +83,6 @@ export function devicesApp(
     laptopProfiles?: boolean;
     linking?: boolean;
     wrapLink?: (link: LinkVerified) => LinkVerified;
-    clerk?: Partial<ClerkOrganizations>;
     closesLeavers?: boolean;
   } = {},
 ) {
@@ -92,11 +90,7 @@ export function devicesApp(
   const clock = { at: Date.parse("2026-12-01T09:00:00Z") };
   const now = () => clock.at;
   const inClerk = new Set([ADMIN, ALICE, BOB, CAROL]);
-  const clerk: ClerkOrganizations = {
-    ...noClerk,
-    memberIds: async () => [...inClerk],
-    ...clerkCalls,
-  };
+  const clerk: ClerkOrganizations = { ...noClerk, memberIds: async () => [...inClerk] };
   const findings = wrapFindings(createFindings({ withTeam, moveRules: MOVE_RULES }));
   const devices = wrap(
     createDevices({ withTeam, now, linkVerified: wrapLink(linkVerified), findings }),
