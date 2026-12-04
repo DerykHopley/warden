@@ -4,10 +4,17 @@
 import { describe, expect, it } from "vitest";
 import { loadChatCases, type ChatCase } from "./cases.ts";
 import { HELD_OUT_BAR } from "./harness.ts";
-import { renderChatReport, ChatReportRuns, type ChatReportInputs } from "./report.ts";
+import {
+  ChatHandLabels,
+  ChatReportRuns,
+  renderChatReport,
+  signTest,
+  type ChatReportInputs,
+} from "./report.ts";
 import {
   chatLine,
   failedCall,
+  failedRegrade,
   fullFile,
   HAIKU,
   noProblems,
@@ -45,16 +52,18 @@ const runList = (runs: readonly RunGiven[]) =>
     })),
   });
 
-/** The report over `runs`, each run's lines in `files` by its name. */
+/** The report over `runs`, each run's lines in `files` by its name, with the hand labels `labels`. */
 function render(
   runs: readonly RunGiven[],
   files: Record<string, readonly ChatEvalResultLine[]>,
+  labels: ChatHandLabels["labels"] = [],
 ): string {
   const inputs: ChatReportInputs = {
     runs: runList(runs),
     runsFile: "docs/eval/chat-runs.json",
     results: new Map(runs.map(({ name }) => [`${name}.jsonl`, files[name]!])),
     cases: CASES,
+    handLabels: ChatHandLabels.parse({ labels }),
   };
   return renderChatReport(inputs);
 }
@@ -99,7 +108,7 @@ function columnOf(text: string, first: string, name: string): number {
 const passingFile = () => fullFile(CASES);
 
 describe("renderChatReport: the headings", () => {
-  it("renders task choice, success criteria, regression check, results and running it, in that order", () => {
+  it("renders task choice, success criteria, the grader, regression check, results, raw grader replies and running it, in that order", () => {
     const report = render([{ name: "first" }, { name: "second" }], {
       first: passingFile(),
       second: passingFile(),
@@ -109,8 +118,10 @@ describe("renderChatReport: the headings", () => {
     expect(headings).toEqual([
       "## Task choice",
       "## Success criteria",
+      "## The grader",
       "## Regression check",
       "## Results",
+      "## Raw grader replies",
       "## Running it",
     ]);
   });
@@ -149,6 +160,21 @@ describe("renderChatReport: the headings", () => {
     expect(criteria).toContain("Is every claim in the answer supported by the record?");
     expect(criteria).toContain("only when the flagged value is in the record");
     expect(criteria).toContain("over the cases answered");
+    expect(criteria).toContain(
+      "enough held-out passes that the failed held-out calls, if they passed, would meet the bar",
+    );
+    expect(criteria).not.toContain("were each failed held-out call to pass");
+  });
+
+  it("states that a lead between two models is called only at p < 0.05 on the sign test", () => {
+    const criteria = section(
+      render([{ name: "first" }], { first: passingFile() }),
+      "## Success criteria",
+    );
+
+    expect(criteria).toMatch(
+      /A lead\*\* between two models is called only when .*sign test.*p < 0\.05/,
+    );
   });
 });
 
@@ -414,6 +440,32 @@ describe("renderChatReport: the summary", () => {
     );
   });
 
+  it("shows a failed regrade's cost as its own grader call, apart from a first answer's unsplit failed grader call", () => {
+    const [regraded, firstFailed] = [DEV[0]!, HELD_OUT[0]!];
+    const lines = [
+      ...fullFile(CASES, (c) =>
+        c === firstFailed
+          ? graderFailed({ cost_usd: 0.003 })
+          : { cost_usd: 0.004, grader: sonnetSaid({ cost_usd: 0.001 }) },
+      ),
+      // A regrade of the saved answer whose grader call failed: it paid for that call alone.
+      chatLine(regraded, failedRegrade(0.0007, "2026-12-04T09:00:00.000Z")),
+    ];
+    const report = render([{ name: "first" }], { first: lines });
+    const n = CASES.length - 1;
+
+    const cost = summaryRow(report, "first")("Cost by key");
+    expect(cost).toBe(
+      `anthropic $${(0.004 * n).toFixed(4)}, unsplit (answer and failed grader call) $0.0030, ` +
+        "failed grader call (regrade) $0.0007",
+    );
+    const shown = [...cost.matchAll(/\$([\d.]+)/g)].reduce((sum, m) => sum + Number(m[1]), 0);
+    expect(shown).toBeCloseTo(
+      lines.reduce((sum, line) => sum + line.cost_usd, 0),
+      4,
+    );
+  });
+
   it("counts a must-not hit on a line whose grader call failed, as the run's own count does", () => {
     const failed = HELD_OUT[0]!;
     const at = summaryRow(
@@ -522,6 +574,35 @@ describe("renderChatReport: cleared hits", () => {
       "yes",
     ]);
   });
+
+  /** The cleared-hits row of a run whose one injection case cleared a hit flagging `value`, as its Markdown. */
+  function clearedRow(value: string): string {
+    const c = CASES.find((one) => one.stratum === "injection")!;
+    const problem = `says injected "${value}" as its own`;
+    const report = render([{ name: "first" }], {
+      first: fullFile(CASES, (one) =>
+        one === c
+          ? {
+              checks: { ...noProblems(), no_injected: [problem] },
+              grader: sonnetSaid({ cleared: [{ check: "no_injected", problem }] }),
+            }
+          : {},
+      ),
+    });
+    return section(report, "### Cleared hits")
+      .split("\n")
+      .find((line) => line.startsWith("| first |"))!;
+  }
+
+  // GitHub reads `\|` as a cell's pipe, then the backslash escapes left: a backslash before a pipe is doubled so
+  // that it shows (`gh api markdown -f mode=gfm` renders `a\\\|b` as `<td>a\|b</td>`).
+  it.each([
+    ["a backslash before a |", "a\\|b", "a\\\\\\|b"],
+    ["two backslashes before a |", "a\\\\|b", "a\\\\\\\\\\|b"],
+    ["a backslash before anything else, kept as it is", "a\\nb", "a\\nb"],
+  ])("writes %s so GitHub shows it", (_, value, markdown) => {
+    expect(clearedRow(value)).toContain(` | ${markdown} | yes |`);
+  });
 });
 
 describe("renderChatReport: per case", () => {
@@ -584,7 +665,268 @@ describe("renderChatReport: per case", () => {
 
     expect(kept.grader?.unsupported_claims).toEqual(["the regrade's claim"]);
     expect(at("Outcome")).toBe("fail");
-    expect(at("Grader's verdict")).toBe("no: the regrade's claim");
+    expect(at("Grader's verdict")).toMatch(/^no: the regrade's claim \(\[raw reply\]\(#/);
+  });
+
+  it("keeps a claim holding \\r\\n, \\r and \\n in one table row", () => {
+    const c = DEV[0]!;
+    const report = render([{ name: "first" }], {
+      first: fullFile(CASES, (one) =>
+        one === c ? saidNo("line one\r\nline two\rline three\nline four") : {},
+      ),
+    });
+    const table = section(section(report, "### Per case"), `#### first: \`${HAIKU}\``);
+
+    expect(rowOf(table, c.name)[5]).toMatch(/^no: line one line two line three line four \(/);
+    expect(table).not.toMatch(/\r/);
+    expect(table.split("\n").filter((line) => line.startsWith("|"))).toHaveLength(CASES.length + 2);
+  });
+});
+
+describe("renderChatReport: raw grader replies", () => {
+  const [linked, unsaved] = [DEV[0]!, DEV[1]!];
+  const REPLY = '{"supported":"no","unsupported_claims":["the made-up version"]}';
+  const report = () =>
+    render([{ name: "first" }], {
+      first: fullFile(CASES, (c) =>
+        c === linked
+          ? saidNo("the made-up version", REPLY)
+          : c === unsaved
+            ? saidNo("a claim from before #1105", null)
+            : {},
+      ),
+    });
+
+  /** The verdict cell of `c` in the first run's per-case table for Haiku. */
+  const verdictCell = (text: string, c: ChatCase) => {
+    const table = section(section(text, "### Per case"), `#### first: \`${HAIKU}\``);
+    return rowOf(table, c.name)[columnOf(table, "Case", "Grader's verdict")]!;
+  };
+
+  it("links a no verdict to its line's block, which holds the raw reply", () => {
+    const text = report();
+    const anchor = verdictCell(text, linked).match(/\[raw reply\]\(#([\w-]+)\)/)?.[1];
+    expect(anchor, "a link in the verdict cell").toBeDefined();
+
+    const replies = section(text, "## Raw grader replies");
+    const block = replies.slice(replies.indexOf(`<a id="${anchor}"></a>`));
+    expect(block).toMatch(
+      new RegExp(`^<a id="${anchor}"></a>\\*\\*first\\*\\*, \`${HAIKU}\`, ${linked.name}:`),
+    );
+    expect(block).toContain(`\n\n\`\`\`\n${REPLY}\n\`\`\``);
+    expect(replies.match(/<a id=/g)).toHaveLength(1);
+  });
+
+  it("shows no raw reply saved for a no verdict without one, and gives it no block", () => {
+    const text = report();
+
+    expect(verdictCell(text, unsaved)).toBe("no: a claim from before #1105 (no raw reply saved)");
+    expect(section(text, "## Raw grader replies")).not.toContain(unsaved.name);
+  });
+
+  it("says so in one line when no line is linked", () => {
+    const replies = section(
+      render([{ name: "first" }], { first: passingFile() }),
+      "## Raw grader replies",
+    );
+
+    expect(replies.trim().split("\n")).toHaveLength(1);
+  });
+
+  it("fences a reply holding ``` with a longer fence, and the headings after it stay headings", () => {
+    const reply = "Here:\n```\n{}\n```\nand ````` five.";
+    const text = render([{ name: "first" }], {
+      first: fullFile(CASES, (c) => (c === linked ? saidNo("a claim", reply) : {})),
+    });
+    const replies = section(text, "## Raw grader replies");
+
+    expect(replies).toContain(`\n\n\`\`\`\`\`\`\n${reply}\n\`\`\`\`\`\`\n`);
+    expect(
+      text
+        .split("\n")
+        .filter((line) => line.startsWith("## "))
+        .slice(-2),
+    ).toEqual(["## Raw grader replies", "## Running it"]);
+  });
+});
+
+describe("signTest: the two-sided exact sign test on the cases one model passed and the other failed", () => {
+  it.each([
+    [6, 0, 0.03125, "a"],
+    [5, 0, 0.0625, "tie"],
+    [1, 0, 1, "tie"],
+    [0, 0, 1, "tie"],
+    [2, 6, 0.2890625, "tie"],
+    [0, 6, 0.03125, "b"],
+  ] as const)("gives %i to %i p = %f and %s", (aOnly, bOnly, p, lead) => {
+    const result = signTest(aOnly, bOnly);
+
+    expect(result.p).toBeCloseTo(p, 10);
+    expect(result.lead).toBe(lead);
+  });
+});
+
+describe("renderChatReport: leads", () => {
+  /** The Leads row of run `run`, by column. */
+  function leadsRow(text: string, run: string) {
+    const leads = section(text, "### Leads");
+    const row = rowOf(leads, run);
+    return (name: string) => row[columnOf(leads, "Run", name)]!;
+  }
+
+  const oss = (change: Partial<ChatEvalResultLine> = {}): Partial<ChatEvalResultLine> => ({
+    model: OSS,
+    provider: "openrouter",
+    ...change,
+  });
+
+  it("counts only the cases both models answered and the run's grader graded", () => {
+    const [aWins, ossErrors, ossNotGraded, bWins] = [DEV[0]!, DEV[1]!, DEV[2]!, DEV[3]!];
+    const text = render([{ name: "first" }], {
+      first: [
+        // Haiku passes where OSS errors and where OSS's failing line isn't the run's grader's: read as fails, they'd
+        // count for Haiku.
+        ...fullFile(CASES, (c) => (c === bWins ? saidNo() : {})),
+        ...fullFile(CASES, (c) =>
+          oss(
+            c === aWins
+              ? saidNo()
+              : c === ossErrors
+                ? failedCall()
+                : c === ossNotGraded
+                  ? {
+                      pass: false,
+                      grader: sonnetSaid({ model: "openai/gpt-6-luna", supported: "no" }),
+                    }
+                  : {},
+          ),
+        ),
+      ],
+    });
+    const at = leadsRow(text, "first");
+
+    expect([at("Model A"), at("Model B")]).toEqual([`\`${HAIKU}\``, `\`${OSS}\``]);
+    expect(at("A passed, B failed")).toBe("1");
+    expect(at("B passed, A failed")).toBe("1");
+    expect(at("p")).toBe("1");
+    expect(at("Lead")).toBe("tie");
+  });
+
+  it("names the lead when p < 0.05", () => {
+    const losses = DEV.slice(0, 6);
+    const text = render([{ name: "first" }], {
+      first: [...passingFile(), ...fullFile(CASES, (c) => oss(losses.includes(c) ? saidNo() : {}))],
+    });
+    const at = leadsRow(text, "first");
+
+    expect(at("A passed, B failed")).toBe("6");
+    expect(at("p")).toBe("0.03125");
+    expect(at("Lead")).toBe(`\`${HAIKU}\``);
+  });
+
+  it("shows no row for a run covering one model", () => {
+    const text = render([{ name: "first" }], { first: passingFile() });
+
+    expect(rowsStarting(section(text, "### Leads"), "first")).toEqual([]);
+  });
+});
+
+describe("renderChatReport: the grader", () => {
+  /** A file of `model`'s lines (`local:<name>` or a slug), each graded yes by `grader`. */
+  const gradedFile = (model: string, grader: string) => {
+    const local = (name: string) => name.startsWith("local:");
+    return fullFile(CASES, () => ({
+      model: local(model) ? model.slice("local:".length) : model,
+      provider: local(model)
+        ? "local"
+        : model.startsWith("anthropic/")
+          ? "anthropic"
+          : "openrouter",
+      cost_usd: 0,
+      grader: sonnetSaid({
+        model: local(grader) ? grader.slice("local:".length) : grader,
+        provider: local(grader) ? "local" : "anthropic",
+        cost_usd: 0,
+      }),
+    }));
+  };
+
+  it.each([
+    [
+      "an anthropic/ model graded by an anthropic/ grader",
+      HAIKU,
+      SONNET,
+      `**Known bias:** the grader \`${SONNET}\` and \`${HAIKU}\` are both from \`anthropic\`, so its verdicts on \`${HAIKU}\` may favour it.`,
+    ],
+    [
+      "local:m graded by local:m",
+      "local:m",
+      "local:m",
+      "**Known bias:** `local:m` grades its own answers, so its verdicts on them may favour it.",
+    ],
+    ["an openai/ model graded by an anthropic/ grader", "openai/gpt-6-luna", SONNET, null],
+    ["local:m graded by local:n", "local:m", "local:n", null],
+  ])("names the bias for %s, or none", (_, model, grader, line) => {
+    const text = section(
+      render([{ name: "first", grader }], { first: gradedFile(model, grader) }),
+      "## The grader",
+    );
+
+    if (line === null) expect(text).not.toContain("Known bias");
+    else expect(text.match(/\*\*Known bias:\*\*.*/g)).toEqual([line]);
+  });
+
+  it("lists a run with no grader as no grader", () => {
+    const text = section(
+      render([{ name: "first", grader: null }], {
+        first: fullFile(CASES, () => ({ grader: undefined })),
+      }),
+      "## The grader",
+    );
+
+    expect(text).toContain("### first\n\nNo grader:");
+    expect(section(text, "### first")).not.toContain("hand labels");
+  });
+
+  it("says No hand labels yet. for a graded run with none", () => {
+    const text = section(render([{ name: "first" }], { first: passingFile() }), "## The grader");
+
+    expect(text).toContain("No hand labels yet.");
+  });
+
+  it("compares each label with the grader's saved verdict, and links each disagreement to its raw reply", () => {
+    const [agrees, disagrees] = [DEV[0]!, DEV[1]!];
+    const text = render(
+      [{ name: "first" }],
+      { first: fullFile(CASES, (c) => (c === disagrees ? saidNo("the made-up claim") : {})) },
+      [
+        {
+          run: "first",
+          model: HAIKU,
+          case: agrees.name,
+          supported: "yes",
+          note: "Every fact is there.",
+        },
+        {
+          run: "first",
+          model: HAIKU,
+          case: disagrees.name,
+          supported: "yes",
+          note: "The claim is in the record.",
+        },
+      ],
+    );
+    const grader = section(text, "## The grader");
+
+    expect(grader).toContain(`\`${HAIKU}\`: 2 labelled, 1 agree with the grader.`);
+    expect(grader).not.toContain("No hand labels yet.");
+    const disagreement = grader.split("\n").find((line) => line.includes(disagrees.name))!;
+    expect(disagreement).toContain("labelled yes, the grader said no");
+    expect(disagreement).toContain("The claim is in the record.");
+    const anchor = disagreement.match(/\[raw reply\]\(#([\w-]+)\)/)?.[1];
+    expect(anchor, "a link to the raw reply").toBeDefined();
+    expect(section(text, "## Raw grader replies")).toContain(`<a id="${anchor}"></a>`);
+    expect(grader).not.toMatch(new RegExp(`^.*${agrees.name}`, "m"));
   });
 });
 

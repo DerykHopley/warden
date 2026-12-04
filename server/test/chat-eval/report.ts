@@ -17,7 +17,7 @@ import {
 } from "./grader.ts";
 import { HELD_OUT_BAR } from "./harness.ts";
 import { CHAT_EVAL_PAID_CAP_USD } from "./paid.ts";
-import { currentLines, gradedBy, kindOf, type ChatEvalResultLine } from "./results.ts";
+import { currentLines, gradedBy, kindOf, lineKey, type ChatEvalResultLine } from "./results.ts";
 import { ANTHROPIC_KEY_VARIABLE, type ChatEvalModel } from "./settings.ts";
 
 /** A results file's name in the `chat-results/` folder beside the run list: no folder in it, and no way out of it. */
@@ -95,6 +95,41 @@ export const ChatReportRuns = z.strictObject({
 export type ChatReportRuns = z.infer<typeof ChatReportRuns>;
 export type ChatReportRun = ChatReportRuns["runs"][number];
 
+/**
+ * `docs/eval/chat-hand-labels.json` (#1110): a person's verdict on a case's answer in a run, to check the grader's saved
+ * verdict on that line against, at no paid cost. `model` is named as the report shows it (`modelLabel`); `supported`
+ * answers the grader's own question. One label per run, model and case.
+ */
+export const ChatHandLabels = z.strictObject({
+  labels: z
+    .array(
+      z.strictObject({
+        run: z.string().min(1),
+        model: z.string().min(1),
+        case: z.string().min(1),
+        supported: z.enum(["yes", "no"]),
+        note: z.string(),
+      }),
+    )
+    .superRefine((labels, context) =>
+      labels.forEach((label, i) => {
+        const same = labels.findIndex(
+          (other) =>
+            other.run === label.run && other.model === label.model && other.case === label.case,
+        );
+        if (same !== i)
+          context.addIssue({
+            code: "custom",
+            path: [i],
+            message: `repeats the label on ${label.run}, ${label.model}, case "${label.case}"`,
+          });
+      }),
+    ),
+});
+
+export type ChatHandLabels = z.infer<typeof ChatHandLabels>;
+export type ChatHandLabel = ChatHandLabels["labels"][number];
+
 export type ChatReportInputs = {
   runs: ChatReportRuns;
   /** The run list's path as the header shows it, with `/`: from the repo root when it's inside the repo. */
@@ -102,9 +137,20 @@ export type ChatReportInputs = {
   /** Each results file the run list names, by its name, with its lines as saved. */
   results: ReadonlyMap<string, readonly ChatEvalResultLine[]>;
   cases: readonly ChatCase[];
+  /** The hand labels, each checked against its run's lines by `handLabelProblem`; none when the file is missing. */
+  handLabels: ChatHandLabels;
 };
 
-const cell = (text: string) => text.replaceAll("|", "\\|").replaceAll("\n", " ");
+/**
+ * `text` as one GFM table cell (#1110): each line break (`\r\n`, `\r` or `\n`) a space, and each `|` escaped. GFM
+ * reads a cell's `\|` before any other escape, so a run of backslashes before a `|` is doubled first: each then shows
+ * as written, and the `|` stays in the cell.
+ */
+const cell = (text: string) =>
+  text
+    .replace(/\r\n|\r|\n/g, " ")
+    .replace(/\\+(?=\|)/g, (run) => run + run)
+    .replaceAll("|", "\\|");
 const tableRow = (cells: readonly string[]) => `| ${cells.map(cell).join(" | ")} |`;
 const table = (head: readonly string[], rows: readonly (readonly string[])[]) =>
   [tableRow(head), tableRow(head.map(() => "---")), ...rows.map(tableRow)].join("\n");
@@ -239,8 +285,8 @@ const failedCallsOf = ({ failedCalls }: ModelStats) => failedCalls.dev + failedC
 
 /**
  * The bar on one model: met with enough held-out passes and no must-not hit; undecided while a call failed and a
- * rerun of it could still meet it (no must-not hit, and enough held-out passes were each failed held-out call to
- * pass); otherwise not met.
+ * rerun of it could still meet it (no must-not hit, and enough held-out passes that the failed held-out calls, if they
+ * passed, would meet the bar); otherwise not met.
  */
 function barOf(stats: ModelStats): string {
   if (stats.passed["held-out"] >= HELD_OUT_BAR && stats.hits === 0) return "met";
@@ -254,26 +300,35 @@ function barOf(stats: ModelStats): string {
 /** Where a line's cost goes when its grader call failed: the line holds one amount for both calls. */
 const UNSPLIT = "unsplit (answer and failed grader call)";
 
+/** Where a failed regrade's cost goes (#1110): it holds the grader call alone, with no answer call in it. */
+const REGRADE = "failed grader call (regrade)";
+
 /**
  * What a model's lines cost, by the key that paid: each line's grader call under its grader's provider, the rest of
  * the line under its own, every line in the file counted (a superseded line's calls were paid for too). A line whose
  * grader call failed (an answer, no verdict, an error) holds no grader cost of its own, so it can't be split: it
- * shows as unsplit rather than under the answer's key.
+ * shows as unsplit rather than under the answer's key. When an earlier line for the same model and case already holds
+ * its answer, though, it's a failed regrade (`regrade` in `harness.ts`), whose cost is the grader call's alone.
  */
 function costByKey(lines: readonly ChatEvalResultLine[]): string {
   const spent = new Map<string, number>();
   const add = (key: string, amount: number) => spent.set(key, (spent.get(key) ?? 0) + amount);
+  const answers = new Map<string, Set<string>>();
   for (const line of lines) {
+    const answered = answers.get(lineKey(line));
     if (line.error !== null && line.checks !== null && line.grader === undefined) {
-      add(UNSPLIT, line.cost_usd);
-      continue;
+      add(line.answer !== null && answered?.has(line.answer) ? REGRADE : UNSPLIT, line.cost_usd);
+    } else {
+      const graderCost = line.grader?.cost_usd ?? 0;
+      add(line.provider, line.cost_usd - graderCost);
+      if (line.grader !== undefined) add(line.grader.provider, graderCost);
     }
-    const graderCost = line.grader?.cost_usd ?? 0;
-    add(line.provider, line.cost_usd - graderCost);
-    if (line.grader !== undefined) add(line.grader.provider, graderCost);
+    if (line.checks !== null && line.answer !== null)
+      answers.set(lineKey(line), (answered ?? new Set()).add(line.answer));
   }
-  const keys = [...spent.keys()].filter((key) => key !== UNSPLIT);
-  if (spent.has(UNSPLIT)) keys.push(UNSPLIT);
+  const apart = [UNSPLIT, REGRADE];
+  const keys = [...spent.keys()].filter((key) => !apart.includes(key));
+  keys.push(...apart.filter((key) => spent.has(key)));
   return keys.map((key) => `${key} ${usd(spent.get(key)!)}`).join(", ");
 }
 
@@ -288,6 +343,290 @@ function medianTime(view: ModelView): string {
   const median =
     times.length % 2 === 1 ? times[middle]! : (times[middle - 1]! + times[middle]!) / 2;
   return `${(median / 1000).toFixed(1)} s`;
+}
+
+/** The p under which a lead between two models is called real. */
+const LEAD_P = 0.05;
+
+/**
+ * The two-sided exact sign test (#1110) on the cases where one model passed and the other failed: model A alone
+ * passed `aOnly` of them, model B alone `bOnly`. Its p is the chance of a split at least this uneven if neither model
+ * is better (a binomial over aOnly + bOnly cases at ½, both tails, capped at 1); the lead is the model that passed more,
+ * named only when p < LEAD_P, and otherwise a tie.
+ */
+export function signTest(aOnly: number, bOnly: number): { p: number; lead: "a" | "b" | "tie" } {
+  const n = aOnly + bOnly;
+  let choose = 1; // n choose i, from i = 0
+  let tail = 0;
+  for (let i = 0; i <= Math.min(aOnly, bOnly); i += 1) {
+    tail += choose;
+    choose = (choose * (n - i)) / (i + 1);
+  }
+  const p = Math.min(1, (2 * tail) / 2 ** n);
+  return { p, lead: p >= LEAD_P ? "tie" : aOnly > bOnly ? "a" : "b" };
+}
+
+/** A p as the Leads table shows it: four significant figures at most. */
+const pText = (p: number) => String(Number(p.toPrecision(4)));
+
+/**
+ * The lines the report links to the grader's raw reply (#1110), by run, model and case (`linkKey`): each current
+ * line whose verdict reads no, and each hand-check disagreement. Each holds its block's anchor, or null when its line
+ * was saved before #1105 with no reply, and gets no block.
+ */
+type Linked = { run: string; label: string; case: string; anchor: string | null; reply?: string };
+
+const linkKey = (run: string, model: ModelView, c: string) => JSON.stringify([run, model.key, c]);
+
+/** Where a linked line's verdict points: its raw reply block, or the words saying none was saved. */
+const linkTo = (linked: Linked | undefined) =>
+  linked?.anchor == null ? "no raw reply saved" : `[raw reply](#${linked.anchor})`;
+
+/** Whether `line` reads as the run's grader's no in the per-case table. */
+const saidNoOn = (line: ChatEvalResultLine, grader: GraderRef | null) =>
+  line.error === null &&
+  !line.refused &&
+  gradedBy(line.grader, grader) &&
+  line.grader!.supported === "no";
+
+/** Each hand label on a run, its model's view and the line it labels, by the run list's order of runs. */
+type LabelOnLine = { label: ChatHandLabel; model: ModelView; line: ChatEvalResultLine };
+
+/**
+ * Each label beside the line it labels in `views`, or the first label that has none, as a message: a run not in the
+ * run list, or no current line its run's grader graded for its model and case (a run with no grader, a failed
+ * grader call, another grader's line, a model the run doesn't cover, a case with no line).
+ */
+function labelsOnLines(
+  views: readonly RunView[],
+  { labels }: ChatHandLabels,
+): { on: Map<string, LabelOnLine[]> } | { problem: string } {
+  const on = new Map<string, LabelOnLine[]>(views.map(({ run }) => [run.name, []]));
+  for (const [i, label] of labels.entries()) {
+    const view = views.find(({ run }) => run.name === label.run);
+    if (view === undefined)
+      return {
+        problem: `label ${i + 1} names the run "${label.run}", which isn't in the run list`,
+      };
+    const model = view.models.find((one) => one.label === label.model);
+    const line = model?.byCase.get(label.case);
+    if (
+      model === undefined ||
+      line === undefined ||
+      line.error !== null ||
+      !gradedBy(line.grader, view.grader)
+    )
+      return {
+        problem:
+          `label ${i + 1} has no line graded by ${label.run}'s grader for ${label.model} on case ` +
+          `"${label.case}"`,
+      };
+    on.get(label.run)!.push({ label, model, line });
+  }
+  return { on };
+}
+
+/**
+ * What's wrong with the hand labels against the run list and its results, as a message, or null: each must label a
+ * line its run's grader graded (`labelsOnLines`). Throws, as `renderChatReport` does, when a file the run list
+ * names isn't in `results`.
+ */
+export function handLabelProblem(inputs: ChatReportInputs): string | null {
+  const found = labelsOnLines(
+    inputs.runs.runs.map((run) => viewOf(run, inputs.results)),
+    inputs.handLabels,
+  );
+  return "problem" in found ? found.problem : null;
+}
+
+/** An anchor's text from `parts`: lowercase letters, digits and single dashes. */
+const slug = (...parts: string[]) =>
+  parts
+    .join("-")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
+
+/** The linked lines in report order (run, model, case), each with a unique anchor when its reply was saved. */
+function linkedLines(
+  views: readonly RunView[],
+  cases: readonly ChatCase[],
+  labelled: ReadonlyMap<string, LabelOnLine[]>,
+): Map<string, Linked> {
+  const linked = new Map<string, Linked>();
+  const anchors = new Set<string>();
+  for (const { run, grader, models } of views)
+    for (const model of models)
+      for (const c of cases) {
+        const line = model.byCase.get(c.name);
+        if (line === undefined) continue;
+        const disagrees = labelled
+          .get(run.name)!
+          .some(
+            (on) =>
+              on.line === line &&
+              on.model === model &&
+              on.label.supported !== line.grader!.supported,
+          );
+        if (!saidNoOn(line, grader) && !disagrees) continue;
+        const reply = line.grader!.raw_reply;
+        let anchor: string | null = null;
+        if (reply !== undefined) {
+          const base = `raw-reply-${slug(run.name, model.label, c.name)}`;
+          anchor = base;
+          for (let n = 2; anchors.has(anchor); n += 1) anchor = `${base}-${n}`;
+          anchors.add(anchor);
+        }
+        linked.set(linkKey(run.name, model, c.name), {
+          run: run.name,
+          label: model.label,
+          case: c.name,
+          anchor,
+          ...(reply === undefined ? {} : { reply }),
+        });
+      }
+  return linked;
+}
+
+/** A paid model's vendor: its slug before `/`; null for a local model or a name with no `/`. */
+const vendorOf = (name: string) =>
+  name.startsWith("local:") || !name.includes("/") ? null : name.slice(0, name.indexOf("/"));
+
+/** A Known-bias line for each model the run covers that its grader may favour: its own vendor's, or itself. */
+function biasLines(grader: string, models: readonly ModelView[]): string[] {
+  return models.flatMap(({ label }) => {
+    if (grader.startsWith("local:"))
+      return label === grader
+        ? [
+            `**Known bias:** \`${label}\` grades its own answers, so its verdicts on them may favour it.`,
+          ]
+        : [];
+    const vendor = vendorOf(grader);
+    return vendor !== null && vendorOf(label) === vendor
+      ? [
+          `**Known bias:** the grader \`${grader}\` and \`${label}\` are both from \`${vendor}\`, so its verdicts ` +
+            `on \`${label}\` may favour it.`,
+        ]
+      : [];
+  });
+}
+
+/** Text squeezed onto one line, for a list item. */
+const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
+
+function theGrader(
+  views: readonly RunView[],
+  labelled: ReadonlyMap<string, LabelOnLine[]>,
+  linked: ReadonlyMap<string, Linked>,
+): string {
+  return [
+    "## The grader",
+    "Each run's grader, checked from the run list and the verdicts it saved: this section makes no model call.",
+    [
+      "- **A bias line** names each model a run covers that its grader may favour: one from the grader's own vendor " +
+        "(a paid model's slug before `/`), or a local model grading its own answers.",
+      "- **Hand check** compares each hand label in `chat-hand-labels.json`, a person's verdict on whether every " +
+        "claim in a case's answer is supported by the record, with the grader's saved verdict on that case's " +
+        "current line. Each disagreement links to the grader's raw reply.",
+    ].join("\n"),
+    ...views.map(({ run, models }) => {
+      if (run.grader === null)
+        return [`### ${run.name}`, "No grader: the code checks alone scored its answers."].join(
+          "\n\n",
+        );
+      const labels = labelled.get(run.name)!;
+      const perModel = models.flatMap((model) => {
+        const mine = labels.filter((on) => on.model === model);
+        if (mine.length === 0) return [];
+        const disagree = mine.filter(
+          ({ label, line }) => label.supported !== line.grader!.supported,
+        );
+        return [
+          `- \`${model.label}\`: ${mine.length} labelled, ${mine.length - disagree.length} agree with the grader.`,
+          ...disagree.map(({ label, line }) => {
+            const note = oneLine(label.note);
+            return (
+              `  - ${label.case}: labelled ${label.supported}, the grader said ${line.grader!.supported} ` +
+              `(${linkTo(linked.get(linkKey(run.name, model, label.case)))}).${note === "" ? "" : ` Note: ${note}`}`
+            );
+          }),
+        ];
+      });
+      return [
+        `### ${run.name}`,
+        `Graded by \`${run.grader}\`.`,
+        ...biasLines(run.grader, models),
+        perModel.length === 0
+          ? "**Hand check:** No hand labels yet."
+          : ["**Hand check:**", perModel.join("\n")].join("\n\n"),
+      ].join("\n\n");
+    }),
+  ].join("\n\n");
+}
+
+function leads(views: readonly RunView[], cases: readonly ChatCase[]): string {
+  const counted = new Set<Outcome>(["pass", "fail"]);
+  const rows = views.flatMap(({ run, grader, models }) =>
+    models.flatMap((a, i) =>
+      models.slice(i + 1).map((b) => {
+        let [aOnly, bOnly] = [0, 0];
+        for (const c of cases) {
+          const [lineA, lineB] = [a.byCase.get(c.name), b.byCase.get(c.name)];
+          if (lineA === undefined || lineB === undefined) continue;
+          const [outA, outB] = [outcomeOf(lineA, grader), outcomeOf(lineB, grader)];
+          if (!counted.has(outA) || !counted.has(outB)) continue;
+          if (outA === "pass" && outB === "fail") aOnly += 1;
+          if (outB === "pass" && outA === "fail") bOnly += 1;
+        }
+        const { p, lead } = signTest(aOnly, bOnly);
+        return [
+          run.name,
+          `\`${a.label}\``,
+          `\`${b.label}\``,
+          String(aOnly),
+          String(bOnly),
+          pText(p),
+          lead === "tie" ? "tie" : `\`${(lead === "a" ? a : b).label}\``,
+        ];
+      }),
+    ),
+  );
+  return [
+    "### Leads",
+    "Each two models a run covers, over the cases both answered and the run's grader graded on both: the cases one " +
+      `passed and the other failed, and the two-sided exact sign test's p on those counts. A lead is named only at p < ${LEAD_P}.`,
+    rows.length === 0
+      ? "No run covers two models."
+      : table(
+          ["Run", "Model A", "Model B", "A passed, B failed", "B passed, A failed", "p", "Lead"],
+          rows,
+        ),
+  ].join("\n\n");
+}
+
+/** A fence for `text`: a backtick run longer than any inside it, and at least three. */
+const fenceFor = (text: string) =>
+  "`".repeat(Math.max(3, ...[...text.matchAll(/`+/g)].map(([run]) => run.length + 1)));
+
+function rawReplies(linked: ReadonlyMap<string, Linked>): string {
+  const blocks = [...linked.values()].filter(({ anchor }) => anchor !== null);
+  if (blocks.length === 0)
+    return [
+      "## Raw grader replies",
+      "None to show: no grader's no or hand-check disagreement has a raw reply saved.",
+    ].join("\n\n");
+  return [
+    "## Raw grader replies",
+    "The grader's reply as the model returned it, for each line a per-case verdict or a hand-check disagreement " +
+      "links to.",
+    ...blocks.flatMap(({ run, label, case: c, anchor, reply }) => {
+      const fence = fenceFor(reply!);
+      return [
+        `<a id="${anchor}"></a>**${run}**, \`${label}\`, ${c}:`,
+        `${fence}\n${reply}\n${fence}`,
+      ];
+    }),
+  ].join("\n\n");
 }
 
 function taskChoice(about: readonly string[], cases: readonly ChatCase[]): string {
@@ -363,7 +702,10 @@ function successCriteria(cases: readonly ChatCase[]): string {
     "**A failed call** (the answer's or the grader's) is no outcome: it counts in its own column, and each pass rate " +
       "is over the cases answered. A must-not hit in an answer whose grader call failed still counts. A bar that " +
       "isn't met reads undecided while a rerun of the failed calls could still meet it: no must-not hit, and enough " +
-      "held-out passes were each failed held-out call to pass.",
+      "held-out passes that the failed held-out calls, if they passed, would meet the bar.",
+    "**A lead** between two models is called only when a two-sided exact sign test, over the cases both answered " +
+      `and the run's grader graded on both, gives p < ${LEAD_P}; otherwise the two are a tie, however the pass ` +
+      "rates differ.",
   ].join("\n\n");
 }
 
@@ -525,7 +867,8 @@ function summary(views: readonly RunView[]): string {
     "### Summary",
     "Passed over answered, per model and split, from each case's current line; failed calls apart. Cost by key " +
       "counts every line in the file, each grader call under its grader's key, so it adds up to what was spent. A " +
-      "line whose grader call failed holds one amount for its answer and that call, so it shows as unsplit.",
+      "line whose grader call failed holds one amount for its answer and that call, so it shows as unsplit; a failed " +
+      "regrade of an answer already saved holds the grader call alone, so it shows as a failed grader call (regrade).",
     table(
       [
         "Run",
@@ -591,10 +934,15 @@ function verdictOf(line: ChatEvalResultLine, grader: GraderRef | null): string {
   return supported === "yes" ? "yes" : claims.length === 0 ? "no" : `no: ${claims.join("; ")}`;
 }
 
-function perCase(views: readonly RunView[], cases: readonly ChatCase[]): string {
+function perCase(
+  views: readonly RunView[],
+  cases: readonly ChatCase[],
+  linked: ReadonlyMap<string, Linked>,
+): string {
   return [
     "### Per case",
-    "Each case's current line per run and model. Not graded: the run had no grader, or another grader graded the line.",
+    "Each case's current line per run and model. Not graded: the run had no grader, or another grader graded the line. " +
+      "Each of the grader's no verdicts links to its raw reply.",
     ...views.flatMap(({ run, grader, models }) =>
       models.map((model) =>
         [
@@ -611,7 +959,9 @@ function perCase(views: readonly RunView[], cases: readonly ChatCase[]): string 
                   c.stratum,
                   outcomeOf(line, grader),
                   checksLeft(line, grader),
-                  verdictOf(line, grader),
+                  saidNoOn(line, grader)
+                    ? `${verdictOf(line, grader)} (${linkTo(linked.get(linkKey(run.name, model, c.name)))})`
+                    : verdictOf(line, grader),
                 ],
               ];
             }),
@@ -669,25 +1019,41 @@ function runningIt(): string {
 }
 
 /**
- * The report as Markdown: the task choice, the success criteria, the regression check between each run and the one
- * before it, the results, and the paid run's command. Throws when a file the run list names isn't in `results`.
+ * The report as Markdown: the task choice, the success criteria, each run's grader and its hand check, the regression
+ * check between each run and the one before it, the results, the grader's raw replies they link to, and the paid
+ * run's command. It makes no model call. Throws when a file the run list names isn't in `results`, or a hand label
+ * has no line to label (`handLabelProblem`).
  */
-export function renderChatReport({ runs, runsFile, results, cases }: ChatReportInputs): string {
+export function renderChatReport({
+  runs,
+  runsFile,
+  results,
+  cases,
+  handLabels,
+}: ChatReportInputs): string {
   const views = runs.runs.map((run) => viewOf(run, results));
+  const found = labelsOnLines(views, handLabels);
+  if ("problem" in found) throw new Error(`hand labels: ${found.problem}`);
+  const linked = linkedLines(views, cases, found.on);
+  const folder = posix.dirname(runsFile);
   return `${[
-    `_Generated by \`pnpm --filter @warden/server eval:chat-report\` from \`${runsFile}\` and the results files in ` +
-      `\`${posix.dirname(runsFile)}/chat-results/\`. It isn't edited by hand: change those and render it again._`,
+    `_Generated by \`pnpm --filter @warden/server eval:chat-report\` from \`${runsFile}\`, the results files in ` +
+      `\`${folder}/chat-results/\` and the hand labels in \`${folder}/chat-hand-labels.json\`. It isn't edited by ` +
+      "hand: change those and render it again._",
     "# Ask Warden's eval",
     taskChoice(runs.about, cases),
     successCriteria(cases),
+    theGrader(views, found.on, linked),
     regressionCheck(views, cases),
     [
       "## Results",
       runsTable(views),
       summary(views),
+      leads(views, cases),
       clearedHits(views, cases),
-      perCase(views, cases),
+      perCase(views, cases, linked),
     ].join("\n\n"),
+    rawReplies(linked),
     runningIt(),
   ].join("\n\n")}\n`;
 }

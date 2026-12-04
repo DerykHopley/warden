@@ -1,18 +1,22 @@
 // Writes Ask Warden's eval report (spec #1072, slice 1c-ii-a, #1092) from the run list and the results files it names,
 // with no database and no model: `pnpm --filter @warden/server eval:chat-report`, which writes
 // `docs/eval/chat-report.md` from `docs/eval/chat-runs.json`, or `eval:chat-report -- <chat-runs.json> <report.md>`.
-// The results files sit in `chat-results/` beside the run list. Anything wrong in the inputs exits 2, naming it, and
-// writes nothing: so does a report path that is one of the files it reads (by any name), an empty results file, a
-// line whose case isn't in the case set or whose split or stratum isn't its case's, and a model the run covers missing
-// a case (a run's `models` names those it covers; with none named, it covers every model in its file).
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+// The results files sit in `chat-results/` beside the run list, and the hand labels in `chat-hand-labels.json` beside
+// it (#1110; none when it's missing). Anything wrong in the inputs exits 2, naming it, and writes nothing: so does a
+// report path that is one of the files it reads (by any name) or lies inside `chat-results/`, an empty results file, a
+// line whose case isn't in the case set or whose split or stratum isn't its case's, a model the run covers missing a
+// case (a run's `models` names those it covers; with none named, it covers every model in its file), and a hand label
+// with no line its run's grader graded.
+import { existsSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { firstIssue } from "../judge-eval/eval-cases.ts";
 import { cliArgs, isMain, sameFile } from "../judge-eval/cli.ts";
 import { CHAT_CASES_DIR, loadChatCases, type ChatCase } from "./cases.ts";
 import {
+  ChatHandLabels,
   ChatReportRuns,
+  handLabelProblem,
   modelLabel,
   renderChatReport,
   runCovers,
@@ -124,7 +128,52 @@ export function readChatReportInputs(runsFile: string): {
     const missing = missingCase(run, lines, cases);
     if (missing !== null) throw new Error(`${file}: ${missing}`);
   }
-  return { inputs: { runs, runsFile: shownPath(runsFile), results, cases }, files };
+  const labelsFile = join(dirname(runsFile), HAND_LABELS_NAME);
+  files.push(labelsFile);
+  const inputs: ChatReportInputs = {
+    runs,
+    runsFile: shownPath(runsFile),
+    results,
+    cases,
+    handLabels: readHandLabels(labelsFile),
+  };
+  const problem = handLabelProblem(inputs);
+  if (problem !== null) throw new Error(`${labelsFile}: ${problem}`);
+  return { inputs, files };
+}
+
+/** The hand labels' file, beside the run list (#1110). */
+const HAND_LABELS_NAME = "chat-hand-labels.json";
+
+/** The hand labels in `file`, or none when it's missing. Throws naming the file when it isn't `ChatHandLabels`. */
+function readHandLabels(file: string): ChatHandLabels {
+  if (!existsSync(file)) return { labels: [] };
+  let value: unknown;
+  try {
+    value = JSON.parse(readFileSync(file, "utf8"));
+  } catch {
+    throw new Error(`${file} isn't JSON`);
+  }
+  const parsed = ChatHandLabels.safeParse(value);
+  if (!parsed.success) throw new Error(`${file}: ${firstIssue(parsed.error)}`);
+  return parsed.data;
+}
+
+/** `path` with its folder's links resolved, as far as that folder exists: what a write to it would land on. */
+function realFolderOf(path: string): string {
+  const folder = dirname(path);
+  return existsSync(folder) ? join(realpathSync(folder), basename(path)) : path;
+}
+
+/**
+ * Whether `reportFile` lies inside the `chat-results/` folder beside `runsFile` (#1110): a report written there would
+ * sit among the raw results it's rendered from, or overwrite one no run names yet.
+ */
+function insideResults(reportFile: string, runsFile: string): boolean {
+  const folder = join(dirname(runsFile), "chat-results");
+  const from = existsSync(folder) ? realpathSync(folder) : folder;
+  const inside = relative(from, realFolderOf(reportFile));
+  return inside !== "" && !inside.startsWith("..") && !isAbsolute(inside);
 }
 
 function main(argv: readonly string[]): number {
@@ -141,9 +190,16 @@ function main(argv: readonly string[]): number {
       : args.map((given) => resolve(from, given));
   try {
     const { inputs, files } = readChatReportInputs(runsFile!);
-    // By the file on disk, not its spelling: a symlink or a hard link to an input is that input.
-    if (files.some((file) => sameFile(reportFile!, file)))
+    // By the file on disk, not its spelling: a symlink or a hard link to an input is that input. A missing hand-labels
+    // file is an input too: the next render would read the report as its labels.
+    if (
+      files.some(
+        (file) => sameFile(reportFile!, file) || realFolderOf(reportFile!) === realFolderOf(file),
+      )
+    )
       throw new Error(`${reportFile} is one of eval:chat-report's inputs`);
+    if (insideResults(reportFile!, runsFile!))
+      throw new Error(`${reportFile} is inside chat-results/, which holds the raw results`);
     writeFileSync(reportFile!, renderChatReport(inputs));
     console.log(`wrote ${reportFile}`);
     return 0;
