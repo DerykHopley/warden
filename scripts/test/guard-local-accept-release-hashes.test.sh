@@ -263,6 +263,60 @@ cmp -s "$scratch/before-rebuilt" "$repo/$hashes_ts" || fail "a rebuilt release: 
 pass "a rebuilt release: the file is byte for byte the same"
 release guard-local-v0.2.0 "${v020[@]}"
 
+# A list that already holds two hashes under one <tag> <target> label (a hand edit, or a run from before #832) is a
+# problem in release-hashes.ts, not a rebuild: refused before anything is downloaded, naming the label and both
+# hashes, and the file stays byte for byte the same (#835). #832's verifier's steps: accept guard-local-v1.0.0, add a
+# second entry under one of its labels by hand, then run the script on guard-local-v1.0.0 again.
+# add_by_hand <tag> <target> <hash>: a second entry in the script's own shape, at the end of the list.
+add_by_hand() {
+  awk -v label="$1 $2" -v hash="$3" '
+    /^  "guard-local": \[$/ { in_list = 1 }
+    in_list && /^  \],$/ { printf "    // %s\n    \"%s\",\n", label, hash; in_list = 0 }
+    { print }
+  ' "$repo/$hashes_ts" >"$scratch/by-hand" && cat "$scratch/by-hand" >"$repo/$hashes_ts"
+}
+reset_repo
+four_lines guard-local-v1.0.0
+release guard-local-v1.0.0 "${lines[@]}"
+v100=("${lines[@]}")
+run_accept -- guard-local-v1.0.0
+assert_equal "a duplicate label: accepting guard-local-v1.0.0 first: exit 0" 0 "$code"
+by_hand=$(hex "by hand")
+add_by_hand guard-local-v1.0.0 x86_64-unknown-linux-musl "$by_hand"
+cp "$repo/$hashes_ts" "$scratch/before-duplicate"
+: >"$releases/calls"
+refused "a duplicate label under the tag accepted" \
+  "release-hashes.ts holds guard-local-v1.0.0 x86_64-unknown-linux-musl twice" -- guard-local-v1.0.0
+assert_line "a duplicate label under the tag accepted: names both hashes" \
+  "as ${v100[3]%% *} and as $by_hand" "$out"
+assert_line "a duplicate label under the tag accepted: says to fix the list by hand" "Fix the list in $hashes_ts by hand" "$out"
+assert_no_line "a duplicate label under the tag accepted: doesn't call it a rebuild" "rebuilt binary" "$out"
+assert_no_line "a duplicate label under the tag accepted: doesn't say the release gives a hash" \
+  "but the release gives" "$out"
+cmp -s "$scratch/before-duplicate" "$repo/$hashes_ts" || fail "a duplicate label under the tag accepted: the file changed"
+pass "a duplicate label under the tag accepted: the file is byte for byte the same"
+assert_no_line "a duplicate label under the tag accepted: downloads nothing" "release download" \
+  "$(cat "$releases/calls")"
+
+# The same under another tag than the one accepted: still refused, before gh is asked for anything.
+reset_repo
+run_accept -- guard-local-v1.0.0
+assert_equal "a duplicate label under another tag: accepting guard-local-v1.0.0 first: exit 0" 0 "$code"
+add_by_hand guard-local-v1.0.0 aarch64-apple-darwin "$by_hand"
+four_lines guard-local-v1.0.1
+release guard-local-v1.0.1 "${lines[@]}"
+cp "$repo/$hashes_ts" "$scratch/before-duplicate"
+: >"$releases/calls"
+refused "a duplicate label under another tag" \
+  "release-hashes.ts holds guard-local-v1.0.0 aarch64-apple-darwin twice" -- guard-local-v1.0.1
+assert_line "a duplicate label under another tag: names both hashes" "as ${v100[0]%% *} and as $by_hand" "$out"
+assert_no_line "a duplicate label under another tag: doesn't call it a rebuild" "rebuilt binary" "$out"
+cmp -s "$scratch/before-duplicate" "$repo/$hashes_ts" || fail "a duplicate label under another tag: the file changed"
+pass "a duplicate label under another tag: the file is byte for byte the same"
+assert_equal "a duplicate label under another tag: gh is never called, so nothing is downloaded" "" \
+  "$(cat "$releases/calls")"
+rm -rf "$releases/guard-local-v1.0.0" "$releases/guard-local-v1.0.1"
+
 reset_repo
 refused "no tag" "usage: accept-release-hashes.sh <tag>" --
 refused "a tag that isn't guard-local-v<x.y.z>" "v0.2.0 isn't a guard-local-v<x.y.z> tag" -- v0.2.0

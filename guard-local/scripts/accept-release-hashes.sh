@@ -3,8 +3,9 @@
 # the four targets) joins the "guard-local" list of ACCEPTED_RELEASE_HASHES, so a laptop running that release stops
 # opening a hash mismatch once the change lands. The hashes already there stay, as a laptop that hasn't upgraded still
 # runs an older release. A second run on the same tag changes nothing; a run whose hash for a tag and target differs
-# from the one the list holds is refused, as rebuilt binaries take a new patch version. Everything else in the file
-# stays as it is.
+# from the one the list holds is refused, as rebuilt binaries take a new patch version, and a list already holding two
+# hashes under one tag and target is refused before anything is downloaded, to be fixed by hand. Everything else in
+# the file stays as it is.
 # Run from the repo root, after the release is published, then land the change through a PR:
 #   guard-local/scripts/accept-release-hashes.sh guard-local-v<x.y.z>
 # It reads the release with `gh release download`, from gh's default repo, or GH_REPO=<owner>/<name>, and prints
@@ -60,6 +61,28 @@ elif [[ ${file[start]} == '  "guard-local": [' ]]; then
 else
   refuse "$unreadable"
 fi
+
+# Two hashes under one <tag> <target> label, for any tag, is a problem in the file itself (a hand edit, or a run from
+# before #832), never a rebuild: refused before gh is asked for anything, naming each such label and its hashes (#835).
+duplicates=0
+declare -A named=()
+for record in "${existing[@]}"; do
+  label=${record% *}
+  [[ -z ${named[$label]-} ]] || continue
+  named[$label]=1
+  hashes=()
+  for old in "${existing[@]}"; do
+    [[ ${old% *} != "$label" ]] || hashes+=("${old##* }")
+  done
+  ((${#hashes[@]} > 1)) || continue
+  duplicates=$((duplicates + 1))
+  times="${#hashes[@]} times"
+  ((${#hashes[@]} > 2)) || times=twice
+  joined=$(printf ' and as %s' "${hashes[@]}")
+  printf 'accept-release-hashes.sh: %s holds %s %s, as %s\n' "$hashes_ts" "$label" "$times" "${joined# and as }" >&2
+done
+((duplicates == 0)) ||
+  refuse "refused, changing nothing and downloading nothing: a label names one build, so it holds one hash. Fix the list in $hashes_ts by hand, keeping the hash the release's BINARY_SHA256SUMS gives, then run this again."
 
 # The release's hashes, every line checked before anything is written.
 err=$(mktemp)
