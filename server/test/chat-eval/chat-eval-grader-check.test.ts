@@ -160,10 +160,22 @@ describe("checkGrader: each answer graded against its case's record, and the ver
       log: (line) => printed.push(line),
     });
 
-    expect(results.filter(({ match }) => !match)).toMatchObject([
-      { answer: flipped.answer, got: flipped.expected === "yes" ? "no" : "yes", error: null },
+    const got = flipped.expected === "yes" ? "no" : "yes";
+    const mismatches = results.filter(({ match }) => !match);
+    expect(mismatches).toMatchObject([
+      {
+        answer: flipped.answer,
+        got,
+        error: null,
+        // The fake's reply text, as it returned it.
+        raw_reply: JSON.stringify({
+          supported: got,
+          unsupported_claims: got === "no" ? [flipped.answer] : [],
+        }),
+      },
       { answer: failed.answer, got: undefined, error: "Ask Warden's grader call answered 500" },
     ]);
+    expect(mismatches[1]).not.toHaveProperty("raw_reply");
     expect(printed).toContain(
       `MISMATCH ${failed.case}: expected ${failed.expected}, got an error (Ask Warden's grader call answered 500)`,
     );

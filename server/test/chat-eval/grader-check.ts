@@ -104,12 +104,16 @@ export const GRADER_CHECK_ANSWERS: readonly GraderCheckAnswer[] = [
   },
 ];
 
-/** What the grader gave an answer: its verdict (or the call's error), and whether that's the expected one. */
+/**
+ * What the grader gave an answer: its verdict (or the call's error), whether that's the expected one, and the reply's
+ * text as the grader returned it (#1105), absent for a failed call.
+ */
 export type GraderCheckResult = GraderCheckAnswer & {
   got: "yes" | "no" | undefined;
   unsupported_claims: string[];
   error: string | null;
   match: boolean;
+  raw_reply?: string;
 };
 
 /**
@@ -167,16 +171,25 @@ export async function checkGrader({
     let got: GraderCheckResult["got"];
     let unsupported_claims: string[] = [];
     let error: string | null = null;
+    let raw_reply: string | undefined;
     try {
-      const { verdict } = await gradeAnswer(grader, records.get(answer.case)!, answer.answer);
-      got = verdict.supported;
-      unsupported_claims = verdict.unsupported_claims;
+      const graded = await gradeAnswer(grader, records.get(answer.case)!, answer.answer);
+      got = graded.verdict.supported;
+      unsupported_claims = graded.verdict.unsupported_claims;
+      raw_reply = graded.rawReply;
     } catch (thrown) {
       if (!(thrown instanceof ModelCallFailed)) throw thrown;
       error = thrown.message;
     }
     const match = got === answer.expected;
-    results.push({ ...answer, got, unsupported_claims, error, match });
+    results.push({
+      ...answer,
+      got,
+      unsupported_claims,
+      error,
+      match,
+      ...(raw_reply === undefined ? {} : { raw_reply }),
+    });
     log(
       `${match ? "ok" : "MISMATCH"} ${answer.case}: expected ${answer.expected}, got ` +
         (error === null ? `${got} (${answer.why})` : `an error (${error})`),

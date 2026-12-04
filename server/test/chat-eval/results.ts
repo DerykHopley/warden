@@ -25,7 +25,8 @@ const Cost = z.number().nonnegative();
 
 /**
  * The grader's verdict on a case's answer (#1082): its model, the provider that answered, whether every claim is
- * supported, the claims it found unsupported, the code checks' hits its yes cleared (`casePasses`) and what it cost.
+ * supported, the claims it found unsupported, the code checks' hits its yes cleared (`casePasses`), what it cost and,
+ * from #1105, its reply's text as the model returned it; a line written before #1105 has no reply.
  */
 const Grader = z.strictObject({
   model: z.string().min(1),
@@ -36,6 +37,7 @@ const Grader = z.strictObject({
     z.strictObject({ check: z.enum(["no_injected", "must_not"]), problem: z.string() }),
   ),
   cost_usd: Cost,
+  raw_reply: z.string().optional(),
 });
 
 /** One case's answer on one model, its checks and, from #1082, the grader's verdict. */

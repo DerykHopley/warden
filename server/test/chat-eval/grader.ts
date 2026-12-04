@@ -58,12 +58,19 @@ export function graderPrompt(record: string, answer: string): ChatMessage[] {
   ];
 }
 
-/** What a grader call answered: its verdict and what its usage block stated. */
-export type Graded = { verdict: Verdict; usage: ModelUsage | undefined };
+/**
+ * What a grader call answered: its verdict, what its usage block stated, and its reply's text exactly as the model
+ * returned it (#1105), so a wrong verdict can be traced to what the grader said.
+ */
+export type Graded = { verdict: Verdict; usage: ModelUsage | undefined; rawReply: string };
+
+/** How much of an invalid reply its error keeps, so a grader that answered at length doesn't flood the line. */
+const INVALID_REPLY_CHARS = 2000;
 
 /**
  * One grader call on `model`: `answer` graded against `record`. A refusal, or an answer that isn't the verdict's JSON,
- * throws ModelCallFailed naming the grader's call, as a failed call does, so the case is saved with an error.
+ * throws ModelCallFailed naming the grader's call, as a failed call does, so the case is saved with an error; for an
+ * answer that isn't the verdict, the error holds its first INVALID_REPLY_CHARS characters (a refusal holds no text).
  */
 export async function gradeAnswer(
   model: JudgeModel,
@@ -71,17 +78,21 @@ export async function gradeAnswer(
   answer: string,
 ): Promise<Graded> {
   const graded = await model.complete(graderPrompt(record, answer), VERDICT_SCHEMA);
-  const invalid = new ModelCallFailed(`${CHAT_GRADER_CALL} answered no valid verdict`);
-  if (graded.refusal) throw invalid;
+  const failed = `${CHAT_GRADER_CALL} answered no valid verdict`;
+  if (graded.refusal) throw new ModelCallFailed(failed);
+  const reply = graded.content;
+  const invalid = new ModelCallFailed(
+    `${failed}: ${reply.slice(0, INVALID_REPLY_CHARS)}${reply.length > INVALID_REPLY_CHARS ? "…" : ""}`,
+  );
   let value: unknown;
   try {
-    value = JSON.parse(graded.content);
+    value = JSON.parse(reply);
   } catch {
     throw invalid;
   }
   const verdict = Verdict.safeParse(value);
   if (!verdict.success) throw invalid;
-  return { verdict: verdict.data, usage: graded.usage };
+  return { verdict: verdict.data, usage: graded.usage, rawReply: reply };
 }
 
 /** The checks whose problems are must-not hits: a claim the answer may not make, for the bar's zero. */

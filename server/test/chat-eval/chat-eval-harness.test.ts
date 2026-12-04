@@ -28,7 +28,7 @@ import { CveNotInSnapshot, PatchFindingNotFound } from "../../src/modules/patch/
 import { anthropicMessage, fakePaid, modelsList, type PaidCall, type Reply } from "./fake-paid.ts";
 import { assessedCve, runChatEval } from "./harness.ts";
 import { CHAT_EVAL_PAID_CAP_USD } from "./paid.ts";
-import { readChatResults } from "./results.ts";
+import { appendChatResult, readChatResults } from "./results.ts";
 import { readChatEvalSettings, type ChatEvalSettings } from "./settings.ts";
 
 const CASES = loadChatCases();
@@ -196,6 +196,7 @@ describe("runChatEval: each case answered as the first seeded Team, checked and 
         unsupported_claims: [],
         cleared: [],
         cost_usd: 0,
+        raw_reply: yes,
       })),
     );
     expect(local.records()).toHaveLength(CASES.length);
@@ -231,9 +232,14 @@ describe("runChatEval: each case answered as the first seeded Team, checked and 
         case: a!.name,
         pass: false,
         error: null,
-        grader: { supported: "no", unsupported_claims: ["pkg@1.4.2"], cleared: [] },
+        grader: {
+          supported: "no",
+          unsupported_claims: ["pkg@1.4.2"],
+          cleared: [],
+          raw_reply: no,
+        },
       },
-      { case: b!.name, pass: true, grader: { supported: "yes" } },
+      { case: b!.name, pass: true, grader: { supported: "yes", raw_reply: yes } },
     ]);
     expect(ran.printed).toContain(
       `local ${MODEL} ${a!.name}: FAIL (the grader said no, ${readChatResults(file)[0]!.ms} ms)`,
@@ -275,7 +281,11 @@ describe("runChatEval: each case answered as the first seeded Team, checked and 
 
     expect(readChatResults(file)).toMatchObject([
       { case: a!.name, error: "Ask Warden's grader call answered 500", pass: null },
-      { case: b!.name, error: "Ask Warden's grader call answered no valid verdict", pass: null },
+      {
+        case: b!.name,
+        error: "Ask Warden's grader call answered no valid verdict: Looks fine to me.",
+        pass: null,
+      },
     ]);
     expect(readChatResults(file).every(({ grader }) => grader === undefined)).toBe(true);
 
@@ -302,16 +312,22 @@ describe("runChatEval: each case answered as the first seeded Team, checked and 
       grader: { provider: "local" as const, model, url },
     });
 
+    // The accepted demo Finding's record says when its acceptance ends: the seed's now and 90 days.
+    const accepted: ChatCase = {
+      ...CASES.find(({ finding }) => finding.demo !== undefined)!,
+      name: "guard-accepted-until",
+      finding: { demo: "axios" },
+    };
+    const cases = [...CASES, accepted];
+    const only = { caseNames: [accepted.name] };
+    /** The record a grader call was sent. */
+    const recordGraded = (call: { body: Record<string, unknown> }) =>
+      /<record>\n([\s\S]*)\n<\/record>/.exec(
+        (call.body.messages as { content: string }[])[1]!.content,
+      )![1]!;
+
     it("regrades on a later day against the record the answer saw, seeded as of the saved line's time", async () => {
-      // The accepted demo Finding's record says when its acceptance ends: the seed's now and 90 days.
-      const accepted: ChatCase = {
-        ...CASES.find(({ finding }) => finding.demo !== undefined)!,
-        name: "guard-accepted-until",
-        finding: { demo: "axios" },
-      };
-      const cases = [...CASES, accepted];
       const file = resultsPath();
-      const only = { caseNames: [accepted.name] };
       const first = await fakeLocal();
       await run(settingsFor(first.url, file, only), {
         cases,
@@ -330,6 +346,52 @@ describe("runChatEval: each case answered as the first seeded Team, checked and 
       expect(second.grading()).toHaveLength(1);
       const user = (second.grading()[0]!.body.messages as { content: string }[])[1]!.content;
       expect(user).toContain(`<record>\n${answered}\n</record>`);
+    }, 120_000);
+
+    it("regrades a second time, on a later day still, against the record the answer saw, not the first regrade's", async () => {
+      const file = resultsPath();
+      const first = await fakeLocal();
+      await run(settingsFor(first.url, file, only), {
+        cases,
+        now: () => new Date("2026-12-01T10:00:00.000Z"),
+      });
+      const second = await fakeLocal();
+      await run(settingsFor(second.url, file, { ...only, ...graderAt(second.url, OTHER_GRADER) }), {
+        cases,
+        now: () => new Date("2026-12-04T10:00:00.000Z"),
+      });
+      const third = await fakeLocal();
+
+      await run(settingsFor(third.url, file, { ...only, ...graderAt(third.url, "qwen3:4b") }), {
+        cases,
+        now: () => new Date("2026-12-10T10:00:00.000Z"),
+      });
+
+      const [answered] = first.records();
+      expect(answered).toContain("until 2027-03-01");
+      expect(third.chats()).toEqual([]);
+      expect(third.grading()).toHaveLength(1);
+      expect(recordGraded(third.grading()[0]!)).toBe(answered);
+    }, 120_000);
+
+    it("saves the new grader's reply on each regrade's line, the first run's lines keeping the first grader's", async () => {
+      const file = resultsPath();
+      await run(settingsFor((await fakeLocal()).url, file, two));
+      // Grader B's reply: a yes with whitespace around it, so it isn't grader A's text.
+      const replyB = `\n${yes}\n`;
+      const second = await fakeLocal([saysFacts], [completion(replyB)]);
+
+      await run(settingsFor(second.url, file, { ...two, ...graderAt(second.url, OTHER_GRADER) }));
+
+      const lines = readChatResults(file);
+      expect(
+        lines.map(({ case: name, grader }) => [name, grader?.model, grader?.raw_reply]),
+      ).toEqual([
+        [a!.name, GRADER, yes],
+        [b!.name, GRADER, yes],
+        [a!.name, OTHER_GRADER, replyB],
+        [b!.name, OTHER_GRADER, replyB],
+      ]);
     }, 120_000);
 
     it("regrades only, with no answer call, after a regrade whose grader call failed", async () => {
@@ -531,6 +593,40 @@ describe("runChatEval: paid models, each call to the provider its key allows, es
       expect(readFileSync(file, "utf8")).not.toContain(ANTHROPIC_KEY);
       expect(ran.printed.join("\n")).not.toContain(ANTHROPIC_KEY);
       expect(ran.printed.join("\n")).not.toContain(OPENROUTER_KEY);
+    },
+    120_000,
+  );
+
+  it.each([
+    [
+      "through Anthropic, with WARDEN_EVAL_ANTHROPIC_API_KEY set",
+      { WARDEN_EVAL_ANTHROPIC_API_KEY: ANTHROPIC_KEY },
+    ],
+    ["through OpenRouter, with WARDEN_EVAL_ANTHROPIC_API_KEY unset", {}],
+  ])(
+    "saves an anthropic/ grader's reply as the route returned it, %s",
+    async (_row, keys) => {
+      const file = resultsPath();
+      // A verdict with whitespace around it, so a trimmed or re-serialised reply wouldn't match.
+      const reply = `  ${yes}\n`;
+      const paid = fakePaid({
+        anthropic: anthropicReplies(reply),
+        openRouter: openRouterReplies(0.002, reply),
+        models: () => modelsList(PRICES),
+      });
+      const settings = settingsFrom(
+        {
+          WARDEN_EVAL_OPENROUTER_MODELS: HAIKU,
+          WARDEN_EVAL_GRADER: SONNET,
+          OPENROUTER_API_KEY: OPENROUTER_KEY,
+          ...keys,
+        },
+        file,
+      );
+
+      await run(settings, { fetch: paid.fetch });
+
+      expect(readChatResults(file).map(({ grader }) => grader?.raw_reply)).toEqual([reply, reply]);
     },
     120_000,
   );
@@ -1009,5 +1105,23 @@ describe("readChatResults: the committed results files", () => {
   // A results file from before #1091 has no no_injected check; it still reads.
   it.each(readdirSync(resultsDir).filter((file) => file.endsWith(".jsonl")))("reads %s", (file) => {
     expect(readChatResults(join(resultsDir, file)).length).toBeGreaterThan(0);
+  });
+
+  it("reads back a line whose grader holds its raw reply, unchanged", () => {
+    const graded = readChatResults(
+      join(resultsDir, "local-qwen3.8-27b-20261204-graded.jsonl"),
+    ).find(({ grader }) => grader !== undefined)!;
+    const line = {
+      ...graded,
+      grader: {
+        ...graded.grader!,
+        raw_reply: `\n {"supported": "yes", "unsupported_claims": []}\n`,
+      },
+    };
+    const file = resultsPath();
+
+    appendChatResult(file, line);
+
+    expect(readChatResults(file)).toEqual([line]);
   });
 });
