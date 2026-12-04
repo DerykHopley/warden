@@ -16,6 +16,7 @@ import type { Hono } from "hono";
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import type { AppEnv } from "../src/app.ts";
+import type { ClerkOrganizations } from "../src/members.ts";
 import { NO_LAPTOP_PROFILE } from "../src/modules/guard/device-routes.ts";
 import type { DeviceTables } from "../src/modules/guard/devices.ts";
 import { createWithTeam, type WithTeam } from "../src/with-team.ts";
@@ -152,6 +153,17 @@ async function onEveryTokenRoute(app: App, token: string) {
   }
   return answers;
 }
+
+/** `devicesApp`'s Clerk fake with each one-person read (`invitedRole`) written to `asked`, by person (#1160). */
+const countingClerk =
+  (asked: string[]) =>
+  (clerk: ClerkOrganizations): ClerkOrganizations => ({
+    ...clerk,
+    invitedRole: (organizationId, userId) => {
+      asked.push(userId);
+      return clerk.invitedRole(organizationId, userId);
+    },
+  });
 
 /** The reason on a Finding's latest history row. */
 const latestReason = async (team: string, findingId: string) =>
@@ -1601,6 +1613,161 @@ describe("a person leaving the Team (story 18)", () => {
     }).toEqual({ status: 503, code: "membership_unchecked", retryAfter: "60" });
     clock.at += 5_000;
     expect((await poll(app, codes.device_code)).status).toBe(202);
+  });
+
+  it("checks an approval's body and the wrong-code limit before asking Clerk: a held person, a junk body and an oversized one make no Clerk call (#1160)", async () => {
+    const asked: string[] = [];
+    const { app } = devicesApp(suite, { wrapClerk: countingClerk(asked) });
+    const t = await team();
+    const codes = await started(app, t);
+    for (let i = 0; i < 10; i++) {
+      expect((await approve(app, CAROL, t, "ZZZZ-ZZZZ")).status).toBe(404);
+    }
+    asked.length = 0;
+
+    expect((await approve(app, CAROL, t, codes.user_code)).status).toBe(429);
+    const approveBody = (body: unknown) =>
+      call(app, suite.key, "POST", "/api/me/device-codes/approve", { as: ALICE, teamId: t, body });
+    expect((await approveBody({ userCode: 5 })).status).toBe(400);
+    expect((await approveBody({ userCode: "x".repeat(DEVICE_CODE_BODY_LIMIT_BYTES) })).status).toBe(
+      413,
+    );
+    expect(asked).toEqual([]);
+  });
+
+  it("asks Clerk about one person's approvals at most 20 times a minute: the 21st is held with 429 rate_limited before Clerk, a real code too (#1160)", async () => {
+    const asked: string[] = [];
+    const { app, clock } = devicesApp(suite, { wrapClerk: countingClerk(asked) });
+    const t = await team();
+    const codes = await started(app, t);
+    for (let i = 0; i < 20; i++) {
+      expect((await approve(app, ALICE, t, codes.user_code)).status).toBe(204);
+    }
+    const held = await approve(app, ALICE, t, codes.user_code);
+    expect({
+      status: held.status,
+      code: DeviceApiError.parse(held.body).code,
+      retryAfter: held.retryAfter,
+    }).toEqual({ status: 429, code: "rate_limited", retryAfter: "60" });
+    expect(asked).toHaveLength(20);
+    clock.at += 60_000;
+    expect((await approve(app, ALICE, t, codes.user_code)).status).toBe(204);
+  });
+
+  it("never counts an approval refused in a Clerk outage as a wrong code: 10 of them leave the person's approvals open (#1160)", async () => {
+    const down = { on: true };
+    const { app } = devicesApp(suite, {
+      wrapClerk: (clerk) => ({
+        ...clerk,
+        invitedRole: (organizationId, userId) =>
+          down.on
+            ? Promise.reject(new Error("Clerk is down"))
+            : clerk.invitedRole(organizationId, userId),
+      }),
+    });
+    const t = await team();
+    const codes = await started(app, t);
+    for (let i = 0; i < 10; i++) {
+      expect((await approve(app, ALICE, t, codes.user_code)).status).toBe(503);
+    }
+    down.on = false;
+    expect((await approve(app, ALICE, t, codes.user_code)).status).toBe(204);
+  });
+
+  it("keeps an unreadable answer for 10 seconds, still answering 503, so a Clerk outage costs one call per person in that time (#1160)", async () => {
+    const asked: string[] = [];
+    const down = { on: false };
+    const { app, clock } = devicesApp(suite, {
+      wrapClerk: (clerk) =>
+        countingClerk(asked)({
+          ...clerk,
+          invitedRole: (organizationId, userId) =>
+            down.on
+              ? Promise.reject(new Error("Clerk is down"))
+              : clerk.invitedRole(organizationId, userId),
+        }),
+    });
+    const t = await team();
+    const alices = await issued(suite, app, clock, ALICE, t);
+    clock.at += MEMBERSHIP_MS;
+    down.on = true;
+    asked.length = 0;
+
+    const heartbeat = () =>
+      device(app, "POST", "/device/heartbeat", { token: alices.device_token });
+    const together = await Promise.all([
+      heartbeat(),
+      heartbeat(),
+      whoAmI(app, alices.device_token),
+    ]);
+    expect(together.map((answer) => answer.status)).toEqual([503, 503, 503]);
+    clock.at += 9_999;
+    expect((await heartbeat()).status).toBe(503);
+    expect(asked).toEqual([ALICE]);
+
+    clock.at += 1;
+    expect((await heartbeat()).status).toBe(503);
+    expect(asked).toEqual([ALICE, ALICE]);
+    down.on = false;
+    clock.at += 10_000;
+    expect((await heartbeat()).status).toBe(204);
+  });
+
+  it("lets a fresh approval's answer replace a kept left: a person Clerk lists again gets their Devices back at once, the new one too (#1160)", async () => {
+    const away = { on: false };
+    const { app, clock } = devicesApp(suite, {
+      wrapClerk: (clerk) => ({
+        ...clerk,
+        invitedRole: (organizationId, userId) =>
+          away.on && userId === ALICE
+            ? Promise.resolve(null)
+            : clerk.invitedRole(organizationId, userId),
+      }),
+    });
+    const t = await team();
+    const alices = await issued(suite, app, clock, ALICE, t);
+    clock.at += MEMBERSHIP_MS;
+    // Clerk's one-person read says she's gone, but the list the leave step reads still holds her (she's rejoined, or it
+    // lags), so nothing is dropped and the `left` is kept.
+    away.on = true;
+    expect((await whoAmI(app, alices.device_token)).status).toBe(401);
+    expect((await deviceRows(t)).map((row) => row.id)).toContain(alices.device_id);
+    away.on = false;
+
+    const codes = await started(app, t);
+    expect((await approve(app, ALICE, t, codes.user_code)).status).toBe(204);
+    clock.at += 5_000;
+    const polled = await poll(app, codes.device_code);
+    expect(polled.status).toBe(201);
+    const fresh = DeviceTokenIssued.parse(polled.body);
+    expect((await whoAmI(app, fresh.device_token)).status).toBe(200);
+    expect((await whoAmI(app, alices.device_token)).status).toBe(200);
+  });
+
+  it("still refuses a leaver's token with 401 bad_token when the leave step's database work throws, logging it with the Team (#1160)", async () => {
+    const { app, clock, inClerk, memberLines } = devicesApp(suite, {
+      wrap: (devices) => ({
+        ...devices,
+        closeLeaversDevices: () => Promise.reject(new Error("deadlock detected")),
+      }),
+    });
+    const t = await team();
+    const alices = await issued(suite, app, clock, ALICE, t);
+    inClerk.delete(ALICE);
+    clock.at += MEMBERSHIP_MS;
+
+    const refused = await whoAmI(app, alices.device_token);
+    expect({ status: refused.status, code: codeOf(refused) }).toEqual({
+      status: 401,
+      code: "bad_token",
+    });
+    expect(memberLines.map((line) => JSON.parse(line) as Record<string, unknown>)).toContainEqual(
+      expect.objectContaining({
+        team: t,
+        severity: "ERROR",
+        message: expect.stringContaining("leave step") as unknown,
+      }),
+    );
   });
 
   it("drops two leavers while the second's poll links them to the first's pseudonym, never a deadlock (#851)", async () => {

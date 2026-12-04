@@ -378,9 +378,11 @@ export type Members = {
    * memory for `MEMBERSHIP_CHECK_SECONDS`, per Team and person, so their requests reach Clerk at most once a minute;
    * calls made while one is being asked share its answer. On `left`, it runs the leave step for the Team, as `list`
    * does, before it answers: in its own transaction, never inside the caller's. When Clerk's whole list can't be read
-   * for that step, the step is skipped and logged, and the answer is still `left`. `unreadable` (Clerk refuses or
-   * doesn't answer in time) is logged, naming the Team, and never kept. `fresh` (a code's approval): Clerk is asked
-   * now, whatever is kept, and the answer isn't kept, so neither an approval nor a Device's requests stand on the other's.
+   * for that step, or the step's transaction throws, it's skipped and logged, and the answer is still `left`.
+   * `unreadable` (Clerk refuses or doesn't answer in time) is logged, naming the Team, and kept only
+   * `UNREADABLE_KEEP_SECONDS` from when it came. `fresh` (a code's approval): Clerk is asked now, whatever is kept, and
+   * the answer isn't kept, so neither an approval nor a Device's requests stand on the other's; a fresh answer from
+   * Clerk drops the person's kept one, so their Devices' next request asks again.
    */
   stillInTeam(team: string, userId: string, ask?: { fresh: true }): Promise<StillInTeam>;
   /**
@@ -499,6 +501,12 @@ export const CLERK_TIMEOUT_MS = 5000;
  * after they leave. The heartbeat's pace, and about a Clerk session token's life (#1160).
  */
 export const MEMBERSHIP_CHECK_SECONDS = 60;
+
+/**
+ * How long `stillInTeam` keeps an `unreadable` answer, from when it came: while Clerk is down or limiting, a person's
+ * Device requests in that time share one ask and are all answered 503, rather than each waiting on Clerk (#1160).
+ */
+export const UNREADABLE_KEEP_SECONDS = 10;
 
 /**
  * Whether a person is still in their Team's Clerk Organization (`stillInTeam`): `in_team`, `left`, or `unreadable` when
@@ -802,13 +810,25 @@ export function createMembers({
       return "unreadable";
     }
     if (membership !== null) return "in_team";
-    await leaveStep(team);
+    try {
+      await leaveStep(team);
+    } catch (error) {
+      // A lock wait or a deadlock in the step's transaction: nothing of theirs is dropped this time, and the next
+      // request that finds them gone runs it again. The person has still left, so they're refused all the same.
+      logger.error("the leave step after a Device's person left failed; nobody was dropped", {
+        team,
+        error,
+      });
+    }
     return "left";
   }
 
-  /** `stillInTeam`'s kept answers, by Team and person: when each was asked, and its answer (shared while it's asked). */
-  const keptAnswers = new Map<string, { askedAt: number; answer: Promise<StillInTeam> }>();
+  /**
+   * `stillInTeam`'s kept answers, by Team and person: until when each is kept, and its answer (shared while it's asked).
+   */
+  const keptAnswers = new Map<string, { until: number; answer: Promise<StillInTeam> }>();
   const keepFor = MEMBERSHIP_CHECK_SECONDS * 1000;
+  const keepUnreadableFor = UNREADABLE_KEEP_SECONDS * 1000;
 
   /**
    * Drops each person Clerk's list (`check`) doesn't hold, with a left row by their own hand, and answers the rows that
@@ -979,25 +999,33 @@ export function createMembers({
     },
 
     stillInTeam: async (team, userId, ask) => {
-      if (ask?.fresh) return askMembership(team, userId);
       const key = JSON.stringify([team, userId]);
+      if (ask?.fresh) {
+        const answer = await askMembership(team, userId);
+        // Clerk's own answer now, so a kept one gives way (a `left` gone stale, as when the person is back in the
+        // Team): their Devices' next request asks again rather than stand on it.
+        if (answer !== "unreadable") keptAnswers.delete(key);
+        return answer;
+      }
       const at = now();
       const kept = keptAnswers.get(key);
-      if (kept !== undefined && at - kept.askedAt < keepFor) return kept.answer;
+      if (kept !== undefined && at < kept.until) return kept.answer;
       if (keptAnswers.size >= KEPT_ANSWERS_SWEEP_AT) {
-        for (const [other, { askedAt }] of keptAnswers) {
-          if (at - askedAt >= keepFor) keptAnswers.delete(other);
+        for (const [other, { until }] of keptAnswers) {
+          if (at >= until) keptAnswers.delete(other);
         }
       }
-      const entry = { askedAt: at, answer: askMembership(team, userId) };
+      const entry = { until: at + keepFor, answer: askMembership(team, userId) };
       keptAnswers.set(key, entry);
-      // An answer that isn't Clerk's (unreadable, or a leave step that threw) is never kept: the next request asks again.
-      const forget = () => {
-        if (keptAnswers.get(key) === entry) keptAnswers.delete(key);
-      };
-      void entry.answer.then((answer) => {
-        if (answer === "unreadable") forget();
-      }, forget);
+      // An unreadable answer is kept only briefly, from when it came, so requests in a Clerk outage share one ask.
+      void entry.answer.then(
+        (answer) => {
+          if (answer === "unreadable") entry.until = now() + keepUnreadableFor;
+        },
+        () => {
+          if (keptAnswers.get(key) === entry) keptAnswers.delete(key);
+        },
+      );
       return entry.answer;
     },
 

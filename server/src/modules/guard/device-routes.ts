@@ -439,22 +439,13 @@ export function deviceRoutes({
     });
 
     // The Team and the approver are always the session's, never the body's. A session token can still carry an
-    // Organization its person has left, so Clerk is asked first, afresh and kept for nothing (#1160): a leaver gets
-    // `no_team`, as `not_in_team` does, and their check runs the leave step; while Clerk can't be read, a 503. Either way
-    // the code stays unapproved. Not kept, so the Device it issues is asked about again at its token's first use.
+    // Organization its person has left, so Clerk is asked, afresh and kept for nothing (#1160): a leaver gets `no_team`,
+    // as `not_in_team` does, and their check runs the leave step; while Clerk can't be read, a 503. Either way the code
+    // stays unapproved, and neither counts as a wrong code. Not kept, so the Device it issues is asked about again at its
+    // token's first use. Clerk is asked only after the wrong-code limit and the body are checked, and at most
+    // `APPROVAL_CHECKS_PER_MINUTE` times a minute for one person, so no loop of approvals uses up the Backend API key.
     app.post("/api/me/device-codes/approve", requireRole("member"), async (c) => {
       const userId = c.get("session").userId;
-      switch (await members.stillInTeam(c.get("team"), userId, { fresh: true })) {
-        case "left":
-          return c.json(
-            { error: "Choose a Team first", code: "no_team" } satisfies NoTeamBody,
-            403,
-          );
-        case "unreadable":
-          return membershipUnchecked(c);
-        case "in_team":
-          break;
-      }
       const wait = limits.countRefusal(userId);
       if (wait !== undefined) return held(c, wait, "Too many approvals of codes that don't match");
       const body = await jsonBody(c);
@@ -466,6 +457,20 @@ export function deviceRoutes({
       if (!parsed.success) {
         limits.uncountRefusal(userId);
         return refuse(c, 400, "Send JSON with the code your laptop shows as userCode");
+      }
+      const checkWait = limits.approvalCheck(userId);
+      if (checkWait !== undefined) {
+        limits.uncountRefusal(userId);
+        return held(c, checkWait, "Too many approvals in a minute");
+      }
+      const membership = await uncountingOnThrow(
+        () => members.stillInTeam(c.get("team"), userId, { fresh: true }),
+        () => limits.uncountRefusal(userId),
+      );
+      if (membership !== "in_team") {
+        limits.uncountRefusal(userId);
+        if (membership === "unreadable") return membershipUnchecked(c);
+        return c.json({ error: "Choose a Team first", code: "no_team" } satisfies NoTeamBody, 403);
       }
       const approved = await uncountingOnThrow(
         () => devices.approve(c.get("team"), userId, parsed.data.userCode),

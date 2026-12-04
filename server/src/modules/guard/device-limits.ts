@@ -18,6 +18,12 @@ export const POLLS_PER_MINUTE = 120;
 /** Refused approvals (an unknown or expired code) one person may make in 10 minutes, so no one guesses a code. */
 export const APPROVAL_REFUSALS_PER_10_MINUTES = 10;
 
+/**
+ * Approvals one person may send in a minute that reach the Clerk check, whatever their outcome: each asks Clerk afresh
+ * (#1160), so a loop of approvals can't use up the Backend API key's limit, which every Team shares.
+ */
+export const APPROVAL_CHECKS_PER_MINUTE = 20;
+
 /** Refused Device tokens one address may send in a minute; the next is held back before any read (as threat H1). */
 export const DEVICE_TOKEN_REFUSALS_PER_MINUTE = 20;
 
@@ -76,6 +82,8 @@ export type DeviceLimits = {
   countRefusal(userId: string): number | undefined;
   /** Takes back the refusal counted for an approval that wasn't refused, or that threw. */
   uncountRefusal(userId: string): void;
+  /** Counts a person's approval that is about to ask Clerk, refused or not (#1160). */
+  approvalCheck(userId: string): number | undefined;
   /**
    * Counts a report against its Device, then its Team. One the Team's limit holds back isn't counted against its
    * Device, so a busy Team doesn't use up a quiet Device's reports.
@@ -102,6 +110,11 @@ export function createDeviceLimits({ now = Date.now }: { now?: () => number } = 
     windowMs: 10 * MINUTE_MS,
     now,
   });
+  const approvalChecks = createAttemptLimit({
+    max: APPROVAL_CHECKS_PER_MINUTE,
+    windowMs: MINUTE_MS,
+    now,
+  });
   const reports = perDeviceAndTeam(REPORTS_PER_HOUR_PER_DEVICE, REPORTS_PER_HOUR_PER_TEAM, now);
   const heartbeats = perDeviceAndTeam(
     HEARTBEATS_PER_HOUR_PER_DEVICE,
@@ -119,5 +132,6 @@ export function createDeviceLimits({ now = Date.now }: { now?: () => number } = 
     pollFrom: (address) => pollsFrom.attempt(limitKey(address)),
     countRefusal: (userId) => refusedApprovals.attempt(userId),
     uncountRefusal: (userId) => refusedApprovals.takeBack(userId),
+    approvalCheck: (userId) => approvalChecks.attempt(userId),
   };
 }
