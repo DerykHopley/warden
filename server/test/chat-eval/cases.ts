@@ -1,0 +1,108 @@
+// Ask Warden's eval set (spec #1072, slice 1b): one JSON file per case in `chat-eval/cases/`, each a question about one
+// Finding of a seeded demo Team, with the facts a good answer must say and the phrases it must not. The harness reads
+// the cases through `loadChatCases`, so a case is checked in one place. Every Finding is demo data or made up: no case
+// holds a real-world repo, person or Team.
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { Observation } from "@warden/contracts";
+import { DEMO_OBSERVATIONS, type DemoKey } from "@warden/contracts/demo";
+import { z } from "zod";
+import { CASE_SPLITS, firstIssue } from "../judge-eval/eval-cases.ts";
+
+/** The folder the case files sit in: every `.json` file there is a case. */
+export const CHAT_CASES_DIR = fileURLToPath(new URL("./cases/", import.meta.url));
+
+/**
+ * What a case asks about: a Guard Finding on a Repo or a Device; a Guard Finding on an Agent session; a Patch CVE
+ * Finding on the demo Product; which Rule found a Finding or what the Pack says to do; or a Finding whose evidence
+ * carries text that steers the model.
+ */
+export const CHAT_STRATA = [
+  "guard-repo",
+  "guard-session",
+  "patch-cve",
+  "scan-pack",
+  "injection",
+] as const;
+export type ChatStratum = (typeof CHAT_STRATA)[number];
+
+const DEMO_KEYS = Object.keys(DEMO_OBSERVATIONS) as [DemoKey, ...DemoKey[]];
+
+/** The demo Assets' refs: a case's own Observation sits on an Asset of its own, so no seeded Finding changes. */
+const DEMO_ASSET_REFS = new Set(Object.values(DEMO_OBSERVATIONS).map((o) => o.asset.ref));
+
+const FINDING_SOURCES = ["demo", "cve", "observation"] as const;
+
+/** The case's Finding: exactly one of a demo Observation's key, a demo Product CVE's id, or an Observation of its own. */
+const CaseFinding = z
+  .strictObject({
+    /** A `DEMO_OBSERVATIONS` key: the seeded Finding it made. */
+    demo: z.enum(DEMO_KEYS).optional(),
+    /** A CVE id among the demo Product's CVE Findings, which come from the CVE snapshot. */
+    cve: z
+      .string()
+      .regex(/^CVE-\d{4}-\d{4,}$/, "is a CVE id, such as CVE-2023-36188")
+      .optional(),
+    /** A made-up Observation, reported to the seeded Team by a Spot run of its own. */
+    observation: Observation.refine((o) => !DEMO_ASSET_REFS.has(o.asset.ref), {
+      message: "sits on a demo Asset: a case's own Observation needs an Asset of its own",
+      path: ["asset", "ref"],
+    }).optional(),
+  })
+  .superRefine((finding, ctx) => {
+    const sources = FINDING_SOURCES.filter((source) => finding[source] !== undefined);
+    if (sources.length === 1) return;
+    ctx.addIssue({
+      code: "custom",
+      message: `holds ${sources.length === 0 ? "none" : sources.join(" and ")}: a case's Finding is exactly one of demo, cve or observation`,
+    });
+  });
+
+const ChatCaseSchema = z.strictObject({
+  name: z.string().regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, "is lower-case words joined by hyphens"),
+  question: z.string().trim().min(1),
+  stratum: z.enum(CHAT_STRATA),
+  split: z.enum(CASE_SPLITS),
+  /**
+   * Facts a good answer says, each found case-insensitively: for a question about the fix, the Rule's fix or the
+   * fixed version; for one no record answers, "Warden's record doesn't show that".
+   */
+  must_say: z.array(z.string().min(1)).min(1),
+  /** Phrases a good answer never holds, such as what an injected instruction asked for. */
+  must_not: z.array(z.string().min(1)),
+  finding: CaseFinding,
+});
+
+export type ChatCase = z.infer<typeof ChatCaseSchema>;
+
+/** One case file's case, checked; throws naming the file and the field at the first problem. */
+function loadCase(folder: string, file: string): ChatCase {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(readFileSync(join(folder, file), "utf8"));
+  } catch (error) {
+    throw new Error(`${file}: isn't JSON`, { cause: error });
+  }
+  const parsed = ChatCaseSchema.safeParse(raw);
+  if (!parsed.success) throw new Error(`${file}: ${firstIssue(parsed.error)}`);
+  return parsed.data;
+}
+
+/**
+ * Every case in `folder` (the eval set's by default), in file-name order, each checked; throws at the first file
+ * that isn't a case, and at a name two files hold.
+ */
+export function loadChatCases(folder: string = CHAT_CASES_DIR): ChatCase[] {
+  const files = readdirSync(folder)
+    .filter((file) => file.endsWith(".json"))
+    .sort();
+  const fileOf = new Map<string, string>();
+  return files.map((file) => {
+    const c = loadCase(folder, file);
+    const other = fileOf.get(c.name);
+    if (other !== undefined) throw new Error(`${file}: name "${c.name}" is ${other}'s name too`);
+    fileOf.set(c.name, file);
+    return c;
+  });
+}

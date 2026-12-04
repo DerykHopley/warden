@@ -138,6 +138,28 @@ describe("localModel", () => {
   it("is free: its calls are never counted against the Team's spending", () => {
     expect(model(1)).toMatchObject({ model: "qwen3.8:27b", paid: false });
   });
+
+  it.each([
+    ["no step names the Judge's call", undefined, "the Judge's model call answered 503"],
+    [
+      "a step names that call (Ask Warden's eval, #1081)",
+      "Ask Warden's model call",
+      "Ask Warden's model call answered 503",
+    ],
+  ])("with %s in its failures", async (_case, step, failure) => {
+    const server = await fakeModelServer(json(503, {}));
+
+    const failed = localModel({
+      url: `http://localhost:${server.port}/v1`,
+      model: "qwen3.8:27b",
+      allowLocalhost: true,
+      resolve: resolvesTo("127.0.0.1"),
+      timeoutMs: 2_000,
+      ...(step === undefined ? {} : { step }),
+    }).complete(MESSAGES);
+
+    await expect(failed).rejects.toThrow(new ModelCallFailed(failure));
+  });
 });
 
 describe("openRouterModel (story 10)", () => {

@@ -243,17 +243,20 @@ export function judgeModel({
 /**
  * A Team's own model (spec #225, slice 6a, story 10): its OpenAI-compatible URL and model name, through the pinned
  * connection (`pinnedFetch`), with no key and no OpenRouter routing, and the JSON-mode fallback. A call the connection
- * refuses, or that fails, throws ModelCallFailed naming the reason, never the URL.
+ * refuses, or that fails, throws ModelCallFailed naming the reason, never the URL. `step` names the call in its
+ * failures (the Judge's by default; Ask Warden's eval names its own, #1081).
  */
 export function localModel({
   url,
   model,
   timeoutMs,
+  step,
   ...rule
 }: {
   url: string;
   model: string;
   timeoutMs?: number;
+  step?: string;
 } & UrlRule): JudgeModel {
   return chatCompletionsModel({
     baseUrl: url,
@@ -261,6 +264,7 @@ export function localModel({
     jsonModeFallback: true,
     fetch: pinnedFetch(rule),
     timeoutMs,
+    step,
   });
 }
 
