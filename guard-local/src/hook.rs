@@ -10,8 +10,9 @@ use std::ffi::OsString;
 use std::io::{self, Read, Write};
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -69,10 +70,36 @@ pub fn quiet_panics() {
     std::panic::set_hook(Box::new(|_| {
         let _ = writeln!(
             io::stderr(),
-            "guard-local hook: it stopped on a fault, so the event may not have been sent"
+            "guard-local hook: it stopped on a fault, so {} may not have been sent",
+            unsent(EVENT_ACCEPTED.load(Ordering::SeqCst))
         );
         std::process::exit(0);
     }));
+}
+
+/// Set once Warden has accepted the event, so a fault after it names the SafeAgents check, not the event.
+static EVENT_ACCEPTED: AtomicBool = AtomicBool::new(false);
+
+/// Warden accepted the event: what's still to send is its SafeAgents check.
+fn event_accepted() {
+    EVENT_ACCEPTED.store(true, Ordering::SeqCst);
+}
+
+/// What a run cut short may not have sent: the event, or once Warden has accepted it, its SafeAgents check.
+fn unsent(event_accepted: bool) -> &'static str {
+    if event_accepted {
+        "the SafeAgents check"
+    } else {
+        "the event"
+    }
+}
+
+/// What the run's thread tells `run_on`.
+enum Told {
+    /// Warden accepted the event.
+    EventAccepted,
+    /// The run is over, with the line to print, if any.
+    Done(Option<String>),
 }
 
 /// `run`, its work on a thread made by `thread`.
@@ -83,26 +110,49 @@ fn run_on(
     wait: Duration,
     stderr: &mut dyn Write,
 ) {
+    let until = Instant::now() + wait;
     let (tell, told) = mpsc::channel();
     let started = thread.spawn(move || {
-        let _ = tell.send(send_event(&setup, stdin));
+        let accepted = || {
+            event_accepted();
+            let _ = tell.send(Told::EventAccepted);
+        };
+        let why = send_event(&setup, stdin, &accepted);
+        let _ = tell.send(Told::Done(why));
     });
     let line = match started {
         Err(error) => Some(format!(
             "couldn't start a thread ({}), so the event wasn't sent",
             error.kind()
         )),
-        Ok(_) => match told.recv_timeout(wait) {
-            Ok(why) => why,
-            // The event may have reached Warden, and its answer not come back.
-            Err(RecvTimeoutError::Timeout) => Some(format!(
-                "neither the keyring nor Warden answered within {} seconds, so the event may not have been sent",
-                wait.as_secs_f64()
-            )),
-            Err(RecvTimeoutError::Disconnected) => {
-                Some("it stopped on a fault, so the event may not have been sent".to_owned())
+        Ok(_) => {
+            let mut accepted = false;
+            loop {
+                match told.recv_timeout(until.saturating_duration_since(Instant::now())) {
+                    Ok(Told::EventAccepted) => accepted = true,
+                    Ok(Told::Done(why)) => break why,
+                    // The event (or the check) may have reached Warden, and its answer not come back.
+                    Err(RecvTimeoutError::Timeout) if accepted => {
+                        break Some(format!(
+                            "Warden didn't answer within {} seconds, so the SafeAgents check may not have been sent",
+                            wait.as_secs_f64()
+                        ));
+                    }
+                    Err(RecvTimeoutError::Timeout) => {
+                        break Some(format!(
+                            "neither the keyring nor Warden answered within {} seconds, so the event may not have been sent",
+                            wait.as_secs_f64()
+                        ));
+                    }
+                    Err(RecvTimeoutError::Disconnected) => {
+                        break Some(format!(
+                            "it stopped on a fault, so {} may not have been sent",
+                            unsent(accepted)
+                        ));
+                    }
+                }
             }
-        },
+        }
     };
     if let Some(line) = line {
         let _ = writeln!(stderr, "guard-local hook: {line}");
@@ -110,30 +160,45 @@ fn run_on(
 }
 
 /// Sends the event and then, when it names a tool call SafeAgents flagged, that call's SafeAgents check; or says which
-/// wasn't sent and why (`None` when there's nothing worth saying).
-fn send_event(setup: &Setup, stdin: Box<dyn Read + Send>) -> Option<String> {
-    let sent = match send_hook_event(setup, stdin) {
-        Ok(sent) => sent,
-        Err(why) => return why.map(|why| format!("{why}, so the event wasn't sent")),
+/// wasn't sent and why (`None` when there's nothing worth saying). `accepted` runs once Warden has accepted the event.
+fn send_event(setup: &Setup, stdin: Box<dyn Read + Send>, accepted: &dyn Fn()) -> Option<String> {
+    let event = match read_event(stdin) {
+        Ok(event) => event,
+        Err(why) => return Some(format!("{why}, so the event wasn't sent")),
     };
-    send_check(setup, &sent).map(|why| format!("{why}, so the SafeAgents check wasn't sent"))
+    let call = journal::ToolCall::of_event(&event);
+    match send_hook_event(setup, &event) {
+        Ok(sent) => {
+            accepted();
+            let call = call?;
+            send_check(setup, &call, &sent)
+                .map(|why| format!("{why}, so the SafeAgents check wasn't sent"))
+        }
+        Err(why) => {
+            // An event not sent (an org outside the allowed orgs, an event Warden refused) sends no check, but its
+            // call's entry is taken all the same: the journal names no session, so an equal call in another session
+            // would send it as its own.
+            if let Some(call) = call {
+                let _ = journal::take_check(&Layout::new(&setup.paths), &call, setup.now);
+            }
+            why.map(|why| format!("{why}, so the event wasn't sent"))
+        }
+    }
 }
 
 /// An event Warden accepted, and what it was sent with.
 struct Sent {
-    event: Vec<u8>,
     link: Link,
     warden: Origin,
     token: String,
 }
 
-/// Sends the SafeAgents check of the tool call `sent` names, if there's one in SafeAgents' journal (`journal`), on
-/// the token and to the Warden the event went to: the org is the one the event was allowed for. Each journal entry is
-/// sent at most once: it's recorded as sent before the request, so one Warden didn't answer isn't sent again. Nothing
-/// to send (no journal, no entry for the call) says nothing.
-fn send_check(setup: &Setup, sent: &Sent) -> Option<String> {
-    let call = journal::ToolCall::of_event(&sent.event)?;
-    let check = journal::take_check(&Layout::new(&setup.paths), &call, setup.now)?;
+/// Sends the SafeAgents check of `call`, if there's one in SafeAgents' journal (`journal`), on the token and to the
+/// Warden its event went to (`sent`): the org is the one the event was allowed for. Each journal entry is sent at most
+/// once: it's recorded as sent before the request, so one Warden didn't answer isn't sent again. Nothing to send (no
+/// journal, no entry for the call) says nothing.
+fn send_check(setup: &Setup, call: &journal::ToolCall, sent: &Sent) -> Option<String> {
+    let check = journal::take_check(&Layout::new(&setup.paths), call, setup.now)?;
     let body = serde_json::to_vec(&check).ok()?;
     let answer = setup
         .api
@@ -144,24 +209,29 @@ fn send_check(setup: &Setup, sent: &Sent) -> Option<String> {
     }
 }
 
-/// Sends the event, or says why it didn't (`Err(None)` when there's nothing worth saying).
-fn send_hook_event(setup: &Setup, mut stdin: Box<dyn Read + Send>) -> Result<Sent, Option<String>> {
+/// The event on stdin, or why it can't be sent.
+fn read_event(mut stdin: Box<dyn Read + Send>) -> Result<Vec<u8>, String> {
     let mut event = Vec::new();
     if let Err(error) = stdin
         .by_ref()
         .take(MAX_EVENT_BYTES as u64 + 1)
         .read_to_end(&mut event)
     {
-        return Err(Some(format!(
+        return Err(format!(
             "couldn't read the event on stdin ({})",
             error.kind()
-        )));
+        ));
     }
     if event.len() > MAX_EVENT_BYTES {
         // Read to its end, so Claude Code's write isn't cut off by a closed pipe (EPIPE). `run`'s wait still holds.
         let _ = io::copy(&mut stdin, &mut io::sink());
-        return Err(Some("the event is over 1 MiB".to_owned()));
+        return Err("the event is over 1 MiB".to_owned());
     }
+    Ok(event)
+}
+
+/// Sends the event, or says why it didn't (`Err(None)` when there's nothing worth saying).
+fn send_hook_event(setup: &Setup, event: &[u8]) -> Result<Sent, Option<String>> {
     let warden = match config::load(&setup.paths) {
         Ok(Some(config)) => config.warden_url,
         Ok(None) => return Err(None),
@@ -225,10 +295,9 @@ fn send_hook_event(setup: &Setup, mut stdin: Box<dyn Read + Send>) -> Result<Sen
     }
     let sent = setup
         .api
-        .post_with_token(&warden, EVENTS_PATH, &token, Some(&event));
+        .post_with_token(&warden, EVENTS_PATH, &token, Some(event));
     match sent {
         Ok(reply) if (200..300).contains(&reply.status) => Ok(Sent {
-            event,
             link,
             warden,
             token,
@@ -1126,26 +1195,39 @@ mod tests {
 
     #[test]
     fn a_panic_ends_the_hook_with_exit_0_and_one_line() {
-        if std::env::var_os(PANIC_VAR).is_some() {
+        if let Some(when) = std::env::var_os(PANIC_VAR) {
             quiet_panics();
+            if when == "after the event" {
+                event_accepted();
+            }
             let _ =
                 std::thread::spawn(|| panic!("the panic's own text\nover\nseveral lines")).join();
             panic!("and one on the main thread");
         }
-        let ran = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "hook::tests::a_panic_ends_the_hook_with_exit_0_and_one_line",
-                "--nocapture",
-            ])
-            .env(PANIC_VAR, "1")
-            .output()
-            .unwrap();
-        let stderr = String::from_utf8(ran.stderr).unwrap();
-        assert_eq!(ran.status.code(), Some(0), "{stderr}");
-        assert_eq!(stderr.lines().count(), 1, "{stderr}");
-        assert!(stderr.starts_with("guard-local hook: "), "{stderr}");
-        assert!(!stderr.contains("own text"), "{stderr}");
+        // (when it panics, what its line says wasn't sent)
+        for (when, what) in [
+            ("before the event", "the event"),
+            ("after the event", "the SafeAgents check"),
+        ] {
+            let ran = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "hook::tests::a_panic_ends_the_hook_with_exit_0_and_one_line",
+                    "--nocapture",
+                ])
+                .env(PANIC_VAR, when)
+                .output()
+                .unwrap();
+            let stderr = String::from_utf8(ran.stderr).unwrap();
+            assert_eq!(ran.status.code(), Some(0), "{stderr}");
+            assert_eq!(stderr.lines().count(), 1, "{stderr}");
+            assert!(stderr.starts_with("guard-local hook: "), "{stderr}");
+            assert!(!stderr.contains("own text"), "{stderr}");
+            assert!(
+                stderr.ends_with(&format!(", so {what} may not have been sent\n")),
+                "{when}: {stderr}"
+            );
+        }
     }
 
     // SafeAgents checks (#1069): the journal's entry for the tool call a PostToolUse or PostToolUseFailure event names.
@@ -1285,19 +1367,62 @@ mod tests {
         }
     }
 
+    /// Warden, through `api`, with the SafeAgents check's POST held for `stall`, or stopped on a fault with `None`.
+    struct CheckGoesWrong {
+        api: DeviceClient,
+        stall: Option<Duration>,
+    }
+
+    impl DeviceApi for CheckGoesWrong {
+        fn get(&self, warden: &Origin, path: &str, token: &str) -> Result<Reply, RequestError> {
+            self.api.get(warden, path, token)
+        }
+
+        fn post_with_token(
+            &self,
+            warden: &Origin,
+            path: &str,
+            token: &str,
+            json: Option<&[u8]>,
+        ) -> Result<Reply, RequestError> {
+            let check = json.is_some_and(|body| {
+                body.windows(b"SafeAgentsCheck".len())
+                    .any(|at| at == b"SafeAgentsCheck")
+            });
+            if check {
+                match self.stall {
+                    Some(stall) => std::thread::sleep(stall),
+                    None => panic!("a fault in the check"),
+                }
+            }
+            self.api.post_with_token(warden, path, token, json)
+        }
+    }
+
     #[test]
-    fn a_call_never_run_sends_no_check() {
-        // Its PreToolUse names the same call; only a PostToolUse or PostToolUseFailure says it ran.
-        let stub = Stub::start(vec![profile_allowing_a(), accepted(), accepted()]);
-        let laptop = laptop_at(&stub.url);
-        write_journal(&laptop, &[journal_entry(1, "flagged", COMMAND, 5)]);
-        let mut hook = Hook::new(&laptop, &stub.url);
-        hook.event = tool_event("PreToolUse", COMMAND);
+    fn a_check_that_outlasts_the_wait_or_faults_after_the_event_went_says_the_check_may_not_have_been_sent()
+     {
+        let wait = Duration::from_millis(500);
+        for stall in [Some(wait * 3), None] {
+            let stub = Stub::start(vec![profile_allowing_a(), accepted(), accepted()]);
+            let laptop = laptop_at(&stub.url);
+            write_journal(&laptop, &[journal_entry(1, "flagged", COMMAND, 5)]);
+            let mut hook = Hook::new(&laptop, &stub.url);
+            hook.api = Arc::new(CheckGoesWrong {
+                api: DeviceClient::new(),
+                stall,
+            });
+            hook.wait = wait;
+            hook.event = tool_event("PostToolUse", COMMAND);
 
-        let stderr = hook.run();
+            let stderr = hook.run();
 
-        assert_eq!(stderr, "");
-        assert_eq!(lines(&stub), [PROFILE, EVENTS]);
+            assert_eq!(lines(&stub)[..2], [PROFILE, EVENTS], "{stall:?}");
+            assert!(
+                stderr.ends_with(", so the SafeAgents check may not have been sent\n"),
+                "{stall:?}: {stderr}"
+            );
+        }
     }
 
     #[test]
@@ -1367,7 +1492,28 @@ mod tests {
     }
 
     #[test]
-    fn an_event_warden_refused_sends_no_check_and_leaves_the_entry_unsent() {
+    fn an_org_not_allowed_takes_its_calls_entry_so_an_allowed_sessions_equal_call_sends_none() {
+        let stub = Stub::start(vec![profile_allowing_a(), accepted(), accepted()]);
+        let laptop = laptop(&stub.url, DeviceKind::Personal, Some(ORG_B));
+        write_journal(&laptop, &[journal_entry(1, "flagged", COMMAND, 5)]);
+        let mut hook = Hook::new(&laptop, &stub.url);
+        hook.event = tool_event("PostToolUse", COMMAND);
+        assert_eq!(hook.run(), "");
+        assert_eq!(lines(&stub), [PROFILE]);
+
+        // Then a session in an allowed org makes the same call, which SafeAgents passed.
+        laptop.claude_json(&format!(
+            r#"{{"oauthAccount":{{"organizationUuid":"{ORG_A}"}}}}"#
+        ));
+        let mut hook = Hook::new(&laptop, &stub.url);
+        hook.event = tool_event("PostToolUse", COMMAND);
+        assert_eq!(hook.run(), "");
+        assert_eq!(lines(&stub), [PROFILE, EVENTS]);
+        assert_eq!(checks(&stub), Vec::<serde_json::Value>::new());
+    }
+
+    #[test]
+    fn an_event_warden_refused_sends_no_check_and_takes_its_entry() {
         for status in [403, 422, 500] {
             let stub = Stub::start(vec![refusal(status), accepted(), accepted()]);
             let laptop = laptop_at(&stub.url);
@@ -1386,11 +1532,12 @@ mod tests {
             if status == 403 {
                 continue;
             }
-            // Its next PostToolUse sends it.
+            // An equal call after it, which SafeAgents passed, sends nothing of it.
             let mut hook = Hook::new(&laptop, &stub.url);
             hook.event = tool_event("PostToolUseFailure", COMMAND);
             assert_eq!(hook.run(), "", "{status}");
-            assert_eq!(checks(&stub), [expected_check("flagged")], "{status}");
+            assert_eq!(lines(&stub), [EVENTS, EVENTS], "{status}");
+            assert_eq!(checks(&stub), Vec::<serde_json::Value>::new(), "{status}");
         }
     }
 

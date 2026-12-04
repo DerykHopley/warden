@@ -37,6 +37,10 @@ pub const REASON_MAX_CHARS: usize = 1000;
 pub const SIGNALS_MAX: usize = 20;
 pub const SIGNAL_FIELD_MAX_CHARS: usize = 256;
 
+/// How long a run waits for another to let go of the sent-checks lock before it gives the check up: well under
+/// `HOOK_WAIT`, as the event was sent first.
+pub const LOCK_WAIT: Duration = Duration::from_millis(500);
+
 /// One journal line, as much of it as the hook reads.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Entry {
@@ -147,9 +151,29 @@ fn parse_arguments(arguments: &str) -> Option<serde_json::Value> {
 pub fn find<'a>(entries: &'a [Entry], call: &ToolCall, sent: &BTreeSet<Sent>) -> Option<&'a Entry> {
     entries.iter().find(|entry| {
         entry.tool == call.tool_name
-            && entry.input == call.tool_input
+            && same_json(&entry.input, &call.tool_input)
             && !sent.contains(&Sent::of(entry))
     })
+}
+
+/// `a` and `b` are the same JSON, numbers compared by value: SafeAgents keeps the model's raw `5.0` where Claude Code,
+/// through JavaScript, writes `5`, and serde_json's own equality tells those apart.
+fn same_json(a: &serde_json::Value, b: &serde_json::Value) -> bool {
+    use serde_json::Value;
+    match (a, b) {
+        (Value::Number(a), Value::Number(b)) if a.is_f64() || b.is_f64() => {
+            a.as_f64() == b.as_f64()
+        }
+        (Value::Array(a), Value::Array(b)) => {
+            a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same_json(a, b))
+        }
+        (Value::Object(a), Value::Object(b)) => {
+            a.len() == b.len()
+                && a.iter()
+                    .all(|(key, a)| b.get(key).is_some_and(|b| same_json(a, b)))
+        }
+        (a, b) => a == b,
+    }
 }
 
 /// The SafeAgents check `entry` sends for `call`, cut to the contract's limits.
@@ -253,8 +277,11 @@ pub fn take_check(layout: &Layout, call: &ToolCall, now: Duration) -> Option<Saf
     Some(check_event(entry, call))
 }
 
-/// The sent-checks lock, held until dropped. Its file is made in the SafeAgents folder, never the folder itself.
+/// The sent-checks lock, held until dropped. Its file is made in the SafeAgents folder, never the folder itself. Held
+/// by another run for longer than `LOCK_WAIT` (one stuck on a slow disk), it's given up: the event already went, and
+/// the hook must end within `HOOK_WAIT`.
 fn lock(layout: &Layout) -> io::Result<File> {
+    use std::fs::TryLockError;
     use std::os::unix::fs::OpenOptionsExt;
     let file = OpenOptions::new()
         .write(true)
@@ -262,8 +289,17 @@ fn lock(layout: &Layout) -> io::Result<File> {
         .truncate(false)
         .mode(0o600)
         .open(layout.sent_checks_lock())?;
-    file.lock()?;
-    Ok(file)
+    let until = std::time::Instant::now() + LOCK_WAIT;
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(file),
+            Err(TryLockError::Error(error)) => return Err(error),
+            Err(TryLockError::WouldBlock) if std::time::Instant::now() >= until => {
+                return Err(io::ErrorKind::WouldBlock.into());
+            }
+            Err(TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(10)),
+        }
+    }
 }
 
 /// The last `JOURNAL_TAIL_BYTES` of `journal`, from the first whole line in them.
@@ -341,6 +377,78 @@ mod tests {
             ids(find(&entries, &call("Bash", input), &BTreeSet::new())),
             Some(1)
         );
+    }
+
+    #[test]
+    fn numbers_match_by_value_whether_written_5_or_5_0() {
+        // SafeAgents keeps the model's raw arguments; Claude Code's tool_input went through JavaScript.
+        for (arguments, input) in [
+            (
+                r#"{"command":"ls","timeout":5.0}"#,
+                serde_json::json!({"command": "ls", "timeout": 5}),
+            ),
+            (
+                r#"{"command":"ls","timeout":5}"#,
+                serde_json::json!({"command": "ls", "timeout": 5.0}),
+            ),
+            (
+                r#"{"limits":[1, 2.0, {"n": -3.0}]}"#,
+                serde_json::json!({"limits": [1.0, 2, {"n": -3}]}),
+            ),
+        ] {
+            let text = line(1, 5, "flagged", "Bash", arguments);
+            let entries = entries(text.as_bytes(), now());
+            assert_eq!(
+                ids(find(&entries, &call("Bash", input), &BTreeSet::new())),
+                Some(1),
+                "{arguments}"
+            );
+        }
+        // Another value still doesn't match.
+        for (arguments, input) in [
+            (r#"{"timeout":5.5}"#, serde_json::json!({"timeout": 5})),
+            (r#"{"timeout":5}"#, serde_json::json!({"timeout": "5"})),
+            (r#"{"timeout":-5}"#, serde_json::json!({"timeout": 5})),
+            (
+                r#"{"limits":[1, 2]}"#,
+                serde_json::json!({"limits": [1, 2, 3]}),
+            ),
+        ] {
+            let text = line(1, 5, "flagged", "Bash", arguments);
+            let entries = entries(text.as_bytes(), now());
+            assert_eq!(
+                ids(find(&entries, &call("Bash", input), &BTreeSet::new())),
+                None,
+                "{arguments}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_lock_held_elsewhere_is_waited_on_briefly_then_the_check_is_given_up() {
+        let laptop = crate::test_support::laptop::TempLaptop::new();
+        let layout = Layout::new(&laptop.paths);
+        std::fs::create_dir_all(layout.journal().parent().unwrap()).unwrap();
+        std::fs::write(
+            layout.journal(),
+            line(1, 5, "flagged", "Bash", r#"{"command":"ls"}"#),
+        )
+        .unwrap();
+        let ls = call("Bash", serde_json::json!({"command": "ls"}));
+        // Another run, stuck while holding it.
+        let held = File::create(layout.sent_checks_lock()).unwrap();
+        held.lock().unwrap();
+
+        let started = std::time::Instant::now();
+        assert!(take_check(&layout, &ls, now()).is_none());
+        let took = started.elapsed();
+
+        assert!(LOCK_WAIT <= Duration::from_secs(1));
+        assert!(took >= LOCK_WAIT, "{took:?}");
+        assert!(took < LOCK_WAIT + Duration::from_millis(500), "{took:?}");
+        // Once it's let go, the entry is there to take.
+        drop(held);
+        assert!(take_check(&layout, &ls, now()).is_some());
     }
 
     #[test]
