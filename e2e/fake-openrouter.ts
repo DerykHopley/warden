@@ -46,12 +46,15 @@ const chunk = (content: string, finishReason: string | null = null, usage?: obje
 });
 
 /** Ask Warden's four read tools (#1157, #1169), which a question's marker may ask the fake to call. */
-export type ToolName = "status_history" | "fix_pr" | "pack_rules" | "scan_coverage";
+const TOOL_NAMES = ["status_history", "fix_pr", "pack_rules", "scan_coverage"] as const;
+
+export type ToolName = (typeof TOOL_NAMES)[number];
 
 /** The marker a test puts in its question so the fake's first answer to it asks for `tool`. */
 export const callsTool = (tool: ToolName) => `[e2e: call ${tool}]`;
 
-const MARKER = /\[e2e: call (status_history|fix_pr|pack_rules|scan_coverage)\]/;
+// The names are letters and underscores only, so they go into the pattern as they are.
+const MARKER = new RegExp(`\\[e2e: call (${TOOL_NAMES.join("|")})\\]`);
 
 const usage = {
   ...ANSWER_USAGE,

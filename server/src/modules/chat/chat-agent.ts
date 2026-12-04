@@ -66,9 +66,17 @@ export const CHAT_TOOLS: readonly ToolSpec[] = [
   },
 ];
 
-/** What `scan_coverage` says for an Asset no Scan has covered, such as an Agent session. */
+/**
+ * What `scan_coverage` says when no Scan has covered this Asset under the Rules it asks about, such as an Agent session.
+ * It says nothing of other Rules, which a Scan may have covered here (a Device under a Rule outside the Default Pack),
+ * nor where this Finding came from: Spot runs come in only as what they never cover.
+ */
 export const NO_SCAN_COVERAGE =
-  "No Scan has covered this Asset. Findings like this one come from Spot runs (such as the Judge's on an Agent session), and Spot runs cover nothing: they report what they saw, never which Rules they checked.";
+  "No Scan has covered this Asset under these Rules: the Default Pack's, Patch's and this Finding's own. Spot runs (such as the Judge's on an Agent session) cover nothing: they report what they saw, never which Rules they checked.";
+
+/** The first line of a `scan_coverage` result with covered Rules: what its entries are, and what a Rule left out means. */
+export const SCAN_COVERAGE_HEADER =
+  "Scan coverage of this Finding's Asset only, asked for the Default Pack's Rules, Patch's Rule and this Finding's own Rule. One line per Rule a Scan covered here, least recently covered first: when the newest Scan that covered it started, and its Open Findings on this Asset now. An asked Rule with no line, when no line says entries were left out, has had no Scan cover it here; when one does, a Rule with no line may be one of those left out.";
 
 /** A tool read that threw: the answer ends failed, and the route logs the tool's name only. */
 export class ToolFailed extends Error {
@@ -207,13 +215,18 @@ export function chatTools(reads: ChatToolReads, team: string, finding: Finding):
 
   /**
    * The focused Finding's Asset alone (#1169): each asked Rule a Scan covered on it, with the newest covering Scan's
-   * start and the Rule's Open Findings on it. Never a Scan's id, and never another Asset's coverage or Findings.
+   * start and the Rule's Open Findings on it. Never a Scan's id, and never another Asset's coverage or Findings. Each
+   * Rule's line is an entry, least recently covered first, so a result cut to fit counts the Rules it leaves out rather
+   * than letting them read as uncovered.
    */
   async function scanCoverage(): Promise<ToolText> {
     const rules = coverageRules(finding);
-    const here = (await reads.findings.coverageSince(team, { rules, since: new Date(0) })).filter(
-      (entry) => sameAsset(entry.asset, finding.asset),
-    );
+    const here = (await reads.findings.coverageSince(team, { rules, since: new Date(0) }))
+      .filter((entry) => sameAsset(entry.asset, finding.asset))
+      // ISO times in one zone, so they sort as text; the sort is stable, keeping the read's Rule order within a time.
+      .sort((a, b) =>
+        a.last_covered_at < b.last_covered_at ? -1 : a.last_covered_at > b.last_covered_at ? 1 : 0,
+      );
     if (here.length === 0) return { lines: [NO_SCAN_COVERAGE], entries: [] };
     const open = (
       await reads.findings.listByRules(team, {
@@ -222,16 +235,13 @@ export function chatTools(reads: ChatToolReads, team: string, finding: Finding):
       })
     ).filter((other) => sameAsset(other.asset, finding.asset));
     return {
-      lines: [
-        "Scan coverage of this Finding's Asset only, asked for the Default Pack's Rules, Patch's Rule and this Finding's own Rule: each Rule a Scan covered here, when the newest Scan that covered it started, and its Open Findings on this Asset now. A Rule not listed has had no Scan cover it here.",
-        ...here.map((entry) => {
-          const count = open.filter((other) => other.rule_id === entry.rule_id).length;
-          return `${entry.rule_id}: newest covering Scan started ${entry.last_covered_at}; Open Findings on this Asset: ${count}.${
-            count === 0 ? " Nothing under this Rule is Open here." : ""
-          }`;
-        }),
-      ],
-      entries: [],
+      lines: [SCAN_COVERAGE_HEADER],
+      entries: here.map((entry) => {
+        const count = open.filter((other) => other.rule_id === entry.rule_id).length;
+        return `${entry.rule_id}: newest covering Scan started ${entry.last_covered_at}; Open Findings on this Asset: ${count}.${
+          count === 0 ? " Nothing under this Rule is Open here." : ""
+        }`;
+      }),
     };
   }
 

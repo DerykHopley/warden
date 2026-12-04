@@ -360,7 +360,8 @@ describe("Ask Warden's pack_rules (#1169)", () => {
     const text = lines.join("\n");
     expect(entries).toEqual([]);
     expect(text).toMatch(/the Rules a Guard Scan checks/);
-    expect(DEFAULT_PACK).toHaveLength(8);
+    // The header, one line per Default Pack Rule, and Patch's Rule.
+    expect(lines).toHaveLength(DEFAULT_PACK.length + 2);
     for (const rule of DEFAULT_PACK) {
       const line = lines.find((l) => l.startsWith(`${rule.ruleId}:`));
       expect(line).toBe(
@@ -407,5 +408,57 @@ describe("Ask Warden's scan_coverage (#1169)", () => {
       "guard/agent-sends-secrets",
     ]);
     expect(asked[1]!.rules).toEqual([...DEFAULT_PACK.map((rule) => rule.ruleId), PATCH_RULE]);
+  });
+
+  describe("cut to fit", () => {
+    const ASSET = { kind: "repo", ref: "https://github.com/acme/cut" } as const;
+    const FOCUSED = {
+      id: "f-cut",
+      module: "guard",
+      rule_id: "guard/secret-in-repo",
+      asset: ASSET,
+    } as unknown as Finding;
+    // Read in Rule order, as coverageSince answers; covered at three different times.
+    const COVERED = [
+      { rule_id: "guard/agent-can-read-env", last_covered_at: "2026-11-03T10:00:00Z" },
+      { rule_id: "guard/blanket-bash-allow", last_covered_at: "2026-11-01T10:00:00Z" },
+      { rule_id: "guard/secret-in-repo", last_covered_at: "2026-11-02T10:00:00Z" },
+    ];
+    const reads = {
+      ...throwingReads(),
+      findings: {
+        history: () => Promise.reject(new Error("read history")),
+        byIds: () => Promise.reject(new Error("read byIds")),
+        coverageSince: () => Promise.resolve(COVERED.map((entry) => ({ ...entry, asset: ASSET }))),
+        listByRules: () => Promise.resolve([]),
+      },
+    } as unknown as ChatToolReads;
+    const text = () => chatTools(reads, "team-1169", FOCUSED).get("scan_coverage")!();
+
+    it("gives each covered Rule as an entry, least recently covered first, so a cut is counted", async () => {
+      const { lines, entries } = await text();
+
+      expect(lines).toHaveLength(1);
+      expect(entries.map((entry) => entry.split(":")[0])).toEqual([
+        "guard/blanket-bash-allow",
+        "guard/secret-in-repo",
+        "guard/agent-can-read-env",
+      ]);
+    });
+
+    it("one character under the whole result leaves out the least recently covered Rule, says so, and never calls it uncovered", async () => {
+      const whole = fitToolResult("scan_coverage", await text(), Infinity)!;
+
+      const cut = fitToolResult("scan_coverage", await text(), whole.length - 1)!;
+
+      expect(cut.length).toBeLessThan(whole.length);
+      expect(cut).not.toContain("guard/blanket-bash-allow");
+      expect(cut).toContain("guard/secret-in-repo: newest covering Scan started");
+      expect(cut).toContain("guard/agent-can-read-env: newest covering Scan started");
+      expect(cut).toContain(`1 oldest entry left out${CUT_MARK}`);
+      // The header says a Rule with no line may be one of those left out, never that it had no Scan cover it.
+      expect(cut).toMatch(/when one does, a Rule with no line may be one of those left out/);
+      expect(cut).not.toMatch(/A Rule not listed has had no Scan cover it here/);
+    });
   });
 });

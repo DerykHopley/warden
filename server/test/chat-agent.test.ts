@@ -13,6 +13,7 @@ import type { AppEnv } from "../src/app.ts";
 import { createFindings, type Findings } from "../src/findings/index.ts";
 import { isoDateTime } from "../src/findings/rows.ts";
 import { PATCH_RULE } from "../src/modules/patch/scan.ts";
+import { DEFAULT_PACK_RULE_IDS } from "../src/modules/guard/default-pack.ts";
 import type { ChatTrace } from "../src/langfuse.ts";
 import { createLogger } from "../src/log.ts";
 import { CHAT_MODEL, chatStreamingModel } from "../src/modules/chat/answers.ts";
@@ -620,9 +621,54 @@ describe("Ask Warden's agent: scan_coverage (story 5, #1169)", () => {
 
     const { result } = await coverage(seeded, printed.id);
 
-    expect(result).toContain("No Scan has covered this Asset.");
+    expect(result).toContain("No Scan has covered this Asset under these Rules");
     expect(result).toMatch(/Spot runs[^\n]*cover nothing/);
     expect(result).not.toContain("newest covering Scan");
+  });
+
+  it("on a Device covered only under a Rule outside the Default Pack, says no Scan covered it under these Rules, never that no Scan covered it, nor where its Finding came from", async () => {
+    const team = await newTeam(withTeam, [
+      [ADMIN, "admin"],
+      [MEMBER, "member"],
+    ]);
+    const device = { kind: "device" as const, ref: `ada-laptop-${randomInt(1e9)}` };
+    const DISK = DEMO_OBSERVATIONS.disk.rule_id;
+    expect(DEFAULT_PACK_RULE_IDS).not.toContain(DISK);
+    await findings.reconcile({
+      id: "scan-device-1169",
+      team,
+      module: "guard",
+      started_at: "2026-11-07T10:00:00.000Z",
+      assets: [device],
+      rules: [DISK],
+      observations: [{ ...DEMO_OBSERVATIONS.disk, asset: device }],
+    });
+    // A Spot run's Finding on the same Device, under a Rule no Scan covered there.
+    const SPOTTED = "guard/screen-lock-off-1169";
+    await findings.report({
+      id: "spot-device-1169",
+      team,
+      module: "guard",
+      started_at: "2026-11-07T12:00:00.000Z",
+      observations: [
+        {
+          ...DEMO_OBSERVATIONS.disk,
+          asset: device,
+          rule_id: SPOTTED,
+          location: { kind: "setting", name: "screen_lock" },
+          title: "The screen never locks",
+          evidence: { summary: "Screen lock is off" },
+        },
+      ],
+    });
+    const spotted = (await findings.list(team)).find((f) => f.rule_id === SPOTTED)!;
+
+    const { result } = await coverage(team, spotted.id);
+
+    expect(result).toContain("No Scan has covered this Asset under these Rules");
+    expect(result).not.toContain("No Scan has covered this Asset.");
+    expect(result).not.toMatch(/come from Spot runs/);
+    expect(result).not.toContain(DISK);
   });
 
   it("never names another Asset: a second Repo's Scan and Open Findings in the same Team add no line, ref or count", async () => {
