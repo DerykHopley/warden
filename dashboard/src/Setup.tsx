@@ -1002,7 +1002,7 @@ function ConnectPage(props: Omit<AppProps, "heading">) {
   const heading = useRef<HTMLHeadingElement>(null);
   return (
     <>
-      <h1 ref={heading} tabIndex={-1}>
+      <h1 className="connect-heading" ref={heading} tabIndex={-1}>
         {props.words.app.heading}
       </h1>
       {props.me.role === "admin" ? (
