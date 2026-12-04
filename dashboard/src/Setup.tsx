@@ -14,7 +14,16 @@ import {
   type ScanBody,
   type TeamCatalogue,
 } from "@warden/contracts";
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import { NOT_ANSWERING, TEAM_NOT_OPENED, tryAgainIn, type GetToken, type Refused } from "./api.ts";
 import type { PageProps } from "./App.tsx";
 import { calendarDayWords, dayAndTimeWords } from "./date-words.ts";
@@ -59,6 +68,7 @@ import {
   CallRefused,
   TeamRefused,
   useLastAnswer,
+  useRefToFirstShown,
   useRetryFocus,
   useTeamRead,
   type WardenCall,
@@ -180,20 +190,27 @@ export function SetupPage(props: PageProps) {
     findLandingHeading,
   );
   const sectionProps = { ...props, onAnswered };
+  const githubHeading = useRef<HTMLHeadingElement>(null);
+  const writeHeading = useRef<HTMLHeadingElement>(null);
   return (
     <>
       <h1>Setup</h1>
       <section className="setup-section" aria-labelledby="setup-github">
-        <h2 id="setup-github">GitHub</h2>
-        <GitHubSection {...sectionProps} refreshMe={roleChanged} />
+        <h2 id="setup-github" ref={githubHeading} tabIndex={-1}>
+          GitHub
+        </h2>
+        <GitHubSection {...sectionProps} refreshMe={roleChanged} heading={githubHeading} />
       </section>
       <section className="setup-section" aria-labelledby="setup-write">
-        <h2 id="setup-write">Grant write access</h2>
+        <h2 id="setup-write" ref={writeHeading} tabIndex={-1}>
+          Grant write access
+        </h2>
         <AppSection
           {...sectionProps}
           refreshMe={roleChanged}
           words={WRITE_WORDS}
           HowTo={WriteAppHowTo}
+          heading={writeHeading}
         />
         <WriteGrantList {...sectionProps} />
       </section>
@@ -217,7 +234,11 @@ export function SetupPage(props: PageProps) {
   );
 }
 
-type AppProps = PageProps & { words: AppWords };
+type AppProps = PageProps & {
+  words: AppWords;
+  /** The heading the app's Retry sits under, out of the Tab order: focus goes there when nothing takes Retry's place. */
+  heading: RefObject<HTMLHeadingElement | null>;
+};
 
 /** An app's how-to for an Admin, under the install link: told whether this Warden has no settings for the app. */
 type HowTo = (props: { notSetUp: boolean }) => ReactNode;
@@ -240,8 +261,9 @@ function AppSection(props: AppSectionProps) {
  *
  * Its Retry keeps focus as every card's does (`useRetryFocus`, #1029): once an answer takes Retry's place, focus goes
  * to the control that replaced it, which takes `takesRetrysPlace` as its ref: the install link, or "Sign in with GitHub".
+ * An answer that shows only a line puts nothing in Retry's place, so focus goes to `heading` (#1041).
  */
-function useGitHubApp({ getToken, me, onSessionEnded, refreshMe, words }: AppProps) {
+function useGitHubApp({ getToken, me, onSessionEnded, refreshMe, words, heading }: AppProps) {
   const { app: wardenApp } = words;
   const read = useCallback(
     (confirmed: GetToken) => fetchGitHubApp(confirmed, wardenApp),
@@ -259,7 +281,8 @@ function useGitHubApp({ getToken, me, onSessionEnded, refreshMe, words }: AppPro
   const takesRetrysPlace = useCallback((control: HTMLElement | null) => {
     replacedBy.current = control;
   }, []);
-  const retry = useRetryFocus(asked, app.result, app.refresh, replacedBy);
+  const replacedOrHeading = useRefToFirstShown(replacedBy, heading);
+  const retry = useRetryFocus(asked, app.result, app.refresh, replacedOrHeading);
   return { result: app.result, retry, takesRetrysPlace };
 }
 
@@ -493,7 +516,7 @@ function WriteAppHowTo({ notSetUp }: { notSetUp: boolean }) {
  * no line, as the Repos section already says when no repos are linked. Each part keeps its place in the tree, so the
  * install link and its how-to aren't asked again when the answer moves the linked lines above them.
  */
-function GitHubSection(props: SectionProps) {
+function GitHubSection(props: SectionProps & Pick<AppProps, "heading">) {
   const installations = useSectionRead(fetchInstallations, "installations", props);
   const { result } = installations;
   const linked =
@@ -975,12 +998,15 @@ export function WriteAppSetupPage(props: PageProps) {
   return <ConnectPage {...props} words={WRITE_WORDS} />;
 }
 
-function ConnectPage(props: AppProps) {
+function ConnectPage(props: Omit<AppProps, "heading">) {
+  const heading = useRef<HTMLHeadingElement>(null);
   return (
     <>
-      <h1>{props.words.app.heading}</h1>
+      <h1 ref={heading} tabIndex={-1}>
+        {props.words.app.heading}
+      </h1>
       {props.me.role === "admin" ? (
-        <LinkInstallation {...props} />
+        <LinkInstallation {...props} heading={heading} />
       ) : (
         <p className="muted">{props.words.onlyAdmin}</p>
       )}

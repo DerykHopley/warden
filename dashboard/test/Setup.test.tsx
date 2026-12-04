@@ -2529,4 +2529,60 @@ describe("AppNotReady: Retry keeps focus (#1029)", () => {
       expect(screen.queryByRole("button", { name: "Sign in with GitHub" })).toBeNull();
     },
   );
+
+  // #1041: an answer that shows only a line leaves nothing in Retry's place, so focus goes to the heading Retry sat under.
+  const readSetup = (route: () => Answer) => renderSetup("admin", { githubApp: route });
+  const writeSetup = (route: () => Answer) => renderSetup("admin", { writeApp: route });
+  const readConnect = (route: () => Answer) => renderConnect("read", route);
+  const writeConnect = (route: () => Answer) => renderConnect("write", route);
+  it.each<[string, number, (route: () => Answer) => void, string, 1 | 2, string]>([
+    [
+      "the read app's Connect page",
+      503,
+      readConnect,
+      "GitHub isn't set up on this Warden.",
+      1,
+      "Connect GitHub",
+    ],
+    [
+      "the read app's Connect page",
+      403,
+      readConnect,
+      "An Admin connects GitHub.",
+      1,
+      "Connect GitHub",
+    ],
+    [
+      "the write app's Connect page",
+      503,
+      writeConnect,
+      "Fix PRs aren't set up on this Warden.",
+      1,
+      "Grant write access",
+    ],
+    ["Setup's GitHub section", 503, readSetup, "GitHub isn't set up on this Warden.", 2, "GitHub"],
+    [
+      "Setup's Grant write access section",
+      503,
+      writeSetup,
+      "Fix PRs aren't set up on this Warden.",
+      2,
+      "Grant write access",
+    ],
+  ])(
+    "on %s, a Retry answered %i moves focus to the heading, out of the Tab order",
+    async (_page, status, renderWith, line, level, heading) => {
+      const answers = appAnswers();
+      renderWith(answers.route);
+      const retry = await screen.findByRole("button", { name: "Retry" });
+
+      answers.answerNextWith(() => json(status, { error: "Refused" }));
+      await userEvent.click(retry);
+
+      await screen.findByText(line);
+      const focused = screen.getByRole("heading", { level, name: heading });
+      expect(focused).toHaveFocus();
+      expect(focused).toHaveAttribute("tabindex", "-1");
+    },
+  );
 });

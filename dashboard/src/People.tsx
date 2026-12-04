@@ -35,6 +35,7 @@ import {
   CallRefused,
   TeamRefused,
   useLastAnswer,
+  useRefToFirstShown,
   useRetryFocus,
   useWardenCall,
   type RetryFocus,
@@ -210,22 +211,6 @@ function useInFlight() {
       }
     },
   };
-}
-
-/**
- * A ref to `first`'s element while it's on screen, else `second`'s: a Retry's fallback (`useRetryFocus`) where what
- * an answer shows in its place varies, as a table, or a line when there's nothing to list.
- */
-function useRefToFirstShown(
-  first: RefObject<HTMLElement | null>,
-  second: RefObject<HTMLElement | null>,
-): RefObject<HTMLElement | null> {
-  const [either] = useState(() => ({
-    get current() {
-      return first.current ?? second.current;
-    },
-  }));
-  return either;
 }
 
 export function PeoplePage({ getToken, me, onSessionEnded, refreshMe }: PageProps) {
