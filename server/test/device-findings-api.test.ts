@@ -17,6 +17,7 @@ import {
 } from "@warden/contracts";
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
+import type { ClerkOrganizations } from "../src/members.ts";
 import { LAPTOP_PROFILES_PATH } from "../src/modules/guard/laptop-profile-routes.ts";
 import {
   createLaptopProfiles,
@@ -86,11 +87,13 @@ const PROFILE_GIVEN = "its person was given another Laptop profile";
 /**
  * A Team with its Admin, Alice and Bob (Members, each given their own Laptop profile allowing only ORG_A) and Carol (a
  * Lead, with none), and the app with the Device API and the Laptop profiles routes on one test clock and one Findings.
+ * `clerk` adds Clerk calls to its membership list.
  */
-async function world() {
+async function world(clerk: Partial<ClerkOrganizations> = {}) {
   const { app, clock, findings, inClerk } = devicesApp(suite, {
     acceptedHashes: ACCEPTING_SHA,
     laptopProfiles: true,
+    clerk,
   });
   const team = await newTeam(withTeam, [
     [ADMIN, "admin"],
@@ -1053,6 +1056,75 @@ describe("story 8: a leaver's Devices (#1063)", () => {
     expect(listed.status).toBe(200);
     expect((await w.findingOn(alices)).status).toBe("fixed");
   });
+
+  it.each([
+    ["an invitation", "invite"],
+    ["a Role change", "changeRole"],
+  ] as const)(
+    "%s that drops a leaver holds no Device report while Clerk answers",
+    async (_name, act) => {
+      // Clerk answers each call only when the test lets it, after the report: a report held behind the Findings lock
+      // while Clerk is asked would wait until Clerk timed out, and the act would answer 502.
+      let clerkAsked!: () => void;
+      const asked = new Promise<void>((resolve) => (clerkAsked = resolve));
+      let letClerkAnswer!: () => void;
+      const answered = new Promise<void>((resolve) => (letClerkAnswer = resolve));
+      const slowly =
+        <T>(answer: T) =>
+        async () => {
+          clerkAsked();
+          await answered;
+          return answer;
+        };
+      const w = await world({
+        invitationsSince: slowly([]),
+        invite: slowly({ kind: "invited", id: "inv_1" } as const),
+        setMembershipRole: slowly("set" as const),
+      });
+      const [alices, bobs] = [await w.newDevice(ALICE), await w.newDevice(BOB)];
+      await w.report(alices, ORG_B);
+
+      w.inClerk.delete(ALICE);
+      const acting =
+        act === "invite"
+          ? call(w.app, suite.key, "POST", "/api/team/invitations", {
+              as: ADMIN,
+              teamId: w.team,
+              body: { emailAddress: "dana@example.com", role: "member" },
+            })
+          : call(w.app, suite.key, "PUT", `/api/team/members/${BOB}/role`, {
+              as: ADMIN,
+              teamId: w.team,
+              body: { role: "admin" },
+            });
+      let reported: Awaited<ReturnType<typeof w.reporting>>;
+      try {
+        await asked;
+        let gaveUp: NodeJS.Timeout | undefined;
+        reported = await Promise.race([
+          w.reporting(bobs, ORG_B),
+          new Promise<never>((_resolve, reject) => {
+            gaveUp = setTimeout(
+              () => reject(new Error("Bob's report waited on Clerk's answer")),
+              2000,
+            );
+          }),
+        ]).finally(() => clearTimeout(gaveUp));
+      } finally {
+        letClerkAnswer();
+      }
+      expect(reported.status).toBe(204);
+      expect((await acting).status).toBe(act === "invite" ? 201 : 200);
+
+      expect((await w.findingOn(bobs)).status).toBe("open");
+      const closedOne = await w.findingOn(alices);
+      expect(closedOne.status).toBe("fixed");
+      expect((await w.historyOf(closedOne)).at(-1)).toMatchObject({
+        actor_id: ALICE,
+        reason: closed(alices.id, LEFT),
+      });
+    },
+  );
 });
 
 /** `person` given the Team's profile `p`, with a Device that reports outside it: the Device. */

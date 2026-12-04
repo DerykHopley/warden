@@ -154,7 +154,7 @@ const laptopProfiles = createLaptopProfiles({
 // closes the old Device's Findings through `findings`, and the leave step a leaver's.
 const devices = createDevices({ withTeam, linkVerified, findings });
 // Each person's Role and link, which the app's routes and Guard's own-sessions route read. The leave step closes a
-// leaver's Device Findings through Guard's Devices store, in its own transaction (#1063).
+// leaver's Device Findings through Guard's Devices store, in the leave step's transaction (#1063).
 const members = createMembers({
   withTeam,
   clerkOrganizations: clerkOrganizations(clerk.organizations),

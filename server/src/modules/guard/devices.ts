@@ -3,8 +3,8 @@
 // holds only the SHA-256 of each code and token. The device code and the Device token take the hook token's form (the
 // Team id, a dot, 32 random bytes in base64url), so each finds its Team before any read: every call runs inside
 // `withTeam`, never across Teams (ADR 0006). A leaver's Devices and the requests they approved go with their
-// `team_members` row, by cascading foreign keys; the leave step first closes those Devices' Findings, in its own
-// transaction, through `closeLeaversDevices` (#1063). Each Device keeps when it was last seen (#824, 0030_device_last_seen)
+// `team_members` row, by cascading foreign keys; the leave step first closes those Devices' Findings, in the leave
+// step's transaction, through `closeLeaversDevices` (#1063). Each Device keeps when it was last seen (#824, 0030_device_last_seen)
 // and its latest accepted report (#870, 0033_device_latest_report), which a Lead or an Admin lists; an Admin may change
 // its kind. A Device whose person holds no Laptop profile is answered no profile, and a code whose approver lost theirs
 // before the poll issues no Device (#870). A login that names the laptop's earlier Device replaces it when the new one

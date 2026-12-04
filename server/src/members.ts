@@ -737,18 +737,41 @@ export function createMembers({
 
   /**
    * Drops each person Clerk's list (`check`) doesn't hold, with a left row by their own hand, and answers the rows that
-   * stay, the one kept marked `left`. Run under the Team's lock, which first visits and Role changes take too. A row
-   * stored after the list was read (someone joining meanwhile, or rejoining after a drop) isn't judged by it. When no
-   * Admin is left, the departed Admin who joined first is kept, so the Team keeps one (threat A8). Every dropped row is
-   * locked, by `user_id`, before the first delete (#851). Before that, the Findings on each dropped person's Devices
-   * are closed (`closeLeaversDevices`, #1063), which takes the Team's Findings lock; a step that drops nobody doesn't
-   * take it, so a People read never waits on a Scan.
+   * stay, the one kept marked `left` (`leaversOf`, then its `drop`). Run under the Team's lock, which first visits and
+   * Role changes take too.
    */
   async function dropLeavers(
     tx: Transaction<Database>,
     team: string,
     check: PeopleCheck,
   ): Promise<TeamMemberRow[]> {
+    const leave = await leaversOf(tx, team, check);
+    await leave.drop();
+    return leave.members;
+  }
+
+  /**
+   * The leave step, read under the Team's lock and not yet written: `members` are the rows that stay, the one kept
+   * marked `left`, `dropped` the user ids of those Clerk's list (`check`) doesn't hold, and `drop` deletes their rows,
+   * each with a left row by their own hand. A row stored after the list was read (someone joining meanwhile, or
+   * rejoining after a drop) isn't judged by it. When no Admin is left, the departed Admin who joined first is kept, so
+   * the Team keeps one (threat A8).
+   *
+   * `drop` locks every dropped row, by `user_id`, before the first delete (#851). Before that, it closes the Findings on
+   * each dropped person's Devices (`closeLeaversDevices`, #1063), which takes the Team's Findings lock and holds it to
+   * the end of the transaction. A step that drops nobody takes no Findings lock, so the common People read never waits
+   * on a Scan. Two costs of a step that drops someone, once per leaver:
+   * - Every Device report, poll, take-away and Scan in the Team waits for the rest of the transaction. So no Clerk call
+   *   comes after a `drop`: `invite` and `changeRole` ask Clerk first, then drop (with the members lock held, as before).
+   * - The step (a People read's, an invitation's, a Role change's) holds the members lock while its close waits for the
+   *   Findings lock, so it, and the first visits, invitations and Role changes behind it, wait for a long Scan's
+   *   reconcile. Accepted: it happens once per leaver.
+   */
+  async function leaversOf(
+    tx: Transaction<Database>,
+    team: string,
+    check: PeopleCheck,
+  ): Promise<{ members: TeamMemberRow[]; dropped: string[]; drop: () => Promise<void> }> {
     const rows = await memberRows(tx);
     const leaving = new Set(
       rows.filter((row) => check.before.has(stamp(row)) && !check.inClerk.has(row.user_id)),
@@ -757,46 +780,52 @@ export function createMembers({
     const kept = adminStays ? undefined : [...leaving].find((row) => row.role === "admin");
     const dropped = [...leaving].filter((row) => row !== kept);
 
-    // Every leaver's row first, in one order, before any delete: a delete's cascade takes that leaver's link, Devices
-    // and requests, so deleting one before the next is locked would hold those while waiting for the next one's row,
-    // which a poll or a typed link holds while it waits on them (#851). Each takes their own row first, as this does.
-    // Their Devices' Findings are closed before that, as the cascade deletes the Devices: the close takes the Team's
-    // Findings lock, which a report, a poll and a take-away take before a Role row, so it comes before the rows too.
-    if (dropped.length > 0) {
-      await closeLeaversDevices?.(
-        tx,
-        team,
-        dropped.map((row) => row.user_id),
-      );
-      await tx
-        .selectFrom("team_members")
-        .select("user_id")
-        .where(
-          "user_id",
-          "in",
+    const drop = async () => {
+      // Every leaver's row first, in one order, before any delete: a delete's cascade takes that leaver's link, Devices
+      // and requests, so deleting one before the next is locked would hold those while waiting for the next one's row,
+      // which a poll or a typed link holds while it waits on them (#851). Each takes their own row first, as this does.
+      // Their Devices' Findings are closed before that, as the cascade deletes the Devices: the close takes the Team's
+      // Findings lock, which a report, a poll and a take-away take before a Role row, so it comes before the rows too.
+      if (dropped.length > 0) {
+        await closeLeaversDevices?.(
+          tx,
+          team,
           dropped.map((row) => row.user_id),
-        )
-        .orderBy("user_id")
-        .forUpdate()
-        .execute();
-    }
-    for (const row of dropped) {
-      await tx.deleteFrom("team_members").where("user_id", "=", row.user_id).execute();
-      await tx
-        .insertInto("role_history")
-        .values({
-          team_id: team,
-          user_id: row.user_id,
-          role_before: row.role,
-          role_after: null,
-          change: "left",
-          actor_id: row.user_id,
-        })
-        .execute();
-    }
-    return rows
-      .filter((row) => !leaving.has(row) || row === kept)
-      .map((row) => (row === kept ? { ...toRow(row), left: true as const } : toRow(row)));
+        );
+        await tx
+          .selectFrom("team_members")
+          .select("user_id")
+          .where(
+            "user_id",
+            "in",
+            dropped.map((row) => row.user_id),
+          )
+          .orderBy("user_id")
+          .forUpdate()
+          .execute();
+      }
+      for (const row of dropped) {
+        await tx.deleteFrom("team_members").where("user_id", "=", row.user_id).execute();
+        await tx
+          .insertInto("role_history")
+          .values({
+            team_id: team,
+            user_id: row.user_id,
+            role_before: row.role,
+            role_after: null,
+            change: "left",
+            actor_id: row.user_id,
+          })
+          .execute();
+      }
+    };
+    return {
+      members: rows
+        .filter((row) => !leaving.has(row) || row === kept)
+        .map((row) => (row === kept ? { ...toRow(row), left: true as const } : toRow(row))),
+      dropped: dropped.map((row) => row.user_id),
+      drop,
+    };
   }
 
   return {
@@ -906,11 +935,17 @@ export function createMembers({
           // The same lock as a first visit, before anything is read: two Admins demoting each other at once, or a
           // change beside a first visit, run one at a time, so what's read below can't go stale.
           await lockTeam(tx, team);
-          // Kept when the change is then refused (a 404, 409 or 403), as `list` would drop them; rolled back with
-          // the rest only when Clerk refuses the change itself.
-          await dropLeavers(tx, team, check);
-          const row = await memberRow(tx, userId);
-          if (row === undefined) return { kind: "no_such_member" };
+          // The leavers are read now and dropped after Clerk has answered, as a drop holds the Team's Findings lock
+          // to the commit (`leaversOf`); everything below judges them gone. Kept when the change is then refused (a
+          // 404, 409 or 403), as `list` would drop them; rolled back with the rest only when Clerk refuses the change
+          // itself.
+          const leave = await leaversOf(tx, team, check);
+          const dropThen = async (answer: RoleChanged) => {
+            await leave.drop();
+            return answer;
+          };
+          const row = leave.dropped.includes(userId) ? undefined : await memberRow(tx, userId);
+          if (row === undefined) return dropThen({ kind: "no_such_member" });
 
           // The last-Admin rule before the actor's check, so two Admins demoting each other at once get 409: the
           // loser's change would leave no Admin, whoever asked for it.
@@ -919,20 +954,31 @@ export function createMembers({
               .selectFrom("team_members")
               .select((eb) => eb.fn.countAll<string>().as("count"))
               .where("role", "=", "admin")
+              .$if(leave.dropped.length > 0, (qb) => qb.where("user_id", "not in", leave.dropped))
               .executeTakeFirstOrThrow();
-            if (Number(admins.count) <= 1) return { kind: "last_admin" };
+            if (Number(admins.count) <= 1) return dropThen({ kind: "last_admin" });
           }
 
           // requireRole read the actor's Role before the lock; a change that committed since may have taken it.
-          if ((await memberRow(tx, actorId))?.role !== "admin") return { kind: "not_admin" };
+          if ((await memberRow(tx, actorId))?.role !== "admin")
+            return dropThen({ kind: "not_admin" });
 
           const clerkRole = clerkRoleOf(role);
           if (row.role === role) {
             // Nothing to write, but Clerk is told again: a retry heals Clerk and Warden disagreeing (A8's leftover).
             await syncClerk({ organizationId: team, userId, role: clerkRole });
-            return { kind: "unchanged", member: toRow(row) };
+            return dropThen({ kind: "unchanged", member: toRow(row) });
           }
 
+          // Clerk before the drop and the writes: the drop's Findings lock waits on no Clerk call, and the drop comes
+          // before this person's row is written, as a poll takes the Findings lock before an approver's row. When Clerk
+          // refuses, nothing is written. Between Member and Lead Clerk's role doesn't move, so it isn't called. If
+          // Clerk takes the change and a write or the commit then fails, the two disagree until the change is sent
+          // again (threat A8's leftover, accepted for now).
+          if ((row.role === "admin") !== (role === "admin")) {
+            await syncClerk({ organizationId: team, userId, role: clerkRole });
+          }
+          await leave.drop();
           await tx
             .updateTable("team_members")
             .set({ role })
@@ -949,13 +995,6 @@ export function createMembers({
               actor_id: actorId,
             })
             .execute();
-
-          // Clerk last, before the commit: when it refuses, the writes above roll back with it. Between Member and
-          // Lead Clerk's role doesn't move, so it isn't called. If Clerk takes the change and the commit then fails,
-          // the two disagree until the change is sent again (threat A8's leftover, accepted for now).
-          if ((row.role === "admin") !== (role === "admin")) {
-            await syncClerk({ organizationId: team, userId, role: clerkRole });
-          }
           return { kind: "changed", member: toRow({ ...row, role }) };
         });
       } catch (error) {
@@ -977,46 +1016,51 @@ export function createMembers({
           await lockTeam(tx, team);
           // requireRole read the actor's Role before the lock; a change that committed since may have taken it.
           if ((await roleOf(tx, actorId)) !== "admin") return { kind: "not_admin" };
-          // Rolled back with the rest when Clerk then refuses the count or the send.
+
+          const sending = async (): Promise<Invited> => {
+            // Counting stops at the limit, so a Team with a long invitation history isn't read in full under the lock.
+            const now = Date.now();
+            const sent = await askClerkOrRollBack(
+              clerkOrganizations.invitationsSince(
+                team,
+                new Date(now - HOUR_MS),
+                INVITATIONS_PER_HOUR,
+              ),
+            );
+            if (sent.length >= INVITATIONS_PER_HOUR) {
+              // The hour frees a place when the oldest invitation that keeps the Team at the limit leaves it. Warden
+              // sends at most the limit, so those found are the hour's; more, sent outside Warden, can make this
+              // early, and the retry is then refused again with a later time.
+              const times = sent.map((d) => d.getTime()).sort((a, b) => a - b);
+              const freesAt = times[times.length - INVITATIONS_PER_HOUR]! + HOUR_MS;
+              return {
+                kind: "rate_limited",
+                retryAfterSeconds: Math.max(1, Math.ceil((freesAt - now) / 1000)),
+              };
+            }
+
+            const answer = await askClerkOrRollBack(
+              clerkOrganizations.invite({
+                organizationId: team,
+                emailAddress,
+                role: "org:member",
+                inviterUserId: actorId,
+                publicMetadata: {
+                  wardenRole: role,
+                  invitedBy: actorId,
+                  ...(laptopProfileId === undefined ? {} : { laptopProfileId }),
+                },
+                ...(redirectUrl === undefined ? {} : { redirectUrl }),
+              }),
+            );
+            if (answer.kind !== "invited") return answer;
+            return { kind: "invited", invitation: { id: answer.id, emailAddress, role } };
+          };
+          const invited = await sending();
+          // Once Clerk has answered, as a drop holds the Team's Findings lock to the commit (`leaversOf`). When Clerk
+          // refuses the count or the send, that throws first: nobody is dropped, as the whole transaction rolls back.
           await dropLeavers(tx, team, check);
-
-          // Counting stops at the limit, so a Team with a long invitation history isn't read in full under the lock.
-          const now = Date.now();
-          const sent = await askClerkOrRollBack(
-            clerkOrganizations.invitationsSince(
-              team,
-              new Date(now - HOUR_MS),
-              INVITATIONS_PER_HOUR,
-            ),
-          );
-          if (sent.length >= INVITATIONS_PER_HOUR) {
-            // The hour frees a place when the oldest invitation that keeps the Team at the limit leaves it. Warden
-            // sends at most the limit, so those found are the hour's; more, sent outside Warden, can make this early,
-            // and the retry is then refused again with a later time.
-            const times = sent.map((d) => d.getTime()).sort((a, b) => a - b);
-            const freesAt = times[times.length - INVITATIONS_PER_HOUR]! + HOUR_MS;
-            return {
-              kind: "rate_limited",
-              retryAfterSeconds: Math.max(1, Math.ceil((freesAt - now) / 1000)),
-            };
-          }
-
-          const answer = await askClerkOrRollBack(
-            clerkOrganizations.invite({
-              organizationId: team,
-              emailAddress,
-              role: "org:member",
-              inviterUserId: actorId,
-              publicMetadata: {
-                wardenRole: role,
-                invitedBy: actorId,
-                ...(laptopProfileId === undefined ? {} : { laptopProfileId }),
-              },
-              ...(redirectUrl === undefined ? {} : { redirectUrl }),
-            }),
-          );
-          if (answer.kind !== "invited") return answer;
-          return { kind: "invited", invitation: { id: answer.id, emailAddress, role } };
+          return invited;
         });
       } catch (error) {
         if (error instanceof ClerkRefused) return { kind: "clerk_refused", error: error.cause };

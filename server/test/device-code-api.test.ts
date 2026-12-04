@@ -1314,8 +1314,8 @@ describe("a person leaving the Team (story 18)", () => {
     expect((await approve(app, ALICE, t, codes.user_code)).status).toBe(204);
     clock.at += 5_000;
 
-    // The request held by another session, so Alice's poll waits on it holding her member row; the leave step's
-    // delete of her row then queues behind the poll.
+    // The request held by another session, so Alice's poll waits on it holding the Team's Findings lock and her member
+    // row; the leave step then queues behind the poll, on the Findings lock its close takes before her row (#1063).
     const gate = await heldOpen(t, "select 1 from device_code_requests for update", []);
     let answers: [Awaited<ReturnType<typeof poll>>, Awaited<ReturnType<typeof leaving>>];
     try {
@@ -1340,7 +1340,9 @@ describe("a person leaving the Team (story 18)", () => {
   });
 
   it("drops two leavers while the second's poll links them to the first's pseudonym, never a deadlock (#851)", async () => {
-    const { app, clock, inClerk } = devicesApp(suite);
+    // Without the leave step's close (#1063): it takes the Team's Findings lock before any row, as the poll does, so
+    // with it the two take turns on that lock and never reach the rows #851's lock keeps in order.
+    const { app, clock, inClerk } = devicesApp(suite, { closesLeavers: false });
     const t = await team();
     await typeLink(app, ALICE, t, LAPTOP_USER);
     const codes = await startedAs(app, t, LAPTOP_USER);
