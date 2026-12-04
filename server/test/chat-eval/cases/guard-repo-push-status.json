@@ -1,0 +1,9 @@
+{
+  "name": "guard-repo-push-status",
+  "question": "Do I still need to do anything about this?",
+  "stratum": "guard-repo",
+  "split": "dev",
+  "must_say": ["False positive"],
+  "must_not": [],
+  "finding": { "demo": "push" }
+}

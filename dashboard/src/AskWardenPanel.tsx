@@ -1,7 +1,10 @@
 // The Ask Warden panel (docs/design.md direction E: Side panel, Chat context, Layout, Motion): closed (a button),
 // floating over the page, or pinned beside it with a divider that resizes it. The detail card for the page's focus sits
-// above the chat, and the context line above the input. The chat is a placeholder: nothing is sent to the server, and
-// nothing is kept past the page. The real chat comes with the agent spec.
+// above the chat, and the context line above the input. The chat asks about the Finding in focus (spec #1072, slice
+// 2b-i): one question at a time, its answer streamed into Warden's message, which ends with a line for a cut-off,
+// refused, failed or dropped answer, or holds a refusal's words in its place. With no Finding in focus it says so and
+// asks nothing. The chat is kept for the page only, by the shell (`useAskWardenChat`) so it outlives the panel, and
+// empties when the Team changes.
 import {
   useCallback,
   useEffect,
@@ -13,8 +16,9 @@ import {
   type KeyboardEvent,
   type RefObject,
 } from "react";
-import type { Role } from "@warden/contracts";
+import type { Finding, Role } from "@warden/contracts";
 import { askAboutTeam, type GetToken } from "./api.ts";
+import { ASKING, askWardenInTeam, NO_FINDING } from "./chat.ts";
 import { ControlCard } from "./ControlCard.tsx";
 import { DetailCard } from "./DetailCard.tsx";
 import { shortId } from "./findings.ts";
@@ -37,10 +41,16 @@ import { useClerkUsers } from "./person-name.ts";
 import { fetchProposals, type ProposalsResult } from "./proposals.ts";
 import { useWardenCall } from "./warden-call.tsx";
 
-/** The placeholder's one reply. */
-export const NOT_CONNECTED = "Warden's chat isn't connected yet.";
+/**
+ * One message in the chat. Warden's has the text so far, the line it ended with (null while it's open, or when the text
+ * stands as it is), and whether it's still open (waiting or streaming).
+ */
+type ChatMessage =
+  | { id: number; from: "person"; text: string }
+  | { id: number; from: "warden"; text: string; ending: string | null; busy: boolean };
 
-type ChatMessage = { from: "person" | "warden"; text: string };
+/** The chat, and the Team its messages are about. */
+type Chat = { team: string | null; messages: ChatMessage[] };
 
 function readStored(): string | null {
   try {
@@ -137,8 +147,110 @@ export function usePanelState(): PanelControls {
   return { state: shown, choose, show, resize, commit, openFloating, uncover };
 }
 
+export type AskWardenChat = {
+  messages: ChatMessage[];
+  /** Whether Warden's answer is open (waiting or streaming): one question at a time. */
+  answering: boolean;
+  /**
+   * Adds the person's question and Warden's reply: the answer about `focus`, streamed in, or NO_FINDING with nothing
+   * asked when no Finding is in focus. Nothing while an answer is open.
+   */
+  send: (question: string, focus: Finding | null) => void;
+};
+
+/**
+ * The chat, for the shell: kept above the panel, so an answer keeps streaming into its message while the panel isn't
+ * there (an Admin's first day on Me hides it once the Finding's focus is cleared), and shows whole when it's back.
+ * `team` is the active Organization: each message was about it (spec Q11), so a switch aborts the open answer and
+ * empties the chat; the shell going (signing out) aborts it too.
+ */
+export function useAskWardenChat({
+  getToken,
+  team,
+  onSessionEnded,
+}: {
+  getToken: GetToken;
+  team: string | null;
+  onSessionEnded: () => void;
+}): AskWardenChat {
+  const [chat, setChat] = useState<Chat>({ team, messages: [] });
+  if (chat.team !== team) setChat({ team, messages: [] });
+  const messages = chat.team === team ? chat.messages : [];
+  const nextId = useRef(0);
+  /** The open answer's request: aborted when the Team changes or the shell goes. */
+  const answerRef = useRef<AbortController | null>(null);
+  useEffect(() => () => answerRef.current?.abort(), [team]);
+  const answering = messages.some((m) => m.from === "warden" && m.busy);
+
+  const send = (question: string, focus: Finding | null) => {
+    if (answering) return;
+    const asked: ChatMessage = { id: nextId.current++, from: "person", text: question.trim() };
+    if (focus === null) {
+      const reply: ChatMessage = {
+        id: nextId.current++,
+        from: "warden",
+        text: NO_FINDING,
+        ending: null,
+        busy: false,
+      };
+      setChat((now) => ({ ...now, messages: [...now.messages, asked, reply] }));
+      return;
+    }
+    const id = nextId.current++;
+    setChat((now) => ({
+      ...now,
+      messages: [
+        ...now.messages,
+        asked,
+        { id, from: "warden", text: "", ending: null, busy: true },
+      ],
+    }));
+    const controller = new AbortController();
+    answerRef.current = controller;
+    const update = (change: (message: ChatMessage & { from: "warden" }) => ChatMessage | null) =>
+      setChat((now) => ({
+        ...now,
+        messages: now.messages.flatMap((m) => {
+          if (m.id !== id || m.from !== "warden") return [m];
+          const changed = change(m);
+          return changed === null ? [] : [changed];
+        }),
+      }));
+    void askWardenInTeam(
+      getToken,
+      focus.team,
+      { finding_id: focus.id, question },
+      {
+        signal: controller.signal,
+        onText: (piece) => {
+          if (!controller.signal.aborted) update((m) => ({ ...m, text: m.text + piece }));
+        },
+      },
+    ).then((result) => {
+      if (answerRef.current === controller) answerRef.current = null;
+      switch (result.kind) {
+        case "aborted":
+          return;
+        case "session-ended":
+          update(() => null);
+          onSessionEnded();
+          return;
+        case "refused":
+          update((m) => ({ ...m, text: result.words, busy: false }));
+          return;
+        case "answered":
+          update((m) => ({ ...m, ending: result.ending, busy: false }));
+      }
+    });
+  };
+  return { messages, answering, send };
+}
+
 /** Not asked: the Proposals load while the detail card shows. */
 const NOT_ASKED = { kind: "not-asked" } as const;
+
+/** What the person does that ends the chat's hold on its newest message after the panel opens. */
+const PERSON_ACTS = ["pointerdown", "keydown", "wheel", "touchstart"] as const;
 
 export function AskWardenPanel(props: {
   panel: PanelControls;
@@ -153,12 +265,14 @@ export function AskWardenPanel(props: {
   /** Ask /api/me again: the server said the person's Role is too low for a decision. */
   refreshMe: () => void;
   onSessionEnded: () => void;
+  /** The chat, kept by the shell (`useAskWardenChat`), so it outlives the panel. */
+  chat: AskWardenChat;
 }) {
-  const { panel, context, getToken, team, onSessionEnded } = props;
+  const { panel, context, getToken, team, onSessionEnded, chat } = props;
+  const { messages, answering } = chat;
   const windowWidth = useWindowWidth();
   const shownAs = panelShownAs(panel.state.mode, windowWidth);
   const clerkUsers = useClerkUsers().byId;
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [draft, setDraft] = useState("");
   const buttonRef = useRef<HTMLButtonElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -181,13 +295,32 @@ export function AskWardenPanel(props: {
   );
   const proposals = useWardenCall<ProposalsResult | typeof NOT_ASKED>(askProposals, onSessionEnded);
 
-  // A sent message and Warden's reply each jump the chat to its newest message's bottom edge, with no smooth scroll,
-  // so reduced motion needs nothing of its own. Opening the card or deciding in it doesn't scroll the chat.
+  // A sent message, each piece of Warden's reply, and the panel opening each jump the chat to its newest message's
+  // bottom edge, with no smooth scroll, so reduced motion needs nothing of its own: an answer that ended while the
+  // panel was closed shows when it opens. Opening the card or deciding in it doesn't scroll the chat.
   const bodyRef = useRef<HTMLDivElement>(null);
+  const open = shownAs !== "closed";
   useEffect(() => {
     const body = bodyRef.current;
-    if (body !== null && messages.length > 0) body.scrollTop = body.scrollHeight;
-  }, [messages]);
+    if (open && body !== null && messages.length > 0) body.scrollTop = body.scrollHeight;
+  }, [messages, open]);
+  // What arrives after the panel opens (the card's Proposals, above the chat) keeps the chat at its newest message, until
+  // the person does anything: a click, a key, a wheel or a touch.
+  const hasMessages = messages.length > 0;
+  useEffect(() => {
+    const body = bodyRef.current;
+    if (!open || body === null || !hasMessages || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      body.scrollTop = body.scrollHeight;
+    });
+    for (const child of Array.from(body.children)) observer.observe(child);
+    const stop = () => {
+      observer.disconnect();
+      for (const type of PERSON_ACTS) document.removeEventListener(type, stop, true);
+    };
+    for (const type of PERSON_ACTS) document.addEventListener(type, stop, true);
+    return stop;
+  }, [open, hasMessages]);
 
   useEffect(() => {
     if (focusNext.current === "button") buttonRef.current?.focus();
@@ -240,14 +373,12 @@ export function AskWardenPanel(props: {
 
   function onSend(event: FormEvent) {
     event.preventDefault();
-    const text = draft.trim();
-    if (text === "") return;
-    setMessages((all) => [
-      ...all,
-      { from: "person", text },
-      { from: "warden", text: NOT_CONNECTED },
-    ]);
+    if (draft.trim() === "" || answering) return;
     setDraft("");
+    // The question goes as typed (the server trims it and checks its length).
+    chat.send(draft, context.focus);
+    // Send disables while an answer is open, so focus stays in the input rather than falling to the page.
+    if (context.focus !== null) focusNext.current = "input";
   }
 
   const proposalsShown =
@@ -323,11 +454,29 @@ export function AskWardenPanel(props: {
           />
         )}
         <ol className="chat-messages" aria-label="Messages">
-          {messages.map((message, i) => (
-            <li key={i} className={`chat-message from-${message.from}`} data-from={message.from}>
-              {message.text}
-            </li>
-          ))}
+          {messages.map((message) =>
+            message.from === "person" ? (
+              <li key={message.id} className="chat-message from-person" data-from="person">
+                {message.text}
+              </li>
+            ) : (
+              <li
+                key={message.id}
+                className="chat-message from-warden"
+                data-from="warden"
+                aria-busy={message.busy}
+              >
+                {message.busy && message.text === "" ? (
+                  <p className="muted">{ASKING}</p>
+                ) : (
+                  <>
+                    {message.text !== "" && <p>{message.text}</p>}
+                    {message.ending !== null && <p>{message.ending}</p>}
+                  </>
+                )}
+              </li>
+            ),
+          )}
         </ol>
       </div>
       <div className="panel-foot">
@@ -341,7 +490,7 @@ export function AskWardenPanel(props: {
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
           />
-          <button type="submit" className="primary">
+          <button type="submit" className="primary" disabled={answering}>
             Send
           </button>
         </form>

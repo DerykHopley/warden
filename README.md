@@ -458,7 +458,11 @@ The numbers, in one place, with what happens past each:
 | Events a minute | 600 per Team (`HOOK_EVENTS_PER_MINUTE`), counted per server instance, so a Team on two instances may send more | The event is refused (429) and counted on its session's record. Claude Code treats a refused `http` hook as a non-blocking error and the session goes on ([Hooks: HTTP response handling](https://code.claude.com/docs/en/hooks#http-response-handling)); the docs name no retry, so the event is lost (that Claude Code never retries is unverified) |
 | Judge runs | One per ended Agent session, a Spot run | — |
 | Calls and tokens per run | At most 2 calls (one retry), about 30,000 tokens of input (`JUDGE_INPUT_TOKEN_CAP`) | A longer session is judged on its last events; its Findings say how many were read |
-| Daily spending limit | $1 per Team per day (UTC), on OpenRouter | No more paid calls that day: ended sessions wait unjudged, their events kept |
+| Daily spending limit | $1 per Team per day (UTC) on the Judge's OpenRouter calls, counted apart from Ask Warden's | No more paid Judge calls that day: ended sessions wait unjudged, their events kept |
+| Ask Warden's questions | 20 a person an hour (`CHAT_QUESTIONS_PER_HOUR`), refusals included, counted per server instance | 429 with `Retry-After` and `limit: "person_hourly"`; no model call |
+| Ask Warden's question length | 2,000 characters, in a request body of at most 64 KiB (`CHAT_BODY_MAX_BYTES`) | 400 for a longer question, 413 for a bigger body, each saying how long a question may be; no model call |
+| Ask Warden's calls per question | Exactly one OpenRouter call (`anthropic/claude-haiku-5.5`), never retried, at most 1,500 tokens of answer | A failed call ends the answer with "Warden's model didn't finish this answer. Try again." |
+| Ask Warden's daily spending limit | $0.50 per Team per day (UTC) (`CHAT_DAILY_SPENDING_LIMIT_USD`), on its own `chat` path of the spending ledger, so questions never stop the Judge | 429 with `limit: "team_daily"`: the Team's questions are used up until tomorrow (UTC); the Judge still runs |
 | The daily Job's sweep | At most 50 Judge runs per Team a day (`JUDGE_SWEEP_LIMIT`), oldest end first | The rest wait for the next day's sweep |
 | Agent events kept | 7 days from receipt, judged or not | Dropped; an Agent session not judged by then is never judged |
 
@@ -488,8 +492,9 @@ spending limit is reached".
 
 By default the Judge calls OpenRouter. An Admin can point the Team's Judge at a model the Team runs itself instead:
 an OpenAI-compatible base URL and a model name. Then the Judge sends the Team's events to that URL, with no key, and
-sends nothing to OpenRouter. Set it on Setup's "Judge's model" section, signed in as the Team's Admin: type the URL
-and the model name, and Save. "Use OpenRouter" clears it, putting the Team back on OpenRouter. The URL
+sends nothing to OpenRouter. Ask Warden never uses it: its questions always go to OpenRouter. Setup's "Judge's model"
+section is hidden for now (spec #1072), so an Admin sets it through the API: `PUT /api/judge/model` with
+`{ "local_model": { "url": "…", "model": "…" } }`, and `{ "local_model": null }` puts the Team back on OpenRouter. The URL
 must be https, with no user name, query or fragment, at most 2,048 characters once encoded, on a host whose every
 address is public; a refusal says why.
 Each call connects only to the address it checked, and never follows a redirect.
@@ -516,7 +521,11 @@ sends Langfuse Cloud (EU region, or `LANGFUSE_BASE_URL`) one trace of metadata o
 and for each call its model, tokens, cost, times and outcome. Never an event, the prompt, the model's answer, a
 summary, the session id or the developer's pseudonym. A trace Langfuse refuses or doesn't answer within 5 seconds is
 logged as `judge trace not sent` and changes nothing. With neither key, no trace is sent; with only one, the run
-stops, naming the missing one.
+stops, naming the missing one. The service reads the same keys for Ask Warden: each question that reaches the chat's
+spending reservation sends one trace of metadata only, holding the Team id, the focused Finding's module and Rule id,
+the outcome (`answered`, `refused`, `limited` or `failed`) and its call's model, tokens, cost, times and outcome; never
+the question, the answer, the prompt, the Finding's record, evidence or id, or the person. A question trace Langfuse
+doesn't take is logged as `chat trace not sent` and changes nothing; with only one key, the service doesn't start.
 
 ## The Judge's eval
 
@@ -841,11 +850,16 @@ And these, made by hand:
   ```
 
   and the same for the two Langfuse keys, from the keyring's `langfuse-cloud-public-key` into
-  `warden-langfuse-public-key` and `langfuse-cloud-secret-key` into `warden-langfuse-secret-key`. The script grants all three to the Scan Jobs' accounts only
-  (`warden-scan` and `warden-preview-scan`), and prints the `WARDEN_JUDGE_KEYS` variable's line. With that
-  repository variable set, each release, rollback and preview pins them on the Scan Jobs as `OPENROUTER_API_KEY`,
-  `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY`; unset, as until the three exist, a deploy pins none of them, and a
-  Judge run stops with a config error naming `OPENROUTER_API_KEY`. Previews share the key and the Langfuse project;
+  `warden-langfuse-public-key` and `langfuse-cloud-secret-key` into `warden-langfuse-secret-key`. The script grants
+  all three to four accounts only: the Scan Jobs' (`warden-scan` and `warden-preview-scan`), for a Judge run, and the
+  services' (`warden-run` and `warden-preview-run`), for Ask Warden (#1135). It then prints the `WARDEN_JUDGE_KEYS`
+  variable's line. With that repository variable set, each release, rollback and preview pins them on the Scan Jobs,
+  and each release and preview on the service's revision too, as `OPENROUTER_API_KEY`, `LANGFUSE_PUBLIC_KEY` and
+  `LANGFUSE_SECRET_KEY`. Unset, as until the three exist, a deploy pins none of them: a Judge run stops with a config
+  error naming `OPENROUTER_API_KEY`, and Ask Warden answers 503 ("Ask Warden isn't set up on this Warden"). Previews
+  share the key and the Langfuse project. **On a Warden set up before #1135, rerun this script before the next
+  deploy** with `WARDEN_JUDGE_KEYS` set: Cloud Run checks, as it deploys a revision, that its account may read each
+  secret it pins, so that deploy fails until `warden-run` and `warden-preview-run` may read the three;
 - optionally, the write app's secrets `warden-github-write-app-client-secret` and
   `warden-github-write-app-private-key` ("Granting write access" says how). The script checks them with the rest,
   before it changes anything. With both, it grants them to `warden-run` and `warden-preview-run` and prints the
@@ -880,14 +894,14 @@ the `warden_preview` database, and nothing in it can act as a live account or ro
 
 | Account | Used by | May |
 |---|---|---|
-| `warden-run` | the `warden` service | Cloud SQL client; read `warden-db-app-password`, `warden-clerk-secret`, `warden-clerk-jwt-key`, `warden-github-app-client-secret` and `warden-github-app-private-key` (it and `warden-preview-run` are the only accounts that read the GitHub app's client secret, which signs people in); `warden-pseudonym-key`, the only account that reads it; when they exist, `warden-github-write-app-client-secret` and `warden-github-write-app-private-key`, for Fix PRs; start `warden-scan` with an override (`roles/run.jobsExecutorWithOverrides` on that Job only) |
+| `warden-run` | the `warden` service | Cloud SQL client; read `warden-db-app-password`, `warden-clerk-secret`, `warden-clerk-jwt-key`, `warden-github-app-client-secret` and `warden-github-app-private-key` (it and `warden-preview-run` are the only accounts that read the GitHub app's client secret, which signs people in); `warden-pseudonym-key`, the only account that reads it; when they exist, `warden-github-write-app-client-secret` and `warden-github-write-app-private-key`, for Fix PRs; the Judge's `warden-openrouter-api-key`, `warden-langfuse-public-key` and `warden-langfuse-secret-key`, for Ask Warden (#1135); start `warden-scan` with an override (`roles/run.jobsExecutorWithOverrides` on that Job only) |
 | `warden-migrate` | the live migration job | Cloud SQL client; read `warden-db-app-password` and `warden-db-migrate-password`. Not the `postgres` password |
 | `warden-daily` | the daily expiry Job `warden-daily-expiry` (the setup script makes it; each release updates its image) | Cloud SQL client; read `warden-db-app-password` and `warden-db-admin-password`. The only account that reads the admin password, so the server can't list Teams |
-| `warden-scan` | the Scan Job `warden-scan` (the setup script makes it; each release updates its image) | Cloud SQL client; read `warden-db-app-password` and `warden-github-app-private-key`, to read the Team's repos as the GitHub app; and the Judge's `warden-openrouter-api-key`, `warden-langfuse-public-key` and `warden-langfuse-secret-key`, the only accounts that read them with `warden-preview-scan`. Never the admin password: it works inside one Team and lists none. Never the GitHub app's client secret, so it can't sign anyone in to GitHub |
+| `warden-scan` | the Scan Job `warden-scan` (the setup script makes it; each release updates its image) | Cloud SQL client; read `warden-db-app-password` and `warden-github-app-private-key`, to read the Team's repos as the GitHub app; and the Judge's `warden-openrouter-api-key`, `warden-langfuse-public-key` and `warden-langfuse-secret-key`, for a Judge run, which only it, `warden-preview-scan`, `warden-run` and `warden-preview-run` read. Never the admin password: it works inside one Team and lists none. Never the GitHub app's client secret, so it can't sign anyone in to GitHub |
 | `warden-deploy` | GitHub Actions on `main` | Cloud Run developer on the project; writer on the `warden` repository; act as `warden-run`, `warden-migrate`, `warden-daily` and `warden-scan`. Reads no secret |
-| `warden-preview-run` | the `warden-preview` service | Cloud SQL client; read `warden-db-preview-app-password`, `warden-clerk-secret`, `warden-clerk-jwt-key`, `warden-github-app-client-secret` and `warden-github-app-private-key` (as `warden-run` does: previews share the live read-only GitHub app); `warden-preview-pseudonym-key`, the only account that reads it (never the live key, so a preview's pseudonyms can't be matched against live ones); when they exist, the write app's `warden-github-write-app-client-secret` and `warden-github-write-app-private-key` (previews share the live write app too); start `warden-scan-preview` with an override (on that Job only) |
+| `warden-preview-run` | the `warden-preview` service | Cloud SQL client; read `warden-db-preview-app-password`, `warden-clerk-secret`, `warden-clerk-jwt-key`, `warden-github-app-client-secret` and `warden-github-app-private-key` (as `warden-run` does: previews share the live read-only GitHub app); `warden-preview-pseudonym-key`, the only account that reads it (never the live key, so a preview's pseudonyms can't be matched against live ones); when they exist, the write app's `warden-github-write-app-client-secret` and `warden-github-write-app-private-key` (previews share the live write app too); the Judge's `warden-openrouter-api-key`, `warden-langfuse-public-key` and `warden-langfuse-secret-key`, for Ask Warden (#1135; previews share the live key and Langfuse project); start `warden-scan-preview` with an override (on that Job only) |
 | `warden-preview-migrate` | the `warden-migrate-preview` job | Cloud SQL client; read `warden-db-preview-migrate-password` only |
-| `warden-preview-scan` | the preview Scan Job `warden-scan-preview` (the setup script makes it; each preview updates its image) | Cloud SQL client; read `warden-db-preview-app-password`, `warden-github-app-private-key` and the Judge's three (as `warden-scan` does). Never a live password, the admin password or the GitHub app's client secret |
+| `warden-preview-scan` | the preview Scan Job `warden-scan-preview` (the setup script makes it; each preview updates its image) | Cloud SQL client; read `warden-db-preview-app-password`, `warden-github-app-private-key` and the Judge's three (as `warden-scan` does; `warden-run` and `warden-preview-run` read them too, for Ask Warden). Never a live password, the admin password or the GitHub app's client secret |
 | `warden-preview-deploy` | GitHub Actions on `preview/*` | Cloud Run developer on the `warden-preview` service and the `warden-migrate-preview` and `warden-scan-preview` jobs only, never the project; writer on the `warden-preview` repository only; act as `warden-preview-run`, `warden-preview-migrate` and `warden-preview-scan` only. Reads no secret |
 | `warden-scheduler` | Cloud Scheduler | start `warden-daily-expiry` (`roles/run.invoker` on that Job), nothing else; reads no secret. The only account bound on the Job; `roles/run.developer` on the project (`warden-deploy`) and the project's owner also hold `run.jobs.run` |
 
@@ -943,7 +957,8 @@ GitHub repository that deploys (Warden's own: `coherent-bay-515713-r7`, `warden-
    them from your keyring when you paste them. With both write-app secrets in Secret Manager, it also prints
    `WARDEN_GITHUB_WRITE_APP_CLIENT_ID`'s line, the write app's client id, which switches Fix PRs on at the next
    release or preview; without them it prints a note in its place, and Fix PRs stay off. Last comes
-   `WARDEN_JUDGE_KEYS`, which switches the Judge's three secrets on for the Scan Jobs at the next deploy (#482):
+   `WARDEN_JUDGE_KEYS`, which switches the Judge's three secrets on for the Scan Jobs (#482) and for the services,
+   for Ask Warden (#1135), at the next deploy:
 
    ```sh
    gh variable set VITE_CLERK_PUBLISHABLE_KEY --body "$(secret-tool lookup service warden-clerk-publishable)" --repo <owner>/<repo>
@@ -1037,7 +1052,9 @@ replace the preview.
    repository variable `WARDEN_GITHUB_WRITE_APP_CLIENT_ID` is set, it also gets the write app's, which switch Fix PRs
    on: `GITHUB_WRITE_APP_CLIENT_ID` from it, and the secrets `GITHUB_WRITE_APP_CLIENT_SECRET` and
    `GITHUB_WRITE_APP_PRIVATE_KEY`, pinned (previews share the live write app). Unset or empty, it gets none of the
-   three and runs with Fix PRs off. The Scan Job (step 5) never gets the write app's. The revision gets the
+   three and runs with Fix PRs off. The Scan Job (step 5) never gets the write app's. With `WARDEN_JUDGE_KEYS` set,
+   the revision also gets the Judge's three keys, pinned, as the Scan Job does, for Ask Warden; unset or empty, none,
+   and Ask Warden answers 503. The revision gets the
    repository variables `WARDEN_TEAM_CREATION_LIMIT` and `WARDEN_DISCORD_SERVER_ID` as given, each only when set, the same two a
    release reads; unset or empty, it gets none, and only the Team creators list may create a Team on the preview
    ("Creating a Team"). No job gets either.
@@ -1131,6 +1148,8 @@ before anything is migrated or deployed.
    always. With the optional repository variable `WARDEN_GITHUB_WRITE_APP_CLIENT_ID` set, it also
    gets the write app's, for Fix PRs: `GITHUB_WRITE_APP_CLIENT_ID` from it, and the secrets
    `GITHUB_WRITE_APP_CLIENT_SECRET` and `GITHUB_WRITE_APP_PRIVATE_KEY`, pinned; without it, none of the three. With
+   `WARDEN_JUDGE_KEYS` set, it also gets the Judge's three, for Ask Warden (#1135): `OPENROUTER_API_KEY`,
+   `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY`, pinned; unset or empty, none, and Ask Warden answers 503. With
    `WARDEN_TEAM_CREATION_LIMIT` or `WARDEN_DISCORD_SERVER_ID` set, it gets each as given; unset or empty, none, and
    the server's default holds (`discord` with no Discord server: the Team creators list alone). No job gets either. A
    preview's revision gets the same, naming `warden-scan-preview` instead (see "Owner previews"). A revision with no Scan Job starts no Scan when an installation is linked.

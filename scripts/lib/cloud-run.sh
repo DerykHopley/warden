@@ -5,7 +5,7 @@
 # refuses before its build what the deploy would refuse after it (#900). Sourced, never run; the script sets PROGRAM
 # (its name, for messages) and USAGE first, GCP_PROJECT_ID and CLOUD_SQL_CONNECTION before calling anything that
 # reaches gcloud, and WARDEN_GITHUB_APP_CLIENT_ID (and, once the Judge's three secrets exist, WARDEN_JUDGE_KEYS) before
-# update_scan_job.
+# update_scan_job; WARDEN_JUDGE_KEYS before judge_secrets too.
 #
 # Every secret is a reference to a pinned version (secret_version below), never `latest` (ADR 0009): a new version
 # reaches a revision or a job only through a PR that moves its number here.
@@ -19,6 +19,11 @@ readonly DAILY_ACCOUNT=warden-daily
 # Scan Job (#275) is named by cloud-run-deploy.sh's names_for.
 readonly SCAN_JOB=warden-scan
 readonly SCAN_ACCOUNT=warden-scan
+# The Judge's three secrets (#482): a Judge run in a Scan Job, and Ask Warden in the service (#1135), call OpenRouter
+# with the key and trace to the Langfuse project. judge_secrets adds them.
+readonly OPENROUTER_KEY_SECRET=warden-openrouter-api-key
+readonly LANGFUSE_PUBLIC_KEY_SECRET=warden-langfuse-public-key
+readonly LANGFUSE_SECRET_KEY_SECRET=warden-langfuse-secret-key
 
 # Secret Manager versions the deploys read, one per secret: the only place a version number lives. gcp-setup.sh makes
 # each generated password and pseudonym key as version 1 (a key never gets a second: #185); check a hand-made secret's
@@ -105,6 +110,22 @@ pinned() {
   local version
   version=$(secret_version "$1") || return 1
   echo "$1:$version"
+}
+
+# <array>: with WARDEN_JUDGE_KEYS set (a repo variable, any non-empty value), appends the Judge's three to the
+# caller's array of secrets, each NAME=<pinned reference>: the one place their names on a job or a revision live.
+# Unset or empty, appends none. Called directly, never in a command substitution, so a secret with no pinned version
+# stops the script; the array's name must not be judge_into or judge_secret, which would shadow it.
+judge_secrets() {
+  local -n judge_into=$1
+  local judge_secret
+  [[ -n ${WARDEN_JUDGE_KEYS:-} ]] || return 0
+  judge_secret=$(pinned "$OPENROUTER_KEY_SECRET") || exit 1
+  judge_into+=("OPENROUTER_API_KEY=$judge_secret")
+  judge_secret=$(pinned "$LANGFUSE_PUBLIC_KEY_SECRET") || exit 1
+  judge_into+=("LANGFUSE_PUBLIC_KEY=$judge_secret")
+  judge_secret=$(pinned "$LANGFUSE_SECRET_KEY_SECRET") || exit 1
+  judge_into+=("LANGFUSE_SECRET_KEY=$judge_secret")
 }
 
 # <items...>: a gcloud dict flag's value with @ as its delimiter (`gcloud topic escaping`), so a value may hold
@@ -212,14 +233,7 @@ update_scan_job() {
   secrets+=("PGPASSWORD=$secret")
   secret=$(pinned warden-github-app-private-key) || exit 1
   secrets+=("GITHUB_APP_PRIVATE_KEY=$secret")
-  if [[ -n ${WARDEN_JUDGE_KEYS:-} ]]; then
-    secret=$(pinned warden-openrouter-api-key) || exit 1
-    secrets+=("OPENROUTER_API_KEY=$secret")
-    secret=$(pinned warden-langfuse-public-key) || exit 1
-    secrets+=("LANGFUSE_PUBLIC_KEY=$secret")
-    secret=$(pinned warden-langfuse-secret-key) || exit 1
-    secrets+=("LANGFUSE_SECRET_KEY=$secret")
-  fi
+  judge_secrets secrets
   update_job "$job" "$1" "$account" server/src/scan-job.ts "$database" "$user" "$(dict "${secrets[@]}")" \
     "GITHUB_APP_CLIENT_ID=$client_id" --task-timeout=3600s
 }

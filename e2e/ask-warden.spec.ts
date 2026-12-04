@@ -1,17 +1,34 @@
 // The Ask Warden panel (docs/design.md: Side panel, Layout, Motion): its starting state by window width, floating and
 // Esc, full screen on a phone, pinning and the divider, a person's choice kept over a reload, and stories 9 and 3 end
-// to end: a Member's detail card for a chosen Finding, and the Proposal she made in it.
+// to end: a Member's detail card for a chosen Finding, and the Proposal she made in it; and stories 1 and 2 of spec
+// #1072: her question about a Finding answered by the OpenRouter fake's canned stream (`fake-openrouter.ts`), and the
+// one-Finding reply on Overview, which sends nothing; and its stories 4 and 3 (#1157): the agent's `status_history`
+// and `fix_pr` tools, called when the fake is asked to by a marker in the question.
+import { readFileSync } from "node:fs";
 import type { Page } from "@playwright/test";
+import { DEMO_OBSERVATIONS, DEMO_OUTCOME } from "@warden/contracts/demo";
+import { ANSWER, callsTool, type Logged } from "./fake-openrouter.ts";
 import { isOnTop } from "./on-top.ts";
-import { ACME, expect, GRACE, sessionToken, signingKey, test } from "./session.ts";
+import {
+  ACME,
+  ANNIE,
+  asAdmin,
+  DAHLIA,
+  expect,
+  GRACE,
+  sessionToken,
+  signInEachTest,
+  signingKey,
+  SIGNS_IN_ITSELF,
+  test,
+} from "./session.ts";
 
 const panel = (page: Page) => page.getByRole("complementary", { name: "Ask Warden" });
 const askWarden = (page: Page) => page.getByRole("button", { name: /^Ask Warden/ });
 const divider = (page: Page) => page.getByRole("separator", { name: "Resize Ask Warden" });
 
-test.beforeEach(async ({ signIn }) => {
-  await signIn(GRACE);
-});
+// Grace, Acme's Member, except in a test that signs in itself (story 3's, as Dahlia's Annie).
+signInEachTest(GRACE);
 
 async function openAt(page: Page, width: number, url = "/findings") {
   await page.setViewportSize({ width, height: 900 });
@@ -227,6 +244,184 @@ test("story 3: after Grace proposes on a seeded Finding, she sees the Proposal i
     expect(rejected.status).toBe(200);
   }
 });
+
+/** The OpenRouter fake's log (`fake-openrouter.ts`): each request the server sent it, in order. */
+function openRouterRequests(): Logged[] {
+  return readFileSync(process.env.E2E_FAKE_OPENROUTER_LOG!, "utf8")
+    .split("\n")
+    .filter((line) => line !== "")
+    .map((line) => JSON.parse(line) as Logged);
+}
+
+/** Every message's text in a logged request's body, joined: what the model was asked. */
+const askedIn = (logged: Logged) =>
+  ((logged.body as { messages?: { content: string }[] }).messages ?? [])
+    .map((message) => message.content)
+    .join("\n");
+
+/** Sends `question` in the panel, and waits for Warden's answer to it to end. */
+async function ask(page: Page, question: string) {
+  await panel(page).getByRole("textbox", { name: "Message" }).fill(question);
+  await panel(page).getByRole("button", { name: "Send" }).click();
+  const answer = panel(page).locator('.chat-message[data-from="warden"]').last();
+  await expect(answer).toHaveAttribute("aria-busy", "false");
+  return answer;
+}
+
+test("stories 1 and 2: a Member asks about one of Acme's Guard repo Findings, and reads each answer streamed whole", async ({
+  page,
+  baseURL,
+}) => {
+  const origin = new URL(baseURL!).origin;
+  const token = await sessionToken(await signingKey(), origin, GRACE, ACME, "member");
+  const findings = (await (
+    await fetch(`${origin}/api/findings`, { headers: { Authorization: `Bearer ${token}` } })
+  ).json()) as {
+    findings: {
+      id: string;
+      title: string;
+      module: string;
+      rule_id: string;
+      asset: { kind: string };
+    }[];
+  };
+  const target = findings.findings.find((f) => f.module === "guard" && f.asset.kind === "repo")!;
+  expect(target).toBeDefined();
+  const before = openRouterRequests().length;
+
+  await openAt(page, 1024);
+  await page.goto(`/findings?finding=${target.id}`);
+  await expect(panel(page).locator(".detail-card").getByRole("heading", { level: 3 })).toHaveText(
+    target.title,
+  );
+
+  const first = await ask(page, "What is this?");
+  await expect(first).toHaveText(ANSWER);
+  const second = await ask(page, "How do I fix it?");
+  await expect(second).toHaveText(ANSWER);
+  await expect(panel(page).locator(".chat-message").allTextContents()).resolves.toEqual([
+    "What is this?",
+    ANSWER,
+    "How do I fix it?",
+    ANSWER,
+  ]);
+
+  // Other workers' tests send to the fake too (decisions.spec.ts asks its own questions about Bluebird's Findings, whose
+  // titles the demo seed makes alike): the requests since `before` asking one of this test's questions about this
+  // Finding are its two.
+  const questions = ["What is this?", "How do I fix it?"];
+  const sent = openRouterRequests()
+    .slice(before)
+    .filter(
+      (logged) =>
+        askedIn(logged).includes(target.title) &&
+        questions.some((question) => askedIn(logged).includes(question)),
+    );
+  expect(sent).toHaveLength(2);
+  for (const [i, logged] of sent.entries()) {
+    expect(logged).toMatchObject({
+      method: "POST",
+      path: "/api/v1/chat/completions",
+      body: {
+        stream: true,
+        provider: { zdr: true, data_collection: "deny", require_parameters: true },
+      },
+    });
+    expect(askedIn(logged)).toContain(target.rule_id);
+    expect(askedIn(logged)).toContain(questions[i]);
+  }
+});
+
+test("on Overview, a question gets the one-Finding reply, and OpenRouter gets no request", async ({
+  page,
+}) => {
+  const question = `What should I fix first on the Overview? (${test.info().project.name})`;
+  await page.setViewportSize({ width: 1024, height: 900 });
+  await page.goto("/overview");
+  await askWarden(page).click();
+
+  const answer = await ask(page, question);
+
+  await expect(answer).toHaveText(
+    "Ask Warden answers about one Finding at a time for now. Open a Finding, then ask about it.",
+  );
+  expect(openRouterRequests().filter((logged) => askedIn(logged).includes(question))).toEqual([]);
+});
+
+/** The tool results a logged request sent: each tool message's text, in order. */
+const toolResults = (logged: Logged) =>
+  ((logged.body as { messages?: { role: string; content: string }[] }).messages ?? [])
+    .filter((message) => message.role === "tool")
+    .map((message) => message.content);
+
+/**
+ * Opens `findingId`'s detail card in the panel at 1024px, asks `question`, and waits for the canned answer. Returns
+ * the fake's logged requests that asked it: the question is this test's own, so no other test's requests are among them.
+ */
+async function askWithTool(page: Page, findingId: string, title: string, question: string) {
+  await page.setViewportSize({ width: 1024, height: 900 });
+  await page.goto(`/findings?finding=${findingId}`);
+  await expect(panel(page).locator(".detail-card").getByRole("heading", { level: 3 })).toHaveText(
+    title,
+  );
+  const answer = await ask(page, question);
+  await expect(answer).toHaveText(ANSWER);
+  return openRouterRequests().filter((logged) => askedIn(logged).includes(question));
+}
+
+test("story 4: a Member asks why Acme's False positive is one; the agent reads its Status history, then answers", async ({
+  page,
+  baseURL,
+}) => {
+  const origin = new URL(baseURL!).origin;
+  const token = await sessionToken(await signingKey(), origin, GRACE, ACME, "member");
+  const findings = (await (
+    await fetch(`${origin}/api/findings`, { headers: { Authorization: `Bearer ${token}` } })
+  ).json()) as { findings: { id: string; title: string; status: string; rule_id: string }[] };
+  // The demo seed's False positive, decided with DEMO_OUTCOME.push's reason.
+  const target = findings.findings.find(
+    (f) => f.status === "false_positive" && f.rule_id === DEMO_OBSERVATIONS.push.rule_id,
+  )!;
+  expect(target).toBeDefined();
+  const question = `Why is this a False positive? ${callsTool("status_history")} (${test.info().project.name})`;
+
+  const sent = await askWithTool(page, target.id, target.title, question);
+
+  // The first call asks for the tool; the second holds its result and is answered.
+  expect(sent).toHaveLength(2);
+  expect(toolResults(sent[0]!)).toEqual([]);
+  const [result] = toolResults(sent[1]!);
+  expect(result).toMatch(/^<status_history>\n[\s\S]*\n<\/status_history>$/);
+  expect(result).toContain(DEMO_OUTCOME.push.decidedReason!);
+  expect(result).toContain("False positive");
+});
+
+test(
+  "story 3: Dahlia's Member asks about its fixable Open Finding; the agent reads its Fix PR and the card's offer, then answers",
+  SIGNS_IN_ITSELF,
+  async ({ page, signIn }) => {
+    await signIn(ANNIE, DAHLIA);
+    const { origin, headers } = await asAdmin(DAHLIA);
+    const findings = (await (await fetch(`${origin}/api/findings`, { headers })).json()) as {
+      findings: { id: string; title: string; rule_id: string }[];
+    };
+    // The global setup's `seedDahliaFixPr`: Open and fixable, in a Team holding a write grant. fix-pr.spec.ts may open
+    // its one Fix PR on it first, which changes the result's Fix PR line but not the offer.
+    const target = findings.findings.find((f) => f.rule_id === "guard/agent-can-read-env")!;
+    expect(target).toBeDefined();
+    const question = `Can I get a Fix PR for this? ${callsTool("fix_pr")} (${test.info().project.name})`;
+
+    const sent = await askWithTool(page, target.id, target.title, question);
+
+    expect(sent).toHaveLength(2);
+    expect(toolResults(sent[0]!)).toEqual([]);
+    const [result] = toolResults(sent[1]!);
+    expect(result).toMatch(/^<fix_pr>\n[\s\S]*\n<\/fix_pr>$/);
+    expect(result).toContain(
+      'The card offers the "Open a Fix PR" button, which the person presses.',
+    );
+  },
+);
 
 test.describe("motion", () => {
   const motion = (page: Page, selector: string) =>

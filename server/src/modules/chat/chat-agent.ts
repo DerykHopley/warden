@@ -1,0 +1,417 @@
+// Ask Warden's agent (spec #1072, slice 3a, #1157; ADR 0001, 0004, 0012): a LangGraph.js graph with a model node and
+// a tools node. The model node makes one call through the route's `AgentCall`; when the answer asks for tools, the
+// tools node runs them and hands their results back to the model node; an answer that asks for none ends the graph.
+// At most CHAT_MAX_CALLS calls a question, the last told to answer without a tool, and each call's messages at most
+// CHAT_CALL_MAX_CHARS characters. Its two tools read and never write: each is built per question, bound to the Team
+// and the focused Finding, takes no argument, and reads only through the Team's own connection (ADR 0006). Neither
+// result names a person.
+import { Annotation, END, START, StateGraph } from "@langchain/langgraph";
+import { STATUS_WORDS, type Finding } from "@warden/contracts";
+import { runName, type Findings, type HistoryEntry } from "../../findings/index.ts";
+import type { AgentMessage, StreamedAnswer, ToolSpec } from "../guard/judge-model.ts";
+import { fixRefusal } from "../guard/fix-edits.ts";
+import type { FixPrs } from "../guard/fix-prs.ts";
+import type { WriteGrants } from "../guard/write-grants.ts";
+import { CUT_MARK, cutTo, escapeText, largest, locationWords } from "./chat-prompt.ts";
+
+/** The most model calls one question makes (spec #1072, Q12). */
+export const CHAT_MAX_CALLS = 4;
+
+/** The most characters one call's messages hold, about 8k input tokens (spec #1072, Q12). */
+export const CHAT_CALL_MAX_CHARS = 32_000;
+
+/** The result a tool name the model made up gets; nothing is read for it. */
+export const NO_SUCH_TOOL = "No such tool.";
+
+/**
+ * The one line, tagged with the tool's name, a call gets for a tool already run in this question (#1163): nothing is
+ * read again, as the tool's first result is still in the messages.
+ */
+export const TOOL_ALREADY_ANSWERED =
+  "Already answered for this question: this tool's first result, above, holds it.";
+
+/** What the card's Fix PR section says for a fixable Open Finding in a Team with no write grant. */
+export const CARD_NO_WRITE_GRANT = "An Admin grants write access on Setup to open Fix PRs.";
+
+/** The two read tools, as each call sends them. Neither takes an argument. */
+export const CHAT_TOOLS: readonly ToolSpec[] = [
+  {
+    name: "status_history",
+    description:
+      "This Finding's Status history, oldest first: each change's time, Status before and after, what caused it and its reason. For an Unconfirmed fix, also the newer Findings that may be this one moved.",
+  },
+  {
+    name: "fix_pr",
+    description:
+      "This Finding's newest Fix PR (its link, number and when it was opened), or that it has none, and what the Finding's card offers for a Fix PR.",
+  },
+];
+
+/** A tool read that threw: the answer ends failed, and the route logs the tool's name only. */
+export class ToolFailed extends Error {
+  override name = "ToolFailed";
+  readonly tool: string;
+  constructor(tool: string, cause: unknown) {
+    super(`Ask Warden's ${tool} tool failed`, { cause });
+    this.tool = tool;
+  }
+}
+
+/**
+ * A tool's result before it's fitted: its lines, then `entries` (oldest first), which a result over its budget leaves
+ * out from the oldest.
+ */
+export type ToolText = { lines: string[]; entries: string[] };
+
+/** What the two tools read, each a read-only pick, each through the Team's own connection. */
+export type ChatToolReads = {
+  findings: Pick<Findings, "history" | "byIds">;
+  fixPrs: Pick<FixPrs, "newest">;
+  writeGrants: Pick<WriteGrants, "list">;
+};
+
+/** The tools for one question, by name: each runs its read and answers its text. */
+export type ChatTools = ReadonlyMap<string, () => Promise<ToolText>>;
+
+const CAUSE_WORDS: Record<HistoryEntry["cause"]["kind"], string> = {
+  scan: "a Scan",
+  spot_run: "a Spot run",
+  person: "a person's decision",
+  job: "the Job",
+};
+
+/**
+ * Every place `text` stands alone in a reason: with no letter, digit, dash or underscore touching it on either side, so
+ * an id inside a longer token (`s-1` in `s-10`) is left as it is.
+ */
+function standingAlone(text: string): RegExp {
+  const escaped = text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?<![\\p{L}\\p{N}_-])${escaped}(?![\\p{L}\\p{N}_-])`, "gu");
+}
+
+/**
+ * An entry's reason as the model gets it (#1163): a Scan's or Spot run's names the run by kind (`a Scan`) where
+ * reconcile's `runName` named it, and its id is left out wherever else it stands alone; a person's and the Job's are
+ * sent as written. What's stored is unchanged.
+ */
+function reasonSent({ cause, reason }: HistoryEntry): string {
+  if ((cause.kind !== "scan" && cause.kind !== "spot_run") || cause.id === "") return reason;
+  const named = runName({ kind: cause.kind, id: cause.id });
+  return reason
+    .replace(standingAlone(named), CAUSE_WORDS[cause.kind])
+    .replace(standingAlone(cause.id), "");
+}
+
+/** One history entry: its time, Status change, cause by kind and reason; never its cause's id or a Proposal. */
+function entryLine(entry: HistoryEntry): string {
+  const after = STATUS_WORDS[entry.status_after];
+  const change =
+    entry.status_before === null
+      ? `opened as ${after}`
+      : `Status ${STATUS_WORDS[entry.status_before]} to ${after}`;
+  return `${entry.at}: ${change}, caused by ${CAUSE_WORDS[entry.cause.kind]}. Reason: ${reasonSent(entry)}`;
+}
+
+/**
+ * The two read tools for Team `team`'s question about `finding`: bound to them, so the model can name no other
+ * Finding or Team.
+ */
+export function chatTools(reads: ChatToolReads, team: string, finding: Finding): ChatTools {
+  async function statusHistory(): Promise<ToolText> {
+    const history = await reads.findings.history(team, finding.id);
+    // Only the candidates, by id: never every Finding in the Team.
+    const listed = await reads.findings.byIds(team, finding.unconfirmed_fix?.candidates ?? []);
+    return {
+      lines: [
+        ...(finding.unconfirmed_fix === null
+          ? []
+          : [
+              "This Finding is an Unconfirmed fix: Fixed, and these newer Findings may be the same problem moved. A person confirms the fix or marks it moved.",
+              ...listed.map(
+                (other) =>
+                  `Candidate: ${other.title}; Location: ${locationWords(other.location)}; Status: ${STATUS_WORDS[other.status]}`,
+              ),
+            ]),
+        `Status history, ${history.length} ${history.length === 1 ? "entry" : "entries"}, oldest first:`,
+      ],
+      entries: history.map(entryLine),
+    };
+  }
+
+  async function fixPr(): Promise<ToolText> {
+    const newest = await reads.fixPrs.newest(team, finding.id);
+    const offered =
+      finding.module === "guard" &&
+      finding.status === "open" &&
+      fixRefusal(finding.rule_id, finding.location) === undefined;
+    const granted = offered && (await reads.writeGrants.list(team)).length > 0;
+    return {
+      lines: [
+        newest === undefined
+          ? "Fix PR: none."
+          : `Newest Fix PR: number ${newest.number}, ${newest.url}, opened ${newest.openedAt.toISOString()}.`,
+        !offered
+          ? "The card offers nothing for a Fix PR."
+          : granted
+            ? 'The card offers the "Open a Fix PR" button, which the person presses.'
+            : `The card offers no button. It says: ${CARD_NO_WRITE_GRANT}`,
+      ],
+      entries: [],
+    };
+  }
+
+  return new Map([
+    ["status_history", statusHistory],
+    ["fix_pr", fixPr],
+  ]);
+}
+
+/** A tool's result in one tag named after the tool, its text escaped as the record's is. */
+const tagged = (name: string, body: string) => `<${name}>\n${body}\n</${name}>`;
+
+/**
+ * `text` as tool `name`'s result in at most `budget` characters: whole when it fits; else its newest entries that fit,
+ * ending in a line that says how many oldest ones were left out, and the cut mark; else, when not even its newest entry
+ * fits, its text cut to fit, ending in the cut mark. Undefined when not even the tag and the cut mark fit.
+ */
+export function fitToolResult(name: string, text: ToolText, budget: number): string | undefined {
+  const { lines, entries } = text;
+  const body = (kept: number) => {
+    const left = entries.length - kept;
+    return [
+      ...lines,
+      ...entries.slice(left),
+      ...(left === 0
+        ? []
+        : [`${left} oldest ${left === 1 ? "entry" : "entries"} left out${CUT_MARK}`]),
+    ]
+      .map(escapeText)
+      .join("\n");
+  };
+  const fits = (result: string) => result.length <= budget;
+  const kept = (n: number) => tagged(name, body(n));
+
+  if (fits(kept(entries.length))) return kept(entries.length);
+  if (entries.length > 0 && fits(kept(0))) {
+    // More entries never make a shorter result, so the most that fit is found by halving.
+    const most = largest(0, entries.length, (n) => fits(kept(n)));
+    if (most > 0) return kept(most);
+  }
+  const whole = body(Math.min(1, entries.length));
+  const cut = (keep: number) => tagged(name, cutTo(whole, keep));
+  if (!fits(cut(0))) return undefined;
+  return cut(largest(0, whole.length, (keep) => fits(cut(keep))));
+}
+
+/** The characters a call's messages hold: each one's text, and its tool calls' ids, names and arguments. */
+export function charsOf(messages: readonly AgentMessage[]): number {
+  return messages.reduce((total, message) => {
+    switch (message.role) {
+      case "assistant":
+        return (
+          total +
+          message.content.length +
+          message.toolCalls.reduce(
+            (sum, call) => sum + call.id.length + call.name.length + call.arguments.length,
+            0,
+          )
+        );
+      case "tool":
+        return total + message.content.length + message.toolCallId.length;
+      default:
+        return total + message.content.length;
+    }
+  }, 0);
+}
+
+/**
+ * One model call the agent makes, with `messages` and the tools: `toolChoice` "none" on the last call a question may
+ * make. The route reserves it, streams its text to the person, settles and traces it; its failures are thrown.
+ */
+export type AgentCall = (
+  messages: AgentMessage[],
+  options: { tools: readonly ToolSpec[]; toolChoice?: "none" },
+) => Promise<StreamedAnswer>;
+
+/**
+ * How the question's agent ended: its last call's answer, how many calls it made, and `cutShort` when that answer
+ * still asked for tools and no more calls were made (the call cap, or no room left for a tool's result).
+ */
+export type AgentOutcome = { answer: StreamedAnswer; calls: number; cutShort: boolean };
+
+export interface ChatAgent {
+  /**
+   * Answers from `messages` (the system and user messages): calls, tools and calls again until an answer asks for no
+   * tool. Throws what a call throws, and ToolFailed for a tool read that threw.
+   */
+  run(messages: AgentMessage[]): Promise<AgentOutcome>;
+}
+
+const AgentState = Annotation.Root({
+  messages: Annotation<AgentMessage[]>({
+    reducer: (held, added) => held.concat(added),
+    default: () => [],
+  }),
+  calls: Annotation<number>({ reducer: (_, next) => next, default: () => 0 }),
+  answer: Annotation<StreamedAnswer | undefined>({
+    reducer: (_, next) => next,
+    default: () => undefined,
+  }),
+  cutShort: Annotation<boolean>({ reducer: (_, next) => next, default: () => false }),
+  /** The tools already run in this question, each once (#1163). */
+  ran: Annotation<string[]>({ reducer: (held, added) => held.concat(added), default: () => [] }),
+});
+
+/**
+ * The variables that turn LangSmith tracing on in @langchain/core 1.5 (`isTracingEnabled`, `utils/callbacks`), each on
+ * when it is "true". Its callback manager reads them on every run, and would then post each graph run to LangSmith.
+ */
+export const LANGSMITH_TRACING_SWITCHES = [
+  "LANGSMITH_TRACING_V2",
+  "LANGCHAIN_TRACING_V2",
+  "LANGSMITH_TRACING",
+  "LANGCHAIN_TRACING",
+] as const;
+
+/**
+ * Turns LangSmith tracing off for the process before a graph runs, whatever the environment set: Warden sends a
+ * question to no one but OpenRouter and its own metadata-only Langfuse trace (`docs/data.md`). The callback manager's
+ * other switch, a LangSmith run tree with tracing off in the async context, doesn't reach the graph's own run: the
+ * stream it runs in sets that context afresh.
+ */
+function langSmithOff(): void {
+  for (const name of LANGSMITH_TRACING_SWITCHES) delete process.env[name];
+}
+
+/** The tool calls an answer asks for, or none for a refusal. */
+const askedFor = (answer: StreamedAnswer | undefined) =>
+  answer === undefined || answer.refusal ? [] : (answer.toolCalls ?? []);
+
+/**
+ * The agent for one question: `call` makes each model call, `tools` answers each tool the model asks for. A tool's
+ * arguments are never read: the assistant turn is sent back with each call's arguments as `{}`, since no tool takes
+ * one. Each tool is read once a question: a further call of a tool already run, in the same answer or a later one,
+ * gets TOOL_ALREADY_ANSWERED, and every call still gets its own tool message. The results are fitted into what's left
+ * of `maxChars` once the messages so far and the assistant turn are counted: the tools read for this answer first, then
+ * the repeat lines and NO_SUCH_TOOL, each group shortest first, each result leaving the least room the ones after it
+ * need. When even a cut result can't fit, no more calls are made, as at `maxCalls`.
+ */
+export function createChatAgent({
+  call,
+  tools,
+  maxCalls = CHAT_MAX_CALLS,
+  maxChars = CHAT_CALL_MAX_CHARS,
+}: {
+  call: AgentCall;
+  tools: ChatTools;
+  maxCalls?: number;
+  maxChars?: number;
+}): ChatAgent {
+  const graph = new StateGraph(AgentState)
+    .addNode("model", async ({ messages, calls }) => {
+      const last = calls + 1 >= maxCalls;
+      const answer = await call(messages, {
+        tools: CHAT_TOOLS,
+        ...(last ? { toolChoice: "none" as const } : {}),
+      });
+      const asked = askedFor(answer);
+      const turn: AgentMessage[] =
+        asked.length === 0 || last || answer.refusal
+          ? []
+          : [
+              {
+                role: "assistant",
+                content: answer.content,
+                toolCalls: asked.map((toolCall) => ({ ...toolCall, arguments: "{}" })),
+              },
+            ];
+      return { messages: turn, calls: calls + 1, answer, cutShort: asked.length > 0 && last };
+    })
+    .addNode("tools", async ({ messages, answer, ran }) => {
+      const asked = askedFor(answer);
+      const results: { id: string; name: string; text: ToolText | undefined; read: boolean }[] = [];
+      // Each tool is read at most once a question: a repeat ask, in this answer or a later one, reads nothing.
+      const alreadyRun = new Set(ran);
+      const added: string[] = [];
+      for (const toolCall of asked) {
+        const tool = tools.get(toolCall.name);
+        let text: ToolText | undefined;
+        let read = false;
+        if (tool !== undefined && alreadyRun.has(toolCall.name)) {
+          text = { lines: [TOOL_ALREADY_ANSWERED], entries: [] };
+        } else if (tool !== undefined) {
+          try {
+            text = await tool();
+          } catch (error) {
+            throw new ToolFailed(toolCall.name, error);
+          }
+          read = true;
+          alreadyRun.add(toolCall.name);
+          added.push(toolCall.name);
+        }
+        results.push({ id: toolCall.id, name: toolCall.name, text, read });
+      }
+
+      let left =
+        maxChars - charsOf(messages) - results.reduce((sum, result) => sum + result.id.length, 0);
+      const fitted = new Map<number, string>();
+      const whole = (i: number) => {
+        const { name, text } = results[i]!;
+        return text === undefined ? NO_SUCH_TOOL : (fitToolResult(name, text, Infinity) ?? "");
+      };
+      // The least room a result takes: NO_SUCH_TOOL whole, any other whole or its tag around the cut mark alone.
+      const least = (i: number) => {
+        const { name, text } = results[i]!;
+        return text === undefined
+          ? NO_SUCH_TOOL.length
+          : Math.min(whole(i).length, tagged(name, CUT_MARK).length);
+      };
+      // What was read for this answer goes first, so repeat lines never take the room its result needs.
+      const order = [...results.keys()].sort(
+        (a, b) =>
+          Number(!results[a]!.read) - Number(!results[b]!.read) ||
+          whole(a).length - whole(b).length,
+      );
+      let held = order.reduce((sum, i) => sum + least(i), 0);
+      for (const i of order) {
+        const { name, text } = results[i]!;
+        held -= least(i);
+        const budget = left - held;
+        const result =
+          text === undefined
+            ? NO_SUCH_TOOL.length <= budget
+              ? NO_SUCH_TOOL
+              : undefined
+            : fitToolResult(name, text, budget);
+        if (result === undefined) return { cutShort: true };
+        fitted.set(i, result);
+        left -= result.length;
+      }
+      return {
+        ran: added,
+        messages: results.map((result, i): AgentMessage => ({
+          role: "tool",
+          toolCallId: result.id,
+          content: fitted.get(i)!,
+        })),
+      };
+    })
+    .addEdge(START, "model")
+    .addConditionalEdges("model", ({ answer, calls, cutShort }) =>
+      askedFor(answer).length > 0 && !cutShort && calls < maxCalls ? "tools" : END,
+    )
+    .addConditionalEdges("tools", ({ cutShort }) => (cutShort ? END : "model"))
+    .compile();
+
+  return {
+    async run(messages) {
+      langSmithOff();
+      const state = await graph.invoke(
+        { messages },
+        // Each call is a model step and a tools step, so the cap is reached well before the limit.
+        { recursionLimit: 2 * maxCalls + 2 },
+      );
+      return { answer: state.answer!, calls: state.calls, cutShort: state.cutShort };
+    },
+  };
+}

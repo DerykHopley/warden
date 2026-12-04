@@ -107,6 +107,8 @@ export type Routes = {
   judgeModel?: () => Answer;
   /** PUT /api/judge/model, with the parsed body. */
   setJudgeModel?: (body: unknown) => Answer;
+  /** POST /api/chat/answers, with the parsed body and the request's signal: Ask Warden's answer (spec #1072). */
+  chatAnswer?: (body: unknown, signal: AbortSignal | undefined) => Answer;
 };
 
 const sentBody = (init: RequestInit | undefined): unknown =>
@@ -259,6 +261,9 @@ export function serve(routes: Routes) {
     if (url === "/api/judge/model" && method === "PUT" && routes.setJudgeModel) {
       return routes.setJudgeModel(sentBody(init));
     }
+    if (url === "/api/chat/answers" && method === "POST" && routes.chatAnswer) {
+      return routes.chatAnswer(sentBody(init), init?.signal ?? undefined);
+    }
     throw new Error(`The test gave no answer for ${method} ${url}`);
   });
 }
@@ -293,6 +298,34 @@ export function deferred<T>() {
     reject = rej;
   });
   return { promise, resolve, reject };
+}
+
+/**
+ * A 200 answer from `POST /api/chat/answers` whose NDJSON body the test feeds one event at a time, and ends when it
+ * chooses. A line sent after the reader has gone is dropped.
+ */
+export function answerStream() {
+  const encoder = new TextEncoder();
+  let controller!: ReadableStreamDefaultController<Uint8Array>;
+  const body = new ReadableStream<Uint8Array>({
+    start(c) {
+      controller = c;
+    },
+  });
+  return {
+    response: new Response(body, {
+      status: 200,
+      headers: { "Content-Type": "application/x-ndjson" },
+    }),
+    send: (event: unknown) => {
+      try {
+        controller.enqueue(encoder.encode(`${JSON.stringify(event)}\n`));
+      } catch {
+        // The reader cancelled the body.
+      }
+    },
+    end: () => controller.close(),
+  };
 }
 
 /**

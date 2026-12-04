@@ -1953,6 +1953,17 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   border: 1px solid var(--line);
 }
 
+/* Warden's answer as plain text, its line breaks kept; the line it ends with (cut off, refused, failed, stopped) is a
+   paragraph of its own under the text. */
+.chat-message.from-warden p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.chat-message.from-warden p + p {
+  margin-top: 8px;
+}
+
 /* The detail card: the item the chat is talking about, in its own tint, fading in. */
 .detail-card {
   padding: 8px 8px 16px 16px;

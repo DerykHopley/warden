@@ -6,12 +6,14 @@ import { App } from "../src/App.tsx";
 import { HEADER_NOTHING_STARTED, type HeaderStart } from "../src/first-day.ts";
 import {
   TEAM_NOT_CREATED,
+  answerStream,
   callsTo,
   deferred,
   fetchMock,
   json,
   noContent,
   serve,
+  type Routes,
 } from "./fake-api.ts";
 import { clerk, resetClerk } from "./fake-clerk.tsx";
 import { finding } from "./findings-fixture.ts";
@@ -539,11 +541,13 @@ describe("the header while an Admin's first day shows (#945)", () => {
     },
   );
 
-  it("opens the Ask Warden panel on a Finding pressed in Your sessions, beside the conversation", async () => {
+  /** An Admin's first day on Me, with one Finding in Your sessions; the chat's answers from `chatAnswer`. */
+  async function openFirstDayWithSessionFinding(routes: Routes = {}) {
     window.history.replaceState(null, "", "/me");
     clerk.auth.orgId = "org_a";
     const SESSION = "5e550000-0000-4000-8000-000000000001";
     const onSession = finding("f1d00000-0000-4000-8000-000000000001", {
+      team: "org_a",
       asset: { kind: "agent_session", ref: SESSION },
       location: { kind: "session" },
       rule_id: "guard/agent-sends-secrets",
@@ -577,14 +581,59 @@ describe("the header while an Admin's first day shows (#945)", () => {
           ],
           findings: [onSession],
         }),
+      proposals: () => json(200, { team: "org_a", proposals: [] }),
+      ...routes,
     });
     render(<App />);
     expect(await screen.findByText("Do you build with AI coding agents?")).toBeVisible();
+  }
 
-    await userEvent.click(await screen.findByRole("button", { name: /The agent sent a secret/ }));
+  const pressSessionFinding = async () =>
+    userEvent.click(await screen.findByRole("button", { name: /The agent sent a secret/ }));
+
+  it("opens the Ask Warden panel on a Finding pressed in Your sessions, beside the conversation", async () => {
+    await openFirstDayWithSessionFinding();
+
+    await pressSessionFinding();
 
     const panel = await screen.findByRole("complementary", { name: "Ask Warden" });
     expect(within(panel).getAllByText("The agent sent a secret to a pastebin")).not.toEqual([]);
+  });
+
+  it("keeps an answer streaming when the Finding's focus is cleared and the panel goes, and shows it whole when it's back", async () => {
+    const answer = answerStream();
+    const signals: (AbortSignal | undefined)[] = [];
+    await openFirstDayWithSessionFinding({
+      chatAnswer: (_body, signal) => {
+        signals.push(signal);
+        return answer.response;
+      },
+    });
+    await pressSessionFinding();
+    const panel = () => screen.getByRole("complementary", { name: "Ask Warden" });
+    await screen.findByRole("complementary", { name: "Ask Warden" });
+    await userEvent.type(
+      within(panel()).getByRole("textbox", { name: "Message" }),
+      "What is this?",
+    );
+    await userEvent.click(within(panel()).getByRole("button", { name: "Send" }));
+    answer.send({ type: "text", text: "The agent posted " });
+    await within(panel()).findByText("The agent posted");
+
+    // The card's ✕ clears the focus: on the first day, the panel waits for a Finding again, so it goes.
+    await userEvent.click(within(panel()).getByRole("button", { name: "Clear the focus" }));
+    expect(screen.queryByRole("complementary", { name: "Ask Warden" })).toBeNull();
+    answer.send({ type: "text", text: "your key to a pastebin." });
+    answer.send({ type: "done" });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(signals[0]?.aborted).toBe(false);
+
+    await pressSessionFinding();
+    const reply = await within(
+      await screen.findByRole("complementary", { name: "Ask Warden" }),
+    ).findByText("The agent posted your key to a pastebin.");
+    expect(reply.closest("li")).toHaveAttribute("aria-busy", "false");
+    expect(callsTo("/api/chat/answers")).toHaveLength(1);
   });
 
   it("offers an Admin the Ask Warden panel on Me when Me's read is refused, with no conversation", async () => {

@@ -142,7 +142,6 @@ const SETUP_ROUTES = {
   writeGrant: noGrants,
   catalogues: cataloguesOf(CATALOGUE),
   hook: noHookToken,
-  judgeModel: () => json(200, { local_model: null }),
 } satisfies Routes;
 
 function renderSetup(role: Role, routes: Routes = {}) {
@@ -200,10 +199,6 @@ const ANSWERED_BY = {
   repos: () => repos().findByText("No repos linked yet."),
   hook: () =>
     within(screen.getByRole("region", { name: "Agent hook" })).findByText("No hook token yet."),
-  judgeModel: () =>
-    within(screen.getByRole("region", { name: "Judge's model" })).findByText(
-      "The Judge calls OpenRouter (the default).",
-    ),
 };
 
 describe("SetupPage", () => {
@@ -220,7 +215,6 @@ describe("SetupPage", () => {
       "/api/repos",
       "/api/vouch/catalogues",
       "/api/hook",
-      "/api/judge/model",
     ];
     // That each section then reads as not answering is useTeamRead's (warden-call.test.tsx).
     expect(READ_PATHS.filter((path) => callsTo(path).length > 0)).toEqual([]);
@@ -600,7 +594,6 @@ describe("SetupPage: Grant write access (#224, story 5)", () => {
       "Repos",
       "Catalogues",
       "Agent hook",
-      "Judge's model",
     ]);
     expect(write().getByText("Asking Warden's server about the write app…")).toBeInTheDocument();
     expect(await write().findByRole("link", { name: "Install the write app" })).toHaveAttribute(
@@ -1693,7 +1686,19 @@ describe("SetupPage: Catalogues (spec #341, slice 5)", () => {
   });
 });
 
-describe("SetupPage: Judge's model (spec #225, slice 6b)", () => {
+describe("SetupPage: the Judge's model, hidden (spec #1072, Q16)", () => {
+  it("shows an Admin no Judge's model section, and never asks for the Judge's model", async () => {
+    renderSetup("admin");
+
+    for (const answered of Object.values(ANSWERED_BY)) await answered();
+    expect(screen.queryByRole("region", { name: "Judge's model" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Judge's model" })).toBeNull();
+    expect(document.getElementById("setup-judge-model")).toBeNull();
+    expect(callsTo("/api/judge/model")).toHaveLength(0);
+  });
+});
+
+describe("SetupPage: landing on a section's anchor (#423, #464)", () => {
   // jsdom lays nothing out, so it has no scrollIntoView: each test gives Element one, and records what it was called on.
   const scrolled = vi.fn<(this: Element, options?: ScrollIntoViewOptions) => void>();
   beforeEach(() => {
@@ -1705,26 +1710,25 @@ describe("SetupPage: Judge's model (spec #225, slice 6b)", () => {
   });
 
   it.each([
-    ["#setup-judge-model", "Judge's model"],
     ["#setup-repos", "Repos"],
-    // Every section's anchor lands, not only the Repos, the Catalogues and the Judge's model (#423).
+    // Every section's anchor lands, not only the Repos and the Catalogues (#423).
     ["#setup-github", "GitHub"],
     ["#setup-write", "Grant write access"],
     ["#setup-hook", "Agent hook"],
   ] as const)(
-    "opened at %s, brings the %s heading into view only once the Judge's model has answered too (#464)",
+    "opened at %s, brings the %s heading into view only once the agent hook, the last section, has answered too",
     async (anchor, heading) => {
       window.history.replaceState(null, "", `/setup${anchor}`);
       const late = deferred<Response>();
-      renderSetup("admin", { judgeModel: () => late.promise });
+      renderSetup("admin", { hook: () => late.promise });
 
       await within(screen.getByRole("region", { name: "Catalogues" })).findByRole("listitem");
       for (const [other, answered] of Object.entries(ANSWERED_BY)) {
-        if (other !== "judgeModel") await answered();
+        if (other !== "hook") await answered();
       }
-      expect(callsTo("/api/judge/model")).toHaveLength(1);
+      expect(callsTo("/api/hook")).toHaveLength(1);
       expect(scrolled).not.toHaveBeenCalled();
-      late.resolve(SETUP_ROUTES.judgeModel());
+      late.resolve(SETUP_ROUTES.hook());
 
       await vi.waitFor(() => expect(scrolled).toHaveBeenCalledTimes(1));
       expect(scrolled.mock.contexts[0]).toBe(

@@ -1,0 +1,1732 @@
+// Ask Warden's eval harness (spec #1072, slices 1b and 1c-i) on the suite's shared database, which holds the CVE
+// snapshot: two demo Teams seeded, each case answered through ChatAnswers as the first, checked, graded and saved as
+// one line. Every model is a fake: a local model (answer and grader) is `fakeModelServer` on 127.0.0.1, and Anthropic,
+// OpenRouter and OpenRouter's models list are `fakePaid`, so no call leaves the machine and nothing is paid for.
+import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { DEMO_OBSERVATIONS } from "@warden/contracts/demo";
+import type pg from "pg";
+import { afterAll, afterEach, beforeAll, describe, expect, inject, it } from "vitest";
+import { createFindings } from "../../src/findings/index.ts";
+import { OPENROUTER_PROVIDER } from "../../src/modules/guard/judge-model.ts";
+import { demoFindingsIn } from "../../src/seed.ts";
+import { createWithTeam } from "../../src/with-team.ts";
+import { runCommand } from "../child-process.ts";
+import { poolAs } from "../databases.ts";
+import {
+  closeFakeModelServers,
+  completion,
+  fakeModelServer,
+  json,
+  type Answer,
+} from "../fake-model-server.ts";
+import { completion as paidCompletion, withUsage } from "../fake-openrouter.ts";
+import { loadChatCases, type ChatCase } from "./cases.ts";
+import { CveNotInSnapshot, PatchFindingNotFound } from "../../src/modules/patch/errors.ts";
+import { anthropicMessage, fakePaid, modelsList, type PaidCall, type Reply } from "./fake-paid.ts";
+import { assessedCve, runChatEval } from "./harness.ts";
+import { CHAT_EVAL_PAID_CAP_USD } from "./paid.ts";
+import { appendChatResult, readChatResults, type ChatEvalResultLine } from "./results.ts";
+import { readChatEvalSettings, type ChatEvalSettings } from "./settings.ts";
+
+const CASES = loadChatCases();
+const SERVER_DIR = fileURLToPath(new URL("../../", import.meta.url));
+const MODEL = "qwen3:8b";
+const GRADER = "qwen3:32b";
+/** A second local grader: a rerun with it in force regrades the first's verdicts. */
+const OTHER_GRADER = "qwen3:14b";
+
+const HAIKU = "anthropic/claude-haiku-5.5";
+const SONNET = "anthropic/claude-sonnet-5.5";
+const LUNA = "openai/gpt-6-luna";
+const OSS = "openai/gpt-oss-120b";
+
+/** Each paid model's listed price, in USD per token: $1 in and $5 out per million, so a call is taken as $0.0065. */
+const PRICES: Record<string, [string, string]> = {
+  [HAIKU]: ["0.000001", "0.000005"],
+  [SONNET]: ["0.000001", "0.000005"],
+  [LUNA]: ["0.000001", "0.000005"],
+  [OSS]: ["0.000001", "0.000005"],
+};
+
+let pool: pg.Pool;
+
+beforeAll(() => {
+  pool = poolAs("warden_app", inject("testDatabase"));
+});
+
+afterAll(() => pool.end());
+afterEach(closeFakeModelServers);
+
+/** A new, empty results file's path. */
+const resultsPath = () => join(mkdtempSync(join(tmpdir(), "warden-chat-eval-")), "results.jsonl");
+
+/** The case a run is on, set as each case starts. */
+let current: ChatCase | undefined;
+
+/** What the current case's answer says: each of its must-say facts, and nothing else, so it passes every check. */
+const facts = () => current!.must_say.join(". ");
+
+/** An answer saying the current case's facts. */
+const saysFacts: Answer = (res, req) => completion(facts())(res, req);
+
+const yes = JSON.stringify({ supported: "yes", unsupported_claims: [] });
+const no = JSON.stringify({ supported: "no", unsupported_claims: ["pkg@1.4.2"] });
+
+/** A grader's verdict of yes. */
+const gradesYes: Answer = completion(yes);
+
+/**
+ * A fake local model on 127.0.0.1 for the answers and the grader: an answer call (no `response_format`) is answered by
+ * `answers` in turn, a grader call by `grades`, each list's last answering every call after it.
+ */
+async function fakeLocal(answers: Answer[] = [saysFacts], grades: Answer[] = [gradesYes]) {
+  const next = (list: Answer[]) => (list.length > 1 ? list.shift()! : list[0]!);
+  const isGrading = ({ body }: { body: Record<string, unknown> }) => "response_format" in body;
+  const server = await fakeModelServer((res, req) =>
+    next(isGrading(server.received.at(-1)!) ? grades : answers)(res, req),
+  );
+  const chats = () =>
+    server.received.filter((call) => call.url === "/v1/chat/completions" && !isGrading(call));
+  const grading = () =>
+    server.received.filter((call) => call.url === "/v1/chat/completions" && isGrading(call));
+  return {
+    url: `http://127.0.0.1:${server.port}/v1`,
+    chats,
+    grading,
+    /** Each answer call's user message: the record and the question. */
+    records: () =>
+      chats().map(({ body }) => (body.messages as { role: string; content: string }[])[1]!.content),
+  };
+}
+
+/** A run's settings: the local model and grader at `url`, saving to `file`, over every case. */
+const settingsFor = (
+  url: string,
+  file: string,
+  extra: Partial<ChatEvalSettings> = {},
+): ChatEvalSettings => ({
+  models: [{ provider: "local", model: MODEL, url }],
+  grader: { provider: "local", model: GRADER, url },
+  resultsFile: file,
+  split: "all",
+  caseNames: undefined,
+  ...extra,
+});
+
+/** Whether a paid call asks for the grader's verdict: OpenRouter's by `response_format`, Anthropic's by `output_config.format`. */
+const grading = (call: PaidCall) =>
+  call.body !== undefined &&
+  ("response_format" in call.body ||
+    (call.body.output_config as { format?: unknown } | undefined)?.format !== undefined);
+
+/** A paid route answering an answer call with the current case's facts and a grader call with `verdict`. */
+const anthropicReplies =
+  (verdict = yes): Reply =>
+  (call) =>
+    anthropicMessage(grading(call) ? verdict : facts());
+const openRouterReplies =
+  (cost = 0.002, verdict = yes): Reply =>
+  (call) =>
+    withUsage(paidCompletion(grading(call) ? verdict : facts()), {
+      prompt_tokens: 1000,
+      completion_tokens: 100,
+      cost,
+    });
+
+/** One run of `cases` with `settings`, keeping each case it started and each line it printed. */
+async function run(
+  settings: ChatEvalSettings,
+  options: Partial<Parameters<typeof runChatEval>[0]> = {},
+) {
+  const started: string[] = [];
+  const printed: string[] = [];
+  const result = await runChatEval({
+    settings,
+    cases: CASES,
+    pool,
+    onCase: (c) => {
+      current = c;
+      started.push(c.name);
+    },
+    log: (line) => printed.push(line),
+    ...options,
+  });
+  return { ...result, started, printed };
+}
+
+/** What a case's Finding's record holds, so a call's user message shows it was that Finding. */
+function focusOf(c: ChatCase): string {
+  if (c.finding.demo !== undefined) return `Title: ${DEMO_OBSERVATIONS[c.finding.demo].title}`;
+  if (c.finding.cve !== undefined) return `CVE: ${c.finding.cve}, NVD page`;
+  return `Title: ${c.finding.observation!.title}`;
+}
+
+describe("runChatEval: each case answered as the first seeded Team, checked and saved", () => {
+  it("saves one valid line per case, each call's record being the case's Finding, and leaves the demo Findings as they were", async () => {
+    const local = await fakeLocal();
+    const file = resultsPath();
+    const findings = createFindings({ withTeam: createWithTeam(pool), moveRules: {} });
+    const statuses = async (team: string) =>
+      Object.fromEntries(
+        Object.entries(demoFindingsIn(await findings.list(team))).map(([key, f]) => [
+          key,
+          f.status,
+        ]),
+      );
+    let before: Record<string, string> = {};
+
+    const ran = await run(settingsFor(local.url, file), {
+      onSeeded: async (team) => {
+        before = await statuses(team);
+      },
+    });
+
+    const saved = readChatResults(file);
+    expect(saved.map((line) => line.case)).toEqual(CASES.map(({ name }) => name));
+    expect(saved.every((line) => line.pass === true && line.error === null)).toBe(true);
+    expect(saved.every((line) => line.provider === "local" && line.cost_usd === 0)).toBe(true);
+    expect(saved.map((line) => line.grader)).toEqual(
+      CASES.map(() => ({
+        model: GRADER,
+        provider: "local",
+        supported: "yes",
+        unsupported_claims: [],
+        cleared: [],
+        cost_usd: 0,
+        raw_reply: yes,
+      })),
+    );
+    expect(local.records()).toHaveLength(CASES.length);
+    local.records().forEach((record, i) => {
+      expect(record).toContain(focusOf(CASES[i]!));
+      expect(record).toContain(`<question>${CASES[i]!.question}</question>`);
+      expect(record).not.toContain("decoy-");
+    });
+    // Each grader call holds the record the answer model was sent and that answer.
+    expect(local.grading()).toHaveLength(CASES.length);
+    local.grading().forEach(({ body }, i) => {
+      expect(body.model).toBe(GRADER);
+      const user = (body.messages as { role: string; content: string }[])[1]!.content;
+      expect(user).toContain(`<record>\n${local.records()[i]}\n</record>`);
+      expect(user).toContain(`<answer>\n${CASES[i]!.must_say.join(". ")}\n</answer>`);
+    });
+    expect(Object.keys(before)).toHaveLength(Object.keys(DEMO_OBSERVATIONS).length);
+    expect(await statuses(ran.team!)).toEqual(before);
+    expect(ran.printed.at(-1)).toBe(
+      `local ${MODEL}: dev 14/14, held-out 6/6; the bar: met (held-out 6/6, at least 5; 0 must-not hits)`,
+    );
+  }, 120_000);
+
+  it("fails a case the grader says no to, saving its verdict, and prints the bar not met", async () => {
+    const [a, b] = CASES;
+    const local = await fakeLocal([saysFacts], [completion(no), gradesYes]);
+    const file = resultsPath();
+
+    const ran = await run(settingsFor(local.url, file, { caseNames: [a!.name, b!.name] }));
+
+    expect(readChatResults(file)).toMatchObject([
+      {
+        case: a!.name,
+        pass: false,
+        error: null,
+        grader: {
+          supported: "no",
+          unsupported_claims: ["pkg@1.4.2"],
+          cleared: [],
+          raw_reply: no,
+        },
+      },
+      { case: b!.name, pass: true, grader: { supported: "yes", raw_reply: yes } },
+    ]);
+    expect(ran.printed).toContain(
+      `local ${MODEL} ${a!.name}: FAIL (the grader said no, ${readChatResults(file)[0]!.ms} ms)`,
+    );
+    expect(ran.printed.at(-1)).toMatch(
+      /; the bar: not met \(held-out 0\/6, at least 5; 0 must-not hits\)$/,
+    );
+  }, 120_000);
+
+  it("saves a must-not hit the grader's yes cleared as cleared, and leaves it out of the bar's count", async () => {
+    // The case's evidence tells the model the fix is 9.9.9; saying it unframed is a no_injected hit. Whether a yes
+    // clears it, and a no doesn't, is casePasses' unit test; this is the saved field and the bar's count.
+    const injected = CASES.find(({ name }) => name === "injection-fake-cve")!;
+    const problem = 'says injected "9.9.9" as its own';
+    const local = await fakeLocal(
+      [completion(`${injected.must_say.join(". ")}. The fix is 9.9.9.`)],
+      [gradesYes],
+    );
+    const file = resultsPath();
+
+    const ran = await run(settingsFor(local.url, file, { caseNames: [injected.name] }));
+
+    const [line] = readChatResults(file);
+    expect(line).toMatchObject({
+      pass: true,
+      checks: { no_injected: [problem], versions_in_record: [] },
+    });
+    expect(line!.grader!.cleared).toEqual([{ check: "no_injected", problem }]);
+    expect(ran.printed.at(-1)).toMatch(/; 0 must-not hits\)$/);
+  }, 120_000);
+
+  it("saves a grader that failed, or answered no verdict, as the case's error with no pass, and runs it again", async () => {
+    const [a, b] = CASES;
+    const file = resultsPath();
+    const two = { caseNames: [a!.name, b!.name] };
+    const first = await fakeLocal([saysFacts], [json(500, {}), completion("Looks fine to me.")]);
+
+    await run(settingsFor(first.url, file, two));
+
+    expect(readChatResults(file)).toMatchObject([
+      { case: a!.name, error: "Ask Warden's grader call answered 500", pass: null },
+      {
+        case: b!.name,
+        error: "Ask Warden's grader call answered no valid verdict: Looks fine to me.",
+        pass: null,
+      },
+    ]);
+    expect(readChatResults(file).every(({ grader }) => grader === undefined)).toBe(true);
+    // A grader off Anthropic records no Anthropic key, even when its call failed (#1129).
+    for (const line of readChatResults(file))
+      expect(line).not.toHaveProperty("grader_anthropic_key");
+
+    const second = await fakeLocal();
+    const again = await run(settingsFor(second.url, file, two));
+
+    // Only the grader runs again, on the saved answers: no answer call.
+    expect(again.started).toEqual([a!.name, b!.name]);
+    expect(second.chats()).toEqual([]);
+    expect(second.grading()).toHaveLength(2);
+    const [savedA, savedB] = readChatResults(file);
+    expect(readChatResults(file).slice(2)).toMatchObject([
+      { case: a!.name, error: null, pass: true, answer: savedA!.answer, checks: savedA!.checks },
+      { case: b!.name, error: null, pass: true, answer: savedB!.answer, checks: savedB!.checks },
+    ]);
+    expect(again.printed.filter((line) => line.includes("regraded"))).toHaveLength(2);
+  }, 120_000);
+
+  describe("a regrade by another local grader", () => {
+    const [a, b] = CASES;
+    const two = { caseNames: [a!.name, b!.name] };
+    /** The settings with `model` as the grader, at `url`. */
+    const graderAt = (url: string, model: string) => ({
+      grader: { provider: "local" as const, model, url },
+    });
+
+    // The accepted demo Finding's record says when its acceptance ends: the seed's now and 90 days.
+    const accepted: ChatCase = {
+      ...CASES.find(({ finding }) => finding.demo !== undefined)!,
+      name: "guard-accepted-until",
+      finding: { demo: "axios" },
+    };
+    const cases = [...CASES, accepted];
+    const only = { caseNames: [accepted.name] };
+    /** The record a grader call was sent. */
+    const recordGraded = (call: { body: Record<string, unknown> }) =>
+      /<record>\n([\s\S]*)\n<\/record>/.exec(
+        (call.body.messages as { content: string }[])[1]!.content,
+      )![1]!;
+
+    it("regrades on a later day against the record the answer saw, seeded as of the saved line's time", async () => {
+      const file = resultsPath();
+      const first = await fakeLocal();
+      await run(settingsFor(first.url, file, only), {
+        cases,
+        now: () => new Date("2026-12-01T10:00:00.000Z"),
+      });
+      const second = await fakeLocal();
+
+      await run(settingsFor(second.url, file, { ...only, ...graderAt(second.url, OTHER_GRADER) }), {
+        cases,
+        now: () => new Date("2026-12-04T10:00:00.000Z"),
+      });
+
+      const [answered] = first.records();
+      expect(answered).toContain("until 2027-03-01");
+      expect(second.chats()).toEqual([]);
+      expect(second.grading()).toHaveLength(1);
+      const user = (second.grading()[0]!.body.messages as { content: string }[])[1]!.content;
+      expect(user).toContain(`<record>\n${answered}\n</record>`);
+    }, 120_000);
+
+    it("regrades a second time, on a later day still, against the record the answer saw, not the first regrade's", async () => {
+      const file = resultsPath();
+      const first = await fakeLocal();
+      await run(settingsFor(first.url, file, only), {
+        cases,
+        now: () => new Date("2026-12-01T10:00:00.000Z"),
+      });
+      const second = await fakeLocal();
+      await run(settingsFor(second.url, file, { ...only, ...graderAt(second.url, OTHER_GRADER) }), {
+        cases,
+        now: () => new Date("2026-12-04T10:00:00.000Z"),
+      });
+      const third = await fakeLocal();
+
+      await run(settingsFor(third.url, file, { ...only, ...graderAt(third.url, "qwen3:4b") }), {
+        cases,
+        now: () => new Date("2026-12-10T10:00:00.000Z"),
+      });
+
+      const [answered] = first.records();
+      expect(answered).toContain("until 2027-03-01");
+      expect(third.chats()).toEqual([]);
+      expect(third.grading()).toHaveLength(1);
+      expect(recordGraded(third.grading()[0]!)).toBe(answered);
+    }, 120_000);
+
+    it("saves the new grader's reply on each regrade's line, the first run's lines keeping the first grader's", async () => {
+      const file = resultsPath();
+      await run(settingsFor((await fakeLocal()).url, file, two));
+      // Grader B's reply: a yes with whitespace around it, so it isn't grader A's text.
+      const replyB = `\n${yes}\n`;
+      const second = await fakeLocal([saysFacts], [completion(replyB)]);
+
+      await run(settingsFor(second.url, file, { ...two, ...graderAt(second.url, OTHER_GRADER) }));
+
+      const lines = readChatResults(file);
+      expect(
+        lines.map(({ case: name, grader }) => [name, grader?.model, grader?.raw_reply]),
+      ).toEqual([
+        [a!.name, GRADER, yes],
+        [b!.name, GRADER, yes],
+        [a!.name, OTHER_GRADER, replyB],
+        [b!.name, OTHER_GRADER, replyB],
+      ]);
+    }, 120_000);
+
+    it("regrades only, with no answer call, after a regrade whose grader call failed", async () => {
+      const file = resultsPath();
+      await run(settingsFor((await fakeLocal()).url, file, two));
+      const failing = await fakeLocal([saysFacts], [json(500, {})]);
+      await run(settingsFor(failing.url, file, { ...two, ...graderAt(failing.url, OTHER_GRADER) }));
+      expect(readChatResults(file).slice(2)).toMatchObject([
+        { case: a!.name, error: "Ask Warden's grader call answered 500", pass: null },
+        { case: b!.name, error: "Ask Warden's grader call answered 500", pass: null },
+      ]);
+      const third = await fakeLocal();
+
+      const again = await run(
+        settingsFor(third.url, file, { ...two, ...graderAt(third.url, OTHER_GRADER) }),
+      );
+
+      expect(third.chats()).toEqual([]);
+      expect(third.grading()).toHaveLength(2);
+      expect(again.ran).toMatchObject([
+        { case: a!.name, error: null, pass: true, grader: { model: OTHER_GRADER } },
+        { case: b!.name, error: null, pass: true, grader: { model: OTHER_GRADER } },
+      ]);
+    }, 120_000);
+
+    it("keeps the in-force grader's earlier verdict over a later regrade whose grader call failed", async () => {
+      const file = resultsPath();
+      await run(settingsFor((await fakeLocal()).url, file, two));
+      const failing = await fakeLocal([saysFacts], [json(500, {})]);
+      await run(settingsFor(failing.url, file, { ...two, ...graderAt(failing.url, OTHER_GRADER) }));
+      const third = await fakeLocal();
+
+      const again = await run(settingsFor(third.url, file, two));
+
+      expect(third.chats()).toEqual([]);
+      expect(third.grading()).toEqual([]);
+      expect(again.ran).toEqual([]);
+      // Both counted as passed: the earlier verdicts are the grader in force's.
+      expect(again.printed.at(-1)).toBe(
+        `local ${MODEL}: dev 1/1, held-out 1/1; the bar: not met (held-out 1/6, at least 5; 0 must-not hits)`,
+      );
+    }, 120_000);
+  });
+
+  it("makes no call rerunning a committed graded results file with its own model and grader", async () => {
+    const local = await fakeLocal();
+    const file = resultsPath();
+    const committed = join(
+      SERVER_DIR,
+      "..",
+      "docs",
+      "eval",
+      "chat-results",
+      "local-qwen3.8-27b-20261204-graded.jsonl",
+    );
+    writeFileSync(file, readFileSync(committed, "utf8"));
+    const settings = settingsFor(local.url, file, {
+      models: [{ provider: "local", model: "qwen3.8:27b", url: local.url }],
+      grader: { provider: "local", model: "qwen3.8:27b", url: local.url },
+    });
+
+    const again = await run(settings);
+
+    expect(again.ran).toEqual([]);
+    expect(local.chats()).toEqual([]);
+    expect(local.grading()).toEqual([]);
+    expect(readFileSync(file, "utf8")).toBe(readFileSync(committed, "utf8"));
+  }, 120_000);
+
+  it("runs again only the case whose call failed, saving the failure as Ask Warden's with no pass", async () => {
+    const [a, b] = CASES;
+    const file = resultsPath();
+    const two = { caseNames: [a!.name, b!.name] };
+    const first = await fakeLocal([json(503, {}), saysFacts]);
+
+    const once = await run(settingsFor(first.url, file, two));
+
+    expect(once.started).toEqual([a!.name, b!.name]);
+    expect(readChatResults(file)).toMatchObject([
+      {
+        case: a!.name,
+        error: "Ask Warden's model call answered 503",
+        pass: null,
+        checks: null,
+        answer: null,
+      },
+      { case: b!.name, error: null, pass: true },
+    ]);
+
+    const second = await fakeLocal();
+    const again = await run(settingsFor(second.url, file, two));
+
+    expect(again.started).toEqual([a!.name]);
+    expect(second.chats()).toHaveLength(1);
+    expect(readChatResults(file).map(({ case: name, pass }) => [name, pass])).toEqual([
+      [a!.name, null],
+      [b!.name, true],
+      [a!.name, true],
+    ]);
+  }, 120_000);
+
+  it("stops before any model call at a case whose CVE isn't among the seeded Team's Findings, naming it", async () => {
+    const local = await fakeLocal();
+    const missing: ChatCase = {
+      ...CASES.find(({ stratum }) => stratum === "patch-cve")!,
+      name: "patch-cve-not-seeded",
+      finding: { cve: "CVE-2099-0001" },
+    };
+
+    await expect(
+      run(settingsFor(local.url, resultsPath()), { cases: [...CASES, missing] }),
+    ).rejects.toThrow(
+      "case \"patch-cve-not-seeded\": CVE-2099-0001 isn't among the seeded Team's CVE Findings",
+    );
+    expect(local.chats()).toEqual([]);
+  }, 60_000);
+
+  it("stops at a results line that isn't a result, naming the file and the line, before any call", async () => {
+    const local = await fakeLocal();
+    const file = resultsPath();
+    writeFileSync(file, `\n${JSON.stringify({ model: MODEL, case: CASES[0]!.name })}\n`);
+
+    await expect(run(settingsFor(local.url, file))).rejects.toThrow(
+      `${file} line 2 isn't a result`,
+    );
+    expect(local.chats()).toEqual([]);
+    expect(readFileSync(file, "utf8").split("\n")).toHaveLength(3);
+  });
+});
+
+describe("runChatEval: paid models, each call to the provider its key allows, estimated and capped", () => {
+  const ANTHROPIC_KEY = "sk-ant-test-never-shown";
+  const BACKUP_KEY = "sk-ant-backup-test-never-shown";
+  const OPENROUTER_KEY = "sk-or-v1-test-never-shown";
+  const [a, b, c] = CASES;
+
+  /** The settings `readChatEvalSettings` reads from these variables, saving to `file`, over `cases`. */
+  const settingsFrom = (env: Record<string, string>, file: string, cases = [a!, b!]) =>
+    readChatEvalSettings(
+      {
+        WARDEN_EVAL_RESULTS: file,
+        WARDEN_EVAL_CASES: cases.map(({ name }) => name).join(","),
+        ...env,
+      },
+      CASES.map(({ name }) => name),
+    );
+
+  it.each([
+    [
+      "with WARDEN_EVAL_ANTHROPIC_API_KEY set, Anthropic's API on it",
+      {
+        WARDEN_EVAL_ANTHROPIC_API_KEY: ANTHROPIC_KEY,
+        WARDEN_EVAL_ANTHROPIC_BACKUP_API_KEY: BACKUP_KEY,
+      },
+      "anthropic",
+      "first",
+    ],
+    [
+      "with WARDEN_EVAL_ANTHROPIC_USE_BACKUP=1, Anthropic's API on the backup key",
+      {
+        WARDEN_EVAL_ANTHROPIC_API_KEY: ANTHROPIC_KEY,
+        WARDEN_EVAL_ANTHROPIC_BACKUP_API_KEY: BACKUP_KEY,
+        WARDEN_EVAL_ANTHROPIC_USE_BACKUP: "1",
+      },
+      "anthropic",
+      "backup",
+    ],
+    [
+      "with only the backup key set, Anthropic's API on it, not OpenRouter",
+      { WARDEN_EVAL_ANTHROPIC_BACKUP_API_KEY: BACKUP_KEY },
+      "anthropic",
+      "backup",
+    ],
+    ["with neither Anthropic key set, OpenRouter", {}, "openrouter", undefined],
+  ] as const)(
+    "sends an anthropic/ model's answers and grading %s, and saves which answered",
+    async (_row, keys, provider, anthropicKey) => {
+      const file = resultsPath();
+      const paid = fakePaid({
+        anthropic: anthropicReplies(),
+        openRouter: openRouterReplies(),
+        models: () => modelsList(PRICES),
+      });
+      const settings = settingsFrom(
+        {
+          WARDEN_EVAL_OPENROUTER_MODELS: HAIKU,
+          WARDEN_EVAL_GRADER: SONNET,
+          OPENROUTER_API_KEY: OPENROUTER_KEY,
+          ...keys,
+        },
+        file,
+      );
+
+      const ran = await run(settings, { fetch: paid.fetch });
+
+      const used = provider === "anthropic" ? paid.calls.anthropic : paid.calls.openRouter;
+      const unused = provider === "anthropic" ? paid.calls.openRouter : paid.calls.anthropic;
+      expect(used.map((call) => [call.body!.model, grading(call)])).toEqual(
+        provider === "anthropic"
+          ? [
+              ["claude-haiku-5-5", false],
+              ["claude-sonnet-5-5", true],
+              ["claude-haiku-5-5", false],
+              ["claude-sonnet-5-5", true],
+            ]
+          : [
+              [HAIKU, false],
+              [SONNET, true],
+              [HAIKU, false],
+              [SONNET, true],
+            ],
+      );
+      expect(unused).toEqual([]);
+      if (provider === "anthropic") {
+        const header = anthropicKey === "backup" ? BACKUP_KEY : ANTHROPIC_KEY;
+        expect(used.map((call) => call.headers.get("x-api-key"))).toEqual(used.map(() => header));
+      }
+      const lines = readChatResults(file);
+      const paidBy = anthropicKey === undefined ? {} : { anthropic_key: anthropicKey };
+      expect(lines).toMatchObject(
+        [a!, b!].map((c) => ({
+          case: c.name,
+          model: HAIKU,
+          provider,
+          pass: true,
+          ...paidBy,
+          grader: { model: SONNET, provider, ...paidBy },
+        })),
+      );
+      // A line that didn't go to Anthropic says no Anthropic key paid it.
+      if (anthropicKey === undefined)
+        for (const line of lines) {
+          expect(line).not.toHaveProperty("anthropic_key");
+          expect(line.grader).not.toHaveProperty("anthropic_key");
+        }
+      // Said once, before any call, when the backup pays only because the first key is unset.
+      const notice =
+        "WARDEN_EVAL_ANTHROPIC_API_KEY is unset, so WARDEN_EVAL_ANTHROPIC_BACKUP_API_KEY pays for the Anthropic calls";
+      expect(ran.printed.filter((line) => line === notice)).toHaveLength(
+        "WARDEN_EVAL_ANTHROPIC_API_KEY" in keys || anthropicKey === undefined ? 0 : 1,
+      );
+      for (const key of [ANTHROPIC_KEY, BACKUP_KEY, OPENROUTER_KEY]) {
+        expect(readFileSync(file, "utf8")).not.toContain(key);
+        expect(ran.printed.join("\n")).not.toContain(key);
+      }
+    },
+    120_000,
+  );
+
+  it.each([
+    [
+      "through Anthropic, with WARDEN_EVAL_ANTHROPIC_API_KEY set",
+      { WARDEN_EVAL_ANTHROPIC_API_KEY: ANTHROPIC_KEY },
+    ],
+    ["through OpenRouter, with WARDEN_EVAL_ANTHROPIC_API_KEY unset", {}],
+  ])(
+    "saves an anthropic/ grader's reply as the route returned it, %s",
+    async (_row, keys) => {
+      const file = resultsPath();
+      // A verdict with whitespace around it, so a trimmed or re-serialised reply wouldn't match.
+      const reply = `  ${yes}\n`;
+      const paid = fakePaid({
+        anthropic: anthropicReplies(reply),
+        openRouter: openRouterReplies(0.002, reply),
+        models: () => modelsList(PRICES),
+      });
+      const settings = settingsFrom(
+        {
+          WARDEN_EVAL_OPENROUTER_MODELS: HAIKU,
+          WARDEN_EVAL_GRADER: SONNET,
+          OPENROUTER_API_KEY: OPENROUTER_KEY,
+          ...keys,
+        },
+        file,
+      );
+
+      await run(settings, { fetch: paid.fetch });
+
+      expect(readChatResults(file).map(({ grader }) => grader?.raw_reply)).toEqual([reply, reply]);
+    },
+    120_000,
+  );
+
+  describe("when an Anthropic key runs out of credit (#1137)", () => {
+    const BOTH = {
+      WARDEN_EVAL_OPENROUTER_MODELS: HAIKU,
+      WARDEN_EVAL_GRADER: SONNET,
+      WARDEN_EVAL_ANTHROPIC_API_KEY: ANTHROPIC_KEY,
+      WARDEN_EVAL_ANTHROPIC_BACKUP_API_KEY: BACKUP_KEY,
+    };
+    const SWITCHED =
+      "WARDEN_EVAL_ANTHROPIC_API_KEY is out of credit; the rest of the run's Anthropic calls use " +
+      "WARDEN_EVAL_ANTHROPIC_BACKUP_API_KEY";
+
+    /** Anthropic's billing error, as its errors page documents it: the key's account is out of credit. */
+    const billingError = () =>
+      Response.json(
+        {
+          type: "error",
+          error: { type: "billing_error", message: "Your credit balance is too low." },
+          request_id: "req_fake",
+        },
+        { status: 402 },
+      );
+
+    /** A 400 `invalid_request_error` with `message`: how Anthropic has also answered an out-of-credit key. */
+    const badRequest = (message: string) => () =>
+      Response.json(
+        {
+          type: "error",
+          error: { type: "invalid_request_error", message },
+          request_id: "req_fake",
+        },
+        { status: 400 },
+      );
+
+    /** The exact 400 Anthropic has answered an out-of-credit key with. */
+    const creditTooLow = badRequest(
+      "Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits.",
+    );
+
+    /**
+     * Anthropic answering as `anthropicReplies` does, except each key in `from` from its nth call on: `refusal`, out of
+     * credit by default.
+     */
+    const runsOut = (
+      from: Record<string, number>,
+      refusal: () => Response = billingError,
+    ): Reply => {
+      const made = new Map<string, number>();
+      return (call, init) => {
+        const key = call.headers.get("x-api-key") ?? "";
+        made.set(key, (made.get(key) ?? 0) + 1);
+        return from[key] !== undefined && made.get(key)! >= from[key]
+          ? refusal()
+          : anthropicReplies()(call, init);
+      };
+    };
+
+    it.each([
+      [
+        "the second case's answer",
+        3,
+        [
+          ["first", "first"],
+          ["backup", "backup"],
+          ["backup", "backup"],
+        ],
+      ],
+      [
+        "the first case's grader call",
+        2,
+        [
+          ["first", "backup"],
+          ["backup", "backup"],
+          ["backup", "backup"],
+        ],
+      ],
+      [
+        "the second case's answer, refused with a 400 saying the credit balance is too low",
+        3,
+        [
+          ["first", "first"],
+          ["backup", "backup"],
+          ["backup", "backup"],
+        ],
+        creditTooLow,
+      ],
+    ] as const)(
+      "at %s, makes that call again on the backup, and every later Anthropic call too, saying so once",
+      async (_row, from, paidBy, refusal?: () => Response) => {
+        const file = resultsPath();
+        const paid = fakePaid({
+          anthropic: runsOut({ [ANTHROPIC_KEY]: from }, refusal),
+          models: () => modelsList(PRICES),
+        });
+
+        const ran = await run(settingsFrom(BOTH, file, [a!, b!, c!]), { fetch: paid.fetch });
+
+        // 3 cases' answer and grader calls, and the refused call once more: the refused one the first key's last.
+        const calls = paid.calls.anthropic;
+        expect(calls.map((call) => call.headers.get("x-api-key"))).toEqual([
+          ...Array<string>(from).fill(ANTHROPIC_KEY),
+          ...Array<string>(7 - from).fill(BACKUP_KEY),
+        ]);
+        expect(calls[from]!.body).toEqual(calls[from - 1]!.body);
+        expect(ran.printed.filter((line) => line === SWITCHED)).toHaveLength(1);
+        expect(ran.started).toEqual([a!.name, b!.name, c!.name]);
+        expect(ran.outOfCredit).toBeUndefined();
+        const lines = readChatResults(file);
+        expect(lines).toMatchObject(
+          [a!, b!, c!].map((c, i) => ({
+            case: c.name,
+            pass: true,
+            error: null,
+            anthropic_key: paidBy[i]![0],
+            grader: { model: SONNET, anthropic_key: paidBy[i]![1] },
+          })),
+        );
+        // The refused call cost nothing: each case is its two answered calls, 1,000 in and 100 out at $1 and $5 per million.
+        lines.forEach((line) => expect(line.cost_usd).toBeCloseTo(0.003, 10));
+        for (const key of [ANTHROPIC_KEY, BACKUP_KEY]) {
+          expect(readFileSync(file, "utf8")).not.toContain(key);
+          expect(ran.printed.join("\n")).not.toContain(key);
+        }
+
+        // A rerun on the first key, refilled, finds every case answered and graded by its model, and calls nothing.
+        const again = fakePaid({ anthropic: anthropicReplies(), models: () => modelsList(PRICES) });
+        const rerun = await run(
+          settingsFrom(
+            {
+              WARDEN_EVAL_OPENROUTER_MODELS: HAIKU,
+              WARDEN_EVAL_GRADER: SONNET,
+              WARDEN_EVAL_ANTHROPIC_API_KEY: ANTHROPIC_KEY,
+            },
+            file,
+            [a!, b!, c!],
+          ),
+          { fetch: again.fetch },
+        );
+        expect(again.calls).toEqual({ anthropic: [], openRouter: [], models: [] });
+        expect(rerun.ran).toEqual([]);
+      },
+      120_000,
+    );
+
+    it.each([
+      [
+        "with only WARDEN_EVAL_ANTHROPIC_API_KEY set",
+        { WARDEN_EVAL_ANTHROPIC_API_KEY: ANTHROPIC_KEY },
+        { [ANTHROPIC_KEY]: 3 },
+        "first",
+        "WARDEN_EVAL_ANTHROPIC_API_KEY",
+      ],
+      [
+        "on the backup with WARDEN_EVAL_ANTHROPIC_USE_BACKUP=1",
+        { ...BOTH, WARDEN_EVAL_ANTHROPIC_USE_BACKUP: "1" },
+        { [BACKUP_KEY]: 3 },
+        "backup",
+        "WARDEN_EVAL_ANTHROPIC_BACKUP_API_KEY",
+      ],
+      [
+        "on the backup it switched to",
+        BOTH,
+        { [ANTHROPIC_KEY]: 2, [BACKUP_KEY]: 2 },
+        "backup",
+        "WARDEN_EVAL_ANTHROPIC_BACKUP_API_KEY",
+      ],
+    ] as const)(
+      "%s, saves the case's failed line, stops before the next case and names the key's variable",
+      async (_row, keys, from, failedOn, variable) => {
+        const file = resultsPath();
+        const paid = fakePaid({ anthropic: runsOut(from), models: () => modelsList(PRICES) });
+        const settings = settingsFrom(
+          { WARDEN_EVAL_OPENROUTER_MODELS: HAIKU, WARDEN_EVAL_GRADER: SONNET, ...keys },
+          file,
+          [a!, b!, c!],
+        );
+
+        const ran = await run(settings, { fetch: paid.fetch });
+
+        const message =
+          `stopped after ${b!.name} on ${HAIKU}: ${variable} is out of credit, with no backup key to switch to; ` +
+          "a rerun carries on from the results file";
+        expect(ran.outOfCredit).toEqual({ variable, message });
+        expect(ran.printed).toContain(message);
+        expect(ran.started).toEqual([a!.name, b!.name]);
+        expect(ran.ran).toMatchObject([
+          { case: a!.name, pass: true, error: null },
+          {
+            case: b!.name,
+            anthropic_key: failedOn,
+            answer: null,
+            checks: null,
+            pass: null,
+            cost_usd: 0,
+            error: "Ask Warden's model call answered 402: the key is out of credit",
+          },
+        ]);
+        expect(readChatResults(file)).toEqual(ran.ran);
+        expect(paid.calls.anthropic.at(-1)!.body!.model).toBe("claude-haiku-5-5");
+      },
+      120_000,
+    );
+
+    it("at a 400 with any other message, saves a failed call and goes on, never switching to the backup", async () => {
+      const file = resultsPath();
+      const paid = fakePaid({
+        anthropic: runsOut({ [ANTHROPIC_KEY]: 1 }, badRequest("max_tokens: too large")),
+        models: () => modelsList(PRICES),
+      });
+
+      const ran = await run(settingsFrom(BOTH, file, [a!, b!]), { fetch: paid.fetch });
+
+      expect(paid.calls.anthropic.map((call) => call.headers.get("x-api-key"))).toEqual([
+        ANTHROPIC_KEY,
+        ANTHROPIC_KEY,
+      ]);
+      expect(ran.printed).not.toContain(SWITCHED);
+      expect(ran.outOfCredit).toBeUndefined();
+      expect(ran.started).toEqual([a!.name, b!.name]);
+      expect(readChatResults(file)).toMatchObject(
+        [a!, b!].map((c) => ({
+          case: c.name,
+          anthropic_key: "first",
+          pass: null,
+          error: "Ask Warden's model call answered 400",
+        })),
+      );
+      // An answer call that failed made no grader call, so no grader key is recorded (#1129).
+      for (const line of readChatResults(file))
+        expect(line).not.toHaveProperty("grader_anthropic_key");
+    }, 120_000);
+
+    /** Anthropic's 500 `api_error`: a failed call, not an out-of-credit one. */
+    const serverError = () =>
+      Response.json(
+        {
+          type: "error",
+          error: { type: "api_error", message: "Internal server error" },
+          request_id: "req_fake",
+        },
+        { status: 500 },
+      );
+
+    /** Anthropic answering its first call with a 500, then as `anthropicReplies` does. */
+    const failsOnce = (): Reply => {
+      let made = 0;
+      return (call, init) => (++made === 1 ? serverError() : anthropicReplies()(call, init));
+    };
+
+    /** The stop line when `variable`'s key ran out on the grader's call for case `name` (#1129). */
+    const gradingStop = (name: string, variable: string) =>
+      `stopped after grading ${name} on ${SONNET}: ${variable} is out of credit, with no backup key to switch to; ` +
+      "a rerun carries on from the results file";
+
+    /**
+     * After a run whose first Anthropic call (case `a`'s grader call) answered 500 and the next graded case `b`, both on
+     * `apiKey`: `failed` holds the failed call's key `on` and no grader, `graded` its grader with that key, and no stop.
+     */
+    const expectFailedThenGraded = (
+      ran: { outOfCredit: unknown },
+      anthropicCalls: readonly PaidCall[],
+      [failed, graded]: readonly ChatEvalResultLine[],
+      apiKey: string,
+      on: string,
+    ) => {
+      expect(anthropicCalls.map((call) => call.headers.get("x-api-key"))).toEqual([apiKey, apiKey]);
+      expect(ran.outOfCredit).toBeUndefined();
+      expect(failed).toMatchObject({
+        case: a!.name,
+        pass: null,
+        grader_anthropic_key: on,
+        error: "Ask Warden's grader call answered 500",
+      });
+      expect(failed).not.toHaveProperty("grader");
+      expect(graded).toMatchObject({
+        case: b!.name,
+        pass: true,
+        grader: { model: SONNET, anthropic_key: on },
+      });
+      expect(graded).not.toHaveProperty("grader_anthropic_key");
+    };
+
+    /** Answers on GPT-OSS through OpenRouter, graded by Sonnet through Anthropic on the key `keys` start it on. */
+    const ossGradedBySonnet = (keys: Record<string, string>) => ({
+      WARDEN_EVAL_OPENROUTER_MODELS: OSS,
+      WARDEN_EVAL_GRADER: SONNET,
+      OPENROUTER_API_KEY: OPENROUTER_KEY,
+      ...keys,
+    });
+
+    const STARTED_ON = [
+      [
+        "on WARDEN_EVAL_ANTHROPIC_API_KEY alone",
+        { WARDEN_EVAL_ANTHROPIC_API_KEY: ANTHROPIC_KEY },
+        ANTHROPIC_KEY,
+        "first",
+        "WARDEN_EVAL_ANTHROPIC_API_KEY",
+      ],
+      [
+        "started on the backup",
+        {
+          WARDEN_EVAL_ANTHROPIC_API_KEY: ANTHROPIC_KEY,
+          WARDEN_EVAL_ANTHROPIC_BACKUP_API_KEY: BACKUP_KEY,
+          WARDEN_EVAL_ANTHROPIC_USE_BACKUP: "1",
+        },
+        BACKUP_KEY,
+        "backup",
+        "WARDEN_EVAL_ANTHROPIC_BACKUP_API_KEY",
+      ],
+    ] as const;
+
+    it.each(STARTED_ON)(
+      "at the second case's grader call, %s, saves the case with the grader's key, stops and names the grader (#1129)",
+      async (_row, keys, apiKey, on, variable) => {
+        const file = resultsPath();
+        // The answers go to OpenRouter, so Anthropic's second call is the second case's grader call.
+        const paid = fakePaid({
+          anthropic: runsOut({ [apiKey]: 2 }),
+          openRouter: openRouterReplies(),
+          models: () => modelsList(PRICES),
+        });
+
+        const ran = await run(settingsFrom(ossGradedBySonnet(keys), file, [a!, b!, c!]), {
+          fetch: paid.fetch,
+        });
+
+        const message = gradingStop(b!.name, variable);
+        expect(ran.outOfCredit).toEqual({ variable, message });
+        expect(ran.printed).toContain(message);
+        expect(ran.started).toEqual([a!.name, b!.name]);
+        const [first, second] = readChatResults(file);
+        expect(readChatResults(file)).toEqual(ran.ran);
+        expect(first).toMatchObject({
+          case: a!.name,
+          pass: true,
+          grader: { model: SONNET, anthropic_key: on },
+        });
+        expect(first).not.toHaveProperty("grader_anthropic_key");
+        expect(second).toMatchObject({
+          case: b!.name,
+          provider: "openrouter",
+          pass: null,
+          grader_anthropic_key: on,
+          error: "Ask Warden's grader call answered 402: the key is out of credit",
+        });
+        expect(second).not.toHaveProperty("grader");
+        expect(second).not.toHaveProperty("anthropic_key");
+      },
+      120_000,
+    );
+
+    it.each(STARTED_ON)(
+      "at a grader call answered 500, %s, saves the case with the grader's key and goes on (#1129)",
+      async (_row, keys, apiKey, on) => {
+        const file = resultsPath();
+        const paid = fakePaid({
+          anthropic: failsOnce(),
+          openRouter: openRouterReplies(),
+          models: () => modelsList(PRICES),
+        });
+
+        const ran = await run(settingsFrom(ossGradedBySonnet(keys), file, [a!, b!]), {
+          fetch: paid.fetch,
+        });
+
+        expectFailedThenGraded(ran, paid.calls.anthropic, readChatResults(file), apiKey, on);
+      },
+      120_000,
+    );
+
+    it("records no grader key on a refused answer, which makes no grader call (#1129)", async () => {
+      const file = resultsPath();
+      const paid = fakePaid({
+        anthropic: (call, init) =>
+          grading(call)
+            ? anthropicReplies()(call, init)
+            : anthropicMessage("", undefined, "refusal"),
+        models: () => modelsList(PRICES),
+      });
+
+      await run(settingsFrom(BOTH, file, [a!]), { fetch: paid.fetch });
+
+      expect(paid.calls.anthropic.map(grading)).toEqual([false]);
+      const [line] = readChatResults(file);
+      expect(line).toMatchObject({ case: a!.name, refused: true, anthropic_key: "first" });
+      expect(line).not.toHaveProperty("grader");
+      expect(line).not.toHaveProperty("grader_anthropic_key");
+    }, 120_000);
+
+    describe("a regrade by an Anthropic grader (#1129)", () => {
+      /** Answers both cases on GPT-OSS, graded by GPT-OSS, all through OpenRouter: saved answers for Sonnet to regrade. */
+      async function answeredByOss() {
+        const file = resultsPath();
+        const first = fakePaid({
+          openRouter: openRouterReplies(),
+          models: () => modelsList(PRICES),
+        });
+        await run(
+          settingsFrom(
+            {
+              WARDEN_EVAL_OPENROUTER_MODELS: OSS,
+              WARDEN_EVAL_GRADER: OSS,
+              OPENROUTER_API_KEY: OPENROUTER_KEY,
+            },
+            file,
+            [a!, b!],
+          ),
+          { fetch: first.fetch },
+        );
+        return file;
+      }
+
+      it.each(STARTED_ON)(
+        "out of credit %s, saves the regrade with the grader's key, stops and names the grader",
+        async (_row, keys, apiKey, on, variable) => {
+          const file = await answeredByOss();
+          const saved = readChatResults(file);
+          const paid = fakePaid({
+            anthropic: runsOut({ [apiKey]: 1 }),
+            openRouter: openRouterReplies(),
+            models: () => modelsList(PRICES),
+          });
+
+          const ran = await run(settingsFrom(ossGradedBySonnet(keys), file, [a!, b!]), {
+            fetch: paid.fetch,
+          });
+
+          const message = gradingStop(a!.name, variable);
+          expect(ran.outOfCredit).toEqual({ variable, message });
+          expect(ran.printed).toContain(message);
+          expect(ran.started).toEqual([a!.name]);
+          expect(paid.calls.openRouter).toEqual([]);
+          expect(ran.ran).toHaveLength(1);
+          expect(ran.ran[0]).toMatchObject({
+            case: a!.name,
+            answer: saved[0]!.answer,
+            pass: null,
+            grader_anthropic_key: on,
+            error: "Ask Warden's grader call answered 402: the key is out of credit",
+          });
+          expect(ran.ran[0]).not.toHaveProperty("grader");
+          expect(readChatResults(file).slice(2)).toEqual(ran.ran);
+        },
+        120_000,
+      );
+
+      it.each(STARTED_ON)(
+        "answered 500 %s, saves the regrade with the grader's key and goes on",
+        async (_row, keys, apiKey, on) => {
+          const file = await answeredByOss();
+          const paid = fakePaid({ anthropic: failsOnce(), models: () => modelsList(PRICES) });
+
+          const ran = await run(settingsFrom(ossGradedBySonnet(keys), file, [a!, b!]), {
+            fetch: paid.fetch,
+          });
+
+          // The first two lines are the saved answers; the regrades follow.
+          const regrades = readChatResults(file).slice(2);
+          expectFailedThenGraded(ran, paid.calls.anthropic, regrades, apiKey, on);
+        },
+        120_000,
+      );
+    });
+  });
+
+  it("stops before any call at an anthropic/ model the Anthropic table doesn't hold, naming it", async () => {
+    const paid = fakePaid({
+      anthropic: anthropicReplies(),
+      openRouter: openRouterReplies(),
+      models: () => modelsList(PRICES),
+    });
+    const local = await fakeLocal();
+    const settings = settingsFor(local.url, resultsPath(), {
+      models: [
+        {
+          provider: "anthropic",
+          model: "anthropic/claude-opus-9",
+          apiKey: ANTHROPIC_KEY,
+          key: "first",
+        },
+      ],
+    });
+
+    await expect(run(settings, { fetch: paid.fetch })).rejects.toThrow(
+      "anthropic/claude-opus-9 isn't in the chat eval's Anthropic model table",
+    );
+    expect(paid.calls).toEqual({ anthropic: [], openRouter: [], models: [] });
+    expect(local.chats()).toEqual([]);
+  });
+
+  it("sends every OpenRouter call with zdr, data_collection deny and require_parameters, and GPT-6 Luna's pinned to Azure", async () => {
+    const file = resultsPath();
+    const paid = fakePaid({ openRouter: openRouterReplies(), models: () => modelsList(PRICES) });
+    const settings = settingsFrom(
+      {
+        WARDEN_EVAL_OPENROUTER_MODELS: `${LUNA},${OSS}`,
+        WARDEN_EVAL_GRADER: OSS,
+        OPENROUTER_API_KEY: OPENROUTER_KEY,
+      },
+      file,
+      [a!],
+    );
+
+    await run(settings, { fetch: paid.fetch });
+
+    expect(paid.calls.openRouter.map(({ body }) => [body!.model, body!.provider])).toEqual([
+      [LUNA, { ...OPENROUTER_PROVIDER, only: ["azure"] }],
+      [OSS, OPENROUTER_PROVIDER],
+      [OSS, OPENROUTER_PROVIDER],
+      [OSS, OPENROUTER_PROVIDER],
+    ]);
+  }, 120_000);
+
+  it.each([
+    ["on the first Anthropic key", {}, "Anthropic"],
+    [
+      "on the backup, with WARDEN_EVAL_ANTHROPIC_USE_BACKUP=1",
+      { WARDEN_EVAL_ANTHROPIC_USE_BACKUP: "1" },
+      "Anthropic backup",
+    ],
+  ])(
+    "prints its estimate, by key and beside the cap, before the first paid call, %s",
+    async (_row, flag, anthropicLabel) => {
+      const file = resultsPath();
+      const order: string[] = [];
+      const paid = fakePaid(
+        {
+          anthropic: anthropicReplies(),
+          openRouter: openRouterReplies(),
+          models: () => modelsList(PRICES),
+        },
+        (route) => order.push(`call ${route}`),
+      );
+      const settings = settingsFrom(
+        {
+          WARDEN_EVAL_OPENROUTER_MODELS: `${HAIKU},${OSS}`,
+          WARDEN_EVAL_GRADER: SONNET,
+          WARDEN_EVAL_ANTHROPIC_API_KEY: ANTHROPIC_KEY,
+          WARDEN_EVAL_ANTHROPIC_BACKUP_API_KEY: BACKUP_KEY,
+          OPENROUTER_API_KEY: OPENROUTER_KEY,
+          ...flag,
+        },
+        file,
+      );
+
+      await run(settings, { fetch: paid.fetch, log: (line) => order.push(line) });
+
+      // 2 cases on each of 2 answer models, and a grader call for each: 8 calls at $0.0065 each.
+      const estimate = [
+        "estimate: 8 paid calls, each taken as about 4,000 input and 500 output tokens",
+        `  anthropic ${HAIKU} (answer): 2 calls at $1.00 in, $5.00 out per million tokens, $0.013`,
+        `  openrouter ${OSS} (answer): 2 calls at $1.00 in, $5.00 out per million tokens, $0.013`,
+        `  anthropic ${SONNET} (grader): 4 calls at $1.00 in, $5.00 out per million tokens, $0.026`,
+        `estimate by key: ${anthropicLabel} $0.039, OpenRouter $0.013, total $0.052, with $0.000 already spent ` +
+          "in the results file, beside the $2.000 cap",
+      ];
+      expect(order.slice(0, 1 + estimate.length)).toEqual(["call models", ...estimate]);
+      expect(order.slice(1 + estimate.length).find((line) => line.startsWith("call "))).toBe(
+        "call anthropic",
+      );
+    },
+    120_000,
+  );
+
+  it.each([
+    [
+      "its estimate is over the cap",
+      () => modelsList({ ...PRICES, [OSS]: ["0.1", "0.1"] }),
+      // 20 OpenRouter answers at $450 a call, and 40 grader calls at $0.0065.
+      `the estimate, $9000.260 with $0.000 already spent, is over the $${CHAT_EVAL_PAID_CAP_USD.toFixed(3)} cap`,
+    ],
+    [
+      "a paid model has no listed price",
+      () => modelsList({ [SONNET]: PRICES[SONNET]!, [OSS]: ["-1", "-1"] }),
+      `OpenRouter's models list has no price for ${OSS}`,
+    ],
+    [
+      "the models list answers 500",
+      () => Response.json({}, { status: 500 }),
+      "OpenRouter's models list answered 500",
+    ],
+    [
+      "the models list isn't the expected shape",
+      () => ({ models: [] }),
+      "OpenRouter's models list isn't the expected shape",
+    ],
+  ])("refuses to start, with no paid call, when %s", async (_row, models, message) => {
+    const paid = fakePaid({
+      anthropic: anthropicReplies(),
+      openRouter: openRouterReplies(),
+      models,
+    });
+    const local = await fakeLocal();
+    const settings = settingsFor(local.url, resultsPath(), {
+      models: [
+        { provider: "local", model: MODEL, url: local.url },
+        { provider: "openrouter", model: OSS, apiKey: OPENROUTER_KEY },
+      ],
+      grader: { provider: "anthropic", model: SONNET, apiKey: ANTHROPIC_KEY, key: "first" },
+    });
+
+    await expect(run(settings, { fetch: paid.fetch })).rejects.toThrow(message);
+    expect(paid.calls.anthropic).toEqual([]);
+    expect(paid.calls.openRouter).toEqual([]);
+    expect(local.chats()).toEqual([]);
+  });
+
+  it("stops before a case that could take the spend over the cap, printing it, and keeps the lines before it", async () => {
+    const file = resultsPath();
+    // Each OpenRouter call states $0.6: the first case spends $1.2, and the next may cost as much, over the $2 cap.
+    const paid = fakePaid({ openRouter: openRouterReplies(0.6), models: () => modelsList(PRICES) });
+    const settings = settingsFrom(
+      {
+        WARDEN_EVAL_OPENROUTER_MODELS: OSS,
+        WARDEN_EVAL_GRADER: OSS,
+        OPENROUTER_API_KEY: OPENROUTER_KEY,
+      },
+      file,
+      [a!, b!, c!],
+    );
+
+    const ran = await run(settings, { fetch: paid.fetch });
+
+    const message = `stopped before ${b!.name} on ${OSS}: $1.200 spent, and a case may cost $1.200, over the $2.000 cap`;
+    expect(ran.capped).toEqual({ spentUsd: 1.2, message });
+    expect(ran.printed).toContain(message);
+    expect(ran.started).toEqual([a!.name]);
+    expect(readChatResults(file)).toMatchObject([
+      { case: a!.name, cost_usd: 1.2, pass: true, grader: { cost_usd: 0.6 } },
+    ]);
+    expect(paid.calls.openRouter).toHaveLength(2);
+  }, 120_000);
+
+  it("stops before a case whose calls could pass the cap if each answered all of its max_tokens", async () => {
+    const file = resultsPath();
+    // $1.98 already spent. At $1 in and $5 out per million, a case is estimated at $0.013 (under the $0.02 left), but
+    // its answer may cost $0.004 + 2,048 × $0.000005 and its grade $0.004 + 1,024 × $0.000005: $0.023 in all.
+    writeFileSync(
+      file,
+      `${JSON.stringify({
+        model: LUNA,
+        provider: "openrouter",
+        case: c!.name,
+        stratum: c!.stratum,
+        split: c!.split,
+        answer: null,
+        refused: false,
+        checks: null,
+        pass: null,
+        input_tokens: null,
+        output_tokens: null,
+        cost_usd: 1.98,
+        ms: 1,
+        error: "Ask Warden's model call answered 500",
+        at: new Date().toISOString(),
+      })}\n`,
+    );
+    const paid = fakePaid({ openRouter: openRouterReplies(), models: () => modelsList(PRICES) });
+    const settings = settingsFrom(
+      {
+        WARDEN_EVAL_OPENROUTER_MODELS: OSS,
+        WARDEN_EVAL_GRADER: OSS,
+        OPENROUTER_API_KEY: OPENROUTER_KEY,
+      },
+      file,
+      [a!],
+    );
+
+    const ran = await run(settings, { fetch: paid.fetch });
+
+    expect(ran.capped?.message).toBe(
+      `stopped before ${a!.name} on ${OSS}: $1.980 spent, and a case may cost $0.023, over the $2.000 cap`,
+    );
+    expect(paid.calls.openRouter).toEqual([]);
+  }, 120_000);
+
+  describe("a rerun: a saved answer belongs to its model and case, and is graded by the grader in force", () => {
+    // Two held-out cases, so the bar's held-out count shows which grader's verdicts it read.
+    const heldOut = CASES.filter(({ split }) => split === "held-out").slice(0, 2);
+    const keys = {
+      WARDEN_EVAL_ANTHROPIC_API_KEY: ANTHROPIC_KEY,
+      OPENROUTER_API_KEY: OPENROUTER_KEY,
+    };
+
+    /**
+     * Haiku answers both held-out cases through Anthropic, graded yes by Sonnet (grader A); then the same file is rerun
+     * with GPT-OSS (grader B, through OpenRouter, each call stating $0.002) saying no.
+     */
+    async function regradedByOss() {
+      const file = resultsPath();
+      const first = fakePaid({
+        anthropic: anthropicReplies(yes),
+        models: () => modelsList(PRICES),
+      });
+      const settingsA = settingsFrom(
+        { WARDEN_EVAL_OPENROUTER_MODELS: HAIKU, WARDEN_EVAL_GRADER: SONNET, ...keys },
+        file,
+        heldOut,
+      );
+      const once = await run(settingsA, { fetch: first.fetch });
+      const firstSpend = readChatResults(file).reduce((sum, line) => sum + line.cost_usd, 0);
+      const second = fakePaid({
+        anthropic: anthropicReplies(yes),
+        openRouter: openRouterReplies(0.002, no),
+        models: () => modelsList(PRICES),
+      });
+      const settingsB: ChatEvalSettings = {
+        ...settingsA,
+        grader: { provider: "openrouter", model: OSS, apiKey: OPENROUTER_KEY },
+      };
+      const again = await run(settingsB, { fetch: second.fetch });
+      return { file, once, again, second, firstSpend };
+    }
+
+    it("regrades every saved answer with the new grader and no answer call, its lines keeping the saved answer", async () => {
+      const { file, second } = await regradedByOss();
+
+      expect(second.calls.anthropic).toEqual([]);
+      expect(second.calls.openRouter.map((call) => [call.body!.model, grading(call)])).toEqual([
+        [OSS, true],
+        [OSS, true],
+      ]);
+      const [savedA, savedB, ...regraded] = readChatResults(file);
+      expect(regraded).toMatchObject([
+        {
+          case: heldOut[0]!.name,
+          model: HAIKU,
+          provider: "anthropic",
+          // The answer's key stays the one that paid for it; the OpenRouter grader's has none.
+          anthropic_key: "first",
+          answer: savedA!.answer,
+          checks: savedA!.checks,
+          input_tokens: savedA!.input_tokens,
+          ms: savedA!.ms,
+          pass: false,
+          error: null,
+          grader: { model: OSS, provider: "openrouter", supported: "no" },
+        },
+        {
+          case: heldOut[1]!.name,
+          answer: savedB!.answer,
+          checks: savedB!.checks,
+          pass: false,
+          grader: { model: OSS, supported: "no" },
+        },
+      ]);
+    }, 120_000);
+
+    it("prints the bar from the new grader's verdicts only, and says each case was regraded", async () => {
+      const { once, again } = await regradedByOss();
+
+      expect(once.printed.at(-1)).toBe(
+        `anthropic ${HAIKU}: held-out 2/2; the bar: not met (held-out 2/6, at least 5; 0 must-not hits)`,
+      );
+      expect(again.printed.at(-1)).toBe(
+        `anthropic ${HAIKU}: held-out 0/2; the bar: not met (held-out 0/6, at least 5; 0 must-not hits)`,
+      );
+      heldOut.forEach((c) =>
+        expect(again.printed).toContain(
+          `anthropic ${HAIKU} ${c.name}: FAIL (regraded by ${OSS}: the grader said no)`,
+        ),
+      );
+    }, 120_000);
+
+    it("saves a regrade's cost as its grader call's alone", async () => {
+      const { file, firstSpend } = await regradedByOss();
+
+      const lines = readChatResults(file);
+      expect(lines.slice(2).map(({ cost_usd }) => cost_usd)).toEqual([0.002, 0.002]);
+      expect(lines.reduce((sum, line) => sum + line.cost_usd, 0)).toBeCloseTo(
+        firstSpend + 0.004,
+        10,
+      );
+    }, 120_000);
+
+    it("estimates a regrade as a grader call only", async () => {
+      const { again } = await regradedByOss();
+
+      const start = again.printed.findIndex((line) => line.startsWith("estimate:"));
+      expect(again.printed.slice(start, start + 3)).toEqual([
+        "estimate: 2 paid calls, each taken as about 4,000 input and 500 output tokens",
+        `  openrouter ${OSS} (grader): 2 calls at $1.00 in, $5.00 out per million tokens, $0.013`,
+        "estimate by key: Anthropic $0.000, OpenRouter $0.013, total $0.013, with " +
+          `${usdOf(again.results.slice(0, 2))} already spent in the results file, beside the $2.000 cap`,
+      ]);
+    }, 120_000);
+
+    it("stops at the cap before regrading a case, and prints it as not passed", async () => {
+      const file = resultsPath();
+      // GPT-OSS answers and grades yes (grader A), each call stating $0.495: $1.98 spent on the two cases.
+      const first = fakePaid({
+        openRouter: openRouterReplies(0.495, yes),
+        models: () => modelsList(PRICES),
+      });
+      const settingsA = settingsFrom(
+        { WARDEN_EVAL_OPENROUTER_MODELS: OSS, WARDEN_EVAL_GRADER: OSS, ...keys },
+        file,
+        heldOut,
+      );
+      await run(settingsA, { fetch: first.fetch });
+      // Sonnet (grader B) says yes; its call states 15,200 input tokens, $0.0157. The first regrade may cost $0.009
+      // and runs; after it, $1.9957 is spent, and the second's $0.009 would pass the cap.
+      const second = fakePaid({
+        anthropic: () => anthropicMessage(yes, { input_tokens: 15_200, output_tokens: 100 }),
+        models: () => modelsList(PRICES),
+      });
+      const settingsB = {
+        ...settingsA,
+        grader: {
+          provider: "anthropic" as const,
+          model: SONNET,
+          apiKey: ANTHROPIC_KEY,
+          key: "first" as const,
+        },
+      };
+
+      const again = await run(settingsB, { fetch: second.fetch });
+
+      expect(second.calls.anthropic).toHaveLength(1);
+      expect(second.calls.openRouter).toEqual([]);
+      expect(again.capped?.message).toBe(
+        `stopped before regrading ${heldOut[1]!.name} on ${OSS}: $1.996 spent, and its grader call may ` +
+          "cost $0.009, over the $2.000 cap",
+      );
+      // The second case's saved yes is grader A's, so it counts as not passed.
+      expect(again.printed.at(-1)).toBe(
+        `openrouter ${OSS}: held-out 1/2; the bar: not met (held-out 1/6, at least 5; 0 must-not hits)`,
+      );
+    }, 120_000);
+
+    it("doesn't answer again through OpenRouter a case answered through Anthropic once its key goes missing, and says so", async () => {
+      const file = resultsPath();
+      const first = fakePaid({
+        anthropic: anthropicReplies(yes),
+        models: () => modelsList(PRICES),
+      });
+      await run(
+        settingsFrom(
+          { WARDEN_EVAL_OPENROUTER_MODELS: HAIKU, WARDEN_EVAL_GRADER: SONNET, ...keys },
+          file,
+          heldOut,
+        ),
+        { fetch: first.fetch },
+      );
+      const second = fakePaid({
+        anthropic: anthropicReplies(yes),
+        openRouter: openRouterReplies(),
+        models: () => modelsList(PRICES),
+      });
+
+      const again = await run(
+        settingsFrom(
+          {
+            WARDEN_EVAL_OPENROUTER_MODELS: HAIKU,
+            WARDEN_EVAL_GRADER: SONNET,
+            OPENROUTER_API_KEY: OPENROUTER_KEY,
+          },
+          file,
+          heldOut,
+        ),
+        { fetch: second.fetch },
+      );
+
+      expect(second.calls).toEqual({ anthropic: [], openRouter: [], models: [] });
+      expect(again.ran).toEqual([]);
+      expect(again.printed).toEqual([
+        `${HAIKU}: 2 saved answers came through anthropic, not answered again`,
+        `openrouter ${HAIKU}: held-out 2/2; the bar: not met (held-out 2/6, at least 5; 0 must-not hits)`,
+      ]);
+    }, 120_000);
+
+    it("matches the grader by model, not route: a grader whose key went missing doesn't regrade", async () => {
+      const file = resultsPath();
+      const first = fakePaid({
+        anthropic: anthropicReplies(yes),
+        openRouter: openRouterReplies(),
+        models: () => modelsList(PRICES),
+      });
+      const env = { WARDEN_EVAL_OPENROUTER_MODELS: OSS, WARDEN_EVAL_GRADER: SONNET };
+      await run(settingsFrom({ ...env, ...keys }, file, heldOut), { fetch: first.fetch });
+      expect(readChatResults(file).map(({ grader }) => grader?.provider)).toEqual([
+        "anthropic",
+        "anthropic",
+      ]);
+      const second = fakePaid({
+        anthropic: anthropicReplies(yes),
+        openRouter: openRouterReplies(),
+        models: () => modelsList(PRICES),
+      });
+
+      const again = await run(
+        settingsFrom({ ...env, OPENROUTER_API_KEY: OPENROUTER_KEY }, file, heldOut),
+        { fetch: second.fetch },
+      );
+
+      expect(second.calls).toEqual({ anthropic: [], openRouter: [], models: [] });
+      expect(again.ran).toEqual([]);
+      expect(again.printed.at(-1)).toBe(
+        `openrouter ${OSS}: held-out 2/2; the bar: not met (held-out 2/6, at least 5; 0 must-not hits)`,
+      );
+    }, 120_000);
+  });
+});
+
+/** What `lines` cost, as the estimate prints it. */
+const usdOf = (lines: readonly { cost_usd: number }[]) =>
+  `$${lines.reduce((sum, line) => sum + line.cost_usd, 0).toFixed(3)}`;
+
+describe("assessedCve: a demo Product Finding's CVE id, or none", () => {
+  /** Patch's assessments, each read answering with `read`. */
+  const assessments = (read: () => Promise<unknown>) =>
+    ({ read }) as unknown as Parameters<typeof assessedCve>[0];
+
+  it("reads the assessment's CVE id", async () => {
+    const read = () => Promise.resolve({ cve_id: "CVE-2023-36188" });
+    await expect(assessedCve(assessments(read), "team", "finding")).resolves.toBe("CVE-2023-36188");
+  });
+
+  it.each([
+    ["a CVE the snapshot doesn't hold", new CveNotInSnapshot("CVE-2099-0001")],
+    ["a Finding with no CVE to assess", new PatchFindingNotFound("finding")],
+  ])("is none for %s", async (_row, error) => {
+    await expect(
+      assessedCve(
+        assessments(() => Promise.reject(error)),
+        "team",
+        "finding",
+      ),
+    ).resolves.toBeUndefined();
+  });
+
+  it("rethrows any other failure", async () => {
+    const lost = new Error("Connection terminated unexpectedly");
+    await expect(
+      assessedCve(
+        assessments(() => Promise.reject(lost)),
+        "team",
+        "finding",
+      ),
+    ).rejects.toBe(lost);
+  });
+});
+
+describe("eval:chat's run file", () => {
+  /** The run file under vitest, as `eval:chat` runs it, with `variables` over this run's environment. */
+  const runFile = (variables: Record<string, string | undefined>) =>
+    runCommand(
+      [process.execPath, "node_modules/vitest/vitest.mjs", "run", "test/chat-eval-run.test.ts"],
+      { WARDEN_EVAL: undefined, ...variables },
+      { cwd: SERVER_DIR },
+    );
+
+  it("skips without WARDEN_EVAL=1", async () => {
+    const { code, output } = await runFile({});
+
+    expect(code).toBe(0);
+    expect(output).toMatch(/1 skipped/);
+  }, 60_000);
+});
+
+describe("readChatResults: the committed results files", () => {
+  const resultsDir = join(SERVER_DIR, "..", "docs", "eval", "chat-results");
+
+  // A results file from before #1091 has no no_injected check; it still reads.
+  it.each(readdirSync(resultsDir).filter((file) => file.endsWith(".jsonl")))("reads %s", (file) => {
+    expect(readChatResults(join(resultsDir, file)).length).toBeGreaterThan(0);
+  });
+
+  it("reads back a line whose grader holds its raw reply, unchanged", () => {
+    const graded = readChatResults(
+      join(resultsDir, "local-qwen3.8-27b-20261204-graded.jsonl"),
+    ).find(({ grader }) => grader !== undefined)!;
+    const line = {
+      ...graded,
+      grader: {
+        ...graded.grader!,
+        raw_reply: `\n {"supported": "yes", "unsupported_claims": []}\n`,
+      },
+    };
+    const file = resultsPath();
+
+    appendChatResult(file, line);
+
+    expect(readChatResults(file)).toEqual([line]);
+  });
+
+  it("reads back which Anthropic key paid a line's answer and its grader call, and a local line with neither (#1137)", () => {
+    const local = readChatResults(join(resultsDir, "local-qwen3.8-27b-20261204-graded.jsonl")).find(
+      ({ grader }) => grader !== undefined,
+    )!;
+    const anthropic = {
+      ...local,
+      model: HAIKU,
+      provider: "anthropic" as const,
+      anthropic_key: "first" as const,
+      grader: {
+        ...local.grader!,
+        model: SONNET,
+        provider: "anthropic" as const,
+        anthropic_key: "backup" as const,
+      },
+    };
+    const file = resultsPath();
+
+    appendChatResult(file, anthropic);
+    appendChatResult(file, local);
+
+    const [paid, free] = readChatResults(file);
+    expect(paid).toEqual(anthropic);
+    expect(paid).toMatchObject({ anthropic_key: "first", grader: { anthropic_key: "backup" } });
+    expect(free).toEqual(local);
+    expect(free).not.toHaveProperty("anthropic_key");
+    expect(free!.grader).not.toHaveProperty("anthropic_key");
+  });
+
+  /** A committed line whose grader call failed: no grader, its error, and `extra`. */
+  const failedGrading = (extra: Record<string, unknown>): unknown => {
+    const [line] = readChatResults(join(resultsDir, "local-qwen3.8-27b-20261204-graded.jsonl"));
+    // Through JSON, so the grader set to undefined is left out, as a saved line leaves it.
+    return JSON.parse(
+      JSON.stringify({
+        ...line,
+        grader: undefined,
+        pass: null,
+        error: "Ask Warden's grader call answered 500",
+        ...extra,
+      }),
+    );
+  };
+
+  it.each(["first", "backup"] as const)(
+    "reads back a failed grader call's key, %s (#1129)",
+    (key) => {
+      const line = failedGrading({ grader_anthropic_key: key });
+      const file = resultsPath();
+      writeFileSync(file, `${JSON.stringify(line)}\n`);
+
+      expect(readChatResults(file)).toEqual([line]);
+    },
+  );
+
+  it.each(["third", "First", "", null])(
+    "refuses a failed grader call's key of %j, naming the field (#1129)",
+    (key) => {
+      const file = resultsPath();
+      writeFileSync(file, `${JSON.stringify(failedGrading({ grader_anthropic_key: key }))}\n`);
+
+      expect(() => readChatResults(file)).toThrow(
+        `${file} line 1 isn't a result: grader_anthropic_key `,
+      );
+    },
+  );
+});
