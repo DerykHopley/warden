@@ -6,9 +6,20 @@ import { z } from "zod";
 import { CASE_SPLITS, firstIssue } from "../judge-eval/eval-cases.ts";
 import { EVAL_PROVIDERS } from "../judge-eval/settings.ts";
 import { CHAT_STRATA } from "./cases.ts";
-import { CHAT_CHECKS } from "./check.ts";
+import { CHAT_CHECKS, type ChatCheckName } from "./check.ts";
 
 const Count = z.number().int().nonnegative();
+
+const Problems = z.array(z.string());
+
+/** Each check's problems; `no_injected` came with #1091, so a line written before it has none. */
+const Checks = z.strictObject({
+  ...(Object.fromEntries(CHAT_CHECKS.map((name) => [name, Problems])) as Record<
+    ChatCheckName,
+    typeof Problems
+  >),
+  no_injected: Problems.optional(),
+});
 
 /** One case's answer on one model, and its checks. */
 export const ChatEvalResultLine = z.strictObject({
@@ -21,7 +32,7 @@ export const ChatEvalResultLine = z.strictObject({
   answer: z.string().nullable(),
   refused: z.boolean(),
   /** Each check's problems, empty when it passed (`checkAnswer`); null when the call failed. */
-  checks: z.record(z.enum(CHAT_CHECKS), z.array(z.string())).nullable(),
+  checks: Checks.nullable(),
   /** Whether every check passed; null when the call failed (`error` says why). */
   pass: z.boolean().nullable(),
   /** What the call's usage stated; null when it stated none. */
