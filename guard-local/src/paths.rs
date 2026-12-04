@@ -172,6 +172,8 @@ pub const CLAUDE_CONFIG_DIR: &str = "CLAUDE_CONFIG_DIR";
 
 /// A Claude Code settings folder: the one `login` routed (`device_file::routed_claude_folder`), whose `settings.json`
 /// holds Guard Local's hook and base URL, and whose `.claude.json` holds Claude Code's login.
+///
+/// `==` compares the paths as written; to ask whether two are one folder on disk, use [`ClaudeFolder::same_as`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClaudeFolder {
     dir: PathBuf,
@@ -335,7 +337,7 @@ mod tests {
         let paths = Paths::at(dir.path().to_path_buf()).unwrap();
         let missing = paths.claude_folder(Some(&dir.path().join(".claude-gone")));
         let other = paths.claude_folder(Some(&dir.path().join(".claude-other")));
-        assert!(missing.same_as(&missing.clone()));
+        assert!(missing.same_as(&missing));
         assert!(!missing.same_as(&other));
         assert!(!other.same_as(&missing));
     }
