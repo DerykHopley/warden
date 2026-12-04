@@ -571,6 +571,7 @@ const noFindings: Findings = {
   scan: noDatabase,
   scanLocked: noDatabase,
   list: noDatabase,
+  byIds: noDatabase,
   assetRefs: noDatabase,
   listByRules: noDatabase,
   coverageSince: noDatabase,

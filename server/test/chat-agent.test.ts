@@ -32,6 +32,8 @@ import { createWithTeam, type WithTeam } from "../src/with-team.ts";
 import { poolAs } from "./databases.ts";
 import {
   fakeOpenRouter,
+  piece,
+  refusalPiece,
   streamedAnswer,
   streamedToolCalls,
   toolCallPiece,
@@ -111,14 +113,17 @@ const turn = { next: 0 };
 
 /**
  * The app with Ask Warden's route on the test database, its model OpenRouter's, faked, answering each call with
- * `reply`. `reads` replaces the Findings the tools read through. Its log lines and traces are kept.
+ * `reply`. `reads` replaces the Findings the tools read through, `spend` the spending ledger. Its log lines and traces
+ * are kept.
  */
 function agentApp({
   reply,
   reads = findings,
+  spend = spending,
 }: {
   reply: (call: FakeCall, init: RequestInit) => Response | Promise<Response>;
-  reads?: Pick<Findings, "list" | "history">;
+  reads?: Pick<Findings, "list" | "history" | "byIds">;
+  spend?: Pick<Spending, "reserve" | "settle">;
 }) {
   turn.next = 0;
   const fake = fakeOpenRouter(reply);
@@ -131,7 +136,7 @@ function agentApp({
       chatRoutes({
         findings: reads,
         patchAssessments,
-        spending,
+        spending: spend,
         fixPrs,
         writeGrants,
         model: chatStreamingModel({ apiKey: "sk-or-v1-test", fetch: fake.fetch }),
@@ -294,6 +299,37 @@ describe("Ask Warden's agent: status_history (story 4)", () => {
       `Candidate: ${candidate.title}; Location: file .claude/settings.local.json; Status: Open`,
     );
     expect(toolMessage(calls[1]!)).toContain("Unconfirmed fix");
+  });
+
+  it("reads an Unconfirmed fix's candidates by their ids alone, never listing the Team's Findings for them", async () => {
+    const moved = await demo("envSettings");
+    const candidate = await demo("envLocal");
+    const reads = { list: 0, byIds: [] as string[][] };
+    const counted: Pick<Findings, "list" | "history" | "byIds"> = {
+      list: (t) => {
+        reads.list++;
+        return findings.list(t);
+      },
+      history: findings.history,
+      byIds: (t, ids) => {
+        reads.byIds.push([...ids]);
+        return findings.byIds(t, ids);
+      },
+    };
+    const { app, calls } = agentApp({
+      reply: inTurn(
+        () => streamedToolCalls(["status_history"]),
+        () => streamedAnswer(ANSWER, USAGE),
+      ),
+      reads: counted,
+    });
+
+    await ask(app, seeded, moved.id, "Is this really fixed?");
+
+    // The record's own read of the focused Finding is the one list.
+    expect(reads.list).toBe(1);
+    expect(reads.byIds).toEqual([[candidate.id]]);
+    expect(toolMessage(calls[1]!)).toContain(`Candidate: ${candidate.title};`);
   });
 
   it("escapes a result's text, so a reason holding </status_history> and <question> stays inside one tag", async () => {
@@ -553,7 +589,7 @@ describe("Ask Warden's agent: what it sends", () => {
     const { team, finding } = await teamWith();
     const other = await teamWith();
     const reads = { history: 0, list: 0 };
-    const counted: Pick<Findings, "list" | "history"> = {
+    const counted: Pick<Findings, "list" | "history" | "byIds"> = {
       list: (t) => {
         reads.list++;
         return findings.list(t);
@@ -562,6 +598,7 @@ describe("Ask Warden's agent: what it sends", () => {
         reads.history++;
         return findings.history(t, id);
       },
+      byIds: findings.byIds,
     };
     const madeUp = () =>
       streamed([
@@ -711,6 +748,7 @@ describe("Ask Warden's agent: spending, failures and the trace", () => {
       reads: {
         list: findings.list,
         history: () => Promise.reject(new Error("MARKER connection to 10.0.0.1 refused")),
+        byIds: findings.byIds,
       },
     });
 
@@ -723,6 +761,142 @@ describe("Ask Warden's agent: spending, failures and the trace", () => {
     expect(logged[0]).toMatchObject({ step: "tool", tool: "status_history" });
     expect(Object.keys(logged[0]!).sort()).toEqual(["message", "severity", "step", "time", "tool"]);
     expect(logs()).not.toContain("MARKER");
+  });
+
+  it("makes no later call once the person has left: the open call is read to its end and settled, and nothing more is reserved", async () => {
+    const { team, finding } = await teamWith();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const { app, calls, traces } = agentApp({
+      reply: inTurn(
+        () =>
+          streamed([
+            piece("Looking. "),
+            { wait: gate },
+            toolCallPiece({ index: 0, id: "call_1", name: "status_history", arguments: "" }),
+            toolCallPiece({ index: 0, arguments: "{}" }),
+            usagePiece({ ...USAGE, cost: 0.003 }, "tool_calls"),
+            "[DONE]",
+          ]),
+        () => streamedAnswer(ANSWER, USAGE),
+      ),
+    });
+
+    const res = await app.request(PATH, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${await sessionToken(key, MEMBER, 60, activeOrganization(team))}`,
+      },
+      body: JSON.stringify({ finding_id: finding.id, question: "Why is this Open?" }),
+    });
+    const reader = res.body!.getReader();
+    const first = await reader.read();
+    expect(new TextDecoder().decode(first.value)).toContain('"type":"text"');
+    await reader.cancel();
+    release();
+
+    await expect.poll(() => traces.length, { timeout: 3_000, interval: 50 }).toBe(1);
+    expect(calls).toHaveLength(1);
+    const rows = await ledger(team);
+    expect(rows.map((row) => row.cost_basis)).toEqual(["assumed", "stated"]);
+    expect(rows.reduce((total, row) => total + Number(row.cost_usd), 0)).toBeCloseTo(0.003, 10);
+    expect(traces[0]).toEqual(
+      expect.objectContaining({
+        outcome: "answered",
+        calls: [expect.objectContaining({ costUsd: 0.003, tools: ["status_history"] })],
+      }),
+    );
+  });
+
+  it("answers the first call's failed reservation (the ledger down) through the app's error handler, never as a model failure", async () => {
+    const { team, finding } = await teamWith();
+    const { app, calls, traces } = agentApp({
+      reply: () => streamedAnswer(ANSWER, USAGE),
+      spend: {
+        reserve: () => Promise.reject(new Error("MARKER the ledger is down")),
+        settle: spending.settle,
+      },
+    });
+
+    const answer = await ask(app, team, finding.id);
+
+    expect(answer.status).toBe(500);
+    expect(calls).toHaveLength(0);
+    expect(traces).toEqual([]);
+  });
+
+  it("ends with failed and CHAT_FAILED when a later call's reservation fails, logging step reserve and no error text", async () => {
+    const { team, finding } = await teamWith();
+    let reserved = 0;
+    const { app, calls, entries, logs } = agentApp({
+      reply: inTurn(
+        () => streamedToolCalls(["status_history"], { usage: USAGE }),
+        () => streamedAnswer(ANSWER, USAGE),
+      ),
+      spend: {
+        reserve: (t, call) =>
+          ++reserved === 1
+            ? spending.reserve(t, call)
+            : Promise.reject(new Error("MARKER the ledger is down")),
+        settle: spending.settle,
+      },
+    });
+
+    const answer = await ask(app, team, finding.id);
+
+    expect(answer.events).toEqual([{ type: "failed", error: CHAT_FAILED }]);
+    expect(calls).toHaveLength(1);
+    const logged = entries().filter((entry) => entry.step === "reserve");
+    expect(logged).toHaveLength(1);
+    expect(logged[0]).toMatchObject({ step: "reserve", failure: "Error" });
+    expect(logs()).not.toContain("MARKER");
+  });
+
+  it("settles a call whose stream breaks off on a tool call with no id at the usage it stated", async () => {
+    const { team, finding } = await teamWith();
+    const { app, traces } = agentApp({
+      reply: () =>
+        streamed([
+          toolCallPiece({ index: 0, name: "status_history", arguments: "{}" }),
+          usagePiece({ ...USAGE, cost: 0.004 }, "tool_calls"),
+          "[DONE]",
+        ]),
+    });
+
+    const answer = await ask(app, team, finding.id);
+
+    expect(answer.events).toEqual([{ type: "failed", error: CHAT_FAILED }]);
+    const rows = await ledger(team);
+    expect(rows.map((row) => row.cost_basis)).toEqual(["assumed", "stated"]);
+    expect(rows.reduce((total, row) => total + Number(row.cost_usd), 0)).toBeCloseTo(0.004, 10);
+    expect(traces[0]!.calls).toEqual([
+      expect.objectContaining({ costUsd: 0.004, inputTokens: 900, outcome: "failed" }),
+    ]);
+  });
+
+  it.each([
+    [
+      "after an earlier call's text, ends done with that text",
+      ["Looking."],
+      [{ type: "text", text: "Looking." }, { type: "done" }],
+      "answered",
+    ],
+    ["with nothing written before it, ends refused", [], [{ type: "refused" }], "refused"],
+  ])("a later call's refusal %s", async (_case, texts, events, outcome) => {
+    const { team, finding } = await teamWith();
+    const { app, traces } = agentApp({
+      reply: inTurn(
+        () => streamedToolCalls(["status_history"], { texts, usage: USAGE }),
+        () => streamed([refusalPiece("I can't help with that."), usagePiece(USAGE), "[DONE]"]),
+      ),
+    });
+
+    const answer = await ask(app, team, finding.id);
+
+    expect(answer.events).toEqual(events);
+    expect(traces[0]!.outcome).toBe(outcome);
+    expect(traces[0]!.calls.map((call) => call.outcome)).toEqual(["answered", "refused"]);
   });
 
   it("writes nothing but the spending ledger: the Findings, history, Fix PRs and write grants keep their rows", async () => {

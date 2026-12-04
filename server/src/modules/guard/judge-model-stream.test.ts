@@ -193,6 +193,47 @@ describe("openRouterStreamingModel's stream", () => {
         usagePiece(USAGE, "tool_calls"),
         "[DONE]" as const,
       ],
+    ],
+    [
+      "a tool call with no name",
+      [
+        toolCallPiece({ index: 0, id: "call_1", arguments: "{}" }),
+        usagePiece(USAGE, "tool_calls"),
+        "[DONE]" as const,
+      ],
+    ],
+    ["an end with no [DONE] after the usage chunk", [piece("Upgrade "), usagePiece(USAGE)]],
+  ])(
+    "throws a ModelCallFailed carrying the usage the stream stated before it broke off, for %s",
+    async (_case, frames) => {
+      const { answer } = await streamedCall(streamed(frames));
+
+      const error = await answer.catch((thrown: unknown) => thrown);
+      expect(error).toBeInstanceOf(ModelCallFailed);
+      expect((error as ModelCallFailed).usage).toEqual({
+        inputTokens: 900,
+        outputTokens: 60,
+        costUsd: 0.0012,
+      });
+    },
+  );
+
+  it("throws a ModelCallFailed with no usage when the stream broke off before stating one", async () => {
+    const { answer } = await streamedCall(streamed([piece("Upgrade "), errorPiece(502)]));
+
+    const error = await answer.catch((thrown: unknown) => thrown);
+    expect(error).toBeInstanceOf(ModelCallFailed);
+    expect((error as ModelCallFailed).usage).toBeUndefined();
+  });
+
+  it.each([
+    [
+      "a tool call with no id",
+      [
+        toolCallPiece({ index: 0, name: "fix_pr", arguments: "{}" }),
+        usagePiece(USAGE, "tool_calls"),
+        "[DONE]" as const,
+      ],
       /tool call with no id or name/,
     ],
     [

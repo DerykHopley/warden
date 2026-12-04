@@ -37,10 +37,8 @@ const EFFORT = "low";
  */
 export class BilledCallFailed extends ModelCallFailed {
   override name = "BilledCallFailed";
-  readonly usage: ModelUsage | undefined;
   constructor(message: string, usage: ModelUsage | undefined) {
-    super(message);
-    this.usage = usage;
+    super(message, { usage });
   }
 }
 

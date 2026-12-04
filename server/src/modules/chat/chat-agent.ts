@@ -58,7 +58,7 @@ export type ToolText = { lines: string[]; entries: string[] };
 
 /** What the two tools read, each a read-only pick, each through the Team's own connection. */
 export type ChatToolReads = {
-  findings: Pick<Findings, "history" | "list">;
+  findings: Pick<Findings, "history" | "byIds">;
   fixPrs: Pick<FixPrs, "newest">;
   writeGrants: Pick<WriteGrants, "list">;
 };
@@ -90,11 +90,8 @@ function entryLine(entry: HistoryEntry): string {
 export function chatTools(reads: ChatToolReads, team: string, finding: Finding): ChatTools {
   async function statusHistory(): Promise<ToolText> {
     const history = await reads.findings.history(team, finding.id);
-    const candidates = finding.unconfirmed_fix?.candidates ?? [];
-    const listed =
-      candidates.length === 0
-        ? []
-        : (await reads.findings.list(team)).filter((other) => candidates.includes(other.id));
+    // Only the candidates, by id: never every Finding in the Team.
+    const listed = await reads.findings.byIds(team, finding.unconfirmed_fix?.candidates ?? []);
     return {
       lines: [
         ...(finding.unconfirmed_fix === null
@@ -234,6 +231,27 @@ const AgentState = Annotation.Root({
   cutShort: Annotation<boolean>({ reducer: (_, next) => next, default: () => false }),
 });
 
+/**
+ * The variables that turn LangSmith tracing on in @langchain/core 1.5 (`isTracingEnabled`, `utils/callbacks`), each on
+ * when it is "true". Its callback manager reads them on every run, and would then post each graph run to LangSmith.
+ */
+export const LANGSMITH_TRACING_SWITCHES = [
+  "LANGSMITH_TRACING_V2",
+  "LANGCHAIN_TRACING_V2",
+  "LANGSMITH_TRACING",
+  "LANGCHAIN_TRACING",
+] as const;
+
+/**
+ * Turns LangSmith tracing off for the process before a graph runs, whatever the environment set: Warden sends a
+ * question to no one but OpenRouter and its own metadata-only Langfuse trace (`docs/data.md`). The callback manager's
+ * other switch, a LangSmith run tree with tracing off in the async context, doesn't reach the graph's own run: the
+ * stream it runs in sets that context afresh.
+ */
+function langSmithOff(): void {
+  for (const name of LANGSMITH_TRACING_SWITCHES) delete process.env[name];
+}
+
 /** The tool calls an answer asks for, or none for a refusal. */
 const askedFor = (answer: StreamedAnswer | undefined) =>
   answer === undefined || answer.refusal ? [] : (answer.toolCalls ?? []);
@@ -328,6 +346,7 @@ export function createChatAgent({
 
   return {
     async run(messages) {
+      langSmithOff();
       const state = await graph.invoke(
         { messages },
         // Each call is a model step and a tools step, so the cap is reached well before the limit.

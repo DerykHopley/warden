@@ -65,19 +65,26 @@ export interface JudgeModel {
  * The model call failed: the Judge leaves the session as it was. `retry`: whether the same call might answer next time
  * (a timeout, a lost connection, an answer that isn't a chat completion, a 429 or a 5xx). `billed`: whether the
  * provider may have charged for it, so its reserved cost stands (all but a non-2xx answer under 500 other than 408:
- * those refuse the call before it runs).
+ * those refuse the call before it runs). `usage`: what a stream that broke off after its usage chunk stated it cost, so
+ * the call settles at that rather than at its assumed cost.
  */
 export class ModelCallFailed extends Error {
   override name = "ModelCallFailed";
   readonly retry: boolean;
   readonly billed: boolean;
+  readonly usage: ModelUsage | undefined;
   constructor(
     message: string,
-    { retry = true, billed = true }: { retry?: boolean; billed?: boolean } = {},
+    {
+      retry = true,
+      billed = true,
+      usage,
+    }: { retry?: boolean; billed?: boolean; usage?: ModelUsage } = {},
   ) {
     super(message);
     this.retry = retry;
     this.billed = billed;
+    this.usage = usage;
   }
 }
 
@@ -521,8 +528,9 @@ export function openRouterStreamingModel({
 }): StreamingModel {
   const failure = (status: number | undefined) => (error: unknown) =>
     new ModelCallFailed(callFailure(step, new CallFailed(step, status, error, timeoutMs)));
-  /** A stream that failed after it began: it may have run, so it was billed. */
-  const brokenOff = (why: string) => new ModelCallFailed(`${step} ${why}`);
+  /** A stream that failed after it began: it may have run, so it was billed, at `usage` when the stream stated one. */
+  const brokenOff = (why: string, usage?: ModelUsage) =>
+    new ModelCallFailed(`${step} ${why}`, { usage });
 
   async function read(response: Response, onText: (text: string) => void): Promise<StreamedAnswer> {
     let content = "";
@@ -560,9 +568,10 @@ export function openRouterStreamingModel({
       for (const part of choice?.delta?.tool_calls ?? []) toolCalls.add(part);
       if (chunk.data.usage !== undefined) usage = readUsage(chunk.data.usage) ?? usage;
     }
-    if (!ended) throw brokenOff("stream ended before [DONE]");
+    // The whole stream was read: a usage it stated is what the call cost, though its answer can't be used.
+    if (!ended) throw brokenOff("stream ended before [DONE]", usage);
     const calls = toolCalls.whole();
-    if (calls === undefined) throw brokenOff("streamed a tool call with no id or name");
+    if (calls === undefined) throw brokenOff("streamed a tool call with no id or name", usage);
     const stated = usage === undefined ? {} : { usage };
     if (refused || finishReason === "content_filter" || (!content.trim() && calls.length === 0)) {
       return { refusal: true, ...stated };
