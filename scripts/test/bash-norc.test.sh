@@ -1,0 +1,154 @@
+#!/usr/bin/env bash
+# Every bash a script test runs with -c carries --norc before the -c (#1036). Why: bash runs $HOME/.bashrc for a
+# `bash -c` whose stdin is a socket and whose shell level is under 2 (its remote-shell rule). `env -i` clears SHLVL, so
+# every `env -i ... bash -c` meets that rule wherever stdin is a socket (an agent's shell; CI's stdin isn't one), and a
+# .bashrc that puts another folder first on PATH makes a test's fake lose to the real command. With HOME unset, bash
+# uses the passwd home, so it runs the owner's own ~/.bashrc. A `bash <script file>` never runs a .bashrc, so it's left
+# alone. One rule for every `bash -c`, env -i or not, so the check stays a plain line check:
+#   - fixtures: `bash -c`, `bash -ec`, `bash -e -c`, `bash -c --norc` (there --norc is the command string) and an
+#     `env -i \` line followed by `bash -c` are each named as file:line; `bash --norc -c`, `bash <script file>` and a
+#     comment aren't;
+#   - the repo: no scripts/test/*.test.sh or scripts/test/lib/*.sh line is named (this file is left out: its fixtures
+#     and the socket case run `bash -c` on purpose);
+#   - the socket case: with a socket on stdin (python3's socketpair) and a scratch HOME whose .bashrc puts a real/
+#     folder first on PATH, `env -i ... bash -c` finds the real command and `bash --norc -c` the fake;
+#   - without python3 on PATH, the socket case fails naming what's missing, rather than passing by accident.
+# Stops at the first failed assertion, exiting 1.
+# Run from anywhere: scripts/test/bash-norc.test.sh (with `socket` as its only argument, it runs the socket case alone)
+set -euo pipefail
+
+self=${BASH_SOURCE[0]}
+root=$(cd "$(dirname "$self")/../.." && pwd)
+# shellcheck source=lib/assert.sh
+source "$root/scripts/test/lib/assert.sh"
+
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT
+
+# missing_norc <file>...: prints <file>:<line> for each line that runs bash (a word ending in bash, such as bash,
+# $(bash or /usr/bin/bash) with -c, alone or in a group such as -ec, after any other options, with no --norc between
+# bash and the -c. A line whose first word is a comment is skipped. It sees one line at a time and only an unquoted
+# word, so it can't see a -c on the line after `bash \`, a quoted "bash" -c, or bash called through a variable.
+missing_norc() {
+  awk '
+    /^[ \t]*#/ { next }
+    {
+      n = split($0, w, /[ \t]+/)
+      for (i = 1; i <= n; i++) {
+        if (w[i] !~ /(^|[^A-Za-z0-9_.-])bash$/) continue
+        norc = 0
+        for (j = i + 1; j <= n; j++) {
+          o = w[j]
+          if (o == "--norc") { norc = 1; continue }
+          if (o ~ /^-[A-Za-z]*c[A-Za-z]*$/) {
+            if (!norc) { print FILENAME ":" FNR; next }
+            break
+          }
+          if (o == "-o" || o == "+o" || o == "-O" || o == "+O") { j++; continue }
+          if (o ~ /^[-+]/) continue
+          break
+        }
+      }
+    }
+  ' "$@"
+}
+
+# on_socket <python> <command...>: runs the command with one end of a connected socket pair as its stdin.
+on_socket() {
+  local python=$1
+  shift
+  "$python" -c 'import socket, subprocess, sys
+a, b = socket.socketpair()
+sys.exit(subprocess.run(sys.argv[1:], stdin=a).returncode)' "$@"
+}
+
+# socket_case: the rule's reason, shown on this machine with a socket on bash's stdin.
+socket_case() {
+  local python dir
+  python=$(command -v python3) ||
+    fail "the socket case needs python3 to put a socket on bash's stdin, and there's no python3 on PATH"
+  dir=$scratch/socket
+  mkdir -p "$dir/home" "$dir/fake" "$dir/real"
+  printf '#!/bin/sh\necho fake\n' >"$dir/fake/norc-probe"
+  printf '#!/bin/sh\necho real\n' >"$dir/real/norc-probe"
+  chmod +x "$dir/fake/norc-probe" "$dir/real/norc-probe"
+  # shellcheck disable=SC2016 # $PATH is for the .bashrc to expand
+  printf 'PATH=%s/real:$PATH\n' "$dir" >"$dir/home/.bashrc"
+
+  assert_equal "the socket case: on a socket, env -i ... bash -c runs the .bashrc and finds the real command" \
+    "$dir/real/norc-probe" \
+    "$(on_socket "$python" env -i HOME="$dir/home" PATH="$dir/fake:/usr/bin:/bin" bash -c 'command -v norc-probe')"
+  assert_equal "the socket case: on a socket, env -i ... bash --norc -c finds the fake" \
+    "$dir/fake/norc-probe" \
+    "$(on_socket "$python" env -i HOME="$dir/home" PATH="$dir/fake:/usr/bin:/bin" bash --norc -c 'command -v norc-probe')"
+}
+
+if [[ ${1-} == socket ]]; then
+  socket_case
+  exit 0
+fi
+
+# --- Fixtures ---
+fixtures=$scratch/fixtures
+mkdir -p "$fixtures"
+# fixture <name> <text>: writes the text to $fixtures/<name>.
+fixture() { printf '%s\n' "$2" >"$fixtures/$1"; }
+
+# assert_named <what> <name> <line>: missing_norc names exactly <name>:<line>.
+assert_named() {
+  assert_equal "$1: named as file:line" "$fixtures/$2:$3" "$(missing_norc "$fixtures/$2")"
+}
+# assert_not_named <what> <name>: missing_norc names no line of it.
+assert_not_named() {
+  assert_equal "$1: not named" "" "$(missing_norc "$fixtures/$2")"
+}
+
+fixture c.sh "out=\$(env -i PATH=/usr/bin bash -c 'command -v tool')"
+assert_named "bash -c" c.sh 1
+fixture ec.sh "x=1
+bash -ec 'true'"
+assert_named "bash -ec" ec.sh 2
+fixture e-c.sh "bash -e -c 'true'"
+assert_named "bash -e -c" e-c.sh 1
+fixture c-norc.sh "bash -c --norc 'true'"
+assert_named "bash -c --norc (--norc is the command string there)" c-norc.sh 1
+fixture continued.sh "out=\$(env -i PATH=/usr/bin \\
+  bash -c 'command -v tool')"
+assert_named "env -i \\ ending a line, bash -c starting the next" continued.sh 2
+
+fixture norc-c.sh "out=\$(env -i PATH=/usr/bin bash --norc -c 'command -v tool')"
+assert_not_named "bash --norc -c" norc-c.sh
+fixture file.sh "out=\$(env -i PATH=/usr/bin bash \"\$script\" -c)"
+assert_not_named "bash <script file>" file.sh
+fixture comment.sh "# a bash -c here would run the .bashrc"
+assert_not_named "a comment" comment.sh
+
+# --- The repo's script tests ---
+files=()
+for file in "$root"/scripts/test/*.test.sh "$root"/scripts/test/lib/*.sh; do
+  [[ $file -ef $self ]] || files+=("${file#"$root/"}")
+done
+problems=$(cd "$root" && missing_norc "${files[@]}")
+[[ -z $problems ]] ||
+  fail "every bash -c in the script tests carries --norc before the -c (#1036); these lines don't:"$'\n'"$problems"
+pass "the script tests: every bash -c carries --norc before the -c (${#files[@]} files)"
+
+# --- The socket case ---
+socket_case
+
+# --- The socket case without python3: it fails, naming what's missing ---
+nopython=$scratch/no-python
+mkdir -p "$nopython"
+# Exactly the tools this script runs before socket_case looks for python3 (the top of the file and socket_case's
+# start); add one here when either starts to use another, or this case fails for that tool instead of python3.
+for tool in bash dirname mktemp rm mkdir; do ln -s "$(command -v "$tool")" "$nopython/$tool"; done
+set +e
+out=$(env -i PATH="$nopython" bash --norc "$self" socket 2>&1)
+code=$?
+set -e
+[[ $code != 0 ]] || fail "the socket case without python3: exits non-zero"$'\n'"--- output"$'\n'"$out"
+pass "the socket case without python3: exits non-zero"
+assert_line "the socket case without python3: names what's missing" \
+  "FAIL: the socket case needs python3 to put a socket on bash's stdin, and there's no python3 on PATH" "$out"
+
+echo "bash-norc: all passed"

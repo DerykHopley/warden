@@ -398,7 +398,7 @@ scan_job_call() {
   : >"$scratch/calls"
   set +e
   out=$(env -i HOME="$scratch" PATH="$scratch:/usr/bin:/bin" GCP_PROJECT_ID="$project" \
-    CLOUD_SQL_CONNECTION="$connection" WARDEN_GITHUB_APP_CLIENT_ID="$github_client_id" bash -c \
+    CLOUD_SQL_CONNECTION="$connection" WARDEN_GITHUB_APP_CLIENT_ID="$github_client_id" bash --norc -c \
     'set -euo pipefail; PROGRAM=test; USAGE=usage; source "$0"; update_scan_job "$@"' \
     "$root/scripts/lib/cloud-run.sh" "$@" 2>&1)
   code=$?
@@ -1097,7 +1097,7 @@ done
 # is lib/locale.sh's.
 # Its UTF-8 bytes, so the value doesn't hang on the test's own locale.
 arabic_one=$'\xd9\xa1'
-env -i PATH=/usr/bin:/bin LANG=$locale bash -c '[[ $1 =~ ^[0-9]$ ]]' _ "$arabic_one" ||
+env -i PATH=/usr/bin:/bin LANG=$locale bash --norc -c '[[ $1 =~ ^[0-9]$ ]]' _ "$arabic_one" ||
   fail "under $locale, bash's [0-9] doesn't match ١ here, so the locale row below can't fail: install the locale"
 pass "under $locale, bash's [0-9] matches ١"
 bad_input "under $locale, a release with a Discord server holding ١" "$server_rule" LANG=$locale \

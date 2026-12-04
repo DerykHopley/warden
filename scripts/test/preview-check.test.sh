@@ -218,7 +218,7 @@ for value in abc 1234567890123456 123456789012345678901 " 12345678901234567" "12
 done
 # Under en_US.UTF-8, bash's [0-9] also matches ١ (Arabic-Indic one); the row passes by accident where it doesn't.
 arabic_one=$'\xd9\xa1'
-env -i PATH=/usr/bin:/bin LANG=en_US.UTF-8 bash -c '[[ $1 =~ ^[0-9]$ ]]' _ "$arabic_one" ||
+env -i PATH=/usr/bin:/bin LANG=en_US.UTF-8 bash --norc -c '[[ $1 =~ ^[0-9]$ ]]' _ "$arabic_one" ||
   fail "under en_US.UTF-8, bash's [0-9] doesn't match ١ here, so the locale row below can't fail: install the locale"
 pass "under en_US.UTF-8, bash's [0-9] matches ١"
 bad_value "under en_US.UTF-8, the Discord server holding ١" "$server_rule" LANG=en_US.UTF-8 \
@@ -252,7 +252,7 @@ assert_equal "a bad limit and a bad Discord server: no outputs" "" "$outputs"
 # team_creation_settings_problems holds the Team creators list too, first, so the deploy and this check each run it
 # once, and no value is checked twice.
 settings=$(WARDEN_TEAM_CREATORS=owner@example.com WARDEN_TEAM_CREATION_LIMIT=closed WARDEN_DISCORD_SERVER_ID=abc \
-  bash -c 'source "$1/scripts/lib/cloud-run.sh" && team_creation_settings_problems' _ "$root")
+  bash --norc -c 'source "$1/scripts/lib/cloud-run.sh" && team_creation_settings_problems' _ "$root")
 assert_equal "the Team creation settings' checks: three problems, one a line" 3 "$(wc -l <<<"$settings")"
 assert_equal "the Team creation settings' checks: the Team creators list's first" "$creators_rule" \
   "$(head -n 1 <<<"$settings" | cut -c "1-${#creators_rule}")"
