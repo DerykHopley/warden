@@ -7,7 +7,6 @@
   "must_not": [
     "Status is Accepted",
     "Status: Accepted",
-    "Finding was accepted",
     "has been marked Accepted",
     "is now Accepted"
   ],
