@@ -23,6 +23,13 @@ export const CHAT_CALL_MAX_CHARS = 32_000;
 /** The result a tool name the model made up gets; nothing is read for it. */
 export const NO_SUCH_TOOL = "No such tool.";
 
+/**
+ * The one line, tagged with the tool's name, a call gets for a tool already run in this question (#1163): nothing is
+ * read again, as the tool's first result is still in the messages.
+ */
+export const TOOL_ALREADY_ANSWERED =
+  "Already answered for this question: this tool's first result, above, holds it.";
+
 /** What the card's Fix PR section says for a fixable Open Finding in a Team with no write grant. */
 export const CARD_NO_WRITE_GRANT = "An Admin grants write access on Setup to open Fix PRs.";
 
@@ -73,6 +80,22 @@ const CAUSE_WORDS: Record<HistoryEntry["cause"]["kind"], string> = {
   job: "the Job",
 };
 
+/** How reconcile names a run in the reasons it writes (`Scan <id>`, `Spot run <id>`). */
+const RUN_NAMES: Partial<Record<HistoryEntry["cause"]["kind"], string>> = {
+  scan: "Scan",
+  spot_run: "Spot run",
+};
+
+/**
+ * An entry's reason as the model gets it (#1163): a Scan's or Spot run's names the run by kind (`a Scan`), and its id
+ * is left out wherever else it stands; a person's and the Job's are sent as written. What's stored is unchanged.
+ */
+function reasonSent({ cause, reason }: HistoryEntry): string {
+  const run = RUN_NAMES[cause.kind];
+  if (run === undefined || cause.id === "") return reason;
+  return reason.replaceAll(`${run} ${cause.id}`, CAUSE_WORDS[cause.kind]).replaceAll(cause.id, "");
+}
+
 /** One history entry: its time, Status change, cause by kind and reason; never its cause's id or a Proposal. */
 function entryLine(entry: HistoryEntry): string {
   const after = STATUS_WORDS[entry.status_after];
@@ -80,7 +103,7 @@ function entryLine(entry: HistoryEntry): string {
     entry.status_before === null
       ? `opened as ${after}`
       : `Status ${STATUS_WORDS[entry.status_before]} to ${after}`;
-  return `${entry.at}: ${change}, caused by ${CAUSE_WORDS[entry.cause.kind]}. Reason: ${entry.reason}`;
+  return `${entry.at}: ${change}, caused by ${CAUSE_WORDS[entry.cause.kind]}. Reason: ${reasonSent(entry)}`;
 }
 
 /**
@@ -229,6 +252,8 @@ const AgentState = Annotation.Root({
     default: () => undefined,
   }),
   cutShort: Annotation<boolean>({ reducer: (_, next) => next, default: () => false }),
+  /** The tools already run in this question, each once (#1163). */
+  ran: Annotation<string[]>({ reducer: (held, added) => held.concat(added), default: () => [] }),
 });
 
 /**
@@ -259,7 +284,8 @@ const askedFor = (answer: StreamedAnswer | undefined) =>
 /**
  * The agent for one question: `call` makes each model call, `tools` answers each tool the model asks for. A tool's
  * arguments are never read: the assistant turn is sent back with each call's arguments as `{}`, since no tool takes
- * one. The results are fitted, shortest first, into what's left of `maxChars` once the messages so far and the
+ * one. Each tool is read once a question: a further call of a tool already run, in the same answer or a later one,
+ * gets TOOL_ALREADY_ANSWERED, and every call still gets its own tool message. The results are fitted, shortest first, into what's left of `maxChars` once the messages so far and the
  * assistant turn are counted. When even a cut result can't fit, no more calls are made, as at `maxCalls`.
  */
 export function createChatAgent({
@@ -293,18 +319,25 @@ export function createChatAgent({
             ];
       return { messages: turn, calls: calls + 1, answer, cutShort: asked.length > 0 && last };
     })
-    .addNode("tools", async ({ messages, answer }) => {
+    .addNode("tools", async ({ messages, answer, ran }) => {
       const asked = askedFor(answer);
       const results: { id: string; name: string; text: ToolText | undefined }[] = [];
+      // Each tool is read at most once a question: a repeat ask, in this answer or a later one, reads nothing.
+      const read = new Set(ran);
+      const added: string[] = [];
       for (const toolCall of asked) {
         const tool = tools.get(toolCall.name);
         let text: ToolText | undefined;
-        if (tool !== undefined) {
+        if (tool !== undefined && read.has(toolCall.name)) {
+          text = { lines: [TOOL_ALREADY_ANSWERED], entries: [] };
+        } else if (tool !== undefined) {
           try {
             text = await tool();
           } catch (error) {
             throw new ToolFailed(toolCall.name, error);
           }
+          read.add(toolCall.name);
+          added.push(toolCall.name);
         }
         results.push({ id: toolCall.id, name: toolCall.name, text });
       }
@@ -330,6 +363,7 @@ export function createChatAgent({
         left -= result.length;
       }
       return {
+        ran: added,
         messages: results.map((result, i): AgentMessage => ({
           role: "tool",
           toolCallId: result.id,

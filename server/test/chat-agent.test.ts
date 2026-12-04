@@ -19,6 +19,7 @@ import {
   CHAT_CALL_MAX_CHARS,
   CHAT_MAX_CALLS,
   NO_SUCH_TOOL,
+  TOOL_ALREADY_ANSWERED,
 } from "../src/modules/chat/chat-agent.ts";
 import { CUT_MARK } from "../src/modules/chat/chat-prompt.ts";
 import { CHAT_FAILED, chatRoutes } from "../src/modules/chat/chat-routes.ts";
@@ -584,6 +585,122 @@ describe("Ask Warden's agent: what it sends", () => {
       expect(answer.events).toEqual(events);
     },
   );
+
+  it("sends the demo Unconfirmed fix's Scan reasons by kind, with no Scan id in any request; the stored history keeps the Scan's name (#1163)", async () => {
+    const moved = await demo("envSettings");
+    const { app, calls } = agentApp({
+      reply: inTurn(
+        () => streamedToolCalls(["status_history"]),
+        () => streamedAnswer(ANSWER, USAGE),
+      ),
+    });
+
+    await ask(app, seeded, moved.id, "Is this really fixed?");
+
+    expect(calls).toHaveLength(2);
+    const result = toolMessage(calls[1]!);
+    expect(result).toContain("caused by a Scan. Reason: opened by a Scan");
+    expect(result).toContain("caused by a Scan. Reason: not seen by a Scan");
+    const sent = JSON.stringify(calls.map((call) => call.body));
+    for (const id of ["demo-guard-1", "demo-guard-2"]) expect(sent).not.toContain(id);
+    // What's stored is unchanged: the Findings page's history still names the Scan.
+    expect((await findings.history(seeded, moved.id)).map((entry) => entry.reason)).toEqual(
+      expect.arrayContaining(["opened by Scan demo-guard-1", "not seen by Scan demo-guard-2"]),
+    );
+  });
+
+  it("sends a Spot run's and a Scan's reasons by kind, Severity changes included, with no planted run id in any request (#1163)", async () => {
+    const team = await newTeam(withTeam, [
+      [ADMIN, "admin"],
+      [MEMBER, "member"],
+    ]);
+    const observation = DEMO_OBSERVATIONS.push;
+    const at = (hour: number) => `2026-12-0${hour}T10:00:00.000Z`;
+    const ids = {
+      opened: "spot-planted-1163-opened",
+      scanSeverity: "scan-planted-1163-severity",
+      spotSeverity: "spot-planted-1163-severity",
+      notSeen: "scan-planted-1163-not-seen",
+      seenAgain: "spot-planted-1163-seen-again",
+    };
+    const spotRun = (id: string, hour: number, severity: Observation["severity"]) =>
+      findings.report({
+        id,
+        team,
+        module: "guard",
+        started_at: at(hour),
+        observations: [{ ...observation, severity }],
+      });
+    const scan = (id: string, hour: number, observations: Observation[]) =>
+      findings.reconcile({
+        id,
+        team,
+        module: "guard",
+        started_at: at(hour),
+        assets: [observation.asset],
+        rules: [observation.rule_id],
+        observations,
+      });
+    const [opened] = (await spotRun(ids.opened, 1, "low")).opened;
+    await scan(ids.scanSeverity, 2, [{ ...observation, severity: "high" }]);
+    await spotRun(ids.spotSeverity, 3, "medium");
+    await scan(ids.notSeen, 4, []);
+    await spotRun(ids.seenAgain, 5, "medium");
+    const { app, calls } = agentApp({
+      reply: inTurn(
+        () => streamedToolCalls(["status_history"]),
+        () => streamedAnswer(ANSWER, USAGE),
+      ),
+    });
+
+    await ask(app, team, opened!.id);
+
+    const result = toolMessage(calls[1]!);
+    for (const reason of [
+      "opened by a Spot run",
+      "Severity low to high, as seen by a Scan",
+      "Severity high to medium, as seen by a Spot run",
+      "not seen by a Scan",
+      "seen again by a Spot run",
+    ]) {
+      expect(result).toContain(`Reason: ${reason}\n`);
+    }
+    const sent = JSON.stringify(calls.map((call) => call.body));
+    for (const id of Object.values(ids)) expect(sent).not.toContain(id);
+  });
+
+  it("reads the history once for an answer asking for status_history 40 times (#1163)", async () => {
+    const { team, finding } = await teamWith();
+    let histories = 0;
+    const counted: Pick<Findings, "list" | "history" | "byIds"> = {
+      list: findings.list,
+      history: (t, id) => {
+        histories++;
+        return findings.history(t, id);
+      },
+      byIds: findings.byIds,
+    };
+    const { app, calls, traces } = agentApp({
+      reply: inTurn(
+        () => streamedToolCalls(Array<string>(40).fill("status_history")),
+        () => streamedAnswer(ANSWER, USAGE),
+      ),
+      reads: counted,
+    });
+
+    const answer = await ask(app, team, finding.id);
+
+    expect(answer.events.at(-1)).toEqual({ type: "done" });
+    expect(histories).toBe(1);
+    // The trace still names each call's asks, repeats included.
+    expect(traces[0]!.calls[0]!.tools).toEqual(Array(40).fill("status_history"));
+    const results = toolMessages(calls[1]!);
+    expect(results.map((m) => m.tool_call_id)).toEqual(
+      Array.from({ length: 40 }, (_, i) => `call_${i + 1}`),
+    );
+    expect(results.filter((m) => m.content!.includes("Status history, 0 entries"))).toHaveLength(1);
+    expect(results.filter((m) => m.content!.includes(TOOL_ALREADY_ANSWERED))).toHaveLength(39);
+  });
 
   it("answers a made-up tool with No such tool. and reads nothing; a real tool's arguments are ignored", async () => {
     const { team, finding } = await teamWith();
