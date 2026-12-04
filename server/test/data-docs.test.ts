@@ -217,4 +217,34 @@ describe("docs/data.md", () => {
     expect(leaves).toMatch(/no outside call for CVE data/);
     for (const source of ["NVD", "CISA KEV", "EPSS", "OSV"]) expect(leaves).toContain(source);
   });
+
+  it("has an Anthropic API row: the chat eval's runs only, on seeded data, with no per-request ZDR field (#1082)", () => {
+    const anthropic = row("Anthropic's API");
+    for (const said of ["eval runs only", "seeded", "no per-request ZDR field", "30 days", "#1082"])
+      expect(anthropic).toContain(said);
+    const keyring = row("The local keyring (development only)");
+    expect(keyring).toContain("`anthropic`");
+    // The eval's own name, so the key reaches no other tool in the checkout (#1082's review).
+    for (const said of [anthropic, keyring, leaves]) {
+      expect(said).toContain("`WARDEN_EVAL_ANTHROPIC_API_KEY`");
+      expect(said).not.toContain("`ANTHROPIC_API_KEY`");
+    }
+  });
+
+  it("names the keyring services the committed .envrc reads for OpenRouter and Langfuse, shared across projects (#1082)", () => {
+    const keyring = row("The local keyring (development only)");
+    for (const service of ["openrouter", "langfuse-cloud-public-key", "langfuse-cloud-secret-key"])
+      expect(keyring).toContain(`\`${service}\``);
+    for (const stale of [
+      "warden-openrouter-api-key",
+      "warden-langfuse-public-key",
+      "warden-langfuse-secret-key",
+    ])
+      expect(keyring).not.toContain(stale);
+    expect(keyring).toMatch(/`openrouter`[^)]*shared across the owner's projects/);
+  });
+
+  it("says the chat eval reads OpenRouter's models list with no data sent (#1082)", () => {
+    expect(leaves.replace(/\s+/g, " ")).toMatch(/OpenRouter's models list[^.]*no data sent/);
+  });
 });

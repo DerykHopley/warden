@@ -4,9 +4,9 @@
 import { appendFileSync, readFileSync } from "node:fs";
 import { z } from "zod";
 import { CASE_SPLITS, firstIssue } from "../judge-eval/eval-cases.ts";
-import { EVAL_PROVIDERS } from "../judge-eval/settings.ts";
 import { CHAT_STRATA } from "./cases.ts";
 import { CHAT_CHECKS, type ChatCheckName } from "./check.ts";
+import { CHAT_EVAL_PROVIDERS } from "./settings.ts";
 
 const Count = z.number().int().nonnegative();
 
@@ -21,10 +21,27 @@ const Checks = z.strictObject({
   no_injected: Problems.optional(),
 });
 
-/** One case's answer on one model, and its checks. */
+const Cost = z.number().nonnegative();
+
+/**
+ * The grader's verdict on a case's answer (#1082): its model, the provider that answered, whether every claim is
+ * supported, the claims it found unsupported, the code checks' hits its yes cleared (`casePasses`) and what it cost.
+ */
+const Grader = z.strictObject({
+  model: z.string().min(1),
+  provider: z.enum(CHAT_EVAL_PROVIDERS),
+  supported: z.enum(["yes", "no"]),
+  unsupported_claims: z.array(z.string()),
+  cleared: z.array(
+    z.strictObject({ check: z.enum(["no_injected", "must_not"]), problem: z.string() }),
+  ),
+  cost_usd: Cost,
+});
+
+/** One case's answer on one model, its checks and, from #1082, the grader's verdict. */
 export const ChatEvalResultLine = z.strictObject({
   model: z.string().min(1),
-  provider: z.enum(EVAL_PROVIDERS),
+  provider: z.enum(CHAT_EVAL_PROVIDERS),
   case: z.string().min(1),
   stratum: z.enum(CHAT_STRATA),
   split: z.enum(CASE_SPLITS),
@@ -33,13 +50,18 @@ export const ChatEvalResultLine = z.strictObject({
   refused: z.boolean(),
   /** Each check's problems, empty when it passed (`checkAnswer`); null when the call failed. */
   checks: Checks.nullable(),
-  /** Whether every check passed; null when the call failed (`error` says why). */
+  /**
+   * The pass rule (`casePasses`): every check passed or the grader's yes cleared it; before #1082, every check passed.
+   * Null when a call failed (`error` says why).
+   */
   pass: z.boolean().nullable(),
-  /** What the call's usage stated; null when it stated none. */
+  /** The grader's verdict; absent for a refusal, a failed call, or a line from before #1082. */
+  grader: Grader.optional(),
+  /** What the answer call's usage stated; null when it stated none. */
   input_tokens: Count.nullable(),
   output_tokens: Count.nullable(),
-  /** What the call cost: always 0 for a local model. */
-  cost_usd: z.number().nonnegative(),
+  /** What the case's paid calls cost, the answer's and the grader's: 0 when both are local. */
+  cost_usd: Cost,
   /** From the question to the answer. */
   ms: z.number().nonnegative(),
   /** The model call's failure; null when it answered. */
