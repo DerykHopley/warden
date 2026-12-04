@@ -82,6 +82,13 @@ describe("loadConfig", () => {
 
   it("refuses a PORT that isn't a port number", () => {
     expect(() => loadConfig({ ...env, PORT: "http" })).toThrow(/PORT/);
+    expect(() => loadConfig({ ...env, PORT: "65536" })).toThrow(/PORT/);
+  });
+
+  // PORT 0 is any free port, which the "listening" line names: the start-up tests' servers take it, as a port picked
+  // for them and released can be taken by another file's socket before they listen on it (#1056).
+  it("reads PORT 0, any free port", () => {
+    expect(loadConfig({ ...env, PORT: "0" }).port).toBe(0);
   });
 
   it("knows it's on Cloud Run when K_SERVICE is set, and not otherwise", () => {

@@ -23,11 +23,12 @@ import {
   testKey,
   testPublishableKey,
 } from "./helpers.ts";
-import { closedPort } from "./ports.ts";
+import { closedPort, silentServer } from "./ports.ts";
 import { pgConnection, startServer as start, waitForListening } from "./server-process.ts";
 
 /**
- * A server on a spare port with the test Clerk settings, the `database` settings and `extra`, once it's listening.
+ * A server with the test Clerk settings, the `database` settings and `extra`, once it's listening. It takes any free
+ * port (PORT 0) and names it: a port picked here and released could be taken by another file's socket first (#1056).
  * `attach` (a `failureReport`'s) keeps the server's output for the test's failure.
  */
 async function startWith(
@@ -35,17 +36,25 @@ async function startWith(
   extra: Record<string, string> = {},
   attach?: (label: string, read: () => string) => void,
 ) {
-  const port = await closedPort();
   const server = start({
     CLERK_SECRET_KEY: "clerk-secret-value",
     VITE_CLERK_PUBLISHABLE_KEY: testPublishableKey,
     ...database,
-    PORT: String(port),
+    PORT: "0",
     ...extra,
   });
   attach?.("the server's output", server.output);
-  await waitForListening(server.output);
+  const port = await waitForListening(server.output, server.closed);
   return { ...server, port };
+}
+
+/** A server on the suite's database as warden_app, with `CLERK_JWT_KEY` set to `publicPem`. */
+function startAsApp(publicPem: string, attach?: (label: string, read: () => string) => void) {
+  return startWith(
+    { ...pgConnection(), PGUSER: "warden_app", PGDATABASE: inject("testDatabase") },
+    { CLERK_JWT_KEY: publicPem },
+    attach,
+  );
 }
 
 /** A server whose database refuses connections, listening on a spare port. */
@@ -121,6 +130,29 @@ describe("start-up", () => {
     );
 
     expect(res.status).toBe(401);
+  });
+
+  // A port picked and released can be taken by another file's socket before the server listens on it (#1056): the
+  // server then exits, and the wait for it says so at once, with its output, rather than running out the test's time.
+  it("exits naming EADDRINUSE when its port is taken, and the start-up wait says so at once", async () => {
+    const taken = await silentServer();
+    try {
+      const server = start({
+        CLERK_SECRET_KEY: "clerk-secret-value",
+        VITE_CLERK_PUBLISHABLE_KEY: testPublishableKey,
+        PGHOST: "127.0.0.1",
+        PGPORT: String(await closedPort()),
+        PGUSER: "warden",
+        PGDATABASE: "warden",
+        PORT: String(taken.port),
+      });
+
+      await expect(waitForListening(server.output, server.closed)).rejects.toThrow(
+        /exited with code 1 before listening[\s\S]*EADDRINUSE/,
+      );
+    } finally {
+      await taken.close();
+    }
   });
 
   it("exits 0 on SIGTERM", async () => {
@@ -202,17 +234,7 @@ describe("the start-up file's wiring", () => {
       await pool.end();
     }
     const { privateKey, publicPem } = await testKey();
-    const port = await closedPort();
-    const server = start({
-      CLERK_SECRET_KEY: "clerk-secret-value",
-      CLERK_JWT_KEY: publicPem,
-      VITE_CLERK_PUBLISHABLE_KEY: testPublishableKey,
-      ...pgConnection(),
-      PGUSER: "warden_app",
-      PGDATABASE: database,
-      PORT: String(port),
-    });
-    await waitForListening(server.output);
+    const { port } = await startAsApp(publicPem);
     const token = await sessionToken(privateKey, "user_member", 60, activeOrganization(team));
 
     const res = await fetch(
@@ -254,13 +276,7 @@ describe("the start-up file's wiring", () => {
       await pool.end();
     }
     const { privateKey, publicPem } = await step("signing key", testKey);
-    const server = await step("server start", () =>
-      startWith(
-        { ...pgConnection(), PGUSER: "warden_app", PGDATABASE: database },
-        { CLERK_JWT_KEY: publicPem },
-        attach,
-      ),
-    );
+    const server = await step("server start", () => startAsApp(publicPem, attach));
     const token = await sessionToken(privateKey, ADMIN, 60, activeOrganization(team, "admin"));
 
     const res = await step("Overview request", async () => {
@@ -288,17 +304,7 @@ describe("the start-up file's wiring", () => {
       await pool.end();
     }
     const { privateKey, publicPem } = await testKey();
-    const port = await closedPort();
-    const server = start({
-      CLERK_SECRET_KEY: "clerk-secret-value",
-      CLERK_JWT_KEY: publicPem,
-      VITE_CLERK_PUBLISHABLE_KEY: testPublishableKey,
-      ...pgConnection(),
-      PGUSER: "warden_app",
-      PGDATABASE: database,
-      PORT: String(port),
-    });
-    await waitForListening(server.output);
+    const { port } = await startAsApp(publicPem);
     const token = await sessionToken(privateKey, "user_lead", 60, activeOrganization(team));
     const request = (path: string, init: RequestInit = {}) =>
       fetch(`http://127.0.0.1:${port}${path}`, {
