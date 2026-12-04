@@ -15,6 +15,7 @@ import {
 } from "./fake-api.ts";
 import { clerk, resetClerk } from "./fake-clerk.tsx";
 import { finding } from "./findings-fixture.ts";
+import { whenShown } from "./when-shown.ts";
 
 vi.mock("@clerk/react", () => import("./fake-clerk.tsx"));
 
@@ -49,10 +50,11 @@ const startReads = {
   invitations: () => json(200, { invitations: [] }),
 };
 
-/** The Me page's reads (People spec #561): the first day, not hidden, and no link yet. */
+/** The Me page's reads (People spec #561): the first day, not hidden, no link yet, and no Laptop profile (#910). */
 const meReads = {
   firstDay: () => json(200, { dismissed: false, privacyTier: "details", place: null }),
   pseudonymLink: () => json(200, { link: null }),
+  myLaptopProfile: () => json(200, { hasLaptopProfile: false }),
 };
 
 const overview = (team = "org_a", lastScanAt: string | null = null) =>
@@ -217,6 +219,26 @@ describe("the landing page by Role", () => {
     expect(location.pathname + location.search).toBe("/setup/github?installation_id=1");
     expect(history.length).toBe(entries);
     expect(header().getByRole("link", { name: "Setup" })).toHaveAttribute("aria-current", "page");
+    expect(sessionStorage.getItem("warden.returnPath")).toBeNull();
+  });
+
+  // The address `guard-local login` prints (Guard Local spec #562, story 6) is a signed-out deep link too (#895): a new
+  // invitee's first visit comes back to the approval form, not to Me, and types the code their laptop still shows.
+  it("signed in at /sso-callback with /device kept, on a first visit, replaces the address with it and shows the approval form, not Me", async () => {
+    sessionStorage.setItem("warden.returnPath", "/device");
+    window.history.replaceState(null, "", "/sso-callback");
+    clerk.auth.orgId = "org_a";
+    serve({ me: () => me("org_a", "member", true), ...meReads });
+    const entries = history.length;
+    render(<App />);
+
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Approve a laptop" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Approve" })).toBeInTheDocument();
+    expect(location.pathname + location.search).toBe("/device");
+    expect(history.length).toBe(entries);
+    expect(screen.queryByText("Your first day")).not.toBeInTheDocument();
     expect(sessionStorage.getItem("warden.returnPath")).toBeNull();
   });
 
@@ -447,6 +469,23 @@ describe("the header while an Admin's first day shows (#945)", () => {
     (start: Partial<HeaderStart> = {}) =>
     () =>
       json(200, { ...HEADER_NOTHING_STARTED, ...start });
+  /** Opens `path` as `role` in Acme, with the first day showing and a Team that has started nothing. */
+  const openWithFirstDay = (role: "admin" | "lead", path: string) => {
+    window.history.replaceState(null, "", path);
+    clerk.auth.orgId = "org_a";
+    serve({
+      me: () => me("org_a", role, false, true),
+      ...meReads,
+      firstDay: () => json(200, { dismissed: false, privacyTier: "details", place: null }),
+      installations: () => json(200, { installations: [] }),
+      repos: () => json(200, { repos: [] }),
+      overview: () => overview(),
+      products: () => json(200, { team: "org_a", products: [] }),
+      members: twoMembers,
+      invitations: () => json(200, { invitations: [] }),
+      firstDayStart: started(),
+    });
+  };
 
   it.each([
     ["an Admin who hid it", "admin", false, {}, EVERY],
@@ -511,20 +550,7 @@ describe("the header while an Admin's first day shows (#945)", () => {
   ] as const)(
     "while the first day shows, offers %s the Ask Warden panel only away from the conversation",
     async (_, role, path, offered) => {
-      window.history.replaceState(null, "", path);
-      clerk.auth.orgId = "org_a";
-      serve({
-        me: () => me("org_a", role, false, true),
-        ...meReads,
-        firstDay: () => json(200, { dismissed: false, privacyTier: "details", place: null }),
-        installations: () => json(200, { installations: [] }),
-        repos: () => json(200, { repos: [] }),
-        overview: () => overview(),
-        products: () => json(200, { team: "org_a", products: [] }),
-        members: twoMembers,
-        invitations: () => json(200, { invitations: [] }),
-        firstDayStart: started(),
-      });
+      openWithFirstDay(role, path);
       render(<App />);
 
       expect(await header().findByText(role === "admin" ? "Admin" : "Lead")).toBeVisible();
@@ -538,6 +564,17 @@ describe("the header while an Admin's first day shows (#945)", () => {
       }
     },
   );
+
+  it("never shows an Admin on Me the conversation and the Ask Warden button together, not for one commit (#1010)", async () => {
+    openWithFirstDay("admin", "/me");
+    const buttonBesideQuestion = whenShown(
+      () => screen.queryByText("Do you build with AI coding agents?"),
+      () => screen.queryByRole("button", { name: "Ask Warden" }),
+    );
+    render(<App />);
+
+    expect(await buttonBesideQuestion).toBeNull();
+  });
 
   it("opens the Ask Warden panel on a Finding pressed in Your sessions, beside the conversation", async () => {
     window.history.replaceState(null, "", "/me");
@@ -815,26 +852,29 @@ describe("AppShell", () => {
   it("on an Organization switch, asks again for the person's Role and the Team's people", async () => {
     window.history.replaceState(null, "", "/people");
     clerk.auth.orgId = "org_a";
-    serve({ me: () => me("org_a", "admin"), members: () => json(200, { members: [] }) });
+    const devices = () => json(200, { devices: [] });
+    serve({ me: () => me("org_a", "admin"), members: () => json(200, { members: [] }), devices });
     const { rerender } = render(<App />);
     expect(await header().findByText("Admin")).toBeInTheDocument();
     await screen.findByText("No one in this Team has opened Warden yet.");
-    // The shell's /api/me, then the Team check before each of People's reads: the people, and an Admin's invitations
-    // and laptop links.
-    await vi.waitFor(() => expect(callsTo("/api/me")).toHaveLength(4));
+    // The shell's /api/me, then the Team check before each of People's reads: the people, and an Admin's invitations,
+    // laptop links, Laptop profiles and Devices.
+    await vi.waitFor(() => expect(callsTo("/api/me")).toHaveLength(6));
     expect(callsTo("/api/team/members")).toHaveLength(1);
 
     clerk.auth.orgId = "org_b";
-    serve({ me: () => me("org_b", "lead"), members: () => json(200, { members: [] }) });
+    serve({ me: () => me("org_b", "lead"), members: () => json(200, { members: [] }), devices });
     rerender(<App />);
 
     expect(await header().findByText("Lead")).toBeInTheDocument();
     expect(header().getByText("Bluebird")).toBeInTheDocument();
     expect(header().queryByText("Admin")).not.toBeInTheDocument();
     await screen.findByText("No one in this Team has opened Warden yet.");
-    // Again the shell's /api/me and the people read's Team check; a Lead's page reads no invitations or links.
-    await vi.waitFor(() => expect(callsTo("/api/team/members")).toHaveLength(2));
-    expect(callsTo("/api/me")).toHaveLength(6);
+    // Again the shell's /api/me and the Team checks before the people and the Devices reads; a Lead's page reads no
+    // invitations, links or profiles.
+    await vi.waitFor(() => expect(callsTo("/api/team/devices")).toHaveLength(2));
+    expect(callsTo("/api/team/members")).toHaveLength(2);
+    expect(callsTo("/api/me")).toHaveLength(9);
   });
 
   it("drops a slow answer for the Team the person switched away from", async () => {
@@ -1034,6 +1074,7 @@ describe("a Catalogue switch on Setup under way across a Team switch", () => {
           privacy_tier: "details",
           managed_settings: { hooks: {} },
         }),
+      laptopProfiles: () => json(200, { profiles: [], assignments: [], standingAcceptances: [] }),
       judgeModel: () => json(200, { local_model: null }),
       catalogues: () => {
         const team = clerk.auth.orgId ?? "";

@@ -7,8 +7,13 @@
 // and the test workers; a Scan Job doesn't get it, so the fake refuses its writes). Every Team is written with its
 // Admin (`writeTeams`), then Acme, Bluebird, Cedar, Dahlia, Elm and Fir are opened through the API as their Admins
 // would (each Team's Member joins too); everyone opened here has their first day read as well (and each Admin's
-// hidden, so the header shows every page, #945), so a test lands by Role, not on Me (spec #561, story 6), and Hazel's Mae is never opened, for Me's own test; Cedar gets two Repo
-// Assets and a stale Guard Scan of them (`seedCedarRepos`); Dahlia gets one Repo Asset, a write grant and an Open Finding for
+// hidden, so the header shows every page, #945), so a test lands by Role, not on Me (spec #561, story 6), and Hazel's
+// Mae is never opened, for Me's own test; Acme's Grace gets a Laptop profile, sealed with a profile secrets key made
+// for the run and handed to the server (`seedGraceLaptopProfile`), so she can approve a laptop at /device; Kauri gets
+// one given to no one, for People's Laptop profile select (`seedKauriLaptopProfile`); Larch's Lise gets one and her
+// Admin Hertha none, for story 7's verified link (`seedLarchLaptopProfile`); Maple's Rachel gets one, for story 8's
+// Devices on People (`seedMapleLaptopProfile`); Cedar gets two Repo Assets and a stale Guard Scan of them
+// (`seedCedarRepos`); Dahlia gets one Repo Asset, a write grant and an Open Finding for
 // story 6's Fix PR (`seedDahliaFixPr`); Fir gets one Repo Asset and a Guard Scan of it with an Open Finding under
 // 1.3.3 for the Control card (`seedFirControl`); Ginkgo gets two hook tokens, issued 50 and 25 hours before the run
 // (`seedGinkgoHookTokens`, handed to the test workers as `E2E_HOOK_TOKENS`), and the server a pseudonym key made for
@@ -41,6 +46,7 @@ import { createLogger } from "../server/src/log.ts";
 import { writeCreatedTeam } from "../server/src/members.ts";
 import { createHookSettings } from "../server/src/modules/guard/hook-settings.ts";
 import { createJudgeModels } from "../server/src/modules/guard/judge-models.ts";
+import { createLaptopProfiles } from "../server/src/modules/guard/laptop-profiles.ts";
 import { createRepoAssets } from "../server/src/modules/guard/repo-assets.ts";
 import { createWriteGrants } from "../server/src/modules/guard/write-grants.ts";
 import { MOVE_RULES } from "../server/src/wiring.ts";
@@ -50,9 +56,11 @@ import {
   loadTestCveSnapshot,
   waitForPostgres,
 } from "../server/test/databases.ts";
+import { laptopProfileInput } from "../server/test/laptop-profile-fixtures.ts";
 import { OWNER_PGPORT, refuseOwnerDatabase } from "../server/test/owner-database.ts";
 import {
   ACME,
+  ADA,
   ANNIE,
   BARBARA,
   BLUEBIRD,
@@ -73,13 +81,24 @@ import {
   HAZEL_VERDICT,
   HEDY,
   IVY,
+  JANE,
   JEAN,
   JOAN,
+  CHIEN_SHIUNG,
   JUNIPER,
   KATHERINE,
+  KAURI,
+  KAURI_SHARED_LAPTOPS,
+  LARCH,
+  LARCH_LAPTOPS,
+  LISE,
   LOIS,
+  MAPLE,
+  MAPLE_LAPTOPS,
   MARGARET,
+  RACHEL,
   RADIA,
+  ROSALIND,
   RUTH,
   sessionToken,
   SOPHIE,
@@ -316,6 +335,97 @@ async function seedGinkgoHookTokens(
 }
 
 /**
+ * Grace's Laptop profile for the Guard Local spec's story 6 (#809), as warden_app inside withTeam: an Acme profile made
+ * and given to her as Ada's would be, sealed with the run's `profileSecretsKey`, so her approval at `/device` links her
+ * laptop. Ada, Acme's Admin, has none: approving a code, she's told to ask for one.
+ */
+async function seedGraceLaptopProfile(
+  connection: { host: string; port: number },
+  database: string,
+  profileSecretsKey: Buffer,
+) {
+  await withAppPool(connection, database, async (withTeam) => {
+    const store = createLaptopProfiles({ withTeam, profileSecretsKey });
+    const created = await store.create(
+      ACME.id,
+      laptopProfileInput({ name: "Acme laptops" }),
+      ADA.userId,
+    );
+    if (created.kind !== "created") throw new Error(`Acme's Laptop profile: ${created.kind}`);
+    const given = await store.give(ACME.id, GRACE.userId, created.profile.id, ADA.userId);
+    if (given !== "given") throw new Error(`Grace's Laptop profile: ${given}`);
+  });
+}
+
+/**
+ * Larch's "Larch laptops" for the Guard Local spec's story 7 (#849), as warden_app inside withTeam: made as Hertha's
+ * would be and given to Lise, so she approves a laptop login at /device (e2e/verified-link.spec.ts), and Hertha, with
+ * none, may type a laptop user name in on her Me.
+ */
+async function seedLarchLaptopProfile(
+  connection: { host: string; port: number },
+  database: string,
+  profileSecretsKey: Buffer,
+) {
+  await withAppPool(connection, database, async (withTeam) => {
+    const store = createLaptopProfiles({ withTeam, profileSecretsKey });
+    const created = await store.create(
+      LARCH.id,
+      laptopProfileInput({ name: LARCH_LAPTOPS }),
+      LARCH.admin.userId,
+    );
+    if (created.kind !== "created") throw new Error(`Larch's Laptop profile: ${created.kind}`);
+    const given = await store.give(LARCH.id, LISE.userId, created.profile.id, LARCH.admin.userId);
+    if (given !== "given") throw new Error(`Lise's Laptop profile: ${given}`);
+  });
+}
+
+/**
+ * Maple's "Maple laptops" for the Guard Local spec's story 8 (#896), as warden_app inside withTeam: made as Emmy's
+ * would be and given to Rachel and Jane, so they approve their laptops' logins at /device (e2e/devices.spec.ts, and
+ * e2e/device-leaver.spec.ts for story 18, #1160).
+ */
+async function seedMapleLaptopProfile(
+  connection: { host: string; port: number },
+  database: string,
+  profileSecretsKey: Buffer,
+) {
+  await withAppPool(connection, database, async (withTeam) => {
+    const store = createLaptopProfiles({ withTeam, profileSecretsKey });
+    const created = await store.create(
+      MAPLE.id,
+      laptopProfileInput({ name: MAPLE_LAPTOPS }),
+      MAPLE.admin.userId,
+    );
+    if (created.kind !== "created") throw new Error(`Maple's Laptop profile: ${created.kind}`);
+    const given = await store.give(MAPLE.id, RACHEL.userId, created.profile.id, MAPLE.admin.userId);
+    if (given !== "given") throw new Error(`Rachel's Laptop profile: ${given}`);
+    const janes = await store.give(MAPLE.id, JANE.userId, created.profile.id, MAPLE.admin.userId);
+    if (janes !== "given") throw new Error(`Jane's Laptop profile: ${janes}`);
+  });
+}
+
+/**
+ * Kauri's "Kauri shared laptops" for the Guard Local spec's story 2 (#818), as warden_app inside withTeam: made as
+ * Rosalind's would be and given to no one, so People's test (e2e/laptop-profile-people.spec.ts) gives it from a row and
+ * sends it with an invitation. Setup's own test (e2e/laptop-profiles.spec.ts) adds its profiles beside it.
+ */
+async function seedKauriLaptopProfile(
+  connection: { host: string; port: number },
+  database: string,
+  profileSecretsKey: Buffer,
+) {
+  await withAppPool(connection, database, async (withTeam) => {
+    const created = await createLaptopProfiles({ withTeam, profileSecretsKey }).create(
+      KAURI.id,
+      laptopProfileInput({ name: KAURI_SHARED_LAPTOPS }),
+      ROSALIND.userId,
+    );
+    if (created.kind !== "created") throw new Error(`Kauri's Laptop profile: ${created.kind}`);
+  });
+}
+
+/**
  * Hazel's own Judge model for story 9: a fake OpenAI-compatible server on 127.0.0.1, answering every chat completion
  * with `HAZEL_VERDICT`, as a JSON-schema answer would. Nothing leaves the machine. Its URL, and the close.
  */
@@ -427,7 +537,21 @@ export default async function globalSetup() {
     const discordDown = join(fakeDiscord, "down.txt");
     writeFileSync(discordDown, "");
     // Each Team the setup opens, and so each Organization the Clerk fake lists people for: `open` refuses any other.
-    const teams: Team[] = [ACME, BLUEBIRD, CEDAR, DAHLIA, ELM, FIR, GINKGO, HAZEL, IVY, JUNIPER];
+    const teams: Team[] = [
+      ACME,
+      BLUEBIRD,
+      CEDAR,
+      DAHLIA,
+      ELM,
+      FIR,
+      GINKGO,
+      HAZEL,
+      IVY,
+      JUNIPER,
+      KAURI,
+      LARCH,
+      MAPLE,
+    ];
     const clerkPeople = Object.fromEntries(
       teams.map((team) => [team.id, team.people.map((person) => person.userId)]),
     );
@@ -446,6 +570,8 @@ export default async function globalSetup() {
       PGDATABASE: database.name,
     };
     const jwtKey = await exportSPKI(publicKey);
+    // The Laptop profiles' secrets key for this run: the server opens what Grace's profile seed seals with it (#809).
+    const profileSecretsKey = randomBytes(32);
     // A free port can be taken by another process before the server binds it: then once more, on another.
     let server: Awaited<ReturnType<typeof startServer>> | undefined;
     let origin = "";
@@ -481,6 +607,7 @@ export default async function globalSetup() {
           WARDEN_TEAM_CREATORS: RUTH.userId,
           // A key made for this run, so the hook endpoint stores events (story 7): no other copy of it exists.
           WARDEN_PSEUDONYM_KEY: randomBytes(32).toString("hex"),
+          WARDEN_PROFILE_SECRETS_KEY: profileSecretsKey.toString("hex"),
           // The Judge's model URL rule lets an Admin name localhost, so Setup can save one (#464), and Hazel's Judge
           // calls its fake model on 127.0.0.1 (story 9).
           WARDEN_JUDGE_LOCALHOST: "1",
@@ -533,6 +660,8 @@ export default async function globalSetup() {
     };
     await open(ACME.admin, ACME, "admin");
     await open(GRACE, ACME, "member");
+    // Grace approves her laptop's code at /device (e2e/device-login.spec.ts): that needs a Laptop profile (#809).
+    await seedGraceLaptopProfile(connection, database.name, profileSecretsKey);
     await open(BLUEBIRD.admin, BLUEBIRD, "admin");
     await open(MARGARET, BLUEBIRD, "member");
     // Cedar gets no demo seed: the Products tests create its Products, and their saves open its CVE Findings.
@@ -566,6 +695,21 @@ export default async function globalSetup() {
     // Juniper is story 9's alone (e2e/people-link.spec.ts): Lois links her laptop there, and Lynn clears it.
     await open(JUNIPER.admin, JUNIPER, "admin");
     await open(LOIS, JUNIPER, "member");
+    // Kauri is Guard Local's alone: story 1's Laptop profiles are made in its test (e2e/laptop-profiles.spec.ts), and
+    // story 2's (e2e/laptop-profile-people.spec.ts) gives "Kauri shared laptops", made here.
+    await open(KAURI.admin, KAURI, "admin");
+    await open(CHIEN_SHIUNG, KAURI, "member");
+    await seedKauriLaptopProfile(connection, database.name, profileSecretsKey);
+    // Larch is story 7's alone (e2e/verified-link.spec.ts): Hertha types a user name in, and Lise's laptop login claims it.
+    await open(LARCH.admin, LARCH, "admin");
+    await open(LISE, LARCH, "member");
+    await seedLarchLaptopProfile(connection, database.name, profileSecretsKey);
+    // Maple is the Devices' alone: Rachel's laptops log in and report, and Emmy changes their kind (e2e/devices.spec.ts);
+    // Jane's laptop logs in, and she leaves (e2e/device-leaver.spec.ts).
+    await open(MAPLE.admin, MAPLE, "admin");
+    await open(RACHEL, MAPLE, "member");
+    await open(JANE, MAPLE, "member");
+    await seedMapleLaptopProfile(connection, database.name, profileSecretsKey);
     for (const team of [ACME, BLUEBIRD]) {
       await run(process.execPath, ["server/src/seed.ts", team.id, "--no-product"], {
         ...db,

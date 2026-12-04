@@ -21,10 +21,7 @@ function bullets(section: string): Map<string, string> {
   return found;
 }
 
-/**
- * Bullets with no card yet, each with its reason. One may name a bullet this branch doesn't have yet (Guard Local's
- * comes with spec #562's branch).
- */
+/** Bullets with no card yet, each with its reason; each is a bullet in the section. */
 const NO_CARD: Record<string, string> = {
   "Guard Local": "the spec's decision 7: its card is a follow-up once spec #562 lands",
 };
@@ -57,6 +54,11 @@ describe("INSTALL_CARDS and docs/data.md's What leaves the machine", () => {
 
   it("leaves no bullet without a card, except one that says none or is on the no-card list", () => {
     expect(unnamed(leaves, INSTALL_CARDS)).toEqual([]);
+  });
+
+  // Guard Local's bullet came with spec #562's merge of main: the no-card list names no bullet the section lacks.
+  it("names only bullets the section has on the no-card list", () => {
+    expect(Object.keys(NO_CARD).filter((title) => !bullets(leaves).has(title))).toEqual([]);
   });
 
   // The hook card says how long Warden keeps an Agent event in any form, backups included, as "Retention and deletion"

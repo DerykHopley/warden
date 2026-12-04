@@ -35,6 +35,10 @@ export type Routes = {
   claimPseudonym?: (body: unknown) => Answer;
   /** GET /api/me/sessions: the person's own Agent sessions and the Findings on them. */
   mySessions?: () => Answer;
+  /** GET /api/me/laptop-profile: whether the person has a Laptop profile in their Team (#910). */
+  myLaptopProfile?: () => Answer;
+  /** POST /api/me/device-codes/approve, with the parsed body: a laptop's user code, approved by the person. */
+  approveDeviceCode?: (body: unknown) => Answer;
   members?: () => Answer;
   /** POST /api/teams, with the parsed body: a new Team for the person (spec #845). */
   createTeam?: (body: unknown) => Answer;
@@ -78,10 +82,15 @@ export type Routes = {
   invitations?: () => Answer;
   /** DELETE /api/team/invitations/:invitationId, with the invitation id. */
   revokeInvitation?: (invitationId: string) => Answer;
-  /** GET /api/team/pseudonym-links: who in the Team has linked a laptop, and when (Admin only). */
+  /**
+   * GET /api/team/pseudonym-links: who in the Team has linked a laptop, when and whether it's verified, and the pending
+   * claims (Admin only; `PseudonymLinksBody`, so a fake body carries `verified` and `claims`, #848).
+   */
   pseudonymLinks?: () => Answer;
   /** DELETE /api/team/members/:userId/pseudonym, with the user id. */
   clearPseudonymLink?: (userId: string) => Answer;
+  /** POST /api/team/members/:userId/pseudonym-claim: an Admin confirms that person's pending claim (#848), with the user id. */
+  confirmPseudonymClaim?: (userId: string) => Answer;
   /**
    * POST /api/findings/:id/<action> (accept, false-positive, confirm-fix, mark-moved, reopen, proposals), with the
    * Finding id, the action and the parsed body.
@@ -107,6 +116,18 @@ export type Routes = {
   judgeModel?: () => Answer;
   /** PUT /api/judge/model, with the parsed body. */
   setJudgeModel?: (body: unknown) => Answer;
+  /** GET /api/team/laptop-profiles: the Team's Laptop profiles and who has each (Admin only, #807). */
+  laptopProfiles?: () => Answer;
+  /** POST /api/team/laptop-profiles (id null) or PUT /api/team/laptop-profiles/:id, with the id and the parsed body. */
+  saveLaptopProfile?: (id: string | null, body: unknown) => Answer;
+  /** POST /api/team/laptop-profiles/:id/standing-acceptances, with the profile id and the parsed body (#842). */
+  setStandingAcceptance?: (profileId: string, body: unknown) => Answer;
+  /** PUT /api/team/members/:userId/laptop-profile: an Admin gives a person a Laptop profile, or takes it (#818). */
+  assignLaptopProfile?: (userId: string, body: unknown) => Answer;
+  /** GET /api/team/devices: the Team's Devices (a Lead or an Admin, story 8; #896). */
+  devices?: () => Answer;
+  /** PUT /api/team/devices/:id/kind: an Admin changes a Device's kind, with the Device's id and the parsed body. */
+  changeDeviceKind?: (id: string, body: unknown) => Answer;
 };
 
 const sentBody = (init: RequestInit | undefined): unknown =>
@@ -139,6 +160,12 @@ export function serve(routes: Routes) {
     }
     if (url === "/api/me/sessions" && method === "GET" && routes.mySessions) {
       return routes.mySessions();
+    }
+    if (url === "/api/me/laptop-profile" && method === "GET" && routes.myLaptopProfile) {
+      return routes.myLaptopProfile();
+    }
+    if (url === "/api/me/device-codes/approve" && method === "POST" && routes.approveDeviceCode) {
+      return routes.approveDeviceCode(sentBody(init));
     }
     if (url === "/api/team/members" && method === "GET" && routes.members) return routes.members();
     if (url === "/api/teams" && method === "POST" && routes.createTeam) {
@@ -219,6 +246,10 @@ export function serve(routes: Routes) {
     if (linkOf && method === "DELETE" && routes.clearPseudonymLink) {
       return routes.clearPseudonymLink(decodeURIComponent(linkOf[1] ?? ""));
     }
+    const claimOf = /^\/api\/team\/members\/([^/]+)\/pseudonym-claim$/.exec(url);
+    if (claimOf && method === "POST" && routes.confirmPseudonymClaim) {
+      return routes.confirmPseudonymClaim(decodeURIComponent(claimOf[1] ?? ""));
+    }
     const onFinding = /^\/api\/findings\/([^/]+)\/([a-z-]+)$/.exec(url);
     if (onFinding && method === "POST" && routes.findingAction) {
       const [, id = "", action = ""] = onFinding;
@@ -258,6 +289,29 @@ export function serve(routes: Routes) {
     }
     if (url === "/api/judge/model" && method === "PUT" && routes.setJudgeModel) {
       return routes.setJudgeModel(sentBody(init));
+    }
+    if (url === "/api/team/laptop-profiles" && method === "GET" && routes.laptopProfiles) {
+      return routes.laptopProfiles();
+    }
+    if (url === "/api/team/laptop-profiles" && method === "POST" && routes.saveLaptopProfile) {
+      return routes.saveLaptopProfile(null, sentBody(init));
+    }
+    const onLaptopProfile = /^\/api\/team\/laptop-profiles\/([^/]+)$/.exec(url);
+    if (onLaptopProfile && method === "PUT" && routes.saveLaptopProfile) {
+      return routes.saveLaptopProfile(decodeURIComponent(onLaptopProfile[1] ?? ""), sentBody(init));
+    }
+    const standingIn = /^\/api\/team\/laptop-profiles\/([^/]+)\/standing-acceptances$/.exec(url);
+    if (standingIn && method === "POST" && routes.setStandingAcceptance) {
+      return routes.setStandingAcceptance(decodeURIComponent(standingIn[1] ?? ""), sentBody(init));
+    }
+    const profileOf = /^\/api\/team\/members\/([^/]+)\/laptop-profile$/.exec(url);
+    if (profileOf && method === "PUT" && routes.assignLaptopProfile) {
+      return routes.assignLaptopProfile(decodeURIComponent(profileOf[1] ?? ""), sentBody(init));
+    }
+    if (url === "/api/team/devices" && method === "GET" && routes.devices) return routes.devices();
+    const deviceKind = /^\/api\/team\/devices\/([^/]+)\/kind$/.exec(url);
+    if (deviceKind && method === "PUT" && routes.changeDeviceKind) {
+      return routes.changeDeviceKind(decodeURIComponent(deviceKind[1] ?? ""), sentBody(init));
     }
     throw new Error(`The test gave no answer for ${method} ${url}`);
   });

@@ -9,7 +9,7 @@ import { readFileSync } from "node:fs";
 import { FindingsBody, type Finding } from "@warden/contracts";
 import type { Locator, Page } from "@playwright/test";
 import { expectNoSidewaysScroll, expectRings, expectTargets } from "./a11y.ts";
-import { createFakeGitHub, fakeFetch, type Logged } from "./fake-github.ts";
+import { createFakeGitHub, fakeFetch, logged, type Logged } from "./fake-github.ts";
 import {
   ANNIE,
   asAdmin,
@@ -23,16 +23,6 @@ import {
 } from "./session.ts";
 
 test.describe.configure({ mode: "serial" });
-
-/** Every call the server's GitHub fake has logged so far, in the order it answered them. */
-function logged(): Logged[] {
-  const log = process.env.E2E_FAKE_GITHUB_LOG;
-  if (!log) throw new Error("E2E_FAKE_GITHUB_LOG is unset: run the browser tests with `pnpm e2e`");
-  return readFileSync(log, "utf8")
-    .split("\n")
-    .filter((line) => line !== "")
-    .map((line) => JSON.parse(line) as Logged);
-}
 
 let read: Promise<Finding> | undefined;
 /** Dahlia's Open `guard/agent-can-read-env` Finding, read through the API as its Admin once a worker. */

@@ -32,7 +32,7 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 const PSEUDONYM = "ab12cd34".repeat(8);
-const LINK = { pseudonym: PSEUDONYM, linkedAt: "2026-11-30T09:00:00.000Z" };
+const LINK = { pseudonym: PSEUDONYM, linkedAt: "2026-11-30T09:00:00.000Z", verified: false };
 const NO_TEAM = { error: "Choose a Team first", code: "no_team" };
 
 /** GET /api/me/sessions with no link: nothing of the person's to list. */
@@ -68,6 +68,7 @@ function renderMe(role: Role = "member", routes: Routes = {}) {
     me: meIn("org_a", role),
     firstDay: () => json(200, { dismissed: false, privacyTier: "details", place: null }),
     pseudonymLink: () => json(200, { link: null }),
+    myLaptopProfile: () => json(200, { hasLaptopProfile: false }),
     mySessions: () => json(200, NOT_LINKED),
     ...(role === "admin" ? NOTHING_STARTED_ROUTES : {}),
     ...routes,
@@ -559,6 +560,85 @@ describe("an Admin's first day (#945)", () => {
     expect(screen.getByRole("heading", { level: 3, name: "Link your laptop" })).toBeVisible();
     expect(screen.getByRole("textbox", { name: "Your laptop user name" })).toBeVisible();
   });
+
+  it("keeps an Admin's typed link there, unverified, until Guard Local verifies it (story 7, #849)", async () => {
+    renderMe("admin", {
+      firstDay: () => json(200, { dismissed: true, privacyTier: "details", place: null }),
+      claimPseudonym: () => json(201, LINK),
+    });
+    await userEvent.type(
+      await screen.findByRole("textbox", { name: "Your laptop user name" }),
+      "ada",
+    );
+    await userEvent.click(linkButton());
+
+    expect(await screen.findByText(/^Linked on /)).toHaveTextContent(/the pseudonym ab12cd34\.$/);
+    expect(
+      screen.getByText(
+        "Unverified: you typed this user name in. Logging in with Guard Local verifies it.",
+      ),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole("textbox", { name: "Your laptop user name" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows an Admin with a verified link no link card", async () => {
+    renderMe("admin", {
+      firstDay: () => json(200, { dismissed: true, privacyTier: "details", place: null }),
+      pseudonymLink: () => json(200, { link: { ...LINK, verified: true } }),
+    });
+    await yourSessions();
+    await screen.findByRole("button", { name: "Show your first day again" });
+
+    expect(screen.queryByText(/^Linked on /)).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("heading", { level: 3, name: "Link your laptop" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("offers an Admin with a Laptop profile the Connect step there instead, with no form (#910)", async () => {
+    renderMe("admin", {
+      firstDay: () => json(200, { dismissed: true, privacyTier: "details", place: null }),
+      myLaptopProfile: () => json(200, { hasLaptopProfile: true }),
+    });
+
+    expect(
+      await within(await yourSessions()).findByText(
+        "Connect your laptop below to see your sessions here.",
+      ),
+    ).toBeVisible();
+    expect(screen.getByRole("heading", { level: 3, name: "Connect your laptop" })).toBeVisible();
+    expect(
+      screen.queryByRole("textbox", { name: "Your laptop user name" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("reads an Admin's page again on a 409 has_laptop_profile there, so the Connect step takes the form's place", async () => {
+    const answers = [{ hasLaptopProfile: false }, { hasLaptopProfile: true }];
+    renderMe("admin", {
+      firstDay: () => json(200, { dismissed: true, privacyTier: "details", place: null }),
+      myLaptopProfile: () => json(200, answers.shift() ?? { hasLaptopProfile: true }),
+      claimPseudonym: () =>
+        json(409, {
+          error:
+            "You have a Laptop profile, so your laptop links when you log in with Guard Local.",
+          code: "has_laptop_profile",
+        }),
+    });
+    await userEvent.type(
+      await screen.findByRole("textbox", { name: "Your laptop user name" }),
+      "ada",
+    );
+    await userEvent.click(linkButton());
+
+    expect(
+      await screen.findByRole("heading", { level: 3, name: "Connect your laptop" }),
+    ).toHaveFocus();
+    expect(
+      screen.queryByRole("textbox", { name: "Your laptop user name" }),
+    ).not.toBeInTheDocument();
+  });
 });
 
 describe("the link step", () => {
@@ -636,6 +716,26 @@ describe("the link step", () => {
     expect(
       screen.queryByRole("textbox", { name: "Your laptop user name" }),
     ).not.toBeInTheDocument();
+  });
+
+  const UNVERIFIED =
+    "Unverified: you typed this user name in. Logging in with Guard Local verifies it.";
+
+  it("says a typed link is unverified, after the line saying when it was linked (story 7)", async () => {
+    renderMe("member", { pseudonymLink: () => json(200, { link: LINK }) });
+
+    const linked = await screen.findByText(
+      /^Linked on .*\. Your sessions show under the pseudonym/,
+    );
+    const unverified = screen.getByText(UNVERIFIED);
+    expect(linked.compareDocumentPosition(unverified)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
+  it("says nothing about verifying a link a Guard Local login made (story 7)", async () => {
+    renderMe("member", { pseudonymLink: () => json(200, { link: { ...LINK, verified: true } }) });
+
+    await screen.findByText(/^Linked on .*\. Your sessions show under the pseudonym/);
+    expect(screen.queryByText(/Unverified/)).not.toBeInTheDocument();
   });
 
   it.each<[string, () => Response, string]>([
@@ -951,6 +1051,7 @@ function renderSwitchable(routes: Routes) {
     me: () => meIn(at.team, "member")(),
     firstDay: () => json(200, { dismissed: false, privacyTier: "details", place: null }),
     pseudonymLink: () => json(200, { link: null }),
+    myLaptopProfile: () => json(200, { hasLaptopProfile: false }),
     mySessions: () => json(200, NOT_LINKED),
     ...routes,
   });

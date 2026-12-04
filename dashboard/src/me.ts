@@ -8,6 +8,7 @@ import {
   FirstDayPlaceChangeBody,
   FirstDayStartBody,
   MeBody,
+  MeLaptopProfileBody,
   type FirstDayPlace,
   MeSessionsBody,
   PseudonymLinkBody,
@@ -45,7 +46,7 @@ export async function fetchMe(getToken: GetToken): Promise<MeResult> {
 }
 
 /** A Me route's 403 (no Team: every Role may ask them) and 409 (the Team not opened), as every page reads them. */
-function teamRefusal(res: Response): TeamRefusal | undefined {
+export function teamRefusal(res: Response): TeamRefusal | undefined {
   if (res.status === 403) return { kind: "no-team" };
   if (res.status === 409) return { kind: "team-not-opened" };
   return undefined;
@@ -142,9 +143,27 @@ export async function fetchMySessions(getToken: GetToken): Promise<MySessionsRes
   return body === undefined ? { kind: "not-answering" } : { kind: "my-sessions", ...body };
 }
 
+export type MyLaptopProfileResult =
+  ({ kind: "laptop-profile" } & MeLaptopProfileBody) | TeamRefusal | Refused;
+
+/**
+ * `GET /api/me/laptop-profile` (Guard Local spec #562, story 4; #910): whether the person has a Laptop profile in
+ * their Team, so Me shows the Connect step or the typed-link form.
+ */
+export async function fetchMyLaptopProfile(getToken: GetToken): Promise<MyLaptopProfileResult> {
+  const res = await callWarden(getToken, "/api/me/laptop-profile");
+  if (!(res instanceof Response)) return res;
+  const refused = teamRefusal(res);
+  if (refused !== undefined) return refused;
+  const body = await parsed(res, MeLaptopProfileBody);
+  return body === undefined ? { kind: "not-answering" } : { kind: "laptop-profile", ...body };
+}
+
 export type ClaimResult =
   /** 201 for a new link, 200 for the one the person already has. */
   | { kind: "linked"; link: PseudonymLinkBody }
+  /** 409 `has_laptop_profile`: the person was given a Laptop profile, so only a Guard Local login links them (#910). */
+  | { kind: "has-laptop-profile" }
   /** 400: the server couldn't make a pseudonym from the user name. */
   | { kind: "refused" }
   /** 400 `user_name_is_path`: a home folder's path, not its last part (#673). */
@@ -182,6 +201,7 @@ export async function claimPseudonym(getToken: GetToken, userName: string): Prom
     const body = ConflictBody.safeParse(await res.json().catch(() => null));
     if (!body.success) return { kind: "conflict", error: NOT_LINKED };
     if (body.data.code === "team_not_opened") return { kind: "team-not-opened" };
+    if (body.data.code === "has_laptop_profile") return { kind: "has-laptop-profile" };
     return { kind: "conflict", error: body.data.error.trim() || NOT_LINKED };
   }
   // After the 409s, which name their own conflicts: here it reads only the 403.

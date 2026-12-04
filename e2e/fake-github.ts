@@ -13,7 +13,7 @@
 // With that variable unset, as in a Scan Job (the server hands it only some of its variables), the fake still answers
 // a read (GET), unlogged, and refuses every other call with a rejected fetch naming it, so a write no test could see
 // fails loudly instead. Only `node:` modules are imported: Node loads this file as it is, types stripped.
-import { appendFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 
 /** One call the fake answered, as it logs it. `body` is the request's JSON body, or null when it had none. */
 export type Logged = { method: string; path: string; body: unknown };
@@ -197,4 +197,14 @@ export function fakeFetch(
       ? handle(new Request(input, init))
       : passOn(input, init);
   };
+}
+
+/** Every call the server's GitHub fake has logged so far (`E2E_FAKE_GITHUB_LOG`), in the order it answered them. */
+export function logged(): Logged[] {
+  const log = process.env.E2E_FAKE_GITHUB_LOG;
+  if (!log) throw new Error("E2E_FAKE_GITHUB_LOG is unset: run the browser tests with `pnpm e2e`");
+  return readFileSync(log, "utf8")
+    .split("\n")
+    .filter((line) => line !== "")
+    .map((line) => JSON.parse(line) as Logged);
 }

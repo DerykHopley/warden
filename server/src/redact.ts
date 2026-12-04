@@ -8,6 +8,9 @@ const SECRET_KEYS = new Set(["authorization", "proxy-authorization", "cookie", "
 /** Each shape a secret takes inside a string, with what it becomes. Order matters: a URL's password before its query. */
 const PATTERNS: [RegExp, string][] = [
   [/\bsk_(test|live)_[A-Za-z0-9]+/g, `sk_$1_${MASK}`],
+  // A Langfuse Application key's halves (`sk-lf-…`, `pk-lf-…`; #1093), after anything but a letter or a digit, so
+  // after an underscore too. The public half is masked as well: the pair is sent only to Company devices.
+  [/(?<![A-Za-z0-9])([sp]k)-lf-[A-Za-z0-9-]+/g, `$1-lf-${MASK}`],
   [/\bBearer\s+[^\s"',;]+/gi, `Bearer ${MASK}`],
   // A JWT starts at an `eyJ` after anything but a letter or a digit, so after an underscore too (`id_token_eyJ…`,
   // #440). It starts at the first `eyJ` of its part: a later one in the same part (after a `-` or `_`) would fail or

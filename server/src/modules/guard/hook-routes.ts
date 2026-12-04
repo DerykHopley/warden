@@ -7,17 +7,7 @@ import type { MountRoutes } from "../../app.ts";
 import { refusedBody } from "../../refused-body.ts";
 import type { HookSettings } from "./hook-settings.ts";
 import { managedSettings } from "./managed-settings.ts";
-
-/**
- * Warden's own origin, as the request reached it: its host, and `https` when the front end says TLS ended there
- * (Cloud Run sets `X-Forwarded-Proto`), else the request URL's own scheme. A forged header changes only the calling
- * Admin's own answer.
- */
-function ownOrigin(c: Context): string {
-  const url = new URL(c.req.url);
-  const scheme = c.req.header("X-Forwarded-Proto") === "https" ? "https:" : url.protocol;
-  return `${scheme}//${url.host}`;
-}
+import { ownOrigin } from "./own-origin.ts";
 
 export function hookRoutes({ hookSettings }: { hookSettings: HookSettings }): MountRoutes {
   /** The Team's settings as `GET /api/hook` answers them: never a token, so the block holds the placeholder. */

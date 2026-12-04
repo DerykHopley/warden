@@ -272,6 +272,107 @@ export const JUNIPER = {
   people: [LYNN, LOIS],
 };
 
+export const ROSALIND: Person = {
+  userId: "user_e2e_rosalind",
+  firstName: "Rosalind",
+  lastName: "Franklin",
+  email: "rosalind@kauri.test",
+};
+
+export const CHIEN_SHIUNG: Person = {
+  userId: "user_e2e_chien_shiung",
+  firstName: "Chien-Shiung",
+  lastName: "Wu",
+  email: "chien-shiung@kauri.test",
+};
+
+/**
+ * An eleventh Team for Guard Local (spec #562): the global setup opens it as Rosalind, its Admin, and Chien-Shiung, its
+ * Member, and makes `KAURI_SHARED_LAPTOPS` there, given to no one, for People's test of story 2
+ * (e2e/laptop-profile-people.spec.ts). Story 1's test (e2e/laptop-profiles.spec.ts) makes its own profiles beside it.
+ * Acme's "Acme laptops", which e2e/device-login.spec.ts relies on, stays as it is.
+ */
+export const KAURI = {
+  id: "org_e2e_kauri",
+  name: "Kauri",
+  admin: ROSALIND,
+  people: [ROSALIND, CHIEN_SHIUNG],
+};
+
+/** The Laptop profile the global setup makes in Kauri, given to no one (Guard Local's story 2, #818). */
+export const KAURI_SHARED_LAPTOPS = "Kauri shared laptops";
+
+export const HERTHA: Person = {
+  userId: "user_e2e_hertha",
+  firstName: "Hertha",
+  lastName: "Ayrton",
+  email: "hertha@larch.test",
+};
+
+export const LISE: Person = {
+  userId: "user_e2e_lise",
+  firstName: "Lise",
+  lastName: "Meitner",
+  email: "lise@larch.test",
+};
+
+/**
+ * A twelfth Team, for Guard Local's story 7 alone (e2e/verified-link.spec.ts, #849): the global setup opens it as
+ * Hertha, its Admin, who holds no Laptop profile and so may type a laptop user name in, and Lise, its Member, who
+ * holds `LARCH_LAPTOPS` and so approves a laptop login at /device. No other test links or gives profiles here.
+ */
+export const LARCH = {
+  id: "org_e2e_larch",
+  name: "Larch",
+  admin: HERTHA,
+  people: [HERTHA, LISE],
+};
+
+/** The Laptop profile the global setup makes in Larch and gives Lise (story 7, #849). */
+export const LARCH_LAPTOPS = "Larch laptops";
+
+export const EMMY: Person = {
+  userId: "user_e2e_emmy",
+  firstName: "Emmy",
+  lastName: "Noether",
+  email: "emmy@maple.test",
+};
+
+export const RACHEL: Person = {
+  userId: "user_e2e_rachel",
+  firstName: "Rachel",
+  lastName: "Carson",
+  email: "rachel@maple.test",
+};
+
+/**
+ * Maple's second Member, who also holds `MAPLE_LAPTOPS`: she logs a laptop in and then leaves Maple's Clerk Organization
+ * in e2e/device-leaver.spec.ts (story 18, #1160). Only that test writes her to the Clerk fake's left file, so Rachel is
+ * never left.
+ */
+export const JANE: Person = {
+  userId: "user_e2e_jane",
+  firstName: "Jane",
+  lastName: "Goodall",
+  email: "jane@maple.test",
+};
+
+/**
+ * A thirteenth Team, for Guard Local's Devices (e2e/devices.spec.ts, #896; e2e/device-leaver.spec.ts, #1160): the
+ * global setup opens it as Emmy, its Admin, and Rachel and Jane, its Members, who hold `MAPLE_LAPTOPS` and so approve a
+ * laptop login at /device. Its tests log their laptops in, report from them, change their kind on People, and have Jane
+ * leave; no other test does anything here.
+ */
+export const MAPLE = {
+  id: "org_e2e_maple",
+  name: "Maple",
+  admin: EMMY,
+  people: [EMMY, RACHEL, JANE],
+};
+
+/** The Laptop profile the global setup makes in Maple and gives Rachel and Jane (story 8, #896; story 18, #1160). */
+export const MAPLE_LAPTOPS = "Maple laptops";
+
 /**
  * The one person on the e2e server's Team creators list (`WARDEN_TEAM_CREATORS`, spec #845): in no Team and none of
  * the Discord fake's people, so only the list lets her create. Her Teams are e2e/name-your-team.spec.ts's alone.

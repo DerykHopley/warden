@@ -1,11 +1,13 @@
 # shellcheck shell=bash
 # What the Cloud Run deploy and rollback scripts share: the region, the daily Job and the Scan Job and how each is
 # configured, the pinned secret versions, the service's URLs and serving revision, and the health check; and, with
-# scripts/preview-check.sh too, the Team creation settings' form checks (team_creation_settings_problems), so a preview
-# refuses before its build what the deploy would refuse after it (#900). Sourced, never run; the script sets PROGRAM
-# (its name, for messages) and USAGE first, GCP_PROJECT_ID and CLOUD_SQL_CONNECTION before calling anything that
-# reaches gcloud, and WARDEN_GITHUB_APP_CLIENT_ID (and, once the Judge's three secrets exist, WARDEN_JUDGE_KEYS) before
-# update_scan_job.
+# scripts/preview-check.sh too, the preview name's rule, the C-locale match, the publishable key's rule
+# (publishable_key_ok), Guard Local's release pair's checks (guard_local_release_problem) and the Team creation
+# settings' form checks, the Team creators list among them (team_creation_settings_problems), so a preview refuses
+# before its build what the deploy would refuse after it (#774, #732, #900). Sourced, never run; the script
+# sets PROGRAM (its name, for messages) and USAGE first, GCP_PROJECT_ID and CLOUD_SQL_CONNECTION before calling
+# anything that reaches gcloud, and WARDEN_GITHUB_APP_CLIENT_ID (and, once the Judge's three secrets exist,
+# WARDEN_JUDGE_KEYS) before update_scan_job.
 #
 # Every secret is a reference to a pinned version (secret_version below), never `latest` (ADR 0009): a new version
 # reaches a revision or a job only through a PR that moves its number here.
@@ -21,7 +23,8 @@ readonly SCAN_JOB=warden-scan
 readonly SCAN_ACCOUNT=warden-scan
 
 # Secret Manager versions the deploys read, one per secret: the only place a version number lives. gcp-setup.sh makes
-# each generated password and pseudonym key as version 1 (a key never gets a second: #185); check a hand-made secret's
+# each generated password, pseudonym key and profile secrets key as version 1 (a key never gets a second: #185, #807:
+# a new version would leave every stored one unreadable or unmatched); check a hand-made secret's
 # with `gcloud secrets versions list <secret>`.
 secret_version() {
   case $1 in
@@ -38,6 +41,8 @@ secret_version() {
     warden-github-write-app-private-key) echo 1 ;;
     warden-pseudonym-key) echo 1 ;;
     warden-preview-pseudonym-key) echo 1 ;;
+    warden-profile-secrets-key) echo 1 ;;
+    warden-preview-profile-secrets-key) echo 1 ;;
     warden-openrouter-api-key) echo 1 ;;
     warden-langfuse-public-key) echo 1 ;;
     warden-langfuse-secret-key) echo 1 ;;
@@ -73,9 +78,11 @@ discord_server_id_problem() {
   fi
 }
 
-# Prints each problem with the Team creation settings, one per line, or nothing when every one is unset, empty or in
-# form: the one list of these checks. The deploy stops at the first; scripts/preview-check.sh reports them all.
+# Prints each problem with the Team creation settings (the Team creators list, #732; the limit and its Discord server,
+# #900), one per line, or nothing when every one is unset, empty or in form: the one list of these checks. The deploy
+# stops at the first; scripts/preview-check.sh reports them all.
 team_creation_settings_problems() {
+  team_creators_problem
   team_creation_limit_problem
   discord_server_id_problem
 }
@@ -85,6 +92,97 @@ usage_error() {
   echo "$PROGRAM: $1" >&2
   echo "$USAGE" >&2
   exit 1
+}
+
+# A preview's name, which becomes its revision's Cloud Run tag: the deploy's preview mode and scripts/preview-check.sh
+# both hold it to this, with ascii_match. 20 keeps the revision name short.
+# shellcheck disable=SC2034 # read by the scripts that source this
+readonly PREVIEW_NAME_PATTERN='^[a-z]([a-z0-9-]{0,18}[a-z0-9])?$'
+# shellcheck disable=SC2034 # read by the scripts that source this
+readonly PREVIEW_NAME_RULE="1 to 20 lowercase letters, digits and hyphens, starting with a letter and not ending in a hyphen"
+
+# <value> <extended regex>: whether the value matches, in the C locale whatever the caller's, so the pattern's ranges
+# ([a-z], [0-9]) hold ASCII only, as the server's and Cloud Run's checks do. Under en_US.UTF-8, bash's [a-z] also
+# matches é and its [0-9] matches ١ (#744).
+ascii_match() {
+  local LC_ALL=C
+  [[ $1 =~ $2 ]]
+}
+
+# The publishable key, as loadConfig's frontendApiHost reads it (#744), checked by publishable_key_ok.
+# shellcheck disable=SC2034 # read by the scripts that source this
+readonly CLERK_KEY_RULE="pk_test_ or pk_live_, then base64 of <host>\$ (the key as Clerk's dashboard gives it)"
+readonly CLERK_HOST_PATTERN='^[A-Za-z0-9.-]+\.[A-Za-z]{2,}$'
+
+# <key>: whether the publishable key holds a Clerk Frontend API host, the way loadConfig's frontendApiHost reads it:
+# pk_test_ or pk_live_, then base64, padded or not (Clerk issues it unpadded), of <host>$, the host matching
+# CLERK_HOST_PATTERN. Base64url's - and _, which Node's decoder skips, are refused: Clerk keys hold none.
+publishable_key_ok() {
+  local rest decoded
+  ascii_match "$1" '^pk_(test|live)_[A-Za-z0-9+/]+={0,2}$' || return 1
+  rest=${1#pk_*_}
+  rest=${rest%%=*}
+  case $((${#rest} % 4)) in
+    1) return 1 ;;
+    2) rest+='==' ;;
+    3) rest+='=' ;;
+  esac
+  # A NUL, which bash would drop, becomes a newline, which no host holds; the x keeps a trailing newline.
+  decoded=$(base64 -d <<<"$rest" 2>/dev/null | tr '\0' '\n' && echo x) || return 1
+  decoded=${decoded%x}
+  [[ $decoded == *'$' ]] && ascii_match "${decoded%'$'}" "$CLERK_HOST_PATTERN"
+}
+
+# Prints the problem with VITE_CLERK_PUBLISHABLE_KEY, or nothing when publishable_key_ok accepts it. The key itself is
+# never printed.
+publishable_key_problem() {
+  publishable_key_ok "${VITE_CLERK_PUBLISHABLE_KEY:-}" ||
+    echo "VITE_CLERK_PUBLISHABLE_KEY holds no Clerk Frontend API host: it must be $CLERK_KEY_RULE"
+}
+
+# Guard Local's release values, in the form loadConfig reads (#733): server/src/repo-name.ts's REPO_FULL_NAME, whose
+# name is never . or .. (checked apart), and a positive safe integer (its size checked apart).
+readonly REPO_PATTERN='^[A-Za-z0-9_-]{1,100}/[A-Za-z0-9._-]{1,100}$'
+readonly REPO_RULE="<owner>/<name> only: owner 1-100 of A-Za-z0-9_-, name 1-100 of A-Za-z0-9._- (not . or ..)"
+readonly INSTALLATION_PATTERN='^[1-9][0-9]{0,15}$'
+readonly INSTALLATION_RULE="a positive whole number with no leading zero, at most 9007199254740991"
+
+# Prints the first problem with WARDEN_GUARD_LOCAL_RELEASE_REPO and WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID, or
+# nothing when both are fine or both unset (empty is unset). They go together: with one alone, the revision would stop
+# at its start after the database was migrated. Then each must be in the form loadConfig reads (REPO_RULE,
+# INSTALLATION_RULE), for the same reason.
+guard_local_release_problem() {
+  local repo=${WARDEN_GUARD_LOCAL_RELEASE_REPO:-} id=${WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID:-}
+  if [[ -n $repo && -z $id ]]; then
+    echo "set WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID too, or unset WARDEN_GUARD_LOCAL_RELEASE_REPO"
+  elif [[ -z $repo && -n $id ]]; then
+    echo "set WARDEN_GUARD_LOCAL_RELEASE_REPO too, or unset WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID"
+  elif [[ -n $repo ]] && { ! ascii_match "$repo" "$REPO_PATTERN" || [[ ${repo#*/} == . || ${repo#*/} == .. ]]; }; then
+    echo "WARDEN_GUARD_LOCAL_RELEASE_REPO must be $REPO_RULE"
+  # 9007199254740991 is the largest safe integer, 16 digits; bash's arithmetic holds 18 digits.
+  elif [[ -n $id ]] && { ! ascii_match "$id" "$INSTALLATION_PATTERN" || ((id > 9007199254740991)); }; then
+    echo "WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID must be $INSTALLATION_RULE"
+  fi
+}
+
+# Who may create a new Team (#723), as loadConfig reads WARDEN_TEAM_CREATORS (#732): its CLERK_USER_ID, comma-separated,
+# with spaces or tabs around each. An empty entry (a leading, trailing or doubled comma) is refused, as there. Stricter
+# than loadConfig on one point: its trim() also takes newlines and other blanks around an id (a non-breaking space, a
+# vertical tab), which this refuses, failing safe. The rule says so, as a newline (#865) or a non-breaking space (#871)
+# a web-UI paste leaves is invisible in the list.
+readonly TEAM_CREATOR_ID='[[:blank:]]*user_[A-Za-z0-9_]+[[:blank:]]*'
+readonly TEAM_CREATORS_PATTERN="^$TEAM_CREATOR_ID(,$TEAM_CREATOR_ID)*\$"
+readonly TEAM_CREATORS_RULE="Clerk user ids (user_ then letters, digits and _), comma-separated, with no empty entry, \
+and only ASCII spaces or tabs around an id (no newlines, CRs or other blanks)"
+
+# Prints the problem with WARDEN_TEAM_CREATORS, or nothing when it's unset or empty (an empty list) or
+# in the form loadConfig reads (TEAM_CREATORS_RULE): a list the server refuses would stop the revision at its start,
+# after the database was migrated. The list itself is never printed.
+team_creators_problem() {
+  local creators=${WARDEN_TEAM_CREATORS:-}
+  if [[ -n $creators ]] && ! ascii_match "$creators" "$TEAM_CREATORS_PATTERN"; then
+    echo "WARDEN_TEAM_CREATORS must be $TEAM_CREATORS_RULE"
+  fi
 }
 
 # <message>: the message, then exit 1.

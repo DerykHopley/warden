@@ -33,14 +33,19 @@ You need Node 24, pnpm 10 (`corepack enable pnpm` runs the version `package.json
    The JWT key is the JWKS Public Key (PEM) on the Clerk Dashboard's API keys page; with it, the server checks
    session tokens without calling Clerk.
 
-   Then make the agent hook's pseudonym key (once), piped straight into the keyring, so it's never shown:
+   Then make the agent hook's pseudonym key and the Laptop profiles' secrets key (once each), piped straight into
+   the keyring, so they're never shown:
 
    ```sh
    openssl rand -hex 32 | secret-tool store --label "Warden pseudonym key (local)" service warden-pseudonym-key
+   openssl rand -hex 32 | secret-tool store --label "Warden profile secrets key (local)" service warden-profile-secrets-key
    ```
 
-   This local key is apart from the live and preview ones, which `scripts/gcp-setup.sh` makes in Secret Manager
-   ("Setting up Google Cloud"). It's optional: without it the server runs, and only the hook endpoint answers 503.
+   These local keys are apart from the live and preview ones, which `scripts/gcp-setup.sh` makes in Secret Manager
+   ("Setting up Google Cloud"). Both are optional: without the pseudonym key the server runs, and only the hook
+   endpoint answers 503; without the profile secrets key, Laptop profile writes answer 503, since it seals each
+   profile's Application key, and Company devices get no Langfuse target (`langfuse: null` in their profile answer),
+   so they send no traces.
 
    For the Judge, its OpenRouter key and, optionally, the Langfuse project's two keys it traces with (Langfuse's
    project settings, API keys; leave both out and no trace is sent). These keyring entries are shared with other
@@ -129,6 +134,16 @@ runs per Team at a time. `--no-product` after the Team id seeds the demo Finding
 needed, and none of the ISA2027 state (no Repo Asset, Catalogue choice or review): the browser tests seed Acme and
 Bluebird that way.
 
+With the demo Product, the seed also makes the Team a Laptop profile, "Demo laptops" (Langfuse Cloud's EU region, or
+`LANGFUSE_BASE_URL` when set), and gives it to the Team's oldest Admin when they have none, so they can approve a
+laptop's Device login straight away. It reads three variables: `WARDEN_PROFILE_SECRETS_KEY`, which seals the profile's
+Application key as the server does, and `WARDEN_SEED_LANGFUSE_PUBLIC_KEY` and `WARDEN_SEED_LANGFUSE_SECRET_KEY`, the
+Application key itself (`.envrc` reads them from the keyring services `langfuse-cloud-app-public-key` and
+`langfuse-cloud-app-secret-key`). With any of them unset, or a value a Laptop profile refuses, it logs one line
+("demo Laptop profile skipped: …", naming the variable), makes no profile, and still exits 0. Run again, it finds the
+profile by name (any case) and changes nothing; an Admin who has another profile keeps it. `--no-product` makes no
+profile and logs no line.
+
 It refuses to start without `WARDEN_SEED_DEMO`. On a hosted database, `WARDEN_SEED_DEMO` must be the database's name,
 and the live database, `warden`, is always refused. A database counts as hosted when `PGHOST` is set to something other
 than `127.0.0.1`, `localhost` or `::1`, or when a password can reach it from anywhere `pg` looks: a `PGPASSWORD`, a
@@ -137,12 +152,14 @@ host alone can't tell). With `HOME` unset or empty, `pg` reads `.pgpass` from th
 (the folder you start `node server/src/seed.ts` in; `pnpm` gives the seed a `HOME` again), so a `.pgpass` there counts.
 If it can't check whether that `.pgpass` exists, the database counts as hosted. The refusal says which of these made it
 hosted; with a `~/.pgpass` for any server, the compose database, `warden`, is refused too. For an owner preview, through
-the Cloud SQL Auth Proxy:
+the Cloud SQL Auth Proxy, with the previews' own profile secrets key, so the preview can open the demo profile's
+Application key (`.envrc`'s local key would seal it where the preview can't):
 
 ```sh
 cloud-sql-proxy --port 5433 <project-id>:europe-west1:<instance> &
 PGHOST=127.0.0.1 PGPORT=5433 PGDATABASE=warden_preview PGUSER=warden_preview_app \
   PGPASSWORD="$(gcloud secrets versions access latest --secret warden-db-preview-app-password)" \
+  WARDEN_PROFILE_SECRETS_KEY="$(gcloud secrets versions access latest --secret warden-preview-profile-secrets-key)" \
   WARDEN_SEED_DEMO=warden_preview node server/src/seed.ts <team-id> --admin <Clerk user id>
 ```
 
@@ -205,6 +222,10 @@ the read-only app", with this Warden's own URLs.
    `GITHUB_APP_PRIVATE_KEY` (the `.pem` as downloaded), all three or none: with only some, it stops at start-up
    naming the missing or malformed ones. It reads them only when it starts: locally, restart it; on Cloud Run, the
    next release passes them to its new revision ("Releasing" below).
+   - Guard Local's downloads (`/api/guard-local/releases/<tag>/<asset>`) read the release repo through this same app,
+     and need two more settings beside these three: `GUARD_LOCAL_RELEASE_REPO` (the repo's `owner/name`) and
+     `GUARD_LOCAL_RELEASE_INSTALLATION_ID` (the app's installation on it), both or neither; with one alone or malformed,
+     the server stops at start-up naming it. Without them, or without the three above, the download route answers 503.
    - Locally, the committed `.envrc` reads them from the keyring. Store each once, then `direnv reload`. The last
      command reads the key from the `.pem` GitHub downloaded: replace the placeholder path with that file's.
 
@@ -511,6 +532,13 @@ OpenRouter key itself, at OpenRouter.
 mark the session safe or report nothing, Warden reports a Medium `guard/judge-steering-text` Finding citing those
 events itself, whatever the model answered, so the session is flagged even when the model obeys.
 
+**A SafeAgents check.** A Device sends a `SafeAgentsCheck` event when SafeAgents, on the laptop, flags a tool call or
+finds it suspicious. Metadata keeps the check and its signals' id, severity and title; Details and Content add its
+reason. The Judge reads it as one more event, in its own tag. For a session with one or more flagged checks, Warden
+reports a Medium `guard/safeagents-flagged` Finding citing them itself, beside the steering Finding, whatever the model
+answered; its summary counts the checks and never quotes them. A suspicious check is left to the model. The hook
+endpoint answers 204 to a SafeAgents check and stores nothing: only a Device sends one.
+
 **Traces.** With Langfuse's keys set (`LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY`), each Judge run on OpenRouter
 sends Langfuse Cloud (EU region, or `LANGFUSE_BASE_URL`) one trace of metadata only: the Team id and the run's outcome,
 and for each call its model, tokens, cost, times and outcome. Never an event, the prompt, the model's answer, a
@@ -669,10 +697,16 @@ against the Team's Clerk Organization.
   Role yet, joined through Clerk or invited and not visited since. They have no Role to show or change until their
   first visit, when they move into the table with their Role. Every Role sees the list; it's empty when Clerk's list
   can't be read.
+- **An Admin gives a person a Laptop profile in their row,** under their Role, once the Team has a Laptop profile
+  (made on Setup): "No Laptop profile" takes theirs away. A person needs one before they can approve their laptop's
+  `guard-local login`. Only an Admin sees or changes it; someone who hasn't opened Warden yet gets theirs once they do,
+  or with their invitation.
 
 ### Invitations
 
 - **Only an Admin invites,** from People, by email address, with the Role the person will have: Member, Lead or Admin.
+- **An invitation can carry a Laptop profile,** when the Team has one: the Admin picks it in the invitation form, and
+  the person has it from their first visit. A profile deleted since the form loaded sends nothing, and People says so.
 - **An invited Lead or Admin gets that Role at their first visit only while the inviter is still an Admin** in the
   Organization. When the inviter has left or lost Admin since, the person joins as a Member.
 - **Every invitation goes to Clerk as `org:member`,** whatever its Role; the Role travels in the invitation's metadata.
@@ -755,6 +789,237 @@ start, naming the variable, on any other value.
    so `POST /api/teams` is the only way a Team is made.
 4. The two repository variables set, as above.
 
+## Guard Local
+
+Guard Local is Warden's service on a developer's laptop. It installs for your own user, as a user service, with one
+command from your Warden. It runs on Linux (`x86_64` and `aarch64`, with a systemd user manager) and macOS (`arm64`
+and `x86_64`).
+
+You don't need to copy these from here: once your Admin gives you a Laptop profile on People, your Me page shows
+"Connect your laptop" in Your first day, with the two commands below written out for your Warden and your Team's id
+filled in, in place of the form for typing your laptop user name.
+
+```sh
+curl -fsSL https://<your Warden>/api/guard-local/install.sh | sh
+```
+
+The script checks everything it needs before it downloads or writes anything: that your Warden's address is `https`
+(plain `http` only for `localhost` or `127.0.0.1`), that you aren't root (run it without `sudo`), your OS and arch,
+`curl`, `tar`, `awk`, `mktemp` and `sha256sum` (`shasum` on macOS), on Linux that systemd's `systemctl --user`
+answers, and on macOS that you're logged in at the Mac (`launchctl print gui/<uid>`). It downloads over `https` only,
+redirects included, your platform's archive and `SHA256SUMS` from the same Warden, checks the
+archive against its line, places the binary, and runs `guard-local service install` and `guard-local status`. Run it
+again to install over what's there: it replaces the binary, the config and the service, and restarts it. A linked
+laptop stays linked; to move it to another Warden, uninstall first (which unlinks it), then install from the new
+one and log in again.
+
+**Upgrading.** The same command upgrades Guard Local in place: Warden always serves its newest published release, so
+running it again on a laptop with an older one installs the newest over it and restarts the service on it. An upgrade
+keeps the Device token in the keyring and `device.json` as they are (the link, the Device's kind, its Team and the
+Claude Code settings folder login routed), so there's no new login. `guard-local status` shows the version it runs on
+its first line (`guard-local --version` too), and `guard-local/CHANGELOG.md` says what each version changed. A laptop
+linked before 0.3.0 has no hook in its Claude Code settings, and an upgrade adds none, as only a login learns whether
+Warden took the laptop user: run `guard-local login` once after upgrading to start sending Agent events. From 0.3.0
+on, an upgrade keeps the hook, since the binary's path doesn't change.
+
+What goes where, under your home folder (or under `GUARD_LOCAL_ROOT` when it's set):
+
+| What | Where |
+|---|---|
+| The binary | `~/.local/bin/guard-local` |
+| The config (the Warden URL) | `~/.config/guard-local/config.json` |
+| The state, and on macOS the service's log | `~/.local/state/guard-local/` |
+| Once linked, this Device's id, kind and Team id (never its token) | `~/.local/state/guard-local/device.json` |
+| Once linked, the Device token | the OS keyring, under service `guard-local` (never a file) |
+| Once linked, Guard Local's hooks; while SafeAgents answers, its `ANTHROPIC_BASE_URL`; and on a Company device, its trace variables (below; the rest of the file is Claude Code's and yours) | `settings.json` in the Claude Code settings folder login routed (below): `~/.claude/settings.json`, or `$CLAUDE_CONFIG_DIR/settings.json` when login's shell set it |
+| SafeAgents: its install, uv's cache and Python, its journal and its health file | `~/.local/state/guard-local/safeagents/` |
+| The user service on Linux (`journalctl --user -u guard-local` shows its log) | `~/.config/systemd/user/guard-local.service` |
+| The user service on macOS | `~/Library/LaunchAgents/dev.warden.guard-local.plist` |
+
+When `~/.local/bin` isn't on your `PATH`, the script prints the line that adds it, for your shell's profile (with
+your home folder written out):
+
+```sh
+export PATH="/home/you/.local/bin:$PATH"
+```
+
+The service also runs [SafeAgents](https://github.com/huggingface/safeagents), a local proxy for model calls, in
+flag mode on `127.0.0.1:8899` (never 8787, so a SafeAgents of your own there is left alone). Installing it needs
+[uv](https://docs.astral.sh/uv/), on your `PATH` or in `~/.local/bin`: `guard-local service install` looks for it and
+records where it is. On the service's first start, it installs SafeAgents' pinned commit with that uv, with its own
+Python and cache, all under `~/.local/state/guard-local/safeagents/` (nothing goes in uv's usual folders), then keeps
+SafeAgents running: one that stops is started again, waiting 1 second, then longer, up to a minute. Stopping the
+service stops SafeAgents with it. The first install downloads SafeAgents and a Python, so it takes a minute or two.
+Without uv, Guard Local runs without SafeAgents: the install says so, and reports and heartbeats go on as before.
+Install uv, then run the install again. Claude Code's model calls go through SafeAgents only once the laptop is
+linked (below).
+
+When SafeAgents flags a tool call, or finds it suspicious, and the call then runs, Guard Local's hook sends Warden a
+SafeAgents check for it, beside the call's event: whether it was flagged or suspicious, SafeAgents' reason and its
+signals, never the call's arguments, the model or your prompts. It sends each check once, and only for a Team whose events it sends. Warden
+reads it as the `SafeAgentsCheck` event above.
+
+Then link this laptop to your Team, as yourself (not with `sudo`):
+
+```sh
+guard-local login --team <Team id>
+```
+
+It asks "Is this a Company device or a Personal device?" (answer `company` or `personal`, or `c` or `p`; with no
+terminal, pass `--kind company` or `--kind personal`). It prints a code and the page to type it on,
+`https://<your Warden>/device`: open it in your browser, signed in to Warden, and enter the code within the time it
+gives. Once you've approved it there, it says `Linked: this laptop is a Personal device in your Team.` (or a Company
+device). The Device token it gets is kept in your OS keyring (the Secret Service on Linux, the login Keychain on
+macOS), never in a file; with no keyring answering, it stops before asking Warden for a code. Run it again to link
+the laptop again, with a new token: in the same Team, the new login replaces the laptop's earlier Device, which Warden
+deletes with its token once you approve the new one (when it's yours; another person's Device on a shared laptop
+stays theirs). If your Laptop profile is taken away before the laptop is linked, it stops with Warden's words.
+
+Login also picks the Claude Code settings folder Guard Local looks after, the **routed folder**: the one Claude Code
+reads in the shell you log in from. With `CLAUDE_CONFIG_DIR` set there (and not empty), it's that folder, as given;
+otherwise it's the default, `~/.claude`. Login keeps it in `device.json`, so the service, `status` and uninstall all
+use that folder's `settings.json`, and Claude Code's login (`.claude.json`) is read from the same folder
+(`$CLAUDE_CONFIG_DIR/.claude.json`, or `~/.claude.json` for the default). `CLAUDE_CONFIG_DIR` must be an absolute
+path: a relative one, or a quoted `~/…` your shell didn't expand, is refused before login asks Warden anything. A
+folder that doesn't exist yet is created. Only one folder is routed at a time. To route another, run `guard-local
+login` again with `CLAUDE_CONFIG_DIR` set to it (or unset, for the default): login takes Guard Local's hooks,
+its `ANTHROPIC_BASE_URL` and its trace variables out of the folder it routed before (or says it couldn't, naming the file), and the service
+moves to the new folder within a few seconds, with no restart.
+
+Once linked, login adds Guard Local's hooks to Claude Code's user settings, the routed folder's `settings.json`, and
+says `Claude Code's events now go to Warden through Guard Local (in …)`, naming that file. Claude Code then runs `guard-local hook` for
+each SessionStart, PostToolUse, PostToolUseFailure, UserPromptSubmit and SessionEnd event, which sends it to Warden
+on the Device token. Only a session signed in to one of your Laptop profile's allowed orgs is sent: a signed-out
+session, or one in another org, sends nothing. The rest of the file (your permissions, another tool's hooks) is kept
+as it was, and logging in again replaces Guard Local's entries rather than adding more. An empty settings file (or
+one holding only spaces and line breaks) counts as none, as it does for Claude Code: login writes the hooks into
+it. A settings file that isn't a JSON object is left as it is: login still links the laptop, and prints a line
+naming the file; fix it, then run `guard-local login` again. With `USER` unset or empty, login doesn't add the
+hooks (Warden then doesn't know this laptop's user name, so the HTTP hook couldn't stand aside and each event would
+be stored twice), takes out any an earlier login added, and says why: set `USER` and log in again. Uninstalling
+takes the hooks out and keeps the rest of the file.
+
+While the laptop is linked and SafeAgents answers on `127.0.0.1:8899`, the service also puts
+`"env": {"ANTHROPIC_BASE_URL": "http://127.0.0.1:8899"}` in the routed folder's `settings.json`, so Claude Code's model calls
+(and so each tool call it makes) pass SafeAgents on their way to `https://api.anthropic.com`. Claude Code picks the
+value up from its next turn, in a session already open too. The rest of the file, and the rest of `env`, are kept as
+they were. The service
+takes the value out again when SafeAgents stops, stops answering on 8899, fails to start (8899 held by another
+program, say), or the service stops (before SafeAgents gets its stop), and first thing on its next start, even one
+that then stops (not set up, say), so a SafeAgents that's down never stops your work: new sessions go straight to
+Anthropic. A Claude Code session already open while the value was in keeps calling 8899 until you restart it: taking
+a variable out of the file doesn't unset it in a running session. While SafeAgents runs, the service looks again every second, so a
+login after the service started puts the value in within a few seconds. It changes the file only while no
+`guard-local login`, install or uninstall is changing it too; when one is, it leaves the file for that second and
+says so in its log.
+
+Guard Local stays out of the way of a base URL of your own, such as another proxy:
+
+- In your shell: `guard-local login` reads `ANTHROPIC_BASE_URL` from the shell you run it in (the service never sees
+  your shell), keeps only its origin (scheme, host and port, without a user name, password, path or query) in
+  `device.json`, and says `Claude Code's model calls won't go through SafeAgents: ANTHROPIC_BASE_URL is set in your
+  shell (<origin>). Unset it and run guard-local login again to put SafeAgents in the path.` A base URL you set or
+  unset in your shell after logging in counts only from your next login. It counts even when
+  the routed folder's `settings.json` holds the same value, so a login run inside a Claude Code session, which hands
+  its settings' `env` to the commands it runs, keeps Guard Local out too, until you log in again from a shell without
+  it.
+- In the routed folder's `settings.json`: any `ANTHROPIC_BASE_URL` there other than Guard Local's own is yours. Guard Local
+  never changes or removes it, and takes its own value out while yours is there.
+
+An empty `ANTHROPIC_BASE_URL` counts as none in either place; Guard Local writes its own value over an empty one in
+the routed folder's `settings.json`. Guard Local's own value counts as its own in either place with or without a trailing `/`
+(`http://127.0.0.1:8899/`); `localhost`, another port or a path is yours.
+
+On a Company device, Claude Code's traces of the sessions that go through SafeAgents also go to your company's
+Langfuse: the host your Laptop profile names, with its Application key, which Warden sends a Company device only. The
+service puts Guard Local's **trace variables** in the routed folder's `settings.json` `env`:
+`CLAUDE_CODE_ENABLE_TELEMETRY=1`, `CLAUDE_CODE_ENHANCED_TELEMETRY_BETA=1`, `OTEL_TRACES_EXPORTER=otlp`,
+`OTEL_EXPORTER_OTLP_TRACES_PROTOCOL=http/json` and `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://127.0.0.1:8898/v1/traces`.
+Claude Code then sends its spans to Guard Local's relay on `127.0.0.1:8898`, which adds the key (never written to a
+file) and tags each span with its org. They go in and out with the base URL above, and only while Warden's last
+answer gave this Device a Langfuse target and the relay holds 8898; Warden saying no (a Personal device, say) takes
+them out at the service's next read of it, once each heartbeat (every 5 minutes); Warden not answering leaves them
+as they are. Guard Local sets none of Claude Code's `OTEL_LOG_*` flags, so your prompts and tool
+details aren't in the spans (what is: `docs/data.md`, "The company's Langfuse"). SafeAgents' checks go there too:
+Claude Code's hook posts each one to the relay, which sends it as a `safeagents.check` span and a `safeagents.check`
+score, under the tool call it checked: in that call's trace, when Claude Code's span for the call passes the relay
+within 30 seconds, else on a trace of its own in that session's traces. A Personal device sends no traces and no
+checks.
+
+Guard Local stays out of the way of telemetry of your own, as it does for a base URL. Any `OTEL_*` variable,
+`CLAUDE_CODE_ENABLE_TELEMETRY` or `CLAUDE_CODE_ENHANCED_TELEMETRY_BETA` set in the shell you log in from keeps its
+trace variables out. Guard Local's own values count as yours too, unless its endpoint
+(`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://127.0.0.1:8898/v1/traces`) is set beside them, as in a login run inside a
+Claude Code session: so `CLAUDE_CODE_ENABLE_TELEMETRY=1` alone in your shell keeps Guard Local out. Login keeps their
+names, never their values, in `device.json`, and on a Company device says `Claude Code's traces won't go to your
+company's Langfuse: <names> set in your shell. Unset them and run guard-local login again.` So does any of them in
+the routed folder's `settings.json` `env`, or an `otelHeadersHelper` there; Guard Local never changes or removes
+yours. When you add an exporter or endpoint of your own there beside Guard Local's, it takes out only its trace-only
+entries (the endpoint, its protocol and `OTEL_TRACES_EXPORTER`) and leaves `CLAUDE_CODE_ENABLE_TELEMETRY` and
+`CLAUDE_CODE_ENHANCED_TELEMETRY_BETA`, which your telemetry needs on; they then count as yours, so take them out
+yourself if you drop your telemetry. Beside a setting of yours that sends nothing by itself, such as
+`OTEL_LOG_USER_PROMPTS` or `otelHeadersHelper`, it takes the two switches out too. Telemetry you set in your shell after logging in isn't seen until your next
+login, and for a variable set in both, Claude Code's settings win over your shell, so until then new sessions' traces
+still go to the relay. A `device.json` from before Guard Local read the shell's telemetry keeps traces out until you
+log in again.
+
+Guard Local doesn't read a project's `.claude/settings.json` or `.claude/settings.local.json`. From Claude Code
+v2.1.282, a project's settings can't set telemetry export variables anyway, apart from off values:
+`OTEL_TRACES_EXPORTER=none` there keeps that project's traces from going anywhere. On an older Claude Code, a
+project's own `OTEL_EXPORTER_OTLP_ENDPOINT` loses, for traces, to Guard Local's traces endpoint, so that project's
+traces go to your company's Langfuse; upgrade Claude Code, or set your telemetry in your shell before logging in.
+
+`guard-local status` shows the version, the Warden URL, whether the service is running, SafeAgents, and whether this
+laptop is linked. SafeAgents' line reads `safeagents: running on 127.0.0.1:8899 (flag)`, `starting` (installing or
+starting up), `not running: <why>` (the service isn't running, or SafeAgents stopped and waits to start again), or
+`uv not found: …` with what to do. The `claude settings:` line after it names the routed folder and where it came
+from: `claude settings: /home/you/.claude-work (CLAUDE_CONFIG_DIR at login)`, `claude settings: /home/you/.claude
+(the default)`, or `claude settings: none routed: this laptop isn't linked`. The `other claude settings:` line right
+after it lists any other Claude Code settings folder Guard Local finds, none of which it routes: the
+default folder when `~/.claude.json` exists, and each folder directly in your home whose name starts with `.claude`
+and holds a `.claude.json` (such as `~/.claude-personal`). It reads `none`, the folders' paths each with `(not
+routed)` (`other claude settings: /home/you/.claude-personal (not routed)`), or `unknown (<why>)` when your home
+folder can't be listed or `device.json` can't be read. On a laptop that isn't linked, it compares with the default
+folder. It only checks that the files exist, opens none, and shows the paths on this laptop only. A folder elsewhere,
+or named otherwise (`~/work/claude`), isn't found. The `model calls:` line after that says
+what a new Claude Code session would do, from what the routed folder's `settings.json` holds now. It reads `through SafeAgents (http://127.0.0.1:8899)` only while the
+file holds Guard Local's value; `not through SafeAgents yet: …` while the service hasn't written it in (a login is
+changing the file, say); `sent to SafeAgents (http://127.0.0.1:8899) by Guard Local's ANTHROPIC_BASE_URL, still in
+…, though <why>` while a value of Guard Local's is still there when it shouldn't be (while SafeAgents is down, new
+sessions' model calls fail until it answers again or Guard Local takes it out); or `not through SafeAgents: <why>`:
+the laptop isn't linked, SafeAgents isn't running (with `Claude Code sessions started while it was in the path keep
+calling it until they're restarted`), a base URL is set in your shell or in your settings (naming which, and its
+origin), or the settings file can't be changed (and why). The `traces:` line after it says where a new session's
+traces go, from the same file, never with a key, a value or the Langfuse host: `traces: to your company's Langfuse,
+through Guard Local's relay (http://127.0.0.1:8898)`; `traces: Guard Local's trace variables are still in …, though
+the service isn't running: new Claude Code sessions' traces go nowhere`; or `traces: not sent: <why>`, the first of:
+the laptop isn't linked; model calls don't go through SafeAgents; telemetry of your own set in your shell at login
+or in the file (naming the variables); log in again so Guard Local can check your shell; a Personal device; or the
+service holds no Langfuse target from Warden, or its relay can't listen on 8898 (its log says which). On
+a linked laptop it reads the Device token from the keyring and asks Warden which kind it holds for this
+laptop's Device, so a kind an Admin changed on People shows here. The keyring and Warden together get at most 5
+seconds, so a locked keyring or a Keychain prompt with no one there (an install over SSH) doesn't hold it up:
+
+- `linked: yes, a Company device` (or `a Personal device`): the kind Warden holds.
+- `linked: no (Warden no longer knows this laptop's Device …)`: a later login replaced it, or its person left the
+  Team. Run `guard-local login`.
+- `linked: yes, a Company device (Warden refuses it until an Admin gives its person a Laptop profile on People)`.
+- `linked: yes, a Company device as of its login (Warden's kind couldn't be read: <why>)`: the kind from the
+  login, when the config can't be read, there's no token, the keyring or Warden doesn't answer within those 5
+  seconds, or Warden answers anything else.
+- `linked: no` when the laptop was never linked, or `linked: unknown (<why>)` when `device.json` can't be read; then
+  neither the keyring nor Warden is asked.
+
+The token is never printed, and the exit code is the service's: 0 when it's running, 1 when it isn't. To remove Guard
+Local (its service, config, state, keyring entry, Claude Code hooks, base URL and trace variables, and binary):
+
+```sh
+curl -fsSL https://<your Warden>/api/guard-local/install.sh | sh -s -- --uninstall
+```
+
+With nothing installed, it says there's nothing to remove. If the binary is gone but its service, config or state
+is still there, it lists what's left: install again, then uninstall.
+
 ## Checks
 
 The fast lane (`.github/workflows/fast-lane.yml`) runs on every pull request into `main` or `spec/**`, and on push
@@ -803,6 +1068,40 @@ test leaves its trace in `e2e/test-results/`.
 
 The pre-push hook (`.githooks/pre-push`) runs `pnpm lint`, `pnpm format:check`, `pnpm typecheck` and
 `pnpm design-lint`.
+
+### Guard Local (Rust)
+
+Guard Local, the service that runs on a laptop, is the Rust crate in `guard-local/`, with its toolchain pinned in
+`guard-local/rust-toolchain.toml`. Nothing Rust needs to be on your machine: both commands run under podman.
+
+- `guard-local/scripts/cargo.sh <args>` runs cargo in the pinned Rust image plus `musl-tools` (built from
+  `guard-local/scripts/cargo.Containerfile` on first use; the musl target's TLS library needs its C compiler), with
+  the crate mounted and the cargo cache in named podman volumes: `cargo.sh test`, `cargo.sh clippy --all-targets -- -D warnings`, `cargo.sh fmt`,
+  `cargo.sh run -- --version`. Cargo's build output goes to one podman volume, `guard-local-cargo-target`, shared by
+  every checkout, so a worktree keeps no `guard-local/target` of its own. Inside it, each checkout builds in a folder
+  of its own, so a checkout never runs another checkout's build (cargo judges the crate fresh by file times alone);
+  two builds in one checkout wait on cargo's lock. Each checkout's folder holds a full build (a few G), so a build
+  removes the folders of checkouts that are gone (a deleted worktree's), never one another build is using: each build
+  records its checkout's path in `~/.local/state/guard-local/cargo-checkouts/`. `cargo.sh clean` is for clearing
+  everything, not routine: it empties every checkout's folder, live ones too. Folders built before builds kept a
+  record are never removed that way, so run `cargo.sh clean` once to clear them.
+  `cargo.sh copy-out <dir> <file>...` copies a built file out of the volume (as cargo names it, under
+  `/cargo-target/target/`).
+  With under 20G free on the filesystem holding podman's storage, `cargo.sh` refuses with exit 2 before it builds,
+  and names the commands that free space (`cargo.sh clean`, `podman image prune`).
+- `guard-local/scripts/container-test.sh` builds the musl binary and a test image with systemd, D-Bus and a keyring,
+  starts it, and runs the container-only tests there against a real systemd user manager, among them the install
+  script's (`guard-local/install.sh`, run against a stub Warden serving an archive of that binary) and `login`'s
+  (against a stub of the Device API, with the token in the container's Secret Service). Before it builds, it
+  downloads the last published release's Linux `x86_64` archive from GitHub and checks it against the SHA-256 pinned
+  in the script, for the upgrade test (that release installed and linked, then this build installed over it); a
+  failed download or another hash stops it before any build. Those tests are
+  `#[ignore]`d and refuse to run anywhere else, so neither a plain `cargo test` nor `--ignored` reaches your own user
+  services.
+
+The fast lane's `guard-local` job runs `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`,
+`cargo test`, `guard-local/tests/outside-container.sh` (the container tests' guards, checked on the runner) and
+`container-test.sh`, in parallel with the job above. The pre-push hook leaves Rust to CI.
 
 ## Setting up Google Cloud
 
@@ -868,7 +1167,7 @@ the `warden_preview` database, and nothing in it can act as a live account or ro
 | Artifact Registry | the Docker repositories `warden` (releases) and `warden-preview` (owner previews), in `europe-west1` |
 | Cloud SQL | the databases `warden` and `warden_preview`; daily backups, 7 kept; point-in-time recovery with 6 days of logs (Cloud SQL's docs ask for fewer log days than backups); no authorized networks, connectors required, and encrypted connections only (`--ssl-mode=ENCRYPTED_ONLY`) |
 | Logging | the `_Default` log bucket keeps 30 days; Data Access audit logs (`DATA_READ`) for Secret Manager only, so each read of a secret is recorded |
-| Secrets | `warden-db-app-password`, `warden-db-migrate-password`, `warden-db-admin-password`, `warden-db-preview-app-password` and `warden-db-preview-migrate-password`, and the agent hook's pseudonym keys `warden-pseudonym-key` (the live service's) and `warden-preview-pseudonym-key` (the owner previews' own), each a random value piped straight into Secret Manager (never printed or written to a file), stored in `europe-west1` only. A secret that exists is left alone. The pseudonym keys are never rotated: a new key gives every developer a new pseudonym, so their earlier sessions no longer match. It then prints all sixteen secrets' replication (the Judge's three included), and the write app's two when they exist |
+| Secrets | `warden-db-app-password`, `warden-db-migrate-password`, `warden-db-admin-password`, `warden-db-preview-app-password` and `warden-db-preview-migrate-password`, the agent hook's pseudonym keys `warden-pseudonym-key` (the live service's) and `warden-preview-pseudonym-key` (the owner previews' own), and the Laptop profiles' secrets keys `warden-profile-secrets-key` (the live service's) and `warden-preview-profile-secrets-key` (the owner previews' own), each a random value piped straight into Secret Manager (never printed or written to a file), stored in `europe-west1` only. A secret that exists is left alone. The pseudonym keys are never rotated: a new key gives every developer a new pseudonym, so their earlier sessions no longer match. The profile secrets keys aren't rotated either: a new key leaves every stored Application key unopenable. It then prints all eighteen secrets' replication (the Judge's three included), and the write app's two when they exist |
 | Database roles | run from your machine, as `postgres`, through the Cloud SQL Auth Proxy on a free local port: `server/src/roles.ts` makes the live roles (`warden_migrate`, `warden_app`, `warden_admin`) on `warden`, with their three passwords, then the preview roles (`warden_preview_migrate`, `warden_preview_app`, `warden_preview_admin`) on `warden_preview`, with the app and migrate passwords only: no preview Job runs as it, so `warden_preview_admin` can't log in. Each database lets only its own set connect. The passwords go from Secret Manager into that one process's environment only; the proxy is stopped when the script ends, also on failure. No service account reads the `postgres` password, so **rerun the script after a change to `createRoles`** |
 | Service accounts | none has a key. See the table below |
 | Workload Identity Federation | the pool `github` and its provider `warden`, which admits only the repository you name, by its numeric id, only a push or a manual dispatch, and only on its `main` and `preview/*` branches. The provider maps each token to its repository id and branch kind (`attribute.deploy`, such as `<repo-id>:main`): only this repository's `main` tokens may act as `warden-deploy`, and only its `preview/*` tokens as `warden-preview-deploy`, so a token from another repository can never match, even through another provider in the pool |
@@ -880,12 +1179,12 @@ the `warden_preview` database, and nothing in it can act as a live account or ro
 
 | Account | Used by | May |
 |---|---|---|
-| `warden-run` | the `warden` service | Cloud SQL client; read `warden-db-app-password`, `warden-clerk-secret`, `warden-clerk-jwt-key`, `warden-github-app-client-secret` and `warden-github-app-private-key` (it and `warden-preview-run` are the only accounts that read the GitHub app's client secret, which signs people in); `warden-pseudonym-key`, the only account that reads it; when they exist, `warden-github-write-app-client-secret` and `warden-github-write-app-private-key`, for Fix PRs; start `warden-scan` with an override (`roles/run.jobsExecutorWithOverrides` on that Job only) |
+| `warden-run` | the `warden` service | Cloud SQL client; read `warden-db-app-password`, `warden-clerk-secret`, `warden-clerk-jwt-key`, `warden-github-app-client-secret` and `warden-github-app-private-key` (it and `warden-preview-run` are the only accounts that read the GitHub app's client secret, which signs people in); `warden-pseudonym-key` and `warden-profile-secrets-key`, the only account that reads each; when they exist, `warden-github-write-app-client-secret` and `warden-github-write-app-private-key`, for Fix PRs; start `warden-scan` with an override (`roles/run.jobsExecutorWithOverrides` on that Job only) |
 | `warden-migrate` | the live migration job | Cloud SQL client; read `warden-db-app-password` and `warden-db-migrate-password`. Not the `postgres` password |
 | `warden-daily` | the daily expiry Job `warden-daily-expiry` (the setup script makes it; each release updates its image) | Cloud SQL client; read `warden-db-app-password` and `warden-db-admin-password`. The only account that reads the admin password, so the server can't list Teams |
 | `warden-scan` | the Scan Job `warden-scan` (the setup script makes it; each release updates its image) | Cloud SQL client; read `warden-db-app-password` and `warden-github-app-private-key`, to read the Team's repos as the GitHub app; and the Judge's `warden-openrouter-api-key`, `warden-langfuse-public-key` and `warden-langfuse-secret-key`, the only accounts that read them with `warden-preview-scan`. Never the admin password: it works inside one Team and lists none. Never the GitHub app's client secret, so it can't sign anyone in to GitHub |
 | `warden-deploy` | GitHub Actions on `main` | Cloud Run developer on the project; writer on the `warden` repository; act as `warden-run`, `warden-migrate`, `warden-daily` and `warden-scan`. Reads no secret |
-| `warden-preview-run` | the `warden-preview` service | Cloud SQL client; read `warden-db-preview-app-password`, `warden-clerk-secret`, `warden-clerk-jwt-key`, `warden-github-app-client-secret` and `warden-github-app-private-key` (as `warden-run` does: previews share the live read-only GitHub app); `warden-preview-pseudonym-key`, the only account that reads it (never the live key, so a preview's pseudonyms can't be matched against live ones); when they exist, the write app's `warden-github-write-app-client-secret` and `warden-github-write-app-private-key` (previews share the live write app too); start `warden-scan-preview` with an override (on that Job only) |
+| `warden-preview-run` | the `warden-preview` service | Cloud SQL client; read `warden-db-preview-app-password`, `warden-clerk-secret`, `warden-clerk-jwt-key`, `warden-github-app-client-secret` and `warden-github-app-private-key` (as `warden-run` does: previews share the live read-only GitHub app); `warden-preview-pseudonym-key` and `warden-preview-profile-secrets-key`, the only account that reads each (never the live keys, so a preview's pseudonyms can't be matched against live ones, and a preview can't open a live Laptop profile's Application key); when they exist, the write app's `warden-github-write-app-client-secret` and `warden-github-write-app-private-key` (previews share the live write app too); start `warden-scan-preview` with an override (on that Job only) |
 | `warden-preview-migrate` | the `warden-migrate-preview` job | Cloud SQL client; read `warden-db-preview-migrate-password` only |
 | `warden-preview-scan` | the preview Scan Job `warden-scan-preview` (the setup script makes it; each preview updates its image) | Cloud SQL client; read `warden-db-preview-app-password`, `warden-github-app-private-key` and the Judge's three (as `warden-scan` does). Never a live password, the admin password or the GitHub app's client secret |
 | `warden-preview-deploy` | GitHub Actions on `preview/*` | Cloud Run developer on the `warden-preview` service and the `warden-migrate-preview` and `warden-scan-preview` jobs only, never the project; writer on the `warden-preview` repository only; act as `warden-preview-run`, `warden-preview-migrate` and `warden-preview-scan` only. Reads no secret |
@@ -952,6 +1251,15 @@ GitHub repository that deploys (Warden's own: `coherent-bay-515713-r7`, `warden-
    gh variable set WARDEN_JUDGE_KEYS --body on --repo <owner>/<repo>
    ```
 
+   The script doesn't know who may create a new Team, so it prints no line for `WARDEN_TEAM_CREATORS`. Set it
+   yourself to the Clerk user ids of those people (yours, at least), comma-separated. It's optional: unset or empty,
+   the list is empty on a release or a preview, and only the Team creation limit decides ("Creating a Team"). The ids sign nobody in, but this public
+   repo's workflow logs show them, like the client ids:
+
+   ```sh
+   gh variable set WARDEN_TEAM_CREATORS --body '<user_id>[,<user_id>...]' --repo <owner>/<repo>
+   ```
+
 **Why the database keeps a public IP.** A private IP needs a VPC network, private services access and Direct VPC
 egress, and Warden has none of them. Instead the instance has no authorized networks, so no address can reach it
 directly, and connector enforcement is on, so only the Cloud SQL Auth Proxy and Google's Cloud SQL connectors can
@@ -983,7 +1291,10 @@ reads three variables: `WARDEN_TEAM_CREATORS` (Clerk user ids, `user_...`, comma
 create a Team), `WARDEN_TEAM_CREATION_LIMIT` (`discord`, the default, or `open`) and `WARDEN_DISCORD_SERVER_ID` (the
 Discord server whose members may create a Team under `discord`; 17 to 20 digits). The server stops at start, naming
 the variable, on a limit or a server id in another form. "Creating a Team", above, says who passes and how to set
-each.
+each. On Cloud Run all three come from repository variables of the same names, which each release and each preview
+hands to its revision (#732, #900); one set by hand on the service is gone at the next release, as each sets the
+revision's values afresh. To set the Team creators list, `gh variable set WARDEN_TEAM_CREATORS` ("Setting up Google
+Cloud", step 4).
 
 ## Owner previews
 
@@ -1008,10 +1319,20 @@ replace the preview.
    repository variables `GCP_PROJECT_ID`, `GCP_PREVIEW_DEPLOY_SA`, `GCP_WIF_PROVIDER`, `CLOUD_SQL_CONNECTION`,
    `VITE_CLERK_PUBLISHABLE_KEY` and `WARDEN_GITHUB_APP_CLIENT_ID` must be set. Without `GCP_PROJECT_ID` or `GCP_PREVIEW_DEPLOY_SA`, the run deploys
    nothing and stays green, with a notice naming every missing variable. With those two but another missing, it
-   fails, naming each. `WARDEN_GITHUB_WRITE_APP_CLIENT_ID` is optional, and not checked: see step 6. The Team
-   creation limit's `WARDEN_TEAM_CREATION_LIMIT` and `WARDEN_DISCORD_SERVER_ID` are optional too, but with the six
-   set, each is checked in the form the server reads (`discord` or `open`; 17 to 20 digits), and a value in another
-   form fails the run, naming the variable, before anything is built.
+   fails, naming each. `WARDEN_GITHUB_WRITE_APP_CLIENT_ID` is optional, and not checked: see step 6.
+   `WARDEN_GUARD_LOCAL_RELEASE_REPO` and `WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID` are optional too, but go
+   together, both or neither: the repo as `<owner>/<name>` (no `https://github.com/`, no trailing `/` or `.git`) and
+   the installation a positive whole number. With all six set, the check also holds these to the deploy's own rules,
+   before the build: with one alone, the run fails naming the missing one; with either in another form, it fails
+   naming that one. It checks too that `VITE_CLERK_PUBLISHABLE_KEY` holds a Clerk host (`pk_test_` or `pk_live_`,
+   then the host in base64, as Clerk's dashboard gives it), without printing the key. `WARDEN_TEAM_CREATORS` is
+   optional too: Clerk user ids (`user_` then letters, digits and `_`), comma-separated, spaces around each allowed;
+   unset or empty, the preview's Team creators list is empty. Set in another form (an empty entry, a trailing
+   comma, an email, an `org_` id), the check fails naming it, without printing the list. The Team creation limit's
+   `WARDEN_TEAM_CREATION_LIMIT` and `WARDEN_DISCORD_SERVER_ID` are optional too, and each is checked in the form the
+   server reads (`discord` or `open`; 17 to 20 digits): a value in another form fails the run, naming the variable,
+   before anything is built. With more than one bad value, it names each. The deploy script checks the same values
+   again before it migrates (step 4), as a second line of defence.
 2. **Build** the image, with no Google credentials.
 3. Sign in to Google Cloud through Workload Identity Federation (no key) as `warden-preview-deploy`, and push the
    image to the `warden-preview` repository, tagged with the commit.
@@ -1032,15 +1353,23 @@ replace the preview.
    `projects/<project-id>/locations/europe-west1/jobs/warden-scan-preview`, which "Scan now" and a GitHub link start,
    and it gets the read-only GitHub app's settings as a release does: `GITHUB_APP_CLIENT_ID` from the repository
    variable, and the secrets `GITHUB_APP_CLIENT_SECRET` and `GITHUB_APP_PRIVATE_KEY`, pinned. It always gets the agent
-   hook's `WARDEN_PSEUDONYM_KEY` from the previews' own `warden-preview-pseudonym-key`, pinned, never the live key; with
-   that secret missing, Cloud Run refuses the revision and the run fails. When the optional
+   hook's `WARDEN_PSEUDONYM_KEY` from the previews' own `warden-preview-pseudonym-key`, and the Laptop profiles'
+   `WARDEN_PROFILE_SECRETS_KEY` from the previews' own `warden-preview-profile-secrets-key`, each pinned, never the
+   live key; with either secret missing, Cloud Run refuses the revision and the run fails. When the optional
    repository variable `WARDEN_GITHUB_WRITE_APP_CLIENT_ID` is set, it also gets the write app's, which switch Fix PRs
    on: `GITHUB_WRITE_APP_CLIENT_ID` from it, and the secrets `GITHUB_WRITE_APP_CLIENT_SECRET` and
    `GITHUB_WRITE_APP_PRIVATE_KEY`, pinned (previews share the live write app). Unset or empty, it gets none of the
-   three and runs with Fix PRs off. The Scan Job (step 5) never gets the write app's. The revision gets the
-   repository variables `WARDEN_TEAM_CREATION_LIMIT` and `WARDEN_DISCORD_SERVER_ID` as given, each only when set, the same two a
-   release reads; unset or empty, it gets none, and only the Team creators list may create a Team on the preview
-   ("Creating a Team"). No job gets either.
+   three and runs with Fix PRs off. The Scan Job (step 5) never gets the write app's. With the optional repository
+   variables `WARDEN_GUARD_LOCAL_RELEASE_REPO` (`<owner>/<repo>`) and `WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID` (the
+   read-only app's installation on that repo) set, it also gets `GUARD_LOCAL_RELEASE_REPO` and
+   `GUARD_LOCAL_RELEASE_INSTALLATION_ID` from them, which switch Guard Local's install and download routes on (see
+   "Releasing Guard Local"; a preview reads the same releases as the live service). Unset or empty, it gets neither,
+   and those routes answer 503. The Scan Job never gets them. With the optional repository variable
+   `WARDEN_TEAM_CREATORS` set, it also gets `WARDEN_TEAM_CREATORS`, as given, so those people may always create a new
+   Team on the preview; unset or empty, it gets none, and the list is empty. It also gets the repository variables
+   `WARDEN_TEAM_CREATION_LIMIT` and `WARDEN_DISCORD_SERVER_ID` as given, each only when set, the same two a release
+   reads; unset or empty, it gets none, and only the Team creators list may create a Team on the preview ("Creating a
+   Team"). No job gets any of the three.
 7. **Health gate:** call `/api/health` on the tag's URL for up to about 90 seconds (a cold start) until it answers
    200, or fail the run. When the deploy (step 6) or the health gate fails, `warden-scan-preview` already runs this
    image (step 5), and the run says so: every preview's Scans run it until you push a working preview again.
@@ -1081,7 +1410,8 @@ read into `warden_preview` only.
 number, never `latest`. The numbers live in `secret_version` in `scripts/lib/cloud-run.sh`. To move one: add the
 new version (`gcloud secrets versions add <secret> --data-file=-`), change its number there in a PR, merge it, then
 push a preview. Disable the old version only after no running revision reads it. The two pseudonym keys never move:
-a new key gives every developer a new pseudonym.
+a new key gives every developer a new pseudonym. The two profile secrets keys don't move either: a new key leaves
+every stored Application key unopenable.
 
 **Logs:** the workflow run on GitHub (Actions, "Preview"); the migration job's and the Scan Job's executions
 (`gcloud run jobs executions list --job warden-migrate-preview --region europe-west1`, and the same for
@@ -1103,10 +1433,20 @@ notice naming each missing variable (a rollback needs the first four). A release
 `WARDEN_GITHUB_APP_CLIENT_ID`: without it, the release fails naming it after the image is pushed to Artifact Registry,
 before anything is migrated or deployed. A rollback needs it too, for the Scan Job: without it, the rollback fails
 naming it before it changes anything. `WARDEN_GITHUB_WRITE_APP_CLIENT_ID` is optional: set, a release switches Fix
-PRs on (step 4); unset or empty, the release runs with Fix PRs off. `WARDEN_TEAM_CREATION_LIMIT` and
-`WARDEN_DISCORD_SERVER_ID` are optional too ("Creating a Team"): set, the revision gets each (step 4); unset or empty,
-only the Team creators list may create a Team. A value in another form fails the release, naming the variable,
-before anything is migrated or deployed.
+PRs on (step 4); unset or empty, the release runs with Fix PRs off. `WARDEN_GUARD_LOCAL_RELEASE_REPO` and
+`WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID` are optional too: set, a release serves Guard Local's install script
+and binaries (step 4, and "Releasing Guard Local"); unset or empty, those routes answer 503. They go together, both
+or neither, the repo as `<owner>/<name>` (no `https://github.com/`, no trailing `/` or `.git`) and the installation a
+positive whole number: with one alone, the release fails naming the missing one, and with either in another form,
+naming that one. `WARDEN_TEAM_CREATORS` is optional too: Clerk user ids (`user_` then letters, digits and `_`),
+comma-separated, spaces around each allowed; set, those people may always create a new Team (step 4); unset or empty,
+the list is empty, even when a list was set on the service by hand. In another form (an empty entry, a trailing
+comma, an email, an `org_` id), the release fails naming it, without printing the list. `WARDEN_TEAM_CREATION_LIMIT`
+and `WARDEN_DISCORD_SERVER_ID` are optional too ("Creating a Team"): set, the revision gets each (step 4); unset or
+empty, only the Team creators list may create a Team. A value in another form fails the release, naming the
+variable. `VITE_CLERK_PUBLISHABLE_KEY` must hold a Clerk host (`pk_test_` or `pk_live_`, then the host in base64, as
+Clerk's dashboard gives it): otherwise the release fails naming it, without printing the key. Each of these fails
+after the image is pushed, before anything is migrated or deployed.
 
 **What a release does** (`.github/workflows/release.yml`, then `scripts/cloud-run-deploy.sh <image> release`):
 
@@ -1127,13 +1467,19 @@ before anything is migrated or deployed.
    installation starts it too, for the first Scan of the linked repos, and uses one of the Team's hourly Scans; the
    link answers once the Job has started, which can take up to about 20 seconds. It also gets the GitHub app's
    settings: `GITHUB_APP_CLIENT_ID` from the repository variable, and the secrets `GITHUB_APP_CLIENT_SECRET` and
-   `GITHUB_APP_PRIVATE_KEY`, pinned, and the agent hook's `WARDEN_PSEUDONYM_KEY` from `warden-pseudonym-key`, pinned,
-   always. With the optional repository variable `WARDEN_GITHUB_WRITE_APP_CLIENT_ID` set, it also
+   `GITHUB_APP_PRIVATE_KEY`, pinned, and the agent hook's `WARDEN_PSEUDONYM_KEY` from `warden-pseudonym-key` and the
+   Laptop profiles' `WARDEN_PROFILE_SECRETS_KEY` from `warden-profile-secrets-key`, each pinned, always. With the optional repository variable `WARDEN_GITHUB_WRITE_APP_CLIENT_ID` set, it also
    gets the write app's, for Fix PRs: `GITHUB_WRITE_APP_CLIENT_ID` from it, and the secrets
    `GITHUB_WRITE_APP_CLIENT_SECRET` and `GITHUB_WRITE_APP_PRIVATE_KEY`, pinned; without it, none of the three. With
    `WARDEN_TEAM_CREATION_LIMIT` or `WARDEN_DISCORD_SERVER_ID` set, it gets each as given; unset or empty, none, and
    the server's default holds (`discord` with no Discord server: the Team creators list alone). No job gets either. A
    preview's revision gets the same, naming `warden-scan-preview` instead (see "Owner previews"). A revision with no Scan Job starts no Scan when an installation is linked.
+   With the optional repository variables `WARDEN_GUARD_LOCAL_RELEASE_REPO` and
+   `WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID` set, it also gets `GUARD_LOCAL_RELEASE_REPO` and
+   `GUARD_LOCAL_RELEASE_INSTALLATION_ID` from them, for Guard Local's install and download routes; without them,
+   neither, and those routes answer 503. No job gets them. With the optional repository variable
+   `WARDEN_TEAM_CREATORS` set, it also gets `WARDEN_TEAM_CREATORS`, as given, for who may always create a new Team
+   ("Creating a Team"); without it, none, and the list is empty. No job gets it.
 5. **Health gate:** call `/api/health` on the tag's URL (`https://candidate---warden-<project-number>.europe-west1.run.app`)
    for up to about 90 seconds until it answers 200. If it never does, the release fails and the revision gets no
    traffic.
@@ -1180,7 +1526,7 @@ starts after a rollback moved the traffic releases forward from it, as any merge
 
 Secrets are pinned as for previews: see "Secrets are pinned" in "Owner previews" above. The live service reads
 `warden-db-app-password`, `warden-clerk-secret`, `warden-clerk-jwt-key`, `warden-github-app-client-secret`,
-`warden-github-app-private-key` and `warden-pseudonym-key`, and the write app's `warden-github-write-app-client-secret` and
+`warden-github-app-private-key`, `warden-pseudonym-key` and `warden-profile-secrets-key`, and the write app's `warden-github-write-app-client-secret` and
 `warden-github-write-app-private-key` when `WARDEN_GITHUB_WRITE_APP_CLIENT_ID` is set; the migration job
 `warden-db-migrate-password`; the daily Job `warden-db-app-password` and `warden-db-admin-password`; the Scan Job
 `warden-db-app-password` and `warden-github-app-private-key`, never the client secret nor either of the write
@@ -1232,3 +1578,72 @@ that trigger now.
 executions (`gcloud run jobs executions list --job warden-migrate --region europe-west1`, and the same with
 `--job warden-daily-expiry` or `--job warden-scan`) and their logs; and the service's own logs in Cloud Logging
 (`gcloud logging read 'resource.type="cloud_run_revision" AND resource.labels.service_name="warden"'`).
+
+## Releasing Guard Local
+
+Guard Local's binaries release apart from the app, through `.github/workflows/guard-local-release.yml`; a
+`guard-local-v*` tag never starts `release.yml`. To release:
+
+1. `guard-local/Cargo.toml` already holds the version to release, with its `## <version> (unreleased)` heading in
+   `guard-local/CHANGELOG.md` (step 5 of the last release set both): keep that heading listing what changed on the
+   laptop. To release another version than that one (a minor rather than a patch), change Cargo.toml (and
+   `Cargo.lock`, with `guard-local/scripts/cargo.sh check`) and the heading together. Date the heading, `## <version> (YYYY-MM-DD)`, only once everything the release sends Warden is deployed on the
+   live app (a spec's server changes landed and on live): a laptop on a release that sends fields or events the live
+   Warden doesn't know yet has them refused or dropped. Merge it.
+2. On the commit to tag, run `guard-local/scripts/container-test.sh`: the fresh install and the upgrade from the
+   last release, with the real keyring. Then run `guard-local/scripts/tag-version.sh guard-local/Cargo.toml
+   guard-local-v<version>`; it's the workflow's first step, refusing a tag whose version isn't Cargo.toml's, or whose
+   changelog heading is missing or still says `(unreleased)`, so run it before pushing a tag you can't take back.
+   Then tag that commit `guard-local-v<version>` and push the tag. With no tag (a PR, or by hand), `tag-version.sh`
+   only needs a heading for Cargo.toml's version, `(unreleased)` or dated.
+3. It builds `x86_64` and `aarch64` for Linux (static musl), one job per target, and checks each binary
+   (`guard-local/scripts/check-binary.sh`). One macOS job builds both Mac targets on one Intel Mac runner
+   (`macos-15-intel`): `x86_64` natively and `aarch64` (Apple silicon) cross-built. It checks each binary, runs the
+   macOS smoke on the `x86_64` binary only (`guard-local/scripts/macos-smoke.sh`: `service install`, `status` says
+   running, `service uninstall` leaves nothing), and uploads both archives. The Apple silicon binary is built and
+   checked with `file`, but not run or smoke-tested in CI. Each
+   archive is `guard-local-<target>.tar.gz`, holding only the binary (`guard-local/scripts/archive.sh`). The
+   workflow writes `SHA256SUMS` over the archives and `BINARY_SHA256SUMS` over the `guard-local` binary inside each
+   (`guard-local/scripts/checksums.sh`, which fails naming a target that's missing or extra), and publishes the
+   archives, `SHA256SUMS` and `BINARY_SHA256SUMS` as the tag's GitHub release.
+4. Accept the release's hashes: from the repo root, run
+   `guard-local/scripts/accept-release-hashes.sh guard-local-v<version>`. It reads the release's `BINARY_SHA256SUMS`
+   with `gh` (the repo from `gh`'s default, or `GH_REPO=<owner>/<name>`, and prints which) and adds its four hashes
+   to the `"guard-local"` list in `server/src/modules/guard/release-hashes.ts`, keeping the older releases' hashes.
+   Land that change through a PR, naming the repo it printed: until it's on the live app, every report from that
+   version opens a High hash mismatch (`guard/device-hash-mismatch`). A second run on the same tag changes nothing.
+   A run whose hash for a tag and target differs from the one the list already holds is refused, changing nothing,
+   naming the tag, the target and both hashes: rebuilt binaries take a new patch version. A list that already holds
+   two hashes under one tag and target (a hand edit) is refused before anything is downloaded, naming that label and
+   its hashes: fix the list by hand, keeping the hash the release's `BINARY_SHA256SUMS` gives. A pre-release (`-rc`)
+   tag's binaries can't be accepted (the script refuses its tag), so every report from one opens a hash mismatch.
+5. Start the next version, in one PR: set `guard-local/Cargo.toml` (and `Cargo.lock`, with `cargo.sh check`) to the
+   next version, add its `## <next version> (unreleased)` heading at the top of `CHANGELOG.md`, and move the upgrade
+   test's last release to the one just published (in `guard-local/scripts/container-test.sh`, `last_release_tag` to
+   the new tag and `last_release_sha256` to its Linux `x86_64` archive's line in the release's `SHA256SUMS`). All
+   three land together: the upgrade test refuses a last release with Cargo.toml's own version, so a pin moved before
+   the version is bumped turns every container run red. The first time the pin is 0.3.0 or later, change the upgrade
+   test's last checks in the same PR: it says no hook and no Claude Code settings file only because a 0.2.0 login
+   adds no hook, and a 0.3.0 login does.
+
+GitHub may cancel the macOS job when its macOS runners run short ("The job was not acquired by Runner of type
+hosted"); then rerun the failed jobs of the same run ("Re-run failed jobs"). When a tag's run still can't publish,
+bump to a new patch version and tag that: never re-tag or move a published or pushed tag (#726). A re-run never
+replaces a published `BINARY_SHA256SUMS` with different hashes, as they may already be accepted: it fails instead, and
+rebuilt binaries need a new patch version.
+
+**What Warden serves.** A published, non-pre-release `guard-local-v<major>.<minor>.<patch>` release is what Warden
+serves; a draft, a pre-release and the app's own releases never are. `GET /api/guard-local/install.sh` answers the
+install script for the newest one, with Warden's own address and the release's tag written in, so a developer runs
+`curl -fsSL <warden>/api/guard-local/install.sh | sh`. `GET /api/guard-local/releases/<tag>/<asset>` answers one of a
+release's archives or its `SHA256SUMS` (not `BINARY_SHA256SUMS`, which only step 4 of "Releasing Guard Local"
+reads). Both are public (no sign-in), limited to 60 requests a minute per address between them, and read the release
+repo through the read-only GitHub app installed on it, as the repository variables `WARDEN_GUARD_LOCAL_RELEASE_REPO`
+and `WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID` name it (step 4 of "Releasing"). Without them, or without the
+read-only app's settings, both answer 503.
+
+By hand (`gh workflow run guard-local-release.yml`) and on a PR into `main` or `spec/**` that changes the workflow or
+its scripts (`guard-local/scripts/tag-version.sh`, `check-binary.sh`, `macos-smoke.sh`, `archive.sh`, `checksums.sh`,
+`release-targets.sh`), it builds and checks everything and uploads the files as the run's artifact, publishing
+nothing. One of its jobs runs on macOS, at about ten times a Linux minute's price, so nothing else starts it. The
+scripts' tests (`scripts/test/guard-local-*.test.sh`) run in the fast lane.

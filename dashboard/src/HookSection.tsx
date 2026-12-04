@@ -2,9 +2,10 @@
 // Privacy tier, and copies the managed-settings block Claude Code reads on each developer's laptop. The token a POST
 // answers is shown once and held only in this component's state, never in storage or the address.
 import { PrivacyTier, type HookSettingsBody } from "@warden/contracts";
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { refusalWords, type ChangeRefused } from "./change-refused.ts";
 import { dayAndTimeWords } from "./date-words.ts";
+import { onEscape } from "./form-focus.ts";
 import { blockText, fetchHookSettings, issueHookToken, setPrivacyTier } from "./hook.ts";
 import { TIER_WORDS } from "./privacy-tier.ts";
 import { askInTeam } from "./products.ts";
@@ -191,12 +192,6 @@ function HookSettings({
     setFocusNext("rotate");
   }
 
-  function onConfirmKey(event: KeyboardEvent) {
-    if (event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing) return;
-    event.preventDefault();
-    cancelConfirm();
-  }
-
   if (call.result === "loading") {
     return <p className="muted">Asking Warden's server about the agent hook…</p>;
   }
@@ -286,7 +281,7 @@ function HookSettings({
           className="delete-confirm"
           role="group"
           aria-labelledby={questionId}
-          onKeyDown={onConfirmKey}
+          onKeyDown={(event) => onEscape(event, cancelConfirm)}
         >
           <p id={questionId} className="delete-question">
             The token before the current one still works until {dayAndTimeWords(previousUntil)}.

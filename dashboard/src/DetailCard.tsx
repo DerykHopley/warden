@@ -156,6 +156,8 @@ export function DetailCard(props: {
   candidates: Finding[];
   /** The Asset's Product name from the page (`productName`), a link to Products; null shows the Asset's ref. */
   productName: string | null;
+  /** A Device Asset's name from the page (`deviceName`), as text; null shows "a Device", never its UUID. */
+  deviceName: string | null;
   /** The card's ✕: clears the page's focus. */
   onClear: () => void;
   /** Asks for the Proposals again, after they couldn't load. */
@@ -557,8 +559,13 @@ export function DetailCard(props: {
       <dl className="detail-fields">
         <dt>Asset</dt>
         <dd>
-          {ASSET_KIND_WORDS[finding.asset.kind]}{" "}
-          <AssetRef asset={finding.asset} productName={props.productName} />
+          {/* A Device's words already say it's a Device: "a Device", "<person>'s Company device". */}
+          {finding.asset.kind !== "device" && `${ASSET_KIND_WORDS[finding.asset.kind]} `}
+          <AssetRef
+            asset={finding.asset}
+            productName={props.productName}
+            deviceName={props.deviceName}
+          />
         </dd>
         <dt>Location</dt>
         <dd>

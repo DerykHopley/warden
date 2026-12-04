@@ -22,7 +22,8 @@
 #        checkout with main's whole history: it releases only a commit on main that is newer than the serving
 #        release's (release_order).
 #        Each mode's revision names its Scan Job in WARDEN_SCAN_JOB.
-# Env:   GCP_PROJECT_ID, CLOUD_SQL_CONNECTION (<project>:<region>:<instance>), VITE_CLERK_PUBLISHABLE_KEY (public) and
+# Env:   GCP_PROJECT_ID, CLOUD_SQL_CONNECTION (<project>:<region>:<instance>), VITE_CLERK_PUBLISHABLE_KEY (public, and
+#        holding a Clerk Frontend API host in the form the server reads, checked before anything changes) and
 #        WARDEN_GITHUB_APP_CLIENT_ID (the read-only GitHub app's client id, public; a preview shares the live app),
 #        all required; GITHUB_SHA and GITHUB_RUN_NUMBER (required) and GITHUB_RUN_ATTEMPT (default 1), which GitHub
 #        Actions sets, name the revision. WARDEN_GITHUB_WRITE_APP_CLIENT_ID (the write GitHub app's client id, public;
@@ -30,11 +31,20 @@
 #        Fix PRs stay off. A preview shares the live write app; no Scan Job gets it. WARDEN_JUDGE_KEYS (optional, any
 #        non-empty value): set, the Scan Job also gets the Judge's OpenRouter and Langfuse keys (#482); unset or
 #        empty, as until those three secrets exist, it gets none, and a Judge run stops naming OPENROUTER_API_KEY. A
-#        preview shares the live keys; no revision gets them. WARDEN_TEAM_CREATION_LIMIT (discord or open) and
-#        WARDEN_DISCORD_SERVER_ID (17 to 20 digits), each optional and in the form the server reads, checked before
-#        anything changes (#900): set, the revision gets each as given; unset or empty, it gets none, and the server's
-#        default holds (discord with no Discord server: only the Team creators list may create a Team). A preview reads
-#        the same two. No job gets either. HEALTH_ATTEMPTS and HEALTH_INTERVAL (seconds) bound the health gate.
+#        preview shares the live keys; no revision gets them. WARDEN_GUARD_LOCAL_RELEASE_REPO (<owner>/<name>) and
+#        WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID (the read-only app's installation on it, a positive whole number;
+#        optional, but both or neither, and each in the form the server reads, checked before anything changes): set,
+#        they reach the revision as GUARD_LOCAL_RELEASE_REPO and GUARD_LOCAL_RELEASE_INSTALLATION_ID, which switch
+#        Guard Local's install and download routes on; unset or empty, they answer 503. No Scan Job gets them.
+#        WARDEN_TEAM_CREATORS (Clerk user ids, comma-separated; optional, in the form the server reads, checked before
+#        anything changes, never printed): set, the revision gets it as given, and those people may create a new Team;
+#        unset or empty, it gets none, and the list is empty. A preview reads the same list. No job gets it.
+#        WARDEN_TEAM_CREATION_LIMIT (discord or open) and WARDEN_DISCORD_SERVER_ID (17 to 20 digits), each optional
+#        and in the form the server reads, checked before anything changes (#900): set, the revision gets each as
+#        given; unset or empty, it gets none, and the server's default holds (discord with no Discord server: only the
+#        Team creators list may create a Team). A preview reads the same two. No job gets either.
+#        HEALTH_ATTEMPTS and HEALTH_INTERVAL (seconds) bound the health gate. Every check on a value runs in the C
+#        locale, whatever the caller's, so it holds ASCII only, as the server's do.
 # Needs: gcloud signed in as an account that may deploy the mode's job and service and act as its accounts; curl; jq;
 #        git, for a release.
 # The secret versions it pins, and what it shares with the rollback, are in scripts/lib/cloud-run.sh.
@@ -42,13 +52,17 @@ set -euo pipefail
 
 readonly PROGRAM=cloud-run-deploy
 readonly USAGE="usage: scripts/cloud-run-deploy.sh <image> preview <name> | <image> release"
-readonly NAME_RULE="1 to 20 lowercase letters, digits and hyphens, starting with a letter and not ending in a hyphen"
+# The publishable key's rule (publishable_key_ok, CLERK_KEY_RULE), Guard Local's release pair's checks
+# (guard_local_release_problem) and the Team creation settings' checks, the Team creators list among them
+# (team_creation_settings_problems), live in the lib, which scripts/preview-check.sh runs before a preview's build
+# (#774, #900).
 # shellcheck source-path=SCRIPTDIR source=lib/cloud-run.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/cloud-run.sh"
 
 # One table of names per mode: the service and its account, the migration job and its account, the Scan Job and its
 # account, the database, its role set and roles, the two password secrets, the hook's pseudonym key (#185: a preview
-# has its own, so its pseudonyms can't be matched against live ones), the revision suffix's start, and which of the
+# has its own, so its pseudonyms can't be matched against live ones), the Laptop profiles' secrets key (#807: a preview
+# has its own, so it can't open a live profile's Application key), the revision suffix's start, and which of the
 # service's URLs a Clerk session token may be made for (PARTIES_FROM: the tag's, for a preview reached only there; the
 # service's own, for a release that takes the traffic).
 names_for() {
@@ -67,6 +81,7 @@ names_for() {
       APP_PASSWORD_SECRET=warden-db-preview-app-password
       MIGRATE_PASSWORD_SECRET=warden-db-preview-migrate-password
       PSEUDONYM_KEY_SECRET=warden-preview-pseudonym-key
+      PROFILE_SECRETS_KEY_SECRET=warden-preview-profile-secrets-key
       SUFFIX_START=pre-$TAG
       PARTIES_FROM=tagged
       ;;
@@ -84,6 +99,7 @@ names_for() {
       APP_PASSWORD_SECRET=warden-db-app-password
       MIGRATE_PASSWORD_SECRET=warden-db-migrate-password
       PSEUDONYM_KEY_SECRET=warden-pseudonym-key
+      PROFILE_SECRETS_KEY_SECRET=warden-profile-secrets-key
       SUFFIX_START=rel
       PARTIES_FROM=service
       ;;
@@ -121,7 +137,8 @@ migrate() {
 }
 
 deploy_revision() {
-  local parties=$1 password clerk_secret clerk_jwt github_secret github_key pseudonym_key write_secret write_key env
+  local parties=$1 password clerk_secret clerk_jwt github_secret github_key pseudonym_key profile_key write_secret
+  local write_key env
   local secrets
   password=$(pinned "$APP_PASSWORD_SECRET") || exit 1
   clerk_secret=$(pinned "$CLERK_SECRET") || exit 1
@@ -129,15 +146,17 @@ deploy_revision() {
   github_secret=$(pinned "$GITHUB_APP_CLIENT_SECRET") || exit 1
   github_key=$(pinned "$GITHUB_APP_PRIVATE_KEY") || exit 1
   pseudonym_key=$(pinned "$PSEUDONYM_KEY_SECRET") || exit 1
+  profile_key=$(pinned "$PROFILE_SECRETS_KEY_SECRET") || exit 1
   # The revision starts Scans on its mode's Scan Job, and links GitHub installations with the read-only app.
   env=("PGHOST=/cloudsql/$CLOUD_SQL_CONNECTION" "PGUSER=$APP_USER" "PGDATABASE=$DATABASE"
     "VITE_CLERK_PUBLISHABLE_KEY=$VITE_CLERK_PUBLISHABLE_KEY" "CLERK_AUTHORIZED_PARTIES=$parties"
     "WARDEN_SCAN_JOB=$(scan_job_name "$MODE_SCAN_JOB")" "GITHUB_APP_CLIENT_ID=$WARDEN_GITHUB_APP_CLIENT_ID")
   # The pseudonym key always: gcp-setup.sh makes it, so it's never optional like the write app's. Without it the
-  # revision's hook endpoint would answer 503; with the secret missing, Cloud Run refuses the revision instead.
+  # revision's hook endpoint would answer 503; with the secret missing, Cloud Run refuses the revision instead. The
+  # profile secrets key the same way (#807): without it the Laptop profiles API would answer 503.
   secrets=("PGPASSWORD=$password" "CLERK_SECRET_KEY=$clerk_secret" "CLERK_JWT_KEY=$clerk_jwt"
     "GITHUB_APP_CLIENT_SECRET=$github_secret" "GITHUB_APP_PRIVATE_KEY=$github_key"
-    "WARDEN_PSEUDONYM_KEY=$pseudonym_key")
+    "WARDEN_PSEUDONYM_KEY=$pseudonym_key" "WARDEN_PROFILE_SECRETS_KEY=$profile_key")
   # The write app, only when its client id is set: without it the revision runs with Fix PRs off. An empty value is
   # unset, as .envrc and loadConfig read it. The Scan Jobs never get it (update_scan_job).
   if [[ -n ${WARDEN_GITHUB_WRITE_APP_CLIENT_ID:-} ]]; then
@@ -145,6 +164,19 @@ deploy_revision() {
     write_key=$(pinned "$GITHUB_WRITE_APP_PRIVATE_KEY") || exit 1
     env+=("GITHUB_WRITE_APP_CLIENT_ID=$WARDEN_GITHUB_WRITE_APP_CLIENT_ID")
     secrets+=("GITHUB_WRITE_APP_CLIENT_SECRET=$write_secret" "GITHUB_WRITE_APP_PRIVATE_KEY=$write_key")
+  fi
+  # Guard Local's release repo and the read-only App's installation on it, only when set (empty is unset; main checked
+  # that both or neither are): with neither, the revision's Guard Local install and download routes answer 503. The
+  # Scan Jobs never get them (update_scan_job).
+  if [[ -n ${WARDEN_GUARD_LOCAL_RELEASE_REPO:-} ]]; then
+    env+=("GUARD_LOCAL_RELEASE_REPO=$WARDEN_GUARD_LOCAL_RELEASE_REPO"
+      "GUARD_LOCAL_RELEASE_INSTALLATION_ID=$WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID")
+  fi
+  # Who may create a new Team (#732), only when set, as given (main checked its form): unset or empty, the revision
+  # gets none, and its list is empty. --set-env-vars replaces every value, so a list set by hand on the
+  # service wouldn't outlive the next deploy. The Scan Jobs never get it (update_scan_job).
+  if [[ -n ${WARDEN_TEAM_CREATORS:-} ]]; then
+    env+=("WARDEN_TEAM_CREATORS=$WARDEN_TEAM_CREATORS")
   fi
   # Who besides the Team creators list may create a Team (#900, ADR 0011): each value only when set, as given (main
   # checked its form). Unset or empty, the revision gets none, and the server's default holds: discord with no Discord
@@ -221,8 +253,8 @@ main() {
     preview)
       [[ $# -eq 3 ]] || usage_error "preview takes one name"
       TAG=$3
-      [[ $TAG =~ ^[a-z]([a-z0-9-]{0,18}[a-z0-9])?$ ]] ||
-        usage_error "the preview name '$TAG' must be $NAME_RULE"
+      ascii_match "$TAG" "$PREVIEW_NAME_PATTERN" ||
+        usage_error "the preview name '$TAG' must be $PREVIEW_NAME_RULE"
       ;;
     release)
       [[ $# -eq 2 ]] || usage_error "release takes no name"
@@ -235,8 +267,18 @@ main() {
   for var in "${required[@]}"; do
     [[ -n ${!var:-} ]] || usage_error "set $var"
   done
-  # The optional values, in the form the server reads, before anything changes (#900): scripts/preview-check.sh runs
-  # the same checks before a preview's build.
+  # Guard Local's two values go together, each in the form loadConfig reads (#733): with one alone or either in
+  # another form, the revision would stop at its start after the database was migrated, so the run stops here, before
+  # it changes anything.
+  local problem
+  problem=$(guard_local_release_problem)
+  [[ -z $problem ]] || usage_error "$problem"
+  # The publishable key too, the same way, without printing it (#744).
+  problem=$(publishable_key_problem)
+  [[ -z $problem ]] || usage_error "$problem"
+  # The Team creation settings, in the form the server reads, before anything changes: the Team creators list, never
+  # printed (#732), then the limit and its Discord server (#900). scripts/preview-check.sh runs the same checks before
+  # a preview's build.
   local problems
   problems=$(team_creation_settings_problems)
   [[ -z $problems ]] || usage_error "${problems%%$'\n'*}"

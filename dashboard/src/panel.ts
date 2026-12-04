@@ -155,6 +155,9 @@ export type PanelContext = {
   candidates: Finding[];
   /** The focused Finding's Product name (`productName`); null with no focus, or for an Asset that isn't a Product. */
   productName: string | null;
+  /** The focused Finding's Device name (`deviceName`); null with no focus, for an Asset that isn't a Device, or a
+   * Device the page can't name (the card then says "a Device"). */
+  deviceName: string | null;
 };
 
 /** A context callback with nothing to do: no focus to clear, or no Finding to ask for again. */

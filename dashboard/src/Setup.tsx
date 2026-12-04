@@ -3,8 +3,9 @@
 // installing the app to `/setup/github`, its Setup URL, which asks them to sign in with GitHub so Warden can link that
 // installation to the Team. An Admin grants write access the same way, with Warden's second GitHub app, the write app
 // (#224, story 5): its Setup URL is `/setup/github/write`, and everyone in the Team sees the grant. Last, an Admin turns
-// on the agent hook (story 7, `HookSection.tsx`): the hook token, the Privacy tier and the managed-settings block; and
-// sets the Judge's model (spec #225, story 10, `JudgeModelSection.tsx`): OpenRouter, or the Team's own model.
+// on the agent hook (story 7, `HookSection.tsx`): the hook token, the Privacy tier and the managed-settings block; keeps
+// the Team's Laptop profiles (Guard Local spec #562, `LaptopProfilesSection.tsx`); and sets the Judge's model (spec
+// #225, story 10, `JudgeModelSection.tsx`): OpenRouter, or the Team's own model.
 import { useOrganization } from "@clerk/react";
 import {
   assetKey,
@@ -48,6 +49,8 @@ import { HookSection } from "./HookSection.tsx";
 import { HowToDisclosure } from "./HowToDisclosure.tsx";
 import { JUDGE_MODEL_ANCHOR } from "./judge-model.ts";
 import { JudgeModelSection } from "./JudgeModelSection.tsx";
+import { LAPTOP_PROFILES_ANCHOR } from "./laptop-profiles.ts";
+import { LaptopProfilesSection } from "./LaptopProfilesSection.tsx";
 import { useLandOnAnchor } from "./land-on-anchor.ts";
 import { goTo } from "./navigate.ts";
 import {
@@ -86,8 +89,8 @@ function findLandingHeading(anchor: string): HTMLElement | null {
 }
 
 /**
- * The sections that ask for anyone: only an Admin's GitHub, agent hook and Judge's model sections ask for their
- * settings.
+ * The sections that ask for anyone: only an Admin's GitHub, agent hook, Laptop profiles and Judge's model sections ask
+ * for their settings.
  */
 const ASKING_FOR_ANYONE: readonly AskingSection[] = [
   "installations",
@@ -100,6 +103,7 @@ const ASKING_FOR_AN_ADMIN: readonly AskingSection[] = [
   "write",
   ...ASKING_FOR_ANYONE,
   "hook",
+  "laptop-profiles",
   "judge-model",
 ];
 /** Setup's anchor for the Agent hook section. */
@@ -225,6 +229,10 @@ export function SetupPage(props: PageProps) {
       <section className="setup-section" aria-labelledby={HOOK_ANCHOR}>
         <h2 id={HOOK_ANCHOR}>Agent hook</h2>
         <HookSection {...sectionProps} roleChanged={roleChanged} />
+      </section>
+      <section className="setup-section" aria-labelledby={LAPTOP_PROFILES_ANCHOR}>
+        <h2 id={LAPTOP_PROFILES_ANCHOR}>Laptop profiles</h2>
+        <LaptopProfilesSection {...sectionProps} roleChanged={roleChanged} />
       </section>
       <section className="setup-section" aria-labelledby={JUDGE_MODEL_ANCHOR}>
         <h2 id={JUDGE_MODEL_ANCHOR}>Judge's model</h2>

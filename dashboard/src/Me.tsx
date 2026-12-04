@@ -25,18 +25,10 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import {
-  CHOOSE_A_TEAM,
-  NOT_ANSWERING,
-  sentence,
-  TEAM_NOT_OPENED,
-  tryAgainIn,
-  type GetToken,
-  type Refused,
-  type TeamRefusal,
-} from "./api.ts";
+import { NOT_ANSWERING, sentence, type GetToken, type Refused, type TeamRefusal } from "./api.ts";
 import { NOT_ENDED, NOT_JUDGED, timeOrNone } from "./agent-session.ts";
 import type { PageProps } from "./App.tsx";
+import { sayRefused } from "./change-refused.ts";
 import { dayAndTimeWords, dayWords } from "./date-words.ts";
 import { FINDING_GONE } from "./decisions.ts";
 import { usePanelFindingFocus } from "./finding-focus.ts";
@@ -48,13 +40,14 @@ import { HowToDisclosure } from "./HowToDisclosure.tsx";
 import {
   claimPseudonym,
   fetchFirstDay,
+  fetchMyLaptopProfile,
   fetchMySessions,
   fetchPseudonymLink,
   setFirstDayDismissed,
   type MySessionsResult,
 } from "./me.ts";
 import { TIER_WORDS } from "./privacy-tier.ts";
-import { askInTeam, writeInTeam, type TeamCheckRefused } from "./products.ts";
+import { askInTeam, writeInTeam } from "./products.ts";
 import { SeverityPill } from "./SeverityPill.tsx";
 import { CallRefused, TeamRefused, useWardenCall } from "./warden-call.tsx";
 import { yourModules } from "./your-modules.ts";
@@ -86,53 +79,52 @@ const SHELL_PRINTS = (
 
 const NOT_SET_UP = "Linking isn't set up here.";
 
+/** A 409 `has_laptop_profile` whose read again shows no profile: it was taken away again since (#910 review). */
+const PROFILE_CHANGED =
+  "Your Laptop profile changed while this page was open. Press Link to try again.";
+
+/** A 409 `has_laptop_profile` whose read again gets no answer: the page stays, and Link asks again (#910 review). */
+const STEPS_NOT_READ =
+  "You have a Laptop profile, but Warden's server isn't answering, so the steps to connect your laptop can't show. Press Link to try again.";
+
 /** A first-day place the server didn't take: the conversation goes on, but a reload starts from the last place it took. */
 const PLACE_NOT_SAVED = "Warden couldn't save your place, so a reload may start further back.";
 
-/** The page's one read: the first day and the person's link, or why they couldn't be read. */
+/**
+ * The page's one read: the first day, the person's link, and whether they have a Laptop profile (Guard Local spec #562,
+ * story 4; #910), or why they couldn't be read.
+ */
 type MeRead =
-  { kind: "page"; firstDay: FirstDayBody; link: PseudonymLinkBody | null } | TeamRefusal | Refused;
+  | {
+      kind: "page";
+      firstDay: FirstDayBody;
+      link: PseudonymLinkBody | null;
+      hasLaptopProfile: boolean;
+    }
+  | TeamRefusal
+  | Refused;
 
-/** Reads the first day and the link with one confirmed token; the first refusal is the page's. */
+/** Reads the first day, the link and the profile answer with one confirmed token; the first refusal is the page's. */
 async function readPage(getToken: GetToken): Promise<MeRead> {
-  const [day, link] = await Promise.all([fetchFirstDay(getToken), fetchPseudonymLink(getToken)]);
+  const [day, link, profile] = await Promise.all([
+    fetchFirstDay(getToken),
+    fetchPseudonymLink(getToken),
+    fetchMyLaptopProfile(getToken),
+  ]);
   if (day.kind !== "first-day") return day;
   if (link.kind !== "link") return link;
+  if (profile.kind !== "laptop-profile") return profile;
   const { dismissed, privacyTier, place } = day;
-  return { kind: "page", firstDay: { dismissed, privacyTier, place }, link: link.link };
+  return {
+    kind: "page",
+    firstDay: { dismissed, privacyTier, place },
+    link: link.link,
+    hasLaptopProfile: profile.hasLaptopProfile,
+  };
 }
 
-/** The answers every Me write can get, which each acts on alike (`sayRefused`). */
-type WriteRefused = TeamCheckRefused | TeamRefusal | Refused;
-
-/**
- * Acts on a refused write and answers the words to say for it: a session that ended ends, with none; a 429 says when
- * to try again; no Team asks /api/me again, as People does for a Role; no answer says `notAnswering`.
- */
-function sayRefused(
-  result: WriteRefused,
-  page: Pick<PageProps, "onSessionEnded" | "refreshMe">,
-  notAnswering: string,
-): string | null {
-  switch (result.kind) {
-    case "session-ended":
-      page.onSessionEnded();
-      return null;
-    case "too-many-attempts":
-    case "too-many-sign-ins":
-      return tryAgainIn(result.retryAfter);
-    case "no-team":
-      page.refreshMe();
-      return CHOOSE_A_TEAM;
-    case "team-not-opened":
-      return TEAM_NOT_OPENED;
-    case "not-answering":
-      return notAnswering;
-  }
-}
-
-/** What takes focus once the next render lands: Show your first day again, or the section's heading. */
-type FocusTarget = "show" | "heading";
+/** What takes focus once the next render lands: Show your first day again, the section's heading, or the Connect step's. */
+type FocusTarget = "show" | "heading" | "connect";
 
 /** The read of the Team's start for the conversation and Your modules, or `off` for anyone but an Admin. */
 type StartRead = { kind: "start"; start: TeamStart } | { kind: "off" } | Refused;
@@ -217,11 +209,13 @@ export function MePage({ getToken, me, onSessionEnded, refreshMe, panel }: PageP
   const focusNext = useRef<FocusTarget | null>(null);
   const showRef = useRef<HTMLButtonElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
+  const connectRef = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     const target = focusNext.current;
     focusNext.current = null;
     if (target === "show") showRef.current?.focus();
     if (target === "heading") headingRef.current?.focus();
+    if (target === "connect") connectRef.current?.focus();
   });
 
   async function save(dismissed: boolean) {
@@ -288,6 +282,21 @@ export function MePage({ getToken, me, onSessionEnded, refreshMe, panel }: PageP
     [setResult],
   );
 
+  // Given a profile since the page was read (a 409 `has_laptop_profile`): read the page again, so the Connect step
+  // takes the form's place, and focus its heading. A refused read keeps the page as it is; the Link step says so under
+  // its form, as it does when the read again shows no profile. It answers that line, or null (#910 review).
+  const readAgainForProfile = useCallback(async (): Promise<string | null> => {
+    const team = me.team;
+    const answer = await askInTeam(getToken, team, readPage);
+    if (!stillIn(team)) return null;
+    if (answer.kind !== "page")
+      return sayRefused(answer, { onSessionEnded, refreshMe }, STEPS_NOT_READ);
+    setResult(() => answer);
+    if (!answer.hasLaptopProfile) return PROFILE_CHANGED;
+    focusNext.current = "connect";
+    return null;
+  }, [getToken, me.team, stillIn, onSessionEnded, refreshMe, setResult]);
+
   const shown = page.result !== "loading" && page.result.kind === "page" ? page.result : null;
   const admin = me.role === "admin" && shown !== null;
   const adminFirstDay = admin && !shown.firstDay.dismissed;
@@ -299,7 +308,8 @@ export function MePage({ getToken, me, onSessionEnded, refreshMe, panel }: PageP
     admin && start !== null ? yourModules(start, shown.firstDay.place, conversation !== null) : [];
 
   // The conversation is a chat of its own, so the shell's Ask Warden panel waits while it shows (#945). A layout
-  // effect, so the shell hides Ask Warden in the same commit that shows the conversation, never a frame with both.
+  // effect, so the panel goes in the commit that shows the conversation: the start is read after an await, and a plain
+  // effect would run a task later, showing both between (#1010).
   const conversationShown = conversation !== null;
   useLayoutEffect(() => {
     panel.setOwnChat?.(conversationShown);
@@ -341,11 +351,22 @@ export function MePage({ getToken, me, onSessionEnded, refreshMe, panel }: PageP
         <FirstDay
           firstDay={shown.firstDay}
           link={shown.link}
+          hasLaptopProfile={shown.hasLaptopProfile}
+          team={me.team}
           headingRef={headingRef}
+          connectRef={connectRef}
           busy={busy}
           line={line}
           onHide={() => void save(true)}
-          linkStep={{ getToken, team: me.team, onSessionEnded, refreshMe, stillIn, onLinked }}
+          linkStep={{
+            getToken,
+            team: me.team,
+            onSessionEnded,
+            refreshMe,
+            stillIn,
+            onLinked,
+            onHasLaptopProfile: readAgainForProfile,
+          }}
         />
       )}
       {shown?.firstDay.dismissed && (
@@ -379,23 +400,34 @@ export function MePage({ getToken, me, onSessionEnded, refreshMe, panel }: PageP
           onSessionEnded={onSessionEnded}
           panel={panel}
           firstDayShown={!shown.firstDay.dismissed}
+          hasLaptopProfile={shown.hasLaptopProfile}
           admin={me.role === "admin"}
         />
       )}
-      {shown?.firstDay.dismissed && me.role === "admin" && shown.link === null && (
-        // An Admin's first day has no link step (#945), so once it's hidden the link waits here.
-        <section className="card admin-link">
-          <LinkStep
-            getToken={getToken}
-            team={me.team}
-            onSessionEnded={onSessionEnded}
-            refreshMe={refreshMe}
-            stillIn={stillIn}
-            onLinked={onLinked}
-            link={null}
-          />
-        </section>
-      )}
+      {shown?.firstDay.dismissed &&
+        me.role === "admin" &&
+        (shown.link === null || !shown.link.verified) && (
+          // An Admin's first day has no link step (#945), so once it's hidden the link waits here, as on a Lead's or a
+          // Member's first day: a typed link stays, unverified, until Guard Local verifies it (#849), and with a Laptop
+          // profile the Connect step takes the form's place (#910). A verified link leaves nothing to do here.
+          <section className="card admin-link">
+            {(shown.link !== null || !shown.hasLaptopProfile) && (
+              <LinkStep
+                getToken={getToken}
+                team={me.team}
+                onSessionEnded={onSessionEnded}
+                refreshMe={refreshMe}
+                stillIn={stillIn}
+                onLinked={onLinked}
+                onHasLaptopProfile={readAgainForProfile}
+                link={shown.link}
+              />
+            )}
+            {shown.hasLaptopProfile && me.team !== null && (
+              <ConnectStep team={me.team} headingRef={connectRef} />
+            )}
+          </section>
+        )}
     </>
   );
 }
@@ -406,16 +438,27 @@ type LinkStepProps = Pick<PageProps, "getToken" | "onSessionEnded" | "refreshMe"
   /** Whether the page still shows `team`: an answer for a Team left since is never shown. */
   stillIn: (team: string | null) => boolean;
   onLinked: (link: PseudonymLinkBody) => void;
+  /**
+   * A 409 `has_laptop_profile`: the person was given a Laptop profile since the page was read (#910). It reads the page
+   * again, and answers the line to say under the form, or null when the Connect step shows (or nothing is to be said).
+   */
+  onHasLaptopProfile: () => Promise<string | null>;
 };
 
 /** A Lead's or a Member's first day: what Warden collects, the link step and where to go next. */
 function FirstDay({
   headingRef,
+  connectRef,
   ...props
 }: {
   firstDay: FirstDayBody;
   link: PseudonymLinkBody | null;
+  /** With a Laptop profile, the Connect step takes the typed-link form's place; a link they have still shows. */
+  hasLaptopProfile: boolean;
+  team: string | null;
   headingRef: RefObject<HTMLHeadingElement | null>;
+  /** The Connect step's heading: focused once a read again after a 409 `has_laptop_profile` shows the step. */
+  connectRef: RefObject<HTMLHeadingElement | null>;
   busy: boolean;
   line: string | null;
   onHide: () => void;
@@ -444,7 +487,12 @@ function FirstDay({
           wrong.
         </li>
       </ul>
-      <LinkStep {...props.linkStep} link={props.link} />
+      {(props.link !== null || !props.hasLaptopProfile) && (
+        <LinkStep {...props.linkStep} link={props.link} />
+      )}
+      {props.hasLaptopProfile && props.team !== null && (
+        <ConnectStep team={props.team} headingRef={connectRef} />
+      )}
       <h3 id={`${id}-next`}>Where to go next</h3>
       <ul className="next-steps" aria-labelledby={`${id}-next`}>
         <li>
@@ -501,6 +549,12 @@ function LinkStep(props: LinkStepProps & { link: PseudonymLinkBody | null }) {
     const result = await writeInTeam(props.getToken, team, (confirmed) =>
       claimPseudonym(confirmed, userName),
     );
+    // Given a profile since the page was read: Link stays busy until the page is read again, so a second press sends
+    // nothing; the Connect step then takes the form's place, or the line says why it didn't (#910 review).
+    const readAgain =
+      result.kind === "has-laptop-profile" && props.stillIn(team)
+        ? await props.onHasLaptopProfile()
+        : null;
     sending.current = false;
     setBusy(false);
     if (!props.stillIn(team)) return;
@@ -527,6 +581,9 @@ function LinkStep(props: LinkStepProps & { link: PseudonymLinkBody | null }) {
       case "not-set-up":
         setLine(NOT_SET_UP);
         return;
+      case "has-laptop-profile":
+        setLine(readAgain);
+        return;
       default:
         setLine(sayRefused(result, props, NOT_ANSWERING));
     }
@@ -536,10 +593,18 @@ function LinkStep(props: LinkStepProps & { link: PseudonymLinkBody | null }) {
     <>
       <h3 id={`${id}-heading`}>Link your laptop</h3>
       {props.link !== null ? (
-        <p className="linked-line">
-          Linked on <time dateTime={props.link.linkedAt}>{dayWords(props.link.linkedAt)}</time>.
-          Your sessions show under the pseudonym <code>{props.link.pseudonym.slice(0, 8)}</code>.
-        </p>
+        <>
+          <p className="linked-line">
+            Linked on <time dateTime={props.link.linkedAt}>{dayWords(props.link.linkedAt)}</time>.
+            Your sessions show under the pseudonym <code>{props.link.pseudonym.slice(0, 8)}</code>.
+          </p>
+          {/* A typed link (story 7): a Guard Local login by someone holding a Laptop profile can claim the name. */}
+          {!props.link.verified && (
+            <p className="linked-line muted">
+              Unverified: you typed this user name in. Logging in with Guard Local verifies it.
+            </p>
+          )}
+        </>
       ) : (
         <>
           <form
@@ -600,6 +665,50 @@ function LinkStep(props: LinkStepProps & { link: PseudonymLinkBody | null }) {
 }
 
 /**
+ * "Connect your laptop" (Guard Local spec #562, story 4; #910): for a person with a Laptop profile, in the typed-link
+ * form's place, the two commands to run on their laptop, with this page's origin and their Team's id filled in. Each
+ * command wraps in its block, so nothing scrolls sideways on a phone; there is no Copy button.
+ */
+function ConnectStep({
+  team,
+  headingRef,
+}: {
+  team: string;
+  headingRef: RefObject<HTMLHeadingElement | null>;
+}) {
+  const id = useId();
+  const origin = location.origin;
+  return (
+    <>
+      {/* Focusable from code only: a Link refused for a profile given since the page was read brings focus here. */}
+      <h3 id={`${id}-heading`} ref={headingRef} tabIndex={-1}>
+        Connect your laptop
+      </h3>
+      <p>
+        Your Team gave you a Laptop profile, so Guard Local runs on the laptop you code on (Linux or
+        macOS). Run these in a terminal there, as yourself, not with sudo.
+      </p>
+      <ol className="connect-step" aria-labelledby={`${id}-heading`}>
+        <li>
+          Install Guard Local:
+          <pre className="hook-block">
+            <code>{`curl -fsSL ${origin}/api/guard-local/install.sh | sh`}</code>
+          </pre>
+        </li>
+        <li>
+          Link it to you:
+          <pre className="hook-block">
+            <code>{`guard-local login --team ${team}`}</code>
+          </pre>
+          It asks whether this is a Company device or a Personal device, then shows a code. Enter
+          the code at <a href="/device">{`${origin}/device`}</a>, signed in to Warden.
+        </li>
+      </ol>
+    </>
+  );
+}
+
+/**
  * The ways to find the laptop user name, in the words of what the hook reads: the managed-settings block sends Claude
  * Code's `$USER` as `X-Warden-Developer`. macOS and Linux set it to the home folder's name; Windows sets `USERNAME`
  * instead, so a Windows laptop sends none unless `USER` is set there (README, "Turning on the agent hook"). The list
@@ -641,6 +750,27 @@ const OUTCOME_WORDS: Record<SessionOutcome, string> = {
 };
 const NOT_JUDGED_YET = "Not judged yet";
 
+/**
+ * Your sessions' line with no link: where to link, or with a Laptop profile, where to connect (#910). An Admin's first
+ * day is the conversation, which has no link step (#945): while it shows nothing points them to one, and once it's
+ * hidden the link, or the Connect step, waits below.
+ */
+function notLinkedWords(firstDayShown: boolean, hasLaptopProfile: boolean, admin: boolean): string {
+  if (admin) {
+    if (firstDayShown) return "No sessions linked to you yet.";
+    return hasLaptopProfile
+      ? "Connect your laptop below to see your sessions here."
+      : "Link your laptop below to see your sessions here.";
+  }
+  if (hasLaptopProfile)
+    return firstDayShown
+      ? "Connect your laptop in Your first day to see your sessions here."
+      : "Show your first day again, then connect your laptop there to see your sessions here.";
+  return firstDayShown
+    ? "Link your laptop in Your first day to see your sessions here."
+    : "Show your first day again, then link your laptop there to see your sessions here.";
+}
+
 /** The panel's view words on Me; one array, so the panel is told again only when the focus changes. */
 const ME_VIEW = ["Me"];
 /** Me offers the card no Unconfirmed-fix candidates. */
@@ -658,11 +788,14 @@ function YourSessions({
   onSessionEnded,
   panel,
   firstDayShown,
+  hasLaptopProfile,
   admin,
 }: Pick<PageProps, "getToken" | "onSessionEnded" | "panel"> & {
   team: string | null;
   /** Whether Your first day, with its link step, shows above: hidden, the way to link starts at Show it again. */
   firstDayShown: boolean;
+  /** With a Laptop profile, the person connects their laptop there rather than typing a link (#910). */
+  hasLaptopProfile: boolean;
   /** An Admin's first day is the conversation, which has no link step (#945), so nothing points them to one. */
   admin: boolean;
 }) {
@@ -684,6 +817,7 @@ function YourSessions({
     clearFocus,
     candidates: NO_CANDIDATES,
     productName: null,
+    deviceName: null,
   });
 
   const select = (findingId: string) => {
@@ -704,15 +838,7 @@ function YourSessions({
       {call.result !== "loading" && <CallRefused result={call.result} onRetry={call.retry} />}
       {call.result !== "loading" && <TeamRefused result={call.result} />}
       {answer !== null && !answer.linked && (
-        <p>
-          {admin
-            ? firstDayShown
-              ? "No sessions linked to you yet."
-              : "Link your laptop below to see your sessions here."
-            : firstDayShown
-              ? "Link your laptop in Your first day to see your sessions here."
-              : "Show your first day again, then link your laptop there to see your sessions here."}
-        </p>
+        <p>{notLinkedWords(firstDayShown, hasLaptopProfile, admin)}</p>
       )}
       {answer?.linked && answer.sessions.length === 0 && (
         <p>No sessions yet. They show here once the agent hook sends one from your laptop.</p>

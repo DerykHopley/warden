@@ -3,11 +3,12 @@
 // Team's newest row is its current token, and the one before it stays valid 24 h after a rotation. The token names its
 // Team, so `teamFor` reads only that Team's rows: every call runs inside `withTeam`, never across Teams (ADR 0006).
 // Beside it, the Team's Privacy tier: one row per Team in `guard_settings` (0014), replaced on each change.
-import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { timingSafeEqual } from "node:crypto";
 import type { PrivacyTier } from "@warden/contracts";
 import { sql, type Generated, type Selectable, type Transaction } from "kysely";
 import type { Database } from "../../schema.ts";
 import type { WithTeam } from "../../with-team.ts";
+import { hashOfSecret, newTeamSecret, teamOfSecret } from "./team-secret.ts";
 
 /**
  * Guard's hook tables, added to `withTeam`'s transaction with `$extendTables`, so `schema.ts` stays as it is. A type,
@@ -36,16 +37,6 @@ const DEFAULT_TIER: PrivacyTier = "details";
 
 /** How long the token before the newest keeps working after a rotation. */
 const OVERLAP_MS = 24 * 3_600_000;
-
-/**
- * A token: the Team's id, a dot, and 32 random bytes in base64url (43 characters, no dot). The Team part needs no
- * database to read, and is held to a Team id's alphabet: a Clerk Organization id is `org_` and letters and digits (the
- * tests' add a UUID's hyphens). So nothing `withTeam` or Postgres would refuse (a space, a NUL) reaches them.
- */
-const TOKEN = /^([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]{43})$/;
-
-/** A token's SHA-256, as 64 hex digits: what the table holds. */
-const hashOf = (token: string) => createHash("sha256").update(token).digest("hex");
 
 /** A new token: the only time it exists outside the caller. */
 export type IssuedToken = { token: string; issuedAt: Date; previousValidUntil: Date | null };
@@ -125,7 +116,7 @@ export function createHookSettings({
 }): HookSettings {
   return {
     issueToken(team, { issuedBy }) {
-      const token = `${team}.${randomBytes(32).toString("base64url")}`;
+      const token = newTeamSecret(team);
       return withTeam(team, async (tx) => {
         // One rotation at a time per Team: the next reads the rows this one wrote, so its answer is the stored truth,
         // and the issue times follow the rows' order.
@@ -139,7 +130,7 @@ export function createHookSettings({
           .insertInto("hook_tokens")
           .values({
             team_id: team,
-            token_hash: hashOf(token),
+            token_hash: hashOfSecret(token),
             issued_by: issuedBy,
             issued_at: issuedAt,
           })
@@ -149,11 +140,11 @@ export function createHookSettings({
     },
 
     async teamFor(token) {
-      const team = TOKEN.exec(token)?.[1];
+      const team = teamOfSecret(token);
       if (team === undefined) return undefined;
       const [current, previous] = await withTeam(team, newestTwo);
       if (current === undefined) return undefined;
-      const hash = hashOf(token);
+      const hash = hashOfSecret(token);
       if (sameHash(hash, current.token_hash)) return team;
       const until = previousEnd(current, previous);
       if (previous && until && now() < until.getTime() && sameHash(hash, previous.token_hash)) {

@@ -101,6 +101,30 @@ function detailsToolInput(toolInput: unknown): Record<string, string> | undefine
   return kept.length === 0 ? undefined : Object.fromEntries(kept);
 }
 
+/**
+ * A SafeAgents check's name (#1068): the one event whose `safeagents_` fields are kept, stored only from the Device
+ * route, and read by Warden in the Judge run.
+ */
+export const SAFEAGENTS_CHECK = "SafeAgentsCheck";
+
+/** The signal fields Metadata keeps, each by the Metadata fields' rule. */
+const SIGNAL_FIELDS = ["id", "severity", "title"] as const;
+
+/**
+ * A SafeAgents check's signals at any tier: each with its id, severity and title, or undefined when the field isn't a
+ * list. A signal with a field the Metadata rule refuses is dropped; the route's schema caps the list at 20.
+ */
+function safeAgentsSignals(signals: unknown): JsonValue[] | undefined {
+  if (!Array.isArray(signals)) return undefined;
+  return signals.flatMap((signal) => {
+    if (!isObject(signal)) return [];
+    const fields = SIGNAL_FIELDS.map((name) => [name, ownField(signal, name)] as const);
+    return fields.every(([, value]) => keptMetadata(value))
+      ? [Object.fromEntries(fields) as Record<string, string>]
+      : [];
+  });
+}
+
 /** The fields of `event` that `tier` keeps; every other field, and a kept one with a value it refuses, is dropped. */
 export function filterToTier(
   event: Record<string, unknown>,
@@ -111,8 +135,18 @@ export function filterToTier(
     const value = ownField(event, field);
     if (keptMetadata(value)) kept[field] = value;
   }
+  // A SafeAgents check: Metadata keeps whether it was flagged or suspicious and its signals; the reason is the call's
+  // own words (atif-scan's, or the SafeAgents judge's), so Details first keeps it.
+  const isCheck = kept.hook_event_name === SAFEAGENTS_CHECK;
+  if (isCheck) {
+    const check = ownField(event, "safeagents_check");
+    if (keptMetadata(check)) kept.safeagents_check = check;
+    const signals = safeAgentsSignals(ownField(event, "safeagents_signals"));
+    if (signals !== undefined) kept.safeagents_signals = signals;
+  }
   if (tier === "metadata") return kept;
 
+  if (isCheck) Object.assign(kept, Object.fromEntries(strings(event, ["safeagents_reason"])));
   Object.assign(kept, Object.fromEntries(strings(event, DETAILS_STRINGS)));
   if (tier === "details") {
     const toolInput = detailsToolInput(ownField(event, "tool_input"));

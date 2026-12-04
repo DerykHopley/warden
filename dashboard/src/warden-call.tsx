@@ -114,8 +114,9 @@ export function useLastAnswer<T extends { kind: string }, K extends T["kind"]>(
 
 /**
  * A ref to `first`'s element while it's on screen, else `second`'s: a Retry's focus fallback (`useRetryFocus`) where
- * what an answer leaves in Retry's place varies. People's table, else its line saying no one is in it; Setup's install
- * link or "Sign in with GitHub", else the heading Retry sits under (#1041).
+ * what an answer leaves in Retry's place varies. People's table, else its line saying no one is in it; the Devices
+ * table, else its section's fallback; Setup's install link or "Sign in with GitHub", else the heading Retry sits under
+ * (#1041).
  */
 export function useRefToFirstShown(
   first: RefObject<HTMLElement | null>,

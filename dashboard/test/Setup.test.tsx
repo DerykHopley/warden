@@ -142,6 +142,7 @@ const SETUP_ROUTES = {
   writeGrant: noGrants,
   catalogues: cataloguesOf(CATALOGUE),
   hook: noHookToken,
+  laptopProfiles: () => json(200, { profiles: [], assignments: [], standingAcceptances: [] }),
   judgeModel: () => json(200, { local_model: null }),
 } satisfies Routes;
 
@@ -200,6 +201,10 @@ const ANSWERED_BY = {
   repos: () => repos().findByText("No repos linked yet."),
   hook: () =>
     within(screen.getByRole("region", { name: "Agent hook" })).findByText("No hook token yet."),
+  laptopProfiles: () =>
+    within(screen.getByRole("region", { name: "Laptop profiles" })).findByText(
+      "No Laptop profiles yet. Guard Local stays off on your Team's laptops until you add one.",
+    ),
   judgeModel: () =>
     within(screen.getByRole("region", { name: "Judge's model" })).findByText(
       "The Judge calls OpenRouter (the default).",
@@ -221,6 +226,7 @@ describe("SetupPage", () => {
       "/api/vouch/catalogues",
       "/api/hook",
       "/api/judge/model",
+      "/api/team/laptop-profiles",
     ];
     // That each section then reads as not answering is useTeamRead's (warden-call.test.tsx).
     expect(READ_PATHS.filter((path) => callsTo(path).length > 0)).toEqual([]);
@@ -600,6 +606,7 @@ describe("SetupPage: Grant write access (#224, story 5)", () => {
       "Repos",
       "Catalogues",
       "Agent hook",
+      "Laptop profiles",
       "Judge's model",
     ]);
     expect(write().getByText("Asking Warden's server about the write app…")).toBeInTheDocument();
@@ -1661,6 +1668,7 @@ describe("SetupPage: Catalogues (spec #341, slice 5)", () => {
       ["the write grants", "writeGrant", "/api/github/write-grant"],
       ["the Repos", "repos", "/api/repos"],
       ["the agent hook", "hook", "/api/hook"],
+      ["the Laptop profiles", "laptopProfiles", "/api/team/laptop-profiles"],
     ] as const)(
       "waits for %s, answering after the list, so the heading isn't pushed away",
       async (_section, route, path) => {
@@ -1711,6 +1719,7 @@ describe("SetupPage: Judge's model (spec #225, slice 6b)", () => {
     ["#setup-github", "GitHub"],
     ["#setup-write", "Grant write access"],
     ["#setup-hook", "Agent hook"],
+    ["#setup-laptop-profiles", "Laptop profiles"],
   ] as const)(
     "opened at %s, brings the %s heading into view only once the Judge's model has answered too (#464)",
     async (anchor, heading) => {

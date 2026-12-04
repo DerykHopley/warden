@@ -92,6 +92,39 @@ export interface Database {
     linked_at: Generated<Date>;
     /** Who made the link: a Clerk user id, the person themselves for now. */
     linked_by: string;
+    /** Made at `guard-local login` (0032_verified_links), not typed on Me. Links stored before 0032 read false. */
+    verified: Generated<boolean>;
+  };
+
+  /**
+   * A person's pending claim (0032_verified_links): their login claimed a pseudonym another person in the Team holds,
+   * so it waits for an Admin's confirm. One per person, the newest replacing the older. Deleted with their
+   * `team_members` row. Written only by the members module.
+   */
+  pseudonym_link_claims: {
+    team_id: string;
+    /** The claimant: a Clerk user id. */
+    user_id: string;
+    /** 64 lower-case hex digits, as `pseudonym_links.pseudonym`. */
+    pseudonym: string;
+    claimed_at: Generated<Date>;
+  };
+
+  /**
+   * One row for each login's claim on a pseudonym, and each Admin's confirm (0032_verified_links). Append-only, and
+   * never the pseudonym, for the clear log's reason. Written only by the members module.
+   */
+  pseudonym_link_log: {
+    team_id: string;
+    id: Generated<string>;
+    /** The claimant: a Clerk user id. */
+    user_id: string;
+    kind: "login_linked" | "login_pending" | "confirmed";
+    /** Who held the pseudonym when it was claimed, or null when nobody did. */
+    held_by: string | null;
+    /** The claimant for a login, the Admin for a confirm. */
+    actor_id: string;
+    logged_at: Generated<Date>;
   };
 
   /**
@@ -181,6 +214,11 @@ export interface Database {
     reason: string;
     /** The Proposal a person's decision approved; null on every other row (0006_proposals). */
     proposal_id: ColumnType<string | null, string | null | undefined, never>;
+    /**
+     * The Standing acceptance a person's row came from: the Admin who set it is the row's Actor. Null on every other
+     * row (0031_standing_acceptances).
+     */
+    standing_acceptance_id: ColumnType<string | null, string | null | undefined, never>;
   };
 
   /**
