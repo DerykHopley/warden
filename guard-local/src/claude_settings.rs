@@ -343,10 +343,22 @@ const SWITCHES: [&str; 2] = [
     "CLAUDE_CODE_ENHANCED_TELEMETRY_BETA",
 ];
 
+/// Whether the developer's own telemetry (`theirs`, names in `env`) sends somewhere of theirs: an exporter of theirs
+/// other than `none`, or an endpoint of theirs. Only such telemetry needs the switches on; a setting such as
+/// `OTEL_LOG_USER_PROMPTS` or `otelHeadersHelper` sends nothing by itself. The function `theirs` keeps only names with a
+/// non-empty value, so an `_ENDPOINT` of `""` never counts as sending; a value that isn't a string never gets here, as
+/// `env_of` refuses the file.
+fn sends_of_their_own(env: Option<&Settings>, theirs: &[String]) -> bool {
+    theirs.iter().any(|name| {
+        let value = env.and_then(|env| env.get(name)).and_then(Value::as_str);
+        (name.ends_with("_EXPORTER") && value != Some("none")) || name.ends_with("_ENDPOINT")
+    })
+}
+
 /// Takes Guard Local's trace variables out of user settings, and `env` with them when nothing else is left there;
 /// says whether they were there. They're Guard Local's only beside its relay's endpoint, and then only those holding
-/// Guard Local's own value: a developer's own entry stays as it is. Beside telemetry of the developer's own
-/// (`Telemetry::theirs`), the switches stay too, as that telemetry needs them on: only the trace-only entries come
+/// Guard Local's own value: a developer's own entry stays as it is. Beside an exporter or endpoint of the developer's
+/// own (`sends_of_their_own`), the switches stay too, as that telemetry needs them on: only the trace-only entries come
 /// out. `Err` says why the file was left as it is, naming it.
 pub fn remove_trace_variables(folder: &ClaudeFolder) -> Result<bool, String> {
     let file = folder.settings();
@@ -359,12 +371,13 @@ pub fn remove_trace_variables(folder: &ClaudeFolder) -> Result<bool, String> {
         if !found.ours_to_take {
             return Ok(None);
         }
+        let switches_needed = sends_of_their_own(env, &found.theirs);
         let env = settings
             .get_mut("env")
             .and_then(Value::as_object_mut)
             .expect("env_of checked env is an object");
         for (name, value) in trace_variables() {
-            let keep = !found.theirs.is_empty() && SWITCHES.contains(&name);
+            let keep = switches_needed && SWITCHES.contains(&name);
             if !keep && env.get(name).and_then(Value::as_str) == Some(value.as_str()) {
                 env.shift_remove(name);
             }
@@ -1606,35 +1619,41 @@ mod tests {
 
     #[test]
     fn the_developers_own_telemetry_keeps_guard_locals_out_and_is_left_byte_for_byte() {
-        // (row, the developer's entries: in `env`, or at the top level, and the names it reads as)
+        // (row, the developer's entries: in `env`, or at the top level, the names it reads as, and whether it sends
+        // somewhere of theirs, so needs the switches on)
         let rows = [
             (
                 "an OTEL_ exporter",
                 json!({ "env": { "OTEL_METRICS_EXPORTER": "otlp" } }),
                 ["OTEL_METRICS_EXPORTER"],
+                true,
             ),
             (
                 "OTLP headers",
                 json!({ "env": { "OTEL_EXPORTER_OTLP_HEADERS": "Authorization=Bearer secret-value" } }),
                 ["OTEL_EXPORTER_OTLP_HEADERS"],
+                false,
             ),
             (
                 "the switch, set other than Guard Local's",
                 json!({ "env": { "CLAUDE_CODE_ENABLE_TELEMETRY": "true" } }),
                 ["CLAUDE_CODE_ENABLE_TELEMETRY"],
+                false,
             ),
             (
                 "the beta switch, set other than Guard Local's",
                 json!({ "env": { "CLAUDE_CODE_ENHANCED_TELEMETRY_BETA": "0" } }),
                 ["CLAUDE_CODE_ENHANCED_TELEMETRY_BETA"],
+                false,
             ),
             (
                 "otelHeadersHelper",
                 json!({ "otelHeadersHelper": "/usr/local/bin/otel-headers" }),
                 ["otelHeadersHelper"],
+                false,
             ),
         ];
-        for (row, theirs, names) in rows {
+        for (row, theirs, names, sends) in rows {
             // Alone in the file: never added to, byte for byte.
             let sandbox = sandbox();
             let text = theirs.to_string();
@@ -1648,8 +1667,8 @@ mod tests {
                 "{row}"
             );
 
-            // Beside Guard Local's own: those come out, but for the two switches any telemetry needs on, and the
-            // developer's entry stays as it was.
+            // Beside Guard Local's own: those come out, but for the two switches telemetry sending somewhere of the
+            // developer's needs on, and the developer's entry stays as it was.
             let mut both = theirs.clone();
             let env = both
                 .as_object_mut()
@@ -1666,19 +1685,21 @@ mod tests {
             assert_eq!(remove_trace_variables(&sandbox.folder), Ok(true), "{row}");
 
             let mut kept = theirs.clone();
-            let env = kept
-                .as_object_mut()
-                .unwrap()
-                .entry("env")
-                .or_insert_with(|| json!({}));
-            let mut switches = json!({
-                "CLAUDE_CODE_ENABLE_TELEMETRY": "1",
-                "CLAUDE_CODE_ENHANCED_TELEMETRY_BETA": "1",
-            });
-            for (name, value) in env.as_object().unwrap() {
-                switches[name] = value.clone();
+            if sends {
+                let env = kept
+                    .as_object_mut()
+                    .unwrap()
+                    .entry("env")
+                    .or_insert_with(|| json!({}));
+                let mut switches = json!({
+                    "CLAUDE_CODE_ENABLE_TELEMETRY": "1",
+                    "CLAUDE_CODE_ENHANCED_TELEMETRY_BETA": "1",
+                });
+                for (name, value) in env.as_object().unwrap() {
+                    switches[name] = value.clone();
+                }
+                *env = switches;
             }
-            *env = switches;
             assert_eq!(sandbox.read(), kept, "{row}");
         }
     }
@@ -1842,6 +1863,43 @@ mod tests {
         let left = telemetry(&sandbox.folder).unwrap();
         assert!(!left.ours_to_take, "{left:?}");
         assert_eq!(add_trace_variables(&sandbox.folder), Ok(false));
+    }
+
+    #[test]
+    fn the_switches_stay_only_beside_an_exporter_or_endpoint_of_the_developers_own() {
+        // (the developer's entries beside Guard Local's, whether the switches stay): only telemetry that sends
+        // somewhere of theirs needs them on (#1109). An exporter or headers alone are rows of
+        // `the_developers_own_telemetry_keeps_guard_locals_out_and_is_left_byte_for_byte`.
+        let rows = [
+            (json!({ "OTEL_METRICS_EXPORTER": "none" }), false),
+            (
+                json!({ "OTEL_EXPORTER_OTLP_ENDPOINT": "https://otel.example.com" }),
+                true,
+            ),
+            (
+                json!({ "OTEL_METRICS_EXPORTER": "console", "OTEL_LOG_USER_PROMPTS": "1" }),
+                true,
+            ),
+            // Empty: unset, so not theirs at all, and it sends nothing of theirs.
+            (json!({ "OTEL_EXPORTER_OTLP_ENDPOINT": "" }), false),
+        ];
+        for (theirs, kept) in rows {
+            let sandbox = sandbox();
+            sandbox.write(&json!({ "env": env_with_ours(&theirs) }).to_string());
+
+            assert_eq!(
+                remove_trace_variables(&sandbox.folder),
+                Ok(true),
+                "{theirs}"
+            );
+
+            let mut left = theirs.clone();
+            if kept {
+                left["CLAUDE_CODE_ENABLE_TELEMETRY"] = json!("1");
+                left["CLAUDE_CODE_ENHANCED_TELEMETRY_BETA"] = json!("1");
+            }
+            assert_eq!(sandbox.read(), json!({ "env": left }), "{theirs}");
+        }
     }
 
     #[test]
