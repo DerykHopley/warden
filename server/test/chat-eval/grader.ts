@@ -78,11 +78,11 @@ export async function gradeAnswer(
   answer: string,
 ): Promise<Graded> {
   const graded = await model.complete(graderPrompt(record, answer), VERDICT_SCHEMA);
-  const failed = `${CHAT_GRADER_CALL} answered no valid verdict`;
-  if (graded.refusal) throw new ModelCallFailed(failed);
+  const noVerdict = `${CHAT_GRADER_CALL} answered no valid verdict`;
+  if (graded.refusal) throw new ModelCallFailed(noVerdict);
   const reply = graded.content;
   const invalid = new ModelCallFailed(
-    `${failed}: ${reply.slice(0, INVALID_REPLY_CHARS)}${reply.length > INVALID_REPLY_CHARS ? "…" : ""}`,
+    `${noVerdict}: ${reply.slice(0, INVALID_REPLY_CHARS)}${reply.length > INVALID_REPLY_CHARS ? "…" : ""}`,
   );
   let value: unknown;
   try {
