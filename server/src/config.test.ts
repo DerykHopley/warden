@@ -94,6 +94,15 @@ describe("loadConfig", () => {
     expect(loadConfig({ ...env, PORT: "0" }).port).toBe(0);
   });
 
+  // A blank PORT would coerce to 0 and start on a random port, so only "0" itself means any free port (#1064).
+  it.each([" ", "\t", " \n "])("refuses a whitespace-only PORT %j, naming PORT", (port) => {
+    expect(configError(() => loadConfig({ ...env, PORT: port })).variables).toEqual(["PORT"]);
+  });
+
+  it("reads an empty PORT as unset, 8080", () => {
+    expect(loadConfig({ ...env, PORT: "" }).port).toBe(8080);
+  });
+
   it("knows it's on Cloud Run when K_SERVICE is set, and not otherwise", () => {
     const onCloudRun = {
       ...env,

@@ -42,8 +42,17 @@ const Env = z.object({
   PGHOST: required,
   PGUSER: required,
   PGDATABASE: required,
-  /** 0 is any free port, which the "listening" line names (the start-up tests' servers, #1056). */
-  PORT: z.coerce.number().int().min(0).max(65535).default(8080),
+  /**
+   * 0 is any free port, which the "listening" line names (the start-up tests' servers, #1056). A whitespace-only value
+   * is refused, not coerced to 0, so a mistyped PORT never starts on a random port (#1064).
+   */
+  PORT: z
+    .string()
+    .trim()
+    .min(1)
+    .transform(Number)
+    .pipe(z.number().int().min(0).max(65535))
+    .default(8080),
   /** The dashboard origins a Clerk session token may be made for (its `azp`), comma-separated. */
   CLERK_AUTHORIZED_PARTIES: optional.transform((value, ctx) => {
     if (value === undefined) return undefined;
