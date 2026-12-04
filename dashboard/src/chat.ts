@@ -111,7 +111,21 @@ function eventOf(line: string): ChatEvent | null {
 }
 
 /**
- * Reads the answer's body as it arrives, handing on each piece of text, until its end event. A body that ends or breaks
+ * Reads what's left of a body after its end event, setting it aside, until the server closes it or it breaks. The
+ * server sends the question's trace inside the request after the end event (#1136): cancelling the body would end the
+ * request and could cut that send short.
+ */
+async function readToClose(reader: ReadableStreamDefaultReader<Uint8Array>): Promise<void> {
+  try {
+    while (!(await reader.read()).done);
+  } catch {
+    // The body broke, or its request was aborted: there's nothing more to wait for.
+  }
+}
+
+/**
+ * Reads the answer's body as it arrives, handing on each piece of text, until its end event; the answer is finished
+ * then, and the rest of the body is read in the background until the server closes it. A body that ends or breaks
  * first ends STOPPED, keeping what was handed on; one aborted ends `aborted`, handing on nothing more.
  */
 async function readAnswer(
@@ -135,6 +149,8 @@ async function readAnswer(
     }
     return { kind: "answered", ending: endingOf(event, said) };
   };
+  /** Whether the end event came while the body was still open. */
+  let ended = false;
   try {
     for (;;) {
       let read: Awaited<ReturnType<typeof reader.read>>;
@@ -152,11 +168,15 @@ async function readAnswer(
       buffered = lines.pop()!;
       for (const line of lines) {
         const end = take(line);
-        if (end !== undefined) return end;
+        if (end !== undefined) {
+          ended = true;
+          return end;
+        }
       }
     }
   } finally {
-    reader.cancel().catch(() => {});
+    if (ended) void readToClose(reader);
+    else reader.cancel().catch(() => {});
   }
 }
 

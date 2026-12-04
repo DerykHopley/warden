@@ -214,22 +214,9 @@ const QUESTION: ChatTrace = {
   ],
 };
 
+// It posts through the Judge's `send`, so the endpoint, the auth and TraceNotSent are the Judge's cases above; these
+// are the chat body's own.
 describe("createTracer's sendChatQuestion (Ask Warden, #1136)", () => {
-  it("posts one OTLP/HTTP JSON trace to the same endpoint, with Basic auth and ingestion version 4", async () => {
-    const fake = fakeLangfuse();
-    await createTracer({ ...KEYS, baseUrl: BASE_URL, fetch: fake.fetch }).sendChatQuestion(
-      QUESTION,
-    );
-
-    expect(fake.calls).toHaveLength(1);
-    const [call] = fake.calls;
-    expect(call!.url).toBe("https://langfuse.test/api/public/otel/v1/traces");
-    expect(call!.headers.get("Authorization")).toBe(
-      `Basic ${Buffer.from("pk-lf-test:sk-lf-test").toString("base64")}`,
-    );
-    expect(call!.headers.get("x-langfuse-ingestion-version")).toBe("4");
-  });
-
   it("holds a root span ask-warden-question with the Team, outcome, module and Rule, and one ask-warden-call generation", async () => {
     const fake = fakeLangfuse();
     await createTracer({ ...KEYS, baseUrl: BASE_URL, fetch: fake.fetch }).sendChatQuestion(
@@ -301,30 +288,5 @@ describe("createTracer's sendChatQuestion (Ask Warden, #1136)", () => {
 
     expect(fake.calls).toHaveLength(1);
     expect(fake.calls[0]!.text).not.toContain("MARKER");
-  });
-
-  it("throws TraceNotSent with the status alone when Langfuse answers non-2xx", async () => {
-    const fake = fakeLangfuse(() => Response.json({ message: "detail" }, { status: 503 }));
-    const error = await rejection(
-      createTracer({ ...KEYS, baseUrl: BASE_URL, fetch: fake.fetch }).sendChatQuestion(QUESTION),
-    );
-
-    expect(error).toBeInstanceOf(TraceNotSent);
-    expect(error).toMatchObject({ reason: { status: 503 } });
-  });
-
-  it("throws TraceNotSent with the code timeout when Langfuse never answers within its timeout", async () => {
-    const fake = fakeLangfuse(neverAnswers);
-    const error = await rejection(
-      createTracer({
-        ...KEYS,
-        baseUrl: BASE_URL,
-        fetch: fake.fetch,
-        timeoutMs: 20,
-      }).sendChatQuestion(QUESTION),
-    );
-
-    expect(error).toBeInstanceOf(TraceNotSent);
-    expect(error).toMatchObject({ reason: { code: "timeout" } });
   });
 });

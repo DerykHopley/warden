@@ -105,18 +105,20 @@ async function guardTeam(title = DEMO_OBSERVATIONS.secret.title) {
 /**
  * The app with Ask Warden's route on the test database: its model is OpenRouter's, faked, answering each call with
  * `reply` (the default answer, streamed); without a model when `model` is false. `now` is the attempt limit's clock.
- * Its log lines, the app's and the route's, are kept.
+ * `settle`, when given, settles in the spending store's place. Its log lines, the app's and the route's, are kept.
  */
 function chatApp({
   reply = () => streamedAnswer(ANSWER, USAGE),
   model = true,
   now,
   tracing,
+  settle,
 }: {
   reply?: (call: FakeCall) => Response | Promise<Response>;
   model?: boolean;
   now?: () => number;
   tracing?: Pick<Tracer, "sendChatQuestion">;
+  settle?: Spending["settle"];
 } = {}) {
   const fake = fakeOpenRouter(reply);
   const routeLines: string[] = [];
@@ -127,7 +129,7 @@ function chatApp({
       chatRoutes({
         findings,
         patchAssessments,
-        spending,
+        spending: settle === undefined ? spending : { reserve: spending.reserve, settle },
         model: model
           ? chatStreamingModel({ apiKey: "sk-or-v1-test", fetch: fake.fetch })
           : undefined,
@@ -804,6 +806,71 @@ describe("POST /api/chat/answers's trace, one per question past the reservation 
       { team, module: "guard", rule: finding.rule_id, outcome: "limited", calls: [] },
     ]);
   });
+
+  /** A call OpenRouter refuses before the stream without billing it: a 502 the route settles at 0. */
+  const unbilled = () => Response.json({ error: { code: 400, message: "bad" } }, { status: 400 });
+
+  it.each([
+    ["a streamed answer", () => streamedAnswer(ANSWER, USAGE), 200, "answered"],
+    ["an unbilled 502", unbilled, 502, "failed"],
+  ] as const)(
+    "traces the standing reservation's UNPRICED_CALL_USD when settling %s fails, as the ledger holds it",
+    async (_case, reply, status, outcome) => {
+      const { team, finding } = await guardTeam();
+      const { traces, tracing } = fakeTracer();
+      const { app, logs } = chatApp({
+        reply,
+        tracing,
+        settle: () => Promise.reject(new Error("connection lost")),
+      });
+
+      const answer = await ask(app, team, MEMBER, {
+        finding_id: finding.id,
+        question: "What is this?",
+      });
+
+      expect(answer.status).toBe(status);
+      expect(logs()).toContain("Ask Warden's call couldn't be settled");
+      expect(traces).toEqual([
+        {
+          team,
+          module: "guard",
+          rule: finding.rule_id,
+          outcome,
+          calls: [tracedCall({ costUsd: UNPRICED_CALL_USD, outcome })],
+        },
+      ]);
+      expect(total(await ledger(team))).toBeCloseTo(UNPRICED_CALL_USD, 10);
+    },
+  );
+
+  it.each([
+    ["a streamed answer", () => streamedAnswer(ANSWER, USAGE)],
+    ["an unbilled 502", unbilled],
+  ])(
+    "takes the call's end time when the call ends, before settling it: %s",
+    async (_case, reply) => {
+      const settling: number[] = [];
+      const { team, finding } = await guardTeam();
+      const { traces, tracing } = fakeTracer();
+      const { app } = chatApp({
+        reply,
+        tracing,
+        settle: async (...args) => {
+          settling.push(Date.now());
+          // A slow settlement: an end time taken after it would come at least this much later.
+          await new Promise((resolve) => setTimeout(resolve, 40));
+          return spending.settle(...args);
+        },
+      });
+
+      await ask(app, team, MEMBER, { finding_id: finding.id, question: "What is this?" });
+
+      expect(settling).toHaveLength(1);
+      const [call] = traces[0]!.calls;
+      expect(call!.endedAt.getTime()).toBeLessThanOrEqual(settling[0]!);
+    },
+  );
 
   it.each([
     [

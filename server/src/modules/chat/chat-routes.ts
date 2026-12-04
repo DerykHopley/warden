@@ -98,15 +98,24 @@ export function chatRoutes(deps: {
     now: deps.now,
   });
 
-  /** Settles the call; a settlement that fails is logged, and the reservation stands at its assumed cost. */
-  async function settle(team: string, reservation: Reservation, cost: Settlement) {
+  /**
+   * Settles the call, and says what the ledger now holds for it: `cost`, or STANDING when the settlement failed, which
+   * is logged, and the reservation stands at its assumed cost.
+   */
+  async function settle(
+    team: string,
+    reservation: Reservation,
+    cost: Settlement,
+  ): Promise<Pick<Settlement, "inputTokens" | "outputTokens" | "costUsd">> {
     try {
       await spending.settle(team, reservation, cost);
+      return cost;
     } catch (error) {
       logger.error("Ask Warden's call couldn't be settled", {
         step: "settle",
         failure: failureOf(error),
       });
+      return STANDING;
     }
   }
 
@@ -125,9 +134,10 @@ export function chatRoutes(deps: {
     }
   }
 
-  /** The call as its trace holds it: its model, what the ledger settled it at, its times (ending now), how it ended. */
+  /** The call as its trace holds it: its model, what the ledger holds for it, its times, how it ended. */
   const tracedCall = (
     started: Started,
+    endedAt: Date,
     cost: Pick<Settlement, "inputTokens" | "outputTokens" | "costUsd">,
     outcome: TracedCall["outcome"],
   ): TracedCall => ({
@@ -136,7 +146,7 @@ export function chatRoutes(deps: {
     outputTokens: cost.outputTokens,
     costUsd: cost.costUsd,
     startedAt: started.at,
-    endedAt: new Date(),
+    endedAt,
     outcome,
   });
 
@@ -144,7 +154,9 @@ export function chatRoutes(deps: {
    * The answer's NDJSON body: each piece of `answer` as a `text` event, then its one end event. It reads the model's
    * stream to its end whether or not the person is still there, so the call settles at its stated cost; once they're
    * gone (the body cancelled), it stops writing. The question's trace is sent after the end event and before the body
-   * closes, so the person waits for nothing and the send stays inside the request.
+   * closes, so the person waits for nothing and the send stays inside the request; the body closes once the send has
+   * ended, however it ended. The work is the stream's own start, never a detached promise: anything it didn't expect
+   * errors the body rather than going unobserved.
    */
   function answerBody(
     traced: Traced,
@@ -156,7 +168,7 @@ export function chatRoutes(deps: {
     const encoder = new TextEncoder();
     let open = true;
     return new ReadableStream<Uint8Array>({
-      start(controller) {
+      async start(controller) {
         const send = (event: ChatEvent) => {
           if (!open) return;
           try {
@@ -165,36 +177,36 @@ export function chatRoutes(deps: {
             open = false;
           }
         };
-        void (async () => {
-          let end: ChatEvent;
-          let call: TracedCall;
-          try {
-            const answered = await answer.read((text) => send({ type: "text", text }));
-            const cost = answeredCost(answered.usage);
-            // An answer cut at its token cap counts as answered.
-            call = tracedCall(started, cost, answered.refusal ? "refused" : "answered");
-            await settle(team, reservation, cost);
-            end = answered.refusal
-              ? { type: "refused" }
-              : answered.truncated
-                ? { type: "done", truncated: true }
-                : { type: "done" };
-          } catch (error) {
-            // It may have run: its reservation stands, as the Judge's does.
-            logger.warn("Ask Warden's answer failed", {
-              step: "stream",
-              failure: failureOf(error),
-            });
-            call = tracedCall(started, STANDING, "failed");
-            end = { type: "failed", error: CHAT_FAILED };
-          }
-          send(end);
-          await sendTrace({ ...traced, outcome: call.outcome, calls: [call] });
-          if (open) {
-            open = false;
-            controller.close();
-          }
-        })();
+        let end: ChatEvent;
+        let call: TracedCall;
+        try {
+          const answered = await answer.read((text) => send({ type: "text", text }));
+          const endedAt = new Date();
+          // An answer cut at its token cap counts as answered.
+          const outcome = answered.refusal ? "refused" : "answered";
+          const held = await settle(team, reservation, answeredCost(answered.usage));
+          call = tracedCall(started, endedAt, held, outcome);
+          end = answered.refusal
+            ? { type: "refused" }
+            : answered.truncated
+              ? { type: "done", truncated: true }
+              : { type: "done" };
+        } catch (error) {
+          // It may have run: its reservation stands, as the Judge's does.
+          logger.warn("Ask Warden's answer failed", {
+            step: "stream",
+            failure: failureOf(error),
+          });
+          call = tracedCall(started, new Date(), STANDING, "failed");
+          end = { type: "failed", error: CHAT_FAILED };
+        }
+        send(end);
+        // It never throws, and the tracer ends it within TRACE_TIMEOUT_MS: the body closes however the send ended.
+        await sendTrace({ ...traced, outcome: call.outcome, calls: [call] });
+        if (open) {
+          open = false;
+          controller.close();
+        }
       },
       cancel() {
         open = false;
@@ -248,10 +260,11 @@ export function chatRoutes(deps: {
       try {
         answer = await model.stream(asked.messages);
       } catch (error) {
+        const endedAt = new Date();
         const unbilled = error instanceof ModelCallFailed && !error.billed;
-        if (unbilled) await settle(team, reservation, UNBILLED);
+        const held = unbilled ? await settle(team, reservation, UNBILLED) : STANDING;
         logger.warn("Ask Warden's call failed", { step: "call", failure: failureOf(error) });
-        const call = tracedCall(started, unbilled ? UNBILLED : STANDING, "failed");
+        const call = tracedCall(started, endedAt, held, "failed");
         await sendTrace({ ...traced, outcome: "failed", calls: [call] });
         return c.json({ error: CHAT_FAILED }, 502);
       }
