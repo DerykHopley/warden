@@ -1,6 +1,8 @@
 //! The local trace relay: `POST http://127.0.0.1:RELAY_PORT/v1/traces` takes OTLP/HTTP JSON, adds each span's org tag,
 //! and forwards it to the company's Langfuse with the target the service holds. `POST .../v1/safeagents-checks` takes
-//! one SafeAgents check from the hook, answers `202` at once, and hands it to the checks thread (`checks`).
+//! one SafeAgents check from the hook, answers `202` at once, and hands it to the checks thread (`checks`). While
+//! parsing a trace body it also reads each `claude_code.tool` span's `tool_use_id` and ids, and hands them to the checks
+//! thread once Langfuse took the forward, so a check can sit under its tool call; the handover never waits.
 //!
 //! Each connection takes one request, on a blocking thread of its own, up to `MAX_CONNECTIONS` at once, and is read
 //! within its own deadline: a connection that's idle, sends slowly, waits on a slow Langfuse or doesn't read its
@@ -19,7 +21,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Map, Value};
 
-use super::checks::{PostedCheck, Received};
+use super::checks::{Handed, PostedCheck, Received, ToolSpan};
 use super::{HeldTarget, LangfuseTarget, OTEL_TRACES_PATH, langfuse_host_from, say};
 
 /// The path Claude Code and the hook post traces to: OTLP/HTTP's default.
@@ -167,8 +169,9 @@ pub struct Relay {
     /// Why the last forward failed: logged once until it changes, or a forward succeeds.
     last_failure: Mutex<Option<String>>,
     log: Mutex<Box<dyn Write + Send>>,
-    /// Where it hands each SafeAgents check it takes: the checks thread. With none, it takes no checks.
-    checks: Option<SyncSender<Received>>,
+    /// Where it hands each SafeAgents check it takes, and the tool spans of each trace batch Langfuse took: the checks
+    /// thread. With none, it takes no checks and reads no tool spans.
+    checks: Option<SyncSender<Handed>>,
     /// Why the last check the checks thread couldn't take was dropped: logged once until it changes.
     last_dropped_check: Mutex<Option<&'static str>>,
     /// Held while a connection parses a trace body, tags it and writes it out again, and for nothing else: a body
@@ -215,8 +218,9 @@ impl Relay {
         }
     }
 
-    /// The relay, taking SafeAgents checks at `CHECKS_PATH` and handing each to `checks`.
-    pub fn with_checks(mut self, checks: SyncSender<Received>) -> Relay {
+    /// The relay, taking SafeAgents checks at `CHECKS_PATH` and handing each to `checks`, with the tool spans of each
+    /// trace batch Langfuse took.
+    pub fn with_checks(mut self, checks: SyncSender<Handed>) -> Relay {
         self.checks = Some(checks);
         self
     }
@@ -356,33 +360,40 @@ impl Relay {
         if check {
             return Some(self.take_check(&body));
         }
-        let body = match self.tagged(body) {
-            Ok(body) => body,
+        let (body, tool_spans) = match self.tagged(body) {
+            Ok(tagged) => tagged,
             Err(refusal) => return Some(refusal),
         };
         let Some(target) = self.held.get() else {
             return Some(Answer::read(403, NO_TARGET));
         };
-        Some(self.forward(&target, body))
+        Some(self.forward(&target, body, tool_spans))
     }
 
-    /// The trace batch in `body` with each span's org tag added (`body` itself when none was), or `400 {}` when it
-    /// isn't JSON in the OTLP shape. Done under `parsing`, after the whole body is read: one connection at a time, each
-    /// waiting only on another's parse, never on a caller or Langfuse.
-    fn tagged(&self, body: Vec<u8>) -> Result<Vec<u8>, Answer> {
+    /// The trace batch in `body` with each span's org tag added (`body` itself when none was), and its tool spans when
+    /// the relay has a checks thread; or `400 {}` when it isn't JSON in the OTLP shape. Done under `parsing`, after the
+    /// whole body is read: one connection at a time, each waiting only on another's parse, never on a caller or
+    /// Langfuse.
+    fn tagged(&self, body: Vec<u8>) -> Result<(Vec<u8>, Vec<ToolSpan>), Answer> {
         let _parsing = lock(&self.parsing);
         // Declared after the lock, so dropped before it: the parsed form is gone when the next connection parses.
         let Ok(mut traces) = serde_json::from_slice::<Value>(&body) else {
             return Err(Answer::read(400, "{}"));
         };
+        let spans = if self.checks.is_some() {
+            tool_spans(&traces)
+        } else {
+            Vec::new()
+        };
         let Ok(tagged) = tag_orgs(&mut traces) else {
             return Err(Answer::read(400, "{}"));
         };
-        Ok(if tagged {
+        let body = if tagged {
             serde_json::to_vec(&traces).unwrap_or(body)
         } else {
             body
-        })
+        };
+        Ok((body, spans))
     }
 
     /// Hands the SafeAgents check in `body` to the checks thread, and answers at once: `202 {}`, without waiting for
@@ -400,7 +411,11 @@ impl Relay {
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default();
         let handed = match &self.checks {
-            Some(checks) => checks.try_send(Received { check, at }),
+            Some(checks) => checks.try_send(Handed::Check(Received {
+                check,
+                at,
+                taken: Instant::now(),
+            })),
             // `answer` routes no check here without a checks thread.
             None => return Answer::refusal(404),
         };
@@ -421,8 +436,9 @@ impl Relay {
         Answer::read(503, "{}")
     }
 
-    /// Sends `body` to the target's Langfuse, and gives back `200 {}` when it took it, else `502 {}`.
-    fn forward(&self, target: &LangfuseTarget, body: Vec<u8>) -> Answer {
+    /// Sends `body` to the target's Langfuse, and gives back `200 {}` when it took it, else `502 {}`. Once it took it,
+    /// hands `tool_spans` to the checks thread, or drops them when its queue is full: the relay never waits on it.
+    fn forward(&self, target: &LangfuseTarget, body: Vec<u8>, tool_spans: Vec<ToolSpan>) -> Answer {
         let url = format!(
             "{}{OTEL_TRACES_PATH}",
             langfuse_host_from(target.host(), self.test_host.clone())
@@ -452,6 +468,13 @@ impl Relay {
             Ok(answer) => Some(format!("it answered {}", answer.status())),
             Err(why) => Some(why),
         };
+        if failure.is_none()
+            && !tool_spans.is_empty()
+            && let Some(checks) = &self.checks
+        {
+            // Their checks go on traces of their own when it can't take them now.
+            let _ = checks.try_send(Handed::Spans(tool_spans));
+        }
         // Compared and set under one lock, taken only once Langfuse has answered or not, so two connections failing for
         // one cause log one line.
         let mut last = lock(&self.last_failure);
@@ -823,6 +846,66 @@ pub fn tag_orgs(traces: &mut Value) -> Result<bool, NotOtlp> {
         }
     }
     Ok(tagged)
+}
+
+/// The name Claude Code gives the span of each tool call. Its `claude_code.tool.execution` child carries the same
+/// `tool_use_id`, so the name tells them apart.
+pub const TOOL_SPAN_NAME: &str = "claude_code.tool";
+
+/// The tool spans in `traces`: each span named `TOOL_SPAN_NAME` with a `tool_use_id` string attribute, a lowercase-hex
+/// `traceId` of 32 digits and `spanId` of 16 (Langfuse's ids, so a check under it is under a span Langfuse can find),
+/// and an end time. Any other span is skipped; the shape itself is `tag_orgs`'s to check.
+fn tool_spans(traces: &Value) -> Vec<ToolSpan> {
+    each(traces, "resourceSpans")
+        .flat_map(|resource_span| each(resource_span, "scopeSpans"))
+        .flat_map(|scope_span| each(scope_span, "spans"))
+        .filter(|span| span.get("name").and_then(Value::as_str) == Some(TOOL_SPAN_NAME))
+        .filter_map(|span| {
+            let tool_use_id = span
+                .get("attributes")
+                .and_then(Value::as_array)?
+                .iter()
+                .find(|attribute| {
+                    attribute.get("key").and_then(Value::as_str) == Some("tool_use_id")
+                })?
+                .pointer("/value/stringValue")
+                .and_then(Value::as_str)
+                .filter(|id| !id.is_empty())?;
+            let id = |key, length| {
+                span.get(key)
+                    .and_then(Value::as_str)
+                    .filter(|id| id.len() == length && id.bytes().all(is_lower_hex))
+            };
+            Some(ToolSpan {
+                tool_use_id: tool_use_id.to_owned(),
+                trace: id("traceId", 32)?.to_owned(),
+                span: id("spanId", 16)?.to_owned(),
+                end: Duration::from_nanos(nanos(span.get("endTimeUnixNano")?)?),
+            })
+        })
+        .collect()
+}
+
+/// Each value in `value`'s `key` array; none when it has no such array.
+fn each<'a>(value: &'a Value, key: &str) -> impl Iterator<Item = &'a Value> + 'a {
+    value
+        .get(key)
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+}
+
+fn is_lower_hex(byte: u8) -> bool {
+    byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)
+}
+
+/// An OTLP JSON time in nanoseconds: a string of digits, as OTLP/JSON writes a 64-bit integer, or a number.
+fn nanos(time: &Value) -> Option<u64> {
+    match time {
+        Value::String(digits) if digits.bytes().all(|b| b.is_ascii_digit()) => digits.parse().ok(),
+        Value::Number(number) => number.as_u64(),
+        _ => None,
+    }
 }
 
 /// The lower-cased UUID in `organization.id` among `attributes`, if it holds one.

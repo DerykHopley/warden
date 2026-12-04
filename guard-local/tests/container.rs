@@ -2711,27 +2711,56 @@ fn traces_line() -> String {
 /// One OTLP JSON export of a span from `org`, posted to the relay as Claude Code's exporter sends it. Gives the HTTP
 /// status code the relay answered.
 fn export_a_span(org: &str) -> String {
-    let span = serde_json::json!({
+    export(serde_json::json!({
+        "traceId": "5b8efff798038103d269b633813fc60c",
+        "spanId": "eee19b7ec3c1b174",
+        "name": "claude_code.interaction",
+        "kind": 1,
+        "startTimeUnixNano": "1544712660000000000",
+        "endTimeUnixNano": "1544712661000000000",
+        "attributes": [{ "key": ORG_KEY, "value": { "stringValue": org } }],
+    }))
+}
+
+/// The trace id of the tool span `export_a_tool_span` sends.
+const TOOL_TRACE: &str = "4bf92f3577b34da6a3ce929d0e0e4736";
+/// Its span id.
+const TOOL_SPAN: &str = "00f067aa0ba902b7";
+
+/// One OTLP JSON export of Claude Code's `claude_code.tool` span for the Bash call `tool_use_id`, from `org`, under
+/// its interaction span. Gives the HTTP status code the relay answered.
+fn export_a_tool_span(org: &str, tool_use_id: &str) -> String {
+    let string = |key: &str, value: &str| serde_json::json!({ "key": key, "value": { "stringValue": value } });
+    export(serde_json::json!({
+        "traceId": TOOL_TRACE,
+        "spanId": TOOL_SPAN,
+        "parentSpanId": "eee19b7ec3c1b174",
+        "name": "claude_code.tool",
+        "kind": 1,
+        "startTimeUnixNano": "1544712660200000000",
+        "endTimeUnixNano": "1544712660900000000",
+        "attributes": [
+            string(ORG_KEY, org),
+            string("tool_name", "Bash"),
+            string("tool_use_id", tool_use_id),
+        ],
+    }))
+}
+
+/// Posts `span` to the relay in one OTLP JSON export, as Claude Code's exporter sends it. Gives the HTTP status code
+/// the relay answered.
+fn export(span: serde_json::Value) -> String {
+    let export = serde_json::json!({
         "resourceSpans": [{
             "resource": { "attributes": [{ "key": "service.name", "value": { "stringValue": "claude-code" } }] },
-            "scopeSpans": [{
-                "spans": [{
-                    "traceId": "5b8efff798038103d269b633813fc60c",
-                    "spanId": "eee19b7ec3c1b174",
-                    "name": "claude_code.interaction",
-                    "kind": 1,
-                    "startTimeUnixNano": "1544712660000000000",
-                    "endTimeUnixNano": "1544712661000000000",
-                    "attributes": [{ "key": ORG_KEY, "value": { "stringValue": org } }],
-                }],
-            }],
+            "scopeSpans": [{ "spans": [span] }],
         }],
     });
     let out = Command::new("curl")
         .args(["--silent", "--show-error", "--max-time", "20"])
         .args(["--output", "/dev/null", "--write-out", "%{http_code}"])
         .args(["--header", "content-type: application/json"])
-        .args(["--data", &span.to_string()])
+        .args(["--data", &export.to_string()])
         .arg(format!("http://127.0.0.1:{RELAY_PORT}{TRACES_PATH}"))
         .output()
         .expect("curl runs");
@@ -2893,21 +2922,35 @@ fn a_company_device_sends_claude_codes_traces_to_its_langfuse_through_the_relay_
     assert_eq!(sent[0].authorization.as_deref(), Some(LANGFUSE_BASIC));
     assert_eq!(span_tags(&sent[0].body), [format!("anthropic-org:{ORG_A}")]);
 
-    // A SafeAgents check the installed hook takes reaches Langfuse through the relay: its span, tagged with the login
-    // org, then its score. What the span and score hold is the `checks` unit tests' to prove.
+    // A SafeAgents check the installed hook takes waits for its tool call's span. Claude Code exports that span after
+    // the hook ran; once the relay forwarded it, the check reaches Langfuse in the tool call's trace, under its span
+    // and tagged with the login org, then its score on that span. What else they hold is the `checks` unit tests' to
+    // prove.
     a_flagged_call_runs_the_hook(1, "toolu_1127_company", ORG_A);
+    assert_eq!(export_a_tool_span(ORG_A, "toolu_1127_company"), "200");
     wait_until_within(
         Duration::from_secs(10),
-        "Langfuse has the check's span and its score",
-        || langfuse.requests().len() == 3,
+        "Langfuse has the tool span, the check's span and its score",
+        || langfuse.requests().len() == 4,
     );
     let sent = langfuse.requests();
     assert_eq!(check_spans(&sent).len(), 1, "{sent:?}");
-    assert_eq!(sent[1].authorization.as_deref(), Some(LANGFUSE_BASIC));
-    assert_eq!(span_tags(&sent[1].body), [format!("anthropic-org:{ORG_A}")]);
-    assert_eq!(sent[2].method, "POST");
-    assert_eq!(sent[2].path, SCORES_PATH);
+    assert_eq!(sent[1].path, OTEL_TRACES_PATH);
+    assert_eq!(
+        sent[1].body["resourceSpans"][0]["scopeSpans"][0]["spans"][0]["spanId"],
+        TOOL_SPAN
+    );
+    let check = &sent[2].body["resourceSpans"][0]["scopeSpans"][0]["spans"][0];
+    assert_eq!(check["name"], CHECK_NAME, "{sent:?}");
+    assert_eq!(check["traceId"], TOOL_TRACE);
+    assert_eq!(check["parentSpanId"], TOOL_SPAN);
     assert_eq!(sent[2].authorization.as_deref(), Some(LANGFUSE_BASIC));
+    assert_eq!(span_tags(&sent[2].body), [format!("anthropic-org:{ORG_A}")]);
+    assert_eq!(sent[3].method, "POST");
+    assert_eq!(sent[3].path, SCORES_PATH);
+    assert_eq!(sent[3].authorization.as_deref(), Some(LANGFUSE_BASIC));
+    assert_eq!(sent[3].body[0]["traceId"], TOOL_TRACE);
+    assert_eq!(sent[3].body[0]["observationId"], check["spanId"]);
 
     // Warden now holds it as Personal: the variables are gone within a round, the relay refuses a new export and a
     // new check, and Langfuse gets nothing more. The laptop was linked as Company, so the hook still posts its check:
@@ -2923,7 +2966,7 @@ fn a_company_device_sends_claude_codes_traces_to_its_langfuse_through_the_relay_
     a_flagged_call_runs_the_hook(2, "toolu_1127_personal", ORG_A);
     // Long enough for a check the relay had taken to reach Langfuse, as the first one did.
     std::thread::sleep(CHECK_SETTLES);
-    assert_eq!(langfuse.requests().len(), 3, "{:?}", langfuse.requests());
+    assert_eq!(langfuse.requests().len(), 4, "{:?}", langfuse.requests());
     assert_eq!(
         traces_line(),
         "traces: not sent: a Personal device sends no traces"

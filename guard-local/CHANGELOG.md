@@ -21,6 +21,8 @@ What changed on the laptop in each release of Guard Local, newest first. Each re
   Application key held only in the service's memory. Telemetry of the developer's own, in the shell at login or in
   settings, keeps Guard Local out; a Personal device sends none. `guard-local status` has a `traces:` line, and
   `service uninstall` takes the trace variables out. A laptop linked before this release logs in once for traces.
+  SafeAgents checks reach the company's Langfuse too, as a `safeagents.check` span under the tool call it checked and
+  a categorical `safeagents.check` score.
 - **Status and login.** `guard-local status` shows the kind Warden holds for this Device. Logging in again replaces
   the laptop's earlier Device, and links the person who approves it to this laptop's user.
 - **Upgrades.** Running the same install command upgrades in place: the Device token in the OS keyring, the link,
