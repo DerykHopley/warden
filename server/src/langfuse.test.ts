@@ -2,7 +2,13 @@ import { createServer, type AddressInfo } from "node:net";
 import { describe, expect, it } from "vitest";
 import { fakeLangfuse, traceOf } from "../test/fake-langfuse.ts";
 import { neverAnswers } from "../test/fake-openrouter.ts";
-import { createTracer, TRACE_TIMEOUT_MS, TraceNotSent, type JudgeTrace } from "./langfuse.ts";
+import {
+  createTracer,
+  TRACE_TIMEOUT_MS,
+  TraceNotSent,
+  type ChatTrace,
+  type JudgeTrace,
+} from "./langfuse.ts";
 
 const KEYS = { publicKey: "pk-lf-test", secretKey: "sk-lf-test" };
 const BASE_URL = "https://langfuse.test";
@@ -187,5 +193,100 @@ describe("createTracer", () => {
 
     expect(error).toBeInstanceOf(TraceNotSent);
     expect(error).toMatchObject({ reason: { code: "ECONNREFUSED" } });
+  });
+});
+
+const QUESTION: ChatTrace = {
+  team: "team-1",
+  module: "guard",
+  rule: "guard.secret-in-repo",
+  outcome: "answered",
+  calls: [
+    {
+      model: "anthropic/claude-haiku-5.5",
+      inputTokens: 900,
+      outputTokens: 60,
+      costUsd: 0.0021,
+      startedAt: new Date("2026-12-04T10:00:00.000Z"),
+      endedAt: new Date("2026-12-04T10:00:02.500Z"),
+      outcome: "answered",
+    },
+  ],
+};
+
+// It posts through the Judge's `send`, so the endpoint, the auth and TraceNotSent are the Judge's cases above; these
+// are the chat body's own.
+describe("createTracer's sendChatQuestion (Ask Warden, #1136)", () => {
+  it("holds a root span ask-warden-question with the Team, outcome, module and Rule, and one ask-warden-call generation", async () => {
+    const fake = fakeLangfuse();
+    await createTracer({ ...KEYS, baseUrl: BASE_URL, fetch: fake.fetch }).sendChatQuestion(
+      QUESTION,
+    );
+
+    const { root, generations } = traceOf(fake.calls[0]!);
+    expect(root.name).toBe("ask-warden-question");
+    expect(root.attributes).toEqual({
+      "langfuse.trace.name": "ask-warden-question",
+      "langfuse.trace.metadata.team": "team-1",
+      "langfuse.trace.metadata.outcome": "answered",
+      "langfuse.trace.metadata.module": "guard",
+      "langfuse.trace.metadata.rule": "guard.secret-in-repo",
+    });
+    expect(root.startTimeUnixNano).toBe(`${Date.parse("2026-12-04T10:00:00.000Z")}000000`);
+    expect(root.endTimeUnixNano).toBe(`${Date.parse("2026-12-04T10:00:02.500Z")}000000`);
+    expect(generations.map((span) => span.name)).toEqual(["ask-warden-call"]);
+    expect(generations[0]!.traceId).toBe(root.traceId);
+    expect(generations[0]!.attributes).toEqual({
+      "langfuse.observation.type": "generation",
+      "langfuse.observation.model.name": "anthropic/claude-haiku-5.5",
+      "langfuse.observation.usage_details": JSON.stringify({ input: 900, output: 60 }),
+      "langfuse.observation.cost_details": JSON.stringify({ total: 0.0021 }),
+      "langfuse.observation.metadata.outcome": "answered",
+    });
+    expect(generations[0]!.startTimeUnixNano).toBe(
+      `${Date.parse("2026-12-04T10:00:00.000Z")}000000`,
+    );
+    expect(generations[0]!.endTimeUnixNano).toBe(`${Date.parse("2026-12-04T10:00:02.500Z")}000000`);
+  });
+
+  it("sends a limited question as a root span alone, with no generation", async () => {
+    const fake = fakeLangfuse();
+    await createTracer({ ...KEYS, baseUrl: BASE_URL, fetch: fake.fetch }).sendChatQuestion({
+      ...QUESTION,
+      outcome: "limited",
+      calls: [],
+    });
+
+    const { root, generations } = traceOf(fake.calls[0]!);
+    expect(root.attributes["langfuse.trace.metadata.outcome"]).toBe("limited");
+    expect(generations).toEqual([]);
+    expect(fake.calls[0]!.spans).toHaveLength(1);
+  });
+
+  it("never sends the question, the answer, the Finding's record, evidence or id, or the person, whatever else it's handed", async () => {
+    const fake = fakeLangfuse();
+    const smuggled = {
+      ...QUESTION,
+      question: "MARKER-question",
+      answer: "MARKER-answer",
+      prompt: "MARKER-prompt",
+      finding: { id: "MARKER-finding-id", title: "MARKER-record", evidence: "MARKER-evidence" },
+      findingId: "MARKER-finding-id",
+      evidence: "MARKER-evidence",
+      person: "MARKER-person",
+      userId: "MARKER-person",
+      calls: QUESTION.calls.map((call) => ({
+        ...call,
+        prompt: "MARKER-prompt",
+        answer: "MARKER-answer",
+        messages: [{ role: "user", content: "MARKER-question" }],
+      })),
+    };
+    await createTracer({ ...KEYS, baseUrl: BASE_URL, fetch: fake.fetch }).sendChatQuestion(
+      smuggled,
+    );
+
+    expect(fake.calls).toHaveLength(1);
+    expect(fake.calls[0]!.text).not.toContain("MARKER");
   });
 });

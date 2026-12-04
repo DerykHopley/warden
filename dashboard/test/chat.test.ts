@@ -80,6 +80,54 @@ describe("askWarden", () => {
     });
   });
 
+  it("shows the answer finished at its end event, then reads the body on to its close without cancelling it (#1136)", async () => {
+    // After the end event the server sends the question's trace inside the request, then closes the body: cancelling
+    // it would end the request and could cut that send short.
+    const encoder = new TextEncoder();
+    const chunks = [line({ type: "text", text: "A secret." }), line({ type: "done" })];
+    const cancelled = vi.fn();
+    /** Whether the body was asked for more after its end event, while the server holds it open. */
+    let askedPastEnd = false;
+    let closeBody!: () => void;
+    const body = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          const chunk = chunks.shift();
+          if (chunk !== undefined) {
+            controller.enqueue(encoder.encode(chunk));
+            return;
+          }
+          askedPastEnd = true;
+          return new Promise<void>((resolve) => {
+            closeBody = () => {
+              controller.close();
+              resolve();
+            };
+          });
+        },
+        cancel: cancelled,
+      },
+      { highWaterMark: 0 },
+    );
+    serve({
+      chatAnswer: () =>
+        new Response(body, { status: 200, headers: { "Content-Type": "application/x-ndjson" } }),
+    });
+
+    // Finished at the end event, while the body is still open.
+    expect(await ask()).toEqual({
+      result: { kind: "answered", ending: null },
+      texts: ["A secret."],
+    });
+    expect(cancelled).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(askedPastEnd).toBe(true));
+
+    // The server closes it once the trace is sent: it ends as it was read, never cancelled.
+    closeBody();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(cancelled).not.toHaveBeenCalled();
+  });
+
   it("keeps the text so far and ends STOPPED when the body ends before an end event", async () => {
     serve({ chatAnswer: () => ndjson([line({ type: "text", text: "A secret is" })]) });
 

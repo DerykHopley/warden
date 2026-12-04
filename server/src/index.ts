@@ -17,6 +17,7 @@ import { createDiscordCheck } from "./discord-check.ts";
 import { discordServers } from "./discord.ts";
 import { createFindings } from "./findings/index.ts";
 import { createFirstDayStart } from "./first-day-start.ts";
+import { createTracer } from "./langfuse.ts";
 import { createLogger } from "./log.ts";
 import { createMembers } from "./members.ts";
 import { chatStreamingModel } from "./modules/chat/answers.ts";
@@ -231,7 +232,7 @@ const appDeps: AppDeps = {
     // Vouch's Catalogues, Controls and reviews.
     vouchRoutes(vouch),
     // Ask Warden (spec #1072): a question about a Finding, answered over OpenRouter on its own spending path; without
-    // OPENROUTER_API_KEY, it answers 503.
+    // OPENROUTER_API_KEY, it answers 503. With Langfuse's keys, each question past the reservation is traced (#1136).
     chatRoutes({
       findings,
       patchAssessments: createPatchAssessment({ findings, withTeam }),
@@ -241,6 +242,7 @@ const appDeps: AppDeps = {
           ? undefined
           : chatStreamingModel({ apiKey: config.openRouterApiKey }),
       logger,
+      tracing: config.langfuse === undefined ? undefined : createTracer(config.langfuse),
     }),
   ],
   // Vouch's answer to "Are we ready for the audit?" and the Audit-ready fact, from the same stores as its routes.

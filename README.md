@@ -521,7 +521,11 @@ sends Langfuse Cloud (EU region, or `LANGFUSE_BASE_URL`) one trace of metadata o
 and for each call its model, tokens, cost, times and outcome. Never an event, the prompt, the model's answer, a
 summary, the session id or the developer's pseudonym. A trace Langfuse refuses or doesn't answer within 5 seconds is
 logged as `judge trace not sent` and changes nothing. With neither key, no trace is sent; with only one, the run
-stops, naming the missing one.
+stops, naming the missing one. The service reads the same keys for Ask Warden: each question that reaches the chat's
+spending reservation sends one trace of metadata only, holding the Team id, the focused Finding's module and Rule id,
+the outcome (`answered`, `refused`, `limited` or `failed`) and its call's model, tokens, cost, times and outcome; never
+the question, the answer, the prompt, the Finding's record, evidence or id, or the person. A question trace Langfuse
+doesn't take is logged as `chat trace not sent` and changes nothing; with only one key, the service doesn't start.
 
 ## The Judge's eval
 

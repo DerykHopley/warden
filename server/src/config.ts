@@ -194,6 +194,8 @@ export type Config = {
   discordServerId: string | undefined;
   /** OPENROUTER_API_KEY: Ask Warden's model calls go to OpenRouter with it; unset, Ask Warden isn't set up (503). */
   openRouterApiKey: string | undefined;
+  /** LANGFUSE_*: the Langfuse project Ask Warden's questions are traced to (#1136); unset, none is traced. */
+  langfuse: LangfuseSettings | undefined;
 };
 
 /** Who besides the Team creators list may create a Team: the Discord server's members, or anyone (spec #845). */
@@ -245,6 +247,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     throw new ConfigError(["CLERK_AUTHORIZED_PARTIES"]);
   }
   const judgeLocalhost = readJudgeLocalhost(present);
+  const langfuse = readLangfuse(present);
   return {
     port: data.PORT,
     behindCloudRun,
@@ -263,6 +266,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     teamCreationLimit: data.WARDEN_TEAM_CREATION_LIMIT,
     discordServerId: data.WARDEN_DISCORD_SERVER_ID,
     openRouterApiKey: data.OPENROUTER_API_KEY,
+    langfuse,
   };
 }
 
@@ -314,7 +318,8 @@ export type JudgeSettings = {
 /**
  * LANGFUSE_PUBLIC_KEY and LANGFUSE_SECRET_KEY, with LANGFUSE_BASE_URL or Langfuse's EU region: undefined with neither
  * key, so nothing is traced and the base URL isn't read. One key without the other, or with the keys a base URL that
- * isn't https, throws ConfigError naming the variable, never its value.
+ * isn't https, throws ConfigError naming the variable, never its value. The Scan Job's `judgeSettings` and the
+ * service's `loadConfig` both read it.
  */
 function readLangfuse(env: Record<string, string | undefined>): LangfuseSettings | undefined {
   const publicKey = env.LANGFUSE_PUBLIC_KEY || undefined;

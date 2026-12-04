@@ -12,6 +12,7 @@ import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import type { AppEnv } from "../src/app.ts";
 import { createFindings, type Findings } from "../src/findings/index.ts";
+import { TraceNotSent, type ChatTrace, type Tracer } from "../src/langfuse.ts";
 import { createLogger } from "../src/log.ts";
 import { CHAT_MODEL, chatStreamingModel } from "../src/modules/chat/answers.ts";
 import {
@@ -104,16 +105,20 @@ async function guardTeam(title = DEMO_OBSERVATIONS.secret.title) {
 /**
  * The app with Ask Warden's route on the test database: its model is OpenRouter's, faked, answering each call with
  * `reply` (the default answer, streamed); without a model when `model` is false. `now` is the attempt limit's clock.
- * Its log lines, the app's and the route's, are kept.
+ * `settle`, when given, settles in the spending store's place. Its log lines, the app's and the route's, are kept.
  */
 function chatApp({
   reply = () => streamedAnswer(ANSWER, USAGE),
   model = true,
   now,
+  tracing,
+  settle,
 }: {
   reply?: (call: FakeCall) => Response | Promise<Response>;
   model?: boolean;
   now?: () => number;
+  tracing?: Pick<Tracer, "sendChatQuestion">;
+  settle?: Spending["settle"];
 } = {}) {
   const fake = fakeOpenRouter(reply);
   const routeLines: string[] = [];
@@ -124,16 +129,39 @@ function chatApp({
       chatRoutes({
         findings,
         patchAssessments,
-        spending,
+        spending: settle === undefined ? spending : { reserve: spending.reserve, settle },
         model: model
           ? chatStreamingModel({ apiKey: "sk-or-v1-test", fetch: fake.fetch })
           : undefined,
         logger: createLogger((line) => routeLines.push(line)),
         now,
+        tracing,
       }),
     ],
   });
-  return { app, calls: fake.calls, logs: () => [...lines, ...routeLines].join("\n") };
+  return {
+    app,
+    calls: fake.calls,
+    logs: () => [...lines, ...routeLines].join("\n"),
+    entries: () => routeLines.map((line) => JSON.parse(line) as Record<string, unknown>),
+  };
+}
+
+/**
+ * A fake tracer that keeps each question's trace, in order; `send` says how each send ends (taken, by default), so a
+ * case can make Langfuse refuse it or hold it open.
+ */
+function fakeTracer(send: (trace: ChatTrace) => Promise<void> = () => Promise.resolve()) {
+  const traces: ChatTrace[] = [];
+  return {
+    traces,
+    tracing: {
+      sendChatQuestion(trace: ChatTrace) {
+        traces.push(trace);
+        return send(trace);
+      },
+    },
+  };
 }
 
 /** `body` posted to the route as `as` in Team `team` (signed out when `as` is null), answered as it came. */
@@ -647,6 +675,362 @@ describe("POST /api/chat/answers's logs", () => {
 
       expect(logs()).toContain("Ask Warden's model call");
       expect(logs()).not.toContain("MARKER");
+    },
+  );
+});
+
+/** Puts the Team's chat spending today at the chat's daily limit, so its next question is refused team_daily. */
+const atChatLimit = (team: string) =>
+  spending.record(team, {
+    path: "chat",
+    model: CHAT_MODEL,
+    inputTokens: null,
+    outputTokens: null,
+    costUsd: CHAT_DAILY_SPENDING_LIMIT_USD,
+    costBasis: "stated",
+  });
+
+/** A traced call as the route should hand it: its times any Dates, the rest as given. */
+const tracedCall = (call: {
+  inputTokens?: number | null;
+  outputTokens?: number | null;
+  costUsd: number;
+  outcome: "answered" | "refused" | "failed";
+}) => ({
+  model: CHAT_MODEL,
+  inputTokens: null,
+  outputTokens: null,
+  startedAt: expect.any(Date),
+  endedAt: expect.any(Date),
+  ...call,
+});
+
+describe("POST /api/chat/answers's trace, one per question past the reservation (#1136)", () => {
+  it("sends one trace for an answered question: the Team, answered, the Finding's module and Rule, and its one call", async () => {
+    const { team, finding } = await guardTeam();
+    const { traces, tracing } = fakeTracer();
+    const { app } = chatApp({ tracing });
+
+    const answer = await ask(app, team, MEMBER, {
+      finding_id: finding.id,
+      question: "Is this key still live?",
+    });
+
+    expect(answer.events.at(-1)).toEqual({ type: "done" });
+    expect(traces).toEqual([
+      {
+        team,
+        module: "guard",
+        rule: finding.rule_id,
+        outcome: "answered",
+        calls: [
+          tracedCall({ inputTokens: 900, outputTokens: 60, costUsd: 0.0021, outcome: "answered" }),
+        ],
+      },
+    ]);
+    expect(finding.rule_id).toBe("guard/secret-in-repo");
+    const [call] = traces[0]!.calls;
+    expect(call!.startedAt.getTime()).toBeLessThanOrEqual(call!.endedAt.getTime());
+  });
+
+  it.each([
+    [
+      "a refused answer: refused, at its stated cost",
+      () => streamed([refusalPiece("I can't help with that."), usagePiece(USAGE), "[DONE]"]),
+      "refused",
+      tracedCall({ inputTokens: 900, outputTokens: 60, costUsd: 0.0021, outcome: "refused" }),
+    ],
+    [
+      "an answer cut at its token cap: answered",
+      () => streamed([piece("Revoke the key, "), usagePiece(USAGE, "length"), "[DONE]"]),
+      "answered",
+      tracedCall({ inputTokens: 900, outputTokens: 60, costUsd: 0.0021, outcome: "answered" }),
+    ],
+    [
+      "an answer stating no cost: answered, at UNPRICED_CALL_USD",
+      () => streamedAnswer(ANSWER, { prompt_tokens: 900, completion_tokens: 60 }),
+      "answered",
+      tracedCall({
+        inputTokens: 900,
+        outputTokens: 60,
+        costUsd: UNPRICED_CALL_USD,
+        outcome: "answered",
+      }),
+    ],
+    [
+      "a call OpenRouter refuses unbilled before the stream (400, a 502): failed, costing 0",
+      () => Response.json({ error: { code: 400, message: "bad" } }, { status: 400 }),
+      "failed",
+      tracedCall({ costUsd: 0, outcome: "failed" }),
+    ],
+    [
+      "a call that may have been billed before the stream (500, a 502): failed, at UNPRICED_CALL_USD",
+      () => Response.json({ error: { code: 500 } }, { status: 500 }),
+      "failed",
+      tracedCall({ costUsd: UNPRICED_CALL_USD, outcome: "failed" }),
+    ],
+    [
+      "a stream cut partway: failed, at UNPRICED_CALL_USD",
+      () => streamed([piece("The key is "), piece("live.")], { cut: true }),
+      "failed",
+      tracedCall({ costUsd: UNPRICED_CALL_USD, outcome: "failed" }),
+    ],
+  ])("sends one trace for %s", async (_case, reply, outcome, call) => {
+    const { team, finding } = await guardTeam();
+    const { traces, tracing } = fakeTracer();
+    const { app } = chatApp({ reply, tracing });
+
+    await ask(app, team, MEMBER, { finding_id: finding.id, question: "What is this?" });
+
+    expect(traces).toEqual([
+      { team, module: "guard", rule: finding.rule_id, outcome, calls: [call] },
+    ]);
+    // The trace's cost is what the ledger settled.
+    expect(total(await ledger(team))).toBeCloseTo(traces[0]!.calls[0]!.costUsd, 10);
+  });
+
+  it("sends one trace with outcome limited and no generation for a question the Team's daily limit refuses", async () => {
+    const { team, finding } = await guardTeam();
+    await atChatLimit(team);
+    const { traces, tracing } = fakeTracer();
+    const { app, calls } = chatApp({ tracing });
+
+    const answer = await ask(app, team, MEMBER, {
+      finding_id: finding.id,
+      question: "What is this?",
+    });
+
+    expect(answer.status).toBe(429);
+    expect(calls).toHaveLength(0);
+    expect(traces).toEqual([
+      { team, module: "guard", rule: finding.rule_id, outcome: "limited", calls: [] },
+    ]);
+  });
+
+  /** A call OpenRouter refuses before the stream without billing it: a 502 the route settles at 0. */
+  const unbilled = () => Response.json({ error: { code: 400, message: "bad" } }, { status: 400 });
+
+  it.each([
+    ["a streamed answer", () => streamedAnswer(ANSWER, USAGE), 200, "answered"],
+    ["an unbilled 502", unbilled, 502, "failed"],
+  ] as const)(
+    "traces the standing reservation's UNPRICED_CALL_USD when settling %s fails, as the ledger holds it",
+    async (_case, reply, status, outcome) => {
+      const { team, finding } = await guardTeam();
+      const { traces, tracing } = fakeTracer();
+      const { app, logs } = chatApp({
+        reply,
+        tracing,
+        settle: () => Promise.reject(new Error("connection lost")),
+      });
+
+      const answer = await ask(app, team, MEMBER, {
+        finding_id: finding.id,
+        question: "What is this?",
+      });
+
+      expect(answer.status).toBe(status);
+      expect(logs()).toContain("Ask Warden's call couldn't be settled");
+      expect(traces).toEqual([
+        {
+          team,
+          module: "guard",
+          rule: finding.rule_id,
+          outcome,
+          calls: [tracedCall({ costUsd: UNPRICED_CALL_USD, outcome })],
+        },
+      ]);
+      expect(total(await ledger(team))).toBeCloseTo(UNPRICED_CALL_USD, 10);
+    },
+  );
+
+  it.each([
+    ["a streamed answer", () => streamedAnswer(ANSWER, USAGE)],
+    ["an unbilled 502", unbilled],
+  ])(
+    "takes the call's end time when the call ends, before settling it: %s",
+    async (_case, reply) => {
+      const settling: number[] = [];
+      const { team, finding } = await guardTeam();
+      const { traces, tracing } = fakeTracer();
+      const { app } = chatApp({
+        reply,
+        tracing,
+        settle: async (...args) => {
+          settling.push(Date.now());
+          // A slow settlement: an end time taken after it would come at least this much later.
+          await new Promise((resolve) => setTimeout(resolve, 40));
+          return spending.settle(...args);
+        },
+      });
+
+      await ask(app, team, MEMBER, { finding_id: finding.id, question: "What is this?" });
+
+      expect(settling).toHaveLength(1);
+      const [call] = traces[0]!.calls;
+      expect(call!.endedAt.getTime()).toBeLessThanOrEqual(settling[0]!);
+    },
+  );
+
+  it.each([
+    [
+      "the person's hourly limit (429 person_hourly)",
+      {},
+      async (app: Hono<AppEnv>, team: string, findingId: string) => {
+        for (let i = 0; i < CHAT_QUESTIONS_PER_HOUR; i++) {
+          await ask(app, team, MEMBER, { finding_id: randomUUID(), question: "?" });
+        }
+        return ask(app, team, MEMBER, { finding_id: findingId, question: "What?" });
+      },
+      429,
+    ],
+    [
+      "a body with no question (400)",
+      {},
+      (app: Hono<AppEnv>, team: string, findingId: string) =>
+        ask(app, team, MEMBER, { finding_id: findingId }),
+      400,
+    ],
+    [
+      "an empty question (400)",
+      {},
+      (app: Hono<AppEnv>, team: string, findingId: string) =>
+        ask(app, team, MEMBER, { finding_id: findingId, question: "  " }),
+      400,
+    ],
+    [
+      "a body over CHAT_BODY_MAX_BYTES (413)",
+      {},
+      (app: Hono<AppEnv>, team: string, findingId: string) =>
+        ask(app, team, MEMBER, {
+          finding_id: findingId,
+          question: "a".repeat(CHAT_BODY_MAX_BYTES),
+        }),
+      413,
+    ],
+    [
+      "a Finding the Team doesn't have (404)",
+      {},
+      (app: Hono<AppEnv>, team: string) =>
+        ask(app, team, MEMBER, { finding_id: randomUUID(), question: "What?" }),
+      404,
+    ],
+    [
+      "a server with no OpenRouter key (503)",
+      { model: false },
+      (app: Hono<AppEnv>, team: string, findingId: string) =>
+        ask(app, team, MEMBER, { finding_id: findingId, question: "What?" }),
+      503,
+    ],
+  ])(
+    "sends no trace for a question stopped before the reservation: %s",
+    async (_case, options, asked, status) => {
+      const { team, finding } = await guardTeam();
+      const { traces, tracing } = fakeTracer();
+      const { app } = chatApp({
+        ...options,
+        tracing,
+        now: () => Date.parse("2026-12-04T10:00:00Z"),
+      });
+
+      const answer = await asked(app, team, finding.id);
+
+      expect(answer.status).toBe(status);
+      expect(traces).toEqual([]);
+      expect(await ledger(team)).toEqual([]);
+    },
+  );
+
+  it("writes a streamed answer's end event before the trace is sent, and closes the body once it is", async () => {
+    const { team, finding } = await guardTeam();
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const { traces, tracing } = fakeTracer(() => held);
+    const { app } = chatApp({ tracing });
+
+    const res = await post(app, team, MEMBER, {
+      finding_id: finding.id,
+      question: "What is this?",
+    });
+    const reader = res.body!.getReader();
+    const decoder = new TextDecoder();
+    let text = "";
+    while (!text.includes('{"type":"done"}')) {
+      const read = await reader.read();
+      expect(read.done).toBe(false);
+      text += decoder.decode(read.value);
+    }
+
+    // The end event is out while the trace's send is still pending: the body stays open for it.
+    expect(traces).toHaveLength(1);
+    let closed = false;
+    const next = reader.read().then((read) => {
+      closed = read.done;
+      return read;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(closed).toBe(false);
+
+    release();
+    expect((await next).done).toBe(true);
+  });
+
+  it.each([
+    ["a streamed answer, Langfuse answering 500", {}, { status: 500 }],
+    ["a streamed answer, Langfuse not answering in time", {}, { code: "timeout" }],
+    [
+      "a 502, Langfuse unreachable",
+      { reply: () => Response.json({ error: { code: 500 } }, { status: 500 }) },
+      { code: "ECONNREFUSED" },
+    ],
+    [
+      "a stream cut partway, Langfuse answering 401",
+      { reply: () => streamed([piece("The key is ")], { cut: true }) },
+      { status: 401 },
+    ],
+    ["a 429 team_daily, Langfuse answering 503", { limited: true }, { status: 503 }],
+  ])(
+    "logs chat trace not sent with its reason alone for %s, and answers and settles as with no tracer",
+    async (_case, { reply, limited }: { reply?: () => Response; limited?: boolean }, reason) => {
+      const traced = await guardTeam();
+      const untraced = await guardTeam();
+      if (limited) await Promise.all([atChatLimit(traced.team), atChatLimit(untraced.team)]);
+      const { tracing } = fakeTracer(() => Promise.reject(new TraceNotSent(reason)));
+      const withTracer = chatApp({ reply, tracing });
+      const without = chatApp({ reply });
+      const question = "MARKER-question: what is this?";
+
+      const answered = await ask(withTracer.app, traced.team, MEMBER, {
+        finding_id: traced.finding.id,
+        question,
+      });
+      const plain = await ask(without.app, untraced.team, MEMBER, {
+        finding_id: untraced.finding.id,
+        question,
+      });
+
+      expect(answered).toEqual(plain);
+      const settled = (rows: Awaited<ReturnType<typeof ledger>>) =>
+        rows.map(({ path, model, input_tokens, output_tokens, cost_usd, cost_basis }) => ({
+          path,
+          model,
+          input_tokens,
+          output_tokens,
+          cost_usd,
+          cost_basis,
+        }));
+      expect(settled(await ledger(traced.team))).toEqual(settled(await ledger(untraced.team)));
+      expect(
+        withTracer.entries().filter((entry) => entry.message === "chat trace not sent"),
+      ).toEqual([
+        {
+          severity: "WARNING",
+          message: "chat trace not sent",
+          time: expect.any(String),
+          ...reason,
+        },
+      ]);
+      expect(withTracer.logs()).not.toContain("MARKER");
     },
   );
 });
