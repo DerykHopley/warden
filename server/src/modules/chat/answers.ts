@@ -76,14 +76,15 @@ export class QuestionRefused extends Error {
 
 /**
  * The messages for one question: Team `team`'s Finding `findingId`'s record and the trimmed question, in Ask Warden's
- * prompt, with that Finding's module and Rule id, which the route's trace names (#1136). Throws QuestionRefused for an
+ * prompt, with that Finding as it was read (`focus`): the route's trace names its module and Rule id (#1136), and its
+ * agent's tools are bound to it (#1157). Throws QuestionRefused for an
  * empty or too long question and FindingNotFound for an id the Team doesn't have (another Team's counts the same),
  * each before any model call.
  */
 export type ChatMessages = (
   team: string,
   ask: { findingId: string; question: string },
-) => Promise<{ messages: ChatMessage[]; focus: Pick<Finding, "module" | "rule_id"> }>;
+) => Promise<{ messages: ChatMessage[]; focus: Finding }>;
 
 export interface ChatAnswers {
   /**
@@ -121,14 +122,17 @@ export function createChatAnswers({
 
 /**
  * A question's messages, as `ChatMessages` says: the Finding read through `findings` (the Team's own connection), a
- * Patch Finding's CVE record through `patchAssessments`. The answer path and the route (slice 2a) share it.
+ * Patch Finding's CVE record through `patchAssessments`. The answer path and the route (slice 2a) share it; `system`,
+ * when given, replaces the instructions (the route's agent sends CHAT_AGENT_SYSTEM, #1157).
  */
 export function createChatMessages({
   findings,
   patchAssessments,
+  system: instructions,
 }: {
   findings: Pick<Findings, "list">;
   patchAssessments: PatchAssessments;
+  system?: string;
 }): ChatMessages {
   /**
    * The Patch Finding's assessment; "not_in_snapshot" when the snapshot doesn't hold the CVE it names; null when it
@@ -164,10 +168,10 @@ export function createChatMessages({
     const { system, user } = chatPrompt({ finding, assessment }, asked);
     return {
       messages: [
-        { role: "system", content: system },
+        { role: "system", content: instructions ?? system },
         { role: "user", content: user },
       ],
-      focus: { module: finding.module, rule_id: finding.rule_id },
+      focus: finding,
     };
   };
 }

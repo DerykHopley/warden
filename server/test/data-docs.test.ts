@@ -180,6 +180,23 @@ describe("docs/data.md", () => {
     expect(openRouter).toMatch(/Built: [^|]*Ask Warden's call[^|]*`zdr`[^|]*#1117/);
   });
 
+  it("names what Ask Warden's two read tools send OpenRouter, and that Langfuse gets only their names (#1157)", () => {
+    const openRouter = row("OpenRouter and the model providers behind it");
+    expect(openRouter).toMatch(
+      /`status_history`[^|]*Status history[^|]*reasons[^|]*`fix_pr`[^|]*Fix PR's link[^|]*#1157/,
+    );
+    expect(openRouter).toMatch(/up to 4 calls/);
+    expect(openRouter).toMatch(/never a person/);
+    const langfuse = row("Langfuse Cloud");
+    const langfuseLeaves = /^- \*\*Langfuse:\*\*[\s\S]*?(?=^- )/m.exec(leaves)?.[0] ?? "";
+    for (const said of [langfuse, langfuseLeaves.replace(/\s+/g, " ")]) {
+      expect(said).toMatch(
+        /names of the tools it asked for[^|]*never a tool's arguments or results/,
+      );
+      expect(said).toContain("#1157");
+    }
+  });
+
   it("says in the own-model row that Ask Warden never uses a Team's own model (spec #1072 Q16, #1130)", () => {
     expect(row("A Team's own model server")).toMatch(/Ask Warden never uses/);
   });

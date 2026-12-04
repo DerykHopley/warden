@@ -22,6 +22,8 @@ import {
   CHAT_QUESTIONS_PER_HOUR,
   chatRoutes,
 } from "../src/modules/chat/chat-routes.ts";
+import { createFixPrs } from "../src/modules/guard/fix-prs.ts";
+import { createWriteGrants } from "../src/modules/guard/write-grants.ts";
 import { createPatchAssessment, type PatchAssessments } from "../src/modules/patch/assessment.ts";
 import { createProducts } from "../src/modules/patch/products.ts";
 import { onProduct, seedDemo } from "../src/seed.ts";
@@ -129,6 +131,8 @@ function chatApp({
       chatRoutes({
         findings,
         patchAssessments,
+        fixPrs: createFixPrs({ withTeam }),
+        writeGrants: createWriteGrants({ withTeam }),
         spending: settle === undefined ? spending : { reserve: spending.reserve, settle },
         model: model
           ? chatStreamingModel({ apiKey: "sk-or-v1-test", fetch: fake.fetch })
@@ -702,6 +706,8 @@ const tracedCall = (call: {
   outputTokens: null,
   startedAt: expect.any(Date),
   endedAt: expect.any(Date),
+  // A call that asks for no tool names none (#1157).
+  tools: [],
   ...call,
 });
 

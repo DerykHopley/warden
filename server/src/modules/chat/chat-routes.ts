@@ -1,11 +1,14 @@
-// Ask Warden's route (spec #1072, slice 2a; ADR 0012), mounted by the app through `moduleRoutes`: a person in the Team
-// asks about one of its Findings, and the answer streams back as NDJSON `ChatEvent`s from one OpenRouter call. The Team
-// and the person come from the session only; the Finding and its CVE record are read through the Team's own connection
-// (`createChatMessages`). Each question is counted against the person's hourly limit before anything is read, then
-// reserved on the spending ledger's `chat` path under the chat's own daily limit, then asked in exactly one call, never
-// retried. A failure logs its step and status only, never the question, the record or the answer. Each question that
-// reaches the reservation sends Langfuse one metadata-only trace (#1136, spec Q13), after the answer's end event or
-// before its 429 or 502, so it never delays or changes what the person gets.
+// Ask Warden's route (spec #1072, slices 2a and 3a; ADR 0012), mounted by the app through `moduleRoutes`: a person in
+// the Team asks about one of its Findings, and the answer streams back as NDJSON `ChatEvent`s from Ask Warden's agent
+// (`createChatAgent`, #1157), which may read the Finding's Status history and Fix PR with its two tools between calls.
+// The Team and the person come from the session only; the Finding, its CVE record and the tools' reads go through the
+// Team's own connection. Each question is counted against the person's hourly limit before anything is read. Each call
+// is reserved on the spending ledger's `chat` path under the chat's own daily limit before it's made, never retried,
+// and settled when it ends: the first before the answer begins, so a refused question is still a 429 or a 502; each
+// later one inside the answer, so a limit or failure there ends it with a `failed` event. A failure logs its step and
+// status (or a tool's name) only, never the question, the record, a tool's result or the answer. Each question that
+// reaches the reservation sends Langfuse one metadata-only trace (#1136, spec Q13) with a generation per call, after the
+// answer's end event or before its 429 or 502, so it never delays or changes what the person gets.
 import {
   ChatQuestion,
   type ChatEvent,
@@ -27,9 +30,26 @@ import {
   type Settlement,
   type Spending,
 } from "../../spending.ts";
-import { ModelCallFailed, type ModelStream, type StreamingModel } from "../guard/judge-model.ts";
+import {
+  ModelCallFailed,
+  type AgentMessage,
+  type ModelStream,
+  type StreamedAnswer,
+  type StreamingModel,
+} from "../guard/judge-model.ts";
+import type { FixPrs } from "../guard/fix-prs.ts";
+import type { WriteGrants } from "../guard/write-grants.ts";
 import type { PatchAssessments } from "../patch/assessment.ts";
 import { createChatMessages, QuestionRefused } from "./answers.ts";
+import {
+  CHAT_TOOLS,
+  chatTools,
+  createChatAgent,
+  ToolFailed,
+  type AgentCall,
+  type ChatTools,
+} from "./chat-agent.ts";
+import { CHAT_AGENT_SYSTEM } from "./chat-prompt.ts";
 
 /** The questions one person in a Team may ask in an hour, counted before the Finding is read, so refusals count. */
 export const CHAT_QUESTIONS_PER_HOUR = 20;
@@ -47,6 +67,12 @@ export const CHAT_NOT_SET_UP = "Ask Warden isn't set up on this Warden";
 
 /** The words of a call that failed: the `failed` event's after the stream began, the 502's before. */
 export const CHAT_FAILED = "Warden's model didn't finish this answer. Try again.";
+
+/** What a trace names a tool the model made up as: never the model's own text. */
+export const UNKNOWN_TOOL = "unknown_tool";
+
+/** What goes between one call's text and a later call's, so the person reads them as paragraphs. */
+const BETWEEN_CALLS = "\n\n";
 
 const LIMIT_WORDS: Record<ChatLimit, string> = {
   person_hourly: `You can ask at most ${CHAT_QUESTIONS_PER_HOUR} questions an hour. Try again later.`,
@@ -68,6 +94,19 @@ type Traced = Pick<ChatTrace, "team" | "module" | "rule">;
 /** A call that began: the model it asked, and when. */
 type Started = { model: string; at: Date };
 
+/** A call that's been reserved and opened: what the agent's `AgentCall` reads it from. */
+type Opened = { reservation: Reservation; stream: ModelStream; started: Started };
+
+/** The answer ended before the agent did: a later call was limited or failed. Its end event says which. */
+class AnswerEnded extends Error {
+  override name = "AnswerEnded";
+  readonly outcome: "limited" | "failed";
+  constructor(outcome: "limited" | "failed") {
+    super(`Ask Warden's answer ended ${outcome}`);
+    this.outcome = outcome;
+  }
+}
+
 /** The error's own words when it's a failed model call, which name only the call and its status; else its name. */
 const failureOf = (error: unknown) =>
   error instanceof ModelCallFailed
@@ -76,14 +115,22 @@ const failureOf = (error: unknown) =>
       ? error.name
       : "an error";
 
+/** The names of the tools an answer asked for, a made-up one as UNKNOWN_TOOL; none for a refusal. */
+const toolNames = (answer: StreamedAnswer, tools: ChatTools) =>
+  answer.refusal
+    ? []
+    : (answer.toolCalls ?? []).map((call) => (tools.has(call.name) ? call.name : UNKNOWN_TOOL));
+
 /**
  * Ask Warden's route. `model` is the chat's streaming model (`chatStreamingModel`), or undefined on a server with no
  * OpenRouter key, where the route answers 503. `now` is the hourly limit's clock. `tracing`, when Langfuse's keys are
- * set, gets each question that reached the reservation.
+ * set, gets each question that reached the reservation. `findings`, `fixPrs` and `writeGrants` are read only.
  */
 export function chatRoutes(deps: {
-  findings: Pick<Findings, "list">;
+  findings: Pick<Findings, "list" | "history">;
   patchAssessments: PatchAssessments;
+  fixPrs: Pick<FixPrs, "newest">;
+  writeGrants: Pick<WriteGrants, "list">;
   spending: Pick<Spending, "reserve" | "settle">;
   model: StreamingModel | undefined;
   logger: Logger;
@@ -91,7 +138,7 @@ export function chatRoutes(deps: {
   tracing?: Pick<Tracer, "sendChatQuestion">;
 }): MountRoutes {
   const { spending, model, logger, tracing } = deps;
-  const messagesFor = createChatMessages(deps);
+  const messagesFor = createChatMessages({ ...deps, system: CHAT_AGENT_SYSTEM });
   const questions = createAttemptLimit({
     max: CHAT_QUESTIONS_PER_HOUR,
     windowMs: HOUR_MS,
@@ -134,12 +181,13 @@ export function chatRoutes(deps: {
     }
   }
 
-  /** The call as its trace holds it: its model, what the ledger holds for it, its times, how it ended. */
+  /** The call as its trace holds it: its model, what the ledger holds for it, its times, how it ended, its tools. */
   const tracedCall = (
     started: Started,
     endedAt: Date,
     cost: Pick<Settlement, "inputTokens" | "outputTokens" | "costUsd">,
     outcome: TracedCall["outcome"],
+    tools: readonly string[] = [],
   ): TracedCall => ({
     model: started.model,
     inputTokens: cost.inputTokens,
@@ -148,68 +196,146 @@ export function chatRoutes(deps: {
     startedAt: started.at,
     endedAt,
     outcome,
+    tools,
   });
 
   /**
-   * The answer's NDJSON body: each piece of `answer` as a `text` event, then its one end event. It reads the model's
-   * stream to its end whether or not the person is still there, so the call settles at its stated cost; once they're
-   * gone (the body cancelled), it stops writing. The question's trace is sent after the end event and before the body
-   * closes, so the person waits for nothing and the send stays inside the request; the body closes once the send has
-   * ended, however it ended. The work is the stream's own start, never a detached promise: anything it didn't expect
-   * errors the body rather than going unobserved.
+   * Reserves and opens one call. A limited reservation is `{limited}`; a call that failed before its stream began is
+   * settled (to nothing when it never ran), logged, traced into `calls`, and rethrown.
+   */
+  async function open(
+    team: string,
+    messages: AgentMessage[],
+    options: Parameters<AgentCall>[1],
+    calls: TracedCall[],
+  ): Promise<Opened | { limited: true }> {
+    const m = model!;
+    const reservation = await spending.reserve(team, { path: "chat", model: m.model });
+    if ("limited" in reservation) return { limited: true };
+    const started: Started = { model: m.model, at: new Date() };
+    try {
+      return { reservation, started, stream: await m.stream(messages, options) };
+    } catch (error) {
+      const endedAt = new Date();
+      const unbilled = error instanceof ModelCallFailed && !error.billed;
+      const held = unbilled ? await settle(team, reservation, UNBILLED) : STANDING;
+      logger.warn("Ask Warden's call failed", { step: "call", failure: failureOf(error) });
+      calls.push(tracedCall(started, endedAt, held, "failed"));
+      throw error;
+    }
+  }
+
+  /**
+   * The answer's NDJSON body: the agent's run, each call's text as `text` events (a later call's after a blank line),
+   * then its one end event. `first` is the first call, already reserved and opened. It reads each call's stream to its
+   * end whether or not the person is still there, so each call settles at its stated cost; once they're gone (the body
+   * cancelled), it stops writing. The question's trace is sent after the end event and before the body closes, so the
+   * person waits for nothing and the send stays inside the request; the body closes once the send has ended, however it
+   * ended. The work is the stream's own start, never a detached promise: anything it didn't expect errors the body
+   * rather than going unobserved.
    */
   function answerBody(
     traced: Traced,
-    reservation: Reservation,
-    answer: ModelStream,
-    started: Started,
+    tools: ChatTools,
+    messages: AgentMessage[],
+    first: Opened,
+    calls: TracedCall[],
   ) {
     const { team } = traced;
     const encoder = new TextEncoder();
-    let open = true;
+    let writing = true;
     return new ReadableStream<Uint8Array>({
       async start(controller) {
         const send = (event: ChatEvent) => {
-          if (!open) return;
+          if (!writing) return;
           try {
             controller.enqueue(encoder.encode(`${JSON.stringify(event)}\n`));
           } catch {
-            open = false;
+            writing = false;
           }
         };
+        let wrote = false;
+        let opened: Opened | undefined = first;
+
+        // Each of the agent's calls: the first is already open; each later one is reserved and opened here.
+        const call: AgentCall = async (callMessages, options) => {
+          let current = opened;
+          opened = undefined;
+          if (current === undefined) {
+            let next;
+            try {
+              next = await open(team, callMessages, options, calls);
+            } catch {
+              throw new AnswerEnded("failed");
+            }
+            if ("limited" in next) throw new AnswerEnded("limited");
+            current = next;
+          }
+          const { reservation, stream, started } = current;
+          let thisCallWrote = false;
+          try {
+            const answered = await stream.read((text) => {
+              if (!thisCallWrote && wrote) send({ type: "text", text: BETWEEN_CALLS });
+              thisCallWrote = wrote = true;
+              send({ type: "text", text });
+            });
+            const endedAt = new Date();
+            // An answer cut at its token cap counts as answered.
+            const outcome = answered.refusal ? "refused" : "answered";
+            const held = await settle(team, reservation, answeredCost(answered.usage));
+            calls.push(tracedCall(started, endedAt, held, outcome, toolNames(answered, tools)));
+            return answered;
+          } catch (error) {
+            // It may have run: its reservation stands, as the Judge's does.
+            logger.warn("Ask Warden's answer failed", {
+              step: "stream",
+              failure: failureOf(error),
+            });
+            calls.push(tracedCall(started, new Date(), STANDING, "failed"));
+            throw new AnswerEnded("failed");
+          }
+        };
+
         let end: ChatEvent;
-        let call: TracedCall;
+        let outcome: ChatTrace["outcome"];
         try {
-          const answered = await answer.read((text) => send({ type: "text", text }));
-          const endedAt = new Date();
-          // An answer cut at its token cap counts as answered.
-          const outcome = answered.refusal ? "refused" : "answered";
-          const held = await settle(team, reservation, answeredCost(answered.usage));
-          call = tracedCall(started, endedAt, held, outcome);
-          end = answered.refusal
-            ? { type: "refused" }
-            : answered.truncated
-              ? { type: "done", truncated: true }
-              : { type: "done" };
+          const { answer, cutShort } = await createChatAgent({ call, tools }).run(messages);
+          // An agent cut short at its cap answers with what it wrote, and refuses when it wrote nothing.
+          if (answer.refusal || (cutShort && !wrote)) {
+            end = { type: "refused" };
+            outcome = "refused";
+          } else {
+            end =
+              answer.truncated && !cutShort ? { type: "done", truncated: true } : { type: "done" };
+            outcome = "answered";
+          }
         } catch (error) {
-          // It may have run: its reservation stands, as the Judge's does.
-          logger.warn("Ask Warden's answer failed", {
-            step: "stream",
-            failure: failureOf(error),
-          });
-          call = tracedCall(started, new Date(), STANDING, "failed");
-          end = { type: "failed", error: CHAT_FAILED };
+          if (error instanceof AnswerEnded && error.outcome === "limited") {
+            end = { type: "failed", error: LIMIT_WORDS.team_daily };
+            outcome = "limited";
+          } else {
+            if (error instanceof ToolFailed) {
+              logger.warn("Ask Warden's tool failed", { step: "tool", tool: error.tool });
+            } else if (!(error instanceof AnswerEnded)) {
+              logger.warn("Ask Warden's agent failed", {
+                step: "agent",
+                failure: failureOf(error),
+              });
+            }
+            end = { type: "failed", error: CHAT_FAILED };
+            outcome = "failed";
+          }
         }
         send(end);
         // It never throws, and the tracer ends it within TRACE_TIMEOUT_MS: the body closes however the send ended.
-        await sendTrace({ ...traced, outcome: call.outcome, calls: [call] });
-        if (open) {
-          open = false;
+        await sendTrace({ ...traced, outcome, calls });
+        if (writing) {
+          writing = false;
           controller.close();
         }
       },
       cancel() {
-        open = false;
+        writing = false;
       },
     });
   }
@@ -247,29 +373,25 @@ export function chatRoutes(deps: {
         throw error;
       }
       const traced: Traced = { team, module: asked.focus.module, rule: asked.focus.rule_id };
+      const tools = chatTools(deps, team, asked.focus);
 
-      const reservation = await spending.reserve(team, { path: "chat", model: model.model });
-      if ("limited" in reservation) {
+      // The first call is opened before the answer begins, so a refusal is still a status. It's the agent's first
+      // call as the agent would make it: with the tools, and (CHAT_MAX_CALLS being more than one) free to use them.
+      const calls: TracedCall[] = [];
+      let first;
+      try {
+        first = await open(team, asked.messages, { tools: CHAT_TOOLS }, calls);
+      } catch {
+        await sendTrace({ ...traced, outcome: "failed", calls });
+        return c.json({ error: CHAT_FAILED }, 502);
+      }
+      if ("limited" in first) {
         // No call was made, so the trace has no generation.
         await sendTrace({ ...traced, outcome: "limited", calls: [] });
         return c.json(limited("team_daily"), 429);
       }
 
-      const started: Started = { model: model.model, at: new Date() };
-      let answer: ModelStream;
-      try {
-        answer = await model.stream(asked.messages);
-      } catch (error) {
-        const endedAt = new Date();
-        const unbilled = error instanceof ModelCallFailed && !error.billed;
-        const held = unbilled ? await settle(team, reservation, UNBILLED) : STANDING;
-        logger.warn("Ask Warden's call failed", { step: "call", failure: failureOf(error) });
-        const call = tracedCall(started, endedAt, held, "failed");
-        await sendTrace({ ...traced, outcome: "failed", calls: [call] });
-        return c.json({ error: CHAT_FAILED }, 502);
-      }
-
-      return c.body(answerBody(traced, reservation, answer, started), 200, {
+      return c.body(answerBody(traced, tools, asked.messages, first, calls), 200, {
         "Content-Type": "application/x-ndjson",
         "Cache-Control": "no-store",
       });

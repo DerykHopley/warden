@@ -7,6 +7,7 @@ import {
   fakeOpenRouter,
   piece,
   streamed,
+  toolCallPiece,
   usagePiece,
 } from "../../../test/fake-openrouter.ts";
 import { ModelCallFailed, openRouterStreamingModel, type ChatMessage } from "./judge-model.ts";
@@ -86,7 +87,114 @@ describe("openRouterStreamingModel's stream", () => {
     expect(await answer).toEqual(expect.objectContaining({ truncated: true }));
   });
 
+  it("reads tool calls streamed in pieces (id and name first, arguments over several chunks) into whole calls", async () => {
+    const { answer, pieces } = await streamedCall(
+      streamed([
+        toolCallPiece({ index: 0, id: "call_1", name: "status_history", arguments: "" }),
+        toolCallPiece({ index: 0, arguments: '{"finding' }),
+        toolCallPiece({ index: 1, id: "call_2", name: "fix_pr", arguments: "{" }),
+        toolCallPiece({ index: 0, arguments: '_id":"f-1"}' }),
+        toolCallPiece({ index: 1, arguments: "}" }),
+        usagePiece(USAGE, "tool_calls"),
+        "[DONE]",
+      ]),
+    );
+
+    expect(await answer).toEqual({
+      refusal: false,
+      content: "",
+      toolCalls: [
+        { id: "call_1", name: "status_history", arguments: '{"finding_id":"f-1"}' },
+        { id: "call_2", name: "fix_pr", arguments: "{}" },
+      ],
+      usage: { inputTokens: 900, outputTokens: 60, costUsd: 0.0012 },
+    });
+    expect(pieces).toEqual([]);
+  });
+
+  it("keeps the text a call streamed before its tool call, handing it on as it came", async () => {
+    const { answer, pieces } = await streamedCall(
+      streamed([
+        piece("Let me look."),
+        toolCallPiece({ id: "call_1", name: "fix_pr" }),
+        toolCallPiece({ arguments: "{}" }),
+        usagePiece(USAGE, "tool_calls"),
+        "[DONE]",
+      ]),
+    );
+
+    expect(await answer).toEqual({
+      refusal: false,
+      content: "Let me look.",
+      toolCalls: [{ id: "call_1", name: "fix_pr", arguments: "{}" }],
+      usage: { inputTokens: 900, outputTokens: 60, costUsd: 0.0012 },
+    });
+    expect(pieces).toEqual(["Let me look."]);
+  });
+
+  it("sends the tools, tool_choice, an assistant turn's tool calls and a tool result in OpenAI's format", async () => {
+    const fake = fakeOpenRouter(() => streamed([piece("Done."), usagePiece(USAGE), "[DONE]"]));
+    const model = openRouterStreamingModel({
+      apiKey: "sk-or-v1-test",
+      model: "test/chat-model",
+      fetch: fake.fetch,
+    });
+
+    await model.stream(
+      [
+        ...MESSAGES,
+        {
+          role: "assistant",
+          content: "",
+          toolCalls: [{ id: "c1", name: "fix_pr", arguments: "{}" }],
+        },
+        { role: "tool", toolCallId: "c1", content: "<fix_pr>none</fix_pr>" },
+      ],
+      { tools: [{ name: "fix_pr", description: "The Fix PR." }], toolChoice: "none" },
+    );
+    await model.stream(MESSAGES);
+
+    expect(fake.calls[0]!.body).toEqual(
+      expect.objectContaining({
+        messages: [
+          ...MESSAGES,
+          {
+            role: "assistant",
+            content: null,
+            tool_calls: [
+              { id: "c1", type: "function", function: { name: "fix_pr", arguments: "{}" } },
+            ],
+          },
+          { role: "tool", tool_call_id: "c1", content: "<fix_pr>none</fix_pr>" },
+        ],
+        tools: [
+          {
+            type: "function",
+            function: {
+              name: "fix_pr",
+              description: "The Fix PR.",
+              parameters: { type: "object", properties: {}, additionalProperties: false },
+            },
+          },
+        ],
+        tool_choice: "none",
+        stream: true,
+      }),
+    );
+    expect(fake.calls[1]!.body).not.toHaveProperty("tools");
+    expect(fake.calls[1]!.body).not.toHaveProperty("tool_choice");
+  });
+
   it.each([
+    [
+      "a tool call with no id",
+      [
+        toolCallPiece({ index: 0, name: "fix_pr", arguments: "{}" }),
+        usagePiece(USAGE, "tool_calls"),
+        "[DONE]" as const,
+      ],
+      /tool call with no id or name/,
+    ],
     [
       "an error chunk after a piece, naming its code",
       [piece("Upgrade "), errorPiece(502)],

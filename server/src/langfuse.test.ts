@@ -289,4 +289,32 @@ describe("createTracer's sendChatQuestion (Ask Warden, #1136)", () => {
     expect(fake.calls).toHaveLength(1);
     expect(fake.calls[0]!.text).not.toContain("MARKER");
   });
+
+  it("holds each agent call's tool names as its generation's metadata, never a tool's arguments or result (#1157)", async () => {
+    const fake = fakeLangfuse();
+    const [call] = QUESTION.calls;
+    const smuggled = {
+      ...QUESTION,
+      calls: [
+        {
+          ...call!,
+          tools: ["status_history", "fix_pr"],
+          toolCalls: [
+            { id: "call_1", name: "status_history", arguments: '{"x":"MARKER-arguments"}' },
+          ],
+          results: ["<status_history>MARKER-result</status_history>"],
+        },
+        { ...call!, tools: [] },
+      ],
+    };
+    await createTracer({ ...KEYS, baseUrl: BASE_URL, fetch: fake.fetch }).sendChatQuestion(
+      smuggled,
+    );
+
+    const { generations } = traceOf(fake.calls[0]!);
+    expect(
+      generations.map((span) => span.attributes["langfuse.observation.metadata.tools"]),
+    ).toEqual([JSON.stringify(["status_history", "fix_pr"]), JSON.stringify([])]);
+    expect(fake.calls[0]!.text).not.toContain("MARKER");
+  });
 });

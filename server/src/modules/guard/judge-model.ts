@@ -319,9 +319,30 @@ export type ModelStream = { read(onText: (text: string) => void): Promise<Stream
 
 /**
  * A streamed answer, as `ModelAnswer`; `truncated` when it stopped at its `max_tokens` cap (finish reason `length`),
- * so its text ends mid-way.
+ * so its text ends mid-way; `toolCalls` when it asked for tools (#1157), its text then possibly empty.
  */
-export type StreamedAnswer = ModelAnswer & { truncated?: true };
+export type StreamedAnswer = ModelAnswer & { truncated?: true; toolCalls?: ToolCall[] };
+
+/** One tool call a streamed answer asked for: its id, the tool's name, and its arguments as the model wrote them. */
+export type ToolCall = { id: string; name: string; arguments: string };
+
+/**
+ * A message of Ask Warden's agent (#1157): the system and user messages, an assistant turn with the tool calls it
+ * asked for, and a tool's result with the id of the call it answers.
+ */
+export type AgentMessage =
+  | ChatMessage
+  | { role: "assistant"; content: string; toolCalls: ToolCall[] }
+  | { role: "tool"; toolCallId: string; content: string };
+
+/** A tool the model may ask for: its name and what it does. Every tool takes no argument. */
+export type ToolSpec = { name: string; description: string };
+
+/**
+ * What a streamed call offers besides its messages: `tools` the model may ask for, and `toolChoice` "none" to tell it
+ * to answer without one (the tools are still sent, as OpenRouter asks every request with tool messages to send them).
+ */
+export type StreamOptions = { tools?: readonly ToolSpec[]; toolChoice?: "none" };
 
 /** A paid model whose answers stream (Ask Warden's, spec #1072): one call per `stream`, never retried. */
 export interface StreamingModel {
@@ -331,15 +352,28 @@ export interface StreamingModel {
    * Starts one streamed completion of `messages`, answering once the answer's 2xx came. A call that fails before
    * then throws ModelCallFailed: for a non-2xx answer, as `answeredStatus` words it (a 4xx other than 408 unbilled).
    */
-  stream(messages: ChatMessage[]): Promise<ModelStream>;
+  stream(messages: AgentMessage[], options?: StreamOptions): Promise<ModelStream>;
 }
+
+/** A piece of a tool call in a streamed delta (OpenAI's format): its call's index, and its id and name when it starts. */
+const ToolCallPart = z.object({
+  index: z.number().int().nonnegative().nullish(),
+  id: z.string().nullish(),
+  function: z.object({ name: z.string().nullish(), arguments: z.string().nullish() }).nullish(),
+});
 
 /** The part of a streamed chunk the stream reads: its first choice's delta and finish reason, its usage, its error. */
 const StreamChunk = z.object({
   choices: z
     .array(
       z.object({
-        delta: z.object({ content: z.string().nullish(), refusal: z.string().nullish() }).nullish(),
+        delta: z
+          .object({
+            content: z.string().nullish(),
+            refusal: z.string().nullish(),
+            tool_calls: z.array(ToolCallPart).nullish(),
+          })
+          .nullish(),
         finish_reason: z.string().nullish(),
       }),
     )
@@ -387,12 +421,85 @@ async function* sseData(
 }
 
 /**
+ * A streamed answer's tool calls, joined from their pieces (OpenAI's format, which OpenRouter streams): a piece with an
+ * `index` adds to that index's call; one with none adds to the last call, or starts one when it carries a new id.
+ */
+class ToolCallPieces {
+  private readonly calls: ToolCall[] = [];
+  private readonly byIndex = new Map<number, ToolCall>();
+
+  add(part: z.infer<typeof ToolCallPart>): void {
+    const { index, id } = part;
+    let call =
+      index == null
+        ? id && this.calls.at(-1)?.id !== id
+          ? undefined
+          : this.calls.at(-1)
+        : this.byIndex.get(index);
+    if (call === undefined) {
+      call = { id: "", name: "", arguments: "" };
+      this.calls.push(call);
+      if (index != null) this.byIndex.set(index, call);
+    }
+    if (id) call.id = id;
+    if (part.function?.name) call.name = part.function.name;
+    if (part.function?.arguments) call.arguments += part.function.arguments;
+  }
+
+  /** The whole calls, in the order they began; undefined when one has no id or no name, so it can't be answered. */
+  whole(): ToolCall[] | undefined {
+    return this.calls.every((call) => call.id !== "" && call.name !== "") ? this.calls : undefined;
+  }
+}
+
+/** An agent message as OpenAI's chat completions format sends it: an assistant turn's empty text as null. */
+function wireMessage(message: AgentMessage): Record<string, unknown> {
+  switch (message.role) {
+    case "assistant":
+      return {
+        role: "assistant",
+        content: message.content === "" ? null : message.content,
+        ...(message.toolCalls.length === 0
+          ? {}
+          : {
+              tool_calls: message.toolCalls.map((call) => ({
+                id: call.id,
+                type: "function",
+                function: { name: call.name, arguments: call.arguments },
+              })),
+            }),
+      };
+    case "tool":
+      return { role: "tool", tool_call_id: message.toolCallId, content: message.content };
+    default:
+      return message;
+  }
+}
+
+/** The request's `tools`, each taking no argument, and its `tool_choice`; nothing for a call with no tools. */
+function toolFields({ tools, toolChoice }: StreamOptions): Record<string, unknown> {
+  if (tools === undefined || tools.length === 0) return {};
+  return {
+    tools: tools.map((tool) => ({
+      type: "function",
+      function: {
+        name: tool.name,
+        description: tool.description,
+        parameters: { type: "object", properties: {}, additionalProperties: false },
+      },
+    })),
+    ...(toolChoice === undefined ? {} : { tool_choice: toolChoice }),
+  };
+}
+
+/**
  * A model on OpenRouter whose answers stream (`stream: true`, spec #1072): the same routing as `openRouterModel`
  * (`OPENROUTER_PROVIDER`, pinned to `only` when given), `maxTokens` as `max_tokens`, and its usage read from the
  * stream's last chunk, which OpenRouter always sends before `[DONE]` (openrouter.ai/docs/api/reference/streaming). A
  * refusal is a delta's `refusal`, the last finish reason `content_filter` (whatever text came before it), or an answer
- * with no text; a last finish reason `length` marks the answer `truncated`. One timeout covers the call and the whole
- * stream. Paid.
+ * with no text and no tool call; a last finish reason `length` marks the answer `truncated`. With `tools` (#1157), it
+ * sends them as OpenRouter's `tools` and reads each delta's `tool_calls` pieces into whole calls; a call with no id or
+ * name fails the stream. One timeout covers the call and the whole stream. Paid.
  * Its failures name the call as `step` and say only the status or code, never the prompt or the answer.
  */
 export function openRouterStreamingModel({
@@ -423,6 +530,7 @@ export function openRouterStreamingModel({
     let usage: ModelUsage | undefined;
     /** The last finish reason a chunk gave; OpenRouter repeats it in the usage chunk. */
     let finishReason: string | undefined;
+    const toolCalls = new ToolCallPieces();
     let ended = false;
     for await (const data of sseData(response.body!, failure(response.status))) {
       if (data === "[DONE]") {
@@ -449,20 +557,24 @@ export function openRouterStreamingModel({
         content += text;
         onText(text);
       }
+      for (const part of choice?.delta?.tool_calls ?? []) toolCalls.add(part);
       if (chunk.data.usage !== undefined) usage = readUsage(chunk.data.usage) ?? usage;
     }
     if (!ended) throw brokenOff("stream ended before [DONE]");
+    const calls = toolCalls.whole();
+    if (calls === undefined) throw brokenOff("streamed a tool call with no id or name");
     const stated = usage === undefined ? {} : { usage };
-    if (refused || finishReason === "content_filter" || !content.trim()) {
+    if (refused || finishReason === "content_filter" || (!content.trim() && calls.length === 0)) {
       return { refusal: true, ...stated };
     }
     const truncated = finishReason === "length" ? { truncated: true as const } : {};
-    return { refusal: false, content, ...truncated, ...stated };
+    const asked = calls.length === 0 ? {} : { toolCalls: calls };
+    return { refusal: false, content, ...truncated, ...asked, ...stated };
   }
 
   return {
     model,
-    async stream(messages) {
+    async stream(messages, options = {}) {
       let response: Response;
       try {
         response = await fetch(`${OPENROUTER_BASE_URL}/chat/completions`, {
@@ -470,7 +582,8 @@ export function openRouterStreamingModel({
           headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
           body: JSON.stringify({
             model,
-            messages,
+            messages: messages.map(wireMessage),
+            ...toolFields(options),
             stream: true,
             ...openRouterExtraBody({ only, maxTokens }),
           }),
