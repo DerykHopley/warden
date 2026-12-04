@@ -913,7 +913,14 @@ laptop is linked. SafeAgents' line reads `safeagents: running on 127.0.0.1:8899 
 starting up), `not running: <why>` (the service isn't running, or SafeAgents stopped and waits to start again), or
 `uv not found: …` with what to do. The `claude settings:` line after it names the routed folder and where it came
 from: `claude settings: /home/you/.claude-work (CLAUDE_CONFIG_DIR at login)`, `claude settings: /home/you/.claude
-(the default)`, or `claude settings: none routed: this laptop isn't linked`. The `model calls:` line after that says
+(the default)`, or `claude settings: none routed: this laptop isn't linked`. The `other claude settings:` line right
+after it lists any other Claude Code settings folder Guard Local finds, none of which it routes: the
+default folder when `~/.claude.json` exists, and each folder directly in your home whose name starts with `.claude`
+and holds a `.claude.json` (such as `~/.claude-personal`). It reads `none`, the folders' paths each with `(not
+routed)` (`other claude settings: /home/you/.claude-personal (not routed)`), or `unknown (<why>)` when your home
+folder can't be listed or `device.json` can't be read. On a laptop that isn't linked, it compares with the default
+folder. It only checks that the files exist, opens none, and shows the paths on this laptop only. A folder elsewhere,
+or named otherwise (`~/work/claude`), isn't found. The `model calls:` line after that says
 what a new Claude Code session would do, from what the routed folder's `settings.json` holds now. It reads `through SafeAgents (http://127.0.0.1:8899)` only while the
 file holds Guard Local's value; `not through SafeAgents yet: …` while the service hasn't written it in (a login is
 changing the file, say); `sent to SafeAgents (http://127.0.0.1:8899) by Guard Local's ANTHROPIC_BASE_URL, still in

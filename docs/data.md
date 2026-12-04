@@ -218,6 +218,16 @@ Each outside service, what Warden sends it, and when.
     the account or a token). It runs no `claude` command and makes no other network call to find the org. It hashes
     its own binary. Nothing else of Claude Code's is read. A `.claude.json` it can't read, or that isn't JSON, is
     reported as signed out, with a log line naming the file and why, never its contents.
+  - **Other Claude settings folders (built, #1040):** `guard-local status` lists the Claude Code settings folders
+    other than the routed one, on its `other claude settings:` line. To find them it checks only whether files exist,
+    and opens none: whether `<root>/.claude.json` exists (the default folder), and which directories directly in
+    `<root>` have a name starting with `.claude` and hold a `.claude.json` (the marker a `CLAUDE_CONFIG_DIR` folder
+    has). The routed folder, and a second path to a folder already found (a symlink), don't count again. The paths
+    are printed on the laptop only and sent nowhere. The method's limits: it doesn't find a `CLAUDE_CONFIG_DIR` folder
+    outside `<root>`'s top level, or one not named `.claude…` (`~/work/claude`); a folder counts whether or not
+    anything still uses it, so an old account's folder counts until it's deleted; and it doesn't see Claude Code run
+    under another OS user, in a container or a VM, or with no settings folder at all (an API key in the shell, or
+    Bedrock or Vertex, #927).
   - **On a Personal device,** Guard Local reads the allowed orgs before each report and lists an agent only when its
     login is in one of them: a signed-out agent, or one in another org, is left out, and that org is never sent. When
     the allowed orgs can't be read, no report goes that round. The service keeps no copy of them (the hook keeps its
