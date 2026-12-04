@@ -9,6 +9,7 @@ import { createRepoAssets } from "../src/modules/guard/repo-assets.ts";
 import { createTeamCatalogues } from "../src/modules/vouch/team-catalogues.ts";
 import { createWithTeam } from "../src/with-team.ts";
 import { poolAs } from "./databases.ts";
+import { failureReport } from "./failure-report.ts";
 import {
   activeOrganization,
   ADMIN,
@@ -25,8 +26,15 @@ import {
 import { closedPort } from "./ports.ts";
 import { pgConnection, startServer as start, waitForListening } from "./server-process.ts";
 
-/** A server on a spare port with the test Clerk settings, the `database` settings and `extra`, once it's listening. */
-async function startWith(database: Record<string, string>, extra: Record<string, string> = {}) {
+/**
+ * A server on a spare port with the test Clerk settings, the `database` settings and `extra`, once it's listening.
+ * `attach` (a `failureReport`'s) keeps the server's output for the test's failure.
+ */
+async function startWith(
+  database: Record<string, string>,
+  extra: Record<string, string> = {},
+  attach?: (label: string, read: () => string) => void,
+) {
   const port = await closedPort();
   const server = start({
     CLERK_SECRET_KEY: "clerk-secret-value",
@@ -35,6 +43,7 @@ async function startWith(database: Record<string, string>, extra: Record<string,
     PORT: String(port),
     ...extra,
   });
+  attach?.("the server's output", server.output);
   await waitForListening(server.output);
   return { ...server, port };
 }
@@ -224,35 +233,45 @@ describe("the start-up file's wiring", () => {
   });
 
   // Spec #341, slice 4: the Overview's answer to "Are we ready for the audit?" comes from the Vouch module the start-up
-  // file wires as the app's `audit`, so a Team with ISA2027 on reads its four Controls there.
+  // file wires as the app's `audit`, so a Team with ISA2027 on reads its four Controls there. A failure (its timeout
+  // included) gives each step's time and the server's output (#1056).
   it("answers the Overview with Vouch's answer for a Team with ISA2027 on", async () => {
+    const { step, attach } = failureReport();
     const database = inject("testDatabase");
     const pool = poolAs("warden_app", database);
     const withTeam = createWithTeam(pool);
     const team = `org_${randomUUID()}`;
     try {
-      await seedTeam(withTeam, team, [[ADMIN, "admin"]]);
-      await createTeamCatalogues({ withTeam }).set(team, {
-        catalogue: "vda-isa-2027.1",
-        on: true,
-        setBy: ADMIN,
-      });
+      await step("seed", () => seedTeam(withTeam, team, [[ADMIN, "admin"]]));
+      await step("Catalogue set", () =>
+        createTeamCatalogues({ withTeam }).set(team, {
+          catalogue: "vda-isa-2027.1",
+          on: true,
+          setBy: ADMIN,
+        }),
+      );
     } finally {
       await pool.end();
     }
-    const { privateKey, publicPem } = await testKey();
-    const server = await startWith(
-      { ...pgConnection(), PGUSER: "warden_app", PGDATABASE: database },
-      { CLERK_JWT_KEY: publicPem },
+    const { privateKey, publicPem } = await step("signing key", testKey);
+    const server = await step("server start", () =>
+      startWith(
+        { ...pgConnection(), PGUSER: "warden_app", PGDATABASE: database },
+        { CLERK_JWT_KEY: publicPem },
+        attach,
+      ),
     );
     const token = await sessionToken(privateKey, ADMIN, 60, activeOrganization(team, "admin"));
 
-    const res = await fetch(`http://127.0.0.1:${server.port}/api/overview`, {
-      headers: { Authorization: `Bearer ${token}` },
+    const res = await step("Overview request", async () => {
+      const answer = await fetch(`http://127.0.0.1:${server.port}/api/overview`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      return { status: answer.status, body: await answer.json() };
     });
 
     expect(res.status).toBe(200);
-    const { audit, level } = OverviewBody.parse(await res.json());
+    const { audit, level } = OverviewBody.parse(res.body);
     expect(audit.answer).toBe("not_yet");
     expect(audit.controls.map(({ ref }) => ref)).toEqual(["1.3.3", "1.3.4", "4.1.3", "5.2.4"]);
     expect(level).toBe("quick");
