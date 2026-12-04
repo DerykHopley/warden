@@ -154,14 +154,10 @@ export type ChatReportInputs = {
  */
 function cell(text: string): string {
   const flat = text.replace(/\r\n|\r|\n/g, " ");
-  const runAt = (run: RegExp, at: number) => {
-    run.lastIndex = at;
-    return run.exec(flat)?.[0];
-  };
   let out = "";
   let at = 0;
   while (at < flat.length) {
-    const backslashes = runAt(/\\+/y, at);
+    const backslashes = matchAt(BACKSLASHES, flat, at);
     if (backslashes !== undefined) {
       at += backslashes.length;
       if (flat[at] === "|") {
@@ -181,7 +177,7 @@ function cell(text: string): string {
       at = link;
       continue;
     }
-    const ticks = runAt(/`+/y, at);
+    const ticks = matchAt(TICKS, flat, at);
     if (ticks !== undefined) {
       const start = at + ticks.length;
       const closer = new RegExp(`(?<!\`)${ticks}(?!\`)`, "g");
@@ -202,6 +198,17 @@ function cell(text: string): string {
   return out;
 }
 
+/** The text a sticky (`y`) `pattern` matches at `at` in `text`, or undefined. */
+function matchAt(pattern: RegExp, text: string, at: number): string | undefined {
+  pattern.lastIndex = at;
+  return pattern.exec(text)?.[0];
+}
+
+const BACKSLASHES = /\\+/y;
+const TICKS = /`+/y;
+/** An angle autolink: after the `:`, every character from `!` to `~` but `<` and `>`, and any beyond ASCII. */
+const ANGLE_AUTOLINK = /<[A-Za-z][A-Za-z0-9+.-]{1,31}:[!-;=?-~\u0080-\uFFFF]*>/y;
+const URL_SCHEME = /https?:\/\//iy;
 /** cmark's whitespace, which ends a bare URL. */
 const SPACE = /[ \t\n\v\f\r]/;
 /** A character a bare URL's host may hold besides `-`, `_` and `.`: neither a space nor punctuation (cmark-gfm). */
@@ -213,30 +220,23 @@ const HOST_CHAR = /[^\s!-/:-@[-`{-~\p{P}]/u;
  * - an angle autolink: `<`, a scheme of 2 to 32 letters, digits, `+`, `.` or `-` starting with a letter, `:`, then
  *   anything but a space, a control character, `<` or `>`, up to `>`;
  * - a bare URL: `http://` or `https://` (any case) after anything but an ASCII letter, or `www.` at the start or after
- *   a space, `(`, `*`, `_` or `~`; then a host (`hostOk`), and the rest up to a space or `<`. GitHub leaves trailing
+ *   a space, `(`, `*`, `_` or `~`; then a host (`hostIsLinkable`), and the rest up to a space or `<`. GitHub leaves trailing
  *   punctuation out of the link, but never a `|`, so the end here is the same for escaping.
  */
 function autolinkEnd(text: string, at: number): number | undefined {
-  // After the `:`, every character from `!` to `~` but `<` and `>`, and any beyond ASCII.
-  const angle = /<[A-Za-z][A-Za-z0-9+.-]{1,31}:[!-;=?-~\u0080-￿]*>/y;
-  angle.lastIndex = at;
-  if (angle.exec(text)) return angle.lastIndex;
+  const angle = matchAt(ANGLE_AUTOLINK, text, at);
+  if (angle !== undefined) return at + angle.length;
   const before = text[at - 1] ?? " ";
-  const scheme = /https?:\/\//iy;
-  scheme.lastIndex = at;
+  const scheme = /[A-Za-z]/.test(before) ? undefined : matchAt(URL_SCHEME, text, at);
   let host: number;
-  if (
-    !/[A-Za-z]/.test(before) &&
-    scheme.exec(text) &&
-    HOST_CHAR.test(text[scheme.lastIndex] ?? "")
-  ) {
-    host = scheme.lastIndex;
+  if (scheme !== undefined && HOST_CHAR.test(text[at + scheme.length] ?? "")) {
+    host = at + scheme.length;
   } else if ((SPACE.test(before) || "(*_~".includes(before)) && text.startsWith("www.", at)) {
     host = at;
   } else {
     return undefined;
   }
-  if (!hostOk(text, host)) return undefined;
+  if (!hostIsLinkable(text, host)) return undefined;
   let end = host;
   while (end < text.length && !SPACE.test(text[end]!) && text[end] !== "<") end += 1;
   return end;
@@ -246,7 +246,7 @@ function autolinkEnd(text: string, at: number): number | undefined {
  * Whether the host starting at `at` (host characters, `-`, `_` and `.`) has no `_` in its last two parts. Like
  * cmark-gfm, a backslash is passed over and the character after it read as part of the host.
  */
-function hostOk(text: string, at: number): boolean {
+function hostIsLinkable(text: string, at: number): boolean {
   let [last, beforeLast] = [0, 0];
   for (let i = at; i < text.length; i += 1) {
     if (text[i] === "\\") i += 1;
