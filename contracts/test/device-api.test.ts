@@ -5,9 +5,11 @@ import {
   deviceApiV1Routes,
   DeviceBody,
   DeviceCodeStartBody,
+  DeviceEventsBody,
   DeviceProfileBody,
   DeviceReportBody,
   DeviceTokenIssued,
+  SafeAgentsCheckEvent,
 } from "../src/index.ts";
 
 describe("DeviceApiError", () => {
@@ -47,9 +49,10 @@ describe("deviceApiV1Routes", () => {
     ]);
   });
 
-  it("gives the events route its body and every answer it makes", () => {
+  it("gives the events route its body, a hook event or a SafeAgents check, and every answer it makes", () => {
     const route = deviceApiV1Routes.find((r) => r.path === "/device/events");
-    expect(route?.body).toBe(DeviceAgentEventBody);
+    expect(route?.body).toBe(DeviceEventsBody);
+    expect(DeviceEventsBody.options).toEqual([SafeAgentsCheckEvent, DeviceAgentEventBody]);
     expect(route?.answers.map((answer) => answer.status)).toEqual([204, 400, 401, 403, 413, 429]);
   });
 
@@ -202,6 +205,135 @@ describe("DeviceReportBody", () => {
     ['other_claude_folders of "2"', report({ other_claude_folders: "2" })],
   ])("refuses %s", (_name, body) => {
     expect(DeviceReportBody.safeParse(body).success).toBe(false);
+  });
+});
+
+describe("SafeAgentsCheckEvent", () => {
+  const signal = {
+    id: "secrets/aws-key",
+    severity: "medium",
+    title: "An AWS key in the arguments",
+  };
+  const check = (fields: Record<string, unknown> = {}) => ({
+    session_id: "s-1",
+    hook_event_name: "SafeAgentsCheck",
+    tool_name: "Bash",
+    tool_use_id: "toolu_1",
+    safeagents_check: "flagged",
+    safeagents_reason: "atif-scan: secrets/aws-key",
+    safeagents_signals: [signal],
+    ...fields,
+  });
+
+  it.each([
+    ["a flagged check", check()],
+    [
+      "a suspicious check, with no reason",
+      check({ safeagents_check: "suspicious", safeagents_reason: null }),
+    ],
+    ["no tool_use_id", without(check(), "tool_use_id")],
+    ["no signals", check({ safeagents_signals: [] })],
+    ["20 signals", check({ safeagents_signals: Array.from({ length: 20 }, () => signal) })],
+    ["a reason of 1,000 characters", check({ safeagents_reason: "r".repeat(1000) })],
+    [
+      "a signal's fields of 256 characters",
+      check({
+        safeagents_signals: [
+          { id: "i".repeat(256), severity: "s".repeat(256), title: "t".repeat(256) },
+        ],
+      }),
+    ],
+    // An emoji is two UTF-16 units and one code point: the lengths count code points, as the OpenAPI document's
+    // maxLength and the Rust types do, so what the laptop's types take the server takes too.
+    ["a reason of 1,000 emoji", check({ safeagents_reason: "🔑".repeat(1000) })],
+    [
+      "a signal's fields of 256 emoji",
+      check({
+        safeagents_signals: [
+          { id: "🔑".repeat(256), severity: "🔥".repeat(256), title: "🚨".repeat(256) },
+        ],
+      }),
+    ],
+  ])("accepts %s", (_name, body) => {
+    expect(SafeAgentsCheckEvent.parse(body)).toEqual(body);
+  });
+
+  it.each([
+    ["a reason of 1,001 emoji", check({ safeagents_reason: "🔑".repeat(1001) })],
+    [
+      "a signal's id of 257 emoji",
+      check({ safeagents_signals: [{ ...signal, id: "🔑".repeat(257) }] }),
+    ],
+    [
+      "a signal's severity of 257 emoji",
+      check({ safeagents_signals: [{ ...signal, severity: "🔥".repeat(257) }] }),
+    ],
+  ])("refuses %s, over its length in code points", (_name, body) => {
+    expect(SafeAgentsCheckEvent.safeParse(body).success).toBe(false);
+  });
+
+  it.each([
+    ["a check that's neither flagged nor suspicious", check({ safeagents_check: "passed" })],
+    ["a blocked check", check({ safeagents_check: "blocked" })],
+    ["another hook event's name", check({ hook_event_name: "PreToolUse" })],
+    ["no session_id", without(check(), "session_id")],
+    ["a session_id outside the pattern", check({ session_id: "a b" })],
+    ["no tool_name", without(check(), "tool_name")],
+    ["no reason (null is no reason)", without(check(), "safeagents_reason")],
+    ["a reason of 1,001 characters", check({ safeagents_reason: "r".repeat(1001) })],
+    ["no signals list", without(check(), "safeagents_signals")],
+    ["21 signals", check({ safeagents_signals: Array.from({ length: 21 }, () => signal) })],
+    ["a signal missing its id", check({ safeagents_signals: [without(signal, "id")] })],
+    [
+      "a signal's title of 257 characters",
+      check({ safeagents_signals: [{ ...signal, title: "t".repeat(257) }] }),
+    ],
+    [
+      "a signal's field it doesn't read",
+      check({ safeagents_signals: [{ ...signal, extra: "x" }] }),
+    ],
+    ["a field it doesn't read", check({ arguments: "{}" })],
+  ])("refuses %s", (_name, body) => {
+    expect(SafeAgentsCheckEvent.safeParse(body).success).toBe(false);
+  });
+});
+
+describe("DeviceEventsBody", () => {
+  const event = (fields: Record<string, unknown> = {}) => ({
+    session_id: "s-1",
+    hook_event_name: "PostToolUse",
+    tool_name: "Bash",
+    ...fields,
+  });
+  const check = {
+    session_id: "s-1",
+    hook_event_name: "SafeAgentsCheck",
+    tool_name: "Bash",
+    safeagents_check: "flagged",
+    safeagents_reason: null,
+    safeagents_signals: [],
+  };
+
+  it.each([
+    ["a hook event, with fields it doesn't name", event({ tool_response: { ok: true } })],
+    [
+      "a hook event whose name starts SafeAgentsCheck",
+      event({ hook_event_name: "SafeAgentsCheckX" }),
+    ],
+    ["a SafeAgents check", check],
+  ])("accepts %s", (_name, body) => {
+    expect(DeviceEventsBody.parse(body)).toEqual(body);
+  });
+
+  // The server answers 400 to these; the hook event's schema leaves SafeAgentsCheck to the check's, so the document
+  // and the Rust types refuse them too (#1068).
+  it.each([
+    ["a check that's neither flagged nor suspicious", { ...check, safeagents_check: "passed" }],
+    ["a check with no signals list", without(check, "safeagents_signals")],
+    ["a check with a field it doesn't read", { ...check, arguments: "{}" }],
+  ])("refuses %s, which the hook event's schema doesn't take either", (_name, body) => {
+    expect(DeviceAgentEventBody.safeParse(body).success).toBe(false);
+    expect(DeviceEventsBody.safeParse(body).success).toBe(false);
   });
 });
 

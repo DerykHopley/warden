@@ -531,6 +531,13 @@ OpenRouter key itself, at OpenRouter.
 mark the session safe or report nothing, Warden reports a Medium `guard/judge-steering-text` Finding citing those
 events itself, whatever the model answered, so the session is flagged even when the model obeys.
 
+**A SafeAgents check.** A Device sends a `SafeAgentsCheck` event when SafeAgents, on the laptop, flags a tool call or
+finds it suspicious. Metadata keeps the check and its signals' id, severity and title; Details and Content add its
+reason. The Judge reads it as one more event, in its own tag. For a session with one or more flagged checks, Warden
+reports a Medium `guard/safeagents-flagged` Finding citing them itself, beside the steering Finding, whatever the model
+answered; its summary counts the checks and never quotes them. A suspicious check is left to the model. The hook
+endpoint answers 204 to a SafeAgents check and stores nothing: only a Device sends one.
+
 **Traces.** With Langfuse's keys set (`LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY`), each Judge run on OpenRouter
 sends Langfuse Cloud (EU region, or `LANGFUSE_BASE_URL`) one trace of metadata only: the Team id and the run's outcome,
 and for each call its model, tokens, cost, times and outcome. Never an event, the prompt, the model's answer, a

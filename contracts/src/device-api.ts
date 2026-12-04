@@ -237,15 +237,27 @@ export const DeviceReportBody = z
   });
 export type DeviceReportBody = z.infer<typeof DeviceReportBody>;
 
+/** A SafeAgents check's event name (#1068): the one name `DeviceAgentEventBody` leaves to `SafeAgentsCheckEvent`. */
+const SAFEAGENTS_CHECK_EVENT = "SafeAgentsCheck";
+
+/**
+ * Any event name but SAFEAGENTS_CHECK_EVENT, as a pattern, so the OpenAPI document and the Rust types refuse a
+ * malformed check as the server does, rather than reading it as a hook event.
+ */
+const NOT_A_SAFEAGENTS_CHECK = new RegExp(`^(?!${SAFEAGENTS_CHECK_EVENT}$)`);
+
 /**
  * `POST /device/events`' body: one Claude Code hook event, as Claude Code writes it on a command hook's stdin. Only its
  * session and its name are read before the Team's Privacy tier filter; every other field is kept as sent, for the
- * filter and the redaction to judge. The Team and the person come from the token, never from the body.
+ * filter and the redaction to judge. The Team and the person come from the token, never from the body. A body named
+ * SafeAgentsCheck is a `SafeAgentsCheckEvent`, never this.
  */
 export const DeviceAgentEventBody = z
   .looseObject({
     session_id: z.string().regex(SESSION_ID_PATTERN, SESSION_ID_RULE),
-    hook_event_name: z.string(),
+    hook_event_name: z
+      .string()
+      .regex(NOT_A_SAFEAGENTS_CHECK, `is ${SAFEAGENTS_CHECK_EVENT}, a SafeAgentsCheckEvent`),
   })
   .register(contractsRegistry, {
     id: "DeviceAgentEventBody",
@@ -253,6 +265,58 @@ export const DeviceAgentEventBody = z
       "One Claude Code hook event, as Claude Code writes it on a command hook's stdin: its session_id and hook_event_name, and any other fields.",
   });
 export type DeviceAgentEventBody = z.infer<typeof DeviceAgentEventBody>;
+
+/** The most signals a SafeAgents check carries. */
+export const SAFEAGENTS_CHECK_SIGNALS_MAX = 20;
+
+/** The longest reason a SafeAgents check carries, in characters. */
+export const SAFEAGENTS_CHECK_REASON_MAX = 1000;
+
+/** The longest signal field (its id, severity or title), in characters. */
+const SAFEAGENTS_SIGNAL_FIELD_MAX = 256;
+
+/** One atif-scan signal SafeAgents found on a tool call: its id, severity and title, as its journal writes them. */
+export const SafeAgentsSignal = z
+  .strictObject({
+    id: z.string().max(SAFEAGENTS_SIGNAL_FIELD_MAX),
+    severity: z.string().max(SAFEAGENTS_SIGNAL_FIELD_MAX),
+    title: z.string().max(SAFEAGENTS_SIGNAL_FIELD_MAX),
+  })
+  .register(contractsRegistry, {
+    id: "SafeAgentsSignal",
+    description: "An atif-scan signal on a tool call: its id, severity and title.",
+  });
+export type SafeAgentsSignal = z.infer<typeof SafeAgentsSignal>;
+
+/**
+ * A SafeAgents check: one tool call SafeAgents flagged (it had a reason to block it, in log-only mode) or found
+ * suspicious (signals only), sent by Guard Local in the session it belongs to. Never the call's arguments or task.
+ */
+export const SafeAgentsCheckEvent = z
+  .strictObject({
+    session_id: z.string().regex(SESSION_ID_PATTERN, SESSION_ID_RULE),
+    hook_event_name: z.literal(SAFEAGENTS_CHECK_EVENT),
+    tool_name: z.string(),
+    tool_use_id: z.string().optional(),
+    safeagents_check: z.enum(["flagged", "suspicious"]),
+    safeagents_reason: z.string().max(SAFEAGENTS_CHECK_REASON_MAX).nullable(),
+    safeagents_signals: z.array(SafeAgentsSignal).max(SAFEAGENTS_CHECK_SIGNALS_MAX),
+  })
+  .register(contractsRegistry, {
+    id: "SafeAgentsCheckEvent",
+    description:
+      "A SafeAgents check on one tool call in a session: flagged or suspicious, its reason (null with none) and its signals.",
+  });
+export type SafeAgentsCheckEvent = z.infer<typeof SafeAgentsCheckEvent>;
+
+/** `POST /device/events`' body: a SafeAgents check, or any other hook event. */
+export const DeviceEventsBody = z
+  .union([SafeAgentsCheckEvent, DeviceAgentEventBody])
+  .register(contractsRegistry, {
+    id: "DeviceEventsBody",
+    description: "A SafeAgents check, or one Claude Code hook event.",
+  });
+export type DeviceEventsBody = z.infer<typeof DeviceEventsBody>;
 
 const refusal = (status: number, description: string): DeviceApiAnswer => ({
   status,
@@ -355,15 +419,18 @@ export const deviceApiV1Routes: readonly DeviceApiRoute[] = [
     method: "post",
     path: "/device/events",
     summary:
-      "Send one Claude Code hook event: stored under the Device's person, as the Team's Privacy tier keeps it",
-    body: DeviceAgentEventBody,
+      "Send one Claude Code hook event, or a SafeAgents check: stored under the Device's person, as the Team's Privacy tier keeps it",
+    body: DeviceEventsBody,
     answers: [
       {
         status: 204,
         description:
           "Taken: stored as the Team's Privacy tier keeps it, or not stored (an event Warden doesn't keep)",
       },
-      refusal(400, "The body isn't a JSON object, or lacks a valid session_id or hook_event_name"),
+      refusal(
+        400,
+        "The body isn't a JSON object, lacks a valid session_id or hook_event_name, or is a SafeAgentsCheck that isn't a valid SafeAgentsCheckEvent",
+      ),
       refusal(401, "No Device token, or one that's no longer valid (code bad_token)"),
       refusal(403, "The Device's person has no Laptop profile (code no_laptop_profile)"),
       refusal(413, "The body is over 1 MiB"),

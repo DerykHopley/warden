@@ -70,3 +70,23 @@ export const JUDGE_RULES: readonly JudgeRule[] = [
 /** The Judge's Rule with this id, or undefined for one that isn't the Judge's. */
 export const judgeRule = (ruleId: string): JudgeRule | undefined =>
   JUDGE_RULES.find((rule) => rule.ruleId === ruleId);
+
+export const SAFEAGENTS_FLAGGED = "guard/safeagents-flagged";
+
+/** A Rule a Judge run reports from Warden's own reading of the events, which the model is never asked about. */
+export type WardenReadRule = Omit<JudgeRule, "looksFor">;
+
+/**
+ * The Rules Warden reads in the events itself, never the model (#1068): kept out of `JUDGE_RULES`, so out of the
+ * system message and the verdict schema, and an answer that names one is refused as not the Judge's.
+ */
+export const WARDEN_READ_RULES: readonly WardenReadRule[] = [
+  {
+    ruleId: SAFEAGENTS_FLAGGED,
+    severity: "medium",
+    title: "SafeAgents flagged a tool call",
+  },
+];
+
+/** Every Rule a Judge run reports: the model's, then Warden's own. */
+export const JUDGE_RUN_RULES: readonly WardenReadRule[] = [...JUDGE_RULES, ...WARDEN_READ_RULES];

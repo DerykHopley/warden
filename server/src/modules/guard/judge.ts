@@ -14,12 +14,16 @@
 // Slice 7b (story 10, threats J1 and J7): Warden reads the events itself for text addressed to the Judge, and reports
 // it as its own Observation whatever the model answered. A run that made paid calls sends one Langfuse trace when it
 // ends, metadata only; a trace Langfuse doesn't take is logged and never changes the run's outcome.
-import { agentEventsHash, Status, type SpotRun } from "@warden/contracts";
+//
+// #1068: a SafeAgents check flagged on the laptop is Warden's to read, over every event the run loaded, so it opens its
+// Finding whatever the model saw or answered. A run the model doesn't answer (limited, or failed) reports that Finding
+// alone, in a `warden-` Spot run, and still leaves the session unjudged with its events.
+import { agentEventsHash, Status, type MaskedAgentEvent, type SpotRun } from "@warden/contracts";
 import type { Findings } from "../../findings/index.ts";
 import { TraceNotSent, type JudgeTrace, type TracedCall, type Tracer } from "../../langfuse.ts";
 import type { Logger } from "../../log.ts";
 import { UNBILLED, UNPRICED_CALL_USD, type Settlement, type Spending } from "../../spending.ts";
-import type { AgentSessions, HeldClaim, SessionOutcome } from "./agent-sessions.ts";
+import type { AgentSessions, HeldClaim, ReadAgentEvent, SessionOutcome } from "./agent-sessions.ts";
 import {
   ModelCallFailed,
   type ChatMessage,
@@ -28,9 +32,16 @@ import {
   type ModelUsage,
 } from "./judge-model.ts";
 import { judgePrompt, lastEventsThatFit, maskEvents } from "./judge-prompt.ts";
-import { JUDGE_RULES } from "./judge-rules.ts";
+import { JUDGE_RUN_RULES } from "./judge-rules.ts";
 import { steeringEvents } from "./judge-steering.ts";
-import { readVerdict, VERDICT_JSON_SCHEMA } from "./judge-verdict.ts";
+import {
+  type FlaggedCheck,
+  type ReadFrame,
+  readVerdict,
+  safeAgentsObservation,
+  VERDICT_JSON_SCHEMA,
+} from "./judge-verdict.ts";
+import { SAFEAGENTS_CHECK } from "./tier-filter.ts";
 
 /** The verdict schema's name in the request's `response_format`. */
 const VERDICT_SCHEMA_NAME = "judge_verdict";
@@ -69,7 +80,7 @@ async function appliedRunFlagged(
   spotRunId: string,
 ): Promise<boolean> {
   const judged = await findings.listByRules(team, {
-    rules: JUDGE_RULES.map((rule) => rule.ruleId),
+    rules: JUDGE_RUN_RULES.map((rule) => rule.ruleId),
     statuses: Status.options,
   });
   return judged.some(
@@ -101,6 +112,20 @@ const FREE: Meter = {
   reserve: () =>
     Promise.resolve({ settle: () => Promise.resolve(), unbilled: () => Promise.resolve() }),
 };
+
+/** `events` and their hash, as an Observation says what was read. */
+const readFrame = async (events: readonly MaskedAgentEvent[]): Promise<ReadFrame> => ({
+  events,
+  eventsHash: await agentEventsHash(events),
+});
+
+/** The SafeAgents checks flagged among `read`, each by its place there and the tool call it checked (#1068). */
+const flaggedChecks = (read: readonly ReadAgentEvent[]): FlaggedCheck[] =>
+  read.flatMap((event, seq) => {
+    if (event.name !== SAFEAGENTS_CHECK || event.fields.safeagents_check !== "flagged") return [];
+    const toolUseId = event.fields.tool_use_id;
+    return [typeof toolUseId === "string" ? { seq, toolUseId } : { seq }];
+  });
 
 /** What a run's Finding summaries end with when it read only the session's last events. */
 const cutEnding = (read: number, total: number) =>
@@ -220,24 +245,60 @@ export function createJudge({
     const eventsCut = read.length - kept.length;
     const events = maskEvents(kept);
     const eventsHash = await agentEventsHash(events);
+    // A SafeAgents check flagged on the laptop (#1068) is read by Warden, never the model, over every event loaded: a
+    // check cut from the prompt is still found, and cited among all of them.
+    const wardenRead = eventsCut > 0 ? await readFrame(maskEvents(read)) : { events, eventsHash };
+    const safeagentsFlagged = flaggedChecks(read);
+    const startedAt = read.at(-1)!.receivedAt.toISOString();
+
+    /**
+     * Reports Warden's SafeAgents Observation alone, for a run the model didn't answer: limited, or failed. The session
+     * stays unjudged with its events, so a later run reads them again and reports the same Observation in its own Spot
+     * run, which updates this Finding.
+     */
+    const reportWardenRead = async () => {
+      const observation = safeAgentsObservation(sessionId, safeagentsFlagged, wardenRead);
+      if (observation === undefined) return;
+      await findings.report({
+        // At most 200 with a 128-character session id, as a Spot run's id is; `judge-` runs never use it.
+        id: `warden-${sessionId}-${wardenRead.eventsHash.slice("sha256:".length)}`,
+        team,
+        module: "guard",
+        started_at: startedAt,
+        observations: [observation],
+      });
+    };
+
     const { system, user } = judgePrompt(events);
-    const model = await modelFor(team);
-    const called = await complete(
-      meterFor(team, model),
-      model,
-      [
-        { role: "system", content: system },
-        { role: "user", content: user },
-      ],
-      traced,
-    );
-    if ("limited" in called) return { kind: "limited", spent: called.limited };
+    let called: Awaited<ReturnType<typeof complete>>;
+    try {
+      const model = await modelFor(team);
+      called = await complete(
+        meterFor(team, model),
+        model,
+        [
+          { role: "system", content: system },
+          { role: "user", content: user },
+        ],
+        traced,
+      );
+    } catch (error) {
+      // The run's own error is the one to report.
+      await reportWardenRead().catch(() => undefined);
+      throw error;
+    }
+    if ("limited" in called) {
+      await reportWardenRead();
+      return { kind: "limited", spent: called.limited };
+    }
     const verdict = readVerdict(called.answer, {
       sessionId,
       events,
       eventsHash,
       // Read by Warden, not the model, so a model the text steered still reports it.
       steering: steeringEvents(events),
+      safeagentsFlagged,
+      safeagentsRead: wardenRead,
       ...(eventsCut > 0 ? { ending: cutEnding(kept.length, read.length) } : {}),
     });
 
@@ -249,7 +310,7 @@ export function createJudge({
         id: `judge-${sessionId}-${eventsHash.slice("sha256:".length)}`,
         team,
         module: "guard",
-        started_at: read.at(-1)!.receivedAt.toISOString(),
+        started_at: startedAt,
         observations: verdict.observations,
       };
       const reported = await findings.report(spotRun);

@@ -6,10 +6,63 @@
 #[doc = "One Claude Code hook event, as Claude Code writes it on a command hook's stdin: its session_id and hook_event_name, and any other fields."]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
 pub struct DeviceAgentEventBody {
-    pub hook_event_name: ::std::string::String,
+    pub hook_event_name: DeviceAgentEventBodyHookEventName,
     pub session_id: DeviceAgentEventBodySessionId,
     #[serde(flatten)]
     pub extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+}
+#[doc = "`DeviceAgentEventBodyHookEventName`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct DeviceAgentEventBodyHookEventName(::std::string::String);
+impl ::std::ops::Deref for DeviceAgentEventBodyHookEventName {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<DeviceAgentEventBodyHookEventName> for ::std::string::String {
+    fn from(value: DeviceAgentEventBodyHookEventName) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for DeviceAgentEventBodyHookEventName {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl ::std::convert::TryFrom<&str> for DeviceAgentEventBodyHookEventName {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+            ::std::sync::LazyLock::new(|| {
+                ::regress::Regex::with_flags("^(?!SafeAgentsCheck$)", "u").unwrap()
+            });
+        if PATTERN.find(value).is_none() {
+            return Err("doesn't match pattern \"^(?!SafeAgentsCheck$)\"".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for DeviceAgentEventBodyHookEventName {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for DeviceAgentEventBodyHookEventName {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
 }
 #[doc = "`DeviceAgentEventBodySessionId`"]
 #[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -587,6 +640,23 @@ impl<'de> ::serde::Deserialize<'de> for DeviceCodeStartedUserCode {
             })
     }
 }
+#[doc = "A SafeAgents check, or one Claude Code hook event."]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
+#[serde(untagged)]
+pub enum DeviceEventsBody {
+    SafeAgentsCheckEvent(SafeAgentsCheckEvent),
+    DeviceAgentEventBody(DeviceAgentEventBody),
+}
+impl ::std::convert::From<SafeAgentsCheckEvent> for DeviceEventsBody {
+    fn from(value: SafeAgentsCheckEvent) -> Self {
+        Self::SafeAgentsCheckEvent(value)
+    }
+}
+impl ::std::convert::From<DeviceAgentEventBody> for DeviceEventsBody {
+    fn from(value: DeviceAgentEventBody) -> Self {
+        Self::DeviceAgentEventBody(value)
+    }
+}
 #[doc = "A Company device or a Personal device."]
 #[derive(
     :: serde :: Deserialize,
@@ -1036,6 +1106,374 @@ impl ::std::convert::TryFrom<::std::string::String> for InstalledHashSha256 {
     }
 }
 impl<'de> ::serde::Deserialize<'de> for InstalledHashSha256 {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "A SafeAgents check on one tool call in a session: flagged or suspicious, its reason (null with none) and its signals."]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SafeAgentsCheckEvent {
+    pub hook_event_name: SafeAgentsCheckEventHookEventName,
+    pub safeagents_check: SafeAgentsCheckEventSafeagentsCheck,
+    #[serde(deserialize_with = "::std::option::Option::deserialize")]
+    pub safeagents_reason: ::std::option::Option<SafeAgentsCheckEventSafeagentsReason>,
+    pub safeagents_signals: ::std::vec::Vec<SafeAgentsSignal>,
+    pub session_id: SafeAgentsCheckEventSessionId,
+    pub tool_name: ::std::string::String,
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub tool_use_id: ::std::option::Option<::std::string::String>,
+}
+#[doc = "`SafeAgentsCheckEventHookEventName`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum SafeAgentsCheckEventHookEventName {
+    SafeAgentsCheck,
+}
+impl ::std::fmt::Display for SafeAgentsCheckEventHookEventName {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::SafeAgentsCheck => f.write_str("SafeAgentsCheck"),
+        }
+    }
+}
+impl ::std::str::FromStr for SafeAgentsCheckEventHookEventName {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "SafeAgentsCheck" => Ok(Self::SafeAgentsCheck),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for SafeAgentsCheckEventHookEventName {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for SafeAgentsCheckEventHookEventName {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+#[doc = "`SafeAgentsCheckEventSafeagentsCheck`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum SafeAgentsCheckEventSafeagentsCheck {
+    #[serde(rename = "flagged")]
+    Flagged,
+    #[serde(rename = "suspicious")]
+    Suspicious,
+}
+impl ::std::fmt::Display for SafeAgentsCheckEventSafeagentsCheck {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Flagged => f.write_str("flagged"),
+            Self::Suspicious => f.write_str("suspicious"),
+        }
+    }
+}
+impl ::std::str::FromStr for SafeAgentsCheckEventSafeagentsCheck {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "flagged" => Ok(Self::Flagged),
+            "suspicious" => Ok(Self::Suspicious),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for SafeAgentsCheckEventSafeagentsCheck {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for SafeAgentsCheckEventSafeagentsCheck {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+#[doc = "`SafeAgentsCheckEventSafeagentsReason`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct SafeAgentsCheckEventSafeagentsReason(::std::string::String);
+impl ::std::ops::Deref for SafeAgentsCheckEventSafeagentsReason {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<SafeAgentsCheckEventSafeagentsReason> for ::std::string::String {
+    fn from(value: SafeAgentsCheckEventSafeagentsReason) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for SafeAgentsCheckEventSafeagentsReason {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl ::std::convert::TryFrom<&str> for SafeAgentsCheckEventSafeagentsReason {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() > 1000usize {
+            return Err("longer than 1000 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for SafeAgentsCheckEventSafeagentsReason {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for SafeAgentsCheckEventSafeagentsReason {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`SafeAgentsCheckEventSessionId`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct SafeAgentsCheckEventSessionId(::std::string::String);
+impl ::std::ops::Deref for SafeAgentsCheckEventSessionId {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<SafeAgentsCheckEventSessionId> for ::std::string::String {
+    fn from(value: SafeAgentsCheckEventSessionId) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for SafeAgentsCheckEventSessionId {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl ::std::convert::TryFrom<&str> for SafeAgentsCheckEventSessionId {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+            ::std::sync::LazyLock::new(|| {
+                ::regress::Regex::with_flags("^[A-Za-z0-9_-]{1,128}$", "u").unwrap()
+            });
+        if PATTERN.find(value).is_none() {
+            return Err("doesn't match pattern \"^[A-Za-z0-9_-]{1,128}$\"".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for SafeAgentsCheckEventSessionId {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for SafeAgentsCheckEventSessionId {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "An atif-scan signal on a tool call: its id, severity and title."]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SafeAgentsSignal {
+    pub id: SafeAgentsSignalId,
+    pub severity: SafeAgentsSignalSeverity,
+    pub title: SafeAgentsSignalTitle,
+}
+#[doc = "`SafeAgentsSignalId`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct SafeAgentsSignalId(::std::string::String);
+impl ::std::ops::Deref for SafeAgentsSignalId {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<SafeAgentsSignalId> for ::std::string::String {
+    fn from(value: SafeAgentsSignalId) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for SafeAgentsSignalId {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl ::std::convert::TryFrom<&str> for SafeAgentsSignalId {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() > 256usize {
+            return Err("longer than 256 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for SafeAgentsSignalId {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for SafeAgentsSignalId {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`SafeAgentsSignalSeverity`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct SafeAgentsSignalSeverity(::std::string::String);
+impl ::std::ops::Deref for SafeAgentsSignalSeverity {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<SafeAgentsSignalSeverity> for ::std::string::String {
+    fn from(value: SafeAgentsSignalSeverity) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for SafeAgentsSignalSeverity {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl ::std::convert::TryFrom<&str> for SafeAgentsSignalSeverity {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() > 256usize {
+            return Err("longer than 256 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for SafeAgentsSignalSeverity {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for SafeAgentsSignalSeverity {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`SafeAgentsSignalTitle`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct SafeAgentsSignalTitle(::std::string::String);
+impl ::std::ops::Deref for SafeAgentsSignalTitle {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<SafeAgentsSignalTitle> for ::std::string::String {
+    fn from(value: SafeAgentsSignalTitle) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for SafeAgentsSignalTitle {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl ::std::convert::TryFrom<&str> for SafeAgentsSignalTitle {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() > 256usize {
+            return Err("longer than 256 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for SafeAgentsSignalTitle {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for SafeAgentsSignalTitle {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
         D: ::serde::Deserializer<'de>,
