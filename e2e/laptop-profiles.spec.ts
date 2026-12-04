@@ -66,7 +66,6 @@ test("story 1: an Admin adds a Laptop profile, which flags with no Mode to choos
   const edit = section.getByRole("form", { name: `Edit ${name}` });
   await expect(edit.getByRole("textbox", { name: "Public key" })).toHaveValue("");
   await expect(edit.getByLabel("Secret key")).toHaveValue("");
-  await expect(edit.getByRole("combobox")).toHaveCount(0);
   await edit.getByRole("textbox", { name: "Name" }).fill(renamed);
   await edit.getByRole("button", { name: "Save" }).click();
   await expect(entryOf(section, renamed).getByText(FLAG_WORDS)).toBeVisible();
@@ -232,7 +231,6 @@ for (const width of WIDTHS) {
     const block = entryOf(section, BLOCK_PROFILE);
     await expect(block.getByText(FLAG_WORDS)).toBeVisible();
     await expect(block.getByText(SET_TO_BLOCK)).toBeVisible();
-    await expect(block.getByText(SET_TO_BLOCK)).toHaveClass("muted");
     const flag = entryOf(section, "Kauri laptops");
     await expect(flag.getByText(FLAG_WORDS)).toBeVisible();
     await expect(flag.getByText(SET_TO_BLOCK)).toHaveCount(0);

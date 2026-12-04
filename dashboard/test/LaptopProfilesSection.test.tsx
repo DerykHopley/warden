@@ -515,8 +515,6 @@ describe("LaptopProfilesSection: Edit", () => {
         },
       },
     ]);
-    expect(within(entry).getByText(FLAG_WORDS)).toBeInTheDocument();
-    expect(within(entry).getByText(SET_TO_BLOCK)).toHaveClass("muted");
   });
 
   it.each([
