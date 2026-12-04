@@ -33,15 +33,16 @@ permissions:
 
 jobs:
   version:
-    name: The tag's version is Cargo.toml's
+    name: The tag's version is Cargo.toml's, with its changelog heading
     runs-on: ubuntu-latest
     timeout-minutes: 2
     outputs:
       version: ${{ steps.check.outputs.version }}
     steps:
       - uses: actions/checkout@v7
-      # Before any build: a tag for another version fails here, naming both. With no tag there's nothing to check.
-      - name: guard-local-v<version> must match guard-local/Cargo.toml
+      # Before any build: a tag for another version fails here, naming both, and guard-local/CHANGELOG.md needs a
+      # heading for Cargo.toml's version: dated with a tag, "(unreleased)" or dated with none (a PR, or a run by hand).
+      - name: guard-local-v<version> must match guard-local/Cargo.toml and its CHANGELOG.md heading
         id: check
         env:
           TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
