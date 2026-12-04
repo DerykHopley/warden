@@ -9,7 +9,7 @@ import { createRepoAssets } from "../src/modules/guard/repo-assets.ts";
 import { createTeamCatalogues } from "../src/modules/vouch/team-catalogues.ts";
 import { createWithTeam } from "../src/with-team.ts";
 import { poolAs } from "./databases.ts";
-import { failureReport } from "./failure-report.ts";
+import { type Attach, failureReport } from "./failure-report.ts";
 import {
   activeOrganization,
   ADMIN,
@@ -27,29 +27,46 @@ import { closedPort, silentServer } from "./ports.ts";
 import { pgConnection, startServer as start, waitForListening } from "./server-process.ts";
 
 /**
- * A server with the test Clerk settings, the `database` settings and `extra`, once it's listening. It takes any free
- * port (PORT 0) and names it: a port picked here and released could be taken by another file's socket first (#1056).
- * `attach` (a `failureReport`'s) keeps the server's output for the test's failure.
+ * A server's environment: the test Clerk settings, the `database` settings, any free port (PORT 0), then `extra`. The
+ * server names the port it took: a port picked here and released could be taken by another file's socket first (#1056).
  */
-async function startWith(
-  database: Record<string, string>,
-  extra: Record<string, string> = {},
-  attach?: (label: string, read: () => string) => void,
-) {
-  const server = start({
+function serverEnv(database: Record<string, string>, extra: Record<string, string> = {}) {
+  return {
     CLERK_SECRET_KEY: "clerk-secret-value",
     VITE_CLERK_PUBLISHABLE_KEY: testPublishableKey,
     ...database,
     PORT: "0",
     ...extra,
-  });
+  };
+}
+
+/** Database settings whose database refuses connections. */
+async function noDatabaseEnv() {
+  return {
+    PGHOST: "127.0.0.1",
+    PGPORT: String(await closedPort()),
+    PGUSER: "warden",
+    PGDATABASE: "warden",
+  };
+}
+
+/**
+ * A server with `serverEnv(database, extra)`, once it's listening, with the port it took. `attach` (a
+ * `failureReport`'s) keeps the server's output for the test's failure.
+ */
+async function startWith(
+  database: Record<string, string>,
+  extra: Record<string, string> = {},
+  attach?: Attach,
+) {
+  const server = start(serverEnv(database, extra));
   attach?.("the server's output", server.output);
   const port = await waitForListening(server.output, server.closed);
   return { ...server, port };
 }
 
 /** A server on the suite's database as warden_app, with `CLERK_JWT_KEY` set to `publicPem`. */
-function startAsApp(publicPem: string, attach?: (label: string, read: () => string) => void) {
+function startAsApp(publicPem: string, attach?: Attach) {
   return startWith(
     { ...pgConnection(), PGUSER: "warden_app", PGDATABASE: inject("testDatabase") },
     { CLERK_JWT_KEY: publicPem },
@@ -59,12 +76,7 @@ function startAsApp(publicPem: string, attach?: (label: string, read: () => stri
 
 /** A server whose database refuses connections, listening on a spare port. */
 async function startWithoutDatabase() {
-  return startWith({
-    PGHOST: "127.0.0.1",
-    PGPORT: String(await closedPort()),
-    PGUSER: "warden",
-    PGDATABASE: "warden",
-  });
+  return startWith(await noDatabaseEnv());
 }
 
 describe("start-up", () => {
@@ -137,15 +149,7 @@ describe("start-up", () => {
   it("exits naming EADDRINUSE when its port is taken, and the start-up wait says so at once", async () => {
     const taken = await silentServer();
     try {
-      const server = start({
-        CLERK_SECRET_KEY: "clerk-secret-value",
-        VITE_CLERK_PUBLISHABLE_KEY: testPublishableKey,
-        PGHOST: "127.0.0.1",
-        PGPORT: String(await closedPort()),
-        PGUSER: "warden",
-        PGDATABASE: "warden",
-        PORT: String(taken.port),
-      });
+      const server = start(serverEnv(await noDatabaseEnv(), { PORT: String(taken.port) }));
 
       await expect(waitForListening(server.output, server.closed)).rejects.toThrow(
         /exited with code 1 before listening[\s\S]*EADDRINUSE/,

@@ -82,6 +82,9 @@ describe("loadConfig", () => {
 
   it("refuses a PORT that isn't a port number", () => {
     expect(() => loadConfig({ ...env, PORT: "http" })).toThrow(/PORT/);
+  });
+
+  it("refuses a PORT past 65535", () => {
     expect(() => loadConfig({ ...env, PORT: "65536" })).toThrow(/PORT/);
   });
 

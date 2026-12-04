@@ -6,6 +6,9 @@ import { onTestFailed } from "vitest";
 type Step = { name: string; start: number; end?: number };
 type Attached = { label: string; text: string };
 
+/** Names a text, read when the test fails, for its failure: a `failureReport`'s `attach`. */
+export type Attach = (label: string, read: () => string) => void;
+
 /** The failure's text: each step at its ms from `began`, then each attached text under its label. */
 export function failureText({
   began,
@@ -50,6 +53,9 @@ export function failureReport() {
       }),
     );
   });
+  const attach: Attach = (label, read) => {
+    attached.push({ label, read });
+  };
   return {
     async step<T>(name: string, run: () => Promise<T>): Promise<T> {
       const step: Step = { name, start: performance.now() };
@@ -60,8 +66,6 @@ export function failureReport() {
         step.end = performance.now();
       }
     },
-    attach(label: string, read: () => string) {
-      attached.push({ label, read });
-    },
+    attach,
   };
 }
