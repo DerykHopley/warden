@@ -180,6 +180,10 @@ describe("docs/data.md", () => {
     expect(openRouter).toMatch(/Built: [^|]*Ask Warden's call[^|]*`zdr`[^|]*#1117/);
   });
 
+  it("says in the own-model row that Ask Warden never uses a Team's own model (spec #1072 Q16, #1130)", () => {
+    expect(row("A Team's own model server")).toMatch(/Ask Warden never uses/);
+  });
+
   it("names the spending ledger's chat path and each path's own limit (#1117)", () => {
     const ledger = row("Cloud SQL: spending ledger");
     expect(ledger).toMatch(/its path \(`judge` or `chat`\)/);

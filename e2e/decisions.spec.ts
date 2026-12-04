@@ -193,6 +193,8 @@ test("with a detail card showing at 1600 by 600px, each send keeps Warden's newe
     await panel(page).getByRole("button", { name: "Send" }).click();
     const replies = panel(page).locator('.chat-message[data-from="warden"]');
     await expect(replies).toHaveCount(sent);
+    // One question at a time: Send waits for the answer (the OpenRouter fake's stream) to end.
+    await expect(replies.last()).toHaveAttribute("aria-busy", "false");
     // The card and the chat outgrow the panel, so the body scrolls: the test means something.
     expect(await body.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
     const reply = (await replies.last().boundingBox())!;

@@ -3,8 +3,9 @@
 // installing the app to `/setup/github`, its Setup URL, which asks them to sign in with GitHub so Warden can link that
 // installation to the Team. An Admin grants write access the same way, with Warden's second GitHub app, the write app
 // (#224, story 5): its Setup URL is `/setup/github/write`, and everyone in the Team sees the grant. Last, an Admin turns
-// on the agent hook (story 7, `HookSection.tsx`): the hook token, the Privacy tier and the managed-settings block; and
-// sets the Judge's model (spec #225, story 10, `JudgeModelSection.tsx`): OpenRouter, or the Team's own model.
+// on the agent hook (story 7, `HookSection.tsx`): the hook token, the Privacy tier and the managed-settings block. The
+// Judge's model section (spec #225, story 10, `JudgeModelSection.tsx`) is hidden until a desktop app needs it (spec
+// #1072, Q16); `PUT /api/judge/model` still sets it.
 import { useOrganization } from "@clerk/react";
 import {
   assetKey,
@@ -46,8 +47,6 @@ import {
 } from "./github-setup.ts";
 import { HookSection } from "./HookSection.tsx";
 import { HowToDisclosure } from "./HowToDisclosure.tsx";
-import { JUDGE_MODEL_ANCHOR } from "./judge-model.ts";
-import { JudgeModelSection } from "./JudgeModelSection.tsx";
 import { useLandOnAnchor } from "./land-on-anchor.ts";
 import { goTo } from "./navigate.ts";
 import {
@@ -86,8 +85,7 @@ function findLandingHeading(anchor: string): HTMLElement | null {
 }
 
 /**
- * The sections that ask for anyone: only an Admin's GitHub, agent hook and Judge's model sections ask for their
- * settings.
+ * The sections that ask for anyone: only an Admin's GitHub and agent hook sections ask for their settings.
  */
 const ASKING_FOR_ANYONE: readonly AskingSection[] = [
   "installations",
@@ -100,7 +98,6 @@ const ASKING_FOR_AN_ADMIN: readonly AskingSection[] = [
   "write",
   ...ASKING_FOR_ANYONE,
   "hook",
-  "judge-model",
 ];
 /** Setup's anchor for the Agent hook section. */
 const HOOK_ANCHOR = "setup-hook";
@@ -225,10 +222,6 @@ export function SetupPage(props: PageProps) {
       <section className="setup-section" aria-labelledby={HOOK_ANCHOR}>
         <h2 id={HOOK_ANCHOR}>Agent hook</h2>
         <HookSection {...sectionProps} roleChanged={roleChanged} />
-      </section>
-      <section className="setup-section" aria-labelledby={JUDGE_MODEL_ANCHOR}>
-        <h2 id={JUDGE_MODEL_ANCHOR}>Judge's model</h2>
-        <JudgeModelSection {...sectionProps} roleChanged={roleChanged} />
       </section>
     </>
   );
