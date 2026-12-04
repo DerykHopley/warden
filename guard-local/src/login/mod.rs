@@ -213,16 +213,16 @@ pub fn login(
     let lock = hook_lock(paths);
     let another_run = matches!(lock, Err(LockError::AnotherRun));
     // The folder an earlier login routed, read before this one's device.json replaces it. One that can't be read any
-    // more (it changed since the check above) fails the login as that check does, changing no settings file, and its
-    // token comes back out of the keyring, where it has replaced the old one.
+    // more (it changed since the check above) fails the login as that check does, changing no settings file.
     let earlier_dir = match LinkedDevice::load(paths) {
         Ok(earlier) => earlier.map(|earlier| earlier.claude_config_dir),
         Err(why) => {
-            let _ = keyring.delete(&warden);
-            return Err(Failure::new(format!(
-                "{REGISTERED}, but Guard Local didn't keep its token, so this laptop isn't linked. {}",
-                unreadable_device_file(paths, &why)
-            )));
+            return Err(not_linked(
+                keyring,
+                &warden,
+                None,
+                &unreadable_device_file(paths, &why),
+            ));
         }
     };
     let earlier_folder = earlier_dir
@@ -247,10 +247,9 @@ pub fn login(
         claude_config_dir: routed_dir,
     };
     if let Err(error) = linked.save(paths) {
-        // The new token has replaced the old one in the keyring, so an older device.json would say linked with a
-        // token that's gone: take out both, and `status` says `linked: no`. Unless the older one names a folder
+        // The new token comes back out of the keyring (`not_linked`), so an older device.json would say linked with
+        // a token that's gone: take out both, and `status` says `linked: no`. Unless the older one names a folder
         // that may still hold Guard Local: it stays, so `uninstall` and the next login still find that folder.
-        let _ = keyring.delete(&warden);
         // The default folder is the one routed with no device.json, so it's never lost.
         let kept = match (&left, earlier_folder.as_ref()) {
             (Left::Same | Left::Kept(_), Some(earlier)) if earlier.from_config_dir() => {
@@ -270,12 +269,15 @@ pub fn login(
         if kept.is_none() {
             let _ = std::fs::remove_file(paths.device_file());
         }
-        return Err(Failure::new(format!(
-            "couldn't write {}: {error}. {REGISTERED}, but this laptop isn't linked: run `guard-local login` \
-             again.{}",
-            paths.device_file().display(),
-            kept.unwrap_or_default()
-        )));
+        return Err(not_linked(
+            keyring,
+            &warden,
+            Some(&format!(
+                "couldn't write {}: {error}.",
+                paths.device_file().display()
+            )),
+            &format!("Run `guard-local login` again.{}", kept.unwrap_or_default()),
+        ));
     }
     let _ = writeln!(
         out,
@@ -352,6 +354,22 @@ fn unreadable_device_file(paths: &Paths, why: &str) -> String {
         paths.claude_settings().display(),
         paths.device_file().display()
     )
+}
+
+/// Fails a login that Warden issued a token to but that can't finish linking this laptop: the token comes back out of
+/// `keyring`, where it has replaced the old one, and the message says, in one phrasing, that a Device may be registered
+/// on Warden but this laptop isn't linked, after what went wrong (`cause`) and before what to do (`then`).
+fn not_linked(
+    keyring: &dyn TokenStore,
+    warden: &Origin,
+    cause: Option<&str>,
+    then: &str,
+) -> Failure {
+    let _ = keyring.delete(warden);
+    let cause = cause.map(|cause| format!("{cause} ")).unwrap_or_default();
+    Failure::new(format!(
+        "{cause}{REGISTERED}, but this laptop isn't linked: Guard Local didn't keep its token. {then}"
+    ))
 }
 
 /// The install lock, as login takes it to change Claude Code's settings and `device.json`. It waits out the

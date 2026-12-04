@@ -1372,14 +1372,56 @@ fn assert_first_still_routed(sandbox: &Sandbox, first: &Path, second: &Path) {
     assert!(!second.join("settings.json").exists());
 }
 
+/// A way `device.json` can't be read: each row makes it so, then checks the login left it as it was.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Unreadable {
+    NotJson,
+    Mode000,
+    ADirectory,
+}
+
+impl Unreadable {
+    /// Makes `file`, a `device.json` an earlier login wrote, unreadable this way.
+    fn make(self, file: &Path) {
+        match self {
+            Unreadable::NotJson => std::fs::write(file, "{ not json").unwrap(),
+            Unreadable::Mode000 => {
+                std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o000)).unwrap()
+            }
+            Unreadable::ADirectory => {
+                std::fs::remove_file(file).unwrap();
+                std::fs::create_dir(file).unwrap();
+            }
+        }
+    }
+
+    /// Asserts `file` is still as `make` left it, `earlier` being what the earlier login wrote.
+    fn assert_left(self, file: &Path, earlier: &[u8]) {
+        match self {
+            Unreadable::NotJson => assert_eq!(std::fs::read(file).unwrap(), b"{ not json"),
+            Unreadable::Mode000 => {
+                let mode = std::fs::metadata(file).unwrap().permissions().mode();
+                assert_eq!(mode & 0o777, 0, "{mode:o}");
+                std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o600)).unwrap();
+                assert_eq!(std::fs::read(file).unwrap(), earlier);
+            }
+            Unreadable::ADirectory => assert_eq!(std::fs::read_dir(file).unwrap().count(), 0),
+        }
+    }
+}
+
 #[test]
 fn a_login_over_a_device_json_it_cannot_read_is_refused_leaving_the_earlier_folder_routed() {
     // #1046: read as "no earlier login", it forgot the folder an earlier login routed and wrote over the only file
     // naming it, so nothing would ever take Guard Local out of that folder.
     // SAFETY: geteuid has no preconditions and can't fail.
     let as_root = unsafe { libc::geteuid() } == 0;
-    for case in ["not JSON", "mode 000", "a directory"] {
-        if case == "mode 000" && as_root {
+    for case in [
+        Unreadable::NotJson,
+        Unreadable::Mode000,
+        Unreadable::ADirectory,
+    ] {
+        if case == Unreadable::Mode000 && as_root {
             // Root reads it anyway.
             continue;
         }
@@ -1392,16 +1434,7 @@ fn a_login_over_a_device_json_it_cannot_read_is_refused_leaving_the_earlier_fold
         claude_settings::add_base_url(&sandbox.paths.claude_folder(Some(&first))).unwrap();
         let file = sandbox.paths.device_file();
         let earlier = std::fs::read(&file).unwrap();
-        match case {
-            "not JSON" => std::fs::write(&file, "{ not json").unwrap(),
-            "mode 000" => {
-                std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap()
-            }
-            _ => {
-                std::fs::remove_file(&file).unwrap();
-                std::fs::create_dir(&file).unwrap();
-            }
-        }
+        case.make(&file);
         let why = LinkedDevice::load(&sandbox.paths).unwrap_err();
 
         let ran = login_with(
@@ -1420,18 +1453,9 @@ fn a_login_over_a_device_json_it_cannot_read_is_refused_leaving_the_earlier_fold
         assert_eq!(
             stub.asked().len(),
             2,
-            "{case}: the second login asked Warden"
+            "{case:?}: the second login asked Warden"
         );
-        match case {
-            "not JSON" => assert_eq!(std::fs::read(&file).unwrap(), b"{ not json"),
-            "mode 000" => {
-                let mode = std::fs::metadata(&file).unwrap().permissions().mode();
-                assert_eq!(mode & 0o777, 0, "{mode:o}");
-                std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
-                assert_eq!(std::fs::read(&file).unwrap(), earlier);
-            }
-            _ => assert_eq!(std::fs::read_dir(&file).unwrap().count(), 0),
-        }
+        case.assert_left(&file, &earlier);
         assert_first_still_routed(&sandbox, &first, &second);
     }
 }
@@ -1536,6 +1560,8 @@ fn a_device_json_that_becomes_unreadable_while_the_login_polls_fails_it_changing
     let why = LinkedDevice::load(&sandbox.paths).unwrap_err();
     assert_unreadable_device_file(&sandbox, &failure, &why);
     assert!(failure.message.contains(REGISTERED), "{failure}");
+    // The same words as a device.json that can't be written.
+    assert!(failure.message.contains("isn't linked"), "{failure}");
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "{ not json");
     assert_first_still_routed(&sandbox, &first, &second);
     assert_eq!(keyring.token(stub.url.as_str()), None);
