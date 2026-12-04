@@ -119,7 +119,7 @@ impl Paths {
     }
 
     /// The default folder's `.claude.json`, whose `oauthAccount.organizationUuid` is its login's org (recommendation
-    /// 9). Guard Local reads the routed folder's (`ClaudeFolder`).
+    /// 9). Guard Local reads a folder's own (`ClaudeFolder::claude_json`).
     pub fn claude_json(&self) -> PathBuf {
         self.root.join(".claude.json")
     }
@@ -172,6 +172,8 @@ pub const CLAUDE_CONFIG_DIR: &str = "CLAUDE_CONFIG_DIR";
 
 /// A Claude Code settings folder: the one `login` routed (`device_file::routed_claude_folder`), whose `settings.json`
 /// holds Guard Local's hook and base URL, and whose `.claude.json` holds Claude Code's login.
+///
+/// `==` compares the paths as written; to ask whether two are one folder on disk, use [`ClaudeFolder::same_as`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClaudeFolder {
     dir: PathBuf,
@@ -198,6 +200,19 @@ impl ClaudeFolder {
     /// Whether `CLAUDE_CONFIG_DIR` named it at login, rather than it being the default.
     pub fn from_config_dir(&self) -> bool {
         self.from_config_dir
+    }
+
+    /// Whether `other` is this folder on disk, however either path is written (a symlink in it, a `..`): their
+    /// canonical paths are equal. When either can't be resolved (it isn't on disk, or can't be read), they're compared
+    /// as written.
+    pub fn same_as(&self, other: &ClaudeFolder) -> bool {
+        match (
+            std::fs::canonicalize(&self.dir),
+            std::fs::canonicalize(&other.dir),
+        ) {
+            (Ok(mine), Ok(theirs)) => mine == theirs,
+            _ => self.dir == other.dir,
+        }
     }
 }
 
@@ -314,5 +329,30 @@ mod tests {
             Path::new("/work/.claude-work/.claude.json")
         );
         assert!(named.from_config_dir());
+    }
+
+    #[test]
+    fn a_folder_not_on_disk_is_compared_as_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path().to_path_buf()).unwrap();
+        let missing = paths.claude_folder(Some(&dir.path().join(".claude-gone")));
+        let other = paths.claude_folder(Some(&dir.path().join(".claude-other")));
+        assert!(missing.same_as(&missing));
+        assert!(!missing.same_as(&other));
+        assert!(!other.same_as(&missing));
+    }
+
+    #[test]
+    fn a_folder_and_a_symlink_to_it_are_the_same_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path().to_path_buf()).unwrap();
+        let real = dir.path().join(".claude-work");
+        std::fs::create_dir(&real).unwrap();
+        let link = dir.path().join(".claude-link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let real = paths.claude_folder(Some(&real));
+        let link = paths.claude_folder(Some(&link));
+        assert!(real.same_as(&link));
+        assert!(link.same_as(&real));
     }
 }

@@ -379,7 +379,7 @@ fn leave_earlier_folder(
     folder: &ClaudeFolder,
     another_run: bool,
 ) -> Left {
-    let Some(earlier) = earlier.filter(|earlier| earlier.settings() != folder.settings()) else {
+    let Some(earlier) = earlier.filter(|earlier| !earlier.same_as(folder)) else {
         return Left::Same;
     };
     let file = earlier.settings();
