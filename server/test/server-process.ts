@@ -19,7 +19,9 @@ export function startServer(env: Record<string, string>) {
   child.stdout.on("data", (chunk) => (output += chunk));
   child.stderr.on("data", (chunk) => (output += chunk));
   const exited = new Promise<number | null>((resolve) => child.on("exit", resolve));
-  return { child, exited, output: () => output };
+  // After its output has all been read, which "exit" can come before.
+  const closed = new Promise<number | null>((resolve) => child.on("close", resolve));
+  return { child, exited, closed, output: () => output };
 }
 
 /**
@@ -35,9 +37,24 @@ export function pgConnection(port = process.env.PGPORT): Record<string, string> 
   };
 }
 
-export async function waitForListening(output: () => string) {
+/**
+ * The port in the server's "listening" line, once it's there. Given `closed` (`startServer`'s), a server that ends
+ * before it listens throws at once with its output (a taken port, #1056), rather than after the whole wait.
+ */
+export async function waitForListening(
+  output: () => string,
+  closed?: Promise<number | null>,
+): Promise<number> {
+  let ended: { code: number | null } | undefined;
+  void closed?.then((code) => (ended = { code }));
   for (let i = 0; i < 100; i++) {
-    if (output().includes('"message":"listening"')) return;
+    const listening = output()
+      .split("\n")
+      .find((line) => line.includes('"message":"listening"'));
+    if (listening !== undefined) return (JSON.parse(listening) as { port: number }).port;
+    if (ended !== undefined) {
+      throw new Error(`server exited with code ${ended.code} before listening: ${output()}`);
+    }
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
   throw new Error(`server did not start: ${output()}`);
