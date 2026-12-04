@@ -29,10 +29,20 @@ pub struct LinkedDevice {
 /// `device.json`, or one from before Guard Local kept the folder. `Err` says why `device.json` can't be read: then
 /// which folder is routed isn't known, and Guard Local changes no settings file rather than maybe the wrong one.
 pub fn routed_claude_folder(paths: &Paths) -> Result<ClaudeFolder, String> {
-    Ok(match LinkedDevice::load(paths)? {
-        Some(device) => device.claude_folder(paths),
-        None => paths.default_claude_folder(),
-    })
+    routed_claude_folder_from(paths, &LinkedDevice::load(paths))
+}
+
+/// `routed_claude_folder` from a `device.json` already read (`LinkedDevice::load`), so a caller that also needs the
+/// Device reads the file once.
+pub fn routed_claude_folder_from(
+    paths: &Paths,
+    device: &Result<Option<LinkedDevice>, String>,
+) -> Result<ClaudeFolder, String> {
+    match device {
+        Ok(Some(device)) => Ok(device.claude_folder(paths)),
+        Ok(None) => Ok(paths.default_claude_folder()),
+        Err(error) => Err(error.clone()),
+    }
 }
 
 impl LinkedDevice {

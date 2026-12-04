@@ -12,7 +12,9 @@ use crate::claude_settings;
 use crate::config::{self, Config};
 use crate::device_api::{DeviceApiError, DeviceBody, DeviceKind};
 use crate::device_client::{DeviceApi, RequestError};
-use crate::device_file::{LinkedDevice, kind_name, routed_claude_folder};
+use crate::device_file::{
+    LinkedDevice, kind_name, routed_claude_folder, routed_claude_folder_from,
+};
 use crate::lock::{InstallLock, LockError};
 use crate::model_path;
 use crate::origin::{Origin, parse_origin};
@@ -457,13 +459,10 @@ pub fn status(
         Ok(None) => NONE_ROUTED.to_owned(),
         Err(error) => format!("unknown ({error})"),
     };
-    let routed = match &device {
-        Ok(Some(device)) => Ok(device.claude_folder(paths)),
-        Ok(None) => Ok(paths.default_claude_folder()),
-        Err(error) => Err(error.clone()),
-    };
-    let other_claude_settings =
-        others_line(routed.and_then(|routed| other_claude_folders(paths, &routed)));
+    let other_claude_settings = others_line(
+        routed_claude_folder_from(paths, &device)
+            .and_then(|routed| other_claude_folders(paths, &routed)),
+    );
     let model_calls = model_path::status_line(paths, state == Ok(ServiceState::Running));
     let linked = match device {
         Ok(Some(device)) => linked_as(device.kind, held(&config, tokens, api, wait)),

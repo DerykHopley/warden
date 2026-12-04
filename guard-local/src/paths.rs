@@ -229,18 +229,18 @@ pub fn other_claude_folders(
 ) -> Result<Vec<ClaudeFolder>, String> {
     let root = paths.root();
     let unlisted = |error: std::io::Error| format!("couldn't list {}: {error}", root.display());
-    let mut dirs = Vec::new();
+    let mut entries = Vec::new();
     for entry in std::fs::read_dir(root).map_err(unlisted)? {
         let entry = entry.map_err(unlisted)?;
         if entry.file_name().to_string_lossy().starts_with(".claude") {
-            dirs.push(entry.path());
+            entries.push(entry.path());
         }
     }
-    dirs.sort();
+    entries.sort();
 
     let default = paths.default_claude_folder();
     let default = default.claude_json().exists().then_some(default);
-    let named = dirs
+    let named = entries
         .iter()
         .filter(|dir| dir.is_dir())
         .map(|dir| paths.claude_folder(Some(dir)))
