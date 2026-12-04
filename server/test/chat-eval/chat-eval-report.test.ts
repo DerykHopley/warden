@@ -662,6 +662,11 @@ describe("renderChatReport: cleared hits", () => {
     expect(clearedRow(value)).toContain(` | ${markdown} | yes |`);
   });
 
+  // The characters #1129's rows put first in a bare URL's host, made from their code points so none hides in the source.
+  const [BOM, LINE_SEP, PARA_SEP, ZWSP, NBSP, IDEOGRAPHIC_SPACE] = [
+    0xfeff, 0x2028, 0x2029, 0x200b, 0xa0, 0x3000,
+  ].map((code) => String.fromCodePoint(code));
+
   // An autolink is the other place GitHub keeps backslashes as they are (#1119): an angle autolink (`<scheme:…>`), or a
   // bare URL GitHub links (`http://`, `https://` or `www.`, up to a space or `<`). There too only the `|` is escaped
   // (`gh api markdown -f mode=gfm` renders `<http://x.test/a\\|b>` as a link to `http://x.test/a%5C%7Cb`).
@@ -733,43 +738,43 @@ describe("renderChatReport: cleared hits", () => {
     // punctuation (#1129): U+FEFF, U+2028, U+2029 and U+200B start one, while U+00A0 and U+3000 are spaces.
     [
       "a bare URL whose host starts with U+FEFF",
-      "http://﻿x.test/a\\|b",
-      "http://﻿x.test/a\\\\|b",
+      `http://${BOM}x.test/a\\|b`,
+      `http://${BOM}x.test/a\\\\|b`,
     ],
     [
       "a bare URL whose host starts with U+2028",
-      "http:// x.test/a\\|b",
-      "http:// x.test/a\\\\|b",
+      `http://${LINE_SEP}x.test/a\\|b`,
+      `http://${LINE_SEP}x.test/a\\\\|b`,
     ],
     [
       "a bare URL whose host starts with U+2029",
-      "http:// x.test/a\\|b",
-      "http:// x.test/a\\\\|b",
+      `http://${PARA_SEP}x.test/a\\|b`,
+      `http://${PARA_SEP}x.test/a\\\\|b`,
     ],
     [
       "a bare https URL whose host starts with U+FEFF",
-      "https://﻿x.test/a\\|b",
-      "https://﻿x.test/a\\\\|b",
+      `https://${BOM}x.test/a\\|b`,
+      `https://${BOM}x.test/a\\\\|b`,
     ],
     [
       "a bare ftp URL whose host starts with U+FEFF",
-      "ftp://﻿x.test/a\\|b",
-      "ftp://﻿x.test/a\\\\|b",
+      `ftp://${BOM}x.test/a\\|b`,
+      `ftp://${BOM}x.test/a\\\\|b`,
     ],
     [
       "a bare URL whose host starts with U+200B",
-      "http://​x.test/a\\|b",
-      "http://​x.test/a\\\\|b",
+      `http://${ZWSP}x.test/a\\|b`,
+      `http://${ZWSP}x.test/a\\\\|b`,
     ],
     [
       "a bare URL whose host starts with U+00A0, as plain text",
-      "http:// x.test/a\\|b",
-      "http:// x.test/a\\\\\\|b",
+      `http://${NBSP}x.test/a\\|b`,
+      `http://${NBSP}x.test/a\\\\\\|b`,
     ],
     [
       "a bare URL whose host starts with U+3000, as plain text",
-      "http://　x.test/a\\|b",
-      "http://　x.test/a\\\\\\|b",
+      `http://${IDEOGRAPHIC_SPACE}x.test/a\\|b`,
+      `http://${IDEOGRAPHIC_SPACE}x.test/a\\\\\\|b`,
     ],
   ])("writes %s so GitHub shows it", (_, value, markdown) => {
     expect(clearedRow(value)).toContain(` | ${markdown} | yes |`);
