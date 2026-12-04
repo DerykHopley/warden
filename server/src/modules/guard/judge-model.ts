@@ -82,7 +82,7 @@ export class ModelCallFailed extends Error {
 }
 
 /** A non-2xx answer: a 429 or a 5xx may answer next time; a 5xx or a 408 may have run, and been billed. */
-const answeredStatus = (step: string, status: number) =>
+export const answeredStatus = (step: string, status: number) =>
   new ModelCallFailed(`${step} answered ${status}`, {
     retry: status === 429 || status >= 500,
     billed: status === 408 || status >= 500,
