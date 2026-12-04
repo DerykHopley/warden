@@ -16,7 +16,11 @@ import {
 /** Anthropic's Messages API. */
 export const ANTHROPIC_MESSAGES_URL = "https://api.anthropic.com/v1/messages";
 
-/** The API version each call names (`anthropic-version`). */
+/**
+ * The API version each call names (`anthropic-version`): the latest, which Anthropic's versioning page
+ * (platform.claude.com/docs/en/api/versioning) recommends; 2023-06-01 is still served. It drops `temperature`, `top_p`
+ * and `top_k`, which no call here sends (#1102).
+ */
 const ANTHROPIC_VERSION = "2026-10-21";
 
 /**

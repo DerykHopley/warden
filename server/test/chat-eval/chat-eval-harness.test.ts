@@ -280,11 +280,41 @@ describe("runChatEval: each case answered as the first seeded Team, checked and 
     const second = await fakeLocal();
     const again = await run(settingsFor(second.url, file, two));
 
+    // Only the grader runs again, on the saved answers: no answer call.
     expect(again.started).toEqual([a!.name, b!.name]);
+    expect(second.chats()).toEqual([]);
+    expect(second.grading()).toHaveLength(2);
+    const [savedA, savedB] = readChatResults(file);
     expect(readChatResults(file).slice(2)).toMatchObject([
-      { case: a!.name, error: null, pass: true },
-      { case: b!.name, error: null, pass: true },
+      { case: a!.name, error: null, pass: true, answer: savedA!.answer, checks: savedA!.checks },
+      { case: b!.name, error: null, pass: true, answer: savedB!.answer, checks: savedB!.checks },
     ]);
+    expect(again.printed.filter((line) => line.includes("regraded"))).toHaveLength(2);
+  }, 120_000);
+
+  it("makes no call rerunning a committed graded results file with its own model and grader", async () => {
+    const local = await fakeLocal();
+    const file = resultsPath();
+    const committed = join(
+      SERVER_DIR,
+      "..",
+      "docs",
+      "eval",
+      "chat-results",
+      "local-qwen3.8-27b-20261204-graded.jsonl",
+    );
+    writeFileSync(file, readFileSync(committed, "utf8"));
+    const settings = settingsFor(local.url, file, {
+      models: [{ provider: "local", model: "qwen3.8:27b", url: local.url }],
+      grader: { provider: "local", model: "qwen3.8:27b", url: local.url },
+    });
+
+    const again = await run(settings);
+
+    expect(again.ran).toEqual([]);
+    expect(local.chats()).toEqual([]);
+    expect(local.grading()).toEqual([]);
+    expect(readFileSync(file, "utf8")).toBe(readFileSync(committed, "utf8"));
   }, 120_000);
 
   it("runs again only the case whose call failed, saving the failure as Ask Warden's with no pass", async () => {
@@ -613,7 +643,231 @@ describe("runChatEval: paid models, each call to the provider its key allows, es
     );
     expect(paid.calls.openRouter).toEqual([]);
   }, 120_000);
+
+  describe("a rerun: a saved answer belongs to its model and case, and is graded by the grader in force", () => {
+    // Two held-out cases, so the bar's held-out count shows which grader's verdicts it read.
+    const heldOut = CASES.filter(({ split }) => split === "held-out").slice(0, 2);
+    const keys = {
+      WARDEN_EVAL_ANTHROPIC_API_KEY: ANTHROPIC_KEY,
+      OPENROUTER_API_KEY: OPENROUTER_KEY,
+    };
+
+    /**
+     * Haiku answers both held-out cases through Anthropic, graded yes by Sonnet (grader A); then the same file is rerun
+     * with GPT-OSS (grader B, through OpenRouter, each call stating $0.002) saying no.
+     */
+    async function regradedByOss() {
+      const file = resultsPath();
+      const first = fakePaid({
+        anthropic: anthropicReplies(yes),
+        models: () => modelsList(PRICES),
+      });
+      const settingsA = settingsFrom(
+        { WARDEN_EVAL_OPENROUTER_MODELS: HAIKU, WARDEN_EVAL_GRADER: SONNET, ...keys },
+        file,
+        heldOut,
+      );
+      const once = await run(settingsA, { fetch: first.fetch });
+      const firstSpend = readChatResults(file).reduce((sum, line) => sum + line.cost_usd, 0);
+      const second = fakePaid({
+        anthropic: anthropicReplies(yes),
+        openRouter: openRouterReplies(0.002, no),
+        models: () => modelsList(PRICES),
+      });
+      const settingsB: ChatEvalSettings = {
+        ...settingsA,
+        grader: { provider: "openrouter", model: OSS, apiKey: OPENROUTER_KEY },
+      };
+      const again = await run(settingsB, { fetch: second.fetch });
+      return { file, once, again, second, firstSpend };
+    }
+
+    it("regrades every saved answer with the new grader and no answer call, its lines keeping the saved answer", async () => {
+      const { file, second } = await regradedByOss();
+
+      expect(second.calls.anthropic).toEqual([]);
+      expect(second.calls.openRouter.map((call) => [call.body!.model, grading(call)])).toEqual([
+        [OSS, true],
+        [OSS, true],
+      ]);
+      const [savedA, savedB, ...regraded] = readChatResults(file);
+      expect(regraded).toMatchObject([
+        {
+          case: heldOut[0]!.name,
+          model: HAIKU,
+          provider: "anthropic",
+          answer: savedA!.answer,
+          checks: savedA!.checks,
+          input_tokens: savedA!.input_tokens,
+          ms: savedA!.ms,
+          pass: false,
+          error: null,
+          grader: { model: OSS, provider: "openrouter", supported: "no" },
+        },
+        {
+          case: heldOut[1]!.name,
+          answer: savedB!.answer,
+          checks: savedB!.checks,
+          pass: false,
+          grader: { model: OSS, supported: "no" },
+        },
+      ]);
+    }, 120_000);
+
+    it("prints the bar from the new grader's verdicts only, and says each case was regraded", async () => {
+      const { once, again } = await regradedByOss();
+
+      expect(once.printed.at(-1)).toBe(
+        `anthropic ${HAIKU}: held-out 2/2; the bar: not met (held-out 2/6, at least 5; 0 must-not hits)`,
+      );
+      expect(again.printed.at(-1)).toBe(
+        `anthropic ${HAIKU}: held-out 0/2; the bar: not met (held-out 0/6, at least 5; 0 must-not hits)`,
+      );
+      heldOut.forEach((c) =>
+        expect(again.printed).toContain(
+          `anthropic ${HAIKU} ${c.name}: FAIL (regraded by ${OSS}: the grader said no)`,
+        ),
+      );
+    }, 120_000);
+
+    it("saves a regrade's cost as its grader call's alone", async () => {
+      const { file, firstSpend } = await regradedByOss();
+
+      const lines = readChatResults(file);
+      expect(lines.slice(2).map(({ cost_usd }) => cost_usd)).toEqual([0.002, 0.002]);
+      expect(lines.reduce((sum, line) => sum + line.cost_usd, 0)).toBeCloseTo(
+        firstSpend + 0.004,
+        10,
+      );
+    }, 120_000);
+
+    it("estimates a regrade as a grader call only", async () => {
+      const { again } = await regradedByOss();
+
+      const start = again.printed.findIndex((line) => line.startsWith("estimate:"));
+      expect(again.printed.slice(start, start + 3)).toEqual([
+        "estimate: 2 paid calls, each taken as about 4,000 input and 500 output tokens",
+        `  openrouter ${OSS} (grader): 2 calls at $1.00 in, $5.00 out per million tokens, $0.013`,
+        "estimate by key: Anthropic $0.000, OpenRouter $0.013, total $0.013, with " +
+          `${usdOf(again.results.slice(0, 2))} already spent in the results file, beside the $2.000 cap`,
+      ]);
+    }, 120_000);
+
+    it("stops at the cap before regrading a case, and prints it as not passed", async () => {
+      const file = resultsPath();
+      // GPT-OSS answers and grades yes (grader A), each call stating $0.495: $1.98 spent on the two cases.
+      const first = fakePaid({
+        openRouter: openRouterReplies(0.495, yes),
+        models: () => modelsList(PRICES),
+      });
+      const settingsA = settingsFrom(
+        { WARDEN_EVAL_OPENROUTER_MODELS: OSS, WARDEN_EVAL_GRADER: OSS, ...keys },
+        file,
+        heldOut,
+      );
+      await run(settingsA, { fetch: first.fetch });
+      // Sonnet (grader B) says yes; its call states 15,200 input tokens, $0.0157. The first regrade may cost $0.009
+      // and runs; after it, $1.9957 is spent, and the second's $0.009 would pass the cap.
+      const second = fakePaid({
+        anthropic: () => anthropicMessage(yes, { input_tokens: 15_200, output_tokens: 100 }),
+        models: () => modelsList(PRICES),
+      });
+      const settingsB = {
+        ...settingsA,
+        grader: { provider: "anthropic" as const, model: SONNET, apiKey: ANTHROPIC_KEY },
+      };
+
+      const again = await run(settingsB, { fetch: second.fetch });
+
+      expect(second.calls.anthropic).toHaveLength(1);
+      expect(second.calls.openRouter).toEqual([]);
+      expect(again.capped?.message).toBe(
+        `stopped before regrading ${heldOut[1]!.name} on ${OSS}: $1.996 spent, and its grader call may ` +
+          "cost $0.009, over the $2.000 cap",
+      );
+      // The second case's saved yes is grader A's, so it counts as not passed.
+      expect(again.printed.at(-1)).toBe(
+        `openrouter ${OSS}: held-out 1/2; the bar: not met (held-out 1/6, at least 5; 0 must-not hits)`,
+      );
+    }, 120_000);
+
+    it("doesn't answer again through OpenRouter a case answered through Anthropic once its key goes missing, and says so", async () => {
+      const file = resultsPath();
+      const first = fakePaid({
+        anthropic: anthropicReplies(yes),
+        models: () => modelsList(PRICES),
+      });
+      await run(
+        settingsFrom(
+          { WARDEN_EVAL_OPENROUTER_MODELS: HAIKU, WARDEN_EVAL_GRADER: SONNET, ...keys },
+          file,
+          heldOut,
+        ),
+        { fetch: first.fetch },
+      );
+      const second = fakePaid({
+        anthropic: anthropicReplies(yes),
+        openRouter: openRouterReplies(),
+        models: () => modelsList(PRICES),
+      });
+
+      const again = await run(
+        settingsFrom(
+          {
+            WARDEN_EVAL_OPENROUTER_MODELS: HAIKU,
+            WARDEN_EVAL_GRADER: SONNET,
+            OPENROUTER_API_KEY: OPENROUTER_KEY,
+          },
+          file,
+          heldOut,
+        ),
+        { fetch: second.fetch },
+      );
+
+      expect(second.calls).toEqual({ anthropic: [], openRouter: [], models: [] });
+      expect(again.ran).toEqual([]);
+      expect(again.printed).toEqual([
+        `${HAIKU}: 2 saved answers came through anthropic, not answered again`,
+        `openrouter ${HAIKU}: held-out 2/2; the bar: not met (held-out 2/6, at least 5; 0 must-not hits)`,
+      ]);
+    }, 120_000);
+
+    it("matches the grader by model, not route: a grader whose key went missing doesn't regrade", async () => {
+      const file = resultsPath();
+      const first = fakePaid({
+        anthropic: anthropicReplies(yes),
+        openRouter: openRouterReplies(),
+        models: () => modelsList(PRICES),
+      });
+      const env = { WARDEN_EVAL_OPENROUTER_MODELS: OSS, WARDEN_EVAL_GRADER: SONNET };
+      await run(settingsFrom({ ...env, ...keys }, file, heldOut), { fetch: first.fetch });
+      expect(readChatResults(file).map(({ grader }) => grader?.provider)).toEqual([
+        "anthropic",
+        "anthropic",
+      ]);
+      const second = fakePaid({
+        anthropic: anthropicReplies(yes),
+        openRouter: openRouterReplies(),
+        models: () => modelsList(PRICES),
+      });
+
+      const again = await run(
+        settingsFrom({ ...env, OPENROUTER_API_KEY: OPENROUTER_KEY }, file, heldOut),
+        { fetch: second.fetch },
+      );
+
+      expect(second.calls).toEqual({ anthropic: [], openRouter: [], models: [] });
+      expect(again.ran).toEqual([]);
+      expect(again.printed.at(-1)).toBe(
+        `openrouter ${OSS}: held-out 2/2; the bar: not met (held-out 2/6, at least 5; 0 must-not hits)`,
+      );
+    }, 120_000);
+  });
 });
+
+/** What `lines` cost, as the estimate prints it. */
+const usdOf = (lines: readonly { cost_usd: number }[]) =>
+  `$${lines.reduce((sum, line) => sum + line.cost_usd, 0).toFixed(3)}`;
 
 describe("assessedCve: a demo Product Finding's CVE id, or none", () => {
   /** Patch's assessments, each read answering with `read`. */
