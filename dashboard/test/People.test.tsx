@@ -427,6 +427,43 @@ describe("PeoplePage", () => {
     expect(row("Ada Lovelace").getByRole("cell", { name: /^Admin/ })).toBeInTheDocument();
   });
 
+  describe("focus when a row's Role picker goes (#993)", () => {
+    it("after a refused own demotion that leaves the only Admin, moves focus from the picker to the row's Role text, out of the Tab order", async () => {
+      // Grace, an Admin, has left the Clerk Organization: the change drops her, then refuses Ada's own demotion.
+      const lists = [
+        members({ user_2: "admin" }),
+        { members: members().members.filter((m) => m.userId !== "user_2") },
+      ];
+      renderPeople("admin", {
+        members: () => json(200, lists.shift() ?? lists[0]),
+        changeRole: () =>
+          json(409, { error: "A Team needs at least one Admin", code: "last_admin" }),
+      });
+      await screen.findByRole("table");
+      const select = screen.getByRole("combobox", { name: "Role for Ada Lovelace" });
+      select.focus();
+      await userEvent.selectOptions(select, "Lead");
+
+      await vi.waitFor(() => expect(select).not.toBeInTheDocument());
+      const roleText = row("Ada Lovelace").getByText("Admin");
+      expect(document.activeElement).toBe(roleText);
+      expect(roleText.tabIndex).toBe(-1);
+    });
+
+    it("moves nothing when the picker that goes doesn't have focus", async () => {
+      // Ada demotes Grace, the other Admin: Ada is now the only Admin, so her picker goes while Grace's has focus.
+      const { select } = await openGracePicker({
+        members: () => json(200, members({ user_2: "admin" })),
+        changeRole: () => json(200, { userId: "user_2", role: "lead", joinedAt }),
+      });
+      const adaPicker = screen.getByRole("combobox", { name: "Role for Ada Lovelace" });
+      await userEvent.selectOptions(select, "Lead");
+
+      await vi.waitFor(() => expect(adaPicker).not.toBeInTheDocument());
+      expect(document.activeElement).toBe(select);
+    });
+  });
+
   it("on a 409 coded team_not_opened, says the Team wasn't created on Warden, not the last-Admin line", async () => {
     const { select } = await openGracePicker({
       changeRole: () =>

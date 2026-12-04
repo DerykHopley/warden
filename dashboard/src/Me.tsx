@@ -19,7 +19,6 @@ import {
   useEffect,
   useId,
   useLayoutEffect,
-  useMemo,
   useRef,
   useState,
   type FormEvent,
@@ -34,7 +33,7 @@ import { dayAndTimeWords, dayWords } from "./date-words.ts";
 import { FINDING_GONE } from "./decisions.ts";
 import { usePanelFindingFocus } from "./finding-focus.ts";
 import { NOTHING_STARTED, readTeamStart, type TeamStart } from "./first-day.ts";
-import { createPlaceSaver } from "./first-day-saves.ts";
+import { createPlaceSaver, type PlaceSaver } from "./first-day-saves.ts";
 import { FirstDayConversation } from "./FirstDayConversation.tsx";
 import { shortId } from "./findings.ts";
 import { HowToDisclosure } from "./HowToDisclosure.tsx";
@@ -193,8 +192,20 @@ export function MePage({ getToken, me, onSessionEnded, refreshMe, panel }: PageP
     setLine(null);
     setPlaceLine(null);
   }
-  // The conversation's places, saved one after another for the Team the page shows, only the newest waiting sent.
-  const placeSaver = useMemo(() => createPlaceSaver(getToken, me.team), [getToken, me.team]);
+  // The conversation's places, saved one after another for the Team the page shows, only the newest waiting sent. The
+  // saver is made as the conversation shows, so it confirms the Team then, and a save sends its request at once (#990).
+  // A ref keyed on getToken and the Team, not useMemo: useMemo would make it, and send the Team check, during render
+  // for every Me visitor, the conversation shown or not.
+  const placeSaver = useRef<{ getToken: GetToken; team: string | null; saver: PlaceSaver } | null>(
+    null,
+  );
+  const ensurePlaceSaver = useCallback((): PlaceSaver => {
+    const kept = placeSaver.current;
+    if (kept !== null && kept.getToken === getToken && kept.team === me.team) return kept.saver;
+    const saver = createPlaceSaver(getToken, me.team);
+    placeSaver.current = { getToken, team: me.team, saver };
+    return saver;
+  }, [getToken, me.team]);
   const focusNext = useRef<FocusTarget | null>(null);
   const showRef = useRef<HTMLButtonElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -244,22 +255,24 @@ export function MePage({ getToken, me, onSessionEnded, refreshMe, panel }: PageP
         ? { ...old, firstDay: { ...old.firstDay, place: place } }
         : old,
     );
-    void placeSaver.save(place).then((result) => {
-      // A newer place went in its stead, and says how that went.
-      if (result === null || !stillIn(team)) return;
-      setPlaceLine(
-        result.kind === "saved"
-          ? null
-          : sayRefused(result, { onSessionEnded, refreshMe }, PLACE_NOT_SAVED),
-      );
-    });
+    void ensurePlaceSaver()
+      .save(place)
+      .then((result) => {
+        // A newer place went in its stead, and says how that went.
+        if (result === null || !stillIn(team)) return;
+        setPlaceLine(
+          result.kind === "saved"
+            ? null
+            : sayRefused(result, { onSessionEnded, refreshMe }, PLACE_NOT_SAVED),
+        );
+      });
   }
 
   // Take me there leaves once the places still saving are saved, or after a short wait, so the page it opens and a
   // return to Me find the conversation where the Admin left it.
   const leave = () =>
     Promise.race([
-      placeSaver.flush(),
+      ensurePlaceSaver().flush(),
       new Promise<void>((resolve) => setTimeout(resolve, LEAVE_WAIT_MS)),
     ]);
 
@@ -302,6 +315,9 @@ export function MePage({ getToken, me, onSessionEnded, refreshMe, panel }: PageP
     panel.setOwnChat?.(conversationShown);
     return () => panel.setOwnChat?.(false);
   }, [panel, conversationShown]);
+  useEffect(() => {
+    if (conversationShown) ensurePlaceSaver();
+  }, [conversationShown, ensurePlaceSaver]);
 
   return (
     <>

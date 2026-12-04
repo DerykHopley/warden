@@ -14,6 +14,7 @@ import {
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type Dispatch,
@@ -40,19 +41,14 @@ import {
   type MembersResult,
   type PseudonymLinksResult,
 } from "./members.ts";
-import {
-  isShared,
-  PersonName,
-  sayShared,
-  useInFlight,
-  useRefToFirstShown,
-} from "./people-shared.tsx";
+import { isShared, PersonName, sayShared, useInFlight } from "./people-shared.tsx";
 import { personName, useClerkUsers, type ClerkUser } from "./person-name.ts";
 import { ROLE_WORDS } from "./roles.ts";
 import {
   CallRefused,
   TeamRefused,
   useLastAnswer,
+  useRefToFirstShown,
   useRetryFocus,
   useWardenCall,
   type RetryFocus,
@@ -1194,6 +1190,21 @@ function PersonRow(props: {
   const giving = profileState.pending !== undefined;
   // A profile the list no longer holds (a read that crossed a delete) shows as none, never as a blank choice.
   const shownProfile = profileState.pending ?? listedOr(props.profiles, props.profileId);
+  // A picker that goes while it has focus (a refused change can leave the only Admin, #993) hands focus to the Role's
+  // word rather than <body>. Its ref's cleanup runs before React takes it out, while it can still have focus.
+  const pickerHadFocus = useRef(false);
+  const pickerRef = useCallback((select: HTMLSelectElement | null) => {
+    if (select === null) return;
+    return () => {
+      pickerHadFocus.current = document.activeElement === select;
+    };
+  }, []);
+  const roleWordRef = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    if (props.picker || !pickerHadFocus.current) return;
+    pickerHadFocus.current = false;
+    roleWordRef.current?.focus();
+  }, [props.picker]);
   const linkLine = (
     <p className="row-message" role="alert">
       {linkState.message}
@@ -1276,6 +1287,7 @@ function PersonRow(props: {
       <td className="role-cell">
         {props.picker ? (
           <select
+            ref={pickerRef}
             className="role-picker"
             aria-label={`Role for ${name}`}
             value={state.pending ?? member.role}
@@ -1290,7 +1302,10 @@ function PersonRow(props: {
             ))}
           </select>
         ) : (
-          ROLE_WORDS[member.role]
+          // Focusable but out of the Tab order: where focus goes when this row's picker goes while it has focus (#993).
+          <span ref={roleWordRef} tabIndex={-1} className="role-word">
+            {ROLE_WORDS[member.role]}
+          </span>
         )}
         {state.message !== undefined && (
           <p className="row-message" role="alert">

@@ -12,6 +12,11 @@ import { z } from "zod";
 export type Session = {
   userId: string;
   team: { id: string; clerkRole: string | null } | null;
+  /**
+   * A pending session's Clerk session id (its token's `sid`), so Team creation can ask Clerk which task it waits on
+   * (#939); null for a pending token with no usable `sid`, which Team creation refuses; absent for an active session.
+   */
+  pendingSessionId?: string | null;
 };
 
 /**
@@ -44,13 +49,14 @@ function teamOf(payload: Record<string, unknown>): Session["team"] {
 }
 
 /**
- * A pending session's token (`sts: "pending"`, @clerk/shared 4.48.3's `SessionStatusClaim`) that names an Organization,
- * in either token version. A pending session waits on a Clerk session task (#937): Warden finishes only the
- * choose-organization one, whose token has no Organization by definition. One naming an Organization waits on another
- * task (MFA setup, a password reset) the person hasn't done, so it gets nothing a Team holds.
+ * Whether a token names an Organization, in either version, asked of a pending session's token (`sts: "pending"`,
+ * @clerk/shared 4.48.3's `SessionStatusClaim`). A pending session waits on a Clerk session task (#937): Warden finishes
+ * only the choose-organization one, whose token has no Organization by definition. One naming an Organization waits on
+ * another task (MFA setup, a password reset) the person hasn't done, so it gets nothing a Team holds. One naming none
+ * may still wait on another task, which the token doesn't say: Team creation asks Clerk (#939).
  */
-const pendingWithOrganization = (payload: Record<string, unknown>) =>
-  payload.sts === "pending" && (payload.o !== undefined || payload.org_id !== undefined);
+const namesOrganization = (payload: Record<string, unknown>) =>
+  payload.o !== undefined || payload.org_id !== undefined;
 
 /** The reasons that are about the token itself; any other failure is the server's. */
 const TOKEN_FAILURES = new Set<string>([
@@ -80,8 +86,12 @@ export function createClerkVerifier(options: {
     try {
       const payload = await verifyToken(token, { secretKey, jwtKey, authorizedParties, apiUrl });
       if (typeof payload.sub !== "string" || payload.sub === "") return null;
-      if (pendingWithOrganization(payload)) return null;
-      return { userId: payload.sub, team: teamOf(payload) };
+      if (payload.sts !== "pending") return { userId: payload.sub, team: teamOf(payload) };
+      if (namesOrganization(payload)) return null;
+      // Clerk puts the session id on every session token. A pending one without it is still signed in, as before #939,
+      // so routes that need no Team answer it; Team creation can't ask Clerk about it, so it refuses it.
+      const sid = typeof payload.sid === "string" && payload.sid !== "" ? payload.sid : null;
+      return { userId: payload.sub, team: null, pendingSessionId: sid };
     } catch (error) {
       if (error instanceof TokenVerificationError && TOKEN_FAILURES.has(error.reason)) return null;
       throw error;

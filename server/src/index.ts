@@ -10,6 +10,7 @@ import {
   clerkOrganizations,
   clerkTeamOrganizations,
 } from "./clerk-organizations.ts";
+import { clerkSessionTasks } from "./clerk-sessions.ts";
 import { ConfigError, loadConfig, type Config } from "./config.ts";
 import { connectionFailure, createHealthCheck, createPool, guardDatabaseRole } from "./database.ts";
 import { createDiscordCheck } from "./discord-check.ts";
@@ -181,6 +182,8 @@ const appDeps: AppDeps = {
     withTeam,
     logger,
     clerk: clerkTeamOrganizations(clerk.organizations),
+    // A pending session's task, asked of Clerk before its Team is created (#939).
+    sessionTasks: clerkSessionTasks({ secretKey: config.clerk.secretKey }),
     teamCreators: config.teamCreators,
     limit: config.teamCreationLimit,
     discordServerId: config.discordServerId,

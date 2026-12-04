@@ -81,7 +81,48 @@ describe("createPlaceSaver", () => {
     const saver = createPlaceSaver(tokens(), "org_a");
 
     expect(await saver.save(place("guard"))).toEqual({ kind: "session-ended" });
-    expect(callsTo(PLACE)).toHaveLength(1);
+    // The token confirmed at open, then the one confirmed again, each sent once (#990).
+    expect(authorizations(PLACE)).toEqual(["Bearer token-1", "Bearer token-2"]);
+  });
+
+  // A reload just after an answer leaves only if the save's request has already gone: it can't still be waiting on the
+  // Team check (#990).
+  it("confirms the Team as soon as it's made, before any save", async () => {
+    serve({ me: meIn("org_a"), saveFirstDayPlace: (body) => json(200, body) });
+
+    createPlaceSaver(tokens(), "org_a");
+
+    await vi.waitFor(() => expect(callsTo("/api/me")).toHaveLength(1));
+    expect(callsTo(PLACE)).toHaveLength(0);
+  });
+
+  it("sends a save made once the check has answered straight away, with no further check", async () => {
+    serve({ me: meIn("org_a"), saveFirstDayPlace: (body) => json(200, body) });
+    const saver = createPlaceSaver(tokens(), "org_a");
+    await saver.flush();
+    expect(callsTo("/api/me")).toHaveLength(1);
+
+    void saver.save(place("guard"));
+
+    await vi.waitFor(() => expect(callsTo(PLACE)).toHaveLength(1));
+    expect(fetchMock.mock.calls.map(([input]) => String(input))).toEqual(["/api/me", PLACE]);
+    expect(authorizations(PLACE)).toEqual(["Bearer token-1"]);
+    expect(callsTo(PLACE)[0]?.[1]?.keepalive).toBe(true);
+  });
+
+  it("asks again on the next save when the check at open was refused", async () => {
+    const answers = [json(429, { error: "Too many sign-ins" })];
+    serve({
+      me: () => answers.shift() ?? meIn("org_a")(),
+      saveFirstDayPlace: (body) => json(200, body),
+    });
+    const saver = createPlaceSaver(tokens(), "org_a");
+    await saver.flush();
+    expect(callsTo("/api/me")).toHaveLength(1);
+
+    expect(await saver.save(place("guard"))).toEqual({ kind: "saved", place: place("guard") });
+    expect(callsTo("/api/me")).toHaveLength(2);
+    expect(authorizations(PLACE)).toEqual(["Bearer token-2"]);
   });
 
   it("finishes leaving only once every save waiting has answered", async () => {

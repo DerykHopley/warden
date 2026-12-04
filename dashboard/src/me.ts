@@ -83,7 +83,7 @@ export async function setFirstDayDismissed(
 }
 
 export type FirstDayStartResult =
-  ({ kind: "first-day-start" } & FirstDayStartBody) | TeamRefusal | Refused;
+  { kind: "first-day-start"; body: FirstDayStartBody } | TeamRefusal | Refused;
 
 /** `GET /api/me/first-day/start`: whether the Team has a Product and a Scan ran, for the header (#945). */
 export async function fetchFirstDayStart(getToken: GetToken): Promise<FirstDayStartResult> {
@@ -92,7 +92,7 @@ export async function fetchFirstDayStart(getToken: GetToken): Promise<FirstDaySt
   const refused = teamRefusal(res);
   if (refused !== undefined) return refused;
   const body = await parsed(res, FirstDayStartBody);
-  return body === undefined ? { kind: "not-answering" } : { kind: "first-day-start", ...body };
+  return body === undefined ? { kind: "not-answering" } : { kind: "first-day-start", body };
 }
 
 export type FirstDayPlaceSaveResult =

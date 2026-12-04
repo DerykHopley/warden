@@ -195,6 +195,8 @@ button:focus-visible,
 .laptop-profile-name:focus-visible,
 .standing-acceptance:focus-visible,
 h1[data-focus]:focus-visible,
+.connect-heading:focus-visible,
+.setup-section > h2:focus-visible,
 .session-section h4:focus-visible,
 .patch-section h4:focus-visible,
 .fix-pr-section h4:focus-visible,
@@ -215,6 +217,7 @@ a.conversation-tile:focus-visible,
 .device-approved:focus-visible,
 table.people:focus-visible,
 .people-empty:focus-visible,
+.role-word:focus-visible,
 .notice:focus-visible {
   outline: 3px solid var(--accent);
   outline-offset: 2px;

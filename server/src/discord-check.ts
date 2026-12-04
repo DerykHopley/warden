@@ -87,6 +87,13 @@ export function createDiscordCheck({
         }
       }
 
+      // The route stopped the check while Clerk's token read ran (it takes no signal): Discord is never called, so no
+      // Discord step is logged as not answering (#946). A warning: the route already logged its own error line.
+      if (signal?.aborted) {
+        logger.warn("the Discord check was stopped before it called Discord", { userId });
+        return UNREACHABLE;
+      }
+
       let answer: DiscordServerAnswer;
       try {
         answer = await discordServers.includes(token, serverId, signal);

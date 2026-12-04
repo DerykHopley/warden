@@ -134,6 +134,12 @@ jobs:
     name: Browser tests (Chromium)
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # Playwright's own image carries the browsers and their system packages, so the run never waits on the runner's
+    # apt mirror (#1003). Its tag is the installed @playwright/test version: bump both together, or Playwright stops
+    # with the image it needs. User 1001 is the runner's, as Playwright's CI docs run it.
+    container:
+      image: mcr.microsoft.com/playwright:v1.65.0-noble
+      options: --user 1001
     services:
       postgres:
         image: pgvector/pgvector:pg17
@@ -141,15 +147,14 @@ jobs:
           POSTGRES_USER: warden
           POSTGRES_DB: warden
           POSTGRES_HOST_AUTH_METHOD: trust
-        ports:
-          - 5432:5432
         options: >-
           --health-cmd "pg_isready -U warden"
           --health-interval 2s
           --health-timeout 2s
           --health-retries 15
     env:
-      PGHOST: 127.0.0.1
+      # From the job's container, the service is reached by its label.
+      PGHOST: postgres
       PGPORT: "5432"
       PGUSER: warden
       PGDATABASE: warden
@@ -162,8 +167,6 @@ jobs:
           cache: pnpm
       - name: Install
         run: pnpm install --frozen-lockfile
-      - name: Playwright's Chromium
-        run: pnpm --filter @warden/e2e exec playwright install --with-deps chromium
       - name: Browser tests (Playwright, Chromium only)
         # The real server on a throwaway database of the job's Postgres, serving the dashboard built in Vite's e2e mode,
         # where a stand-in replaces Clerk: no Clerk keys or network. The full lane adds the other browsers.

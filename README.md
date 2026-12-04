@@ -729,7 +729,7 @@ chat, **Your modules** shows a card for each module started, with its steps, eac
 it, and "Set up" once they all are; it stays after the conversation moves on and after "Hide this". "Take me there" opens a step's page,
 and Me carries on where they left off, after a reload too; "Start over" goes back to the first question. Nothing is
 typed and no model is called. While the first day shows, the header shows only Overview, People, Setup and Me, plus
-Products once a Product exists and Findings once a Scan has run, and Me's Ask Warden panel opens only for a Finding
+Products once a Product exists and Findings once a Scan has run or the Team has a Finding (an agent hook's too), and Me's Ask Warden panel opens only for a Finding
 pressed in Your sessions. "Hide this" shows
 every page; "Show your first day again" brings the first day back where it was.
 

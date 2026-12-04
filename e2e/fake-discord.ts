@@ -4,7 +4,7 @@
 // reaches Discord.
 //
 // It answers the one call the server's Discord adapter (`discordServers`) makes, `GET /api/v10/users/@me/guilds`, by
-// the Bearer token: each staged person's servers (`DISCORD_PEOPLE`), paged as Discord pages them (`limit`, at most 200,
+// the Bearer token: each staged person's servers (`STAGED_PEOPLE`), paged as Discord pages them (`limit`, at most 200,
 // and the servers with ids above `after`); 403 for a token without the `guilds` scope; 401 for any other token, or
 // none. A token written to the file `down` names (`E2E_FAKE_DISCORD_DOWN` in the server, one token a line) finds
 // Discord down: each of its calls answers 503, so a test takes Discord down for its own person only, and tests in
@@ -26,9 +26,19 @@ export type Logged = { method: string; path: string; body: unknown; userId: stri
  */
 export const DISCORD_SERVER = { id: "1180000000000000001", name: "Turing College (e2e)" };
 
+/** One person the fakes know: their Clerk user id, the Discord OAuth token Clerk holds for them (null when they have
+ * no Discord account) and its scopes. */
+type Staged = { userId: string; token: string | null; scopes: readonly string[] };
+
+/** The five people each cast has, one for each answer the Discord check can give: all but one with a token. */
+type Cast = Record<
+  "inServer" | "outside" | "noGuildsScope" | "discordDown",
+  Staged & { token: string }
+> & { noDiscord: Staged & { token: null } };
+
 /**
- * The people the fake knows, by their Clerk user id, the Discord OAuth token Clerk holds for them (null when they have
- * no Discord account) and its scopes. 2b's tests and slice 3's Clerk fake read them.
+ * The people e2e/name-your-team.spec.ts signs in as: one cast of the fakes' two. The Clerk fake answers their tokens,
+ * and this fake their servers.
  */
 export const DISCORD_PEOPLE = {
   /** In the server, on her second page of servers, so the adapter pages. */
@@ -60,7 +70,59 @@ export const DISCORD_PEOPLE = {
     token: "discord_e2e_token_hypatia",
     scopes: ["identify", "email", "guilds"],
   },
-} as const;
+} as const satisfies Cast;
+
+/**
+ * The people e2e/team-creation-api.spec.ts signs in as, and no other spec (#949): that spec counts the Clerk token
+ * reads made for its person during its call, so a person another spec signs in as could add a read from another
+ * worker. Each is staged as DISCORD_PEOPLE's person of the same name is.
+ */
+export const API_DISCORD_PEOPLE = {
+  inServer: {
+    userId: "user_e2e_adele",
+    token: "discord_e2e_token_adele",
+    scopes: ["identify", "email", "guilds"],
+  },
+  outside: {
+    userId: "user_e2e_sally",
+    token: "discord_e2e_token_sally",
+    scopes: ["identify", "email", "guilds"],
+  },
+  noGuildsScope: {
+    userId: "user_e2e_jeannette",
+    token: "discord_e2e_token_jeannette",
+    scopes: ["identify", "email"],
+  },
+  noDiscord: { userId: "user_e2e_manuela", token: null, scopes: [] as string[] },
+  discordDown: {
+    userId: "user_e2e_daphne",
+    token: "discord_e2e_token_daphne",
+    scopes: ["identify", "email", "guilds"],
+  },
+} as const satisfies Cast;
+
+/**
+ * The fakes' casts, each with the one spec that signs in as it (`spec`, its file name in e2e/), the name it's exported
+ * by (`name`), and whose it is for a test's title (`whose`). A new cast is one more entry here: the fakes stage it, and
+ * e2e/discord-fake.spec.ts tests it and keeps every other spec from naming it.
+ */
+export const CASTS: readonly { whose: string; spec: string; name: string; cast: Cast }[] = [
+  {
+    whose: "the browser spec's",
+    spec: "name-your-team.spec.ts",
+    name: "DISCORD_PEOPLE",
+    cast: DISCORD_PEOPLE,
+  },
+  {
+    whose: "the Team creation API spec's",
+    spec: "team-creation-api.spec.ts",
+    name: "API_DISCORD_PEOPLE",
+    cast: API_DISCORD_PEOPLE,
+  },
+];
+
+/** Every person the fakes know, in every cast: whom a token or user id is looked up among. */
+export const STAGED_PEOPLE: Staged[] = CASTS.flatMap(({ cast }) => Object.values(cast));
 
 const DISCORD_HOST = "discord.com";
 const GUILDS_PATH = "/api/v10/users/@me/guilds";
@@ -79,14 +141,19 @@ const BELOW = 1170000000000000000n;
 const ABOVE = 1190000000000000000n;
 
 /**
- * Each token's servers, in id order. Shafi's are 250, and DISCORD_SERVER is the 231st, so it's on her second page;
- * Lenore's are 3 others, one short page.
+ * Each token's servers, in id order, alike in every cast. The person in the server has 250, and DISCORD_SERVER is the
+ * 231st, so it's on her second page; the one outside it has 3 others, one short page.
  */
-const SERVERS = new Map<string, { id: string; name: string }[]>([
-  [DISCORD_PEOPLE.inServer.token, [...others(BELOW, 230), DISCORD_SERVER, ...others(ABOVE, 19)]],
-  [DISCORD_PEOPLE.outside.token, others(ABOVE, 3)],
-  [DISCORD_PEOPLE.discordDown.token, [DISCORD_SERVER]],
-]);
+const SERVERS = new Map<string, { id: string; name: string }[]>(
+  CASTS.flatMap(({ cast: { inServer, outside, discordDown } }) => [
+    [inServer.token, [...others(BELOW, 230), DISCORD_SERVER, ...others(ABOVE, 19)]],
+    [outside.token, others(ABOVE, 3)],
+    [discordDown.token, [DISCORD_SERVER]],
+  ]),
+);
+
+/** The tokens Discord answers 403: each cast's person signed in without the `guilds` scope. */
+const NO_GUILDS_SCOPE = new Set(CASTS.map(({ cast }) => cast.noGuildsScope.token));
 
 const json = (status: number, body: unknown) => Response.json(body, { status });
 
@@ -120,8 +187,7 @@ export function createFakeDiscord({
     }
     const token = /^Bearer (.+)$/.exec(request.headers.get("Authorization") ?? "")?.[1];
     const userId =
-      Object.values(DISCORD_PEOPLE).find((person) => token !== undefined && person.token === token)
-        ?.userId ?? null;
+      STAGED_PEOPLE.find((person) => token !== undefined && person.token === token)?.userId ?? null;
     const logged: Logged = {
       method: request.method,
       path: url.pathname + url.search,
@@ -136,7 +202,7 @@ export function createFakeDiscord({
     if (request.method !== "GET" || url.pathname !== GUILDS_PATH) {
       return json(404, { message: "404: Not Found", code: 0 });
     }
-    if (token === DISCORD_PEOPLE.noGuildsScope.token) {
+    if (token !== undefined && NO_GUILDS_SCOPE.has(token)) {
       return json(403, { message: "Missing Access", code: 50001 });
     }
     const servers = token === undefined ? undefined : SERVERS.get(token);
