@@ -19,6 +19,8 @@ use crate::model_path;
 use crate::paths::Paths;
 use crate::report::sha256_file;
 
+pub mod journal;
+
 /// The SafeAgents commit Guard Local installs. Changing it reinstalls SafeAgents on the next `run`; export
 /// `safeagents/constraints.txt` again with it.
 pub const SAFEAGENTS_PIN: &str = "be292e11965d866756029c875be31fcceef04be4";
@@ -103,6 +105,16 @@ impl Layout {
     /// SafeAgents' journal: every call it flagged, with its arguments.
     pub fn journal(&self) -> PathBuf {
         self.dir.join("journal.jsonl")
+    }
+
+    /// The journal entries the hook has sent as SafeAgents checks, so none goes twice (`journal::take_check`).
+    pub fn sent_checks_file(&self) -> PathBuf {
+        self.dir.join("sent-checks.json")
+    }
+
+    /// Held while a hook run reads the journal and records an entry as sent.
+    pub fn sent_checks_lock(&self) -> PathBuf {
+        self.dir.join("sent-checks.lock")
     }
 
     pub fn constraints(&self) -> PathBuf {
