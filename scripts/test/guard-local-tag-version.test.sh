@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Guard Local's release workflow's first step (guard-local/scripts/tag-version.sh): a guard-local-v* tag's version
-# must be the crate's Cargo.toml version, or the run fails before any build, naming both. Stops at the first failed
-# assertion, exiting 1.
+# must be the crate's Cargo.toml version, or the run fails before any build, naming both; the CHANGELOG.md beside
+# the Cargo.toml must have a dated heading for a tag's version, and any heading for Cargo.toml's version with no tag
+# (#830). Stops at the first failed assertion, exiting 1.
 # Run from anywhere: scripts/test/guard-local-tag-version.test.sh
 set -euo pipefail
 
@@ -56,8 +57,18 @@ run_check() {
   outputs=$(cat "$scratch/output")
 }
 
+# changelog <heading>...: a CHANGELOG.md beside the Cargo.toml, with those headings and a line under each.
+changelog() {
+  {
+    echo "# Guard Local's changelog"
+    local heading
+    for heading in "$@"; do printf '\n%s\n\n- something changed\n' "$heading"; done
+  } >"$scratch/CHANGELOG.md"
+}
+
 toml=$scratch/Cargo.toml
 cargo_toml 'version = "1.2.3"'
+changelog '## 1.2.3 (2026-01-02)' '## 0.1.0-rc.1 (2026-01-01)'
 
 run_check "$toml" guard-local-v1.2.3
 assert_equal "a matching tag: exit 0" 0 "$code"
@@ -98,6 +109,61 @@ assert_line "a [package] without a version: names the file" "$toml" "$(grep '::e
 run_check "$scratch/missing.toml" guard-local-v1.2.3
 assert_equal "a Cargo.toml that isn't there: exit 1" 1 "$code"
 assert_line "a Cargo.toml that isn't there: names it" "$scratch/missing.toml" "$out"
+
+# --- The changelog beside the Cargo.toml (#830): a release has a dated entry; a PR's version has at least a heading ---
+
+cargo_toml 'version = "1.2.3"'
+
+# With a tag, a dated heading for its version passes, as before. A heading for another version, or one whose version
+# only starts the same, isn't it.
+changelog '## 1.2.30 (2026-01-03)' '## 1.2.3 (2026-01-02)' '## 1.2.2 (2026-01-01)'
+run_check "$toml" guard-local-v1.2.3
+assert_equal "a tag whose heading is dated: exit 0" 0 "$code"
+assert_equal "a tag whose heading is dated: outputs the version" "version=1.2.3" "$outputs"
+
+changelog '## 1.2.30 (2026-01-03)' '## 1.2.2 (2026-01-01)'
+run_check "$toml" guard-local-v1.2.3
+assert_equal "a tag with no changelog heading: exit 1" 1 "$code"
+assert_line "a tag with no changelog heading: names CHANGELOG.md" "CHANGELOG.md" "$(grep '::error::' <<<"$out")"
+assert_line "a tag with no changelog heading: names the version" "## 1.2.3 (" "$(grep '::error::' <<<"$out")"
+assert_equal "a tag with no changelog heading: outputs nothing" "" "$outputs"
+
+changelog '## 1.2.3 (unreleased)' '## 1.2.2 (2026-01-01)'
+run_check "$toml" guard-local-v1.2.3
+assert_equal "a tag whose heading says unreleased: exit 1" 1 "$code"
+assert_line "a tag whose heading says unreleased: names CHANGELOG.md and the version" \
+  "CHANGELOG.md's heading for 1.2.3 still says (unreleased)" "$(grep '::error::' <<<"$out")"
+assert_line "a tag whose heading says unreleased: says to date it when releasing" \
+  "date it when releasing" "$(grep '::error::' <<<"$out")"
+assert_equal "a tag whose heading says unreleased: outputs nothing" "" "$outputs"
+
+changelog '## 1.2.3 (soon)'
+run_check "$toml" guard-local-v1.2.3
+assert_equal "a tag whose heading is neither dated nor unreleased: exit 1" 1 "$code"
+assert_line "a tag whose heading is neither dated nor unreleased: shows the heading" \
+  "## 1.2.3 (soon)" "$(grep '::error::' <<<"$out")"
+
+# With no tag (a PR, or a run by hand), Cargo.toml's version needs a heading, and (unreleased) is enough.
+changelog '## 1.2.2 (2026-01-01)'
+run_check "$toml"
+assert_equal "no tag and no heading for Cargo.toml's version: exit 1" 1 "$code"
+assert_line "no tag and no heading for Cargo.toml's version: names CHANGELOG.md" \
+  "CHANGELOG.md" "$(grep '::error::' <<<"$out")"
+assert_line "no tag and no heading for Cargo.toml's version: names the version" \
+  "## 1.2.3 (" "$(grep '::error::' <<<"$out")"
+
+changelog '## 1.2.3 (unreleased)' '## 1.2.2 (2026-01-01)'
+run_check "$toml"
+assert_equal "no tag and an unreleased heading: exit 0" 0 "$code"
+assert_equal "no tag and an unreleased heading: outputs the version" "version=1.2.3" "$outputs"
+
+rm "$scratch/CHANGELOG.md"
+for tag in guard-local-v1.2.3 ""; do
+  run_check "$toml" "$tag"
+  assert_equal "no CHANGELOG.md beside the Cargo.toml (tag '$tag'): exit 1" 1 "$code"
+  assert_line "no CHANGELOG.md beside the Cargo.toml (tag '$tag'): names the path it looked for" \
+    "$scratch/CHANGELOG.md" "$(grep '::error::' <<<"$out")"
+done
 
 # The crate's own Cargo.toml, as the workflow calls it: its version reads back.
 run_check "$root/guard-local/Cargo.toml"
