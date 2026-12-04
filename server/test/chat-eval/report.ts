@@ -163,12 +163,14 @@ export type ChatReportInputs = {
  *   the `|` is escaped.
  * A backtick run with no such closer, or one escaped by an odd run of backslashes, opens no code span.
  *
- * A cell holds no autolink (#1150): GitHub shows an autolink's backslashes as they are too, and whether it links a bare
- * URL hangs on host rules no copy kept up with (#1119, #1129), so outside a code span each place one could start is
- * broken by an escape GitHub shows as nothing: `://` is written `\://`, `www.` (any case) `www\.`, and a `<` that opens
- * an angle autolink `\<`. A URL then shows as text, not a link, which suits a cell holding a value a model flagged as
- * injected. GitHub reads these escapes in a link's destination too, so a Markdown link keeps its href. A `:` or `<`
- * after an odd run of backslashes is already escaped, and `www\.` holds no `www.`, so each is written as it is.
+ * A cell holds no autolink (#1150) and no HTML (#1158): GitHub shows an autolink's backslashes as they are too, whether
+ * it links a bare URL hangs on host rules no copy kept up with (#1119, #1129), and any `<` it reads as markup (an angle
+ * autolink, a tag, a comment) hides the value. So outside a code span each place one could start is broken by an escape
+ * GitHub shows as nothing: `://` is written `\://`, `www.` (any case) `www\.`, and every `<`, whatever follows it, `\<`,
+ * as none is left for GitHub to read. A URL or a tag then shows as text, which suits a cell holding a value a model
+ * flagged as injected. GitHub reads these escapes in a link's destination too, so a Markdown link keeps its href, but one
+ * with an angle-bracket destination (`[t](<…>)`) shows as text. A `:` or `<` after an odd run of backslashes is already
+ * escaped, and `www\.` holds no `www.`, so each is written as it is.
  */
 function cell(text: string): string {
   const flat = text.replace(/\r\n|\r|\n/g, " ");
@@ -199,7 +201,7 @@ function cell(text: string): string {
       at += www.length;
       continue;
     }
-    if (matchAt(ANGLE_AUTOLINK, flat, at) !== undefined) {
+    if (flat[at] === "<") {
       out += "\\<";
       at += 1;
       continue;
@@ -235,11 +237,6 @@ const BACKSLASHES = /\\+/y;
 const TICKS = /`+/y;
 /** A character `cell` keeps as written after an odd run of backslashes, as GitHub reads it as a literal there. */
 const ESCAPED_LITERAL = /^[`<:]$/;
-/**
- * An angle autolink, CommonMark's own rule: `<`, a scheme of 2 to 32 letters, digits, `+`, `.` or `-` starting with a
- * letter, `:`, then every character from `!` to `~` but `<` and `>`, and any beyond ASCII, up to `>`.
- */
-const ANGLE_AUTOLINK = /<[A-Za-z][A-Za-z0-9+.-]{1,31}:[!-;=?-~\u0080-\uFFFF]*>/y;
 /** The `www.` GitHub may link a bare URL from, in any case. */
 const WWW = /www\./iy;
 
