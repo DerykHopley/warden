@@ -9,22 +9,29 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { runCommand } from "../child-process.ts";
 import { CHAT_CASES_DIR, loadChatCases } from "./cases.ts";
 import { fullFile, HAIKU, OSS, writeResults } from "./report-fixtures.ts";
-import { CHAT_REPORT_FILE, CHAT_RUNS_FILE, readChatReportInputs } from "./report-cli.ts";
+import {
+  CHAT_REPORT_FILE,
+  CHAT_RUNS_FILE,
+  leavesFolder,
+  readChatReportInputs,
+} from "./report-cli.ts";
 import { renderChatReport } from "./report.ts";
 import type { ChatEvalResultLine } from "./results.ts";
 
 const SERVER_DIR = fileURLToPath(new URL("../../", import.meta.url));
+const REPO_DIR = fileURLToPath(new URL("../../../", import.meta.url));
 const CASES = loadChatCases();
 
 const FIRST = {
@@ -66,15 +73,16 @@ afterEach(() => {
 });
 
 /**
- * A new folder holding `chat-runs.json` (`runs`), its `chat-results/` folder (`files`), `chat-hand-labels.json`
- * (`labels`; none when null), and a report already there.
+ * A new folder (at `prefix`, a temp folder's by default) holding `chat-runs.json` (`runs`), its `chat-results/` folder
+ * (`files`), `chat-hand-labels.json` (`labels`; none when null), and a report already there.
  */
 function reportFolder(
   runs: unknown = RUN_LIST,
   files: Record<string, ChatEvalResultLine[] | string> = FILES,
   labels: unknown = { labels: [] },
+  prefix = join(tmpdir(), "warden-chat-report-"),
 ) {
-  const folder = mkdtempSync(join(tmpdir(), "warden-chat-report-"));
+  const folder = mkdtempSync(prefix);
   folders.push(folder);
   mkdirSync(join(folder, "chat-results"));
   for (const [name, lines] of Object.entries(files)) {
@@ -101,6 +109,20 @@ const folderBytes = (folder: string) =>
       .filter((path) => lstatSync(join(folder, path)).isFile())
       .map((path) => [path, readFileSync(join(folder, path), "utf8")]),
   );
+
+describe("leavesFolder: whether a path relative to a folder leaves it (#1115)", () => {
+  it.each([
+    ["..", true],
+    [`..${sep}x`, true],
+    [resolve("/x"), true],
+    ["..old.jsonl", false],
+    [join("..x", "chat-runs.json"), false],
+    [join("x", "..y"), false],
+    ["x", false],
+  ])("%s: %s", (path, leaves) => {
+    expect(leavesFolder(path)).toBe(leaves);
+  });
+});
 
 describe("eval:chat-report: the report from the run list and its saved results", () => {
   it("writes the report renderChatReport renders from the files, and exits 0", async () => {
@@ -136,6 +158,24 @@ describe("eval:chat-report: the report from the run list and its saved results",
     expect(code).toBe(0);
     expect(stdout).toBe(`wrote ${report}\n`);
     expect(readFileSync(report, "utf8")).toContain("# Ask Warden's eval");
+  });
+
+  it("shows a run list inside the repo, in a folder whose name starts with .., by its repo path (#1115)", async () => {
+    const { folder, runsFile, report } = reportFolder(
+      RUN_LIST,
+      FILES,
+      { labels: [] },
+      join(realpathSync(REPO_DIR), "..chat-report-"),
+    );
+    const name = basename(folder);
+
+    const { code, stderr } = await chatReport([runsFile, report]);
+
+    expect(stderr).toBe("");
+    expect(code).toBe(0);
+    expect(readFileSync(report, "utf8")).toContain(
+      `from \`${name}/chat-runs.json\`, the results files in \`${name}/chat-results/\``,
+    );
   });
 
   it("reports a run whose models leave out one missing cases, as the paid run leaves out gpt-oss-120b", async () => {
@@ -339,6 +379,34 @@ describe("eval:chat-report: refuses bad input with exit 2, naming it and writing
     expect(code).toBe(2);
     expect(stdout).toBe("");
     expect(stderr).toBe(`${other} is inside chat-results/, which holds the raw results\n`);
+    expect(folderBytes(folder.folder)).toEqual(before);
+  });
+
+  // A name starting with `..` stays inside the folder (#1115): only a first segment of `..` leaves it.
+  it("at a report path inside chat-results/ whose name starts with .., which keeps its bytes", async () => {
+    const folder = reportFolder(RUN_LIST, { ...FILES, "..old.jsonl": fullFile(CASES) });
+    const old = join(folder.folder, "chat-results", "..old.jsonl");
+    const before = folderBytes(folder.folder);
+
+    const { code, stdout, stderr } = await chatReport([folder.runsFile, old]);
+
+    expect(code).toBe(2);
+    expect(stdout).toBe("");
+    expect(stderr).toBe(`${old} is inside chat-results/, which holds the raw results\n`);
+    expect(folderBytes(folder.folder)).toEqual(before);
+  });
+
+  it("at a new report path inside chat-results/ whose name starts with .., which isn't made", async () => {
+    const folder = reportFolder();
+    const report = join(folder.folder, "chat-results", "..report.md");
+    const before = folderBytes(folder.folder);
+
+    const { code, stdout, stderr } = await chatReport([folder.runsFile, report]);
+
+    expect(code).toBe(2);
+    expect(stdout).toBe("");
+    expect(stderr).toBe(`${report} is inside chat-results/, which holds the raw results\n`);
+    expect(existsSync(report)).toBe(false);
     expect(folderBytes(folder.folder)).toEqual(before);
   });
 

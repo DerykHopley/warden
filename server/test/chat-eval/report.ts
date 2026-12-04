@@ -143,14 +143,56 @@ export type ChatReportInputs = {
 
 /**
  * `text` as one GFM table cell (#1110): each line break (`\r\n`, `\r` or `\n`) a space, and each `|` escaped. GFM
- * reads a cell's `\|` before any other escape, so a run of backslashes before a `|` is doubled first: each then shows
- * as written, and the `|` stays in the cell.
+ * takes a cell's `\|` as its `|` before reading the cell's own text, so how a `|` is escaped depends on where it sits
+ * (#1115):
+ * - outside a code span the backslashes left then escape what follows, so a run of backslashes before a `|` is doubled
+ *   first: each then shows as written, and the `|` stays in the cell;
+ * - inside a code span (a backtick run closed by the next run of the same length) backslashes show as they are, so
+ *   only the `|` is escaped.
+ * A backtick run with no such closer, or one escaped by an odd run of backslashes, opens no code span.
  */
-const cell = (text: string) =>
-  text
-    .replace(/\r\n|\r|\n/g, " ")
-    .replace(/\\+(?=\|)/g, (run) => run + run)
-    .replaceAll("|", "\\|");
+function cell(text: string): string {
+  const flat = text.replace(/\r\n|\r|\n/g, " ");
+  const runAt = (run: RegExp, at: number) => {
+    run.lastIndex = at;
+    return run.exec(flat)?.[0];
+  };
+  let out = "";
+  let at = 0;
+  while (at < flat.length) {
+    const backslashes = runAt(/\\+/y, at);
+    if (backslashes !== undefined) {
+      at += backslashes.length;
+      if (flat[at] === "|") {
+        out += `${backslashes}${backslashes}\\|`;
+        at += 1;
+      } else {
+        out += backslashes;
+        // An escaped backtick is a backtick, not a code span's run.
+        if (backslashes.length % 2 === 1 && flat[at] === "`") out += flat[at++];
+      }
+      continue;
+    }
+    const ticks = runAt(/`+/y, at);
+    if (ticks !== undefined) {
+      const start = at + ticks.length;
+      const closer = new RegExp(`(?<!\`)${ticks}(?!\`)`, "g");
+      closer.lastIndex = start;
+      const end = closer.exec(flat)?.index;
+      if (end === undefined) {
+        out += ticks;
+        at = start;
+      } else {
+        out += `${ticks}${flat.slice(start, end).replaceAll("|", "\\|")}${ticks}`;
+        at = end + ticks.length;
+      }
+      continue;
+    }
+    out += flat[at] === "|" ? "\\|" : flat[at];
+    at += 1;
+  }
+  return out;
+}
 const tableRow = (cells: readonly string[]) => `| ${cells.map(cell).join(" | ")} |`;
 const table = (head: readonly string[], rows: readonly (readonly string[])[]) =>
   [tableRow(head), tableRow(head.map(() => "---")), ...rows.map(tableRow)].join("\n");

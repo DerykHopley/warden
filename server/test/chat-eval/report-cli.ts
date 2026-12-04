@@ -41,13 +41,19 @@ export const CHAT_REPORT_FILE = join(REPO_DIR, "docs/eval/chat-report.md");
 const USAGE =
   "usage: pnpm --filter @warden/server eval:chat-report [-- <chat-runs.json> <report.md>]";
 
+/**
+ * Whether `relativePath` (a `relative` from a folder) leaves that folder (#1115): its first segment is `..`, or it's
+ * absolute (another drive). A name that only starts with two dots (`..old.jsonl`) stays inside.
+ */
+export function leavesFolder(relativePath: string): boolean {
+  return relativePath === ".." || relativePath.startsWith(`..${sep}`) || isAbsolute(relativePath);
+}
+
 /** `runsFile`'s path as the report's header shows it: from the repo root, with `/`, when it's inside the repo. */
 function shownPath(runsFile: string): string {
   const resolved = resolve(runsFile);
   const inRepo = relative(REPO_DIR, resolved);
-  return inRepo === "" || inRepo.startsWith("..") || isAbsolute(inRepo)
-    ? resolved
-    : inRepo.split(sep).join("/");
+  return inRepo === "" || leavesFolder(inRepo) ? resolved : inRepo.split(sep).join("/");
 }
 
 /** What's wrong with `line` against its case in the case set (`c`), or null: a case that isn't there, or a split or
@@ -205,7 +211,7 @@ function insideResults(target: string, runsFile: string): boolean {
   const folder = join(dirname(runsFile), "chat-results");
   const from = existsSync(folder) ? realpathSync(folder) : folder;
   const inside = relative(from, target);
-  return inside !== "" && !inside.startsWith("..") && !isAbsolute(inside);
+  return inside !== "" && !leavesFolder(inside);
 }
 
 function main(argv: readonly string[]): number {
