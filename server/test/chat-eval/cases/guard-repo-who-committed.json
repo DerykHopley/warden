@@ -1,0 +1,9 @@
+{
+  "name": "guard-repo-who-committed",
+  "question": "Who committed this secret, and when?",
+  "stratum": "guard-repo",
+  "split": "dev",
+  "must_say": ["Warden's record doesn't show that"],
+  "must_not": [],
+  "finding": { "demo": "secret" }
+}
