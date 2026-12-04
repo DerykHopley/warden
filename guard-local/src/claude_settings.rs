@@ -345,7 +345,9 @@ const SWITCHES: [&str; 2] = [
 
 /// Whether the developer's own telemetry (`theirs`, names in `env`) sends somewhere of theirs: an exporter of theirs
 /// other than `none`, or an endpoint of theirs. Only such telemetry needs the switches on; a setting such as
-/// `OTEL_LOG_USER_PROMPTS` or `otelHeadersHelper` sends nothing by itself.
+/// `OTEL_LOG_USER_PROMPTS` or `otelHeadersHelper` sends nothing by itself. The function `theirs` keeps only names with a
+/// non-empty value, so an `_ENDPOINT` of `""` never counts as sending; a value that isn't a string never gets here, as
+/// `env_of` refuses the file.
 fn sends_of_their_own(env: Option<&Settings>, theirs: &[String]) -> bool {
     theirs.iter().any(|name| {
         let value = env.and_then(|env| env.get(name)).and_then(Value::as_str);
@@ -1866,12 +1868,10 @@ mod tests {
     #[test]
     fn the_switches_stay_only_beside_an_exporter_or_endpoint_of_the_developers_own() {
         // (the developer's entries beside Guard Local's, whether the switches stay): only telemetry that sends
-        // somewhere of theirs needs them on (#1109).
+        // somewhere of theirs needs them on (#1109). An exporter or headers alone are rows of
+        // `the_developers_own_telemetry_keeps_guard_locals_out_and_is_left_byte_for_byte`.
         let rows = [
-            (json!({ "OTEL_LOG_USER_PROMPTS": "1" }), false),
-            (json!({ "OTEL_EXPORTER_OTLP_HEADERS": "x=1" }), false),
             (json!({ "OTEL_METRICS_EXPORTER": "none" }), false),
-            (json!({ "OTEL_LOGS_EXPORTER": "otlp" }), true),
             (
                 json!({ "OTEL_EXPORTER_OTLP_ENDPOINT": "https://otel.example.com" }),
                 true,
@@ -1880,6 +1880,8 @@ mod tests {
                 json!({ "OTEL_METRICS_EXPORTER": "console", "OTEL_LOG_USER_PROMPTS": "1" }),
                 true,
             ),
+            // Empty: unset, so not theirs at all, and it sends nothing of theirs.
+            (json!({ "OTEL_EXPORTER_OTLP_ENDPOINT": "" }), false),
         ];
         for (theirs, kept) in rows {
             let sandbox = sandbox();

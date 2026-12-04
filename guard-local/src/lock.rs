@@ -67,14 +67,15 @@ impl InstallLock {
     /// Makes the state folder if it's missing, then locks the lock file in it, or refuses with `AnotherRun`. When
     /// it can't, it takes away what it made first, so a run that stops here leaves the root as it found it. For an
     /// install or uninstall: it waits up to `BRIEF_WAIT` while a brief writer (`take_waiting`) holds the lock, whose
-    /// writes a caller may already see (#1109), and refuses at once while any other run does.
+    /// writes a caller may already see (#1109), and refuses at once while another install or uninstall does.
     pub fn take(paths: &Paths) -> Result<InstallLock, LockError> {
         take_after_brief(paths, BRIEF_WAIT)
     }
 
-    /// `take`, trying again every `RETRY` for up to `wait` while another run holds the lock. For the writers that hold
-    /// it only for a moment, so each can wait out the other's write: `login` writing its hook, and the service writing
-    /// Claude Code's base URL and trace variables (#925). It marks the lock as a brief writer's while it holds it.
+    /// `take_marked`, trying again every `RETRY` for up to `wait` while another run holds the lock. For the writers
+    /// that hold it only for a moment, so each can wait out the other's write: `login` writing its hook, and the
+    /// service writing Claude Code's base URL and trace variables (#925). It marks the lock as a brief writer's while
+    /// it holds it.
     pub fn take_waiting(paths: &Paths, wait: Duration) -> Result<InstallLock, LockError> {
         let deadline = Instant::now() + wait;
         loop {
@@ -99,8 +100,11 @@ impl InstallLock {
 }
 
 /// What a brief writer (`take_waiting`) puts in the lock file while it holds it, so an install or uninstall that finds
-/// the lock held can tell it may wait. Any other holder empties the file.
+/// the lock held can tell it may wait.
 const BRIEF: &[u8] = b"brief\n";
+
+/// What any other holder (`take`: an install or uninstall) puts in the lock file, so a second one is refused at once.
+const LONG: &[u8] = b"long\n";
 
 /// How long an install or uninstall waits for a brief writer to let go: far longer than the service holds the lock to
 /// write Claude Code's settings, or a login to write its hook.
@@ -111,7 +115,7 @@ fn take_after_brief(paths: &Paths, wait: Duration) -> Result<InstallLock, LockEr
     let deadline = Instant::now() + wait;
     loop {
         match take_marked(paths, false) {
-            Err(LockError::AnotherRun) if Instant::now() < deadline && held_briefly(paths) => {
+            Err(LockError::AnotherRun) if Instant::now() < deadline && !held_long(paths) => {
                 std::thread::sleep(RETRY.min(deadline - Instant::now()));
             }
             taken => return taken,
@@ -119,21 +123,22 @@ fn take_after_brief(paths: &Paths, wait: Duration) -> Result<InstallLock, LockEr
     }
 }
 
-/// Takes the lock without waiting, and marks the lock file as a `brief` writer's, or not.
+/// Takes the lock without waiting, and marks the lock file as a `brief` writer's or a `LONG` holder's.
 fn take_marked(paths: &Paths, brief: bool) -> Result<InstallLock, LockError> {
     let lock = take_with(paths, File::try_lock)?;
-    // Best effort: a holder not marked brief is only refused at once, as every holder was before #1109.
+    // Best effort: a holder whose mark didn't land only makes an install wait `BRIEF_WAIT` before it's refused. A
+    // brief writer killed while holding leaves its mark, until the next holder writes over it here: a delay too.
     let _ = lock.file.set_len(0);
-    if brief {
-        let _ = lock.file.write_all_at(BRIEF, 0);
-    }
+    let _ = lock.file.write_all_at(if brief { BRIEF } else { LONG }, 0);
     hold_for_tests();
     Ok(lock)
 }
 
-/// Whether the lock file says a brief writer holds the lock.
-fn held_briefly(paths: &Paths) -> bool {
-    std::fs::read(paths.lock_file()).is_ok_and(|held| held == BRIEF)
+/// Whether the lock file says an install, uninstall or other long holder holds the lock: only then is an install
+/// refused at once. Anything else is tried again while the wait lasts: a file gone (a holder's `Drop` removes it just
+/// before it lets go), or not yet marked (a holder between its lock and its mark).
+fn held_long(paths: &Paths) -> bool {
+    std::fs::read(paths.lock_file()).is_ok_and(|held| held == LONG)
 }
 
 /// `take`, locking each file it opens with `try_lock`: the unit tests stand in a lock that fails.
@@ -303,6 +308,41 @@ mod tests {
         let taken = take_after_brief(&paths, Duration::from_secs(5));
         writer.join().unwrap();
         taken.unwrap();
+    }
+
+    #[test]
+    fn an_install_waits_for_a_writer_that_has_locked_but_not_yet_marked_the_file() {
+        // #1109 review: a writer between its lock and its mark leaves the file empty, which read as a long holder.
+        let (_dir, paths) = sandbox();
+        let brief = InstallLock::take_waiting(&paths, Duration::ZERO).unwrap();
+        brief.file.set_len(0).unwrap();
+        let writer = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            drop(brief);
+        });
+        let taken = take_after_brief(&paths, Duration::from_secs(5));
+        writer.join().unwrap();
+        taken.unwrap();
+    }
+
+    #[test]
+    fn only_a_long_holders_mark_refuses_at_once() {
+        // (what the lock file holds, whether an install refuses at once): a file gone (its holder's `Drop` just
+        // removed it) or not yet marked is tried again while the wait lasts (#1109 review).
+        let rows: [(Option<&[u8]>, bool); 4] = [
+            (None, false),
+            (Some(b""), false),
+            (Some(BRIEF), false),
+            (Some(LONG), true),
+        ];
+        for (held, refused) in rows {
+            let (_dir, paths) = sandbox();
+            std::fs::create_dir_all(paths.state_dir()).unwrap();
+            if let Some(held) = held {
+                std::fs::write(paths.lock_file(), held).unwrap();
+            }
+            assert_eq!(held_long(&paths), refused, "{held:?}");
+        }
     }
 
     #[test]
