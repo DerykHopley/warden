@@ -161,6 +161,9 @@ pub fn login(
         )));
     }
     let claude_config_dir = routed_dir(request.claude_config_dir)?;
+    // A login writes device.json over the earlier one, which may name the only folder still holding Guard Local: one
+    // it can't read is refused before the keyring, the question and Warden (#1046). None at all goes on.
+    LinkedDevice::load(paths).map_err(|why| Failure::new(unreadable_device_file(paths, &why)))?;
     // Before the question, so the person isn't asked anything for a login that can't keep its token.
     keyring.check(&warden).map_err(|why| {
         Failure::new(format!(
@@ -209,11 +212,19 @@ pub fn login(
     // an uninstall.
     let lock = hook_lock(paths);
     let another_run = matches!(lock, Err(LockError::AnotherRun));
-    // The folder an earlier login routed, read before this one's device.json replaces it.
-    let earlier_dir = LinkedDevice::load(paths)
-        .ok()
-        .flatten()
-        .map(|earlier| earlier.claude_config_dir);
+    // The folder an earlier login routed, read before this one's device.json replaces it. One that can't be read any
+    // more (it changed since the check above) fails the login as that check does, changing no settings file.
+    let earlier_dir = match LinkedDevice::load(paths) {
+        Ok(earlier) => earlier.map(|earlier| earlier.claude_config_dir),
+        Err(why) => {
+            return Err(not_linked(
+                keyring,
+                &warden,
+                None,
+                &unreadable_device_file(paths, &why),
+            ));
+        }
+    };
     let earlier_folder = earlier_dir
         .as_ref()
         .map(|dir| paths.claude_folder(dir.as_deref()));
@@ -236,10 +247,9 @@ pub fn login(
         claude_config_dir: routed_dir,
     };
     if let Err(error) = linked.save(paths) {
-        // The new token has replaced the old one in the keyring, so an older device.json would say linked with a
-        // token that's gone: take out both, and `status` says `linked: no`. Unless the older one names a folder
+        // The new token comes back out of the keyring (`not_linked`), so an older device.json would say linked with
+        // a token that's gone: take out both, and `status` says `linked: no`. Unless the older one names a folder
         // that may still hold Guard Local: it stays, so `uninstall` and the next login still find that folder.
-        let _ = keyring.delete(&warden);
         // The default folder is the one routed with no device.json, so it's never lost.
         let kept = match (&left, earlier_folder.as_ref()) {
             (Left::Same | Left::Kept(_), Some(earlier)) if earlier.from_config_dir() => {
@@ -259,12 +269,15 @@ pub fn login(
         if kept.is_none() {
             let _ = std::fs::remove_file(paths.device_file());
         }
-        return Err(Failure::new(format!(
-            "couldn't write {}: {error}. {REGISTERED}, but this laptop isn't linked: run `guard-local login` \
-             again.{}",
-            paths.device_file().display(),
-            kept.unwrap_or_default()
-        )));
+        return Err(not_linked(
+            keyring,
+            &warden,
+            Some(&format!(
+                "couldn't write {}: {error}.",
+                paths.device_file().display()
+            )),
+            &format!("Run `guard-local login` again.{}", kept.unwrap_or_default()),
+        ));
     }
     let _ = writeln!(
         out,
@@ -327,6 +340,36 @@ fn routed_dir(given: Option<&OsStr>) -> Result<Option<PathBuf>, Failure> {
         )));
     }
     Ok(Some(PathBuf::from(text)))
+}
+
+/// Why login won't go on over a `device.json` it can't read (`why`, `LinkedDevice::load`'s reason, naming the file),
+/// and what to do. Which settings folder an earlier login routed isn't known, so login changes no settings file rather
+/// than maybe the wrong one, and writes no `device.json` over the only file that may name that folder (#1046).
+fn unreadable_device_file(paths: &Paths, why: &str) -> String {
+    format!(
+        "Guard Local can't tell which Claude Code settings folder an earlier login routed ({why}). Its hook and its \
+         ANTHROPIC_BASE_URL may still be in {}, or in settings.json in the CLAUDE_CONFIG_DIR an earlier \
+         `guard-local login` ran with: take them out of that file by hand, then delete {} and run `guard-local login` \
+         again.",
+        paths.claude_settings().display(),
+        paths.device_file().display()
+    )
+}
+
+/// Fails a login that Warden issued a token to but that can't finish linking this laptop: the token comes back out of
+/// `keyring`, where it has replaced the old one, and the message says, in one phrasing, that a Device may be registered
+/// on Warden but this laptop isn't linked, after what went wrong (`cause`) and before what to do (`then`).
+fn not_linked(
+    keyring: &dyn TokenStore,
+    warden: &Origin,
+    cause: Option<&str>,
+    then: &str,
+) -> Failure {
+    let _ = keyring.delete(warden);
+    let cause = cause.map(|cause| format!("{cause} ")).unwrap_or_default();
+    Failure::new(format!(
+        "{cause}{REGISTERED}, but this laptop isn't linked: Guard Local didn't keep its token. {then}"
+    ))
 }
 
 /// The install lock, as login takes it to change Claude Code's settings and `device.json`. It waits out the
