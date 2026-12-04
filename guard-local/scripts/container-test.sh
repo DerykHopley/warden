@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Guard Local's container tests: builds the musl binary and the container-only tests, builds the systemd test image
 # (guard-local/tests/container/), starts it with --systemd=always, and runs the in-container script there, as root
-# for the as-root test and as the test user for the rest. Nothing reaches this machine's own user services.
+# for the as-root test and as the test user for the rest. Nothing reaches this machine's own user services. First, it
+# downloads the last release's Linux x86_64 archive from GitHub, pinned below, for the upgrade test.
 #   guard-local/scripts/container-test.sh
 # Builds through scripts/cargo.sh (cargo under podman) on a laptop, and with cargo directly when CI is set. What the
 # test container runs is staged in a temporary folder, removed when it ends.
@@ -23,7 +24,15 @@ target=x86_64-unknown-linux-musl
 image=localhost/guard-local-test:latest
 name=guard-local-test-$$
 
-for tool in podman jq; do
+# The last published release, for the upgrade test (#1097): its tag, and its Linux x86_64 archive's SHA-256 from that
+# release's SHA256SUMS. After publishing a release, move both to it in the PR that bumps Cargo.toml to the next
+# version (README, "Releasing Guard Local", step 5). Nothing in the environment replaces them: this script's own test
+# runs a copy with its fake archive's hash written in.
+last_release_tag=guard-local-v0.2.0
+last_release_sha256=a33e4f480ef4b81ad3ffc8c060d02e27818ddfbfb1df1c69e731fb12d187f7a4
+last_release_url=https://github.com/DerykHopley/warden/releases/download/$last_release_tag/guard-local-$target.tar.gz
+
+for tool in podman jq curl sha256sum; do
   if ! command -v "$tool" >/dev/null 2>&1; then
     echo "container-test.sh: $tool isn't installed; install it first." >&2
     exit 2
@@ -56,17 +65,40 @@ executable() {
 
 stage=$(mktemp -d)
 chmod 755 "$stage" # mktemp's 0700 would keep the test user in the container out
+started= # set once a container may exist, so a run that stops before then calls no podman
 cleanup() {
   local status=$?
-  if [[ $status -ne 0 ]] && podman container exists "$name"; then
-    echo "--- the container's journal, for the failure above" >&2
-    podman exec "$name" journalctl --no-pager --lines=80 >&2 || true
+  if [[ -n $started ]]; then
+    if [[ $status -ne 0 ]] && podman container exists "$name"; then
+      echo "--- the container's journal, for the failure above" >&2
+      podman exec "$name" journalctl --no-pager --lines=80 >&2 || true
+    fi
+    podman rm --force --time 0 "$name" >/dev/null 2>&1 || true
   fi
-  podman rm --force --time 0 "$name" >/dev/null 2>&1 || true
   rm -rf "$stage"
   exit "$status"
 }
 trap cleanup EXIT
+
+# Before any build: the last release's archive, checked against its pinned SHA-256, staged with its SHA256SUMS line
+# and its tag for the upgrade test to install.
+echo "--- downloading the last release, $last_release_tag"
+mkdir "$stage/last-release"
+last_archive=$stage/last-release/guard-local-$target.tar.gz
+if ! said=$(curl -fsSL --proto '=https' --proto-redir '=https' --retry 3 -o "$last_archive" "$last_release_url" 2>&1)
+then
+  echo "container-test.sh: couldn't download the last release, $last_release_tag, from $last_release_url" \
+    "(curl: ${said:-no reason given}), so there's no upgrade to test." >&2
+  exit 1
+fi
+got=$(sha256sum "$last_archive" | cut -d' ' -f1)
+if [[ $got != "$last_release_sha256" ]]; then
+  echo "container-test.sh: the last release's archive ($last_release_tag, guard-local-$target.tar.gz) has SHA-256" \
+    "$got, not the pinned $last_release_sha256: it isn't the published release, so nothing was built." >&2
+  exit 1
+fi
+printf '%s  %s\n' "$got" "${last_archive##*/}" >"$stage/last-release/SHA256SUMS"
+printf '%s\n' "$last_release_tag" >"$stage/last-release/tag"
 
 echo "--- building the musl binary and the container-only tests"
 binary=$("${cargo[@]}" build --locked --target "$target" --message-format=json-render-diagnostics \
@@ -87,6 +119,7 @@ echo "--- building the test image"
 podman build --quiet --tag "$image" "$crate/tests/container" >/dev/null
 
 echo "--- starting the container"
+started=1
 podman run --detach --name "$name" --systemd=always \
   --security-opt label=disable \
   --volume "$stage:/opt/guard-local:ro" \
