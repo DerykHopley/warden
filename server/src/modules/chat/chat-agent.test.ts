@@ -6,15 +6,18 @@ import { awaitAllCallbacks } from "@langchain/core/callbacks/promises";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentMessage, StreamedAnswer } from "../guard/judge-model.ts";
 import type { Finding } from "@warden/contracts";
-import type { HistoryEntry } from "../../findings/index.ts";
+import { runName, type HistoryEntry } from "../../findings/index.ts";
 import {
+  charsOf,
   chatTools,
   createChatAgent,
+  fitToolResult,
   NO_SUCH_TOOL,
   TOOL_ALREADY_ANSWERED,
   type AgentCall,
   type ChatTools,
 } from "./chat-agent.ts";
+import { CUT_MARK } from "./chat-prompt.ts";
 
 const MESSAGES: AgentMessage[] = [
   { role: "system", content: "Answer." },
@@ -175,6 +178,52 @@ describe("Ask Warden's agent: one read per tool per question (#1163)", () => {
       ["call_2", NO_SUCH_TOOL],
     ]);
   });
+
+  it("fits the one real result before 39 TOOL_ALREADY_ANSWERED lines near the cap: the history arrives whole, and every call id still gets a tool message", async () => {
+    const history = {
+      lines: ["Status history, 60 entries, oldest first:"],
+      entries: Array.from({ length: 60 }, (_, i) => `entry ${i + 1}: Status Open to Fixed`),
+    };
+    let reads = 0;
+    const tools: ChatTools = new Map([
+      [
+        "status_history",
+        () => {
+          reads++;
+          return Promise.resolve(history);
+        },
+      ],
+    ]);
+    const answer = asking(Array(40).fill("status_history"));
+    const { call, seen } = callsIn(answer, FINAL);
+    const whole = fitToolResult("status_history", history, Infinity)!;
+    const least = `<status_history>\n${CUT_MARK}\n</status_history>`;
+    const turn: AgentMessage = {
+      role: "assistant",
+      content: "",
+      toolCalls: answer.toolCalls!.map((toolCall) => ({ ...toolCall, arguments: "{}" })),
+    };
+    const ids = answer.toolCalls!.reduce((sum, toolCall) => sum + toolCall.id.length, 0);
+    // Room for the whole history and each repeat line at its least, and no more: repeat lines fitted first, whole,
+    // would leave the history too little room.
+    const maxChars = charsOf([...MESSAGES, turn]) + ids + whole.length + 39 * least.length;
+    expect(39 * alreadyAnswered("status_history").length).toBeGreaterThan(39 * least.length);
+
+    const outcome = await createChatAgent({ call, tools, maxChars }).run(MESSAGES);
+
+    expect(outcome).toMatchObject({ calls: 2, cutShort: false });
+    expect(reads).toBe(1);
+    const results = toolResults(seen[1]!);
+    expect(results.map(([id]) => id)).toEqual(
+      Array.from({ length: 40 }, (_, i) => `call_${i + 1}`),
+    );
+    expect(results[0]![1]).toBe(whole);
+    for (const [, content] of results.slice(1)) {
+      expect(content.startsWith("<status_history>\n")).toBe(true);
+      expect(content.endsWith("\n</status_history>")).toBe(true);
+    }
+    expect(charsOf(seen[1]!)).toBeLessThanOrEqual(maxChars);
+  });
 });
 
 describe("Ask Warden's status_history: Warden's own reasons by kind (#1163)", () => {
@@ -235,6 +284,30 @@ describe("Ask Warden's status_history: Warden's own reasons by kind (#1163)", ()
     expect(reasonOf(line!)).toBe(expected);
     expect(line).not.toContain(id);
   });
+
+  it("leaves out the cause's id only where it stands alone, never inside a longer token", async () => {
+    const [line] = await sent([
+      entry(
+        { kind: "scan", id: "s-1" },
+        "not seen by Scan s-1; Scan s-10, as-1, s-1-b, s-1x, s_1 and s-1. stay",
+      ),
+    ]);
+    expect(reasonOf(line!)).toBe(
+      "not seen by a Scan; Scan s-10, as-1, s-1-b, s-1x, s_1 and . stay",
+    );
+  });
+
+  // Reconcile writes its reasons with `runName`, and status_history swaps that same name: a change to its wording
+  // can't leave a reason reading "opened by Scan " with no kind. The route's reconcile case ties reconcile to it.
+  it.each(["scan", "spot_run"] as const)(
+    "swaps the run name reconcile writes for a %s for its kind, whatever that name's wording",
+    async (kind) => {
+      const run = { kind, id: `${kind}-tied-1163` };
+      const [line] = await sent([entry(run, `opened by ${runName(run)}`, null)]);
+      expect(reasonOf(line!)).toBe(`opened by ${kind === "scan" ? "a Scan" : "a Spot run"}`);
+      expect(line).not.toContain(run.id);
+    },
+  );
 
   it("sends a person's reason and the Job's reason as written, even holding a run's name", async () => {
     const person = "Not real: Scan scan-planted-1163 misread it";

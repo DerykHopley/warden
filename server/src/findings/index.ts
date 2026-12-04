@@ -60,6 +60,7 @@ export { OVERVIEW_PERIOD_DAYS, type FindingsOverview } from "./overview.ts";
 export { ProposalDecided, ProposalNotFound, ProposalPending } from "./proposals.ts";
 export {
   DAILY_JOB_LIMITS,
+  runName,
   type MoveRule,
   type ReconcileOutcome,
   type TransactionLimits,

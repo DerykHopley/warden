@@ -7,7 +7,7 @@
 // result names a person.
 import { Annotation, END, START, StateGraph } from "@langchain/langgraph";
 import { STATUS_WORDS, type Finding } from "@warden/contracts";
-import type { Findings, HistoryEntry } from "../../findings/index.ts";
+import { runName, type Findings, type HistoryEntry } from "../../findings/index.ts";
 import type { AgentMessage, StreamedAnswer, ToolSpec } from "../guard/judge-model.ts";
 import { fixRefusal } from "../guard/fix-edits.ts";
 import type { FixPrs } from "../guard/fix-prs.ts";
@@ -80,20 +80,26 @@ const CAUSE_WORDS: Record<HistoryEntry["cause"]["kind"], string> = {
   job: "the Job",
 };
 
-/** How reconcile names a run in the reasons it writes (`Scan <id>`, `Spot run <id>`). */
-const RUN_NAMES: Partial<Record<HistoryEntry["cause"]["kind"], string>> = {
-  scan: "Scan",
-  spot_run: "Spot run",
-};
+/**
+ * Every place `text` stands alone in a reason: with no letter, digit, dash or underscore touching it on either side, so
+ * an id inside a longer token (`s-1` in `s-10`) is left as it is.
+ */
+function standingAlone(text: string): RegExp {
+  const escaped = text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?<![\\p{L}\\p{N}_-])${escaped}(?![\\p{L}\\p{N}_-])`, "gu");
+}
 
 /**
- * An entry's reason as the model gets it (#1163): a Scan's or Spot run's names the run by kind (`a Scan`), and its id
- * is left out wherever else it stands; a person's and the Job's are sent as written. What's stored is unchanged.
+ * An entry's reason as the model gets it (#1163): a Scan's or Spot run's names the run by kind (`a Scan`) where
+ * reconcile's `runName` named it, and its id is left out wherever else it stands alone; a person's and the Job's are
+ * sent as written. What's stored is unchanged.
  */
 function reasonSent({ cause, reason }: HistoryEntry): string {
-  const run = RUN_NAMES[cause.kind];
-  if (run === undefined || cause.id === "") return reason;
-  return reason.replaceAll(`${run} ${cause.id}`, CAUSE_WORDS[cause.kind]).replaceAll(cause.id, "");
+  if ((cause.kind !== "scan" && cause.kind !== "spot_run") || cause.id === "") return reason;
+  const named = runName({ kind: cause.kind, id: cause.id });
+  return reason
+    .replace(standingAlone(named), CAUSE_WORDS[cause.kind])
+    .replace(standingAlone(cause.id), "");
 }
 
 /** One history entry: its time, Status change, cause by kind and reason; never its cause's id or a Proposal. */
@@ -285,8 +291,10 @@ const askedFor = (answer: StreamedAnswer | undefined) =>
  * The agent for one question: `call` makes each model call, `tools` answers each tool the model asks for. A tool's
  * arguments are never read: the assistant turn is sent back with each call's arguments as `{}`, since no tool takes
  * one. Each tool is read once a question: a further call of a tool already run, in the same answer or a later one,
- * gets TOOL_ALREADY_ANSWERED, and every call still gets its own tool message. The results are fitted, shortest first, into what's left of `maxChars` once the messages so far and the
- * assistant turn are counted. When even a cut result can't fit, no more calls are made, as at `maxCalls`.
+ * gets TOOL_ALREADY_ANSWERED, and every call still gets its own tool message. The results are fitted into what's left
+ * of `maxChars` once the messages so far and the assistant turn are counted: the tools read for this answer first, then
+ * the repeat lines and NO_SUCH_TOOL, each group shortest first, each result leaving the least room the ones after it
+ * need. When even a cut result can't fit, no more calls are made, as at `maxCalls`.
  */
 export function createChatAgent({
   call,
@@ -321,14 +329,15 @@ export function createChatAgent({
     })
     .addNode("tools", async ({ messages, answer, ran }) => {
       const asked = askedFor(answer);
-      const results: { id: string; name: string; text: ToolText | undefined }[] = [];
+      const results: { id: string; name: string; text: ToolText | undefined; read: boolean }[] = [];
       // Each tool is read at most once a question: a repeat ask, in this answer or a later one, reads nothing.
-      const read = new Set(ran);
+      const alreadyRun = new Set(ran);
       const added: string[] = [];
       for (const toolCall of asked) {
         const tool = tools.get(toolCall.name);
         let text: ToolText | undefined;
-        if (tool !== undefined && read.has(toolCall.name)) {
+        let read = false;
+        if (tool !== undefined && alreadyRun.has(toolCall.name)) {
           text = { lines: [TOOL_ALREADY_ANSWERED], entries: [] };
         } else if (tool !== undefined) {
           try {
@@ -336,10 +345,11 @@ export function createChatAgent({
           } catch (error) {
             throw new ToolFailed(toolCall.name, error);
           }
-          read.add(toolCall.name);
+          read = true;
+          alreadyRun.add(toolCall.name);
           added.push(toolCall.name);
         }
-        results.push({ id: toolCall.id, name: toolCall.name, text });
+        results.push({ id: toolCall.id, name: toolCall.name, text, read });
       }
 
       let left =
@@ -349,15 +359,30 @@ export function createChatAgent({
         const { name, text } = results[i]!;
         return text === undefined ? NO_SUCH_TOOL : (fitToolResult(name, text, Infinity) ?? "");
       };
-      const order = [...results.keys()].sort((a, b) => whole(a).length - whole(b).length);
+      // The least room a result takes: NO_SUCH_TOOL whole, any other whole or its tag around the cut mark alone.
+      const least = (i: number) => {
+        const { name, text } = results[i]!;
+        return text === undefined
+          ? NO_SUCH_TOOL.length
+          : Math.min(whole(i).length, tagged(name, CUT_MARK).length);
+      };
+      // What was read for this answer goes first, so repeat lines never take the room its result needs.
+      const order = [...results.keys()].sort(
+        (a, b) =>
+          Number(!results[a]!.read) - Number(!results[b]!.read) ||
+          whole(a).length - whole(b).length,
+      );
+      let held = order.reduce((sum, i) => sum + least(i), 0);
       for (const i of order) {
         const { name, text } = results[i]!;
+        held -= least(i);
+        const budget = left - held;
         const result =
           text === undefined
-            ? NO_SUCH_TOOL.length <= left
+            ? NO_SUCH_TOOL.length <= budget
               ? NO_SUCH_TOOL
               : undefined
-            : fitToolResult(name, text, left);
+            : fitToolResult(name, text, budget);
         if (result === undefined) return { cutShort: true };
         fitted.set(i, result);
         left -= result.length;
