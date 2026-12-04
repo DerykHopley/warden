@@ -1005,6 +1005,50 @@ fn a_connection_whose_thread_wont_start_is_closed_unanswered_and_logged_once() {
 }
 
 #[test]
+fn trace_bodies_are_parsed_one_at_a_time_and_a_check_doesnt_wait_for_one() {
+    // The trace's forward, and what the checks thread sends for the check, in either order.
+    let langfuse = Stub::start((0..4).map(|_| answer(200, ACCEPTED.to_owned())).collect());
+    let held = HeldTarget::default();
+    held.replace(Some(target()));
+    let log = SharedLog::default();
+    let checks = crate::langfuse::checks::Checks::new(
+        held.clone(),
+        Some(langfuse.url.to_string()),
+        test_waits().forward,
+        Box::new(log.clone()),
+    )
+    .start()
+    .unwrap();
+    let relay = Arc::new(relay_for(&held, &langfuse, test_waits(), &log).with_checks(checks));
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let serving = Arc::clone(&relay);
+    std::thread::spawn(move || {
+        serving.serve_shared(listener, &|work| {
+            std::thread::Builder::new().spawn(work).map(drop)
+        });
+    });
+
+    // Another connection's trace body is being parsed.
+    let parsing = lock(&relay.parsing);
+    let waiting = std::thread::spawn(move || post_traces(address, &traces(None, None).to_string()));
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(
+        !waiting.is_finished(),
+        "a trace body was parsed beside another"
+    );
+
+    let (answered, waited) = timed(|| post_check(address, &check_body().to_string()));
+    assert_eq!(answered.status, 202, "{answered:?}");
+    assert!(waited < RELAY_WAIT, "the check POST waited {waited:?}");
+    assert!(!waiting.is_finished());
+
+    drop(parsing);
+    let answered = waiting.join().unwrap();
+    assert_eq!(answered.status, 200, "{answered:?}");
+}
+
+#[test]
 fn two_failures_with_one_cause_at_once_still_log_one_line() {
     let unauthorized = || answer(401, "{}".to_owned());
     // (row, Langfuse's two answers, the wait, the line)

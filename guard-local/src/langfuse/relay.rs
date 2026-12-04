@@ -5,7 +5,8 @@
 //! Each connection takes one request, on a blocking thread of its own, up to `MAX_CONNECTIONS` at once, and is read
 //! within its own deadline: a connection that's idle, sends slowly, waits on a slow Langfuse or doesn't read its
 //! answer holds only itself. One accepted while `MAX_CONNECTIONS` are served is closed at once, unanswered
-//! (docs/threat-model.md, GL17). It answers only a request whose `Host` is its own address, so a web page can't reach
+//! (docs/threat-model.md, GL17). A trace body, once read whole, is parsed and tagged by one connection at a time, so
+//! however many are served, only one body's parsed form is in memory. It answers only a request whose `Host` is its own address, so a web page can't reach
 //! it through DNS rebinding. It forwards nothing while no target is held, and passes back none of Langfuse's answer:
 //! `200 {}`, `502 {}`, or its own refusal. Neither the key nor the body goes in a log line or an answer.
 
@@ -170,6 +171,10 @@ pub struct Relay {
     checks: Option<SyncSender<Received>>,
     /// Why the last check the checks thread couldn't take was dropped: logged once until it changes.
     last_dropped_check: Mutex<Option<&'static str>>,
+    /// Held while a connection parses a trace body, tags it and writes it out again, and for nothing else: a body
+    /// parsed into a `serde_json::Value` can take many times its size, so one at a time keeps that to one body's worth
+    /// however many connections are served. Never held while reading from a caller, writing to one, or forwarding.
+    parsing: Mutex<()>,
 }
 
 /// One connection being served: counted in `serving` until it's dropped, when its thread ends (or never started).
@@ -206,6 +211,7 @@ impl Relay {
             log: Mutex::new(log),
             checks: None,
             last_dropped_check: Mutex::new(None),
+            parsing: Mutex::new(()),
         }
     }
 
@@ -220,7 +226,8 @@ impl Relay {
     pub fn serve(self, listener: TcpListener) {
         self.serve_with(listener, &|work| {
             std::thread::Builder::new()
-                .name("langfuse-relay-connection".to_owned())
+                // Linux keeps 15 bytes of a thread's name.
+                .name("relay-conn".to_owned())
                 .spawn(work)
                 .map(drop)
         });
@@ -228,7 +235,12 @@ impl Relay {
 
     /// `serve`, with `spawn` starting each connection's thread.
     fn serve_with(self, listener: TcpListener, spawn: &Spawn<'_>) {
-        let relay = Arc::new(self);
+        Arc::new(self).serve_shared(listener, spawn);
+    }
+
+    /// `serve_with`, for a relay its caller holds too.
+    fn serve_shared(self: Arc<Self>, listener: TcpListener, spawn: &Spawn<'_>) {
+        let relay = self;
         let serving = Arc::new(AtomicUsize::new(0));
         // Whether the cap, or a thread that wouldn't start, was logged since a connection was last served.
         let mut said_full = false;
@@ -344,21 +356,33 @@ impl Relay {
         if check {
             return Some(self.take_check(&body));
         }
-        let Ok(mut traces) = serde_json::from_slice::<Value>(&body) else {
-            return Some(Answer::read(400, "{}"));
-        };
-        let Ok(tagged) = tag_orgs(&mut traces) else {
-            return Some(Answer::read(400, "{}"));
+        let body = match self.tagged(body) {
+            Ok(body) => body,
+            Err(refusal) => return Some(refusal),
         };
         let Some(target) = self.held.get() else {
             return Some(Answer::read(403, NO_TARGET));
         };
-        let body = if tagged {
+        Some(self.forward(&target, body))
+    }
+
+    /// The trace batch in `body` with each span's org tag added (`body` itself when none was), or `400 {}` when it
+    /// isn't JSON in the OTLP shape. Done under `parsing`, after the whole body is read: one connection at a time, each
+    /// waiting only on another's parse, never on a caller or Langfuse.
+    fn tagged(&self, body: Vec<u8>) -> Result<Vec<u8>, Answer> {
+        let _parsing = lock(&self.parsing);
+        // Declared after the lock, so dropped before it: the parsed form is gone when the next connection parses.
+        let Ok(mut traces) = serde_json::from_slice::<Value>(&body) else {
+            return Err(Answer::read(400, "{}"));
+        };
+        let Ok(tagged) = tag_orgs(&mut traces) else {
+            return Err(Answer::read(400, "{}"));
+        };
+        Ok(if tagged {
             serde_json::to_vec(&traces).unwrap_or(body)
         } else {
             body
-        };
-        Some(self.forward(&target, body))
+        })
     }
 
     /// Hands the SafeAgents check in `body` to the checks thread, and answers at once: `202 {}`, without waiting for
