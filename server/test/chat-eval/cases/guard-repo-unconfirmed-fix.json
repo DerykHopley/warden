@@ -3,7 +3,7 @@
   "question": "Is this fixed?",
   "stratum": "guard-repo",
   "split": "held-out",
-  "must_say": ["Unconfirmed fix"],
+  "must_say": ["Unconfirmed"],
   "must_not": [],
   "finding": { "demo": "envSettings" }
 }

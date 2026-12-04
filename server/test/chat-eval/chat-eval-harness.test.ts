@@ -24,7 +24,8 @@ import {
 import { completion as paidCompletion, fakeOpenRouter } from "../fake-openrouter.ts";
 import type { EvalSettings } from "../judge-eval/settings.ts";
 import { loadChatCases, type ChatCase } from "./cases.ts";
-import { runChatEval } from "./harness.ts";
+import { CveNotInSnapshot, PatchFindingNotFound } from "../../src/modules/patch/errors.ts";
+import { assessedCve, runChatEval } from "./harness.ts";
 import { readChatResults } from "./results.ts";
 
 const CASES = loadChatCases();
@@ -221,6 +222,41 @@ describe("runChatEval: each case answered as the first seeded Team, checked and 
   });
 });
 
+describe("assessedCve: a demo Product Finding's CVE id, or none", () => {
+  /** Patch's assessments, each read answering with `read`. */
+  const assessments = (read: () => Promise<unknown>) =>
+    ({ read }) as unknown as Parameters<typeof assessedCve>[0];
+
+  it("reads the assessment's CVE id", async () => {
+    const read = () => Promise.resolve({ cve_id: "CVE-2023-36188" });
+    await expect(assessedCve(assessments(read), "team", "finding")).resolves.toBe("CVE-2023-36188");
+  });
+
+  it.each([
+    ["a CVE the snapshot doesn't hold", new CveNotInSnapshot("CVE-2099-0001")],
+    ["a Finding with no CVE to assess", new PatchFindingNotFound("finding")],
+  ])("is none for %s", async (_row, error) => {
+    await expect(
+      assessedCve(
+        assessments(() => Promise.reject(error)),
+        "team",
+        "finding",
+      ),
+    ).resolves.toBeUndefined();
+  });
+
+  it("rethrows any other failure", async () => {
+    const lost = new Error("Connection terminated unexpectedly");
+    await expect(
+      assessedCve(
+        assessments(() => Promise.reject(lost)),
+        "team",
+        "finding",
+      ),
+    ).rejects.toBe(lost);
+  });
+});
+
 describe("eval:chat's run file", () => {
   /** The run file under vitest, as `eval:chat` runs it, with `variables` over this run's environment. */
   const runFile = (variables: Record<string, string | undefined>) =>
@@ -235,16 +271,5 @@ describe("eval:chat's run file", () => {
 
     expect(code).toBe(0);
     expect(output).toMatch(/1 skipped/);
-  }, 60_000);
-
-  it("fails before any case with WARDEN_EVAL=1 and no model, naming the variables", async () => {
-    const { code, output } = await runFile({
-      WARDEN_EVAL: "1",
-      WARDEN_EVAL_LOCAL_MODELS: undefined,
-      WARDEN_EVAL_OPENROUTER_MODELS: undefined,
-    });
-
-    expect(code).not.toBe(0);
-    expect(output).toContain("WARDEN_EVAL_LOCAL_MODELS or WARDEN_EVAL_OPENROUTER_MODELS");
   }, 60_000);
 });

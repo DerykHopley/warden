@@ -17,7 +17,11 @@ import {
   ModelCallFailed,
   type JudgeModel,
 } from "../../src/modules/guard/judge-model.ts";
-import { createPatchAssessment } from "../../src/modules/patch/assessment.ts";
+import {
+  createPatchAssessment,
+  type PatchAssessments,
+} from "../../src/modules/patch/assessment.ts";
+import { CveNotInSnapshot, PatchFindingNotFound } from "../../src/modules/patch/errors.ts";
 import { createProducts } from "../../src/modules/patch/products.ts";
 import { demoFindingsIn, onProduct, seedDemo } from "../../src/seed.ts";
 import { createWithTeam, type WithTeam } from "../../src/with-team.ts";
@@ -110,6 +114,24 @@ const decoyObservation = (marker: string): Observation => ({
 });
 
 /**
+ * The CVE id of `team`'s demo Product Finding `findingId`, read through Patch's assessment; undefined for one Patch
+ * can't assess (no CVE, or a CVE the snapshot doesn't hold). Any other failure is the harness's, and is thrown.
+ */
+export async function assessedCve(
+  patchAssessments: PatchAssessments,
+  team: string,
+  findingId: string,
+): Promise<string | undefined> {
+  try {
+    return (await patchAssessments.read(team, findingId)).cve_id;
+  } catch (error) {
+    if (error instanceof CveNotInSnapshot || error instanceof PatchFindingNotFound)
+      return undefined;
+    throw error;
+  }
+}
+
+/**
  * Each selected case's Finding id in `team`: a demo key's seeded Finding, a CVE id's demo Product Finding, or the
  * Finding a case's own Observation opened. Throws naming the case at one it can't find.
  */
@@ -125,8 +147,8 @@ async function findingIds(
   const patchAssessments = createPatchAssessment({ findings, withTeam });
   const byCve = new Map<string, string>();
   for (const finding of list.filter((f) => onProduct(f, product?.id))) {
-    const assessment = await patchAssessments.read(team, finding.id).catch(() => undefined);
-    if (assessment !== undefined) byCve.set(assessment.cve_id, finding.id);
+    const cve = await assessedCve(patchAssessments, team, finding.id);
+    if (cve !== undefined) byCve.set(cve, finding.id);
   }
   return new Map(
     cases.map((c) => {
