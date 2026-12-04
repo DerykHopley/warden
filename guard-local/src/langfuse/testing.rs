@@ -8,11 +8,12 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
+use super::checks::Checks;
 use super::relay::{Relay, Waits};
 use super::{HeldTarget, LangfuseTarget};
 use crate::device_api::DeviceLangfuseTarget;
 use crate::test_support::TEST_WAIT;
-use crate::test_support::warden_stub::Stub;
+use crate::test_support::warden_stub::{Asked, Stub};
 
 pub const HOST: &str = "https://langfuse.example.test";
 pub const PUBLIC_KEY: &str = "pk-lf-test-public";
@@ -69,6 +70,8 @@ pub fn test_waits() -> Waits {
 pub struct RunningRelay {
     pub address: SocketAddr,
     pub log: SharedLog,
+    /// The target it sends with.
+    pub held: HeldTarget,
 }
 
 /// A relay for `langfuse`, built the way the service builds one.
@@ -81,13 +84,26 @@ pub fn relay_for(held: &HeldTarget, langfuse: &Stub, waits: Waits, log: &SharedL
     )
 }
 
+/// A relay for `langfuse`, with its checks thread sending there too, serving on a spare port of 127.0.0.1.
 pub fn start_relay(held: &HeldTarget, langfuse: &Stub, waits: Waits) -> RunningRelay {
     let log = SharedLog::default();
-    let relay = relay_for(held, langfuse, waits, &log);
+    let checks = Checks::new(
+        held.clone(),
+        Some(langfuse.url.to_string()),
+        waits.forward,
+        Box::new(log.clone()),
+    )
+    .start()
+    .unwrap();
+    let relay = relay_for(held, langfuse, waits, &log).with_checks(checks);
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     std::thread::spawn(move || relay.serve(listener));
-    RunningRelay { address, log }
+    RunningRelay {
+        address,
+        log,
+        held: held.clone(),
+    }
 }
 
 /// The relay's answer: its status and its body.
@@ -128,6 +144,30 @@ pub fn post_traces(address: SocketAddr, body: &str) -> Answered {
         )
         .as_bytes(),
     )
+}
+
+/// POSTs `body` to `/v1/safeagents-checks` as JSON with a `Content-Length`.
+pub fn post_check(address: SocketAddr, body: &str) -> Answered {
+    send(
+        address,
+        format!(
+            "POST /v1/safeagents-checks HTTP/1.1\r\nHost: {address}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        )
+        .as_bytes(),
+    )
+}
+
+/// Waits until `langfuse` was sent `n` requests, up to `TEST_WAIT`, and gives back what it was sent.
+pub fn wait_for_asked(langfuse: &Stub, n: usize) -> Vec<Asked> {
+    let until = std::time::Instant::now() + TEST_WAIT;
+    loop {
+        let asked = langfuse.asked();
+        if asked.len() >= n || std::time::Instant::now() > until {
+            return asked;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 /// One span with these attributes, under a resource with these.

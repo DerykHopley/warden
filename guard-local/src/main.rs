@@ -6,6 +6,7 @@ use guard_local::commands::{self, Failure, VERSION};
 use guard_local::config::{self, Unusable};
 use guard_local::device_client::DeviceClient;
 use guard_local::hook;
+use guard_local::langfuse::checks::Checks;
 use guard_local::langfuse::{self, HeldTarget, LangfuseRound, TraceWiring, relay};
 use guard_local::login::{self, Clock, SystemClock};
 use guard_local::origin::Origin;
@@ -174,6 +175,7 @@ fn hook() {
         org_var: std::env::var_os(ORG_VAR),
         config_dir: std::env::var_os(CLAUDE_CONFIG_DIR),
         now,
+        relay: Some(langfuse::relay_address()),
     };
     hook::run(
         setup,
@@ -291,12 +293,27 @@ fn start_langfuse(paths: Paths, warden: Origin, wiring: TraceWiring) {
         .spawn(move || {
             let (api, tokens, clock) = (DeviceClient::new(), Keyring::new(), SystemClock::new());
             let held = HeldTarget::default();
-            let relay = relay::Relay::new(
+            let waits = relay::Waits::default();
+            let mut relay = relay::Relay::new(
                 held.clone(),
                 langfuse::test_host(),
-                relay::Waits::default(),
+                waits,
                 Box::new(std::io::stderr()),
             );
+            // The SafeAgents checks the relay takes go to Langfuse from a thread of their own. One that doesn't start
+            // leaves the relay taking traces alone.
+            let checks = Checks::new(
+                held.clone(),
+                langfuse::test_host(),
+                waits.forward,
+                Box::new(std::io::stderr()),
+            );
+            match checks.start() {
+                Ok(checks) => relay = relay.with_checks(checks),
+                Err(error) => eprintln!(
+                    "guard-local: couldn't start the SafeAgents checks' thread, so no check goes to Langfuse: {error}"
+                ),
+            }
             let setup = langfuse::Setup {
                 paths: &paths,
                 warden,

@@ -606,3 +606,165 @@ fn a_relay_thread_that_doesnt_start_is_kept_and_started_at_a_later_round() {
     let answered = post_traces(address, &traces(None, None).to_string());
     assert_eq!(answered.status, 200, "{answered:?}");
 }
+
+// SafeAgents checks (slice 18b-3a): the hook posts each to `CHECKS_PATH`.
+
+/// A check as the hook posts it.
+fn check_body() -> serde_json::Value {
+    json!({
+        "session_id": "s-1",
+        "tool_name": "Bash",
+        "tool_use_id": "toolu_1",
+        "safeagents_check": "flagged",
+        "safeagents_reason": "atif-scan: exfiltration (high)",
+        "safeagents_signals": [{"id": "exfiltration", "severity": "high", "title": "Sends a file out"}],
+        "organization_id": ORG_A,
+    })
+}
+
+#[test]
+fn the_relay_answers_a_check_as_it_does_traces_one_row_per_case() {
+    let (relay, langfuse) = relay_with_target(
+        vec![
+            answer(200, ACCEPTED.to_owned()),
+            answer(202, r#"{"message":"Accepted"}"#.to_owned()),
+        ],
+        test_waits(),
+    );
+    let held = relay.held.clone();
+    let address = relay.address;
+    let port = address.port();
+    let body = check_body().to_string();
+    let post = |host: &str, content_type: &str, body: &str| {
+        format!(
+            "POST {CHECKS_PATH} HTTP/1.1\r\nHost: {host}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        )
+    };
+    let without = |field: &str| {
+        let mut check = check_body();
+        check.as_object_mut().unwrap().remove(field);
+        check.to_string()
+    };
+    let with = |field: &str, value: serde_json::Value| {
+        let mut check = check_body();
+        check[field] = value;
+        check.to_string()
+    };
+    let json = "application/json";
+    let here = address.to_string();
+    // (row, whether a target is held, the request, the status, the body). The check taken comes last: the thread
+    // sends it after the answer, and a later row's target dropped would stop it.
+    let rows = [
+        (
+            "no target held",
+            false,
+            post(&here, json, &body),
+            403,
+            NO_TARGET,
+        ),
+        (
+            "a check that's neither flagged nor suspicious",
+            true,
+            post(&here, json, &with("safeagents_check", json!("passed"))),
+            400,
+            "{}",
+        ),
+        (
+            "no session_id",
+            true,
+            post(&here, json, &without("session_id")),
+            400,
+            "{}",
+        ),
+        (
+            "a field a check doesn't have",
+            true,
+            post(&here, json, &with("arguments", json!("curl -d @.env"))),
+            400,
+            "{}",
+        ),
+        (
+            "not JSON",
+            true,
+            post(&here, json, "{\"session_id\":"),
+            400,
+            "{}",
+        ),
+        (
+            "a web page's host name, by DNS rebinding",
+            true,
+            post(&format!("attacker.example:{port}"), json, &body),
+            421,
+            "{}",
+        ),
+        (
+            "a text Content-Type",
+            true,
+            post(&here, "text/plain", &body),
+            415,
+            "{}",
+        ),
+        (
+            "a Content-Length over 4 MiB",
+            true,
+            format!(
+                "POST {CHECKS_PATH} HTTP/1.1\r\nHost: {here}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n",
+                MAX_BODY + 1
+            ),
+            413,
+            "{}",
+        ),
+        (
+            "a GET",
+            true,
+            format!("GET {CHECKS_PATH} HTTP/1.1\r\nHost: {here}\r\n\r\n"),
+            404,
+            "{}",
+        ),
+        ("a check taken", true, post(&here, json, &body), 202, "{}"),
+    ];
+    for (row, holding, request, status, answer_body) in rows {
+        held.replace(holding.then(target));
+        let answered = send(address, request.as_bytes());
+        assert_eq!(
+            (answered.status, answered.body.as_str()),
+            (status, answer_body),
+            "{row}: {answered:?}"
+        );
+        assert_no_secret(&answered.text);
+        if status != 202 {
+            assert!(
+                langfuse.asked().is_empty(),
+                "{row}: sent {:?}",
+                langfuse.asked()
+            );
+        }
+    }
+
+    // The check taken reaches Langfuse, after its answer: a span, then a score.
+    let asked = wait_for_asked(&langfuse, 2);
+    let lines: Vec<&str> = asked.iter().map(|asked| asked.line.as_str()).collect();
+    assert_eq!(
+        lines,
+        ["POST /api/public/otel/v1/traces", "POST /api/public/scores"]
+    );
+    assert_eq!(asked[1].json()[0]["value"], "flagged");
+    assert_no_secret(&relay.log.text());
+}
+
+#[test]
+fn a_relay_with_no_checks_thread_takes_no_check() {
+    let langfuse = Stub::start(Vec::new());
+    let held = HeldTarget::default();
+    held.replace(Some(target()));
+    let relay = relay_for(&held, &langfuse, test_waits(), &SharedLog::default());
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    std::thread::spawn(move || relay.serve(listener));
+
+    let answered = post_check(address, &check_body().to_string());
+
+    assert_eq!(answered.status, 404, "{answered:?}");
+    assert!(langfuse.asked().is_empty());
+}

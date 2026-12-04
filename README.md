@@ -940,7 +940,9 @@ file) and tags each span with its org. They go in and out with the base URL abov
 answer gave this Device a Langfuse target and the relay holds 8898; Warden saying no (a Personal device, say) takes
 them out at the service's next read of it, once each heartbeat (every 5 minutes); Warden not answering leaves them
 as they are. Guard Local sets none of Claude Code's `OTEL_LOG_*` flags, so your prompts and tool
-details aren't in the spans (what is: `docs/data.md`, "The company's Langfuse"). A Personal device sends no traces.
+details aren't in the spans (what is: `docs/data.md`, "The company's Langfuse"). SafeAgents' checks go there too:
+Claude Code's hook posts each one to the relay, which sends it as a `safeagents.check` span and a `safeagents.check`
+score, in that session's traces. A Personal device sends no traces and no checks.
 
 Guard Local stays out of the way of telemetry of your own, as it does for a base URL. Any `OTEL_*` variable,
 `CLAUDE_CODE_ENABLE_TELEMETRY` or `CLAUDE_CODE_ENHANCED_TELEMETRY_BETA` set in the shell you log in from keeps its
