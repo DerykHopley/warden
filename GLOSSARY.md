@@ -185,7 +185,8 @@ scan can see it (see Fixed): it counts in neither part, since nothing fixed it.
 
 **Fixed**:
 The next scan no longer sees the Finding. Set only by a rescan, never by hand. A Device's Finding is also set Fixed
-when no later scan can see it: its Device is replaced by a later login, or its person's Laptop profile is taken away.
+when no later scan can see it: its Device is replaced by a later login, its person's Laptop profile is taken away, or
+its person leaves the Team.
 Its history then names the person whose action it was and the reason. It isn't a fix, so it stays out of the Fix
 rate. A later report that sees it reopens it.
 _Avoid_: resolved, closed

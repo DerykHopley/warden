@@ -1,5 +1,6 @@
-// A Device's Findings when no later report can reach it (Guard Local spec #562, story 8; #886): the Device replaced
-// by a later login (#875), or its person's Laptop profile taken away by an Admin. Each Open or Accepted Finding on it
+// A Device's Findings when no later report can reach it (Guard Local spec #562, story 8; #886, #1063): the Device
+// replaced by a later login (#875), its person's Laptop profile taken away by an Admin, or its person leaving the Team
+// (the leave step deletes it). Each Open or Accepted Finding on it
 // is Fixed, with the person whose action it was as its Actor and a reason naming the Device and the cause; a False
 // positive stays. A later report that sees it reopens it, as any Fixed one. One app holds the Device API, the
 // device-code approval and the Laptop profiles routes on the same Findings; the database is the suite's real one, each
@@ -8,6 +9,7 @@ import { randomBytes } from "node:crypto";
 import {
   DeviceCodeStarted,
   DeviceTokenIssued,
+  MembersBody,
   OverviewBody,
   StandingAcceptance,
   TeamDevicesBody,
@@ -27,10 +29,13 @@ import {
   ALICE,
   BOB,
   CAROL,
+  codeOf,
   device,
   devicesApp,
   type DeviceSuite,
   issued,
+  leave,
+  leaving,
   ORG_A,
   ORG_B,
   reportOf,
@@ -40,6 +45,7 @@ import { laptopProfileInput } from "./laptop-profile-fixtures.ts";
 
 const RULE = "guard/device-login-outside-org";
 const HASH_RULE = "guard/device-hash-mismatch";
+const FOLDER_RULE = "guard/device-unrouted-claude-folder";
 /** A Guard Local hash no list accepts: a report of it raises a hash mismatch. */
 const OTHER_GUARD_LOCAL = {
   guard_local: { version: "0.1.1", sha256: "0123456789abcdef".repeat(4) },
@@ -73,6 +79,8 @@ const coveredBy = (acceptance: { id: string; reason: string }) =>
   `Standing acceptance ${acceptance.id}: ${acceptance.reason}`;
 
 const KIND_TO_COMPANY = "its kind was changed to company";
+const LEFT = "its person left the Team";
+const TAKEN_AWAY = "their Laptop profile was taken away";
 const PROFILE_GIVEN = "its person was given another Laptop profile";
 
 /**
@@ -80,7 +88,7 @@ const PROFILE_GIVEN = "its person was given another Laptop profile";
  * Lead, with none), and the app with the Device API and the Laptop profiles routes on one test clock and one Findings.
  */
 async function world() {
-  const { app, clock, findings } = devicesApp(suite, {
+  const { app, clock, findings, inClerk } = devicesApp(suite, {
     acceptedHashes: ACCEPTING_SHA,
     laptopProfiles: true,
   });
@@ -235,10 +243,15 @@ async function world() {
     ),
   });
 
+  /** Every Finding on `on`, of any Rule. */
+  const findingsOn = async (on: { id: string }) =>
+    (await findings.list(team)).filter((f) => f.asset.kind === "device" && f.asset.ref === on.id);
+
   return {
     app,
     clock,
     findings,
+    inClerk,
     team,
     p,
     q,
@@ -252,6 +265,7 @@ async function world() {
     issuedBy,
     assign,
     findingOn,
+    findingsOn,
     historyOf,
     everything,
   };
@@ -749,6 +763,295 @@ describe("story 8: a kind change or a profile given re-stands a Device's Finding
     ]);
     expect((await w.assign(ALICE, w.q)).status).toBe(204);
     expect((await w.findingOn(alices)).status).toBe("open");
+  });
+});
+
+describe("story 8: a leaver's Devices (#1063)", () => {
+  /** The Team's Findings lock, held by another session: a gate each act queues on, in the order started. */
+  const findingsGate = (team: string) =>
+    heldOpen(team, "select pg_advisory_xact_lock(hashtextextended($1::text, 0))", [team]);
+
+  it("a leaver's Device Findings are Fixed with a named reason", async () => {
+    const w = await world();
+    const alices = await w.newDevice(ALICE);
+    await w.report(alices, ORG_B, { ...OTHER_GUARD_LOCAL, other_claude_folders: 2 });
+    const lead = { kind: "person" as const, id: CAROL };
+    await w.findings.accept(w.team, (await w.findingOn(alices, HASH_RULE)).id, {
+      actor: lead,
+      reason: "The Lead's own reason",
+      until: inDays(7),
+    });
+    await w.findings.markFalsePositive(w.team, (await w.findingOn(alices, FOLDER_RULE)).id, {
+      actor: lead,
+      reason: "Not a second folder at all",
+    });
+    const before = {
+      login: await w.findingOn(alices),
+      hash: await w.findingOn(alices, HASH_RULE),
+      falsePositive: await w.findingOn(alices, FOLDER_RULE),
+    };
+    expect([before.login.status, before.hash.status, before.falsePositive.status]).toEqual([
+      "open",
+      "accepted",
+      "false_positive",
+    ]);
+    const falsePositiveHistory = await w.historyOf(before.falsePositive);
+
+    await leave(suite, w.app, w.inClerk, w.team, ALICE);
+
+    for (const [finding, rule] of [
+      [before.login, RULE],
+      [before.hash, HASH_RULE],
+    ] as const) {
+      expect(await w.findingOn(alices, rule)).toMatchObject({
+        status: "fixed",
+        accepted_reason: null,
+        accepted_until: null,
+        unconfirmed_fix: null,
+      });
+      expect((await w.historyOf(finding)).at(-1)).toEqual({
+        status_before: finding.status,
+        status_after: "fixed",
+        actor_kind: "person",
+        actor_id: ALICE,
+        reason: closed(alices.id, LEFT),
+        standing_acceptance_id: null,
+      });
+    }
+    expect(await w.findingOn(alices, FOLDER_RULE)).toEqual(before.falsePositive);
+    expect(await w.historyOf(before.falsePositive)).toEqual(falsePositiveHistory);
+  });
+
+  it("the leave step closes every Device of each leaver, and only theirs", async () => {
+    const w = await world();
+    const [first, second] = [await w.newDevice(ALICE), await w.newDevice(ALICE)];
+    const bobs = await w.newDevice(BOB);
+    for (const laptop of [first, second, bobs]) await w.report(laptop, ORG_B);
+    const carols = await giveAndReport(w, CAROL);
+    const bobsBefore = await w.findingOn(bobs);
+    const bobsHistory = await w.historyOf(bobsBefore);
+
+    const listed = await leaving(suite, w.app, w.inClerk, w.team, [ALICE, CAROL]);
+    expect(listed.status).toBe(200);
+
+    for (const [on, leaver] of [
+      [first, ALICE],
+      [second, ALICE],
+      [carols, CAROL],
+    ] as const) {
+      const finding = await w.findingOn(on);
+      expect(finding.status).toBe("fixed");
+      expect((await w.historyOf(finding)).at(-1)).toMatchObject({
+        status_before: "open",
+        status_after: "fixed",
+        actor_kind: "person",
+        actor_id: leaver,
+        reason: closed(on.id, LEFT),
+      });
+    }
+    expect(await w.findingOn(bobs)).toEqual(bobsBefore);
+    expect(bobsBefore.status).toBe("open");
+    expect(await w.historyOf(bobsBefore)).toEqual(bobsHistory);
+  });
+
+  it("the Overview's Fix rate leaves out a leaver's closed Finding", async () => {
+    const w = await world();
+    const [alices, bobs] = [await w.newDevice(ALICE), await w.newDevice(BOB)];
+    for (const laptop of [alices, bobs]) await w.report(laptop, ORG_B);
+
+    // A fix a report saw, and a leaver's close.
+    await w.report(bobs, ORG_A);
+    await leave(suite, w.app, w.inClerk, w.team, ALICE);
+    for (const on of [alices, bobs]) expect((await w.findingOn(on)).status).toBe("fixed");
+
+    const overview = await call(w.app, suite.key, "GET", "/api/overview", {
+      as: BOB,
+      teamId: w.team,
+    });
+
+    expect(overview.status).toBe(200);
+    expect(OverviewBody.parse(overview.body)).toMatchObject({
+      open_now: 0,
+      fix_rate: { fixed: 1, of: 1 },
+    });
+  });
+
+  it("the Admin the leave step keeps has their Device Findings left as they are", async () => {
+    const w = await world();
+    expect((await w.assign(ADMIN, w.p)).status).toBe(204);
+    const admins = await w.newDevice(ADMIN);
+    await w.report(admins, ORG_B);
+    const before = await w.everything();
+
+    // Every Admin gone from Clerk: the leave step keeps the one who joined first, marked left.
+    w.inClerk.delete(ADMIN);
+    const listed = await call(w.app, suite.key, "GET", "/api/team/members", {
+      as: CAROL,
+      teamId: w.team,
+    });
+    expect(listed.status).toBe(200);
+    expect(MembersBody.parse(listed.body).members).toContainEqual(
+      expect.objectContaining({ userId: ADMIN, left: true }),
+    );
+
+    expect(await w.everything()).toEqual(before);
+    expect((await w.findingOn(admins)).status).toBe("open");
+  });
+
+  it("a leave step that drops nobody closes nothing", async () => {
+    const w = await world();
+    const alices = await w.newDevice(ALICE);
+    await w.report(alices, ORG_B);
+    const before = await w.everything();
+
+    // It takes no Findings lock: a People read answers while another session holds it.
+    const gate = await findingsGate(w.team);
+    try {
+      const listed = await call(w.app, suite.key, "GET", "/api/team/members", {
+        as: ADMIN,
+        teamId: w.team,
+      });
+      expect(listed.status).toBe(200);
+    } finally {
+      await gate.end("rollback");
+    }
+
+    expect(await w.everything()).toEqual(before);
+    expect((await w.findingOn(alices)).status).toBe("open");
+  });
+
+  it.each([
+    ["the report first: the leave step then closes what it opened", "report"],
+    ["the leave step first: the report then finds no Device", "leave"],
+  ] as const)("a leave step and the leaver's report take turns: %s", async (_name, first) => {
+    const w = await world();
+    const alices = await w.newDevice(ALICE);
+
+    // Each queues on the Team's Findings lock, in the order started; a deadlock would fail one of them with a 500.
+    const gate = await findingsGate(w.team);
+    const acts = {
+      report: () => w.reporting(alices, ORG_B),
+      leave: () => leaving(suite, w.app, w.inClerk, w.team, [ALICE]),
+    };
+    let answers: { report: Awaited<ReturnType<typeof w.reporting>>; leave: { status: number } };
+    try {
+      const firstAct = acts[first]();
+      await gate.queued(1);
+      const secondAct = acts[first === "report" ? "leave" : "report"]();
+      await gate.queued(2);
+      await gate.end("rollback");
+      const [one, two] = await Promise.all([firstAct, secondAct]);
+      answers =
+        first === "report"
+          ? { report: one as typeof answers.report, leave: two }
+          : { report: two as typeof answers.report, leave: one };
+    } finally {
+      await gate.end("rollback");
+    }
+
+    expect(answers.leave.status).toBe(200);
+    if (first === "report") {
+      expect(answers.report.status).toBe(204);
+      const opened = await w.findingOn(alices);
+      expect(opened.status).toBe("fixed");
+      expect((await w.historyOf(opened)).at(-1)).toMatchObject({
+        status_before: "open",
+        status_after: "fixed",
+        actor_kind: "person",
+        actor_id: ALICE,
+        reason: closed(alices.id, LEFT),
+      });
+    } else {
+      expect({ status: answers.report.status, code: codeOf(answers.report) }).toEqual({
+        status: 401,
+        code: "bad_token",
+      });
+      expect(await w.findingsOn(alices)).toEqual([]);
+    }
+  });
+
+  it.each([
+    ["the take-away first: the leave step then finds it closed", "takeAway", ADMIN, TAKEN_AWAY],
+    ["the leave step first: the take-away then finds no such member", "leave", ALICE, LEFT],
+  ] as const)(
+    "a leave step and a take-away take turns: %s",
+    async (_name, first, closedBy, because) => {
+      const w = await world();
+      const alices = await w.newDevice(ALICE);
+      await w.report(alices, ORG_B);
+      const opened = await w.findingOn(alices);
+
+      const gate = await findingsGate(w.team);
+      const acts = {
+        takeAway: () => w.assign(ALICE, null),
+        leave: () => leaving(suite, w.app, w.inClerk, w.team, [ALICE]),
+      };
+      let answers: { takeAway: { status: number }; leave: { status: number } };
+      try {
+        const firstAct = acts[first]();
+        await gate.queued(1);
+        const secondAct = acts[first === "takeAway" ? "leave" : "takeAway"]();
+        await gate.queued(2);
+        await gate.end("rollback");
+        const [{ status: oneStatus }, { status: twoStatus }] = await Promise.all([
+          firstAct,
+          secondAct,
+        ]);
+        const [one, two] = [{ status: oneStatus }, { status: twoStatus }];
+        answers =
+          first === "takeAway" ? { takeAway: one, leave: two } : { takeAway: two, leave: one };
+      } finally {
+        await gate.end("rollback");
+      }
+
+      expect(answers).toEqual({
+        takeAway: { status: first === "takeAway" ? 204 : 404 },
+        leave: { status: 200 },
+      });
+      expect((await w.findingOn(alices)).status).toBe("fixed");
+      const closes = (await w.historyOf(opened)).filter((row) => row.status_after === "fixed");
+      expect(closes).toEqual([
+        {
+          status_before: "open",
+          status_after: "fixed",
+          actor_kind: "person",
+          actor_id: closedBy,
+          reason: closed(alices.id, because),
+          standing_acceptance_id: null,
+        },
+      ]);
+    },
+  );
+
+  it("a refused Role change keeps a leaver's Device Findings as they were", async () => {
+    const w = await world();
+    const alices = await w.newDevice(ALICE);
+    await w.report(alices, ORG_B);
+    const before = await w.everything();
+
+    // Alice has left Clerk; the Role change drops her, then Clerk refuses to make Bob org:admin, so all of it rolls back.
+    w.inClerk.delete(ALICE);
+    const changed = await call(w.app, suite.key, "PUT", `/api/team/members/${BOB}/role`, {
+      as: ADMIN,
+      teamId: w.team,
+      body: { role: "admin" },
+    });
+    expect(changed.status).toBe(502);
+
+    expect(await w.everything()).toEqual(before);
+    expect(
+      await withTeam(w.team, (tx) =>
+        tx.selectFrom("team_members").select("user_id").where("user_id", "=", ALICE).execute(),
+      ),
+    ).toEqual([{ user_id: ALICE }]);
+
+    // A later People read drops her, and closes her Device's Findings then.
+    const listed = await call(w.app, suite.key, "GET", "/api/team/members", {
+      as: ADMIN,
+      teamId: w.team,
+    });
+    expect(listed.status).toBe(200);
+    expect((await w.findingOn(alices)).status).toBe("fixed");
   });
 });
 

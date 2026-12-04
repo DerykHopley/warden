@@ -75,6 +75,18 @@ export type GiveInvitedProfile = (
  */
 export type HoldsLaptopProfile = (tx: Transaction<Database>, userId: string) => Promise<boolean>;
 
+/**
+ * Closes the Findings on every Device each of `leavers` holds in `team`, inside the leave step's transaction
+ * (`dropLeavers`, #1063), before their rows are locked and deleted: it takes the Team's Findings lock first, as a
+ * Device report, a poll and a take-away take it before a Role row. Built by the Guard module (ADR 0005), as the
+ * start-up file wires it.
+ */
+export type CloseLeaversDevices = (
+  tx: Transaction<Database>,
+  team: string,
+  leavers: readonly string[],
+) => Promise<void>;
+
 /** One invitation, as Warden asks Clerk's Backend API to send it. */
 export type ClerkInvitationRequest = {
   organizationId: string;
@@ -565,6 +577,7 @@ export function createMembers({
   clerkTimeoutMs = CLERK_TIMEOUT_MS,
   giveInvitedProfile,
   holdsLaptopProfile,
+  closeLeaversDevices,
 }: {
   withTeam: WithTeam;
   clerkOrganizations: ClerkOrganizations;
@@ -574,6 +587,8 @@ export function createMembers({
   giveInvitedProfile?: GiveInvitedProfile;
   /** Whether a person typing a link has a Laptop profile; without it (a test's), nobody holds one. */
   holdsLaptopProfile?: HoldsLaptopProfile;
+  /** Closes the Findings on a leaver's Devices in the leave step; without it (a test's), it closes nothing. */
+  closeLeaversDevices?: CloseLeaversDevices;
 }): Members {
   /** Clerk's answer to `call`, or a throw when it refuses or takes longer than `clerkTimeoutMs`. */
   async function askClerk<T>(call: Promise<T>): Promise<T> {
@@ -725,7 +740,9 @@ export function createMembers({
    * stay, the one kept marked `left`. Run under the Team's lock, which first visits and Role changes take too. A row
    * stored after the list was read (someone joining meanwhile, or rejoining after a drop) isn't judged by it. When no
    * Admin is left, the departed Admin who joined first is kept, so the Team keeps one (threat A8). Every dropped row is
-   * locked, by `user_id`, before the first delete (#851).
+   * locked, by `user_id`, before the first delete (#851). Before that, the Findings on each dropped person's Devices
+   * are closed (`closeLeaversDevices`, #1063), which takes the Team's Findings lock; a step that drops nobody doesn't
+   * take it, so a People read never waits on a Scan.
    */
   async function dropLeavers(
     tx: Transaction<Database>,
@@ -743,7 +760,14 @@ export function createMembers({
     // Every leaver's row first, in one order, before any delete: a delete's cascade takes that leaver's link, Devices
     // and requests, so deleting one before the next is locked would hold those while waiting for the next one's row,
     // which a poll or a typed link holds while it waits on them (#851). Each takes their own row first, as this does.
+    // Their Devices' Findings are closed before that, as the cascade deletes the Devices: the close takes the Team's
+    // Findings lock, which a report, a poll and a take-away take before a Role row, so it comes before the rows too.
     if (dropped.length > 0) {
+      await closeLeaversDevices?.(
+        tx,
+        team,
+        dropped.map((row) => row.user_id),
+      );
       await tx
         .selectFrom("team_members")
         .select("user_id")

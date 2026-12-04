@@ -286,6 +286,18 @@ export interface Findings {
     team: string,
     work: (tx: Transaction<Database>) => Promise<T>,
   ): Promise<T>;
+
+  /**
+   * `deviceChange` inside the caller's own transaction `tx` (a `withTeam` one in `team`), not one of its own: for a
+   * change another module's transaction makes, such as the leave step's (#1063). It takes the Team's Findings lock in
+   * `tx` (held until `tx` ends; taking it again in the same transaction doesn't wait), then runs `work` and applies its
+   * `change` as `deviceChange` does. Returns `work`'s result; it all commits or rolls back with `tx`.
+   */
+  deviceChangeIn<T extends { change?: DeviceFindingsChange }>(
+    tx: Transaction<Database>,
+    team: string,
+    work: (tx: Transaction<Database>) => Promise<T>,
+  ): Promise<T>;
 }
 
 /**
@@ -378,6 +390,18 @@ export async function findingOf(
   const finding = (await findings.list(team)).find((f) => f.id === id);
   if (finding === undefined) throw new NotFound(id);
   return finding;
+}
+
+/** `Findings.deviceChangeIn`: needs no store of its own, as it runs in the caller's transaction. */
+async function deviceChangeIn<T extends { change?: DeviceFindingsChange }>(
+  tx: Transaction<Database>,
+  team: string,
+  work: (tx: Transaction<Database>) => Promise<T>,
+): Promise<T> {
+  await lockTeamFindings(tx, team);
+  const result = await work(tx);
+  if (result.change !== undefined) await applyDeviceChange(tx, team, result.change);
+  return result;
 }
 
 export function createFindings({
@@ -488,13 +512,10 @@ export function createFindings({
     },
 
     deviceChange(team, work) {
-      return withTeam(team, async (tx) => {
-        await lockTeamFindings(tx, team);
-        const result = await work(tx);
-        if (result.change !== undefined) await applyDeviceChange(tx, team, result.change);
-        return result;
-      });
+      return withTeam(team, (tx) => deviceChangeIn(tx, team, work));
     },
+
+    deviceChangeIn,
 
     list(team) {
       return withTeam(team, async (tx) =>

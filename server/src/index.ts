@@ -150,13 +150,18 @@ const laptopProfiles = createLaptopProfiles({
   withTeam,
   profileSecretsKey: config.profileSecretsKey,
 });
-// Each person's Role and link, which the app's routes and Guard's own-sessions route read.
+// Guard's Devices: the Device API's and the Team's Devices on the dashboard API share one store. A replacing login
+// closes the old Device's Findings through `findings`, and the leave step a leaver's.
+const devices = createDevices({ withTeam, linkVerified, findings });
+// Each person's Role and link, which the app's routes and Guard's own-sessions route read. The leave step closes a
+// leaver's Device Findings through Guard's Devices store, in its own transaction (#1063).
 const members = createMembers({
   withTeam,
   clerkOrganizations: clerkOrganizations(clerk.organizations),
   logger,
   giveInvitedProfile: laptopProfiles.giveInvited,
   holdsLaptopProfile: laptopProfiles.holdsLaptopProfile,
+  closeLeaversDevices: devices.closeLeaversDevices,
 });
 // Guard Local's releases, read through the read-only App on GUARD_LOCAL_RELEASE_REPO; without either, the download
 // routes answer 503. The routes share one per-address limit, kept in this instance's memory.
@@ -166,9 +171,6 @@ const guardLocalDownloadLimit = createGuardLocalDownloadLimit();
 // login's link. Without WARDEN_PSEUDONYM_KEY there is none.
 const pseudonymOf =
   config.pseudonymKey === undefined ? undefined : pseudonymOfUserName(config.pseudonymKey);
-// Guard's Devices: the Device API's and the Team's Devices on the dashboard API share one store. A replacing login
-// closes the old Device's Findings through `findings`.
-const devices = createDevices({ withTeam, linkVerified, findings });
 // The Device token check every route behind the token shares, so an address's refused tokens are counted once.
 const requireDevice = createRequireDevice({ devices, behindCloudRun: config.behindCloudRun });
 const appDeps: AppDeps = {
