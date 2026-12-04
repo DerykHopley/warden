@@ -76,6 +76,14 @@ function readGrader(
   return paidModel("WARDEN_EVAL_GRADER", grader, keys);
 }
 
+/** The grader alone, for the grader check (`eval:chat-grader`): WARDEN_EVAL_GRADER, its URL or its key. */
+export function readGraderSetting(env: Record<string, string | undefined>): ChatEvalModel {
+  return readGrader(env, env.WARDEN_EVAL_LOCAL_URL?.trim() || undefined, {
+    anthropic: env.ANTHROPIC_API_KEY || undefined,
+    openRouter: env.OPENROUTER_API_KEY || undefined,
+  });
+}
+
 /**
  * The run's settings from `env`: `readEvalSettings`'s, each paid model sent to the provider its key allows, and the
  * grader (WARDEN_EVAL_GRADER). A paid model needs OPENROUTER_API_KEY only when it goes to OpenRouter. Throws at the

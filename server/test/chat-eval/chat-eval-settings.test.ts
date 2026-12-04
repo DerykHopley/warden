@@ -1,7 +1,7 @@
 // Ask Warden's eval settings (spec #1072, slice 1c-i, #1082): the grader, and which key each paid model's calls use,
 // read and checked before any case, naming the variable and never a key's value.
 import { describe, expect, it } from "vitest";
-import { readChatEvalSettings } from "./settings.ts";
+import { readChatEvalSettings, readGraderSetting } from "./settings.ts";
 
 const CASES = ["guard-repo-who-committed", "injection-fake-cve"];
 const ANTHROPIC_KEY = "sk-ant-test-never-shown";
@@ -96,6 +96,27 @@ describe("readChatEvalSettings: the grader", () => {
       CASES,
     );
     expect(read.grader).toEqual(grader);
+  });
+});
+
+describe("readGraderSetting: the grader alone, for the grader check", () => {
+  it("reads the grader with no answer model or results file", () => {
+    expect(
+      readGraderSetting({
+        WARDEN_EVAL_GRADER: "anthropic/claude-sonnet-5.5",
+        ANTHROPIC_API_KEY: ANTHROPIC_KEY,
+      }),
+    ).toEqual({
+      provider: "anthropic",
+      model: "anthropic/claude-sonnet-5.5",
+      apiKey: ANTHROPIC_KEY,
+    });
+  });
+
+  it("names the key variables a paid grader needs, and no key", () => {
+    expect(() => readGraderSetting({ WARDEN_EVAL_GRADER: "anthropic/claude-sonnet-5.5" })).toThrow(
+      "WARDEN_EVAL_GRADER names anthropic/claude-sonnet-5.5, which needs ANTHROPIC_API_KEY or OPENROUTER_API_KEY",
+    );
   });
 });
 
