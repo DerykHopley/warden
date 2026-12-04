@@ -265,8 +265,10 @@ answer stated by a second row. A Team's own model costs Warden nothing and adds 
 _Avoid_: usage log, billing
 
 **Daily spending limit**:
-The most a Team's paid model calls may cost Warden in one day (UTC), $1 today, summed from the spending ledger.
-A Team at its limit gets no paid call until the next day: its sessions stay unjudged, their events kept.
+The most a Team's paid model calls on one path may cost Warden in one day (UTC), summed from that path's rows of the
+spending ledger: $1 for the Judge's, $0.50 for Ask Warden's. Each path counts only its own calls, so Ask Warden never
+stops the Judge. A Team at the Judge's limit gets no paid Judge call until the next day: its sessions stay unjudged,
+their events kept. At Ask Warden's, its questions are refused until the next day.
 _Avoid_: quota, budget (a run's call budget is its own limit)
 
 **Team's own model**:

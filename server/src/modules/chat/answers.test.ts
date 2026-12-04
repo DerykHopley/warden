@@ -4,7 +4,7 @@
 // assessments are fakes here; the test database's cases are in `test/chat-answers.test.ts`.
 import { fingerprint, Finding, type Observation } from "@warden/contracts";
 import { DEMO_OBSERVATIONS } from "@warden/contracts/demo";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { completion, fakeOpenRouter, withUsage } from "../../../test/fake-openrouter.ts";
 import { ModelCallFailed } from "../guard/judge-model.ts";
 import { CveNotInSnapshot, PatchFindingNotFound } from "../patch/errors.ts";
@@ -102,6 +102,23 @@ describe("ChatAnswers.answer's question", () => {
     ).rejects.toThrow(new QuestionRefused("too_long"));
 
     expect(calls).toHaveLength(1);
+  });
+
+  it(`refuses a question over twice ${QUESTION_MAX_LENGTH} UTF-16 code units before walking its characters`, async () => {
+    // A code point is at most two code units, so the length alone refuses it: a huge question is never spread.
+    const { answers, calls } = answersWith(() => completion(ANSWER));
+    const question = "x".repeat(QUESTION_MAX_LENGTH * 2 + 1);
+    const walk = vi.spyOn(String.prototype, Symbol.iterator);
+
+    const refused = await answers
+      .answer(TEAM, { findingId: ENV.id, question })
+      .catch((error: unknown) => error);
+    const walks = walk.mock.calls.length;
+    walk.mockRestore();
+
+    expect(refused).toEqual(new QuestionRefused("too_long"));
+    expect(walks).toBe(0);
+    expect(calls).toEqual([]);
   });
 });
 

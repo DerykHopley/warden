@@ -6,6 +6,7 @@ import { sql } from "kysely";
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import {
+  CHAT_DAILY_SPENDING_LIMIT_USD,
   createSpending,
   TEAM_DAILY_SPENDING_LIMIT_USD,
   UNBILLED,
@@ -184,6 +185,26 @@ describe("a paid call's reservation", () => {
 
     expect(await spending.reserve(team, CALL)).toEqual({ limited: TEAM_DAILY_SPENDING_LIMIT_USD });
     expect(await rows(team)).toHaveLength(1);
+  });
+
+  it(`reserves no chat call for a Team whose chat spending today reached its limit ($${CHAT_DAILY_SPENDING_LIMIT_USD}), and still reserves a Judge call`, async () => {
+    const team = await newTeam(withTeam);
+    await spending.record(team, entry(CHAT_DAILY_SPENDING_LIMIT_USD, { path: "chat" }));
+
+    expect(await spending.reserve(team, { path: "chat", model: "test/chat-model" })).toEqual({
+      limited: CHAT_DAILY_SPENDING_LIMIT_USD,
+    });
+    expect(await spending.reserve(team, CALL)).toEqual({ id: expect.any(String) });
+    expect((await rows(team)).map((row) => row.path)).toEqual(["chat", "judge"]);
+  });
+
+  it(`reserves a chat call for a Team whose Judge spending today reached the Judge's limit ($${TEAM_DAILY_SPENDING_LIMIT_USD})`, async () => {
+    const team = await newTeam(withTeam);
+    await spending.record(team, entry(TEAM_DAILY_SPENDING_LIMIT_USD));
+
+    expect(await spending.reserve(team, { path: "chat", model: "test/chat-model" })).toEqual({
+      id: expect.any(String),
+    });
   });
 
   it("takes turns per Team: of ten reservations at once at $0.96, one goes through", async () => {

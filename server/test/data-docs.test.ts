@@ -174,6 +174,20 @@ describe("docs/data.md", () => {
     expect(leaves).toMatch(/2 calls/);
   });
 
+  it("names Ask Warden's call in the OpenRouter row: the question and the focused Finding's masked record, on the same ZDR fields (#1117)", () => {
+    const openRouter = row("OpenRouter and the model providers behind it");
+    expect(openRouter).toMatch(/Ask Warden[^|]*question[^|]*focused Finding's[^|]*masked record/);
+    expect(openRouter).toMatch(/Built: [^|]*Ask Warden's call[^|]*`zdr`[^|]*#1117/);
+  });
+
+  it("names the spending ledger's chat path and each path's own limit (#1117)", () => {
+    const ledger = row("Cloud SQL: spending ledger");
+    expect(ledger).toMatch(/its path \(`judge` or `chat`\)/);
+    expect(ledger).toMatch(/Built: [^|]*Ask Warden's[^|]*`chat` path[^|]*#1117/);
+    expect(leaves).toMatch(/\$0\.50 a day[^\n]*per Team[^\n]*Ask Warden/);
+    expect(leaves).toMatch(/20 questions an hour/);
+  });
+
   it("names the Judge's three secrets, read by the Scan Jobs' accounts only, and marks Langfuse built (#482)", () => {
     const secretManager = row("Secret Manager");
     for (const secret of [
