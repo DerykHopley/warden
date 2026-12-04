@@ -19,21 +19,24 @@
 //   membership for each of that Team's people, as the global setup hands them over (`E2E_FAKE_CLERK_PEOPLE`, an
 //   Organization id to its people's user ids), so every People read keeps everyone the global setup opened;
 // - a user's Discord OAuth token (`GET /v1/users/<id>/oauth_access_tokens/oauth_discord`, what the Discord check reads,
-//   #855): for each of the Discord fake's people (`DISCORD_PEOPLE`) with a token, a one-item page of it and its scopes;
-//   for one without, an empty page, as Clerk answers someone who never signed in with Discord; anyone else, 404, as
-//   Clerk's `resource_not_found` for a user it doesn't hold. The token is in the answer only, never in the log;
+//   #855): for each of the Discord fake's people (`STAGED_PEOPLE`, both casts) with a token, a one-item page of it and
+//   its scopes; for one without, an empty page, as Clerk answers someone who never signed in with Discord; anyone
+//   else, 404, as Clerk's `resource_not_found` for a user it doesn't hold. A copy of one of them (their user id, then
+//   `COPY_OF` and any suffix) is answered as they are. The token is in the answer only, never in the log;
 // - creating an Organization (`POST /v1/organizations`, what `POST /api/teams` makes, spec #845): a new id that holds
 //   its name (`createdOrganizationName` reads it back, for the browser stand-in's switch), kept in memory, with its
 //   `created_by` user as its one `org:admin` member in every membership read from then on;
 // - deleting an Organization (`DELETE /v1/organizations/<id>`): one created here goes, and Clerk's deleted object
-//   answers; any other answers 404, as Clerk's `resource_not_found`.
+//   answers; any other answers 404, as Clerk's `resource_not_found`;
+// - a session (`GET /v1/sessions/<id>`, what Team creation asks of a pending session, #939): pending on the
+//   choose-organization task, the only task a browser test stages.
 // A user id written to the file `E2E_FAKE_CLERK_LEFT` names (one a line) has left: it's left out of every membership
 // list from then on (story 4). Any other call answers 501, so a test that starts making one fails loudly rather than
 // reaching Clerk. Each call is appended to the file `E2E_FAKE_CLERK_LOG` names (when set) as one JSON line of its
 // method, path (with its query) and JSON body, never its headers, so never its secret key. Only `node:` modules are
 // imported, and the Discord fake, which imports only them: Node loads this file as it is, types stripped.
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
-import { DISCORD_PEOPLE } from "./fake-discord.ts";
+import { STAGED_PEOPLE } from "./fake-discord.ts";
 
 /** One call the fake answered, as it logs it. `body` is the request's JSON body, or null when it had none. */
 export type Logged = { method: string; path: string; body: unknown };
@@ -57,6 +60,7 @@ const ON_ORGANIZATION = /^\/v1\/organizations\/([^/]+)\/(invitations|memberships
 const ON_INVITATION_REVOKE = /^\/v1\/organizations\/([^/]+)\/invitations\/([^/]+)\/revoke$/;
 const ON_DISCORD_TOKEN = /^\/v1\/users\/([^/]+)\/oauth_access_tokens\/oauth_discord$/;
 const ON_ONE_ORGANIZATION = /^\/v1\/organizations\/([^/]+)$/;
+const ON_SESSION = /^\/v1\/sessions\/([^/]+)$/;
 
 /** A created Organization's id: when the fake started and its count (so no run reuses one), then its name. */
 const CREATED_ID = /^org_e2e_new_\d+_\d+_(.+)$/;
@@ -88,9 +92,16 @@ const organizationJson = ({ id, name, createdBy, createdAt }: Created) => ({
   updated_at: createdAt,
 });
 
+/**
+ * What joins a staged person's user id to a copy's suffix: a test signing in as `<userId>${COPY_OF}<suffix>` is its own
+ * copy of them, so the token reads under that id are its calls alone, also under `--repeat-each` (#1012).
+ */
+export const COPY_OF = "_copy_";
+
 /** Clerk's answer for a user's Discord OAuth token, in its wire format: a page of `oauth_access_token` items. */
 function discordTokenAnswer(userId: string): Response {
-  const person = Object.values(DISCORD_PEOPLE).find((p) => p.userId === userId);
+  const [staged] = userId.split(COPY_OF);
+  const person = STAGED_PEOPLE.find((p) => p.userId === staged);
   if (person === undefined) return refuse(404, "resource_not_found", "not found");
   const data =
     person.token === null
@@ -359,6 +370,16 @@ export function createFakeClerk({
     const [, discordUser] = ON_DISCORD_TOKEN.exec(url.pathname) ?? [];
     if (request.method === "GET" && discordUser !== undefined)
       return discordTokenAnswer(discordUser);
+
+    const [, sessionId] = ON_SESSION.exec(url.pathname) ?? [];
+    if (request.method === "GET" && sessionId !== undefined) {
+      return json(200, {
+        object: "session",
+        id: sessionId,
+        status: "pending",
+        tasks: [{ key: "choose-organization" }],
+      });
+    }
 
     return refuse(501, "e2e_not_faked", `${request.method} ${url.pathname}`);
   };

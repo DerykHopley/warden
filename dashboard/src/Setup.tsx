@@ -15,7 +15,16 @@ import {
   type ScanBody,
   type TeamCatalogue,
 } from "@warden/contracts";
-import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import { NOT_ANSWERING, TEAM_NOT_OPENED, tryAgainIn, type GetToken, type Refused } from "./api.ts";
 import type { PageProps } from "./App.tsx";
 import { calendarDayWords, dayAndTimeWords } from "./date-words.ts";
@@ -62,6 +71,8 @@ import {
   CallRefused,
   TeamRefused,
   useLastAnswer,
+  useRefToFirstShown,
+  useRetryFocus,
   useTeamRead,
   type WardenCall,
 } from "./warden-call.tsx";
@@ -183,20 +194,27 @@ export function SetupPage(props: PageProps) {
     findLandingHeading,
   );
   const sectionProps = { ...props, onAnswered };
+  const githubHeading = useRef<HTMLHeadingElement>(null);
+  const writeHeading = useRef<HTMLHeadingElement>(null);
   return (
     <>
       <h1>Setup</h1>
       <section className="setup-section" aria-labelledby="setup-github">
-        <h2 id="setup-github">GitHub</h2>
-        <GitHubSection {...sectionProps} refreshMe={roleChanged} />
+        <h2 id="setup-github" ref={githubHeading} tabIndex={-1}>
+          GitHub
+        </h2>
+        <GitHubSection {...sectionProps} refreshMe={roleChanged} heading={githubHeading} />
       </section>
       <section className="setup-section" aria-labelledby="setup-write">
-        <h2 id="setup-write">Grant write access</h2>
+        <h2 id="setup-write" ref={writeHeading} tabIndex={-1}>
+          Grant write access
+        </h2>
         <AppSection
           {...sectionProps}
           refreshMe={roleChanged}
           words={WRITE_WORDS}
           HowTo={WriteAppHowTo}
+          heading={writeHeading}
         />
         <WriteGrantList {...sectionProps} />
       </section>
@@ -224,7 +242,11 @@ export function SetupPage(props: PageProps) {
   );
 }
 
-type AppProps = PageProps & { words: AppWords };
+type AppProps = PageProps & {
+  words: AppWords;
+  /** The heading the app's Retry sits under, out of the Tab order: focus goes there when nothing takes Retry's place. */
+  heading: RefObject<HTMLHeadingElement | null>;
+};
 
 /** An app's how-to for an Admin, under the install link: told whether this Warden has no settings for the app. */
 type HowTo = (props: { notSetUp: boolean }) => ReactNode;
@@ -244,8 +266,12 @@ function AppSection(props: AppSectionProps) {
 /**
  * The app's settings, asked for only by an Admin: a Lead or a Member never calls the app's settings route. Like every
  * Setup read, it's asked only once /api/me confirms the Team the page was opened in (`useTeamRead`, #820).
+ *
+ * Its Retry keeps focus as every card's does (`useRetryFocus`, #1029): once an answer takes Retry's place, focus goes
+ * to the control that replaced it, which takes `takesRetrysPlace` as its ref: the install link, or "Sign in with GitHub".
+ * An answer that shows only a line puts nothing in Retry's place, so focus goes to `heading` (#1041).
  */
-function useGitHubApp({ getToken, me, onSessionEnded, refreshMe, words }: AppProps) {
+function useGitHubApp({ getToken, me, onSessionEnded, refreshMe, words, heading }: AppProps) {
   const { app: wardenApp } = words;
   const read = useCallback(
     (confirmed: GetToken) => fetchGitHubApp(confirmed, wardenApp),
@@ -257,34 +283,50 @@ function useGitHubApp({ getToken, me, onSessionEnded, refreshMe, words }: AppPro
   useEffect(() => {
     if (notAdmin) refreshMe();
   }, [notAdmin, refreshMe]);
-  return app;
+  // The ask Retry is pressed for: a new Team's is a new ask, whose answer moves no focus.
+  const asked = useMemo(() => ({ read, team: me.team }), [read, me.team]);
+  const replacedBy = useRef<HTMLElement>(null);
+  const takesRetrysPlace = useCallback((control: HTMLElement | null) => {
+    replacedBy.current = control;
+  }, []);
+  const replacedOrHeading = useRefToFirstShown(replacedBy, heading);
+  const retry = useRetryFocus(asked, app.result, app.refresh, replacedOrHeading);
+  return { result: app.result, retry, takesRetrysPlace };
 }
 
+type GitHubApp = ReturnType<typeof useGitHubApp>;
+
 /** What the app's answer shows in place of the install link or the sign-in button: waiting, and each refusal. */
-function AppNotReady({ app, words }: { app: ReturnType<typeof useGitHubApp>; words: AppWords }) {
-  if (app.result === "loading") return <p className="muted">{words.asking}</p>;
-  if (app.result.kind === "not-set-up") return <p className="muted">{words.notSetUp}</p>;
-  if (app.result.kind === "not-admin") return <p className="muted">{words.adminDoes}</p>;
+function AppNotReady({
+  result,
+  retry,
+  words,
+}: Pick<GitHubApp, "result" | "retry"> & { words: AppWords }) {
+  if (result === "loading") return <p className="muted">{words.asking}</p>;
+  if (result.kind === "not-set-up") return <p className="muted">{words.notSetUp}</p>;
+  if (result.kind === "not-admin") return <p className="muted">{words.adminDoes}</p>;
   return (
     <>
-      <CallRefused result={app.result} onRetry={app.retry} />
-      <TeamRefused result={app.result} />
+      <CallRefused result={result} retry={retry} />
+      <TeamRefused result={result} />
     </>
   );
 }
 
 function InstallLink({ HowTo, onAnswered, ...props }: AppSectionProps) {
-  const app = useGitHubApp(props);
-  const answered = app.result === "loading" ? null : app.result;
+  const { result, retry, takesRetrysPlace } = useGitHubApp(props);
+  const answered = result === "loading" ? null : result;
   useReportAnswered(answered !== null, props.words.section, onAnswered);
   return (
     <>
       {answered?.kind === "app" ? (
         <p className="setup-link">
-          <a href={installUrl(answered.app.slug)}>{props.words.install}</a>
+          <a ref={takesRetrysPlace} href={installUrl(answered.app.slug)}>
+            {props.words.install}
+          </a>
         </p>
       ) : (
-        <AppNotReady app={app} words={props.words} />
+        <AppNotReady result={result} retry={retry} words={props.words} />
       )}
       {HowTo !== undefined && <HowTo notSetUp={answered?.kind === "not-set-up"} />}
     </>
@@ -482,7 +524,7 @@ function WriteAppHowTo({ notSetUp }: { notSetUp: boolean }) {
  * no line, as the Repos section already says when no repos are linked. Each part keeps its place in the tree, so the
  * install link and its how-to aren't asked again when the answer moves the linked lines above them.
  */
-function GitHubSection(props: SectionProps) {
+function GitHubSection(props: SectionProps & Pick<AppProps, "heading">) {
   const installations = useSectionRead(fetchInstallations, "installations", props);
   const { result } = installations;
   const linked =
@@ -964,12 +1006,15 @@ export function WriteAppSetupPage(props: PageProps) {
   return <ConnectPage {...props} words={WRITE_WORDS} />;
 }
 
-function ConnectPage(props: AppProps) {
+function ConnectPage(props: Omit<AppProps, "heading">) {
+  const heading = useRef<HTMLHeadingElement>(null);
   return (
     <>
-      <h1>{props.words.app.heading}</h1>
+      <h1 className="connect-heading" ref={heading} tabIndex={-1}>
+        {props.words.app.heading}
+      </h1>
       {props.me.role === "admin" ? (
-        <LinkInstallation {...props} />
+        <LinkInstallation {...props} heading={heading} />
       ) : (
         <p className="muted">{props.words.onlyAdmin}</p>
       )}
@@ -980,7 +1025,7 @@ function ConnectPage(props: AppProps) {
 function LinkInstallation(props: AppProps) {
   const { words } = props;
   const { organization } = useOrganization();
-  const app = useGitHubApp(props);
+  const { result, retry, takesRetrysPlace } = useGitHubApp(props);
   const [installationId] = useState(() =>
     installationIdFrom(new URLSearchParams(location.search).get("installation_id")),
   );
@@ -1004,7 +1049,7 @@ function LinkInstallation(props: AppProps) {
     window.addEventListener("pageshow", onPageShow);
     return () => window.removeEventListener("pageshow", onPageShow);
   }, [giveButtonBack]);
-  const ready = app.result !== "loading" && app.result.kind === "app" ? app.result.app : null;
+  const ready = result !== "loading" && result.kind === "app" ? result.app : null;
 
   // Keeping the attempt needs this tab's `sessionStorage`, and its challenge needs `crypto.subtle`, which a browser
   // gives only over https (or on localhost): without either, the button comes back with a line saying why.
@@ -1032,14 +1077,19 @@ function LinkInstallation(props: AppProps) {
         </p>
         {ready !== null ? (
           <p className="setup-link">
-            <a href={installUrl(ready.slug)}>{words.install}</a>
+            <a ref={takesRetrysPlace} href={installUrl(ready.slug)}>
+              {words.install}
+            </a>
           </p>
         ) : (
-          <AppNotReady app={app} words={words} />
+          <AppNotReady result={result} retry={retry} words={words} />
         )}
       </>
     );
   }
+  // "Last step: sign in" shows only with the button it points to: while the app call waits or is refused, only
+  // `AppNotReady`'s line shows (#986).
+  if (ready === null) return <AppNotReady result={result} retry={retry} words={words} />;
   return (
     <>
       <p>{words.through(installationId, teamName)}</p>
@@ -1048,19 +1098,16 @@ function LinkInstallation(props: AppProps) {
           {CANT_START}
         </p>
       )}
-      {ready !== null ? (
-        <button
-          type="button"
-          className="primary"
-          aria-disabled={leaving ? "true" : undefined}
-          aria-busy={leaving}
-          onClick={() => void signIn(ready.client_id, installationId)}
-        >
-          {SIGN_IN}
-        </button>
-      ) : (
-        <AppNotReady app={app} words={words} />
-      )}
+      <button
+        ref={takesRetrysPlace}
+        type="button"
+        className="primary"
+        aria-disabled={leaving ? "true" : undefined}
+        aria-busy={leaving}
+        onClick={() => void signIn(ready.client_id, installationId)}
+      >
+        {SIGN_IN}
+      </button>
     </>
   );
 }

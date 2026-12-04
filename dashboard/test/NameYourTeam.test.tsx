@@ -216,6 +216,17 @@ describe("NameYourTeamPage", () => {
       line: "Clerk didn't answer; nothing was created, try again.",
     },
     {
+      // #1008: Clerk refused the session lookup, so the try counted.
+      answer: "503 clerk_unreachable, the lookup refused",
+      res: () =>
+        json(503, {
+          error:
+            "Clerk refused to answer; nothing was created, and this try counted toward your 5 an hour. Wait a few minutes before you try again",
+          code: "clerk_unreachable",
+        }),
+      line: "Clerk refused to answer; nothing was created, and this try counted toward your 5 an hour. Wait a few minutes before you try again.",
+    },
+    {
       answer: "400 with the server's words",
       res: () => json(400, { error: "Clerk refused that name" }),
       line: "Clerk refused that name.",

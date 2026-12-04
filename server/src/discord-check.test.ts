@@ -207,6 +207,50 @@ describe("the Discord check when Clerk or Discord doesn't answer (story 6)", () 
     ]);
   });
 
+  it("logs that it was stopped before it called Discord, and no Discord step, when the token read answers after the route stopped it (#946)", async () => {
+    let answerRead: (read: ClerkDiscordToken) => void = () => {};
+    const asked: string[] = [];
+    const discordToken: DiscordTokens = {
+      read: () => new Promise((resolve) => (answerRead = resolve)),
+    };
+    // As the real adapter does: a stopped signal is a DiscordUnavailable naming the page, its code `stopped`.
+    const discordServers: DiscordServers = {
+      includes: async (_token, serverId, signal) => {
+        asked.push(serverId);
+        if (signal?.aborted) {
+          throw new DiscordUnavailable(
+            "Discord's server list, page 1",
+            undefined,
+            "was stopped",
+            "stopped",
+          );
+        }
+        return "in_server";
+      },
+    };
+    const logger = createLogger((line) => lines.push(line));
+    const stop = new AbortController();
+
+    const checked = createDiscordCheck({ discordToken, discordServers, logger }).check(
+      USER,
+      SERVER_ID,
+      stop.signal,
+    );
+    stop.abort();
+    answerRead({ kind: "token", token: TOKEN, scopes: GUILDS });
+
+    expect(await checked).toEqual({ kind: "discord_unreachable" });
+    expect(asked).toEqual([]);
+    expect(entries()).toEqual([
+      {
+        userId: USER,
+        severity: "WARNING",
+        message: "the Discord check was stopped before it called Discord",
+        time: expect.any(String),
+      },
+    ]);
+  });
+
   it("throws on any other throw from Discord's list: a bug, not an outage", async () => {
     const bug = new TypeError("Cannot read properties of undefined");
     const { check } = checkWith({ discord: { throws: bug } });

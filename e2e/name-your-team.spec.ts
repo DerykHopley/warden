@@ -3,7 +3,7 @@
 // in someone in no Organization (`signInWithNoTeamOn`); the stand-in's switch to the new Team is answered by the test.
 // The server's Organization create goes to the Clerk fake (`fake-clerk.ts`), which logs it (`E2E_FAKE_CLERK_LOG`), and
 // its Discord check to the Discord fake (`fake-discord.ts`). Ruth, on the Team creators list, is this file's alone;
-// the Discord fake's people are shared with e2e/team-creation-api.spec.ts, each well under the 5 creations an hour.
+// the Discord fake's people (`DISCORD_PEOPLE`) are this file's too: e2e/team-creation-api.spec.ts has its own (#949).
 import { appendFileSync, readFileSync } from "node:fs";
 import type { Page } from "@playwright/test";
 import { expectNoSidewaysScroll, expectRings, expectTargets } from "./a11y.ts";
@@ -299,6 +299,29 @@ test.describe("Name your Team (spec #845)", () => {
       await page.getByRole("button", { name: "Start over" }).click();
       await expectFirstDayStart(page);
       await expect(yourModules).toHaveCount(0);
+    },
+  );
+
+  // Shafi's third Team in this file: Team creation allows one person 5 tries an hour, and this file uses all of Ruth's.
+  test(
+    "#952: a returning Admin whose first day shows lands on Me at /, and on Overview once she hides it",
+    SIGNS_IN_ITSELF,
+    async ({ page, baseURL }) => {
+      await signInWithNoTeamOn(page, baseURL!, SHAFI);
+      await page.goto("/");
+      await create(page, "Shafi's returning Team");
+      await expectMeOf(page, baseURL!, "Shafi's returning Team");
+
+      // Back at `/`, no longer a first visit: her first day still shows, so it's Me, not Overview.
+      await page.goto("/");
+      await expectMeOf(page, baseURL!, "Shafi's returning Team");
+
+      const firstDay = page.getByRole("region", { name: "Your first day" });
+      await firstDay.getByRole("button", { name: "Hide this" }).click();
+      await expect(page.getByRole("button", { name: "Show your first day again" })).toBeVisible();
+      await page.goto("/");
+      await expect(page).toHaveURL(new URL("/overview", baseURL).href);
+      await expect(page.getByRole("heading", { level: 1, name: "Overview" })).toBeVisible();
     },
   );
 

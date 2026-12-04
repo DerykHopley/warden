@@ -647,7 +647,7 @@ describe("SetupPage: Grant write access (#224, story 5)", () => {
     expect(refreshMe).toHaveBeenCalledOnce();
   });
 
-  it("shows the not-answering line with Retry when the write app answers 502, and the link after Retry", async () => {
+  it("shows the not-answering line with Retry when the write app answers 502, and the link after Retry, with focus (#1029)", async () => {
     let answer = () => json(502, { error: "GitHub didn't answer" });
     renderSetup("admin", { writeApp: () => answer() });
 
@@ -655,7 +655,7 @@ describe("SetupPage: Grant write access (#224, story 5)", () => {
     answer = writeApp;
     await userEvent.click(write().getByRole("button", { name: "Retry" }));
 
-    expect(await write().findByRole("link", { name: "Install the write app" })).toBeInTheDocument();
+    expect(await write().findByRole("link", { name: "Install the write app" })).toHaveFocus();
   });
 
   it.each<Role>(["lead", "member"])(
@@ -2250,7 +2250,7 @@ describe("GitHubSetupPage", () => {
     renderGitHubSetup("?installation_id=42&setup_action=install");
 
     expect(
-      screen.getByText(
+      await screen.findByText(
         "GitHub installed the app. Last step: sign in with GitHub so Warden can check you manage installation 42, and link it to Acme.",
       ),
     ).toBeInTheDocument();
@@ -2357,15 +2357,6 @@ describe("GitHubSetupPage", () => {
       expect(callsTo("/api/github/app")).toEqual([]);
     },
   );
-
-  it("tells an Admin GitHub isn't set up on this Warden when the App call answers 503, with no button", async () => {
-    renderGitHubSetup("?installation_id=42", "admin", {
-      githubApp: () => json(503, { error: "GitHub isn't set up here" }),
-    });
-
-    expect(await screen.findByText("GitHub isn't set up on this Warden.")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Sign in with GitHub" })).toBeNull();
-  });
 });
 
 function renderWriteSetup(search: string, role: Role = "admin", routes: Routes = {}) {
@@ -2384,7 +2375,7 @@ describe("WriteAppSetupPage (#224, story 5)", () => {
       screen.getByRole("heading", { level: 1, name: "Grant write access" }),
     ).toBeInTheDocument();
     expect(
-      screen.getByText(
+      await screen.findByText(
         "GitHub installed the write app. Last step: sign in with GitHub so Warden can check you manage installation 42, and grant Acme write access through it.",
       ),
     ).toBeInTheDocument();
@@ -2437,17 +2428,183 @@ describe("WriteAppSetupPage (#224, story 5)", () => {
       expect(callsTo("/api/github/write-app")).toEqual([]);
     },
   );
+});
 
-  // The words and the 403's refreshMe are the Setup section's, tested above; here, only that no button is offered.
-  it.each([
-    [503, "Fix PRs aren't set up on this Warden."],
-    [403, "An Admin grants write access."],
-  ])("when the write app answers %i, offers an Admin no sign-in button", async (status, words) => {
-    renderWriteSetup("?installation_id=42", "admin", {
-      writeApp: () => json(status, { error: "Refused" }),
-    });
+type ConnectApp = "read" | "write";
 
-    await screen.findByText(words);
-    expect(screen.queryByRole("button", { name: "Sign in with GitHub" })).toBeNull();
+/** A Connect page for installation 42, opened by an Admin, with the app call answered by `app`. */
+function renderConnect(which: ConnectApp, app: Routes["githubApp"]) {
+  const search = "?installation_id=42&setup_action=install";
+  if (which === "read") renderGitHubSetup(search, "admin", { githubApp: app });
+  else renderWriteSetup(search, "admin", { writeApp: app });
+}
+
+describe("LinkInstallation: Last step shows only with Sign in (#986)", () => {
+  it.each<[ConnectApp, number, string]>([
+    ["read", 503, "GitHub isn't set up on this Warden."],
+    ["read", 403, "An Admin connects GitHub."],
+    ["read", 500, "Warden's server isn't answering"],
+    ["write", 503, "Fix PRs aren't set up on this Warden."],
+    ["write", 403, "An Admin grants write access."],
+    ["write", 500, "Warden's server isn't answering"],
+  ])(
+    "on the %s app's Connect page, when the app answers %i, shows only its line, with no Last step",
+    async (which, status, words) => {
+      renderConnect(which, () => json(status, { error: "Refused" }));
+
+      expect(await screen.findByText(words)).toBeInTheDocument();
+      expect(screen.queryByText(/Last step/)).toBeNull();
+      expect(screen.queryByRole("button", { name: "Sign in with GitHub" })).toBeNull();
+    },
+  );
+
+  it.each<[ConnectApp, string]>([
+    ["read", "GitHub installed the app. Last step:"],
+    ["write", "GitHub installed the write app. Last step:"],
+  ])(
+    "on the %s app's Connect page, with the app answered, shows Last step above Sign in",
+    async (which, through) => {
+      renderConnect(which, which === "read" ? app : writeApp);
+
+      const signIn = await screen.findByRole("button", { name: "Sign in with GitHub" });
+      const line = screen.getByText((text) => text.startsWith(through));
+      expect(line.compareDocumentPosition(signIn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    },
+  );
+});
+
+describe("AppNotReady: Retry keeps focus (#1029)", () => {
+  type Answer = Response | Promise<Response>;
+  /** The app call's answers in turn: a 500 first, then each one a test sets before pressing Retry. */
+  function appAnswers() {
+    let next: () => Answer = () => json(500, { error: "Refused" });
+    return {
+      route: () => next(),
+      answerNextWith: (answer: () => Answer) => {
+        next = answer;
+      },
+    };
+  }
+
+  it.each<[ConnectApp, () => Response]>([
+    ["read", app],
+    ["write", writeApp],
+  ])(
+    "on the %s app's Connect page, a Retry answered 200 moves focus to Sign in with GitHub",
+    async (which, answered) => {
+      const answers = appAnswers();
+      renderConnect(which, answers.route);
+      const retry = await screen.findByRole("button", { name: "Retry" });
+
+      answers.answerNextWith(answered);
+      await userEvent.click(retry);
+
+      expect(await screen.findByRole("button", { name: "Sign in with GitHub" })).toHaveFocus();
+    },
+  );
+
+  // The Grant write access section's Retry is checked by its own test under "SetupPage: Grant write access".
+  it("in Setup's GitHub section, a Retry answered 200 moves focus to the install link", async () => {
+    const answers = appAnswers();
+    renderSetup("admin", { githubApp: answers.route });
+    const retry = await github().findByRole("button", { name: "Retry" });
+
+    answers.answerNextWith(app);
+    await userEvent.click(retry);
+
+    expect(await github().findByRole("link", { name: "Install the GitHub app" })).toHaveFocus();
   });
+
+  it.each<[string, (route: () => Answer) => void, () => ReturnType<typeof within>]>([
+    ["the Connect page", (route) => renderConnect("read", route), () => within(document.body)],
+    ["Setup's GitHub section", (route) => renderSetup("admin", { githubApp: route }), github],
+  ])(
+    "on %s, Retry is busy while it asks, and a Retry answered 500 again keeps focus on Retry",
+    async (_page, renderWith, region) => {
+      const answers = appAnswers();
+      renderWith(answers.route);
+      const retry = await region().findByRole("button", { name: "Retry" });
+      const again = deferred<Response>();
+
+      answers.answerNextWith(() => again.promise);
+      await userEvent.click(retry);
+      expect(retry).toHaveAttribute("aria-busy", "true");
+      expect(retry).toHaveFocus();
+      await act(async () => again.resolve(json(500, { error: "Refused" })));
+
+      await vi.waitFor(() => expect(retry).not.toHaveAttribute("aria-busy"));
+      expect(region().getByRole("button", { name: "Retry" })).toBe(retry);
+      expect(retry).toHaveFocus();
+      expect(screen.queryByRole("button", { name: "Sign in with GitHub" })).toBeNull();
+    },
+  );
+
+  // #1041: an answer that shows only a line leaves nothing in Retry's place, so focus goes to the heading Retry sat under.
+  type HeadingCase = {
+    page: string;
+    status: number;
+    renderWith: (route: () => Answer) => void;
+    /** Where Retry, the answer's line and the heading show: the whole page, or Setup's section. */
+    region: () => ReturnType<typeof within>;
+    line: string;
+    heading: { level: 1 | 2; name: string };
+  };
+  const wholePage = () => within(document.body);
+  it.each<HeadingCase>([
+    {
+      page: "the read app's Connect page",
+      status: 503,
+      renderWith: (route) => renderConnect("read", route),
+      region: wholePage,
+      line: "GitHub isn't set up on this Warden.",
+      heading: { level: 1, name: "Connect GitHub" },
+    },
+    {
+      page: "the read app's Connect page",
+      status: 403,
+      renderWith: (route) => renderConnect("read", route),
+      region: wholePage,
+      line: "An Admin connects GitHub.",
+      heading: { level: 1, name: "Connect GitHub" },
+    },
+    {
+      page: "the write app's Connect page",
+      status: 503,
+      renderWith: (route) => renderConnect("write", route),
+      region: wholePage,
+      line: "Fix PRs aren't set up on this Warden.",
+      heading: { level: 1, name: "Grant write access" },
+    },
+    {
+      page: "Setup's GitHub section",
+      status: 503,
+      renderWith: (route) => renderSetup("admin", { githubApp: route }),
+      region: github,
+      line: "GitHub isn't set up on this Warden.",
+      heading: { level: 2, name: "GitHub" },
+    },
+    {
+      page: "Setup's Grant write access section",
+      status: 503,
+      renderWith: (route) => renderSetup("admin", { writeApp: route }),
+      region: grantWrite,
+      line: "Fix PRs aren't set up on this Warden.",
+      heading: { level: 2, name: "Grant write access" },
+    },
+  ])(
+    "on $page, a Retry answered $status moves focus to the heading, out of the Tab order",
+    async ({ status, renderWith, region, line, heading }) => {
+      const answers = appAnswers();
+      renderWith(answers.route);
+      const retry = await region().findByRole("button", { name: "Retry" });
+
+      answers.answerNextWith(() => json(status, { error: "Refused" }));
+      await userEvent.click(retry);
+
+      await region().findByText(line);
+      const focused = region().getByRole("heading", heading);
+      expect(focused).toHaveFocus();
+      expect(focused).toHaveAttribute("tabindex", "-1");
+    },
+  );
 });

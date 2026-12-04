@@ -957,7 +957,7 @@ export function createApp(deps: AppDeps, mount?: MountRoutes): Hono<AppEnv> {
   app.post("/api/teams", async (c) => {
     const session = await signIn(c);
     if (session instanceof Response) return session;
-    return deps.teamCreation.answer(c, session.userId);
+    return deps.teamCreation.answer(c, session);
   });
 
   for (const mountModule of deps.moduleRoutes) mountModule(app, requireRole);

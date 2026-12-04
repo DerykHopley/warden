@@ -68,6 +68,7 @@ import {
   createTeamCreation,
   type ClerkTeamOrganizations,
   type DiscordChecker,
+  type SessionTasks,
 } from "../src/team-creation.ts";
 import {
   createScans,
@@ -789,6 +790,9 @@ export const noClerk: ClerkOrganizations = {
 /** Clerk's Organization create and delete for a test that doesn't look at Team creation: both refused. */
 const noTeamClerk: ClerkTeamOrganizations = { create: clerkRefuses, delete: clerkRefuses };
 
+/** Clerk's session task lookup for a test that doesn't look at pending sessions: refused. */
+const noSessionTasks: SessionTasks = { currentTask: clerkRefuses };
+
 /**
  * The app with a real Clerk verifier over `publicPem`, and the log lines it writes. With `withTeam`, the real members
  * module on it, calling `clerkOrganizations` (a fake) to keep Clerk's org:admin in step, and the real Findings module
@@ -825,6 +829,8 @@ export function testApp(options: {
     discordServerId?: string;
     discordCheck?: DiscordChecker;
     clerk?: ClerkTeamOrganizations;
+    /** Clerk's lookup of a pending session's task (#939); by default one that throws, so a pending session is refused. */
+    sessionTasks?: SessionTasks;
     /** How long Team creation waits for Clerk; short in a test of Clerk not answering. */
     clerkTimeoutMs?: number;
     /** The rate limit's clock. */
@@ -881,6 +887,7 @@ export function testApp(options: {
         withTeam: options.withTeam ?? noDatabase,
         logger,
         clerk: options.teamCreation?.clerk ?? noTeamClerk,
+        sessionTasks: options.teamCreation?.sessionTasks ?? noSessionTasks,
         teamCreators: options.teamCreators ?? [],
         limit: options.teamCreation?.limit ?? "discord",
         discordServerId: options.teamCreation?.discordServerId,

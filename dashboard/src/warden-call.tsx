@@ -113,6 +113,24 @@ export function useLastAnswer<T extends { kind: string }, K extends T["kind"]>(
 }
 
 /**
+ * A ref to `first`'s element while it's on screen, else `second`'s: a Retry's focus fallback (`useRetryFocus`) where
+ * what an answer leaves in Retry's place varies. People's table, else its line saying no one is in it; the Devices
+ * table, else its section's fallback; Setup's install link or "Sign in with GitHub", else the heading Retry sits under
+ * (#1041).
+ */
+export function useRefToFirstShown(
+  first: RefObject<HTMLElement | null>,
+  second: RefObject<HTMLElement | null>,
+): RefObject<HTMLElement | null> {
+  const [either] = useState(() => ({
+    get current() {
+      return first.current ?? second.current;
+    },
+  }));
+  return either;
+}
+
+/**
  * A card's Retry for a `useWardenCall`: it keeps the refusal on screen while it asks again, busy until a new answer
  * replaces it. Busy is `aria-disabled`, not `disabled`, so focus stays on the button (a browser drops it from a
  * disabled button to <body>, #695), and a second press asks nothing more. Once a pressed Retry is answered, focus that

@@ -16,18 +16,13 @@ import {
   personDevicePlace,
   type DevicesResult,
 } from "./devices.ts";
-import {
-  isShared,
-  PersonName,
-  sayShared,
-  useInFlight,
-  useRefToFirstShown,
-} from "./people-shared.tsx";
+import { isShared, PersonName, sayShared, useInFlight } from "./people-shared.tsx";
 import { personName, type ClerkUser } from "./person-name.ts";
 import {
   CallRefused,
   TeamRefused,
   useLastAnswer,
+  useRefToFirstShown,
   useRetryFocus,
   useWardenCall,
 } from "./warden-call.tsx";

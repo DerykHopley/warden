@@ -3,6 +3,7 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App.tsx";
+import { HEADER_NOTHING_STARTED, type HeaderStart } from "../src/first-day.ts";
 import {
   TEAM_NOT_CREATED,
   callsTo,
@@ -88,7 +89,7 @@ describe("the landing page by Role", () => {
     render(<App />);
 
     expect(
-      await screen.findByText("No Findings yet: they appear after the first Scan."),
+      await screen.findByText("No Findings yet: they appear after the first Scan or Spot run."),
     ).toBeInTheDocument();
     expect(location.pathname).toBe("/findings");
     expect(history.length).toBe(entries);
@@ -171,7 +172,12 @@ describe("the landing page by Role", () => {
 
   // Clerk may have set the session before HandleSSOCallback's navigation ran (spec #845, story 2).
   it.each([
-    ["a Member", false, "/findings", "No Findings yet: they appear after the first Scan."],
+    [
+      "a Member",
+      false,
+      "/findings",
+      "No Findings yet: they appear after the first Scan or Spot run.",
+    ],
     ["a first visit", true, "/me", "Your first day"],
   ])(
     "signed in at /sso-callback, takes %s to their landing page, as at /, replacing the address",
@@ -391,7 +397,7 @@ describe("a person's first visit to a Team (People spec #561, story 6)", () => {
     render(<App />);
 
     expect(
-      await screen.findByText("No Findings yet: they appear after the first Scan."),
+      await screen.findByText("No Findings yet: they appear after the first Scan or Spot run."),
     ).toBeInTheDocument();
     expect(location.pathname).toBe("/findings");
     expect(callsTo("/api/me/first-day")).toHaveLength(0);
@@ -458,11 +464,11 @@ describe("the header while an Admin's first day shows (#945)", () => {
         { userId: "user_2", role: "member", joinedAt: "2026-11-20T09:00:00.000Z" },
       ],
     });
-  /** `GET /api/me/first-day/start`'s answer: the header's two facts. */
+  /** `GET /api/me/first-day/start`'s answer: the header's facts, each false unless given. */
   const started =
-    (start: { productAdded?: boolean; scanRun?: boolean } = {}) =>
+    (start: Partial<HeaderStart> = {}) =>
     () =>
-      json(200, { productAdded: false, scanRun: false, ...start });
+      json(200, { ...HEADER_NOTHING_STARTED, ...start });
   /** Opens `path` as `role` in Acme, with the first day showing and a Team that has started nothing. */
   const openWithFirstDay = (role: "admin" | "lead", path: string) => {
     window.history.replaceState(null, "", path);
@@ -483,7 +489,7 @@ describe("the header while an Admin's first day shows (#945)", () => {
 
   it.each([
     ["an Admin who hid it", "admin", false, {}, EVERY],
-    ["an Admin whose Team started nothing", "admin", true, {}, ALWAYS],
+    ["an Admin whose Team has no Product, no Scan and no Finding", "admin", true, {}, ALWAYS],
     [
       "an Admin whose Team added a Product",
       "admin",
@@ -496,6 +502,13 @@ describe("the header while an Admin's first day shows (#945)", () => {
       "admin",
       true,
       { firstDayStart: started({ scanRun: true }) },
+      ["Findings", "Overview", "People", "Setup", "Me"],
+    ],
+    [
+      "an Admin whose Team's only Finding came from a Spot run (#951)",
+      "admin",
+      true,
+      { firstDayStart: started({ hasFinding: true }) },
       ["Findings", "Overview", "People", "Setup", "Me"],
     ],
     ["a Lead whose first day shows", "lead", true, {}, EVERY],

@@ -301,13 +301,11 @@ describe("readTeamStart", () => {
 });
 
 describe("readHeaderStart", () => {
-  it("reads only the first day's start: whether a Product exists and any module's Scan ran", async () => {
-    serve({
-      ...nothingStarted,
-      firstDayStart: () => json(200, { productAdded: true, scanRun: true }),
-    });
+  it("reads only the first day's start: whether a Product exists, any module's Scan ran and the Team has a Finding", async () => {
+    const start = { productAdded: true, scanRun: false, hasFinding: true };
+    serve({ ...nothingStarted, firstDayStart: () => json(200, start) });
 
-    expect(await readHeaderStart(getToken)).toEqual({ productAdded: true, scanRun: true });
+    expect(await readHeaderStart(getToken)).toEqual(start);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(callsTo("/api/me/first-day/start")).toHaveLength(1);
   });
@@ -318,7 +316,11 @@ describe("readHeaderStart", () => {
   ])("counts a read that's %s as not started", async (_, firstDayStart) => {
     serve({ firstDayStart });
 
-    expect(await readHeaderStart(getToken)).toEqual({ productAdded: false, scanRun: false });
+    expect(await readHeaderStart(getToken)).toEqual({
+      productAdded: false,
+      scanRun: false,
+      hasFinding: false,
+    });
   });
 
   it("answers session-ended when its session ended", async () => {

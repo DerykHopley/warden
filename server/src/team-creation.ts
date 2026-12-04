@@ -1,6 +1,7 @@
 // Team creation (spec #845): `POST /api/teams` creates a Clerk Organization and the Team with it, its creator as
 // Admin. The Team creation limit decides who may: the Team creators list, then `open`, then the Discord check. Clerk's
-// Organization and Warden's Team are made together: when the write fails, the Organization is deleted again.
+// Organization and Warden's Team are made together: when the write fails, the Organization is deleted again. A pending
+// session creates one only when Clerk confirms its task is choose-organization (#939).
 import {
   CreateTeamBody,
   type CreatedTeamBody,
@@ -11,6 +12,7 @@ import { isClerkAPIResponseError } from "@clerk/backend/errors";
 import type { Context } from "hono";
 import type { AppEnv } from "./app.ts";
 import { createAttemptLimit } from "./attempt-limit.ts";
+import type { Session } from "./auth.ts";
 import type { TeamCreationLimit } from "./config.ts";
 import type { Logger } from "./log.ts";
 import { CLERK_TIMEOUT_MS, TeamAlreadyCreated, writeCreatedTeam } from "./members.ts";
@@ -64,9 +66,46 @@ export class ClerkRefusedName extends Error {
   }
 }
 
-/** `POST /api/teams`, for the signed-in person `userId`; app.ts signs them in first. */
+/** Thrown by the session lookup when Clerk holds no such session (its 404): it ended, or was revoked (#939). */
+export class ClerkSessionEnded extends Error {
+  constructor() {
+    super("Clerk holds no such session; it ended");
+    this.name = "ClerkSessionEnded";
+  }
+}
+
+/**
+ * Thrown by the session lookup when Clerk answers it with a refusal (any status but 404, such as its 429): Clerk was
+ * reached, so the try still counts, and the hour's limit bounds the calls one person sends Clerk (#939 review).
+ */
+export class ClerkRefusedLookup extends Error {
+  readonly status: number;
+
+  constructor(status: number) {
+    super(`Clerk's session lookup answered ${status}`);
+    this.name = "ClerkRefusedLookup";
+    this.status = status;
+  }
+}
+
+/**
+ * Clerk's lookup of the task a pending session waits on (#939): its current task's key, or undefined when Clerk lists
+ * none. It throws ClerkSessionEnded when the session ended, ClerkRefusedLookup when Clerk refuses, and anything else
+ * when Clerk can't be reached. `signal` fires when the route stops waiting, and stops the call.
+ */
+export type SessionTasks = {
+  currentTask(sessionId: string, signal?: AbortSignal): Promise<string | undefined>;
+};
+
+/** The one Clerk session task a Team's creation finishes: the person names their Team, which becomes their Organization. */
+const CHOOSE_ORGANIZATION = "choose-organization";
+
+/** `POST /api/teams`, for the signed-in person's `session`; app.ts signs them in first. */
 export type TeamCreation = {
-  answer(c: Context<AppEnv>, userId: string): Promise<Response>;
+  answer(
+    c: Context<AppEnv>,
+    session: Pick<Session, "userId" | "pendingSessionId">,
+  ): Promise<Response>;
 };
 
 /** Thrown when Clerk or the Discord check takes longer than the timeout; the call it raced may still answer. */
@@ -83,6 +122,62 @@ class TimedOut extends Error {
 type RunningCheck = { answer: Promise<DiscordCheck>; stop: AbortController; waiting: number };
 
 const DISCORD_UNREACHABLE_CHECK = { kind: "discord_unreachable" } as const satisfies DiscordCheck;
+
+/**
+ * `sharedCheck`, over its own record of each person's running Discord check. `sharedCheck` gives the Discord check a
+ * press waits on: the person's running one, which a retry joins (#906), or a fresh one. A check stopped once every
+ * press waiting on it gave up isn't joined, as its call to Discord is stopped or never sent (#908). The fresh one
+ * starts only once the stopped one settles, so the person still has one check in flight at a time (its Clerk token
+ * read can't be stopped). It takes the stopped one's answer when one came anyway, and starts fresh after
+ * `discord_unreachable` or a throw (#946); it sends nothing when it's stopped too before then. A throw is a bug in the
+ * checker, which answers `discord_unreachable` for Discord or Clerk failing, so it's logged before the fresh one starts,
+ * or, when every press has given up by then, logged saying none starts (#1004).
+ *
+ * Only the newest check is kept: each fresh one follows the one before, so it settles last, and forgetting it frees
+ * the person only once all of theirs have settled. Nothing of a settled check's answer is kept.
+ */
+export function createSharedCheck(logger: Logger) {
+  const runningChecks = new Map<string, RunningCheck>();
+  return function sharedCheck(
+    checker: DiscordChecker,
+    userId: string,
+    serverId: string,
+  ): RunningCheck {
+    const running = runningChecks.get(userId);
+    if (running !== undefined && !running.stop.signal.aborted) return running;
+    const stop = new AbortController();
+    const fresh = () =>
+      stop.signal.aborted
+        ? Promise.resolve(DISCORD_UNREACHABLE_CHECK)
+        : checker.check(userId, serverId, stop.signal);
+    const answer =
+      running === undefined
+        ? fresh()
+        : running.answer.then(
+            (answered) =>
+              (answered as Partial<DiscordCheck> | undefined)?.kind === "discord_unreachable"
+                ? fresh()
+                : answered,
+            (error: unknown) => {
+              // The line claims a fresh check only when one starts: a press still waits (#1004).
+              logger.error(
+                stop.signal.aborted
+                  ? "a stopped Discord check threw; no press waits, so none starts"
+                  : "a stopped Discord check threw; starting a fresh one",
+                { userId, error },
+              );
+              return fresh();
+            },
+          );
+    const check: RunningCheck = { answer, stop, waiting: 0 };
+    runningChecks.set(userId, check);
+    const forget = () => {
+      if (runningChecks.get(userId) === check) runningChecks.delete(userId);
+    };
+    answer.then(forget, forget);
+    return check;
+  };
+}
 
 /**
  * Per Clerk user id, the calls still in flight: each is remembered from `add` until it settles (an answer or a throw),
@@ -141,6 +236,18 @@ const CLERK_UNREACHABLE = {
   error: "Clerk didn't answer; nothing was created, try again",
   code: "clerk_unreachable",
 } as const satisfies TeamCreationRefusalBody;
+/** Clerk answered the session lookup with a refusal, so the try counted (#939): its words say so, and to wait (#1008). */
+const CLERK_REFUSED_LOOKUP = {
+  error: `Clerk refused to answer; nothing was created, and this try counted toward your ${TEAM_CREATIONS_PER_HOUR} an hour. Wait a few minutes before you try again`,
+  code: "clerk_unreachable",
+} as const satisfies TeamCreationRefusalBody;
+/** A pending session that waits on a task other than choose-organization, or one Clerk can't confirm (#939). */
+const FINISH_SIGNING_IN = {
+  error: "Finish signing in first; no Team was created",
+  code: "session_task_pending",
+} as const satisfies TeamCreationRefusalBody;
+/** A pending session Clerk holds no more (its 404): signing in's own 401, so the dashboard says the session ended. */
+const NOT_SIGNED_IN = { error: "Not signed in" } as const;
 
 /**
  * Who passes the Team creation limit: an HTTP refusal, or undefined for someone who may create a Team. Each 403 is a
@@ -161,6 +268,7 @@ export function createTeamCreation({
   withTeam,
   logger,
   clerk,
+  sessionTasks,
   teamCreators,
   limit,
   discordServerId,
@@ -171,6 +279,8 @@ export function createTeamCreation({
   withTeam: WithTeam;
   logger: Logger;
   clerk: ClerkTeamOrganizations;
+  /** Asked which task a pending session waits on; an active session's creation never asks it (#939). */
+  sessionTasks: SessionTasks;
   /** Config's `WARDEN_TEAM_CREATORS`: Clerk user ids who may always create a Team. */
   teamCreators: string[];
   limit: TeamCreationLimit;
@@ -196,43 +306,8 @@ export function createTeamCreation({
   // undici's default `headersTimeout` and `bodyTimeout` (300 s) under Node's fetch, so a Clerk that never answers is
   // given up on after about 5 minutes. `bodyTimeout` counts the gap between body chunks, so a Clerk that drips its body
   // could hold a call longer.
-  const runningChecks = new Map<string, RunningCheck>();
+  const sharedCheck = createSharedCheck(logger);
   const lateCreates = createInFlight<{ id: string }>();
-
-  /**
-   * The Discord check a press waits on: the person's running one, which a retry joins (#906), or a fresh one. A check
-   * stopped once every press waiting on it gave up isn't joined, as its call to Discord is stopped or never sent (#908).
-   * The fresh one starts only once the stopped one settles, so the person still has one check in flight at a time (its
-   * Clerk token read can't be stopped), and takes the stopped one's answer when it came anyway; it sends nothing when
-   * it's stopped too before then.
-   *
-   * Only the newest check is kept: each fresh one follows the one before, so it settles last, and forgetting it frees
-   * the person only once all of theirs have settled. Nothing of a settled check's answer is kept.
-   */
-  function sharedCheck(checker: DiscordChecker, userId: string, serverId: string): RunningCheck {
-    const running = runningChecks.get(userId);
-    if (running !== undefined && !running.stop.signal.aborted) return running;
-    const stop = new AbortController();
-    const fresh = () =>
-      stop.signal.aborted
-        ? Promise.resolve(DISCORD_UNREACHABLE_CHECK)
-        : checker.check(userId, serverId, stop.signal);
-    const answer =
-      running === undefined
-        ? fresh()
-        : running.answer.then((answered) =>
-            (answered as Partial<DiscordCheck> | undefined)?.kind === "discord_unreachable"
-              ? fresh()
-              : answered,
-          );
-    const check: RunningCheck = { answer, stop, waiting: 0 };
-    runningChecks.set(userId, check);
-    const forget = () => {
-      if (runningChecks.get(userId) === check) runningChecks.delete(userId);
-    };
-    answer.then(forget, forget);
-    return check;
-  }
 
   async function passes(userId: string): Promise<LimitAnswer> {
     if (teamCreators.includes(userId)) return undefined;
@@ -388,8 +463,52 @@ export function createTeamCreation({
     );
   }
 
+  /**
+   * A pending session creates a Team only when Clerk confirms it waits on choose-organization (#939): undefined when it
+   * does, else the answer refusing it. One with no session id can't be asked about, so it's refused unasked. Only a
+   * lookup Clerk never answered (a timeout, a failed call) takes the try back: when Clerk answered, even with a refusal
+   * such as its 429, the try counts, so the hour's limit bounds the lookups one person sends on the shared key.
+   */
+  async function pendingSessionRefusal(
+    c: Context<AppEnv>,
+    userId: string,
+    sessionId: string | null,
+  ): Promise<Response | undefined> {
+    let task: string | undefined;
+    if (sessionId !== null) {
+      const stop = new AbortController();
+      try {
+        // At the timeout the press gives up, and stops the lookup's call to Clerk with it.
+        task = await inTime("Clerk", sessionTasks.currentTask(sessionId, stop.signal), () =>
+          stop.abort(),
+        );
+      } catch (error) {
+        if (error instanceof ClerkSessionEnded) {
+          logger.info("Team creation refused", { userId, reason: "session_ended" });
+          return c.json(NOT_SIGNED_IN, 401);
+        }
+        if (error instanceof ClerkRefusedLookup) {
+          logger.error(
+            "Clerk refused to say which task the session waits on; the Team wasn't created",
+            { userId, status: error.status, error },
+          );
+          return c.json(CLERK_REFUSED_LOOKUP, 503);
+        }
+        logger.error("Clerk didn't say which task the session waits on; the Team wasn't created", {
+          userId,
+          error,
+        });
+        attempts.takeBack(userId);
+        return c.json(CLERK_UNREACHABLE, 503);
+      }
+    }
+    if (task === CHOOSE_ORGANIZATION) return undefined;
+    logger.info("Team creation refused", { userId, reason: "pending_session_task", task });
+    return c.json(FINISH_SIGNING_IN, 403);
+  }
+
   return {
-    async answer(c, userId) {
+    async answer(c, { userId, pendingSessionId }) {
       // A body that isn't JSON parses as undefined, which the schema refuses. Not counted: nothing was asked. The page
       // shows these words to the person, so it answers the schema's first message as it is, a plain sentence, rather
       // than `refusedBody`'s line of fields (#889).
@@ -406,6 +525,12 @@ export function createTeamCreation({
           },
           429,
         );
+      }
+
+      // An active session is never asked about (#939). Asked after the rate limit, so a refused task still counts.
+      if (pendingSessionId !== undefined) {
+        const pendingRefusal = await pendingSessionRefusal(c, userId, pendingSessionId);
+        if (pendingRefusal !== undefined) return pendingRefusal;
       }
 
       const refusal = await passes(userId);
