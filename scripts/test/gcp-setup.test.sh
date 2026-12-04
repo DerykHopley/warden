@@ -452,7 +452,7 @@ check_repository "with a repository id that isn't a number" "WARDEN_GITHUB_REPO_
 # its [0-9] matches ١ (an Arabic-Indic digit), names GitHub and GCP refuse. An empty LC_ALL and LC_CTYPE leave LANG in
 # charge. Where the locale doesn't widen the ranges (it isn't installed, say), these cases would pass by accident.
 utf8=(LC_ALL= LC_CTYPE= LANG=en_US.UTF-8)
-env "${utf8[@]}" bash -c '[[ é =~ ^[A-Za-z]$ && ١ =~ ^[0-9]$ ]]' ||
+env "${utf8[@]}" bash --norc -c '[[ é =~ ^[A-Za-z]$ && ١ =~ ^[0-9]$ ]]' ||
   fail "bash's ranges don't match é and ١ under en_US.UTF-8, so the locale cases can't fail: is it installed (locale -a)?"
 pass "bash's ranges match é and ١ under en_US.UTF-8"
 check_repository "under en_US.UTF-8, with é in the repository" "WARDEN_GITHUB_REPO must be <owner>/<repo>" \
@@ -639,7 +639,7 @@ PATH=/usr/bin:/bin exec sleep "$@"
 FAKE
 chmod +x "$scratch/fake-sleep"
 
-env PATH=/usr/bin:/bin bash -c 'command -v cloud-sql-proxy' >/dev/null &&
+env PATH=/usr/bin:/bin bash --norc -c 'command -v cloud-sql-proxy' >/dev/null &&
   fail "a cloud-sql-proxy in /usr/bin or /bin would stand in for the stub"
 
 # A copy of the script in a tree whose server dependencies look installed (#868): the script checks for
