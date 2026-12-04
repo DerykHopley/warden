@@ -2531,56 +2531,69 @@ describe("AppNotReady: Retry keeps focus (#1029)", () => {
   );
 
   // #1041: an answer that shows only a line leaves nothing in Retry's place, so focus goes to the heading Retry sat under.
-  const readSetup = (route: () => Answer) => renderSetup("admin", { githubApp: route });
-  const writeSetup = (route: () => Answer) => renderSetup("admin", { writeApp: route });
-  const readConnect = (route: () => Answer) => renderConnect("read", route);
-  const writeConnect = (route: () => Answer) => renderConnect("write", route);
-  it.each<[string, number, (route: () => Answer) => void, string, 1 | 2, string]>([
-    [
-      "the read app's Connect page",
-      503,
-      readConnect,
-      "GitHub isn't set up on this Warden.",
-      1,
-      "Connect GitHub",
-    ],
-    [
-      "the read app's Connect page",
-      403,
-      readConnect,
-      "An Admin connects GitHub.",
-      1,
-      "Connect GitHub",
-    ],
-    [
-      "the write app's Connect page",
-      503,
-      writeConnect,
-      "Fix PRs aren't set up on this Warden.",
-      1,
-      "Grant write access",
-    ],
-    ["Setup's GitHub section", 503, readSetup, "GitHub isn't set up on this Warden.", 2, "GitHub"],
-    [
-      "Setup's Grant write access section",
-      503,
-      writeSetup,
-      "Fix PRs aren't set up on this Warden.",
-      2,
-      "Grant write access",
-    ],
+  type HeadingCase = {
+    page: string;
+    status: number;
+    renderWith: (route: () => Answer) => void;
+    /** Where Retry, the answer's line and the heading show: the whole page, or Setup's section. */
+    region: () => ReturnType<typeof within>;
+    line: string;
+    heading: { level: 1 | 2; name: string };
+  };
+  const wholePage = () => within(document.body);
+  it.each<HeadingCase>([
+    {
+      page: "the read app's Connect page",
+      status: 503,
+      renderWith: (route) => renderConnect("read", route),
+      region: wholePage,
+      line: "GitHub isn't set up on this Warden.",
+      heading: { level: 1, name: "Connect GitHub" },
+    },
+    {
+      page: "the read app's Connect page",
+      status: 403,
+      renderWith: (route) => renderConnect("read", route),
+      region: wholePage,
+      line: "An Admin connects GitHub.",
+      heading: { level: 1, name: "Connect GitHub" },
+    },
+    {
+      page: "the write app's Connect page",
+      status: 503,
+      renderWith: (route) => renderConnect("write", route),
+      region: wholePage,
+      line: "Fix PRs aren't set up on this Warden.",
+      heading: { level: 1, name: "Grant write access" },
+    },
+    {
+      page: "Setup's GitHub section",
+      status: 503,
+      renderWith: (route) => renderSetup("admin", { githubApp: route }),
+      region: github,
+      line: "GitHub isn't set up on this Warden.",
+      heading: { level: 2, name: "GitHub" },
+    },
+    {
+      page: "Setup's Grant write access section",
+      status: 503,
+      renderWith: (route) => renderSetup("admin", { writeApp: route }),
+      region: grantWrite,
+      line: "Fix PRs aren't set up on this Warden.",
+      heading: { level: 2, name: "Grant write access" },
+    },
   ])(
-    "on %s, a Retry answered %i moves focus to the heading, out of the Tab order",
-    async (_page, status, renderWith, line, level, heading) => {
+    "on $page, a Retry answered $status moves focus to the heading, out of the Tab order",
+    async ({ status, renderWith, region, line, heading }) => {
       const answers = appAnswers();
       renderWith(answers.route);
-      const retry = await screen.findByRole("button", { name: "Retry" });
+      const retry = await region().findByRole("button", { name: "Retry" });
 
       answers.answerNextWith(() => json(status, { error: "Refused" }));
       await userEvent.click(retry);
 
-      await screen.findByText(line);
-      const focused = screen.getByRole("heading", { level, name: heading });
+      await region().findByText(line);
+      const focused = region().getByRole("heading", heading);
       expect(focused).toHaveFocus();
       expect(focused).toHaveAttribute("tabindex", "-1");
     },
