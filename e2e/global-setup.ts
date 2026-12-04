@@ -81,6 +81,7 @@ import {
   HAZEL_VERDICT,
   HEDY,
   IVY,
+  JANE,
   JEAN,
   JOAN,
   CHIEN_SHIUNG,
@@ -381,7 +382,8 @@ async function seedLarchLaptopProfile(
 
 /**
  * Maple's "Maple laptops" for the Guard Local spec's story 8 (#896), as warden_app inside withTeam: made as Emmy's
- * would be and given to Rachel, so she approves her laptops' logins at /device (e2e/devices.spec.ts).
+ * would be and given to Rachel and Jane, so they approve their laptops' logins at /device (e2e/devices.spec.ts, and
+ * e2e/device-leaver.spec.ts for story 18, #1160).
  */
 async function seedMapleLaptopProfile(
   connection: { host: string; port: number },
@@ -398,6 +400,8 @@ async function seedMapleLaptopProfile(
     if (created.kind !== "created") throw new Error(`Maple's Laptop profile: ${created.kind}`);
     const given = await store.give(MAPLE.id, RACHEL.userId, created.profile.id, MAPLE.admin.userId);
     if (given !== "given") throw new Error(`Rachel's Laptop profile: ${given}`);
+    const janes = await store.give(MAPLE.id, JANE.userId, created.profile.id, MAPLE.admin.userId);
+    if (janes !== "given") throw new Error(`Jane's Laptop profile: ${janes}`);
   });
 }
 
@@ -700,9 +704,11 @@ export default async function globalSetup() {
     await open(LARCH.admin, LARCH, "admin");
     await open(LISE, LARCH, "member");
     await seedLarchLaptopProfile(connection, database.name, profileSecretsKey);
-    // Maple is story 8's alone (e2e/devices.spec.ts): Rachel's laptops log in and report, and Emmy changes their kind.
+    // Maple is the Devices' alone: Rachel's laptops log in and report, and Emmy changes their kind (e2e/devices.spec.ts);
+    // Jane's laptop logs in, and she leaves (e2e/device-leaver.spec.ts).
     await open(MAPLE.admin, MAPLE, "admin");
     await open(RACHEL, MAPLE, "member");
+    await open(JANE, MAPLE, "member");
     await seedMapleLaptopProfile(connection, database.name, profileSecretsKey);
     for (const team of [ACME, BLUEBIRD]) {
       await run(process.execPath, ["server/src/seed.ts", team.id, "--no-product"], {

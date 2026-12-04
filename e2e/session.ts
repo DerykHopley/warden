@@ -346,18 +346,31 @@ export const RACHEL: Person = {
 };
 
 /**
- * A thirteenth Team, for Guard Local's story 8 alone (e2e/devices.spec.ts, #896): the global setup opens it as Emmy,
- * its Admin, and Rachel, its Member, who holds `MAPLE_LAPTOPS` and so approves a laptop login at /device. Its tests log
- * Rachel's laptops in, report from them, and change their kind on People; no other test does anything here.
+ * Maple's second Member, who also holds `MAPLE_LAPTOPS`: she logs a laptop in and then leaves Maple's Clerk Organization
+ * in e2e/device-leaver.spec.ts (story 18, #1160). Only that test writes her to the Clerk fake's left file, so Rachel is
+ * never left.
+ */
+export const JANE: Person = {
+  userId: "user_e2e_jane",
+  firstName: "Jane",
+  lastName: "Goodall",
+  email: "jane@maple.test",
+};
+
+/**
+ * A thirteenth Team, for Guard Local's Devices (e2e/devices.spec.ts, #896; e2e/device-leaver.spec.ts, #1160): the
+ * global setup opens it as Emmy, its Admin, and Rachel and Jane, its Members, who hold `MAPLE_LAPTOPS` and so approve a
+ * laptop login at /device. Its tests log their laptops in, report from them, change their kind on People, and have Jane
+ * leave; no other test does anything here.
  */
 export const MAPLE = {
   id: "org_e2e_maple",
   name: "Maple",
   admin: EMMY,
-  people: [EMMY, RACHEL],
+  people: [EMMY, RACHEL, JANE],
 };
 
-/** The Laptop profile the global setup makes in Maple and gives Rachel (story 8, #896). */
+/** The Laptop profile the global setup makes in Maple and gives Rachel and Jane (story 8, #896; story 18, #1160). */
 export const MAPLE_LAPTOPS = "Maple laptops";
 
 /**

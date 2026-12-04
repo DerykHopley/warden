@@ -680,6 +680,7 @@ const noDatabase = () => Promise.reject(new Error("this test app has no database
 const noMembers: Members = {
   open: noDatabase,
   list: noDatabase,
+  stillInTeam: noDatabase,
   changeRole: noDatabase,
   invite: noDatabase,
   pendingInvitations: noDatabase,

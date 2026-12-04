@@ -99,7 +99,7 @@ function eventsApp({ startJudgeJob }: { startJudgeJob?: JudgeJobStarter } = {}) 
   const members = createMembers({ withTeam, clerkOrganizations: clerk, logger });
   const findings = createFindings({ withTeam, moveRules: MOVE_RULES });
   const devices = createDevices({ withTeam, now, linkVerified, findings });
-  const requireDevice = createRequireDevice({ devices, behindCloudRun: true, now });
+  const requireDevice = createRequireDevice({ devices, members, behindCloudRun: true, now });
   const agentSessions = createAgentSessions({ withTeam });
   const pseudonymOf = pseudonymOfUserName(PSEUDONYM_KEY);
   const { app } = testApp({
@@ -110,6 +110,7 @@ function eventsApp({ startJudgeJob }: { startJudgeJob?: JudgeJobStarter } = {}) 
     moduleRoutes: [
       deviceRoutes({
         devices,
+        members,
         findings,
         behindCloudRun: true,
         now,

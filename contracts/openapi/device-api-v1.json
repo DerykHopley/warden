@@ -130,6 +130,12 @@
             "content": {
               "application/json": { "schema": { "$ref": "#/components/schemas/DeviceApiError" } }
             }
+          },
+          "503": {
+            "description": "Clerk couldn't be asked whether the Device's person is still in the Team: nothing was served or stored; try again after Retry-After (code membership_unchecked)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/DeviceApiError" } }
+            }
           }
         }
       }
@@ -158,6 +164,12 @@
           },
           "429": {
             "description": "Too many refused Device tokens from this address (code rate_limited)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/DeviceApiError" } }
+            }
+          },
+          "503": {
+            "description": "Clerk couldn't be asked whether the Device's person is still in the Team: nothing was served or stored; try again after Retry-After (code membership_unchecked)",
             "content": {
               "application/json": { "schema": { "$ref": "#/components/schemas/DeviceApiError" } }
             }
@@ -205,6 +217,12 @@
             "content": {
               "application/json": { "schema": { "$ref": "#/components/schemas/DeviceApiError" } }
             }
+          },
+          "503": {
+            "description": "Clerk couldn't be asked whether the Device's person is still in the Team: nothing was served or stored; try again after Retry-After (code membership_unchecked)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/DeviceApiError" } }
+            }
           }
         }
       }
@@ -228,6 +246,12 @@
           },
           "429": {
             "description": "Too many heartbeats from this Device or its Team, or too many refused Device tokens from this address (code rate_limited)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/DeviceApiError" } }
+            }
+          },
+          "503": {
+            "description": "Clerk couldn't be asked whether the Device's person is still in the Team: nothing was served or stored; try again after Retry-After (code membership_unchecked)",
             "content": {
               "application/json": { "schema": { "$ref": "#/components/schemas/DeviceApiError" } }
             }
@@ -274,6 +298,12 @@
           },
           "429": {
             "description": "Too many events from the Team in a minute, or too many refused Device tokens from this address (code rate_limited)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/DeviceApiError" } }
+            }
+          },
+          "503": {
+            "description": "Clerk couldn't be asked whether the Device's person is still in the Team: nothing was served or stored; try again after Retry-After (code membership_unchecked)",
             "content": {
               "application/json": { "schema": { "$ref": "#/components/schemas/DeviceApiError" } }
             }

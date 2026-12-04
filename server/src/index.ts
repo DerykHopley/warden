@@ -171,8 +171,14 @@ const guardLocalDownloadLimit = createGuardLocalDownloadLimit();
 // login's link. Without WARDEN_PSEUDONYM_KEY there is none.
 const pseudonymOf =
   config.pseudonymKey === undefined ? undefined : pseudonymOfUserName(config.pseudonymKey);
-// The Device token check every route behind the token shares, so an address's refused tokens are counted once.
-const requireDevice = createRequireDevice({ devices, behindCloudRun: config.behindCloudRun });
+// The Device token check every route behind the token shares, so an address's refused tokens are counted once. It asks
+// the members module whether the token's person is still in the Team (#1160), so a leaver's Device stops within a
+// minute, and their next request runs the leave step.
+const requireDevice = createRequireDevice({
+  devices,
+  members,
+  behindCloudRun: config.behindCloudRun,
+});
 const appDeps: AppDeps = {
   logger,
   verifySessionToken: createClerkVerifier(config.clerk),
@@ -279,6 +285,7 @@ const appDeps: AppDeps = {
     // device's profile answer carries its Langfuse target, opened with WARDEN_PROFILE_SECRETS_KEY; without it, none.
     deviceRoutes({
       devices,
+      members,
       findings,
       behindCloudRun: config.behindCloudRun,
       pseudonymOf,

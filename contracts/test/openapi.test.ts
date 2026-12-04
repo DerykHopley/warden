@@ -90,6 +90,26 @@ describe("the committed Device API document", () => {
     }
   });
 
+  it("lists the 503 membership_unchecked on every route behind the Device token, and on no other (#1160)", async () => {
+    const { paths } = JSON.parse(await renderOpenApi());
+    for (const route of [
+      paths["/device"].get,
+      paths["/device/events"].post,
+      paths["/device/heartbeat"].post,
+      paths["/device/profile"].get,
+      paths["/device/reports"].post,
+    ]) {
+      expect(route.responses["503"]).toEqual({
+        description: expect.stringContaining("membership_unchecked"),
+        content: {
+          "application/json": { schema: { $ref: "#/components/schemas/DeviceApiError" } },
+        },
+      });
+    }
+    expect(paths["/device-codes"].post.responses).not.toHaveProperty("503");
+    expect(paths["/device-codes/token"].post.responses).not.toHaveProperty("503");
+  });
+
   it("takes a SafeAgents check, strict, or a hook event, on the events route (#1068)", async () => {
     const document = JSON.parse(await renderOpenApi());
     const body =

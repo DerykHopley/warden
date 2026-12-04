@@ -31,6 +31,7 @@ import type { AppEnv, MountRoutes } from "../../app.ts";
 import { boundedBody, TOO_LARGE } from "../../bounded-body.ts";
 import type { Findings } from "../../findings/index.ts";
 import type { Logger } from "../../log.ts";
+import { MEMBERSHIP_CHECK_SECONDS, type Members } from "../../members.ts";
 import { refusedBody } from "../../refused-body.ts";
 import { createSignInLimit, requestAddress } from "../../sign-in-limit.ts";
 import { createDeviceLimits, DEVICE_TOKEN_REFUSALS_PER_MINUTE } from "./device-limits.ts";
@@ -81,7 +82,7 @@ function openedTarget(
   }
 }
 
-type RefusalStatus = 400 | 401 | 403 | 404 | 409 | 413 | 429;
+type RefusalStatus = 400 | 401 | 403 | 404 | 409 | 413 | 429 | 503;
 
 /** The 403 every route behind the Device token gives when the Device's person holds no Laptop profile. */
 export const NO_LAPTOP_PROFILE =
@@ -97,6 +98,20 @@ export const badToken = (c: Context<AppEnv>) =>
 /** The 403 `no_laptop_profile` for a Device whose person holds no Laptop profile. */
 export const noLaptopProfile = (c: Context<AppEnv>) =>
   refuse(c, 403, NO_LAPTOP_PROFILE, "no_laptop_profile");
+
+/**
+ * The 503 `membership_unchecked` while Clerk can't say whether the person is still in the Team (#1160), with a
+ * Retry-After of one kept answer's life: nothing is served or stored.
+ */
+const membershipUnchecked = (c: Context<AppEnv>) => {
+  c.header("Retry-After", String(MEMBERSHIP_CHECK_SECONDS));
+  return refuse(
+    c,
+    503,
+    "Warden couldn't check with Clerk that you're still in the Team. Try again in a minute.",
+    "membership_unchecked",
+  );
+};
 
 /** A 429 `DeviceApiError` with its Retry-After. */
 function held(c: Context<AppEnv>, retryAfter: number, error: string, code = "rate_limited") {
@@ -132,13 +147,19 @@ export type RequireDevice = (c: Context<AppEnv>) => Promise<Device | Response>;
  * to, or the 401 `bad_token` that refuses it. Only the Authorization header is read, never a query string. Refused
  * tokens are counted per address, as hook tokens are: past `DEVICE_TOKEN_REFUSALS_PER_MINUTE`, the address is held
  * back with a 429 before its token reaches the database. Every route behind the token shares one check.
+ *
+ * A found token's person is then checked against Clerk (`stillInTeam`, #1160), before the route does any work and
+ * outside any transaction: someone who has left gets the same 401 `bad_token` (and their check runs the leave step,
+ * so the Device goes), and while Clerk can't be read with no answer kept, a 503 `membership_unchecked`.
  */
 export function createRequireDevice({
   devices,
+  members,
   behindCloudRun,
   now = Date.now,
 }: {
   devices: Pick<Devices, "deviceFor">;
+  members: Pick<Members, "stillInTeam">;
   behindCloudRun: boolean;
   now?: () => number;
 }): RequireDevice {
@@ -155,7 +176,15 @@ export function createRequireDevice({
     );
     if ("heldFor" in checked) return held(c, checked.heldFor, "Too many refused Device tokens");
     if ("refused" in checked) return badToken(c);
-    return checked.found;
+    const device = checked.found;
+    switch (await members.stillInTeam(device.team, device.userId)) {
+      case "in_team":
+        return device;
+      case "left":
+        return badToken(c);
+      case "unreadable":
+        return membershipUnchecked(c);
+    }
   };
 }
 
@@ -180,6 +209,7 @@ async function uncountingOnThrow<T>(call: () => Promise<T>, uncount: () => void)
 
 export function deviceRoutes({
   devices,
+  members,
   findings,
   behindCloudRun,
   now = Date.now,
@@ -187,9 +217,11 @@ export function deviceRoutes({
   pseudonymOf,
   profileSecretsKey,
   logger,
-  requireDevice = createRequireDevice({ devices, behindCloudRun, now }),
+  requireDevice = createRequireDevice({ devices, members, behindCloudRun, now }),
 }: {
   devices: Devices;
+  /** Whether a token's person, or a code's approver, is still in the Team's Clerk Organization (#1160). */
+  members: Pick<Members, "stillInTeam">;
   /**
    * WARDEN_PROFILE_SECRETS_KEY's 32 bytes, which open a Company device's Application key for its profile answer, or
    * undefined when this server has none: the answer then carries no Langfuse target (#1093).
@@ -406,7 +438,12 @@ export function deviceRoutes({
       return c.body(null, 204);
     });
 
-    // The Team and the approver are always the session's, never the body's.
+    // The Team and the approver are always the session's, never the body's. A session token can still carry an
+    // Organization its person has left, so Clerk is asked, afresh and kept for nothing (#1160): a leaver gets `no_team`,
+    // as `not_in_team` does, and their check runs the leave step; while Clerk can't be read, a 503. Either way the code
+    // stays unapproved, and neither counts as a wrong code. Not kept, so the Device it issues is asked about again at its
+    // token's first use. Clerk is asked only after the wrong-code limit and the body are checked, and at most
+    // `APPROVAL_CHECKS_PER_MINUTE` times a minute for one person, so no loop of approvals uses up the Backend API key.
     app.post("/api/me/device-codes/approve", requireRole("member"), async (c) => {
       const userId = c.get("session").userId;
       const wait = limits.countRefusal(userId);
@@ -420,6 +457,20 @@ export function deviceRoutes({
       if (!parsed.success) {
         limits.uncountRefusal(userId);
         return refuse(c, 400, "Send JSON with the code your laptop shows as userCode");
+      }
+      const checkWait = limits.approvalCheck(userId);
+      if (checkWait !== undefined) {
+        limits.uncountRefusal(userId);
+        return held(c, checkWait, "Too many approvals in a minute");
+      }
+      const membership = await uncountingOnThrow(
+        () => members.stillInTeam(c.get("team"), userId, { fresh: true }),
+        () => limits.uncountRefusal(userId),
+      );
+      if (membership !== "in_team") {
+        limits.uncountRefusal(userId);
+        if (membership === "unreadable") return membershipUnchecked(c);
+        return c.json({ error: "Choose a Team first", code: "no_team" } satisfies NoTeamBody, 403);
       }
       const approved = await uncountingOnThrow(
         () => devices.approve(c.get("team"), userId, parsed.data.userCode),
