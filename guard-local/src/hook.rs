@@ -146,7 +146,8 @@ fn send_event(setup: &Setup, mut stdin: Box<dyn Read + Send>) -> Option<String> 
             .filter(|dir| !dir.is_empty())
             .map(Path::new),
     );
-    if running.settings() != folder.settings() {
+    // One folder however its path is written: a symlink in it, a `..` (#1048).
+    if !running.same_as(&folder) {
         return Some(format!(
             "this Claude Code's settings folder ({}) isn't the one Guard Local routes ({})",
             running.dir().display(),
@@ -157,9 +158,10 @@ fn send_event(setup: &Setup, mut stdin: Box<dyn Read + Send>) -> Option<String> 
         warden_url: warden.as_str().to_owned(),
         device_id: device.device_id,
     };
-    // Only an org session leaves the laptop; signed out, there's nothing to send. Read from the routed folder's
-    // `.claude.json`, the one Claude Code running this hook keeps its login in.
-    let org = report::login_org(&folder, setup.org_var.as_ref(), &mut Vec::new())?;
+    // Only an org session leaves the laptop; signed out, there's nothing to send. Read from the `.claude.json` the
+    // Claude Code running this hook keeps its login in: the routed folder's default one is `<root>/.claude.json`, but a
+    // run with `CLAUDE_CONFIG_DIR=<root>/.claude` keeps it inside that folder (#1048).
+    let org = report::login_org(&running, setup.org_var.as_ref(), &mut Vec::new())?;
     if load::<Refused>(&setup.paths.refused_file())
         .is_some_and(|refused| refused.link == link && fresh(refused.refused_at, setup.now))
     {
@@ -557,6 +559,82 @@ mod tests {
                 "{routed:?} {running:?}: {stderr}"
             );
         }
+    }
+
+    /// Writes a `.claude.json` at `file`, signed in to `org`.
+    fn sign_in(file: &Path, org: &str) {
+        std::fs::write(
+            file,
+            format!(r#"{{"oauthAccount":{{"organizationUuid":"{org}"}}}}"#),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn a_hook_run_from_the_routed_folder_written_another_way_sends_the_event() {
+        // #1048: one folder written two ways (a symlinked parent, a `..`, a symlink that is the folder) is one folder.
+        // (the routed path, the path the hook ran from), under the laptop's temp dir, where `link` -> `real` and
+        // `.claude-work` -> `dotfiles/claude`. The root is signed in to ORG_B, outside the allowed orgs.
+        let cases = [
+            ("real/.claude-work", "link/.claude-work"),
+            ("real/.claude-work", "real/../real/.claude-work"),
+            (".claude-work", "dotfiles/claude"),
+        ];
+        for (routed, running) in cases {
+            let stub = Stub::start(vec![profile_allowing_a(), accepted()]);
+            let laptop = laptop(&stub.url, DeviceKind::Company, Some(ORG_B));
+            let temp = laptop.dir.path();
+            for real in ["real/.claude-work", "dotfiles/claude"] {
+                std::fs::create_dir_all(temp.join(real)).unwrap();
+                sign_in(&temp.join(real).join(".claude.json"), ORG_A);
+            }
+            std::os::unix::fs::symlink(temp.join("real"), temp.join("link")).unwrap();
+            std::os::unix::fs::symlink(temp.join("dotfiles/claude"), temp.join(".claude-work"))
+                .unwrap();
+            laptop.route(&temp.join(routed));
+            let mut hook = Hook::new(&laptop, &stub.url);
+            hook.config_dir = Some(temp.join(running));
+
+            let stderr = hook.run();
+
+            assert_eq!(lines(&stub), [PROFILE, EVENTS], "{running}: {stderr}");
+            assert_eq!(stderr, "", "{running}");
+        }
+    }
+
+    #[test]
+    fn the_default_folder_named_by_claude_config_dir_gates_on_the_claude_json_inside_it() {
+        // #1048: with the default folder routed, a Claude Code run with CLAUDE_CONFIG_DIR=<root>/.claude keeps its
+        // login in <root>/.claude/.claude.json, not <root>/.claude.json.
+        // (the root's org, the folder's org, whether the event goes)
+        for (root_org, folder_org, sent) in [(ORG_A, ORG_B, false), (ORG_B, ORG_A, true)] {
+            let stub = Stub::start(vec![profile_allowing_a(), accepted()]);
+            let laptop = laptop(&stub.url, DeviceKind::Company, Some(root_org));
+            std::fs::create_dir_all(laptop.paths.claude_dir()).unwrap();
+            sign_in(&laptop.paths.claude_dir().join(".claude.json"), folder_org);
+            let mut hook = Hook::new(&laptop, &stub.url);
+            hook.config_dir = Some(laptop.paths.claude_dir());
+
+            let stderr = hook.run();
+
+            let expected: &[&str] = if sent { &[PROFILE, EVENTS] } else { &[PROFILE] };
+            assert_eq!(lines(&stub), expected, "{root_org}: {stderr}");
+        }
+    }
+
+    #[test]
+    fn the_default_folder_routed_by_name_and_run_without_it_gates_on_the_roots_claude_json() {
+        // #1048: <root>/.claude routed through CLAUDE_CONFIG_DIR; a Claude Code run with it unset keeps its login in
+        // <root>/.claude.json.
+        let stub = Stub::start(vec![profile_allowing_a(), accepted()]);
+        let laptop = laptop(&stub.url, DeviceKind::Company, Some(ORG_B));
+        std::fs::create_dir_all(laptop.paths.claude_dir()).unwrap();
+        sign_in(&laptop.paths.claude_dir().join(".claude.json"), ORG_A);
+        laptop.route(&laptop.paths.claude_dir());
+
+        let stderr = Hook::new(&laptop, &stub.url).run();
+
+        assert_eq!(lines(&stub), [PROFILE], "{stderr}");
     }
 
     #[test]

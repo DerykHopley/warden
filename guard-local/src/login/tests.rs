@@ -1186,6 +1186,41 @@ fn logging_in_again_from_another_folder_takes_guard_local_out_of_the_first_and_a
 }
 
 #[test]
+fn logging_in_again_from_the_routed_folder_through_a_symlinked_parent_leaves_guard_local_in_it() {
+    // #1048: the same folder written another way isn't an earlier, different folder.
+    let stub = stub_for_logins(2);
+    let sandbox = installed(&stub.url);
+    let keyring = FakeKeyring::new();
+    let root = sandbox.paths.root();
+    let first = root.join("real/.claude-work");
+    std::fs::create_dir_all(&first).unwrap();
+    std::os::unix::fs::symlink(root.join("real"), root.join("link")).unwrap();
+    login_routing(&sandbox, &keyring, Some(first.as_os_str()));
+    // The service's base URL, as it writes it into the routed folder.
+    claude_settings::add_base_url(&sandbox.paths.claude_folder(Some(&first))).unwrap();
+    let before = json_at(&first.join("settings.json"));
+
+    let ran = login_routing(
+        &sandbox,
+        &keyring,
+        Some(root.join("link/.claude-work").as_os_str()),
+    );
+
+    assert!(
+        !ran.out.contains("the settings an earlier login routed"),
+        "{}",
+        ran.out
+    );
+    let after = json_at(&first.join("settings.json"));
+    assert!(has_our_hook(&after), "{}", ran.out);
+    assert_eq!(
+        after["env"]["ANTHROPIC_BASE_URL"],
+        before["env"]["ANTHROPIC_BASE_URL"]
+    );
+    assert!(after["env"]["ANTHROPIC_BASE_URL"].is_string(), "{after}");
+}
+
+#[test]
 fn logging_in_again_from_another_folder_whose_old_settings_cannot_be_changed_says_so_and_links() {
     let stub = stub_for_logins(2);
     let sandbox = installed(&stub.url);
