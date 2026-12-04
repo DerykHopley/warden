@@ -706,6 +706,129 @@ describe("renderChatReport: cleared hits", () => {
   ])("writes %s so GitHub shows it", (_, value, markdown) => {
     expect(clearedRow(value)).toContain(` | ${markdown} | yes |`);
   });
+
+  // GitHub links no bare URL while a `[` is open (link text, `![…]`, `[^…]`, an unclosed `[`), nor in a link's
+  // destination or title, and an angle autolink there is the destination, not a link (#1119's verify round). There the
+  // plain-text rule holds. It links bare `ftp://` like `http://`, then drops the anchor, so its backslashes show as
+  // written. Each row was checked on `gh api markdown -f mode=gfm`.
+  it.each([
+    [
+      "a bare URL inside [ ], as plain text",
+      "[see http://x.test/a\\|b]",
+      "[see http://x.test/a\\\\\\|b]",
+    ],
+    [
+      "a bare URL right after [, as plain text",
+      "[http://x.test/a\\|b]",
+      "[http://x.test/a\\\\\\|b]",
+    ],
+    [
+      "a bare URL after an unclosed [, as plain text",
+      "a [ b c http://x.test/a\\|b d",
+      "a [ b c http://x.test/a\\\\\\|b d",
+    ],
+    [
+      "a bare www URL inside [ ], as plain text",
+      "[ www.x.test/a\\|b ]",
+      "[ www.x.test/a\\\\\\|b ]",
+    ],
+    [
+      "a bare URL as a link's destination, as plain text",
+      "[t](http://x.test/a\\|b)",
+      "[t](http://x.test/a\\\\\\|b)",
+    ],
+    [
+      "an angle autolink as a link's destination, as plain text",
+      "[t](<http://x.test/a\\|b>)",
+      "[t](<http://x.test/a\\\\\\|b>)",
+    ],
+    [
+      "a bare URL as a link's text, as plain text",
+      "[http://x.test/a\\|b](http://y.test)",
+      "[http://x.test/a\\\\\\|b](http://y.test)",
+    ],
+    [
+      "a bare URL in a link's title, as plain text",
+      '[t](http://y.test "http://x.test/a\\|b")',
+      '[t](http://y.test "http://x.test/a\\\\\\|b")',
+    ],
+    [
+      "a bare URL as an image's source, as plain text",
+      "![alt](http://x.test/a\\|b)",
+      "![alt](http://x.test/a\\\\\\|b)",
+    ],
+    [
+      "a bare URL inside [^ ], as plain text",
+      "[^see http://x.test/a\\|b]",
+      "[^see http://x.test/a\\\\\\|b]",
+    ],
+    [
+      "a bare URL after a nested [ ] inside an open [, as plain text",
+      "[a [b] http://x.test/a\\|b]",
+      "[a [b] http://x.test/a\\\\\\|b]",
+    ],
+    [
+      "a [ after an escaped backslash, which opens one",
+      "\\\\[http://x.test/a\\|b]",
+      "\\\\[http://x.test/a\\\\\\|b]",
+    ],
+    ["an escaped [, which opens none", "\\[http://x.test/a\\|b]", "\\[http://x.test/a\\\\|b]"],
+    [
+      "a [ inside a code span, which opens none",
+      "`[` http://x.test/a\\|b",
+      "`[` http://x.test/a\\\\|b",
+    ],
+    [
+      "an angle autolink inside an open [",
+      "[see <http://x.test/a\\|b>]",
+      "[see <http://x.test/a\\\\|b>]",
+    ],
+    [
+      "an angle autolink as a link's text",
+      "[see <http://x.test/a\\|b>](http://y.test)",
+      "[see <http://x.test/a\\\\|b>](http://y.test)",
+    ],
+    [
+      "an angle autolink after ]( with no [ before it",
+      "x](<http://x.test/a\\|b>)",
+      "x](<http://x.test/a\\\\|b>)",
+    ],
+    ["a bare ftp URL holding a backslash before a |", "ftp://x.test/a\\|b", "ftp://x.test/a\\\\|b"],
+    ["a bare FTP URL in capitals", "FTP://x.test/a\\|b", "FTP://x.test/a\\\\|b"],
+    ["a letter before ftp://, as plain text", "xftp://x.test/a\\|b", "xftp://x.test/a\\\\\\|b"],
+    [
+      "a bare ftp URL whose host has an underscore in its last two parts, as plain text",
+      "ftp://x_y.test/a\\|b",
+      "ftp://x_y.test/a\\\\\\|b",
+    ],
+    [
+      "a bare ftp URL inside [ ], as plain text",
+      "[ftp://x.test/a\\|b]",
+      "[ftp://x.test/a\\\\\\|b]",
+    ],
+  ])("writes %s so GitHub shows it", (_, value, markdown) => {
+    expect(clearedRow(value)).toContain(` | ${markdown} | yes |`);
+  });
+
+  // Where GitHub links a URL after a `[` closed again, or after a link, the report doesn't follow its bracket rules
+  // (a `]` inside raw HTML closes nothing on GitHub, for one): from the first `[` it writes bare URLs as plain text, and
+  // from a `](` after it angle autolinks too. GitHub then shows one backslash more than the value holds, never one
+  // fewer (`gh api markdown -f mode=gfm` renders `[x] http://x.test/a\\\|b` as a link to `http://x.test/a%5C%5C%7Cb`).
+  it.each([
+    ["a bare URL after a closed [ ]", "[x] http://x.test/a\\|b", "[x] http://x.test/a\\\\\\|b"],
+    [
+      "a bare URL after a link",
+      "[t](http://y.test) http://x.test/a\\|b",
+      "[t](http://y.test) http://x.test/a\\\\\\|b",
+    ],
+    [
+      "an angle autolink after a link",
+      "[t](x) <http://x.test/a\\|b>",
+      "[t](x) <http://x.test/a\\\\\\|b>",
+    ],
+  ])("writes %s as plain text, a backslash gained rather than lost", (_, value, markdown) => {
+    expect(clearedRow(value)).toContain(` | ${markdown} | yes |`);
+  });
 });
 
 describe("renderChatReport: per case", () => {
