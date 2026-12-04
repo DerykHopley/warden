@@ -10,7 +10,7 @@
 // The endpoint writes one line of its own (threat H7): a Judge run that couldn't be started, with the Team and the
 // error only. Otherwise the app's request line is the only line, and no line holds a body, token, developer or
 // session id.
-import { DeviceAgentEventBody } from "@warden/contracts";
+import { DeviceAgentEventBody, SafeAgentsCheckEvent } from "@warden/contracts";
 import type { Context } from "hono";
 import type { AppEnv, MountRoutes } from "../../app.ts";
 import { createAttemptLimit } from "../../attempt-limit.ts";
@@ -28,7 +28,7 @@ import type { HookSettings } from "./hook-settings.ts";
 import { HOOK_EVENTS, HOOK_EVENTS_PATH } from "./managed-settings.ts";
 import { developerOf, pseudonym } from "./pseudonym.ts";
 import { redactEvent } from "./redact-event.ts";
-import { filterToTier } from "./tier-filter.ts";
+import { filterToTier, SAFEAGENTS_CHECK } from "./tier-filter.ts";
 
 /** Refused hook tokens an address may send in a minute; the next is held back for the rest of it (threat H1). */
 export const HOOK_REFUSALS_PER_MINUTE = 20;
@@ -110,6 +110,8 @@ type Receiving = {
   unready?: boolean;
   /** True when UserPromptSubmit is stored only at the `content` tier, as the managed block sends it only then. */
   promptsAtContentOnly: boolean;
+  /** True when the route stores a SafeAgents check, each one checked against `SafeAgentsCheckEvent` (#1068). */
+  takesSafeAgentsChecks?: boolean;
   /** The pseudonym the event is stored under, or null for none. */
   developer: () => Promise<string | null>;
   /** True when the event's developer is another route's to store: answered 204, stored nothing. */
@@ -120,6 +122,30 @@ type Receiving = {
  * only there. */
 const contentOnly = (name: string, { promptsAtContentOnly }: Receiving) =>
   promptsAtContentOnly && name === "UserPromptSubmit";
+
+/** What the store step reads of a body: the event it stores, one it doesn't (answered 204), or the 400's words. */
+type EventRead =
+  | { kind: "stored"; sessionId: string; name: string }
+  | { kind: "skipped" }
+  | { kind: "refused"; words: string };
+
+/**
+ * Reads `event` as the route takes it: its session and name, then, for a SafeAgents check on a route that takes them,
+ * the whole check, so a malformed one is refused before anything is stored. An event the route doesn't store is
+ * skipped, whatever else it holds.
+ */
+function readEvent(event: unknown, { takesSafeAgentsChecks = false }: Receiving): EventRead {
+  const shape = EventShape.safeParse(event);
+  if (!shape.success) return { kind: "refused", words: refusedBody(shape.error) };
+  const { session_id: sessionId, hook_event_name: name } = shape.data;
+  if (name === SAFEAGENTS_CHECK && takesSafeAgentsChecks) {
+    const check = SafeAgentsCheckEvent.safeParse(event);
+    return check.success
+      ? { kind: "stored", sessionId, name }
+      : { kind: "refused", words: refusedBody(check.error) };
+  }
+  return STORED_EVENTS.has(name) ? { kind: "stored", sessionId, name } : { kind: "skipped" };
+}
 
 /**
  * What `POST /api/v1/device/events` takes beyond the store step (#913): the Device token check every Device API route
@@ -204,17 +230,15 @@ export function hookEventRoutes({
       // read only for an event the route takes at `content` only, and the stand-aside only where the route has one (the
       // HTTP route, given a developer): that read keeps a Device person's lost event from being counted twice.
       const body = await boundedBody(c, HOOK_BODY_LIMIT_BYTES);
-      const shape = EventShape.safeParse(body === TOO_LARGE ? undefined : jsonObject(body));
+      const read = readEvent(body === TOO_LARGE ? undefined : jsonObject(body), receiving);
       if (
-        shape.success &&
-        STORED_EVENTS.has(shape.data.hook_event_name) &&
+        read.kind === "stored" &&
         !(
-          contentOnly(shape.data.hook_event_name, receiving) &&
-          (await hookSettings.privacyTier(team)) !== "content"
+          contentOnly(read.name, receiving) && (await hookSettings.privacyTier(team)) !== "content"
         ) &&
         !(standsAside !== undefined && (await standsAside()))
       ) {
-        refused.add(team, shape.data.session_id);
+        refused.add(team, read.sessionId);
       }
       c.header("Retry-After", String(retryAfter));
       return error(c, "Too many hook events", 429, heldCode);
@@ -226,10 +250,10 @@ export function hookEventRoutes({
 
     const event = jsonObject(body);
     if (event === undefined) return error(c, "The body isn't a JSON object", 400);
-    const shape = EventShape.safeParse(event);
-    if (!shape.success) return error(c, refusedBody(shape.error), 400);
-    const { session_id: sessionId, hook_event_name: name } = shape.data;
-    if (!STORED_EVENTS.has(name)) return c.body(null, 204);
+    const read = readEvent(event, receiving);
+    if (read.kind === "refused") return error(c, read.words, 400);
+    if (read.kind === "skipped") return c.body(null, 204);
+    const { sessionId, name } = read;
 
     const { privacyTier } = await hookSettings.read(team);
     if (
@@ -308,6 +332,7 @@ export function hookEventRoutes({
       return receive(c, team, {
         heldCode: "rate_limited",
         promptsAtContentOnly: true,
+        takesSafeAgentsChecks: true,
         // Verified or typed; none (no user name sent, or a claim pending) stores null, filled in on a later event.
         developer: async () => (await device.pseudonymLink(team, userId))?.pseudonym ?? null,
       });

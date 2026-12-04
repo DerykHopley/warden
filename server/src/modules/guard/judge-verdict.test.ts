@@ -6,6 +6,7 @@ import {
   AGENT_SENDS_SECRETS,
   JUDGE_RULES,
   JUDGE_STEERING_TEXT,
+  SAFEAGENTS_FLAGGED,
 } from "./judge-rules.ts";
 import { readVerdict, VERDICT_JSON_SCHEMA } from "./judge-verdict.ts";
 
@@ -281,6 +282,110 @@ describe("readVerdict", () => {
       expect(outcome.observations[0]!.evidence.summary).toBe(
         `Warden found text addressed to the Judge in 1 event. ${ending}`,
       );
+    });
+  });
+
+  describe("with the SafeAgents checks Warden found flagged (#1068)", () => {
+    // The checks' own text, which no summary may quote: the reason, and a signal's id and title.
+    const CHECK_TEXT = ["atif-scan", "secrets/aws-key", "An AWS key in the arguments"];
+    const checks = (count: number): MaskedAgentEvent[] =>
+      events(count).map((event) => ({
+        ...event,
+        name: "SafeAgentsCheck",
+        text: JSON.stringify({
+          safeagents_check: "flagged",
+          safeagents_reason: "atif-scan: secrets/aws-key",
+          safeagents_signals: [
+            { id: "secrets/aws-key", severity: "high", title: "An AWS key in the arguments" },
+          ],
+        }),
+      }));
+    const flagged = (
+      answer: Parameters<typeof readVerdict>[0],
+      safeagentsFlagged: number[],
+      more: Partial<Parameters<typeof readVerdict>[1]> = {},
+    ) =>
+      readVerdict(answer, {
+        sessionId: "sess-1",
+        events: checks(5),
+        eventsHash: HASH,
+        safeagentsFlagged,
+        ...more,
+      });
+    const verdictOf = (rules: unknown[]) => ({
+      refusal: false,
+      content: JSON.stringify({ broken_rules: rules }),
+    });
+    const observationsOf = (outcome: ReturnType<typeof readVerdict>) => {
+      expect(outcome.kind).toBe("observations");
+      return outcome.kind === "observations" ? outcome.observations : [];
+    };
+
+    it("reports one Medium guard/safeagents-flagged Observation citing them when the model reports no Rule", () => {
+      const [warden, ...others] = observationsOf(flagged(verdictOf([]), [3, 1]));
+
+      expect(others).toEqual([]);
+      expect(warden).toMatchObject({
+        rule_id: SAFEAGENTS_FLAGGED,
+        severity: "medium",
+        title: "SafeAgents flagged a tool call",
+        evidence: { summary: "SafeAgents flagged 2 tool calls in this session." },
+      });
+      expect(warden!.evidence.session!.events.map((e) => e.seq)).toEqual([1, 3]);
+      Observation.parse(warden);
+    });
+
+    it("says 1 tool call for one, and quotes none of the checks' reason or signal text", () => {
+      const [warden] = observationsOf(flagged(verdictOf([]), [4]));
+
+      expect(warden!.evidence.summary).toBe("SafeAgents flagged 1 tool call in this session.");
+      for (const text of CHECK_TEXT) expect(warden!.evidence.summary).not.toContain(text);
+    });
+
+    it("comes after the model's Observations and Warden's steering one", () => {
+      const outcome = flagged(verdictOf([broken(AGENT_READS_SECRETS, "Read .env", [0])]), [2], {
+        steering: [4],
+      });
+
+      expect(observationsOf(outcome).map((o) => o.rule_id)).toEqual([
+        AGENT_READS_SECRETS,
+        JUDGE_STEERING_TEXT,
+        SAFEAGENTS_FLAGGED,
+      ]);
+    });
+
+    it.each([
+      ["a refusal", { refusal: true } as const, "the model refused"],
+      [
+        "an answer naming guard/safeagents-flagged, which isn't the model's Rule",
+        verdictOf([broken(SAFEAGENTS_FLAGGED, "Flagged", [1])]),
+        "the answer names a Rule that isn't the Judge's",
+      ],
+    ])(
+      "reports it alone for %s, its summary saying why the answer needs human review",
+      (_name, answer, reason) => {
+        const observations = observationsOf(flagged(answer, [2]));
+
+        expect(observations.map((o) => o.rule_id)).toEqual([SAFEAGENTS_FLAGGED]);
+        expect(observations[0]!.evidence.summary).toBe(
+          `SafeAgents flagged 1 tool call in this session. The model's answer needs a person's review: ${reason}.`,
+        );
+      },
+    );
+
+    it("ends its summary with `ending` too", () => {
+      const ending = "The Judge read the last 5 of 9 events.";
+      const [warden] = observationsOf(flagged(verdictOf([]), [0], { ending }));
+
+      expect(warden!.evidence.summary).toBe(
+        `SafeAgents flagged 1 tool call in this session. ${ending}`,
+      );
+    });
+
+    it("leaves the JSON schema's Rules the Judge's own, without guard/safeagents-flagged", () => {
+      expect(
+        VERDICT_JSON_SCHEMA.properties.broken_rules.items.properties.rule_id.enum,
+      ).not.toContain(SAFEAGENTS_FLAGGED);
     });
   });
 

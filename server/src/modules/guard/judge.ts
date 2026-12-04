@@ -28,9 +28,10 @@ import {
   type ModelUsage,
 } from "./judge-model.ts";
 import { judgePrompt, lastEventsThatFit, maskEvents } from "./judge-prompt.ts";
-import { JUDGE_RULES } from "./judge-rules.ts";
+import { JUDGE_RUN_RULES } from "./judge-rules.ts";
 import { steeringEvents } from "./judge-steering.ts";
 import { readVerdict, VERDICT_JSON_SCHEMA } from "./judge-verdict.ts";
+import { SAFEAGENTS_CHECK } from "./tier-filter.ts";
 
 /** The verdict schema's name in the request's `response_format`. */
 const VERDICT_SCHEMA_NAME = "judge_verdict";
@@ -69,7 +70,7 @@ async function appliedRunFlagged(
   spotRunId: string,
 ): Promise<boolean> {
   const judged = await findings.listByRules(team, {
-    rules: JUDGE_RULES.map((rule) => rule.ruleId),
+    rules: JUDGE_RUN_RULES.map((rule) => rule.ruleId),
     statuses: Status.options,
   });
   return judged.some(
@@ -238,6 +239,10 @@ export function createJudge({
       eventsHash,
       // Read by Warden, not the model, so a model the text steered still reports it.
       steering: steeringEvents(events),
+      // The same for a SafeAgents check flagged on the laptop (#1068): Warden reads its verdict, the model never does.
+      safeagentsFlagged: kept.flatMap((event, seq) =>
+        event.name === SAFEAGENTS_CHECK && event.fields.safeagents_check === "flagged" ? [seq] : [],
+      ),
       ...(eventsCut > 0 ? { ending: cutEnding(kept.length, read.length) } : {}),
     });
 

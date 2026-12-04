@@ -237,13 +237,11 @@
     },
     "/device/events": {
       "post": {
-        "summary": "Send one Claude Code hook event: stored under the Device's person, as the Team's Privacy tier keeps it",
+        "summary": "Send one Claude Code hook event, or a SafeAgents check: stored under the Device's person, as the Team's Privacy tier keeps it",
         "requestBody": {
           "required": true,
           "content": {
-            "application/json": {
-              "schema": { "$ref": "#/components/schemas/DeviceAgentEventBody" }
-            }
+            "application/json": { "schema": { "$ref": "#/components/schemas/DeviceEventsBody" } }
           }
         },
         "responses": {
@@ -251,7 +249,7 @@
             "description": "Taken: stored as the Team's Privacy tier keeps it, or not stored (an event Warden doesn't keep)"
           },
           "400": {
-            "description": "The body isn't a JSON object, or lacks a valid session_id or hook_event_name",
+            "description": "The body isn't a JSON object, lacks a valid session_id or hook_event_name, or is a SafeAgentsCheck that isn't a valid SafeAgentsCheckEvent",
             "content": {
               "application/json": { "schema": { "$ref": "#/components/schemas/DeviceApiError" } }
             }
@@ -451,6 +449,50 @@
         "required": ["sha256"],
         "additionalProperties": false,
         "description": "An installed file's SHA-256."
+      },
+      "DeviceEventsBody": {
+        "anyOf": [
+          { "$ref": "#/components/schemas/SafeAgentsCheckEvent" },
+          { "$ref": "#/components/schemas/DeviceAgentEventBody" }
+        ],
+        "description": "A SafeAgents check, or one Claude Code hook event."
+      },
+      "SafeAgentsCheckEvent": {
+        "type": "object",
+        "properties": {
+          "session_id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,128}$" },
+          "hook_event_name": { "type": "string", "enum": ["SafeAgentsCheck"] },
+          "tool_name": { "type": "string" },
+          "tool_use_id": { "type": "string" },
+          "safeagents_check": { "type": "string", "enum": ["flagged", "suspicious"] },
+          "safeagents_reason": { "nullable": true, "type": "string", "maxLength": 1000 },
+          "safeagents_signals": {
+            "maxItems": 20,
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/SafeAgentsSignal" }
+          }
+        },
+        "required": [
+          "session_id",
+          "hook_event_name",
+          "tool_name",
+          "safeagents_check",
+          "safeagents_reason",
+          "safeagents_signals"
+        ],
+        "additionalProperties": false,
+        "description": "A SafeAgents check on one tool call in a session: flagged or suspicious, its reason (null with none) and its signals."
+      },
+      "SafeAgentsSignal": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "maxLength": 256 },
+          "severity": { "type": "string", "maxLength": 256 },
+          "title": { "type": "string", "maxLength": 256 }
+        },
+        "required": ["id", "severity", "title"],
+        "additionalProperties": false,
+        "description": "An atif-scan signal on a tool call: its id, severity and title."
       },
       "DeviceAgentEventBody": {
         "type": "object",

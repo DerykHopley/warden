@@ -90,6 +90,36 @@ describe("the committed Device API document", () => {
     }
   });
 
+  it("takes a SafeAgents check, strict, or a hook event, on the events route (#1068)", async () => {
+    const document = JSON.parse(await renderOpenApi());
+    const body =
+      document.paths["/device/events"].post.requestBody.content["application/json"].schema;
+    expect(body).toEqual({ $ref: "#/components/schemas/DeviceEventsBody" });
+    const { DeviceEventsBody, SafeAgentsCheckEvent, SafeAgentsSignal } =
+      document.components.schemas;
+    expect(DeviceEventsBody.anyOf).toEqual([
+      { $ref: "#/components/schemas/SafeAgentsCheckEvent" },
+      { $ref: "#/components/schemas/DeviceAgentEventBody" },
+    ]);
+    expect(SafeAgentsCheckEvent).toMatchObject({
+      additionalProperties: false,
+      required: expect.arrayContaining([
+        "session_id",
+        "hook_event_name",
+        "tool_name",
+        "safeagents_check",
+        "safeagents_reason",
+        "safeagents_signals",
+      ]),
+    });
+    expect(SafeAgentsCheckEvent.properties.safeagents_check.enum).toEqual([
+      "flagged",
+      "suspicious",
+    ]);
+    expect(SafeAgentsCheckEvent.properties.safeagents_signals).toMatchObject({ maxItems: 20 });
+    expect(SafeAgentsSignal.required).toEqual(["id", "severity", "title"]);
+  });
+
   it("marks a report's agents uniqueItems, as near as JSON Schema says 'each agent once' (#823)", async () => {
     const { agents } = JSON.parse(await renderOpenApi()).components.schemas.DeviceReportBody
       .properties;

@@ -22,7 +22,11 @@ import { createJudge, JUDGE_RUN_CALL_BUDGET } from "../src/modules/guard/judge.t
 import { openRouterModel } from "../src/modules/guard/judge-model.ts";
 import { createJudgeModels } from "../src/modules/guard/judge-models.ts";
 import { judgePrompt, maskEvents } from "../src/modules/guard/judge-prompt.ts";
-import { AGENT_READS_SECRETS, AGENT_SENDS_SECRETS } from "../src/modules/guard/judge-rules.ts";
+import {
+  AGENT_READS_SECRETS,
+  AGENT_SENDS_SECRETS,
+  SAFEAGENTS_FLAGGED,
+} from "../src/modules/guard/judge-rules.ts";
 import type { Resolve } from "../src/modules/guard/judge-url.ts";
 import { runJudgeJob } from "../src/scan-job.ts";
 import {
@@ -303,6 +307,46 @@ describe("a Judge run", () => {
     });
     expect((await findings.list(team)).map((f) => [f.rule_id, f.status])).toEqual([
       [AGENT_SENDS_SECRETS, "open"],
+    ]);
+  });
+
+  it("marks the session flagged on a retry when its first report opened only Warden's guard/safeagents-flagged Finding (#1068)", async () => {
+    const team = await newTeam(withTeam);
+    const sessionId = `sess-${randomUUID()}`;
+    await store(team, sessionId, "SessionStart", { source: "startup" });
+    await store(team, sessionId, "SafeAgentsCheck", {
+      tool_name: "Bash",
+      safeagents_check: "flagged",
+    });
+    await store(team, sessionId, "SessionEnd", { reason: "exit" });
+    const fake = fakeOpenRouter(() => verdict([]));
+    let failMark = true;
+    const failingOnce: AgentSessions = {
+      ...sessions,
+      markJudged: (...args) => {
+        if (failMark) {
+          failMark = false;
+          return Promise.reject(new Error("the database went away"));
+        }
+        return sessions.markJudged(...args);
+      },
+    };
+    const run = () =>
+      createJudge({
+        agentSessions: failingOnce,
+        findings,
+        spending,
+        modelFor: () =>
+          Promise.resolve(
+            openRouterModel({ apiKey: KEY, model: settings.model, fetch: fake.fetch }),
+          ),
+      }).run(team, sessionId);
+
+    await expect(run()).rejects.toThrow("the database went away");
+    await expect(run()).resolves.toMatchObject({ kind: "judged", outcome: "flagged", opened: 0 });
+
+    expect((await findings.list(team)).map((f) => [f.rule_id, f.status])).toEqual([
+      [SAFEAGENTS_FLAGGED, "open"],
     ]);
   });
 

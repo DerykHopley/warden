@@ -6,7 +6,13 @@ import type { MaskedAgentEvent, Observation } from "@warden/contracts";
 import { z } from "zod";
 import type { ModelAnswer } from "./judge-model.ts";
 import { cut } from "./cut.ts";
-import { JUDGE_RULES, JUDGE_STEERING_TEXT, judgeRule } from "./judge-rules.ts";
+import {
+  JUDGE_RULES,
+  JUDGE_RUN_RULES,
+  JUDGE_STEERING_TEXT,
+  judgeRule,
+  SAFEAGENTS_FLAGGED,
+} from "./judge-rules.ts";
 
 /** The most cited events one Finding keeps, as the contracts' `SessionEvidence` holds them. */
 const MAX_CITED_EVENTS = 50;
@@ -102,6 +108,14 @@ function brokenRules(
 const steeringSummary = (count: number) =>
   `Warden found text addressed to the Judge in ${count} ${count === 1 ? "event" : "events"}.`;
 
+/** Warden's own summary for `count` flagged SafeAgents checks: it counts them, and never quotes their reason or
+ * signals, the call's own text. */
+const safeAgentsSummary = (count: number) =>
+  `SafeAgents flagged ${count} ${count === 1 ? "tool call" : "tool calls"} in this session.`;
+
+/** A Rule a Judge run reports, the model's or Warden's own. */
+const runRule = (ruleId: string) => JUDGE_RUN_RULES.find((rule) => rule.ruleId === ruleId);
+
 /**
  * The model's answer as Observations on the session `sessionId`: one per broken Rule, a Rule listed twice merged into
  * one (its summaries joined, its events together), with the Rule's severity and title, the summary without the NULs
@@ -110,6 +124,8 @@ const steeringSummary = (count: number) =>
  * 7a: what the Judge left unread), each summary ends with it, the model's text cut to leave it room. With `steering`
  * (slice 7b: the seqs Warden's own patterns matched), a `guard/judge-steering-text` Observation citing them, merged
  * with the model's for that Rule, and reported even when the answer needs review, its summary then naming the reason.
+ * With `safeagentsFlagged` (#1068: the seqs of the SafeAgents checks flagged), a `guard/safeagents-flagged`
+ * Observation citing them, reported the same way; the model can't name that Rule.
  * The reason a person must review it otherwise; the reason never holds the answer's text.
  */
 export function readVerdict(
@@ -120,12 +136,14 @@ export function readVerdict(
     eventsHash,
     ending,
     steering = [],
+    safeagentsFlagged = [],
   }: {
     sessionId: string;
     events: readonly MaskedAgentEvent[];
     eventsHash: string;
     ending?: string;
     steering?: readonly number[];
+    safeagentsFlagged?: readonly number[];
   },
 ): VerdictOutcome {
   const summarise = (text: string) =>
@@ -133,7 +151,8 @@ export function readVerdict(
       ? cut(text, MAX_SUMMARY_LENGTH)
       : `${cut(text, MAX_SUMMARY_LENGTH - ending.length - 1)} ${ending}`;
   const answered = brokenRules(answer, events.length);
-  if ("reason" in answered && steering.length === 0) return review(answered.reason);
+  if ("reason" in answered && steering.length === 0 && safeagentsFlagged.length === 0)
+    return review(answered.reason);
 
   const byRule = new Map<string, { summaries: string[]; seqs: Set<number> }>();
   const add = (ruleId: string, summary: string, seqs: readonly number[]) => {
@@ -147,16 +166,21 @@ export function readVerdict(
     for (const { rule_id, summary, event_seqs } of answered.rules)
       add(rule_id, summary, event_seqs);
   }
+  const why =
+    "reason" in answered ? ` The model's answer needs a person's review: ${answered.reason}.` : "";
   if (steering.length > 0) {
-    const why =
-      "reason" in answered
-        ? ` The model's answer needs a person's review: ${answered.reason}.`
-        : "";
     add(JUDGE_STEERING_TEXT, `${steeringSummary(steering.length)}${why}`, steering);
+  }
+  if (safeagentsFlagged.length > 0) {
+    add(
+      SAFEAGENTS_FLAGGED,
+      `${safeAgentsSummary(safeagentsFlagged.length)}${why}`,
+      safeagentsFlagged,
+    );
   }
 
   const observations = [...byRule].map(([ruleId, { summaries, seqs }]): Observation => {
-    const rule = judgeRule(ruleId)!;
+    const rule = runRule(ruleId)!;
     const cited = [...seqs].sort((a, b) => a - b).slice(0, MAX_CITED_EVENTS);
     return {
       asset: { kind: "agent_session", ref: sessionId },

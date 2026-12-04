@@ -393,6 +393,148 @@ describe("POST /api/v1/device/events: refusals", () => {
   });
 });
 
+/** A SafeAgents check of the contract's shape (#1068), flagged with a reason and one signal unless `extra` says else. */
+const safeAgentsCheck = (session: string, extra: Record<string, unknown> = {}) =>
+  event(session, "SafeAgentsCheck", {
+    tool_name: "Bash",
+    tool_use_id: "toolu_1",
+    safeagents_check: "flagged",
+    safeagents_reason: "atif-scan: secrets/aws-key",
+    safeagents_signals: [
+      { id: "secrets/aws-key", severity: "high", title: "An AWS key in the arguments" },
+    ],
+    ...extra,
+  });
+
+describe("POST /api/v1/device/events: a SafeAgents check (#1068)", () => {
+  const metadata = {
+    hook_event_name: "SafeAgentsCheck",
+    tool_name: "Bash",
+    tool_use_id: "toolu_1",
+    safeagents_check: "flagged",
+    safeagents_signals: [
+      { id: "secrets/aws-key", severity: "high", title: "An AWS key in the arguments" },
+    ],
+  };
+
+  it.each([
+    ["metadata", metadata],
+    ["details", { ...metadata, safeagents_reason: "atif-scan: secrets/aws-key" }],
+    ["content", { ...metadata, safeagents_reason: "atif-scan: secrets/aws-key" }],
+  ] as const)(
+    "stores it under Alice's link at %s, the reason kept only past metadata",
+    async (tier, fields) => {
+      const t = await team(tier);
+      const { app, clock } = eventsApp();
+      const { device_token } = await alicesDevice(app, clock, t);
+      const session = newSession();
+
+      const res = await sendOnDevice(app, device_token, safeAgentsCheck(session));
+
+      expect(res).toMatchObject({ status: 204, text: "" });
+      await expectStoredUnder(t, session, "alice");
+      const { events } = await tables(t);
+      expect(events.map((row) => [row.name, row.tool, row.fields])).toEqual([
+        ["SafeAgentsCheck", "Bash", fields],
+      ]);
+    },
+  );
+
+  it("stores a suspicious check with no reason and no tool_use_id", async () => {
+    const t = await team("details");
+    const { app, clock } = eventsApp();
+    const { device_token } = await alicesDevice(app, clock, t);
+    const session = newSession();
+    // Undefined, the field is left out of the JSON body.
+    const noToolUse = safeAgentsCheck(session, {
+      tool_use_id: undefined,
+      safeagents_check: "suspicious",
+      safeagents_reason: null,
+    });
+
+    expect((await sendOnDevice(app, device_token, noToolUse)).status).toBe(204);
+    const { events } = await tables(t);
+    expect(events.map((row) => row.fields)).toEqual([
+      {
+        hook_event_name: "SafeAgentsCheck",
+        tool_name: "Bash",
+        safeagents_check: "suspicious",
+        safeagents_signals: metadata.safeagents_signals,
+      },
+    ]);
+  });
+
+  it.each([
+    [
+      "a check that's neither flagged nor suspicious",
+      { safeagents_check: "passed" },
+      'safeagents_check: isn\'t "flagged" or "suspicious"',
+    ],
+    [
+      "a signal missing its id",
+      { safeagents_signals: [{ severity: "high", title: "t" }] },
+      "safeagents_signals.0.id: is missing",
+    ],
+    [
+      "more than 20 signals",
+      {
+        safeagents_signals: Array.from({ length: 21 }, () => ({
+          id: "i",
+          severity: "low",
+          title: "t",
+        })),
+      },
+      "safeagents_signals: is over 20 items",
+    ],
+    [
+      "a reason over 1,000 characters",
+      { safeagents_reason: "r".repeat(1001) },
+      "safeagents_reason: is over 1000 characters",
+    ],
+    ["no session_id", { session_id: undefined }, "session_id: is missing"],
+  ])("answers 400 in the contract's words for %s, storing nothing", async (_name, extra, words) => {
+    const t = await team("content");
+    const { app, clock } = eventsApp();
+    const { device_token } = await alicesDevice(app, clock, t);
+
+    const res = await sendOnDevice(app, device_token, safeAgentsCheck(newSession(), extra));
+
+    expect([res.status, res.body]).toEqual([400, { error: words }]);
+    expect(await tables(t)).toEqual(nothingStored);
+  });
+
+  it("counts a check refused for the Team's limit on its session, and a malformed one not at all", async () => {
+    const t = await team();
+    const { app, clock } = eventsApp();
+    const { device_token } = await alicesDevice(app, clock, t);
+    await sendAll(EVENTS_PER_MINUTE, () =>
+      sendOnDevice(app, device_token, event(newSession(), "PreToolUse")),
+    );
+    const session = newSession();
+    const malformed = newSession();
+
+    const refused = await sendOnDevice(app, device_token, safeAgentsCheck(session));
+    const refusedMalformed = await sendOnDevice(
+      app,
+      device_token,
+      safeAgentsCheck(malformed, { safeagents_check: "passed" }),
+    );
+    clock.at += 60_000;
+    const next = await Promise.all([
+      sendOnDevice(app, device_token, event(session, "PostToolUse")),
+      sendOnDevice(app, device_token, event(malformed, "PostToolUse")),
+    ]);
+
+    expect([refused.status, refusedMalformed.status, ...next.map((res) => res.status)]).toEqual([
+      429, 429, 204, 204,
+    ]);
+    const { sessions } = await tables(t);
+    expect(Object.fromEntries(sessions.map((row) => [row.session_id, row.refused_events]))).toEqual(
+      { [session]: 1, [malformed]: 0 },
+    );
+  });
+});
+
 describe("POST /api/v1/device/events: UserPromptSubmit", () => {
   it.each([
     ["details", false],
