@@ -11,6 +11,8 @@ import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import type { AppEnv } from "../src/app.ts";
 import { createFindings, type Findings } from "../src/findings/index.ts";
+import { isoDateTime } from "../src/findings/rows.ts";
+import { PATCH_RULE } from "../src/modules/patch/scan.ts";
 import type { ChatTrace } from "../src/langfuse.ts";
 import { createLogger } from "../src/log.ts";
 import { CHAT_MODEL, chatStreamingModel } from "../src/modules/chat/answers.ts";
@@ -103,6 +105,19 @@ async function teamWith(observation: Observation = DEMO_OBSERVATIONS.push) {
   return { team, finding };
 }
 
+/** What the route reads the Findings through. */
+type Reads = Pick<Findings, "list" | "history" | "byIds" | "coverageSince" | "listByRules">;
+
+/** The real Findings' reads, with `over` replacing some. */
+const readsWith = (over: Partial<Reads>): Reads => ({
+  list: findings.list,
+  history: findings.history,
+  byIds: findings.byIds,
+  coverageSince: findings.coverageSince,
+  listByRules: findings.listByRules,
+  ...over,
+});
+
 /** The faked replies in turn: the nth call gets the nth reply, and every call past them the last one. */
 const inTurn =
   (...replies: (() => Response)[]) =>
@@ -123,7 +138,7 @@ function agentApp({
   spend = spending,
 }: {
   reply: (call: FakeCall, init: RequestInit) => Response | Promise<Response>;
-  reads?: Pick<Findings, "list" | "history" | "byIds">;
+  reads?: Reads;
   spend?: Pick<Spending, "reserve" | "settle">;
 }) {
   turn.next = 0;
@@ -220,7 +235,7 @@ const charsSent = (call: FakeCall) =>
     0,
   );
 
-/** Every request body must carry the routing, the stream, the token cap and exactly the two tools. */
+/** Every request body must carry the routing, the stream, the token cap and exactly the four tools. */
 function expectAgentBody(call: FakeCall) {
   expect(call.body.provider).toEqual(OPENROUTER_PROVIDER);
   expect(call.body.stream).toBe(true);
@@ -228,7 +243,7 @@ function expectAgentBody(call: FakeCall) {
   expect(call.body.model).toBe(CHAT_MODEL);
   expect(
     (call.body.tools as { function: { name: string } }[]).map((tool) => tool.function.name),
-  ).toEqual(["status_history", "fix_pr"]);
+  ).toEqual(["status_history", "fix_pr", "pack_rules", "scan_coverage"]);
 }
 
 /** The Team's ledger rows, oldest first. */
@@ -306,17 +321,16 @@ describe("Ask Warden's agent: status_history (story 4)", () => {
     const moved = await demo("envSettings");
     const candidate = await demo("envLocal");
     const reads = { list: 0, byIds: [] as string[][] };
-    const counted: Pick<Findings, "list" | "history" | "byIds"> = {
+    const counted = readsWith({
       list: (t) => {
         reads.list++;
         return findings.list(t);
       },
-      history: findings.history,
       byIds: (t, ids) => {
         reads.byIds.push([...ids]);
         return findings.byIds(t, ids);
       },
-    };
+    });
     const { app, calls } = agentApp({
       reply: inTurn(
         () => streamedToolCalls(["status_history"]),
@@ -499,6 +513,235 @@ describe("Ask Warden's agent: fix_pr (story 3)", () => {
   });
 });
 
+describe("Ask Warden's agent: scan_coverage (story 5, #1169)", () => {
+  /** When Scan `id` of Team `team` started, as the tool writes it. */
+  const startOf = async (team: string, id: string) =>
+    isoDateTime(
+      (
+        await withTeam(team, (tx) =>
+          tx
+            .selectFrom("scans")
+            .select("started_at")
+            .where("id", "=", id)
+            .executeTakeFirstOrThrow(),
+        )
+      ).started_at,
+    );
+
+  /** The line scan_coverage gives a covered Rule. */
+  const covered = (rule: string, at: string, open: number) =>
+    `${rule}: newest covering Scan started ${at}; Open Findings on this Asset: ${open}.`;
+
+  /** Asks about `findingId` in `team` with the fake calling scan_coverage first: the calls and the one result. */
+  async function coverage(team: string, findingId: string, tools = ["scan_coverage"]) {
+    const { app, calls } = agentApp({
+      reply: inTurn(
+        () => streamedToolCalls(tools),
+        () => streamedAnswer(ANSWER, USAGE),
+      ),
+    });
+    const answer = await ask(app, team, findingId, "What did the last Scan cover on this repo?");
+    expect(answer.events.at(-1)).toEqual({ type: "done" });
+    expect(calls).toHaveLength(2);
+    for (const call of calls) expectAgentBody(call);
+    const result = toolMessages(calls[1]!)
+      .map((m) => m.content!)
+      .find((content) => content.startsWith("<scan_coverage>\n"))!;
+    expect(result).toMatch(/^<scan_coverage>\n[\s\S]*\n<\/scan_coverage>$/);
+    return { calls, result, sent: JSON.stringify(calls.map((call) => call.body)) };
+  }
+
+  const SECRET = DEMO_OBSERVATIONS.secret.rule_id;
+  const BLANKET = DEMO_OBSERVATIONS.push.rule_id;
+  const READS_ENV = DEMO_OBSERVATIONS.envSettings.rule_id;
+  const on = (observation: Observation, ref: string): Observation => ({
+    ...observation,
+    asset: { kind: "repo", ref },
+  });
+  /** A Guard Scan of Team `team`'s Repo `ref` under `rules`, seeing `observations`. */
+  const guardScan = (
+    team: string,
+    id: string,
+    startedAt: string,
+    ref: string,
+    rules: string[],
+    observations: Observation[],
+  ) =>
+    findings.reconcile({
+      id,
+      team,
+      module: "guard",
+      started_at: startedAt,
+      assets: [{ kind: "repo", ref }],
+      rules,
+      observations,
+    });
+  /** Team `team`'s Finding under `rule` on Repo `ref`. */
+  const findingOn = async (team: string, ref: string, rule: string) =>
+    (await findings.list(team)).find((f) => f.asset.ref === ref && f.rule_id === rule)!;
+
+  it("lists the Default Pack Rules the demo Guard Scans covered on the demo Repo, each with the newer Scan's start and its Open count there", async () => {
+    const push = await demo("push");
+    expect(push.status).toBe("false_positive");
+    const newer = await startOf(seeded, "demo-guard-2");
+
+    const { result } = await coverage(seeded, push.id);
+
+    // The Open demo `secret`; `push`, the one Finding under its Rule there, is a False positive.
+    expect(result).toContain(covered(SECRET, newer, 1));
+    expect(result).toContain(covered(BLANKET, newer, 0));
+    // `envLocal` is Open; `envSettings` is Fixed.
+    expect(result).toContain(covered(READS_ENV, newer, 1));
+    // Not a Default Pack Rule, nor the Finding's own: not asked for.
+    expect(result).not.toContain("guard/disk-not-encrypted");
+    expect(result).not.toContain(await startOf(seeded, "demo-guard-1"));
+    // The Scans covered the demo Device too: another Asset, never named.
+    expect(result).not.toContain("ada-laptop");
+    expect(result).not.toContain(PATCH_RULE);
+  });
+
+  it("lists patch/known-vulnerability on a demo Patch Product Finding, with the newer demo Patch Scan's start", async () => {
+    const lodash = await demo("lodash");
+    const open = (await findings.list(seeded)).filter(
+      (f) => f.rule_id === PATCH_RULE && f.status === "open" && f.asset.ref === lodash.asset.ref,
+    ).length;
+    expect(open).toBeGreaterThan(0);
+
+    const { result } = await coverage(seeded, lodash.id);
+
+    expect(result).toContain(covered(PATCH_RULE, await startOf(seeded, "demo-patch-2"), open));
+    expect(result).not.toContain(await startOf(seeded, "demo-patch-1"));
+    expect(result).not.toContain(SECRET);
+  });
+
+  it("says no Scan has covered the demo Agent session, and that Spot runs cover nothing", async () => {
+    const printed = await demo("printed");
+    expect(printed.asset.kind).toBe("agent_session");
+
+    const { result } = await coverage(seeded, printed.id);
+
+    expect(result).toContain("No Scan has covered this Asset.");
+    expect(result).toMatch(/Spot runs[^\n]*cover nothing/);
+    expect(result).not.toContain("newest covering Scan");
+  });
+
+  it("never names another Asset: a second Repo's Scan and Open Findings in the same Team add no line, ref or count", async () => {
+    const team = await newTeam(withTeam, [
+      [ADMIN, "admin"],
+      [MEMBER, "member"],
+    ]);
+    const first = `https://github.com/acme/first-${randomInt(1e9)}`;
+    const second = `https://github.com/acme/second-${randomInt(1e9)}`;
+    const o = DEMO_OBSERVATIONS;
+    await guardScan(
+      team,
+      "scan-first-1169",
+      "2026-11-01T10:00:00.000Z",
+      first,
+      [SECRET, BLANKET],
+      [on(o.push, first)],
+    );
+    await guardScan(
+      team,
+      "scan-second-1169",
+      "2026-11-02T10:00:00.000Z",
+      second,
+      [SECRET, BLANKET, READS_ENV],
+      [on(o.push, second), on(o.secret, second), on(o.envSettings, second)],
+    );
+
+    const { result, sent } = await coverage(team, (await findingOn(team, first, BLANKET)).id);
+
+    expect(result).toContain(covered(SECRET, "2026-11-01T10:00:00Z", 0));
+    expect(result).toContain(covered(BLANKET, "2026-11-01T10:00:00Z", 1));
+    expect(result).not.toContain(READS_ENV);
+    expect(result).not.toContain("2026-11-02");
+    expect(sent).not.toContain(second);
+    expect(sent).not.toContain("second-");
+  });
+
+  it("keeps Teams apart: Team B's Scan of the same Repo ref, and its Open Findings there, are in no part of Team A's result", async () => {
+    const ref = `https://github.com/acme/shared-${randomInt(1e9)}`;
+    const o = DEMO_OBSERVATIONS;
+    const a = await newTeam(withTeam, [
+      [ADMIN, "admin"],
+      [MEMBER, "member"],
+    ]);
+    const b = await newTeam(withTeam, [
+      [ADMIN, "admin"],
+      [MEMBER, "member"],
+    ]);
+    await guardScan(
+      a,
+      "scan-a-1169",
+      "2026-11-03T10:00:00.000Z",
+      ref,
+      [SECRET, BLANKET],
+      [on(o.push, ref)],
+    );
+    await guardScan(
+      b,
+      "scan-b-1169",
+      "2026-11-04T10:00:00.000Z",
+      ref,
+      [SECRET, BLANKET, READS_ENV],
+      [on(o.push, ref), on(o.secret, ref), on(o.envSettings, ref)],
+    );
+
+    const { result, sent } = await coverage(a, (await findingOn(a, ref, BLANKET)).id);
+
+    expect(result).toContain(covered(SECRET, "2026-11-03T10:00:00Z", 0));
+    expect(result).toContain(covered(BLANKET, "2026-11-03T10:00:00Z", 1));
+    expect(result).not.toContain(READS_ENV);
+    expect(sent).not.toContain("2026-11-04");
+    expect(sent).not.toContain(b);
+  });
+
+  it("sends no Scan or Spot run id: planted run ids are in no request body", async () => {
+    const team = await newTeam(withTeam, [
+      [ADMIN, "admin"],
+      [MEMBER, "member"],
+    ]);
+    const ref = `https://github.com/acme/planted-${randomInt(1e9)}`;
+    const ids = {
+      older: "scan-planted-1169-older",
+      newer: "scan-planted-1169-newer",
+      spot: "spot-planted-1169",
+    };
+    await guardScan(
+      team,
+      ids.older,
+      "2026-11-05T10:00:00.000Z",
+      ref,
+      [SECRET, BLANKET],
+      [on(DEMO_OBSERVATIONS.push, ref)],
+    );
+    await findings.report({
+      id: ids.spot,
+      team,
+      module: "guard",
+      started_at: "2026-11-05T12:00:00.000Z",
+      observations: [on(DEMO_OBSERVATIONS.secret, ref)],
+    });
+    await guardScan(
+      team,
+      ids.newer,
+      "2026-11-06T10:00:00.000Z",
+      ref,
+      [SECRET, BLANKET],
+      [on(DEMO_OBSERVATIONS.push, ref), on(DEMO_OBSERVATIONS.secret, ref)],
+    );
+
+    const { result, sent } = await coverage(team, (await findingOn(team, ref, SECRET)).id, [
+      "status_history",
+      "scan_coverage",
+    ]);
+
+    expect(result).toContain(covered(SECRET, "2026-11-06T10:00:00Z", 1));
+    for (const id of Object.values(ids)) expect(sent).not.toContain(id);
+  });
+});
+
 describe("Ask Warden's agent: what it sends", () => {
   it("sends no person: not the decider, a Proposal's requester or a Fix PR's openedBy, in any request", async () => {
     const requester = "user_planted_requester_1157";
@@ -672,14 +915,12 @@ describe("Ask Warden's agent: what it sends", () => {
   it("reads the history once for an answer asking for status_history 40 times (#1163)", async () => {
     const { team, finding } = await teamWith();
     let histories = 0;
-    const counted: Pick<Findings, "list" | "history" | "byIds"> = {
-      list: findings.list,
+    const counted = readsWith({
       history: (t, id) => {
         histories++;
         return findings.history(t, id);
       },
-      byIds: findings.byIds,
-    };
+    });
     const { app, calls, traces } = agentApp({
       reply: inTurn(
         () => streamedToolCalls(Array<string>(40).fill("status_history")),
@@ -706,7 +947,7 @@ describe("Ask Warden's agent: what it sends", () => {
     const { team, finding } = await teamWith();
     const other = await teamWith();
     const reads = { history: 0, list: 0 };
-    const counted: Pick<Findings, "list" | "history" | "byIds"> = {
+    const counted = readsWith({
       list: (t) => {
         reads.list++;
         return findings.list(t);
@@ -715,8 +956,7 @@ describe("Ask Warden's agent: what it sends", () => {
         reads.history++;
         return findings.history(t, id);
       },
-      byIds: findings.byIds,
-    };
+    });
     const madeUp = () =>
       streamed([
         toolCallPiece({
@@ -862,11 +1102,9 @@ describe("Ask Warden's agent: spending, failures and the trace", () => {
         () => streamedToolCalls(["status_history"]),
         () => streamedAnswer(ANSWER, USAGE),
       ),
-      reads: {
-        list: findings.list,
+      reads: readsWith({
         history: () => Promise.reject(new Error("MARKER connection to 10.0.0.1 refused")),
-        byIds: findings.byIds,
-      },
+      }),
     });
 
     const answer = await ask(app, team, finding.id);
@@ -876,6 +1114,28 @@ describe("Ask Warden's agent: spending, failures and the trace", () => {
     expect(logged).toHaveLength(1);
     // The tool's name and the step, beside the line's own severity, message and time: never the error's text.
     expect(logged[0]).toMatchObject({ step: "tool", tool: "status_history" });
+    expect(Object.keys(logged[0]!).sort()).toEqual(["message", "severity", "step", "time", "tool"]);
+    expect(logs()).not.toContain("MARKER");
+  });
+
+  it("ends with failed and CHAT_FAILED when scan_coverage's coverageSince throws, logging step tool and scan_coverage only (#1169)", async () => {
+    const { team, finding } = await teamWith();
+    const { app, entries, logs } = agentApp({
+      reply: inTurn(
+        () => streamedToolCalls(["scan_coverage"]),
+        () => streamedAnswer(ANSWER, USAGE),
+      ),
+      reads: readsWith({
+        coverageSince: () => Promise.reject(new Error("MARKER connection to 10.0.0.1 refused")),
+      }),
+    });
+
+    const answer = await ask(app, team, finding.id, "What did the last Scan cover?");
+
+    expect(answer.events).toEqual([{ type: "failed", error: CHAT_FAILED }]);
+    const logged = entries().filter((entry) => entry.step === "tool");
+    expect(logged).toHaveLength(1);
+    expect(logged[0]).toMatchObject({ step: "tool", tool: "scan_coverage" });
     expect(Object.keys(logged[0]!).sort()).toEqual(["message", "severity", "step", "time", "tool"]);
     expect(logs()).not.toContain("MARKER");
   });
@@ -1016,12 +1276,18 @@ describe("Ask Warden's agent: spending, failures and the trace", () => {
     expect(traces[0]!.calls.map((call) => call.outcome)).toEqual(["answered", "refused"]);
   });
 
-  it("writes nothing but the spending ledger: the Findings, history, Fix PRs and write grants keep their rows", async () => {
+  it("writes nothing but the spending ledger: the Findings, history, Fix PRs, write grants, Scans and Scan coverage keep their rows", async () => {
     const counts = () =>
       withTeam(seeded, async (tx) => {
         const count = async (
           table:
-            "findings" | "finding_history" | "fix_prs" | "github_write_grants" | "spending_ledger",
+            | "findings"
+            | "finding_history"
+            | "fix_prs"
+            | "github_write_grants"
+            | "scans"
+            | "scan_coverage"
+            | "spending_ledger",
         ) =>
           Number(
             (
@@ -1036,20 +1302,31 @@ describe("Ask Warden's agent: spending, failures and the trace", () => {
           history: await count("finding_history"),
           fixPrs: await count("fix_prs"),
           grants: await count("github_write_grants"),
+          scans: await count("scans"),
+          coverage: await count("scan_coverage"),
           ledger: await count("spending_ledger"),
         };
       });
     const push = await demo("push");
     const before = await counts();
-    const { app } = agentApp({
+    expect(before.scans).toBeGreaterThan(0);
+    expect(before.coverage).toBeGreaterThan(0);
+    const { app, calls } = agentApp({
       reply: inTurn(
-        () => streamedToolCalls(["status_history", "fix_pr"]),
+        () => streamedToolCalls(["status_history", "fix_pr", "pack_rules", "scan_coverage"]),
         () => streamedAnswer(ANSWER, USAGE),
       ),
     });
 
     await ask(app, seeded, push.id);
 
+    // Each of the four tools was read: its result is in the second call.
+    expect(toolMessages(calls[1]!).map((m) => /^<(\w+)>/.exec(m.content!)?.[1])).toEqual([
+      "status_history",
+      "fix_pr",
+      "pack_rules",
+      "scan_coverage",
+    ]);
     expect(await counts()).toEqual({ ...before, ledger: before.ledger + 4 });
   });
 });

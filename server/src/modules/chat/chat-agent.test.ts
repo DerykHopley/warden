@@ -15,9 +15,12 @@ import {
   NO_SUCH_TOOL,
   TOOL_ALREADY_ANSWERED,
   type AgentCall,
+  type ChatToolReads,
   type ChatTools,
 } from "./chat-agent.ts";
 import { CUT_MARK } from "./chat-prompt.ts";
+import { DEFAULT_PACK } from "../guard/default-pack.ts";
+import { PATCH_RULE } from "../patch/scan.ts";
 
 const MESSAGES: AgentMessage[] = [
   { role: "system", content: "Answer." },
@@ -256,7 +259,12 @@ describe("Ask Warden's status_history: Warden's own reasons by kind (#1163)", ()
   async function sent(history: HistoryEntry[]) {
     const tools = chatTools(
       {
-        findings: { history: () => Promise.resolve(history), byIds: () => Promise.resolve([]) },
+        findings: {
+          history: () => Promise.resolve(history),
+          byIds: () => Promise.resolve([]),
+          coverageSince: () => Promise.resolve([]),
+          listByRules: () => Promise.resolve([]),
+        },
         fixPrs: { newest: () => Promise.resolve(undefined) },
         writeGrants: { list: () => Promise.resolve([]) },
       },
@@ -317,5 +325,87 @@ describe("Ask Warden's status_history: Warden's own reasons by kind (#1163)", ()
       entry({ kind: "job", id: "daily" }, job),
     ]);
     expect(lines.map(reasonOf)).toEqual([person, job]);
+  });
+});
+
+/** Reads that throw on any call: a tool built with them reads nothing, or its result is a throw. */
+function throwingReads(): ChatToolReads {
+  const throws = () =>
+    new Proxy(
+      {},
+      {
+        get: (_, name) => () => {
+          throw new Error(`read ${String(name)}`);
+        },
+      },
+    );
+  return { findings: throws(), fixPrs: throws(), writeGrants: throws() } as ChatToolReads;
+}
+
+const SEVERITY_WORDS = { critical: "Critical", high: "High", medium: "Medium", low: "Low" };
+
+describe("Ask Warden's pack_rules (#1169)", () => {
+  const FINDING = {
+    id: "finding-1169",
+    module: "guard",
+    rule_id: "guard/agent-sends-secrets",
+    asset: { kind: "agent_session", ref: "session-1169" },
+  } as unknown as Finding;
+
+  it("lists every Default Pack Rule with its id, Severity, title and fix, and Patch's Rule, reading nothing", async () => {
+    const tools = chatTools(throwingReads(), "team-1169", FINDING);
+
+    const { lines, entries } = await tools.get("pack_rules")!();
+
+    const text = lines.join("\n");
+    expect(entries).toEqual([]);
+    expect(text).toMatch(/the Rules a Guard Scan checks/);
+    expect(DEFAULT_PACK).toHaveLength(8);
+    for (const rule of DEFAULT_PACK) {
+      const line = lines.find((l) => l.startsWith(`${rule.ruleId}:`));
+      expect(line).toBe(
+        `${rule.ruleId}: Severity ${SEVERITY_WORDS[rule.severity]}. ${rule.title}. Fix: ${rule.fix}`,
+      );
+    }
+    expect(PATCH_RULE).toBe("patch/known-vulnerability");
+    expect(text).toContain(
+      `Patch's Rule: ${PATCH_RULE}. Patch's Scan checks a Product's dependencies for known CVEs.`,
+    );
+  });
+});
+
+describe("Ask Warden's scan_coverage (#1169)", () => {
+  it("asks for the Default Pack's Rules, Patch's Rule and the Finding's own, each once, since the epoch", async () => {
+    const asked: { rules: string[]; since: Date }[] = [];
+    const reads = {
+      ...throwingReads(),
+      findings: {
+        history: () => Promise.reject(new Error("read history")),
+        byIds: () => Promise.reject(new Error("read byIds")),
+        listByRules: () => Promise.resolve([]),
+        coverageSince: (_team: string, filter: { rules: string[]; since: Date }) => {
+          asked.push(filter);
+          return Promise.resolve([]);
+        },
+      },
+    } as unknown as ChatToolReads;
+    const own = (rule_id: string) =>
+      ({
+        id: "f",
+        module: "guard",
+        rule_id,
+        asset: { kind: "repo", ref: "https://github.com/acme/a" },
+      }) as unknown as Finding;
+
+    await chatTools(reads, "team-1169", own("guard/agent-sends-secrets")).get("scan_coverage")!();
+    await chatTools(reads, "team-1169", own("guard/secret-in-repo")).get("scan_coverage")!();
+
+    expect(asked[0]!.since.getTime()).toBe(0);
+    expect(asked[0]!.rules).toEqual([
+      ...DEFAULT_PACK.map((rule) => rule.ruleId),
+      PATCH_RULE,
+      "guard/agent-sends-secrets",
+    ]);
+    expect(asked[1]!.rules).toEqual([...DEFAULT_PACK.map((rule) => rule.ruleId), PATCH_RULE]);
   });
 });

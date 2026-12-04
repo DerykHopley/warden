@@ -45,13 +45,13 @@ const chunk = (content: string, finishReason: string | null = null, usage?: obje
   ...(usage === undefined ? {} : { usage }),
 });
 
-/** Ask Warden's two read tools (#1157), which a question's marker may ask the fake to call. */
-export type ToolName = "status_history" | "fix_pr";
+/** Ask Warden's four read tools (#1157, #1169), which a question's marker may ask the fake to call. */
+export type ToolName = "status_history" | "fix_pr" | "pack_rules" | "scan_coverage";
 
 /** The marker a test puts in its question so the fake's first answer to it asks for `tool`. */
 export const callsTool = (tool: ToolName) => `[e2e: call ${tool}]`;
 
-const MARKER = /\[e2e: call (status_history|fix_pr)\]/;
+const MARKER = /\[e2e: call (status_history|fix_pr|pack_rules|scan_coverage)\]/;
 
 const usage = {
   ...ANSWER_USAGE,
