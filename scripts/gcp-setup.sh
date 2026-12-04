@@ -62,7 +62,8 @@ readonly HAND_MADE_SECRETS
 WRITE_APP_SECRETS=(warden-github-write-app-client-secret warden-github-write-app-private-key)
 readonly WRITE_APP_SECRETS
 # The Judge's three (#482), made by hand and required: the OpenRouter key a Judge run calls the model with, and the
-# Langfuse keys it traces with. Only the two Scan Jobs' accounts read them.
+# Langfuse keys it traces with. Four accounts read them: the two Scan Jobs', and the two services' (warden and
+# warden-preview), where Ask Warden calls the model with them (#1135).
 JUDGE_SECRETS=(warden-openrouter-api-key warden-langfuse-public-key warden-langfuse-secret-key)
 readonly JUDGE_SECRETS
 # The repository this script is in: the roles step runs its server/src/roles.ts.
@@ -373,7 +374,7 @@ preflight() {
   # What the owner makes by hand, checked before any change.
   exists gcloud sql instances describe "$instance" --project="$project" ||
     missing+=("Cloud SQL instance $instance")
-  # So are the Judge's three (#482), which the Scan Jobs read.
+  # So are the Judge's three (#482), which the Scan Jobs and the services read (#1135).
   for secret in ${HAND_MADE_SECRETS[@]+"${HAND_MADE_SECRETS[@]}"} ${JUDGE_SECRETS[@]+"${JUDGE_SECRETS[@]}"}; do
     exists gcloud secrets describe "$secret" --project="$project" || missing+=("secret $secret")
   done

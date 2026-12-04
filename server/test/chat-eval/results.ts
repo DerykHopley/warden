@@ -80,6 +80,11 @@ export const ChatEvalResultLine = z.strictObject({
   /** The grader's verdict; absent for a refusal, a failed call, or a line from before #1082. */
   grader: Grader.optional(),
   /**
+   * Which Anthropic key a failed grader call was on (#1129), on an `anthropic` grader: a line with a verdict holds it in
+   * `grader.anthropic_key` instead. Absent off Anthropic, with no grader call, and on a line from before #1129.
+   */
+  grader_anthropic_key: AnthropicKeyField,
+  /**
    * What the answer call's usage stated; null when it stated none. A regrade's line (#1102) repeats its saved answer's,
    * so a total of tokens reads each (model, case)'s current line, not every line.
    */
