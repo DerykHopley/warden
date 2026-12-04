@@ -26,7 +26,9 @@ const ADMIN_SETS_UP = "An Admin sets up Laptop profiles.";
 const NONE_YET =
   "No Laptop profiles yet. Guard Local stays off on your Team's laptops until you add one.";
 const FLAG_WORDS = "Flag: flagged tool calls reach Warden.";
-const BLOCK_WORDS = "Block: flagged tool calls are stopped before they run.";
+// Block does nothing yet (#984): every profile flags, and a stored block says so on its card (#1083).
+const SET_TO_BLOCK = "Set to block, which comes in a later release; until then it flags.";
+const BLOCK_LATER = "Block comes in a later release.";
 const KEEP_KEY = "Leave both empty to keep the stored Application key.";
 const GONE = "This Laptop profile is no longer in your Team.";
 const ONLY_ADMIN = "Only an Admin changes Laptop profiles.";
@@ -58,7 +60,7 @@ const added: LaptopProfile = {
   id: "33333333-3333-4333-8333-333333333333",
   name: "Interns",
   agents: ["claude-code"],
-  mode: "block",
+  mode: "flag",
   allowedOrgs: [ORG_1, ORG_2],
   langfuseHost: "https://cloud.langfuse.com",
 };
@@ -107,7 +109,6 @@ const editButton = (name: string) => screen.getByRole("button", { name: `Edit ${
 const form = () => screen.getByRole("form");
 const profileList = () => screen.getByRole("list", { name: "Laptop profiles" });
 const nameField = () => within(form()).getByRole("textbox", { name: "Name" });
-const modeField = () => within(form()).getByRole("combobox", { name: "Mode" });
 const orgsField = () => within(form()).getByRole("textbox", { name: "Allowed Anthropic orgs" });
 const hostField = () => within(form()).getByRole("textbox", { name: "Langfuse host" });
 const publicKeyField = () => within(form()).getByRole("textbox", { name: "Public key" });
@@ -126,11 +127,22 @@ const sent = () =>
     body: JSON.parse(String(init?.body)) as unknown,
   }));
 
-/** Opens Add's form and fills it with a Block profile of two orgs, padded with spaces and blank lines. */
+/**
+ * The open form's Mode: "Flag" as words, as "Covers" shows Claude Code, with the muted line that Block comes later,
+ * and no control to choose it (#1083).
+ */
+function expectModeFlagOnly() {
+  expect(within(form()).queryByRole("combobox")).toBeNull();
+  expect(within(form()).queryByRole("radio")).toBeNull();
+  expect(within(form()).getByText("Mode")).toBeInTheDocument();
+  expect(within(form()).getByText("Flag")).toBeInTheDocument();
+  expect(within(form()).getByText(BLOCK_LATER)).toHaveClass("muted");
+}
+
+/** Opens Add's form and fills it with a profile of two orgs, padded with spaces and blank lines. */
 async function fillAdd() {
   await userEvent.click(addButton());
   await userEvent.type(nameField(), "  Interns ");
-  await userEvent.selectOptions(modeField(), "Block");
   await userEvent.type(orgsField(), ` ${ORG_1} {Enter}{Enter}  ${ORG_2}{Enter} `);
   await userEvent.type(hostField(), " https://cloud.langfuse.com ");
   await userEvent.type(publicKeyField(), " pk-lf-public ");
@@ -181,6 +193,7 @@ describe("LaptopProfilesSection: an Admin's list", () => {
     if (!first || !second) throw new Error("two entries");
 
     expect(within(first).getByText(FLAG_WORDS)).toBeInTheDocument();
+    expect(within(first).queryByText(SET_TO_BLOCK)).toBeNull();
     expect(within(first).getByText("Covers: Claude Code")).toBeInTheDocument();
     expect(within(first).getByText("Allowed orgs")).toBeInTheDocument();
     expect(within(first).getByText(ORG_1).tagName).toBe("CODE");
@@ -188,7 +201,10 @@ describe("LaptopProfilesSection: an Admin's list", () => {
     expect(within(first).getByText("https://cloud.langfuse.com").tagName).toBe("CODE");
     expect(within(first).getByText("Application key set")).toHaveClass("muted");
 
-    expect(within(second).getByText(BLOCK_WORDS)).toBeInTheDocument();
+    // A stored block flags until block comes (#984): the Flag words, and a muted line that it's set to block.
+    expect(within(second).getByText(FLAG_WORDS)).toBeInTheDocument();
+    expect(within(second).getByText(SET_TO_BLOCK)).toHaveClass("muted");
+    expect(within(second).queryByText(/^Block:/)).toBeNull();
     expect(within(second).getByText(ORG_1).tagName).toBe("CODE");
     expect(within(second).getByText(ORG_2).tagName).toBe("CODE");
     expect(within(second).getByText("https://langfuse.kauri.example")).toBeInTheDocument();
@@ -275,7 +291,7 @@ describe("LaptopProfilesSection: an Admin's list", () => {
 });
 
 describe("LaptopProfilesSection: Add", () => {
-  it("opens above the list with Name focused, Flag chosen, Claude Code covered, and Save disabled while the name is blank", async () => {
+  it("opens above the list with Name focused, Mode shown as Flag with no choice, Claude Code covered, and Save disabled while the name is blank", async () => {
     renderSection("admin");
     await screen.findByRole("heading", { name: "Kauri laptops" });
 
@@ -283,12 +299,7 @@ describe("LaptopProfilesSection: Add", () => {
 
     expect(screen.getByRole("form", { name: ADD })).toBeInTheDocument();
     expect(nameField()).toHaveFocus();
-    expect(modeField()).toHaveValue("flag");
-    expect(
-      within(modeField())
-        .getAllByRole("option")
-        .map((option) => option.textContent),
-    ).toEqual(["Flag", "Block"]);
+    expectModeFlagOnly();
     expect(within(form()).getByText("Claude Code")).toBeInTheDocument();
     expect(within(form()).getByText("One org UUID per line, up to 20.")).toHaveClass("muted");
     expect(secretKeyField()).toHaveAttribute("type", "password");
@@ -306,7 +317,7 @@ describe("LaptopProfilesSection: Add", () => {
     expect(save()).toBeEnabled();
   });
 
-  it("sends the create body, every field trimmed and blank org lines dropped, then lists it last with focus on its name", async () => {
+  it("sends the create body, mode flag, every field trimmed and blank org lines dropped, then lists it last with focus on its name", async () => {
     renderSection("admin", { saveLaptopProfile: () => json(201, added) });
     await screen.findByRole("heading", { name: "Kauri laptops" });
 
@@ -326,7 +337,7 @@ describe("LaptopProfilesSection: Add", () => {
         body: {
           name: "Interns",
           agents: ["claude-code"],
-          mode: "block",
+          mode: "flag",
           allowedOrgs: [ORG_1, ORG_2],
           langfuseHost: "https://cloud.langfuse.com",
           applicationKey: { publicKey: "pk-lf-public", secretKey: "sk-lf-secret" },
@@ -425,10 +436,11 @@ describe("LaptopProfilesSection: Add", () => {
 });
 
 describe("LaptopProfilesSection: Edit", () => {
-  it("opens in the profile's place, filled as listed, with both key fields empty under the keep-the-key line", async () => {
+  it("opens in the profile's place, filled as listed, Mode shown as Flag with no choice, with both key fields empty under the keep-the-key line", async () => {
     renderSection("admin");
     await screen.findByRole("heading", { name: "Kauri laptops" });
 
+    // Contractors is stored as block: its form still shows Flag, as block does nothing yet (#984).
     await userEvent.click(editButton("Contractors"));
 
     const opened = screen.getByRole("form", { name: "Edit Contractors" });
@@ -436,7 +448,7 @@ describe("LaptopProfilesSection: Edit", () => {
     expect(screen.queryByRole("heading", { name: "Contractors" })).toBeNull();
     expect(nameField()).toHaveValue("Contractors");
     expect(nameField()).toHaveFocus();
-    expect(modeField()).toHaveValue("block");
+    expectModeFlagOnly();
     expect(orgsField()).toHaveValue(`${ORG_1}\n${ORG_2}`);
     expect(hostField()).toHaveValue("https://langfuse.kauri.example");
     expect(publicKeyField()).toHaveValue("");
@@ -455,7 +467,6 @@ describe("LaptopProfilesSection: Edit", () => {
     await userEvent.click(editButton("Kauri laptops"));
     await userEvent.clear(nameField());
     await userEvent.type(nameField(), "Kauri dev laptops ");
-    await userEvent.selectOptions(modeField(), "Block");
     await userEvent.click(save());
 
     const name = await screen.findByRole("heading", { name: "Kauri dev laptops" });
@@ -470,9 +481,37 @@ describe("LaptopProfilesSection: Edit", () => {
         body: {
           name: "Kauri dev laptops",
           agents: ["claude-code"],
-          mode: "block",
+          mode: "flag",
           allowedOrgs: [ORG_1],
           langfuseHost: "https://cloud.langfuse.com",
+        },
+      },
+    ]);
+  });
+
+  it("sends a block profile's stored mode unchanged, so its block choice stays for when block comes", async () => {
+    renderSection("admin", {
+      saveLaptopProfile: (_id, body) => json(200, { ...contractors, ...(body as object) }),
+    });
+    await screen.findByRole("heading", { name: "Contractors" });
+
+    await userEvent.click(editButton("Contractors"));
+    await userEvent.clear(nameField());
+    await userEvent.type(nameField(), "Contractors 2027");
+    await userEvent.click(save());
+
+    const entry = (await screen.findByRole("heading", { name: "Contractors 2027" })).closest("li");
+    if (!entry) throw new Error("an entry");
+    expect(sent()).toEqual([
+      {
+        url: `${PATH}/${contractors.id}`,
+        method: "PUT",
+        body: {
+          name: "Contractors 2027",
+          agents: ["claude-code"],
+          mode: "block",
+          allowedOrgs: [ORG_1, ORG_2],
+          langfuseHost: "https://langfuse.kauri.example",
         },
       },
     ]);
@@ -663,7 +702,6 @@ describe("LaptopProfilesSection: a refused save", () => {
       expect(alert).toHaveClass("notice");
       expect(form()).toContainElement(alert);
       expect(nameField()).toHaveValue("  Interns ");
-      expect(modeField()).toHaveValue("block");
       expect(secretKeyField()).toHaveValue(" sk-lf-secret ");
       expect(save()).toBeEnabled();
       expect(save()).not.toHaveAttribute("aria-disabled");

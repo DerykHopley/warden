@@ -45,10 +45,11 @@ const MAYBE_SAVED =
   "Warden's server didn't answer, so the Laptop profile may have been saved. Check the list before you try again.";
 const NAME_TOO_LONG = `A Laptop profile's name can be at most ${LAPTOP_PROFILE_NAME_MAX} characters.`;
 
-const MODE_WORDS: Record<LaptopProfileMode, string> = {
-  flag: "Flag: flagged tool calls reach Warden.",
-  block: "Block: flagged tool calls are stopped before they run.",
-};
+// Block comes in a later release (#984): until then every profile flags, whatever its stored mode, and the form offers
+// no choice. A profile stored as block keeps it (Edit sends it back unchanged) and its card says it's set to block.
+const FLAG_WORDS = "Flag: flagged tool calls reach Warden.";
+const SET_TO_BLOCK = "Set to block, which comes in a later release; until then it flags.";
+const BLOCK_LATER = "Block comes in a later release.";
 const AGENT_WORDS: Record<LaptopProfileAgent, string> = { "claude-code": "Claude Code" };
 /** The agents a save covers: every `LaptopProfileAgent`, as Claude Code is the only one for now. */
 const AGENTS: LaptopProfileAgent[] = ["claude-code"];
@@ -494,7 +495,8 @@ function LaptopProfileEntry({
           </button>
         </div>
       </div>
-      <p>{MODE_WORDS[profile.mode]}</p>
+      <p>{FLAG_WORDS}</p>
+      {profile.mode === "block" && <p className="muted">{SET_TO_BLOCK}</p>}
       <p>Covers: {profile.agents.map((agent) => AGENT_WORDS[agent]).join(", ")}</p>
       <dl className="laptop-profile-setting">
         <dt>Allowed orgs</dt>
@@ -576,16 +578,12 @@ function LaptopProfileForm(props: {
             onChange={(event) => set({ name: event.target.value })}
           />
         </label>
-        <label className="field">
+        {/* Words, not a choice: Add saves flag, and Edit sends the stored mode back unchanged. */}
+        <div className="field">
           <span className="field-label">Mode</span>
-          <select
-            value={draft.mode}
-            onChange={(event) => set({ mode: event.target.value as LaptopProfileMode })}
-          >
-            <option value="flag">Flag</option>
-            <option value="block">Block</option>
-          </select>
-        </label>
+          <span>Flag</span>
+          <p className="muted form-note">{BLOCK_LATER}</p>
+        </div>
         <div className="field">
           <span className="field-label">Covers</span>
           <span>{AGENTS.map((agent) => AGENT_WORDS[agent]).join(", ")}</span>
