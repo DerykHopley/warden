@@ -150,16 +150,10 @@ deploy_revision() {
     secrets+=("GITHUB_WRITE_APP_CLIENT_SECRET=$write_secret" "GITHUB_WRITE_APP_PRIVATE_KEY=$write_key")
   fi
   # The Judge's three, only when WARDEN_JUDGE_KEYS is set, as for the Scan Job (update_scan_job): Ask Warden (#1135)
-  # calls OpenRouter with the key, and its trace goes to the Langfuse project. A preview shares them, under the key's
-  # $15 cap. Unset or empty, the revision gets none, and Ask Warden answers 503 (not set up).
-  if [[ -n ${WARDEN_JUDGE_KEYS:-} ]]; then
-    local openrouter_key langfuse_public langfuse_secret
-    openrouter_key=$(pinned warden-openrouter-api-key) || exit 1
-    langfuse_public=$(pinned warden-langfuse-public-key) || exit 1
-    langfuse_secret=$(pinned warden-langfuse-secret-key) || exit 1
-    secrets+=("OPENROUTER_API_KEY=$openrouter_key" "LANGFUSE_PUBLIC_KEY=$langfuse_public"
-      "LANGFUSE_SECRET_KEY=$langfuse_secret")
-  fi
+  # calls OpenRouter with the key, and its trace goes to the Langfuse project. A preview shares them (the threat
+  # model's accepted residual risk on previews sharing the OpenRouter key). Unset or empty, the revision gets none,
+  # and Ask Warden answers 503 (not set up).
+  judge_secrets secrets
   # Who besides the Team creators list may create a Team (#900, ADR 0011): each value only when set, as given (main
   # checked its form). Unset or empty, the revision gets none, and the server's default holds: discord with no Discord
   # server, the list alone. --set-env-vars replaces every value, so one set by hand on the service wouldn't outlive the
