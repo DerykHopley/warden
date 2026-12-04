@@ -3,7 +3,8 @@
 // holds only the SHA-256 of each code and token. The device code and the Device token take the hook token's form (the
 // Team id, a dot, 32 random bytes in base64url), so each finds its Team before any read: every call runs inside
 // `withTeam`, never across Teams (ADR 0006). A leaver's Devices and the requests they approved go with their
-// `team_members` row, by cascading foreign keys. Each Device keeps when it was last seen (#824, 0030_device_last_seen)
+// `team_members` row, by cascading foreign keys; the leave step first closes those Devices' Findings, in the leave
+// step's transaction, through `closeLeaversDevices` (#1063). Each Device keeps when it was last seen (#824, 0030_device_last_seen)
 // and its latest accepted report (#870, 0033_device_latest_report), which a Lead or an Admin lists; an Admin may change
 // its kind. A Device whose person holds no Laptop profile is answered no profile, and a code whose approver lost theirs
 // before the poll issues no Device (#870). A login that names the laptop's earlier Device replaces it when the new one
@@ -15,7 +16,7 @@ import { randomInt } from "node:crypto";
 import type { DeviceKind, DeviceReportBody } from "@warden/contracts";
 import { type ColumnType, type Generated, sql, type Transaction } from "kysely";
 import type { DeviceFindingsChange, Findings } from "../../findings/index.ts";
-import type { LinkVerified, LoginLinked } from "../../members.ts";
+import type { CloseLeaversDevices, LinkVerified, LoginLinked } from "../../members.ts";
 import type { Database } from "../../schema.ts";
 import type { WithTeam } from "../../with-team.ts";
 import {
@@ -240,7 +241,17 @@ export interface Devices {
    * login that sent it never makes the HTTP hook drop their events.
    */
   coversPseudonym(team: string, pseudonym: string): Promise<boolean>;
+  /**
+   * The leave step's close (`CloseLeaversDevices`, #1063), in its transaction, before it deletes the leavers' rows and
+   * their Devices with them: under the Team's Findings lock, taken first, each Open or Accepted Finding on each Device a
+   * leaver holds is Fixed, the leaver as its Actor, with a reason naming the Device and that its person left the Team.
+   * A poll takes the same lock first, so no Device is issued to a leaver between the read and the delete.
+   */
+  closeLeaversDevices: CloseLeaversDevices;
 }
+
+/** Why a leaver's Device can't report again, as a close's history row says it after naming the Device (#1063). */
+export const LEFT_THE_TEAM = "its person left the Team";
 
 /**
  * The allowed orgs (lower case) of the Laptop profile `device`'s person holds in the Team `tx` runs as, which its
@@ -328,9 +339,9 @@ const requests = (tx: Transaction<Database>) =>
 /**
  * `now` is the store's clock, in milliseconds: a test moves it past a code's expiry or the poll interval.
  * `linkVerified` writes a login's claim on its laptop user's pseudonym (the members module's, so `pseudonym_links`
- * keeps one writer); a test can make it throw. `findings` closes a replaced Device's Findings and re-stands a Device
- * whose kind changed (ADR 0005: only Findings writes a Status), and holds the Team's Findings lock for the whole poll
- * or kind change.
+ * keeps one writer); a test can make it throw. `findings` closes a replaced Device's Findings and a leaver's, and
+ * re-stands a Device whose kind changed (ADR 0005: only Findings writes a Status), and holds the Team's Findings lock
+ * for the whole poll or kind change, and in the leave step's transaction from the close on.
  */
 export function createDevices({
   withTeam,
@@ -341,7 +352,7 @@ export function createDevices({
   withTeam: WithTeam;
   now?: () => number;
   linkVerified: LinkVerified;
-  findings: Pick<Findings, "deviceChange">;
+  findings: Pick<Findings, "deviceChange" | "deviceChangeIn">;
 }): Devices {
   return {
     start: (team, kind, pseudonym, replaces) =>
@@ -657,6 +668,27 @@ export function createDevices({
         return { set: "set", change: { restand } };
       });
       return set;
+    },
+
+    async closeLeaversDevices(tx, team, leavers) {
+      // One close per leaver, as each names its own Actor. The first takes the Findings lock before any Device is read.
+      for (const leaver of leavers) {
+        await findings.deviceChangeIn(tx, team, async (locked) => {
+          const devices = await locked
+            .$extendTables<DeviceTables>()
+            .selectFrom("devices")
+            .select("id")
+            .where("user_id", "=", leaver)
+            .orderBy("id")
+            .execute();
+          const close = {
+            devices: devices.map((row) => row.id),
+            by: leaver,
+            because: LEFT_THE_TEAM,
+          };
+          return { change: { close } };
+        });
+      }
     },
   };
 }

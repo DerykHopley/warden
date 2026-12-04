@@ -56,13 +56,15 @@ export const pseudonymIn = (team: string, userName: string) =>
 /**
  * The app with the Devices routes on one test clock (the Device API's and the Team's Devices on the dashboard API,
  * on one Devices store), and Clerk's membership list as `inClerk` holds it (the Admin,
- * Alice, Bob and Carol), so a case can drop a person and let the leave step run. Each app counts its limits afresh.
+ * Alice, Bob and Carol), so a case can drop a person and let the leave step run, which closes their Device Findings
+ * through the Devices store as index.ts wires it (#1063). Each app counts its limits afresh.
  * `wrap` swaps parts of the Devices store, and `wrapFindings` parts of the Findings, so a case can make a call throw,
  * or run something just before it. `acceptedHashes` is the routes' list of accepted release hashes; left out, they use
  * the committed `ACCEPTED_RELEASE_HASHES`. With `laptopProfiles`, the Laptop profiles routes are mounted too, on the
  * same Findings, so a case can set a Standing acceptance and then report (#837). Laptop user names give pseudonyms
  * under `PSEUDONYM_KEY`, at login and on a typed link, unless `linking` is false (no pseudonym key); `wrapLink` swaps
- * the login's link write (#804).
+ * the login's link write (#804). `closesLeavers: false` leaves the leave step's close unwired, as a test's
+ * `createMembers` without it.
  */
 export function devicesApp(
   { publicPem, withTeam }: DeviceSuite,
@@ -73,6 +75,7 @@ export function devicesApp(
     laptopProfiles = false,
     linking = true,
     wrapLink = (link) => link,
+    closesLeavers = true,
   }: {
     wrap?: (devices: Devices) => Devices;
     wrapFindings?: (findings: Findings) => Findings;
@@ -80,6 +83,7 @@ export function devicesApp(
     laptopProfiles?: boolean;
     linking?: boolean;
     wrapLink?: (link: LinkVerified) => LinkVerified;
+    closesLeavers?: boolean;
   } = {},
 ) {
   const pseudonymOf = linking ? pseudonymOfUserName(PSEUDONYM_KEY) : undefined;
@@ -96,6 +100,7 @@ export function devicesApp(
     withTeam,
     clerkOrganizations: clerk,
     pseudonymOf,
+    ...(closesLeavers ? { closeLeaversDevices: devices.closeLeaversDevices } : {}),
     moduleRoutes: [
       deviceRoutes({ devices, findings, behindCloudRun: true, now, acceptedHashes, pseudonymOf }),
       teamDeviceRoutes({ devices }),

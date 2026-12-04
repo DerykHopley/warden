@@ -43,6 +43,7 @@ import {
   createMembers,
   writeCreatedTeam,
   type ClerkOrganizations,
+  type CloseLeaversDevices,
   type Members,
 } from "../src/members.ts";
 import type { AgentSessionTables } from "../src/modules/guard/agent-sessions.ts";
@@ -716,6 +717,7 @@ const noFindings: Findings = {
   expireAcceptances: noDatabase,
   acceptStanding: noDatabase,
   deviceChange: noDatabase,
+  deviceChangeIn: noDatabase,
 };
 
 const noScans: Scans = {
@@ -853,6 +855,11 @@ export function testApp(options: {
    * link for a person who holds one, as a typed link made before #848 stands.
    */
   holdsLaptopProfile?: boolean;
+  /**
+   * The leave step's close of a leaver's Device Findings, as index.ts wires it from Guard's Devices store (#1063); none
+   * by default, so the leave step closes nothing.
+   */
+  closeLeaversDevices?: CloseLeaversDevices;
 }) {
   const lines: string[] = [];
   const logger = createLogger((line) => lines.push(line));
@@ -881,6 +888,7 @@ export function testApp(options: {
               holdsLaptopProfile: options.holdsLaptopProfile
                 ? laptopProfiles?.holdsLaptopProfile
                 : undefined,
+              closeLeaversDevices: options.closeLeaversDevices,
             })
           : noMembers),
       teamCreation: createTeamCreation({
