@@ -324,17 +324,22 @@ impl Checks {
             #[cfg(test)]
             self.kept.store(seen.spans.len(), Ordering::SeqCst);
             let next_check = waiting.iter().map(|check| check.until).min();
-            // Waking for the oldest kept span too; but once the relay is gone, only a waiting check keeps it running.
-            let next = next_check.into_iter().chain(seen.due()).min();
-            let message = match (open, next_check, next) {
-                (true, _, None) => handover.recv(),
-                (true, _, Some(until)) => {
-                    handover.recv_timeout(until.saturating_duration_since(Instant::now()))
+            let message = if open {
+                // While the relay is open, the thread also wakes for the oldest kept span's keep time.
+                match next_check.into_iter().chain(seen.due()).min() {
+                    None => handover.recv(),
+                    Some(until) => {
+                        handover.recv_timeout(until.saturating_duration_since(Instant::now()))
+                    }
                 }
-                (false, None, _) => return,
-                (false, Some(until), _) => {
-                    std::thread::sleep(until.saturating_duration_since(Instant::now()));
-                    continue;
+            } else {
+                // Once it's gone, only a waiting check keeps the thread running.
+                match next_check {
+                    None => return,
+                    Some(until) => {
+                        std::thread::sleep(until.saturating_duration_since(Instant::now()));
+                        continue;
+                    }
                 }
             };
             match message {
@@ -504,22 +509,22 @@ struct Kept {
     at: Instant,
 }
 
-/// The tool spans the thread keeps, by `tool_use_id`: at most `SEEN_MAX`, none kept longer than `keep_for`
+/// The tool spans the thread keeps, by `tool_use_id`: at most `SEEN_MAX`, none kept longer than `seen_for`
 /// (`SEEN_FOR`, but in a test).
 struct Seen {
     /// Their `tool_use_id`s, oldest first.
     order: VecDeque<String>,
     spans: HashMap<String, Kept>,
-    keep_for: Duration,
+    seen_for: Duration,
 }
 
 impl Seen {
-    /// None kept yet, each to be kept `keep_for`.
-    fn new(keep_for: Duration) -> Seen {
+    /// None kept yet, each to be kept `seen_for`.
+    fn new(seen_for: Duration) -> Seen {
         Seen {
             order: VecDeque::new(),
             spans: HashMap::new(),
-            keep_for,
+            seen_for,
         }
     }
 
@@ -556,14 +561,14 @@ impl Seen {
     /// When the oldest kept span is due to be put out; none while none is kept.
     fn due(&self) -> Option<Instant> {
         let oldest = self.spans.get(self.order.front()?)?;
-        oldest.at.checked_add(self.keep_for)
+        oldest.at.checked_add(self.seen_for)
     }
 
-    /// Puts out each span kept `keep_for` or longer.
+    /// Puts out each span kept `seen_for` or longer.
     fn forget_old(&mut self, now: Instant) {
         while let Some(oldest) = self.order.front() {
             let kept = self.spans.get(oldest).map(|kept| kept.at);
-            if kept.is_some_and(|kept| now.duration_since(kept) < self.keep_for) {
+            if kept.is_some_and(|kept| now.duration_since(kept) < self.seen_for) {
                 return;
             }
             if let Some(oldest) = self.order.pop_front() {

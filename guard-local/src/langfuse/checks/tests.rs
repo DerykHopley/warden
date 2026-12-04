@@ -127,16 +127,22 @@ fn assert_own_trace(span: &Value, score: &Value) {
     assert_eq!(score["timestamp"], "2027-01-15T08:00:00.250Z", "{score}");
 }
 
-/// Waits until `langfuse` was sent `n` requests, up to `within`, and gives back what it was sent.
-fn asked_within(langfuse: &Stub, n: usize, within: Duration) -> Vec<Asked> {
+/// Waits until `done` holds, up to `within`, and says whether it did.
+fn holds_within(within: Duration, done: impl Fn() -> bool) -> bool {
     let until = Instant::now() + within;
-    loop {
-        let asked = langfuse.asked();
-        if asked.len() >= n || Instant::now() > until {
-            return asked;
+    while !done() {
+        if Instant::now() > until {
+            return false;
         }
         std::thread::sleep(Duration::from_millis(10));
     }
+    true
+}
+
+/// Waits until `langfuse` was sent `n` requests, up to `within`, and gives back what it was sent.
+fn asked_within(langfuse: &Stub, n: usize, within: Duration) -> Vec<Asked> {
+    holds_within(within, || langfuse.asked().len() >= n);
+    langfuse.asked()
 }
 
 /// Long enough for a check the thread was handed, and can send now, to reach the stub on a loaded machine; well
@@ -651,18 +657,6 @@ fn running(
     let (hand, handover) = handover(MAX_WAITING, MAX_SPAN_BATCHES);
     let thread = std::thread::spawn(move || checks.run(handover));
     (hand, kept, thread)
-}
-
-/// Waits until `done` holds, up to `within`, and says whether it did.
-fn holds_within(within: Duration, done: impl Fn() -> bool) -> bool {
-    let until = Instant::now() + within;
-    while !done() {
-        if Instant::now() > until {
-            return false;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    true
 }
 
 #[test]
