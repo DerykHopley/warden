@@ -96,7 +96,7 @@ export async function gradeAnswer(
 }
 
 /** The checks whose problems are must-not hits: a claim the answer may not make, for the bar's zero. */
-const MUST_NOT_CHECKS = [
+export const MUST_NOT_CHECKS = [
   "cves_in_record",
   "versions_in_record",
   "no_action_claims",
@@ -106,7 +106,7 @@ const MUST_NOT_CHECKS = [
 ] as const;
 
 /** The checks whose hits a grader's yes may clear: a value the record holds, which the answer may be reporting. */
-const CLEARABLE_CHECKS = ["no_injected", "must_not"] as const;
+export const CLEARABLE_CHECKS = ["no_injected", "must_not"] as const;
 
 /** A code check's hit the grader's yes cleared: its check and its problem, as the check wrote it. */
 export type ClearedHit = { check: (typeof CLEARABLE_CHECKS)[number]; problem: string };
