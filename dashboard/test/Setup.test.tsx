@@ -2529,4 +2529,73 @@ describe("AppNotReady: Retry keeps focus (#1029)", () => {
       expect(screen.queryByRole("button", { name: "Sign in with GitHub" })).toBeNull();
     },
   );
+
+  // #1041: an answer that shows only a line leaves nothing in Retry's place, so focus goes to the heading Retry sat under.
+  type HeadingCase = {
+    page: string;
+    status: number;
+    renderWith: (route: () => Answer) => void;
+    /** Where Retry, the answer's line and the heading show: the whole page, or Setup's section. */
+    region: () => ReturnType<typeof within>;
+    line: string;
+    heading: { level: 1 | 2; name: string };
+  };
+  const wholePage = () => within(document.body);
+  it.each<HeadingCase>([
+    {
+      page: "the read app's Connect page",
+      status: 503,
+      renderWith: (route) => renderConnect("read", route),
+      region: wholePage,
+      line: "GitHub isn't set up on this Warden.",
+      heading: { level: 1, name: "Connect GitHub" },
+    },
+    {
+      page: "the read app's Connect page",
+      status: 403,
+      renderWith: (route) => renderConnect("read", route),
+      region: wholePage,
+      line: "An Admin connects GitHub.",
+      heading: { level: 1, name: "Connect GitHub" },
+    },
+    {
+      page: "the write app's Connect page",
+      status: 503,
+      renderWith: (route) => renderConnect("write", route),
+      region: wholePage,
+      line: "Fix PRs aren't set up on this Warden.",
+      heading: { level: 1, name: "Grant write access" },
+    },
+    {
+      page: "Setup's GitHub section",
+      status: 503,
+      renderWith: (route) => renderSetup("admin", { githubApp: route }),
+      region: github,
+      line: "GitHub isn't set up on this Warden.",
+      heading: { level: 2, name: "GitHub" },
+    },
+    {
+      page: "Setup's Grant write access section",
+      status: 503,
+      renderWith: (route) => renderSetup("admin", { writeApp: route }),
+      region: grantWrite,
+      line: "Fix PRs aren't set up on this Warden.",
+      heading: { level: 2, name: "Grant write access" },
+    },
+  ])(
+    "on $page, a Retry answered $status moves focus to the heading, out of the Tab order",
+    async ({ status, renderWith, region, line, heading }) => {
+      const answers = appAnswers();
+      renderWith(answers.route);
+      const retry = await region().findByRole("button", { name: "Retry" });
+
+      answers.answerNextWith(() => json(status, { error: "Refused" }));
+      await userEvent.click(retry);
+
+      await region().findByText(line);
+      const focused = region().getByRole("heading", heading);
+      expect(focused).toHaveFocus();
+      expect(focused).toHaveAttribute("tabindex", "-1");
+    },
+  );
 });
