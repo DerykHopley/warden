@@ -524,6 +524,7 @@ describe("runChatEval: each case answered as the first seeded Team, checked and 
 
 describe("runChatEval: paid models, each call to the provider its key allows, estimated and capped", () => {
   const ANTHROPIC_KEY = "sk-ant-test-never-shown";
+  const BACKUP_KEY = "sk-ant-backup-test-never-shown";
   const OPENROUTER_KEY = "sk-or-v1-test-never-shown";
   const [a, b, c] = CASES;
 
@@ -540,14 +541,34 @@ describe("runChatEval: paid models, each call to the provider its key allows, es
 
   it.each([
     [
-      "with WARDEN_EVAL_ANTHROPIC_API_KEY set, Anthropic's API",
-      { WARDEN_EVAL_ANTHROPIC_API_KEY: ANTHROPIC_KEY },
+      "with WARDEN_EVAL_ANTHROPIC_API_KEY set, Anthropic's API on it",
+      {
+        WARDEN_EVAL_ANTHROPIC_API_KEY: ANTHROPIC_KEY,
+        WARDEN_EVAL_ANTHROPIC_BACKUP_API_KEY: BACKUP_KEY,
+      },
       "anthropic",
+      "first",
     ],
-    ["with WARDEN_EVAL_ANTHROPIC_API_KEY unset, OpenRouter", {}, "openrouter"],
+    [
+      "with WARDEN_EVAL_ANTHROPIC_USE_BACKUP=1, Anthropic's API on the backup key",
+      {
+        WARDEN_EVAL_ANTHROPIC_API_KEY: ANTHROPIC_KEY,
+        WARDEN_EVAL_ANTHROPIC_BACKUP_API_KEY: BACKUP_KEY,
+        WARDEN_EVAL_ANTHROPIC_USE_BACKUP: "1",
+      },
+      "anthropic",
+      "backup",
+    ],
+    [
+      "with only the backup key set, Anthropic's API on it, not OpenRouter",
+      { WARDEN_EVAL_ANTHROPIC_BACKUP_API_KEY: BACKUP_KEY },
+      "anthropic",
+      "backup",
+    ],
+    ["with neither Anthropic key set, OpenRouter", {}, "openrouter", undefined],
   ] as const)(
     "sends an anthropic/ model's answers and grading %s, and saves which answered",
-    async (_row, keys, provider) => {
+    async (_row, keys, provider, anthropicKey) => {
       const file = resultsPath();
       const paid = fakePaid({
         anthropic: anthropicReplies(),
@@ -584,15 +605,38 @@ describe("runChatEval: paid models, each call to the provider its key allows, es
             ],
       );
       expect(unused).toEqual([]);
-      if (provider === "anthropic")
-        expect(used.every((call) => call.headers.get("x-api-key") === ANTHROPIC_KEY)).toBe(true);
-      expect(readChatResults(file)).toMatchObject([
-        { case: a!.name, model: HAIKU, provider, pass: true, grader: { model: SONNET, provider } },
-        { case: b!.name, model: HAIKU, provider, pass: true, grader: { model: SONNET, provider } },
-      ]);
-      expect(readFileSync(file, "utf8")).not.toContain(ANTHROPIC_KEY);
-      expect(ran.printed.join("\n")).not.toContain(ANTHROPIC_KEY);
-      expect(ran.printed.join("\n")).not.toContain(OPENROUTER_KEY);
+      if (provider === "anthropic") {
+        const header = anthropicKey === "backup" ? BACKUP_KEY : ANTHROPIC_KEY;
+        expect(used.map((call) => call.headers.get("x-api-key"))).toEqual(used.map(() => header));
+      }
+      const lines = readChatResults(file);
+      const paidBy = anthropicKey === undefined ? {} : { anthropic_key: anthropicKey };
+      expect(lines).toMatchObject(
+        [a!, b!].map((c) => ({
+          case: c.name,
+          model: HAIKU,
+          provider,
+          pass: true,
+          ...paidBy,
+          grader: { model: SONNET, provider, ...paidBy },
+        })),
+      );
+      // A line that didn't go to Anthropic says no Anthropic key paid it.
+      if (anthropicKey === undefined)
+        for (const line of lines) {
+          expect(line).not.toHaveProperty("anthropic_key");
+          expect(line.grader).not.toHaveProperty("anthropic_key");
+        }
+      // Said once, before any call, when the backup pays only because the first key is unset.
+      const notice =
+        "WARDEN_EVAL_ANTHROPIC_API_KEY is unset, so WARDEN_EVAL_ANTHROPIC_BACKUP_API_KEY pays for the Anthropic calls";
+      expect(ran.printed.filter((line) => line === notice)).toHaveLength(
+        "WARDEN_EVAL_ANTHROPIC_API_KEY" in keys || anthropicKey === undefined ? 0 : 1,
+      );
+      for (const key of [ANTHROPIC_KEY, BACKUP_KEY, OPENROUTER_KEY]) {
+        expect(readFileSync(file, "utf8")).not.toContain(key);
+        expect(ran.printed.join("\n")).not.toContain(key);
+      }
     },
     120_000,
   );
@@ -631,6 +675,177 @@ describe("runChatEval: paid models, each call to the provider its key allows, es
     120_000,
   );
 
+  describe("when an Anthropic key runs out of credit (#1137)", () => {
+    const BOTH = {
+      WARDEN_EVAL_OPENROUTER_MODELS: HAIKU,
+      WARDEN_EVAL_GRADER: SONNET,
+      WARDEN_EVAL_ANTHROPIC_API_KEY: ANTHROPIC_KEY,
+      WARDEN_EVAL_ANTHROPIC_BACKUP_API_KEY: BACKUP_KEY,
+    };
+    const SWITCHED =
+      "WARDEN_EVAL_ANTHROPIC_API_KEY is out of credit; the rest of the run's Anthropic calls use " +
+      "WARDEN_EVAL_ANTHROPIC_BACKUP_API_KEY";
+
+    /** Anthropic's billing error, as its errors page documents it: the key's account is out of credit. */
+    const billingError = () =>
+      Response.json(
+        {
+          type: "error",
+          error: { type: "billing_error", message: "Your credit balance is too low." },
+          request_id: "req_fake",
+        },
+        { status: 402 },
+      );
+
+    /** Anthropic answering as `anthropicReplies` does, except each key in `from` from its nth call on: out of credit. */
+    const runsOut = (from: Record<string, number>): Reply => {
+      const made = new Map<string, number>();
+      return (call, init) => {
+        const key = call.headers.get("x-api-key") ?? "";
+        made.set(key, (made.get(key) ?? 0) + 1);
+        return from[key] !== undefined && made.get(key)! >= from[key]
+          ? billingError()
+          : anthropicReplies()(call, init);
+      };
+    };
+
+    it.each([
+      [
+        "the second case's answer",
+        3,
+        [
+          ["first", "first"],
+          ["backup", "backup"],
+          ["backup", "backup"],
+        ],
+      ],
+      [
+        "the first case's grader call",
+        2,
+        [
+          ["first", "backup"],
+          ["backup", "backup"],
+          ["backup", "backup"],
+        ],
+      ],
+    ] as const)(
+      "at %s, makes that call again on the backup, and every later Anthropic call too, saying so once",
+      async (_row, from, paidBy) => {
+        const file = resultsPath();
+        const paid = fakePaid({
+          anthropic: runsOut({ [ANTHROPIC_KEY]: from }),
+          models: () => modelsList(PRICES),
+        });
+
+        const ran = await run(settingsFrom(BOTH, file, [a!, b!, c!]), { fetch: paid.fetch });
+
+        // 3 cases' answer and grader calls, and the refused call once more: the refused one the first key's last.
+        const calls = paid.calls.anthropic;
+        expect(calls.map((call) => call.headers.get("x-api-key"))).toEqual([
+          ...Array<string>(from).fill(ANTHROPIC_KEY),
+          ...Array<string>(7 - from).fill(BACKUP_KEY),
+        ]);
+        expect(calls[from]!.body).toEqual(calls[from - 1]!.body);
+        expect(ran.printed.filter((line) => line === SWITCHED)).toHaveLength(1);
+        expect(ran.started).toEqual([a!.name, b!.name, c!.name]);
+        expect(ran.outOfCredit).toBeUndefined();
+        const lines = readChatResults(file);
+        expect(lines).toMatchObject(
+          [a!, b!, c!].map((c, i) => ({
+            case: c.name,
+            pass: true,
+            error: null,
+            anthropic_key: paidBy[i]![0],
+            grader: { model: SONNET, anthropic_key: paidBy[i]![1] },
+          })),
+        );
+        // The refused call cost nothing: each case is its two answered calls, 1,000 in and 100 out at $1 and $5 per million.
+        lines.forEach((line) => expect(line.cost_usd).toBeCloseTo(0.003, 10));
+        for (const key of [ANTHROPIC_KEY, BACKUP_KEY]) {
+          expect(readFileSync(file, "utf8")).not.toContain(key);
+          expect(ran.printed.join("\n")).not.toContain(key);
+        }
+
+        // A rerun on the first key, refilled, finds every case answered and graded by its model, and calls nothing.
+        const again = fakePaid({ anthropic: anthropicReplies(), models: () => modelsList(PRICES) });
+        const rerun = await run(
+          settingsFrom(
+            {
+              WARDEN_EVAL_OPENROUTER_MODELS: HAIKU,
+              WARDEN_EVAL_GRADER: SONNET,
+              WARDEN_EVAL_ANTHROPIC_API_KEY: ANTHROPIC_KEY,
+            },
+            file,
+            [a!, b!, c!],
+          ),
+          { fetch: again.fetch },
+        );
+        expect(again.calls).toEqual({ anthropic: [], openRouter: [], models: [] });
+        expect(rerun.ran).toEqual([]);
+      },
+      120_000,
+    );
+
+    it.each([
+      [
+        "with only WARDEN_EVAL_ANTHROPIC_API_KEY set",
+        { WARDEN_EVAL_ANTHROPIC_API_KEY: ANTHROPIC_KEY },
+        { [ANTHROPIC_KEY]: 3 },
+        "first",
+        "WARDEN_EVAL_ANTHROPIC_API_KEY",
+      ],
+      [
+        "on the backup with WARDEN_EVAL_ANTHROPIC_USE_BACKUP=1",
+        { ...BOTH, WARDEN_EVAL_ANTHROPIC_USE_BACKUP: "1" },
+        { [BACKUP_KEY]: 3 },
+        "backup",
+        "WARDEN_EVAL_ANTHROPIC_BACKUP_API_KEY",
+      ],
+      [
+        "on the backup it switched to",
+        BOTH,
+        { [ANTHROPIC_KEY]: 2, [BACKUP_KEY]: 2 },
+        "backup",
+        "WARDEN_EVAL_ANTHROPIC_BACKUP_API_KEY",
+      ],
+    ] as const)(
+      "%s, saves the case's failed line, stops before the next case and names the key's variable",
+      async (_row, keys, from, failedOn, variable) => {
+        const file = resultsPath();
+        const paid = fakePaid({ anthropic: runsOut(from), models: () => modelsList(PRICES) });
+        const settings = settingsFrom(
+          { WARDEN_EVAL_OPENROUTER_MODELS: HAIKU, WARDEN_EVAL_GRADER: SONNET, ...keys },
+          file,
+          [a!, b!, c!],
+        );
+
+        const ran = await run(settings, { fetch: paid.fetch });
+
+        const message =
+          `stopped after ${b!.name} on ${HAIKU}: ${variable} is out of credit, with no backup key to switch to; ` +
+          "a rerun carries on from the results file";
+        expect(ran.outOfCredit).toEqual({ variable, message });
+        expect(ran.printed).toContain(message);
+        expect(ran.started).toEqual([a!.name, b!.name]);
+        expect(ran.ran).toMatchObject([
+          { case: a!.name, pass: true, error: null },
+          {
+            case: b!.name,
+            anthropic_key: failedOn,
+            answer: null,
+            checks: null,
+            pass: null,
+            cost_usd: 0,
+            error: "Ask Warden's model call answered 402: the key is out of credit",
+          },
+        ]);
+        expect(readChatResults(file)).toEqual(ran.ran);
+        expect(paid.calls.anthropic.at(-1)!.body!.model).toBe("claude-haiku-5-5");
+      },
+      120_000,
+    );
+  });
+
   it("stops before any call at an anthropic/ model the Anthropic table doesn't hold, naming it", async () => {
     const paid = fakePaid({
       anthropic: anthropicReplies(),
@@ -639,7 +854,14 @@ describe("runChatEval: paid models, each call to the provider its key allows, es
     });
     const local = await fakeLocal();
     const settings = settingsFor(local.url, resultsPath(), {
-      models: [{ provider: "anthropic", model: "anthropic/claude-opus-9", apiKey: ANTHROPIC_KEY }],
+      models: [
+        {
+          provider: "anthropic",
+          model: "anthropic/claude-opus-9",
+          apiKey: ANTHROPIC_KEY,
+          key: "first",
+        },
+      ],
     });
 
     await expect(run(settings, { fetch: paid.fetch })).rejects.toThrow(
@@ -672,43 +894,56 @@ describe("runChatEval: paid models, each call to the provider its key allows, es
     ]);
   }, 120_000);
 
-  it("prints its estimate, by key and beside the cap, before the first paid call", async () => {
-    const file = resultsPath();
-    const order: string[] = [];
-    const paid = fakePaid(
-      {
-        anthropic: anthropicReplies(),
-        openRouter: openRouterReplies(),
-        models: () => modelsList(PRICES),
-      },
-      (route) => order.push(`call ${route}`),
-    );
-    const settings = settingsFrom(
-      {
-        WARDEN_EVAL_OPENROUTER_MODELS: `${HAIKU},${OSS}`,
-        WARDEN_EVAL_GRADER: SONNET,
-        WARDEN_EVAL_ANTHROPIC_API_KEY: ANTHROPIC_KEY,
-        OPENROUTER_API_KEY: OPENROUTER_KEY,
-      },
-      file,
-    );
+  it.each([
+    ["on the first Anthropic key", {}, "Anthropic"],
+    [
+      "on the backup, with WARDEN_EVAL_ANTHROPIC_USE_BACKUP=1",
+      { WARDEN_EVAL_ANTHROPIC_USE_BACKUP: "1" },
+      "Anthropic backup",
+    ],
+  ])(
+    "prints its estimate, by key and beside the cap, before the first paid call, %s",
+    async (_row, flag, anthropicLabel) => {
+      const file = resultsPath();
+      const order: string[] = [];
+      const paid = fakePaid(
+        {
+          anthropic: anthropicReplies(),
+          openRouter: openRouterReplies(),
+          models: () => modelsList(PRICES),
+        },
+        (route) => order.push(`call ${route}`),
+      );
+      const settings = settingsFrom(
+        {
+          WARDEN_EVAL_OPENROUTER_MODELS: `${HAIKU},${OSS}`,
+          WARDEN_EVAL_GRADER: SONNET,
+          WARDEN_EVAL_ANTHROPIC_API_KEY: ANTHROPIC_KEY,
+          WARDEN_EVAL_ANTHROPIC_BACKUP_API_KEY: BACKUP_KEY,
+          OPENROUTER_API_KEY: OPENROUTER_KEY,
+          ...flag,
+        },
+        file,
+      );
 
-    await run(settings, { fetch: paid.fetch, log: (line) => order.push(line) });
+      await run(settings, { fetch: paid.fetch, log: (line) => order.push(line) });
 
-    // 2 cases on each of 2 answer models, and a grader call for each: 8 calls at $0.0065 each.
-    const estimate = [
-      "estimate: 8 paid calls, each taken as about 4,000 input and 500 output tokens",
-      `  anthropic ${HAIKU} (answer): 2 calls at $1.00 in, $5.00 out per million tokens, $0.013`,
-      `  openrouter ${OSS} (answer): 2 calls at $1.00 in, $5.00 out per million tokens, $0.013`,
-      `  anthropic ${SONNET} (grader): 4 calls at $1.00 in, $5.00 out per million tokens, $0.026`,
-      "estimate by key: Anthropic $0.039, OpenRouter $0.013, total $0.052, with $0.000 already spent in the " +
-        "results file, beside the $2.000 cap",
-    ];
-    expect(order.slice(0, 1 + estimate.length)).toEqual(["call models", ...estimate]);
-    expect(order.slice(1 + estimate.length).find((line) => line.startsWith("call "))).toBe(
-      "call anthropic",
-    );
-  }, 120_000);
+      // 2 cases on each of 2 answer models, and a grader call for each: 8 calls at $0.0065 each.
+      const estimate = [
+        "estimate: 8 paid calls, each taken as about 4,000 input and 500 output tokens",
+        `  anthropic ${HAIKU} (answer): 2 calls at $1.00 in, $5.00 out per million tokens, $0.013`,
+        `  openrouter ${OSS} (answer): 2 calls at $1.00 in, $5.00 out per million tokens, $0.013`,
+        `  anthropic ${SONNET} (grader): 4 calls at $1.00 in, $5.00 out per million tokens, $0.026`,
+        `estimate by key: ${anthropicLabel} $0.039, OpenRouter $0.013, total $0.052, with $0.000 already spent ` +
+          "in the results file, beside the $2.000 cap",
+      ];
+      expect(order.slice(0, 1 + estimate.length)).toEqual(["call models", ...estimate]);
+      expect(order.slice(1 + estimate.length).find((line) => line.startsWith("call "))).toBe(
+        "call anthropic",
+      );
+    },
+    120_000,
+  );
 
   it.each([
     [
@@ -744,7 +979,7 @@ describe("runChatEval: paid models, each call to the provider its key allows, es
         { provider: "local", model: MODEL, url: local.url },
         { provider: "openrouter", model: OSS, apiKey: OPENROUTER_KEY },
       ],
-      grader: { provider: "anthropic", model: SONNET, apiKey: ANTHROPIC_KEY },
+      grader: { provider: "anthropic", model: SONNET, apiKey: ANTHROPIC_KEY, key: "first" },
     });
 
     await expect(run(settings, { fetch: paid.fetch })).rejects.toThrow(message);
@@ -874,6 +1109,8 @@ describe("runChatEval: paid models, each call to the provider its key allows, es
           case: heldOut[0]!.name,
           model: HAIKU,
           provider: "anthropic",
+          // The answer's key stays the one that paid for it; the OpenRouter grader's has none.
+          anthropic_key: "first",
           answer: savedA!.answer,
           checks: savedA!.checks,
           input_tokens: savedA!.input_tokens,
@@ -952,7 +1189,12 @@ describe("runChatEval: paid models, each call to the provider its key allows, es
       });
       const settingsB = {
         ...settingsA,
-        grader: { provider: "anthropic" as const, model: SONNET, apiKey: ANTHROPIC_KEY },
+        grader: {
+          provider: "anthropic" as const,
+          model: SONNET,
+          apiKey: ANTHROPIC_KEY,
+          key: "first" as const,
+        },
       };
 
       const again = await run(settingsB, { fetch: second.fetch });

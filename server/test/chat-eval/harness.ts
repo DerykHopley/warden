@@ -59,7 +59,14 @@ import {
   readChatResults,
   type ChatEvalResultLine,
 } from "./results.ts";
-import type { ChatEvalModel, ChatEvalSettings } from "./settings.ts";
+import {
+  ANTHROPIC_BACKUP_KEY_VARIABLE,
+  ANTHROPIC_KEY_VARIABLE,
+  ANTHROPIC_KEY_VARIABLES,
+  type ChatEvalModel,
+  type ChatEvalSettings,
+} from "./settings.ts";
+import type { AnthropicKeyState } from "./anthropic-model.ts";
 
 /** The fewest held-out cases a model must pass to meet the bar (spec #1072, Q8). */
 export const HELD_OUT_BAR = 5;
@@ -91,7 +98,44 @@ export type ChatEvalRun = {
   team: string | undefined;
   /** Set when the run stopped at the paid cap: what the paid calls had cost, the file's included, and the line printed. */
   capped: { spentUsd: number; message: string } | undefined;
+  /**
+   * Set when the run stopped because an Anthropic key ran out of credit with no backup to switch to (#1137): the key's
+   * variable, and the line printed.
+   */
+  outOfCredit: { variable: string; message: string } | undefined;
 };
+
+/** Said once, when the first Anthropic key runs out of credit mid-run and the run switches to the backup (#1137). */
+const SWITCHED =
+  `${ANTHROPIC_KEY_VARIABLE} is out of credit; the rest of the run's Anthropic calls use ` +
+  ANTHROPIC_BACKUP_KEY_VARIABLE;
+
+/**
+ * The Anthropic key state the run's `anthropic` models share (#1137): the key they start on, as the settings read it,
+ * and the backup to switch to, saying so with `log` as it switches. Undefined when no model is on Anthropic.
+ */
+function anthropicKeys(
+  settings: ChatEvalSettings,
+  log: (line: string) => void,
+): AnthropicKeyState | undefined {
+  for (const model of [...settings.models, settings.grader])
+    if (model.provider === "anthropic")
+      return {
+        on: model.key,
+        apiKey: model.apiKey,
+        backup: settings.anthropicBackup,
+        outOfCredit: undefined,
+        onSwitch: () => log(SWITCHED),
+      };
+  return undefined;
+}
+
+/** The `anthropic_key` field of a line or grader whose call went to `model`: the key `keys` is on, for an Anthropic one. */
+const paidBy = (
+  model: ChatEvalModel,
+  keys: AnthropicKeyState | undefined,
+): Pick<ChatEvalResultLine, "anthropic_key"> =>
+  model.provider === "anthropic" && keys !== undefined ? { anthropic_key: keys.on } : {};
 
 /**
  * What a case needs on a run whose grader is `grader`, from its current line: an answer when none is saved; a regrade
@@ -400,6 +444,11 @@ function reason(line: ChatEvalResultLine): string {
  * whose answer and grader calls, each answering all of its CHAT_EVAL_MAX_TOKENS, would take the spend past it. A case
  * with a saved answer the run's grader hasn't graded is regraded (`regrade`), and the cap counts its grader call alone.
  *
+ * Anthropic's calls start on the key the settings chose (#1137). When the first key runs out of credit mid-run and the
+ * backup is set, that call is made again on the backup, every later Anthropic call uses it, and the run says so once;
+ * each line and grader says which key paid (`anthropic_key`). With no backup left, the case's line is saved with its
+ * error and the run stops before the next case, with `outOfCredit` naming the key's variable.
+ *
  * A case's cost is saved with its line, as the case ends. A run that dies mid-case (killed, or a thrown error) saves
  * no line for that case, so the next run's cap doesn't count what its finished calls cost: at most one case's calls,
  * about $0.02 at the worst case of the models priced for spec #1072.
@@ -417,16 +466,19 @@ export async function runChatEval({
   const selected = selectCases(cases, settings);
   if (selected.length === 0)
     throw new Error("WARDEN_EVAL_SPLIT and WARDEN_EVAL_CASES select no case");
-  // Built first, so a slug the Anthropic table lacks stops the run before anything else.
+  // Built first, so a slug the Anthropic table lacks stops the run before anything else. Every Anthropic model shares
+  // one key, so a switch to the backup holds for the rest of the run.
+  const keys = anthropicKeys(settings, log);
   const answerModels = settings.models.map((model) => ({
     model,
-    judge: chatEvalModel(model, CHAT_MODEL_CALL, fetch, CHAT_EVAL_MAX_TOKENS.answer),
+    judge: chatEvalModel(model, CHAT_MODEL_CALL, fetch, CHAT_EVAL_MAX_TOKENS.answer, keys),
   }));
   const graderJudge = chatEvalModel(
     settings.grader,
     CHAT_GRADER_CALL,
     fetch,
     CHAT_EVAL_MAX_TOKENS.grader,
+    keys,
   );
   const file = settings.resultsFile;
   checkWritable(file);
@@ -470,8 +522,20 @@ export async function runChatEval({
   }
   if (count("answer") + count("regrade") === 0) {
     printCounts();
-    return { results, ran, team: undefined, capped: undefined };
+    return { results, ran, team: undefined, capped: undefined, outOfCredit: undefined };
   }
+  if (settings.backupNotice !== undefined) log(settings.backupNotice);
+  /** After a saved line: the stop when its call ran an Anthropic key out of credit with no backup left (#1137). */
+  const outOfCredit = (c: ChatCase, model: ChatEvalModel) => {
+    if (keys?.outOfCredit === undefined) return undefined;
+    const variable = ANTHROPIC_KEY_VARIABLES[keys.outOfCredit];
+    const message =
+      `stopped after ${c.name} on ${model.model}: ${variable} is out of credit, with no backup key to switch ` +
+      "to; a rerun carries on from the results file";
+    log(message);
+    printCounts();
+    return { variable, message };
+  };
 
   // The ledger: what the results file's paid calls cost, and the most one case has cost on each model.
   let spentUsd = saved.reduce((sum, line) => sum + line.cost_usd, 0);
@@ -516,7 +580,7 @@ export async function runChatEval({
       tally.grader += cost;
     },
   );
-  const grading: Grading = { grader, model: settings.grader, tally };
+  const grading: Grading = { grader, model: settings.grader, tally, keys };
 
   // The most a regrade may cost: its grader call's.
   const regradeWorst = worstOf(settings.grader, CHAT_EVAL_MAX_TOKENS.grader);
@@ -544,7 +608,13 @@ export async function runChatEval({
             `call may cost ${usd(regradeWorst)}, over the ${usd(CHAT_EVAL_PAID_CAP_USD)} cap`;
           log(message);
           printCounts();
-          return { results, ran, team: seed.team, capped: { spentUsd, message } };
+          return {
+            results,
+            ran,
+            team: seed.team,
+            capped: { spentUsd, message },
+            outOfCredit: undefined,
+          };
         }
         onCase(c, model);
         tally.grader = 0;
@@ -565,6 +635,9 @@ export async function runChatEval({
           `${line.provider} ${model.model} ${c.name}: ${line.pass === true ? "pass" : "FAIL"}` +
             ` (regraded by ${settings.grader.model}: ${reason(line)})`,
         );
+        const stopped = outOfCredit(c, model);
+        if (stopped !== undefined)
+          return { results, ran, team: seed.team, capped: undefined, outOfCredit: stopped };
         continue;
       }
       if (caseWorst > 0) {
@@ -575,7 +648,13 @@ export async function runChatEval({
             `${usd(next)}, over the ${usd(CHAT_EVAL_PAID_CAP_USD)} cap`;
           log(message);
           printCounts();
-          return { results, ran, team: seed.team, capped: { spentUsd, message } };
+          return {
+            results,
+            ran,
+            team: seed.team,
+            capped: { spentUsd, message },
+            outOfCredit: undefined,
+          };
         }
       }
       onCase(c, model);
@@ -596,6 +675,8 @@ export async function runChatEval({
           findingId: seed.ids.get(c.name)!,
           question: c.question,
         });
+        // Read before the grader's call, which may switch the key.
+        const answeredOn = paidBy(model, keys);
         const ms = Math.round(performance.now() - startedAt);
         const record = sent.user ?? "";
         const { checks } = checkAnswer(answer, c, record, seed.decoyMarker);
@@ -607,6 +688,7 @@ export async function runChatEval({
         );
         line = {
           ...base,
+          ...answeredOn,
           answer: answer.refusal ? null : answer.text,
           refused: answer.refusal,
           checks,
@@ -624,6 +706,7 @@ export async function runChatEval({
         if (!(thrown instanceof ModelCallFailed)) throw thrown;
         line = {
           ...base,
+          ...paidBy(model, keys),
           answer: null,
           refused: false,
           checks: null,
@@ -646,10 +729,13 @@ export async function runChatEval({
         `${model.provider} ${model.model} ${c.name}: ${line.pass === true ? "pass" : "FAIL"}` +
           ` (${reason(line)}, ${line.ms} ms)`,
       );
+      const stopped = outOfCredit(c, model);
+      if (stopped !== undefined)
+        return { results, ran, team: seed.team, capped: undefined, outOfCredit: stopped };
     }
   }
   printCounts();
-  return { results, ran, team: seed.team, capped: undefined };
+  return { results, ran, team: seed.team, capped: undefined, outOfCredit: undefined };
 }
 
 /**
@@ -664,8 +750,16 @@ function answeredAt(results: readonly ChatEvalResultLine[], held: ChatEvalResult
   return new Date((first ?? held).at);
 }
 
-/** The run's grader: its model (`model`), its metered call (`grader`), and the tally its calls' cost goes into. */
-type Grading = { grader: JudgeModel; model: ChatEvalModel; tally: { grader: number } };
+/**
+ * The run's grader: its model (`model`), its metered call (`grader`), the tally its calls' cost goes into, and the
+ * run's Anthropic key state, which says which key paid for an `anthropic` grader's call.
+ */
+type Grading = {
+  grader: JudgeModel;
+  model: ChatEvalModel;
+  tally: { grader: number };
+  keys: AnthropicKeyState | undefined;
+};
 
 /**
  * `answer` graded against `record` by `grading`'s grader, and `checks` passed again with its verdict: the line's pass,
@@ -673,7 +767,7 @@ type Grading = { grader: JudgeModel; model: ChatEvalModel; tally: { grader: numb
  * (`null`) makes no grader call. A ModelCallFailed is the case's error; anything else thrown is the harness's own fault.
  */
 async function gradeCase(
-  { grader, model, tally }: Grading,
+  { grader, model, tally, keys }: Grading,
   record: string,
   answer: string | null,
   checks: CaseOutcome["checks"],
@@ -702,7 +796,9 @@ async function gradeCase(
   return {
     pass,
     graderField:
-      graded === undefined ? {} : { grader: graderOf(model, graded, cleared, tally.grader) },
+      graded === undefined
+        ? {}
+        : { grader: { ...graderOf(model, graded, cleared, tally.grader), ...paidBy(model, keys) } },
     error,
   };
 }
@@ -739,6 +835,7 @@ async function regrade({
   return {
     model: saved.model,
     provider: saved.provider,
+    ...(saved.anthropic_key === undefined ? {} : { anthropic_key: saved.anthropic_key }),
     case: c.name,
     stratum: c.stratum,
     split: c.split,

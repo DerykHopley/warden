@@ -14,7 +14,12 @@ import {
   type ModelUsage,
 } from "../../src/modules/guard/judge-model.ts";
 import { EVAL_LOCAL_CALL_TIMEOUT_MS } from "../judge-eval/harness.ts";
-import { anthropicModel, BilledCallFailed } from "./anthropic-model.ts";
+import {
+  anthropicModel,
+  BilledCallFailed,
+  switchingAnthropicModel,
+  type AnthropicKeyState,
+} from "./anthropic-model.ts";
 import type { ChatEvalModel } from "./settings.ts";
 
 /** The most a run spends on paid calls (answers and grading, Anthropic's and OpenRouter's), counting the file's. */
@@ -49,14 +54,17 @@ export const modelKey = (model: Pick<ChatEvalModel, "provider" | "model">) =>
   JSON.stringify([model.provider, model.model]);
 
 /**
- * The JudgeModel behind `model`, naming its calls `step`; an `anthropic` one throws at a slug its table lacks. A paid
- * one's calls ask for at most `maxTokens`; a local one's are free, and unbounded as before.
+ * The JudgeModel behind `model`, naming its calls `step`; an `anthropic` one throws at a slug its table lacks, and,
+ * given the run's `keys`, calls on its key and switches to the backup when that runs out of credit
+ * (`switchingAnthropicModel`). A paid one's calls ask for at most `maxTokens`; a local one's are free, and unbounded as
+ * before.
  */
 export function chatEvalModel(
   model: ChatEvalModel,
   step: string,
   fetch: Fetch,
   maxTokens: number,
+  keys?: AnthropicKeyState,
 ): JudgeModel {
   switch (model.provider) {
     case "local":
@@ -77,7 +85,9 @@ export function chatEvalModel(
         step,
       });
     case "anthropic":
-      return anthropicModel({ apiKey: model.apiKey, slug: model.model, maxTokens, fetch, step });
+      return keys === undefined
+        ? anthropicModel({ apiKey: model.apiKey, slug: model.model, maxTokens, fetch, step })
+        : switchingAnthropicModel({ state: keys, slug: model.model, maxTokens, fetch, step });
   }
 }
 
@@ -156,9 +166,15 @@ const perMillion = (perToken: number) => `$${(perToken * 1_000_000).toFixed(2)}`
 
 /**
  * The estimate's printed lines and its total, for `parts` (each paid model's calls) with `spentUsd` already in the
- * results file. Throws, before any paid call, when the total could pass CHAT_EVAL_PAID_CAP_USD.
+ * results file; the Anthropic part is named "Anthropic backup" when the run starts on the backup key (#1137). Throws,
+ * before any paid call, when the total could pass CHAT_EVAL_PAID_CAP_USD.
  */
 export function estimate(parts: readonly Part[], spentUsd: number): string[] {
+  const anthropicLabel = parts.some(
+    ({ model }) => model.provider === "anthropic" && model.key === "backup",
+  )
+    ? "Anthropic backup"
+    : "Anthropic";
   const cost = (part: Part) => part.calls * callEstimateUsd(part.price);
   const byKey = (provider: ChatEvalModel["provider"]) =>
     parts
@@ -175,7 +191,7 @@ export function estimate(parts: readonly Part[], spentUsd: number): string[] {
         `${perMillion(part.price.inputUsd)} in, ${perMillion(part.price.outputUsd)} out per million tokens, ` +
         `${usd(cost(part))}`,
     ),
-    `estimate by key: Anthropic ${usd(byKey("anthropic"))}, OpenRouter ${usd(byKey("openrouter"))}, ` +
+    `estimate by key: ${anthropicLabel} ${usd(byKey("anthropic"))}, OpenRouter ${usd(byKey("openrouter"))}, ` +
       `total ${usd(total)}, with ${usd(spentUsd)} already spent in the results file, beside the ` +
       `${usd(CHAT_EVAL_PAID_CAP_USD)} cap`,
   ];

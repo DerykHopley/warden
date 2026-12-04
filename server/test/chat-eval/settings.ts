@@ -4,25 +4,40 @@
 // other paid model goes to OpenRouter. Each problem stops the run before any case, naming the variable, never a key's
 // value. The eval reads its own name, never the general ANTHROPIC_API_KEY, which every Anthropic SDK and CLI in the
 // checkout would pick up (#1082's review).
+//
+// A backup Anthropic key (#1137), WARDEN_EVAL_ANTHROPIC_BACKUP_API_KEY, eval-only too: an `anthropic/` model starts on
+// it with WARDEN_EVAL_ANTHROPIC_USE_BACKUP=1, or when the first key is unset (before OpenRouter); a run that starts on
+// the first key switches to it when the first runs out of credit (`runChatEval`).
 import { readEvalSettings, type EvalSettings } from "../judge-eval/settings.ts";
 
 /** Who answers a chat eval call: a local model, OpenRouter, or Anthropic's API directly. */
 export const CHAT_EVAL_PROVIDERS = ["local", "openrouter", "anthropic"] as const;
 export type ChatEvalProvider = (typeof CHAT_EVAL_PROVIDERS)[number];
 
+/** Which of the eval's Anthropic keys a call went out on: the first (`anthropic`) or the backup (#1137). */
+export const ANTHROPIC_KEYS = ["first", "backup"] as const;
+export type AnthropicKey = (typeof ANTHROPIC_KEYS)[number];
+
 /** A model the run calls, and what reaching it takes; a paid model is named by its OpenRouter slug either way. */
 export type ChatEvalModel =
   | { provider: "local"; model: string; url: string }
   /** `apiKey` is OpenRouter's key: never printed. */
   | { provider: "openrouter"; model: string; apiKey: string }
-  /** `apiKey` is Anthropic's key: never printed. */
-  | { provider: "anthropic"; model: string; apiKey: string };
+  /** `apiKey` is the Anthropic key its calls start on, `key` says which: never printed. */
+  | { provider: "anthropic"; model: string; apiKey: string; key: AnthropicKey };
 
 export type ChatEvalSettings = Omit<EvalSettings, "models"> & {
   /** Every answer model, the local ones first, each with the provider its calls go to. */
   models: ChatEvalModel[];
   /** The model that grades each answer. */
   grader: ChatEvalModel;
+  /**
+   * The backup key an `anthropic` model's calls switch to when the first key runs out of credit: set when they start on
+   * the first key and the backup is set. Never printed.
+   */
+  anthropicBackup?: string;
+  /** The line the run prints before any call when its Anthropic calls start on the backup because the first is unset. */
+  backupNotice?: string;
 };
 
 /** An OpenRouter slug: the vendor, a slash, the model (anthropic/claude-sonnet-5.5, openai/gpt-oss-120b). */
@@ -36,26 +51,78 @@ const CHECKED_HERE = "checked by readChatEvalSettings";
 /** The variable holding the eval's Anthropic key: read by the eval alone. */
 export const ANTHROPIC_KEY_VARIABLE = "WARDEN_EVAL_ANTHROPIC_API_KEY";
 
-type Keys = { anthropic: string | undefined; openRouter: string | undefined };
+/** The variable holding the eval's backup Anthropic key (#1137): read by the eval alone. */
+export const ANTHROPIC_BACKUP_KEY_VARIABLE = "WARDEN_EVAL_ANTHROPIC_BACKUP_API_KEY";
 
-/** The paid keys `env` sets, an empty one read as unset. */
-const readKeys = (env: Record<string, string | undefined>): Keys => ({
-  anthropic: env[ANTHROPIC_KEY_VARIABLE] || undefined,
-  openRouter: env.OPENROUTER_API_KEY || undefined,
-});
+/** Set to 1, the eval's Anthropic calls start on the backup key (#1137). */
+export const USE_BACKUP_VARIABLE = "WARDEN_EVAL_ANTHROPIC_USE_BACKUP";
+
+/** The variable each Anthropic key is read from, as the run's messages name it. */
+export const ANTHROPIC_KEY_VARIABLES: Readonly<Record<AnthropicKey, string>> = {
+  first: ANTHROPIC_KEY_VARIABLE,
+  backup: ANTHROPIC_BACKUP_KEY_VARIABLE,
+};
+
+type Keys = {
+  /** The Anthropic key the run's `anthropic/` models start on; undefined when none is set. */
+  anthropic: { key: AnthropicKey; apiKey: string } | undefined;
+  /** The backup, when the run starts on the first key and it's set: what an out-of-credit first key switches to. */
+  backup: string | undefined;
+  /** Set when the run starts on the backup only because the first key is unset. */
+  firstUnset: boolean;
+  openRouter: string | undefined;
+};
 
 /**
- * The provider a paid model's calls go to, with its key: Anthropic's API for an `anthropic/` slug when its key is set,
- * else OpenRouter. Throws naming `variable` and the key variables it needs when neither is set.
+ * The paid keys `env` sets, an empty one read as unset, and which Anthropic key the run starts on: the backup with
+ * WARDEN_EVAL_ANTHROPIC_USE_BACKUP=1, else the first when it's set, else the backup when it's set. Throws, naming the
+ * variable, at a flag other than empty or 1, and at the flag with the backup unset.
+ */
+function readKeys(env: Record<string, string | undefined>): Keys {
+  const first = env[ANTHROPIC_KEY_VARIABLE] || undefined;
+  const backup = env[ANTHROPIC_BACKUP_KEY_VARIABLE] || undefined;
+  const openRouter = env.OPENROUTER_API_KEY || undefined;
+  const flag = env[USE_BACKUP_VARIABLE] ?? "";
+  if (flag !== "" && flag !== "1")
+    throw new Error(
+      `${USE_BACKUP_VARIABLE} is neither 1 nor empty: set it to 1 to use the backup key`,
+    );
+  if (flag === "1") {
+    if (backup === undefined)
+      throw new Error(
+        `${USE_BACKUP_VARIABLE} is 1, which needs ${ANTHROPIC_BACKUP_KEY_VARIABLE}, and it's unset`,
+      );
+    return {
+      anthropic: { key: "backup", apiKey: backup },
+      backup: undefined,
+      firstUnset: false,
+      openRouter,
+    };
+  }
+  if (first !== undefined)
+    return { anthropic: { key: "first", apiKey: first }, backup, firstUnset: false, openRouter };
+  if (backup !== undefined)
+    return {
+      anthropic: { key: "backup", apiKey: backup },
+      backup: undefined,
+      firstUnset: true,
+      openRouter,
+    };
+  return { anthropic: undefined, backup: undefined, firstUnset: false, openRouter };
+}
+
+/**
+ * The provider a paid model's calls go to, with its key: Anthropic's API for an `anthropic/` slug when one of its keys
+ * is set, else OpenRouter. Throws naming `variable` and the key variables it needs when none is set.
  */
 function paidModel(variable: string, model: string, keys: Keys): ChatEvalModel {
   const anthropic = model.startsWith("anthropic/");
   if (anthropic && keys.anthropic !== undefined)
-    return { provider: "anthropic", model, apiKey: keys.anthropic };
+    return { provider: "anthropic", model, ...keys.anthropic };
   if (keys.openRouter !== undefined)
     return { provider: "openrouter", model, apiKey: keys.openRouter };
   const needs = anthropic
-    ? `${ANTHROPIC_KEY_VARIABLE} or OPENROUTER_API_KEY`
+    ? `${ANTHROPIC_KEY_VARIABLE}, ${ANTHROPIC_BACKUP_KEY_VARIABLE} or OPENROUTER_API_KEY`
     : "OPENROUTER_API_KEY";
   throw new Error(`${variable} names ${model}, which needs ${needs}`);
 }
@@ -94,7 +161,8 @@ export function readGraderSetting(env: Record<string, string | undefined>): Chat
 
 /**
  * The run's settings from `env`: `readEvalSettings`'s, each paid model sent to the provider its key allows, and the
- * grader (WARDEN_EVAL_GRADER). A paid model needs OPENROUTER_API_KEY only when it goes to OpenRouter. Throws at the
+ * grader (WARDEN_EVAL_GRADER). A paid model needs OPENROUTER_API_KEY only when it goes to OpenRouter. With an
+ * `anthropic` model, the backup to switch to and the notice that the backup pays, when either applies. Throws at the
  * first problem, naming its variable.
  */
 export function readChatEvalSettings(
@@ -113,5 +181,19 @@ export function readChatEvalSettings(
       : paidModel("WARDEN_EVAL_OPENROUTER_MODELS", model.model, keys),
   );
   const url = env.WARDEN_EVAL_LOCAL_URL?.trim() || undefined;
-  return { ...base, models, grader: readGrader(env, url, keys) };
+  const grader = readGrader(env, url, keys);
+  const onAnthropic = [...models, grader].some(({ provider }) => provider === "anthropic");
+  return {
+    ...base,
+    models,
+    grader,
+    ...(onAnthropic && keys.backup !== undefined ? { anthropicBackup: keys.backup } : {}),
+    ...(onAnthropic && keys.firstUnset
+      ? {
+          backupNotice:
+            `${ANTHROPIC_KEY_VARIABLE} is unset, so ${ANTHROPIC_BACKUP_KEY_VARIABLE} pays for the ` +
+            "Anthropic calls",
+        }
+      : {}),
+  };
 }

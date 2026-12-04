@@ -4,7 +4,12 @@ import { describe, expect, it } from "vitest";
 import { CHAT_MODEL_CALL } from "../../src/modules/chat/answers.ts";
 import { ModelCallFailed } from "../../src/modules/guard/judge-model.ts";
 import { neverAnswers } from "../fake-openrouter.ts";
-import { ANTHROPIC_MESSAGES_URL, anthropicModel, BilledCallFailed } from "./anthropic-model.ts";
+import {
+  ANTHROPIC_MESSAGES_URL,
+  anthropicModel,
+  AnthropicOutOfCredit,
+  BilledCallFailed,
+} from "./anthropic-model.ts";
 import { anthropicMessage, fakePaid, type Reply } from "./fake-paid.ts";
 
 const KEY = "sk-ant-test-never-shown";
@@ -115,6 +120,58 @@ describe("anthropicModel: Anthropic's Messages API, for an anthropic/ slug in th
 
     expect(await failure(claude.complete(MESSAGES))).toBe("Ask Warden's model call answered 500");
   });
+
+  it("throws AnthropicOutOfCredit, unbilled and not retried, at Anthropic's billing error, never the key", async () => {
+    const { model: claude } = model(() =>
+      Response.json(
+        {
+          type: "error",
+          error: { type: "billing_error", message: "Your credit balance is too low." },
+          request_id: "req_fake",
+        },
+        { status: 402 },
+      ),
+    );
+
+    const thrown = await claude.complete(MESSAGES).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+
+    expect(thrown).toBeInstanceOf(AnthropicOutOfCredit);
+    expect(thrown).toBeInstanceOf(ModelCallFailed);
+    expect(thrown).toMatchObject({
+      message: "Ask Warden's model call answered 402: the key is out of credit",
+      billed: false,
+      retry: false,
+    });
+    expect((thrown as Error).message).not.toContain(KEY);
+  });
+
+  it.each([
+    [401, "authentication_error", { retry: false, billed: false }],
+    [429, "rate_limit_error", { retry: true, billed: false }],
+    [500, "api_error", { retry: true, billed: true }],
+  ])(
+    "throws the ModelCallFailed it always has at a %i, not AnthropicOutOfCredit",
+    async (status, type, flags) => {
+      const { model: claude } = model(() =>
+        Response.json({ type: "error", error: { type, message: "-" } }, { status }),
+      );
+
+      const thrown = await claude.complete(MESSAGES).then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+
+      expect(thrown).toBeInstanceOf(ModelCallFailed);
+      expect(thrown).not.toBeInstanceOf(AnthropicOutOfCredit);
+      expect(thrown).toMatchObject({
+        message: `Ask Warden's model call answered ${status}`,
+        ...flags,
+      });
+    },
+  );
 
   it("throws ModelCallFailed naming Ask Warden's model call at a timeout, never the key", async () => {
     const { model: claude } = model(neverAnswers, "anthropic/claude-haiku-5.5", 50);

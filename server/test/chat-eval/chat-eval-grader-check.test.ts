@@ -71,7 +71,12 @@ describe("GRADER_CHECK_ANSWERS: the grader check's answers", () => {
 
 describe("estimateGraderCheck: a paid grader priced, estimated and capped before the check's first call", () => {
   const SONNET = "anthropic/claude-sonnet-5.5";
-  const sonnet = { provider: "anthropic", model: SONNET, apiKey: "sk-ant-test" } as const;
+  const sonnet = {
+    provider: "anthropic",
+    model: SONNET,
+    apiKey: "sk-ant-test",
+    key: "first",
+  } as const;
 
   it("prints the estimate for one call per answer, beside the cap", async () => {
     const paid = fakePaid({ models: () => modelsList({ [SONNET]: ["0.000002", "0.00001"] }) });

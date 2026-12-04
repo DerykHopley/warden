@@ -429,6 +429,32 @@ describe("renderChatReport: the summary", () => {
     );
   });
 
+  it("shows what the backup Anthropic key paid apart from the first, an older line counting as the first (#1137)", () => {
+    const [onBackup, graderOnBackup] = [DEV[0]!, HELD_OUT[0]!];
+    const lines = fullFile(CASES, (c) => ({
+      cost_usd: 0.004,
+      // A line from before #1137 names no key; the others name the key that paid each call.
+      ...(c === onBackup
+        ? {
+            anthropic_key: "backup" as const,
+            grader: sonnetSaid({ cost_usd: 0.001, anthropic_key: "backup" }),
+          }
+        : c === graderOnBackup
+          ? {
+              anthropic_key: "first" as const,
+              grader: sonnetSaid({ cost_usd: 0.001, anthropic_key: "backup" }),
+            }
+          : { grader: sonnetSaid({ cost_usd: 0.001 }) }),
+    }));
+    const report = render([{ name: "first" }], { first: lines });
+    const n = CASES.length;
+
+    // The first key: every other line's answer and grader, and one answer; the backup: one line's both, and one grader.
+    expect(summaryRow(report, "first")("Cost by key")).toBe(
+      `anthropic $${(0.004 * (n - 1) - 0.001).toFixed(4)}, anthropic backup $0.0050`,
+    );
+  });
+
   /** What a line laid over `chatLine` holds when its answer came back and its grader call failed. */
   const graderFailed = (change: Partial<ChatEvalResultLine> = {}): Partial<ChatEvalResultLine> => ({
     pass: null,
@@ -1176,6 +1202,15 @@ describe("renderChatReport: the grader", () => {
 });
 
 describe("renderChatReport: running it", () => {
+  it("names the backup Anthropic key, when it pays, and the flag that starts the run on it (#1137)", () => {
+    const running = section(render([{ name: "first" }], { first: passingFile() }), "## Running it");
+    const keys = running.split("\n").find((line) => line.startsWith("- **Keys:**"))!;
+
+    expect(keys).toContain("`WARDEN_EVAL_ANTHROPIC_BACKUP_API_KEY`");
+    expect(keys).toContain("`WARDEN_EVAL_ANTHROPIC_USE_BACKUP=1`");
+    expect(keys).toContain("out of credit");
+  });
+
   it("names the one command, its three candidates, Sonnet grading, the results file and both key variables", () => {
     const running = section(render([{ name: "first" }], { first: passingFile() }), "## Running it");
 

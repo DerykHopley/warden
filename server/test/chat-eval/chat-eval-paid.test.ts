@@ -16,6 +16,7 @@ const HAIKU: ChatEvalModel = {
   provider: "anthropic",
   model: "anthropic/claude-haiku-5.5",
   apiKey: "sk-ant-test-never-shown",
+  key: "first",
 };
 const OSS: ChatEvalModel = {
   provider: "openrouter",

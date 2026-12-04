@@ -249,6 +249,14 @@ describe("docs/data.md", () => {
     }
   });
 
+  it("names the chat eval's backup Anthropic key and its keyring service (#1137)", () => {
+    const anthropic = row("Anthropic's API");
+    const keyring = row("The local keyring (development only)");
+    for (const said of [anthropic, keyring, leaves])
+      expect(said).toContain("`WARDEN_EVAL_ANTHROPIC_BACKUP_API_KEY`");
+    expect(keyring).toContain("`anthropic-personal`");
+  });
+
   it("names the keyring services the committed .envrc reads for OpenRouter and Langfuse, shared across projects (#1082)", () => {
     const keyring = row("The local keyring (development only)");
     for (const service of ["openrouter", "langfuse-cloud-public-key", "langfuse-cloud-secret-key"])
