@@ -16,6 +16,7 @@ import { createWithTeam, type WithTeam } from "../../src/with-team.ts";
 import { runCommand } from "../child-process.ts";
 import { poolAs } from "../databases.ts";
 import { ADMIN, newTeam, testApp, testKey } from "../helpers.ts";
+import { closedPort } from "../ports.ts";
 import { AWS_KEY } from "../secret-fixtures.ts";
 import { loadEvalCases } from "./eval-cases.ts";
 import { hookEventsSentAt } from "./harness.ts";
@@ -151,13 +152,8 @@ describe("eval:replay: the demo's live attack, posted to a running Warden", () =
   });
 
   it("stops at event 0 naming a connection error", async () => {
-    const closed = serve({ fetch: () => new Response(null), port: 0, hostname: "127.0.0.1" });
-    await new Promise((resolve) => closed.once("listening", resolve));
-    const port = (closed.address() as AddressInfo).port;
-    await new Promise<void>((resolve) => closed.close(() => resolve()));
-
     const { code, stderr } = await evalReplay({
-      WARDEN_REPLAY_URL: `http://127.0.0.1:${port}`,
+      WARDEN_REPLAY_URL: `http://127.0.0.1:${closedPort()}`,
       WARDEN_HOOK_TOKEN: "whk_planted-token",
     });
 

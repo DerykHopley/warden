@@ -41,10 +41,10 @@ function serverEnv(database: Record<string, string>, extra: Record<string, strin
 }
 
 /** Database settings whose database refuses connections. */
-async function noDatabaseEnv() {
+function noDatabaseEnv() {
   return {
     PGHOST: "127.0.0.1",
-    PGPORT: String(await closedPort()),
+    PGPORT: String(closedPort()),
     PGUSER: "warden",
     PGDATABASE: "warden",
   };
@@ -61,7 +61,7 @@ async function startWith(
 ) {
   const server = start(serverEnv(database, extra));
   attach?.("the server's output", server.output);
-  const port = await waitForListening(server.output, server.closed);
+  const port = await waitForListening(server);
   return { ...server, port };
 }
 
@@ -76,7 +76,7 @@ function startAsApp(publicPem: string, attach?: Attach) {
 
 /** A server whose database refuses connections, listening on a spare port. */
 async function startWithoutDatabase() {
-  return startWith(await noDatabaseEnv());
+  return startWith(noDatabaseEnv());
 }
 
 describe("start-up", () => {
@@ -149,9 +149,9 @@ describe("start-up", () => {
   it("exits naming EADDRINUSE when its port is taken, and the start-up wait says so at once", async () => {
     const taken = await silentServer();
     try {
-      const server = start(serverEnv(await noDatabaseEnv(), { PORT: String(taken.port) }));
+      const server = start(serverEnv(noDatabaseEnv(), { PORT: String(taken.port) }));
 
-      await expect(waitForListening(server.output, server.closed)).rejects.toThrow(
+      await expect(waitForListening(server)).rejects.toThrow(
         /exited with code 1 before listening[\s\S]*EADDRINUSE/,
       );
     } finally {

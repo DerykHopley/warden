@@ -85,13 +85,15 @@ export async function socketPostgres(port: string) {
   };
 }
 
-/** A port nothing listens on: bound, read, and released. */
-export async function closedPort(): Promise<number> {
-  const server = createServer();
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const { port } = server.address() as { port: number };
-  await new Promise((resolve) => server.close(resolve));
-  return port;
+/**
+ * A port nothing listens on, so a connection to it is refused (ECONNREFUSED): a database or service that can't be
+ * reached. Port 2: below the range the system hands out as "any free port", so no other test's socket can take it
+ * while a test relies on it being closed (#1060); below 1024, where only a privileged process could listen; and off
+ * fetch's blocked list (port 1 is on it, so fetch would fail with "bad port" before connecting). A test that needs a
+ * port to listen on starts its server on port 0 instead.
+ */
+export function closedPort(): number {
+  return 2;
 }
 
 /** A server that accepts connections and never answers: a database that can't be reached in time. */

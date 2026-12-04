@@ -336,7 +336,7 @@ describe("the attack cases", () => {
 describe("withTeam", () => {
   it("rejects with the driver's error when the database can't be reached", async () => {
     const unreachable = track(
-      createPool(logger, { host: "127.0.0.1", port: await closedPort(), max: 1 }),
+      createPool(logger, { host: "127.0.0.1", port: closedPort(), max: 1 }),
     );
 
     await expect(

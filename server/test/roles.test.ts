@@ -57,7 +57,7 @@ describe("the roles script", () => {
     const { code, output } = await runInServer(["pnpm", "--silent", "roles"], {
       WARDEN_DATABASE_ROLES: "staging",
       PGHOST: "127.0.0.1",
-      PGPORT: String(await closedPort()),
+      PGPORT: String(closedPort()),
     });
 
     expect(code).toBe(1);

@@ -156,7 +156,7 @@ describe("createClerkVerifier without a JWT public key", () => {
       secretKey,
       jwtKey: undefined,
       authorizedParties,
-      apiUrl: `http://127.0.0.1:${await closedPort()}`,
+      apiUrl: `http://127.0.0.1:${closedPort()}`,
     });
     await expect(verify(await sessionToken(key, "user_abc"))).rejects.toThrow();
   });
@@ -166,7 +166,7 @@ describe("createClerkVerifier without a JWT public key", () => {
       secretKey,
       jwtKey: undefined,
       authorizedParties,
-      apiUrl: `http://127.0.0.1:${await closedPort()}`,
+      apiUrl: `http://127.0.0.1:${closedPort()}`,
     });
     await expect(verify("not-a-jwt")).resolves.toBeNull();
   });

@@ -1,7 +1,7 @@
-import { createServer, type AddressInfo } from "node:net";
 import { describe, expect, it } from "vitest";
 import { fakeLangfuse, traceOf } from "../test/fake-langfuse.ts";
 import { neverAnswers } from "../test/fake-openrouter.ts";
+import { closedPort } from "../test/ports.ts";
 import { createTracer, TRACE_TIMEOUT_MS, TraceNotSent, type JudgeTrace } from "./langfuse.ts";
 
 const KEYS = { publicKey: "pk-lf-test", secretKey: "sk-lf-test" };
@@ -31,18 +31,6 @@ const RUN: JudgeTrace = {
     },
   ],
 };
-
-/** A local port nothing listens on: one the system handed out, then closed. */
-function freePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const server = createServer();
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => {
-      const { port } = server.address() as AddressInfo;
-      server.close(() => resolve(port));
-    });
-  });
-}
 
 /** The error `promise` rejects with. */
 async function rejection(promise: Promise<unknown>): Promise<unknown> {
@@ -176,11 +164,11 @@ describe("createTracer", () => {
   });
 
   it("throws TraceNotSent with the connection's error code when nothing listens", async () => {
-    // A port that was free a moment ago, on this machine: fetch's own error, as a refused connection gives it.
+    // A closed port on this machine: fetch's own error, as a refused connection gives it.
     const error = await rejection(
       createTracer({
         ...KEYS,
-        baseUrl: `https://127.0.0.1:${await freePort()}`,
+        baseUrl: `https://127.0.0.1:${closedPort()}`,
         fetch,
       }).sendJudgeRun(RUN),
     );

@@ -27,7 +27,7 @@ describe("GET /api/health", () => {
   });
 
   it("answers 503 naming the database when Postgres refuses the connection", async () => {
-    const app = await healthApp({ host: "127.0.0.1", port: await closedPort() });
+    const app = await healthApp({ host: "127.0.0.1", port: closedPort() });
     const started = Date.now();
     const res = await app.request("/api/health");
     expect(res.status).toBe(503);

@@ -9,7 +9,7 @@ import { checkDatabaseRole, createPool, guardDatabaseRole } from "../src/databas
 import { createLogger } from "../src/log.ts";
 import { createTestDatabase, testName } from "./databases.ts";
 import { logEntries, testPublishableKey } from "./helpers.ts";
-import { closedPort, gatedProxy } from "./ports.ts";
+import { gatedProxy } from "./ports.ts";
 import { pgConnection, startServer, waitForListening } from "./server-process.ts";
 
 const database = inject("testDatabase");
@@ -198,18 +198,21 @@ describe("guardDatabaseRole", () => {
   });
 });
 
-async function serverAs(role: string, databasePort?: string) {
-  const port = await closedPort();
-  const server = startServer({
+/** The server as `role`, on any free port (PORT 0): `waitForListening` gives the port it took. */
+function serverAs(role: string, databasePort?: string) {
+  return startServer({
     CLERK_SECRET_KEY: "clerk-secret-value",
     VITE_CLERK_PUBLISHABLE_KEY: testPublishableKey,
     ...pgConnection(databasePort),
     PGUSER: role,
     PGDATABASE: database,
-    PORT: String(port),
+    PORT: "0",
   });
-  const health = () => fetch(`http://127.0.0.1:${port}/api/health`);
-  return { ...server, health };
+}
+
+/** GET /api/health from the server listening on `port`. */
+function health(port: number) {
+  return fetch(`http://127.0.0.1:${port}/api/health`);
 }
 
 /** The log line the server stops with. */
@@ -219,7 +222,7 @@ function stopLine(output: string) {
 
 describe("the server process", () => {
   it("exits 1 as warden_admin, naming the role and the reason", async () => {
-    const server = await serverAs("warden_admin");
+    const server = serverAs("warden_admin");
 
     expect(await server.exited).toBe(1);
     expect(stopLine(server.output())).toMatchObject({
@@ -229,10 +232,10 @@ describe("the server process", () => {
   });
 
   it("starts and serves /api/health as warden_app", async () => {
-    const server = await serverAs("warden_app");
-    await waitForListening(server.output);
+    const server = serverAs("warden_app");
+    const port = await waitForListening(server);
 
-    const res = await server.health();
+    const res = await health(port);
 
     expect(res.status).toBe(200);
     expect(server.child.exitCode).toBeNull();
@@ -241,13 +244,13 @@ describe("the server process", () => {
   it("stays up at 503, then exits 1 for a bypassing role once the database answers", async () => {
     const late = await gatedProxy(Number(process.env.PGPORT));
     try {
-      const server = await serverAs("warden_admin", String(late.port));
-      await waitForListening(server.output);
-      expect((await server.health()).status).toBe(503);
+      const server = serverAs("warden_admin", String(late.port));
+      const port = await waitForListening(server);
+      expect((await health(port)).status).toBe(503);
       expect(server.child.exitCode).toBeNull();
 
       late.open();
-      await server.health().catch(() => undefined);
+      await health(port).catch(() => undefined);
 
       expect(await server.exited).toBe(1);
       expect(stopLine(server.output())).toMatchObject({ role: "warden_admin" });
@@ -258,7 +261,7 @@ describe("the server process", () => {
 
   it("exits 1 when the database refuses its login, saying so", async () => {
     const unknown = `${base}_nobody`;
-    const server = await serverAs(unknown);
+    const server = serverAs(unknown);
 
     expect(await server.exited).toBe(1);
     expect(stopLine(server.output())).toMatchObject({

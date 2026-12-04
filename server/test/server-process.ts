@@ -38,15 +38,15 @@ export function pgConnection(port = process.env.PGPORT): Record<string, string> 
 }
 
 /**
- * The port in the server's "listening" line, once it's there. Given `closed` (`startServer`'s), a server that ends
- * before it listens throws at once with its output (a taken port, #1056), rather than after the whole wait.
+ * The port in the server's "listening" line, once it's there. A server (`startServer`'s) that ends before it listens
+ * throws at once with its output (a taken port, #1056), rather than after the whole wait.
  */
-export async function waitForListening(
-  output: () => string,
-  closed?: Promise<number | null>,
-): Promise<number> {
+export async function waitForListening({
+  output,
+  closed,
+}: Pick<ReturnType<typeof startServer>, "output" | "closed">): Promise<number> {
   let ended: { code: number | null } | undefined;
-  void closed?.then((code) => (ended = { code }));
+  void closed.then((code) => (ended = { code }));
   for (let i = 0; i < 100; i++) {
     const listening = output()
       .split("\n")

@@ -25,7 +25,7 @@ describe("the Scan Job's process", () => {
     const { code, output } = await runJob({
       ...env,
       PGHOST: "127.0.0.1",
-      PGPORT: String(await closedPort()),
+      PGPORT: String(closedPort()),
     });
 
     expect(code, output).toBe(1);
@@ -41,7 +41,7 @@ describe("the Scan Job's process", () => {
       // Empty counts as unset, whatever the shell running the tests holds.
       GITHUB_APP_PRIVATE_KEY: "",
       PGHOST: "127.0.0.1",
-      PGPORT: String(await closedPort()),
+      PGPORT: String(closedPort()),
     });
 
     expect(code, output).toBe(1);
@@ -106,7 +106,7 @@ describe("the Scan Job's process", () => {
         WARDEN_TEAM: "org_a",
         ...env,
         PGHOST: "127.0.0.1",
-        PGPORT: String(await closedPort()),
+        PGPORT: String(closedPort()),
       });
 
       expect(code, output).toBe(1);
