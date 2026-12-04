@@ -35,6 +35,8 @@ const CASES = loadChatCases();
 const SERVER_DIR = fileURLToPath(new URL("../../", import.meta.url));
 const MODEL = "qwen3:8b";
 const GRADER = "qwen3:32b";
+/** A second local grader: a rerun with it in force regrades the first's verdicts. */
+const OTHER_GRADER = "qwen3:14b";
 
 const HAIKU = "anthropic/claude-haiku-5.5";
 const SONNET = "anthropic/claude-sonnet-5.5";
@@ -291,6 +293,86 @@ describe("runChatEval: each case answered as the first seeded Team, checked and 
     ]);
     expect(again.printed.filter((line) => line.includes("regraded"))).toHaveLength(2);
   }, 120_000);
+
+  describe("a regrade by another local grader", () => {
+    const [a, b] = CASES;
+    const two = { caseNames: [a!.name, b!.name] };
+    /** The settings with `model` as the grader, at `url`. */
+    const graderAt = (url: string, model: string) => ({
+      grader: { provider: "local" as const, model, url },
+    });
+
+    it("regrades on a later day against the record the answer saw, seeded as of the saved line's time", async () => {
+      // The accepted demo Finding's record says when its acceptance ends: the seed's now and 90 days.
+      const accepted: ChatCase = {
+        ...CASES.find(({ finding }) => finding.demo !== undefined)!,
+        name: "guard-accepted-until",
+        finding: { demo: "axios" },
+      };
+      const cases = [...CASES, accepted];
+      const file = resultsPath();
+      const only = { caseNames: [accepted.name] };
+      const first = await fakeLocal();
+      await run(settingsFor(first.url, file, only), {
+        cases,
+        now: () => new Date("2026-12-01T10:00:00.000Z"),
+      });
+      const second = await fakeLocal();
+
+      await run(settingsFor(second.url, file, { ...only, ...graderAt(second.url, OTHER_GRADER) }), {
+        cases,
+        now: () => new Date("2026-12-04T10:00:00.000Z"),
+      });
+
+      const [answered] = first.records();
+      expect(answered).toContain("until 2027-03-01");
+      expect(second.chats()).toEqual([]);
+      expect(second.grading()).toHaveLength(1);
+      const user = (second.grading()[0]!.body.messages as { content: string }[])[1]!.content;
+      expect(user).toContain(`<record>\n${answered}\n</record>`);
+    }, 120_000);
+
+    it("regrades only, with no answer call, after a regrade whose grader call failed", async () => {
+      const file = resultsPath();
+      await run(settingsFor((await fakeLocal()).url, file, two));
+      const failing = await fakeLocal([saysFacts], [json(500, {})]);
+      await run(settingsFor(failing.url, file, { ...two, ...graderAt(failing.url, OTHER_GRADER) }));
+      expect(readChatResults(file).slice(2)).toMatchObject([
+        { case: a!.name, error: "Ask Warden's grader call answered 500", pass: null },
+        { case: b!.name, error: "Ask Warden's grader call answered 500", pass: null },
+      ]);
+      const third = await fakeLocal();
+
+      const again = await run(
+        settingsFor(third.url, file, { ...two, ...graderAt(third.url, OTHER_GRADER) }),
+      );
+
+      expect(third.chats()).toEqual([]);
+      expect(third.grading()).toHaveLength(2);
+      expect(again.ran).toMatchObject([
+        { case: a!.name, error: null, pass: true, grader: { model: OTHER_GRADER } },
+        { case: b!.name, error: null, pass: true, grader: { model: OTHER_GRADER } },
+      ]);
+    }, 120_000);
+
+    it("keeps the in-force grader's earlier verdict over a later regrade whose grader call failed", async () => {
+      const file = resultsPath();
+      await run(settingsFor((await fakeLocal()).url, file, two));
+      const failing = await fakeLocal([saysFacts], [json(500, {})]);
+      await run(settingsFor(failing.url, file, { ...two, ...graderAt(failing.url, OTHER_GRADER) }));
+      const third = await fakeLocal();
+
+      const again = await run(settingsFor(third.url, file, two));
+
+      expect(third.chats()).toEqual([]);
+      expect(third.grading()).toEqual([]);
+      expect(again.ran).toEqual([]);
+      // Both counted as passed: the earlier verdicts are the grader in force's.
+      expect(again.printed.at(-1)).toBe(
+        `local ${MODEL}: dev 1/1, held-out 1/1; the bar: not met (held-out 1/6, at least 5; 0 must-not hits)`,
+      );
+    }, 120_000);
+  });
 
   it("makes no call rerunning a committed graded results file with its own model and grader", async () => {
     const local = await fakeLocal();

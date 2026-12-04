@@ -57,12 +57,21 @@ export const ChatEvalResultLine = z.strictObject({
   pass: z.boolean().nullable(),
   /** The grader's verdict; absent for a refusal, a failed call, or a line from before #1082. */
   grader: Grader.optional(),
-  /** What the answer call's usage stated; null when it stated none. */
+  /**
+   * What the answer call's usage stated; null when it stated none. A regrade's line (#1102) repeats its saved answer's,
+   * so a total of tokens reads each (model, case)'s current line, not every line.
+   */
   input_tokens: Count.nullable(),
   output_tokens: Count.nullable(),
-  /** What the case's paid calls cost, the answer's and the grader's: 0 when both are local. */
+  /**
+   * What this line's paid calls cost: the answer's and the grader's, or a regrade's grader call alone; 0 when they're
+   * local. Each call is counted on one line only, so the file's sum is what was spent.
+   */
   cost_usd: Cost,
-  /** From the question to the answer. */
+  /**
+   * From the question to the answer. A regrade's line repeats its saved answer's, so a total of time, like one of
+   * tokens, reads current lines only.
+   */
   ms: z.number().nonnegative(),
   /** The model call's failure; null when it answered. */
   error: z.string().nullable(),

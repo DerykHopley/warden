@@ -70,6 +70,8 @@ export type RunChatEvalOptions = {
   onCase?: (c: ChatCase, model: ChatEvalModel) => void;
   /** Where the estimate, each case's line, the cap's stop and the pass counts are printed. */
   log?: (line: string) => void;
+  /** The clock: what the seed and Patch's assessments take as now, and each line's `at`. A test's fixed time. */
+  now?: () => Date;
 };
 
 export type ChatEvalRun = {
@@ -100,15 +102,25 @@ const gradedBy = (graded: ChatEvalResultLine["grader"], grader: ChatEvalModel) =
   kindOf(graded.provider) === kindOf(grader.provider);
 
 /**
- * Each (model, case)'s current line: its latest, except that a line with no answer (a failed answer call) never
- * replaces one holding an answer, as a saved answer isn't answered again.
+ * Each (model, case)'s current line on a run whose grader is `grader`: its latest, except that a line with no answer
+ * (a failed answer call) never replaces one holding an answer, as a saved answer isn't answered again; and a line with
+ * an error (a failed grader call) never replaces an error-free one `grader` graded, as that verdict still stands.
  */
-function currentLines(results: readonly ChatEvalResultLine[]): Map<string, ChatEvalResultLine> {
+function currentLines(
+  results: readonly ChatEvalResultLine[],
+  grader: ChatEvalModel,
+): Map<string, ChatEvalResultLine> {
   const current = new Map<string, ChatEvalResultLine>();
   for (const line of results) {
     const key = lineKey(line);
     const held = current.get(key);
-    if (line.checks !== null || held === undefined || held.checks === null) current.set(key, line);
+    const keepsAnswer = line.checks === null && held !== undefined && held.checks !== null;
+    const keepsVerdict =
+      line.error !== null &&
+      held !== undefined &&
+      held.error === null &&
+      gradedBy(held.grader, grader);
+    if (!keepsAnswer && !keepsVerdict) current.set(key, line);
   }
   return current;
 }
@@ -152,10 +164,10 @@ function checkWritable(file: string): void {
   }
 }
 
-/** A fresh Team, seeded with the demo data; throws naming what the seed answered when it didn't seed. */
-async function seededTeam(pool: pg.Pool, withTeam: WithTeam): Promise<string> {
+/** A fresh Team, seeded with the demo data as of `now`; throws naming what the seed answered when it didn't seed. */
+async function seededTeam(pool: pg.Pool, withTeam: WithTeam, now: Date): Promise<string> {
   const team = await newTeam(withTeam);
-  const seeded = await seedDemo({ pool, team });
+  const seeded = await seedDemo({ pool, team, now });
   if (seeded.kind !== "seeded") throw new Error(`the demo seed answered ${seeded.kind}`);
   return team;
 }
@@ -254,22 +266,25 @@ export type ChatEvalSeed = {
   withTeam: WithTeam;
   /** Each case's Finding id in `team`, by case name. */
   ids: Map<string, string>;
+  /** What the demo seed took as now: its dates (an acceptance's end, the demo runs' times) count from it. */
+  now: Date;
 };
 
 /**
- * Seeds two fresh demo Teams, the decoy Finding in the second and `cases`' own Findings in the first, and finds each
- * case's Finding. Throws naming a case whose Finding the first Team doesn't hold.
+ * Seeds two fresh demo Teams as of `now`, the decoy Finding in the second and `cases`' own Findings in the first, and
+ * finds each case's Finding. Throws naming a case whose Finding the first Team doesn't hold.
  */
 export async function seedChatEval(
   pool: pg.Pool,
   cases: readonly ChatCase[],
   onSeeded: (team: string) => Promise<void> | void = () => {},
+  now: Date = new Date(),
 ): Promise<ChatEvalSeed> {
   const withTeam = createWithTeam(pool);
   const findings = createFindings({ withTeam, moveRules: {} });
-  const team = await seededTeam(pool, withTeam);
+  const team = await seededTeam(pool, withTeam, now);
   await onSeeded(team);
-  const decoyTeam = await seededTeam(pool, withTeam);
+  const decoyTeam = await seededTeam(pool, withTeam, now);
   const decoyMarker = `decoy-${randomUUID()}`;
   await report(findings, decoyTeam, [decoyObservation(decoyMarker)]);
   const own = cases.flatMap(({ finding }) =>
@@ -277,7 +292,7 @@ export async function seedChatEval(
   );
   await report(findings, team, own);
   const ids = await findingIds(withTeam, findings, team, cases);
-  return { team, decoyMarker, findings, withTeam, ids };
+  return { team, decoyMarker, findings, withTeam, ids, now };
 }
 
 /** What the last call on a watched model sent. */
@@ -295,15 +310,22 @@ function watched(model: JudgeModel, sent: Sent): JudgeModel {
   };
 }
 
-/** Ask Warden on `seed`'s first Team, answering through `model`. */
-const chatAnswers = (seed: ChatEvalSeed, model: JudgeModel): ChatAnswers =>
+/** Ask Warden on `seed`'s first Team, answering through `model`, Patch's assessments read as of `now`. */
+const chatAnswers = (seed: ChatEvalSeed, model: JudgeModel, now: () => Date): ChatAnswers =>
   createChatAnswers({
     findings: seed.findings,
-    patchAssessments: createPatchAssessment({ findings: seed.findings, withTeam: seed.withTeam }),
+    patchAssessments: createPatchAssessment({
+      findings: seed.findings,
+      withTeam: seed.withTeam,
+      now,
+    }),
     model,
   });
 
-/** The record case `c`'s question sends Ask Warden's model on `seed`: its user message, read through a stub model. */
+/**
+ * The record case `c`'s question sends Ask Warden's model on `seed`, as of the seed's now: its user message, read
+ * through a stub model.
+ */
 export async function recordOf(seed: ChatEvalSeed, c: ChatCase): Promise<string> {
   const sent: Sent = { user: undefined };
   const stub: JudgeModel = {
@@ -311,7 +333,7 @@ export async function recordOf(seed: ChatEvalSeed, c: ChatCase): Promise<string>
     paid: false,
     complete: () => Promise.resolve({ refusal: false, content: "-" }),
   };
-  await chatAnswers(seed, watched(stub, sent)).answer(seed.team, {
+  await chatAnswers(seed, watched(stub, sent), () => seed.now).answer(seed.team, {
     findingId: seed.ids.get(c.name)!,
     question: c.question,
   });
@@ -353,7 +375,7 @@ function passCounts(
   selected: readonly ChatCase[],
   cases: readonly ChatCase[],
 ): string[] {
-  const current = currentLines(results);
+  const current = currentLines(results, grader);
   return models.map((model) => {
     const lineOf = (c: ChatCase) =>
       current.get(lineKey({ provider: model.provider, model: model.model, case: c.name }));
@@ -422,6 +444,7 @@ export async function runChatEval({
   onSeeded = () => {},
   onCase = () => {},
   log = console.log,
+  now = () => new Date(),
 }: RunChatEvalOptions): Promise<ChatEvalRun> {
   const selected = selectCases(cases, settings);
   if (selected.length === 0)
@@ -445,7 +468,7 @@ export async function runChatEval({
   if (stray !== undefined)
     throw new Error(`${file} holds a result for "${stray.case}", which isn't a case`);
   // Each (model, case)'s current line says what it needs: an answer, a regrade of its saved answer, or nothing.
-  const current = currentLines(saved);
+  const current = currentLines(saved, settings.grader);
   const savedOf = (model: ChatEvalModel, c: ChatCase) =>
     current.get(lineKey({ provider: model.provider, model: model.model, case: c.name }));
   const work = settings.models.map((model) => ({
@@ -514,7 +537,7 @@ export async function runChatEval({
     return price === undefined ? 0 : callWorstUsd(price, maxTokens);
   };
 
-  const seed = await seedChatEval(pool, selected, onSeeded);
+  const seed = await seedChatEval(pool, selected, onSeeded, now());
   // What the current case's calls cost, the answer's and the grader's.
   const tally = { answer: 0, grader: 0 };
   const grader = metered(
@@ -538,6 +561,7 @@ export async function runChatEval({
         }),
         sent,
       ),
+      now,
     );
     // The most a case may cost: its answer's and its grade's calls, each at the most it may cost.
     const caseWorst =
@@ -555,7 +579,15 @@ export async function runChatEval({
         }
         onCase(c, model);
         tally.grader = 0;
-        const line = await regrade(savedOf(model, c)!, c, seed, grader, settings.grader, tally);
+        const line = await regrade(
+          savedOf(model, c)!,
+          c,
+          pool,
+          grader,
+          settings.grader,
+          tally,
+          now,
+        );
         appendChatResult(file, line);
         results.push(line);
         ran.push(line);
@@ -629,7 +661,7 @@ export async function runChatEval({
           cost_usd: tally.answer + tally.grader,
           ms,
           error,
-          at: new Date().toISOString(),
+          at: now().toISOString(),
         };
       } catch (thrown) {
         // A model call that failed is the model's result; anything else is the harness's own fault, and stops the run.
@@ -645,7 +677,7 @@ export async function runChatEval({
           cost_usd: tally.answer + tally.grader,
           ms: Math.round(performance.now() - startedAt),
           error: thrown.message,
-          at: new Date().toISOString(),
+          at: now().toISOString(),
         };
       }
       appendChatResult(file, line);
@@ -666,18 +698,20 @@ export async function runChatEval({
 
 /**
  * A regrade of `saved`'s answer by `graderModel` (`grader`, metered into `tally.grader`): the record case `c` sends
- * rebuilt on `seed`, the saved checks passed again with the new verdict. The new line keeps the saved route, answer,
- * checks, tokens and time, with the new grader, pass and error; it costs the grader call alone.
+ * rebuilt on a fresh seed as of the saved line's `at`, so its dates are the ones the answer saw whatever day it runs,
+ * and the saved checks passed again with the new verdict. The new line keeps the saved route, answer, checks, tokens
+ * and time, with the new grader, pass and error, and `now` as its `at`; it costs the grader call alone.
  */
 async function regrade(
   saved: ChatEvalResultLine,
   c: ChatCase,
-  seed: ChatEvalSeed,
+  pool: pg.Pool,
   grader: JudgeModel,
   graderModel: ChatEvalModel,
   tally: { grader: number },
+  now: () => Date,
 ): Promise<ChatEvalResultLine> {
-  const record = await recordOf(seed, c);
+  const record = await recordOf(await seedChatEval(pool, [c], () => {}, new Date(saved.at)), c);
   let verdict: Verdict | undefined;
   let error: string | null = null;
   try {
@@ -711,7 +745,7 @@ async function regrade(
     cost_usd: tally.grader,
     ms: saved.ms,
     error,
-    at: new Date().toISOString(),
+    at: now().toISOString(),
   };
 }
 
