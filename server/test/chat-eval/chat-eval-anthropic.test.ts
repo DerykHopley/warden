@@ -21,6 +21,10 @@ const MESSAGES = [
   },
 ];
 
+/** The message Anthropic has answered an out-of-credit key with, in a 400 `invalid_request_error`. */
+const CREDIT_TOO_LOW =
+  "Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits.";
+
 /** The most each test's calls may answer, in tokens. */
 const MAX_TOKENS = 1500;
 
@@ -148,7 +152,34 @@ describe("anthropicModel: Anthropic's Messages API, for an anthropic/ slug in th
     expect((thrown as Error).message).not.toContain(KEY);
   });
 
+  it("throws AnthropicOutOfCredit, unbilled and not retried, at a 400 saying the credit balance is too low", async () => {
+    const { model: claude } = model(() =>
+      Response.json(
+        {
+          type: "error",
+          error: { type: "invalid_request_error", message: CREDIT_TOO_LOW },
+          request_id: "req_fake",
+        },
+        { status: 400 },
+      ),
+    );
+
+    const thrown = await claude.complete(MESSAGES).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+
+    expect(thrown).toBeInstanceOf(AnthropicOutOfCredit);
+    expect(thrown).toMatchObject({
+      message: "Ask Warden's model call answered 400: the key is out of credit",
+      billed: false,
+      retry: false,
+    });
+    expect((thrown as Error).message).not.toContain(KEY);
+  });
+
   it.each([
+    [400, "invalid_request_error", { retry: false, billed: false }],
     [401, "authentication_error", { retry: false, billed: false }],
     [429, "rate_limit_error", { retry: true, billed: false }],
     [500, "api_error", { retry: true, billed: true }],

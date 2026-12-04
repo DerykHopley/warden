@@ -9,6 +9,10 @@ const BACKUP_KEY = "sk-ant-backup-test-never-shown";
 const OPENROUTER_KEY = "sk-or-v1-test-never-shown";
 const URL = "http://127.0.0.1:11500/v1";
 
+/** The line a run prints when its Anthropic calls start on the backup because the first key is unset. */
+const BACKUP_NOTICE =
+  "WARDEN_EVAL_ANTHROPIC_API_KEY is unset, so WARDEN_EVAL_ANTHROPIC_BACKUP_API_KEY pays for the Anthropic calls";
+
 /** A run's environment: a local model and grader, saving to a file, with `extra` over it. */
 const env = (extra: Record<string, string | undefined> = {}) => ({
   WARDEN_EVAL_LOCAL_URL: URL,
@@ -147,13 +151,66 @@ describe("readGraderSetting: the grader alone, for the grader check", () => {
     ],
   ])("starts a paid Anthropic grader on the backup key with %s", (_row, keys) => {
     expect(
-      readGraderSetting({ WARDEN_EVAL_GRADER: "anthropic/claude-sonnet-5.5", ...keys }),
+      readGraderSetting({ WARDEN_EVAL_GRADER: "anthropic/claude-sonnet-5.5", ...keys }, () => {}),
     ).toEqual({
       provider: "anthropic",
       model: "anthropic/claude-sonnet-5.5",
       apiKey: BACKUP_KEY,
       key: "backup",
     });
+  });
+
+  it.each([
+    [
+      "the first key unset, so the backup pays",
+      { WARDEN_EVAL_ANTHROPIC_BACKUP_API_KEY: BACKUP_KEY, OPENROUTER_API_KEY: OPENROUTER_KEY },
+      [BACKUP_NOTICE],
+    ],
+    [
+      "WARDEN_EVAL_ANTHROPIC_USE_BACKUP=1",
+      {
+        WARDEN_EVAL_ANTHROPIC_API_KEY: ANTHROPIC_KEY,
+        WARDEN_EVAL_ANTHROPIC_BACKUP_API_KEY: BACKUP_KEY,
+        WARDEN_EVAL_ANTHROPIC_USE_BACKUP: "1",
+      },
+      [],
+    ],
+    [
+      "the first key set",
+      {
+        WARDEN_EVAL_ANTHROPIC_API_KEY: ANTHROPIC_KEY,
+        WARDEN_EVAL_ANTHROPIC_BACKUP_API_KEY: BACKUP_KEY,
+      },
+      [],
+    ],
+  ])(
+    "prints readChatEvalSettings' notice, with %s, only when the backup pays because the first key is unset",
+    (_row, keys, notices) => {
+      const printed: string[] = [];
+
+      readGraderSetting({ WARDEN_EVAL_GRADER: "anthropic/claude-sonnet-5.5", ...keys }, (line) =>
+        printed.push(line),
+      );
+
+      expect(printed).toEqual(notices);
+      for (const key of [ANTHROPIC_KEY, BACKUP_KEY, OPENROUTER_KEY])
+        expect(printed.join("\n")).not.toContain(key);
+    },
+  );
+
+  it("prints no notice for a grader that doesn't go to Anthropic", () => {
+    const printed: string[] = [];
+
+    readGraderSetting(
+      {
+        WARDEN_EVAL_GRADER: "openai/gpt-oss-120b",
+        WARDEN_EVAL_ANTHROPIC_BACKUP_API_KEY: BACKUP_KEY,
+        OPENROUTER_API_KEY: OPENROUTER_KEY,
+      },
+      (line) => printed.push(line),
+    );
+
+    expect(printed).toEqual([]);
   });
 });
 

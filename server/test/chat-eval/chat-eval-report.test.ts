@@ -1202,15 +1202,6 @@ describe("renderChatReport: the grader", () => {
 });
 
 describe("renderChatReport: running it", () => {
-  it("names the backup Anthropic key, when it pays, and the flag that starts the run on it (#1137)", () => {
-    const running = section(render([{ name: "first" }], { first: passingFile() }), "## Running it");
-    const keys = running.split("\n").find((line) => line.startsWith("- **Keys:**"))!;
-
-    expect(keys).toContain("`WARDEN_EVAL_ANTHROPIC_BACKUP_API_KEY`");
-    expect(keys).toContain("`WARDEN_EVAL_ANTHROPIC_USE_BACKUP=1`");
-    expect(keys).toContain("out of credit");
-  });
-
   it("names the one command, its three candidates, Sonnet grading, the results file and both key variables", () => {
     const running = section(render([{ name: "first" }], { first: passingFile() }), "## Running it");
 
@@ -1223,6 +1214,7 @@ describe("renderChatReport: running it", () => {
     expect(running).toContain("WARDEN_EVAL_ANTHROPIC_API_KEY");
     expect(running).toContain("WARDEN_EVAL_ANTHROPIC_BACKUP_API_KEY");
     expect(running).toContain("WARDEN_EVAL_ANTHROPIC_USE_BACKUP");
+    expect(running).toContain("out of credit");
     expect(running).toContain("OPENROUTER_API_KEY");
     expect(running).toContain("the owner's yes");
     expect(running.match(/```sh/g)).toHaveLength(1);

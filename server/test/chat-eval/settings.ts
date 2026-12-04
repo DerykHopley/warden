@@ -154,9 +154,32 @@ function readGrader(
   return paidModel("WARDEN_EVAL_GRADER", grader, keys);
 }
 
-/** The grader alone, for the grader check (`eval:chat-grader`): WARDEN_EVAL_GRADER, its URL or its key. */
-export function readGraderSetting(env: Record<string, string | undefined>): ChatEvalModel {
-  return readGrader(env, env.WARDEN_EVAL_LOCAL_URL?.trim() || undefined, readKeys(env));
+/**
+ * The line a run prints before any call when `models` include an `anthropic` one that starts on the backup only because
+ * the first key is unset; undefined otherwise.
+ */
+function backupNoticeOf(models: readonly ChatEvalModel[], keys: Keys): string | undefined {
+  if (!keys.firstUnset || !models.some(({ provider }) => provider === "anthropic"))
+    return undefined;
+  return (
+    `${ANTHROPIC_KEY_VARIABLE} is unset, so ${ANTHROPIC_BACKUP_KEY_VARIABLE} pays for the ` +
+    "Anthropic calls"
+  );
+}
+
+/**
+ * The grader alone, for the grader check (`eval:chat-grader`): WARDEN_EVAL_GRADER, its URL or its key. Prints with
+ * `log` the notice `readChatEvalSettings` returns when the grader starts on the backup because the first key is unset.
+ */
+export function readGraderSetting(
+  env: Record<string, string | undefined>,
+  log: (line: string) => void = console.log,
+): ChatEvalModel {
+  const keys = readKeys(env);
+  const grader = readGrader(env, env.WARDEN_EVAL_LOCAL_URL?.trim() || undefined, keys);
+  const notice = backupNoticeOf([grader], keys);
+  if (notice !== undefined) log(notice);
+  return grader;
 }
 
 /**
@@ -183,17 +206,12 @@ export function readChatEvalSettings(
   const url = env.WARDEN_EVAL_LOCAL_URL?.trim() || undefined;
   const grader = readGrader(env, url, keys);
   const onAnthropic = [...models, grader].some(({ provider }) => provider === "anthropic");
+  const backupNotice = backupNoticeOf([...models, grader], keys);
   return {
     ...base,
     models,
     grader,
     ...(onAnthropic && keys.backup !== undefined ? { anthropicBackup: keys.backup } : {}),
-    ...(onAnthropic && keys.firstUnset
-      ? {
-          backupNotice:
-            `${ANTHROPIC_KEY_VARIABLE} is unset, so ${ANTHROPIC_BACKUP_KEY_VARIABLE} pays for the ` +
-            "Anthropic calls",
-        }
-      : {}),
+    ...(backupNotice === undefined ? {} : { backupNotice }),
   };
 }

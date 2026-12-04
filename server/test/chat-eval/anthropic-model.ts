@@ -52,6 +52,21 @@ const BILLING_STATUS = 402;
 const BillingError = z.object({ error: z.object({ type: z.literal("billing_error") }) });
 
 /**
+ * The older form of it, still seen from an out-of-credit key: a 400 whose `error.message` says the credit balance is too
+ * low ("Your credit balance is too low to access the Anthropic API…"). Any other 400 is a failed call, as before.
+ */
+const BAD_REQUEST_STATUS = 400;
+const CreditTooLow = z.object({
+  error: z.object({ message: z.string().regex(/credit balance is too low/i) }),
+});
+
+/** Whether a non-2xx answer says the key's account is out of credit. */
+const outOfCredit = (status: number, body: unknown) =>
+  status === BILLING_STATUS ||
+  BillingError.safeParse(body).success ||
+  (status === BAD_REQUEST_STATUS && CreditTooLow.safeParse(body).success);
+
+/**
  * Anthropic answered its billing error (#1137): the key's account is out of credit. Not billed, and not retried on the
  * same key; the run switches to the backup key, or stops (`runChatEval`).
  */
@@ -216,7 +231,7 @@ export function anthropicModel({
         );
       }
       if (!answer.ok) {
-        if (answer.status === BILLING_STATUS || BillingError.safeParse(answer.body).success)
+        if (outOfCredit(answer.status, answer.body))
           throw new AnthropicOutOfCredit(step, answer.status);
         throw answeredStatus(step, answer.status);
       }

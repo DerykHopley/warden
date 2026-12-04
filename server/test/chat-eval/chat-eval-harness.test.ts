@@ -697,14 +697,36 @@ describe("runChatEval: paid models, each call to the provider its key allows, es
         { status: 402 },
       );
 
-    /** Anthropic answering as `anthropicReplies` does, except each key in `from` from its nth call on: out of credit. */
-    const runsOut = (from: Record<string, number>): Reply => {
+    /** A 400 `invalid_request_error` with `message`: how Anthropic has also answered an out-of-credit key. */
+    const badRequest = (message: string) => () =>
+      Response.json(
+        {
+          type: "error",
+          error: { type: "invalid_request_error", message },
+          request_id: "req_fake",
+        },
+        { status: 400 },
+      );
+
+    /** The exact 400 Anthropic has answered an out-of-credit key with. */
+    const creditTooLow = badRequest(
+      "Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits.",
+    );
+
+    /**
+     * Anthropic answering as `anthropicReplies` does, except each key in `from` from its nth call on: `refusal`, out of
+     * credit by default.
+     */
+    const runsOut = (
+      from: Record<string, number>,
+      refusal: () => Response = billingError,
+    ): Reply => {
       const made = new Map<string, number>();
       return (call, init) => {
         const key = call.headers.get("x-api-key") ?? "";
         made.set(key, (made.get(key) ?? 0) + 1);
         return from[key] !== undefined && made.get(key)! >= from[key]
-          ? billingError()
+          ? refusal()
           : anthropicReplies()(call, init);
       };
     };
@@ -728,12 +750,22 @@ describe("runChatEval: paid models, each call to the provider its key allows, es
           ["backup", "backup"],
         ],
       ],
+      [
+        "the second case's answer, refused with a 400 saying the credit balance is too low",
+        3,
+        [
+          ["first", "first"],
+          ["backup", "backup"],
+          ["backup", "backup"],
+        ],
+        creditTooLow,
+      ],
     ] as const)(
       "at %s, makes that call again on the backup, and every later Anthropic call too, saying so once",
-      async (_row, from, paidBy) => {
+      async (_row, from, paidBy, refusal?: () => Response) => {
         const file = resultsPath();
         const paid = fakePaid({
-          anthropic: runsOut({ [ANTHROPIC_KEY]: from }),
+          anthropic: runsOut({ [ANTHROPIC_KEY]: from }, refusal),
           models: () => modelsList(PRICES),
         });
 
@@ -844,6 +876,32 @@ describe("runChatEval: paid models, each call to the provider its key allows, es
       },
       120_000,
     );
+
+    it("at a 400 with any other message, saves a failed call and goes on, never switching to the backup", async () => {
+      const file = resultsPath();
+      const paid = fakePaid({
+        anthropic: runsOut({ [ANTHROPIC_KEY]: 1 }, badRequest("max_tokens: too large")),
+        models: () => modelsList(PRICES),
+      });
+
+      const ran = await run(settingsFrom(BOTH, file, [a!, b!]), { fetch: paid.fetch });
+
+      expect(paid.calls.anthropic.map((call) => call.headers.get("x-api-key"))).toEqual([
+        ANTHROPIC_KEY,
+        ANTHROPIC_KEY,
+      ]);
+      expect(ran.printed).not.toContain(SWITCHED);
+      expect(ran.outOfCredit).toBeUndefined();
+      expect(ran.started).toEqual([a!.name, b!.name]);
+      expect(readChatResults(file)).toMatchObject(
+        [a!, b!].map((c) => ({
+          case: c.name,
+          anthropic_key: "first",
+          pass: null,
+          error: "Ask Warden's model call answered 400",
+        })),
+      );
+    }, 120_000);
   });
 
   it("stops before any call at an anthropic/ model the Anthropic table doesn't hold, naming it", async () => {
