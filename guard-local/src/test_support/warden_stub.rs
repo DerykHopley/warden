@@ -5,6 +5,7 @@ use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use crate::origin::{Origin, parse_origin};
 
@@ -17,6 +18,9 @@ pub enum Step {
     /// then gets no answer. The connection is made, so this is no refusal: for one, see `refusing_address`. The stub
     /// keeps its port: one it freed could be bound by another test's stub, which would then answer in its place (#995).
     CloseUnanswered,
+    /// Records the next request, waits this long, then closes it unanswered: a server that's too slow to answer.
+    /// The stub answers nothing else while it waits.
+    Stall(Duration),
 }
 
 pub fn answer(status: u16, body: String) -> Step {
@@ -135,6 +139,10 @@ fn respond(mut stream: TcpStream, step: Option<Step>, line: &str) {
         Some(Step::CutOff(status, body)) => {
             let sent = body.len() / 2;
             (status, Vec::new(), body, sent)
+        }
+        Some(Step::Stall(wait)) => {
+            std::thread::sleep(wait);
+            return; // drops the connection unanswered
         }
         _ => {
             // Names the request, so a test that sees this 500 can tell whose request took a step meant for it.

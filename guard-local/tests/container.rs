@@ -1899,12 +1899,13 @@ fn a_company_device_reports_claude_code_its_org_and_the_running_binarys_hash() {
     assert_eq!(*report.guard_local.sha256, sha256sum(&binary()));
     assert_eq!(body["safeagents"], serde_json::Value::Null);
     assert_eq!(body["plugin"], serde_json::Value::Null);
-    assert!(
+    // The reporter reads no allowed orgs on a Company device (its unit tests show it); the Langfuse round reads the
+    // profile for the Langfuse target (#1103).
+    wait_until("the Langfuse round reads the profile", || {
         stub.sent()
             .iter()
-            .all(|request| request.path != PROFILE_PATH),
-        "a Company device doesn't read the allowed orgs"
-    );
+            .any(|request| request.method == "GET" && request.path == PROFILE_PATH)
+    });
     wait_until("a heartbeat", || {
         stub.sent()
             .iter()
