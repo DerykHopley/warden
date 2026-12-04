@@ -662,244 +662,277 @@ describe("renderChatReport: cleared hits", () => {
     expect(clearedRow(value)).toContain(` | ${markdown} | yes |`);
   });
 
-  // The characters #1129's rows put first in a bare URL's host, made from their code points so none hides in the source.
-  const [BOM, LINE_SEP, PARA_SEP, ZWSP, NBSP, IDEOGRAPHIC_SPACE] = [
-    0xfeff, 0x2028, 0x2029, 0x200b, 0xa0, 0x3000,
+  // The characters #1129's and #1150's rows put in a bare URL's host, made from their code points so none hides in the
+  // source.
+  const [BOM, LINE_SEP, PARA_SEP, ZWSP, NBSP, IDEOGRAPHIC_SPACE, VT, E_ACUTE] = [
+    0xfeff, 0x2028, 0x2029, 0x200b, 0xa0, 0x3000, 0x0b, 0xe9,
   ].map((code) => String.fromCodePoint(code));
 
-  // An autolink is the other place GitHub keeps backslashes as they are (#1119): an angle autolink (`<scheme:…>`), or a
-  // bare URL GitHub links (`http://`, `https://` or `www.`, up to a space or `<`). There too only the `|` is escaped
-  // (`gh api markdown -f mode=gfm` renders `<http://x.test/a\\|b>` as a link to `http://x.test/a%5C%7Cb`).
+  // A cell holds no autolink (#1150): GitHub shows an autolink's backslashes as they are, so no one escape of a `|`
+  // reads the same in a link and in plain text. Outside a code span each `://` is written `\://`, each `www.` (any
+  // case) `www\.`, and each `<` that opens an angle autolink `\<`; GitHub shows none of those backslashes, links
+  // nothing, and the plain-text rule for a `|` holds (`gh api markdown -f mode=gfm` renders `http\://x.test/a\\\|b` as
+  // `<td>http://x.test/a\|b</td>`). A value that already escapes one is written as it is.
   it.each([
     [
-      "an autolink holding a backslash before a |",
+      "an angle autolink holding a backslash before a |",
       "<http://x.test/a\\|b>",
-      "<http://x.test/a\\\\|b>",
+      "\\<http\\://x.test/a\\\\\\|b>",
     ],
     [
-      "an autolink holding two backslashes before a |",
+      "an angle autolink holding two backslashes before a |",
       "<http://x.test/a\\\\|b>",
-      "<http://x.test/a\\\\\\|b>",
+      "\\<http\\://x.test/a\\\\\\\\\\|b>",
     ],
     [
       "a bare http URL holding a backslash before a |",
       "http://x.test/a\\|b",
-      "http://x.test/a\\\\|b",
+      "http\\://x.test/a\\\\\\|b",
     ],
-    ["a bare www URL holding a backslash before a |", "www.x.test/a\\|b", "www.x.test/a\\\\|b"],
+    ["a bare HTTP URL in capitals", "HTTP://x.test/a\\|b", "HTTP\\://x.test/a\\\\\\|b"],
+    ["a bare www URL holding a backslash before a |", "www.x.test/a\\|b", "www\\.x.test/a\\\\\\|b"],
+    ["a bare WWW URL in capitals", "WWW.x.test/a\\|b", "WWW\\.x.test/a\\\\\\|b"],
     [
-      "a cell mixing an autolink and plain text",
+      "a cell mixing an angle autolink and plain text",
       "see <http://x.test/a\\|b> and a\\|b",
-      "see <http://x.test/a\\\\|b> and a\\\\\\|b",
+      "see \\<http\\://x.test/a\\\\\\|b> and a\\\\\\|b",
     ],
-    ["angle brackets with no scheme, as plain text", "<a\\|b>", "<a\\\\\\|b>"],
-    ["a letter before http://, as plain text", "xhttp://x.test/a\\|b", "xhttp://x.test/a\\\\\\|b"],
+    ["an angle autolink with a two-letter scheme", "<ab:x\\|y>", "\\<ab:x\\\\\\|y>"],
+    ["angle brackets with no scheme, kept as they are", "<a\\|b>", "<a\\\\\\|b>"],
+    ["a letter before http://", "xhttp://x.test/a\\|b", "xhttp\\://x.test/a\\\\\\|b"],
     [
       "an autolink inside a code span, as the code span's",
       "`<http://x.test/a\\|b>`",
       "`<http://x.test/a\\\\|b>`",
     ],
-    // What GitHub links beyond the ticket's list, checked on `gh api markdown -f mode=gfm`.
+    ["a digit before http://", "1http://x.test/a\\|b", "1http\\://x.test/a\\\\\\|b"],
     [
-      "a digit before http://, which GitHub still links",
-      "1http://x.test/a\\|b",
-      "1http://x.test/a\\\\|b",
-    ],
-    [
-      "a bare URL ended by a space, then plain text",
+      "a bare URL then a space and plain text",
       "http://x.test/a\\|b c\\|d",
-      "http://x.test/a\\\\|b c\\\\\\|d",
+      "http\\://x.test/a\\\\\\|b c\\\\\\|d",
     ],
     [
-      "a bare URL ended by <, then plain text",
+      "a bare URL then < and plain text",
       "http://x.test/a\\|b<c\\|d",
-      "http://x.test/a\\\\|b<c\\\\\\|d",
+      "http\\://x.test/a\\\\\\|b<c\\\\\\|d",
     ],
     [
-      "an escaped <, which opens no autolink, before a bare URL",
+      "an escaped < before a bare URL, kept as it is",
       "\\<http://x.test/a\\|b>",
-      "\\<http://x.test/a\\\\|b>",
+      "\\<http\\://x.test/a\\\\\\|b>",
     ],
-    ["an escaped < before a scheme, which opens no autolink", "\\<ab:x\\|y>", "\\<ab:x\\\\\\|y>"],
-    ["a quote before www., as plain text", '"www.x.test/a\\|b', '"www.x.test/a\\\\\\|b'],
-    ["a ( before www.", "(www.x.test/a\\|b)", "(www.x.test/a\\\\|b)"],
+    ["an escaped < before a scheme, kept as it is", "\\<ab:x\\|y>", "\\<ab:x\\\\\\|y>"],
+    ["an escaped ://, kept as it is", "http\\://x.test/a\\|b", "http\\://x.test/a\\\\\\|b"],
+    ["an escaped www., kept as it is", "www\\.x.test/a\\|b", "www\\.x.test/a\\\\\\|b"],
     [
-      "a bare URL whose host has an underscore in its last two parts, as plain text",
+      "an escaped backslash before ://, which escapes none",
+      "x\\\\://y.test/a\\|b",
+      "x\\\\\\://y.test/a\\\\\\|b",
+    ],
+    ["a quote before www.", '"www.x.test/a\\|b', '"www\\.x.test/a\\\\\\|b'],
+    ["a ( before www.", "(www.x.test/a\\|b)", "(www\\.x.test/a\\\\\\|b)"],
+    [
+      "a bare URL whose host has an underscore in its last two parts",
       "http://x_y.test/a\\|b",
-      "http://x_y.test/a\\\\\\|b",
+      "http\\://x_y.test/a\\\\\\|b",
     ],
     [
-      "a bare URL whose host has an escaped underscore in its last two parts, as plain text",
+      "a bare URL whose host has an escaped underscore in its last two parts",
       "http://x.a\\_b.test/a\\|b",
-      "http://x.a\\_b.test/a\\\\\\|b",
+      "http\\://x.a\\_b.test/a\\\\\\|b",
     ],
-    ["a bare URL with no host, as plain text", "http://\\|b", "http://\\\\\\|b"],
-    // A host may start with any character but cmark-gfm's spaces (ASCII whitespace and Unicode category Zs) and
-    // punctuation (#1129): U+FEFF, U+2028, U+2029 and U+200B start one, while U+00A0 and U+3000 are spaces.
+    ["a bare URL with no host", "http://\\|b", "http\\://\\\\\\|b"],
+    // #1129's rows: characters GitHub reads as starting a host, and two it reads as spaces.
     [
       "a bare URL whose host starts with U+FEFF",
       `http://${BOM}x.test/a\\|b`,
-      `http://${BOM}x.test/a\\\\|b`,
+      `http\\://${BOM}x.test/a\\\\\\|b`,
     ],
     [
       "a bare URL whose host starts with U+2028",
       `http://${LINE_SEP}x.test/a\\|b`,
-      `http://${LINE_SEP}x.test/a\\\\|b`,
+      `http\\://${LINE_SEP}x.test/a\\\\\\|b`,
     ],
     [
       "a bare URL whose host starts with U+2029",
       `http://${PARA_SEP}x.test/a\\|b`,
-      `http://${PARA_SEP}x.test/a\\\\|b`,
+      `http\\://${PARA_SEP}x.test/a\\\\\\|b`,
     ],
     [
       "a bare https URL whose host starts with U+FEFF",
       `https://${BOM}x.test/a\\|b`,
-      `https://${BOM}x.test/a\\\\|b`,
+      `https\\://${BOM}x.test/a\\\\\\|b`,
     ],
     [
       "a bare ftp URL whose host starts with U+FEFF",
       `ftp://${BOM}x.test/a\\|b`,
-      `ftp://${BOM}x.test/a\\\\|b`,
+      `ftp\\://${BOM}x.test/a\\\\\\|b`,
     ],
     [
       "a bare URL whose host starts with U+200B",
       `http://${ZWSP}x.test/a\\|b`,
-      `http://${ZWSP}x.test/a\\\\|b`,
+      `http\\://${ZWSP}x.test/a\\\\\\|b`,
     ],
     [
-      "a bare URL whose host starts with U+00A0, as plain text",
+      "a bare URL whose host starts with U+00A0",
       `http://${NBSP}x.test/a\\|b`,
-      `http://${NBSP}x.test/a\\\\\\|b`,
+      `http\\://${NBSP}x.test/a\\\\\\|b`,
     ],
     [
-      "a bare URL whose host starts with U+3000, as plain text",
+      "a bare URL whose host starts with U+3000",
       `http://${IDEOGRAPHIC_SPACE}x.test/a\\|b`,
-      `http://${IDEOGRAPHIC_SPACE}x.test/a\\\\\\|b`,
+      `http\\://${IDEOGRAPHIC_SPACE}x.test/a\\\\\\|b`,
+    ],
+    // #1150's rows: a non-ASCII character or U+000B inside a host, which the host emulation before it misread.
+    [
+      "a bare URL with U+FEFF after an underscore in its host",
+      `http://a_b${BOM}.x.test/a\\|b`,
+      `http\\://a_b${BOM}.x.test/a\\\\\\|b`,
+    ],
+    [
+      "a bare URL with U+2028 after an underscore in its host",
+      `http://a_b${LINE_SEP}.x.test/a\\|b`,
+      `http\\://a_b${LINE_SEP}.x.test/a\\\\\\|b`,
+    ],
+    [
+      "a bare URL with U+2029 after an underscore in its host",
+      `http://a_b${PARA_SEP}.x.test/a\\|b`,
+      `http\\://a_b${PARA_SEP}.x.test/a\\\\\\|b`,
+    ],
+    [
+      "a bare https URL with U+FEFF after an underscore in its host",
+      `https://a_b${BOM}.x.test/a\\|b`,
+      `https\\://a_b${BOM}.x.test/a\\\\\\|b`,
+    ],
+    [
+      "a bare www URL with U+FEFF after an underscore in its host",
+      `www.a_b${BOM}.x.test/a\\|b`,
+      `www\\.a_b${BOM}.x.test/a\\\\\\|b`,
+    ],
+    [
+      "a bare URL with é after an underscore in its host",
+      `http://a_b${E_ACUTE}.x.test/a\\|b`,
+      `http\\://a_b${E_ACUTE}.x.test/a\\\\\\|b`,
+    ],
+    [
+      "a bare URL with U+200B after an underscore in its host",
+      `http://a_b${ZWSP}.x.test/a\\|b`,
+      `http\\://a_b${ZWSP}.x.test/a\\\\\\|b`,
+    ],
+    [
+      "a bare URL with an underscore after U+FEFF in its host",
+      `http://${BOM}x_y.test/a\\|b`,
+      `http\\://${BOM}x_y.test/a\\\\\\|b`,
+    ],
+    [
+      "a bare URL with an underscore after é in its host",
+      `http://x${E_ACUTE}.a_b.test/a\\|b`,
+      `http\\://x${E_ACUTE}.a_b.test/a\\\\\\|b`,
+    ],
+    [
+      "a bare URL whose host starts with U+000B",
+      `http://${VT}x.test/a\\|b`,
+      `http\\://${VT}x.test/a\\\\\\|b`,
+    ],
+    [
+      "a bare URL with U+000B inside its host",
+      `http://x${VT}y.test/a\\|b`,
+      `http\\://x${VT}y.test/a\\\\\\|b`,
     ],
   ])("writes %s so GitHub shows it", (_, value, markdown) => {
     expect(clearedRow(value)).toContain(` | ${markdown} | yes |`);
   });
 
-  // GitHub links no bare URL while a `[` is open (link text, `![…]`, `[^…]`, an unclosed `[`), nor in a link's
-  // destination or title, and an angle autolink there is the destination, not a link (#1119's verify round). There the
-  // plain-text rule holds. It links bare `ftp://` like `http://`, then drops the anchor, so its backslashes show as
-  // written. Each row was checked on `gh api markdown -f mode=gfm`.
+  // A cell's link syntax (#1119's rows) takes the same escapes, and GitHub reads them in a link's destination: written
+  // `[t](http\://x.test/a\\\|b)`, a link keeps its href (`http://x.test/a%5C%7Cb` on `gh api markdown -f mode=gfm`).
   it.each([
+    ["a bare URL inside [ ]", "[see http://x.test/a\\|b]", "[see http\\://x.test/a\\\\\\|b]"],
+    ["a bare URL right after [", "[http://x.test/a\\|b]", "[http\\://x.test/a\\\\\\|b]"],
     [
-      "a bare URL inside [ ], as plain text",
-      "[see http://x.test/a\\|b]",
-      "[see http://x.test/a\\\\\\|b]",
-    ],
-    [
-      "a bare URL right after [, as plain text",
-      "[http://x.test/a\\|b]",
-      "[http://x.test/a\\\\\\|b]",
-    ],
-    [
-      "a bare URL after an unclosed [, as plain text",
+      "a bare URL after an unclosed [",
       "a [ b c http://x.test/a\\|b d",
-      "a [ b c http://x.test/a\\\\\\|b d",
+      "a [ b c http\\://x.test/a\\\\\\|b d",
     ],
+    ["a bare www URL inside [ ]", "[ www.x.test/a\\|b ]", "[ www\\.x.test/a\\\\\\|b ]"],
     [
-      "a bare www URL inside [ ], as plain text",
-      "[ www.x.test/a\\|b ]",
-      "[ www.x.test/a\\\\\\|b ]",
-    ],
-    [
-      "a bare URL as a link's destination, as plain text",
+      "a bare URL as a link's destination, which keeps its href",
       "[t](http://x.test/a\\|b)",
-      "[t](http://x.test/a\\\\\\|b)",
+      "[t](http\\://x.test/a\\\\\\|b)",
     ],
     [
-      "an angle autolink as a link's destination, as plain text",
+      "an angle autolink as a link's destination",
       "[t](<http://x.test/a\\|b>)",
-      "[t](<http://x.test/a\\\\\\|b>)",
+      "[t](\\<http\\://x.test/a\\\\\\|b>)",
     ],
     [
-      "a bare URL as a link's text, as plain text",
+      "a bare URL as a link's text",
       "[http://x.test/a\\|b](http://y.test)",
-      "[http://x.test/a\\\\\\|b](http://y.test)",
+      "[http\\://x.test/a\\\\\\|b](http\\://y.test)",
     ],
     [
-      "a bare URL in a link's title, as plain text",
+      "a bare URL in a link's title",
       '[t](http://y.test "http://x.test/a\\|b")',
-      '[t](http://y.test "http://x.test/a\\\\\\|b")',
+      '[t](http\\://y.test "http\\://x.test/a\\\\\\|b")',
     ],
     [
-      "a bare URL as an image's source, as plain text",
+      "a bare URL as an image's source",
       "![alt](http://x.test/a\\|b)",
-      "![alt](http://x.test/a\\\\\\|b)",
+      "![alt](http\\://x.test/a\\\\\\|b)",
     ],
+    ["a bare URL inside [^ ]", "[^see http://x.test/a\\|b]", "[^see http\\://x.test/a\\\\\\|b]"],
     [
-      "a bare URL inside [^ ], as plain text",
-      "[^see http://x.test/a\\|b]",
-      "[^see http://x.test/a\\\\\\|b]",
-    ],
-    [
-      "a bare URL after a nested [ ] inside an open [, as plain text",
+      "a bare URL after a nested [ ] inside an open [",
       "[a [b] http://x.test/a\\|b]",
-      "[a [b] http://x.test/a\\\\\\|b]",
+      "[a [b] http\\://x.test/a\\\\\\|b]",
     ],
     [
-      "a [ after an escaped backslash, which opens one",
+      "a [ after an escaped backslash",
       "\\\\[http://x.test/a\\|b]",
-      "\\\\[http://x.test/a\\\\\\|b]",
+      "\\\\[http\\://x.test/a\\\\\\|b]",
     ],
-    ["an escaped [, which opens none", "\\[http://x.test/a\\|b]", "\\[http://x.test/a\\\\|b]"],
-    [
-      "a [ inside a code span, which opens none",
-      "`[` http://x.test/a\\|b",
-      "`[` http://x.test/a\\\\|b",
-    ],
+    ["an escaped [", "\\[http://x.test/a\\|b]", "\\[http\\://x.test/a\\\\\\|b]"],
+    ["a [ inside a code span", "`[` http://x.test/a\\|b", "`[` http\\://x.test/a\\\\\\|b"],
     [
       "an angle autolink inside an open [",
       "[see <http://x.test/a\\|b>]",
-      "[see <http://x.test/a\\\\|b>]",
+      "[see \\<http\\://x.test/a\\\\\\|b>]",
     ],
     [
       "an angle autolink as a link's text",
       "[see <http://x.test/a\\|b>](http://y.test)",
-      "[see <http://x.test/a\\\\|b>](http://y.test)",
+      "[see \\<http\\://x.test/a\\\\\\|b>](http\\://y.test)",
     ],
     [
       "an angle autolink after ]( with no [ before it",
       "x](<http://x.test/a\\|b>)",
-      "x](<http://x.test/a\\\\|b>)",
+      "x](\\<http\\://x.test/a\\\\\\|b>)",
     ],
-    ["a bare ftp URL holding a backslash before a |", "ftp://x.test/a\\|b", "ftp://x.test/a\\\\|b"],
-    ["a bare FTP URL in capitals", "FTP://x.test/a\\|b", "FTP://x.test/a\\\\|b"],
-    ["a letter before ftp://, as plain text", "xftp://x.test/a\\|b", "xftp://x.test/a\\\\\\|b"],
     [
-      "a bare ftp URL whose host has an underscore in its last two parts, as plain text",
+      "a bare ftp URL holding a backslash before a |",
+      "ftp://x.test/a\\|b",
+      "ftp\\://x.test/a\\\\\\|b",
+    ],
+    ["a bare FTP URL in capitals", "FTP://x.test/a\\|b", "FTP\\://x.test/a\\\\\\|b"],
+    ["a letter before ftp://", "xftp://x.test/a\\|b", "xftp\\://x.test/a\\\\\\|b"],
+    [
+      "a bare ftp URL whose host has an underscore in its last two parts",
       "ftp://x_y.test/a\\|b",
-      "ftp://x_y.test/a\\\\\\|b",
+      "ftp\\://x_y.test/a\\\\\\|b",
     ],
-    [
-      "a bare ftp URL inside [ ], as plain text",
-      "[ftp://x.test/a\\|b]",
-      "[ftp://x.test/a\\\\\\|b]",
-    ],
-  ])("writes %s so GitHub shows it", (_, value, markdown) => {
-    expect(clearedRow(value)).toContain(` | ${markdown} | yes |`);
-  });
-
-  // Where GitHub links a URL after a `[` closed again, or after a link, the report doesn't follow its bracket rules
-  // (a `]` inside raw HTML closes nothing on GitHub, for one): from the first `[` it writes bare URLs as plain text, and
-  // from a `](` after it angle autolinks too. GitHub then shows one backslash more than the value holds, never one
-  // fewer (`gh api markdown -f mode=gfm` renders `[x] http://x.test/a\\\|b` as a link to `http://x.test/a%5C%5C%7Cb`).
-  it.each([
-    ["a bare URL after a closed [ ]", "[x] http://x.test/a\\|b", "[x] http://x.test/a\\\\\\|b"],
+    ["a bare ftp URL inside [ ]", "[ftp://x.test/a\\|b]", "[ftp\\://x.test/a\\\\\\|b]"],
+    // A URL GitHub linked after a closed `[ ]` or a link showed a backslash more before #1150; now it shows the value.
+    ["a bare URL after a closed [ ]", "[x] http://x.test/a\\|b", "[x] http\\://x.test/a\\\\\\|b"],
     [
       "a bare URL after a link",
       "[t](http://y.test) http://x.test/a\\|b",
-      "[t](http://y.test) http://x.test/a\\\\\\|b",
+      "[t](http\\://y.test) http\\://x.test/a\\\\\\|b",
     ],
     [
       "an angle autolink after a link",
       "[t](x) <http://x.test/a\\|b>",
-      "[t](x) <http://x.test/a\\\\\\|b>",
+      "[t](x) \\<http\\://x.test/a\\\\\\|b>",
     ],
-  ])("writes %s as plain text, a backslash gained rather than lost", (_, value, markdown) => {
+  ])("writes %s so GitHub shows it", (_, value, markdown) => {
     expect(clearedRow(value)).toContain(` | ${markdown} | yes |`);
   });
 });
