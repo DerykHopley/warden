@@ -214,6 +214,43 @@ describe("docs/data.md", () => {
     expect(langfuseLeaves).not.toMatch(/designed, Guard spec/);
   });
 
+  it("names Ask Warden's metadata-only trace, what it never holds and #1136, in the Langfuse Cloud row and bullet", () => {
+    const langfuse = row("Langfuse Cloud");
+    const langfuseLeaves = /^- \*\*Langfuse:\*\*[\s\S]*?(?=^- )/m.exec(leaves)?.[0] ?? "";
+    for (const said of [langfuse, langfuseLeaves]) {
+      expect(said).toMatch(/Ask Warden question/);
+      expect(said).toMatch(
+        /never the question, the answer, the prompt, the Finding's record, evidence or id, or the person/i,
+      );
+      expect(said).toContain("#1136");
+    }
+    expect(langfuse).toMatch(/\| Built: [^|]*#1136[^|]*\|$/);
+  });
+
+  it("names Ask Warden's trace as metadata only in the threat model's J7, TB8 and checklist, and README's chat trace not sent", () => {
+    const threatModel = readFileSync(
+      fileURLToPath(new URL("../../docs/threat-model.md", import.meta.url)),
+      "utf8",
+    );
+    const readme = readFileSync(fileURLToPath(new URL("../../README.md", import.meta.url)), "utf8");
+    const j7 = threatModel.split("\n").find((line) => line.startsWith("| J7 |")) ?? "";
+    expect(j7).toMatch(/Ask Warden question's trace holds metadata only/);
+    expect(j7).toContain("langfuse.test.ts");
+    expect(j7).toContain("#1136");
+    const tb8 = threatModel.split("\n").find((line) => line.startsWith("| TB8 Langfuse |")) ?? "";
+    expect(tb8).toMatch(/Ask Warden[^|]*#1136/);
+    // A checklist item, its wrapped lines joined.
+    const checked = (threatModel.match(/^- \[x\] [^\n]*(?:\n {6}[^\n]*)*/gm) ?? []).map((item) =>
+      item.replace(/\s+/g, " "),
+    );
+    expect(checked).toContainEqual(
+      expect.stringMatching(/Ask Warden's question traces hold metadata only[^.]*#1136/),
+    );
+    const traces = /^\*\*Traces\.\*\*[\s\S]*?(?=\n\n)/m.exec(readme)?.[0] ?? "";
+    expect(traces).toMatch(/Ask Warden/);
+    expect(traces).toContain("`chat trace not sent`");
+  });
+
   it("names one Warden pseudonym key, each Team's key derived from it, in The pseudonym", () => {
     const section = /^## The pseudonym\n([\s\S]*?)(?=^## )/m.exec(data)?.[1] ?? "";
     expect(section).toContain("`WARDEN_PSEUDONYM_KEY`");

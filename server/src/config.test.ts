@@ -332,6 +332,72 @@ describe("loadConfig", () => {
     });
   });
 
+  describe("Langfuse's settings for Ask Warden's trace (LANGFUSE_*, #1136), read as judgeSettings reads them", () => {
+    const keys = { LANGFUSE_PUBLIC_KEY: "pk-lf-1", LANGFUSE_SECRET_KEY: "sk-lf-1" };
+
+    it("reads both keys, with Langfuse's EU region unless LANGFUSE_BASE_URL names another", () => {
+      expect(loadConfig({ ...env, ...keys }).langfuse).toEqual({
+        publicKey: "pk-lf-1",
+        secretKey: "sk-lf-1",
+        baseUrl: "https://cloud.langfuse.com",
+      });
+      expect(
+        loadConfig({ ...env, ...keys, LANGFUSE_BASE_URL: "https://us.cloud.langfuse.com" })
+          .langfuse,
+      ).toEqual({
+        publicKey: "pk-lf-1",
+        secretKey: "sk-lf-1",
+        baseUrl: "https://us.cloud.langfuse.com",
+      });
+    });
+
+    it("leaves langfuse undefined with neither key, or both empty, so nothing is traced", () => {
+      expect(loadConfig(env).langfuse).toBeUndefined();
+      expect(
+        loadConfig({
+          ...env,
+          LANGFUSE_PUBLIC_KEY: "",
+          LANGFUSE_SECRET_KEY: "",
+          LANGFUSE_BASE_URL: "",
+        }).langfuse,
+      ).toBeUndefined();
+      expect(
+        loadConfig({ ...env, LANGFUSE_BASE_URL: "http://langfuse.example" }).langfuse,
+      ).toBeUndefined();
+    });
+
+    it.each([
+      [
+        "LANGFUSE_PUBLIC_KEY alone",
+        { LANGFUSE_PUBLIC_KEY: "pk-lf-planted" },
+        "LANGFUSE_SECRET_KEY",
+      ],
+      [
+        "LANGFUSE_SECRET_KEY alone",
+        { LANGFUSE_SECRET_KEY: "sk-lf-planted" },
+        "LANGFUSE_PUBLIC_KEY",
+      ],
+      [
+        "LANGFUSE_PUBLIC_KEY beside an empty LANGFUSE_SECRET_KEY",
+        { LANGFUSE_PUBLIC_KEY: "pk-lf-planted", LANGFUSE_SECRET_KEY: "" },
+        "LANGFUSE_SECRET_KEY",
+      ],
+    ])("refuses %s at start, naming the one missing and no value", (_name, set, missing) => {
+      const error = configError(() => loadConfig({ ...env, ...set }));
+      expect(error.variables).toEqual([missing]);
+      expect(error.message).not.toContain("planted");
+    });
+
+    it.each(["http://langfuse.example", "langfuse.example", "ftp://langfuse.example"])(
+      "refuses LANGFUSE_BASE_URL=%s with the keys set, which isn't https, naming the variable",
+      (url) => {
+        const error = configError(() => loadConfig({ ...env, ...keys, LANGFUSE_BASE_URL: url }));
+        expect(error.variables).toEqual(["LANGFUSE_BASE_URL"]);
+        expect(error.message).not.toContain("langfuse.example");
+      },
+    );
+  });
+
   describe("the pseudonym key (WARDEN_PSEUDONYM_KEY)", () => {
     const hex = "0123456789abcdefFEDCBA9876543210".repeat(2);
 

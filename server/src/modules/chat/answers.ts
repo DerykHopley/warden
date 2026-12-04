@@ -2,6 +2,7 @@
 // plain model call with that Finding's record in the prompt. The question and the Finding's id come from the caller;
 // the Finding, and a Patch Finding's CVE record, are read here through the Team's own connection, never taken from the
 // caller. It reads and never writes. Slice 2's route and the eval call it.
+import type { Finding } from "@warden/contracts";
 import type { Findings } from "../../findings/index.ts";
 import { findingOf } from "../../findings/index.ts";
 import {
@@ -75,13 +76,14 @@ export class QuestionRefused extends Error {
 
 /**
  * The messages for one question: Team `team`'s Finding `findingId`'s record and the trimmed question, in Ask Warden's
- * prompt. Throws QuestionRefused for an empty or too long question and FindingNotFound for an id the Team doesn't have
- * (another Team's counts the same), each before any model call.
+ * prompt, with that Finding's module and Rule id, which the route's trace names (#1136). Throws QuestionRefused for an
+ * empty or too long question and FindingNotFound for an id the Team doesn't have (another Team's counts the same),
+ * each before any model call.
  */
 export type ChatMessages = (
   team: string,
   ask: { findingId: string; question: string },
-) => Promise<ChatMessage[]>;
+) => Promise<{ messages: ChatMessage[]; focus: Pick<Finding, "module" | "rule_id"> }>;
 
 export interface ChatAnswers {
   /**
@@ -108,7 +110,8 @@ export function createChatAnswers({
   const messagesFor = createChatMessages({ findings, patchAssessments });
   return {
     async answer(team, ask) {
-      const answer = await model.complete(await messagesFor(team, ask));
+      const { messages } = await messagesFor(team, ask);
+      const answer = await model.complete(messages);
       const stated = answer.usage === undefined ? {} : { usage: answer.usage };
       if (answer.refusal) return { refusal: true, ...stated };
       return { refusal: false, text: answer.content, ...stated };
@@ -159,9 +162,12 @@ export function createChatMessages({
     // and changing `read`'s interface would reach Patch's other callers (#1080 review).
     const assessment = finding.module === "patch" ? await assessmentOf(team, finding.id) : null;
     const { system, user } = chatPrompt({ finding, assessment }, asked);
-    return [
-      { role: "system", content: system },
-      { role: "user", content: user },
-    ];
+    return {
+      messages: [
+        { role: "system", content: system },
+        { role: "user", content: user },
+      ],
+      focus: { module: finding.module, rule_id: finding.rule_id },
+    };
   };
 }
