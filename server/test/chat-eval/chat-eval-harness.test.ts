@@ -366,11 +366,11 @@ describe("runChatEval: paid models, each call to the provider its key allows, es
 
   it.each([
     [
-      "with ANTHROPIC_API_KEY set, Anthropic's API",
-      { ANTHROPIC_API_KEY: ANTHROPIC_KEY },
+      "with WARDEN_EVAL_ANTHROPIC_API_KEY set, Anthropic's API",
+      { WARDEN_EVAL_ANTHROPIC_API_KEY: ANTHROPIC_KEY },
       "anthropic",
     ],
-    ["with ANTHROPIC_API_KEY unset, OpenRouter", {}, "openrouter"],
+    ["with WARDEN_EVAL_ANTHROPIC_API_KEY unset, OpenRouter", {}, "openrouter"],
   ] as const)(
     "sends an anthropic/ model's answers and grading %s, and saves which answered",
     async (_row, keys, provider) => {
@@ -479,7 +479,7 @@ describe("runChatEval: paid models, each call to the provider its key allows, es
       {
         WARDEN_EVAL_OPENROUTER_MODELS: `${HAIKU},${OSS}`,
         WARDEN_EVAL_GRADER: SONNET,
-        ANTHROPIC_API_KEY: ANTHROPIC_KEY,
+        WARDEN_EVAL_ANTHROPIC_API_KEY: ANTHROPIC_KEY,
         OPENROUTER_API_KEY: OPENROUTER_KEY,
       },
       file,

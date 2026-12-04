@@ -224,7 +224,11 @@ describe("docs/data.md", () => {
       expect(anthropic).toContain(said);
     const keyring = row("The local keyring (development only)");
     expect(keyring).toContain("`anthropic`");
-    expect(keyring).toContain("`ANTHROPIC_API_KEY`");
+    // The eval's own name, so the key reaches no other tool in the checkout (#1082's review).
+    for (const said of [anthropic, keyring, leaves]) {
+      expect(said).toContain("`WARDEN_EVAL_ANTHROPIC_API_KEY`");
+      expect(said).not.toContain("`ANTHROPIC_API_KEY`");
+    }
   });
 
   it("names the keyring services the committed .envrc reads for OpenRouter and Langfuse, shared across projects (#1082)", () => {

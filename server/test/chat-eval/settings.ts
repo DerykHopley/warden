@@ -1,7 +1,9 @@
 // Ask Warden's eval settings (spec #1072, slice 1c-i, #1082): the Judge eval's (`readEvalSettings`, reused unchanged),
 // plus the grader (WARDEN_EVAL_GRADER) and which key each paid model's calls use. The owner's rule: an `anthropic/`
-// model goes to Anthropic's Messages API with ANTHROPIC_API_KEY when it's set, else to OpenRouter; every other paid
-// model goes to OpenRouter. Each problem stops the run before any case, naming the variable, never a key's value.
+// model goes to Anthropic's Messages API with WARDEN_EVAL_ANTHROPIC_API_KEY when it's set, else to OpenRouter; every
+// other paid model goes to OpenRouter. Each problem stops the run before any case, naming the variable, never a key's
+// value. The eval reads its own name, never the general ANTHROPIC_API_KEY, which every Anthropic SDK and CLI in the
+// checkout would pick up (#1082's review).
 import { readEvalSettings, type EvalSettings } from "../judge-eval/settings.ts";
 
 /** Who answers a chat eval call: a local model, OpenRouter, or Anthropic's API directly. */
@@ -31,21 +33,30 @@ const LOCAL = "local:";
 /** Stands in for OpenRouter's key in the Judge's reader when no model needs it: every paid model's key is set below. */
 const CHECKED_HERE = "checked by readChatEvalSettings";
 
+/** The variable holding the eval's Anthropic key: read by the eval alone. */
+export const ANTHROPIC_KEY_VARIABLE = "WARDEN_EVAL_ANTHROPIC_API_KEY";
+
+type Keys = { anthropic: string | undefined; openRouter: string | undefined };
+
+/** The paid keys `env` sets, an empty one read as unset. */
+const readKeys = (env: Record<string, string | undefined>): Keys => ({
+  anthropic: env[ANTHROPIC_KEY_VARIABLE] || undefined,
+  openRouter: env.OPENROUTER_API_KEY || undefined,
+});
+
 /**
  * The provider a paid model's calls go to, with its key: Anthropic's API for an `anthropic/` slug when its key is set,
  * else OpenRouter. Throws naming `variable` and the key variables it needs when neither is set.
  */
-function paidModel(
-  variable: string,
-  model: string,
-  keys: { anthropic: string | undefined; openRouter: string | undefined },
-): ChatEvalModel {
+function paidModel(variable: string, model: string, keys: Keys): ChatEvalModel {
   const anthropic = model.startsWith("anthropic/");
   if (anthropic && keys.anthropic !== undefined)
     return { provider: "anthropic", model, apiKey: keys.anthropic };
   if (keys.openRouter !== undefined)
     return { provider: "openrouter", model, apiKey: keys.openRouter };
-  const needs = anthropic ? "ANTHROPIC_API_KEY or OPENROUTER_API_KEY" : "OPENROUTER_API_KEY";
+  const needs = anthropic
+    ? `${ANTHROPIC_KEY_VARIABLE} or OPENROUTER_API_KEY`
+    : "OPENROUTER_API_KEY";
   throw new Error(`${variable} names ${model}, which needs ${needs}`);
 }
 
@@ -53,7 +64,7 @@ function paidModel(
 function readGrader(
   env: Record<string, string | undefined>,
   url: string | undefined,
-  keys: { anthropic: string | undefined; openRouter: string | undefined },
+  keys: Keys,
 ): ChatEvalModel {
   const value = env.WARDEN_EVAL_GRADER;
   if (value === undefined)
@@ -78,10 +89,7 @@ function readGrader(
 
 /** The grader alone, for the grader check (`eval:chat-grader`): WARDEN_EVAL_GRADER, its URL or its key. */
 export function readGraderSetting(env: Record<string, string | undefined>): ChatEvalModel {
-  return readGrader(env, env.WARDEN_EVAL_LOCAL_URL?.trim() || undefined, {
-    anthropic: env.ANTHROPIC_API_KEY || undefined,
-    openRouter: env.OPENROUTER_API_KEY || undefined,
-  });
+  return readGrader(env, env.WARDEN_EVAL_LOCAL_URL?.trim() || undefined, readKeys(env));
 }
 
 /**
@@ -93,10 +101,7 @@ export function readChatEvalSettings(
   env: Record<string, string | undefined>,
   caseNames: readonly string[],
 ): ChatEvalSettings {
-  const keys = {
-    anthropic: env.ANTHROPIC_API_KEY || undefined,
-    openRouter: env.OPENROUTER_API_KEY || undefined,
-  };
+  const keys = readKeys(env);
   // Each paid model's key is checked here, so the Judge's reader, which asks OpenRouter's key of every one, doesn't.
   const base = readEvalSettings(
     { ...env, OPENROUTER_API_KEY: keys.openRouter ?? CHECKED_HERE },

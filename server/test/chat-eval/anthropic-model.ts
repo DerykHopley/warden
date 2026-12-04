@@ -1,6 +1,6 @@
 // The chat eval's Anthropic model (spec #1072, slice 1c-i, #1082): a JudgeModel on Anthropic's Messages API, called
-// with ANTHROPIC_API_KEY for an `anthropic/` model when that key is set (the owner's rule; the eval only, the live chat
-// stays on OpenRouter). Raw HTTP through `callJson`, as every other model call here is, so a test fakes it at the
+// with WARDEN_EVAL_ANTHROPIC_API_KEY for an `anthropic/` model when that key is set (the owner's rule; the eval only,
+// the live chat stays on OpenRouter). Raw HTTP through `callJson`, as every other model call here is, so a test fakes it at the
 // fetch boundary. A call that times out, loses its connection, answers non-2xx, answers no text or stops at its
 // max_tokens throws ModelCallFailed naming the call, never the key, the prompt or the answer.
 import { z } from "zod";

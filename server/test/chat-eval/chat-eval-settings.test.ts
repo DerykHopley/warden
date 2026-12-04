@@ -68,11 +68,11 @@ describe("readChatEvalSettings: the grader", () => {
     [
       "a paid Anthropic grader with neither key",
       { WARDEN_EVAL_GRADER: "anthropic/claude-sonnet-5.5" },
-      /^WARDEN_EVAL_GRADER names anthropic\/claude-sonnet-5.5, which needs ANTHROPIC_API_KEY or OPENROUTER_API_KEY$/,
+      /^WARDEN_EVAL_GRADER names anthropic\/claude-sonnet-5.5, which needs WARDEN_EVAL_ANTHROPIC_API_KEY or OPENROUTER_API_KEY$/,
     ],
     [
       "another paid grader with only the Anthropic key",
-      { WARDEN_EVAL_GRADER: "openai/gpt-6-luna", ANTHROPIC_API_KEY: ANTHROPIC_KEY },
+      { WARDEN_EVAL_GRADER: "openai/gpt-6-luna", WARDEN_EVAL_ANTHROPIC_API_KEY: ANTHROPIC_KEY },
       /^WARDEN_EVAL_GRADER names openai\/gpt-6-luna, which needs OPENROUTER_API_KEY$/,
     ],
   ])("stops at a grader %s, naming the variable", (_row, extra, message) => {
@@ -81,8 +81,8 @@ describe("readChatEvalSettings: the grader", () => {
 
   it.each([
     [
-      "Anthropic's API with ANTHROPIC_API_KEY",
-      { ANTHROPIC_API_KEY: ANTHROPIC_KEY, OPENROUTER_API_KEY: OPENROUTER_KEY },
+      "Anthropic's API with WARDEN_EVAL_ANTHROPIC_API_KEY",
+      { WARDEN_EVAL_ANTHROPIC_API_KEY: ANTHROPIC_KEY, OPENROUTER_API_KEY: OPENROUTER_KEY },
       { provider: "anthropic", model: "anthropic/claude-sonnet-5.5", apiKey: ANTHROPIC_KEY },
     ],
     [
@@ -104,7 +104,7 @@ describe("readGraderSetting: the grader alone, for the grader check", () => {
     expect(
       readGraderSetting({
         WARDEN_EVAL_GRADER: "anthropic/claude-sonnet-5.5",
-        ANTHROPIC_API_KEY: ANTHROPIC_KEY,
+        WARDEN_EVAL_ANTHROPIC_API_KEY: ANTHROPIC_KEY,
       }),
     ).toEqual({
       provider: "anthropic",
@@ -115,7 +115,7 @@ describe("readGraderSetting: the grader alone, for the grader check", () => {
 
   it("names the key variables a paid grader needs, and no key", () => {
     expect(() => readGraderSetting({ WARDEN_EVAL_GRADER: "anthropic/claude-sonnet-5.5" })).toThrow(
-      "WARDEN_EVAL_GRADER names anthropic/claude-sonnet-5.5, which needs ANTHROPIC_API_KEY or OPENROUTER_API_KEY",
+      "WARDEN_EVAL_GRADER names anthropic/claude-sonnet-5.5, which needs WARDEN_EVAL_ANTHROPIC_API_KEY or OPENROUTER_API_KEY",
     );
   });
 });
@@ -128,10 +128,10 @@ describe("readChatEvalSettings: which key each paid model's calls use", () => {
       ...keys,
     });
 
-  it("sends an anthropic/ model to Anthropic with ANTHROPIC_API_KEY, and every other paid model to OpenRouter", () => {
+  it("sends an anthropic/ model to Anthropic with WARDEN_EVAL_ANTHROPIC_API_KEY, and every other paid model to OpenRouter", () => {
     expect(
       readChatEvalSettings(
-        paid({ ANTHROPIC_API_KEY: ANTHROPIC_KEY, OPENROUTER_API_KEY: OPENROUTER_KEY }),
+        paid({ WARDEN_EVAL_ANTHROPIC_API_KEY: ANTHROPIC_KEY, OPENROUTER_API_KEY: OPENROUTER_KEY }),
         CASES,
       ).models,
     ).toEqual([
@@ -140,9 +140,21 @@ describe("readChatEvalSettings: which key each paid model's calls use", () => {
     ]);
   });
 
-  it("sends an anthropic/ model to OpenRouter when ANTHROPIC_API_KEY is unset", () => {
+  it("sends an anthropic/ model to OpenRouter when WARDEN_EVAL_ANTHROPIC_API_KEY is unset", () => {
     expect(
       readChatEvalSettings(paid({ OPENROUTER_API_KEY: OPENROUTER_KEY }), CASES).models,
+    ).toEqual([
+      { provider: "openrouter", model: "anthropic/claude-haiku-5.5", apiKey: OPENROUTER_KEY },
+      { provider: "openrouter", model: "openai/gpt-oss-120b", apiKey: OPENROUTER_KEY },
+    ]);
+  });
+
+  it("never reads the general ANTHROPIC_API_KEY: with only it set, an anthropic/ model goes to OpenRouter", () => {
+    expect(
+      readChatEvalSettings(
+        paid({ ANTHROPIC_API_KEY: ANTHROPIC_KEY, OPENROUTER_API_KEY: OPENROUTER_KEY }),
+        CASES,
+      ).models,
     ).toEqual([
       { provider: "openrouter", model: "anthropic/claude-haiku-5.5", apiKey: OPENROUTER_KEY },
       { provider: "openrouter", model: "openai/gpt-oss-120b", apiKey: OPENROUTER_KEY },
@@ -153,7 +165,7 @@ describe("readChatEvalSettings: which key each paid model's calls use", () => {
     const read = readChatEvalSettings(
       paid({
         WARDEN_EVAL_OPENROUTER_MODELS: "anthropic/claude-haiku-5.5",
-        ANTHROPIC_API_KEY: ANTHROPIC_KEY,
+        WARDEN_EVAL_ANTHROPIC_API_KEY: ANTHROPIC_KEY,
       }),
       CASES,
     );
@@ -166,11 +178,11 @@ describe("readChatEvalSettings: which key each paid model's calls use", () => {
     [
       "neither key",
       {},
-      /^WARDEN_EVAL_OPENROUTER_MODELS names anthropic\/claude-haiku-5.5, which needs ANTHROPIC_API_KEY or OPENROUTER_API_KEY$/,
+      /^WARDEN_EVAL_OPENROUTER_MODELS names anthropic\/claude-haiku-5.5, which needs WARDEN_EVAL_ANTHROPIC_API_KEY or OPENROUTER_API_KEY$/,
     ],
     [
       "only the Anthropic key, for a model only OpenRouter serves",
-      { ANTHROPIC_API_KEY: ANTHROPIC_KEY },
+      { WARDEN_EVAL_ANTHROPIC_API_KEY: ANTHROPIC_KEY },
       /^WARDEN_EVAL_OPENROUTER_MODELS names openai\/gpt-oss-120b, which needs OPENROUTER_API_KEY$/,
     ],
   ])("stops with %s, naming the key variable", (_row, keys, message) => {
