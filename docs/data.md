@@ -310,11 +310,14 @@ Each outside service, what Warden sends it, and when.
       the model or the user turns. How: the hook posts them to Guard Local's relay on `127.0.0.1:8898`
       (`/v1/safeagents-checks`), never holding the key; the service sends each as a `safeagents.check` span on a
       trace of its own, in the session's traces by its `session.id` and tagged `anthropic-org:<org>`, then as a
-      categorical `safeagents.check` score on that span, both with the Application key. When: on a Company device
-      only, while Warden's last answer gave a Langfuse target, as traces; a check the relay can't take then, or
+      categorical `safeagents.check` score on that span, both with the Application key. The hook posts to that port
+      whoever holds it, so it posts only on a laptop linked as a Company device (the kind `login` linked it as): there,
+      a program holding 8898 before the service would be sent the checks (threat model GL17). When: on a Company
+      device only, while Warden's last answer gave a Langfuse target, as traces; a check the relay can't take then, or
       Langfuse refuses or doesn't answer, is dropped, with no retry and nothing kept on disk.
     - **A Personal device sends nothing:** Warden gives it no key, and Guard Local writes no trace variables; its
-      relay holds no target, so it turns each check away.
+      hook posts no check to the relay. A Company device Warden has since made Personal still posts until its next
+      login, and its relay, holding no target, turns each check away.
     - **Warden keeps none of it:** the traces go from the laptop to the company's Langfuse project, never through
       Warden, and that project's own retention applies.
     - **The limit, telemetry set in the shell after login:** Guard Local reads the shell only at login, so it

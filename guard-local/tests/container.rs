@@ -22,7 +22,7 @@ use guard_local::device_api::{
 };
 use guard_local::hook::EVENTS_PATH;
 use guard_local::langfuse::checks::{CHECK_NAME, SCORES_PATH};
-use guard_local::langfuse::relay::{ORG_KEY, TAGS_KEY, TRACES_PATH};
+use guard_local::langfuse::relay::{CHECKS_PATH, ORG_KEY, TAGS_KEY, TRACES_PATH};
 use guard_local::langfuse::{OTEL_TRACES_PATH, RELAY_PORT, TEST_HOST_VAR};
 use guard_local::lock::{ANOTHER_RUN, TEST_HOLD_VAR};
 use guard_local::login::{APPROVE_PATH, POLL_PATH, START_PATH};
@@ -2818,6 +2818,29 @@ fn a_flagged_call_runs_the_hook(id: u64, tool_use_id: &str, org: &str) {
     assert_eq!(text(&ran.stderr), "");
 }
 
+/// POSTs a SafeAgents check for `org` to the relay as the hook does, and gives back its HTTP status.
+fn post_a_check(org: &str) -> String {
+    let check = serde_json::json!({
+        "session_id": "s-1127",
+        "tool_name": "Bash",
+        "safeagents_check": "flagged",
+        "safeagents_signals": [],
+        "organization_id": org,
+    });
+    let out = Command::new("curl")
+        .args(["--silent", "--show-error", "--max-time", "20"])
+        .args(["--output", "/dev/null", "--write-out", "%{http_code}"])
+        .args(["--header", "content-type: application/json"])
+        .args(["--data", &check.to_string()])
+        .arg(format!("http://127.0.0.1:{RELAY_PORT}{CHECKS_PATH}"))
+        .output()
+        .expect("curl runs");
+    text(&out.stdout)
+}
+
+/// How long a check the relay took takes to reach the Langfuse stub, at most.
+const CHECK_SETTLES: Duration = Duration::from_secs(2);
+
 /// The `safeagents.check` spans the stub took, each as its first span.
 fn check_spans(sent: &[Request]) -> Vec<serde_json::Value> {
     sent.iter()
@@ -2871,7 +2894,7 @@ fn a_company_device_sends_claude_codes_traces_to_its_langfuse_through_the_relay_
     assert_eq!(span_tags(&sent[0].body), [format!("anthropic-org:{ORG_A}")]);
 
     // A SafeAgents check the installed hook takes reaches Langfuse through the relay: its span, tagged with the login
-    // org, then its categorical score on that span.
+    // org, then its score. What the span and score hold is the `checks` unit tests' to prove.
     a_flagged_call_runs_the_hook(1, "toolu_1127_company", ORG_A);
     wait_until_within(
         Duration::from_secs(10),
@@ -2879,22 +2902,16 @@ fn a_company_device_sends_claude_codes_traces_to_its_langfuse_through_the_relay_
         || langfuse.requests().len() == 3,
     );
     let sent = langfuse.requests();
-    let spans = check_spans(&sent);
-    assert_eq!(spans.len(), 1, "{sent:?}");
+    assert_eq!(check_spans(&sent).len(), 1, "{sent:?}");
     assert_eq!(sent[1].authorization.as_deref(), Some(LANGFUSE_BASIC));
     assert_eq!(span_tags(&sent[1].body), [format!("anthropic-org:{ORG_A}")]);
     assert_eq!(sent[2].method, "POST");
     assert_eq!(sent[2].path, SCORES_PATH);
     assert_eq!(sent[2].authorization.as_deref(), Some(LANGFUSE_BASIC));
-    let score = &sent[2].body[0];
-    assert_eq!(score["name"], CHECK_NAME);
-    assert_eq!(score["value"], "flagged");
-    assert_eq!(score["dataType"], "CATEGORICAL");
-    assert_eq!(score["traceId"], spans[0]["traceId"]);
-    assert_eq!(score["observationId"], spans[0]["spanId"]);
 
     // Warden now holds it as Personal: the variables are gone within a round, the relay refuses a new export and a
-    // new check, and Langfuse gets nothing more.
+    // new check, and Langfuse gets nothing more. The laptop was linked as Company, so the hook still posts its check:
+    // the relay answers it 403.
     warden.set_kind(DeviceKind::Personal);
     wait_until_within(
         ROUND_PICKED_UP,
@@ -2902,8 +2919,11 @@ fn a_company_device_sends_claude_codes_traces_to_its_langfuse_through_the_relay_
         no_trace_variables,
     );
     assert_eq!(export_a_span(ORG_A), "403");
+    assert_eq!(post_a_check(ORG_A), "403");
     a_flagged_call_runs_the_hook(2, "toolu_1127_personal", ORG_A);
-    assert_eq!(langfuse.requests().len(), 3);
+    // Long enough for a check the relay had taken to reach Langfuse, as the first one did.
+    std::thread::sleep(CHECK_SETTLES);
+    assert_eq!(langfuse.requests().len(), 3, "{:?}", langfuse.requests());
     assert_eq!(
         traces_line(),
         "traces: not sent: a Personal device sends no traces"

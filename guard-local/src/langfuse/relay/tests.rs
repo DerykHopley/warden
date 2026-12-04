@@ -768,3 +768,38 @@ fn a_relay_with_no_checks_thread_takes_no_check() {
     assert_eq!(answered.status, 404, "{answered:?}");
     assert!(langfuse.asked().is_empty());
 }
+
+#[test]
+fn a_check_the_checks_thread_cant_take_is_dropped_with_one_line_per_cause() {
+    let langfuse = Stub::start(Vec::new());
+    let held = HeldTarget::default();
+    held.replace(Some(target()));
+    let log = SharedLog::default();
+    // A checks thread with room for one check, which reads none: the first is taken, the next find it full.
+    let (hand, checks) = std::sync::mpsc::sync_channel(1);
+    let relay = relay_for(&held, &langfuse, test_waits(), &log).with_checks(hand);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    std::thread::spawn(move || relay.serve(listener));
+    let body = check_body().to_string();
+
+    let statuses: Vec<u16> = (0..3).map(|_| post_check(address, &body).status).collect();
+    assert_eq!(statuses, [202, 503, 503]);
+    // Then the thread is gone.
+    drop(checks);
+    let statuses: Vec<u16> = (0..2).map(|_| post_check(address, &body).status).collect();
+    assert_eq!(statuses, [503, 503]);
+
+    let text = log.text();
+    assert_eq!(
+        text,
+        "guard-local: dropped a SafeAgents check: the checks' queue is full\n\
+         guard-local: dropped a SafeAgents check: the checks' thread has stopped\n"
+    );
+    assert_no_secret(&text);
+    assert!(
+        !text.contains("s-1") && !text.contains("exfiltration"),
+        "{text}"
+    );
+    assert!(langfuse.asked().is_empty());
+}

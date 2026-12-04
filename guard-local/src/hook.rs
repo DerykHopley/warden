@@ -19,7 +19,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::config;
-use crate::device_api::{DeviceProfileBody, SafeAgentsCheckEvent};
+use crate::device_api::{DeviceKind, DeviceProfileBody, SafeAgentsCheckEvent};
 use crate::device_client::{DeviceApi, Reply, RequestError};
 use crate::device_file::LinkedDevice;
 use crate::langfuse::checks::PostedCheck;
@@ -176,35 +176,101 @@ fn send_event(setup: &Setup, stdin: Box<dyn Read + Send>, accepted: &dyn Fn()) -
         Err(why) => return Some(format!("{why}, so the event wasn't sent")),
     };
     let call = journal::ToolCall::of_event(&event);
-    let mut gate = Gate::default();
-    let sent = send_hook_event(setup, &event, &mut gate);
-    if sent.is_ok() {
-        accepted();
-    }
+    // Worked out before any request: whether this Claude Code sends at all, which the relay's post needs too.
+    let gate = gate(setup);
     // An event not sent (an org outside the allowed orgs, an event Warden refused) sends no check to Warden, but its
     // call's entry is taken all the same: the journal names no session, so an equal call in another session would send
-    // it as its own.
+    // it as its own. Taken before Warden is asked, so the relay's post never waits on Warden.
     let check =
         call.and_then(|call| journal::take_check(&Layout::new(&setup.paths), &call, setup.now));
     // The relay takes it whether or not Warden took the event: no org filter, as for traces. Only the routed folder's
-    // Claude Code, on a linked laptop, posts one.
-    if let (Some(check), Some(relay), true) = (&check, setup.relay, gate.routed) {
-        post_to_relay(relay, &PostedCheck::of(check, gate.org.clone()));
+    // Claude Code, on a laptop linked as a Company device, posts one: on a Personal device, whatever holds the port
+    // would be sent the check, its session and its org. It goes on a thread of its own, beside Warden's requests, so
+    // neither can use up the other's share of the run's wait.
+    let posting = match (&gate, &check, setup.relay) {
+        (Ok(gate), Some(check), Some(relay)) if gate.kind == DeviceKind::Company => {
+            let posted = PostedCheck::of(check, gate.org.clone());
+            std::thread::Builder::new()
+                .name("relay".to_owned())
+                .spawn(move || post_to_relay(relay, &posted))
+                // Unstarted, the check goes to Warden alone, as with no relay.
+                .ok()
+        }
+        _ => None,
+    };
+    let sent = gate.and_then(|gate| send_hook_event(setup, &event, gate));
+    if sent.is_ok() {
+        accepted();
     }
-    match sent {
-        Ok(sent) => send_check(setup, &check?, &sent)
+    let line = match sent {
+        Ok(sent) => check
+            .and_then(|check| send_check(setup, &check, &sent))
             .map(|why| format!("{why}, so the SafeAgents check wasn't sent")),
         Err(why) => why.map(|why| format!("{why}, so the event wasn't sent")),
+    };
+    // The post ends within `RELAY_WAIT` of its start, so this waits no longer than that; without it, the process could
+    // end before the relay has the check.
+    if let Some(posting) = posting {
+        let _ = posting.join();
     }
+    line
 }
 
-/// How far `send_hook_event` got before it sent, or stopped: what the SafeAgents check's post to the relay needs.
-#[derive(Default)]
+/// What a run sends with, worked out before any request: Warden's address, the link, the Device's kind, and the
+/// Claude Code login org, when there's one.
 struct Gate {
-    /// The event comes from the routed folder's Claude Code, on a linked laptop.
-    routed: bool,
-    /// The Claude Code login org it read, if it got that far and found one.
+    warden: Origin,
+    link: Link,
+    kind: DeviceKind,
     org: Option<String>,
+}
+
+/// The run's `Gate`, or why it sends nothing (`Err(None)` when there's nothing worth saying): Guard Local not set up,
+/// the laptop not linked, or a Claude Code whose settings folder isn't the routed one.
+fn gate(setup: &Setup) -> Result<Gate, Option<String>> {
+    let warden = match config::load(&setup.paths) {
+        Ok(Some(config)) => config.warden_url,
+        Ok(None) => return Err(None),
+        Err(error) => return Err(Some(error.to_string())),
+    };
+    let device = match LinkedDevice::load(&setup.paths) {
+        Ok(Some(device)) => device,
+        Ok(None) => return Err(None),
+        Err(why) => return Err(Some(why)),
+    };
+    let folder = device.claude_folder(&setup.paths);
+    // A hook left in a folder login no longer routes would gate that folder's events on the routed folder's org,
+    // which may be another org's: only the routed folder's Claude Code sends (#930 review).
+    let running = setup.paths.claude_folder(
+        setup
+            .config_dir
+            .as_deref()
+            .filter(|dir| !dir.is_empty())
+            .map(Path::new),
+    );
+    // One folder however its path is written: a symlink in it, a `..` (#1048).
+    if !running.same_as(&folder) {
+        return Err(Some(format!(
+            "this Claude Code's settings folder ({}) isn't the one Guard Local routes ({})",
+            running.dir().display(),
+            folder.dir().display()
+        )));
+    }
+    let link = Link {
+        warden_url: warden.as_str().to_owned(),
+        device_id: device.device_id,
+    };
+    // Read from the `.claude.json` the Claude Code running this hook keeps its login in: the routed folder's default
+    // one is `<root>/.claude.json`, but a run with `CLAUDE_CONFIG_DIR=<root>/.claude` keeps it inside that folder
+    // (#1048).
+    let org = report::login_org(&running, setup.org_var.as_ref(), &mut Vec::new())
+        .map(|org| String::clone(&org));
+    Ok(Gate {
+        warden,
+        link,
+        kind: device.kind,
+        org,
+    })
 }
 
 /// POSTs `check` to the relay at `relay`, waiting at most `RELAY_WAIT` in all, and says nothing whatever happens: the
@@ -287,46 +353,13 @@ fn read_event(mut stdin: Box<dyn Read + Send>) -> Result<Vec<u8>, String> {
     Ok(event)
 }
 
-/// Sends the event, or says why it didn't (`Err(None)` when there's nothing worth saying). `gate` says how far it got.
-fn send_hook_event(setup: &Setup, event: &[u8], gate: &mut Gate) -> Result<Sent, Option<String>> {
-    let warden = match config::load(&setup.paths) {
-        Ok(Some(config)) => config.warden_url,
-        Ok(None) => return Err(None),
-        Err(error) => return Err(Some(error.to_string())),
-    };
-    let device = match LinkedDevice::load(&setup.paths) {
-        Ok(Some(device)) => device,
-        Ok(None) => return Err(None),
-        Err(why) => return Err(Some(why)),
-    };
-    let folder = device.claude_folder(&setup.paths);
-    // A hook left in a folder login no longer routes would gate that folder's events on the routed folder's org,
-    // which may be another org's: only the routed folder's Claude Code sends (#930 review).
-    let running = setup.paths.claude_folder(
-        setup
-            .config_dir
-            .as_deref()
-            .filter(|dir| !dir.is_empty())
-            .map(Path::new),
-    );
-    // One folder however its path is written: a symlink in it, a `..` (#1048).
-    if !running.same_as(&folder) {
-        return Err(Some(format!(
-            "this Claude Code's settings folder ({}) isn't the one Guard Local routes ({})",
-            running.dir().display(),
-            folder.dir().display()
-        )));
-    }
-    gate.routed = true;
-    let link = Link {
-        warden_url: warden.as_str().to_owned(),
-        device_id: device.device_id,
-    };
-    // Only an org session leaves the laptop; signed out, there's nothing to send. Read from the `.claude.json` the
-    // Claude Code running this hook keeps its login in: the routed folder's default one is `<root>/.claude.json`, but a
-    // run with `CLAUDE_CONFIG_DIR=<root>/.claude` keeps it inside that folder (#1048).
-    let org = report::login_org(&running, setup.org_var.as_ref(), &mut Vec::new()).ok_or(None)?;
-    gate.org = Some(String::clone(&org));
+/// Sends the event, as `gate` says, or says why it didn't (`Err(None)` when there's nothing worth saying).
+fn send_hook_event(setup: &Setup, event: &[u8], gate: Gate) -> Result<Sent, Option<String>> {
+    let Gate {
+        warden, link, org, ..
+    } = gate;
+    // Only an org session leaves the laptop; signed out, there's nothing to send.
+    let org = org.ok_or(None)?;
     if load::<Refused>(&setup.paths.refused_file())
         .is_some_and(|refused| refused.link == link && fresh(refused.refused_at, setup.now))
     {
@@ -2022,5 +2055,112 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Warden, through `api`, answering the event's POST only after `delay`.
+    struct SlowEvent {
+        api: DeviceClient,
+        delay: Duration,
+    }
+
+    impl DeviceApi for SlowEvent {
+        fn get(&self, warden: &Origin, path: &str, token: &str) -> Result<Reply, RequestError> {
+            self.api.get(warden, path, token)
+        }
+
+        fn post_with_token(
+            &self,
+            warden: &Origin,
+            path: &str,
+            token: &str,
+            json: Option<&[u8]>,
+        ) -> Result<Reply, RequestError> {
+            let check = json.is_some_and(|body| {
+                body.windows(b"SafeAgentsCheck".len())
+                    .any(|at| at == b"SafeAgentsCheck")
+            });
+            if !check {
+                std::thread::sleep(self.delay);
+            }
+            self.api.post_with_token(warden, path, token, json)
+        }
+    }
+
+    #[test]
+    fn a_warden_that_doesnt_answer_within_hook_wait_still_leaves_the_check_with_the_relay() {
+        let stub = Stub::start(vec![accepted(), accepted()]);
+        let (relay, address) = relay_stub(vec![relay_takes()]);
+        let first = laptop(&stub.url, DeviceKind::Company, Some(ORG_A));
+        keep_allowed_a(&first, &stub.url, T0);
+        write_journal(&first, &[journal_entry(1, "flagged", COMMAND, 5)]);
+        let mut hook = Hook::new(&first, &stub.url);
+        hook.api = Arc::new(SlowEvent {
+            api: DeviceClient::new(),
+            delay: HOOK_WAIT * 2,
+        });
+        hook.event = tool_event("PostToolUse", COMMAND);
+        hook.wait = HOOK_WAIT;
+        hook.relay = Some(address);
+
+        let stderr = hook.run();
+
+        assert!(
+            stderr.ends_with(", so the event may not have been sent\n"),
+            "{stderr}"
+        );
+        let asked = relay.asked();
+        assert_eq!(asked.len(), 1, "{asked:?}");
+        assert_eq!(asked[0].json(), expected_posted(Some(ORG_A)));
+    }
+
+    #[test]
+    fn a_relay_that_doesnt_answer_and_a_slow_warden_still_leave_the_check_with_warden_within_hook_wait()
+     {
+        // Warden answers the event late but within the wait: one after the other, the relay's wait and Warden's
+        // would outlast it.
+        let late = HOOK_WAIT - RELAY_WAIT + Duration::from_millis(200);
+        let stub = Stub::start(vec![accepted(), accepted()]);
+        let (relay, address) = relay_stub(vec![Step::Stall(HOOK_WAIT * 2)]);
+        let second = laptop(&stub.url, DeviceKind::Company, Some(ORG_A));
+        keep_allowed_a(&second, &stub.url, T0);
+        write_journal(&second, &[journal_entry(1, "flagged", COMMAND, 5)]);
+        let mut hook = Hook::new(&second, &stub.url);
+        hook.api = Arc::new(SlowEvent {
+            api: DeviceClient::new(),
+            delay: late,
+        });
+        hook.event = tool_event("PostToolUse", COMMAND);
+        hook.wait = HOOK_WAIT;
+        hook.relay = Some(address);
+        let started = Instant::now();
+
+        let stderr = hook.run();
+
+        let took = started.elapsed();
+        assert_eq!(stderr, "");
+        assert!(took < HOOK_WAIT, "the run took {took:?}");
+        assert_eq!(lines(&stub), [EVENTS, EVENTS]);
+        assert_eq!(stub.asked()[1].json(), expected_check("flagged"));
+        assert_eq!(relay.asked().len(), 1, "{:?}", relay.asked());
+    }
+
+    #[test]
+    fn a_personal_device_posts_no_check_to_the_relay() {
+        // Whatever holds the relay's port on a Personal device, it isn't sent the check, the session or the org.
+        let stub = Stub::start(vec![profile_allowing_a(), accepted(), accepted()]);
+        let (relay, address) = relay_stub(vec![relay_takes()]);
+        let laptop = laptop(&stub.url, DeviceKind::Personal, Some(ORG_A));
+        write_journal(&laptop, &[journal_entry(1, "flagged", COMMAND, 5)]);
+        let mut hook = Hook::new(&laptop, &stub.url);
+        hook.event = tool_event("PostToolUse", COMMAND);
+        hook.relay = Some(address);
+
+        let stderr = hook.run();
+
+        assert_eq!(stderr, "");
+        assert!(relay.asked().is_empty(), "{:?}", relay.asked());
+        // Warden still gets the event and its check.
+        assert_eq!(lines(&stub), [PROFILE, EVENTS, EVENTS]);
+        assert_eq!(stub.asked()[2].json(), expected_check("flagged"));
     }
 }

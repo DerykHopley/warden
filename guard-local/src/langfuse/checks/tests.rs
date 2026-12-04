@@ -250,6 +250,31 @@ fn langfuse_refusing_or_not_answering_drops_the_check_with_one_line_per_cause() 
 }
 
 #[test]
+fn a_207_for_the_span_is_taken_as_the_relay_takes_one_and_the_score_still_goes() {
+    // OTLP answers a partly refused batch 200 with `partialSuccess`, and the relay's forward takes any 2xx: so does
+    // the span's post. Only the scores endpoint's 207 says the score didn't go in whole.
+    let langfuse = Stub::start(vec![
+        answer(207, SPAN_TAKEN.to_owned()),
+        answer(202, SCORE_TAKEN.to_owned()),
+    ]);
+    let log = SharedLog::default();
+    let (mut checks, _held) = checks_for(&langfuse, Duration::from_secs(10), &log);
+
+    checks.send(&received(posted(Some(ORG_A)), AT));
+
+    let lines: Vec<String> = langfuse
+        .asked()
+        .into_iter()
+        .map(|asked| asked.line)
+        .collect();
+    assert_eq!(
+        lines,
+        ["POST /api/public/otel/v1/traces", "POST /api/public/scores"]
+    );
+    assert_eq!(log.text(), "");
+}
+
+#[test]
 fn a_target_dropped_before_the_check_is_sent_sends_nothing() {
     let langfuse = Stub::start(vec![
         answer(200, SPAN_TAKEN.to_owned()),

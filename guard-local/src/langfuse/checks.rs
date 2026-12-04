@@ -145,7 +145,8 @@ impl Checks {
     }
 
     /// POSTs `body` to `path` under the target's host, with the key; `Err` says why Langfuse didn't take it, by its
-    /// status or the failure's kind alone. A 207 is a refusal too: the score didn't go in whole.
+    /// status or the failure's kind alone. The span is taken on any 2xx, as the relay's forward takes traces; for the
+    /// score, a 207 is a refusal: it didn't go in whole.
     fn post(
         &mut self,
         target: &LangfuseTarget,
@@ -179,7 +180,7 @@ impl Checks {
             .send()
             .map_err(|error| failure_kind(&error, wait))?;
         let status = answer.status();
-        if status.is_success() && status != reqwest::StatusCode::MULTI_STATUS {
+        if status.is_success() && (traces || status != reqwest::StatusCode::MULTI_STATUS) {
             Ok(())
         } else {
             Err(format!("it answered {status}"))

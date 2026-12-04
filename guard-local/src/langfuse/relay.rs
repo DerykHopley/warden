@@ -9,7 +9,7 @@
 
 use std::io::{self, BufRead, BufReader, ErrorKind, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
-use std::sync::mpsc::SyncSender;
+use std::sync::mpsc::{SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -153,6 +153,8 @@ pub struct Relay {
     log: Box<dyn Write + Send>,
     /// Where it hands each SafeAgents check it takes: the checks thread. With none, it takes no checks.
     checks: Option<SyncSender<Received>>,
+    /// Why the last check the checks thread couldn't take was dropped: logged once until it changes.
+    last_dropped_check: Option<&'static str>,
 }
 
 impl Relay {
@@ -172,6 +174,7 @@ impl Relay {
             last_failure: None,
             log,
             checks: None,
+            last_dropped_check: None,
         }
     }
 
@@ -273,8 +276,9 @@ impl Relay {
 
     /// Hands the SafeAgents check in `body` to the checks thread, and answers at once: `202 {}`, without waiting for
     /// Langfuse. A body that isn't a `PostedCheck` is `400`; with no target held, `403` and the check is dropped; with
-    /// the thread's queue full (or the thread gone), `503 {}` and the check is dropped.
-    fn take_check(&self, body: &[u8]) -> Answer {
+    /// the thread's queue full (or the thread gone), `503 {}` and the check is dropped, with a log line naming which,
+    /// once until the cause changes or a check is handed over.
+    fn take_check(&mut self, body: &[u8]) -> Answer {
         let Ok(check) = serde_json::from_slice::<PostedCheck>(body) else {
             return Answer::read(400, "{}");
         };
@@ -284,15 +288,24 @@ impl Relay {
         let at = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default();
-        let handed = self
-            .checks
-            .as_ref()
-            .is_some_and(|checks| checks.try_send(Received { check, at }).is_ok());
-        if handed {
-            Answer::read(202, "{}")
-        } else {
-            Answer::read(503, "{}")
+        let handed = match &self.checks {
+            Some(checks) => checks.try_send(Received { check, at }),
+            // `answer` routes no check here without a checks thread.
+            None => return Answer::refusal(404),
+        };
+        let why = match handed {
+            Ok(()) => {
+                self.last_dropped_check = None;
+                return Answer::read(202, "{}");
+            }
+            Err(TrySendError::Full(_)) => "the checks' queue is full",
+            Err(TrySendError::Disconnected(_)) => "the checks' thread has stopped",
+        };
+        if self.last_dropped_check != Some(why) {
+            say(&mut self.log, &format!("dropped a SafeAgents check: {why}"));
+            self.last_dropped_check = Some(why);
         }
+        Answer::read(503, "{}")
     }
 
     /// Sends `body` to the target's Langfuse, and gives back `200 {}` when it took it, else `502 {}`.
