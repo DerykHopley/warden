@@ -814,7 +814,7 @@ What goes where, under your home folder (or under `GUARD_LOCAL_ROOT` when it's s
 | The state, and on macOS the service's log | `~/.local/state/guard-local/` |
 | Once linked, this Device's id, kind and Team id (never its token) | `~/.local/state/guard-local/device.json` |
 | Once linked, the Device token | the OS keyring, under service `guard-local` (never a file) |
-| Once linked, Guard Local's hooks, and while SafeAgents answers its `ANTHROPIC_BASE_URL` (the rest of the file is Claude Code's and yours) | `~/.claude/settings.json` |
+| Once linked, Guard Local's hooks, and while SafeAgents answers its `ANTHROPIC_BASE_URL` (the rest of the file is Claude Code's and yours) | `settings.json` in the Claude Code settings folder login routed (below): `~/.claude/settings.json`, or `$CLAUDE_CONFIG_DIR/settings.json` when login's shell set it |
 | SafeAgents: its install, uv's cache and Python, its journal and its health file | `~/.local/state/guard-local/safeagents/` |
 | The user service on Linux (`journalctl --user -u guard-local` shows its log) | `~/.config/systemd/user/guard-local.service` |
 | The user service on macOS | `~/Library/LaunchAgents/dev.warden.guard-local.plist` |
@@ -853,8 +853,19 @@ the laptop again, with a new token: in the same Team, the new login replaces the
 deletes with its token once you approve the new one (when it's yours; another person's Device on a shared laptop
 stays theirs). If your Laptop profile is taken away before the laptop is linked, it stops with Warden's words.
 
-Once linked, login adds Guard Local's hooks to Claude Code's user settings, `~/.claude/settings.json`, and says
-`Claude Code's events now go to Warden through Guard Local (in …)`. Claude Code then runs `guard-local hook` for
+Login also picks the Claude Code settings folder Guard Local looks after, the **routed folder**: the one Claude Code
+reads in the shell you log in from. With `CLAUDE_CONFIG_DIR` set there (and not empty), it's that folder, as given;
+otherwise it's the default, `~/.claude`. Login keeps it in `device.json`, so the service, `status` and uninstall all
+use that folder's `settings.json`, and Claude Code's login (`.claude.json`) is read from the same folder
+(`$CLAUDE_CONFIG_DIR/.claude.json`, or `~/.claude.json` for the default). `CLAUDE_CONFIG_DIR` must be an absolute
+path: a relative one, or a quoted `~/…` your shell didn't expand, is refused before login asks Warden anything. A
+folder that doesn't exist yet is created. Only one folder is routed at a time. To route another, run `guard-local
+login` again with `CLAUDE_CONFIG_DIR` set to it (or unset, for the default): login takes Guard Local's hooks and
+its `ANTHROPIC_BASE_URL` out of the folder it routed before (or says it couldn't, naming the file), and the service
+moves to the new folder within a few seconds, with no restart.
+
+Once linked, login adds Guard Local's hooks to Claude Code's user settings, the routed folder's `settings.json`, and
+says `Claude Code's events now go to Warden through Guard Local (in …)`, naming that file. Claude Code then runs `guard-local hook` for
 each SessionStart, PostToolUse, PostToolUseFailure, UserPromptSubmit and SessionEnd event, which sends it to Warden
 on the Device token. Only a session signed in to one of your Laptop profile's allowed orgs is sent: a signed-out
 session, or one in another org, sends nothing. The rest of the file (your permissions, another tool's hooks) is kept
@@ -867,7 +878,7 @@ be stored twice), takes out any an earlier login added, and says why: set `USER`
 takes the hooks out and keeps the rest of the file.
 
 While the laptop is linked and SafeAgents answers on `127.0.0.1:8899`, the service also puts
-`"env": {"ANTHROPIC_BASE_URL": "http://127.0.0.1:8899"}` in `~/.claude/settings.json`, so Claude Code's model calls
+`"env": {"ANTHROPIC_BASE_URL": "http://127.0.0.1:8899"}` in the routed folder's `settings.json`, so Claude Code's model calls
 (and so each tool call it makes) pass SafeAgents on their way to `https://api.anthropic.com`. Claude Code picks the
 value up from its next turn, in a session already open too. The rest of the file, and the rest of `env`, are kept as
 they were. The service
@@ -887,20 +898,23 @@ Guard Local stays out of the way of a base URL of your own, such as another prox
   `device.json`, and says `Claude Code's model calls won't go through SafeAgents: ANTHROPIC_BASE_URL is set in your
   shell (<origin>). Unset it and run guard-local login again to put SafeAgents in the path.` A base URL you set or
   unset in your shell after logging in counts only from your next login. It counts even when
-  `~/.claude/settings.json` holds the same value, so a login run inside a Claude Code session, which hands its
-  settings' `env` to the commands it runs, keeps Guard Local out too, until you log in again from a shell without it.
-- In `~/.claude/settings.json`: any `ANTHROPIC_BASE_URL` there other than Guard Local's own is yours. Guard Local
+  the routed folder's `settings.json` holds the same value, so a login run inside a Claude Code session, which hands
+  its settings' `env` to the commands it runs, keeps Guard Local out too, until you log in again from a shell without
+  it.
+- In the routed folder's `settings.json`: any `ANTHROPIC_BASE_URL` there other than Guard Local's own is yours. Guard Local
   never changes or removes it, and takes its own value out while yours is there.
 
 An empty `ANTHROPIC_BASE_URL` counts as none in either place; Guard Local writes its own value over an empty one in
-`~/.claude/settings.json`. Guard Local's own value counts as its own in either place with or without a trailing `/`
+the routed folder's `settings.json`. Guard Local's own value counts as its own in either place with or without a trailing `/`
 (`http://127.0.0.1:8899/`); `localhost`, another port or a path is yours.
 
 `guard-local status` shows the version, the Warden URL, whether the service is running, SafeAgents, and whether this
 laptop is linked. SafeAgents' line reads `safeagents: running on 127.0.0.1:8899 (flag)`, `starting` (installing or
 starting up), `not running: <why>` (the service isn't running, or SafeAgents stopped and waits to start again), or
-`uv not found: …` with what to do. The `model calls:` line after it says what a new Claude Code session would do,
-from what `~/.claude/settings.json` holds now. It reads `through SafeAgents (http://127.0.0.1:8899)` only while the
+`uv not found: …` with what to do. The `claude settings:` line after it names the routed folder and where it came
+from: `claude settings: /home/you/.claude-work (CLAUDE_CONFIG_DIR at login)`, `claude settings: /home/you/.claude
+(the default)`, or `claude settings: none routed: this laptop isn't linked`. The `model calls:` line after that says
+what a new Claude Code session would do, from what the routed folder's `settings.json` holds now. It reads `through SafeAgents (http://127.0.0.1:8899)` only while the
 file holds Guard Local's value; `not through SafeAgents yet: …` while the service hasn't written it in (a login is
 changing the file, say); `sent to SafeAgents (http://127.0.0.1:8899) by Guard Local's ANTHROPIC_BASE_URL, still in
 …, though <why>` while a value of Guard Local's is still there when it shouldn't be (while SafeAgents is down, new

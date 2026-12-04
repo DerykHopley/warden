@@ -2,11 +2,12 @@
 //! reads it to know the laptop is linked, then asks Warden for the kind it holds; nothing writes Warden's kind back.
 
 use std::io::{self, Write};
+use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
 use crate::device_api::DeviceKind;
-use crate::paths::Paths;
+use crate::paths::{ClaudeFolder, Paths};
 
 /// What `login` linked this laptop as, kept in `device.json`. Never the token.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -18,9 +19,28 @@ pub struct LinkedDevice {
     /// (not a URL)`; `None` when there was none, and in a `device.json` from before Guard Local kept it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shell_base_url: Option<String>,
+    /// The `CLAUDE_CONFIG_DIR` set in the shell `login` ran in (absolute, as given): the Claude Code settings folder
+    /// Guard Local routes. `None` routes the default folder, as does a `device.json` from before Guard Local kept it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claude_config_dir: Option<PathBuf>,
+}
+
+/// The Claude Code settings folder the laptop's login routed, read from `device.json` now: the default with no
+/// `device.json`, or one from before Guard Local kept the folder. `Err` says why `device.json` can't be read: then
+/// which folder is routed isn't known, and Guard Local changes no settings file rather than maybe the wrong one.
+pub fn routed_claude_folder(paths: &Paths) -> Result<ClaudeFolder, String> {
+    Ok(match LinkedDevice::load(paths)? {
+        Some(device) => device.claude_folder(paths),
+        None => paths.default_claude_folder(),
+    })
 }
 
 impl LinkedDevice {
+    /// The Claude Code settings folder this login routed.
+    pub fn claude_folder(&self, paths: &Paths) -> ClaudeFolder {
+        paths.claude_folder(self.claude_config_dir.as_deref())
+    }
+
     /// The linked Device, or `None` when there's no `device.json`. `Err` says why it can't be read.
     pub fn load(paths: &Paths) -> Result<Option<LinkedDevice>, String> {
         let file = paths.device_file();
@@ -92,6 +112,58 @@ mod tests {
     }
 
     #[test]
+    fn a_device_json_from_before_the_claude_config_dir_routes_the_default_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path().to_path_buf()).unwrap();
+        assert_eq!(
+            routed_claude_folder(&paths),
+            Ok(paths.default_claude_folder())
+        );
+        std::fs::create_dir_all(paths.state_dir()).unwrap();
+        std::fs::write(
+            paths.device_file(),
+            r#"{"device_id": "dev_1", "kind": "company", "team": "org_1"}"#,
+        )
+        .unwrap();
+        let device = LinkedDevice::load(&paths).unwrap().unwrap();
+        assert_eq!(device.claude_config_dir, None);
+        assert_eq!(
+            routed_claude_folder(&paths),
+            Ok(paths.default_claude_folder())
+        );
+    }
+
+    #[test]
+    fn a_device_json_it_cannot_read_routes_no_folder_and_says_why() {
+        // #930 review: not the default, which may not be the folder login routed.
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path().to_path_buf()).unwrap();
+        std::fs::create_dir_all(paths.state_dir()).unwrap();
+        std::fs::write(paths.device_file(), "not json").unwrap();
+        let why = routed_claude_folder(&paths).unwrap_err();
+        assert!(why.contains("device.json"), "{why}");
+    }
+
+    #[test]
+    fn the_routed_folder_is_the_claude_config_dir_login_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path().to_path_buf()).unwrap();
+        let work = dir.path().join(".claude-work");
+        LinkedDevice {
+            device_id: "dev_1".to_owned(),
+            kind: DeviceKind::Company,
+            team: "org_1".to_owned(),
+            shell_base_url: None,
+            claude_config_dir: Some(work.clone()),
+        }
+        .save(&paths)
+        .unwrap();
+        let routed = routed_claude_folder(&paths).unwrap();
+        assert_eq!(routed.dir(), work);
+        assert!(routed.from_config_dir());
+    }
+
+    #[test]
     fn the_shell_base_url_is_kept_and_read_back_and_left_out_when_there_is_none() {
         let dir = tempfile::tempdir().unwrap();
         let paths = Paths::at(dir.path().to_path_buf()).unwrap();
@@ -100,12 +172,15 @@ mod tests {
             kind: DeviceKind::Company,
             team: "org_1".to_owned(),
             shell_base_url: Some("http://127.0.0.1:8787".to_owned()),
+            claude_config_dir: Some(dir.path().join(".claude-work")),
         };
         device.save(&paths).unwrap();
         assert_eq!(LinkedDevice::load(&paths), Ok(Some(device.clone())));
         device.shell_base_url = None;
+        device.claude_config_dir = None;
         device.save(&paths).unwrap();
         let text = std::fs::read_to_string(paths.device_file()).unwrap();
         assert!(!text.contains("shell_base_url"), "{text}");
+        assert!(!text.contains("claude_config_dir"), "{text}");
     }
 }

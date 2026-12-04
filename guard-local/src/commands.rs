@@ -12,11 +12,11 @@ use crate::claude_settings;
 use crate::config::{self, Config};
 use crate::device_api::{DeviceApiError, DeviceBody, DeviceKind};
 use crate::device_client::{DeviceApi, RequestError};
-use crate::device_file::{LinkedDevice, kind_name};
+use crate::device_file::{LinkedDevice, kind_name, routed_claude_folder};
 use crate::lock::{InstallLock, LockError};
 use crate::model_path;
 use crate::origin::{Origin, parse_origin};
-use crate::paths::Paths;
+use crate::paths::{ClaudeFolder, Paths};
 use crate::reporter::DEVICE_PATH;
 use crate::safeagents;
 use crate::service::{ServiceManager, ServiceState};
@@ -235,12 +235,19 @@ pub fn uninstall(
         Err(LockError::AnotherRun) => return Err(Failure::new(LockError::AnotherRun.to_string())),
         Err(LockError::Failed(_)) => None,
     };
+    // The settings folder login routed, read from device.json before the state folder (and device.json) goes. One it
+    // can't read leaves every settings file alone, rather than maybe the wrong one, and says where to look.
+    let folder = routed_claude_folder(paths);
+    let in_folder = |change: fn(&ClaudeFolder) -> Result<bool, String>| match &folder {
+        Ok(folder) => change(folder),
+        Err(_) => Ok(false),
+    };
     // First, so an uninstall that fails further on still takes it out: with the service gone, a hook left behind
     // would send events on a token the laptop no longer keeps. It may also outlast the rest (a login after an
     // uninstall, or Guard Local's folders removed by hand).
-    let hook_removed = claude_settings::remove(paths);
+    let hook_removed = in_folder(claude_settings::remove);
     // With the hook, so it goes even when the uninstall fails further on; and again once the service has stopped.
-    let base_url_removed = claude_settings::remove_base_url(paths);
+    let base_url_removed = in_folder(claude_settings::remove_base_url);
     let unit = manager.unit_path(paths);
     let leftovers = [unit.clone(), paths.config_dir()];
     let state = manager.state(paths);
@@ -254,7 +261,7 @@ pub fn uninstall(
         if hook_removed != Ok(true) && base_url_removed != Ok(true) {
             let _ = writeln!(out, "Guard Local isn't installed here: nothing to remove.");
         }
-        for line in settings_lines(paths, hook_removed, base_url_removed) {
+        for line in settings_lines(paths, &folder, hook_removed, base_url_removed) {
             let _ = writeln!(out, "{line}");
         }
         return Ok(());
@@ -262,11 +269,14 @@ pub fn uninstall(
 
     let stopped = state.and_then(|_| manager.deactivate(paths));
     // A supervisor re-check while the service was stopping may have put it back.
-    let base_url_removed = match (base_url_removed, claude_settings::remove_base_url(paths)) {
+    let base_url_removed = match (
+        base_url_removed,
+        in_folder(claude_settings::remove_base_url),
+    ) {
         (Ok(first), Ok(again)) => Ok(first || again),
         (_, again) => again,
     };
-    let settings = settings_lines(paths, hook_removed, base_url_removed);
+    let settings = settings_lines(paths, &folder, hook_removed, base_url_removed);
     // Before the config goes, while it still names the Warden whose token to delete. Only a linked laptop (one with
     // a device.json) has a token, so a laptop that never logged in leaves the keyring alone. Best effort: a keyring
     // that doesn't answer doesn't keep the rest from going.
@@ -324,12 +334,25 @@ pub fn uninstall(
 }
 
 /// What taking Guard Local's hook and its `ANTHROPIC_BASE_URL` out of Claude Code's settings did, a line for each
-/// that was there; a file neither could be changed in for the same reason is said once, naming both.
+/// that was there; a file neither could be changed in for the same reason is said once, naming both. With no routed
+/// `folder` known (`device.json` can't be read), one line says why every file was left, and where to look.
 fn settings_lines(
     paths: &Paths,
+    folder: &Result<ClaudeFolder, String>,
     hook_removed: Result<bool, String>,
     base_url_removed: Result<bool, String>,
 ) -> Vec<String> {
+    let folder = match folder {
+        Ok(folder) => folder,
+        Err(why) => {
+            return vec![format!(
+                "Left Claude Code's settings as they are: Guard Local can't tell which settings folder login routed \
+                 ({why}). Its hook and its ANTHROPIC_BASE_URL may still be in {}, or in settings.json in the \
+                 CLAUDE_CONFIG_DIR `guard-local login` ran with: take them out of that file by hand.",
+                paths.claude_settings().display()
+            )];
+        }
+    };
     if let (Err(why), Err(same)) = (&hook_removed, &base_url_removed)
         && why == same
     {
@@ -341,7 +364,7 @@ fn settings_lines(
     let base_url = match base_url_removed {
         Ok(true) => Some(format!(
             "Removed Guard Local's ANTHROPIC_BASE_URL from Claude Code's settings ({}).",
-            paths.claude_settings().display()
+            folder.settings().display()
         )),
         Ok(false) => None,
         Err(why) => Some(format!(
@@ -349,18 +372,18 @@ fn settings_lines(
              {why}."
         )),
     };
-    hook_line(paths, hook_removed)
+    hook_line(folder, hook_removed)
         .into_iter()
         .chain(base_url)
         .collect()
 }
 
 /// What taking Guard Local's hook out of Claude Code's settings did, in one line; nothing when there was none.
-pub(crate) fn hook_line(paths: &Paths, removed: Result<bool, String>) -> Option<String> {
+pub(crate) fn hook_line(folder: &ClaudeFolder, removed: Result<bool, String>) -> Option<String> {
     match removed {
         Ok(true) => Some(format!(
             "Removed Guard Local's hook from Claude Code's settings ({}).",
-            paths.claude_settings().display()
+            folder.settings().display()
         )),
         Ok(false) => None,
         Err(why) => Some(format!(
@@ -428,8 +451,14 @@ pub fn status(
         config.as_ref().ok().and_then(Option::as_ref),
         state == Ok(ServiceState::Running),
     );
+    let device = LinkedDevice::load(paths);
+    let claude_settings = match &device {
+        Ok(Some(device)) => routed_line(&device.claude_folder(paths)),
+        Ok(None) => NONE_ROUTED.to_owned(),
+        Err(error) => format!("unknown ({error})"),
+    };
     let model_calls = model_path::status_line(paths, state == Ok(ServiceState::Running));
-    let linked = match LinkedDevice::load(paths) {
+    let linked = match device {
         Ok(Some(device)) => linked_as(device.kind, held(&config, tokens, api, wait)),
         Ok(None) => "no".to_owned(),
         Err(error) => format!("unknown ({error})"),
@@ -437,9 +466,22 @@ pub fn status(
     let _ = write!(
         out,
         "guard-local {VERSION}\nwarden: {warden}\nservice: {service}\nsafeagents: {safeagents}\n\
-         model calls: {model_calls}\nlinked: {linked}\n"
+         claude settings: {claude_settings}\nmodel calls: {model_calls}\nlinked: {linked}\n"
     );
     Ok(state == Ok(ServiceState::Running))
+}
+
+/// `status`'s `claude settings:` line on a laptop that isn't linked: login routes a folder.
+const NONE_ROUTED: &str = "none routed: this laptop isn't linked";
+
+/// `status`'s `claude settings:` line for the folder login routed: where it is, and where it came from.
+fn routed_line(folder: &ClaudeFolder) -> String {
+    let from = if folder.from_config_dir() {
+        "CLAUDE_CONFIG_DIR at login"
+    } else {
+        "the default"
+    };
+    format!("{} ({from})", folder.dir().display())
 }
 
 /// What Warden holds for this laptop's Device, as `status` asks it.
@@ -1397,7 +1439,8 @@ mod tests {
             out,
             format!(
                 "guard-local {VERSION}\nwarden: {NOT_SET_UP}\nservice: not installed\n\
-                 safeagents: not running: not set up\nmodel calls: {NOT_LINKED}\nlinked: no\n"
+                 safeagents: not running: not set up\nclaude settings: {NONE_ROUTED}\n\
+                 model calls: {NOT_LINKED}\nlinked: no\n"
             )
         );
         assert_eq!(entries(&sandbox.paths), Vec::<String>::new());
@@ -1420,7 +1463,8 @@ mod tests {
             out,
             format!(
                 "guard-local {VERSION}\nwarden: not set up ({error})\nservice: running\n\
-                 safeagents: not running: not set up\nmodel calls: {NOT_LINKED}\nlinked: no\n"
+                 safeagents: not running: not set up\nclaude settings: {NONE_ROUTED}\n\
+                 model calls: {NOT_LINKED}\nlinked: no\n"
             )
         );
     }
@@ -1438,7 +1482,8 @@ mod tests {
             out,
             format!(
                 "guard-local {VERSION}\nwarden: https://warden.test\nservice: running\n\
-                 safeagents: uv not found: {UV_HINT}\nmodel calls: {NOT_LINKED}\nlinked: no\n"
+                 safeagents: uv not found: {UV_HINT}\nclaude settings: {NONE_ROUTED}\n\
+                 model calls: {NOT_LINKED}\nlinked: no\n"
             )
         );
     }
@@ -1456,7 +1501,7 @@ mod tests {
         assert!(
             out.contains(&format!(
                 "\nservice: running\nsafeagents: running on 127.0.0.1:8899 (flag)\n\
-                 model calls: {NOT_LINKED}\nlinked: no\n"
+                 claude settings: {NONE_ROUTED}\nmodel calls: {NOT_LINKED}\nlinked: no\n"
             )),
             "{out}"
         );
@@ -1500,11 +1545,81 @@ mod tests {
         let (sandbox, manager) = linked_and_running(Some(&ours_in_settings()));
         let (_, out) = status_of(&sandbox, &manager);
         assert!(
-            out.contains(
-                "\nsafeagents: running on 127.0.0.1:8899 (flag)\n\
-                 model calls: through SafeAgents (http://127.0.0.1:8899)\nlinked: "
-            ),
+            out.contains("\nsafeagents: running on 127.0.0.1:8899 (flag)\n"),
             "{out}"
+        );
+        assert!(
+            out.contains("\nmodel calls: through SafeAgents (http://127.0.0.1:8899)\nlinked: "),
+            "{out}"
+        );
+    }
+
+    /// The `claude settings:` line of `status`'s `out`.
+    fn claude_settings_line(out: &str) -> &str {
+        out.lines()
+            .find_map(|line| line.strip_prefix("claude settings: "))
+            .unwrap_or_else(|| panic!("no claude settings line in {out}"))
+    }
+
+    /// Routes `dir` in the sandbox's device.json, as a login with `CLAUDE_CONFIG_DIR` set to it would.
+    fn route(sandbox: &Sandbox, dir: &Path) {
+        let mut device = LinkedDevice::load(&sandbox.paths).unwrap().unwrap();
+        device.claude_config_dir = Some(dir.to_path_buf());
+        device.save(&sandbox.paths).unwrap();
+    }
+
+    #[test]
+    fn status_names_the_routed_folder_and_where_it_came_from_or_that_none_is_routed() {
+        let (sandbox, manager) = linked_and_running(None);
+        assert_eq!(
+            claude_settings_line(&status_of(&sandbox, &manager).1),
+            format!("{} (the default)", sandbox.paths.claude_dir().display())
+        );
+
+        let work = sandbox.paths.root().join(".claude-work");
+        route(&sandbox, &work);
+        assert_eq!(
+            claude_settings_line(&status_of(&sandbox, &manager).1),
+            format!("{} (CLAUDE_CONFIG_DIR at login)", work.display())
+        );
+
+        std::fs::remove_file(sandbox.paths.device_file()).unwrap();
+        assert_eq!(
+            claude_settings_line(&status_of(&sandbox, &manager).1),
+            "none routed: this laptop isn't linked"
+        );
+    }
+
+    #[test]
+    fn status_with_a_device_json_it_cannot_read_says_model_calls_are_unknown_as_claude_settings_are()
+     {
+        // #930 review: not the default folder's settings judged as if routed.
+        let (sandbox, manager) = linked_and_running(Some(&ours_in_settings()));
+        std::fs::write(sandbox.paths.device_file(), "not json").unwrap();
+
+        let (_, out) = status_of(&sandbox, &manager);
+
+        assert!(claude_settings_line(&out).starts_with("unknown ("), "{out}");
+        let model_calls = model_calls(&out);
+        assert!(model_calls.starts_with("unknown: "), "{out}");
+        assert!(model_calls.contains("device.json"), "{out}");
+        let default = sandbox.paths.claude_settings().display().to_string();
+        assert!(!model_calls.contains(&default), "{out}");
+    }
+
+    #[test]
+    fn status_reads_model_calls_from_the_routed_folders_settings_not_the_defaults() {
+        let (sandbox, manager) = linked_and_running(Some(&ours_in_settings()));
+        let work = sandbox.paths.root().join(".claude-work");
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::write(work.join("settings.json"), "{}").unwrap();
+        route(&sandbox, &work);
+        assert_eq!(
+            model_calls(&status_of(&sandbox, &manager).1),
+            format!(
+                "not through SafeAgents yet: Guard Local hasn't written its ANTHROPIC_BASE_URL into {}",
+                work.join("settings.json").display()
+            )
         );
     }
 
@@ -1744,7 +1859,8 @@ mod tests {
             out,
             format!(
                 "guard-local {VERSION}\nwarden: https://warden.test\nservice: unknown ({NO_ANSWER})\n\
-                 safeagents: uv not found: {UV_HINT}\nmodel calls: {NOT_LINKED}\nlinked: no\n"
+                 safeagents: uv not found: {UV_HINT}\nclaude settings: {NONE_ROUTED}\n\
+                 model calls: {NOT_LINKED}\nlinked: no\n"
             )
         );
     }
@@ -1934,7 +2050,8 @@ mod tests {
     fn settings_with_hook(sandbox: &Sandbox, text: &str) {
         std::fs::create_dir_all(sandbox.paths.claude_dir()).unwrap();
         std::fs::write(sandbox.paths.claude_settings(), text).unwrap();
-        crate::claude_settings::add(&sandbox.paths, Path::new(EXE)).unwrap();
+        crate::claude_settings::add(&sandbox.paths.default_claude_folder(), Path::new(EXE))
+            .unwrap();
     }
 
     fn settings_of(sandbox: &Sandbox) -> serde_json::Value {
@@ -2006,6 +2123,76 @@ mod tests {
     }
 
     #[test]
+    fn uninstall_takes_the_hook_and_the_base_url_out_of_the_routed_folder_and_leaves_the_default() {
+        let sandbox = sandbox();
+        let manager = FakeManager::new();
+        install_with(&sandbox, &manager, "https://warden.test", false)
+            .0
+            .unwrap();
+        let ours = serde_json::json!({ "model": "opus", "env": { "ANTHROPIC_BASE_URL": safeagents::base_url() } });
+        settings_with_hook(&sandbox, &ours.to_string());
+        let default_before = settings_of(&sandbox);
+        let work = sandbox.paths.root().join(".claude-work");
+        let folder = sandbox.paths.claude_folder(Some(&work));
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::write(folder.settings(), ours.to_string()).unwrap();
+        claude_settings::add(&folder, Path::new(EXE)).unwrap();
+        write_device(&sandbox, "company");
+        route(&sandbox, &work);
+
+        let out = uninstall_out(&sandbox, &manager);
+
+        let routed: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(folder.settings()).unwrap()).unwrap();
+        assert_eq!(routed, serde_json::json!({ "model": "opus" }));
+        assert_eq!(settings_of(&sandbox), default_before);
+        let file = folder.settings().display().to_string();
+        assert!(
+            out.contains(&format!(
+                "Removed Guard Local's hook from Claude Code's settings ({file}).\n\
+                 Removed Guard Local's ANTHROPIC_BASE_URL from Claude Code's settings ({file}).\n"
+            )),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn uninstall_with_a_device_json_it_cannot_read_leaves_every_settings_file_and_says_where_to_look()
+     {
+        // #930 review: the default folder may not be the one login routed, so it isn't touched either.
+        let sandbox = sandbox();
+        let manager = FakeManager::new();
+        install_with(&sandbox, &manager, "https://warden.test", false)
+            .0
+            .unwrap();
+        let ours = serde_json::json!({ "env": { "ANTHROPIC_BASE_URL": safeagents::base_url() } });
+        settings_with_hook(&sandbox, &ours.to_string());
+        let default_before = settings_of(&sandbox);
+        std::fs::write(sandbox.paths.device_file(), "not json").unwrap();
+
+        let out = uninstall_out(&sandbox, &manager);
+
+        assert_eq!(settings_of(&sandbox), default_before);
+        let file = sandbox.paths.claude_settings().display().to_string();
+        assert!(
+            out.contains(&format!(
+                "Left Claude Code's settings as they are: Guard Local can't tell which settings folder login \
+                 routed ({}",
+                sandbox.paths.device_file().display()
+            )),
+            "{out}"
+        );
+        assert!(
+            out.contains(&format!(
+                "Its hook and its ANTHROPIC_BASE_URL may still be in {file}, or in settings.json in the \
+                 CLAUDE_CONFIG_DIR `guard-local login` ran with: take them out of that file by hand.\n"
+            )),
+            "{out}"
+        );
+        assert!(!out.contains("Removed Guard Local's hook"), "{out}");
+    }
+
+    #[test]
     fn uninstall_takes_out_guard_locals_base_url_with_a_trailing_slash_keeping_the_rest() {
         // #985: the same URL as Guard Local's, spelled with a `/`.
         let sandbox = sandbox();
@@ -2045,7 +2232,7 @@ mod tests {
         // The supervisor's re-check, between the first take-out and the service's stop.
         let paths = sandbox.paths.clone();
         manager.during_deactivate(move || {
-            claude_settings::add_base_url(&paths).unwrap();
+            claude_settings::add_base_url(&paths.default_claude_folder()).unwrap();
         });
 
         let out = uninstall_out(&sandbox, &manager);

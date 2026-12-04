@@ -11,7 +11,7 @@ use std::time::Duration;
 use crate::claude_settings;
 use crate::device_file::LinkedDevice;
 use crate::lock::{InstallLock, LockError};
-use crate::paths::Paths;
+use crate::paths::{ClaudeFolder, Paths};
 use crate::safeagents::{self, Health};
 
 /// What a base URL that isn't a URL is kept as, in place of the value, which may hold a credential.
@@ -55,6 +55,11 @@ pub enum Reason {
         file: PathBuf,
         why: String,
     },
+    /// `device.json` can't be read, and why: which settings folder login routed isn't known, so no file is changed
+    /// (#930 review), rather than maybe the wrong one.
+    DeviceUnreadable {
+        why: String,
+    },
 }
 
 impl fmt::Display for Decision {
@@ -79,6 +84,7 @@ impl fmt::Display for Reason {
             Reason::CantChange { file, why } => {
                 write!(f, "{} can't be changed: {why}", file.display())
             }
+            Reason::DeviceUnreadable { why } => write!(f, "{NO_FOLDER} ({why})"),
         }
     }
 }
@@ -141,31 +147,53 @@ pub fn decide(
     Decision::NotThrough(reason)
 }
 
-/// The decision for this laptop now, with SafeAgents' `health`: reads `device.json` (one that can't be read is a
-/// laptop that isn't linked: `status` says why on its `linked:` line) and user settings.
+/// What's said, before why, when `device.json` can't be read: which settings folder login routed isn't known.
+const NO_FOLDER: &str =
+    "Guard Local can't tell which Claude Code settings folder login routed, so it changes none";
+
+/// The decision for this laptop now, with SafeAgents' `health`: reads `device.json` and the routed folder's user
+/// settings. A `device.json` that can't be read is `DeviceUnreadable`: no folder is known to read.
 pub fn decide_now(paths: &Paths, health: &Health) -> Decision {
-    decide_with(paths, health, &claude_settings::base_url(paths))
+    match Laptop::now(paths) {
+        Ok(laptop) => laptop.decide(health, &claude_settings::base_url(&laptop.folder)),
+        Err(reason) => Decision::NotThrough(reason),
+    }
 }
 
-/// `decide_now`, with user settings' base URL already read.
-fn decide_with(
-    paths: &Paths,
-    health: &Health,
-    settings: &Result<Option<String>, String>,
-) -> Decision {
-    let device = LinkedDevice::load(paths).ok().flatten();
-    decide(
-        device.is_some(),
-        health,
-        device
-            .as_ref()
-            .and_then(|device| device.shell_base_url.as_deref()),
-        &paths.claude_settings(),
-        settings
-            .as_ref()
-            .map(Option::as_deref)
-            .map_err(String::as_str),
-    )
+/// What `device.json` says now: the linked Device, and the Claude Code settings folder its login routed
+/// (`device_file::routed_claude_folder`). Read each time, so a login from another folder takes effect in the running
+/// service.
+struct Laptop {
+    device: Option<LinkedDevice>,
+    folder: ClaudeFolder,
+}
+
+impl Laptop {
+    /// `Err` (`DeviceUnreadable`) when `device.json` can't be read.
+    fn now(paths: &Paths) -> Result<Laptop, Reason> {
+        let device = LinkedDevice::load(paths).map_err(|why| Reason::DeviceUnreadable { why })?;
+        let folder = match &device {
+            Some(device) => device.claude_folder(paths),
+            None => paths.default_claude_folder(),
+        };
+        Ok(Laptop { device, folder })
+    }
+
+    /// The decision, with the routed folder's base URL already read.
+    fn decide(&self, health: &Health, settings: &Result<Option<String>, String>) -> Decision {
+        decide(
+            self.device.is_some(),
+            health,
+            self.device
+                .as_ref()
+                .and_then(|device| device.shell_base_url.as_deref()),
+            &self.folder.settings(),
+            settings
+                .as_ref()
+                .map(Option::as_deref)
+                .map_err(String::as_str),
+        )
+    }
 }
 
 /// What `status` adds when SafeAgents isn't running: a value put in reaches an open session from its next turn, but
@@ -184,14 +212,19 @@ pub fn status_line(paths: &Paths, service_running: bool) -> String {
             reason: "the service isn't running".to_owned(),
         }
     };
-    let settings = claude_settings::base_url(paths);
-    let decision = decide_with(paths, &health, &settings);
+    // As `status`'s `claude settings:` and `linked:` lines say it: unknown, and why.
+    let laptop = match Laptop::now(paths) {
+        Ok(laptop) => laptop,
+        Err(reason) => return format!("unknown: {reason}"),
+    };
+    let settings = claude_settings::base_url(&laptop.folder);
+    let decision = laptop.decide(&health, &settings);
     let holds_ours = holds_ours(&settings);
     let cant_write = match (&decision, holds_ours) {
-        (Decision::Through, false) => claude_settings::cant_write(paths),
+        (Decision::Through, false) => claude_settings::cant_write(&laptop.folder),
         _ => None,
     };
-    status_said(decision, holds_ours, cant_write, &paths.claude_settings())
+    status_said(decision, holds_ours, cant_write, &laptop.folder.settings())
 }
 
 /// The `model calls:` line for `decision`, when user settings (`file`) hold Guard Local's base URL (`holds_ours`) or
@@ -268,6 +301,54 @@ pub enum Change {
 pub struct Applied {
     pub decision: Decision,
     pub change: Change,
+    /// The settings file it read and changed: the routed folder's, as `device.json` named it then; `None` when
+    /// `device.json` can't be read, and no file was read or changed.
+    pub file: Option<PathBuf>,
+}
+
+/// What `apply` would do, from what `device.json` and the routed folder's settings say now.
+struct Plan {
+    decision: Decision,
+    /// The routed folder; `None` when `device.json` can't be read.
+    folder: Option<ClaudeFolder>,
+    /// `Some(true)` to add Guard Local's base URL, `Some(false)` to take it out, `None` to leave the file.
+    add: Option<bool>,
+}
+
+impl Plan {
+    fn now(paths: &Paths, health: &Health) -> Plan {
+        let laptop = match Laptop::now(paths) {
+            Ok(laptop) => laptop,
+            Err(reason) => {
+                return Plan {
+                    decision: Decision::NotThrough(reason),
+                    folder: None,
+                    add: None,
+                };
+            }
+        };
+        let settings = claude_settings::base_url(&laptop.folder);
+        let decision = laptop.decide(health, &settings);
+        let add = match (&decision, &settings) {
+            (Decision::Through, Ok(None)) => Some(true),
+            (Decision::NotThrough(_), settings) if holds_ours(settings) => Some(false),
+            _ => None,
+        };
+        Plan {
+            decision,
+            folder: Some(laptop.folder),
+            add,
+        }
+    }
+
+    /// The plan, as `Applied` with `change`.
+    fn applied(self, change: Change) -> Applied {
+        Applied {
+            decision: self.decision,
+            change,
+            file: self.folder.map(|folder| folder.settings()),
+        }
+    }
 }
 
 /// Decides (`decide_now`), then writes Guard Local's base URL into user settings, or takes it out, to match, under the
@@ -280,46 +361,47 @@ pub fn apply(paths: &Paths, health: &Health) -> Applied {
 
 /// `apply`, waiting up to `wait` for the lock: the tests wait for none.
 fn apply_waiting(paths: &Paths, health: &Health, wait: Duration) -> Applied {
-    let settings = claude_settings::base_url(paths);
-    let decision = decide_with(paths, health, &settings);
-    let add = match (&decision, &settings) {
-        (Decision::Through, Ok(None)) => true,
-        (Decision::NotThrough(_), settings) if holds_ours(settings) => false,
-        _ => {
-            return Applied {
-                decision,
-                change: Change::None,
-            };
-        }
-    };
+    let first = Plan::now(paths, health);
+    if first.add.is_none() {
+        return first.applied(Change::None);
+    }
     let Ok(_lock) = lock_within(paths, wait) else {
-        return Applied {
-            decision,
-            change: Change::Busy,
-        };
+        return first.applied(Change::Busy);
+    };
+    // Read again now the lock is held: a login that held it may have moved the routed folder, so the file read first
+    // may be the one it just left (#930 review).
+    let plan = Plan::now(paths, health);
+    let (Some(add), Some(folder)) = (plan.add, plan.folder.clone()) else {
+        return plan.applied(Change::None);
     };
     if add {
-        match claude_settings::add_base_url(paths) {
-            Ok(added) => Applied {
-                decision,
-                change: if added { Change::Added } else { Change::None },
-            },
-            Err(why) => Applied {
+        match claude_settings::add_base_url(&folder) {
+            Ok(added) => plan.applied(if added { Change::Added } else { Change::None }),
+            Err(why) => Plan {
                 decision: Decision::NotThrough(Reason::CantChange {
-                    file: paths.claude_settings(),
+                    file: folder.settings(),
                     why,
                 }),
-                change: Change::None,
-            },
+                ..plan
+            }
+            .applied(Change::None),
         }
     } else {
-        let change = match claude_settings::remove_base_url(paths) {
+        let change = match claude_settings::remove_base_url(&folder) {
             Ok(true) => Change::Removed,
             Ok(false) => Change::None,
             Err(why) => Change::NotRemoved(why),
         };
-        Applied { decision, change }
+        plan.applied(change)
     }
+}
+
+/// `file` as a line names it: the path, or Claude Code's settings when no folder is known.
+pub fn shown_file(file: Option<&Path>) -> String {
+    file.map_or_else(
+        || "Claude Code's settings".to_owned(),
+        |file| file.display().to_string(),
+    )
 }
 
 /// The install lock, waiting up to `wait` for it; `Err` when another run still holds it. A lock that can't be taken at
@@ -360,17 +442,19 @@ impl Applier {
     /// Applies the decision for `health`, and gives back the lines for the log there's something new to say in: the
     /// decision and any change, then a problem with the file on a line of its own.
     pub fn apply(&mut self, health: &Health) -> Vec<String> {
-        let Applied { decision, change } = apply_waiting(&self.paths, health, self.wait);
-        let file = self.paths.claude_settings();
+        let Applied {
+            decision,
+            change,
+            file,
+        } = apply_waiting(&self.paths, health, self.wait);
+        let file = shown_file(file.as_deref());
         let mut lines = Vec::new();
         match change {
             Change::Added => lines.push(format!(
-                "Claude Code's model calls: {decision}; added ANTHROPIC_BASE_URL to {}",
-                file.display()
+                "Claude Code's model calls: {decision}; added ANTHROPIC_BASE_URL to {file}"
             )),
             Change::Removed => lines.push(format!(
-                "Claude Code's model calls: {decision}; took Guard Local's ANTHROPIC_BASE_URL out of {}",
-                file.display()
+                "Claude Code's model calls: {decision}; took Guard Local's ANTHROPIC_BASE_URL out of {file}"
             )),
             _ if self.said.as_ref() == Some(&decision) => {}
             _ => lines.push(format!("Claude Code's model calls: {decision}")),
@@ -381,8 +465,7 @@ impl Applier {
                 "Claude Code's model calls: couldn't take Guard Local's ANTHROPIC_BASE_URL out: {why}"
             )),
             Change::Busy => Some(format!(
-                "Claude Code's model calls: left {} as it is for now: {}",
-                file.display(),
+                "Claude Code's model calls: left {file} as it is for now: {}",
                 crate::lock::RUNNING
             )),
             _ => None,
@@ -716,6 +799,7 @@ mod tests {
                 kind: crate::device_api::DeviceKind::Company,
                 team: "org_test".to_owned(),
                 shell_base_url: shell_base_url.map(str::to_owned),
+                claude_config_dir: None,
             }
             .save(&paths)
             .unwrap();
@@ -733,7 +817,120 @@ mod tests {
         }
 
         fn base_url(&self) -> Option<String> {
-            claude_settings::base_url(&self.paths).unwrap()
+            claude_settings::base_url(&self.paths.default_claude_folder()).unwrap()
+        }
+
+        /// Logs in again from `CLAUDE_CONFIG_DIR` `dir`, keeping the rest of `device.json` as it is.
+        fn route(&self, dir: &Path) {
+            let mut device = LinkedDevice::load(&self.paths).unwrap().unwrap();
+            device.claude_config_dir = Some(dir.to_path_buf());
+            device.save(&self.paths).unwrap();
+        }
+    }
+
+    /// The text of `folder`'s settings file, empty when there's none.
+    fn settings_in(folder: &Path) -> String {
+        std::fs::read_to_string(folder.join("settings.json")).unwrap_or_default()
+    }
+
+    #[test]
+    fn apply_writes_and_takes_out_the_base_url_in_the_routed_folder_only() {
+        let laptop = laptop(true, None, Some("{\"model\": \"opus\"}"));
+        let work = laptop.paths.root().join(".claude-work");
+        laptop.route(&work);
+
+        let applied = apply(&laptop.paths, &Health::Running);
+
+        assert_eq!(applied.change, Change::Added);
+        assert_eq!(applied.file, Some(work.join("settings.json")));
+        assert!(settings_in(&work).contains(OURS), "{}", settings_in(&work));
+        assert_eq!(laptop.settings(), "{\"model\": \"opus\"}", "the default's");
+
+        let applied = apply(&laptop.paths, &not_running());
+
+        assert_eq!(applied.change, Change::Removed);
+        assert!(!settings_in(&work).contains(OURS), "{}", settings_in(&work));
+    }
+
+    #[test]
+    fn a_base_url_in_the_routed_folders_settings_is_in_settings_naming_that_file() {
+        let laptop = laptop(true, None, None);
+        let work = laptop.paths.root().join(".claude-work");
+        laptop.route(&work);
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::write(
+            work.join("settings.json"),
+            "{\"env\": {\"ANTHROPIC_BASE_URL\": \"https://gateway.example.com/v1\"}}",
+        )
+        .unwrap();
+
+        assert_eq!(
+            decide_now(&laptop.paths, &Health::Running),
+            not_through(Reason::InSettings {
+                file: work.join("settings.json"),
+                origin: "https://gateway.example.com".to_owned(),
+            })
+        );
+    }
+
+    #[test]
+    fn a_login_from_another_folder_moves_the_next_apply_there_with_the_same_paths() {
+        let laptop = laptop(true, None, None);
+        let mut applier = Applier::waiting(&laptop.paths, Duration::ZERO);
+        applier.apply(&Health::Running);
+        assert_eq!(laptop.base_url().as_deref(), Some(OURS));
+
+        let work = laptop.paths.root().join(".claude-work");
+        laptop.route(&work);
+        let lines = applier.apply(&Health::Running);
+
+        assert!(settings_in(&work).contains(OURS), "{}", settings_in(&work));
+        let file = work.join("settings.json").display().to_string();
+        assert!(lines.iter().any(|line| line.contains(&file)), "{lines:?}");
+    }
+
+    #[test]
+    fn a_login_that_moves_the_folder_while_apply_waits_for_the_lock_gets_the_base_url_in_the_new_one()
+     {
+        // #930 review: apply read device.json before the lock; a login holding it moved the routed folder.
+        let laptop = laptop(true, None, Some("{}"));
+        let held = InstallLock::take(&laptop.paths).unwrap();
+        let paths = laptop.paths.clone();
+        let applying = std::thread::spawn(move || {
+            apply_waiting(&paths, &Health::Running, Duration::from_secs(10))
+        });
+        // Long enough for apply to read device.json and wait for the lock.
+        std::thread::sleep(Duration::from_millis(300));
+        let work = laptop.paths.root().join(".claude-work");
+        laptop.route(&work);
+        drop(held);
+
+        let applied = applying.join().unwrap();
+
+        assert_eq!(applied.change, Change::Added);
+        assert_eq!(applied.file, Some(work.join("settings.json")));
+        assert!(settings_in(&work).contains(OURS), "{}", settings_in(&work));
+        assert_eq!(laptop.settings(), "{}", "the folder login left");
+    }
+
+    #[test]
+    fn a_device_json_it_cannot_read_changes_no_settings_file() {
+        // #930 review: not the default folder's, which may not be the one login routed.
+        let laptop = laptop(true, None, Some(&ours()));
+        std::fs::write(laptop.paths.device_file(), "not json").unwrap();
+        for health in [Health::Running, not_running()] {
+            let applied = apply(&laptop.paths, &health);
+
+            assert_eq!(applied.change, Change::None, "{applied:?}");
+            assert_eq!(applied.file, None);
+            assert!(
+                matches!(
+                    &applied.decision,
+                    Decision::NotThrough(Reason::DeviceUnreadable { why }) if why.contains("device.json")
+                ),
+                "{applied:?}"
+            );
+            assert_eq!(laptop.base_url().as_deref(), Some(OURS));
         }
     }
 
@@ -750,7 +947,8 @@ mod tests {
             applied,
             Applied {
                 decision: Decision::Through,
-                change: Change::Added
+                change: Change::Added,
+                file: Some(laptop.paths.claude_settings()),
             }
         );
         assert_eq!(laptop.base_url().as_deref(), Some(OURS));
@@ -761,7 +959,8 @@ mod tests {
             applied,
             Applied {
                 decision: not_through(Reason::NotRunning),
-                change: Change::Removed
+                change: Change::Removed,
+                file: Some(laptop.paths.claude_settings()),
             }
         );
         assert_eq!(laptop.base_url(), None);
@@ -873,7 +1072,8 @@ mod tests {
             applied,
             Applied {
                 decision: Decision::Through,
-                change: Change::Added
+                change: Change::Added,
+                file: Some(laptop.paths.claude_settings()),
             }
         );
         let settings: serde_json::Value = serde_json::from_str(&laptop.settings()).unwrap();
@@ -904,7 +1104,8 @@ mod tests {
             applied,
             Applied {
                 decision: not_through(Reason::NotRunning),
-                change: Change::Removed
+                change: Change::Removed,
+                file: Some(laptop.paths.claude_settings()),
             }
         );
         let settings: serde_json::Value = serde_json::from_str(&laptop.settings()).unwrap();

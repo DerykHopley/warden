@@ -118,19 +118,42 @@ impl Paths {
         self.state_dir().join("safeagents")
     }
 
-    /// Claude Code's settings file, whose `oauthAccount.organizationUuid` is its login's org (recommendation 9).
+    /// The default folder's `.claude.json`, whose `oauthAccount.organizationUuid` is its login's org (recommendation
+    /// 9). Guard Local reads the routed folder's (`ClaudeFolder`).
     pub fn claude_json(&self) -> PathBuf {
         self.root.join(".claude.json")
     }
 
-    /// Claude Code's folder: with `claude_json`, how Guard Local tells Claude Code is installed.
+    /// Claude Code's default settings folder, when `CLAUDE_CONFIG_DIR` doesn't name another.
     pub fn claude_dir(&self) -> PathBuf {
         self.root.join(".claude")
     }
 
-    /// Claude Code's user settings, where `login` adds Guard Local's hook and `uninstall` takes it out.
+    /// The default folder's user settings. Guard Local changes the routed folder's (`ClaudeFolder`).
     pub fn claude_settings(&self) -> PathBuf {
         self.claude_dir().join("settings.json")
+    }
+
+    /// Claude Code's default settings folder, `<root>/.claude`, with its `.claude.json` beside it in the root.
+    pub fn default_claude_folder(&self) -> ClaudeFolder {
+        ClaudeFolder {
+            dir: self.claude_dir(),
+            json: self.claude_json(),
+            from_config_dir: false,
+        }
+    }
+
+    /// The settings folder `CLAUDE_CONFIG_DIR` named at login (`config_dir`, absolute), with its `.claude.json` inside
+    /// it, as Claude Code keeps it there; the default folder for `None`.
+    pub fn claude_folder(&self, config_dir: Option<&Path>) -> ClaudeFolder {
+        match config_dir {
+            Some(dir) => ClaudeFolder {
+                dir: dir.to_path_buf(),
+                json: dir.join(".claude.json"),
+                from_config_dir: true,
+            },
+            None => self.default_claude_folder(),
+        }
     }
 
     pub fn systemd_unit(&self) -> PathBuf {
@@ -141,6 +164,40 @@ impl Paths {
         self.root
             .join("Library/LaunchAgents")
             .join(format!("{LAUNCHD_LABEL}.plist"))
+    }
+}
+
+/// The variable Claude Code reads its settings folder from.
+pub const CLAUDE_CONFIG_DIR: &str = "CLAUDE_CONFIG_DIR";
+
+/// A Claude Code settings folder: the one `login` routed (`device_file::routed_claude_folder`), whose `settings.json`
+/// holds Guard Local's hook and base URL, and whose `.claude.json` holds Claude Code's login.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClaudeFolder {
+    dir: PathBuf,
+    json: PathBuf,
+    from_config_dir: bool,
+}
+
+impl ClaudeFolder {
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    /// Its user settings, where `login` adds Guard Local's hook and `uninstall` takes it out.
+    pub fn settings(&self) -> PathBuf {
+        self.dir.join("settings.json")
+    }
+
+    /// Its `.claude.json`: with the folder, how Guard Local tells Claude Code is installed, and where its login's org
+    /// is.
+    pub fn claude_json(&self) -> &Path {
+        &self.json
+    }
+
+    /// Whether `CLAUDE_CONFIG_DIR` named it at login, rather than it being the default.
+    pub fn from_config_dir(&self) -> bool {
+        self.from_config_dir
     }
 }
 
@@ -234,5 +291,28 @@ mod tests {
             paths.claude_settings(),
             Path::new("/r/.claude/settings.json")
         );
+    }
+
+    #[test]
+    fn the_default_folder_keeps_claude_json_in_the_root_and_a_named_one_inside_it() {
+        let paths = Paths::from_vars(os("/r"), None).unwrap();
+        let default = paths.claude_folder(None);
+        assert_eq!(default, paths.default_claude_folder());
+        assert_eq!(default.dir(), Path::new("/r/.claude"));
+        assert_eq!(default.settings(), Path::new("/r/.claude/settings.json"));
+        assert_eq!(default.claude_json(), Path::new("/r/.claude.json"));
+        assert!(!default.from_config_dir());
+
+        let named = paths.claude_folder(Some(Path::new("/work/.claude-work")));
+        assert_eq!(named.dir(), Path::new("/work/.claude-work"));
+        assert_eq!(
+            named.settings(),
+            Path::new("/work/.claude-work/settings.json")
+        );
+        assert_eq!(
+            named.claude_json(),
+            Path::new("/work/.claude-work/.claude.json")
+        );
+        assert!(named.from_config_dir());
     }
 }

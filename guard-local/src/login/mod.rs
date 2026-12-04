@@ -4,7 +4,7 @@
 
 use std::ffi::OsStr;
 use std::io::{BufRead, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use crate::claude_settings::{self, NotAdded};
@@ -19,7 +19,7 @@ use crate::device_file::{LinkedDevice, kind_name};
 use crate::lock::{InstallLock, LockError, RUNNING};
 use crate::model_path;
 use crate::origin::Origin;
-use crate::paths::Paths;
+use crate::paths::{ClaudeFolder, Paths};
 use crate::token_store::TokenStore;
 
 /// Where a device-code login starts.
@@ -83,6 +83,9 @@ pub struct Request<'a> {
     /// still counts as set (#964). Only its origin is kept, in `device.json`: while there's one, Claude Code's model
     /// calls stay out of SafeAgents (`model_path`).
     pub shell_base_url: Option<&'a OsStr>,
+    /// The shell's `CLAUDE_CONFIG_DIR`, or `None` when it's unset, as the raw value: the Claude Code settings folder
+    /// this login routes (#930). Unset or empty routes the default, `<root>/.claude`; a relative one is refused.
+    pub claude_config_dir: Option<&'a OsStr>,
     pub as_root: bool,
     /// The terminal to ask the kind on; `None` when stdin isn't one.
     pub terminal: Option<&'a mut dyn BufRead>,
@@ -157,6 +160,7 @@ pub fn login(
             "{KIND_QUESTION} There's no terminal to ask on: say which with --kind company or --kind personal."
         )));
     }
+    let claude_config_dir = routed_dir(request.claude_config_dir)?;
     // Before the question, so the person isn't asked anything for a login that can't keep its token.
     keyring.check(&warden).map_err(|why| {
         Failure::new(format!(
@@ -199,21 +203,67 @@ pub fn login(
                  answers."
             ))
         })?;
+    // Held from here to the end, as an install or uninstall holds it while it changes Claude Code's settings, so
+    // neither can run at the same time and lose this login's changes, nor the service write its base URL into the
+    // folder this login is leaving. A lock it can't take at all (no `flock` here) doesn't stop it, as it doesn't stop
+    // an uninstall.
+    let lock = hook_lock(paths);
+    let another_run = matches!(lock, Err(LockError::AnotherRun));
+    // The folder an earlier login routed, read before this one's device.json replaces it.
+    let earlier_dir = LinkedDevice::load(paths)
+        .ok()
+        .flatten()
+        .map(|earlier| earlier.claude_config_dir);
+    let earlier_folder = earlier_dir
+        .as_ref()
+        .map(|dir| paths.claude_folder(dir.as_deref()));
+    // Guard Local comes out of the earlier folder before device.json stops naming it: an earlier folder it can't
+    // clean stays the routed one, so nothing of Guard Local's is left in a folder no file names (#930 review).
+    let left = leave_earlier_folder(
+        earlier_folder.as_ref(),
+        &paths.claude_folder(claude_config_dir.as_deref()),
+        another_run,
+    );
+    let routed_dir = match (&left, earlier_dir) {
+        (Left::Kept(_), Some(earlier_dir)) => earlier_dir,
+        _ => claude_config_dir,
+    };
     let linked = LinkedDevice {
         device_id: issued.device_id.to_string(),
         kind,
         team: team.to_string(),
         shell_base_url: model_path::shell_base_url(request.shell_base_url),
+        claude_config_dir: routed_dir,
     };
     if let Err(error) = linked.save(paths) {
         // The new token has replaced the old one in the keyring, so an older device.json would say linked with a
-        // token that's gone: take out both, and `status` says `linked: no`.
+        // token that's gone: take out both, and `status` says `linked: no`. Unless the older one names a folder
+        // that may still hold Guard Local: it stays, so `uninstall` and the next login still find that folder.
         let _ = keyring.delete(&warden);
-        let _ = std::fs::remove_file(paths.device_file());
+        // The default folder is the one routed with no device.json, so it's never lost.
+        let kept = match (&left, earlier_folder.as_ref()) {
+            (Left::Same | Left::Kept(_), Some(earlier)) if earlier.from_config_dir() => {
+                let (hook, base_url) = take_out(earlier, another_run);
+                hook.and(base_url).err().map(|why| {
+                    format!(
+                        " {} is left as it is, naming {}, as Guard Local's hook and its ANTHROPIC_BASE_URL may \
+                         still be in {} ({why}).",
+                        paths.device_file().display(),
+                        earlier.dir().display(),
+                        earlier.settings().display()
+                    )
+                })
+            }
+            _ => None,
+        };
+        if kept.is_none() {
+            let _ = std::fs::remove_file(paths.device_file());
+        }
         return Err(Failure::new(format!(
             "couldn't write {}: {error}. {REGISTERED}, but this laptop isn't linked: run `guard-local login` \
-             again.",
-            paths.device_file().display()
+             again.{}",
+            paths.device_file().display(),
+            kept.unwrap_or_default()
         )));
     }
     let _ = writeln!(
@@ -224,9 +274,19 @@ pub fn login(
     if let Some(line) = link_line(issued.link, user_name) {
         let _ = writeln!(out, "{line}");
     }
-    for line in wire_hook(paths, body.user_name.is_some(), request.binary) {
+    if let Left::Taken(Some(line)) | Left::Kept(line) = &left {
         let _ = writeln!(out, "{line}");
     }
+    let folder = linked.claude_folder(paths);
+    for line in wire_hook(
+        &folder,
+        another_run,
+        body.user_name.is_some(),
+        request.binary,
+    ) {
+        let _ = writeln!(out, "{line}");
+    }
+    drop(lock);
     // The service adds the base URL itself (it never sees this shell), so only a shell one is said here.
     let in_shell = linked
         .shell_base_url
@@ -246,23 +306,130 @@ pub fn login(
 /// holds it to write its base URL, far shorter than an install or uninstall holds it.
 const HOOK_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
 
-/// Adds Claude Code's hook when Warden took the laptop user with the start (a Device whose events it can store under
-/// its person), and otherwise takes out the one an earlier login added; says which, ending with whether Claude Code's
-/// events go through Guard Local. The laptop stays linked either way.
-fn wire_hook(paths: &Paths, with_user: bool, binary: &Path) -> Vec<String> {
-    // Held while it rewrites the file, as an install or uninstall holds it, so an uninstall taking the hook out
-    // can't run at the same time and lose this change, or have this one lose its. A lock it can't take at all
-    // (no `flock` here) doesn't stop it, as it doesn't stop an uninstall. It waits out the service's moment of holding
-    // it while it writes Claude Code's base URL (#925); an install or uninstall holds it for longer.
-    let lock = InstallLock::take_waiting(paths, HOOK_LOCK_WAIT);
-    let another_run = matches!(lock, Err(LockError::AnotherRun));
+/// The `CLAUDE_CONFIG_DIR` login's shell had, as the folder to keep in `device.json`: `None` (the default) when it's
+/// unset or empty. A relative one is refused, as Claude Code would read it from whatever folder it starts in; so is one
+/// that isn't valid UTF-8, which `device.json` can't hold.
+fn routed_dir(given: Option<&OsStr>) -> Result<Option<PathBuf>, Failure> {
+    let Some(given) = given.filter(|given| !given.is_empty()) else {
+        return Ok(None);
+    };
+    let Some(text) = given.to_str() else {
+        return Err(Failure::new(format!(
+            "CLAUDE_CONFIG_DIR ({}) isn't valid UTF-8, so Guard Local can't keep it: set it to an absolute path \
+             in UTF-8 and run `guard-local login` again.",
+            given.to_string_lossy()
+        )));
+    };
+    if !Path::new(text).is_absolute() {
+        return Err(Failure::new(format!(
+            "CLAUDE_CONFIG_DIR is {text:?}, not an absolute path, so Claude Code would read it from whatever folder \
+             it starts in: set it to an absolute path (a quoted ~ isn't expanded) and run `guard-local login` again."
+        )));
+    }
+    Ok(Some(PathBuf::from(text)))
+}
+
+/// The install lock, as login takes it to change Claude Code's settings and `device.json`. It waits out the
+/// service's moment of holding it while it writes Claude Code's base URL (#925); an install or uninstall holds it for
+/// longer.
+fn hook_lock(paths: &Paths) -> Result<InstallLock, LockError> {
+    InstallLock::take_waiting(paths, HOOK_LOCK_WAIT)
+}
+
+/// What login did with the Claude Code settings folder an earlier login routed.
+enum Left {
+    /// There's none, or it's the folder this login routes.
+    Same,
+    /// It's another, and holds none of Guard Local now; the line says what was taken out of it, when anything was.
+    Taken(Option<String>),
+    /// It's another, and Guard Local couldn't be taken out of it, so it stays the routed folder; the line says so.
+    Kept(String),
+}
+
+/// Takes Guard Local's hook and its `ANTHROPIC_BASE_URL` out of `folder`: for each, whether it was there, or why it
+/// wasn't taken out (`another_run` takes out neither).
+fn take_out(
+    folder: &ClaudeFolder,
+    another_run: bool,
+) -> (Result<bool, String>, Result<bool, String>) {
+    if another_run {
+        return (Err(RUNNING.to_owned()), Err(RUNNING.to_owned()));
+    }
+    (
+        claude_settings::remove(folder),
+        claude_settings::remove_base_url(folder),
+    )
+}
+
+/// Guard Local's hook, its `ANTHROPIC_BASE_URL`, or both, in words; `None` for neither.
+fn of_ours(hook: bool, base_url: bool) -> Option<&'static str> {
+    match (hook, base_url) {
+        (true, true) => Some("Guard Local's hook and its ANTHROPIC_BASE_URL"),
+        (true, false) => Some("Guard Local's hook"),
+        (false, true) => Some("Guard Local's ANTHROPIC_BASE_URL"),
+        (false, false) => None,
+    }
+}
+
+/// Takes Guard Local's hook and its `ANTHROPIC_BASE_URL` out of the folder an earlier login routed (`earlier`), when
+/// this login routes another (`folder`), so only one folder is ever routed; says what it did, naming the file. When
+/// either can't be taken out, the earlier folder stays the routed one.
+fn leave_earlier_folder(
+    earlier: Option<&ClaudeFolder>,
+    folder: &ClaudeFolder,
+    another_run: bool,
+) -> Left {
+    let Some(earlier) = earlier.filter(|earlier| earlier.settings() != folder.settings()) else {
+        return Left::Same;
+    };
+    let file = earlier.settings();
+    let (hook, base_url) = take_out(earlier, another_run);
+    let taken = of_ours(hook == Ok(true), base_url == Ok(true));
+    let not_taken = of_ours(hook.is_err(), base_url.is_err());
+    let (Some(not_taken), Err(why)) = (not_taken, hook.and(base_url)) else {
+        return Left::Taken(taken.map(|taken| {
+            format!(
+                "Took {taken} out of {}, the settings an earlier login routed.",
+                file.display()
+            )
+        }));
+    };
+    let couldnt = match taken {
+        Some(taken) => format!(
+            "Took {taken} out of {}, the settings an earlier login routed, but couldn't take {not_taken} out \
+             ({why})",
+            file.display()
+        ),
+        None => format!(
+            "Couldn't take {not_taken} out of {}, the settings an earlier login routed ({why})",
+            file.display()
+        ),
+    };
+    Left::Kept(format!(
+        "{couldnt}, so this laptop still routes {}, not {}: fix the file, then run `guard-local login` again.",
+        earlier.dir().display(),
+        folder.dir().display()
+    ))
+}
+
+/// Adds Claude Code's hook to the routed folder's settings when Warden took the laptop user with the start (a Device
+/// whose events it can store under its person), and otherwise takes out the one an earlier login added; says which,
+/// ending with whether Claude Code's events go through Guard Local. The laptop stays linked either way. Run with the
+/// install lock held (`hook_lock`), or `another_run` when another run holds it.
+fn wire_hook(
+    folder: &ClaudeFolder,
+    another_run: bool,
+    with_user: bool,
+    binary: &Path,
+) -> Vec<String> {
+    let mut lines = Vec::new();
     if !with_user {
         let removed = if another_run {
             Err(RUNNING.to_owned())
         } else {
-            claude_settings::remove(paths)
+            claude_settings::remove(folder)
         };
-        let mut lines: Vec<String> = hook_line(paths, removed).into_iter().collect();
+        lines.extend(hook_line(folder, removed));
         lines.push(
             "Claude Code's events aren't sent through Guard Local: Warden doesn't know this laptop's user name. \
              To send them, set USER and run `guard-local login` again."
@@ -275,10 +442,10 @@ fn wire_hook(paths: &Paths, with_user: bool, binary: &Path) -> Vec<String> {
     let line = if another_run {
         format!("{not_added} {RUNNING}. Once it's finished, run `guard-local login` again.")
     } else {
-        match claude_settings::add(paths, binary) {
+        match claude_settings::add(folder, binary) {
             Ok(()) => format!(
                 "Claude Code's events now go to Warden through Guard Local (in {}).",
-                paths.claude_settings().display()
+                folder.settings().display()
             ),
             Err(NotAdded::File(why)) => {
                 format!("{not_added} {why}. Fix the file, then run `guard-local login` again.")
@@ -289,7 +456,8 @@ fn wire_hook(paths: &Paths, with_user: bool, binary: &Path) -> Vec<String> {
             }
         }
     };
-    vec![line]
+    lines.push(line);
+    lines
 }
 
 /// What the issue did with the laptop user's link (#804), in the person's words; nothing for an answer with no
