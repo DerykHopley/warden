@@ -19,6 +19,12 @@ The module that watches what ships: products and their dependencies, matched aga
 **Vouch**:
 The module that proves compliance: policies, controls, gaps and evidence for an audit.
 
+**Ask Warden**:
+Warden's one chat, beside every page, with tools from all three modules. It answers questions about what a person is
+looking at: a Finding, its fix, its Fix PR, why it's Fixed. It reads and never writes: where an answer leads to a
+change, such as opening a Fix PR, it offers the page's own button, and the person presses it.
+_Avoid_: assistant, copilot, bot, the agent (in the UI)
+
 ## Findings
 
 **Team**:
@@ -31,7 +37,7 @@ sees every page; a Role decides what they may change, and which page opens first
 _Avoid_: permission level, access level
 
 **Member**:
-A Role: sees everything, asks the chat, starts Spot runs and opens Fix PRs. Can only propose Accepted or False
+A Role: sees everything, asks Ask Warden, starts Spot runs and opens Fix PRs. Can only propose Accepted or False
 positive.
 _Avoid_: viewer, developer (as a Role)
 
