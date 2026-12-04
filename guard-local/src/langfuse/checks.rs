@@ -56,7 +56,7 @@ pub const SEEN_MAX: usize = 4096;
 const SEEN_FOR: Duration = Duration::from_secs(60 * 60);
 
 /// A `claude_code.tool` span the relay forwarded and Langfuse took: the call's `tool_use_id`, its trace and span ids
-/// (lowercase hex, 32 and 16 digits) and its end time (since the Unix epoch).
+/// (lowercase hex, 32 and 16 digits, neither all zeros) and its end time (since the Unix epoch, never 0).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToolSpan {
     pub tool_use_id: String,
@@ -239,9 +239,13 @@ pub struct Checks {
     test_host: Option<String>,
     wait: Duration,
     check_wait: Duration,
+    seen_for: Duration,
     client: Option<Result<reqwest::blocking::Client, String>>,
     last_failure: Option<String>,
     log: Box<dyn Write + Send>,
+    /// How many tool spans the thread keeps, as it last counted them, for a test to read.
+    #[cfg(test)]
+    kept: Arc<AtomicUsize>,
 }
 
 impl Checks {
@@ -258,15 +262,24 @@ impl Checks {
             test_host,
             wait,
             check_wait: CHECK_WAIT,
+            seen_for: SEEN_FOR,
             client: None,
             last_failure: None,
             log,
+            #[cfg(test)]
+            kept: Arc::default(),
         }
     }
 
     /// The same, with each check waiting `check_wait` for its tool span instead.
     pub fn with_check_wait(mut self, check_wait: Duration) -> Checks {
         self.check_wait = check_wait;
+        self
+    }
+
+    /// The same, keeping each tool span `seen_for` instead of `SEEN_FOR`.
+    pub fn with_seen_for(mut self, seen_for: Duration) -> Checks {
+        self.seen_for = seen_for;
         self
     }
 
@@ -283,7 +296,7 @@ impl Checks {
     /// Takes what the relay hands over, and sends each check when its tool span comes or its wait runs out, until the
     /// relay is gone and no check waits.
     fn run(mut self, handover: Handover) {
-        let mut seen = Seen::default();
+        let mut seen = Seen::new(self.seen_for);
         let mut waiting: VecDeque<Waiting> = VecDeque::new();
         let mut open = true;
         loop {
@@ -306,14 +319,20 @@ impl Checks {
                 }
                 continue;
             }
-            let next = waiting.iter().map(|check| check.until).min();
-            let message = match (open, next) {
-                (true, None) => handover.recv(),
-                (true, Some(until)) => {
+            // Each kept span past its keep time goes, even when nothing more comes.
+            seen.forget_old(Instant::now());
+            #[cfg(test)]
+            self.kept.store(seen.spans.len(), Ordering::SeqCst);
+            let next_check = waiting.iter().map(|check| check.until).min();
+            // Waking for the oldest kept span too; but once the relay is gone, only a waiting check keeps it running.
+            let next = next_check.into_iter().chain(seen.due()).min();
+            let message = match (open, next_check, next) {
+                (true, _, None) => handover.recv(),
+                (true, _, Some(until)) => {
                     handover.recv_timeout(until.saturating_duration_since(Instant::now()))
                 }
-                (false, None) => return,
-                (false, Some(until)) => {
+                (false, None, _) => return,
+                (false, Some(until), _) => {
                     std::thread::sleep(until.saturating_duration_since(Instant::now()));
                     continue;
                 }
@@ -485,15 +504,25 @@ struct Kept {
     at: Instant,
 }
 
-/// The tool spans the thread keeps, by `tool_use_id`: at most `SEEN_MAX`, none kept longer than `SEEN_FOR`.
-#[derive(Default)]
+/// The tool spans the thread keeps, by `tool_use_id`: at most `SEEN_MAX`, none kept longer than `keep_for`
+/// (`SEEN_FOR`, but in a test).
 struct Seen {
     /// Their `tool_use_id`s, oldest first.
     order: VecDeque<String>,
     spans: HashMap<String, Kept>,
+    keep_for: Duration,
 }
 
 impl Seen {
+    /// None kept yet, each to be kept `keep_for`.
+    fn new(keep_for: Duration) -> Seen {
+        Seen {
+            order: VecDeque::new(),
+            spans: HashMap::new(),
+            keep_for,
+        }
+    }
+
     /// Keeps `span`, which Langfuse took with `target`, from `now`, putting the oldest out past `SEEN_MAX`. A span for a
     /// `tool_use_id` already kept takes its place, keeping its age.
     fn keep(&mut self, span: ToolSpan, target: &Arc<LangfuseTarget>, now: Instant) {
@@ -524,11 +553,17 @@ impl Seen {
         self.spans.get(call_of(check)?).cloned()
     }
 
-    /// Puts out each span kept `SEEN_FOR` or longer.
+    /// When the oldest kept span is due to be put out; none while none is kept.
+    fn due(&self) -> Option<Instant> {
+        let oldest = self.spans.get(self.order.front()?)?;
+        oldest.at.checked_add(self.keep_for)
+    }
+
+    /// Puts out each span kept `keep_for` or longer.
     fn forget_old(&mut self, now: Instant) {
         while let Some(oldest) = self.order.front() {
             let kept = self.spans.get(oldest).map(|kept| kept.at);
-            if kept.is_some_and(|kept| now.duration_since(kept) < SEEN_FOR) {
+            if kept.is_some_and(|kept| now.duration_since(kept) < self.keep_for) {
                 return;
             }
             if let Some(oldest) = self.order.pop_front() {

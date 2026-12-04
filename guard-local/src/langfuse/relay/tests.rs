@@ -811,8 +811,17 @@ fn a_check_the_checks_thread_cant_take_is_dropped_with_one_line_per_cause() {
 const TOOL_TRACE: &str = "4bf92f3577b34da6a3ce929d0e0e4736";
 const TOOL_SPAN: &str = "00f067aa0ba902b7";
 
+/// All-zero ids, which OTLP defines as invalid.
+const ZERO_TRACE: &str = "00000000000000000000000000000000";
+const ZERO_SPAN: &str = "0000000000000000";
+
 /// A batch of one span named `name`, as Claude Code exports it, for `toolu_1`, with these ids.
 fn tool_traces(name: &str, trace_id: &str, span_id: &str) -> String {
+    tool_traces_ending(name, trace_id, span_id, json!("1800000001500000000"))
+}
+
+/// `tool_traces`, with the span's `endTimeUnixNano` as `end`.
+fn tool_traces_ending(name: &str, trace_id: &str, span_id: &str, end: serde_json::Value) -> String {
     json!({
         "resourceSpans": [{
             "resource": { "attributes": [attribute("service.name", "claude-code")] },
@@ -825,7 +834,7 @@ fn tool_traces(name: &str, trace_id: &str, span_id: &str) -> String {
                     "name": name,
                     "kind": 1,
                     "startTimeUnixNano": "1800000000000000000",
-                    "endTimeUnixNano": "1800000001500000000",
+                    "endTimeUnixNano": end,
                     "attributes": [
                         attribute("tool_name", "Bash"),
                         attribute("tool_use_id", "toolu_1"),
@@ -885,7 +894,7 @@ fn a_check_whose_tool_span_the_relay_forwarded_first_is_sent_under_it_in_its_tra
 }
 
 #[test]
-fn a_tool_span_langfuse_refused_or_with_ids_that_arent_lowercase_hex_isnt_kept() {
+fn a_tool_span_langfuse_refused_or_with_ids_or_an_end_time_that_arent_valid_isnt_kept() {
     let taken = || answer(200, ACCEPTED.to_owned());
     // (row, Langfuse's answer to the forward, the batch, the relay's answer to it)
     let rows = [
@@ -927,8 +936,35 @@ fn a_tool_span_langfuse_refused_or_with_ids_that_arent_lowercase_hex_isnt_kept()
             tool_traces("claude_code.tool.execution", TOOL_TRACE, TOOL_SPAN),
             200,
         ),
+        (
+            "an all-zero traceId",
+            taken(),
+            tool_traces("claude_code.tool", ZERO_TRACE, TOOL_SPAN),
+            200,
+        ),
+        (
+            "an all-zero spanId",
+            taken(),
+            tool_traces("claude_code.tool", TOOL_TRACE, ZERO_SPAN),
+            200,
+        ),
+        (
+            "an end time of \"0\"",
+            taken(),
+            tool_traces_ending("claude_code.tool", TOOL_TRACE, TOOL_SPAN, json!("0")),
+            200,
+        ),
+        (
+            "an end time of 0",
+            taken(),
+            tool_traces_ending("claude_code.tool", TOOL_TRACE, TOOL_SPAN, json!(0)),
+            200,
+        ),
     ];
     for (row, forward, batch, status) in rows {
+        let batch_trace = serde_json::from_str::<serde_json::Value>(&batch).unwrap()
+            ["resourceSpans"][0]["scopeSpans"][0]["spans"][0]["traceId"]
+            .clone();
         let (relay, langfuse) = relay_with_target(
             vec![
                 forward,
@@ -951,7 +987,13 @@ fn a_tool_span_langfuse_refused_or_with_ids_that_arent_lowercase_hex_isnt_kept()
             TOOL_TRACE,
             "{row}"
         );
+        assert_ne!(span["traceId"], batch_trace, "{row}: {span}");
         assert_eq!(score["traceId"], span["traceId"], "{row}");
+        // At the time the relay took it, not at an unknown end time.
+        assert_ne!(
+            score["timestamp"], "1970-01-01T00:00:00.000Z",
+            "{row}: {score}"
+        );
     }
 }
 

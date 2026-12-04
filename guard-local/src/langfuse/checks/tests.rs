@@ -638,6 +638,79 @@ fn the_kept_tool_spans_stop_at_seen_max_oldest_out() {
     assert_eq!(attributes(&span)[1].1, string("toolu_0"));
 }
 
+/// A checks thread run on its own queue, keeping tool spans `seen_for` and waiting `check_wait` for each check's: the
+/// relay's end of its queue, how many tool spans it keeps (as it last counted them), and the thread.
+fn running(
+    langfuse: &Stub,
+    seen_for: Duration,
+    check_wait: Duration,
+) -> (Hand, Arc<AtomicUsize>, std::thread::JoinHandle<()>) {
+    let (checks, _held) = checks_for(langfuse, Duration::from_secs(10), &SharedLog::default());
+    let checks = checks.with_check_wait(check_wait).with_seen_for(seen_for);
+    let kept = Arc::clone(&checks.kept);
+    let (hand, handover) = handover(MAX_WAITING, MAX_SPAN_BATCHES);
+    let thread = std::thread::spawn(move || checks.run(handover));
+    (hand, kept, thread)
+}
+
+/// Waits until `done` holds, up to `within`, and says whether it did.
+fn holds_within(within: Duration, done: impl Fn() -> bool) -> bool {
+    let until = Instant::now() + within;
+    while !done() {
+        if Instant::now() > until {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    true
+}
+
+#[test]
+fn a_kept_tool_span_is_dropped_at_its_keep_time_when_the_thread_gets_nothing_more() {
+    let seen_for = Duration::from_secs(1);
+    let check_wait = Duration::from_millis(300);
+    let langfuse = Stub::start(takes(1));
+    let (hand, kept, _thread) = running(&langfuse, seen_for, check_wait);
+
+    let handed = Instant::now();
+    hand.spans(target(), vec![tool_span("toolu_1"), tool_span("toolu_2")])
+        .unwrap();
+    assert!(holds_within(seen_for, || kept.load(Ordering::SeqCst) == 2));
+    assert!(handed.elapsed() < seen_for, "kept too late to test");
+
+    // Nothing more handed: at its keep time, the thread drops them.
+    std::thread::sleep(seen_for.saturating_sub(handed.elapsed()));
+    assert!(
+        holds_within(SETTLES, || kept.load(Ordering::SeqCst) == 0),
+        "still keeping {}",
+        kept.load(Ordering::SeqCst)
+    );
+
+    // A check handed after the keep time goes at its wait, on a trace of its own.
+    let checked = Instant::now();
+    hand_check(&hand, posted_for(Some("toolu_1")));
+    let asked = asked_within(&langfuse, 2, check_wait + SETTLES);
+    assert!(checked.elapsed() >= check_wait, "sent before its wait");
+    let (span, score) = span_and_score(&asked);
+    assert_own_trace(&span, &score);
+}
+
+#[test]
+fn a_thread_keeping_tool_spans_still_ends_once_the_relay_is_gone_and_no_check_waits() {
+    let langfuse = Stub::start(Vec::new());
+    let (hand, kept, thread) = running(&langfuse, SEEN_FOR, Duration::from_secs(30));
+
+    hand.spans(target(), vec![tool_span("toolu_1")]).unwrap();
+    assert!(holds_within(SETTLES, || kept.load(Ordering::SeqCst) == 1));
+    drop(hand);
+
+    assert!(
+        holds_within(SETTLES, || thread.is_finished()),
+        "the kept span kept the thread running"
+    );
+    assert!(langfuse.asked().is_empty(), "{:?}", langfuse.asked());
+}
+
 #[test]
 fn a_target_dropped_while_a_check_waits_sends_nothing_for_it() {
     let check_wait = Duration::from_millis(800);

@@ -854,7 +854,8 @@ pub const TOOL_SPAN_NAME: &str = "claude_code.tool";
 
 /// The tool spans in `traces`: each span named `TOOL_SPAN_NAME` with a `tool_use_id` string attribute, a lowercase-hex
 /// `traceId` of 32 digits and `spanId` of 16 (Langfuse's ids, so a check under it is under a span Langfuse can find),
-/// and an end time. Any other span is skipped; the shape itself is `tag_orgs`'s to check.
+/// neither all zeros, and an end time other than 0 (OTLP's invalid ids and unknown time). Any other span is skipped;
+/// the shape itself is `tag_orgs`'s to check.
 fn tool_spans(traces: &Value) -> Vec<ToolSpan> {
     each(traces, "resourceSpans")
         .flat_map(|resource_span| each(resource_span, "scopeSpans"))
@@ -875,12 +876,14 @@ fn tool_spans(traces: &Value) -> Vec<ToolSpan> {
                 span.get(key)
                     .and_then(Value::as_str)
                     .filter(|id| id.len() == length && id.bytes().all(is_lower_hex))
+                    .filter(|id| id.bytes().any(|digit| digit != b'0'))
             };
+            let end = nanos(span.get("endTimeUnixNano")?).filter(|&end| end != 0)?;
             Some(ToolSpan {
                 tool_use_id: tool_use_id.to_owned(),
                 trace: id("traceId", 32)?.to_owned(),
                 span: id("spanId", 16)?.to_owned(),
-                end: Duration::from_nanos(nanos(span.get("endTimeUnixNano")?)?),
+                end: Duration::from_nanos(end),
             })
         })
         .collect()
