@@ -17,8 +17,20 @@ import {
 } from "./grader.ts";
 import { HELD_OUT_BAR } from "./harness.ts";
 import { CHAT_EVAL_PAID_CAP_USD } from "./paid.ts";
-import { currentLines, gradedBy, kindOf, lineKey, type ChatEvalResultLine } from "./results.ts";
-import { ANTHROPIC_KEY_VARIABLE, type ChatEvalModel } from "./settings.ts";
+import {
+  anthropicKeyOf,
+  currentLines,
+  gradedBy,
+  kindOf,
+  lineKey,
+  type ChatEvalResultLine,
+} from "./results.ts";
+import {
+  ANTHROPIC_BACKUP_KEY_VARIABLE,
+  ANTHROPIC_KEY_VARIABLE,
+  USE_BACKUP_VARIABLE,
+  type ChatEvalModel,
+} from "./settings.ts";
 
 /** A results file's name in the `chat-results/` folder beside the run list: no folder in it, and no way out of it. */
 const ResultsName = z
@@ -430,6 +442,13 @@ const UNSPLIT = "unsplit (answer and failed grader call)";
 const REGRADE = "failed grader call (regrade)";
 
 /**
+ * The key that paid for a line's or a grader's call, as the cost by key names it: its provider, and for Anthropic's
+ * backup key (#1137) `anthropic backup`; an Anthropic call from before #1137 was on the first key.
+ */
+const paidKey = (paid: Parameters<typeof anthropicKeyOf>[0]) =>
+  anthropicKeyOf(paid) === "backup" ? "anthropic backup" : paid.provider;
+
+/**
  * What a model's lines cost, by the key that paid: each line's grader call under its grader's provider, the rest of
  * the line under its own, every line in the file counted (a superseded line's calls were paid for too). A line whose
  * grader call failed (an answer, no verdict, an error) holds no grader cost of its own, so it can't be split: it
@@ -446,8 +465,8 @@ function costByKey(lines: readonly ChatEvalResultLine[]): string {
       add(line.answer !== null && answered?.has(line.answer) ? REGRADE : UNSPLIT, line.cost_usd);
     } else {
       const graderCost = line.grader?.cost_usd ?? 0;
-      add(line.provider, line.cost_usd - graderCost);
-      if (line.grader !== undefined) add(line.grader.provider, graderCost);
+      add(paidKey(line), line.cost_usd - graderCost);
+      if (line.grader !== undefined) add(paidKey(line.grader), graderCost);
     }
     if (line.checks !== null && line.answer !== null)
       answers.set(lineKey(line), (answered ?? new Set()).add(line.answer));
@@ -1136,8 +1155,12 @@ function runningIt(): string {
         "cost and time estimate.",
       `- **Keys:** \`${ANTHROPIC_KEY_VARIABLE}\` takes the \`anthropic/\` models (the Haiku candidate and the grader) ` +
         "straight to Anthropic; `OPENROUTER_API_KEY` takes the others, and the `anthropic/` ones too when the " +
-        "Anthropic key is unset. The project's `.envrc` reads both from the keyring. With neither set, it stops " +
-        "before any model call and names the variable it needs.",
+        `Anthropic keys are unset. \`${ANTHROPIC_BACKUP_KEY_VARIABLE}\`, a backup Anthropic key, pays when ` +
+        `\`${ANTHROPIC_KEY_VARIABLE}\` is unset, or from the call where it runs out of credit mid-run (the run says ` +
+        `so once), and from the start with \`${USE_BACKUP_VARIABLE}=1\`. The project's \`.envrc\` reads the three ` +
+        "keys from the keyring. With none set, it stops before any model call and names the variables it needs. " +
+        "When the key it's on runs out of credit with no backup to switch to, it saves that case's line, stops " +
+        "before the next, and names the key's variable.",
       `- **Spending:** it prints its estimate before the first paid call and stops at ` +
         `$${CHAT_EVAL_PAID_CAP_USD} spent.`,
       "- **A stopped run** carries on from its results file: the same command runs only the cases it hasn't saved.",

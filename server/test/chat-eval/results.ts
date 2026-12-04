@@ -6,7 +6,13 @@ import { z } from "zod";
 import { CASE_SPLITS, firstIssue } from "../judge-eval/eval-cases.ts";
 import { CHAT_STRATA } from "./cases.ts";
 import { CHAT_CHECKS, type ChatCheckName } from "./check.ts";
-import { CHAT_EVAL_PROVIDERS, type ChatEvalModel, type ChatEvalProvider } from "./settings.ts";
+import {
+  ANTHROPIC_KEYS,
+  CHAT_EVAL_PROVIDERS,
+  type AnthropicKey,
+  type ChatEvalModel,
+  type ChatEvalProvider,
+} from "./settings.ts";
 
 const Count = z.number().int().nonnegative();
 
@@ -23,6 +29,16 @@ const Checks = z.strictObject({
 
 const Cost = z.number().nonnegative();
 
+/** Which of the eval's Anthropic keys paid for a call (#1137): absent off Anthropic, and on a line from before #1137. */
+const AnthropicKeyField = z.enum(ANTHROPIC_KEYS).optional();
+
+/** The Anthropic key that paid for a line's or a grader's call: an `anthropic` one written before #1137 was on the first. */
+export const anthropicKeyOf = (paid: {
+  provider: ChatEvalProvider;
+  anthropic_key?: AnthropicKey | undefined;
+}): AnthropicKey | undefined =>
+  paid.provider === "anthropic" ? (paid.anthropic_key ?? "first") : undefined;
+
 /**
  * The grader's verdict on a case's answer (#1082): its model, the provider that answered, whether every claim is
  * supported, the claims it found unsupported, the code checks' hits its yes cleared (`casePasses`), what it cost and,
@@ -38,12 +54,16 @@ const Grader = z.strictObject({
   ),
   cost_usd: Cost,
   raw_reply: z.string().optional(),
+  /** Which Anthropic key paid for its call (#1137), on an `anthropic` grader; a line from before it was on the first. */
+  anthropic_key: AnthropicKeyField,
 });
 
 /** One case's answer on one model, its checks and, from #1082, the grader's verdict. */
 export const ChatEvalResultLine = z.strictObject({
   model: z.string().min(1),
   provider: z.enum(CHAT_EVAL_PROVIDERS),
+  /** Which Anthropic key paid for the answer's call (#1137), on an `anthropic` line; a line from before it was on the first. */
+  anthropic_key: AnthropicKeyField,
   case: z.string().min(1),
   stratum: z.enum(CHAT_STRATA),
   split: z.enum(CASE_SPLITS),
