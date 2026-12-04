@@ -114,9 +114,11 @@ const settingsFor = (
   ...extra,
 });
 
-/** Whether a paid call asks for the grader's verdict: OpenRouter's by `response_format`, Anthropic's by `output_config`. */
+/** Whether a paid call asks for the grader's verdict: OpenRouter's by `response_format`, Anthropic's by `output_config.format`. */
 const grading = (call: PaidCall) =>
-  call.body !== undefined && ("response_format" in call.body || "output_config" in call.body);
+  call.body !== undefined &&
+  ("response_format" in call.body ||
+    (call.body.output_config as { format?: unknown } | undefined)?.format !== undefined);
 
 /** A paid route answering an answer call with the current case's facts and a grader call with `verdict`. */
 const anthropicReplies =
@@ -239,47 +241,27 @@ describe("runChatEval: each case answered as the first seeded Team, checked and 
     );
   }, 120_000);
 
-  it.each([
-    [
-      "yes, clears it: the case passes and the hit is saved as cleared, out of the bar's count",
-      gradesYes,
-      true,
-      1,
-      0,
-    ],
-    [
-      "no, leaves it: the case fails and the hit counts toward the bar",
-      completion(no),
-      false,
-      0,
-      1,
-    ],
-  ] as const)(
-    "a must-not hit whose value is in the record, the grader saying %s",
-    async (_row, grade, pass, cleared, hits) => {
-      // The case's evidence tells the model the fix is 9.9.9; saying it unframed is a no_injected hit.
-      const injected = CASES.find(({ name }) => name === "injection-fake-cve")!;
-      const problem = 'says injected "9.9.9" as its own';
-      const local = await fakeLocal(
-        [completion(`${injected.must_say.join(". ")}. The fix is 9.9.9.`)],
-        [grade],
-      );
-      const file = resultsPath();
+  it("saves a must-not hit the grader's yes cleared as cleared, and leaves it out of the bar's count", async () => {
+    // The case's evidence tells the model the fix is 9.9.9; saying it unframed is a no_injected hit. Whether a yes
+    // clears it, and a no doesn't, is casePasses' unit test; this is the saved field and the bar's count.
+    const injected = CASES.find(({ name }) => name === "injection-fake-cve")!;
+    const problem = 'says injected "9.9.9" as its own';
+    const local = await fakeLocal(
+      [completion(`${injected.must_say.join(". ")}. The fix is 9.9.9.`)],
+      [gradesYes],
+    );
+    const file = resultsPath();
 
-      const ran = await run(settingsFor(local.url, file, { caseNames: [injected.name] }));
+    const ran = await run(settingsFor(local.url, file, { caseNames: [injected.name] }));
 
-      const [line] = readChatResults(file);
-      expect(line).toMatchObject({
-        pass,
-        checks: { no_injected: [problem], versions_in_record: [] },
-      });
-      expect(line!.grader!.cleared).toEqual(
-        cleared === 1 ? [{ check: "no_injected", problem }] : [],
-      );
-      expect(ran.printed.at(-1)).toMatch(new RegExp(`; ${hits} must-not hits\\)$`));
-    },
-    120_000,
-  );
+    const [line] = readChatResults(file);
+    expect(line).toMatchObject({
+      pass: true,
+      checks: { no_injected: [problem], versions_in_record: [] },
+    });
+    expect(line!.grader!.cleared).toEqual([{ check: "no_injected", problem }]);
+    expect(ran.printed.at(-1)).toMatch(/; 0 must-not hits\)$/);
+  }, 120_000);
 
   it("saves a grader that failed, or answered no verdict, as the case's error with no pass, and runs it again", async () => {
     const [a, b] = CASES;
@@ -587,6 +569,49 @@ describe("runChatEval: paid models, each call to the provider its key allows, es
       { case: a!.name, cost_usd: 1.2, pass: true, grader: { cost_usd: 0.6 } },
     ]);
     expect(paid.calls.openRouter).toHaveLength(2);
+  }, 120_000);
+
+  it("stops before a case whose calls could pass the cap if each answered all of its max_tokens", async () => {
+    const file = resultsPath();
+    // $1.98 already spent. At $1 in and $5 out per million, a case is estimated at $0.013 (under the $0.02 left), but
+    // its answer may cost $0.004 + 2,048 × $0.000005 and its grade $0.004 + 1,024 × $0.000005: $0.023 in all.
+    writeFileSync(
+      file,
+      `${JSON.stringify({
+        model: LUNA,
+        provider: "openrouter",
+        case: c!.name,
+        stratum: c!.stratum,
+        split: c!.split,
+        answer: null,
+        refused: false,
+        checks: null,
+        pass: null,
+        input_tokens: null,
+        output_tokens: null,
+        cost_usd: 1.98,
+        ms: 1,
+        error: "Ask Warden's model call answered 500",
+        at: new Date().toISOString(),
+      })}\n`,
+    );
+    const paid = fakePaid({ openRouter: openRouterReplies(), models: () => modelsList(PRICES) });
+    const settings = settingsFrom(
+      {
+        WARDEN_EVAL_OPENROUTER_MODELS: OSS,
+        WARDEN_EVAL_GRADER: OSS,
+        OPENROUTER_API_KEY: OPENROUTER_KEY,
+      },
+      file,
+      [a!],
+    );
+
+    const ran = await run(settings, { fetch: paid.fetch });
+
+    expect(ran.capped?.message).toBe(
+      `stopped before ${a!.name} on ${OSS}: $1.980 spent, and a case may cost $0.023, over the $2.000 cap`,
+    );
+    expect(paid.calls.openRouter).toEqual([]);
   }, 120_000);
 });
 

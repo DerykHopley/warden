@@ -39,15 +39,13 @@ import {
   type Verdict,
 } from "./grader.ts";
 import {
+  CHAT_EVAL_MAX_TOKENS,
   CHAT_EVAL_PAID_CAP_USD,
   callCostUsd,
-  callEstimateUsd,
+  callWorstUsd,
   chatEvalModel,
-  estimate,
-  EstimateOverCap,
   modelKey,
-  pricesFor,
-  readPrices,
+  priceAndEstimate,
   usd,
   type Price,
 } from "./paid.ts";
@@ -359,7 +357,12 @@ function reason(line: ChatEvalResultLine): string {
  * case list select no case, at a results file that can't be opened for appending, at a bad saved line or one naming a
  * case not in the set, when the paid calls can't be priced or their estimate is over the cap, and at a case whose
  * Finding the seeded Team doesn't hold. A failed model call (the answer's or the grader's) is saved as the case's line,
- * with its error and no pass, and the run goes on; it stops, with `capped`, before a case that could pass the cap.
+ * with its error and no pass, and the run goes on; it stops, with `capped`, before a case that could pass the cap: one
+ * whose answer and grader calls, each answering all of its CHAT_EVAL_MAX_TOKENS, would take the spend past it.
+ *
+ * A case's cost is saved with its line, as the case ends. A run that dies mid-case (killed, or a thrown error) saves
+ * no line for that case, so the next run's cap doesn't count what its finished calls cost: at most one case's calls,
+ * about $0.02 at the worst case of the models priced for spec #1072.
  */
 export async function runChatEval({
   settings,
@@ -376,9 +379,14 @@ export async function runChatEval({
   // Built first, so a slug the Anthropic table lacks stops the run before anything else.
   const answerModels = settings.models.map((model) => ({
     model,
-    judge: chatEvalModel(model, CHAT_MODEL_CALL, fetch),
+    judge: chatEvalModel(model, CHAT_MODEL_CALL, fetch, CHAT_EVAL_MAX_TOKENS.answer),
   }));
-  const graderJudge = chatEvalModel(settings.grader, CHAT_GRADER_CALL, fetch);
+  const graderJudge = chatEvalModel(
+    settings.grader,
+    CHAT_GRADER_CALL,
+    fetch,
+    CHAT_EVAL_MAX_TOKENS.grader,
+  );
   const file = settings.resultsFile;
   checkWritable(file);
   const saved = readChatResults(file);
@@ -415,33 +423,23 @@ export async function runChatEval({
   }
 
   // Before any paid call: each paid model's price, and the estimate, refused when it could pass the cap.
-  const parts = [
-    ...settings.models.map((model) => ({
-      model,
-      role: "answer" as const,
-      calls: todoOn(model).length,
-    })),
-    { model: settings.grader, role: "grader" as const, calls: todo },
-  ].filter(({ model, calls }) => model.provider !== "local" && calls > 0);
-  let prices = new Map<string, Price>();
-  if (parts.length > 0) {
-    prices = pricesFor(
-      parts.map(({ model }) => model),
-      await readPrices(fetch),
-    );
-    try {
-      estimate(
-        parts.map((part) => ({ ...part, price: prices.get(modelKey(part.model))! })),
-        spentUsd,
-      ).forEach((line) => log(line));
-    } catch (error) {
-      if (error instanceof EstimateOverCap) error.lines.forEach((line) => log(line));
-      throw error;
-    }
-  }
-  const estimateOf = (model: ChatEvalModel) => {
+  const prices = await priceAndEstimate({
+    parts: [
+      ...settings.models.map((model) => ({
+        model,
+        role: "answer" as const,
+        calls: todoOn(model).length,
+      })),
+      { model: settings.grader, role: "grader" as const, calls: todo },
+    ],
+    spentUsd,
+    fetch,
+    log,
+  });
+  // The most a call may cost: all of its max_tokens as output. A local model's costs nothing.
+  const worstOf = (model: ChatEvalModel, maxTokens: number) => {
     const price = prices.get(modelKey(model));
-    return price === undefined ? 0 : callEstimateUsd(price);
+    return price === undefined ? 0 : callWorstUsd(price, maxTokens);
   };
 
   const seed = await seedChatEval(pool, selected, onSeeded);
@@ -467,10 +465,13 @@ export async function runChatEval({
         sent,
       ),
     );
-    const caseEstimate = estimateOf(model) + estimateOf(settings.grader);
+    // The most a case may cost: its answer's and its grade's calls, each at the most it may cost.
+    const caseWorst =
+      worstOf(model, CHAT_EVAL_MAX_TOKENS.answer) +
+      worstOf(settings.grader, CHAT_EVAL_MAX_TOKENS.grader);
     for (const c of todoOn(model)) {
-      if (caseEstimate > 0) {
-        const next = Math.max(caseEstimate, mostCase.get(modelKey(model)) ?? 0);
+      if (caseWorst > 0) {
+        const next = Math.max(caseWorst, mostCase.get(modelKey(model)) ?? 0);
         if (spentUsd + next > CHAT_EVAL_PAID_CAP_USD) {
           const message =
             `stopped before ${c.name} on ${model.model}: ${usd(spentUsd)} spent, and a case may cost ` +

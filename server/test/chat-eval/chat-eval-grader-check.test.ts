@@ -12,7 +12,8 @@ import {
 import { runCommand } from "../child-process.ts";
 import { poolAs } from "../databases.ts";
 import { loadChatCases } from "./cases.ts";
-import { checkGrader, GRADER_CHECK_ANSWERS } from "./grader-check.ts";
+import { fakePaid, modelsList } from "./fake-paid.ts";
+import { checkGrader, estimateGraderCheck, GRADER_CHECK_ANSWERS } from "./grader-check.ts";
 
 const CASES = loadChatCases();
 const SERVER_DIR = fileURLToPath(new URL("../../", import.meta.url));
@@ -65,6 +66,53 @@ describe("GRADER_CHECK_ANSWERS: the grader check's answers", () => {
     const names = new Set(CASES.map(({ name }) => name));
     expect(GRADER_CHECK_ANSWERS.every((a) => names.has(a.case))).toBe(true);
     expect(GRADER_CHECK_ANSWERS.filter((a) => a.expected === "yes")).toHaveLength(3);
+  });
+});
+
+describe("estimateGraderCheck: a paid grader priced, estimated and capped before the check's first call", () => {
+  const SONNET = "anthropic/claude-sonnet-5.5";
+  const sonnet = { provider: "anthropic", model: SONNET, apiKey: "sk-ant-test" } as const;
+
+  it("prints the estimate for one call per answer, beside the cap", async () => {
+    const paid = fakePaid({ models: () => modelsList({ [SONNET]: ["0.000002", "0.00001"] }) });
+    const printed: string[] = [];
+
+    await estimateGraderCheck({ grader: sonnet, fetch: paid.fetch, log: (l) => printed.push(l) });
+
+    // 12 calls, each taken as 4,000 tokens at $2 per million and 500 at $10.
+    expect(printed).toEqual([
+      "estimate: 12 paid calls, each taken as about 4,000 input and 500 output tokens",
+      `  anthropic ${SONNET} (grader): 12 calls at $2.00 in, $10.00 out per million tokens, $0.156`,
+      "estimate by key: Anthropic $0.156, OpenRouter $0.000, total $0.156, with $0.000 already spent in the " +
+        "results file, beside the $2.000 cap",
+    ]);
+  });
+
+  it.each([
+    [
+      "its estimate is over the cap",
+      () => modelsList({ [SONNET]: ["0.1", "0.1"] }),
+      "over the $2.000 cap",
+    ],
+    ["the grader has no listed price", () => modelsList({}), `has no price for ${SONNET}`],
+  ])("refuses when %s", async (_row, models, message) => {
+    const paid = fakePaid({ models });
+
+    await expect(
+      estimateGraderCheck({ grader: sonnet, fetch: paid.fetch, log: () => {} }),
+    ).rejects.toThrow(message);
+  });
+
+  it("reads no price for a local grader", async () => {
+    const paid = fakePaid({ models: () => modelsList({}) });
+
+    await estimateGraderCheck({
+      grader: { provider: "local", model: "qwen3:32b", url: "http://127.0.0.1:1/v1" },
+      fetch: paid.fetch,
+      log: () => {},
+    });
+
+    expect(paid.calls.models).toEqual([]);
   });
 });
 

@@ -227,6 +227,19 @@ describe("docs/data.md", () => {
     expect(keyring).toContain("`ANTHROPIC_API_KEY`");
   });
 
+  it("names the keyring services the committed .envrc reads for OpenRouter and Langfuse, shared across projects (#1082)", () => {
+    const keyring = row("The local keyring (development only)");
+    for (const service of ["openrouter", "langfuse-cloud-public-key", "langfuse-cloud-secret-key"])
+      expect(keyring).toContain(`\`${service}\``);
+    for (const stale of [
+      "warden-openrouter-api-key",
+      "warden-langfuse-public-key",
+      "warden-langfuse-secret-key",
+    ])
+      expect(keyring).not.toContain(stale);
+    expect(keyring).toMatch(/`openrouter`[^)]*shared across the owner's projects/);
+  });
+
   it("says the chat eval reads OpenRouter's models list with no data sent (#1082)", () => {
     expect(leaves.replace(/\s+/g, " ")).toMatch(/OpenRouter's models list[^.]*no data sent/);
   });

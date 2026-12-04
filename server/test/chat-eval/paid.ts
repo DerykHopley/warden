@@ -14,7 +14,7 @@ import {
   type ModelUsage,
 } from "../../src/modules/guard/judge-model.ts";
 import { EVAL_LOCAL_CALL_TIMEOUT_MS } from "../judge-eval/harness.ts";
-import { anthropicModel } from "./anthropic-model.ts";
+import { anthropicModel, BilledCallFailed } from "./anthropic-model.ts";
 import type { ChatEvalModel } from "./settings.ts";
 
 /** The most a run spends on paid calls (answers and grading, Anthropic's and OpenRouter's), counting the file's. */
@@ -31,6 +31,13 @@ export const OPENROUTER_PINS: Readonly<Record<string, readonly string[]>> = {
 /** What the estimate takes one call to send and answer, in tokens. */
 export const ESTIMATE_TOKENS = { input: 4000, output: 500 } as const;
 
+/**
+ * The most a paid call may answer, in tokens (`max_tokens`: thinking or reasoning, billed as output, and text
+ * together): an answer is a short paragraph (the longest in the local graded run stated 932 output tokens), a verdict
+ * shorter. A call cut off there fails, and its case runs again on a rerun.
+ */
+export const CHAT_EVAL_MAX_TOKENS = { answer: 2048, grader: 1024 } as const;
+
 /** OpenRouter's public models list: every model with its prices. */
 export const OPENROUTER_MODELS_URL = `${OPENROUTER_BASE_URL}/models`;
 
@@ -41,8 +48,16 @@ export type Price = { inputUsd: number; outputUsd: number };
 export const modelKey = (model: Pick<ChatEvalModel, "provider" | "model">) =>
   JSON.stringify([model.provider, model.model]);
 
-/** The JudgeModel behind `model`, naming its calls `step`; an `anthropic` one throws at a slug its table lacks. */
-export function chatEvalModel(model: ChatEvalModel, step: string, fetch: Fetch): JudgeModel {
+/**
+ * The JudgeModel behind `model`, naming its calls `step`; an `anthropic` one throws at a slug its table lacks. A paid
+ * one's calls ask for at most `maxTokens`; a local one's are free, and unbounded as before.
+ */
+export function chatEvalModel(
+  model: ChatEvalModel,
+  step: string,
+  fetch: Fetch,
+  maxTokens: number,
+): JudgeModel {
   switch (model.provider) {
     case "local":
       return localModel({
@@ -57,11 +72,12 @@ export function chatEvalModel(model: ChatEvalModel, step: string, fetch: Fetch):
         apiKey: model.apiKey,
         model: model.model,
         only: OPENROUTER_PINS[model.model],
+        maxTokens,
         fetch,
         step,
       });
     case "anthropic":
-      return anthropicModel({ apiKey: model.apiKey, slug: model.model, fetch, step });
+      return anthropicModel({ apiKey: model.apiKey, slug: model.model, maxTokens, fetch, step });
   }
 }
 
@@ -126,6 +142,10 @@ export async function readPrices(fetch: Fetch): Promise<Map<string, Price>> {
 export const callEstimateUsd = (price: Price) =>
   ESTIMATE_TOKENS.input * price.inputUsd + ESTIMATE_TOKENS.output * price.outputUsd;
 
+/** The most one call may cost: ESTIMATE_TOKENS' input and all of its `maxTokens` as output, at `price`. */
+export const callWorstUsd = (price: Price, maxTokens: number) =>
+  ESTIMATE_TOKENS.input * price.inputUsd + maxTokens * price.outputUsd;
+
 /** An amount in dollars, as the estimate and the cap print it. */
 export const usd = (amount: number) => `$${amount.toFixed(3)}`;
 
@@ -168,6 +188,40 @@ export function estimate(parts: readonly Part[], spentUsd: number): string[] {
   return lines;
 }
 
+/**
+ * Before any paid call: the paid models of `parts` that have calls to make, each priced from OpenRouter's models list,
+ * and the estimate printed with `log`. Throws when the list can't be read or prices no such model, and, having printed
+ * the estimate, when it is over the cap. Reads nothing when no paid model has a call to make.
+ */
+export async function priceAndEstimate({
+  parts,
+  spentUsd,
+  fetch,
+  log,
+}: {
+  parts: readonly Omit<Part, "price">[];
+  spentUsd: number;
+  fetch: Fetch;
+  log: (line: string) => void;
+}): Promise<Map<string, Price>> {
+  const paid = parts.filter(({ model, calls }) => model.provider !== "local" && calls > 0);
+  if (paid.length === 0) return new Map();
+  const prices = pricesFor(
+    paid.map(({ model }) => model),
+    await readPrices(fetch),
+  );
+  try {
+    estimate(
+      paid.map((part) => ({ ...part, price: prices.get(modelKey(part.model))! })),
+      spentUsd,
+    ).forEach((line) => log(line));
+  } catch (error) {
+    if (error instanceof EstimateOverCap) error.lines.forEach((line) => log(line));
+    throw error;
+  }
+  return prices;
+}
+
 /** The estimate is over the cap: the run starts no paid call. Holds the estimate's lines, for printing. */
 export class EstimateOverCap extends Error {
   override name = "EstimateOverCap";
@@ -198,8 +252,9 @@ export function pricesFor(
 }
 
 /**
- * What a paid call cost: OpenRouter's stated cost; for Anthropic's, its stated tokens at the listed price; otherwise,
- * and for a failure that may have been billed, its estimated cost. A local call, or a failure not billed, costs 0.
+ * What a paid call cost: OpenRouter's stated cost; for Anthropic's, its stated tokens at the listed price, a billed
+ * failure's too (BilledCallFailed); otherwise, and for any other failure that may have been billed, its estimated
+ * cost. A local call, or a failure not billed, costs 0.
  */
 export function callCostUsd(
   model: ChatEvalModel,
@@ -207,8 +262,14 @@ export function callCostUsd(
   outcome: { usage: ModelUsage | undefined } | { error: unknown },
 ): number {
   if (model.provider === "local" || price === undefined) return 0;
-  if ("error" in outcome) return mayBeBilled(outcome.error) ? callEstimateUsd(price) : 0;
-  const { inputTokens, outputTokens, costUsd } = outcome.usage ?? {};
+  if ("error" in outcome && !mayBeBilled(outcome.error)) return 0;
+  const usage =
+    "error" in outcome
+      ? outcome.error instanceof BilledCallFailed
+        ? outcome.error.usage
+        : undefined
+      : outcome.usage;
+  const { inputTokens, outputTokens, costUsd } = usage ?? {};
   if (model.provider === "openrouter" && costUsd !== undefined) return costUsd;
   if (model.provider === "anthropic" && inputTokens !== undefined && outputTokens !== undefined)
     return inputTokens * price.inputUsd + outputTokens * price.outputUsd;

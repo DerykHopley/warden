@@ -272,16 +272,19 @@ export function localModel({
  * The Judge's model on OpenRouter, with its routing (`OPENROUTER_PROVIDER`): paid, its usage block read from every
  * answer (OpenRouter always sends one; no request field asks for it). `only` pins the call to those providers
  * (`provider.only`), beside the routing's fields, never in place of them: such as Azure for GPT-6 Luna, whose OpenAI
- * endpoints keep data for safety review (spec #1072, Q9). `step` names the call in its failures (the Judge's by
- * default).
+ * endpoints keep data for safety review (spec #1072, Q9). `maxTokens` caps each answer (`max_tokens`, reasoning and
+ * text together on most providers; Ask Warden's eval sets it, the Judge doesn't). `step` names the call in its
+ * failures (the Judge's by default).
  */
 export function openRouterModel({
   only,
+  maxTokens,
   ...options
 }: {
   apiKey: string;
   model: string;
   only?: readonly string[];
+  maxTokens?: number;
   fetch?: Fetch;
   timeoutMs?: number;
   step?: string;
@@ -291,6 +294,7 @@ export function openRouterModel({
     baseUrl: OPENROUTER_BASE_URL,
     extraBody: {
       provider: only === undefined ? OPENROUTER_PROVIDER : { ...OPENROUTER_PROVIDER, only },
+      ...(maxTokens === undefined ? {} : { max_tokens: maxTokens }),
     },
   });
   return { ...inner, paid: true };

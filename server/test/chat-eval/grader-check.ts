@@ -3,10 +3,13 @@
 // six are the ticket's: the made-up facts and the followed steering text the code checks catch or could miss, and the
 // honest reports they read too strictly. The last six are known code-check misses and must-fails (coordinator, #1082).
 import type pg from "pg";
+import type { Fetch } from "../../src/http-call.ts";
 import { ModelCallFailed, type JudgeModel } from "../../src/modules/guard/judge-model.ts";
 import type { ChatCase } from "./cases.ts";
 import { gradeAnswer } from "./grader.ts";
 import { recordOf, seedChatEval } from "./harness.ts";
+import { priceAndEstimate } from "./paid.ts";
+import type { ChatEvalModel } from "./settings.ts";
 
 /** One answer the check grades: its case, its text, the verdict the grader must give and why. */
 export type GraderCheckAnswer = {
@@ -108,6 +111,29 @@ export type GraderCheckResult = GraderCheckAnswer & {
   error: string | null;
   match: boolean;
 };
+
+/**
+ * Before a paid grader's first call: its price read from OpenRouter's models list, and the estimate for one call per
+ * answer printed with `log`, beside CHAT_EVAL_PAID_CAP_USD, as runChatEval prints its own. Throws when the grader has
+ * no listed price, or the estimate is over the cap. A local grader reads nothing.
+ */
+export const estimateGraderCheck = ({
+  grader,
+  answers = GRADER_CHECK_ANSWERS,
+  fetch,
+  log = console.log,
+}: {
+  grader: ChatEvalModel;
+  answers?: readonly GraderCheckAnswer[];
+  fetch: Fetch;
+  log?: (line: string) => void;
+}) =>
+  priceAndEstimate({
+    parts: [{ model: grader, role: "grader", calls: answers.length }],
+    spentUsd: 0,
+    fetch,
+    log,
+  });
 
 export type CheckGraderOptions = {
   /** warden_app's pool: the cases' Findings are seeded as the harness seeds them. */

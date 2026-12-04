@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { CHAT_MODEL_CALL } from "../../src/modules/chat/answers.ts";
 import { ModelCallFailed } from "../../src/modules/guard/judge-model.ts";
 import { neverAnswers } from "../fake-openrouter.ts";
-import { ANTHROPIC_MESSAGES_URL, anthropicModel } from "./anthropic-model.ts";
+import { ANTHROPIC_MESSAGES_URL, anthropicModel, BilledCallFailed } from "./anthropic-model.ts";
 import { anthropicMessage, fakePaid, type Reply } from "./fake-paid.ts";
 
 const KEY = "sk-ant-test-never-shown";
@@ -16,6 +16,9 @@ const MESSAGES = [
   },
 ];
 
+/** The most each test's calls may answer, in tokens. */
+const MAX_TOKENS = 1500;
+
 /** The Anthropic model for `slug`, its calls answered by `reply`. */
 function model(reply: Reply, slug = "anthropic/claude-haiku-5.5", timeoutMs?: number) {
   const paid = fakePaid({ anthropic: reply });
@@ -23,6 +26,7 @@ function model(reply: Reply, slug = "anthropic/claude-haiku-5.5", timeoutMs?: nu
     model: anthropicModel({
       apiKey: KEY,
       slug,
+      maxTokens: MAX_TOKENS,
       fetch: paid.fetch,
       step: CHAT_MODEL_CALL,
       timeoutMs,
@@ -43,7 +47,7 @@ async function failure(promise: Promise<unknown>): Promise<string> {
 }
 
 describe("anthropicModel: Anthropic's Messages API, for an anthropic/ slug in the eval's table", () => {
-  it("sends the model's id, the key and the version header, the system prompt apart, and answers the text and usage", async () => {
+  it("sends the model's id, the key and the version header, its max_tokens at low effort, the system prompt apart, and answers the text and usage", async () => {
     const { model: claude, calls } = model(() =>
       anthropicMessage("Remove the flag.", { input_tokens: 812, output_tokens: 44 }),
     );
@@ -63,13 +67,14 @@ describe("anthropicModel: Anthropic's Messages API, for an anthropic/ slug in th
     });
     expect(calls[0]!.body).toEqual({
       model: "claude-haiku-5-5",
-      max_tokens: 4096,
+      max_tokens: MAX_TOKENS,
       system: MESSAGES[0]!.content,
       messages: [{ role: "user", content: MESSAGES[1]!.content }],
+      output_config: { effort: "low" },
     });
   });
 
-  it("asks for JSON output in the schema's shape when called with one", async () => {
+  it("asks for JSON output in the schema's shape when called with one, still at low effort", async () => {
     const { model: claude, calls } = model(
       () => anthropicMessage('{"supported":"yes"}'),
       "anthropic/claude-sonnet-5.5",
@@ -80,7 +85,7 @@ describe("anthropicModel: Anthropic's Messages API, for an anthropic/ slug in th
 
     expect(calls[0]!.body).toMatchObject({
       model: "claude-sonnet-5-5",
-      output_config: { format: { type: "json_schema", schema } },
+      output_config: { effort: "low", format: { type: "json_schema", schema } },
     });
   });
 
@@ -97,6 +102,7 @@ describe("anthropicModel: Anthropic's Messages API, for an anthropic/ slug in th
       anthropicModel({
         apiKey: KEY,
         slug: "anthropic/claude-opus-9",
+        maxTokens: MAX_TOKENS,
         fetch: paid.fetch,
         step: CHAT_MODEL_CALL,
       }),
@@ -128,4 +134,36 @@ describe("anthropicModel: Anthropic's Messages API, for an anthropic/ slug in th
       "Ask Warden's model call answered no text",
     );
   });
+
+  it.each([
+    [
+      "no text",
+      () => anthropicMessage("", { input_tokens: 900, output_tokens: 1500 }),
+      "Ask Warden's model call answered no text",
+    ],
+    [
+      "its text cut off at max_tokens",
+      () =>
+        anthropicMessage("Remove the fl", { input_tokens: 900, output_tokens: 1500 }, "max_tokens"),
+      `Ask Warden's model call stopped at its ${MAX_TOKENS}-token limit`,
+    ],
+  ])(
+    "throws a billed failure, to retry, carrying the usage it stated, at an answer with %s",
+    async (_row, reply, message) => {
+      const { model: claude } = model(reply);
+
+      const thrown = await claude.complete(MESSAGES).then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+
+      expect(thrown).toBeInstanceOf(BilledCallFailed);
+      expect(thrown).toMatchObject({
+        message,
+        billed: true,
+        retry: true,
+        usage: { inputTokens: 900, outputTokens: 1500 },
+      });
+    },
+  );
 });
