@@ -89,6 +89,61 @@ export const usagePiece = (
   usage: { ...usage, total_tokens: usage.prompt_tokens + usage.completion_tokens },
 });
 
+/**
+ * A chunk carrying one piece of a tool call in its delta, as OpenAI's streaming format sends it: the first piece of a
+ * call has its `index`, `id` and function name, and its arguments follow in later pieces with the same `index`.
+ */
+export const toolCallPiece = (part: {
+  index?: number;
+  id?: string;
+  name?: string;
+  arguments?: string;
+}) => ({
+  ...piece(""),
+  choices: [
+    {
+      index: 0,
+      delta: {
+        role: "assistant",
+        content: null,
+        tool_calls: [
+          {
+            ...(part.index === undefined ? {} : { index: part.index }),
+            ...(part.id === undefined ? {} : { id: part.id, type: "function" }),
+            function: {
+              ...(part.name === undefined ? {} : { name: part.name }),
+              ...(part.arguments === undefined ? {} : { arguments: part.arguments }),
+            },
+          },
+        ],
+      },
+      finish_reason: null,
+    },
+  ],
+});
+
+/**
+ * A whole streamed answer that asks for the tools `names`, in order, each with arguments `{}` sent in two pieces, after
+ * `texts`; its usage chunk's finish reason is `tool_calls`.
+ */
+export const streamedToolCalls = (
+  names: string[],
+  {
+    texts = [],
+    usage = { prompt_tokens: 900, completion_tokens: 20 },
+  }: { texts?: string[]; usage?: Parameters<typeof usagePiece>[0] } = {},
+) =>
+  streamed([
+    ...texts.map(piece),
+    ...names.flatMap((name, index) => [
+      toolCallPiece({ index, id: `call_${index + 1}`, name, arguments: "" }),
+      toolCallPiece({ index, arguments: "{" }),
+      toolCallPiece({ index, arguments: "}" }),
+    ]),
+    usagePiece(usage, "tool_calls"),
+    "[DONE]",
+  ]);
+
 /** A mid-stream error, as OpenRouter ends a stream that failed after its 200: a top-level `error`, finish reason `error`. */
 export const errorPiece = (code = 502) => ({
   ...piece(""),

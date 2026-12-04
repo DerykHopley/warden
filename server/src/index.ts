@@ -236,6 +236,9 @@ const appDeps: AppDeps = {
     chatRoutes({
       findings,
       patchAssessments: createPatchAssessment({ findings, withTeam }),
+      // The agent's tools read them (#1157); the route writes neither.
+      fixPrs,
+      writeGrants,
       spending: createSpending({ withTeam }),
       model:
         config.openRouterApiKey === undefined

@@ -4,7 +4,8 @@
 // One POST to Langfuse's OpenTelemetry endpoint as OTLP/HTTP JSON, with Basic auth: no SDK and no exporter (Langfuse's
 // older ingestion API is sunset on Langfuse Cloud). Each body is built field by field from `JudgeTrace` or
 // `ChatTrace`, which hold only the Team id, the outcome (and for a question, the focused Finding's module and Rule id),
-// and each call's model, tokens, cost and times: never a prompt, an event, a question, an answer, a summary, a session
+// and each call's model, tokens, cost, times and (for a question's agent) the names of the tools it asked for: never a
+// tool's arguments or results, a prompt, an event, a question, an answer, a summary, a session
 // id, a Finding's record or id, a developer or a person, so nothing else handed to it can be sent.
 import { randomBytes } from "node:crypto";
 import { callJson, CallFailed, failureCode, type Fetch } from "./http-call.ts";
@@ -30,6 +31,11 @@ export type TracedCall = {
   startedAt: Date;
   endedAt: Date;
   outcome: "answered" | "refused" | "failed";
+  /**
+   * An Ask Warden agent call's tools (#1157): the names of the tools it asked for, empty when none, sent as the
+   * generation's metadata; never their arguments or results. The Judge's calls have none, and send none.
+   */
+  tools?: readonly string[];
 };
 
 /** One Judge run that made at least one call: its Team, its outcome and its calls, in order. */
@@ -41,7 +47,7 @@ export type JudgeTrace = {
 
 /**
  * One Ask Warden question that reached the spending reservation: its Team, the focused Finding's module and Rule id,
- * its outcome, and its calls (none when the Team's daily limit refused it). Tool names join with slice 3.
+ * its outcome, and its calls (none when the Team's daily limit refused it), each with the tool names it asked for (#1157).
  */
 export type ChatTrace = {
   team: string;
@@ -123,6 +129,9 @@ function otlpBody({
       ),
       attribute("langfuse.observation.cost_details", JSON.stringify({ total: call.costUsd })),
       attribute("langfuse.observation.metadata.outcome", call.outcome),
+      ...(call.tools === undefined
+        ? []
+        : [attribute("langfuse.observation.metadata.tools", JSON.stringify([...call.tools]))]),
     ],
   }));
   const root = {

@@ -5,7 +5,9 @@
 //
 // Every request to OpenRouter gets an answer here. `POST /api/v1/chat/completions` with `stream: true` (Ask Warden's
 // call) gets ANSWER_PIECES as server-sent events, one chunk a piece, then OpenRouter's usage chunk with a tiny stated
-// cost (so a Team's daily limit is never reached) and `[DONE]`. Any other request, the Judge's unstreamed call among
+// cost (so a Team's daily limit is never reached) and `[DONE]`, except when its question carries `callsTool`'s marker
+// and it holds no tool result yet: then it asks for that tool (#1157), so Ask Warden's agent makes a second call,
+// which gets the canned answer. A question with no marker gets one call. Any other request, the Judge's unstreamed call among
 // them, gets a 400, which the Judge reads as an unbilled refusal. Each request is appended to the file `log` names
 // (`E2E_FAKE_OPENROUTER_LOG`), when set, as one JSON line of its method, path and JSON body, as the GitHub fake logs,
 // never its headers, so never its Authorization. Only the server's own requests are logged: a Judge run is a child
@@ -43,16 +45,67 @@ const chunk = (content: string, finishReason: string | null = null, usage?: obje
   ...(usage === undefined ? {} : { usage }),
 });
 
+/** Ask Warden's two read tools (#1157), which a question's marker may ask the fake to call. */
+export type ToolName = "status_history" | "fix_pr";
+
+/** The marker a test puts in its question so the fake's first answer to it asks for `tool`. */
+export const callsTool = (tool: ToolName) => `[e2e: call ${tool}]`;
+
+const MARKER = /\[e2e: call (status_history|fix_pr)\]/;
+
+const usage = {
+  ...ANSWER_USAGE,
+  total_tokens: ANSWER_USAGE.prompt_tokens + ANSWER_USAGE.completion_tokens,
+};
+
 /** The canned answer as server-sent events: a keep-alive, a chunk a piece, the usage chunk, then `[DONE]`. */
-function streamedAnswer(): Response {
-  const usage = {
-    ...ANSWER_USAGE,
-    total_tokens: ANSWER_USAGE.prompt_tokens + ANSWER_USAGE.completion_tokens,
-  };
+const streamedAnswer = () =>
+  serverSent([...ANSWER_PIECES.map((piece) => chunk(piece)), chunk("", "stop", usage)]);
+
+/** A call to `tool` with no argument, as OpenRouter streams one: the call in one chunk, then the usage chunk. */
+const streamedToolCall = (tool: ToolName) =>
+  serverSent([
+    {
+      ...chunk(""),
+      choices: [
+        {
+          index: 0,
+          delta: {
+            role: "assistant",
+            content: null,
+            tool_calls: [
+              {
+                index: 0,
+                id: "call_e2e_1",
+                type: "function",
+                function: { name: tool, arguments: "{}" },
+              },
+            ],
+          },
+          finish_reason: null,
+        },
+      ],
+    },
+    chunk("", "tool_calls", usage),
+  ]);
+
+/** The tool a request's question asks the fake to call, unless the request already holds a tool's result. */
+function toolAskedFor(body: unknown): ToolName | undefined {
+  const messages = (body as { messages?: { role?: string; content?: unknown }[] }).messages ?? [];
+  if (messages.some((message) => message.role === "tool")) return undefined;
+  for (const message of messages) {
+    if (message.role !== "user" || typeof message.content !== "string") continue;
+    const marked = MARKER.exec(message.content);
+    if (marked !== null) return marked[1] as ToolName;
+  }
+  return undefined;
+}
+
+/** `chunks` as server-sent events: a keep-alive, a `data:` event a chunk, then `[DONE]`. */
+function serverSent(chunks: object[]): Response {
   const events = [
     ": OPENROUTER PROCESSING\n\n",
-    ...ANSWER_PIECES.map((piece) => `data: ${JSON.stringify(chunk(piece))}\n\n`),
-    `data: ${JSON.stringify(chunk("", "stop", usage))}\n\n`,
+    ...chunks.map((sent) => `data: ${JSON.stringify(sent)}\n\n`),
     "data: [DONE]\n\n",
   ];
   const encoder = new TextEncoder();
@@ -92,7 +145,8 @@ export function createFakeOpenRouter({ log }: { log?: string | undefined } = {})
     if (request.method !== "POST" || url.pathname !== COMPLETIONS_PATH || !streams) {
       return badRequest();
     }
-    return streamedAnswer();
+    const tool = toolAskedFor(body);
+    return tool === undefined ? streamedAnswer() : streamedToolCall(tool);
   };
 }
 

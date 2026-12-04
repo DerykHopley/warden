@@ -153,6 +153,11 @@ export interface Findings {
   /** The Team's Findings, each parsed with Finding v1, so they come back read-only. */
   list(team: string): Promise<Finding[]>;
   /**
+   * The Team's Findings among `ids`, each parsed with Finding v1, ordered by id: an id the Team doesn't have isn't
+   * listed. Empty `ids` answers none, without a query.
+   */
+  byIds(team: string, ids: readonly string[]): Promise<Finding[]>;
+  /**
    * The refs of the Assets of kind `kind` that the Team's Findings from `module` in any of `statuses` are on, each
    * once, in order: read without loading the Findings.
    */
@@ -404,6 +409,20 @@ export function createFindings({
     list(team) {
       return withTeam(team, async (tx) =>
         (await tx.selectFrom("findings").selectAll().orderBy("id").execute()).map(fromRow),
+      );
+    },
+
+    byIds(team, ids) {
+      if (ids.length === 0) return Promise.resolve([]);
+      return withTeam(team, async (tx) =>
+        (
+          await tx
+            .selectFrom("findings")
+            .selectAll()
+            .where("id", "in", [...ids])
+            .orderBy("id")
+            .execute()
+        ).map(fromRow),
       );
     },
 
