@@ -14,7 +14,10 @@
 // (`seedGinkgoHookTokens`, handed to the test workers as `E2E_HOOK_TOKENS`), and the server a pseudonym key made for
 // the run, so the hook endpoint stores events (story 7); Hazel gets a hook token at the Content tier and its Judge
 // on its own model, a fake OpenAI-compatible server on 127.0.0.1 run here (`startHazelModel`), so a session it sends
-// is judged with no OpenRouter key (story 9); Ivy is opened by Irene, its Admin, and Jean, its Member, and never by
+// is judged without OpenRouter (story 9); the server reaches OpenRouter only through its fake (`fake-openrouter.ts`,
+// installed by `fake-openrouter-preload.ts`), with a stand-in key, so Ask Warden answers with the fake's canned stream
+// and logs each request to `E2E_FAKE_OPENROUTER_LOG` as the GitHub fake does (spec #1072), and any other Judge run's
+// call gets the fake's 400; Ivy is opened by Irene, its Admin, and Jean, its Member, and never by
 // Karen, whom the invitation tests invite and open Warden as (spec #561, stories 1 and 3), the server's Clerk calls
 // answered by the Clerk fake (`fake-clerk.ts`, installed by `fake-clerk-preload.ts`), which logs them to
 // `E2E_FAKE_CLERK_LOG` as the GitHub fake does, answers each Team's membership list from its people here
@@ -426,6 +429,11 @@ export default async function globalSetup() {
     writeFileSync(discordLog, "");
     const discordDown = join(fakeDiscord, "down.txt");
     writeFileSync(discordDown, "");
+    // The OpenRouter fake's log, likewise (`fake-openrouter.ts`).
+    const fakeOpenRouter = mkdtempSync(join(tmpdir(), "warden-e2e-openrouter-"));
+    cleanup.push(() => rmSync(fakeOpenRouter, { recursive: true, force: true }));
+    const openRouterLog = join(fakeOpenRouter, "calls.jsonl");
+    writeFileSync(openRouterLog, "");
     // Each Team the setup opens, and so each Organization the Clerk fake lists people for: `open` refuses any other.
     const teams: Team[] = [ACME, BLUEBIRD, CEDAR, DAHLIA, ELM, FIR, GINKGO, HAZEL, IVY, JUNIPER];
     const clerkPeople = Object.fromEntries(
@@ -473,6 +481,10 @@ export default async function globalSetup() {
           E2E_FAKE_GITHUB_LOG: githubLog,
           E2E_FAKE_DISCORD_LOG: discordLog,
           E2E_FAKE_DISCORD_DOWN: discordDown,
+          // A stand-in, never a real key: every OpenRouter call is answered by the fake (`fake-openrouter.ts`). Ask
+          // Warden's route needs a key to answer, and it's handed on to Judge runs too (`JUDGE_VARIABLES`).
+          OPENROUTER_API_KEY: "e2e-openrouter-key-unused",
+          E2E_FAKE_OPENROUTER_LOG: openRouterLog,
           // The Team creation limit is `discord` (its default), on the fake's server, so a Create runs the Discord
           // check (#855).
           WARDEN_DISCORD_SERVER_ID: DISCORD_SERVER.id,
@@ -490,6 +502,7 @@ export default async function globalSetup() {
             preload("e2e/fake-github-preload.ts"),
             preload("e2e/fake-clerk-preload.ts"),
             preload("e2e/fake-discord-preload.ts"),
+            preload("e2e/fake-openrouter-preload.ts"),
             preload("e2e/scan-job-start-delay.ts"),
           ].join(" "),
         });
@@ -579,6 +592,7 @@ export default async function globalSetup() {
     process.env.E2E_FAKE_CLERK_LEFT = clerkLeft;
     process.env.E2E_FAKE_DISCORD_LOG = discordLog;
     process.env.E2E_FAKE_DISCORD_DOWN = discordDown;
+    process.env.E2E_FAKE_OPENROUTER_LOG = openRouterLog;
     process.env.E2E_SIGNING_JWK = JSON.stringify(await exportJWK(privateKey));
     process.env.E2E_HOOK_TOKENS = JSON.stringify(hookTokens);
     process.env.E2E_HAZEL_HOOK_TOKEN = hazelToken;

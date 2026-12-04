@@ -1,7 +1,11 @@
 // The Ask Warden panel (docs/design.md: Side panel, Layout, Motion): its starting state by window width, floating and
 // Esc, full screen on a phone, pinning and the divider, a person's choice kept over a reload, and stories 9 and 3 end
-// to end: a Member's detail card for a chosen Finding, and the Proposal she made in it.
+// to end: a Member's detail card for a chosen Finding, and the Proposal she made in it; and stories 1 and 2 of spec
+// #1072: her question about a Finding answered by the OpenRouter fake's canned stream (`fake-openrouter.ts`), and the
+// one-Finding reply on Overview, which sends nothing.
+import { readFileSync } from "node:fs";
 import type { Page } from "@playwright/test";
+import { ANSWER, type Logged } from "./fake-openrouter.ts";
 import { isOnTop } from "./on-top.ts";
 import { ACME, expect, GRACE, sessionToken, signingKey, test } from "./session.ts";
 
@@ -226,6 +230,109 @@ test("story 3: after Grace proposes on a seeded Finding, she sees the Proposal i
     });
     expect(rejected.status).toBe(200);
   }
+});
+
+/** The OpenRouter fake's log (`fake-openrouter.ts`): each request the server sent it, in order. */
+function openRouterRequests(): Logged[] {
+  return readFileSync(process.env.E2E_FAKE_OPENROUTER_LOG!, "utf8")
+    .split("\n")
+    .filter((line) => line !== "")
+    .map((line) => JSON.parse(line) as Logged);
+}
+
+/** Every message's text in a logged request's body, joined: what the model was asked. */
+const askedIn = (logged: Logged) =>
+  ((logged.body as { messages?: { content: string }[] }).messages ?? [])
+    .map((message) => message.content)
+    .join("\n");
+
+/** Sends `question` in the panel, and waits for Warden's answer to it to end. */
+async function ask(page: Page, question: string) {
+  await panel(page).getByRole("textbox", { name: "Message" }).fill(question);
+  await panel(page).getByRole("button", { name: "Send" }).click();
+  const answer = panel(page).locator('.chat-message[data-from="warden"]').last();
+  await expect(answer).toHaveAttribute("aria-busy", "false");
+  return answer;
+}
+
+test("stories 1 and 2: a Member asks about one of Acme's Guard repo Findings, and reads each answer streamed whole", async ({
+  page,
+  baseURL,
+}) => {
+  const origin = new URL(baseURL!).origin;
+  const token = await sessionToken(await signingKey(), origin, GRACE, ACME, "member");
+  const findings = (await (
+    await fetch(`${origin}/api/findings`, { headers: { Authorization: `Bearer ${token}` } })
+  ).json()) as {
+    findings: {
+      id: string;
+      title: string;
+      module: string;
+      rule_id: string;
+      asset: { kind: string };
+    }[];
+  };
+  const target = findings.findings.find((f) => f.module === "guard" && f.asset.kind === "repo")!;
+  expect(target).toBeDefined();
+  const before = openRouterRequests().length;
+
+  await openAt(page, 1024);
+  await page.goto(`/findings?finding=${target.id}`);
+  await expect(panel(page).locator(".detail-card").getByRole("heading", { level: 3 })).toHaveText(
+    target.title,
+  );
+
+  const first = await ask(page, "What is this?");
+  await expect(first).toHaveText(ANSWER);
+  const second = await ask(page, "How do I fix it?");
+  await expect(second).toHaveText(ANSWER);
+  await expect(panel(page).locator(".chat-message").allTextContents()).resolves.toEqual([
+    "What is this?",
+    ANSWER,
+    "How do I fix it?",
+    ANSWER,
+  ]);
+
+  // Other workers' tests send to the fake too (decisions.spec.ts asks its own questions about Bluebird's Findings, whose
+  // titles the demo seed makes alike): the requests since `before` asking one of this test's questions about this
+  // Finding are its two.
+  const questions = ["What is this?", "How do I fix it?"];
+  const sent = openRouterRequests()
+    .slice(before)
+    .filter(
+      (logged) =>
+        askedIn(logged).includes(target.title) &&
+        questions.some((question) => askedIn(logged).includes(question)),
+    );
+  expect(sent).toHaveLength(2);
+  for (const [i, logged] of sent.entries()) {
+    expect(logged).toMatchObject({
+      method: "POST",
+      path: "/api/v1/chat/completions",
+      body: {
+        stream: true,
+        provider: { zdr: true, data_collection: "deny", require_parameters: true },
+      },
+    });
+    expect(askedIn(logged)).toContain(target.rule_id);
+    expect(askedIn(logged)).toContain(questions[i]);
+  }
+});
+
+test("on Overview, a question gets the one-Finding reply, and OpenRouter gets no request", async ({
+  page,
+}) => {
+  const question = `What should I fix first on the Overview? (${test.info().project.name})`;
+  await page.setViewportSize({ width: 1024, height: 900 });
+  await page.goto("/overview");
+  await askWarden(page).click();
+
+  const answer = await ask(page, question);
+
+  await expect(answer).toHaveText(
+    "Ask Warden answers about one Finding at a time for now. Open a Finding, then ask about it.",
+  );
+  expect(openRouterRequests().filter((logged) => askedIn(logged).includes(question))).toEqual([]);
 });
 
 test.describe("motion", () => {

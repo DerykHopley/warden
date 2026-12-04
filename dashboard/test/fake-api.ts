@@ -107,6 +107,8 @@ export type Routes = {
   judgeModel?: () => Answer;
   /** PUT /api/judge/model, with the parsed body. */
   setJudgeModel?: (body: unknown) => Answer;
+  /** POST /api/chat/answers, with the parsed body and the request's signal: Ask Warden's answer (spec #1072). */
+  chatAnswer?: (body: unknown, signal: AbortSignal | undefined) => Answer;
 };
 
 const sentBody = (init: RequestInit | undefined): unknown =>
@@ -258,6 +260,9 @@ export function serve(routes: Routes) {
     }
     if (url === "/api/judge/model" && method === "PUT" && routes.setJudgeModel) {
       return routes.setJudgeModel(sentBody(init));
+    }
+    if (url === "/api/chat/answers" && method === "POST" && routes.chatAnswer) {
+      return routes.chatAnswer(sentBody(init), init?.signal ?? undefined);
     }
     throw new Error(`The test gave no answer for ${method} ${url}`);
   });

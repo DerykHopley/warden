@@ -14,6 +14,13 @@ const MODEL_SET = "qwen3.8:27b";
 
 const judgeSection = (page: Page) => page.getByRole("region", { name: "Judge's model" });
 
+// Setup hides the section until a desktop app needs it, and `PUT /api/judge/model` still sets the model: the tests stay
+// for when it comes back.
+test.skip(
+  true,
+  "spec #1072 Q16: Setup's Judge's model section is hidden until a desktop app needs it",
+);
+
 // Acme starts on OpenRouter, so a run that failed before Use OpenRouter leaves nothing for the next one to trip on.
 test.beforeEach(() => sendAsAdmin(ACME, "PUT", "/api/judge/model", { local_model: null }));
 
