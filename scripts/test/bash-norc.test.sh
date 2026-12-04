@@ -5,9 +5,11 @@
 # .bashrc that puts another folder first on PATH makes a test's fake lose to the real command. With HOME unset, bash
 # uses the passwd home, so it runs the owner's own ~/.bashrc. A `bash <script file>` never runs a .bashrc, so it's left
 # alone. One rule for every `bash -c`, env -i or not, so the check stays a plain line check:
-#   - fixtures: `bash -c`, `bash -ec`, `bash -e -c`, `bash -c --norc` (there --norc is the command string) and an
-#     `env -i \` line followed by `bash -c` are each named as file:line; `bash --norc -c`, `bash <script file>` and a
-#     comment aren't;
+#   - fixtures: `bash -c`, `bash -ec`, `bash -e -c`, `bash -c --norc` (there --norc is the command string), an
+#     `env -i \` line followed by `bash -c`, `bash --rcfile <file> -c`, `bash --init-file <file> -c` and
+#     `bash -c true # note` are each named as file:line; `bash --norc -c`, `bash <script file>`, a comment, a bash -c
+#     in a trailing comment, `bash --norc --rcfile <file> -c` and `bash --rcfile <file> --norc -c` aren't (a line stops
+#     at its first word that starts with #, so a # word inside a quoted string hides a bash -c after it on that line);
 #   - the repo: no scripts/test/*.test.sh or scripts/test/lib/*.sh line is named (this file is left out: its fixtures
 #     and the socket case run `bash -c` on purpose);
 #   - the socket case: with a socket on stdin (python3's socketpair) and a scratch HOME whose .bashrc puts a real/
@@ -27,13 +29,15 @@ trap 'rm -rf "$scratch"' EXIT
 
 # missing_norc <file>...: prints <file>:<line> for each line that runs bash (a word ending in bash, such as bash,
 # $(bash or /usr/bin/bash) with -c, alone or in a group such as -ec, after any other options, with no --norc between
-# bash and the -c. A line whose first word is a comment is skipped. It sees one line at a time and only an unquoted
-# word, so it can't see a -c on the line after `bash \`, a quoted "bash" -c, or bash called through a variable.
+# bash and the -c. -o, +o, -O, +O, --rcfile and --init-file take the next word as their value. A line stops at its
+# first word that starts with #, as the shell's comment does. It sees one line at a time and only an unquoted word, so
+# it can't see a -c on the line after `bash \`, a quoted "bash" -c, or bash called through a variable; and a # word
+# inside a quoted string also stops the line, so a bash -c after it on that line isn't seen.
 missing_norc() {
   awk '
-    /^[ \t]*#/ { next }
     {
       n = split($0, w, /[ \t]+/)
+      for (k = 1; k <= n; k++) if (w[k] ~ /^#/) { n = k - 1; break }
       for (i = 1; i <= n; i++) {
         if (w[i] !~ /(^|[^A-Za-z0-9_.-])bash$/) continue
         norc = 0
@@ -44,7 +48,8 @@ missing_norc() {
             if (!norc) { print FILENAME ":" FNR; next }
             break
           }
-          if (o == "-o" || o == "+o" || o == "-O" || o == "+O") { j++; continue }
+          if (o == "-o" || o == "+o" || o == "-O" || o == "+O" ||
+              o == "--rcfile" || o == "--init-file") { j++; continue }
           if (o ~ /^[-+]/) continue
           break
         }
@@ -115,6 +120,12 @@ assert_named "bash -c --norc (--norc is the command string there)" c-norc.sh 1
 fixture continued.sh "out=\$(env -i PATH=/usr/bin \\
   bash -c 'command -v tool')"
 assert_named "env -i \\ ending a line, bash -c starting the next" continued.sh 2
+fixture rcfile.sh "env -i bash --rcfile /dev/null -c true"
+assert_named "bash --rcfile <file> -c (the file name is --rcfile's value)" rcfile.sh 1
+fixture init-file.sh "bash --init-file x -c true"
+assert_named "bash --init-file <file> -c" init-file.sh 1
+fixture c-comment.sh "bash -c true # note"
+assert_named "bash -c with a trailing comment after it" c-comment.sh 1
 
 fixture norc-c.sh "out=\$(env -i PATH=/usr/bin bash --norc -c 'command -v tool')"
 assert_not_named "bash --norc -c" norc-c.sh
@@ -122,6 +133,12 @@ fixture file.sh "out=\$(env -i PATH=/usr/bin bash \"\$script\" -c)"
 assert_not_named "bash <script file>" file.sh
 fixture comment.sh "# a bash -c here would run the .bashrc"
 assert_not_named "a comment" comment.sh
+fixture trailing-comment.sh "cmd  # not bash -c here"
+assert_not_named "a bash -c in a trailing comment" trailing-comment.sh
+fixture norc-rcfile.sh "bash --norc --rcfile x -c true"
+assert_not_named "bash --norc --rcfile <file> -c" norc-rcfile.sh
+fixture rcfile-norc.sh "bash --rcfile x --norc -c true"
+assert_not_named "bash --rcfile <file> --norc -c" rcfile-norc.sh
 
 # --- The repo's script tests ---
 files=()
