@@ -314,8 +314,8 @@ Each outside service, what Warden sends it, and when.
       `safeagents.check` score on that span, both with the Application key. The span sits under its tool call's
       `claude_code.tool` span, in that span's trace, when that trace passes the relay within 30 seconds of the
       check (#1128); else it goes on a trace of its own. For this, the relay keeps each forwarded tool span's
-      `tool_use_id`, trace and span ids and end time in the service's memory only, at most 4,096 of them and none
-      for more than an hour, and never on disk. Nothing new leaves the laptop: the `tool_use_id` already does, in
+      `tool_use_id`, trace and span ids and end time in the service's memory only, at most 4,096 of them, each for at
+      most an hour of the laptop being awake (time asleep doesn't count, #1153), and never on disk. Nothing new leaves the laptop: the `tool_use_id` already does, in
       the check and in Claude Code's span. The hook posts to that port
       whoever holds it, so it posts only on a laptop linked as a Company device (the kind `login` linked it as): there,
       a program holding 8898 before the service would be sent the checks (threat model GL17). When: on a Company

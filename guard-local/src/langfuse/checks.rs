@@ -3,9 +3,11 @@
 //! categorical score on that span.
 //!
 //! The relay also hands over the `claude_code.tool` spans of each trace batch Langfuse took (`ToolSpan`), and the
-//! thread keeps them in memory, by `tool_use_id` (at most `SEEN_MAX`, none older than an hour). A check whose tool span
-//! is kept, or is handed over within `CHECK_WAIT` of the relay taking the check, goes in that span's trace, as its
-//! child; any other goes at `CHECK_WAIT` on a trace of its own, grouped with its Claude Code session by `session.id`.
+//! thread keeps them in memory, by `tool_use_id` (at most `SEEN_MAX`, none for more than an hour of awake time: the
+//! hour, `SEEN_FOR`, is counted on `Instant`, which stops while the laptop sleeps, so time asleep doesn't count). A
+//! check whose tool span is kept, or is handed over within `CHECK_WAIT` of the relay taking the check, goes in that
+//! span's trace, as its child; any other goes at `CHECK_WAIT` on a trace of its own, grouped with its Claude Code
+//! session by `session.id`.
 //! A check waiting for its span holds up no other. A kept span counts only while the target Langfuse took it with is
 //! held: after a change of target, its check goes on its own trace.
 //!
@@ -52,7 +54,10 @@ pub const CHECK_WAIT: Duration = Duration::from_secs(30);
 /// The most tool spans the thread keeps: past it, the oldest goes.
 pub const SEEN_MAX: usize = 4096;
 
-/// How long the thread keeps a tool span.
+/// How long the thread keeps a tool span: an hour of awake time. It's counted on `Instant`, which stops while the laptop
+/// sleeps (`CLOCK_MONOTONIC` on Linux, `CLOCK_UPTIME_RAW` on macOS), so time asleep doesn't count, and a span kept just
+/// before a night's sleep goes once the laptop has been awake for the rest of the hour. Not wall-clock time on purpose:
+/// the span is only ids and an end time, in memory, and `SystemTime` can jump back when the clock is changed (#1153).
 const SEEN_FOR: Duration = Duration::from_secs(60 * 60);
 
 /// A `claude_code.tool` span the relay forwarded and Langfuse took: the call's `tool_use_id`, its trace and span ids
