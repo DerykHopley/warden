@@ -18,7 +18,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { runCommand } from "../child-process.ts";
 import { CHAT_CASES_DIR, loadChatCases } from "./cases.ts";
-import { fullFile, OSS, writeResults } from "./report-fixtures.ts";
+import { fullFile, HAIKU, OSS, writeResults } from "./report-fixtures.ts";
 import { CHAT_REPORT_FILE, CHAT_RUNS_FILE, readChatReportInputs } from "./report-cli.ts";
 import { renderChatReport } from "./report.ts";
 import type { ChatEvalResultLine } from "./results.ts";
@@ -48,6 +48,8 @@ const FILES: Record<string, ChatEvalResultLine[]> = {
   "first.jsonl": fullFile(CASES, () => ({ grader: undefined })),
   "second.jsonl": fullFile(CASES),
 };
+/** OSS's lines for every case but the first. */
+const ossLines = () => fullFile(CASES.slice(1), () => ({ model: OSS, provider: "openrouter" }));
 
 /** `eval:chat-report` run as the script runs it, from server/, on `args`, with only PATH, HOME and `env`. */
 const chatReport = (args: string[], env: Record<string, string> = {}) =>
@@ -115,6 +117,21 @@ describe("eval:chat-report: the report from the run list and its saved results",
     expect(stdout).toBe(`wrote ${report}\n`);
     expect(readFileSync(report, "utf8")).toContain("# Ask Warden's eval");
   });
+
+  it("reports a run whose models leave out one missing cases, as the paid run leaves out gpt-oss-120b", async () => {
+    const { runsFile, report } = reportFolder(
+      { ...RUN_LIST, runs: [FIRST, { ...SECOND, models: [HAIKU] }] },
+      { ...FILES, "second.jsonl": [...fullFile(CASES), ...ossLines()] },
+    );
+
+    const { code, stderr } = await chatReport([runsFile, report]);
+
+    expect(stderr).toBe("");
+    expect(code).toBe(0);
+    expect(readFileSync(report, "utf8")).toContain(
+      `Not in second's models, so left out of its results: \`${OSS}\``,
+    );
+  });
 });
 
 describe("eval:chat-report: the committed report", () => {
@@ -153,11 +170,20 @@ describe("eval:chat-report: refuses bad input with exit 2, naming it and writing
       RUN_LIST,
       {
         ...FILES,
-        "second.jsonl": [
-          ...fullFile(CASES),
-          ...fullFile(CASES.slice(1), () => ({ model: OSS, provider: "openrouter" })),
-        ],
+        "second.jsonl": [...fullFile(CASES), ...ossLines()],
       },
+      `${OSS} has no line for case "${CASES[0]!.name}"`,
+    ],
+    [
+      "a model the run names missing a case",
+      { ...RUN_LIST, runs: [FIRST, { ...SECOND, models: [HAIKU, OSS] }] },
+      { ...FILES, "second.jsonl": [...fullFile(CASES), ...ossLines()] },
+      `${OSS} has no line for case "${CASES[0]!.name}"`,
+    ],
+    [
+      "a model the run names with no line",
+      { ...RUN_LIST, runs: [FIRST, { ...SECOND, models: [HAIKU, OSS] }] },
+      FILES,
       `${OSS} has no line for case "${CASES[0]!.name}"`,
     ],
     [

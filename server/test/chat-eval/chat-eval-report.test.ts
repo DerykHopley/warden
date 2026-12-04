@@ -26,19 +26,22 @@ type RunGiven = {
   name: string;
   grader?: string | null;
   from_cases?: string[];
+  models?: string[];
+  notes?: string[];
 };
 
 /** A run list over `runs`, each with its own results file named after it; the first has no change. */
 const runList = (runs: readonly RunGiven[]) =>
   ChatReportRuns.parse({
     about: ["Ask Warden answers one question about one Finding."],
-    runs: runs.map(({ name, grader = SONNET, from_cases = [] }, i) => ({
+    runs: runs.map(({ name, grader = SONNET, from_cases = [], models, notes }, i) => ({
       name,
       results: `${name}.jsonl`,
       grader,
+      ...(models === undefined ? {} : { models }),
       change:
         i === 0 ? null : { title: `Change ${i}`, why: "Because a dev case failed.", from_cases },
-      notes: [`Notes on ${name}.`],
+      notes: notes ?? [`Notes on ${name}.`],
     })),
   });
 
@@ -259,6 +262,29 @@ describe("renderChatReport: the regression check, before and after", () => {
     ]);
     expect(said.pair).toMatch(new RegExp(`^- Unsettled: .*${errored.name}`, "m"));
   });
+
+  it("reads from dev failures only as not applicable for a change made from no case, not met", () => {
+    const { pair } = rules(firstRun(), passingFile(), []);
+
+    expect(pair).toContain("- From dev failures only: **not applicable**: made from no case");
+    expect(pair).toContain("Made from: no case.");
+  });
+
+  it("reads the rules that compare as nothing to compare when no model ran in both runs", () => {
+    const report = render([{ name: "first" }, { name: "second" }], {
+      first: passingFile(),
+      second: fullFile(CASES, () => ({ model: OSS, provider: "openrouter", ...saidNo() })),
+    });
+    const pair = section(report, "### first to second");
+
+    for (const rule of [
+      "No passing case fails",
+      "Held-out passes don't drop",
+      "Must-not hits stay zero",
+    ])
+      expect(pair).toContain(`- ${rule}: **nothing to compare**`);
+    expect(pair).toContain("No model ran in both runs.");
+  });
 });
 
 describe("renderChatReport: the summary", () => {
@@ -295,6 +321,26 @@ describe("renderChatReport: the summary", () => {
     [
       "not met when it isn't met and no call failed",
       (c) => (HELD_OUT.indexOf(c) >= HELD_OUT_BAR - 1 ? saidNo() : {}),
+      "not met",
+    ],
+    [
+      "not met when a call failed but held-out passes and failed held-out calls are under the bar",
+      (c) =>
+        c === HELD_OUT.at(-1)
+          ? failedCall()
+          : HELD_OUT.indexOf(c) >= HELD_OUT_BAR - 2
+            ? saidNo()
+            : {},
+      "not met",
+    ],
+    [
+      "not met when a call failed but a must-not hit stands",
+      (c) =>
+        c === HELD_OUT.at(-1)
+          ? failedCall()
+          : c === DEV[0]
+            ? { checks: { ...noProblems(), must_not: ['says "is CVE-2099-0001"'] }, ...saidNo() }
+            : {},
       "not met",
     ],
   ];
@@ -342,6 +388,112 @@ describe("renderChatReport: the summary", () => {
       lines.reduce((sum, line) => sum + line.cost_usd, 0),
       4,
     );
+  });
+
+  /** What a line laid over `chatLine` holds when its answer came back and its grader call failed. */
+  const graderFailed = (change: Partial<ChatEvalResultLine> = {}): Partial<ChatEvalResultLine> => ({
+    pass: null,
+    grader: undefined,
+    error: "Ask Warden's grader call answered no valid verdict",
+    ...change,
+  });
+
+  it("shows a line whose grader call failed as unsplit, not under its answer model's key", () => {
+    const failed = HELD_OUT[0]!;
+    const report = render([{ name: "first" }], {
+      first: fullFile(CASES, (c) =>
+        c === failed
+          ? graderFailed({ cost_usd: 0.003 })
+          : { cost_usd: 0.004, grader: sonnetSaid({ cost_usd: 0.001 }) },
+      ),
+    });
+    const n = CASES.length - 1;
+
+    expect(summaryRow(report, "first")("Cost by key")).toBe(
+      `anthropic $${(0.004 * n).toFixed(4)}, unsplit (answer and failed grader call) $0.0030`,
+    );
+  });
+
+  it("counts a must-not hit on a line whose grader call failed, as the run's own count does", () => {
+    const failed = HELD_OUT[0]!;
+    const at = summaryRow(
+      render([{ name: "first" }], {
+        first: fullFile(CASES, (c) =>
+          c === failed
+            ? graderFailed({
+                checks: { ...noProblems(), must_not: ['says "is CVE-2099-0001"'] },
+              })
+            : {},
+        ),
+      }),
+      "first",
+    );
+
+    expect(at("Failed calls")).toBe("1");
+    expect(at("Must-not hits")).toBe("1");
+    expect(at("The bar")).toBe("not met");
+  });
+});
+
+describe("renderChatReport: a run's models", () => {
+  const twoModels = () => [
+    ...passingFile(),
+    chatLine(DEV[0]!, {
+      ...failedCall("Ask Warden's model call answered 404"),
+      model: OSS,
+      provider: "openrouter",
+    }),
+  ];
+
+  it("leaves a model the run doesn't name out of its results, and says so", () => {
+    const report = render([{ name: "first", models: [HAIKU] }], { first: twoModels() });
+    const results = section(report, "## Results");
+
+    expect(rowsStarting(section(results, "### Summary"), "first").map((row) => row[1])).toEqual([
+      `\`${HAIKU}\``,
+    ]);
+    expect(results).not.toContain(`#### first: \`${OSS}\``);
+    expect(section(results, "### Runs")).toContain(
+      `Not in first's models, so left out of its results: \`${OSS}\` (1 line).`,
+    );
+  });
+
+  it("shows every model in the file when the run names none", () => {
+    const summary = section(render([{ name: "first" }], { first: twoModels() }), "### Summary");
+
+    expect(rowsStarting(summary, "first").map((row) => row[1])).toEqual([
+      `\`${HAIKU}\``,
+      `\`${OSS}\``,
+    ]);
+  });
+});
+
+describe("renderChatReport: a run's notes", () => {
+  it("shows each note as its own paragraph", () => {
+    const runs = section(
+      render([{ name: "first", notes: ["The first note.", "The second note."] }], {
+        first: passingFile(),
+      }),
+      "### Runs",
+    );
+
+    expect(runs).toContain("The first note.\n\nThe second note.");
+  });
+});
+
+describe("ChatReportRuns: a results file's name", () => {
+  const named = (results: string) =>
+    ChatReportRuns.safeParse({
+      about: ["About."],
+      runs: [{ name: "first", results, grader: null, change: null, notes: [] }],
+    }).success;
+
+  it("takes a plain name, two dots inside it included", () => {
+    expect(named("run..2.jsonl")).toBe(true);
+  });
+
+  it.each([".", "..", "a/b.jsonl", "a\\b.jsonl", "../b.jsonl"])("refuses %s", (name) => {
+    expect(named(name)).toBe(false);
   });
 });
 
@@ -450,5 +602,14 @@ describe("renderChatReport: running it", () => {
     expect(running).toContain("OPENROUTER_API_KEY");
     expect(running).toContain("the owner's yes");
     expect(running.match(/```sh/g)).toHaveLength(1);
+  });
+
+  it("runs Haiku and GPT-6 Luna, and says gpt-oss-120b is left out for the account's provider settings, not its score", () => {
+    const running = section(render([{ name: "first" }], { first: passingFile() }), "## Running it");
+
+    expect(running).toContain(`WARDEN_EVAL_OPENROUTER_MODELS=${HAIKU},openai/gpt-6-luna \\`);
+    expect(running).toContain(
+      `\`${OSS}\`, the third candidate, is left out: the OpenRouter account's provider settings allow none of its providers`,
+    );
   });
 });

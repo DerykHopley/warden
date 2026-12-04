@@ -3,15 +3,23 @@
 // `docs/eval/chat-report.md` from `docs/eval/chat-runs.json`, or `eval:chat-report -- <chat-runs.json> <report.md>`.
 // The results files sit in `chat-results/` beside the run list. Anything wrong in the inputs exits 2, naming it, and
 // writes nothing: so does a report path that is one of the files it reads (by any name), an empty results file, a
-// line whose case isn't in the case set or whose split or stratum isn't its case's, and a model missing a case.
+// line whose case isn't in the case set or whose split or stratum isn't its case's, and a model the run covers missing
+// a case (a run's `models` names those it covers; with none named, it covers every model in its file).
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { firstIssue } from "../judge-eval/eval-cases.ts";
 import { cliArgs, isMain, sameFile } from "../judge-eval/cli.ts";
 import { CHAT_CASES_DIR, loadChatCases, type ChatCase } from "./cases.ts";
-import { ChatReportRuns, renderChatReport, type ChatReportInputs } from "./report.ts";
-import { kindOf, readChatResults, type ChatEvalResultLine } from "./results.ts";
+import {
+  ChatReportRuns,
+  modelLabel,
+  renderChatReport,
+  runCovers,
+  type ChatReportInputs,
+  type ChatReportRun,
+} from "./report.ts";
+import { readChatResults, type ChatEvalResultLine } from "./results.ts";
 
 const REPO_DIR = fileURLToPath(new URL("../../../", import.meta.url));
 /** The committed run list, and the report rendered from it. */
@@ -40,19 +48,26 @@ function caseMismatch(line: ChatEvalResultLine, c: ChatCase | undefined): string
   return null;
 }
 
-/** The first case in the case set's order that a model with a line in `lines` has no line for, as a message. */
+/**
+ * The first case in the case set's order that a model `run` covers has no line for in `lines`, as a message: each
+ * model the run list names for it, or each model with a line when it names none.
+ */
 function missingCase(
+  run: ChatReportRun,
   lines: readonly ChatEvalResultLine[],
   cases: readonly ChatCase[],
 ): string | null {
-  const byModel = new Map<string, { model: string; cases: Set<string> }>();
+  const byModel = new Map<string, Set<string>>(
+    (run.models ?? []).map((label) => [label, new Set<string>()]),
+  );
   for (const line of lines) {
-    const key = JSON.stringify([kindOf(line.provider), line.model]);
-    const held = byModel.get(key) ?? { model: line.model, cases: new Set<string>() };
-    held.cases.add(line.case);
-    byModel.set(key, held);
+    const label = modelLabel(line);
+    if (!runCovers(run, label)) continue;
+    const held = byModel.get(label) ?? new Set<string>();
+    held.add(line.case);
+    byModel.set(label, held);
   }
-  for (const { model, cases: has } of byModel.values()) {
+  for (const [model, has] of byModel) {
     const missing = cases.find((c) => !has.has(c.name));
     if (missing !== undefined) return `${model} has no line for case "${missing.name}"`;
   }
@@ -93,19 +108,21 @@ export function readChatReportInputs(runsFile: string): {
     .map((file) => join(CHAT_CASES_DIR, file));
   const files = [runsFile, ...caseFiles];
   const results = new Map<string, readonly ChatEvalResultLine[]>();
-  for (const { results: name } of runs.runs) {
-    if (results.has(name)) continue;
-    const file = join(dirname(runsFile), "chat-results", name);
-    files.push(file);
-    const lines = readChatResults(file);
-    if (lines.length === 0) throw new Error(`${file} holds no results`);
-    for (const line of lines) {
-      const mismatch = caseMismatch(line, byName.get(line.case));
-      if (mismatch !== null) throw new Error(`${file}: case "${line.case}" ${mismatch}`);
+  for (const run of runs.runs) {
+    const file = join(dirname(runsFile), "chat-results", run.results);
+    let lines = results.get(run.results);
+    if (lines === undefined) {
+      files.push(file);
+      lines = readChatResults(file);
+      if (lines.length === 0) throw new Error(`${file} holds no results`);
+      for (const line of lines) {
+        const mismatch = caseMismatch(line, byName.get(line.case));
+        if (mismatch !== null) throw new Error(`${file}: case "${line.case}" ${mismatch}`);
+      }
+      results.set(run.results, lines);
     }
-    const missing = missingCase(lines, cases);
+    const missing = missingCase(run, lines, cases);
     if (missing !== null) throw new Error(`${file}: ${missing}`);
-    results.set(name, lines);
   }
   return { inputs: { runs, runsFile: shownPath(runsFile), results, cases }, files };
 }

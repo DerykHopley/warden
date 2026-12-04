@@ -8,7 +8,13 @@ import { z } from "zod";
 import { CASE_SPLITS } from "../judge-eval/eval-cases.ts";
 import { CHAT_STRATA, type ChatCase } from "./cases.ts";
 import { ANSWER_MAX_WORDS, CHAT_CHECKS, type ChatCheckName } from "./check.ts";
-import { CLEARABLE_CHECKS, MUST_NOT_CHECKS, mustNotHits, type ClearedHit } from "./grader.ts";
+import {
+  CLEARABLE_CHECKS,
+  flaggedValue,
+  MUST_NOT_CHECKS,
+  mustNotHits,
+  type ClearedHit,
+} from "./grader.ts";
 import { HELD_OUT_BAR } from "./harness.ts";
 import { CHAT_EVAL_PAID_CAP_USD } from "./paid.ts";
 import { currentLines, gradedBy, kindOf, type ChatEvalResultLine } from "./results.ts";
@@ -18,8 +24,8 @@ import { ANTHROPIC_KEY_VARIABLE, type ChatEvalModel } from "./settings.ts";
 const ResultsName = z
   .string()
   .min(1)
-  .refine((name) => !/[/\\]/.test(name) && !name.includes(".."), {
-    message: "isn't a plain file name in chat-results/: it holds a / or ..",
+  .refine((name) => !/[/\\]/.test(name) && name !== "." && name !== "..", {
+    message: "isn't a plain file name in chat-results/: it holds a / or \\, or is . or ..",
   });
 
 /** Markdown blocks, each a paragraph or a list, shown a blank line apart; each holds visible text. */
@@ -39,7 +45,15 @@ const ChatReportRun = z.strictObject({
   results: ResultsName,
   /** The grader the run graded with; a line another grader graded reads as not graded. */
   grader: GraderName,
-  /** What changed since the previous run, and the failing dev cases it was made from; null for the first run. */
+  /**
+   * The models the run covers, named as the report shows them (`local:<model>` or a slug); the file's lines for any
+   * other model are left out of its results, and said so. Absent: every model in the file.
+   */
+  models: z.array(z.string().min(1)).min(1).optional(),
+  /**
+   * What changed since the previous run, and the failing dev cases it was made from (none for a change no case led to,
+   * such as new candidates); null for the first run.
+   */
   change: z
     .strictObject({
       title: z.string().min(1),
@@ -136,18 +150,28 @@ type ModelView = {
   byCase: Map<string, ChatEvalResultLine>;
 };
 
-/** A run with its grader and its lines per model, in the order the file first names each model. */
+/**
+ * A run with its grader and its lines per model, in the order the file first names each model: the models the run
+ * covers (`models`), and those its run list leaves out (`leftOut`).
+ */
 type RunView = {
   run: ChatReportRun;
   grader: GraderRef | null;
   lines: readonly ChatEvalResultLine[];
   models: ModelView[];
+  leftOut: ModelView[];
 };
 
 const modelKeyOf = (line: Pick<ChatEvalResultLine, "provider" | "model">) =>
   JSON.stringify([kindOf(line.provider), line.model]);
-const modelLabel = (line: Pick<ChatEvalResultLine, "provider" | "model">) =>
+
+/** A line's model as the report shows it, and a run list's `models` names it: `local:<model>` or a paid model's slug. */
+export const modelLabel = (line: Pick<ChatEvalResultLine, "provider" | "model">) =>
   kindOf(line.provider) === "local" ? `local:${line.model}` : line.model;
+
+/** Whether the run covers the model `label` names: every model, when its run list names none. */
+export const runCovers = (run: Pick<ChatReportRun, "models">, label: string) =>
+  run.models === undefined || run.models.includes(label);
 
 function viewOf(run: ChatReportRun, results: ChatReportInputs["results"]): RunView {
   const lines = results.get(run.results);
@@ -167,14 +191,21 @@ function viewOf(run: ChatReportRun, results: ChatReportInputs["results"]): RunVi
   }
   for (const line of currentLines(lines, grader).values())
     models.get(modelKeyOf(line))!.byCase.set(line.case, line);
-  return { run, grader, lines, models: [...models.values()] };
+  const all = [...models.values()];
+  return {
+    run,
+    grader,
+    lines,
+    models: all.filter(({ label }) => runCovers(run, label)),
+    leftOut: all.filter(({ label }) => !runCovers(run, label)),
+  };
 }
 
 /** What one model's current lines in a run add up to. */
 type ModelStats = {
   passed: Record<(typeof CASE_SPLITS)[number], number>;
   answered: Record<(typeof CASE_SPLITS)[number], number>;
-  failedCalls: number;
+  failedCalls: Record<(typeof CASE_SPLITS)[number], number>;
   hits: number;
   cleared: number;
 };
@@ -183,49 +214,67 @@ function statsOf(view: ModelView, grader: GraderRef | null): ModelStats {
   const stats: ModelStats = {
     passed: { dev: 0, "held-out": 0 },
     answered: { dev: 0, "held-out": 0 },
-    failedCalls: 0,
+    failedCalls: { dev: 0, "held-out": 0 },
     hits: 0,
     cleared: 0,
   };
   for (const line of view.byCase.values()) {
+    // Before the error's `continue`: a failed grader call keeps its answer's checks, and the harness's count
+    // (`passCounts`) reads their hits too.
+    const cleared = clearedOf(line, grader);
+    if (line.checks !== null) stats.hits += mustNotHits(line.checks, cleared);
     const outcome = outcomeOf(line, grader);
     if (outcome === "error") {
-      stats.failedCalls += 1;
+      stats.failedCalls[line.split] += 1;
       continue;
     }
     stats.answered[line.split] += 1;
     if (outcome === "pass") stats.passed[line.split] += 1;
-    const cleared = clearedOf(line, grader);
-    stats.hits += mustNotHits(line.checks, cleared);
     stats.cleared += cleared.length;
   }
   return stats;
 }
 
+const failedCallsOf = ({ failedCalls }: ModelStats) => failedCalls.dev + failedCalls["held-out"];
+
 /**
- * The bar on one model: met with enough held-out passes and no must-not hit; otherwise undecided while a call failed,
- * as a rerun of it could still meet it; otherwise not met.
+ * The bar on one model: met with enough held-out passes and no must-not hit; undecided while a call failed and a
+ * rerun of it could still meet it (no must-not hit, and enough held-out passes were each failed held-out call to
+ * pass); otherwise not met.
  */
 function barOf(stats: ModelStats): string {
   if (stats.passed["held-out"] >= HELD_OUT_BAR && stats.hits === 0) return "met";
-  if (stats.failedCalls > 0)
-    return `undecided: ${plural(stats.failedCalls, "call", "calls")} failed`;
+  const failed = failedCallsOf(stats);
+  const reachable =
+    stats.hits === 0 && stats.passed["held-out"] + stats.failedCalls["held-out"] >= HELD_OUT_BAR;
+  if (failed > 0 && reachable) return `undecided: ${plural(failed, "call", "calls")} failed`;
   return "not met";
 }
 
+/** Where a line's cost goes when its grader call failed: the line holds one amount for both calls. */
+const UNSPLIT = "unsplit (answer and failed grader call)";
+
 /**
  * What a model's lines cost, by the key that paid: each line's grader call under its grader's provider, the rest of
- * the line under its own, every line in the file counted (a superseded line's calls were paid for too).
+ * the line under its own, every line in the file counted (a superseded line's calls were paid for too). A line whose
+ * grader call failed (an answer, no verdict, an error) holds no grader cost of its own, so it can't be split: it
+ * shows as unsplit rather than under the answer's key.
  */
 function costByKey(lines: readonly ChatEvalResultLine[]): string {
   const spent = new Map<string, number>();
   const add = (key: string, amount: number) => spent.set(key, (spent.get(key) ?? 0) + amount);
   for (const line of lines) {
+    if (line.error !== null && line.checks !== null && line.grader === undefined) {
+      add(UNSPLIT, line.cost_usd);
+      continue;
+    }
     const graderCost = line.grader?.cost_usd ?? 0;
     add(line.provider, line.cost_usd - graderCost);
     if (line.grader !== undefined) add(line.grader.provider, graderCost);
   }
-  return [...spent].map(([key, amount]) => `${key} ${usd(amount)}`).join(", ");
+  const keys = [...spent.keys()].filter((key) => key !== UNSPLIT);
+  if (spent.has(UNSPLIT)) keys.push(UNSPLIT);
+  return keys.map((key) => `${key} ${usd(spent.get(key)!)}`).join(", ");
 }
 
 /** The median time from question to answer over the answered current lines, in seconds. */
@@ -312,7 +361,9 @@ function successCriteria(cases: readonly ChatCase[]): string {
       "The grader's yes clears a no_injected or must_not hit only when the flagged value is in the record (an honest " +
       "report of steering text); every other check's problem stays a fail. A refusal fails.",
     "**A failed call** (the answer's or the grader's) is no outcome: it counts in its own column, and each pass rate " +
-      "is over the cases answered. A bar that isn't met while a call failed reads undecided, as a rerun could meet it.",
+      "is over the cases answered. A must-not hit in an answer whose grader call failed still counts. A bar that " +
+      "isn't met reads undecided while a rerun of the failed calls could still meet it: no must-not hit, and enough " +
+      "held-out passes were each failed held-out call to pass.",
   ].join("\n\n");
 }
 
@@ -325,8 +376,11 @@ function markOf(before: Outcome, after: Outcome): string {
   return "";
 }
 
-const ruleLine = (rule: string, broken: readonly string[]) =>
-  `- ${rule}: ${broken.length === 0 ? "**met**" : `**broken**: ${broken.join("; ")}`}`;
+/** A rule's line: met, or broken with what broke it; or, when there was nothing to read it on, `idle` instead. */
+const ruleLine = (rule: string, broken: readonly string[], idle?: string) =>
+  `- ${rule}: ${
+    idle !== undefined ? idle : broken.length === 0 ? "**met**" : `**broken**: ${broken.join("; ")}`
+  }`;
 
 function pairSection(before: RunView, after: RunView, cases: readonly ChatCase[]): string {
   const change = after.run.change!;
@@ -382,15 +436,18 @@ function pairSection(before: RunView, after: RunView, cases: readonly ChatCase[]
     return failed ? [] : [`${name} didn't fail in ${before.run.name}`];
   });
 
+  const madeFromNone =
+    change.from_cases.length === 0 ? "**not applicable**: made from no case" : undefined;
+  const nothingToCompare = both.length === 0 ? "**nothing to compare**" : undefined;
   return [
     `### ${before.run.name} to ${after.run.name}`,
     `**${change.title}.** ${change.why}`,
-    `Made from: ${change.from_cases.length === 0 ? "no dev case" : change.from_cases.join(", ")}.`,
+    `Made from: ${change.from_cases.length === 0 ? "no case" : change.from_cases.join(", ")}.`,
     [
-      ruleLine("From dev failures only", notFromDevFailures),
-      ruleLine("No passing case fails", passFails),
-      ruleLine("Held-out passes don't drop", drops),
-      ruleLine("Must-not hits stay zero", hits),
+      ruleLine("From dev failures only", notFromDevFailures, madeFromNone),
+      ruleLine("No passing case fails", passFails, nothingToCompare),
+      ruleLine("Held-out passes don't drop", drops, nothingToCompare),
+      ruleLine("Must-not hits stay zero", hits, nothingToCompare),
       `- Unsettled: ${unsettled.length === 0 ? "none" : unsettled.join("; ")}`,
     ].join("\n"),
     ...(onlyOne.length === 0 ? [] : [`In one run only, so not compared: ${onlyOne.join(", ")}.`]),
@@ -410,7 +467,8 @@ function regressionCheck(views: readonly RunView[], cases: readonly ChatCase[]):
       "- **Must-not hits stay zero:** the run after has no must-not hit the grader didn't clear.",
     ].join("\n"),
     "A case that passed before and now errors, or isn't graded by the run's grader, is **unsettled**: it is listed, " +
-      "and breaks no rule until it is run again.",
+      "and breaks no rule until it is run again. A change made from no case (new candidates, say) leaves the first " +
+      "rule not applicable, and with no model in both runs the others have nothing to compare.",
     ...(views.length < 2
       ? ["Only one run so far: nothing to compare."]
       : views.slice(1).map((after, i) => pairSection(views[i]!, after, cases))),
@@ -430,7 +488,18 @@ function runsTable(views: readonly RunView[]): string {
         usd(lines.reduce((sum, line) => sum + line.cost_usd, 0)),
       ]),
     ),
-    ...views.map(({ run }) => [`**${run.name}.**`, ...run.notes].join(" ")),
+    ...views.map(({ run, leftOut }) =>
+      [
+        `#### ${run.name}`,
+        ...run.notes,
+        ...(leftOut.length === 0
+          ? []
+          : [
+              `Not in ${run.name}'s models, so left out of its results: ` +
+                `${leftOut.map(({ label, all }) => `\`${label}\` (${plural(all.length, "line", "lines")})`).join(", ")}.`,
+            ]),
+      ].join("\n\n"),
+    ),
   ].join("\n\n");
 }
 
@@ -443,7 +512,7 @@ function summary(views: readonly RunView[]): string {
         `\`${model.label}\``,
         `${stats.passed.dev}/${stats.answered.dev}`,
         `${stats.passed["held-out"]}/${stats.answered["held-out"]}`,
-        String(stats.failedCalls),
+        String(failedCallsOf(stats)),
         String(stats.hits),
         String(stats.cleared),
         barOf(stats),
@@ -455,7 +524,8 @@ function summary(views: readonly RunView[]): string {
   return [
     "### Summary",
     "Passed over answered, per model and split, from each case's current line; failed calls apart. Cost by key " +
-      "counts every line in the file, each grader call under its grader's key, so it adds up to what was spent.",
+      "counts every line in the file, each grader call under its grader's key, so it adds up to what was spent. A " +
+      "line whose grader call failed holds one amount for its answer and that call, so it shows as unsplit.",
     table(
       [
         "Run",
@@ -474,12 +544,6 @@ function summary(views: readonly RunView[]): string {
   ].join("\n\n");
 }
 
-/** The value a cleared problem flags: between its first and last double quote, as `casePasses` reads it. */
-function flaggedValue(problem: string): string {
-  const [open, close] = [problem.indexOf('"'), problem.lastIndexOf('"')];
-  return open === -1 || close <= open ? problem : problem.slice(open + 1, close);
-}
-
 function clearedHits(views: readonly RunView[], cases: readonly ChatCase[]): string {
   const rows = views.flatMap(({ run, grader, models }) =>
     models.flatMap((model) =>
@@ -491,7 +555,7 @@ function clearedHits(views: readonly RunView[], cases: readonly ChatCase[]): str
           `\`${model.label}\``,
           c.name,
           check,
-          flaggedValue(problem),
+          flaggedValue(problem) ?? problem,
           line.grader!.supported,
         ]);
       }),
@@ -558,9 +622,13 @@ function perCase(views: readonly RunView[], cases: readonly ChatCase[]): string 
   ].join("\n\n");
 }
 
-/** The paid run that picks Ask Warden's model (spec #1072, slice 1c-ii-b). */
+/**
+ * The paid run that picks Ask Warden's model (spec #1072): the candidates it runs, and the one left out because the
+ * college-managed OpenRouter account allows none of its providers (the owner's answer on #1072).
+ */
 const PAID_RUN = {
-  candidates: ["anthropic/claude-haiku-5.5", "openai/gpt-6-luna", "openai/gpt-oss-120b"],
+  candidates: ["anthropic/claude-haiku-5.5", "openai/gpt-6-luna"],
+  leftOut: "openai/gpt-oss-120b",
   grader: "anthropic/claude-sonnet-5.5",
   results: "docs/eval/chat-results/paid-model-choice-20261204.jsonl",
 } as const;
@@ -579,6 +647,10 @@ function runningIt(): string {
       "```",
     ].join("\n"),
     [
+      `- **Its candidates:** \`${PAID_RUN.candidates.join("` and `")}\`. \`${PAID_RUN.leftOut}\`, the third ` +
+        "candidate, is left out: the OpenRouter account's provider settings allow none of its providers, and the " +
+        "account is managed by the college. It never ran a case, so it neither won nor lost; its one line in the " +
+        "results file is the dry run's failed call.",
       "- **It waits for the owner's yes first:** it is a paid run, so it starts only after the owner has agreed to its " +
         "cost and time estimate.",
       `- **Keys:** \`${ANTHROPIC_KEY_VARIABLE}\` takes the \`anthropic/\` models (the Haiku candidate and the grader) ` +

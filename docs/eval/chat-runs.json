@@ -26,6 +26,22 @@
         "The same local qwen3.8:27b answering and grading, free on a throwaway local model. The grader said no on 8 answers, mostly advice beyond the record (git filter-repo, BFG, Accept, a Scan marking it Fixed); no hit was cleared. scan-pack-pack-says' made-up version stays a must-not hit, which a grader's yes can't clear. A local model grading itself is a check of the grader's wiring, not of the answers: the paid run below grades with Sonnet.",
         "The regression rules read broken here because the grader is a new, stricter measure, not because the answers got worse: the cases it fails passed before only because nothing read them for claims beyond the record. The paid run is the baseline the next changes are held to."
       ]
+    },
+    {
+      "name": "paid-model-choice",
+      "results": "paid-model-choice-20261204.jsonl",
+      "grader": "anthropic/claude-sonnet-5.5",
+      "models": ["anthropic/claude-haiku-5.5", "openai/gpt-6-luna"],
+      "change": {
+        "title": "Two paid candidates, graded by Sonnet 5.5",
+        "why": "This run picks Ask Warden's model. Each paid candidate answers every case, and Sonnet 5.5 grades each answer in place of the local model grading itself. It changes the models, not the prompt, so no case led to it.",
+        "from_cases": []
+      },
+      "notes": [
+        "Haiku 5.5 met the bar: every held-out case passed, with no failed call and no must-not hit. GPT-6 Luna failed one held-out case (scan-pack-pack-says: its answer doesn't say \"exact version\"), and its grader call on another (patch-cve-exploit-author) failed: Sonnet's reply was empty, so it gave no valid verdict. It wasn't retried, as a rerun is a second paid run, so Luna's bar reads undecided, and that line's cost shows unsplit. Over the 19 cases both models had judged, Haiku passed one that Luna failed and none the other way: a two-sided sign test gives p = 1.0, a tie. The run shows that Haiku met the bar and Luna didn't, not that Haiku answers better.",
+        "openai/gpt-oss-120b, the third candidate, was left out because the OpenRouter account's provider settings allow none of its providers, and the college manages that account. It never answered a case, so it neither won nor lost. Its one line in the results file is the dry run's failed call (a 404), kept as it was saved.",
+        "The run measured Haiku 5.5 direct, on the eval-only Anthropic key (WARDEN_EVAL_ANTHROPIC_API_KEY). Live Ask Warden calls Haiku 5.5 through OpenRouter, on the Judge's zero data retention terms (zdr, data_collection \"deny\", require_parameters). A one-call check of that route passed, served by Amazon Bedrock (#1072). The regression check covers the OpenRouter route when it runs (slice 3)."
+      ]
     }
   ]
 }
