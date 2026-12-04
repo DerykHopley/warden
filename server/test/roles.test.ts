@@ -9,7 +9,7 @@ import { createLogger } from "../src/log.ts";
 import { createRoles } from "../src/roles.ts";
 import { poolAs, runInServer, testName } from "./databases.ts";
 import { rejection } from "./helpers.ts";
-import { closedPort } from "./ports.ts";
+import { CLOSED_PORT } from "./ports.ts";
 import { scramAuthenticates } from "./scram.ts";
 
 const database = inject("testDatabase");
@@ -57,7 +57,7 @@ describe("the roles script", () => {
     const { code, output } = await runInServer(["pnpm", "--silent", "roles"], {
       WARDEN_DATABASE_ROLES: "staging",
       PGHOST: "127.0.0.1",
-      PGPORT: String(closedPort()),
+      PGPORT: String(CLOSED_PORT),
     });
 
     expect(code).toBe(1);

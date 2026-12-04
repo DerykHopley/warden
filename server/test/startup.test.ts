@@ -23,7 +23,7 @@ import {
   testKey,
   testPublishableKey,
 } from "./helpers.ts";
-import { closedPort, silentServer } from "./ports.ts";
+import { CLOSED_PORT, silentServer } from "./ports.ts";
 import { pgConnection, startServer as start, waitForListening } from "./server-process.ts";
 
 /**
@@ -44,7 +44,7 @@ function serverEnv(database: Record<string, string>, extra: Record<string, strin
 function noDatabaseEnv() {
   return {
     PGHOST: "127.0.0.1",
-    PGPORT: String(closedPort()),
+    PGPORT: String(CLOSED_PORT),
     PGUSER: "warden",
     PGDATABASE: "warden",
   };
@@ -74,11 +74,6 @@ function startAsApp(publicPem: string, attach?: Attach) {
   );
 }
 
-/** A server whose database refuses connections, listening on a spare port. */
-async function startWithoutDatabase() {
-  return startWith(noDatabaseEnv());
-}
-
 describe("start-up", () => {
   it("exits 1 naming a missing required variable", async () => {
     const server = start({
@@ -94,7 +89,7 @@ describe("start-up", () => {
   });
 
   it("stays up and answers 503 while the database can't be reached", async () => {
-    const server = await startWithoutDatabase();
+    const server = await startWith(noDatabaseEnv());
 
     const res = await fetch(`http://127.0.0.1:${server.port}/api/health`);
 
@@ -104,7 +99,7 @@ describe("start-up", () => {
 
   // The modules' routes are wired in index.ts: an unwired one would answer the API's 404.
   it("mounts Guard's routes: GET /api/repos asks for a sign-in", async () => {
-    const server = await startWithoutDatabase();
+    const server = await startWith(noDatabaseEnv());
 
     const res = await fetch(`http://127.0.0.1:${server.port}/api/repos`);
 
@@ -112,7 +107,7 @@ describe("start-up", () => {
   });
 
   it("mounts the hook routes: GET /api/hook asks for a sign-in", async () => {
-    const server = await startWithoutDatabase();
+    const server = await startWith(noDatabaseEnv());
 
     const res = await fetch(`http://127.0.0.1:${server.port}/api/hook`);
 
@@ -121,7 +116,7 @@ describe("start-up", () => {
 
   // Vouch's routes read the Catalogue loaded at start-up; a load error would have stopped the server before it listened.
   it("mounts Vouch's routes: GET /api/vouch/catalogues asks for a sign-in", async () => {
-    const server = await startWithoutDatabase();
+    const server = await startWith(noDatabaseEnv());
 
     const res = await fetch(`http://127.0.0.1:${server.port}/api/vouch/catalogues`);
 
@@ -130,7 +125,7 @@ describe("start-up", () => {
 
   // The review route is mounted with the review store wired (spec #341, slice 3).
   it("mounts Vouch's review route: POST .../controls/:ref/reviews asks for a sign-in", async () => {
-    const server = await startWithoutDatabase();
+    const server = await startWith(noDatabaseEnv());
 
     const res = await fetch(
       `http://127.0.0.1:${server.port}/api/vouch/catalogues/vda-isa-2027.1/controls/1.3.3/reviews`,
@@ -145,22 +140,21 @@ describe("start-up", () => {
   });
 
   // A port picked and released can be taken by another file's socket before the server listens on it (#1056): the
-  // server then exits, and the wait for it says so at once, with its output, rather than running out the test's time.
-  it("exits naming EADDRINUSE when its port is taken, and the start-up wait says so at once", async () => {
+  // server then exits, naming why. That the start-up wait says so at once is server-process.test.ts's.
+  it("exits naming EADDRINUSE when its port is taken", async () => {
     const taken = await silentServer();
     try {
       const server = start(serverEnv(noDatabaseEnv(), { PORT: String(taken.port) }));
 
-      await expect(waitForListening(server)).rejects.toThrow(
-        /exited with code 1 before listening[\s\S]*EADDRINUSE/,
-      );
+      expect(await server.exited).toBe(1);
+      expect(server.output()).toContain("EADDRINUSE");
     } finally {
       await taken.close();
     }
   });
 
   it("exits 0 on SIGTERM", async () => {
-    const server = await startWithoutDatabase();
+    const server = await startWith(noDatabaseEnv());
 
     server.child.kill("SIGTERM");
 

@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { createLogger } from "../src/log.ts";
 import { createHealthCheck, createPool } from "../src/database.ts";
-import { closedPort, silentServer } from "./ports.ts";
+import { CLOSED_PORT, silentServer } from "./ports.ts";
 import { testApp, testKey } from "./helpers.ts";
 
 const logger = createLogger(() => {});
@@ -27,7 +27,7 @@ describe("GET /api/health", () => {
   });
 
   it("answers 503 naming the database when Postgres refuses the connection", async () => {
-    const app = await healthApp({ host: "127.0.0.1", port: closedPort() });
+    const app = await healthApp({ host: "127.0.0.1", port: CLOSED_PORT });
     const started = Date.now();
     const res = await app.request("/api/health");
     expect(res.status).toBe(503);

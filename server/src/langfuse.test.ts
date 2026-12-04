@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { fakeLangfuse, traceOf } from "../test/fake-langfuse.ts";
 import { neverAnswers } from "../test/fake-openrouter.ts";
-import { closedPort } from "../test/ports.ts";
+import { CLOSED_PORT } from "../test/ports.ts";
 import { createTracer, TRACE_TIMEOUT_MS, TraceNotSent, type JudgeTrace } from "./langfuse.ts";
 
 const KEYS = { publicKey: "pk-lf-test", secretKey: "sk-lf-test" };
@@ -168,7 +168,7 @@ describe("createTracer", () => {
     const error = await rejection(
       createTracer({
         ...KEYS,
-        baseUrl: `https://127.0.0.1:${closedPort()}`,
+        baseUrl: `https://127.0.0.1:${CLOSED_PORT}`,
         fetch,
       }).sendJudgeRun(RUN),
     );

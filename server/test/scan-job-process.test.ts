@@ -3,7 +3,7 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, inject, it } from "vitest";
 import { runInServer } from "./databases.ts";
-import { closedPort } from "./ports.ts";
+import { CLOSED_PORT } from "./ports.ts";
 import { logEntries } from "./helpers.ts";
 
 /** The Job as its own process, on the suite's shared database as warden_app unless `env` says otherwise. */
@@ -25,7 +25,7 @@ describe("the Scan Job's process", () => {
     const { code, output } = await runJob({
       ...env,
       PGHOST: "127.0.0.1",
-      PGPORT: String(closedPort()),
+      PGPORT: String(CLOSED_PORT),
     });
 
     expect(code, output).toBe(1);
@@ -41,7 +41,7 @@ describe("the Scan Job's process", () => {
       // Empty counts as unset, whatever the shell running the tests holds.
       GITHUB_APP_PRIVATE_KEY: "",
       PGHOST: "127.0.0.1",
-      PGPORT: String(closedPort()),
+      PGPORT: String(CLOSED_PORT),
     });
 
     expect(code, output).toBe(1);
@@ -106,7 +106,7 @@ describe("the Scan Job's process", () => {
         WARDEN_TEAM: "org_a",
         ...env,
         PGHOST: "127.0.0.1",
-        PGPORT: String(closedPort()),
+        PGPORT: String(CLOSED_PORT),
       });
 
       expect(code, output).toBe(1);

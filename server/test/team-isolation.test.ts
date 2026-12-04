@@ -10,7 +10,7 @@ import type { Database } from "../src/schema.ts";
 import { createWithAdmin } from "../src/with-admin.ts";
 import { createWithTeam } from "../src/with-team.ts";
 import { createMigratedTestDatabase, poolAs } from "./databases.ts";
-import { closedPort } from "./ports.ts";
+import { CLOSED_PORT } from "./ports.ts";
 
 /** `Database` plus the test-only table; it never goes in `Database`. */
 interface TestDatabase extends Database {
@@ -335,9 +335,7 @@ describe("the attack cases", () => {
 
 describe("withTeam", () => {
   it("rejects with the driver's error when the database can't be reached", async () => {
-    const unreachable = track(
-      createPool(logger, { host: "127.0.0.1", port: closedPort(), max: 1 }),
-    );
+    const unreachable = track(createPool(logger, { host: "127.0.0.1", port: CLOSED_PORT, max: 1 }));
 
     await expect(
       createWithTeam(unreachable)(A, (tx) => tx.selectFrom("teams").selectAll().execute()),

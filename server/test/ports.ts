@@ -92,9 +92,7 @@ export async function socketPostgres(port: string) {
  * fetch's blocked list (port 1 is on it, so fetch would fail with "bad port" before connecting). A test that needs a
  * port to listen on starts its server on port 0 instead.
  */
-export function closedPort(): number {
-  return 2;
-}
+export const CLOSED_PORT = 2;
 
 /** A server that accepts connections and never answers: a database that can't be reached in time. */
 export async function silentServer(): Promise<{ port: number; close: () => Promise<void> }> {

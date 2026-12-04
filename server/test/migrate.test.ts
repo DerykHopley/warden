@@ -17,7 +17,7 @@ import {
   runInServer,
   testName,
 } from "./databases.ts";
-import { closedPort } from "./ports.ts";
+import { CLOSED_PORT } from "./ports.ts";
 
 const silent = createLogger(() => {});
 const cleanups: (() => Promise<unknown>)[] = [];
@@ -72,7 +72,7 @@ describe("pnpm migrate", () => {
     const result = await runInServer(["pnpm", "--silent", "migrate"], {
       WARDEN_DATABASE_ROLES: "staging",
       PGHOST: "127.0.0.1",
-      PGPORT: String(closedPort()),
+      PGPORT: String(CLOSED_PORT),
     });
 
     expect(result.code).toBe(1);
@@ -161,7 +161,7 @@ describe("the migration runner", () => {
   it("exits non-zero with the driver's error when the database can't be reached", async () => {
     const result = await migrateProcess(migrationsFolder({ "0001_any.sql": "select 1;" }), {
       PGHOST: "127.0.0.1",
-      PGPORT: String(closedPort()),
+      PGPORT: String(CLOSED_PORT),
     });
 
     expect(result.code).not.toBe(0);

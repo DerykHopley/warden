@@ -17,7 +17,7 @@ import {
   runInServer,
 } from "./databases.ts";
 import { seedPatchFinding, seedProduct } from "./helpers.ts";
-import { closedPort } from "./ports.ts";
+import { CLOSED_PORT } from "./ports.ts";
 import { logEntries } from "./helpers.ts";
 
 const TEAMS = ["org_job_a", "org_job_b"];
@@ -137,7 +137,7 @@ describe("the daily Job's process", () => {
   it("exits 1 for a WARDEN_DATABASE_ROLES it doesn't know, before connecting", async () => {
     const { code, output } = await runJob({
       WARDEN_DATABASE_ROLES: "staging",
-      PGPORT: String(closedPort()),
+      PGPORT: String(CLOSED_PORT),
     });
 
     expect(code, output).toBe(1);
@@ -148,7 +148,7 @@ describe("the daily Job's process", () => {
   it("exits 1 and logs the error when the database can't be reached", async () => {
     const { code, output } = await runJob({
       PGHOST: "127.0.0.1",
-      PGPORT: String(closedPort()),
+      PGPORT: String(CLOSED_PORT),
     });
 
     expect(code, output).toBe(1);

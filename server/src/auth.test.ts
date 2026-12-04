@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import type { CryptoKey } from "jose";
 import { createClerkVerifier } from "./auth.ts";
 import { activeOrganization, sessionToken, testKey } from "../test/helpers.ts";
-import { closedPort } from "../test/ports.ts";
+import { CLOSED_PORT } from "../test/ports.ts";
 
 let key: CryptoKey;
 let publicPem: string;
@@ -156,7 +156,7 @@ describe("createClerkVerifier without a JWT public key", () => {
       secretKey,
       jwtKey: undefined,
       authorizedParties,
-      apiUrl: `http://127.0.0.1:${closedPort()}`,
+      apiUrl: `http://127.0.0.1:${CLOSED_PORT}`,
     });
     await expect(verify(await sessionToken(key, "user_abc"))).rejects.toThrow();
   });
@@ -166,7 +166,7 @@ describe("createClerkVerifier without a JWT public key", () => {
       secretKey,
       jwtKey: undefined,
       authorizedParties,
-      apiUrl: `http://127.0.0.1:${closedPort()}`,
+      apiUrl: `http://127.0.0.1:${CLOSED_PORT}`,
     });
     await expect(verify("not-a-jwt")).resolves.toBeNull();
   });
