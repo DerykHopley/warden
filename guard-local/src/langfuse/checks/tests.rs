@@ -30,8 +30,118 @@ fn posted(org: Option<&str>) -> PostedCheck {
 }
 
 fn received(check: PostedCheck, at: Duration) -> Received {
-    Received { check, at }
+    Received {
+        check,
+        at,
+        taken: Instant::now(),
+    }
 }
+
+/// The check `posted` gives, for `tool_use_id` (none when `None`).
+fn posted_for(tool_use_id: Option<&str>) -> PostedCheck {
+    let mut check = posted(Some(ORG_A));
+    check.tool_use_id = tool_use_id.map(str::to_owned);
+    check
+}
+
+/// Claude Code's `claude_code.tool` span for `toolu_1`: its trace, its span, and when it ended,
+/// 2027-01-15T08:00:01.500Z.
+const TOOL_TRACE: &str = "4bf92f3577b34da6a3ce929d0e0e4736";
+const TOOL_SPAN: &str = "00f067aa0ba902b7";
+const TOOL_END: Duration = Duration::from_millis(1_800_000_001_500);
+
+/// The tool span for `tool_use_id`, in `TOOL_TRACE`.
+fn tool_span(tool_use_id: &str) -> ToolSpan {
+    ToolSpan {
+        tool_use_id: tool_use_id.to_owned(),
+        trace: TOOL_TRACE.to_owned(),
+        span: TOOL_SPAN.to_owned(),
+        end: TOOL_END,
+    }
+}
+
+/// Langfuse taking `n` checks: a span and a score each.
+fn takes(n: usize) -> Vec<Step> {
+    (0..n)
+        .flat_map(|_| {
+            [
+                answer(200, SPAN_TAKEN.to_owned()),
+                answer(202, SCORE_TAKEN.to_owned()),
+            ]
+        })
+        .collect()
+}
+
+/// A started checks thread that waits `check_wait` for each check's tool span, sending to `langfuse` with the test
+/// target, and the target it holds.
+fn started(langfuse: &Stub, check_wait: Duration) -> (Hand, HeldTarget, SharedLog) {
+    let log = SharedLog::default();
+    let (checks, held) = checks_for(langfuse, Duration::from_secs(10), &log);
+    let hand = checks.with_check_wait(check_wait).start().unwrap();
+    (hand, held, log)
+}
+
+/// Hands `check` to the thread, as the relay does, but waiting for room in the queue when it's full, as a test can
+/// hand more checks at once than it holds.
+fn hand_check(hand: &Hand, check: PostedCheck) {
+    let check = received(check, AT);
+    loop {
+        match hand.check(check.clone()) {
+            Ok(()) => return,
+            Err(Refused::Full) => std::thread::sleep(Duration::from_millis(1)),
+            Err(Refused::Stopped) => panic!("the checks thread has stopped"),
+        }
+    }
+}
+
+/// A check's span post and its score post, as `(span, score)`.
+fn span_and_score(asked: &[Asked]) -> (Value, Value) {
+    assert_eq!(asked.len(), 2, "{asked:?}");
+    assert_eq!(asked[0].line, "POST /api/public/otel/v1/traces");
+    assert_eq!(asked[1].line, "POST /api/public/scores");
+    (the_span(&asked[0]), asked[1].json()[0].clone())
+}
+
+/// The check is under `tool_span("toolu_1")` in its trace, and its score on the check's span there, at the tool
+/// span's end.
+fn assert_joined(span: &Value, score: &Value) {
+    assert_eq!(span["name"], "safeagents.check", "{span}");
+    assert_eq!(span["traceId"], TOOL_TRACE, "{span}");
+    assert_eq!(span["parentSpanId"], TOOL_SPAN, "{span}");
+    assert_ne!(span["spanId"], TOOL_SPAN, "{span}");
+    assert_eq!(span["startTimeUnixNano"], "1800000001500000000", "{span}");
+    assert_eq!(span["endTimeUnixNano"], "1800000001500000000", "{span}");
+    assert_eq!(score["traceId"], TOOL_TRACE, "{score}");
+    assert_eq!(score["observationId"], span["spanId"], "{score}");
+    assert_eq!(score["dataType"], "CATEGORICAL", "{score}");
+    assert_eq!(score["timestamp"], "2027-01-15T08:00:01.500Z", "{score}");
+}
+
+/// The check is the root of a trace of its own, at the time the relay took it.
+fn assert_own_trace(span: &Value, score: &Value) {
+    assert!(span.get("parentSpanId").is_none(), "not a root: {span}");
+    assert_ne!(span["traceId"], TOOL_TRACE, "{span}");
+    assert_eq!(span["startTimeUnixNano"], "1800000000250000000", "{span}");
+    assert_eq!(score["traceId"], span["traceId"], "{score}");
+    assert_eq!(score["observationId"], span["spanId"], "{score}");
+    assert_eq!(score["timestamp"], "2027-01-15T08:00:00.250Z", "{score}");
+}
+
+/// Waits until `langfuse` was sent `n` requests, up to `within`, and gives back what it was sent.
+fn asked_within(langfuse: &Stub, n: usize, within: Duration) -> Vec<Asked> {
+    let until = Instant::now() + within;
+    loop {
+        let asked = langfuse.asked();
+        if asked.len() >= n || Instant::now() > until {
+            return asked;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// Long enough for a check the thread was handed, and can send now, to reach the stub on a loaded machine; well
+/// short of the waits the tests below count on it not reaching.
+const SETTLES: Duration = Duration::from_secs(5);
 
 /// A sender holding the test target, sending to `langfuse` and logging to `log`.
 fn checks_for(langfuse: &Stub, wait: Duration, log: &SharedLog) -> (Checks, HeldTarget) {
@@ -292,35 +402,262 @@ fn a_target_dropped_before_the_check_is_sent_sends_nothing() {
 
 #[test]
 fn the_scores_id_is_the_same_when_one_check_is_sent_again() {
-    let taken = || {
-        vec![
-            answer(200, SPAN_TAKEN.to_owned()),
-            answer(202, SCORE_TAKEN.to_owned()),
-        ]
-    };
-    let langfuse = Stub::start(taken().into_iter().chain(taken()).chain(taken()).collect());
-    let log = SharedLog::default();
-    let (mut checks, _held) = checks_for(&langfuse, Duration::from_secs(10), &log);
+    let tool = tool_span("toolu_1");
+    // (row, the check, the tool span it's sent under, if any)
+    let rows = [
+        ("on its own trace", posted_for(Some("toolu_1")), None),
+        ("joined", posted_for(Some("toolu_1")), Some(&tool)),
+        ("with no tool_use_id", posted_for(None), None),
+        // An empty one names no call: two checks in a session posted with one would share their ids.
+        ("with an empty tool_use_id", posted_for(Some("")), None),
+    ];
+    // Each row's (span id, trace id) when the check is first sent.
+    let mut first_ids = Vec::new();
+    for (row, check, under) in rows {
+        let names_its_call = check
+            .tool_use_id
+            .as_deref()
+            .is_some_and(|id| !id.is_empty());
+        let langfuse = Stub::start(takes(3));
+        let log = SharedLog::default();
+        let (mut checks, _held) = checks_for(&langfuse, Duration::from_secs(10), &log);
 
-    let once = received(posted(Some(ORG_A)), AT);
-    checks.send(&once);
-    checks.send(&once);
-    // Another check of the same call, taken a moment later.
-    checks.send(&received(
-        posted(Some(ORG_A)),
-        AT + Duration::from_millis(1),
+        let once = received(check.clone(), AT);
+        checks.send_under(&once, under);
+        checks.send_under(&once, under);
+        // The same check posted again, taken a moment later.
+        checks.send_under(&received(check, AT + Duration::from_millis(1)), under);
+
+        let asked = langfuse.asked();
+        assert_eq!(asked.len(), 6, "{row}: {asked:?}");
+        let sent: Vec<(Value, Value)> = asked.chunks(2).map(span_and_score).collect();
+        let (span, score) = &sent[0];
+        first_ids.push((span["spanId"].clone(), span["traceId"].clone()));
+        assert_eq!(
+            sent[1], sent[0],
+            "{row}: a resend is the same span and score"
+        );
+        let (later_span, later_score) = &sent[2];
+        if !names_its_call {
+            // Nothing of its own to derive ids from: the receipt time is in them.
+            assert_ne!(later_score["id"], score["id"], "{row}");
+            assert_ne!(later_score["traceId"], score["traceId"], "{row}");
+            continue;
+        }
+        assert_eq!(later_span["spanId"], span["spanId"], "{row}");
+        assert_eq!(later_span["traceId"], span["traceId"], "{row}");
+        assert_eq!(later_score["id"], score["id"], "{row}");
+        assert_eq!(later_score["traceId"], score["traceId"], "{row}");
+        assert_eq!(
+            later_score["observationId"], score["observationId"],
+            "{row}"
+        );
+        if under.is_some() {
+            assert_joined(later_span, later_score);
+            assert_eq!(later_score, score, "{row}: the same timestamp too");
+        } else {
+            assert_own_trace(span, score);
+        }
+    }
+    // A check's span id is its own, whether it's joined or not.
+    assert_eq!(first_ids[0].0, first_ids[1].0);
+}
+
+#[test]
+fn a_check_handed_before_its_tool_span_joins_it_when_the_span_passes_within_the_wait_once() {
+    let check_wait = Duration::from_secs(3);
+    let langfuse = Stub::start(takes(1));
+    let (hand, _held, log) = started(&langfuse, check_wait);
+
+    hand_check(&hand, posted_for(Some("toolu_1")));
+    // Still waiting for its span.
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(langfuse.asked().is_empty(), "{:?}", langfuse.asked());
+    let handed = Instant::now();
+    hand.spans(target(), vec![tool_span("toolu_1")]).unwrap();
+
+    let asked = asked_within(&langfuse, 2, SETTLES);
+    assert!(
+        handed.elapsed() < check_wait,
+        "sent at its wait, not its span"
+    );
+    let (span, score) = span_and_score(&asked);
+    assert_joined(&span, &score);
+    // Once: nothing more when its wait runs out.
+    std::thread::sleep(check_wait);
+    assert_eq!(langfuse.asked().len(), 2, "{:?}", langfuse.asked());
+    assert_eq!(log.text(), "");
+}
+
+#[test]
+fn a_check_with_no_tool_use_id_or_whose_span_never_passes_goes_on_its_own_trace_at_the_wait() {
+    let check_wait = Duration::from_secs(2);
+    // (row, the check, the tool spans handed after it)
+    let rows = [
+        (
+            "no tool_use_id",
+            posted_for(None),
+            vec![tool_span("toolu_1")],
+        ),
+        (
+            "its span never passes",
+            posted_for(Some("toolu_1")),
+            vec![tool_span("toolu_2")],
+        ),
+    ];
+    for (row, check, spans) in rows {
+        let langfuse = Stub::start(takes(1));
+        let (hand, _held, _log) = started(&langfuse, check_wait);
+
+        let handed = Instant::now();
+        hand_check(&hand, check);
+        hand.spans(target(), spans).unwrap();
+        std::thread::sleep(check_wait / 2);
+        assert!(langfuse.asked().is_empty(), "{row}: {:?}", langfuse.asked());
+
+        let asked = asked_within(&langfuse, 2, check_wait + SETTLES);
+        assert!(handed.elapsed() >= check_wait, "{row}");
+        let (span, score) = span_and_score(&asked);
+        assert_own_trace(&span, &score);
+    }
+}
+
+#[test]
+fn a_check_waiting_for_its_span_doesnt_hold_up_a_later_one_whose_span_passed() {
+    let check_wait = Duration::from_secs(2);
+    let langfuse = Stub::start(takes(2));
+    let (hand, _held, _log) = started(&langfuse, check_wait);
+
+    hand_check(&hand, posted_for(Some("toolu_waits")));
+    hand.spans(target(), vec![tool_span("toolu_1")]).unwrap();
+    hand_check(&hand, posted_for(Some("toolu_1")));
+
+    // The later check reaches Langfuse first, under its span, while the first still waits.
+    let asked = asked_within(&langfuse, 2, check_wait / 2);
+    let (span, score) = span_and_score(&asked);
+    assert_joined(&span, &score);
+    // Then the first, at its wait, on its own trace.
+    let asked = asked_within(&langfuse, 4, check_wait + SETTLES);
+    assert_eq!(asked.len(), 4, "{asked:?}");
+    let (span, score) = span_and_score(&asked[2..]);
+    assert_own_trace(&span, &score);
+    assert_eq!(attributes(&span)[1].1, string("toolu_waits"));
+}
+
+#[test]
+fn a_tool_span_queued_while_another_check_is_sent_still_joins_its_check_in_its_wait() {
+    let check_wait = Duration::from_millis(600);
+    // The first check's span post stalls, holding the thread past the second check's wait.
+    let stall = Duration::from_secs(2);
+    let langfuse = Stub::start(
+        std::iter::once(Step::Stall(stall))
+            .chain(takes(1))
+            .collect(),
+    );
+    let (hand, _held, _log) = started(&langfuse, check_wait);
+
+    hand_check(&hand, posted_for(Some("toolu_first")));
+    std::thread::sleep(Duration::from_millis(500));
+    let second = Instant::now();
+    hand_check(&hand, posted_for(Some("toolu_1")));
+    // The first goes at its wait, and the thread waits on Langfuse for it.
+    assert_eq!(asked_within(&langfuse, 1, check_wait + SETTLES).len(), 1);
+    // The second's span reaches the queue within the second's wait, while the thread is still sending.
+    hand.spans(target(), vec![tool_span("toolu_1")]).unwrap();
+    assert!(
+        second.elapsed() < check_wait,
+        "the span came too late to test"
+    );
+
+    let asked = asked_within(&langfuse, 3, stall + SETTLES);
+    assert_eq!(asked.len(), 3, "{asked:?}");
+    let (span, score) = span_and_score(&asked[1..]);
+    assert_joined(&span, &score);
+}
+
+#[test]
+fn a_check_whose_tool_span_went_to_another_target_goes_on_its_own_trace_at_once() {
+    let langfuse = Stub::start(takes(1));
+    let (hand, held, _log) = started(&langfuse, Duration::from_secs(30));
+
+    hand.spans(target(), vec![tool_span("toolu_1")]).unwrap();
+    // Warden now holds another target: the tool span isn't in that Langfuse.
+    held.replace(Some(
+        device_target(HOST, "pk-lf-other-public", "sk-lf-other-secret").into(),
     ));
+    hand_check(&hand, posted_for(Some("toolu_1")));
 
-    let scores: Vec<Value> = langfuse
-        .asked()
-        .into_iter()
-        .filter(|asked| asked.line == "POST /api/public/scores")
-        .map(|asked| asked.json()[0].clone())
-        .collect();
-    assert_eq!(scores.len(), 3);
-    assert_eq!(scores[0], scores[1], "a resend is the same score");
-    assert_ne!(scores[0]["id"], scores[2]["id"]);
-    assert_ne!(scores[0]["traceId"], scores[2]["traceId"]);
+    let (span, score) = span_and_score(&asked_within(&langfuse, 2, SETTLES));
+    assert_own_trace(&span, &score);
+}
+
+#[test]
+fn past_max_waiting_the_longest_waiting_check_is_sent_at_once_on_its_own_trace() {
+    let langfuse = Stub::start(takes(1));
+    let (hand, held, _log) = started(&langfuse, Duration::from_secs(30));
+
+    for n in 0..=MAX_WAITING {
+        hand_check(&hand, posted_for(Some(&format!("toolu_{n}"))));
+    }
+
+    let asked = asked_within(&langfuse, 2, SETTLES);
+    let (span, score) = span_and_score(&asked);
+    assert_own_trace(&span, &score);
+    assert_eq!(attributes(&span)[1].1, string("toolu_0"));
+    // No other check went.
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(langfuse.asked().len(), 2, "{:?}", langfuse.asked());
+    // The rest send nothing when their wait runs out, after the test.
+    held.replace(None);
+}
+
+#[test]
+fn the_kept_tool_spans_stop_at_seen_max_oldest_out() {
+    let check_wait = Duration::from_secs(2);
+    let langfuse = Stub::start(takes(2));
+    let (hand, _held, _log) = started(&langfuse, check_wait);
+    let span_for = |n: usize| tool_span(&format!("toolu_{n}"));
+
+    hand.spans(target(), (0..SEEN_MAX).map(span_for).collect())
+        .unwrap();
+    // One more: the oldest, toolu_0, goes.
+    hand.spans(target(), vec![span_for(SEEN_MAX)]).unwrap();
+    hand_check(&hand, posted_for(Some("toolu_0")));
+    hand_check(&hand, posted_for(Some("toolu_1")));
+
+    // toolu_1's span is still kept: its check goes at once, under it.
+    let asked = asked_within(&langfuse, 2, check_wait / 2);
+    let (span, score) = span_and_score(&asked);
+    assert_joined(&span, &score);
+    assert_eq!(attributes(&span)[1].1, string("toolu_1"));
+    // toolu_0's isn't: its check goes at its wait, on its own trace.
+    let asked = asked_within(&langfuse, 4, check_wait + SETTLES);
+    assert_eq!(asked.len(), 4, "{asked:?}");
+    let (span, score) = span_and_score(&asked[2..]);
+    assert_own_trace(&span, &score);
+    assert_eq!(attributes(&span)[1].1, string("toolu_0"));
+}
+
+#[test]
+fn a_target_dropped_while_a_check_waits_sends_nothing_for_it() {
+    let check_wait = Duration::from_millis(800);
+    // (row, the tool spans handed once the target is dropped)
+    let rows = [
+        ("its span passes", vec![tool_span("toolu_1")]),
+        ("its wait runs out", Vec::new()),
+    ];
+    for (row, spans) in rows {
+        let langfuse = Stub::start(takes(1));
+        let (hand, held, log) = started(&langfuse, check_wait);
+
+        hand_check(&hand, posted_for(Some("toolu_1")));
+        held.replace(None);
+        hand.spans(target(), spans).unwrap();
+
+        std::thread::sleep(check_wait * 2);
+        assert!(langfuse.asked().is_empty(), "{row}: {:?}", langfuse.asked());
+        assert_eq!(log.text(), "", "{row}");
+    }
 }
 
 #[test]

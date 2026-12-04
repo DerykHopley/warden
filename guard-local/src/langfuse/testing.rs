@@ -84,7 +84,12 @@ pub fn relay_for(held: &HeldTarget, langfuse: &Stub, waits: Waits, log: &SharedL
     )
 }
 
-/// A relay for `langfuse`, with its checks thread sending there too, serving on a spare port of 127.0.0.1.
+/// How long a test's checks thread waits for a check's tool span: short, so a check whose span never comes reaches
+/// the stub soon.
+pub const TEST_CHECK_WAIT: Duration = Duration::from_millis(500);
+
+/// A relay for `langfuse`, with its checks thread sending there too on `TEST_CHECK_WAIT`, serving on a spare port of
+/// 127.0.0.1.
 pub fn start_relay(held: &HeldTarget, langfuse: &Stub, waits: Waits) -> RunningRelay {
     let log = SharedLog::default();
     let checks = Checks::new(
@@ -93,6 +98,7 @@ pub fn start_relay(held: &HeldTarget, langfuse: &Stub, waits: Waits) -> RunningR
         waits.forward,
         Box::new(log.clone()),
     )
+    .with_check_wait(TEST_CHECK_WAIT)
     .start()
     .unwrap();
     let relay = relay_for(held, langfuse, waits, &log).with_checks(checks);

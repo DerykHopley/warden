@@ -285,7 +285,8 @@ Each outside service, what Warden sends it, and when.
     its own check. Each entry goes at most once, recorded as sent before its request, so one Warden didn't answer
     isn't sent again. No journal, a journal it can't read, a line that doesn't parse, an entry neither flagged nor
     suspicious, an older entry or no match: the event goes and no check, and the hook says nothing.
-  - **The company's Langfuse (traces built, #1109; the SafeAgents checks built, slice 18b-3a, #1127):** from a Company
+  - **The company's Langfuse (traces built, #1109; the SafeAgents checks built, slice 18b-3a, #1127, under their tool
+    call, 18b-3b, #1128):** from a Company
     device only, Claude Code's traces of the sessions whose model calls pass SafeAgents go to the company's Langfuse:
     the host its Laptop profile names, with the profile's Application key, which Warden sends that Device (#1093).
     - **What leaves:** Claude Code's spans as Claude Code sends them, which carry its standard attributes, among them
@@ -308,9 +309,14 @@ Each outside service, what Warden sends it, and when.
       it suspicious, its reason (cut to 1,000 characters, as Warden gets it) and its signals, the tool's name, the
       `tool_use_id`, the session id and the login org the hook read. Never the call's arguments, the judge's answer,
       the model or the user turns. How: the hook posts them to Guard Local's relay on `127.0.0.1:8898`
-      (`/v1/safeagents-checks`), never holding the key; the service sends each as a `safeagents.check` span on a
-      trace of its own, in the session's traces by its `session.id` and tagged `anthropic-org:<org>`, then as a
-      categorical `safeagents.check` score on that span, both with the Application key. The hook posts to that port
+      (`/v1/safeagents-checks`), never holding the key; the service sends each as a `safeagents.check` span, in the
+      session's traces by its `session.id` and tagged `anthropic-org:<org>`, then as a categorical
+      `safeagents.check` score on that span, both with the Application key. The span sits under its tool call's
+      `claude_code.tool` span, in that span's trace, when that trace passes the relay within 30 seconds of the
+      check (#1128); else it goes on a trace of its own. For this, the relay keeps each forwarded tool span's
+      `tool_use_id`, trace and span ids and end time in the service's memory only, at most 4,096 of them and none
+      for more than an hour, and never on disk. Nothing new leaves the laptop: the `tool_use_id` already does, in
+      the check and in Claude Code's span. The hook posts to that port
       whoever holds it, so it posts only on a laptop linked as a Company device (the kind `login` linked it as): there,
       a program holding 8898 before the service would be sent the checks (threat model GL17). When: on a Company
       device only, while Warden's last answer gave a Langfuse target, as traces; a check the relay can't take then, or

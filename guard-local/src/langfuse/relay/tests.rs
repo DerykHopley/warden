@@ -6,6 +6,7 @@ use serde_json::json;
 
 use super::*;
 use crate::hook::RELAY_WAIT;
+use crate::langfuse::checks::handover;
 use crate::langfuse::testing::*;
 use crate::test_support::laptop::{ORG_A, ORG_B};
 use crate::test_support::warden_stub::{Step, Stub, answer};
@@ -777,7 +778,7 @@ fn a_check_the_checks_thread_cant_take_is_dropped_with_one_line_per_cause() {
     held.replace(Some(target()));
     let log = SharedLog::default();
     // A checks thread with room for one check, which reads none: the first is taken, the next find it full.
-    let (hand, checks) = std::sync::mpsc::sync_channel(1);
+    let (hand, checks) = handover(1, 1);
     let relay = relay_for(&held, &langfuse, test_waits(), &log).with_checks(hand);
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
@@ -803,6 +804,200 @@ fn a_check_the_checks_thread_cant_take_is_dropped_with_one_line_per_cause() {
         "{text}"
     );
     assert!(langfuse.asked().is_empty());
+}
+
+// A check joins its tool call's trace (slice 18b-3b).
+
+const TOOL_TRACE: &str = "4bf92f3577b34da6a3ce929d0e0e4736";
+const TOOL_SPAN: &str = "00f067aa0ba902b7";
+
+/// A batch of one span named `name`, as Claude Code exports it, for `toolu_1`, with these ids.
+fn tool_traces(name: &str, trace_id: &str, span_id: &str) -> String {
+    json!({
+        "resourceSpans": [{
+            "resource": { "attributes": [attribute("service.name", "claude-code")] },
+            "scopeSpans": [{
+                "scope": { "name": "com.anthropic.claude_code.tracing" },
+                "spans": [{
+                    "traceId": trace_id,
+                    "spanId": span_id,
+                    "parentSpanId": "eee19b7ec3c1b174",
+                    "name": name,
+                    "kind": 1,
+                    "startTimeUnixNano": "1800000000000000000",
+                    "endTimeUnixNano": "1800000001500000000",
+                    "attributes": [
+                        attribute("tool_name", "Bash"),
+                        attribute("tool_use_id", "toolu_1"),
+                        attribute(ORG_KEY, ORG_A),
+                    ],
+                }],
+            }],
+        }],
+    })
+    .to_string()
+}
+
+/// The `safeagents.check` span and the score Langfuse was sent, after the trace batch's forward.
+fn the_check_sent(langfuse: &Stub) -> (serde_json::Value, serde_json::Value) {
+    let asked = wait_for_asked(langfuse, 3);
+    let lines: Vec<&str> = asked.iter().map(|asked| asked.line.as_str()).collect();
+    assert_eq!(
+        lines,
+        [
+            "POST /api/public/otel/v1/traces",
+            "POST /api/public/otel/v1/traces",
+            "POST /api/public/scores"
+        ]
+    );
+    let span = asked[1].json()["resourceSpans"][0]["scopeSpans"][0]["spans"][0].clone();
+    assert_eq!(span["name"], "safeagents.check", "{span}");
+    (span, asked[2].json()[0].clone())
+}
+
+#[test]
+fn a_check_whose_tool_span_the_relay_forwarded_first_is_sent_under_it_in_its_trace() {
+    let (relay, langfuse) = relay_with_target(
+        vec![
+            answer(200, ACCEPTED.to_owned()),
+            answer(200, ACCEPTED.to_owned()),
+            answer(202, r#"{"message":"Accepted"}"#.to_owned()),
+        ],
+        test_waits(),
+    );
+
+    let forwarded = post_traces(
+        relay.address,
+        &tool_traces("claude_code.tool", TOOL_TRACE, TOOL_SPAN),
+    );
+    assert_eq!(forwarded.status, 200, "{forwarded:?}");
+    let answered = post_check(relay.address, &check_body().to_string());
+    assert_eq!(answered.status, 202, "{answered:?}");
+
+    let (span, score) = the_check_sent(&langfuse);
+    assert_eq!(span["traceId"], TOOL_TRACE, "{span}");
+    assert_eq!(span["parentSpanId"], TOOL_SPAN, "{span}");
+    assert_eq!(score["traceId"], TOOL_TRACE, "{score}");
+    assert_eq!(score["observationId"], span["spanId"], "{score}");
+    assert_eq!(score["dataType"], "CATEGORICAL", "{score}");
+    assert_eq!(score["timestamp"], "2027-01-15T08:00:01.500Z", "{score}");
+    assert_no_secret(&relay.log.text());
+}
+
+#[test]
+fn a_tool_span_langfuse_refused_or_with_ids_that_arent_lowercase_hex_isnt_kept() {
+    let taken = || answer(200, ACCEPTED.to_owned());
+    // (row, Langfuse's answer to the forward, the batch, the relay's answer to it)
+    let rows = [
+        (
+            "Langfuse refused it",
+            answer(500, "{}".to_owned()),
+            tool_traces("claude_code.tool", TOOL_TRACE, TOOL_SPAN),
+            502,
+        ),
+        (
+            "uppercase hex ids",
+            taken(),
+            tool_traces(
+                "claude_code.tool",
+                &TOOL_TRACE.to_uppercase(),
+                &TOOL_SPAN.to_uppercase(),
+            ),
+            200,
+        ),
+        (
+            "base64 ids",
+            taken(),
+            tool_traces(
+                "claude_code.tool",
+                "S/kvNXezTaajzpKdDg5HNg==",
+                "APBnqgupArc=",
+            ),
+            200,
+        ),
+        (
+            "ids of the wrong length",
+            taken(),
+            tool_traces("claude_code.tool", TOOL_SPAN, TOOL_TRACE),
+            200,
+        ),
+        (
+            "the tool's execution span, not the tool span",
+            taken(),
+            tool_traces("claude_code.tool.execution", TOOL_TRACE, TOOL_SPAN),
+            200,
+        ),
+    ];
+    for (row, forward, batch, status) in rows {
+        let (relay, langfuse) = relay_with_target(
+            vec![
+                forward,
+                answer(200, ACCEPTED.to_owned()),
+                answer(202, r#"{"message":"Accepted"}"#.to_owned()),
+            ],
+            test_waits(),
+        );
+
+        let forwarded = post_traces(relay.address, &batch);
+        assert_eq!(forwarded.status, status, "{row}: {forwarded:?}");
+        let answered = post_check(relay.address, &check_body().to_string());
+        assert_eq!(answered.status, 202, "{row}: {answered:?}");
+
+        // At its wait, on a trace of its own.
+        let (span, score) = the_check_sent(&langfuse);
+        assert!(span.get("parentSpanId").is_none(), "{row}: {span}");
+        assert_ne!(
+            span["traceId"].as_str().unwrap().to_ascii_lowercase(),
+            TOOL_TRACE,
+            "{row}"
+        );
+        assert_eq!(score["traceId"], span["traceId"], "{row}");
+    }
+}
+
+#[test]
+fn a_full_queue_for_tool_spans_drops_them_and_the_forward_doesnt_wait_for_it() {
+    let langfuse = Stub::start(vec![answer(200, ACCEPTED.to_owned())]);
+    let held = HeldTarget::default();
+    held.replace(Some(target()));
+    // A checks thread with no room for tool spans: every handover of them finds it full.
+    let (hand, _checks) = handover(1, 0);
+    let relay = relay_for(&held, &langfuse, test_waits(), &SharedLog::default()).with_checks(hand);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    std::thread::spawn(move || relay.serve(listener));
+
+    let (answered, waited) = timed(|| {
+        post_traces(
+            address,
+            &tool_traces("claude_code.tool", TOOL_TRACE, TOOL_SPAN),
+        )
+    });
+
+    assert_eq!(answered.status, 200, "{answered:?}");
+    assert!(waited < RELAY_WAIT, "the trace POST waited {waited:?}");
+}
+
+#[test]
+fn tool_spans_waiting_for_the_checks_thread_never_turn_a_check_away() {
+    let langfuse = Stub::start(vec![answer(200, ACCEPTED.to_owned())]);
+    let held = HeldTarget::default();
+    held.replace(Some(target()));
+    // A checks thread with room for one check and one batch of tool spans, which reads nothing: the batch waits first.
+    let (hand, _checks) = handover(1, 1);
+    let relay = relay_for(&held, &langfuse, test_waits(), &SharedLog::default()).with_checks(hand);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    std::thread::spawn(move || relay.serve(listener));
+
+    let forwarded = post_traces(
+        address,
+        &tool_traces("claude_code.tool", TOOL_TRACE, TOOL_SPAN),
+    );
+    assert_eq!(forwarded.status, 200, "{forwarded:?}");
+    let answered = post_check(address, &check_body().to_string());
+
+    assert_eq!(answered.status, 202, "{answered:?}");
 }
 
 // Connections served at once (#1108): a slow connection holds only itself.

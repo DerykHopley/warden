@@ -1,13 +1,23 @@
-//! SafeAgents checks to the company's Langfuse (spec #562, slice 18b-3a): the hook posts each check it takes to the
-//! relay (`relay::CHECKS_PATH`), and this thread sends it on, as the root span of a trace of its own, grouped with its
-//! Claude Code session by `session.id`, and then as a categorical score on that span.
+//! SafeAgents checks to the company's Langfuse (spec #562, slices 18b-3a and 18b-3b): the hook posts each check it
+//! takes to the relay (`relay::CHECKS_PATH`), and this thread sends it on as a `safeagents.check` span, then as a
+//! categorical score on that span.
+//!
+//! The relay also hands over the `claude_code.tool` spans of each trace batch Langfuse took (`ToolSpan`), and the
+//! thread keeps them in memory, by `tool_use_id` (at most `SEEN_MAX`, none older than an hour). A check whose tool span
+//! is kept, or is handed over within `CHECK_WAIT` of the relay taking the check, goes in that span's trace, as its
+//! child; any other goes at `CHECK_WAIT` on a trace of its own, grouped with its Claude Code session by `session.id`.
+//! A check waiting for its span holds up no other. A kept span counts only while the target Langfuse took it with is
+//! held: after a change of target, its check goes on its own trace.
 //!
 //! A check Langfuse refuses, or doesn't answer, is dropped: no retry, no queue, as for traces. One log line names the
 //! step and the cause, once until it changes; never a key, the body or Langfuse's answer.
 
+use std::collections::{HashMap, VecDeque};
 use std::io::{self, Write};
-use std::sync::mpsc::{self, Receiver, SyncSender};
-use std::time::Duration;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -26,8 +36,160 @@ pub const SCORES_PATH: &str = "/api/public/scores";
 /// The check span's name and the score's.
 pub const CHECK_NAME: &str = "safeagents.check";
 
-/// The most checks waiting for the thread: past it, the relay turns a check away rather than hold more in memory.
+/// The most checks waiting for their tool spans: one more sends the longest-waiting at once, on its own trace. Also
+/// the most checks the relay hands over waiting for the thread: past it, the relay turns a check away rather than hold
+/// more in memory.
 pub const MAX_WAITING: usize = 64;
+
+/// The most batches of tool spans the relay hands over waiting for the thread, counted apart from the checks, so they
+/// never take a check's room: past it, the relay drops a batch, and its checks go on traces of their own.
+pub const MAX_SPAN_BATCHES: usize = 64;
+
+/// How long a check waits for its tool span to pass the relay: Claude Code's 5 s export interval plus the relay's
+/// 10 s forward limit, with room.
+pub const CHECK_WAIT: Duration = Duration::from_secs(30);
+
+/// The most tool spans the thread keeps: past it, the oldest goes.
+pub const SEEN_MAX: usize = 4096;
+
+/// How long the thread keeps a tool span.
+const SEEN_FOR: Duration = Duration::from_secs(60 * 60);
+
+/// A `claude_code.tool` span the relay forwarded and Langfuse took: the call's `tool_use_id`, its trace and span ids
+/// (lowercase hex, 32 and 16 digits) and its end time (since the Unix epoch).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolSpan {
+    pub tool_use_id: String,
+    pub trace: String,
+    pub span: String,
+    pub end: Duration,
+}
+
+/// What the relay hands the checks thread: a check it took, or the tool spans in a trace batch Langfuse took, with the
+/// target it took them with.
+#[derive(Debug)]
+pub enum Handed {
+    Check(Received),
+    Spans(LangfuseTarget, Vec<ToolSpan>),
+}
+
+/// The relay's end of the checks thread's queue (`handover`).
+#[derive(Clone)]
+pub struct Hand {
+    to: Sender<Handed>,
+    room: Arc<Room>,
+}
+
+/// The checks thread's end of its queue.
+pub struct Handover {
+    from: Receiver<Handed>,
+    room: Arc<Room>,
+}
+
+/// What a `Hand` and its `Handover` share: how many checks and batches of tool spans are in the queue, the most of
+/// each it holds, and whether the thread has stopped taking them.
+struct Room {
+    checks: AtomicUsize,
+    spans: AtomicUsize,
+    most_checks: usize,
+    most_spans: usize,
+    gone: AtomicBool,
+}
+
+impl Room {
+    /// The count `handed` is one of, and the most it holds.
+    fn of(&self, handed: &Handed) -> (&AtomicUsize, usize) {
+        match handed {
+            Handed::Check(_) => (&self.checks, self.most_checks),
+            Handed::Spans(..) => (&self.spans, self.most_spans),
+        }
+    }
+}
+
+/// A queue to the checks thread with room for `checks` checks and, apart from them, `spans` batches of tool spans: the
+/// relay's end and the thread's.
+pub fn handover(checks: usize, spans: usize) -> (Hand, Handover) {
+    let (to, from) = mpsc::channel();
+    let room = Arc::new(Room {
+        checks: AtomicUsize::new(0),
+        spans: AtomicUsize::new(0),
+        most_checks: checks,
+        most_spans: spans,
+        gone: AtomicBool::new(false),
+    });
+    (
+        Hand {
+            to,
+            room: Arc::clone(&room),
+        },
+        Handover { from, room },
+    )
+}
+
+/// Why a `Hand` dropped what it was given: the queue already holds its most of that kind, or the thread has stopped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refused {
+    Full,
+    Stopped,
+}
+
+impl Hand {
+    /// Hands `received` to the thread, never waiting.
+    pub fn check(&self, received: Received) -> Result<(), Refused> {
+        self.hand(Handed::Check(received))
+    }
+
+    /// Hands `spans`, which Langfuse took with `target`, to the thread, never waiting, in the queue's own room for
+    /// tool spans.
+    pub fn spans(&self, target: LangfuseTarget, spans: Vec<ToolSpan>) -> Result<(), Refused> {
+        self.hand(Handed::Spans(target, spans))
+    }
+
+    fn hand(&self, handed: Handed) -> Result<(), Refused> {
+        if self.room.gone.load(Ordering::SeqCst) {
+            return Err(Refused::Stopped);
+        }
+        let (count, most) = self.room.of(&handed);
+        count
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
+                (n < most).then_some(n + 1)
+            })
+            .map_err(|_| Refused::Full)?;
+        self.to.send(handed).map_err(|_| {
+            count.fetch_sub(1, Ordering::SeqCst);
+            Refused::Stopped
+        })
+    }
+}
+
+impl Handover {
+    fn recv(&self) -> Result<Handed, RecvTimeoutError> {
+        self.from
+            .recv()
+            .map(|handed| self.took(handed))
+            .map_err(|_| RecvTimeoutError::Disconnected)
+    }
+
+    fn recv_timeout(&self, wait: Duration) -> Result<Handed, RecvTimeoutError> {
+        self.from.recv_timeout(wait).map(|handed| self.took(handed))
+    }
+
+    fn try_recv(&self) -> Result<Handed, TryRecvError> {
+        self.from.try_recv().map(|handed| self.took(handed))
+    }
+
+    /// `handed`, its room in the queue given back.
+    fn took(&self, handed: Handed) -> Handed {
+        self.room.of(&handed).0.fetch_sub(1, Ordering::SeqCst);
+        handed
+    }
+}
+
+impl Drop for Handover {
+    fn drop(&mut self) {
+        self.room.gone.store(true, Ordering::SeqCst);
+    }
+}
 
 /// What the hook posts to the relay for one SafeAgents check: the check's own fields and the login org it read.
 /// Never the token, the call's arguments, or any other journal field.
@@ -62,11 +224,13 @@ impl PostedCheck {
     }
 }
 
-/// A check as the relay took it: the check, and when (time since the Unix epoch).
+/// A check as the relay took it: the check, and when (time since the Unix epoch, and on the monotonic clock its wait
+/// for its tool span counts from).
 #[derive(Debug, Clone)]
 pub struct Received {
     pub check: PostedCheck,
     pub at: Duration,
+    pub taken: Instant,
 }
 
 /// What the checks thread sends with, and where it logs.
@@ -74,6 +238,7 @@ pub struct Checks {
     held: HeldTarget,
     test_host: Option<String>,
     wait: Duration,
+    check_wait: Duration,
     client: Option<Result<reqwest::blocking::Client, String>>,
     last_failure: Option<String>,
     log: Box<dyn Write + Send>,
@@ -81,7 +246,7 @@ pub struct Checks {
 
 impl Checks {
     /// Sends with the target in `held`, to `test_host` instead of the target's host in a debug build when it's set,
-    /// waiting at most `wait` for each of Langfuse's answers.
+    /// waiting at most `wait` for each of Langfuse's answers, and `CHECK_WAIT` for each check's tool span.
     pub fn new(
         held: HeldTarget,
         test_host: Option<String>,
@@ -92,43 +257,161 @@ impl Checks {
             held,
             test_host,
             wait,
+            check_wait: CHECK_WAIT,
             client: None,
             last_failure: None,
             log,
         }
     }
 
-    /// Starts the thread that sends each check the relay hands it, in turn, and gives back what the relay hands them
-    /// to.
-    pub fn start(self) -> io::Result<SyncSender<Received>> {
-        let (hand, checks) = mpsc::sync_channel(MAX_WAITING);
+    /// The same, with each check waiting `check_wait` for its tool span instead.
+    pub fn with_check_wait(mut self, check_wait: Duration) -> Checks {
+        self.check_wait = check_wait;
+        self
+    }
+
+    /// Starts the thread that sends each check the relay hands it, and gives back what the relay hands checks and
+    /// tool spans to.
+    pub fn start(self) -> io::Result<Hand> {
+        let (hand, handover) = handover(MAX_WAITING, MAX_SPAN_BATCHES);
         std::thread::Builder::new()
             .name("safeagents-checks".to_owned())
-            .spawn(move || self.run(checks))?;
+            .spawn(move || self.run(handover))?;
         Ok(hand)
     }
 
-    fn run(mut self, checks: Receiver<Received>) {
-        for received in checks {
-            self.send(&received);
+    /// Takes what the relay hands over, and sends each check when its tool span comes or its wait runs out, until the
+    /// relay is gone and no check waits.
+    fn run(mut self, handover: Handover) {
+        let mut seen = Seen::default();
+        let mut waiting: VecDeque<Waiting> = VecDeque::new();
+        let mut open = true;
+        loop {
+            // All that's queued first, before each check whose wait ran out: sending one can take as long as two of
+            // Langfuse's answers, and a tool span queued meanwhile, within a later check's wait, still joins it.
+            while open {
+                match handover.try_recv() {
+                    Ok(handed) => self.handle(handed, &mut seen, &mut waiting),
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => open = false,
+                }
+            }
+            // Each check whose wait ran out goes on its own trace, in the order they came.
+            if let Some(due) = waiting
+                .iter()
+                .position(|check| check.until <= Instant::now())
+            {
+                if let Some(check) = waiting.remove(due) {
+                    self.send(&check.received);
+                }
+                continue;
+            }
+            let next = waiting.iter().map(|check| check.until).min();
+            let message = match (open, next) {
+                (true, None) => handover.recv(),
+                (true, Some(until)) => {
+                    handover.recv_timeout(until.saturating_duration_since(Instant::now()))
+                }
+                (false, None) => return,
+                (false, Some(until)) => {
+                    std::thread::sleep(until.saturating_duration_since(Instant::now()));
+                    continue;
+                }
+            };
+            match message {
+                Ok(handed) => self.handle(handed, &mut seen, &mut waiting),
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => open = false,
+            }
         }
     }
 
-    /// Sends `received` as a span, then, once Langfuse took it, as a score; or drops it, with a log line when the
-    /// cause is new. With no target held now, sends nothing.
+    /// Takes a check, or keeps a batch of tool spans.
+    fn handle(&mut self, handed: Handed, seen: &mut Seen, waiting: &mut VecDeque<Waiting>) {
+        match handed {
+            Handed::Check(received) => self.take(received, seen, waiting),
+            Handed::Spans(target, spans) => self.keep(target, spans, seen, waiting),
+        }
+    }
+
+    /// Sends `received` under its tool span when it's kept; else leaves it waiting for it, sending the longest-waiting
+    /// check on its own trace first when `MAX_WAITING` already wait.
+    fn take(&mut self, received: Received, seen: &mut Seen, waiting: &mut VecDeque<Waiting>) {
+        if let Some(tool) = seen.span_for(&received.check, Instant::now()) {
+            self.send_joined(&received, &tool);
+            return;
+        }
+        if waiting.len() >= MAX_WAITING
+            && let Some(longest) = waiting.pop_front()
+        {
+            self.send(&longest.received);
+        }
+        let until = received.taken + self.check_wait;
+        waiting.push_back(Waiting { received, until });
+    }
+
+    /// Keeps `spans`, which Langfuse took with `target`, then sends each waiting check whose tool span is among them
+    /// under it, in the order they came.
+    fn keep(
+        &mut self,
+        target: LangfuseTarget,
+        spans: Vec<ToolSpan>,
+        seen: &mut Seen,
+        waiting: &mut VecDeque<Waiting>,
+    ) {
+        let now = Instant::now();
+        let target = Arc::new(target);
+        for span in spans {
+            seen.keep(span, &target, now);
+        }
+        let mut next = 0;
+        while next < waiting.len() {
+            match seen.span_for(&waiting[next].received.check, now) {
+                Some(tool) => {
+                    if let Some(check) = waiting.remove(next) {
+                        self.send_joined(&check.received, &tool);
+                    }
+                }
+                None => next += 1,
+            }
+        }
+    }
+
+    /// Sends `received` on a trace of its own: as a span, then, once Langfuse took it, as a score; or drops it, with a
+    /// log line when the cause is new. With no target held now, sends nothing.
     pub fn send(&mut self, received: &Received) {
+        self.send_under(received, None);
+    }
+
+    /// `send`, under `tool`'s span when the target held now is the one Langfuse took that span with; else on its own
+    /// trace, as that Langfuse has no such span.
+    fn send_joined(&mut self, received: &Received, tool: &Kept) {
         let Some(target) = self.held.get() else {
             return;
         };
-        let ids = Ids::of(received);
+        let under = (target == *tool.target).then_some(&tool.span);
+        self.send_to(&target, received, under);
+    }
+
+    /// `send`, as a child of `tool`'s span in its trace, at its end, when it's given.
+    fn send_under(&mut self, received: &Received, tool: Option<&ToolSpan>) {
+        let Some(target) = self.held.get() else {
+            return;
+        };
+        self.send_to(&target, received, tool);
+    }
+
+    /// `send_under`, with `target`.
+    fn send_to(&mut self, target: &LangfuseTarget, received: &Received, tool: Option<&ToolSpan>) {
+        let ids = Ids::of(received, tool);
         let mut span = span(received, &ids);
         // The span is built here, so its shape is OTLP's: it only fails to tag on a body it didn't build.
         let _ = tag_orgs(&mut span);
         let sent = self
-            .post(&target, OTEL_TRACES_PATH, &span, true)
+            .post(target, OTEL_TRACES_PATH, &span, true)
             .map_err(|why| format!("couldn't send a SafeAgents check's span to Langfuse: {why}"))
             .and_then(|()| {
-                self.post(&target, SCORES_PATH, &score(received, &ids), false)
+                self.post(target, SCORES_PATH, &score(received, &ids), false)
                     .map_err(|why| {
                         format!("couldn't send a SafeAgents check's score to Langfuse: {why}")
                     })
@@ -188,30 +471,124 @@ impl Checks {
     }
 }
 
-/// The check span's trace id (32 hex digits) and span id (16), from a SHA-256 of the session, the `tool_use_id` and
-/// the time the relay took it: the same check sent again has the same ids.
+/// A check waiting for its tool span, until `until`.
+struct Waiting {
+    received: Received,
+    until: Instant,
+}
+
+/// A tool span the thread keeps: the span, the target Langfuse took it with, and when it was kept.
+#[derive(Clone)]
+struct Kept {
+    span: ToolSpan,
+    target: Arc<LangfuseTarget>,
+    at: Instant,
+}
+
+/// The tool spans the thread keeps, by `tool_use_id`: at most `SEEN_MAX`, none kept longer than `SEEN_FOR`.
+#[derive(Default)]
+struct Seen {
+    /// Their `tool_use_id`s, oldest first.
+    order: VecDeque<String>,
+    spans: HashMap<String, Kept>,
+}
+
+impl Seen {
+    /// Keeps `span`, which Langfuse took with `target`, from `now`, putting the oldest out past `SEEN_MAX`. A span for a
+    /// `tool_use_id` already kept takes its place, keeping its age.
+    fn keep(&mut self, span: ToolSpan, target: &Arc<LangfuseTarget>, now: Instant) {
+        self.forget_old(now);
+        if let Some(kept) = self.spans.get_mut(&span.tool_use_id) {
+            kept.span = span;
+            kept.target = Arc::clone(target);
+            return;
+        }
+        self.order.push_back(span.tool_use_id.clone());
+        let tool_use_id = span.tool_use_id.clone();
+        let kept = Kept {
+            span,
+            target: Arc::clone(target),
+            at: now,
+        };
+        self.spans.insert(tool_use_id, kept);
+        if self.order.len() > SEEN_MAX
+            && let Some(oldest) = self.order.pop_front()
+        {
+            self.spans.remove(&oldest);
+        }
+    }
+
+    /// The kept tool span of `check`'s call, if it names its call and the span is kept.
+    fn span_for(&mut self, check: &PostedCheck, now: Instant) -> Option<Kept> {
+        self.forget_old(now);
+        self.spans.get(call_of(check)?).cloned()
+    }
+
+    /// Puts out each span kept `SEEN_FOR` or longer.
+    fn forget_old(&mut self, now: Instant) {
+        while let Some(oldest) = self.order.front() {
+            let kept = self.spans.get(oldest).map(|kept| kept.at);
+            if kept.is_some_and(|kept| now.duration_since(kept) < SEEN_FOR) {
+                return;
+            }
+            if let Some(oldest) = self.order.pop_front() {
+                self.spans.remove(&oldest);
+            }
+        }
+    }
+}
+
+/// The `tool_use_id` naming `check`'s call: none when it has none, or an empty one, which names no call.
+fn call_of(check: &PostedCheck) -> Option<&str> {
+    check.tool_use_id.as_deref().filter(|id| !id.is_empty())
+}
+
+/// Where and when the check's span goes: its trace id (32 hex digits), its own span id (16), its parent span's id,
+/// and its time (since the Unix epoch).
+///
+/// Its span id, and its own trace's id, come from a SHA-256 of the session and the `tool_use_id` alone, so the same
+/// check sent again, however much later, has the same ids. A check with no `tool_use_id` (or an empty one) has nothing
+/// to tell it from another check in its session, so the time the relay took it goes in too. Joined, the check is in
+/// its tool span's trace, under that span, at that span's end; else on its own trace, at the time the relay took it.
 struct Ids {
     trace: String,
     span: String,
+    parent: Option<String>,
+    at: Duration,
 }
 
 impl Ids {
-    fn of(received: &Received) -> Ids {
+    fn of(received: &Received, tool: Option<&ToolSpan>) -> Ids {
         let check = &received.check;
         let mut hasher = Sha256::new();
         hasher.update(check.session_id.as_bytes());
         hasher.update([0]);
-        hasher.update(check.tool_use_id.as_deref().unwrap_or_default().as_bytes());
-        hasher.update([0]);
-        hasher.update(received.at.as_nanos().to_string().as_bytes());
+        match call_of(check) {
+            Some(tool_use_id) => hasher.update(tool_use_id.as_bytes()),
+            None => {
+                hasher.update([0]);
+                hasher.update(received.at.as_nanos().to_string().as_bytes());
+            }
+        }
         let hex: String = hasher
             .finalize()
             .iter()
             .map(|byte| format!("{byte:02x}"))
             .collect();
-        Ids {
-            trace: hex[..32].to_owned(),
-            span: hex[32..48].to_owned(),
+        let span = hex[32..48].to_owned();
+        match tool {
+            Some(tool) => Ids {
+                trace: tool.trace.clone(),
+                span,
+                parent: Some(tool.span.clone()),
+                at: tool.end,
+            },
+            None => Ids {
+                trace: hex[..32].to_owned(),
+                span,
+                parent: None,
+                at: received.at,
+            },
         }
     }
 
@@ -225,7 +602,8 @@ fn string_attribute(key: &str, value: &str) -> Value {
     json!({ "key": key, "value": { "stringValue": value } })
 }
 
-/// The check as OTLP/HTTP JSON: one root span, one instant, under a `service.name` of `guard-local`.
+/// The check as OTLP/HTTP JSON: one span, one instant, under a `service.name` of `guard-local`: a root, or its tool
+/// span's child.
 fn span(received: &Received, ids: &Ids) -> Value {
     let check = &received.check;
     let mut attributes = vec![string_attribute("session.id", &check.session_id)];
@@ -245,28 +623,33 @@ fn span(received: &Received, ids: &Ids) -> Value {
     if let Some(org) = &check.organization_id {
         attributes.push(string_attribute(ORG_KEY, org));
     }
-    let at = received.at.as_nanos().to_string();
+    let at = ids.at.as_nanos().to_string();
+    let mut span = json!({
+        "traceId": ids.trace,
+        "spanId": ids.span,
+        "name": CHECK_NAME,
+        "kind": 1,
+        "startTimeUnixNano": at,
+        "endTimeUnixNano": at,
+        "attributes": attributes,
+    });
+    if let Some(parent) = &ids.parent {
+        span["parentSpanId"] = json!(parent);
+    }
     json!({
         "resourceSpans": [{
             "resource": { "attributes": [string_attribute("service.name", "guard-local")] },
             "scopeSpans": [{
                 "scope": { "name": "guard-local" },
-                "spans": [{
-                    "traceId": ids.trace,
-                    "spanId": ids.span,
-                    "name": CHECK_NAME,
-                    "kind": 1,
-                    "startTimeUnixNano": at,
-                    "endTimeUnixNano": at,
-                    "attributes": attributes,
-                }],
+                "spans": [span],
             }],
         }],
     })
 }
 
-/// The check's categorical score on its span, as Langfuse's scores endpoint takes it: a list of one. Its id and
-/// timestamp are the same each time the check is sent, which is what Langfuse needs to update it rather than add one.
+/// The check's categorical score on its span, as Langfuse's scores endpoint takes it: a list of one. Langfuse updates
+/// a score, rather than adds one, when its id, name and date (`toDate(timestamp)`) match: the id is the same each time
+/// the check is sent, and so is the timestamp of a joined check, its tool span's end.
 fn score(received: &Received, ids: &Ids) -> Value {
     json!([{
         "id": ids.score(),
@@ -275,7 +658,7 @@ fn score(received: &Received, ids: &Ids) -> Value {
         "name": CHECK_NAME,
         "value": received.check.safeagents_check.to_string(),
         "dataType": "CATEGORICAL",
-        "timestamp": timestamp(received.at),
+        "timestamp": timestamp(ids.at),
     }])
 }
 

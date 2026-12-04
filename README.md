@@ -942,7 +942,9 @@ them out at the service's next read of it, once each heartbeat (every 5 minutes)
 as they are. Guard Local sets none of Claude Code's `OTEL_LOG_*` flags, so your prompts and tool
 details aren't in the spans (what is: `docs/data.md`, "The company's Langfuse"). SafeAgents' checks go there too:
 Claude Code's hook posts each one to the relay, which sends it as a `safeagents.check` span and a `safeagents.check`
-score, in that session's traces. A Personal device sends no traces and no checks.
+score, under the tool call it checked: in that call's trace, when Claude Code's span for the call passes the relay
+within 30 seconds, else on a trace of its own in that session's traces. A Personal device sends no traces and no
+checks.
 
 Guard Local stays out of the way of telemetry of your own, as it does for a base URL. Any `OTEL_*` variable,
 `CLAUDE_CODE_ENABLE_TELEMETRY` or `CLAUDE_CODE_ENHANCED_TELEMETRY_BETA` set in the shell you log in from keeps its
