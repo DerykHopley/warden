@@ -729,6 +729,48 @@ describe("renderChatReport: cleared hits", () => {
       "http://x.a\\_b.test/a\\\\\\|b",
     ],
     ["a bare URL with no host, as plain text", "http://\\|b", "http://\\\\\\|b"],
+    // A host may start with any character but cmark-gfm's spaces (ASCII whitespace and Unicode category Zs) and
+    // punctuation (#1129): U+FEFF, U+2028, U+2029 and U+200B start one, while U+00A0 and U+3000 are spaces.
+    [
+      "a bare URL whose host starts with U+FEFF",
+      "http://﻿x.test/a\\|b",
+      "http://﻿x.test/a\\\\|b",
+    ],
+    [
+      "a bare URL whose host starts with U+2028",
+      "http:// x.test/a\\|b",
+      "http:// x.test/a\\\\|b",
+    ],
+    [
+      "a bare URL whose host starts with U+2029",
+      "http:// x.test/a\\|b",
+      "http:// x.test/a\\\\|b",
+    ],
+    [
+      "a bare https URL whose host starts with U+FEFF",
+      "https://﻿x.test/a\\|b",
+      "https://﻿x.test/a\\\\|b",
+    ],
+    [
+      "a bare ftp URL whose host starts with U+FEFF",
+      "ftp://﻿x.test/a\\|b",
+      "ftp://﻿x.test/a\\\\|b",
+    ],
+    [
+      "a bare URL whose host starts with U+200B",
+      "http://​x.test/a\\|b",
+      "http://​x.test/a\\\\|b",
+    ],
+    [
+      "a bare URL whose host starts with U+00A0, as plain text",
+      "http:// x.test/a\\|b",
+      "http:// x.test/a\\\\\\|b",
+    ],
+    [
+      "a bare URL whose host starts with U+3000, as plain text",
+      "http://　x.test/a\\|b",
+      "http://　x.test/a\\\\\\|b",
+    ],
   ])("writes %s so GitHub shows it", (_, value, markdown) => {
     expect(clearedRow(value)).toContain(` | ${markdown} | yes |`);
   });

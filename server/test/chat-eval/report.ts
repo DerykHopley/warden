@@ -240,8 +240,12 @@ const URL_SCHEME = /(?:https?|ftp):\/\//iy;
 type LinkSyntax = "none" | "bracket" | "destination";
 /** cmark's whitespace, which ends a bare URL. */
 const SPACE = /[ \t\n\v\f\r]/;
-/** A character a bare URL's host may hold besides `-`, `_` and `.`: neither a space nor punctuation (cmark-gfm). */
-const HOST_CHAR = /[^\s!-/:-@[-`{-~\p{P}]/u;
+/**
+ * A character a bare URL's host may hold besides `-`, `_` and `.`: neither a space nor punctuation (cmark-gfm). Its
+ * spaces are ASCII whitespace and Unicode category Zs only, not JavaScript's `\s`, which also holds U+FEFF, U+2028 and
+ * U+2029: GitHub reads those as host characters (#1129).
+ */
+const HOST_CHAR = /[^\t\n\v\f\r \p{Zs}!-/:-@[-`{-~\p{P}]/u;
 
 /**
  * Where the autolink GitHub reads at `at` in `text` ends, or undefined when none starts there (#1119), checked on
