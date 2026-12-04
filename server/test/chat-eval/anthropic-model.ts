@@ -41,10 +41,7 @@ const Message = z.object({
 const count = z.number().int().nonnegative().optional().catch(undefined);
 
 /** A usage block's token counts, each kept only when it is a count: a bad field never fails the answer. */
-const Usage = z
-  .object({ input_tokens: count, output_tokens: count })
-  .optional()
-  .catch(undefined);
+const Usage = z.object({ input_tokens: count, output_tokens: count }).optional().catch(undefined);
 
 function readUsage(usage: unknown): ModelUsage | undefined {
   const parsed = Usage.parse(usage);
@@ -130,7 +127,9 @@ export function anthropicModel({
         return { refusal: true, ...stated };
       const text = message.success
         ? message.data.content
-            .flatMap((block) => (block.type === "text" && block.text !== undefined ? [block.text] : []))
+            .flatMap((block) =>
+              block.type === "text" && block.text !== undefined ? [block.text] : [],
+            )
             .join("")
         : "";
       if (text.trim() === "") throw new ModelCallFailed(`${step} answered no text`);

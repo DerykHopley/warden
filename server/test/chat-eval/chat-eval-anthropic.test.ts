@@ -10,14 +10,23 @@ import { anthropicMessage, fakePaid, type Reply } from "./fake-paid.ts";
 const KEY = "sk-ant-test-never-shown";
 const MESSAGES = [
   { role: "system" as const, content: "You answer about one Finding." },
-  { role: "user" as const, content: "<finding>…</finding>\n<question>How do I fix this?</question>" },
+  {
+    role: "user" as const,
+    content: "<finding>…</finding>\n<question>How do I fix this?</question>",
+  },
 ];
 
 /** The Anthropic model for `slug`, its calls answered by `reply`. */
 function model(reply: Reply, slug = "anthropic/claude-haiku-5.5", timeoutMs?: number) {
   const paid = fakePaid({ anthropic: reply });
   return {
-    model: anthropicModel({ apiKey: KEY, slug, fetch: paid.fetch, step: CHAT_MODEL_CALL, timeoutMs }),
+    model: anthropicModel({
+      apiKey: KEY,
+      slug,
+      fetch: paid.fetch,
+      step: CHAT_MODEL_CALL,
+      timeoutMs,
+    }),
     calls: paid.calls.anthropic,
   };
 }
@@ -61,7 +70,10 @@ describe("anthropicModel: Anthropic's Messages API, for an anthropic/ slug in th
   });
 
   it("asks for JSON output in the schema's shape when called with one", async () => {
-    const { model: claude, calls } = model(() => anthropicMessage('{"supported":"yes"}'), "anthropic/claude-sonnet-5.5");
+    const { model: claude, calls } = model(
+      () => anthropicMessage('{"supported":"yes"}'),
+      "anthropic/claude-sonnet-5.5",
+    );
     const schema = { type: "object", properties: {}, additionalProperties: false };
 
     await claude.complete(MESSAGES, { name: "grader_verdict", schema });
@@ -82,7 +94,12 @@ describe("anthropicModel: Anthropic's Messages API, for an anthropic/ slug in th
     const paid = fakePaid({ anthropic: () => anthropicMessage("never") });
 
     expect(() =>
-      anthropicModel({ apiKey: KEY, slug: "anthropic/claude-opus-9", fetch: paid.fetch, step: CHAT_MODEL_CALL }),
+      anthropicModel({
+        apiKey: KEY,
+        slug: "anthropic/claude-opus-9",
+        fetch: paid.fetch,
+        step: CHAT_MODEL_CALL,
+      }),
     ).toThrow("anthropic/claude-opus-9 isn't in the chat eval's Anthropic model table");
     expect(paid.calls.anthropic).toEqual([]);
   });

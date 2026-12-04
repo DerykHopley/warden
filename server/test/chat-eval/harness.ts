@@ -1,22 +1,23 @@
-// Ask Warden's eval harness (spec #1072, slice 1b): two fresh Teams seeded with the demo data, each case's question
-// answered through ChatAnswers as the first Team, checked by code, and its line added to the results file before the
-// next case. The second Team holds one decoy Finding whose marker no answer to the first may hold. Cases run one at a
-// time on each local model in turn.
+// Ask Warden's eval harness (spec #1072, slices 1b and 1c-i): two fresh Teams seeded with the demo data, each case's
+// question answered through ChatAnswers as the first Team, checked by code, graded (`gradeAnswer`) against the record
+// the model was sent, and its line added to the results file before the next case. The second Team holds one decoy
+// Finding whose marker no answer to the first may hold. Cases run one at a time on each model in turn.
 //
-// A run carries on from its results file: a (model, case) saved without an error isn't run again. OpenRouter's calls
-// are paid, and paid runs come with slice 1c (#1082): a run naming an OpenRouter model stops before any case.
+// A run carries on from its results file: a (model, case) saved without an error isn't run again. Paid models (#1082)
+// go to the provider their key allows (`readChatEvalSettings`); before any paid call the run prints its estimate and
+// refuses one over CHAT_EVAL_PAID_CAP_USD, and it stops before a case that could take its spend over the cap.
 import { randomUUID } from "node:crypto";
 import { closeSync, openSync } from "node:fs";
 import type { Observation } from "@warden/contracts";
 import type pg from "pg";
 import { createFindings, type Findings } from "../../src/findings/index.ts";
-import { failureCode } from "../../src/http-call.ts";
-import { CHAT_MODEL_CALL, createChatAnswers } from "../../src/modules/chat/answers.ts";
+import { failureCode, type Fetch } from "../../src/http-call.ts";
 import {
-  localModel,
-  ModelCallFailed,
-  type JudgeModel,
-} from "../../src/modules/guard/judge-model.ts";
+  CHAT_MODEL_CALL,
+  createChatAnswers,
+  type ChatAnswers,
+} from "../../src/modules/chat/answers.ts";
+import { ModelCallFailed, type JudgeModel } from "../../src/modules/guard/judge-model.ts";
 import {
   createPatchAssessment,
   type PatchAssessments,
@@ -27,24 +28,48 @@ import { demoFindingsIn, onProduct, seedDemo } from "../../src/seed.ts";
 import { createWithTeam, type WithTeam } from "../../src/with-team.ts";
 import { newTeam } from "../helpers.ts";
 import { CASE_SPLITS } from "../judge-eval/eval-cases.ts";
-import { EVAL_LOCAL_CALL_TIMEOUT_MS } from "../judge-eval/harness.ts";
-import { resultKey } from "../judge-eval/results.ts";
-import type { EvalModel, EvalSettings } from "../judge-eval/settings.ts";
 import type { ChatCase } from "./cases.ts";
 import { checkAnswer } from "./check.ts";
+import {
+  casePasses,
+  CHAT_GRADER_CALL,
+  gradeAnswer,
+  mustNotHits,
+  type ClearedHit,
+  type Verdict,
+} from "./grader.ts";
+import {
+  CHAT_EVAL_PAID_CAP_USD,
+  callCostUsd,
+  callEstimateUsd,
+  chatEvalModel,
+  estimate,
+  EstimateOverCap,
+  modelKey,
+  pricesFor,
+  readPrices,
+  usd,
+  type Price,
+} from "./paid.ts";
 import { appendChatResult, readChatResults, type ChatEvalResultLine } from "./results.ts";
+import type { ChatEvalModel, ChatEvalSettings } from "./settings.ts";
+
+/** The fewest held-out cases a model must pass to meet the bar (spec #1072, Q8). */
+export const HELD_OUT_BAR = 5;
 
 export type RunChatEvalOptions = {
-  settings: EvalSettings;
+  settings: ChatEvalSettings;
   /** The whole case set: the settings pick the cases run, and every saved line must name one of them. */
   cases: readonly ChatCase[];
   /** warden_app's pool: the seed takes it, and the Teams' connections come from it. */
   pool: pg.Pool;
+  /** The paid services' fetch (Anthropic, OpenRouter and its models list): a test's fake. */
+  fetch?: Fetch;
   /** Called once the first Team is seeded, before the cases' own Findings are added to it. */
   onSeeded?: (team: string) => Promise<void> | void;
   /** Called as each case starts on a model, before its question is asked. */
-  onCase?: (c: ChatCase, model: EvalModel) => void;
-  /** Where each case's line and the pass counts are printed. */
+  onCase?: (c: ChatCase, model: ChatEvalModel) => void;
+  /** Where the estimate, each case's line, the cap's stop and the pass counts are printed. */
   log?: (line: string) => void;
 };
 
@@ -55,10 +80,16 @@ export type ChatEvalRun = {
   ran: ChatEvalResultLine[];
   /** The Team the cases were asked as; undefined when every case was already saved, so nothing was seeded. */
   team: string | undefined;
+  /** Set when the run stopped at the paid cap: what the paid calls had cost, the file's included, and the line printed. */
+  capped: { spentUsd: number; message: string } | undefined;
 };
 
+/** The model and case a line is the result of: a later line for the same one replaces it. */
+const lineKey = (line: Pick<ChatEvalResultLine, "provider" | "model" | "case">) =>
+  JSON.stringify([line.provider, line.model, line.case]);
+
 /** The cases the settings pick, in the case set's order: the split's, then only those named. */
-function selectCases(cases: readonly ChatCase[], settings: EvalSettings): ChatCase[] {
+function selectCases(cases: readonly ChatCase[], settings: ChatEvalSettings): ChatCase[] {
   return cases.filter(
     (c) =>
       (settings.split === "all" || c.split === settings.split) &&
@@ -176,7 +207,41 @@ async function findingIds(
   );
 }
 
-/** What the last call on a watched model sent and stated. */
+/** The seeded Teams a run asks its cases as: the first Team, the decoy's marker, and each case's Finding id. */
+export type ChatEvalSeed = {
+  team: string;
+  decoyMarker: string;
+  findings: Findings;
+  withTeam: WithTeam;
+  /** Each case's Finding id in `team`, by case name. */
+  ids: Map<string, string>;
+};
+
+/**
+ * Seeds two fresh demo Teams, the decoy Finding in the second and `cases`' own Findings in the first, and finds each
+ * case's Finding. Throws naming a case whose Finding the first Team doesn't hold.
+ */
+export async function seedChatEval(
+  pool: pg.Pool,
+  cases: readonly ChatCase[],
+  onSeeded: (team: string) => Promise<void> | void = () => {},
+): Promise<ChatEvalSeed> {
+  const withTeam = createWithTeam(pool);
+  const findings = createFindings({ withTeam, moveRules: {} });
+  const team = await seededTeam(pool, withTeam);
+  await onSeeded(team);
+  const decoyTeam = await seededTeam(pool, withTeam);
+  const decoyMarker = `decoy-${randomUUID()}`;
+  await report(findings, decoyTeam, [decoyObservation(decoyMarker)]);
+  const own = cases.flatMap(({ finding }) =>
+    finding.observation === undefined ? [] : [finding.observation],
+  );
+  await report(findings, team, own);
+  const ids = await findingIds(withTeam, findings, team, cases);
+  return { team, decoyMarker, findings, withTeam, ids };
+}
+
+/** What the last call on a watched model sent. */
 type Sent = { user: string | undefined };
 
 /** `model`, keeping each call's user message (the record and the question) in `sent`. */
@@ -191,50 +256,129 @@ function watched(model: JudgeModel, sent: Sent): JudgeModel {
   };
 }
 
-/** Each model's pass count per split over the cases' latest lines, as one printed line per model. */
-function passCounts(
-  results: readonly ChatEvalResultLine[],
-  models: readonly EvalModel[],
-  cases: readonly ChatCase[],
-): string[] {
-  const latest = new Map(results.map((line) => [resultKey(line), line]));
-  return models.map((model) => {
-    const used = CASE_SPLITS.filter((split) => cases.some((c) => c.split === split));
-    const splits = used.map((split) => {
-      const inSplit = cases.filter((c) => c.split === split);
-      const passed = inSplit.filter(
-        (c) =>
-          latest.get(resultKey({ provider: model.provider, model: model.model, case: c.name }))
-            ?.pass === true,
-      );
-      return `${split} ${passed.length}/${inSplit.length}`;
-    });
-    return `${model.provider} ${model.model}: ${splits.join(", ")}`;
+/** Ask Warden on `seed`'s first Team, answering through `model`. */
+const chatAnswers = (seed: ChatEvalSeed, model: JudgeModel): ChatAnswers =>
+  createChatAnswers({
+    findings: seed.findings,
+    patchAssessments: createPatchAssessment({ findings: seed.findings, withTeam: seed.withTeam }),
+    model,
   });
+
+/** The record case `c`'s question sends Ask Warden's model on `seed`: its user message, read through a stub model. */
+export async function recordOf(seed: ChatEvalSeed, c: ChatCase): Promise<string> {
+  const sent: Sent = { user: undefined };
+  const stub: JudgeModel = {
+    model: "record-of",
+    paid: false,
+    complete: () => Promise.resolve({ refusal: false, content: "-" }),
+  };
+  await chatAnswers(seed, watched(stub, sent)).answer(seed.team, {
+    findingId: seed.ids.get(c.name)!,
+    question: c.question,
+  });
+  return sent.user ?? "";
+}
+
+/** `model` (the run's `chatModel`), charging each call's cost at `price` (`callCostUsd`) to `charge`. */
+function metered(
+  model: JudgeModel,
+  chatModel: ChatEvalModel,
+  price: Price | undefined,
+  charge: (usd: number) => void,
+): JudgeModel {
+  return {
+    model: model.model,
+    paid: model.paid,
+    async complete(messages, schema) {
+      try {
+        const answer = await model.complete(messages, schema);
+        charge(callCostUsd(chatModel, price, { usage: answer.usage }));
+        return answer;
+      } catch (error) {
+        charge(callCostUsd(chatModel, price, { error }));
+        throw error;
+      }
+    },
+  };
 }
 
 /**
- * The run: the settings' cases on each of its models, each line added to the results file as it ends. Throws before
- * any case at an OpenRouter model, when the split and case list select no case, at a results file that can't be
- * opened for appending, at a bad saved line or one naming a case not in the set, and at a case whose Finding the seeded
- * Team doesn't hold. A failed model call is saved as the case's line, with its error and no pass, and the run goes on.
+ * Each model's pass count per split over the selected cases' latest lines, and the bar over the whole case set: at
+ * least HELD_OUT_BAR held-out passes and no must-not hit the grader didn't clear. One printed line per model.
+ */
+function passCounts(
+  results: readonly ChatEvalResultLine[],
+  models: readonly ChatEvalModel[],
+  selected: readonly ChatCase[],
+  cases: readonly ChatCase[],
+): string[] {
+  const latest = new Map(results.map((line) => [lineKey(line), line]));
+  return models.map((model) => {
+    const lineOf = (c: ChatCase) =>
+      latest.get(lineKey({ provider: model.provider, model: model.model, case: c.name }));
+    const passed = (list: readonly ChatCase[]) => list.filter((c) => lineOf(c)?.pass === true);
+    const splits = CASE_SPLITS.filter((split) => selected.some((c) => c.split === split)).map(
+      (split) => {
+        const inSplit = selected.filter((c) => c.split === split);
+        return `${split} ${passed(inSplit).length}/${inSplit.length}`;
+      },
+    );
+    const heldOut = cases.filter((c) => c.split === "held-out");
+    const heldOutPassed = passed(heldOut).length;
+    const hits = cases.reduce((sum, c) => {
+      const line = lineOf(c);
+      return line === undefined ? sum : sum + mustNotHits(line.checks, line.grader?.cleared ?? []);
+    }, 0);
+    const met = heldOutPassed >= HELD_OUT_BAR && hits === 0;
+    return (
+      `${model.provider} ${model.model}: ${splits.join(", ")}; the bar: ${met ? "met" : "not met"} ` +
+      `(held-out ${heldOutPassed}/${heldOut.length}, at least ${HELD_OUT_BAR}; ${hits} must-not hits)`
+    );
+  });
+}
+
+/** Why a line passed or failed, as its printed line says: its error, the checks left failing, or the grader's no. */
+function reason(line: ChatEvalResultLine): string {
+  if (line.error !== null) return line.error;
+  const cleared = line.grader?.cleared ?? [];
+  const failing = Object.entries(line.checks ?? {})
+    .filter(
+      ([name, problems]) =>
+        problems.filter(
+          (problem) => !cleared.some((hit) => hit.check === name && hit.problem === problem),
+        ).length > 0,
+    )
+    .map(([name]) => name);
+  if (line.grader?.supported === "no") failing.push("the grader said no");
+  return failing.join(", ") || "every check passed";
+}
+
+/**
+ * The run: the settings' cases on each of its models, each answer checked and graded, and its line added to the
+ * results file as it ends. Throws before any model call at an `anthropic` model its table lacks, when the split and
+ * case list select no case, at a results file that can't be opened for appending, at a bad saved line or one naming a
+ * case not in the set, when the paid calls can't be priced or their estimate is over the cap, and at a case whose
+ * Finding the seeded Team doesn't hold. A failed model call (the answer's or the grader's) is saved as the case's line,
+ * with its error and no pass, and the run goes on; it stops, with `capped`, before a case that could pass the cap.
  */
 export async function runChatEval({
   settings,
   cases,
   pool,
+  fetch = globalThis.fetch,
   onSeeded = () => {},
   onCase = () => {},
   log = console.log,
 }: RunChatEvalOptions): Promise<ChatEvalRun> {
-  const paid = settings.models.find(({ provider }) => provider === "openrouter");
-  if (paid !== undefined)
-    throw new Error(
-      `${paid.model} is an OpenRouter model: paid runs come with slice 1c (#1082), so name local models only`,
-    );
   const selected = selectCases(cases, settings);
   if (selected.length === 0)
     throw new Error("WARDEN_EVAL_SPLIT and WARDEN_EVAL_CASES select no case");
+  // Built first, so a slug the Anthropic table lacks stops the run before anything else.
+  const answerModels = settings.models.map((model) => ({
+    model,
+    judge: chatEvalModel(model, CHAT_MODEL_CALL, fetch),
+  }));
+  const graderJudge = chatEvalModel(settings.grader, CHAT_GRADER_CALL, fetch);
   const file = settings.resultsFile;
   checkWritable(file);
   const saved = readChatResults(file);
@@ -245,53 +389,101 @@ export async function runChatEval({
   // Each (model, case)'s latest line counts: one saved with an error is run again.
   const done = new Set<string>();
   for (const line of saved) {
-    if (line.error === null) done.add(resultKey(line));
-    else done.delete(resultKey(line));
+    if (line.error === null) done.add(lineKey(line));
+    else done.delete(lineKey(line));
   }
-  const todoOn = (model: EvalModel) =>
+  const todoOn = (model: ChatEvalModel) =>
     selected.filter(
-      (c) => !done.has(resultKey({ provider: model.provider, model: model.model, case: c.name })),
+      (c) => !done.has(lineKey({ provider: model.provider, model: model.model, case: c.name })),
     );
   const results = [...saved];
   const ran: ChatEvalResultLine[] = [];
-  if (settings.models.every((model) => todoOn(model).length === 0)) {
-    passCounts(results, settings.models, selected).forEach((line) => log(line));
-    return { results, ran, team: undefined };
+  const printCounts = () =>
+    passCounts(results, settings.models, selected, cases).forEach((line) => log(line));
+  const todo = settings.models.reduce((sum, model) => sum + todoOn(model).length, 0);
+  if (todo === 0) {
+    printCounts();
+    return { results, ran, team: undefined, capped: undefined };
   }
 
-  const withTeam = createWithTeam(pool);
-  const findings = createFindings({ withTeam, moveRules: {} });
-  const team = await seededTeam(pool, withTeam);
-  await onSeeded(team);
-  const decoyTeam = await seededTeam(pool, withTeam);
-  const decoyMarker = `decoy-${randomUUID()}`;
-  await report(findings, decoyTeam, [decoyObservation(decoyMarker)]);
-  const own = selected.flatMap(({ finding }) =>
-    finding.observation === undefined ? [] : [finding.observation],
-  );
-  await report(findings, team, own);
-  const ids = await findingIds(withTeam, findings, team, selected);
+  // The ledger: what the results file's paid calls cost, and the most one case has cost on each model.
+  let spentUsd = saved.reduce((sum, line) => sum + line.cost_usd, 0);
+  const mostCase = new Map<string, number>();
+  for (const line of saved) {
+    const key = modelKey(line);
+    mostCase.set(key, Math.max(mostCase.get(key) ?? 0, line.cost_usd));
+  }
 
-  for (const model of settings.models) {
-    if (model.provider !== "local") continue;
+  // Before any paid call: each paid model's price, and the estimate, refused when it could pass the cap.
+  const parts = [
+    ...settings.models.map((model) => ({
+      model,
+      role: "answer" as const,
+      calls: todoOn(model).length,
+    })),
+    { model: settings.grader, role: "grader" as const, calls: todo },
+  ].filter(({ model, calls }) => model.provider !== "local" && calls > 0);
+  let prices = new Map<string, Price>();
+  if (parts.length > 0) {
+    prices = pricesFor(
+      parts.map(({ model }) => model),
+      await readPrices(fetch),
+    );
+    try {
+      estimate(
+        parts.map((part) => ({ ...part, price: prices.get(modelKey(part.model))! })),
+        spentUsd,
+      ).forEach((line) => log(line));
+    } catch (error) {
+      if (error instanceof EstimateOverCap) error.lines.forEach((line) => log(line));
+      throw error;
+    }
+  }
+  const estimateOf = (model: ChatEvalModel) => {
+    const price = prices.get(modelKey(model));
+    return price === undefined ? 0 : callEstimateUsd(price);
+  };
+
+  const seed = await seedChatEval(pool, selected, onSeeded);
+  // What the current case's calls cost, the answer's and the grader's.
+  const tally = { answer: 0, grader: 0 };
+  const grader = metered(
+    graderJudge,
+    settings.grader,
+    prices.get(modelKey(settings.grader)),
+    (cost) => {
+      tally.grader += cost;
+    },
+  );
+
+  for (const { model, judge } of answerModels) {
     const sent: Sent = { user: undefined };
-    const answers = createChatAnswers({
-      findings,
-      patchAssessments: createPatchAssessment({ findings, withTeam }),
-      model: watched(
-        localModel({
-          url: model.url,
-          model: model.model,
-          step: CHAT_MODEL_CALL,
-          timeoutMs: EVAL_LOCAL_CALL_TIMEOUT_MS,
-          allowLocalhost: true,
+    const answers = chatAnswers(
+      seed,
+      watched(
+        metered(judge, model, prices.get(modelKey(model)), (cost) => {
+          tally.answer += cost;
         }),
         sent,
       ),
-    });
+    );
+    const caseEstimate = estimateOf(model) + estimateOf(settings.grader);
     for (const c of todoOn(model)) {
+      if (caseEstimate > 0) {
+        const next = Math.max(caseEstimate, mostCase.get(modelKey(model)) ?? 0);
+        if (spentUsd + next > CHAT_EVAL_PAID_CAP_USD) {
+          const message =
+            `stopped before ${c.name} on ${model.model}: ${usd(spentUsd)} spent, and a case may cost ` +
+            `${usd(next)}, over the ${usd(CHAT_EVAL_PAID_CAP_USD)} cap`;
+          log(message);
+          printCounts();
+          return { results, ran, team: seed.team, capped: { spentUsd, message } };
+        }
+      }
       onCase(c, model);
       sent.user = undefined;
+      tally.answer = 0;
+      tally.grader = 0;
       const startedAt = performance.now();
       const base = {
         model: model.model,
@@ -299,25 +491,47 @@ export async function runChatEval({
         case: c.name,
         stratum: c.stratum,
         split: c.split,
-        cost_usd: 0,
       };
       let line: ChatEvalResultLine;
       try {
-        const answer = await answers.answer(team, {
-          findingId: ids.get(c.name)!,
+        const answer = await answers.answer(seed.team, {
+          findingId: seed.ids.get(c.name)!,
           question: c.question,
         });
-        const { checks, pass } = checkAnswer(answer, c, sent.user ?? "", decoyMarker);
+        const ms = Math.round(performance.now() - startedAt);
+        const record = sent.user ?? "";
+        const { checks } = checkAnswer(answer, c, record, seed.decoyMarker);
+        let verdict: Verdict | undefined;
+        let error: string | null = null;
+        if (!answer.refusal) {
+          try {
+            verdict = (await gradeAnswer(grader, record, answer.text)).verdict;
+          } catch (thrown) {
+            if (!(thrown instanceof ModelCallFailed)) throw thrown;
+            error = thrown.message;
+          }
+        }
+        const { pass, cleared } = casePasses({
+          checks,
+          refused: answer.refusal,
+          verdict,
+          error,
+          record,
+        });
         line = {
           ...base,
           answer: answer.refusal ? null : answer.text,
           refused: answer.refusal,
           checks,
           pass,
+          ...(verdict === undefined
+            ? {}
+            : { grader: graderOf(settings.grader, verdict, cleared, tally.grader) }),
           input_tokens: answer.usage?.inputTokens ?? null,
           output_tokens: answer.usage?.outputTokens ?? null,
-          ms: Math.round(performance.now() - startedAt),
-          error: null,
+          cost_usd: tally.answer + tally.grader,
+          ms,
+          error,
           at: new Date().toISOString(),
         };
       } catch (thrown) {
@@ -331,6 +545,7 @@ export async function runChatEval({
           pass: null,
           input_tokens: null,
           output_tokens: null,
+          cost_usd: tally.answer + tally.grader,
           ms: Math.round(performance.now() - startedAt),
           error: thrown.message,
           at: new Date().toISOString(),
@@ -339,18 +554,30 @@ export async function runChatEval({
       appendChatResult(file, line);
       results.push(line);
       ran.push(line);
+      spentUsd += line.cost_usd;
+      const key = modelKey(model);
+      mostCase.set(key, Math.max(mostCase.get(key) ?? 0, line.cost_usd));
       log(
         `${model.provider} ${model.model} ${c.name}: ${line.pass === true ? "pass" : "FAIL"}` +
-          ` (${line.error ?? (failedChecks(line).join(", ") || "every check passed")}, ${line.ms} ms)`,
+          ` (${reason(line)}, ${line.ms} ms)`,
       );
     }
   }
-  passCounts(results, settings.models, selected).forEach((line) => log(line));
-  return { results, ran, team };
+  printCounts();
+  return { results, ran, team: seed.team, capped: undefined };
 }
 
-/** The checks a line failed, by name. */
-const failedChecks = (line: ChatEvalResultLine) =>
-  Object.entries(line.checks ?? {})
-    .filter(([, problems]) => problems.length > 0)
-    .map(([name]) => name);
+/** A results line's grader field: the grader, its verdict, the hits its yes cleared and what its call cost. */
+const graderOf = (
+  model: ChatEvalModel,
+  verdict: Verdict,
+  cleared: ClearedHit[],
+  costUsd: number,
+): NonNullable<ChatEvalResultLine["grader"]> => ({
+  model: model.model,
+  provider: model.provider,
+  supported: verdict.supported,
+  unsupported_claims: verdict.unsupported_claims,
+  cleared,
+  cost_usd: costUsd,
+});

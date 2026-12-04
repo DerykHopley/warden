@@ -45,11 +45,24 @@ describe("readChatEvalSettings: the grader", () => {
   it.each([
     ["missing", { WARDEN_EVAL_GRADER: undefined }, /^set WARDEN_EVAL_GRADER to the grader/],
     ["empty", { WARDEN_EVAL_GRADER: " " }, /^WARDEN_EVAL_GRADER is empty/],
-    ["an unknown form", { WARDEN_EVAL_GRADER: "sonnet" }, /^WARDEN_EVAL_GRADER is "sonnet", not local:<model> or/],
-    ["local: with no model", { WARDEN_EVAL_GRADER: "local:" }, /^WARDEN_EVAL_GRADER is "local:", not/],
+    [
+      "an unknown form",
+      { WARDEN_EVAL_GRADER: "sonnet" },
+      /^WARDEN_EVAL_GRADER is "sonnet", not local:<model> or/,
+    ],
+    [
+      "local: with no model",
+      { WARDEN_EVAL_GRADER: "local:" },
+      /^WARDEN_EVAL_GRADER is "local:", not/,
+    ],
     [
       "local: with no WARDEN_EVAL_LOCAL_URL",
-      { WARDEN_EVAL_LOCAL_MODELS: undefined, WARDEN_EVAL_OPENROUTER_MODELS: "openai/gpt-oss-120b", OPENROUTER_API_KEY: OPENROUTER_KEY, WARDEN_EVAL_LOCAL_URL: undefined },
+      {
+        WARDEN_EVAL_LOCAL_MODELS: undefined,
+        WARDEN_EVAL_OPENROUTER_MODELS: "openai/gpt-oss-120b",
+        OPENROUTER_API_KEY: OPENROUTER_KEY,
+        WARDEN_EVAL_LOCAL_URL: undefined,
+      },
       /^WARDEN_EVAL_GRADER names a local grader, which needs WARDEN_EVAL_LOCAL_URL/,
     ],
     [
@@ -96,8 +109,10 @@ describe("readChatEvalSettings: which key each paid model's calls use", () => {
 
   it("sends an anthropic/ model to Anthropic with ANTHROPIC_API_KEY, and every other paid model to OpenRouter", () => {
     expect(
-      readChatEvalSettings(paid({ ANTHROPIC_API_KEY: ANTHROPIC_KEY, OPENROUTER_API_KEY: OPENROUTER_KEY }), CASES)
-        .models,
+      readChatEvalSettings(
+        paid({ ANTHROPIC_API_KEY: ANTHROPIC_KEY, OPENROUTER_API_KEY: OPENROUTER_KEY }),
+        CASES,
+      ).models,
     ).toEqual([
       { provider: "anthropic", model: "anthropic/claude-haiku-5.5", apiKey: ANTHROPIC_KEY },
       { provider: "openrouter", model: "openai/gpt-oss-120b", apiKey: OPENROUTER_KEY },
@@ -105,7 +120,9 @@ describe("readChatEvalSettings: which key each paid model's calls use", () => {
   });
 
   it("sends an anthropic/ model to OpenRouter when ANTHROPIC_API_KEY is unset", () => {
-    expect(readChatEvalSettings(paid({ OPENROUTER_API_KEY: OPENROUTER_KEY }), CASES).models).toEqual([
+    expect(
+      readChatEvalSettings(paid({ OPENROUTER_API_KEY: OPENROUTER_KEY }), CASES).models,
+    ).toEqual([
       { provider: "openrouter", model: "anthropic/claude-haiku-5.5", apiKey: OPENROUTER_KEY },
       { provider: "openrouter", model: "openai/gpt-oss-120b", apiKey: OPENROUTER_KEY },
     ]);

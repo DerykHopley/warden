@@ -31,7 +31,8 @@ export function fakePaid(
   const fetch: Fetch = async (url, init) => {
     const route = (Object.keys(ROUTES) as Route[]).find((name) => ROUTES[name] === url);
     const reply = route === undefined ? undefined : replies[route];
-    if (route === undefined || reply === undefined) throw new Error(`fakePaid has no reply for ${url}`);
+    if (route === undefined || reply === undefined)
+      throw new Error(`fakePaid has no reply for ${url}`);
     const call: PaidCall = {
       url,
       headers: new Headers(init.headers),
@@ -51,7 +52,10 @@ export function fakePaid(
 /** An Anthropic Messages answer holding `text`, with its usage block, stopped for `stopReason`. */
 export const anthropicMessage = (
   text: string,
-  usage: { input_tokens: number; output_tokens: number } = { input_tokens: 1000, output_tokens: 100 },
+  usage: { input_tokens: number; output_tokens: number } = {
+    input_tokens: 1000,
+    output_tokens: 100,
+  },
   stopReason = "end_turn",
 ) => ({
   id: "msg_fake",

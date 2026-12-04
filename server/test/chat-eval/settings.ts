@@ -43,7 +43,8 @@ function paidModel(
   const anthropic = model.startsWith("anthropic/");
   if (anthropic && keys.anthropic !== undefined)
     return { provider: "anthropic", model, apiKey: keys.anthropic };
-  if (keys.openRouter !== undefined) return { provider: "openrouter", model, apiKey: keys.openRouter };
+  if (keys.openRouter !== undefined)
+    return { provider: "openrouter", model, apiKey: keys.openRouter };
   const needs = anthropic ? "ANTHROPIC_API_KEY or OPENROUTER_API_KEY" : "OPENROUTER_API_KEY";
   throw new Error(`${variable} names ${model}, which needs ${needs}`);
 }
