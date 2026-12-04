@@ -217,4 +217,17 @@ describe("docs/data.md", () => {
     expect(leaves).toMatch(/no outside call for CVE data/);
     for (const source of ["NVD", "CISA KEV", "EPSS", "OSV"]) expect(leaves).toContain(source);
   });
+
+  it("has an Anthropic API row: the chat eval's runs only, on seeded data, with no per-request ZDR field (#1082)", () => {
+    const anthropic = row("Anthropic's API");
+    for (const said of ["eval runs only", "seeded", "no per-request ZDR field", "30 days", "#1082"])
+      expect(anthropic).toContain(said);
+    const keyring = row("The local keyring (development only)");
+    expect(keyring).toContain("`anthropic`");
+    expect(keyring).toContain("`ANTHROPIC_API_KEY`");
+  });
+
+  it("says the chat eval reads OpenRouter's models list with no data sent (#1082)", () => {
+    expect(leaves.replace(/\s+/g, " ")).toMatch(/OpenRouter's models list[^.]*no data sent/);
+  });
 });
