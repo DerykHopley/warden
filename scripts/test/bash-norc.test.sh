@@ -6,10 +6,14 @@
 # uses the passwd home, so it runs the owner's own ~/.bashrc. A `bash <script file>` never runs a .bashrc, so it's left
 # alone. One rule for every `bash -c`, env -i or not, so the check stays a plain line check:
 #   - fixtures: `bash -c`, `bash -ec`, `bash -e -c`, `bash -c --norc` (there --norc is the command string), an
-#     `env -i \` line followed by `bash -c`, `bash --rcfile <file> -c`, `bash --init-file <file> -c` and
-#     `bash -c true # note` are each named as file:line; `bash --norc -c`, `bash <script file>`, a comment, a bash -c
-#     in a trailing comment, `bash --norc --rcfile <file> -c` and `bash --rcfile <file> --norc -c` aren't (a line stops
-#     at its first word that starts with #, so a # word inside a quoted string hides a bash -c after it on that line);
+#     `env -i \` line followed by `bash -c`, `bash --rcfile <file> -c`, `bash --init-file <file> -c`,
+#     `bash -c true # note`, `bash -c true;# note`, `x=a#b bash -c true`, a bash -c after a quoted "(#N)" label and
+#     `echo $(true)# x; bash -c y` are each named as file:line; `bash --norc -c`, `bash <script file>`, a comment, a
+#     bash -c in a trailing comment, `bash --norc --rcfile <file> -c`, `bash --rcfile <file> --norc -c`, and a bash -c
+#     in a comment straight after ;, & or | (`true;# bash -c x`, `true&#`, `true |#`, `bash --norc -c true;#`) aren't
+#     (a line stops at its first word that starts with #, or at a # straight after ;, & or |, not after ( or ), since
+#     "(#N)" cites an issue in a quoted label and `$(...)#` is one word; so a # word, or a ;#, &# or |#, inside a quoted
+#     string hides a bash -c after it on that line);
 #   - the repo: no scripts/test/*.test.sh or scripts/test/lib/*.sh line is named (this file is left out: its fixtures
 #     and the socket case run `bash -c` on purpose);
 #   - the socket case: with a socket on stdin (python3's socketpair) and a scratch HOME whose .bashrc puts a real/
@@ -30,14 +34,20 @@ trap 'rm -rf "$scratch"' EXIT
 # missing_norc <file>...: prints <file>:<line> for each line that runs bash (a word ending in bash, such as bash,
 # $(bash or /usr/bin/bash) with -c, alone or in a group such as -ec, after any other options, with no --norc between
 # bash and the -c. -o, +o, -O, +O, --rcfile and --init-file take the next word as their value. A line stops at its
-# first word that starts with #, as the shell's comment does. It sees one line at a time and only an unquoted word, so
-# it can't see a -c on the line after `bash \`, a quoted "bash" -c, or bash called through a variable; and a # word
-# inside a quoted string also stops the line, so a bash -c after it on that line isn't seen.
+# first word that starts with #, or at a # straight after ;, & or | inside a word (bash starts a word after those, so
+# `true;# x` is a comment), as the shell's comment does. A # after ( or ) doesn't stop it: the script tests cite issues
+# as "(#N)" inside quoted labels, where stopping would hide a real bash -c later on the line, and `$(...)#` is still
+# one word to bash. It sees one line at a time and only an unquoted word, so it can't see a -c on the line after
+# `bash \`, a quoted "bash" -c, or bash called through a variable; and a # word, or a ;#, &# or |#, inside a quoted
+# string also stops the line, so a bash -c after it on that line isn't seen.
 missing_norc() {
   awk '
     {
       n = split($0, w, /[ \t]+/)
-      for (k = 1; k <= n; k++) if (w[k] ~ /^#/) { n = k - 1; break }
+      for (k = 1; k <= n; k++) {
+        if (w[k] ~ /^#/) { n = k - 1; break }
+        if (match(w[k], /[;&|]#/)) { w[k] = substr(w[k], 1, RSTART); n = k; break }
+      }
       for (i = 1; i <= n; i++) {
         if (w[i] !~ /(^|[^A-Za-z0-9_.-])bash$/) continue
         norc = 0
@@ -126,6 +136,14 @@ fixture init-file.sh "bash --init-file x -c true"
 assert_named "bash --init-file <file> -c" init-file.sh 1
 fixture c-comment.sh "bash -c true # note"
 assert_named "bash -c with a trailing comment after it" c-comment.sh 1
+fixture c-semi-comment.sh "bash -c true;# note"
+assert_named "bash -c before a ;# comment" c-semi-comment.sh 1
+fixture letter-hash.sh "x=a#b bash -c true"
+assert_named "bash -c after a # that follows a letter (not a comment)" letter-hash.sh 1
+fixture label-issue.sh "assert_equal \"label (#1036)\" \"\$(env -i bash -c true)\""
+assert_named "bash -c after an issue reference (#N) in a quoted label" label-issue.sh 1
+fixture paren-hash.sh "echo \$(true)# x; bash -c y"
+assert_named "bash -c after \$(...)# (one word to bash, not a comment)" paren-hash.sh 1
 
 fixture norc-c.sh "out=\$(env -i PATH=/usr/bin bash --norc -c 'command -v tool')"
 assert_not_named "bash --norc -c" norc-c.sh
@@ -139,6 +157,15 @@ fixture norc-rcfile.sh "bash --norc --rcfile x -c true"
 assert_not_named "bash --norc --rcfile <file> -c" norc-rcfile.sh
 fixture rcfile-norc.sh "bash --rcfile x --norc -c true"
 assert_not_named "bash --rcfile <file> --norc -c" rcfile-norc.sh
+fixture semi-comment.sh "true;# bash -c x"
+assert_not_named "a bash -c in a comment straight after ;" semi-comment.sh
+fixture amp-comment.sh "true&# bash -c x"
+assert_not_named "a bash -c in a comment straight after &" amp-comment.sh
+fixture pipe-comment.sh "true |# bash -c x
+cat"
+assert_not_named "a bash -c in a comment straight after |" pipe-comment.sh
+fixture norc-semi-comment.sh "bash --norc -c true;# bash -c x"
+assert_not_named "bash --norc -c, then a bash -c in a ;# comment" norc-semi-comment.sh
 
 # --- The repo's script tests ---
 files=()
