@@ -1,6 +1,7 @@
 //! What a Device's report holds (spec #562, "Device reports and the heartbeat"; #827): whether Claude Code is
-//! installed and the org its login is in, and the running binary's SHA-256. Built from inputs a test can fake: the
-//! paths, the environment's org variable, the binary's path, and the Device's kind with its allowed orgs.
+//! installed and the org its login is in, the running binary's SHA-256, and, on a Company device, how many Claude
+//! settings folders it has besides the routed one (#1053). Built from inputs a test can fake: the paths, the
+//! environment's org variable, the binary's path, and the Device's kind with its allowed orgs.
 //!
 //! Where Claude Code keeps its login's org is docs/research/guard-local.md, recommendation 9. Guard Local reads only
 //! that field of `.claude.json`, never runs `claude`, and makes no network call to find it.
@@ -16,7 +17,7 @@ use crate::device_api::{
     GuardLocalBuild, InstalledHash, InstalledHashSha256,
 };
 use crate::device_file::routed_claude_folder;
-use crate::paths::{ClaudeFolder, Paths};
+use crate::paths::{self, ClaudeFolder, Paths};
 use crate::safeagents;
 
 /// The variable Claude Code's login org can be set by, which wins over `.claude.json` (recommendation 9).
@@ -87,16 +88,42 @@ pub fn build_report(inputs: &Inputs) -> Result<Built, String> {
             });
         }
     }
+    // Story 11: a second folder on a Personal device is the developer's own, so its count isn't sent.
+    let other_claude_folders = match inputs.kind {
+        Kind::Company => Some(other_claude_folders(inputs.paths, &folder, &mut notes)),
+        Kind::Personal { .. } => None,
+    };
     let safeagents = safeagents_hash(inputs.paths, &mut notes);
     Ok(Built {
         report: DeviceReportBody {
             agents,
             guard_local,
+            other_claude_folders,
             plugin: None,
             safeagents,
         },
         notes,
     })
+}
+
+/// The most other Claude settings folders a report counts: Warden refuses a larger count, so one is sent as this.
+const OTHER_CLAUDE_FOLDERS_MAX: usize = 100;
+
+/// How many Claude settings folders this laptop has besides `routed` (`paths::other_claude_folders`, #1053), up to
+/// `OTHER_CLAUDE_FOLDERS_MAX`: a count, never a path. When the root can't be listed, only the default folder is
+/// checked (1 when `<root>/.claude.json` exists and the default isn't `routed`), with a note naming the root and why.
+fn other_claude_folders(paths: &Paths, routed: &ClaudeFolder, notes: &mut Vec<String>) -> i64 {
+    let count = match paths::other_claude_folders(paths, routed) {
+        Ok(found) => found.len(),
+        Err(why) => {
+            notes.push(format!(
+                "{why}, so the report counts only the default Claude settings folder among the others"
+            ));
+            let default = paths.default_claude_folder();
+            usize::from(default.claude_json().exists() && !default.same_as(routed))
+        }
+    };
+    count.min(OTHER_CLAUDE_FOLDERS_MAX) as i64
 }
 
 /// The installed SafeAgents' manifest hash (research row 10), `None` when it isn't installed or can't be hashed
@@ -495,6 +522,99 @@ mod tests {
         std::fs::create_dir(laptop.dir.path().join(".claude")).unwrap();
         let built = build(&laptop, Kind::Company, None);
         assert_eq!(agents(&built), []);
+    }
+
+    /// Makes `<root>/<name>/.claude.json`: a Claude settings folder besides the default.
+    fn other_folder(laptop: &Laptop, name: &str) {
+        let dir = laptop.paths.root().join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(".claude.json"), "{}").unwrap();
+    }
+
+    /// The report as JSON, as it's sent.
+    fn sent(built: &Built) -> serde_json::Value {
+        serde_json::to_value(&built.report).unwrap()
+    }
+
+    #[test]
+    fn a_company_device_sends_how_many_other_claude_folders_it_has_and_never_a_path() {
+        let laptop = Laptop::signed_in_to(ORG_B);
+        assert_eq!(
+            sent(&build(&laptop, Kind::Company, None))["other_claude_folders"],
+            0
+        );
+
+        other_folder(&laptop, ".claude-personal");
+        let built = build(&laptop, Kind::Company, None);
+        assert_eq!(sent(&built)["other_claude_folders"], 1);
+        assert!(built.notes.is_empty(), "{:?}", built.notes);
+        let json = serde_json::to_string(&built.report).unwrap();
+        assert!(!json.contains("claude-personal"), "{json}");
+    }
+
+    #[test]
+    fn a_company_device_with_101_other_claude_folders_sends_100() {
+        let laptop = Laptop::signed_in_to(ORG_B);
+        for n in 0..101 {
+            other_folder(&laptop, &format!(".claude-{n:03}"));
+        }
+        let built = build(&laptop, Kind::Company, None);
+        assert_eq!(sent(&built)["other_claude_folders"], 100);
+    }
+
+    #[test]
+    fn a_personal_device_leaves_the_count_out_whatever_it_is() {
+        let laptop = Laptop::signed_in_to(ORG_A);
+        let allowed = allowed_a();
+        let personal = Kind::Personal {
+            allowed_orgs: &allowed,
+        };
+        let none = build(&laptop, personal, None);
+        assert!(sent(&none).get("other_claude_folders").is_none());
+        other_folder(&laptop, ".claude-personal");
+        other_folder(&laptop, ".claude-work");
+        let two = build(&laptop, personal, None);
+        let json = sent(&two);
+        assert!(json.get("other_claude_folders").is_none(), "{json}");
+        assert!(two.notes.is_empty(), "{:?}", two.notes);
+    }
+
+    #[test]
+    fn an_unlistable_root_sends_the_default_folders_check_alone_with_a_note_naming_the_root() {
+        use std::os::unix::fs::PermissionsExt;
+        // SAFETY: geteuid has no preconditions and can't fail.
+        if unsafe { libc::geteuid() } == 0 {
+            // Root lists it anyway.
+            return;
+        }
+        // The default folder is another login's (its `.claude.json` is in the root), and `.claude-work` would count
+        // too, were the root listed.
+        let laptop = Laptop::signed_in_to(ORG_B);
+        let routed = laptop.paths.root().join(".claude-personal");
+        other_folder(&laptop, ".claude-personal");
+        other_folder(&laptop, ".claude-work");
+        laptop.route(&routed);
+        let root = laptop.paths.root();
+        let mode = |bits| std::fs::set_permissions(root, std::fs::Permissions::from_mode(bits));
+        // Searchable, so its files can be reached by name, but not readable, so it can't be listed.
+        mode(0o100).unwrap();
+        let unlisted = build(&laptop, Kind::Company, None);
+        // With the default folder routed, its check is 0.
+        mode(0o700).unwrap();
+        laptop.route(&laptop.paths.claude_dir());
+        mode(0o100).unwrap();
+        let default_routed = build(&laptop, Kind::Company, None);
+        mode(0o700).unwrap();
+
+        assert_eq!(sent(&unlisted)["other_claude_folders"], 1);
+        assert_eq!(unlisted.notes.len(), 1, "{:?}", unlisted.notes);
+        assert!(
+            unlisted.notes[0].contains(&root.display().to_string()),
+            "{:?}",
+            unlisted.notes
+        );
+        assert_eq!(sent(&default_routed)["other_claude_folders"], 0);
+        assert_eq!(default_routed.notes.len(), 1, "{:?}", default_routed.notes);
     }
 
     #[test]

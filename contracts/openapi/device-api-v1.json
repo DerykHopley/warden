@@ -414,11 +414,12 @@
           "plugin": {
             "nullable": true,
             "allOf": [{ "$ref": "#/components/schemas/InstalledHash" }]
-          }
+          },
+          "other_claude_folders": { "type": "integer", "minimum": 0, "maximum": 100 }
         },
         "required": ["agents", "guard_local", "safeagents", "plugin"],
         "additionalProperties": false,
-        "description": "A Device's report: its agents and their logins' orgs, and its installed hashes."
+        "description": "A Device's report: its agents and their logins' orgs, its installed hashes, and, from a Company device, how many other Claude settings folders it has."
       },
       "DeviceAgentLogin": {
         "type": "object",

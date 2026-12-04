@@ -20,9 +20,21 @@ export const DEVICE_HASH_MISMATCH_RULE: PackRule = {
   fix: "Reinstall it from Warden's install command, and check the laptop if it comes back.",
 };
 
+/**
+ * Claude Code settings folders on a Company device besides the one Guard Local routes (#1053): Claude Code run from
+ * one skips SafeAgents. A flag, never a block, and not a Standing acceptance Rule.
+ */
+export const DEVICE_UNROUTED_CLAUDE_FOLDER_RULE: PackRule = {
+  ruleId: "guard/device-unrouted-claude-folder",
+  severity: "medium",
+  title: "Claude Code has a settings folder Guard Local doesn't route",
+  fix: "Run Claude Code from the routed settings folder only, and remove or merge the others.",
+};
+
 export const DEVICE_RULES: readonly PackRule[] = [
   DEVICE_LOGIN_OUTSIDE_ORG_RULE,
   DEVICE_HASH_MISMATCH_RULE,
+  DEVICE_UNROUTED_CLAUDE_FOLDER_RULE,
 ];
 
 /** Every Device Rule: what each report's Scan covers, so a Rule it no longer breaks is Fixed. */

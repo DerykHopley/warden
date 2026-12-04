@@ -160,6 +160,9 @@ export const DEVICE_REPORT_BODY_LIMIT_BYTES = 16 * 1024;
 /** The most agents one report lists. */
 export const DEVICE_REPORT_AGENTS_MAX = 10;
 
+/** The largest count of other Claude settings folders a report sends; Guard Local sends a larger count as this. */
+export const DEVICE_REPORT_OTHER_CLAUDE_FOLDERS_MAX = 100;
+
 /** An org UUID as a report sends it, in any case (`UUID_PATTERN`). Any UUID a Laptop profile allows matches it. */
 const OrgUuid = z.string().regex(UUID_PATTERN, "an org UUID");
 
@@ -209,7 +212,9 @@ export type InstalledHash = z.infer<typeof InstalledHash>;
 
 /**
  * `POST /device/reports`' body: the agents on the Device and their logins' orgs, and the hashes of Guard Local,
- * SafeAgents and the plugin (null when not installed). The Team, the Device and its person all come from the token.
+ * SafeAgents and the plugin (null when not installed). A Company device also sends how many Claude settings folders it
+ * found besides the routed one (#1053), as a count only; a Personal device, or an older Guard Local, leaves it out. The
+ * Team, the Device and its person all come from the token.
  */
 export const DeviceReportBody = z
   .strictObject({
@@ -223,10 +228,12 @@ export const DeviceReportBody = z
     guard_local: GuardLocalBuild,
     safeagents: InstalledHash.nullable(),
     plugin: InstalledHash.nullable(),
+    other_claude_folders: z.int().min(0).max(DEVICE_REPORT_OTHER_CLAUDE_FOLDERS_MAX).optional(),
   })
   .register(contractsRegistry, {
     id: "DeviceReportBody",
-    description: "A Device's report: its agents and their logins' orgs, and its installed hashes.",
+    description:
+      "A Device's report: its agents and their logins' orgs, its installed hashes, and, from a Company device, how many other Claude settings folders it has.",
   });
 export type DeviceReportBody = z.infer<typeof DeviceReportBody>;
 

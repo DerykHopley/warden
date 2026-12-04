@@ -231,7 +231,13 @@ beside the dashboard API, which stays unversioned. No route takes a Clerk sessio
   instead, makes no Device, and deletes the login: the next poll with that code answers 404 `no_such_code`.
 - **The report:** `POST /device/reports` takes the Device token and a `DeviceReportBody`: each agent and its login's
   org UUID (`null` when signed out), Guard Local's version and SHA-256, and SafeAgents' and the plugin's SHA-256
-  (`null` when not installed). It names no Team, Device or person: those come from the token. It answers 204, and the
+  (`null` when not installed). From a Company device it also carries `other_claude_folders`: how many Claude settings
+  folders the laptop has besides the routed one, an integer from 0 to `DEVICE_REPORT_OTHER_CLAUDE_FOLDERS_MAX` (100;
+  Guard Local sends more as 100), never a path (#1053). It's optional: a Personal device, or an older Guard Local,
+  leaves it out. A count of 1 or more opens a Medium `guard/device-unrouted-claude-folder` Finding on the Device. The
+  body is strict, so a Warden without #1053 answers a report carrying it with 400: a Guard Local release that sends it
+  goes out only once its Warden has #1053.
+  It names no Team, Device or person: those come from the token. It answers 204, and the
   server reconciles it as one Guard Scan of the Device. Its body is at most `DEVICE_REPORT_BODY_LIMIT_BYTES` (16 KiB).
 - **The heartbeat:** `POST /device/heartbeat` takes the Device token and no body (one sent is ignored). It answers 204
   and sets the Device's "last seen" time; it's never a Scan. An accepted report sets it too.
