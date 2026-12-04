@@ -43,8 +43,10 @@ export type WriteGrantEvent = "granted" | "revoked";
  */
 export type RoleChange = "created_team" | "joined" | "changed" | "left";
 
-/** What made a paid model call, as 0021_spending_ledger's check lists it: the Judge, until Scans and chat add theirs. */
-export type SpendingPath = "judge";
+/**
+ * What made a paid model call, as 0028_spending_ledger_chat's check lists it: the Judge, and Ask Warden (spec #1072).
+ */
+export type SpendingPath = "judge" | "chat";
 
 /**
  * Where a ledger row's cost came from: the provider's answer, the assumed cost of a call it didn't price, or (on a

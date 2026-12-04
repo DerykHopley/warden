@@ -4,7 +4,14 @@
 // caller. It reads and never writes. Slice 2's route and the eval call it.
 import type { Findings } from "../../findings/index.ts";
 import { findingOf } from "../../findings/index.ts";
-import { openRouterModel, type JudgeModel, type ModelUsage } from "../guard/judge-model.ts";
+import {
+  openRouterModel,
+  openRouterStreamingModel,
+  type ChatMessage,
+  type JudgeModel,
+  type ModelUsage,
+  type StreamingModel,
+} from "../guard/judge-model.ts";
 import type { PatchAssessments } from "../patch/assessment.ts";
 import { CveNotInSnapshot, PatchFindingNotFound } from "../patch/errors.ts";
 import { chatPrompt, type ChatRecord } from "./chat-prompt.ts";
@@ -23,6 +30,27 @@ export function chatModel(
   options: Omit<Parameters<typeof openRouterModel>[0], "step">,
 ): JudgeModel {
   return openRouterModel({ ...options, step: CHAT_MODEL_CALL });
+}
+
+/** The model Ask Warden's route calls (spec #1072, Q8), named in its call and its spending ledger rows. */
+export const CHAT_MODEL = "anthropic/claude-haiku-5.5";
+
+/** The most tokens one answer may take, which caps one question's cost (spec #1072, Q12). */
+export const CHAT_MAX_TOKENS = 1_500;
+
+/**
+ * Ask Warden's route's model: CHAT_MODEL over OpenRouter, streamed, capped at CHAT_MAX_TOKENS, with the Judge's
+ * zero-data-retention routing; its failures named as Ask Warden's.
+ */
+export function chatStreamingModel(
+  options: Pick<Parameters<typeof openRouterStreamingModel>[0], "apiKey" | "fetch" | "timeoutMs">,
+): StreamingModel {
+  return openRouterStreamingModel({
+    ...options,
+    model: CHAT_MODEL,
+    maxTokens: CHAT_MAX_TOKENS,
+    step: CHAT_MODEL_CALL,
+  });
 }
 
 /** The model's answer to a question: its text, or its refusal; with the usage the call stated, when it stated one. */
@@ -44,6 +72,16 @@ export class QuestionRefused extends Error {
     this.reason = reason;
   }
 }
+
+/**
+ * The messages for one question: Team `team`'s Finding `findingId`'s record and the trimmed question, in Ask Warden's
+ * prompt. Throws QuestionRefused for an empty or too long question and FindingNotFound for an id the Team doesn't have
+ * (another Team's counts the same), each before any model call.
+ */
+export type ChatMessages = (
+  team: string,
+  ask: { findingId: string; question: string },
+) => Promise<ChatMessage[]>;
 
 export interface ChatAnswers {
   /**
@@ -67,6 +105,28 @@ export function createChatAnswers({
   patchAssessments: PatchAssessments;
   model: JudgeModel;
 }): ChatAnswers {
+  const messagesFor = createChatMessages({ findings, patchAssessments });
+  return {
+    async answer(team, ask) {
+      const answer = await model.complete(await messagesFor(team, ask));
+      const stated = answer.usage === undefined ? {} : { usage: answer.usage };
+      if (answer.refusal) return { refusal: true, ...stated };
+      return { refusal: false, text: answer.content, ...stated };
+    },
+  };
+}
+
+/**
+ * A question's messages, as `ChatMessages` says: the Finding read through `findings` (the Team's own connection), a
+ * Patch Finding's CVE record through `patchAssessments`. The answer path and the route (slice 2a) share it.
+ */
+export function createChatMessages({
+  findings,
+  patchAssessments,
+}: {
+  findings: Pick<Findings, "list">;
+  patchAssessments: PatchAssessments;
+}): ChatMessages {
   /**
    * The Patch Finding's assessment; "not_in_snapshot" when the snapshot doesn't hold the CVE it names; null when it
    * names no CVE (PatchFindingNotFound: Patch assesses only a Product's CVE Findings), so the record claims no CVE.
@@ -84,27 +144,21 @@ export function createChatAnswers({
     }
   };
 
-  return {
-    async answer(team, { findingId, question }) {
-      const asked = question.trim();
-      if (asked === "") throw new QuestionRefused("empty");
-      // Code points, not `length`'s UTF-16 code units, so an emoji counts as one character.
-      if ([...asked].length > QUESTION_MAX_LENGTH) throw new QuestionRefused("too_long");
+  return async (team, { findingId, question }) => {
+    const asked = question.trim();
+    if (asked === "") throw new QuestionRefused("empty");
+    // Code points, not `length`'s UTF-16 code units, so an emoji counts as one character.
+    if ([...asked].length > QUESTION_MAX_LENGTH) throw new QuestionRefused("too_long");
 
-      const finding = await findingOf(findings, team, findingId);
-      // A Patch Finding is listed twice: once by `findingOf` here and once inside `PatchAssessments.read`, whose
-      // interface takes only an id. Accepted for now: it is one more read of the Team's own Findings per question,
-      // and changing `read`'s interface would reach Patch's other callers (#1080 review).
-      const assessment = finding.module === "patch" ? await assessmentOf(team, finding.id) : null;
-      const { system, user } = chatPrompt({ finding, assessment }, asked);
-
-      const answer = await model.complete([
-        { role: "system", content: system },
-        { role: "user", content: user },
-      ]);
-      const stated = answer.usage === undefined ? {} : { usage: answer.usage };
-      if (answer.refusal) return { refusal: true, ...stated };
-      return { refusal: false, text: answer.content, ...stated };
-    },
+    const finding = await findingOf(findings, team, findingId);
+    // A Patch Finding is listed twice: once by `findingOf` here and once inside `PatchAssessments.read`, whose
+    // interface takes only an id. Accepted for now: it is one more read of the Team's own Findings per question,
+    // and changing `read`'s interface would reach Patch's other callers (#1080 review).
+    const assessment = finding.module === "patch" ? await assessmentOf(team, finding.id) : null;
+    const { system, user } = chatPrompt({ finding, assessment }, asked);
+    return [
+      { role: "system", content: system },
+      { role: "user", content: user },
+    ];
   };
 }

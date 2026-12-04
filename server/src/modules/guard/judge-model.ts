@@ -292,10 +292,185 @@ export function openRouterModel({
   const inner = chatCompletionsModel({
     ...options,
     baseUrl: OPENROUTER_BASE_URL,
-    extraBody: {
-      provider: only === undefined ? OPENROUTER_PROVIDER : { ...OPENROUTER_PROVIDER, only },
-      ...(maxTokens === undefined ? {} : { max_tokens: maxTokens }),
-    },
+    extraBody: openRouterExtraBody({ only, maxTokens }),
   });
   return { ...inner, paid: true };
+}
+
+/** OpenRouter's fields beside the messages: its routing, pinned to `only` when given, and the answer's cap. */
+const openRouterExtraBody = ({
+  only,
+  maxTokens,
+}: {
+  only?: readonly string[];
+  maxTokens?: number;
+}) => ({
+  provider: only === undefined ? OPENROUTER_PROVIDER : { ...OPENROUTER_PROVIDER, only },
+  ...(maxTokens === undefined ? {} : { max_tokens: maxTokens }),
+});
+
+/**
+ * A streamed answer that began (its 2xx came): `read` hands each piece of the answer's text to `onText` as it arrives
+ * and answers the whole answer, as `complete` would, once the stream ends. It reads to the stream's end whatever
+ * `onText` does with the pieces. A stream that fails after it began (an error chunk, a lost connection, the timeout,
+ * a chunk that isn't one, or an end with no `[DONE]`) throws ModelCallFailed, billed, as the call may have run.
+ */
+export type ModelStream = { read(onText: (text: string) => void): Promise<ModelAnswer> };
+
+/** A paid model whose answers stream (Ask Warden's, spec #1072): one call per `stream`, never retried. */
+export interface StreamingModel {
+  /** The model's name, as each call sends it. */
+  readonly model: string;
+  /**
+   * Starts one streamed completion of `messages`, answering once the answer's 2xx came. A call that fails before
+   * then throws ModelCallFailed: for a non-2xx answer, as `answeredStatus` words it (a 4xx other than 408 unbilled).
+   */
+  stream(messages: ChatMessage[]): Promise<ModelStream>;
+}
+
+/** The part of a streamed chunk the stream reads: its first choice's delta and finish reason, its usage, its error. */
+const StreamChunk = z.object({
+  choices: z
+    .array(
+      z.object({
+        delta: z.object({ content: z.string().nullish(), refusal: z.string().nullish() }).nullish(),
+        finish_reason: z.string().nullish(),
+      }),
+    )
+    .nullish(),
+  usage: z.unknown().optional(),
+  error: z.object({ code: z.union([z.number(), z.string()]).nullish() }).nullish(),
+});
+
+/**
+ * The `data:` fields of the server-sent events in `body`, in order, each line joined across reads; comments (`:` lines,
+ * OpenRouter's keep-alives) and other fields skipped. A read that throws (the timeout, a lost connection) throws
+ * ModelCallFailed naming the reason.
+ */
+async function* sseData(
+  body: ReadableStream<Uint8Array>,
+  failure: (error: unknown) => ModelCallFailed,
+): AsyncGenerator<string> {
+  const reader = body.getReader();
+  // `stream: true` keeps a character cut across two reads whole.
+  const decoder = new TextDecoder();
+  let buffered = "";
+  try {
+    for (;;) {
+      let read: Awaited<ReturnType<typeof reader.read>>;
+      try {
+        read = await reader.read();
+      } catch (error) {
+        throw failure(error);
+      }
+      if (read.done) {
+        buffered += decoder.decode();
+        break;
+      }
+      buffered += decoder.decode(read.value, { stream: true });
+      const lines = buffered.split(/\r\n|\r|\n/);
+      buffered = lines.pop()!;
+      for (const line of lines) {
+        if (line.startsWith("data:")) yield line.slice("data:".length).trimStart();
+      }
+    }
+    if (buffered.startsWith("data:")) yield buffered.slice("data:".length).trimStart();
+  } finally {
+    reader.cancel().catch(() => {});
+  }
+}
+
+/**
+ * A model on OpenRouter whose answers stream (`stream: true`, spec #1072): the same routing as `openRouterModel`
+ * (`OPENROUTER_PROVIDER`, pinned to `only` when given), `maxTokens` as `max_tokens`, and its usage read from the
+ * stream's last chunk, which OpenRouter always sends before `[DONE]` (openrouter.ai/docs/api/reference/streaming). A
+ * refusal is a delta's `refusal`, or an answer with no text. One timeout covers the call and the whole stream. Paid.
+ * Its failures name the call as `step` and say only the status or code, never the prompt or the answer.
+ */
+export function openRouterStreamingModel({
+  apiKey,
+  model,
+  only,
+  maxTokens,
+  fetch = globalThis.fetch,
+  timeoutMs = JUDGE_CALL_TIMEOUT_MS,
+  step = JUDGE_MODEL_CALL,
+}: {
+  apiKey: string;
+  model: string;
+  only?: readonly string[];
+  maxTokens?: number;
+  fetch?: Fetch;
+  timeoutMs?: number;
+  step?: string;
+}): StreamingModel {
+  const failure = (status: number | undefined) => (error: unknown) =>
+    new ModelCallFailed(callFailure(step, new CallFailed(step, status, error, timeoutMs)));
+  /** A stream that failed after it began: it may have run, so it was billed. */
+  const brokenOff = (why: string) => new ModelCallFailed(`${step} ${why}`);
+
+  async function read(response: Response, onText: (text: string) => void): Promise<ModelAnswer> {
+    let content = "";
+    let refused = false;
+    let usage: ModelUsage | undefined;
+    let ended = false;
+    for await (const data of sseData(response.body!, failure(response.status))) {
+      if (data === "[DONE]") {
+        ended = true;
+        break;
+      }
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(data);
+      } catch {
+        throw brokenOff("streamed a chunk that isn't JSON");
+      }
+      const chunk = StreamChunk.safeParse(parsed);
+      if (!chunk.success) throw brokenOff("streamed a chunk that isn't a chat completion chunk");
+      const { choices, error } = chunk.data;
+      const choice = choices?.[0];
+      if (error != null || choice?.finish_reason === "error") {
+        throw brokenOff(`failed mid-stream: ${String(error?.code ?? "error")}`);
+      }
+      if (choice?.delta?.refusal) refused = true;
+      const text = choice?.delta?.content;
+      if (text) {
+        content += text;
+        onText(text);
+      }
+      if (chunk.data.usage !== undefined) usage = readUsage(chunk.data.usage) ?? usage;
+    }
+    if (!ended) throw brokenOff("stream ended before [DONE]");
+    const stated = usage === undefined ? {} : { usage };
+    if (refused || !content.trim()) return { refusal: true, ...stated };
+    return { refusal: false, content, ...stated };
+  }
+
+  return {
+    model,
+    async stream(messages) {
+      let response: Response;
+      try {
+        response = await fetch(`${OPENROUTER_BASE_URL}/chat/completions`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
+          body: JSON.stringify({
+            model,
+            messages,
+            stream: true,
+            ...openRouterExtraBody({ only, maxTokens }),
+          }),
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+      } catch (error) {
+        throw failure(undefined)(error);
+      }
+      if (!response.ok) {
+        await response.body?.cancel().catch(() => {});
+        throw answeredStatus(step, response.status);
+      }
+      if (response.body === null) throw brokenOff("answered no stream");
+      return { read: (onText) => read(response, onText) };
+    },
+  };
 }

@@ -458,7 +458,10 @@ The numbers, in one place, with what happens past each:
 | Events a minute | 600 per Team (`HOOK_EVENTS_PER_MINUTE`), counted per server instance, so a Team on two instances may send more | The event is refused (429) and counted on its session's record. Claude Code treats a refused `http` hook as a non-blocking error and the session goes on ([Hooks: HTTP response handling](https://code.claude.com/docs/en/hooks#http-response-handling)); the docs name no retry, so the event is lost (that Claude Code never retries is unverified) |
 | Judge runs | One per ended Agent session, a Spot run | — |
 | Calls and tokens per run | At most 2 calls (one retry), about 30,000 tokens of input (`JUDGE_INPUT_TOKEN_CAP`) | A longer session is judged on its last events; its Findings say how many were read |
-| Daily spending limit | $1 per Team per day (UTC), on OpenRouter | No more paid calls that day: ended sessions wait unjudged, their events kept |
+| Daily spending limit | $1 per Team per day (UTC) on the Judge's OpenRouter calls, counted apart from Ask Warden's | No more paid Judge calls that day: ended sessions wait unjudged, their events kept |
+| Ask Warden's questions | 20 a person an hour (`CHAT_QUESTIONS_PER_HOUR`), refusals included, counted per server instance | 429 with `Retry-After` and `limit: "person_hourly"`; no model call |
+| Ask Warden's calls per question | Exactly one OpenRouter call (`anthropic/claude-haiku-5.5`), never retried, at most 1,500 tokens of answer | A failed call ends the answer with "Warden's model didn't finish this answer. Try again." |
+| Ask Warden's daily spending limit | $0.50 per Team per day (UTC) (`CHAT_DAILY_SPENDING_LIMIT_USD`), on its own `chat` path of the spending ledger, so questions never stop the Judge | 429 with `limit: "team_daily"`: the Team's questions are used up until tomorrow (UTC); the Judge still runs |
 | The daily Job's sweep | At most 50 Judge runs per Team a day (`JUDGE_SWEEP_LIMIT`), oldest end first | The rest wait for the next day's sweep |
 | Agent events kept | 7 days from receipt, judged or not | Dropped; an Agent session not judged by then is never judged |
 

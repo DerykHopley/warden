@@ -319,6 +319,19 @@ describe("loadConfig", () => {
     });
   });
 
+  describe("Ask Warden's OpenRouter key (OPENROUTER_API_KEY, spec #1072)", () => {
+    it("leaves openRouterApiKey undefined when unset or empty, so Ask Warden answers 503", () => {
+      expect(loadConfig(env).openRouterApiKey).toBeUndefined();
+      expect(loadConfig({ ...env, OPENROUTER_API_KEY: "" }).openRouterApiKey).toBeUndefined();
+    });
+
+    it("reads the key when set", () => {
+      expect(loadConfig({ ...env, OPENROUTER_API_KEY: "sk-or-v1-test" }).openRouterApiKey).toBe(
+        "sk-or-v1-test",
+      );
+    });
+  });
+
   describe("the pseudonym key (WARDEN_PSEUDONYM_KEY)", () => {
     const hex = "0123456789abcdefFEDCBA9876543210".repeat(2);
 

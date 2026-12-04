@@ -288,3 +288,4 @@ export * from "./hook.ts";
 export * from "./products.ts";
 export * from "./patch.ts";
 export * from "./vouch.ts";
+export * from "./chat.ts";
