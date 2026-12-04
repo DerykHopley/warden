@@ -166,6 +166,18 @@ fn reset() {
     let _ = std::fs::remove_file(uv_link());
     let _ = std::fs::remove_file(paths().claude_json());
     let _ = std::fs::remove_dir_all(paths().claude_dir());
+    let _ = std::fs::remove_dir_all(personal_claude_folder());
+}
+
+/// A second Claude settings folder under the root, which no login routes (#1053).
+fn personal_claude_folder() -> PathBuf {
+    paths().root().join(".claude-personal")
+}
+
+/// Makes the second settings folder, holding a `.claude.json` as Claude Code's own has.
+fn make_personal_claude_folder() {
+    std::fs::create_dir_all(personal_claude_folder()).unwrap();
+    std::fs::write(personal_claude_folder().join(".claude.json"), "{}").unwrap();
 }
 
 /// Every path under `dir`, with what it is: a folder, a file's contents, or a link's target.
@@ -1694,6 +1706,7 @@ fn a_personal_device_reports_only_agents_in_an_allowed_org_and_sigterm_mid_reque
     let stub = StubDeviceWarden::start();
     stub.set_kind(DeviceKind::Personal);
     sign_claude_code_in_to(ORG_B);
+    make_personal_claude_folder();
     install_and_log_in(&stub, "personal");
 
     // Before the login it wasn't linked: it said so once, over several rounds, and sent nothing.
@@ -1704,6 +1717,8 @@ fn a_personal_device_reports_only_agents_in_an_allowed_org_and_sigterm_mid_reque
     // Signed in to org B, outside the profile's allowed orgs: the report leaves it out.
     let first = &stub.reports()[0];
     assert_eq!(first["agents"], serde_json::json!([]), "{first}");
+    // A second settings folder on a Personal device is the developer's own: its count isn't sent (#1053).
+    assert!(first.get("other_claude_folders").is_none(), "{first}");
     assert!(
         stub.sent()
             .iter()
@@ -1756,6 +1771,7 @@ fn a_company_device_reports_claude_code_its_org_and_the_running_binarys_hash() {
     let stub = StubDeviceWarden::start();
     stub.set_kind(DeviceKind::Company);
     sign_claude_code_in_to(ORG_B);
+    make_personal_claude_folder();
     install_and_log_in(&stub, "company");
 
     wait_for_a_report(&stub, "a report", |_| true);
@@ -1766,6 +1782,9 @@ fn a_company_device_reports_claude_code_its_org_and_the_running_binarys_hash() {
         body["agents"],
         serde_json::json!([{ "agent": "claude-code", "login_org": ORG_B }])
     );
+    // The default folder is routed; `.claude-personal` is the other one, sent as a count, never its name (#1053).
+    assert_eq!(body["other_claude_folders"], 1, "{body}");
+    assert!(!body.to_string().contains("claude-personal"), "{body}");
     assert_eq!(*report.guard_local.version, env!("CARGO_PKG_VERSION"));
     assert_eq!(*report.guard_local.sha256, sha256sum(&binary()));
     assert_eq!(body["safeagents"], serde_json::Value::Null);

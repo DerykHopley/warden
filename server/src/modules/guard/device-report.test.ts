@@ -7,6 +7,7 @@ import { deviceReportCoverage, deviceReportObservations } from "./device-report.
 import {
   DEVICE_HASH_MISMATCH_RULE as HASH_RULE,
   DEVICE_LOGIN_OUTSIDE_ORG_RULE as RULE,
+  DEVICE_UNROUTED_CLAUDE_FOLDER_RULE as FOLDER_RULE,
 } from "./device-rules.ts";
 import type { AcceptedReleaseHashes } from "./release-hashes.ts";
 
@@ -36,14 +37,14 @@ const observed = (body: DeviceReportBody, allowed: string[], accepted = ACCEPTIN
   deviceReportObservations(DEVICE, body, allowed, accepted);
 
 describe("a report's Scan", () => {
-  it("covers exactly the Device's Asset and both Device Rules, as Guard, started when received", () => {
+  it("covers exactly the Device's Asset and every Device Rule, as Guard, started when received", () => {
     expect(deviceReportCoverage(DEVICE, AT)).toEqual({
       id: expect.stringMatching(/^[0-9a-f-]{36}$/),
       started_at: AT,
       team: "org_a",
       module: "guard",
       assets: [{ kind: "device", ref: DEVICE.id }],
-      rules: [RULE.ruleId, HASH_RULE.ruleId],
+      rules: [RULE.ruleId, HASH_RULE.ruleId, FOLDER_RULE.ruleId],
     });
   });
 
@@ -176,6 +177,36 @@ describe("the hash-mismatch Observation", () => {
     };
     const empty = { "guard-local": [], safeagents: [], plugin: [] };
     expect(observed(body, [ORG_A], empty)).toHaveLength(3);
+  });
+});
+
+describe("the unrouted-folder Observation", () => {
+  it("is one Medium Observation at claude-code.settings-folders for a count of 2, saying 2, then the fix", () => {
+    const observations = observed({ ...report(ORG_A), other_claude_folders: 2 }, [ORG_A]);
+    expect(observations).toHaveLength(1);
+    const [seen] = observations;
+    expect(Observation.parse(seen)).toEqual(seen);
+    expect(seen).toMatchObject({
+      asset: { kind: "device", ref: DEVICE.id },
+      rule_id: "guard/device-unrouted-claude-folder",
+      location: { kind: "setting", name: "claude-code.settings-folders" },
+      severity: "medium",
+      title: FOLDER_RULE.title,
+    });
+    expect(seen?.evidence.summary).toMatch(/\b2\b/);
+    expect(seen?.evidence.summary.endsWith(FOLDER_RULE.fix)).toBe(true);
+  });
+
+  it("says one folder, not one folders, for a count of 1", () => {
+    const [seen] = observed({ ...report(ORG_A), other_claude_folders: 1 }, [ORG_A]);
+    expect(seen?.evidence.summary).toMatch(/\b1 other Claude settings folder\b(?!s)/);
+  });
+
+  it.each([
+    ["a count of 0", { other_claude_folders: 0 }],
+    ["no field", {}],
+  ])("isn't made for %s", (_name, fields) => {
+    expect(observed({ ...report(ORG_A), ...fields }, [ORG_A])).toEqual([]);
   });
 });
 

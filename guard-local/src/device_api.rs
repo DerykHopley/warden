@@ -755,12 +755,14 @@ impl<'de> ::serde::Deserialize<'de> for DeviceProfileBodyAllowedOrgsItem {
             })
     }
 }
-#[doc = "A Device's report: its agents and their logins' orgs, and its installed hashes."]
+#[doc = "A Device's report: its agents and their logins' orgs, its installed hashes, and, from a Company device, how many other Claude settings folders it has."]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct DeviceReportBody {
     pub agents: ::std::vec::Vec<DeviceAgentLogin>,
     pub guard_local: GuardLocalBuild,
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub other_claude_folders: ::std::option::Option<i64>,
     #[serde(deserialize_with = "::std::option::Option::deserialize")]
     pub plugin: ::std::option::Option<InstalledHash>,
     #[serde(deserialize_with = "::std::option::Option::deserialize")]

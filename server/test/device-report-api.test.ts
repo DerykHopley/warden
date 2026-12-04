@@ -34,6 +34,7 @@ import { takeAway, testKey } from "./helpers.ts";
 
 const RULE = "guard/device-login-outside-org";
 const HASH_RULE = "guard/device-hash-mismatch";
+const FOLDER_RULE = "guard/device-unrouted-claude-folder";
 /** A hash no list accepts, with a 13th digit unlike its first 12. */
 const OTHER = "0123456789abcdef".repeat(4);
 
@@ -240,8 +241,48 @@ describe("story 10: a hash outside the accepted releases", () => {
   });
 });
 
+describe("#1053: other Claude settings folders on a Company device", () => {
+  it("opens one Open Medium Finding for a count of 2, Fixed by a report of 0, and once reopened, Fixed by a report without the count", async () => {
+    const { app, clock } = reportsApp();
+    const t = await teamWithProfile(suite, [ORG_A]);
+    const { device_id, device_token } = await linked(suite, app, clock, t);
+    const statuses = async () => (await findings().list(t)).map((f) => [f.rule_id, f.status]);
+
+    expect(
+      (await report(app, device_token, reportOf(ORG_A, { other_claude_folders: 2 }))).status,
+    ).toBe(204);
+    const [finding, ...others] = await findings().list(t);
+    expect(others).toEqual([]);
+    expect(finding).toMatchObject({
+      module: "guard",
+      rule_id: FOLDER_RULE,
+      status: "open",
+      severity: "medium",
+      asset: { kind: "device", ref: device_id },
+      location: { kind: "setting", name: "claude-code.settings-folders" },
+    });
+    expect(finding?.evidence.summary).toMatch(/\b2\b/);
+
+    clock.at += 60_000;
+    expect(
+      (await report(app, device_token, reportOf(ORG_A, { other_claude_folders: 0 }))).status,
+    ).toBe(204);
+    expect(await statuses()).toEqual([[FOLDER_RULE, "fixed"]]);
+
+    clock.at += 60_000;
+    expect(
+      (await report(app, device_token, reportOf(ORG_A, { other_claude_folders: 1 }))).status,
+    ).toBe(204);
+    expect(await statuses()).toEqual([[FOLDER_RULE, "open"]]);
+
+    clock.at += 60_000;
+    expect((await report(app, device_token, reportOf(ORG_A))).status).toBe(204);
+    expect(await statuses()).toEqual([[FOLDER_RULE, "fixed"]]);
+  });
+});
+
 describe("each accepted report's Scan", () => {
-  it("is one Guard Scan covering exactly the Device's Asset and both Device Rules, started when received", async () => {
+  it("is one Guard Scan covering exactly the Device's Asset and every Device Rule, started when received", async () => {
     const { app, clock } = reportsApp();
     const t = await teamWithProfile(suite, [ORG_A]);
     const { device_id, device_token } = await linked(suite, app, clock, t);
@@ -260,6 +301,7 @@ describe("each accepted report's Scan", () => {
         covers: [
           { asset_kind: "device", asset_ref: device_id, rule_id: HASH_RULE },
           { asset_kind: "device", asset_ref: device_id, rule_id: RULE },
+          { asset_kind: "device", asset_ref: device_id, rule_id: FOLDER_RULE },
         ],
       },
     ]);
@@ -389,6 +431,8 @@ describe("a bad report", () => {
         agents: Array.from({ length: 11 }, () => ({ agent: "claude-code", login_org: null })),
       }),
     ],
+    ["other_claude_folders of 101", reportOf(ORG_A, { other_claude_folders: 101 })],
+    ['other_claude_folders of "2"', reportOf(ORG_A, { other_claude_folders: "2" })],
   ])("answers 400 DeviceApiError for %s, with no Scan", async (_name, body) => {
     const { app, clock } = reportsApp();
     const t = await teamWithProfile(suite, [ORG_A]);

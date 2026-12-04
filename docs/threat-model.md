@@ -241,6 +241,7 @@ mode, on their way to Anthropic (#925). Numbered on from GL8.
 | GL11 | SafeAgents down stops the developer's work | D | A SafeAgents crash, a failed install, the service stopped | Every model call fails while the base URL points at nothing | Under flag mode, the value is taken out as soon as SafeAgents exits or stops answering, or the service stops, so new sessions go straight to Anthropic. Accepted: a Claude Code session already open keeps calling 8899 until it's restarted (taking a variable out of the file doesn't unset it in a running session); `status` says so. Block mode, which keeps calls from going around SafeAgents, is slice 17 | Guard Local spec, #925; block, slice 17 | Built (flag); designed (block) | #925 |
 | GL12 | A developer takes the value out, or sets their own | T, R | The developer | Model calls skip SafeAgents | Accepted under flag mode: the settings file is the developer's own, and Guard Local takes its value out rather than fight them. Managed settings, which a developer can't change, are slice 17 | Guard Local spec, #925; slice 17 | Accepted (flag); designed (managed settings) | #925 |
 | GL13 | The journal holds what SafeAgents flagged | I | Whoever reads the developer's files | Flagged calls' raw arguments, and the user turns of every session sent through it, which can hold secrets, read off the laptop | SafeAgents' journal stays on the laptop, in `safeagents/`, which Guard Local makes mode 0700; Guard Local neither reads nor sends it; `service uninstall` deletes it with the state folder. Nothing of it leaves the laptop until slice 16, which sends verdicts, gated by org | Guard Local spec, #923, #925; slice 16 | Built (on the laptop only) | #925 |
+| GL14 | Claude Code run from a second settings folder | T, R | The developer; another tool or account set up on the laptop | Model calls from that folder skip SafeAgents, and its sessions' Agent events never reach Warden: only the routed folder holds Guard Local's base URL and hook, and the hook sends nothing for a session whose settings folder isn't the routed one (#930; #1048 tracks the routed folder reached another way, a symlink, being taken for another) | Flagged, never blocked: Guard Local finds the other folders by checking which exist (#1040), and a Company device's report sends how many (`other_claude_folders`, a count from 0 to 100, never a path); Warden opens a Medium `guard/device-unrouted-claude-folder` Finding on the Device while it's 1 or more, and a later report of 0, or without the count, Fixes it. A Personal device sends no count: a second folder there is the developer's own (story 11). The method's limits are accepted (below) | Guard Local spec, #1040, #1053; block, #984 | Built (flag on Company devices) | #930, #1053 |
 
 ### Secrets and the release (#4, #24)
 
@@ -305,6 +306,14 @@ What Warden doesn't protect against, and why. Each names the spec that builds wh
 - **A developer can take SafeAgents out of the path** (GL12; Guard Local spec, #925). The base URL lives in the
   developer's own settings file, and their own `ANTHROPIC_BASE_URL` wins. Managed settings (slice 17) are the
   control.
+- **A second Claude settings folder Guard Local can't find** (GL14; Guard Local spec, #1040, #1053). Guard Local
+  finds the other folders only by checking which exist: `<root>/.claude.json`, and directories directly in `<root>`
+  named `.claude…` that hold a `.claude.json`. It doesn't find a `CLAUDE_CONFIG_DIR` folder elsewhere or named
+  otherwise (`~/work/claude`), and doesn't see Claude Code run under another OS user, in a container or a VM, or with
+  no settings folder at all (an API key in the shell, or Bedrock or Vertex, #927). A folder counts whether or not
+  anything still uses it. A Personal device sends no count. So the Finding flags the common case, a second account's
+  folder beside the first, under trust, not enforcement; block mode (#984) is where calls around SafeAgents would be
+  stopped.
 - **The sign-in limit counts per server instance** (A5; slice 5a, #27). The failed sign-ins are kept in each
   instance's memory, so with several Cloud Run instances an address can fail up to 20 times a minute on each, and a
   restart clears the count. A shared store would cost a new service for a limit that only slows token guessing;

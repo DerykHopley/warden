@@ -576,6 +576,10 @@ describe("the set route refuses", () => {
 
   it.each([
     ["a Judge Rule", setBody({ ruleId: "guard/agent-sends-secrets" as never })],
+    [
+      "the unrouted-folder Device Rule, a flag only (#1053)",
+      setBody({ ruleId: "guard/device-unrouted-claude-folder" as never }),
+    ],
     ["a review date in the past", setBody({ reviewAt: "2026-01-01T00:00:00Z" })],
   ])("%s with 400, writing nothing", async (_name, body) => {
     const w = await world();

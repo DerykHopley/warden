@@ -148,6 +148,8 @@ describe("DeviceReportBody", () => {
       "a version with several digits per part",
       report({ guard_local: { version: "10.0.123", sha256: SHA } }),
     ],
+    ["no other Claude settings folders", report({ other_claude_folders: 0 })],
+    ["100 other Claude settings folders", report({ other_claude_folders: 100 })],
   ])("accepts %s", (_name, body) => {
     expect(DeviceReportBody.parse(body)).toEqual(body);
   });
@@ -194,6 +196,10 @@ describe("DeviceReportBody", () => {
     ["a version of two parts", report({ guard_local: { version: "0.1", sha256: SHA } })],
     ["a version with a v", report({ guard_local: { version: "v0.1.1", sha256: SHA } })],
     ["a version with a suffix", report({ guard_local: { version: "0.1.1-rc1", sha256: SHA } })],
+    ["other_claude_folders of -1", report({ other_claude_folders: -1 })],
+    ["other_claude_folders of 101", report({ other_claude_folders: 101 })],
+    ["other_claude_folders of 1.5", report({ other_claude_folders: 1.5 })],
+    ['other_claude_folders of "2"', report({ other_claude_folders: "2" })],
   ])("refuses %s", (_name, body) => {
     expect(DeviceReportBody.safeParse(body).success).toBe(false);
   });
