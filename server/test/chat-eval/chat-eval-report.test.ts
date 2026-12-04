@@ -1221,6 +1221,8 @@ describe("renderChatReport: running it", () => {
     );
     expect(running).toContain("pnpm --filter @warden/server eval:chat");
     expect(running).toContain("WARDEN_EVAL_ANTHROPIC_API_KEY");
+    expect(running).toContain("WARDEN_EVAL_ANTHROPIC_BACKUP_API_KEY");
+    expect(running).toContain("WARDEN_EVAL_ANTHROPIC_USE_BACKUP");
     expect(running).toContain("OPENROUTER_API_KEY");
     expect(running).toContain("the owner's yes");
     expect(running.match(/```sh/g)).toHaveLength(1);

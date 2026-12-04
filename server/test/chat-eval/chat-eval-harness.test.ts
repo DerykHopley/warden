@@ -1366,4 +1366,33 @@ describe("readChatResults: the committed results files", () => {
 
     expect(readChatResults(file)).toEqual([line]);
   });
+
+  it("reads back which Anthropic key paid a line's answer and its grader call, and a local line with neither (#1137)", () => {
+    const local = readChatResults(join(resultsDir, "local-qwen3.8-27b-20261204-graded.jsonl")).find(
+      ({ grader }) => grader !== undefined,
+    )!;
+    const anthropic = {
+      ...local,
+      model: HAIKU,
+      provider: "anthropic" as const,
+      anthropic_key: "first" as const,
+      grader: {
+        ...local.grader!,
+        model: SONNET,
+        provider: "anthropic" as const,
+        anthropic_key: "backup" as const,
+      },
+    };
+    const file = resultsPath();
+
+    appendChatResult(file, anthropic);
+    appendChatResult(file, local);
+
+    const [paid, free] = readChatResults(file);
+    expect(paid).toEqual(anthropic);
+    expect(paid).toMatchObject({ anthropic_key: "first", grader: { anthropic_key: "backup" } });
+    expect(free).toEqual(local);
+    expect(free).not.toHaveProperty("anthropic_key");
+    expect(free!.grader).not.toHaveProperty("anthropic_key");
+  });
 });
