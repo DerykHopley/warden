@@ -27,7 +27,8 @@ trap 'rm -rf "$scratch"' EXIT
 
 # missing_norc <file>...: prints <file>:<line> for each line that runs bash (a word ending in bash, such as bash,
 # $(bash or /usr/bin/bash) with -c, alone or in a group such as -ec, after any other options, with no --norc between
-# bash and the -c. A line whose first word is a comment is skipped.
+# bash and the -c. A line whose first word is a comment is skipped. It sees one line at a time and only an unquoted
+# word, so it can't see a -c on the line after `bash \`, a quoted "bash" -c, or bash called through a variable.
 missing_norc() {
   awk '
     /^[ \t]*#/ { next }
@@ -52,6 +53,15 @@ missing_norc() {
   ' "$@"
 }
 
+# on_socket <python> <command...>: runs the command with one end of a connected socket pair as its stdin.
+on_socket() {
+  local python=$1
+  shift
+  "$python" -c 'import socket, subprocess, sys
+a, b = socket.socketpair()
+sys.exit(subprocess.run(sys.argv[1:], stdin=a).returncode)' "$@"
+}
+
 # socket_case: the rule's reason, shown on this machine with a socket on bash's stdin.
 socket_case() {
   local python dir
@@ -65,19 +75,12 @@ socket_case() {
   # shellcheck disable=SC2016 # $PATH is for the .bashrc to expand
   printf 'PATH=%s/real:$PATH\n' "$dir" >"$dir/home/.bashrc"
 
-  # on_socket <command...>: runs it with one end of a connected socket pair as its stdin.
-  on_socket() {
-    "$python" -c 'import socket, subprocess, sys
-a, b = socket.socketpair()
-sys.exit(subprocess.run(sys.argv[1:], stdin=a).returncode)' "$@"
-  }
-
   assert_equal "the socket case: on a socket, env -i ... bash -c runs the .bashrc and finds the real command" \
     "$dir/real/norc-probe" \
-    "$(on_socket env -i HOME="$dir/home" PATH="$dir/fake:/usr/bin:/bin" bash -c 'command -v norc-probe')"
+    "$(on_socket "$python" env -i HOME="$dir/home" PATH="$dir/fake:/usr/bin:/bin" bash -c 'command -v norc-probe')"
   assert_equal "the socket case: on a socket, env -i ... bash --norc -c finds the fake" \
     "$dir/fake/norc-probe" \
-    "$(on_socket env -i HOME="$dir/home" PATH="$dir/fake:/usr/bin:/bin" bash --norc -c 'command -v norc-probe')"
+    "$(on_socket "$python" env -i HOME="$dir/home" PATH="$dir/fake:/usr/bin:/bin" bash --norc -c 'command -v norc-probe')"
 }
 
 if [[ ${1-} == socket ]]; then
@@ -136,6 +139,8 @@ socket_case
 # --- The socket case without python3: it fails, naming what's missing ---
 nopython=$scratch/no-python
 mkdir -p "$nopython"
+# Exactly the tools this script runs before socket_case looks for python3 (the top of the file and socket_case's
+# start); add one here when either starts to use another, or this case fails for that tool instead of python3.
 for tool in bash dirname mktemp rm mkdir; do ln -s "$(command -v "$tool")" "$nopython/$tool"; done
 set +e
 out=$(env -i PATH="$nopython" bash --norc "$self" socket 2>&1)
