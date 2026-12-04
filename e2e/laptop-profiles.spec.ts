@@ -9,8 +9,10 @@ import { expectNoSidewaysScroll, expectRings, expectTargets } from "./a11y.ts";
 import { expect, KAURI, ROSALIND, test } from "./session.ts";
 
 const WIDTHS = [390, 1024, 1600] as const;
-const BLOCK_WORDS = "Block: flagged tool calls are stopped before they run.";
 const FLAG_WORDS = "Flag: flagged tool calls reach Warden.";
+// Block comes in a later release (#984): the form offers no choice, and a stored block says it flags until then (#1083).
+const BLOCK_LATER = "Block comes in a later release.";
+const SET_TO_BLOCK = "Set to block, which comes in a later release; until then it flags.";
 
 const profilesSection = (page: Page) => page.getByRole("region", { name: "Laptop profiles" });
 /** A listed profile's entry, found by its name's heading (the orgs' own list items have none). */
@@ -19,7 +21,7 @@ const entryOf = (section: Locator, name: string) =>
     .getByRole("listitem")
     .filter({ has: section.page().getByRole("heading", { level: 3, name, exact: true }) });
 
-test("story 1: an Admin adds a Laptop profile, its key never shown, then edits its name and mode, which a reload keeps", async ({
+test("story 1: an Admin adds a Laptop profile, which flags with no Mode to choose, its key never shown, then edits its name, which a reload keeps", async ({
   page,
   signIn,
 }, testInfo) => {
@@ -38,7 +40,10 @@ test("story 1: an Admin adds a Laptop profile, its key never shown, then edits i
   await section.getByRole("button", { name: "Add a Laptop profile" }).click();
   const add = section.getByRole("form", { name: "Add a Laptop profile" });
   await add.getByRole("textbox", { name: "Name" }).fill(name);
-  await add.getByRole("combobox", { name: "Mode" }).selectOption("Block");
+  // Mode is words, not a choice: "Flag", with Block's line under it.
+  await expect(add.getByRole("combobox")).toHaveCount(0);
+  await expect(add.getByText("Flag", { exact: true })).toBeVisible();
+  await expect(add.getByText(BLOCK_LATER)).toBeVisible();
   await add.getByRole("textbox", { name: "Allowed Anthropic orgs" }).fill(orgs.join("\n"));
   await add.getByRole("textbox", { name: "Langfuse host" }).fill(host);
   await add.getByRole("textbox", { name: "Public key" }).fill(publicKey);
@@ -47,7 +52,8 @@ test("story 1: an Admin adds a Laptop profile, its key never shown, then edits i
 
   const added = entryOf(section, name);
   await expect(added.getByRole("heading", { level: 3, name })).toBeFocused();
-  await expect(added.getByText(BLOCK_WORDS)).toBeVisible();
+  await expect(added.getByText(FLAG_WORDS)).toBeVisible();
+  await expect(added.getByText(SET_TO_BLOCK)).toHaveCount(0);
   await expect(added.getByText("Covers: Claude Code")).toBeVisible();
   for (const org of orgs) await expect(added.getByText(org, { exact: true })).toBeVisible();
   await expect(added.getByText(host, { exact: true })).toBeVisible();
@@ -60,8 +66,8 @@ test("story 1: an Admin adds a Laptop profile, its key never shown, then edits i
   const edit = section.getByRole("form", { name: `Edit ${name}` });
   await expect(edit.getByRole("textbox", { name: "Public key" })).toHaveValue("");
   await expect(edit.getByLabel("Secret key")).toHaveValue("");
+  await expect(edit.getByRole("combobox")).toHaveCount(0);
   await edit.getByRole("textbox", { name: "Name" }).fill(renamed);
-  await edit.getByRole("combobox", { name: "Mode" }).selectOption("Flag");
   await edit.getByRole("button", { name: "Save" }).click();
   await expect(entryOf(section, renamed).getByText(FLAG_WORDS)).toBeVisible();
 
@@ -154,6 +160,9 @@ test("story 3: an Admin sets a Standing acceptance on a Laptop profile, a reload
   await expect(entries(profilesSection(page)).getByText(renewed)).toBeVisible();
 });
 
+/** The faked profile stored as block: 76 characters, near the most a name may have (80). */
+const BLOCK_PROFILE = "Contractors on the long-running Kauri platform migration project, phase two";
+
 /**
  * Two profiles, one with a long name, the most orgs and a long host, and two Standing acceptances, one with a long
  * reason and one past its review date, so their wrapping is measured too.
@@ -170,8 +179,7 @@ const FAKED = {
     },
     {
       id: "5a1d2b63-7a1f-4e9f-8a4b-1c7a3d0e2f22",
-      // 76 characters, near the most a name may have (80).
-      name: "Contractors on the long-running Kauri platform migration project, phase two",
+      name: BLOCK_PROFILE,
       agents: ["claude-code"],
       mode: "block",
       allowedOrgs: Array.from(
@@ -207,7 +215,7 @@ const FAKED = {
 };
 
 for (const width of WIDTHS) {
-  test(`the Laptop profiles section at ${width}px, listed and with its forms open: nothing scrolls sideways, and its controls are 44px targets with a focus ring`, async ({
+  test(`the Laptop profiles section at ${width}px, listed and with its forms open: nothing scrolls sideways, its controls are 44px targets with a focus ring, and a block profile says it flags`, async ({
     page,
     signIn,
   }) => {
@@ -219,6 +227,15 @@ for (const width of WIDTHS) {
     await page.goto("/setup");
     const section = profilesSection(page);
     await expect(section.getByRole("heading", { level: 3, name: "Kauri laptops" })).toBeVisible();
+
+    // The block profile reads the Flag words and the muted line that it's set to block; the flag profile has no such line.
+    const block = entryOf(section, BLOCK_PROFILE);
+    await expect(block.getByText(FLAG_WORDS)).toBeVisible();
+    await expect(block.getByText(SET_TO_BLOCK)).toBeVisible();
+    await expect(block.getByText(SET_TO_BLOCK)).toHaveClass("muted");
+    const flag = entryOf(section, "Kauri laptops");
+    await expect(flag.getByText(FLAG_WORDS)).toBeVisible();
+    await expect(flag.getByText(SET_TO_BLOCK)).toHaveCount(0);
 
     await expectNoSidewaysScroll(page);
     const listed = await section.locator("button").all();
@@ -250,8 +267,8 @@ for (const width of WIDTHS) {
     await expect(form.getByRole("textbox", { name: "Name" })).toBeFocused();
     await expectNoSidewaysScroll(page);
     const fields = await form.locator("button, input, select, textarea").all();
-    // Name, Mode, the orgs, the host, the two keys, Save and Cancel.
-    expect(fields).toHaveLength(8);
+    // Name, the orgs, the host, the two keys, Save and Cancel: Mode is words, with nothing to choose.
+    expect(fields).toHaveLength(7);
     await expectTargets(fields);
     await expectRings(page, fields);
   });
