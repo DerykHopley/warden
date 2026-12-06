@@ -1124,7 +1124,14 @@ describe("runChatEval: paid models, each call to the provider its key allows, es
         runs: ChatReportRuns.parse({
           about: ["Ask Warden answers one question about one Finding."],
           runs: [
-            { name: "first", results: "first.jsonl", grader: OSS, change: null, notes: ["Notes."] },
+            {
+              name: "first",
+              results: "first.jsonl",
+              grader: OSS,
+              mode: "agent",
+              change: null,
+              notes: ["Notes."],
+            },
           ],
         }),
         runsFile: "docs/eval/chat-runs.json",

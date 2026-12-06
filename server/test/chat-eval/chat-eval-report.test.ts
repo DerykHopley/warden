@@ -36,17 +36,19 @@ type RunGiven = {
   from_cases?: string[];
   models?: string[];
   notes?: string[];
+  mode?: string;
 };
 
 /** A run list over `runs`, each with its own results file named after it; the first has no change. */
 const runList = (runs: readonly RunGiven[]) =>
   ChatReportRuns.parse({
     about: ["Ask Warden answers one question about one Finding."],
-    runs: runs.map(({ name, grader = SONNET, from_cases = [], models, notes }, i) => ({
+    runs: runs.map(({ name, grader = SONNET, from_cases = [], models, notes, mode }, i) => ({
       name,
       results: `${name}.jsonl`,
       grader,
       ...(models === undefined ? {} : { models }),
+      ...(mode === undefined ? {} : { mode }),
       change:
         i === 0 ? null : { title: `Change ${i}`, why: "Because a dev case failed.", from_cases },
       notes: notes ?? [`Notes on ${name}.`],
@@ -612,6 +614,41 @@ describe("ChatReportRuns: a results file's name", () => {
 
   it.each([".", "..", "a/b.jsonl", "a\\b.jsonl", "../b.jsonl"])("refuses %s", (name) => {
     expect(named(name)).toBe(false);
+  });
+});
+
+describe("ChatReportRuns: a run's mode (#1172)", () => {
+  const parsed = (mode?: unknown) =>
+    ChatReportRuns.safeParse({
+      about: ["About."],
+      runs: [
+        {
+          name: "first",
+          results: "first.jsonl",
+          grader: null,
+          change: null,
+          notes: [],
+          ...(mode === undefined ? {} : { mode }),
+        },
+      ],
+    });
+
+  it("reads a run without a mode as one_call", () => {
+    const table = section(render([{ name: "first" }], { first: passingFile() }), "### Runs");
+
+    expect(parsed().success).toBe(true);
+    expect(rowOf(table, "first")[columnOf(table, "Run", "Mode")]).toBe("one_call");
+  });
+
+  it.each(["one_call", "agent"])("takes %s", (mode) => {
+    expect(parsed(mode).success).toBe(true);
+  });
+
+  it.each(["one-call", "tools", ""])("refuses the mode %j, naming the field", (mode) => {
+    const runs = parsed(mode);
+
+    expect(runs.success).toBe(false);
+    expect(runs.error!.issues[0]!.path).toEqual(["runs", 0, "mode"]);
   });
 });
 
@@ -1363,25 +1400,90 @@ describe("renderChatReport: running it", () => {
       `\`${OSS}\`, the third candidate, is left out: the OpenRouter account's provider settings allow none of its providers`,
     );
   });
+
+  it("names the mode variable, agent mode on Anthropic's API only, and a results file per mode (#1172)", () => {
+    const running = section(render([{ name: "first" }], { first: passingFile() }), "## Running it");
+    const bullet = running.split("\n").find((line) => line.includes("WARDEN_EVAL_CHAT_MODE"));
+
+    expect(bullet).toBeDefined();
+    expect(bullet).toContain("unset or `one_call` answers in one call");
+    expect(bullet).toContain("`agent` answers through Ask Warden's agent with its read tools");
+    expect(bullet).toContain("on Anthropic's API only");
+    expect(bullet).toContain("each mode's lines go in a results file of their own");
+    expect(bullet).toContain("the report refuses a file holding both");
+    expect(bullet).toContain("names its mode in `docs/eval/chat-runs.json`");
+  });
 });
 
-describe("renderChatReport: one mode a model in a results file, until a run names its mode (#1170)", () => {
-  it("refuses a file holding one-call and agent lines for one model, naming the file, the model and both modes", () => {
+// #1170 refused one model's two modes in a file; since #1172 each run names its mode, and its file holds that mode's
+// lines alone, whichever model answered them.
+describe("renderChatReport: one mode a results file, the run's own (#1170, #1172)", () => {
+  /** The refusal for run `first` (in `mode`), whose file holds a line in `found`. */
+  const refusal = (mode: string, found: string) =>
+    `the run first (mode ${mode}): first.jsonl holds a line in ${found} mode`;
+  const KEEP_APART =
+    "keep each mode's lines in a results file of their own, and name each run's mode in docs/eval/chat-runs.json";
+
+  // Changed expectation (#1172): #1170 named the model and both modes; a run's mode now decides which line is wrong.
+  it("refuses a file holding one-call and agent lines for one model, naming the run, the file and the mode found", () => {
     const [c] = CASES;
     const lines = [...passingFile(), chatLine(c!, { mode: "agent", tools: ["status_history"] })];
 
     expect(() => render([{ name: "first" }], { first: lines })).toThrow(
-      `first.jsonl holds both one_call and agent lines for ${HAIKU}: the report reads one mode a model in a ` +
-        "file, so keep each mode's lines in a file of its own",
+      refusal("one_call", "agent"),
+    );
+    expect(() => render([{ name: "first" }], { first: lines })).toThrow(KEEP_APART);
+  });
+
+  it("refuses an agent run whose file holds a one-call line, one with no mode", () => {
+    const [c] = CASES;
+    const lines = [...fullFile(CASES.slice(1), () => ({ mode: "agent", tools: [] })), chatLine(c!)];
+
+    expect(() => render([{ name: "first", mode: "agent" }], { first: lines })).toThrow(
+      refusal("agent", "one_call"),
+    );
+    expect(() => render([{ name: "first", mode: "agent" }], { first: lines })).toThrow(KEEP_APART);
+  });
+
+  it("refuses a one_call run whose file holds an agent line", () => {
+    const [c] = CASES;
+    const lines = [
+      ...fullFile(CASES.slice(1)),
+      chatLine(c!, { mode: "agent", tools: ["status_history"] }),
+    ];
+
+    expect(() => render([{ name: "first", mode: "one_call" }], { first: lines })).toThrow(
+      refusal("one_call", "agent"),
     );
   });
 
-  it("reads a file whose model answered in agent mode alone, and two models each in a mode of its own", () => {
-    const lines = [
-      ...fullFile(CASES, () => ({ mode: "agent", tools: [] })),
+  // Changed expectation (#1172): #1170 read both halves; the two-model half is now refused for its run.
+  it("reads a file whose model answered in agent mode alone on an agent run, and refuses two models each in a mode of its own", () => {
+    const agentAlone = fullFile(CASES, () => ({ mode: "agent", tools: [] }));
+    const twoModes = [
+      ...agentAlone,
       ...fullFile(CASES, () => ({ model: OSS, provider: "openrouter" })),
     ];
 
-    expect(() => render([{ name: "first" }], { first: lines })).not.toThrow();
+    expect(() => render([{ name: "first", mode: "agent" }], { first: agentAlone })).not.toThrow();
+    expect(() => render([{ name: "first", mode: "agent" }], { first: twoModes })).toThrow(
+      refusal("agent", "one_call"),
+    );
+    expect(() => render([{ name: "first" }], { first: twoModes })).toThrow(
+      refusal("one_call", "agent"),
+    );
+  });
+
+  it("names each run's mode in the Runs table, a run in each mode", () => {
+    const report = render([{ name: "first" }, { name: "second", mode: "agent" }], {
+      first: passingFile(),
+      second: fullFile(CASES, () => ({ mode: "agent", tools: [] })),
+    });
+    const runs = section(report, "### Runs");
+    const mode = columnOf(runs, "Run", "Mode");
+
+    expect(mode).toBeGreaterThan(0);
+    expect(rowOf(runs, "first")[mode]).toBe("one_call");
+    expect(rowOf(runs, "second")[mode]).toBe("agent");
   });
 });

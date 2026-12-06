@@ -140,11 +140,11 @@ No model ran in both runs.
 
 ### Runs
 
-| Run | Results file | Grader | Change | Spent |
-| --- | --- | --- | --- | --- |
-| local-checks | `local-qwen3.8-27b-20261204-1091-review.jsonl` | none | first run | $0.00 |
-| local-graded | `local-qwen3.8-27b-20261204-graded.jsonl` | `local:qwen3.8:27b` | Add the grader | $0.00 |
-| paid-model-choice | `paid-model-choice-20261204.jsonl` | `anthropic/claude-sonnet-5.5` | Two paid candidates, graded by Sonnet 5.5 | $0.1170 |
+| Run | Results file | Mode | Grader | Change | Spent |
+| --- | --- | --- | --- | --- | --- |
+| local-checks | `local-qwen3.8-27b-20261204-1091-review.jsonl` | one_call | none | first run | $0.00 |
+| local-graded | `local-qwen3.8-27b-20261204-graded.jsonl` | one_call | `local:qwen3.8:27b` | Add the grader | $0.00 |
+| paid-model-choice | `paid-model-choice-20261204.jsonl` | one_call | `anthropic/claude-sonnet-5.5` | Two paid candidates, graded by Sonnet 5.5 | $0.1170 |
 
 #### local-checks
 
@@ -162,7 +162,7 @@ Haiku 5.5 met the bar: every held-out case passed, with no failed call and no mu
 
 openai/gpt-oss-120b, the third candidate, was left out because the OpenRouter account's provider settings allow none of its providers, and the college manages that account. It never answered a case, so it neither won nor lost. Its one line in the results file is the dry run's failed call (a 404), kept as it was saved.
 
-The run measured Haiku 5.5 direct, on the eval-only Anthropic key (WARDEN_EVAL_ANTHROPIC_API_KEY). Live Ask Warden calls Haiku 5.5 through OpenRouter, on the Judge's zero data retention terms (zdr, data_collection "deny", require_parameters). A one-call check of that route passed, served by Amazon Bedrock (#1072). The regression check covers the OpenRouter route when it runs (slice 3).
+The run measured Haiku 5.5 direct, on the eval-only Anthropic key (WARDEN_EVAL_ANTHROPIC_API_KEY). Live Ask Warden calls Haiku 5.5 through OpenRouter, on the Judge's zero data retention terms (zdr, data_collection "deny", require_parameters). A one-call check of that route passed, served by Amazon Bedrock (#1072). The regression run (one call vs agent, #1172) also goes direct to Anthropic on the eval's key, so Ask Warden's OpenRouter route stays covered only by that one-call check (#1072).
 
 Not in paid-model-choice's models, so left out of its results: `openai/gpt-oss-120b` (1 line).
 
@@ -318,6 +318,7 @@ pnpm --filter @warden/server eval:chat
 - **It waits for the owner's yes first:** it is a paid run, so it starts only after the owner has agreed to its cost and time estimate.
 - **Keys:** `WARDEN_EVAL_ANTHROPIC_API_KEY` takes the `anthropic/` models (the Haiku candidate and the grader) straight to Anthropic; `OPENROUTER_API_KEY` takes the others, and the `anthropic/` ones too when the Anthropic keys are unset. `WARDEN_EVAL_ANTHROPIC_BACKUP_API_KEY`, a backup Anthropic key, pays when `WARDEN_EVAL_ANTHROPIC_API_KEY` is unset, or from the call where it runs out of credit mid-run (the run says so once), and from the start with `WARDEN_EVAL_ANTHROPIC_USE_BACKUP=1`. The project's `.envrc` reads the three keys from the keyring. With none set, it stops before any model call and names the variables it needs. When the key it's on runs out of credit with no backup to switch to, it saves that case's line, stops before the next, and names the key's variable.
 - **Spending:** it prints its estimate before the first paid call and stops at $2 spent.
+- **Its mode:** `WARDEN_EVAL_CHAT_MODE` picks how the model answers: unset or `one_call` answers in one call; `agent` answers through Ask Warden's agent with its read tools, on Anthropic's API only. Set it on each run, and point `WARDEN_EVAL_RESULTS` at a file for that mode: each mode's lines go in a results file of their own, as the report refuses a file holding both, and each report run names its mode in `docs/eval/chat-runs.json`.
 - **A stopped run** carries on from its results file: the same command runs only the cases it hasn't saved.
 - **Its database:** it seeds each case's Team in the server tests' throwaway Postgres, as `pnpm --filter @warden/server test` does.
 - **Then:** add the run to `docs/eval/chat-runs.json` and render this page again with `pnpm --filter @warden/server eval:chat-report`.
