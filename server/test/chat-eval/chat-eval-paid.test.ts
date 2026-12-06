@@ -69,7 +69,9 @@ describe("chatEvalModel: each paid call asks for at most the max_tokens it's bui
   });
 });
 
-describe("callWorstUsd: the most a call may cost", () => {
+// Not the cap's bound on a call: the cap counts each call at the most it may send (the worst cases below). It stays as
+// the 4,000-token figure those are checked against.
+describe("callWorstUsd: a call at the estimate's 4,000 input tokens and all of its max_tokens", () => {
   it("is the estimate's input tokens and the call's max_tokens of output, at the price", () => {
     // 4,000 tokens at $1 per million, and 1,000 at $5.
     expect(callWorstUsd(PRICE, 1000)).toBeCloseTo(0.009, 10);
@@ -202,6 +204,25 @@ describe("a one-call case's worst case: its answer call and its grade, each send
     // At $1 in and $5 out per million: about $0.019 and $0.016, $0.036 a case (before #1174, $0.023).
     expect((answer + grade).toFixed(3)).toBe("0.036");
   });
+});
+
+describe("a grade's worst case once its answer is known: the answer's own text, not its max_tokens (#1174 review)", () => {
+  it.each([
+    ["a one-call case", oneCallGradeInputTokens, oneCallGradeWorstUsd, 1],
+    ["an agent case", agentGradeInputTokens, agentGradeWorstUsd, CHAT_MAX_CALLS],
+  ] as const)(
+    "counts %s's answer at 3 characters a token, and with no answer given, an answer of every answer call's max_tokens",
+    (_row, inputTokens, worstUsd, calls) => {
+      // A local model's answer has no max_tokens, so it may be far longer than a paid one's.
+      expect(inputTokens(30_000) - inputTokens(0)).toBe(10_000);
+      expect(inputTokens()).toBe(inputTokens(3 * calls * CHAT_EVAL_MAX_TOKENS.answer));
+      expect(worstUsd(PRICE, 30_000)).toBeCloseTo(
+        inputTokens(30_000) * 0.000001 + CHAT_EVAL_MAX_TOKENS.grader * 0.000005,
+        12,
+      );
+      expect(worstUsd(PRICE)).toBe(worstUsd(PRICE, 3 * calls * CHAT_EVAL_MAX_TOKENS.answer));
+    },
+  );
 });
 
 describe("callCostUsd: what a failed call that may have been billed is charged", () => {

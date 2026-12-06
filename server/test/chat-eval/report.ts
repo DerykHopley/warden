@@ -431,9 +431,10 @@ function costByKey(lines: readonly ChatEvalResultLine[]): string {
     const answered = answers.get(lineKey(line));
     if (line.answer_cost_by_key !== undefined) {
       // Both Anthropic keys paid for its answer calls (#1174): each key's part, and the rest the grader's call.
-      const { first = 0, backup = 0 } = line.answer_cost_by_key;
-      if (first > 0) add("anthropic", first);
-      if (backup > 0) add("anthropic backup", backup);
+      // Each part is above 0, as `readChatResults` refuses a line otherwise.
+      const { first, backup } = line.answer_cost_by_key;
+      add("anthropic", first);
+      add("anthropic backup", backup);
       const rest = line.cost_usd - first - backup;
       if (line.grader !== undefined) add(paidKey(line.grader), rest);
       // A failed line's rest is a failed grader call's, or only the parts' rounding, a fraction of a millionth of a cent.

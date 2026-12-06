@@ -60,8 +60,8 @@ const Grader = z.strictObject({
   anthropic_key: AnthropicKeyField,
 });
 
-/** One case's answer on one model, its checks and, from #1082, the grader's verdict. */
-export const ChatEvalResultLine = z.strictObject({
+/** A results line's fields, before the check across them (`ChatEvalResultLine`). */
+const ResultLineFields = z.strictObject({
   model: z.string().min(1),
   provider: z.enum(CHAT_EVAL_PROVIDERS),
   /** Which Anthropic key paid for the answer's call (#1137), on an `anthropic` line; a line from before it was on the first. */
@@ -79,9 +79,10 @@ export const ChatEvalResultLine = z.strictObject({
   /**
    * What each Anthropic key paid for the answer's calls (#1174), when both did (an agent case that switched keys
    * mid-case): `anthropic_key` names the backup. Absent when one key paid them all, as on a line from before #1174.
+   * Both parts are above 0, and together at most `cost_usd` (#1174 review): `costByKey` books the rest to the grader.
    */
   answer_cost_by_key: z
-    .strictObject({ first: Cost.optional(), backup: Cost.optional() })
+    .strictObject({ first: z.number().positive(), backup: z.number().positive() })
     .optional(),
   stratum: z.enum(CHAT_STRATA),
   split: z.enum(CASE_SPLITS),
@@ -122,6 +123,16 @@ export const ChatEvalResultLine = z.strictObject({
   error: z.string().nullable(),
   at: z.iso.datetime(),
 });
+
+/**
+ * One case's answer on one model, its checks and, from #1082, the grader's verdict. Its answer's cost by key is at most
+ * its cost (#1174 review); the parts are summed apart from the cost, so they may pass it by a float's rounding.
+ */
+export const ChatEvalResultLine = ResultLineFields.refine(
+  ({ answer_cost_by_key: byKey, cost_usd }) =>
+    byKey === undefined || byKey.first + byKey.backup <= cost_usd + 1e-9,
+  { path: ["answer_cost_by_key"], message: "holds more than the line's cost_usd" },
+);
 
 export type ChatEvalResultLine = z.infer<typeof ChatEvalResultLine>;
 
