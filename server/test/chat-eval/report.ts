@@ -23,6 +23,7 @@ import {
   gradedBy,
   kindOf,
   lineKey,
+  modeOf,
   type ChatEvalResultLine,
 } from "./results.ts";
 import {
@@ -308,13 +309,27 @@ export const modelLabel = (line: Pick<ChatEvalResultLine, "provider" | "model">)
 export const runCovers = (run: Pick<ChatReportRun, "models">, label: string) =>
   run.models === undefined || run.models.includes(label);
 
+/**
+ * A run's view of its results file. Throws when the file holds lines of both modes (#1170) for one model: each model's
+ * cases are keyed by case name alone, so one mode's lines would silently stand in for the other's. A run's own mode is
+ * #1172's.
+ */
 function viewOf(run: ChatReportRun, results: ChatReportInputs["results"]): RunView {
   const lines = results.get(run.results);
   if (lines === undefined) throw new Error(`no results given for ${run.results}`);
   const grader = graderRef(run.grader);
   const models = new Map<string, ModelView>();
+  const modes = new Map<string, ReturnType<typeof modeOf>>();
   for (const line of lines) {
     const key = modelKeyOf(line);
+    const mode = modeOf(line);
+    const held = modes.get(key) ?? mode;
+    if (held !== mode)
+      throw new Error(
+        `${run.results} holds both one_call and agent lines for ${modelLabel(line)}: the report reads one mode a ` +
+          "model in a file, so keep each mode's lines in a file of its own",
+      );
+    modes.set(key, mode);
     const view: ModelView = models.get(key) ?? {
       key,
       label: modelLabel(line),

@@ -25,7 +25,12 @@ import {
 import { completion as paidCompletion, withUsage } from "../fake-openrouter.ts";
 import { loadChatCases, type ChatCase } from "./cases.ts";
 import { CveNotInSnapshot, PatchFindingNotFound } from "../../src/modules/patch/errors.ts";
-import { CHAT_MAX_CALLS, CHAT_TOOLS, ToolFailed } from "../../src/modules/chat/chat-agent.ts";
+import {
+  CHAT_CALL_MAX_CHARS,
+  CHAT_MAX_CALLS,
+  CHAT_TOOLS,
+  ToolFailed,
+} from "../../src/modules/chat/chat-agent.ts";
 import { CHAT_AGENT_SYSTEM } from "../../src/modules/chat/chat-prompt.ts";
 import {
   anthropicMessage,
@@ -36,7 +41,12 @@ import {
   type Reply,
 } from "./fake-paid.ts";
 import { assessedCve, runChatEval } from "./harness.ts";
-import { CHAT_EVAL_MAX_TOKENS, CHAT_EVAL_PAID_CAP_USD } from "./paid.ts";
+import {
+  agentAnswerWorstUsd,
+  agentGradeWorstUsd,
+  CHAT_EVAL_MAX_TOKENS,
+  CHAT_EVAL_PAID_CAP_USD,
+} from "./paid.ts";
 import {
   appendChatResult,
   lineKey,
@@ -65,6 +75,8 @@ const PRICES: Record<string, [string, string]> = {
   [LUNA]: ["0.000001", "0.000005"],
   [OSS]: ["0.000001", "0.000005"],
 };
+/** PRICES' price, as the run reads it. */
+const PAID_PRICE = { inputUsd: 0.000001, outputUsd: 0.000005 };
 
 let pool: pg.Pool;
 
@@ -1844,10 +1856,8 @@ describe("runChatEval: paid models, each call to the provider its key allows, es
       ]);
     }, 120_000);
 
-    it("stops before an agent case whose CHAT_MAX_CALLS answer calls and grader call could pass the cap", async () => {
-      const file = resultsPath();
-      // $1.95 already spent. A one-call case may cost $0.023, under the $0.05 left; an agent case's four answer calls may
-      // cost $0.004 + 2,048 × $0.000005 each and its grade $0.004 + 1,024 × $0.000005: $0.066 in all.
+    /** A results file whose one line, another model's failed call, has spent `costUsd`. */
+    const spent = (file: string, costUsd: number) =>
       writeFileSync(
         file,
         `${JSON.stringify({
@@ -1862,20 +1872,108 @@ describe("runChatEval: paid models, each call to the provider its key allows, es
           pass: null,
           input_tokens: null,
           output_tokens: null,
-          cost_usd: 1.95,
+          cost_usd: costUsd,
           ms: 1,
           error: "Ask Warden's model call answered 500",
           at: new Date().toISOString(),
         })}\n`,
       );
+
+    /**
+     * The most an agent case may cost at $1 in and $5 out per million: four answer calls, each sending CHAT_CALL_MAX_CHARS
+     * with the system prompt and tools, and each answering all of its max_tokens, and a grade of a record and answer at
+     * their most.
+     */
+    const agentCaseWorst = () => agentAnswerWorstUsd(PAID_PRICE) + agentGradeWorstUsd(PAID_PRICE);
+
+    it("stops before an agent case whose CHAT_MAX_CALLS answer calls and grader call could pass the cap", async () => {
+      const file = resultsPath();
+      // $1.95 already spent. A one-call case may cost $0.023, under the $0.05 left; an agent case's four answer calls,
+      // each at its most input and max_tokens, and its grade may cost $0.124 in all.
+      spent(file, 1.95);
       const paid = fakePaid({ anthropic: agentReplies([saysFacts]), models });
 
       const ran = await run(settingsFrom(AGENT, file, [a!]), { fetch: paid.fetch });
 
+      expect(usdOf([{ cost_usd: agentCaseWorst() }])).toBe("$0.124");
       expect(ran.capped?.message).toBe(
-        `stopped before ${a!.name} on ${HAIKU}: $1.950 spent, and a case may cost $0.066, over the $2.000 cap`,
+        `stopped before ${a!.name} on ${HAIKU}: $1.950 spent, and a case may cost $0.124, over the $2.000 cap`,
       );
       expect(paid.calls.anthropic).toEqual([]);
+    }, 120_000);
+
+    it.each([
+      ["runs an agent case whose worst case fits just under the cap", -0.001, true],
+      [
+        "stops before an agent case whose worst case is just over the cap, though four calls at the estimate's 4,000 input tokens would fit",
+        0.001,
+        false,
+      ],
+    ])(
+      "%s",
+      async (_row, overBy, runs) => {
+        const file = resultsPath();
+        spent(file, CHAT_EVAL_PAID_CAP_USD - agentCaseWorst() + overBy);
+        const paid = fakePaid({ anthropic: agentReplies([saysFacts]), models });
+
+        const ran = await run(settingsFrom(AGENT, file, [a!]), { fetch: paid.fetch });
+
+        expect(ran.capped === undefined).toBe(runs);
+        expect(paid.calls.anthropic.some(agentTurn)).toBe(runs);
+        expect(ran.ran).toHaveLength(runs ? 1 : 0);
+      },
+      120_000,
+    );
+
+    it("leaves out of the line and the record a tool whose result the agent couldn't send, cutting its answer short", async () => {
+      const file = resultsPath();
+      // An answer as long as a call may send leaves no room for status_history's result, so no further call is made.
+      const long = "Reading the history. ".repeat(CHAT_CALL_MAX_CHARS / 20);
+      const paid = fakePaid({
+        anthropic: agentReplies([asks("status_history", long), saysFacts]),
+        models,
+      });
+
+      await run(settingsFrom(AGENT, file, [a!]), { fetch: paid.fetch });
+
+      expect(paid.calls.anthropic.filter(agentTurn)).toHaveLength(1);
+      expect(readChatResults(file)).toMatchObject([
+        { mode: "agent", tools: [], answer: long, refused: false },
+      ]);
+      const record = recordIn(paid.calls.anthropic.filter(grading)[0]!);
+      expect(record).not.toContain("<status_history>");
+    }, 120_000);
+
+    it("fits the record the grader gets into what one call may send, a long tool result cut to its newest entries", async () => {
+      const file = resultsPath();
+      const paid = fakePaid({
+        anthropic: agentReplies([asks("status_history"), saysFacts]),
+        models,
+      });
+
+      await run(settingsFrom(AGENT, file, [a!]), {
+        fetch: paid.fetch,
+        // The Finding's history, its first entry 2,000 times over: far more than a call may send, or a record hold.
+        toolReads: (reads) => ({
+          ...reads,
+          findings: {
+            ...reads.findings,
+            history: async (team, id) =>
+              Array<Awaited<ReturnType<typeof reads.findings.history>>[number]>(2000).fill(
+                (await reads.findings.history(team, id))[0]!,
+              ),
+          },
+        }),
+      });
+
+      expect(readChatResults(file)).toMatchObject([
+        { mode: "agent", tools: ["status_history"], pass: true },
+      ]);
+      const record = recordIn(paid.calls.anthropic.filter(grading)[0]!);
+      expect(record.length).toBeLessThanOrEqual(CHAT_CALL_MAX_CHARS);
+      expect(record).toMatch(
+        /<status_history>\nStatus history, 2000 entries, oldest first:\n[\s\S]*\d+ oldest entries left out/,
+      );
     }, 120_000);
 
     it("stops the run at a tool read that throws, saving no line for the case", async () => {

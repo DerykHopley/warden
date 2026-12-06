@@ -322,7 +322,7 @@ async function postMessages({
 }
 
 /** Each request's tools (#1170): CHAT_TOOLS, each with its name, its description and an empty object input schema. */
-const TOOLS = CHAT_TOOLS.map(({ name, description }) => ({
+export const ANTHROPIC_TOOLS = CHAT_TOOLS.map(({ name, description }) => ({
   name,
   description,
   input_schema: { type: "object", properties: {} },
@@ -379,7 +379,8 @@ function wireMessages(
  * An assistant turn goes back as the blocks Anthropic answered for it, thinking included: its docs ask for a tool-using
  * turn's thinking blocks unchanged. Its answer's tool_use blocks are its tool calls (the input as JSON text), its text
  * blocks its content, and a refusal stop a refusal. Throws BilledCallFailed, with the usage it stated, at an answer with
- * no text and no tool call and at a stop at its max_tokens; otherwise fails as `anthropicModel` does. Throws, before
+ * no text and no tool call, at a tool_use block with no id or name, and at a stop at its max_tokens; otherwise fails as
+ * `anthropicModel` does. Throws, before
  * any call, at a slug the table doesn't hold.
  */
 export function anthropicAgentCall({
@@ -406,7 +407,7 @@ export function anthropicAgentCall({
       max_tokens: maxTokens,
       ...systemOf(messages),
       messages: wireMessages(messages, answered),
-      tools: TOOLS,
+      tools: ANTHROPIC_TOOLS,
       ...(options.toolChoice === "none" ? { tool_choice: { type: "none" } } : {}),
       output_config: { effort: EFFORT },
     };
@@ -416,11 +417,16 @@ export function anthropicAgentCall({
     const { usage, stated } = usageOf(answer);
     if (answer?.stop_reason === "refusal") return { refusal: true, ...stated };
     const text = textOf(answer);
-    const toolCalls: ToolCall[] = (answer?.content ?? []).flatMap((block) =>
-      block.type === "tool_use" && block.id !== undefined && block.name !== undefined
-        ? [{ id: block.id, name: block.name, arguments: JSON.stringify(block.input ?? {}) }]
-        : [],
-    );
+    const toolUses = (answer?.content ?? []).filter(({ type }) => type === "tool_use");
+    // Its blocks go back unchanged on the next call, and Anthropic refuses a tool_use block with no tool_result: one
+    // with no id or name to answer by fails the call rather than going back unanswered.
+    if (toolUses.some(({ id, name }) => id === undefined || name === undefined))
+      throw new BilledCallFailed(`${step} answered a tool_use block with no id or name`, usage);
+    const toolCalls: ToolCall[] = toolUses.map((block) => ({
+      id: block.id!,
+      name: block.name!,
+      arguments: JSON.stringify(block.input ?? {}),
+    }));
     if (text.trim() === "" && toolCalls.length === 0)
       throw new BilledCallFailed(`${step} answered no text`, usage);
     if (answer?.stop_reason === "max_tokens")

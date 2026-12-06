@@ -194,13 +194,16 @@ export function readGraderSetting(
   return grader;
 }
 
-/** WARDEN_EVAL_CHAT_MODE's mode: one call when unset, empty or `one_call`; throws, naming it, at any other value. */
+/**
+ * WARDEN_EVAL_CHAT_MODE's mode: one call when unset, empty or `one_call`; throws at any other value, naming the variable
+ * and the values it takes, never the value it holds.
+ */
 function readMode(env: Record<string, string | undefined>): ChatEvalMode {
   const value = env[CHAT_MODE_VARIABLE]?.trim() ?? "";
   if (value === "" || value === "one_call") return "one_call";
   if (value === "agent") return "agent";
   throw new Error(
-    `${CHAT_MODE_VARIABLE} is "${value}", neither one_call nor agent: unset it for one call, or set it to agent`,
+    `${CHAT_MODE_VARIABLE} is neither one_call nor agent: unset it for one call, or set it to agent`,
   );
 }
 

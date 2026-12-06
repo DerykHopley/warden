@@ -324,11 +324,13 @@ describe("readChatEvalSettings: the mode, one call or the agent (#1170)", () => 
   });
 
   it.each(["Agent", "agents", "one-call", "tools"])(
-    "stops at WARDEN_EVAL_CHAT_MODE=%s, naming the variable",
+    "stops at WARDEN_EVAL_CHAT_MODE=%s, naming the variable and the allowed values, never the value",
     (value) => {
-      expect(thrown(onAnthropic({ WARDEN_EVAL_CHAT_MODE: value }))).toBe(
-        `WARDEN_EVAL_CHAT_MODE is "${value}", neither one_call nor agent: unset it for one call, or set it to agent`,
+      const message = thrown(onAnthropic({ WARDEN_EVAL_CHAT_MODE: value }));
+      expect(message).toBe(
+        "WARDEN_EVAL_CHAT_MODE is neither one_call nor agent: unset it for one call, or set it to agent",
       );
+      expect(message).not.toContain(value);
     },
   );
 

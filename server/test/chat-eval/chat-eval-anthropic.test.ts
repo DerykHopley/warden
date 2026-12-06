@@ -447,6 +447,28 @@ describe("anthropicAgentCall: the agent's calls on Anthropic's Messages API, wit
         }),
       `Ask Warden's model call stopped at its ${MAX_TOKENS}-token limit`,
     ],
+    [
+      "a tool_use block with no id, beside text and a whole tool_use block",
+      () => {
+        const answer = anthropicToolUse([{ id: "toolu_1", name: "fix_pr" }], {
+          text: "Reading.",
+          usage: { input_tokens: 900, output_tokens: 1500 },
+        });
+        return {
+          ...answer,
+          content: [...answer.content, { type: "tool_use", name: "pack_rules", input: {} }],
+        };
+      },
+      "Ask Warden's model call answered a tool_use block with no id or name",
+    ],
+    [
+      "a tool_use block with no name",
+      () => ({
+        ...anthropicToolUse([], { usage: { input_tokens: 900, output_tokens: 1500 } }),
+        content: [THINKING_BLOCK, { type: "tool_use", id: "toolu_1", input: {} }],
+      }),
+      "Ask Warden's model call answered a tool_use block with no id or name",
+    ],
   ])(
     "throws a billed failure carrying the usage it stated, at an answer with %s",
     async (_row, reply, message) => {
