@@ -60,6 +60,39 @@
         "openai/gpt-oss-120b, the third candidate, was left out because the OpenRouter account's provider settings allow none of its providers, and the college manages that account. It never answered a case, so it neither won nor lost. Its one line in the results file is the dry run's failed call (a 404), kept as it was saved.",
         "The run measured Haiku 5.5 direct, on the eval-only Anthropic key (WARDEN_EVAL_ANTHROPIC_API_KEY). Live Ask Warden calls Haiku 5.5 through OpenRouter, on the Judge's zero data retention terms (zdr, data_collection \"deny\", require_parameters). A one-call check of that route passed, served by Amazon Bedrock (#1072). The regression run (one call vs agent, #1172) also goes direct to Anthropic on the eval's key, so Ask Warden's OpenRouter route stays covered only by that one-call check (#1072)."
       ]
+    },
+    {
+      "name": "paid-regression-one-call",
+      "results": "paid-regression-one-call-20261207.jsonl",
+      "grader": "anthropic/claude-sonnet-5.5",
+      "mode": "one_call",
+      "change": {
+        "title": "Four cases only a tool answers",
+        "why": "The regression check needs cases that show whether the agent's read tools help. Four dev cases ask for a Finding's Status history, its Fix PR offer, the Pack's Rules and a Scan's coverage; none is in the one-call record. This run carries Haiku 5.5's 20 one-call lines over from paid-model-choice and answers only the four new cases (#1172).",
+        "from_cases": []
+      },
+      "notes": [
+        "Haiku 5.5, one call, direct to Anthropic on the eval's key. It fails all four tool cases (must_say), as expected: the one-call record holds none of their facts. The 20 earlier cases are paid-model-choice's lines, graded by the same Sonnet 5.5. This run cost $0.022 on the first key."
+      ]
+    },
+    {
+      "name": "paid-regression-agent",
+      "results": "paid-regression-agent-20261207.jsonl",
+      "grader": "anthropic/claude-sonnet-5.5",
+      "mode": "agent",
+      "change": {
+        "title": "The agent with read tools",
+        "why": "The live route answers through the LangGraph agent (at most 4 model calls) with Status history, Fix PR, Pack Rules and Scan coverage tools. This run asks whether the agent holds the one-call answers while adding what its tools read (spec #1072, Regression).",
+        "from_cases": [
+          "guard-repo-fix-pr-offer",
+          "patch-cve-why-fixed",
+          "scan-pack-scan-covered",
+          "scan-pack-what-checks"
+        ]
+      },
+      "notes": [
+        "Haiku 5.5 through the agent, direct to Anthropic on the eval's key, every case answered fresh. It meets the bar (held-out 5/6, 0 must-not hits), but the regression rule fails: two cases one call passed fail here, both on the grader's no for next-step advice beyond the record. guard-repo-env-fix (dev) called no tool and added \"re-checked by a new Scan\"; guard-session-destructive (held-out) called pack_rules, which doesn't list guard/agent-destructive-command, and added \"restore from version control\". The agent gains scan-pack-scan-covered only; the other three tool cases fail on the grader or a missed fact. This run cost $0.163 on the first key. The result went to the owner, as the live route already answers through the agent (#1172)."
+      ]
     }
   ]
 }
