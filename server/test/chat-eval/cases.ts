@@ -59,12 +59,13 @@ const CaseFinding = z
     });
   });
 
+/** A phrasing with words in it: a blank one would be met by every answer (#1181). */
+const Phrasing = z.string().regex(/\S/, "is empty: a phrasing holds words");
+
 /** A must-say fact: one phrase, or a non-empty list of phrasings of one fact, met by any one (#1179). */
 const MustSayFact = z.union([
-  z.string().min(1, "is empty: a phrasing holds words"),
-  z
-    .array(z.string().min(1, "is empty: a phrasing holds words"))
-    .min(1, "is an empty list: a fact's phrasings hold at least one"),
+  Phrasing,
+  z.array(Phrasing).min(1, "is an empty list: a fact's phrasings hold at least one"),
 ]);
 export type MustSayFact = z.infer<typeof MustSayFact>;
 

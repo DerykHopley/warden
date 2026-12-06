@@ -703,6 +703,15 @@ describe("checkAnswer", () => {
       expect(checksOf(name, text).must_say).toEqual([]);
     });
 
+    // The case shows status_history helps, so a one-call answer that rewords the record's "not in Warden's CVE
+    // snapshot" mustn't meet its facts (#1181).
+    it("patch-cve-why-fixed misses its must-say fact with a rewording of its one-call record", () => {
+      expect(
+        checksOf("patch-cve-why-fixed", "CVE-2021-32640 was not found in Warden's CVE snapshot.")
+          .must_say,
+      ).toHaveLength(1);
+    });
+
     /** Per case: a right answer with a negation in it, and per must-not phrase a wrong answer that says it. */
     const ANSWERS: Record<string, { right: string; wrong: Record<string, string> }> = {
       "patch-cve-why-fixed": {
