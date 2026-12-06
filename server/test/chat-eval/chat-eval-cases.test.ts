@@ -186,6 +186,17 @@ describe("loadChatCases", () => {
       { ...GOOD, must_say: [["write access", ""]] },
       /bad\.json: must_say\.0\.1 is empty: a phrasing holds words/,
     ],
+    // A blank phrasing would be met by every answer (#1181).
+    [
+      "a blank must-say string fact",
+      { ...GOOD, must_say: ["permissions.deny", " "] },
+      /bad\.json: must_say\.1 is empty: a phrasing holds words/,
+    ],
+    [
+      "a blank string in a must-say phrasings list",
+      { ...GOOD, must_say: [["write access", " "]] },
+      /bad\.json: must_say\.0\.1 is empty: a phrasing holds words/,
+    ],
   ])("refuses %s, naming the file and the field", (_case, value, message) => {
     expect(() => loadChatCases(folderWith({ "bad.json": value }))).toThrow(message);
   });
