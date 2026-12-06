@@ -69,6 +69,12 @@ const ChatReportRun = z.strictObject({
   /** How the run's model answered (#1172): its results file holds this mode's lines alone. Absent: `one_call`. */
   mode: z.enum(CHAT_EVAL_MODES).optional(),
   /**
+   * The cases in the eval set that joined it after the run (#1172 review), so its file has no line for them. Each
+   * other case needs a line from every model the run covers: a run that stopped partway is refused, never taken as one
+   * that predates its last cases. Absent: none.
+   */
+  predates: z.array(z.string().min(1)).min(1).optional(),
+  /**
    * What changed since the previous run, and the failing dev cases it was made from (none for a change no case led to,
    * such as new candidates); null for the first run.
    */
@@ -778,7 +784,8 @@ function taskChoice(about: readonly string[], cases: readonly ChatCase[]): strin
     "## Task choice",
     ...about,
     `The eval set is ${cases.length} cases in \`server/test/chat-eval/cases/\`, one question each about one Finding of a ` +
-      "seeded demo Team. The dev cases shape each change; the held-out cases are kept for the bar.",
+      "seeded demo Team. The dev cases shape each change; the held-out cases are kept for the bar. A run that " +
+      "predates a case names it under that run in the Runs section.",
     table(
       ["Stratum", "Dev", "Held-out", "All"],
       [
@@ -970,6 +977,12 @@ function runsTable(views: readonly RunView[]): string {
       [
         `#### ${run.name}`,
         ...run.notes,
+        ...(run.predates === undefined
+          ? []
+          : [
+              `Predates: ${run.predates.map((name) => `\`${name}\``).join(", ")}. These cases joined the eval set ` +
+                `after ${run.name}, so it has no line for them.`,
+            ]),
         ...(leftOut.length === 0
           ? []
           : [

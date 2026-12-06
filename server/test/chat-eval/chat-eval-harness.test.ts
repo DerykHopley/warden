@@ -38,7 +38,7 @@ import { fixRefusal } from "../../src/modules/guard/fix-edits.ts";
 import { createFixPrs } from "../../src/modules/guard/fix-prs.ts";
 import { createWriteGrants } from "../../src/modules/guard/write-grants.ts";
 import { checkAnswer } from "./check.ts";
-import { CHAT_AGENT_SYSTEM } from "../../src/modules/chat/chat-prompt.ts";
+import { CHAT_AGENT_SYSTEM, chatPrompt } from "../../src/modules/chat/chat-prompt.ts";
 import {
   anthropicMessage,
   anthropicToolUse,
@@ -2610,15 +2610,38 @@ describe("the cases only a read tool answers (#1172), on a seeded Team with no m
   const unsaid = (c: ChatCase, text: string) =>
     checkAnswer({ refusal: false, text }, c, text, "decoy").checks.must_say;
 
+  // Missing from both of the one-call messages (#1172 review): a fact its system message holds, such as "Scan" in its
+  // list of Warden's words, passes with no tool.
   it.each(TOOL_CASES)(
-    "%s: each must-say fact is in %s's result and missing from the one-call record",
+    "%s: each must-say fact is in %s's result and missing from the one-call record and system message",
     async (name, tool) => {
-      const { seed, toolText } = await seeded();
+      const { seed, findingOf, toolText } = await seeded();
       const c = toolCase(name);
+      const unsaidAll = c.must_say.map((fact) => `doesn't say "${fact}"`);
+      const oneCallSystem = chatPrompt(
+        { finding: await findingOf(name), assessment: null },
+        c.question,
+      ).system;
 
       expect(unsaid(c, await toolText(name, tool))).toEqual([]);
-      expect(unsaid(c, await recordOf(seed, c))).toEqual(
-        c.must_say.map((fact) => `doesn't say "${fact}"`),
+      expect(unsaid(c, await recordOf(seed, c))).toEqual(unsaidAll);
+      expect(unsaid(c, oneCallSystem)).toEqual(unsaidAll);
+    },
+    60_000,
+  );
+
+  // The two scan-pack cases each ask for what one tool holds and the other doesn't (#1172 review): the Default Pack
+  // lists every Rule a Scan could cover, so a Rule id alone doesn't tell pack_rules from scan_coverage.
+  it.each([
+    ["scan-pack-scan-covered", "pack_rules", ["Open Findings"]],
+    ["scan-pack-what-checks", "scan_coverage", ["guard/permission-skip"]],
+  ] as const)(
+    "%s: %s's result leaves out %j, so it doesn't answer the case alone",
+    async (name, otherTool, facts) => {
+      const { toolText } = await seeded();
+
+      expect(unsaid(toolCase(name), await toolText(name, otherTool))).toEqual(
+        facts.map((fact) => `doesn't say "${fact}"`),
       );
     },
     60_000,

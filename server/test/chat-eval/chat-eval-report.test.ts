@@ -37,22 +37,26 @@ type RunGiven = {
   models?: string[];
   notes?: string[];
   mode?: string;
+  predates?: string[];
 };
 
 /** A run list over `runs`, each with its own results file named after it; the first has no change. */
 const runList = (runs: readonly RunGiven[]) =>
   ChatReportRuns.parse({
     about: ["Ask Warden answers one question about one Finding."],
-    runs: runs.map(({ name, grader = SONNET, from_cases = [], models, notes, mode }, i) => ({
-      name,
-      results: `${name}.jsonl`,
-      grader,
-      ...(models === undefined ? {} : { models }),
-      ...(mode === undefined ? {} : { mode }),
-      change:
-        i === 0 ? null : { title: `Change ${i}`, why: "Because a dev case failed.", from_cases },
-      notes: notes ?? [`Notes on ${name}.`],
-    })),
+    runs: runs.map(
+      ({ name, grader = SONNET, from_cases = [], models, notes, mode, predates }, i) => ({
+        name,
+        results: `${name}.jsonl`,
+        grader,
+        ...(models === undefined ? {} : { models }),
+        ...(mode === undefined ? {} : { mode }),
+        ...(predates === undefined ? {} : { predates }),
+        change:
+          i === 0 ? null : { title: `Change ${i}`, why: "Because a dev case failed.", from_cases },
+        notes: notes ?? [`Notes on ${name}.`],
+      }),
+    ),
   });
 
 /** The report over `runs`, each run's lines in `files` by its name, with the hand labels `labels`. */
@@ -649,6 +653,51 @@ describe("ChatReportRuns: a run's mode (#1172)", () => {
 
     expect(runs.success).toBe(false);
     expect(runs.error!.issues[0]!.path).toEqual(["runs", 0, "mode"]);
+  });
+});
+
+// A case added to the eval set after a run (#1172 review): the run list names it on the run, and the report names it
+// under that run, so "The eval set is N cases" doesn't read as N answered.
+describe("renderChatReport: the cases a run predates (#1172 review)", () => {
+  const newer = CASES.filter((c) =>
+    ["scan-pack-what-checks", "scan-pack-scan-covered"].includes(c.name),
+  );
+  const older = CASES.filter((c) => !newer.includes(c));
+
+  it("names them under the run in the Runs section, and nothing under a run that predates none", () => {
+    const report = render(
+      [{ name: "first", predates: newer.map((c) => c.name) }, { name: "second" }],
+      { first: fullFile(older), second: passingFile() },
+    );
+    const runs = section(report, "### Runs");
+
+    expect(section(runs, "#### first")).toContain(
+      `Predates: ${newer.map((c) => `\`${c.name}\``).join(", ")}. ` +
+        "These cases joined the eval set after first, so it has no line for them.",
+    );
+    expect(section(runs, "#### second")).not.toContain("Predates");
+    expect(section(report, "## Task choice")).toContain(
+      "A run that predates a case names it under that run in the Runs section.",
+    );
+  });
+
+  it("refuses an empty list, naming the field", () => {
+    const runs = ChatReportRuns.safeParse({
+      about: ["About."],
+      runs: [
+        {
+          name: "first",
+          results: "first.jsonl",
+          grader: null,
+          change: null,
+          notes: [],
+          predates: [],
+        },
+      ],
+    });
+
+    expect(runs.success).toBe(false);
+    expect(runs.error!.issues[0]!.path).toEqual(["runs", 0, "predates"]);
   });
 });
 
@@ -1424,17 +1473,6 @@ describe("renderChatReport: one mode a results file, the run's own (#1170, #1172
   const KEEP_APART =
     "keep each mode's lines in a results file of their own, and name each run's mode in docs/eval/chat-runs.json";
 
-  // Changed expectation (#1172): #1170 named the model and both modes; a run's mode now decides which line is wrong.
-  it("refuses a file holding one-call and agent lines for one model, naming the run, the file and the mode found", () => {
-    const [c] = CASES;
-    const lines = [...passingFile(), chatLine(c!, { mode: "agent", tools: ["status_history"] })];
-
-    expect(() => render([{ name: "first" }], { first: lines })).toThrow(
-      refusal("one_call", "agent"),
-    );
-    expect(() => render([{ name: "first" }], { first: lines })).toThrow(KEEP_APART);
-  });
-
   it("refuses an agent run whose file holds a one-call line, one with no mode", () => {
     const [c] = CASES;
     const lines = [...fullFile(CASES.slice(1), () => ({ mode: "agent", tools: [] })), chatLine(c!)];
@@ -1445,6 +1483,8 @@ describe("renderChatReport: one mode a results file, the run's own (#1170, #1172
     expect(() => render([{ name: "first", mode: "agent" }], { first: lines })).toThrow(KEEP_APART);
   });
 
+  // Changed expectation (#1172): this row takes over #1170's one-model refusal, which named the model and the case; a
+  // run's mode now decides which line is wrong.
   it("refuses a one_call run whose file holds an agent line", () => {
     const [c] = CASES;
     const lines = [
@@ -1453,7 +1493,7 @@ describe("renderChatReport: one mode a results file, the run's own (#1170, #1172
     ];
 
     expect(() => render([{ name: "first", mode: "one_call" }], { first: lines })).toThrow(
-      refusal("one_call", "agent"),
+      `${refusal("one_call", "agent")} (${HAIKU}, case "${c!.name}"): ${KEEP_APART}`,
     );
   });
 
@@ -1468,9 +1508,6 @@ describe("renderChatReport: one mode a results file, the run's own (#1170, #1172
     expect(() => render([{ name: "first", mode: "agent" }], { first: agentAlone })).not.toThrow();
     expect(() => render([{ name: "first", mode: "agent" }], { first: twoModes })).toThrow(
       refusal("agent", "one_call"),
-    );
-    expect(() => render([{ name: "first" }], { first: twoModes })).toThrow(
-      refusal("one_call", "agent"),
     );
   });
 

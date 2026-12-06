@@ -5,8 +5,9 @@
 // it (#1110; none when it's missing). Anything wrong in the inputs exits 2, naming it, and writes nothing: so does a
 // report path that is one of the files it reads (by any name) or lies inside `chat-results/`, an empty results file, a
 // line whose case isn't in the case set or whose split or stratum isn't its case's, a model the run covers missing a
-// case its file answers (a run's `models` names those it covers; with none named, it covers every model in its file;
-// a case no line in the file names came after the run), and a hand label with no line its run's grader graded.
+// case (a run's `models` names those it covers; with none named, it covers every model in its file), a case the run
+// predates (its `predates`, the cases that joined the set after it) that isn't in the set or that a model it covers
+// has a line for, and a hand label with no line its run's grader graded.
 import {
   existsSync,
   lstatSync,
@@ -67,23 +68,27 @@ function caseMismatch(line: ChatEvalResultLine, c: ChatCase | undefined): string
 }
 
 /**
- * The first case in the case set's order that a model `run` covers has no line for in `lines`, as a message: each
- * model the run list names for it, or each model with a line when it names none. Only the cases some line in `lines`
- * names count: a case added after the file was written (#1172) has none, and the run predates it.
+ * What's wrong with what a model `run` covers holds in `lines`, as a message, or null: a line for a case the run
+ * predates, or else the first case in the case set's order, of those it doesn't predate (#1172 review), that a model
+ * has no line for. The models are those the run list names for it, or each model with a line when it names none. A
+ * run that stopped partway has no line for its last cases, and is refused here unless its run list says it predates
+ * them.
  */
 function missingCase(
   run: ChatReportRun,
   lines: readonly ChatEvalResultLine[],
   allCases: readonly ChatCase[],
 ): string | null {
-  const answered = new Set(lines.map((line) => line.case));
-  const cases = allCases.filter((c) => answered.has(c.name));
+  const predates = new Set(run.predates ?? []);
+  const cases = allCases.filter((c) => !predates.has(c.name));
   const byModel = new Map<string, Set<string>>(
     (run.models ?? []).map((label) => [label, new Set<string>()]),
   );
   for (const line of lines) {
     const label = modelLabel(line);
     if (!runCovers(run, label)) continue;
+    if (predates.has(line.case))
+      return `the run ${run.name} predates case "${line.case}", but ${label} has a line for it`;
     const held = byModel.get(label) ?? new Set<string>();
     held.add(line.case);
     byModel.set(label, held);
@@ -124,6 +129,13 @@ export function readChatReportInputs(runsFile: string): {
   const runs = parsed.data;
   const cases = loadChatCases();
   const byName = new Map(cases.map((c) => [c.name, c]));
+  for (const run of runs.runs) {
+    const stray = run.predates?.find((name) => !byName.has(name));
+    if (stray !== undefined)
+      throw new Error(
+        `${runsFile}: the run ${run.name} predates "${stray}", which isn't in the case set`,
+      );
+  }
   const caseFiles = readdirSync(CHAT_CASES_DIR)
     .filter((file) => file.endsWith(".json"))
     .map((file) => join(CHAT_CASES_DIR, file));

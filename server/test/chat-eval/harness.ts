@@ -9,8 +9,8 @@
 // refuses one over CHAT_EVAL_PAID_CAP_USD, and it stops before a case that could take its spend over the cap.
 //
 // In agent mode (`WARDEN_EVAL_CHAT_MODE=agent`, #1170) each case is answered through Ask Warden's agent and its read
-// tools instead, on Anthropic's API, and graded against the user message and each tool's result. A saved line answers
-// its case in its own mode only.
+// tools instead, on Anthropic's API, and graded against the user message and each tool's result. A results file holds
+// one mode's lines (#1172): a run refuses a file holding the other mode's, before any call.
 import { randomUUID } from "node:crypto";
 import { closeSync, openSync } from "node:fs";
 import type { Observation } from "@warden/contracts";
@@ -824,7 +824,7 @@ export async function runChatEval({
     );
   // Each (model, case)'s current line says what it needs: an answer, a regrade of its saved answer, or nothing.
   const current = currentLines(saved, settings.grader);
-  // A saved line answers a case in its own mode only (#1170): a one-call answer leaves the agent's to give, and back.
+  // The file holds this run's mode alone (checked above), so a saved line is keyed in that mode (#1170, #1172).
   const savedOf = (model: ChatEvalModel, c: ChatCase) =>
     current.get(lineKey({ provider: model.provider, model: model.model, case: c.name, mode }));
   const work = settings.models.map((model) => ({
