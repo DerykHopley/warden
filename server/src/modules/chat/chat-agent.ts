@@ -2,17 +2,26 @@
 // a tools node. The model node makes one call through the route's `AgentCall`; when the answer asks for tools, the
 // tools node runs them and hands their results back to the model node; an answer that asks for none ends the graph.
 // At most CHAT_MAX_CALLS calls a question, the last told to answer without a tool, and each call's messages at most
-// CHAT_CALL_MAX_CHARS characters. Its two tools read and never write: each is built per question, bound to the Team
-// and the focused Finding, takes no argument, and reads only through the Team's own connection (ADR 0006). Neither
-// result names a person.
+// CHAT_CALL_MAX_CHARS characters. Its four tools read and never write: each is built per question, bound to the Team
+// and the focused Finding, takes no argument, and reads only through the Team's own connection (ADR 0006); pack_rules
+// reads nothing (#1169). No result names a person, a Scan's or Spot run's id, or another Asset.
 import { Annotation, END, START, StateGraph } from "@langchain/langgraph";
-import { STATUS_WORDS, type Finding } from "@warden/contracts";
-import { runName, type Findings, type HistoryEntry } from "../../findings/index.ts";
+import { STATUS_WORDS, type Finding, type RuleId } from "@warden/contracts";
+import { runName, sameAsset, type Findings, type HistoryEntry } from "../../findings/index.ts";
+import { DEFAULT_PACK, DEFAULT_PACK_RULE_IDS } from "../guard/default-pack.ts";
 import type { AgentMessage, StreamedAnswer, ToolSpec } from "../guard/judge-model.ts";
 import { fixRefusal } from "../guard/fix-edits.ts";
 import type { FixPrs } from "../guard/fix-prs.ts";
 import type { WriteGrants } from "../guard/write-grants.ts";
-import { CUT_MARK, cutTo, escapeText, largest, locationWords } from "./chat-prompt.ts";
+import { PATCH_RULE } from "../patch/scan.ts";
+import {
+  CUT_MARK,
+  cutTo,
+  escapeText,
+  largest,
+  locationWords,
+  SEVERITY_WORDS,
+} from "./chat-prompt.ts";
 
 /** The most model calls one question makes (spec #1072, Q12). */
 export const CHAT_MAX_CALLS = 4;
@@ -33,7 +42,7 @@ export const TOOL_ALREADY_ANSWERED =
 /** What the card's Fix PR section says for a fixable Open Finding in a Team with no write grant. */
 export const CARD_NO_WRITE_GRANT = "An Admin grants write access on Setup to open Fix PRs.";
 
-/** The two read tools, as each call sends them. Neither takes an argument. */
+/** The four read tools, as each call sends them. None takes an argument. */
 export const CHAT_TOOLS: readonly ToolSpec[] = [
   {
     name: "status_history",
@@ -45,7 +54,29 @@ export const CHAT_TOOLS: readonly ToolSpec[] = [
     description:
       "This Finding's newest Fix PR (its link, number and when it was opened), or that it has none, and what the Finding's card offers for a Fix PR.",
   },
+  {
+    name: "pack_rules",
+    description:
+      "What Warden checks: each Rule of the Default Pack a Guard Scan checks (its Rule id, Severity, title and fix), and Patch's Rule for known CVEs in a Product's dependencies.",
+  },
+  {
+    name: "scan_coverage",
+    description:
+      "What Scans covered on this Finding's Asset: each Rule a Scan covered there, when the newest Scan that covered it started, and how many Open Findings that Rule has on this Asset.",
+  },
 ];
+
+/**
+ * What `scan_coverage` says when no Scan has covered this Asset under the Rules it asks about, such as an Agent session.
+ * It says nothing of other Rules, which a Scan may have covered here (a Device under a Rule outside the Default Pack),
+ * nor where this Finding came from: Spot runs come in only as what they never cover.
+ */
+export const NO_SCAN_COVERAGE =
+  "No Scan has covered this Asset under these Rules: the Default Pack's, Patch's and this Finding's own. Spot runs (such as the Judge's on an Agent session) cover nothing: they report what they saw, never which Rules they checked.";
+
+/** The first line of a `scan_coverage` result with covered Rules: what its entries are, and what a Rule left out means. */
+export const SCAN_COVERAGE_HEADER =
+  "Scan coverage of this Finding's Asset only, asked for the Default Pack's Rules, Patch's Rule and this Finding's own Rule. One line per Rule a Scan covered here, least recently covered first: when the newest Scan that covered it started, and its Open Findings on this Asset now. An asked Rule with no line, when no line says entries were left out, has had no Scan cover it here; when one does, a Rule with no line may be one of those left out.";
 
 /** A tool read that threw: the answer ends failed, and the route logs the tool's name only. */
 export class ToolFailed extends Error {
@@ -63,9 +94,9 @@ export class ToolFailed extends Error {
  */
 export type ToolText = { lines: string[]; entries: string[] };
 
-/** What the two tools read, each a read-only pick, each through the Team's own connection. */
+/** What the tools read, each a read-only pick, each through the Team's own connection. */
 export type ChatToolReads = {
-  findings: Pick<Findings, "history" | "byIds">;
+  findings: Pick<Findings, "history" | "byIds" | "coverageSince" | "listByRules">;
   fixPrs: Pick<FixPrs, "newest">;
   writeGrants: Pick<WriteGrants, "list">;
 };
@@ -113,8 +144,26 @@ function entryLine(entry: HistoryEntry): string {
 }
 
 /**
- * The two read tools for Team `team`'s question about `finding`: bound to them, so the model can name no other
- * Finding or Team.
+ * `pack_rules`' lines (#1169): Warden's own text, the Default Pack's Rules and Patch's Rule, with no Team data, so the
+ * tool reads nothing.
+ */
+const PACK_RULES_LINES: readonly string[] = [
+  `The Default Pack: the Rules a Guard Scan checks, ${DEFAULT_PACK.length} of them, each with its Rule id, Severity, title and fix.`,
+  ...DEFAULT_PACK.map(
+    (rule) =>
+      `${rule.ruleId}: Severity ${SEVERITY_WORDS[rule.severity]}. ${rule.title}. Fix: ${rule.fix}`,
+  ),
+  `Patch's Rule: ${PATCH_RULE}. Patch's Scan checks a Product's dependencies for known CVEs.`,
+];
+
+/** The Rules `scan_coverage` asks about for `finding`: the Default Pack's, Patch's and the Finding's own, each once. */
+const coverageRules = (finding: Finding): RuleId[] => [
+  ...new Set([...DEFAULT_PACK_RULE_IDS, PATCH_RULE, finding.rule_id]),
+];
+
+/**
+ * The read tools for Team `team`'s question about `finding`: bound to them, so the model can name no other Finding,
+ * Asset or Team.
  */
 export function chatTools(reads: ChatToolReads, team: string, finding: Finding): ChatTools {
   async function statusHistory(): Promise<ToolText> {
@@ -160,9 +209,47 @@ export function chatTools(reads: ChatToolReads, team: string, finding: Finding):
     };
   }
 
+  function packRules(): Promise<ToolText> {
+    return Promise.resolve({ lines: [...PACK_RULES_LINES], entries: [] });
+  }
+
+  /**
+   * The focused Finding's Asset alone (#1169): each asked Rule a Scan covered on it, with the newest covering Scan's
+   * start and the Rule's Open Findings on it. Never a Scan's id, and never another Asset's coverage or Findings. Each
+   * Rule's line is an entry, least recently covered first, so a result cut to fit counts the Rules it leaves out rather
+   * than letting them read as uncovered.
+   */
+  async function scanCoverage(): Promise<ToolText> {
+    const rules = coverageRules(finding);
+    const here = (await reads.findings.coverageSince(team, { rules, since: new Date(0) }))
+      .filter((entry) => sameAsset(entry.asset, finding.asset))
+      // ISO times in one zone, so they sort as text; the sort is stable, keeping the read's Rule order within a time.
+      .sort((a, b) =>
+        a.last_covered_at < b.last_covered_at ? -1 : a.last_covered_at > b.last_covered_at ? 1 : 0,
+      );
+    if (here.length === 0) return { lines: [NO_SCAN_COVERAGE], entries: [] };
+    const open = (
+      await reads.findings.listByRules(team, {
+        rules: here.map((entry) => entry.rule_id),
+        statuses: ["open"],
+      })
+    ).filter((other) => sameAsset(other.asset, finding.asset));
+    return {
+      lines: [SCAN_COVERAGE_HEADER],
+      entries: here.map((entry) => {
+        const count = open.filter((other) => other.rule_id === entry.rule_id).length;
+        return `${entry.rule_id}: newest covering Scan started ${entry.last_covered_at}; Open Findings on this Asset: ${count}.${
+          count === 0 ? " Nothing under this Rule is Open here." : ""
+        }`;
+      }),
+    };
+  }
+
   return new Map([
     ["status_history", statusHistory],
     ["fix_pr", fixPr],
+    ["pack_rules", packRules],
+    ["scan_coverage", scanCoverage],
   ]);
 }
 

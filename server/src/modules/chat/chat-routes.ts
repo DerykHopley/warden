@@ -139,7 +139,7 @@ const toolNames = (answer: StreamedAnswer, tools: ChatTools) =>
  * set, gets each question that reached the reservation. `findings`, `fixPrs` and `writeGrants` are read only.
  */
 export function chatRoutes(deps: {
-  findings: Pick<Findings, "list" | "history" | "byIds">;
+  findings: Pick<Findings, "list" | "history" | "byIds" | "coverageSince" | "listByRules">;
   patchAssessments: PatchAssessments;
   fixPrs: Pick<FixPrs, "newest">;
   writeGrants: Pick<WriteGrants, "list">;
