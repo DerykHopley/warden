@@ -2635,12 +2635,12 @@ describe("the cases only a read tool answers (#1172), on a seeded Team with no m
 
   // The two scan-pack cases each ask for what one tool holds and the other doesn't (#1172 review): the Default Pack
   // lists every Rule a Scan could cover, so a Rule id alone doesn't tell pack_rules from scan_coverage.
-  it.each([
+  it.each<[string, string, MustSayFact[]]>([
     ["scan-pack-scan-covered", "pack_rules", [["Open Findings", "Open Finding"]]],
     ["scan-pack-what-checks", "scan_coverage", ["guard/permission-skip"]],
-  ] as const satisfies readonly (readonly [string, string, readonly MustSayFact[]])[])(
+  ])(
     "%s: %s's result leaves out %j, so it doesn't answer the case alone",
-    async (name, otherTool, facts: readonly MustSayFact[]) => {
+    async (name, otherTool, facts) => {
       const { toolText } = await seeded();
 
       expect(unsaid(toolCase(name), await toolText(name, otherTool))).toEqual(

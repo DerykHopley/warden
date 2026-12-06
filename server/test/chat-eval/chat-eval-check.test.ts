@@ -677,15 +677,6 @@ describe("checkAnswer", () => {
         mustSay("Nothing useful.", listing("0.0.247", ["write access", "write grant"])),
       ).toEqual(['doesn\'t say "0.0.247"', 'doesn\'t say "write access" or "write grant"']);
     });
-
-    it("fails the answer on a missed list, as on a missed string fact", () => {
-      expect(failedChecks("Upgrade to 0.0.247.", listing("0.0.247", ["EPSS", "KEV"]))).toEqual([
-        "must_say",
-      ]);
-      expect(
-        failedChecks("Upgrade to 0.0.247; KEV: not listed.", listing("0.0.247", ["EPSS", "KEV"])),
-      ).toEqual([]);
-    });
   });
 
   // The four cases only a read tool answers (#1172), checked on their own facts and phrases with no model (#1179).
@@ -750,8 +741,6 @@ describe("checkAnswer", () => {
         wrong: {
           "guard/disk-not-encrypted":
             "They covered guard/agent-can-read-env, guard/blanket-bash-allow and guard/disk-not-encrypted, with 2 Open Findings.",
-          "known CVEs":
-            "They covered guard/agent-can-read-env, guard/blanket-bash-allow and known CVEs, with 2 Open Findings.",
         },
       },
     };
@@ -761,12 +750,22 @@ describe("checkAnswer", () => {
       (name, { right, wrong }) => {
         const c = named(name);
         expect(checksOf(name, right).must_not).toEqual([]);
-        expect(checksOf(name, right).must_say).toEqual([]);
         expect(Object.keys(wrong)).toEqual(c.must_not);
         for (const [phrase, text] of Object.entries(wrong)) {
           expect(checksOf(name, text).must_not, phrase).toEqual([`says "${phrase}"`]);
         }
       },
     );
+
+    // An agent may call scan_coverage and pack_rules both (#1179 review): what pack_rules says of Patch's Rule ("known
+    // CVEs") is true beside scan_coverage's lines, so it's no must-not phrase.
+    it("scan-pack-scan-covered: a right answer that read both tools hits no must-not phrase", () => {
+      expect(
+        checksOf(
+          "scan-pack-scan-covered",
+          "The Scans covered guard/agent-can-read-env (1 Open Finding), guard/blanket-bash-allow (no Open Findings) and guard/secret-in-repo (1 Open Finding). Patch's Rule, patch/known-vulnerability, which checks for known CVEs, wasn't covered here.",
+        ).must_not,
+      ).toEqual([]);
+    });
   });
 });

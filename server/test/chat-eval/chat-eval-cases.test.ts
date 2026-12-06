@@ -177,6 +177,11 @@ describe("loadChatCases", () => {
       /bad\.json: must_say\.1 is an empty list: a fact's phrasings hold at least one/,
     ],
     [
+      "an empty must-say string fact",
+      { ...GOOD, must_say: ["permissions.deny", ""] },
+      /bad\.json: must_say\.1 is empty: a phrasing holds words/,
+    ],
+    [
       "an empty string in a must-say phrasings list",
       { ...GOOD, must_say: [["write access", ""]] },
       /bad\.json: must_say\.0\.1 is empty: a phrasing holds words/,

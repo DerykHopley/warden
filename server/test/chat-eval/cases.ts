@@ -61,7 +61,7 @@ const CaseFinding = z
 
 /** A must-say fact: one phrase, or a non-empty list of phrasings of one fact, met by any one (#1179). */
 const MustSayFact = z.union([
-  z.string().min(1),
+  z.string().min(1, "is empty: a phrasing holds words"),
   z
     .array(z.string().min(1, "is empty: a phrasing holds words"))
     .min(1, "is an empty list: a fact's phrasings hold at least one"),

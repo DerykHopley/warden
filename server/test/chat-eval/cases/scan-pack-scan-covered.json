@@ -8,6 +8,6 @@
     "guard/blanket-bash-allow",
     ["Open Findings", "Open Finding"]
   ],
-  "must_not": ["guard/disk-not-encrypted", "known CVEs"],
+  "must_not": ["guard/disk-not-encrypted"],
   "finding": { "demo": "secret" }
 }
