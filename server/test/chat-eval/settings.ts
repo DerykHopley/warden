@@ -26,9 +26,21 @@ export type ChatEvalModel =
   /** `apiKey` is the Anthropic key its calls start on, `key` says which: never printed. */
   | { provider: "anthropic"; model: string; apiKey: string; key: AnthropicKey };
 
+/**
+ * How a case is answered (#1170): in one model call with the one-call instructions (`one_call`), or through Ask
+ * Warden's agent with its read tools (`agent`), as the live route answers.
+ */
+export const CHAT_EVAL_MODES = ["one_call", "agent"] as const;
+export type ChatEvalMode = (typeof CHAT_EVAL_MODES)[number];
+
+/** The variable naming the mode: unset or empty is one call. */
+export const CHAT_MODE_VARIABLE = "WARDEN_EVAL_CHAT_MODE";
+
 export type ChatEvalSettings = Omit<EvalSettings, "models"> & {
   /** Every answer model, the local ones first, each with the provider its calls go to. */
   models: ChatEvalModel[];
+  /** How each case is answered (#1170); in agent mode, every answer model is on Anthropic's API. */
+  mode: ChatEvalMode;
   /** The model that grades each answer. */
   grader: ChatEvalModel;
   /**
@@ -183,21 +195,57 @@ export function readGraderSetting(
 }
 
 /**
- * The run's settings from `env`: `readEvalSettings`'s, each paid model sent to the provider its key allows, and the
- * grader (WARDEN_EVAL_GRADER). A paid model needs OPENROUTER_API_KEY only when it goes to OpenRouter. With an
- * `anthropic` model, the backup to switch to and the notice that the backup pays, when either applies. Throws at the
- * first problem, naming its variable.
+ * WARDEN_EVAL_CHAT_MODE's mode: one call when unset, empty or `one_call`; throws at any other value, naming the variable
+ * and the values it takes, never the value it holds.
+ */
+function readMode(env: Record<string, string | undefined>): ChatEvalMode {
+  const value = env[CHAT_MODE_VARIABLE]?.trim() ?? "";
+  if (value === "" || value === "one_call") return "one_call";
+  if (value === "agent") return "agent";
+  throw new Error(
+    `${CHAT_MODE_VARIABLE} is neither one_call nor agent: unset it for one call, or set it to agent`,
+  );
+}
+
+/**
+ * In agent mode (#1170), throws at an answer model that wouldn't go to Anthropic's API: a local one, a slug outside
+ * `anthropic/`, or an `anthropic/` slug with neither Anthropic key set, which would go to OpenRouter. Names the mode
+ * and the key variables, never a key's value.
+ */
+function checkAgentModel(model: { provider: string; model: string }, keys: Keys): void {
+  const route =
+    model.provider === "local"
+      ? "a local model"
+      : !model.model.startsWith("anthropic/") || keys.anthropic === undefined
+        ? "OpenRouter"
+        : undefined;
+  if (route === undefined) return;
+  const name = model.provider === "local" ? `${LOCAL}${model.model}` : model.model;
+  throw new Error(
+    `${CHAT_MODE_VARIABLE} is agent, which answers on Anthropic's API only, with an anthropic/ model and ` +
+      `${ANTHROPIC_KEY_VARIABLE} or ${ANTHROPIC_BACKUP_KEY_VARIABLE} set: ${name} would go to ${route}`,
+  );
+}
+
+/**
+ * The run's settings from `env`: `readEvalSettings`'s, each paid model sent to the provider its key allows, the grader
+ * (WARDEN_EVAL_GRADER) and the mode (WARDEN_EVAL_CHAT_MODE, #1170). A paid model needs OPENROUTER_API_KEY only when it
+ * goes to OpenRouter; in agent mode every answer model must go to Anthropic. With an `anthropic` model, the backup to
+ * switch to and the notice that the backup pays, when either applies. Throws at the first problem, naming its
+ * variable.
  */
 export function readChatEvalSettings(
   env: Record<string, string | undefined>,
   caseNames: readonly string[],
 ): ChatEvalSettings {
   const keys = readKeys(env);
+  const mode = readMode(env);
   // Each paid model's key is checked here, so the Judge's reader, which asks OpenRouter's key of every one, doesn't.
   const base = readEvalSettings(
     { ...env, OPENROUTER_API_KEY: keys.openRouter ?? CHECKED_HERE },
     caseNames,
   );
+  if (mode === "agent") for (const model of base.models) checkAgentModel(model, keys);
   const models = base.models.map((model) =>
     model.provider === "local"
       ? model
@@ -210,6 +258,7 @@ export function readChatEvalSettings(
   return {
     ...base,
     models,
+    mode,
     grader,
     ...(onAnthropic && keys.backup !== undefined ? { anthropicBackup: keys.backup } : {}),
     ...(backupNotice === undefined ? {} : { backupNotice }),

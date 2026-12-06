@@ -1337,3 +1337,24 @@ describe("renderChatReport: running it", () => {
     );
   });
 });
+
+describe("renderChatReport: one mode a model in a results file, until a run names its mode (#1170)", () => {
+  it("refuses a file holding one-call and agent lines for one model, naming the file, the model and both modes", () => {
+    const [c] = CASES;
+    const lines = [...passingFile(), chatLine(c!, { mode: "agent", tools: ["status_history"] })];
+
+    expect(() => render([{ name: "first" }], { first: lines })).toThrow(
+      `first.jsonl holds both one_call and agent lines for ${HAIKU}: the report reads one mode a model in a ` +
+        "file, so keep each mode's lines in a file of its own",
+    );
+  });
+
+  it("reads a file whose model answered in agent mode alone, and two models each in a mode of its own", () => {
+    const lines = [
+      ...fullFile(CASES, () => ({ mode: "agent", tools: [] })),
+      ...fullFile(CASES, () => ({ model: OSS, provider: "openrouter" })),
+    ];
+
+    expect(() => render([{ name: "first" }], { first: lines })).not.toThrow();
+  });
+});

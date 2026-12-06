@@ -49,6 +49,7 @@ describe("readChatEvalSettings: the grader", () => {
       resultsFile: "/tmp/results.jsonl",
       split: "all",
       caseNames: undefined,
+      mode: "one_call",
     });
   });
 
@@ -298,6 +299,98 @@ describe("readChatEvalSettings: which key each paid model's calls use", () => {
     if (typeof message === "string") expect(thrown(paid(keys))).toBe(message);
     else expect(thrown(paid(keys))).toMatch(message);
   });
+});
+
+describe("readChatEvalSettings: the mode, one call or the agent (#1170)", () => {
+  const HAIKU = "anthropic/claude-haiku-5.5";
+  /** Haiku answering on the first Anthropic key, a local grader, with `extra` over it. */
+  const onAnthropic = (extra: Record<string, string | undefined> = {}) =>
+    env({
+      WARDEN_EVAL_LOCAL_MODELS: undefined,
+      WARDEN_EVAL_OPENROUTER_MODELS: HAIKU,
+      WARDEN_EVAL_ANTHROPIC_API_KEY: ANTHROPIC_KEY,
+      ...extra,
+    });
+
+  it.each([
+    ["unset", undefined, "one_call"],
+    ["empty", "", "one_call"],
+    ["one_call", "one_call", "one_call"],
+    ["agent", "agent", "agent"],
+  ] as const)("reads WARDEN_EVAL_CHAT_MODE %s as %s", (_row, value, mode) => {
+    expect(readChatEvalSettings(onAnthropic({ WARDEN_EVAL_CHAT_MODE: value }), CASES).mode).toBe(
+      mode,
+    );
+  });
+
+  it.each(["Agent", "agents", "one-call", "tools"])(
+    "stops at WARDEN_EVAL_CHAT_MODE=%s, naming the variable and the allowed values, never the value",
+    (value) => {
+      const message = thrown(onAnthropic({ WARDEN_EVAL_CHAT_MODE: value }));
+      expect(message).toBe(
+        "WARDEN_EVAL_CHAT_MODE is neither one_call nor agent: unset it for one call, or set it to agent",
+      );
+      expect(message).not.toContain(value);
+    },
+  );
+
+  /** What an agent-mode refusal says: the mode, the Anthropic key variables it needs, and the model that can't go there. */
+  const agentOnly = (model: string, route: string) =>
+    "WARDEN_EVAL_CHAT_MODE is agent, which answers on Anthropic's API only, with an anthropic/ model and " +
+    `WARDEN_EVAL_ANTHROPIC_API_KEY or WARDEN_EVAL_ANTHROPIC_BACKUP_API_KEY set: ${model} would go to ${route}`;
+
+  it.each([
+    [
+      "a local: answer model",
+      env({ WARDEN_EVAL_ANTHROPIC_API_KEY: ANTHROPIC_KEY }),
+      agentOnly("local:qwen3.8:27b", "a local model"),
+    ],
+    [
+      "a slug outside anthropic/",
+      onAnthropic({
+        WARDEN_EVAL_OPENROUTER_MODELS: `${HAIKU},openai/gpt-oss-120b`,
+        OPENROUTER_API_KEY: OPENROUTER_KEY,
+      }),
+      agentOnly("openai/gpt-oss-120b", "OpenRouter"),
+    ],
+    [
+      "an anthropic/ slug with neither Anthropic key set",
+      onAnthropic({ WARDEN_EVAL_ANTHROPIC_API_KEY: undefined, OPENROUTER_API_KEY: OPENROUTER_KEY }),
+      agentOnly(HAIKU, "OpenRouter"),
+    ],
+    [
+      "an anthropic/ slug with no key set at all",
+      onAnthropic({ WARDEN_EVAL_ANTHROPIC_API_KEY: undefined }),
+      agentOnly(HAIKU, "OpenRouter"),
+    ],
+  ])("in agent mode, stops at %s, naming the mode and no key", (_row, variables, message) => {
+    expect(thrown({ ...variables, WARDEN_EVAL_CHAT_MODE: "agent" })).toBe(message);
+  });
+
+  it.each([
+    ["the first key", { WARDEN_EVAL_ANTHROPIC_API_KEY: ANTHROPIC_KEY }, ANTHROPIC_KEY, "first"],
+    [
+      "the backup key alone",
+      {
+        WARDEN_EVAL_ANTHROPIC_API_KEY: undefined,
+        WARDEN_EVAL_ANTHROPIC_BACKUP_API_KEY: BACKUP_KEY,
+      },
+      BACKUP_KEY,
+      "backup",
+    ],
+  ] as const)(
+    "in agent mode, answers on Anthropic with %s, the local grader read as before",
+    (_row, keys, apiKey, key) => {
+      const read = readChatEvalSettings(
+        onAnthropic({ ...keys, WARDEN_EVAL_CHAT_MODE: "agent" }),
+        CASES,
+      );
+
+      expect(read.mode).toBe("agent");
+      expect(read.models).toEqual([{ provider: "anthropic", model: HAIKU, apiKey, key }]);
+      expect(read.grader).toEqual({ provider: "local", model: "qwen3.8:27b", url: URL });
+    },
+  );
 });
 
 describe("readChatEvalSettings: the backup Anthropic key", () => {

@@ -14,7 +14,20 @@ import {
   type ModelUsage,
 } from "../../src/modules/guard/judge-model.ts";
 import { EVAL_LOCAL_CALL_TIMEOUT_MS } from "../judge-eval/harness.ts";
+import { CHAT_MODEL_CALL } from "../../src/modules/chat/answers.ts";
 import {
+  CHAT_CALL_MAX_CHARS,
+  CHAT_MAX_CALLS,
+  type AgentCall,
+} from "../../src/modules/chat/chat-agent.ts";
+import {
+  CHAT_AGENT_SYSTEM,
+  CHAT_USER_MESSAGE_MAX_CHARS,
+} from "../../src/modules/chat/chat-prompt.ts";
+import { graderPrompt } from "./grader.ts";
+import {
+  ANTHROPIC_TOOLS,
+  anthropicAgentCall,
   anthropicModel,
   BilledCallFailed,
   switchingAnthropicModel,
@@ -91,6 +104,30 @@ export function chatEvalModel(
   }
 }
 
+/**
+ * The agent's model call for `model` in agent mode (#1170): Anthropic's Messages API with the read tools, on the run's
+ * `keys`, switching to the backup as `chatEvalModel` does, each call asking for at most CHAT_EVAL_MAX_TOKENS.answer.
+ * Throws at a model off Anthropic, or with no key state, which agent mode's settings never give
+ * (`readChatEvalSettings`), and at a slug the Anthropic table lacks.
+ */
+export function chatEvalAgentCall(
+  model: ChatEvalModel,
+  fetch: Fetch,
+  keys: AnthropicKeyState | undefined,
+): AgentCall {
+  if (model.provider !== "anthropic" || keys === undefined)
+    throw new Error(
+      `agent mode answers on Anthropic's API only, and ${model.model} would go to ${model.provider}`,
+    );
+  return anthropicAgentCall({
+    state: keys,
+    slug: model.model,
+    maxTokens: CHAT_EVAL_MAX_TOKENS.answer,
+    fetch,
+    step: CHAT_MODEL_CALL,
+  });
+}
+
 /** A price as the list states it: a decimal string at or above 0; "-1" (a router's dynamic price) is none. */
 const Amount = z
   .string()
@@ -155,6 +192,65 @@ export const callEstimateUsd = (price: Price) =>
 /** The most one call may cost: ESTIMATE_TOKENS' input and all of its `maxTokens` as output, at `price`. */
 export const callWorstUsd = (price: Price, maxTokens: number) =>
   ESTIMATE_TOKENS.input * price.inputUsd + maxTokens * price.outputUsd;
+
+/** Characters as the worst case counts them: 3 a token, rounded up, as the Judge's `promptTokens` counts text. */
+const tokensOfChars = (chars: number) => Math.ceil(chars / 3);
+
+/**
+ * Input a call sends beyond its messages and tools, in tokens: Anthropic's tool use system prompt (286 tokens for Haiku
+ * and Sonnet 5.5), or a grader's structured-output prompt, and each message's framing, rounded up to an allowance.
+ */
+const ADDED_INPUT_TOKENS = 500;
+
+/**
+ * The most an agent case's record holds, in characters (#1170): as much as one agent call may send, so a record of
+ * results the agent itself held whole holds them whole too.
+ */
+export const AGENT_RECORD_MAX_CHARS = CHAT_CALL_MAX_CHARS;
+
+/**
+ * The most characters an agent call's messages hold: CHAT_CALL_MAX_CHARS, or the first call's system and user messages
+ * when those are longer, as the first call is made whatever their size.
+ */
+const AGENT_MESSAGES_MAX_CHARS = Math.max(
+  CHAT_CALL_MAX_CHARS,
+  CHAT_AGENT_SYSTEM.length + CHAT_USER_MESSAGE_MAX_CHARS,
+);
+
+/**
+ * The most input tokens an agent case's answer call `call` (from 0) may send (#1170): its messages at their most, the
+ * tool list, ADDED_INPUT_TOKENS, and each earlier call's whole output, its thinking sent back with its turn.
+ */
+export const agentCallInputTokens = (call: number) =>
+  tokensOfChars(AGENT_MESSAGES_MAX_CHARS + JSON.stringify(ANTHROPIC_TOOLS).length) +
+  ADDED_INPUT_TOKENS +
+  call * CHAT_EVAL_MAX_TOKENS.answer;
+
+/** The most an agent case's answer calls may cost (#1170): CHAT_MAX_CALLS of them, each at its most, at `price`. */
+export const agentAnswerWorstUsd = (price: Price) =>
+  Array.from({ length: CHAT_MAX_CALLS }, (_, call) => call).reduce(
+    (sum, call) =>
+      sum +
+      agentCallInputTokens(call) * price.inputUsd +
+      CHAT_EVAL_MAX_TOKENS.answer * price.outputUsd,
+    0,
+  );
+
+/**
+ * The most input tokens grading an agent case may send (#1170): the grader's prompt around a record of
+ * AGENT_RECORD_MAX_CHARS and an answer of every answer call's max_tokens, and ADDED_INPUT_TOKENS.
+ */
+export const agentGradeInputTokens = () =>
+  tokensOfChars(
+    graderPrompt("", "").reduce((sum, { content }) => sum + content.length, 0) +
+      AGENT_RECORD_MAX_CHARS,
+  ) +
+  CHAT_MAX_CALLS * CHAT_EVAL_MAX_TOKENS.answer +
+  ADDED_INPUT_TOKENS;
+
+/** The most grading an agent case may cost (#1170): its input at its most, and all of the grader's max_tokens. */
+export const agentGradeWorstUsd = (price: Price) =>
+  agentGradeInputTokens() * price.inputUsd + CHAT_EVAL_MAX_TOKENS.grader * price.outputUsd;
 
 /** An amount in dollars, as the estimate and the cap print it. */
 export const usd = (amount: number) => `$${amount.toFixed(3)}`;

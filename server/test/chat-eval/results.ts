@@ -8,8 +8,10 @@ import { CHAT_STRATA } from "./cases.ts";
 import { CHAT_CHECKS, type ChatCheckName } from "./check.ts";
 import {
   ANTHROPIC_KEYS,
+  CHAT_EVAL_MODES,
   CHAT_EVAL_PROVIDERS,
   type AnthropicKey,
+  type ChatEvalMode,
   type ChatEvalModel,
   type ChatEvalProvider,
 } from "./settings.ts";
@@ -65,6 +67,10 @@ export const ChatEvalResultLine = z.strictObject({
   /** Which Anthropic key paid for the answer's call (#1137), on an `anthropic` line; a line from before it was on the first. */
   anthropic_key: AnthropicKeyField,
   case: z.string().min(1),
+  /** How the case was answered (#1170): in one call, or through the agent; a line from before it has none (`modeOf`). */
+  mode: z.enum(CHAT_EVAL_MODES).optional(),
+  /** On an agent line (#1170), the tools the agent read, each once, in the order read; a one-call line has none. */
+  tools: z.array(z.string().min(1)).optional(),
   stratum: z.enum(CHAT_STRATA),
   split: z.enum(CASE_SPLITS),
   /** The answer's text; null when the model refused or the call failed. */
@@ -141,12 +147,16 @@ type ModelRef = Pick<ChatEvalModel, "provider" | "model">;
 /** Whether a model is local or paid: a paid model is one model whichever route (Anthropic or OpenRouter) took it. */
 export const kindOf = (provider: ChatEvalProvider) => (provider === "local" ? "local" : "paid");
 
+/** How a line was answered: its `mode`, or one call for a line written before #1170, which has none. */
+export const modeOf = (line: Pick<ChatEvalResultLine, "mode">): ChatEvalMode =>
+  line.mode ?? "one_call";
+
 /**
- * The model and case a line is the result of, not the route: a later line for the same one replaces it. A local model
- * stays apart from a paid one of the same name.
+ * The model, case and mode a line is the result of, not the route: a later line for the same one replaces it. A local
+ * model stays apart from a paid one of the same name, and an agent answer from a one-call one (#1170).
  */
-export const lineKey = (line: Pick<ChatEvalResultLine, "provider" | "model" | "case">) =>
-  JSON.stringify([kindOf(line.provider), line.model, line.case]);
+export const lineKey = (line: Pick<ChatEvalResultLine, "provider" | "model" | "case" | "mode">) =>
+  JSON.stringify([kindOf(line.provider), line.model, line.case, modeOf(line)]);
 
 /**
  * Whether `graded` is the verdict of `grader`: the same model, matched by model rather than route. No grader (`null`,
