@@ -14,7 +14,10 @@ import {
   type ModelUsage,
 } from "../../src/modules/guard/judge-model.ts";
 import { EVAL_LOCAL_CALL_TIMEOUT_MS } from "../judge-eval/harness.ts";
+import { CHAT_MODEL_CALL } from "../../src/modules/chat/answers.ts";
+import type { AgentCall } from "../../src/modules/chat/chat-agent.ts";
 import {
+  anthropicAgentCall,
   anthropicModel,
   BilledCallFailed,
   switchingAnthropicModel,
@@ -89,6 +92,30 @@ export function chatEvalModel(
         ? anthropicModel({ apiKey: model.apiKey, slug: model.model, maxTokens, fetch, step })
         : switchingAnthropicModel({ state: keys, slug: model.model, maxTokens, fetch, step });
   }
+}
+
+/**
+ * The agent's model call for `model` in agent mode (#1170): Anthropic's Messages API with the read tools, on the run's
+ * `keys`, switching to the backup as `chatEvalModel` does, each call asking for at most CHAT_EVAL_MAX_TOKENS.answer.
+ * Throws at a model off Anthropic, or with no key state, which agent mode's settings never give
+ * (`readChatEvalSettings`), and at a slug the Anthropic table lacks.
+ */
+export function chatEvalAgentCall(
+  model: ChatEvalModel,
+  fetch: Fetch,
+  keys: AnthropicKeyState | undefined,
+): AgentCall {
+  if (model.provider !== "anthropic" || keys === undefined)
+    throw new Error(
+      `agent mode answers on Anthropic's API only, and ${model.model} would go to ${model.provider}`,
+    );
+  return anthropicAgentCall({
+    state: keys,
+    slug: model.model,
+    maxTokens: CHAT_EVAL_MAX_TOKENS.answer,
+    fetch,
+    step: CHAT_MODEL_CALL,
+  });
 }
 
 /** A price as the list states it: a decimal string at or above 0; "-1" (a router's dynamic price) is none. */

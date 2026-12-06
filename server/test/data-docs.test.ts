@@ -335,6 +335,17 @@ describe("docs/data.md", () => {
     expect(keyring).toContain("`anthropic-personal`");
   });
 
+  it("says an agent-mode chat eval run sends Anthropic the tool list and each tool's result, from seeded data only (#1170)", () => {
+    const anthropic = row("Anthropic's API");
+    const flat = leaves.replace(/\s+/g, " ");
+    for (const said of [anthropic, flat]) {
+      expect(said).toContain("`WARDEN_EVAL_CHAT_MODE=agent`");
+      expect(said).toMatch(/tool list and each tool's result/);
+      expect(said).toContain("#1170");
+    }
+    expect(anthropic).toMatch(/agent[^|]*seeded/);
+  });
+
   it("names the keyring services the committed .envrc reads for OpenRouter and Langfuse, shared across projects (#1082)", () => {
     const keyring = row("The local keyring (development only)");
     for (const service of ["openrouter", "langfuse-cloud-public-key", "langfuse-cloud-secret-key"])

@@ -67,6 +67,33 @@ export const anthropicMessage = (
   usage,
 });
 
+/** The thinking block a tool-using answer opens with: Haiku 5.5's omitted form, empty text and its signature. */
+export const THINKING_BLOCK = { type: "thinking", thinking: "", signature: "sig-fake" } as const;
+
+/**
+ * An Anthropic Messages answer asking for each of `calls` (#1170): the thinking block, `text` when it wrote any, then
+ * a tool_use block per call with an empty input, stopped for `tool_use` unless `stopReason` says otherwise.
+ */
+export const anthropicToolUse = (
+  calls: readonly { id: string; name: string }[],
+  {
+    text = "",
+    usage = { input_tokens: 1000, output_tokens: 100 },
+    stopReason = "tool_use",
+  }: {
+    text?: string;
+    usage?: { input_tokens: number; output_tokens: number };
+    stopReason?: string;
+  } = {},
+) => ({
+  ...anthropicMessage("", usage, stopReason),
+  content: [
+    THINKING_BLOCK,
+    ...(text === "" ? [] : [{ type: "text", text }]),
+    ...calls.map(({ id, name }) => ({ type: "tool_use", id, name, input: {} })),
+  ],
+});
+
 /** OpenRouter's models list holding each slug with its prompt and completion prices, in USD per token. */
 export const modelsList = (prices: Record<string, [prompt: string, completion: string]>) => ({
   data: Object.entries(prices).map(([id, [prompt, completion]]) => ({

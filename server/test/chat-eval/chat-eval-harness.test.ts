@@ -25,10 +25,25 @@ import {
 import { completion as paidCompletion, withUsage } from "../fake-openrouter.ts";
 import { loadChatCases, type ChatCase } from "./cases.ts";
 import { CveNotInSnapshot, PatchFindingNotFound } from "../../src/modules/patch/errors.ts";
-import { anthropicMessage, fakePaid, modelsList, type PaidCall, type Reply } from "./fake-paid.ts";
+import { CHAT_MAX_CALLS, CHAT_TOOLS, ToolFailed } from "../../src/modules/chat/chat-agent.ts";
+import { CHAT_AGENT_SYSTEM } from "../../src/modules/chat/chat-prompt.ts";
+import {
+  anthropicMessage,
+  anthropicToolUse,
+  fakePaid,
+  modelsList,
+  type PaidCall,
+  type Reply,
+} from "./fake-paid.ts";
 import { assessedCve, runChatEval } from "./harness.ts";
-import { CHAT_EVAL_PAID_CAP_USD } from "./paid.ts";
-import { appendChatResult, readChatResults, type ChatEvalResultLine } from "./results.ts";
+import { CHAT_EVAL_MAX_TOKENS, CHAT_EVAL_PAID_CAP_USD } from "./paid.ts";
+import {
+  appendChatResult,
+  lineKey,
+  modeOf,
+  readChatResults,
+  type ChatEvalResultLine,
+} from "./results.ts";
 import { readChatEvalSettings, type ChatEvalSettings } from "./settings.ts";
 
 const CASES = loadChatCases();
@@ -113,6 +128,7 @@ const settingsFor = (
   resultsFile: file,
   split: "all",
   caseNames: undefined,
+  mode: "one_call",
   ...extra,
 });
 
@@ -188,6 +204,9 @@ describe("runChatEval: each case answered as the first seeded Team, checked and 
     expect(saved.map((line) => line.case)).toEqual(CASES.map(({ name }) => name));
     expect(saved.every((line) => line.pass === true && line.error === null)).toBe(true);
     expect(saved.every((line) => line.provider === "local" && line.cost_usd === 0)).toBe(true);
+    // One call, as before #1170: each line says so and names no tools, and no call sent any.
+    expect(saved.every((line) => line.mode === "one_call" && !("tools" in line))).toBe(true);
+    expect(local.chats().every(({ body }) => !("tools" in body))).toBe(true);
     expect(saved.map((line) => line.grader)).toEqual(
       CASES.map(() => ({
         model: GRADER,
@@ -608,6 +627,8 @@ describe("runChatEval: paid models, each call to the provider its key allows, es
             ],
       );
       expect(unused).toEqual([]);
+      // One call, as before #1170: no request sends tools.
+      expect(used.every(({ body }) => !("tools" in body!))).toBe(true);
       if (provider === "anthropic") {
         const header = anthropicKey === "backup" ? BACKUP_KEY : ANTHROPIC_KEY;
         expect(used.map((call) => call.headers.get("x-api-key"))).toEqual(used.map(() => header));
@@ -1579,6 +1600,349 @@ describe("runChatEval: paid models, each call to the provider its key allows, es
       );
     }, 120_000);
   });
+
+  describe("agent mode: each case answered through Ask Warden's agent and its read tools (#1170)", () => {
+    const AGENT = {
+      WARDEN_EVAL_CHAT_MODE: "agent",
+      WARDEN_EVAL_OPENROUTER_MODELS: HAIKU,
+      WARDEN_EVAL_GRADER: SONNET,
+      WARDEN_EVAL_ANTHROPIC_API_KEY: ANTHROPIC_KEY,
+    };
+    const ONE_CALL = { ...AGENT, WARDEN_EVAL_CHAT_MODE: "one_call" };
+    const NOW = () => new Date("2026-12-01T10:00:00.000Z");
+    const models = () => modelsList(PRICES);
+
+    /** Whether a paid call is one of the agent's: it sends the tools. */
+    const agentTurn = (call: PaidCall) => call.body !== undefined && "tools" in call.body;
+
+    /** Which of a case's agent calls a call is, from 0: how many tool-using turns its messages hold. */
+    const turnOf = (call: PaidCall) =>
+      (call.body!.messages as { role: string }[]).filter(({ role }) => role === "assistant").length;
+
+    /**
+     * Anthropic answering a grader call with `verdict`, and a case's nth answer call with `turns[n]`, the last answering
+     * every call after it.
+     */
+    const agentReplies =
+      (turns: Reply[], verdict = yes): Reply =>
+      (call, init) =>
+        grading(call)
+          ? anthropicMessage(verdict)
+          : turns[Math.min(turnOf(call), turns.length - 1)]!(call, init);
+
+    /** An answer asking for tool `name`, writing `text`. */
+    const asks =
+      (name: string, text = ""): Reply =>
+      (call) =>
+        anthropicToolUse([{ id: `toolu_${turnOf(call)}_${name}`, name }], { text });
+
+    /** An answer saying the current case's facts. */
+    const saysFacts: Reply = () => anthropicMessage(facts());
+
+    /** The record in a grader call's user message. */
+    const recordIn = (call: PaidCall) => {
+      const messages = call.body!.messages as { role: string; content: string }[];
+      const user = messages.find(({ role }) => role === "user")!.content;
+      return /<record>\n([\s\S]*)\n<\/record>/.exec(user)![1]!;
+    };
+
+    it("answers through the agent: a case that reads status_history and then answers saves mode agent, the tool and the second call's text, graded against the record with that tool's result", async () => {
+      const file = resultsPath();
+      const paid = fakePaid({
+        anthropic: agentReplies([asks("status_history"), saysFacts]),
+        models,
+      });
+
+      const ran = await run(settingsFrom(AGENT, file, [a!]), { fetch: paid.fetch, now: NOW });
+
+      const answering = paid.calls.anthropic.filter(agentTurn);
+      expect(answering).toHaveLength(2);
+      expect(answering[0]!.body).toMatchObject({
+        model: "claude-haiku-5-5",
+        max_tokens: CHAT_EVAL_MAX_TOKENS.answer,
+        system: CHAT_AGENT_SYSTEM,
+      });
+      expect((answering[0]!.body!.tools as { name: string }[]).map(({ name }) => name)).toEqual(
+        CHAT_TOOLS.map(({ name }) => name),
+      );
+      const [user] = answering[0]!.body!.messages as { content: string }[];
+      const [, , results] = answering[1]!.body!.messages as { content: { content: string }[] }[];
+      const toolResult = results!.content[0]!.content;
+      expect(toolResult).toMatch(/^<status_history>\nStatus history, \d+ entr/);
+      expect(readChatResults(file)).toMatchObject([
+        {
+          case: a!.name,
+          model: HAIKU,
+          provider: "anthropic",
+          mode: "agent",
+          tools: ["status_history"],
+          answer: facts(),
+          refused: false,
+          pass: true,
+          error: null,
+          input_tokens: 2000,
+          output_tokens: 200,
+          grader: { model: SONNET, supported: "yes" },
+        },
+      ]);
+      // Two answer calls and the grader's, each 1,000 in and 100 out at $1 and $5 per million.
+      expect(ran.ran[0]!.cost_usd).toBeCloseTo(0.0045, 10);
+      const graded = paid.calls.anthropic.filter(grading);
+      expect(graded).toHaveLength(1);
+      expect(recordIn(graded[0]!)).toBe(`${user!.content}\n\n${toolResult}`);
+    }, 120_000);
+
+    it("saves the text of every call that wrote, a blank line apart", async () => {
+      const file = resultsPath();
+      const paid = fakePaid({
+        anthropic: agentReplies([
+          asks("pack_rules", "First, the Rules."),
+          () => anthropicMessage("Then the answer."),
+        ]),
+        models,
+      });
+
+      await run(settingsFrom(AGENT, file, [a!]), { fetch: paid.fetch });
+
+      expect(readChatResults(file)).toMatchObject([
+        {
+          mode: "agent",
+          tools: ["pack_rules"],
+          answer: "First, the Rules.\n\nThen the answer.",
+          refused: false,
+        },
+      ]);
+    }, 120_000);
+
+    it.each([
+      [
+        "calls that wrote no text, each asking for a tool, up to the last",
+        [asks("status_history"), asks("fix_pr"), asks("pack_rules"), asks("scan_coverage")],
+        ["status_history", "fix_pr", "pack_rules"],
+      ],
+      [
+        "a first call that refused",
+        [() => anthropicMessage("", undefined, "refusal")],
+        [] as string[],
+      ],
+    ])(
+      "saves a refusal, with no grader call, for %s",
+      async (_row, turns, tools) => {
+        const file = resultsPath();
+        const paid = fakePaid({ anthropic: agentReplies(turns), models });
+
+        await run(settingsFrom(AGENT, file, [a!]), { fetch: paid.fetch });
+
+        expect(paid.calls.anthropic.filter(grading)).toEqual([]);
+        const [line] = readChatResults(file);
+        expect(line).toMatchObject({
+          mode: "agent",
+          tools,
+          answer: null,
+          refused: true,
+          error: null,
+        });
+        expect(line).not.toHaveProperty("grader");
+      },
+      120_000,
+    );
+
+    it("answers in agent mode a case saved in one call, and answers nothing more once its agent line is saved", async () => {
+      const file = resultsPath();
+      const once = fakePaid({ anthropic: anthropicReplies(), models });
+      await run(settingsFrom(ONE_CALL, file, [a!]), { fetch: once.fetch });
+      const agent = fakePaid({ anthropic: agentReplies([saysFacts]), models });
+      await run(settingsFrom(AGENT, file, [a!]), { fetch: agent.fetch });
+      const again = fakePaid({ anthropic: agentReplies([saysFacts]), models });
+
+      const rerun = await run(settingsFrom(AGENT, file, [a!]), { fetch: again.fetch });
+
+      expect(once.calls.anthropic.some(agentTurn)).toBe(false);
+      expect(agent.calls.anthropic.filter(agentTurn)).toHaveLength(1);
+      expect(again.calls).toEqual({ anthropic: [], openRouter: [], models: [] });
+      expect(rerun.ran).toEqual([]);
+      expect(readChatResults(file).map(({ mode, pass }) => [mode, pass])).toEqual([
+        ["one_call", true],
+        ["agent", true],
+      ]);
+    }, 120_000);
+
+    it("answers in one call a case saved in agent mode", async () => {
+      const file = resultsPath();
+      const agent = fakePaid({ anthropic: agentReplies([saysFacts]), models });
+      await run(settingsFrom(AGENT, file, [a!]), { fetch: agent.fetch });
+      const once = fakePaid({ anthropic: anthropicReplies(), models });
+
+      await run(settingsFrom(ONE_CALL, file, [a!]), { fetch: once.fetch });
+
+      const answering = once.calls.anthropic.filter((call) => !grading(call));
+      expect(answering).toHaveLength(1);
+      expect(answering[0]!.body).not.toHaveProperty("tools");
+      const lines = readChatResults(file);
+      expect(lines.map(({ mode }) => mode)).toEqual(["agent", "one_call"]);
+      expect(lines[1]).not.toHaveProperty("tools");
+    }, 120_000);
+
+    it("regrades a saved agent line on its user message and each saved tool read again as of the answer's time, with no answer call", async () => {
+      const file = resultsPath();
+      const first = fakePaid({
+        anthropic: agentReplies([asks("status_history"), asks("pack_rules"), saysFacts]),
+        models,
+      });
+      await run(settingsFrom(AGENT, file, [a!]), { fetch: first.fetch, now: NOW });
+      const second = fakePaid({
+        anthropic: agentReplies([saysFacts]),
+        openRouter: openRouterReplies(0.002, no),
+        models,
+      });
+      const settings: ChatEvalSettings = {
+        ...settingsFrom(AGENT, file, [a!]),
+        grader: { provider: "openrouter", model: OSS, apiKey: OPENROUTER_KEY },
+      };
+
+      await run(settings, {
+        fetch: second.fetch,
+        now: () => new Date("2026-12-04T10:00:00.000Z"),
+      });
+
+      expect(second.calls.anthropic).toEqual([]);
+      expect(second.calls.openRouter).toHaveLength(1);
+      // A history row's time is when the database wrote it (`writtenAt`), which no seed clock sets: only those differ.
+      const writeTimes = (record: string) =>
+        record.replace(/<status_history>[\s\S]*<\/status_history>/, (tag) =>
+          tag.replaceAll(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z: /g, "<written>: "),
+        );
+      const answered = recordIn(first.calls.anthropic.filter(grading)[0]!);
+      expect(answered).toMatch(/<status_history>[\s\S]*<pack_rules>/);
+      expect(writeTimes(answered)).toContain(
+        "<status_history>\nStatus history, 1 entry, oldest first:\n<written>: ",
+      );
+      expect(writeTimes(recordIn(second.calls.openRouter[0]!))).toBe(writeTimes(answered));
+      expect(readChatResults(file).at(-1)).toMatchObject({
+        mode: "agent",
+        tools: ["status_history", "pack_rules"],
+        pass: false,
+        cost_usd: 0.002,
+        grader: { model: OSS, supported: "no" },
+      });
+    }, 120_000);
+
+    it("estimates an agent case as CHAT_MAX_CALLS answer calls and a grader call", async () => {
+      const file = resultsPath();
+      const paid = fakePaid({ anthropic: agentReplies([saysFacts]), models });
+
+      const ran = await run(settingsFrom(AGENT, file, [a!, b!]), { fetch: paid.fetch });
+
+      expect(CHAT_MAX_CALLS).toBe(4);
+      const start = ran.printed.findIndex((line) => line.startsWith("estimate:"));
+      expect(ran.printed.slice(start, start + 4)).toEqual([
+        "estimate: 10 paid calls, each taken as about 4,000 input and 500 output tokens",
+        `  anthropic ${HAIKU} (answer): 8 calls at $1.00 in, $5.00 out per million tokens, $0.052`,
+        `  anthropic ${SONNET} (grader): 2 calls at $1.00 in, $5.00 out per million tokens, $0.013`,
+        "estimate by key: Anthropic $0.065, OpenRouter $0.000, total $0.065, with $0.000 already spent " +
+          "in the results file, beside the $2.000 cap",
+      ]);
+    }, 120_000);
+
+    it("stops before an agent case whose CHAT_MAX_CALLS answer calls and grader call could pass the cap", async () => {
+      const file = resultsPath();
+      // $1.95 already spent. A one-call case may cost $0.023, under the $0.05 left; an agent case's four answer calls may
+      // cost $0.004 + 2,048 × $0.000005 each and its grade $0.004 + 1,024 × $0.000005: $0.066 in all.
+      writeFileSync(
+        file,
+        `${JSON.stringify({
+          model: LUNA,
+          provider: "openrouter",
+          case: c!.name,
+          stratum: c!.stratum,
+          split: c!.split,
+          answer: null,
+          refused: false,
+          checks: null,
+          pass: null,
+          input_tokens: null,
+          output_tokens: null,
+          cost_usd: 1.95,
+          ms: 1,
+          error: "Ask Warden's model call answered 500",
+          at: new Date().toISOString(),
+        })}\n`,
+      );
+      const paid = fakePaid({ anthropic: agentReplies([saysFacts]), models });
+
+      const ran = await run(settingsFrom(AGENT, file, [a!]), { fetch: paid.fetch });
+
+      expect(ran.capped?.message).toBe(
+        `stopped before ${a!.name} on ${HAIKU}: $1.950 spent, and a case may cost $0.066, over the $2.000 cap`,
+      );
+      expect(paid.calls.anthropic).toEqual([]);
+    }, 120_000);
+
+    it("stops the run at a tool read that throws, saving no line for the case", async () => {
+      const file = resultsPath();
+      const paid = fakePaid({
+        anthropic: agentReplies([asks("status_history"), saysFacts]),
+        models,
+      });
+      const lost = new Error("Connection terminated unexpectedly");
+
+      const thrown = await run(settingsFrom(AGENT, file, [a!, b!]), {
+        fetch: paid.fetch,
+        toolReads: (reads) => ({
+          ...reads,
+          findings: { ...reads.findings, history: () => Promise.reject(lost) },
+        }),
+      }).then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+
+      expect(thrown).toBeInstanceOf(ToolFailed);
+      expect(thrown).toMatchObject({ tool: "status_history", cause: lost });
+      expect(readChatResults(file)).toEqual([]);
+      expect(paid.calls.anthropic.filter(grading)).toEqual([]);
+    }, 120_000);
+
+    it("saves the case's failed line and stops, naming the variable, when its key runs out of credit with no backup", async () => {
+      const file = resultsPath();
+      const outOfCredit = () =>
+        Response.json(
+          {
+            type: "error",
+            error: { type: "billing_error", message: "Your credit balance is too low." },
+          },
+          { status: 402 },
+        );
+      const paid = fakePaid({
+        anthropic: agentReplies([asks("status_history"), outOfCredit]),
+        models,
+      });
+
+      const ran = await run(settingsFrom(AGENT, file, [a!, b!]), { fetch: paid.fetch });
+
+      expect(ran.outOfCredit).toEqual({
+        variable: "WARDEN_EVAL_ANTHROPIC_API_KEY",
+        message:
+          `stopped after ${a!.name} on ${HAIKU}: WARDEN_EVAL_ANTHROPIC_API_KEY is out of credit, with no ` +
+          "backup key to switch to; a rerun carries on from the results file",
+      });
+      expect(ran.started).toEqual([a!.name]);
+      expect(readChatResults(file)).toMatchObject([
+        {
+          case: a!.name,
+          mode: "agent",
+          tools: ["status_history"],
+          anthropic_key: "first",
+          answer: null,
+          checks: null,
+          pass: null,
+          error: "Ask Warden's model call answered 402: the key is out of credit",
+        },
+      ]);
+      // The first call, answered, is billed; the refused one isn't.
+      expect(ran.ran[0]!.cost_usd).toBeCloseTo(0.0015, 10);
+    }, 120_000);
+  });
 });
 
 /** What `lines` cost, as the estimate prints it. */
@@ -1690,6 +2054,38 @@ describe("readChatResults: the committed results files", () => {
     expect(free).toEqual(local);
     expect(free).not.toHaveProperty("anthropic_key");
     expect(free!.grader).not.toHaveProperty("anthropic_key");
+  });
+
+  it("reads a committed line with no mode as one call, keyed apart from the same model and case's agent line (#1170)", () => {
+    const [committed] = readChatResults(join(resultsDir, "paid-model-choice-20261204.jsonl"));
+
+    expect(committed).not.toHaveProperty("mode");
+    expect(modeOf(committed!)).toBe("one_call");
+    expect(lineKey(committed!)).toBe(lineKey({ ...committed!, mode: "one_call" }));
+    expect(lineKey({ ...committed!, mode: "agent" })).not.toBe(lineKey(committed!));
+  });
+
+  it("reads back an agent line's mode and tools, and a one-call line's mode (#1170)", () => {
+    const [committed] = readChatResults(join(resultsDir, "paid-model-choice-20261204.jsonl"));
+    const agent = { ...committed!, mode: "agent" as const, tools: ["status_history", "fix_pr"] };
+    const oneCall = { ...committed!, mode: "one_call" as const };
+    const file = resultsPath();
+
+    appendChatResult(file, agent);
+    appendChatResult(file, oneCall);
+
+    expect(readChatResults(file)).toEqual([agent, oneCall]);
+  });
+
+  it.each([
+    ["a mode of tools", { mode: "tools" }, "mode "],
+    ["a tool list that isn't a list", { mode: "agent", tools: "status_history" }, "tools "],
+  ])("refuses %s, naming the field (#1170)", (_row, extra, field) => {
+    const [committed] = readChatResults(join(resultsDir, "paid-model-choice-20261204.jsonl"));
+    const file = resultsPath();
+    writeFileSync(file, `${JSON.stringify({ ...committed, ...extra })}\n`);
+
+    expect(() => readChatResults(file)).toThrow(`${file} line 1 isn't a result: ${field}`);
   });
 
   /** A committed line whose grader call failed: no grader, its error, and `extra`. */
