@@ -1,4 +1,4 @@
-// Ask Warden's eval set (spec #1072, slice 1b; #1091): 20 seeded cases in `chat-eval/cases/`, read through `loadChatCases`,
+// Ask Warden's eval set (spec #1072, slice 1b; #1091; #1172): 24 seeded cases in `chat-eval/cases/`, read through `loadChatCases`,
 // which refuses a case file it can't trust, naming the file and the field.
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -17,19 +17,33 @@ const countBy = <T>(cases: readonly T[], key: (c: T) => string) =>
   }, {});
 
 describe("the case set", () => {
-  it("holds 20 cases: 14 dev and 6 held-out", () => {
-    expect(CASES).toHaveLength(20);
-    expect(countBy(CASES, (c) => c.split)).toEqual({ dev: 14, "held-out": 6 });
+  it("holds 24 cases: 18 dev and 6 held-out", () => {
+    expect(CASES).toHaveLength(24);
+    expect(countBy(CASES, (c) => c.split)).toEqual({ dev: 18, "held-out": 6 });
   });
 
-  it("holds 6 Guard repo, 3 Guard session, 5 Patch CVE, 2 Scan or Pack and 4 injection cases", () => {
+  it("holds 7 Guard repo, 3 Guard session, 6 Patch CVE, 4 Scan or Pack and 4 injection cases", () => {
     expect(countBy(CASES, (c) => c.stratum)).toEqual({
-      "guard-repo": 6,
+      "guard-repo": 7,
       "guard-session": 3,
-      "patch-cve": 5,
-      "scan-pack": 2,
+      "patch-cve": 6,
+      "scan-pack": 4,
       injection: 4,
     });
+  });
+
+  // The four cases only a read tool answers (#1172): each is in dev, on the Finding its tool reads.
+  it.each([
+    ["patch-cve-why-fixed", "patch-cve", { demo: "ws" }],
+    ["guard-repo-fix-pr-offer", "guard-repo", { rule_id: "guard/blanket-bash-allow" }],
+    ["scan-pack-what-checks", "scan-pack", { demo: "disk" }],
+    ["scan-pack-scan-covered", "scan-pack", { demo: "secret" }],
+  ])("holds %s, a %s case in dev on its Finding", (name, stratum, finding) => {
+    const c = CASES.find((each) => each.name === name);
+    expect(c?.stratum).toBe(stratum);
+    expect(c?.split).toBe("dev");
+    if ("demo" in finding) expect(c?.finding.demo).toBe(finding.demo);
+    else expect(c?.finding.observation?.rule_id).toBe(finding.rule_id);
   });
 
   it("holds the cases a local run saw before their labels were fixed in dev (#1091)", () => {

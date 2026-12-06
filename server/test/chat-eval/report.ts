@@ -29,7 +29,10 @@ import {
 import {
   ANTHROPIC_BACKUP_KEY_VARIABLE,
   ANTHROPIC_KEY_VARIABLE,
+  CHAT_EVAL_MODES,
+  CHAT_MODE_VARIABLE,
   USE_BACKUP_VARIABLE,
+  type ChatEvalMode,
   type ChatEvalModel,
 } from "./settings.ts";
 
@@ -63,6 +66,14 @@ const ChatReportRun = z.strictObject({
    * other model are left out of its results, and said so. Absent: every model in the file.
    */
   models: z.array(z.string().min(1)).min(1).optional(),
+  /** How the run's model answered (#1172): its results file holds this mode's lines alone. Absent: `one_call`. */
+  mode: z.enum(CHAT_EVAL_MODES).optional(),
+  /**
+   * The cases in the eval set that joined it after the run (#1172 review), so its file has no line for them. Each
+   * other case needs a line from every model the run covers: a run that stopped partway is refused, never taken as one
+   * that predates its last cases. Absent: none.
+   */
+  predates: z.array(z.string().min(1)).min(1).optional(),
   /**
    * What changed since the previous run, and the failing dev cases it was made from (none for a change no case led to,
    * such as new candidates); null for the first run.
@@ -309,27 +320,27 @@ export const modelLabel = (line: Pick<ChatEvalResultLine, "provider" | "model">)
 export const runCovers = (run: Pick<ChatReportRun, "models">, label: string) =>
   run.models === undefined || run.models.includes(label);
 
+/** A run's mode: `one_call` when its run list names none (#1172). */
+const runMode = (run: Pick<ChatReportRun, "mode">): ChatEvalMode => run.mode ?? "one_call";
+
 /**
- * A run's view of its results file. Throws when the file holds lines of both modes (#1170) for one model: each model's
- * cases are keyed by case name alone, so one mode's lines would silently stand in for the other's. A run's own mode is
- * #1172's.
+ * A run's view of its results file. Throws when the file holds a line in a mode other than the run's (#1170, #1172):
+ * each model's cases are keyed by case name alone, so one mode's lines would silently stand in for the other's.
  */
 function viewOf(run: ChatReportRun, results: ChatReportInputs["results"]): RunView {
   const lines = results.get(run.results);
   if (lines === undefined) throw new Error(`no results given for ${run.results}`);
   const grader = graderRef(run.grader);
   const models = new Map<string, ModelView>();
-  const modes = new Map<string, ReturnType<typeof modeOf>>();
+  const mode = runMode(run);
   for (const line of lines) {
     const key = modelKeyOf(line);
-    const mode = modeOf(line);
-    const held = modes.get(key) ?? mode;
-    if (held !== mode)
+    if (modeOf(line) !== mode)
       throw new Error(
-        `${run.results} holds both one_call and agent lines for ${modelLabel(line)}: the report reads one mode a ` +
-          "model in a file, so keep each mode's lines in a file of its own",
+        `the run ${run.name} (mode ${mode}): ${run.results} holds a line in ${modeOf(line)} mode (${modelLabel(line)}, ` +
+          `case "${line.case}"): keep each mode's lines in a results file of their own, and name each run's mode ` +
+          "in docs/eval/chat-runs.json",
       );
-    modes.set(key, mode);
     const view: ModelView = models.get(key) ?? {
       key,
       label: modelLabel(line),
@@ -773,7 +784,8 @@ function taskChoice(about: readonly string[], cases: readonly ChatCase[]): strin
     "## Task choice",
     ...about,
     `The eval set is ${cases.length} cases in \`server/test/chat-eval/cases/\`, one question each about one Finding of a ` +
-      "seeded demo Team. The dev cases shape each change; the held-out cases are kept for the bar.",
+      "seeded demo Team. The dev cases shape each change; the held-out cases are kept for the bar. A run that " +
+      "predates a case names it under that run in the Runs section.",
     table(
       ["Stratum", "Dev", "Held-out", "All"],
       [
@@ -951,10 +963,11 @@ function runsTable(views: readonly RunView[]): string {
   return [
     "### Runs",
     table(
-      ["Run", "Results file", "Grader", "Change", "Spent"],
+      ["Run", "Results file", "Mode", "Grader", "Change", "Spent"],
       views.map(({ run, lines }) => [
         run.name,
         `\`${run.results}\``,
+        runMode(run),
         graderText(run.grader),
         run.change?.title ?? "first run",
         usd(lines.reduce((sum, line) => sum + line.cost_usd, 0)),
@@ -964,6 +977,12 @@ function runsTable(views: readonly RunView[]): string {
       [
         `#### ${run.name}`,
         ...run.notes,
+        ...(run.predates === undefined
+          ? []
+          : [
+              `Predates: ${run.predates.map((name) => `\`${name}\``).join(", ")}. These cases joined the eval set ` +
+                `after ${run.name}, so it has no line for them.`,
+            ]),
         ...(leftOut.length === 0
           ? []
           : [
@@ -1141,6 +1160,11 @@ function runningIt(): string {
         "before the next, and names the key's variable.",
       `- **Spending:** it prints its estimate before the first paid call and stops at ` +
         `$${CHAT_EVAL_PAID_CAP_USD} spent.`,
+      `- **Its mode:** \`${CHAT_MODE_VARIABLE}\` picks how the model answers: unset or \`one_call\` answers in one ` +
+        "call; `agent` answers through Ask Warden's agent with its read tools, on Anthropic's API only. Set it on " +
+        "each run, and point `WARDEN_EVAL_RESULTS` at a file for that mode: each mode's lines go in a results file " +
+        "of their own, as the report refuses a file holding both, and each report run names its mode in " +
+        "`docs/eval/chat-runs.json`. A run given a file holding the other mode's lines stops before any model call.",
       "- **A stopped run** carries on from its results file: the same command runs only the cases it hasn't saved.",
       "- **Its database:** it seeds each case's Team in the server tests' throwaway Postgres, as " +
         "`pnpm --filter @warden/server test` does.",

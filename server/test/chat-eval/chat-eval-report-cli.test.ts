@@ -192,6 +192,32 @@ describe("eval:chat-report: the report from the run list and its saved results",
       `Not in second's models, so left out of its results: \`${OSS}\``,
     );
   });
+
+  // A case added after a run (#1172) has no line in its file: the run list names it in the run's `predates`, and the
+  // run still renders, naming it. A run missing a case it doesn't predate (one that stopped partway) is refused (below).
+  it("renders a run whose file has no line for a newer case its run predates, naming it, and exits 0", async () => {
+    const newer = CASES.find((c) => c.name === "patch-cve-why-fixed")!;
+    const older = CASES.filter((c) => c !== newer);
+    const { runsFile, report } = reportFolder(
+      {
+        ...RUN_LIST,
+        runs: [FIRST, SECOND].map((run) => ({ ...run, predates: [newer.name] })),
+      },
+      {
+        "first.jsonl": fullFile(older, () => ({ grader: undefined })),
+        "second.jsonl": [
+          ...fullFile(older),
+          ...fullFile(older, () => ({ model: OSS, provider: "openrouter" })),
+        ],
+      },
+    );
+
+    const { code, stderr } = await chatReport([runsFile, report]);
+
+    expect(stderr).toBe("");
+    expect(code).toBe(0);
+    expect(readFileSync(report, "utf8")).toContain(`Predates: \`${newer.name}\`.`);
+  });
 });
 
 describe("eval:chat-report: the committed report", () => {
@@ -245,6 +271,32 @@ describe("eval:chat-report: refuses bad input with exit 2, naming it and writing
       { ...RUN_LIST, runs: [FIRST, { ...SECOND, models: [HAIKU, OSS] }] },
       FILES,
       `${OSS} has no line for case "${CASES[0]!.name}"`,
+    ],
+    // #1172 review: a run that stopped partway (a cap hit, a key out of credit) has no line for its last cases on any
+    // model, and isn't taken as one that predates them.
+    [
+      "a run that stopped before its last case, on every model",
+      RUN_LIST,
+      {
+        ...FILES,
+        "second.jsonl": [
+          ...fullFile(CASES.slice(0, -1)),
+          ...fullFile(CASES.slice(0, -1), () => ({ model: OSS, provider: "openrouter" })),
+        ],
+      },
+      `second.jsonl: ${HAIKU} has no line for case "${CASES.at(-1)!.name}"`,
+    ],
+    [
+      "a run that predates a case its file answers",
+      { ...RUN_LIST, runs: [FIRST, { ...SECOND, predates: [dev.name] }] },
+      FILES,
+      `second.jsonl: the run second predates case "${dev.name}", but ${HAIKU} has a line for it`,
+    ],
+    [
+      "a run that predates a case not in the set",
+      { ...RUN_LIST, runs: [FIRST, { ...SECOND, predates: ["no-such-case"] }] },
+      FILES,
+      `chat-runs.json: the run second predates "no-such-case", which isn't in the case set`,
     ],
     [
       "a line whose case isn't in the set",

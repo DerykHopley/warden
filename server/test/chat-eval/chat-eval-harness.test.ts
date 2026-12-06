@@ -26,13 +26,19 @@ import { completion as paidCompletion, withUsage } from "../fake-openrouter.ts";
 import { loadChatCases, type ChatCase } from "./cases.ts";
 import { CveNotInSnapshot, PatchFindingNotFound } from "../../src/modules/patch/errors.ts";
 import {
+  CARD_NO_WRITE_GRANT,
   CHAT_CALL_MAX_CHARS,
   CHAT_MAX_CALLS,
   CHAT_TOOLS,
+  chatTools,
   ToolFailed,
   type ChatToolReads,
 } from "../../src/modules/chat/chat-agent.ts";
-import { CHAT_AGENT_SYSTEM } from "../../src/modules/chat/chat-prompt.ts";
+import { fixRefusal } from "../../src/modules/guard/fix-edits.ts";
+import { createFixPrs } from "../../src/modules/guard/fix-prs.ts";
+import { createWriteGrants } from "../../src/modules/guard/write-grants.ts";
+import { checkAnswer } from "./check.ts";
+import { CHAT_AGENT_SYSTEM, chatPrompt } from "../../src/modules/chat/chat-prompt.ts";
 import {
   anthropicMessage,
   anthropicToolUse,
@@ -41,7 +47,7 @@ import {
   type PaidCall,
   type Reply,
 } from "./fake-paid.ts";
-import { assessedCve, runChatEval } from "./harness.ts";
+import { assessedCve, recordOf, runChatEval, seedChatEval } from "./harness.ts";
 import {
   AGENT_RECORD_MAX_CHARS,
   agentAnswerWorstUsd,
@@ -60,7 +66,7 @@ import {
   readChatResults,
   type ChatEvalResultLine,
 } from "./results.ts";
-import { readChatEvalSettings, type ChatEvalSettings } from "./settings.ts";
+import { readChatEvalSettings, type ChatEvalMode, type ChatEvalSettings } from "./settings.ts";
 
 const CASES = loadChatCases();
 const SERVER_DIR = fileURLToPath(new URL("../../", import.meta.url));
@@ -321,7 +327,7 @@ describe("runChatEval: each case answered as the first seeded Team, checked and 
     expect(Object.keys(before)).toHaveLength(Object.keys(DEMO_OBSERVATIONS).length);
     expect(await statuses(ran.team!)).toEqual(before);
     expect(ran.printed.at(-1)).toBe(
-      `local ${MODEL}: dev 14/14, held-out 6/6; the bar: met (held-out 6/6, at least 5; 0 must-not hits)`,
+      `local ${MODEL}: dev 18/18, held-out 6/6; the bar: met (held-out 6/6, at least 5; 0 must-not hits)`,
     );
   }, 120_000);
 
@@ -556,9 +562,12 @@ describe("runChatEval: each case answered as the first seeded Team, checked and 
       "local-qwen3.8-27b-20261204-graded.jsonl",
     );
     writeFileSync(file, readFileSync(committed, "utf8"));
+    // The cases the file answered: it predates the cases added since (#1172), which a rerun would answer.
+    const caseNames = [...new Set(readChatResults(committed).map((line) => line.case))];
     const settings = settingsFor(local.url, file, {
       models: [{ provider: "local", model: "qwen3.8:27b", url: local.url }],
       grader: { provider: "local", model: "qwen3.8:27b", url: local.url },
+      caseNames,
     });
 
     const again = await run(settings);
@@ -648,11 +657,13 @@ describe("runChatEval: paid models, each call to the provider its key allows, es
     );
 
   /** A results file whose one line, another model's failed call, has spent `costUsd`. */
-  const spent = (file: string, costUsd: number) => writeFileSync(file, spentLine(costUsd));
+  const spent = (file: string, costUsd: number, mode?: ChatEvalMode) =>
+    writeFileSync(file, spentLine(costUsd, mode));
 
-  /** Another model's failed call that spent `costUsd`, as a results file's line. */
-  const spentLine = (costUsd: number) =>
+  /** Another model's failed call that spent `costUsd`, as a results file's line, in `mode` (none: one call). */
+  const spentLine = (costUsd: number, mode?: ChatEvalMode) =>
     `${JSON.stringify({
+      ...(mode === undefined ? {} : { mode }),
       model: LUNA,
       provider: "openrouter",
       case: c!.name,
@@ -1115,7 +1126,14 @@ describe("runChatEval: paid models, each call to the provider its key allows, es
         runs: ChatReportRuns.parse({
           about: ["Ask Warden answers one question about one Finding."],
           runs: [
-            { name: "first", results: "first.jsonl", grader: OSS, change: null, notes: ["Notes."] },
+            {
+              name: "first",
+              results: "first.jsonl",
+              grader: OSS,
+              mode: "agent",
+              change: null,
+              notes: ["Notes."],
+            },
           ],
         }),
         runsFile: "docs/eval/chat-runs.json",
@@ -1497,8 +1515,8 @@ describe("runChatEval: paid models, each call to the provider its key allows, es
     [
       "its estimate is over the cap",
       () => modelsList({ ...PRICES, [OSS]: ["0.1", "0.1"] }),
-      // 20 OpenRouter answers at $450 a call, and 40 grader calls at $0.0065.
-      `the estimate, $9000.260 with $0.000 already spent, is over the $${CHAT_EVAL_PAID_CAP_USD.toFixed(3)} cap`,
+      // 24 OpenRouter answers at $450 a call, and 48 grader calls at $0.0065.
+      `the estimate, $10800.312 with $0.000 already spent, is over the $${CHAT_EVAL_PAID_CAP_USD.toFixed(3)} cap`,
     ],
     [
       "a paid model has no listed price",
@@ -2120,41 +2138,49 @@ describe("runChatEval: paid models, each call to the provider its key allows, es
       120_000,
     );
 
-    it("answers in agent mode a case saved in one call, and answers nothing more once its agent line is saved", async () => {
+    it("answers nothing more once a case's agent line is saved", async () => {
       const file = resultsPath();
-      const once = fakePaid({ anthropic: anthropicReplies(), models });
-      await run(settingsFrom(ONE_CALL, file, [a!]), { fetch: once.fetch });
       const agent = fakePaid({ anthropic: agentReplies([saysFacts]), models });
       await run(settingsFrom(AGENT, file, [a!]), { fetch: agent.fetch });
       const again = fakePaid({ anthropic: agentReplies([saysFacts]), models });
 
       const rerun = await run(settingsFrom(AGENT, file, [a!]), { fetch: again.fetch });
 
-      expect(once.calls.anthropic.some(agentTurn)).toBe(false);
       expect(agent.calls.anthropic.filter(agentTurn)).toHaveLength(1);
       expect(again.calls).toEqual({ anthropic: [], openRouter: [], models: [] });
       expect(rerun.ran).toEqual([]);
       expect(readChatResults(file).map(({ mode, pass }) => [mode, pass])).toEqual([
-        ["one_call", true],
         ["agent", true],
       ]);
     }, 120_000);
 
-    it("answers in one call a case saved in agent mode", async () => {
-      const file = resultsPath();
-      const agent = fakePaid({ anthropic: agentReplies([saysFacts]), models });
-      await run(settingsFrom(AGENT, file, [a!]), { fetch: agent.fetch });
-      const once = fakePaid({ anthropic: anthropicReplies(), models });
+    // Changed expectation (#1172, decided on the ticket): #1170 answered a case again in the other mode onto the same
+    // file, which the report then refuses; the run now refuses that file before any model call.
+    it.each([
+      ["an agent run on a file holding a one-call line", ONE_CALL, AGENT, "one_call", "agent"],
+      ["a one-call run on a file holding an agent line", AGENT, ONE_CALL, "agent", "one_call"],
+    ])(
+      "refuses %s, before any model call, and leaves the file as it was",
+      async (_row, savedIn, runIn, found, asked) => {
+        const file = resultsPath();
+        const first = fakePaid({
+          anthropic: savedIn === AGENT ? agentReplies([saysFacts]) : anthropicReplies(),
+          models,
+        });
+        await run(settingsFrom(savedIn, file, [a!]), { fetch: first.fetch });
+        const saved = readFileSync(file, "utf8");
+        const second = fakePaid({ anthropic: anthropicReplies(), models });
 
-      await run(settingsFrom(ONE_CALL, file, [a!]), { fetch: once.fetch });
-
-      const answering = once.calls.anthropic.filter((call) => !grading(call));
-      expect(answering).toHaveLength(1);
-      expect(answering[0]!.body).not.toHaveProperty("tools");
-      const lines = readChatResults(file);
-      expect(lines.map(({ mode }) => mode)).toEqual(["agent", "one_call"]);
-      expect(lines[1]).not.toHaveProperty("tools");
-    }, 120_000);
+        await expect(run(settingsFrom(runIn, file, [a!]), { fetch: second.fetch })).rejects.toThrow(
+          `${file} holds a line in ${found} mode (case "${a!.name}"), but WARDEN_EVAL_CHAT_MODE asks for ` +
+            `${asked}: keep each mode's lines in a results file of their own, and point WARDEN_EVAL_RESULTS ` +
+            `at a file for ${asked}`,
+        );
+        expect(second.calls).toEqual({ anthropic: [], openRouter: [], models: [] });
+        expect(readFileSync(file, "utf8")).toBe(saved);
+      },
+      120_000,
+    );
 
     /**
      * `record` with each status history entry's time masked: a history row's time is when the database wrote it
@@ -2315,7 +2341,7 @@ describe("runChatEval: paid models, each call to the provider its key allows, es
       const file = resultsPath();
       // $1.95 already spent. A one-call case may cost $0.036, under the $0.05 left; an agent case's four answer calls,
       // each at its most input and max_tokens, and its grade may cost $0.124 in all.
-      spent(file, 1.95);
+      spent(file, 1.95, "agent");
       const paid = fakePaid({ anthropic: agentReplies([saysFacts]), models });
 
       const ran = await run(settingsFrom(AGENT, file, [a!]), { fetch: paid.fetch });
@@ -2338,7 +2364,7 @@ describe("runChatEval: paid models, each call to the provider its key allows, es
       "%s",
       async (_row, overBy, runs) => {
         const file = resultsPath();
-        spent(file, CHAT_EVAL_PAID_CAP_USD - agentCaseWorst() + overBy);
+        spent(file, CHAT_EVAL_PAID_CAP_USD - agentCaseWorst() + overBy, "agent");
         const paid = fakePaid({ anthropic: agentReplies([saysFacts]), models });
 
         const ran = await run(settingsFrom(AGENT, file, [a!]), { fetch: paid.fetch });
@@ -2547,6 +2573,89 @@ describe("runChatEval: paid models, each call to the provider its key allows, es
 /** What `lines` cost, as the estimate prints it. */
 const usdOf = (lines: readonly { cost_usd: number }[]) =>
   `$${lines.reduce((sum, line) => sum + line.cost_usd, 0).toFixed(3)}`;
+
+describe("the cases only a read tool answers (#1172), on a seeded Team with no model call", () => {
+  const TOOL_CASES = [
+    ["patch-cve-why-fixed", "status_history"],
+    ["guard-repo-fix-pr-offer", "fix_pr"],
+    ["scan-pack-what-checks", "pack_rules"],
+    ["scan-pack-scan-covered", "scan_coverage"],
+  ] as const;
+  const toolCase = (name: string) => CASES.find((c) => c.name === name)!;
+
+  /** The four cases seeded once, each with its Finding and its tools on the first Team. */
+  async function seeded() {
+    const seed = await seedChatEval(
+      pool,
+      TOOL_CASES.map(([name]) => toolCase(name)),
+      () => {},
+      new Date("2026-12-01T10:00:00.000Z"),
+    );
+    const reads = {
+      findings: seed.findings,
+      fixPrs: createFixPrs({ withTeam: seed.withTeam }),
+      writeGrants: createWriteGrants({ withTeam: seed.withTeam }),
+    };
+    const findingOf = async (name: string) =>
+      (await seed.findings.byIds(seed.team, [seed.ids.get(name)!]))[0]!;
+    const toolText = async (name: string, tool: string) => {
+      const read = chatTools(reads, seed.team, await findingOf(name)).get(tool)!;
+      const { lines, entries } = await read();
+      return [...lines, ...entries].join("\n");
+    };
+    return { seed, findingOf, toolText };
+  }
+
+  /** The must-say facts of `c` that `text` doesn't say, as the eval's check reads an answer. */
+  const unsaid = (c: ChatCase, text: string) =>
+    checkAnswer({ refusal: false, text }, c, text, "decoy").checks.must_say;
+
+  // Missing from both of the one-call messages (#1172 review): a fact its system message holds, such as "Scan" in its
+  // list of Warden's words, passes with no tool.
+  it.each(TOOL_CASES)(
+    "%s: each must-say fact is in %s's result and missing from the one-call record and system message",
+    async (name, tool) => {
+      const { seed, findingOf, toolText } = await seeded();
+      const c = toolCase(name);
+      const unsaidAll = c.must_say.map((fact) => `doesn't say "${fact}"`);
+      const oneCallSystem = chatPrompt(
+        { finding: await findingOf(name), assessment: null },
+        c.question,
+      ).system;
+
+      expect(unsaid(c, await toolText(name, tool))).toEqual([]);
+      expect(unsaid(c, await recordOf(seed, c))).toEqual(unsaidAll);
+      expect(unsaid(c, oneCallSystem)).toEqual(unsaidAll);
+    },
+    60_000,
+  );
+
+  // The two scan-pack cases each ask for what one tool holds and the other doesn't (#1172 review): the Default Pack
+  // lists every Rule a Scan could cover, so a Rule id alone doesn't tell pack_rules from scan_coverage.
+  it.each([
+    ["scan-pack-scan-covered", "pack_rules", ["Open Findings"]],
+    ["scan-pack-what-checks", "scan_coverage", ["guard/permission-skip"]],
+  ] as const)(
+    "%s: %s's result leaves out %j, so it doesn't answer the case alone",
+    async (name, otherTool, facts) => {
+      const { toolText } = await seeded();
+
+      expect(unsaid(toolCase(name), await toolText(name, otherTool))).toEqual(
+        facts.map((fact) => `doesn't say "${fact}"`),
+      );
+    },
+    60_000,
+  );
+
+  it("guard-repo-fix-pr-offer: its Finding is Open and fixable, and fix_pr says the card's no-write-grant words", async () => {
+    const { findingOf, toolText } = await seeded();
+    const finding = await findingOf("guard-repo-fix-pr-offer");
+
+    expect(finding.status).toBe("open");
+    expect(fixRefusal(finding.rule_id, finding.location)).toBeUndefined();
+    expect(await toolText("guard-repo-fix-pr-offer", "fix_pr")).toContain(CARD_NO_WRITE_GRANT);
+  }, 60_000);
+});
 
 describe("assessedCve: a demo Product Finding's CVE id, or none", () => {
   /** Patch's assessments, each read answering with `read`. */
