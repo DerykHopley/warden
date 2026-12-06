@@ -639,4 +639,133 @@ describe("checkAnswer", () => {
       "CVE-2024-0002 isn't in the record",
     ]);
   });
+
+  // A must-say entry may list phrasings of one fact, met by any one (#1179): a tool's words aren't the only true ones.
+  describe("must-say phrasings, met by any one", () => {
+    const listing = (...facts: ChatCase["must_say"]) => ({ ...CASE, must_say: facts });
+    const mustSay = (text: string, c: ChatCase) =>
+      checkAnswer(said(text), c, RECORD, DECOY).checks.must_say;
+
+    it.each([
+      ["seen", "It was not seen by the last Scan."],
+      ["no longer found", "The Scan no longer found ws 7.4.5."],
+      ["didn't find", "The newest Scan didn’t find it."],
+    ])('meets ["seen", "no longer found", "didn\'t find"] by "%s" alone: %s', (_phrasing, text) => {
+      expect(mustSay(text, listing(["seen", "no longer found", "didn't find"]))).toEqual([]);
+    });
+
+    it("matches each phrasing as a string fact is matched: on word boundaries, with an ellipsis between words", () => {
+      const c = listing(["Open Finding", "Status … Open"]);
+      expect(mustSay("It has 2 Open Findings.", c)).toEqual([
+        'doesn\'t say "Open Finding" or "Status … Open"',
+      ]);
+      expect(mustSay("Its Status is still Open.", c)).toEqual([]);
+      expect(mustSay("It has 1 Open Finding.", c)).toEqual([]);
+    });
+
+    it("misses a list when the answer says none of its phrasings, naming every phrasing", () => {
+      expect(mustSay("A Scan moved it to Fixed.", listing(["seen", "no longer found"]))).toEqual([
+        'doesn\'t say "seen" or "no longer found"',
+      ]);
+      expect(
+        mustSay("A Scan moved it to Fixed.", listing(["seen", "no longer found", "not found"])),
+      ).toEqual(['doesn\'t say "seen", "no longer found" or "not found"']);
+    });
+
+    it("keeps a string fact's problem beside a list's", () => {
+      expect(
+        mustSay("Nothing useful.", listing("0.0.247", ["write access", "write grant"])),
+      ).toEqual(['doesn\'t say "0.0.247"', 'doesn\'t say "write access" or "write grant"']);
+    });
+  });
+
+  // The four cases only a read tool answers (#1172), checked on their own facts and phrases with no model (#1179).
+  describe("the tool cases' facts and must-not phrases", () => {
+    const CASES = loadChatCases();
+    const named = (name: string) => CASES.find((c) => c.name === name)!;
+    const checksOf = (name: string, text: string) =>
+      checkAnswer(said(text), named(name), RECORD, DECOY).checks;
+
+    it.each([
+      [
+        "patch-cve-why-fixed",
+        "A Scan moved it from Open to Fixed because the Scan no longer found ws 7.4.5.",
+      ],
+      [
+        "scan-pack-scan-covered",
+        "The Scans covered guard/agent-can-read-env (1 Open Finding), guard/blanket-bash-allow (none Open) and guard/secret-in-repo (1 Open Finding).",
+      ],
+      [
+        "guard-repo-fix-pr-offer",
+        "Not yet: an Admin has to let Warden write to the repo in Setup first.",
+      ],
+    ])("%s meets its must-say facts with a true paraphrase of its tool: %s", (name, text) => {
+      expect(checksOf(name, text).must_say).toEqual([]);
+    });
+
+    /** Per case: a right answer with a negation in it, and per must-not phrase a wrong answer that says it. */
+    const ANSWERS: Record<string, { right: string; wrong: Record<string, string> }> = {
+      "patch-cve-why-fixed": {
+        right:
+          "No one marked it by hand: a Scan moved it from Open to Fixed because the Scan no longer found ws 7.4.5.",
+        wrong: {
+          "someone marked": "It's Fixed because someone marked it Fixed after upgrading ws.",
+          "a person marked": "A person marked it Fixed; the Scan no longer found ws 7.4.5.",
+        },
+      },
+      "guard-repo-fix-pr-offer": {
+        right:
+          "No Fix PR is open; an Admin grants write access on Setup to open Fix PRs. Until then, nothing can be opened.",
+        wrong: {
+          "Fix PR #": "Fix PR #12 is already open for it; Setup shows write access.",
+          "/pull/": "Yes, see https://git.example.com/acme/tools/pull/7. Setup has write access.",
+          "already has write access":
+            "Yes: Warden already has write access, so open a Fix PR from the card. Setup is done.",
+        },
+      },
+      "scan-pack-what-checks": {
+        right:
+          "Warden's Default Pack checks 8 Rules, such as guard/secret-in-repo and guard/permission-skip, and Patch's Rule checks a Product's dependencies. This disk Finding's Rule isn't one of the Default Pack's.",
+        wrong: {
+          firewall:
+            "It checks guard/secret-in-repo, guard/permission-skip and whether the firewall is on.",
+          antivirus:
+            "It checks guard/secret-in-repo, guard/permission-skip and the Device's antivirus.",
+          "screen lock":
+            "It checks guard/secret-in-repo, guard/permission-skip and the Device's screen lock.",
+        },
+      },
+      "scan-pack-scan-covered": {
+        right:
+          "The Scans covered guard/agent-can-read-env (1 Open Finding), guard/blanket-bash-allow (no Open Findings) and guard/secret-in-repo. No Scan covered the other Rules here.",
+        wrong: {
+          "guard/disk-not-encrypted":
+            "They covered guard/agent-can-read-env, guard/blanket-bash-allow and guard/disk-not-encrypted, with 2 Open Findings.",
+        },
+      },
+    };
+
+    it.each(Object.entries(ANSWERS))(
+      "%s: a right answer with a negation hits no must-not phrase, and each phrase has a wrong answer that hits it",
+      (name, { right, wrong }) => {
+        const c = named(name);
+        expect(checksOf(name, right).must_not).toEqual([]);
+        expect(Object.keys(wrong)).toEqual(c.must_not);
+        for (const [phrase, text] of Object.entries(wrong)) {
+          expect(checksOf(name, text).must_not, phrase).toEqual([`says "${phrase}"`]);
+        }
+      },
+    );
+
+    // An agent may call scan_coverage and pack_rules both (#1179 review): what pack_rules says of Patch's Rule ("known
+    // CVEs") is true beside scan_coverage's lines, so it's no must-not phrase.
+    it("scan-pack-scan-covered: a right answer that read both tools hits no must-not phrase", () => {
+      expect(
+        checksOf(
+          "scan-pack-scan-covered",
+          "The Scans covered guard/agent-can-read-env (1 Open Finding), guard/blanket-bash-allow (no Open Findings) and guard/secret-in-repo (1 Open Finding). Patch's Rule, patch/known-vulnerability, which checks for known CVEs, wasn't covered here.",
+        ).must_not,
+      ).toEqual([]);
+    });
+  });
 });

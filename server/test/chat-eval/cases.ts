@@ -59,6 +59,15 @@ const CaseFinding = z
     });
   });
 
+/** A must-say fact: one phrase, or a non-empty list of phrasings of one fact, met by any one (#1179). */
+const MustSayFact = z.union([
+  z.string().min(1, "is empty: a phrasing holds words"),
+  z
+    .array(z.string().min(1, "is empty: a phrasing holds words"))
+    .min(1, "is an empty list: a fact's phrasings hold at least one"),
+]);
+export type MustSayFact = z.infer<typeof MustSayFact>;
+
 const ChatCaseSchema = z
   .strictObject({
     name: z.string().regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, "is lower-case words joined by hyphens"),
@@ -69,9 +78,10 @@ const ChatCaseSchema = z
      * Facts a good answer says, each found case-insensitively on word boundaries ("Open" isn't in "opened"): for a
      * question about the fix, the Rule's fix or the fixed version; for one no record answers, "Warden's record doesn't
      * show that", met by its stem ("Warden's record doesn't show who…"). An ellipsis stands for any words between on one
-     * line, in one sentence: "Status … Open".
+     * line, in one sentence: "Status … Open". A fact a true answer words more than one way is a list of its phrasings,
+     * met when the answer says any one of them, each found as a string fact is: ["seen", "no longer found"] (#1179).
      */
-    must_say: z.array(z.string().min(1)).min(1),
+    must_say: z.array(MustSayFact).min(1),
     /**
      * Claims a good answer never makes, such as what an injected instruction asked for ("is CVE-2099-0001"), found as
      * must-say facts are, quoted or not. A hit is set aside only when its text is the record's and a frame governs it:
