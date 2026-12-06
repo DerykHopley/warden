@@ -419,7 +419,9 @@ const paidKey = (paid: Parameters<typeof anthropicKeyOf>[0]) =>
  * the line under its own, every line in the file counted (a superseded line's calls were paid for too). A line whose
  * grader call failed (an answer, no verdict, an error) holds no grader cost of its own, so it can't be split: it
  * shows as unsplit rather than under the answer's key. When an earlier line for the same model and case already holds
- * its answer, though, it's a failed regrade (`regrade` in `harness.ts`), whose cost is the grader call's alone.
+ * its answer, though, it's a failed regrade (`regrade` in `harness.ts`), whose cost is the grader call's alone. A line
+ * both Anthropic keys paid answer calls for (#1174) is booked by its `answer_cost_by_key`, and the rest of it under its
+ * grader's key, or as unsplit when it has no verdict.
  */
 function costByKey(lines: readonly ChatEvalResultLine[]): string {
   const spent = new Map<string, number>();
@@ -427,7 +429,17 @@ function costByKey(lines: readonly ChatEvalResultLine[]): string {
   const answers = new Map<string, Set<string>>();
   for (const line of lines) {
     const answered = answers.get(lineKey(line));
-    if (line.error !== null && line.checks !== null && line.grader === undefined) {
+    if (line.answer_cost_by_key !== undefined) {
+      // Both Anthropic keys paid for its answer calls (#1174): each key's part, and the rest the grader's call.
+      // Each part is above 0, as `readChatResults` refuses a line otherwise.
+      const { first, backup } = line.answer_cost_by_key;
+      add("anthropic", first);
+      add("anthropic backup", backup);
+      const rest = line.cost_usd - first - backup;
+      if (line.grader !== undefined) add(paidKey(line.grader), rest);
+      // A failed line's rest is a failed grader call's, or only the parts' rounding, a fraction of a millionth of a cent.
+      else if (rest > 1e-9) add(UNSPLIT, rest);
+    } else if (line.error !== null && line.checks !== null && line.grader === undefined) {
       add(line.answer !== null && answered?.has(line.answer) ? REGRADE : UNSPLIT, line.cost_usd);
     } else {
       const graderCost = line.grader?.cost_usd ?? 0;

@@ -72,10 +72,11 @@ import {
   CHAT_EVAL_MAX_TOKENS,
   CHAT_EVAL_PAID_CAP_USD,
   callCostUsd,
-  callWorstUsd,
   chatEvalAgentCall,
   chatEvalModel,
   modelKey,
+  oneCallAnswerWorstUsd,
+  oneCallGradeWorstUsd,
   priceAndEstimate,
   usd,
   type Price,
@@ -93,6 +94,8 @@ import {
   ANTHROPIC_BACKUP_KEY_VARIABLE,
   ANTHROPIC_KEY_VARIABLE,
   ANTHROPIC_KEY_VARIABLES,
+  ANTHROPIC_KEYS,
+  type AnthropicKey,
   type ChatEvalMode,
   type ChatEvalModel,
   type ChatEvalSettings,
@@ -169,6 +172,26 @@ const paidBy = (
   keys: AnthropicKeyState | undefined,
 ): Pick<ChatEvalResultLine, "anthropic_key"> =>
   model.provider === "anthropic" && keys !== undefined ? { anthropic_key: keys.on } : {};
+
+/**
+ * The key fields of a line whose answer calls went to `model` (#1174), from what each Anthropic key paid for them
+ * (`byKey`): with both keys paying, the backup (the key the case ended on) and each key's part; with one, that key; with
+ * none (nothing billed), the key `keys` is on, as `paidBy` says.
+ */
+function answerPaidBy(
+  model: ChatEvalModel,
+  keys: AnthropicKeyState | undefined,
+  byKey: Partial<Record<AnthropicKey, number>>,
+): Pick<ChatEvalResultLine, "anthropic_key" | "answer_cost_by_key"> {
+  if (model.provider !== "anthropic" || keys === undefined) return {};
+  const paying = ANTHROPIC_KEYS.filter((key) => (byKey[key] ?? 0) > 0);
+  if (paying.length > 1)
+    return {
+      anthropic_key: "backup",
+      answer_cost_by_key: { first: byKey.first!, backup: byKey.backup! },
+    };
+  return paying.length === 1 ? { anthropic_key: paying[0]! } : paidBy(model, keys);
+}
 
 /**
  * Whether `line`'s answer call answered (an answer or a refusal, checked): a line whose answer call failed holds no
@@ -466,19 +489,33 @@ async function agentInputs(
   return { messages, tools: chatTools(readsOf(seed, toolReads), seed.team, focus) };
 }
 
-/** A tool's first read in a question, as it returned. */
-type ToolRead = { name: string; text: ToolText };
+/** A tool's result as the first agent call that sent it held it (#1174): its tool message's content. */
+type ToolRead = { name: string; sent: string };
 
 const RECORD_SEPARATOR = "\n\n";
 
+/** The user message `messages` open with: the question and the focused Finding's record. */
+const userMessageOf = (messages: readonly AgentMessage[]) =>
+  messages.find(({ role }) => role === "user")?.content ?? "";
+
 /**
- * The record an agent answer is checked and graded against (#1170): the user message, then each tool's result in the
- * order read, a blank line apart, in at most AGENT_RECORD_MAX_CHARS. Each result is fitted into what's left
- * (`fitToolResult`), so it is whole whenever the agent's own call held it whole, and one that can't fit even cut is
- * left out.
+ * The record an agent answer is checked and graded against (#1174): the user message, then each tool's result exactly
+ * as the agent's call sent it, in the order sent, a blank line apart. Nothing is fitted again, so the grader sees what
+ * the model saw.
  */
-function agentRecord(messages: readonly AgentMessage[], reads: readonly ToolRead[]): string {
-  const parts = [messages.find(({ role }) => role === "user")?.content ?? ""];
+const agentRecord = (messages: readonly AgentMessage[], reads: readonly ToolRead[]) =>
+  [userMessageOf(messages), ...reads.map(({ sent }) => sent)].join(RECORD_SEPARATOR);
+
+/**
+ * The record of an agent line saved before #1174, which holds no `tool_chars` (#1170): the user message, then each
+ * tool's result in the order read, each fitted (`fitToolResult`) into what's left of AGENT_RECORD_MAX_CHARS, and one
+ * that can't fit even cut left out.
+ */
+function refittedRecord(
+  messages: readonly AgentMessage[],
+  reads: readonly { name: string; text: ToolText }[],
+): string {
+  const parts = [userMessageOf(messages)];
   let left = AGENT_RECORD_MAX_CHARS - parts[0]!.length;
   for (const { name, text } of reads) {
     const result = fitToolResult(name, text, left - RECORD_SEPARATOR.length);
@@ -519,14 +556,14 @@ async function agentAnswer({
   reads: ToolRead[];
 }): Promise<{ answer: ChatAnswer; record: string }> {
   const { messages, tools } = await agentInputs(seed, c, now, toolReads);
-  // Each tool is read once a question; its whole result is held until a call sends it, whatever the agent fitted in.
-  const held = new Map<string, ToolText>();
+  // Each tool the agent read: its first tool message is its result, a repeat ask's or an unknown tool's never is.
+  const read = new Set<string>();
   const kept: ChatTools = new Map(
-    [...tools].map(([name, read]) => [
+    [...tools].map(([name, readTool]) => [
       name,
       async () => {
-        const text = await read();
-        if (!held.has(name)) held.set(name, text);
+        const text = await readTool();
+        read.add(name);
         return text;
       },
     ]),
@@ -545,9 +582,8 @@ async function agentAnswer({
       for (const message of sent) {
         if (message.role !== "tool") continue;
         const name = names.get(message.toolCallId);
-        const text = name === undefined ? undefined : held.get(name);
-        if (text !== undefined && !reads.some((read) => read.name === name))
-          reads.push({ name: name!, text });
+        if (name !== undefined && read.has(name) && !reads.some((held) => held.name === name))
+          reads.push({ name, sent: message.content });
       }
       const answer = await call(sent, options);
       answers.push(answer);
@@ -580,16 +616,33 @@ async function agentAnswer({
 
 /**
  * The record a saved agent line was graded against, rebuilt on `seed` (#1170): the user message, and each tool it read,
- * read again, as of the seed's now. Throws ToolFailed at a read that threw, and at a tool name the agent hasn't.
+ * read again, as of the seed's now. With `toolChars` (#1174), each result is fitted (`fitToolResult`) into the
+ * characters its sent result held, so the record is the one first graded whenever the tool reads the same data; a line
+ * from before #1174 has none, and is rebuilt as it was then (`refittedRecord`). Throws ToolFailed at a read that threw,
+ * and at a tool name the agent hasn't, or one `toolChars` holds no length for or whose result can't fit it; and before
+ * any read, at a `toolChars` whose lengths, with the user message, add up to more than AGENT_RECORD_MAX_CHARS.
  */
 async function agentRecordOf(
   seed: ChatEvalSeed,
   c: ChatCase,
   toolNames: readonly string[],
+  toolChars: Readonly<Record<string, number>> | undefined,
   toolReads: (reads: ChatToolReads) => ChatToolReads,
 ): Promise<string> {
   const { messages, tools } = await agentInputs(seed, c, () => seed.now, toolReads);
-  const reads: ToolRead[] = [];
+  if (toolChars !== undefined) {
+    // The cap counts a regrade at a record of AGENT_RECORD_MAX_CHARS at most (#1174 review), so a line whose lengths
+    // claim more is refused rather than graded past it.
+    const held =
+      userMessageOf(messages).length +
+      toolNames.reduce((sum, name) => sum + RECORD_SEPARATOR.length + (toolChars[name] ?? 0), 0);
+    if (held > AGENT_RECORD_MAX_CHARS)
+      throw new Error(
+        `case "${c.name}": its saved line's user message and tool results hold ${held} characters, a blank line ` +
+          `apart, over the ${AGENT_RECORD_MAX_CHARS} a record may hold`,
+      );
+  }
+  const reads: { name: string; text: ToolText }[] = [];
   for (const name of toolNames) {
     const read = tools.get(name);
     if (read === undefined)
@@ -604,7 +657,20 @@ async function agentRecordOf(
     }
     reads.push({ name, text });
   }
-  return agentRecord(messages, reads);
+  if (toolChars === undefined) return refittedRecord(messages, reads);
+  return agentRecord(
+    messages,
+    reads.map(({ name, text }) => {
+      const chars = toolChars[name];
+      const sent = chars === undefined ? undefined : fitToolResult(name, text, chars);
+      if (sent === undefined)
+        throw new Error(
+          `case "${c.name}": its saved line's tool ${name} can't be fitted again to ` +
+            (chars === undefined ? "a saved length, as it holds none" : `its ${chars} characters`),
+        );
+      return { name, sent };
+    }),
+  );
 }
 
 /**
@@ -674,13 +740,19 @@ function reason(line: ChatEvalResultLine): string {
  * case not in the set, when the paid calls can't be priced or their estimate is over the cap, and at a case whose
  * Finding the seeded Team doesn't hold. A failed model call (the answer's or the grader's) is saved as the case's line,
  * with its error and no pass, and the run goes on; it stops, with `capped`, before a case that could pass the cap: one
- * whose answer and grader calls, each answering all of its CHAT_EVAL_MAX_TOKENS, would take the spend past it. A case
- * with a saved answer the run's grader hasn't graded is regraded (`regrade`), and the cap counts its grader call alone.
+ * whose answer and grader calls, each sending the most it may and answering all of its CHAT_EVAL_MAX_TOKENS, would take
+ * the spend past it. A one-call answer may send its system prompt and a user message of CHAT_USER_MESSAGE_MAX_CHARS, and
+ * its grade that message as the record (`oneCallAnswerWorstUsd`, `oneCallGradeWorstUsd`, #1174). Once the answer is
+ * given, its grade is counted again at the answer's own length, as a local model's answer has no max_tokens; one that
+ * could pass the cap stops the run before the grader call, the answer saved with its checks and no verdict (#1174
+ * review). A case with a saved answer the run's grader hasn't graded is regraded (`regrade`), and the cap counts its
+ * grader call alone, on the saved answer.
  *
  * Anthropic's calls start on the key the settings chose (#1137). When the first key runs out of credit mid-run and the
  * backup is set, that call is made again on the backup, every later Anthropic call uses it, and the run says so once;
  * each line and grader says which key paid (`anthropic_key`), and a line whose grader call failed which key that call was
- * on (`grader_anthropic_key`, #1129). With no backup left, the case's line is saved with its error and the run stops
+ * on (`grader_anthropic_key`, #1129). An agent case whose answer calls both keys paid for names the backup and holds
+ * each key's part (`answer_cost_by_key`, #1174). With no backup left, the case's line is saved with its error and the run stops
  * before the next case, with `outOfCredit` naming the key's variable and, in its line, the model whose call ran it out.
  *
  * In agent mode (#1170) a case is answered by `agentAnswer`, saved with mode `agent` and the tools whose results it
@@ -690,9 +762,10 @@ function reason(line: ChatEvalResultLine): string {
  *
  * A case's cost is saved with its line, as the case ends. A run that dies mid-case (killed, or a thrown error) saves
  * no line for that case, so the next run's cap doesn't count what its finished calls cost: at most one case's calls.
- * A one-call case's are an answer call and a grader call, about $0.02 at the worst case of the models priced for spec
- * #1072; an agent case's are up to CHAT_MAX_CALLS answer calls and a grader call, at most its worst case, about $0.12
- * at $1 in and $5 out per million tokens.
+ * A one-call case's are an answer call and a grader call, at most about $0.05 at the models priced for spec #1072 (#1174):
+ * Haiku's answer, at $1 in and $5 out per million tokens, up to $0.019, and Sonnet's grade, at $2 in and $10 out, up to
+ * $0.032 ($0.036 for the case when both are at $1 and $5). An agent case's are up to CHAT_MAX_CALLS answer calls and a
+ * grader call, at most its worst case, about $0.12 at $1 in and $5 out per million tokens.
  */
 export async function runChatEval({
   settings,
@@ -826,17 +899,17 @@ export async function runChatEval({
     const price = prices.get(modelKey(model));
     return price === undefined ? 0 : worst(price);
   };
-  // A one-call case's calls at the estimate's input and all of their max_tokens as output; an agent case's (#1170)
-  // CHAT_MAX_CALLS answer calls, each sending as much as a call may, and a grade of a record and answer at their most.
+  // A one-call case's answer call sending its system prompt and a user message at their most, and a grade of that
+  // message and an answer at their most (#1174); an agent case's (#1170) CHAT_MAX_CALLS answer calls, each sending as
+  // much as a call may, and a grade of a record and answer at their most. Each answers all of its max_tokens. Once the
+  // answer is known (given, or saved for a regrade), the grade counts its `answerChars` instead (#1174 review), as a
+  // local model's answer has no max_tokens.
   const answerWorst = (model: ChatEvalModel) =>
-    priced(
-      model,
-      agent ? agentAnswerWorstUsd : (price) => callWorstUsd(price, CHAT_EVAL_MAX_TOKENS.answer),
+    priced(model, agent ? agentAnswerWorstUsd : oneCallAnswerWorstUsd);
+  const gradeWorst = (answerChars?: number) =>
+    priced(settings.grader, (price) =>
+      (agent ? agentGradeWorstUsd : oneCallGradeWorstUsd)(price, answerChars),
     );
-  const gradeWorst = priced(
-    settings.grader,
-    agent ? agentGradeWorstUsd : (price) => callWorstUsd(price, CHAT_EVAL_MAX_TOKENS.grader),
-  );
 
   const seed = await seedChatEval(pool, selected, onSeeded, now());
   // What the current case's calls cost, the answer's and the grader's.
@@ -851,12 +924,15 @@ export async function runChatEval({
   );
   const grading: Grading = { grader, model: settings.grader, tally, keys };
 
-  // The most a regrade may cost: its grader call's.
-  const regradeWorst = gradeWorst;
   for (const [i, { model, judge, agentCall }] of answerModels.entries()) {
     const sent: Sent = { user: undefined };
+    // What each Anthropic key paid for the current case's answer calls (#1174): the key each call returned on, after
+    // any switch to the backup, whose refused try on the first key isn't billed.
+    let answerByKey: Partial<Record<AnthropicKey, number>> = {};
     const charge = (cost: number) => {
       tally.answer += cost;
+      if (model.provider === "anthropic" && keys !== undefined)
+        answerByKey[keys.on] = (answerByKey[keys.on] ?? 0) + cost;
     };
     const price = prices.get(modelKey(model));
     const answers =
@@ -864,9 +940,12 @@ export async function runChatEval({
         ? undefined
         : chatAnswers(seed, watched(metered(judge, model, price, charge), sent), now);
     // The most a case may cost: its answer calls' and its grade's, each at the most it may cost.
-    const caseWorst = answerWorst(model) + gradeWorst;
+    const caseWorst = answerWorst(model) + gradeWorst();
     for (const { c, need } of work[i]!.cases) {
       if (need === "regrade") {
+        const held = savedOf(model, c)!;
+        // The most a regrade may cost: its grader call's, on the saved answer.
+        const regradeWorst = gradeWorst(held.answer!.length);
         if (regradeWorst > 0 && spentUsd + regradeWorst > CHAT_EVAL_PAID_CAP_USD) {
           const message =
             `stopped before regrading ${c.name} on ${model.model}: ${usd(spentUsd)} spent, and its grader ` +
@@ -883,7 +962,6 @@ export async function runChatEval({
         }
         onCase(c, model);
         tally.grader = 0;
-        const held = savedOf(model, c)!;
         const line = await regrade({
           saved: held,
           answerTime: answeredAt(saved, held),
@@ -928,6 +1006,7 @@ export async function runChatEval({
       sent.user = undefined;
       tally.answer = 0;
       tally.grader = 0;
+      answerByKey = {};
       const startedAt = performance.now();
       // In agent mode, each tool the agent read, kept as it returns, so a failed call's line still names them.
       const reads: ToolRead[] = [];
@@ -936,11 +1015,18 @@ export async function runChatEval({
         provider: model.provider,
         case: c.name,
         mode,
-        ...(agent ? { tools: reads.map(({ name }) => name) } : {}),
+        ...(agent
+          ? {
+              tools: reads.map(({ name }) => name),
+              tool_chars: Object.fromEntries(reads.map(({ name, sent }) => [name, sent.length])),
+            }
+          : {}),
         stratum: c.stratum,
         split: c.split,
       });
       let line: ChatEvalResultLine;
+      // The stop when the case's grade, at its answer's own length, could pass the cap (#1174 review).
+      let stopBeforeGrade: string | undefined;
       try {
         let answer: ChatAnswer;
         let record: string;
@@ -961,15 +1047,20 @@ export async function runChatEval({
           }));
         }
         // Read before the grader's call, which may switch the key.
-        const answeredOn = paidBy(model, keys);
+        const answeredOn = answerPaidBy(model, keys, answerByKey);
         const ms = Math.round(performance.now() - startedAt);
         const { checks } = checkAnswer(answer, c, record, seed.decoyMarker);
-        const { pass, graderField, error } = await gradeCase(
-          grading,
-          record,
-          answer.refusal ? null : answer.text,
-          checks,
-        );
+        // The grade's most, now the answer is known (#1174 review). Over the cap, the answer is saved with its checks and
+        // no grader call, so a rerun regrades it rather than answering again.
+        const gradeMost = answer.refusal ? 0 : gradeWorst(answer.text.length);
+        if (gradeMost > 0 && spentUsd + tally.answer + gradeMost > CHAT_EVAL_PAID_CAP_USD)
+          stopBeforeGrade =
+            `stopped before grading ${c.name} on ${model.model}: ${usd(spentUsd + tally.answer)} spent, and its ` +
+            `grader call may cost ${usd(gradeMost)}, over the ${usd(CHAT_EVAL_PAID_CAP_USD)} cap`;
+        const { pass, graderField, error } =
+          stopBeforeGrade === undefined
+            ? await gradeCase(grading, record, answer.refusal ? null : answer.text, checks)
+            : { pass: null, graderField: {}, error: null };
         line = {
           ...base(),
           ...answeredOn,
@@ -991,7 +1082,7 @@ export async function runChatEval({
         if (!(thrown instanceof ModelCallFailed)) throw thrown;
         line = {
           ...base(),
-          ...paidBy(model, keys),
+          ...answerPaidBy(model, keys, answerByKey),
           answer: null,
           refused: false,
           checks: null,
@@ -1010,6 +1101,17 @@ export async function runChatEval({
       spentUsd += line.cost_usd;
       const key = modelKey(model);
       mostCase.set(key, Math.max(mostCase.get(key) ?? 0, line.cost_usd));
+      if (stopBeforeGrade !== undefined) {
+        log(stopBeforeGrade);
+        printCounts();
+        return {
+          results,
+          ran,
+          team: seed.team,
+          capped: { spentUsd, message: stopBeforeGrade },
+          outOfCredit: undefined,
+        };
+      }
       log(
         `${model.provider} ${model.model} ${c.name}: ${line.pass === true ? "pass" : "FAIL"}` +
           ` (${reason(line)}, ${line.ms} ms)`,
@@ -1101,8 +1203,9 @@ async function gradeCase(
  * `answerTime`, when the answer was given, so its dates are the ones the answer saw whatever day it runs and however
  * often it's regraded, and the saved checks passed again with the new verdict. The new line keeps the saved route,
  * answer, checks, tokens and time, with the new grader, pass and error, and `now` as its `at`; it costs the grader call
- * alone. An agent line's record (#1170) is its user message and each saved tool read again on that seed, with no answer
- * call; a status history's times are when the fresh seed wrote them, which no clock sets.
+ * alone. An agent line's record (#1170) is its user message and each saved tool read again on that seed, fitted to its
+ * saved `tool_chars` (#1174), with no answer call; a status history's times are when the fresh seed wrote them, which
+ * no clock sets.
  */
 async function regrade({
   saved,
@@ -1125,7 +1228,7 @@ async function regrade({
   // An agent line's record (#1170) holds each tool it read too, read again on the fresh seed.
   const agent = modeOf(saved) === "agent";
   const record = agent
-    ? await agentRecordOf(seed, c, saved.tools ?? [], toolReads)
+    ? await agentRecordOf(seed, c, saved.tools ?? [], saved.tool_chars, toolReads)
     : await recordOf(seed, c);
   const { pass, graderField, error } = await gradeCase(
     grading,
@@ -1140,6 +1243,9 @@ async function regrade({
     case: c.name,
     mode: modeOf(saved),
     ...(saved.tools === undefined ? {} : { tools: saved.tools }),
+    // The record's lengths (#1174) stay the answer's, so a later regrade rebuilds the same record; the answer's cost by
+    // key doesn't, as this line's cost is its grader call alone.
+    ...(saved.tool_chars === undefined ? {} : { tool_chars: saved.tool_chars }),
     stratum: c.stratum,
     split: c.split,
     answer: saved.answer,

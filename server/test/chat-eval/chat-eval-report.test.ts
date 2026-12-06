@@ -455,6 +455,33 @@ describe("renderChatReport: the summary", () => {
     );
   });
 
+  it("books a switched case's first-key answer calls under the first key, its backup calls and backup grader under the backup, and its total is still the file's sum of cost_usd (#1174)", () => {
+    const switched = DEV[0]!;
+    const lines = fullFile(CASES, (c) =>
+      c === switched
+        ? {
+            // Its first answer call paid on the first key, its second on the backup, and its grader on the backup.
+            anthropic_key: "backup" as const,
+            answer_cost_by_key: { first: 0.002, backup: 0.003 },
+            cost_usd: 0.006,
+            grader: sonnetSaid({ cost_usd: 0.001, anthropic_key: "backup" }),
+          }
+        : { cost_usd: 0.004, grader: sonnetSaid({ cost_usd: 0.001 }) },
+    );
+    const report = render([{ name: "first" }], { first: lines });
+    const n = CASES.length;
+
+    const cost = summaryRow(report, "first")("Cost by key");
+    expect(cost).toBe(
+      `anthropic $${(0.004 * (n - 1) + 0.002).toFixed(4)}, anthropic backup $0.0040`,
+    );
+    const shown = [...cost.matchAll(/\$([\d.]+)/g)].reduce((sum, m) => sum + Number(m[1]), 0);
+    expect(shown).toBeCloseTo(
+      lines.reduce((sum, line) => sum + line.cost_usd, 0),
+      4,
+    );
+  });
+
   /** What a line laid over `chatLine` holds when its answer came back and its grader call failed. */
   const graderFailed = (change: Partial<ChatEvalResultLine> = {}): Partial<ChatEvalResultLine> => ({
     pass: null,

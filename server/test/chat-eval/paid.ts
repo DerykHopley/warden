@@ -189,12 +189,23 @@ export async function readPrices(fetch: Fetch): Promise<Map<string, Price>> {
 export const callEstimateUsd = (price: Price) =>
   ESTIMATE_TOKENS.input * price.inputUsd + ESTIMATE_TOKENS.output * price.outputUsd;
 
-/** The most one call may cost: ESTIMATE_TOKENS' input and all of its `maxTokens` as output, at `price`. */
+/**
+ * One call at ESTIMATE_TOKENS' input and all of its `maxTokens` as output, at `price`. Not a call's most, and not what
+ * the cap counts: the run caps each case at its worst case (`oneCallAnswerWorstUsd`, `oneCallGradeWorstUsd` and the
+ * agent's, #1174), whose input can pass 4,000 tokens. Kept as the figure the tests check those against.
+ */
 export const callWorstUsd = (price: Price, maxTokens: number) =>
   ESTIMATE_TOKENS.input * price.inputUsd + maxTokens * price.outputUsd;
 
 /** Characters as the worst case counts them: 3 a token, rounded up, as the Judge's `promptTokens` counts text. */
 const tokensOfChars = (chars: number) => Math.ceil(chars / 3);
+
+/**
+ * An answer of `calls` answer calls, each of all its max_tokens, in characters at 3 a token: what a grade's worst case
+ * takes before the answer is known. A local model's call has no max_tokens, so once its answer is given, the grade's
+ * worst case counts the answer's own text instead (#1174 review).
+ */
+const answerMaxChars = (calls: number) => 3 * calls * CHAT_EVAL_MAX_TOKENS.answer;
 
 /**
  * Input a call sends beyond its messages and tools, in tokens: Anthropic's tool use system prompt (286 tokens for Haiku
@@ -236,21 +247,56 @@ export const agentAnswerWorstUsd = (price: Price) =>
     0,
   );
 
+/** The grader's prompt around an empty record and answer, in characters. */
+const GRADER_PROMPT_CHARS = graderPrompt("", "").reduce(
+  (sum, { content }) => sum + content.length,
+  0,
+);
+
 /**
  * The most input tokens grading an agent case may send (#1170): the grader's prompt around a record of
- * AGENT_RECORD_MAX_CHARS and an answer of every answer call's max_tokens, and ADDED_INPUT_TOKENS.
+ * AGENT_RECORD_MAX_CHARS and an answer of `answerChars` (by default, every answer call's max_tokens), and
+ * ADDED_INPUT_TOKENS.
  */
-export const agentGradeInputTokens = () =>
-  tokensOfChars(
-    graderPrompt("", "").reduce((sum, { content }) => sum + content.length, 0) +
-      AGENT_RECORD_MAX_CHARS,
-  ) +
-  CHAT_MAX_CALLS * CHAT_EVAL_MAX_TOKENS.answer +
+export const agentGradeInputTokens = (answerChars = answerMaxChars(CHAT_MAX_CALLS)) =>
+  tokensOfChars(GRADER_PROMPT_CHARS + AGENT_RECORD_MAX_CHARS + answerChars) + ADDED_INPUT_TOKENS;
+
+/**
+ * The most grading an agent case may cost (#1170): its input at its most, for an answer of `answerChars` when it's
+ * known, and all of the grader's max_tokens.
+ */
+export const agentGradeWorstUsd = (price: Price, answerChars?: number) =>
+  agentGradeInputTokens(answerChars) * price.inputUsd +
+  CHAT_EVAL_MAX_TOKENS.grader * price.outputUsd;
+
+/**
+ * The most input tokens a one-call case's answer call may send (#1174): its system prompt and a user message of
+ * CHAT_USER_MESSAGE_MAX_CHARS, and ADDED_INPUT_TOKENS. The one-call system prompt is the agent's less its tools
+ * paragraph, so CHAT_AGENT_SYSTEM's length bounds it.
+ */
+export const oneCallAnswerInputTokens = () =>
+  tokensOfChars(CHAT_AGENT_SYSTEM.length + CHAT_USER_MESSAGE_MAX_CHARS) + ADDED_INPUT_TOKENS;
+
+/** The most a one-call case's answer call may cost (#1174): its input at its most, and all of its max_tokens. */
+export const oneCallAnswerWorstUsd = (price: Price) =>
+  oneCallAnswerInputTokens() * price.inputUsd + CHAT_EVAL_MAX_TOKENS.answer * price.outputUsd;
+
+/**
+ * The most input tokens grading a one-call case may send (#1174): the grader's prompt around a record of
+ * CHAT_USER_MESSAGE_MAX_CHARS (the user message the answer call sent) and an answer of `answerChars` (by default, the
+ * answer call's max_tokens), and ADDED_INPUT_TOKENS.
+ */
+export const oneCallGradeInputTokens = (answerChars = answerMaxChars(1)) =>
+  tokensOfChars(GRADER_PROMPT_CHARS + CHAT_USER_MESSAGE_MAX_CHARS + answerChars) +
   ADDED_INPUT_TOKENS;
 
-/** The most grading an agent case may cost (#1170): its input at its most, and all of the grader's max_tokens. */
-export const agentGradeWorstUsd = (price: Price) =>
-  agentGradeInputTokens() * price.inputUsd + CHAT_EVAL_MAX_TOKENS.grader * price.outputUsd;
+/**
+ * The most grading a one-call case may cost (#1174), and so a one-call regrade: its input at its most, for an answer of
+ * `answerChars` when it's known (a saved answer, or one just given), and all of the grader's max_tokens.
+ */
+export const oneCallGradeWorstUsd = (price: Price, answerChars?: number) =>
+  oneCallGradeInputTokens(answerChars) * price.inputUsd +
+  CHAT_EVAL_MAX_TOKENS.grader * price.outputUsd;
 
 /** An amount in dollars, as the estimate and the cap print it. */
 export const usd = (amount: number) => `$${amount.toFixed(3)}`;
