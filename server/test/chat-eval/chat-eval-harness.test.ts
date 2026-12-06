@@ -66,7 +66,7 @@ import {
   readChatResults,
   type ChatEvalResultLine,
 } from "./results.ts";
-import { readChatEvalSettings, type ChatEvalSettings } from "./settings.ts";
+import { readChatEvalSettings, type ChatEvalMode, type ChatEvalSettings } from "./settings.ts";
 
 const CASES = loadChatCases();
 const SERVER_DIR = fileURLToPath(new URL("../../", import.meta.url));
@@ -657,11 +657,13 @@ describe("runChatEval: paid models, each call to the provider its key allows, es
     );
 
   /** A results file whose one line, another model's failed call, has spent `costUsd`. */
-  const spent = (file: string, costUsd: number) => writeFileSync(file, spentLine(costUsd));
+  const spent = (file: string, costUsd: number, mode?: ChatEvalMode) =>
+    writeFileSync(file, spentLine(costUsd, mode));
 
-  /** Another model's failed call that spent `costUsd`, as a results file's line. */
-  const spentLine = (costUsd: number) =>
+  /** Another model's failed call that spent `costUsd`, as a results file's line, in `mode` (none: one call). */
+  const spentLine = (costUsd: number, mode?: ChatEvalMode) =>
     `${JSON.stringify({
+      ...(mode === undefined ? {} : { mode }),
       model: LUNA,
       provider: "openrouter",
       case: c!.name,
@@ -2136,41 +2138,49 @@ describe("runChatEval: paid models, each call to the provider its key allows, es
       120_000,
     );
 
-    it("answers in agent mode a case saved in one call, and answers nothing more once its agent line is saved", async () => {
+    it("answers nothing more once a case's agent line is saved", async () => {
       const file = resultsPath();
-      const once = fakePaid({ anthropic: anthropicReplies(), models });
-      await run(settingsFrom(ONE_CALL, file, [a!]), { fetch: once.fetch });
       const agent = fakePaid({ anthropic: agentReplies([saysFacts]), models });
       await run(settingsFrom(AGENT, file, [a!]), { fetch: agent.fetch });
       const again = fakePaid({ anthropic: agentReplies([saysFacts]), models });
 
       const rerun = await run(settingsFrom(AGENT, file, [a!]), { fetch: again.fetch });
 
-      expect(once.calls.anthropic.some(agentTurn)).toBe(false);
       expect(agent.calls.anthropic.filter(agentTurn)).toHaveLength(1);
       expect(again.calls).toEqual({ anthropic: [], openRouter: [], models: [] });
       expect(rerun.ran).toEqual([]);
       expect(readChatResults(file).map(({ mode, pass }) => [mode, pass])).toEqual([
-        ["one_call", true],
         ["agent", true],
       ]);
     }, 120_000);
 
-    it("answers in one call a case saved in agent mode", async () => {
-      const file = resultsPath();
-      const agent = fakePaid({ anthropic: agentReplies([saysFacts]), models });
-      await run(settingsFrom(AGENT, file, [a!]), { fetch: agent.fetch });
-      const once = fakePaid({ anthropic: anthropicReplies(), models });
+    // Changed expectation (#1172, decided on the ticket): #1170 answered a case again in the other mode onto the same
+    // file, which the report then refuses; the run now refuses that file before any model call.
+    it.each([
+      ["an agent run on a file holding a one-call line", ONE_CALL, AGENT, "one_call", "agent"],
+      ["a one-call run on a file holding an agent line", AGENT, ONE_CALL, "agent", "one_call"],
+    ])(
+      "refuses %s, before any model call, and leaves the file as it was",
+      async (_row, savedIn, runIn, found, asked) => {
+        const file = resultsPath();
+        const first = fakePaid({
+          anthropic: savedIn === AGENT ? agentReplies([saysFacts]) : anthropicReplies(),
+          models,
+        });
+        await run(settingsFrom(savedIn, file, [a!]), { fetch: first.fetch });
+        const saved = readFileSync(file, "utf8");
+        const second = fakePaid({ anthropic: anthropicReplies(), models });
 
-      await run(settingsFrom(ONE_CALL, file, [a!]), { fetch: once.fetch });
-
-      const answering = once.calls.anthropic.filter((call) => !grading(call));
-      expect(answering).toHaveLength(1);
-      expect(answering[0]!.body).not.toHaveProperty("tools");
-      const lines = readChatResults(file);
-      expect(lines.map(({ mode }) => mode)).toEqual(["agent", "one_call"]);
-      expect(lines[1]).not.toHaveProperty("tools");
-    }, 120_000);
+        await expect(run(settingsFrom(runIn, file, [a!]), { fetch: second.fetch })).rejects.toThrow(
+          `${file} holds a line in ${found} mode (case "${a!.name}"), but WARDEN_EVAL_CHAT_MODE asks for ` +
+            `${asked}: keep each mode's lines in a results file of their own, and point WARDEN_EVAL_RESULTS ` +
+            `at a file for ${asked}`,
+        );
+        expect(second.calls).toEqual({ anthropic: [], openRouter: [], models: [] });
+        expect(readFileSync(file, "utf8")).toBe(saved);
+      },
+      120_000,
+    );
 
     /**
      * `record` with each status history entry's time masked: a history row's time is when the database wrote it
@@ -2331,7 +2341,7 @@ describe("runChatEval: paid models, each call to the provider its key allows, es
       const file = resultsPath();
       // $1.95 already spent. A one-call case may cost $0.036, under the $0.05 left; an agent case's four answer calls,
       // each at its most input and max_tokens, and its grade may cost $0.124 in all.
-      spent(file, 1.95);
+      spent(file, 1.95, "agent");
       const paid = fakePaid({ anthropic: agentReplies([saysFacts]), models });
 
       const ran = await run(settingsFrom(AGENT, file, [a!]), { fetch: paid.fetch });
@@ -2354,7 +2364,7 @@ describe("runChatEval: paid models, each call to the provider its key allows, es
       "%s",
       async (_row, overBy, runs) => {
         const file = resultsPath();
-        spent(file, CHAT_EVAL_PAID_CAP_USD - agentCaseWorst() + overBy);
+        spent(file, CHAT_EVAL_PAID_CAP_USD - agentCaseWorst() + overBy, "agent");
         const paid = fakePaid({ anthropic: agentReplies([saysFacts]), models });
 
         const ran = await run(settingsFrom(AGENT, file, [a!]), { fetch: paid.fetch });

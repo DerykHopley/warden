@@ -1151,7 +1151,7 @@ function runningIt(): string {
         "call; `agent` answers through Ask Warden's agent with its read tools, on Anthropic's API only. Set it on " +
         "each run, and point `WARDEN_EVAL_RESULTS` at a file for that mode: each mode's lines go in a results file " +
         "of their own, as the report refuses a file holding both, and each report run names its mode in " +
-        "`docs/eval/chat-runs.json`.",
+        "`docs/eval/chat-runs.json`. A run given a file holding the other mode's lines stops before any model call.",
       "- **A stopped run** carries on from its results file: the same command runs only the cases it hasn't saved.",
       "- **Its database:** it seeds each case's Team in the server tests' throwaway Postgres, as " +
         "`pnpm --filter @warden/server test` does.",

@@ -95,6 +95,7 @@ import {
   ANTHROPIC_KEY_VARIABLE,
   ANTHROPIC_KEY_VARIABLES,
   ANTHROPIC_KEYS,
+  CHAT_MODE_VARIABLE,
   type AnthropicKey,
   type ChatEvalMode,
   type ChatEvalModel,
@@ -812,6 +813,15 @@ export async function runChatEval({
   const stray = saved.find((line) => !names.has(line.case));
   if (stray !== undefined)
     throw new Error(`${file} holds a result for "${stray.case}", which isn't a case`);
+  // One mode a results file (#1172): the report refuses a file holding both, so a mixed file is refused here, before
+  // any call is paid for.
+  const otherMode = saved.find((line) => modeOf(line) !== mode);
+  if (otherMode !== undefined)
+    throw new Error(
+      `${file} holds a line in ${modeOf(otherMode)} mode (case "${otherMode.case}"), but ${CHAT_MODE_VARIABLE} ` +
+        `asks for ${mode}: keep each mode's lines in a results file of their own, and point WARDEN_EVAL_RESULTS ` +
+        `at a file for ${mode}`,
+    );
   // Each (model, case)'s current line says what it needs: an answer, a regrade of its saved answer, or nothing.
   const current = currentLines(saved, settings.grader);
   // A saved line answers a case in its own mode only (#1170): a one-call answer leaves the agent's to give, and back.
