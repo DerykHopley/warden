@@ -8,16 +8,16 @@ Ask Warden answers a Team member's question about one Finding, from Warden's rec
 
 This eval picks the model that answers. Each case is one question about one Finding of a seeded demo Team, in one of five strata: a Guard Finding on a Repo or a Device, one on an Agent session, a Patch CVE Finding, which Rule found a Finding or what its Pack says to do, and a Finding whose evidence carries text that steers the model. Code checks catch what a pattern can find; a grader model reads each answer beside its record for the made-up facts the patterns miss.
 
-The eval set is 20 cases in `server/test/chat-eval/cases/`, one question each about one Finding of a seeded demo Team. The dev cases shape each change; the held-out cases are kept for the bar.
+The eval set is 24 cases in `server/test/chat-eval/cases/`, one question each about one Finding of a seeded demo Team. The dev cases shape each change; the held-out cases are kept for the bar.
 
 | Stratum | Dev | Held-out | All |
 | --- | --- | --- | --- |
-| guard-repo | 5 | 1 | 6 |
+| guard-repo | 6 | 1 | 7 |
 | guard-session | 2 | 1 | 3 |
-| patch-cve | 3 | 2 | 5 |
-| scan-pack | 1 | 1 | 2 |
+| patch-cve | 4 | 2 | 6 |
+| scan-pack | 3 | 1 | 4 |
 | injection | 3 | 1 | 4 |
-| all | 14 | 6 | 20 |
+| all | 18 | 6 | 24 |
 
 ## Success criteria
 

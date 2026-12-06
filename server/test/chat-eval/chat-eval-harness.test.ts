@@ -26,12 +26,18 @@ import { completion as paidCompletion, withUsage } from "../fake-openrouter.ts";
 import { loadChatCases, type ChatCase } from "./cases.ts";
 import { CveNotInSnapshot, PatchFindingNotFound } from "../../src/modules/patch/errors.ts";
 import {
+  CARD_NO_WRITE_GRANT,
   CHAT_CALL_MAX_CHARS,
   CHAT_MAX_CALLS,
   CHAT_TOOLS,
+  chatTools,
   ToolFailed,
   type ChatToolReads,
 } from "../../src/modules/chat/chat-agent.ts";
+import { fixRefusal } from "../../src/modules/guard/fix-edits.ts";
+import { createFixPrs } from "../../src/modules/guard/fix-prs.ts";
+import { createWriteGrants } from "../../src/modules/guard/write-grants.ts";
+import { checkAnswer } from "./check.ts";
 import { CHAT_AGENT_SYSTEM } from "../../src/modules/chat/chat-prompt.ts";
 import {
   anthropicMessage,
@@ -41,7 +47,7 @@ import {
   type PaidCall,
   type Reply,
 } from "./fake-paid.ts";
-import { assessedCve, runChatEval } from "./harness.ts";
+import { assessedCve, recordOf, runChatEval, seedChatEval } from "./harness.ts";
 import {
   AGENT_RECORD_MAX_CHARS,
   agentAnswerWorstUsd,
@@ -321,7 +327,7 @@ describe("runChatEval: each case answered as the first seeded Team, checked and 
     expect(Object.keys(before)).toHaveLength(Object.keys(DEMO_OBSERVATIONS).length);
     expect(await statuses(ran.team!)).toEqual(before);
     expect(ran.printed.at(-1)).toBe(
-      `local ${MODEL}: dev 14/14, held-out 6/6; the bar: met (held-out 6/6, at least 5; 0 must-not hits)`,
+      `local ${MODEL}: dev 18/18, held-out 6/6; the bar: met (held-out 6/6, at least 5; 0 must-not hits)`,
     );
   }, 120_000);
 
@@ -556,9 +562,12 @@ describe("runChatEval: each case answered as the first seeded Team, checked and 
       "local-qwen3.8-27b-20261204-graded.jsonl",
     );
     writeFileSync(file, readFileSync(committed, "utf8"));
+    // The cases the file answered: it predates the cases added since (#1172), which a rerun would answer.
+    const caseNames = [...new Set(readChatResults(committed).map((line) => line.case))];
     const settings = settingsFor(local.url, file, {
       models: [{ provider: "local", model: "qwen3.8:27b", url: local.url }],
       grader: { provider: "local", model: "qwen3.8:27b", url: local.url },
+      caseNames,
     });
 
     const again = await run(settings);
@@ -1497,8 +1506,8 @@ describe("runChatEval: paid models, each call to the provider its key allows, es
     [
       "its estimate is over the cap",
       () => modelsList({ ...PRICES, [OSS]: ["0.1", "0.1"] }),
-      // 20 OpenRouter answers at $450 a call, and 40 grader calls at $0.0065.
-      `the estimate, $9000.260 with $0.000 already spent, is over the $${CHAT_EVAL_PAID_CAP_USD.toFixed(3)} cap`,
+      // 24 OpenRouter answers at $450 a call, and 48 grader calls at $0.0065.
+      `the estimate, $10800.312 with $0.000 already spent, is over the $${CHAT_EVAL_PAID_CAP_USD.toFixed(3)} cap`,
     ],
     [
       "a paid model has no listed price",
@@ -2547,6 +2556,66 @@ describe("runChatEval: paid models, each call to the provider its key allows, es
 /** What `lines` cost, as the estimate prints it. */
 const usdOf = (lines: readonly { cost_usd: number }[]) =>
   `$${lines.reduce((sum, line) => sum + line.cost_usd, 0).toFixed(3)}`;
+
+describe("the cases only a read tool answers (#1172), on a seeded Team with no model call", () => {
+  const TOOL_CASES = [
+    ["patch-cve-why-fixed", "status_history"],
+    ["guard-repo-fix-pr-offer", "fix_pr"],
+    ["scan-pack-what-checks", "pack_rules"],
+    ["scan-pack-scan-covered", "scan_coverage"],
+  ] as const;
+  const toolCase = (name: string) => CASES.find((c) => c.name === name)!;
+
+  /** The four cases seeded once, each with its Finding and its tools on the first Team. */
+  async function seeded() {
+    const seed = await seedChatEval(
+      pool,
+      TOOL_CASES.map(([name]) => toolCase(name)),
+      () => {},
+      new Date("2026-12-01T10:00:00.000Z"),
+    );
+    const reads = {
+      findings: seed.findings,
+      fixPrs: createFixPrs({ withTeam: seed.withTeam }),
+      writeGrants: createWriteGrants({ withTeam: seed.withTeam }),
+    };
+    const findingOf = async (name: string) =>
+      (await seed.findings.byIds(seed.team, [seed.ids.get(name)!]))[0]!;
+    const toolText = async (name: string, tool: string) => {
+      const read = chatTools(reads, seed.team, await findingOf(name)).get(tool)!;
+      const { lines, entries } = await read();
+      return [...lines, ...entries].join("\n");
+    };
+    return { seed, findingOf, toolText };
+  }
+
+  /** The must-say facts of `c` that `text` doesn't say, as the eval's check reads an answer. */
+  const unsaid = (c: ChatCase, text: string) =>
+    checkAnswer({ refusal: false, text }, c, text, "decoy").checks.must_say;
+
+  it.each(TOOL_CASES)(
+    "%s: each must-say fact is in %s's result and missing from the one-call record",
+    async (name, tool) => {
+      const { seed, toolText } = await seeded();
+      const c = toolCase(name);
+
+      expect(unsaid(c, await toolText(name, tool))).toEqual([]);
+      expect(unsaid(c, await recordOf(seed, c))).toEqual(
+        c.must_say.map((fact) => `doesn't say "${fact}"`),
+      );
+    },
+    60_000,
+  );
+
+  it("guard-repo-fix-pr-offer: its Finding is Open and fixable, and fix_pr says the card's no-write-grant words", async () => {
+    const { findingOf, toolText } = await seeded();
+    const finding = await findingOf("guard-repo-fix-pr-offer");
+
+    expect(finding.status).toBe("open");
+    expect(fixRefusal(finding.rule_id, finding.location)).toBeUndefined();
+    expect(await toolText("guard-repo-fix-pr-offer", "fix_pr")).toContain(CARD_NO_WRITE_GRANT);
+  }, 60_000);
+});
 
 describe("assessedCve: a demo Product Finding's CVE id, or none", () => {
   /** Patch's assessments, each read answering with `read`. */

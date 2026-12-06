@@ -5,8 +5,8 @@
 // it (#1110; none when it's missing). Anything wrong in the inputs exits 2, naming it, and writes nothing: so does a
 // report path that is one of the files it reads (by any name) or lies inside `chat-results/`, an empty results file, a
 // line whose case isn't in the case set or whose split or stratum isn't its case's, a model the run covers missing a
-// case (a run's `models` names those it covers; with none named, it covers every model in its file), and a hand label
-// with no line its run's grader graded.
+// case its file answers (a run's `models` names those it covers; with none named, it covers every model in its file;
+// a case no line in the file names came after the run), and a hand label with no line its run's grader graded.
 import {
   existsSync,
   lstatSync,
@@ -68,13 +68,16 @@ function caseMismatch(line: ChatEvalResultLine, c: ChatCase | undefined): string
 
 /**
  * The first case in the case set's order that a model `run` covers has no line for in `lines`, as a message: each
- * model the run list names for it, or each model with a line when it names none.
+ * model the run list names for it, or each model with a line when it names none. Only the cases some line in `lines`
+ * names count: a case added after the file was written (#1172) has none, and the run predates it.
  */
 function missingCase(
   run: ChatReportRun,
   lines: readonly ChatEvalResultLine[],
-  cases: readonly ChatCase[],
+  allCases: readonly ChatCase[],
 ): string | null {
+  const answered = new Set(lines.map((line) => line.case));
+  const cases = allCases.filter((c) => answered.has(c.name));
   const byModel = new Map<string, Set<string>>(
     (run.models ?? []).map((label) => [label, new Set<string>()]),
   );

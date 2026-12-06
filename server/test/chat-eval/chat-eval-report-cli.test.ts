@@ -192,6 +192,26 @@ describe("eval:chat-report: the report from the run list and its saved results",
       `Not in second's models, so left out of its results: \`${OSS}\``,
     );
   });
+
+  // A case added after a run (#1172) has no line from any model in its file: the run predates it, and still renders.
+  // A model missing a case another model in the same file answered is still refused (below).
+  it("renders a run whose file no model answered a newer case in, and exits 0", async () => {
+    const newer = CASES.find((c) => c.name === "patch-cve-why-fixed")!;
+    const older = CASES.filter((c) => c !== newer);
+    const { runsFile, report } = reportFolder(RUN_LIST, {
+      "first.jsonl": fullFile(older, () => ({ grader: undefined })),
+      "second.jsonl": [
+        ...fullFile(older),
+        ...fullFile(older, () => ({ model: OSS, provider: "openrouter" })),
+      ],
+    });
+
+    const { code, stderr } = await chatReport([runsFile, report]);
+
+    expect(stderr).toBe("");
+    expect(code).toBe(0);
+    expect(readFileSync(report, "utf8")).not.toContain(newer.name);
+  });
 });
 
 describe("eval:chat-report: the committed report", () => {
