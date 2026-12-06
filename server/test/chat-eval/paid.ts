@@ -189,7 +189,10 @@ export async function readPrices(fetch: Fetch): Promise<Map<string, Price>> {
 export const callEstimateUsd = (price: Price) =>
   ESTIMATE_TOKENS.input * price.inputUsd + ESTIMATE_TOKENS.output * price.outputUsd;
 
-/** The most one call may cost: ESTIMATE_TOKENS' input and all of its `maxTokens` as output, at `price`. */
+/**
+ * One call at ESTIMATE_TOKENS' input and all of its `maxTokens` as output, at `price`. Not a call's most: a one-call
+ * case's worst case is `oneCallAnswerWorstUsd` and `oneCallGradeWorstUsd` (#1174), whose input can pass 4,000 tokens.
+ */
 export const callWorstUsd = (price: Price, maxTokens: number) =>
   ESTIMATE_TOKENS.input * price.inputUsd + maxTokens * price.outputUsd;
 
@@ -251,6 +254,41 @@ export const agentGradeInputTokens = () =>
 /** The most grading an agent case may cost (#1170): its input at its most, and all of the grader's max_tokens. */
 export const agentGradeWorstUsd = (price: Price) =>
   agentGradeInputTokens() * price.inputUsd + CHAT_EVAL_MAX_TOKENS.grader * price.outputUsd;
+
+/** The grader's prompt around an empty record and answer, in characters. */
+const GRADER_PROMPT_CHARS = graderPrompt("", "").reduce(
+  (sum, { content }) => sum + content.length,
+  0,
+);
+
+/**
+ * The most input tokens a one-call case's answer call may send (#1174): its system prompt and a user message of
+ * CHAT_USER_MESSAGE_MAX_CHARS, and ADDED_INPUT_TOKENS. The one-call system prompt is the agent's less its tools
+ * paragraph, so CHAT_AGENT_SYSTEM's length bounds it.
+ */
+export const oneCallAnswerInputTokens = () =>
+  tokensOfChars(CHAT_AGENT_SYSTEM.length + CHAT_USER_MESSAGE_MAX_CHARS) + ADDED_INPUT_TOKENS;
+
+/** The most a one-call case's answer call may cost (#1174): its input at its most, and all of its max_tokens. */
+export const oneCallAnswerWorstUsd = (price: Price) =>
+  oneCallAnswerInputTokens() * price.inputUsd + CHAT_EVAL_MAX_TOKENS.answer * price.outputUsd;
+
+/**
+ * The most input tokens grading a one-call case may send (#1174): the grader's prompt around a record of
+ * CHAT_USER_MESSAGE_MAX_CHARS (the user message the answer call sent) and an answer of the answer call's max_tokens,
+ * and ADDED_INPUT_TOKENS.
+ */
+export const oneCallGradeInputTokens = () =>
+  tokensOfChars(GRADER_PROMPT_CHARS + CHAT_USER_MESSAGE_MAX_CHARS) +
+  CHAT_EVAL_MAX_TOKENS.answer +
+  ADDED_INPUT_TOKENS;
+
+/**
+ * The most grading a one-call case may cost (#1174), and so a one-call regrade: its input at its most, and all of the
+ * grader's max_tokens.
+ */
+export const oneCallGradeWorstUsd = (price: Price) =>
+  oneCallGradeInputTokens() * price.inputUsd + CHAT_EVAL_MAX_TOKENS.grader * price.outputUsd;
 
 /** An amount in dollars, as the estimate and the cap print it. */
 export const usd = (amount: number) => `$${amount.toFixed(3)}`;

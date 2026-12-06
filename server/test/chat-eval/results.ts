@@ -71,6 +71,18 @@ export const ChatEvalResultLine = z.strictObject({
   mode: z.enum(CHAT_EVAL_MODES).optional(),
   /** On an agent line (#1170), the tools the agent read, each once, in the order read; a one-call line has none. */
   tools: z.array(z.string().min(1)).optional(),
+  /**
+   * On an agent line (#1174), each tool's result as the agent's call sent it, in characters, so a regrade fits it again
+   * to the same length; a line written before #1174 has none, and is regraded on each tool fitted to the record.
+   */
+  tool_chars: z.record(z.string().min(1), Count).optional(),
+  /**
+   * What each Anthropic key paid for the answer's calls (#1174), when both did (an agent case that switched keys
+   * mid-case): `anthropic_key` names the backup. Absent when one key paid them all, as on a line from before #1174.
+   */
+  answer_cost_by_key: z
+    .strictObject({ first: Cost.optional(), backup: Cost.optional() })
+    .optional(),
   stratum: z.enum(CHAT_STRATA),
   split: z.enum(CASE_SPLITS),
   /** The answer's text; null when the model refused or the call failed. */

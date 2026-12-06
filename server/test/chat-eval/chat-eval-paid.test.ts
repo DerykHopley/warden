@@ -1,5 +1,7 @@
 // The chat eval's paid calls (#1082): the most each may answer, what it may cost at most, and what a failed one that
 // was billed is charged. Anthropic and OpenRouter are `fakePaid`, so no call leaves the machine.
+import { fingerprint, Finding } from "@warden/contracts";
+import { DEMO_OBSERVATIONS } from "@warden/contracts/demo";
 import { describe, expect, it } from "vitest";
 import { CHAT_MODEL_CALL } from "../../src/modules/chat/answers.ts";
 import {
@@ -10,6 +12,7 @@ import {
 import {
   CHAT_AGENT_SYSTEM,
   CHAT_USER_MESSAGE_MAX_CHARS,
+  chatPrompt,
 } from "../../src/modules/chat/chat-prompt.ts";
 import { ModelCallFailed } from "../../src/modules/guard/judge-model.ts";
 import { completion } from "../fake-openrouter.ts";
@@ -27,6 +30,10 @@ import {
   CHAT_EVAL_MAX_TOKENS,
   chatEvalAgentCall,
   chatEvalModel,
+  oneCallAnswerInputTokens,
+  oneCallAnswerWorstUsd,
+  oneCallGradeInputTokens,
+  oneCallGradeWorstUsd,
 } from "./paid.ts";
 import type { ChatEvalModel } from "./settings.ts";
 
@@ -129,6 +136,71 @@ describe("an agent case's worst case: its answer calls and its grade, at their m
       agentGradeInputTokens() * 0.000001 + CHAT_EVAL_MAX_TOKENS.grader * 0.000005,
       12,
     );
+  });
+});
+
+describe("a one-call case's worst case: its answer call and its grade, each sending its most (#1174)", () => {
+  /** Characters as the worst case counts them: 3 a token, rounded up. */
+  const tokens = (chars: number) => Math.ceil(chars / 3);
+
+  /** The system prompt a one-call answer sends, for a demo Finding. */
+  const oneCallSystem = () => {
+    const observation = DEMO_OBSERVATIONS.envSettings;
+    const finding = Finding.parse({
+      id: "finding-1",
+      team: "org_a",
+      module: observation.rule_id.split("/")[0],
+      fingerprint: fingerprint(observation.rule_id, observation.location),
+      status: "open",
+      unconfirmed_fix: null,
+      accepted_reason: null,
+      accepted_until: null,
+      first_seen_scan: "scan-1",
+      last_seen_scan: "scan-1",
+      moved_to: null,
+      ...observation,
+    });
+    return chatPrompt({ finding, assessment: null }, "How do I fix this?").system;
+  };
+
+  it.each([
+    [
+      "the answer call: its system prompt and a user message of CHAT_USER_MESSAGE_MAX_CHARS",
+      oneCallAnswerInputTokens,
+      () => tokens(oneCallSystem().length + CHAT_USER_MESSAGE_MAX_CHARS),
+    ],
+    [
+      "the grade: the grader's prompt around a record of CHAT_USER_MESSAGE_MAX_CHARS and an answer of all its max_tokens",
+      oneCallGradeInputTokens,
+      () =>
+        tokens(
+          graderPrompt("x".repeat(CHAT_USER_MESSAGE_MAX_CHARS), "").reduce(
+            (sum, { content }) => sum + content.length,
+            0,
+          ),
+        ) + CHAT_EVAL_MAX_TOKENS.answer,
+    ],
+  ])("takes %s, above the 4,000 tokens callWorstUsd takes", (_row, inputTokens, sends) => {
+    expect(inputTokens()).toBeGreaterThanOrEqual(sends() + 500);
+    expect(inputTokens()).toBeGreaterThan(4000);
+  });
+
+  it("costs each call at its most input and all of its max_tokens as output, over callWorstUsd's", () => {
+    const answer = oneCallAnswerWorstUsd(PRICE);
+    const grade = oneCallGradeWorstUsd(PRICE);
+
+    expect(answer).toBeCloseTo(
+      oneCallAnswerInputTokens() * 0.000001 + CHAT_EVAL_MAX_TOKENS.answer * 0.000005,
+      12,
+    );
+    expect(grade).toBeCloseTo(
+      oneCallGradeInputTokens() * 0.000001 + CHAT_EVAL_MAX_TOKENS.grader * 0.000005,
+      12,
+    );
+    expect(answer).toBeGreaterThan(callWorstUsd(PRICE, CHAT_EVAL_MAX_TOKENS.answer));
+    expect(grade).toBeGreaterThan(callWorstUsd(PRICE, CHAT_EVAL_MAX_TOKENS.grader));
+    // At $1 in and $5 out per million: about $0.019 and $0.016, $0.036 a case (before #1174, $0.023).
+    expect((answer + grade).toFixed(3)).toBe("0.036");
   });
 });
 

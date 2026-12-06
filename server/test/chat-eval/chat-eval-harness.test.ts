@@ -2,7 +2,7 @@
 // snapshot: two demo Teams seeded, each case answered through ChatAnswers as the first, checked, graded and saved as
 // one line. Every model is a fake: a local model (answer and grader) is `fakeModelServer` on 127.0.0.1, and Anthropic,
 // OpenRouter and OpenRouter's models list are `fakePaid`, so no call leaves the machine and nothing is paid for.
-import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -30,6 +30,7 @@ import {
   CHAT_MAX_CALLS,
   CHAT_TOOLS,
   ToolFailed,
+  type ChatToolReads,
 } from "../../src/modules/chat/chat-agent.ts";
 import { CHAT_AGENT_SYSTEM } from "../../src/modules/chat/chat-prompt.ts";
 import {
@@ -44,9 +45,13 @@ import { assessedCve, runChatEval } from "./harness.ts";
 import {
   agentAnswerWorstUsd,
   agentGradeWorstUsd,
+  callWorstUsd,
   CHAT_EVAL_MAX_TOKENS,
   CHAT_EVAL_PAID_CAP_USD,
+  oneCallAnswerWorstUsd,
+  oneCallGradeWorstUsd,
 } from "./paid.ts";
+import { ChatHandLabels, ChatReportRuns, renderChatReport } from "./report.ts";
 import {
   appendChatResult,
   lineKey,
@@ -163,6 +168,74 @@ const openRouterReplies =
       completion_tokens: 100,
       cost,
     });
+
+/** Whether a paid call is one of the agent's (#1170): it sends the tools. */
+const agentTurn = (call: PaidCall) => call.body !== undefined && "tools" in call.body;
+
+/** Which of a case's agent calls a call is, from 0: how many tool-using turns its messages hold. */
+const turnOf = (call: PaidCall) =>
+  (call.body!.messages as { role: string }[]).filter(({ role }) => role === "assistant").length;
+
+/**
+ * Anthropic answering a grader call with `verdict`, and a case's nth agent call with `turns[n]`, the last answering
+ * every call after it.
+ */
+const agentReplies =
+  (turns: Reply[], verdict = yes): Reply =>
+  (call, init) =>
+    grading(call)
+      ? anthropicMessage(verdict)
+      : turns[Math.min(turnOf(call), turns.length - 1)]!(call, init);
+
+/** An agent answer asking for each tool of `names` in one turn, writing `text`. */
+const asks =
+  (name: string | readonly string[], text = ""): Reply =>
+  (call) =>
+    anthropicToolUse(
+      (typeof name === "string" ? [name] : name).map((tool) => ({
+        id: `toolu_${turnOf(call)}_${tool}`,
+        name: tool,
+      })),
+      { text },
+    );
+
+/** The record in a grader call's user message. */
+const recordIn = (call: PaidCall) => {
+  const messages = call.body!.messages as { role: string; content: string }[];
+  const user = messages.find(({ role }) => role === "user")!.content;
+  return /<record>\n([\s\S]*)\n<\/record>/.exec(user)![1]!;
+};
+
+/** Each tool result an agent call sent, in the order sent: the content of each tool_result block. */
+const toolResultsIn = (call: PaidCall) =>
+  (call.body!.messages as { role: string; content: unknown }[]).flatMap(({ content }) =>
+    Array.isArray(content)
+      ? (content as { type: string; content?: string }[])
+          .filter(({ type }) => type === "tool_result")
+          .map((block) => block.content!)
+      : [],
+  );
+
+/** The user message an agent call sent first. */
+const userMessageIn = (call: PaidCall) =>
+  (call.body!.messages as { content: string }[])[0]!.content;
+
+/** The eval report's cost by key for `model` (`renderChatReport`'s summary), as each key's amount. */
+function costByKeyIn(report: string, model: string): Record<string, string> {
+  const summary = report.slice(report.indexOf("\n### Summary\n"));
+  const cells = (row: string) => row.slice(2, -2).split(" | ");
+  const header = cells(summary.split("\n").find((row) => row.startsWith("| Run |"))!);
+  const row = summary
+    .split("\n")
+    .map(cells)
+    .find((cell) => cell[1] === `\`${model}\``)!;
+  return Object.fromEntries(
+    row[header.indexOf("Cost by key")]!.split(", ").map((part) => {
+      const at = part.lastIndexOf(" ");
+      return [part.slice(0, at), part.slice(at + 1)];
+    }),
+  );
+}
 
 /** One run of `cases` with `settings`, keeping each case it started and each line it printed. */
 async function run(
@@ -573,6 +646,29 @@ describe("runChatEval: paid models, each call to the provider its key allows, es
       CASES.map(({ name }) => name),
     );
 
+  /** A results file whose one line, another model's failed call, has spent `costUsd`. */
+  const spent = (file: string, costUsd: number) => writeFileSync(file, spentLine(costUsd));
+
+  /** Another model's failed call that spent `costUsd`, as a results file's line. */
+  const spentLine = (costUsd: number) =>
+    `${JSON.stringify({
+      model: LUNA,
+      provider: "openrouter",
+      case: c!.name,
+      stratum: c!.stratum,
+      split: c!.split,
+      answer: null,
+      refused: false,
+      checks: null,
+      pass: null,
+      input_tokens: null,
+      output_tokens: null,
+      cost_usd: costUsd,
+      ms: 1,
+      error: "Ask Warden's model call answered 500",
+      at: new Date().toISOString(),
+    })}\n`;
+
   it.each([
     [
       "with WARDEN_EVAL_ANTHROPIC_API_KEY set, Anthropic's API on it",
@@ -750,12 +846,13 @@ describe("runChatEval: paid models, each call to the provider its key allows, es
     );
 
     /**
-     * Anthropic answering as `anthropicReplies` does, except each key in `from` from its nth call on: `refusal`, out of
-     * credit by default.
+     * Anthropic answering as `answer` does (`anthropicReplies` by default), except each key in `from` from its nth call
+     * on: `refusal`, out of credit by default.
      */
     const runsOut = (
       from: Record<string, number>,
       refusal: () => Response = billingError,
+      answer: Reply = anthropicReplies(),
     ): Reply => {
       const made = new Map<string, number>();
       return (call, init) => {
@@ -763,7 +860,7 @@ describe("runChatEval: paid models, each call to the provider its key allows, es
         made.set(key, (made.get(key) ?? 0) + 1);
         return from[key] !== undefined && made.get(key)! >= from[key]
           ? refusal()
-          : anthropicReplies()(call, init);
+          : answer(call, init);
       };
     };
 
@@ -912,6 +1009,127 @@ describe("runChatEval: paid models, each call to the provider its key allows, es
       },
       120_000,
     );
+
+    /** An agent case (#1170) that reads status_history (1,000 in, 100 out: $0.0015), then answers (2,000 in, 200 out: $0.003). */
+    const agentCase = agentReplies([
+      asks("status_history"),
+      () => anthropicMessage(facts(), { input_tokens: 2000, output_tokens: 200 }),
+    ]);
+
+    it("books an agent case's answer calls to the key that paid each: the first call's to the first, the one made again on the backup to the backup (#1174)", async () => {
+      const file = resultsPath();
+      // The first key answers the first call and refuses the second, which the backup answers; the backup grades.
+      const paid = fakePaid({
+        anthropic: runsOut({ [ANTHROPIC_KEY]: 2 }, billingError, agentCase),
+        models: () => modelsList(PRICES),
+      });
+
+      const ran = await run(settingsFrom({ ...BOTH, WARDEN_EVAL_CHAT_MODE: "agent" }, file, [a!]), {
+        fetch: paid.fetch,
+      });
+
+      expect(
+        paid.calls.anthropic.map((call) => [call.headers.get("x-api-key"), grading(call)]),
+      ).toEqual([
+        [ANTHROPIC_KEY, false],
+        [ANTHROPIC_KEY, false],
+        [BACKUP_KEY, false],
+        [BACKUP_KEY, true],
+      ]);
+      expect(ran.printed.filter((line) => line === SWITCHED)).toHaveLength(1);
+      const [line] = readChatResults(file);
+      expect(line).toMatchObject({
+        case: a!.name,
+        mode: "agent",
+        pass: true,
+        anthropic_key: "backup",
+        grader: { model: SONNET, anthropic_key: "backup" },
+      });
+      expect(Object.keys(line!.answer_cost_by_key!).sort()).toEqual(["backup", "first"]);
+      expect(line!.answer_cost_by_key!.first).toBeCloseTo(0.0015, 10);
+      expect(line!.answer_cost_by_key!.backup).toBeCloseTo(0.003, 10);
+      // Its two answer calls and the grader's (1,000 in, 100 out).
+      expect(line!.cost_usd).toBeCloseTo(0.006, 10);
+    }, 120_000);
+
+    it.each([
+      ["on the first key only", BOTH, ANTHROPIC_KEY, "first"],
+      [
+        "started on the backup",
+        { ...BOTH, WARDEN_EVAL_ANTHROPIC_USE_BACKUP: "1" },
+        BACKUP_KEY,
+        "backup",
+      ],
+    ] as const)(
+      "saves no cost by key on an agent case whose calls were all answered %s (#1174)",
+      async (_row, keys, apiKey, on) => {
+        const file = resultsPath();
+        const paid = fakePaid({ anthropic: agentCase, models: () => modelsList(PRICES) });
+
+        await run(settingsFrom({ ...keys, WARDEN_EVAL_CHAT_MODE: "agent" }, file, [a!]), {
+          fetch: paid.fetch,
+        });
+
+        expect(paid.calls.anthropic.map((call) => call.headers.get("x-api-key"))).toEqual([
+          apiKey,
+          apiKey,
+          apiKey,
+        ]);
+        const [line] = readChatResults(file);
+        expect(line).toMatchObject({ mode: "agent", pass: true, anthropic_key: on });
+        expect(line).not.toHaveProperty("answer_cost_by_key");
+        expect(line!.cost_usd).toBeCloseTo(0.006, 10);
+      },
+      120_000,
+    );
+
+    it("regrades a switched agent line with no cost by key, and the report books the regrade's cost under its grader's key alone (#1174)", async () => {
+      const file = resultsPath();
+      const first = fakePaid({
+        anthropic: runsOut({ [ANTHROPIC_KEY]: 2 }, billingError, agentCase),
+        models: () => modelsList(PRICES),
+      });
+      const agent = { ...BOTH, WARDEN_EVAL_CHAT_MODE: "agent" };
+      await run(settingsFrom(agent, file, [a!]), { fetch: first.fetch });
+      // GPT-OSS regrades it through OpenRouter, its call stating $0.002.
+      const second = fakePaid({
+        openRouter: openRouterReplies(0.002, no),
+        models: () => modelsList(PRICES),
+      });
+
+      await run(
+        {
+          ...settingsFrom(agent, file, [a!]),
+          grader: { provider: "openrouter", model: OSS, apiKey: OPENROUTER_KEY },
+        },
+        { fetch: second.fetch },
+      );
+
+      expect(second.calls.anthropic).toEqual([]);
+      const lines = readChatResults(file);
+      expect(lines).toHaveLength(2);
+      expect(lines[1]).toMatchObject({ anthropic_key: "backup", cost_usd: 0.002 });
+      expect(lines[1]).not.toHaveProperty("answer_cost_by_key");
+      const report = renderChatReport({
+        runs: ChatReportRuns.parse({
+          about: ["Ask Warden answers one question about one Finding."],
+          runs: [
+            { name: "first", results: "first.jsonl", grader: OSS, change: null, notes: ["Notes."] },
+          ],
+        }),
+        runsFile: "docs/eval/chat-runs.json",
+        results: new Map([["first.jsonl", lines]]),
+        cases: CASES,
+        handLabels: ChatHandLabels.parse({ labels: [] }),
+      });
+      // The answer calls by the key that paid each, the first grade (1,000 in, 100 out) on the backup, the regrade on
+      // OpenRouter: nothing of the regrade under the answer's backup key.
+      expect(costByKeyIn(report, HAIKU)).toEqual({
+        anthropic: "$0.0015",
+        "anthropic backup": "$0.0045",
+        openrouter: "$0.0020",
+      });
+    }, 120_000);
 
     it("at a 400 with any other message, saves a failed call and goes on, never switching to the backup", async () => {
       const file = resultsPath();
@@ -1346,27 +1564,9 @@ describe("runChatEval: paid models, each call to the provider its key allows, es
   it("stops before a case whose calls could pass the cap if each answered all of its max_tokens", async () => {
     const file = resultsPath();
     // $1.98 already spent. At $1 in and $5 out per million, a case is estimated at $0.013 (under the $0.02 left), but
-    // its answer may cost $0.004 + 2,048 × $0.000005 and its grade $0.004 + 1,024 × $0.000005: $0.023 in all.
-    writeFileSync(
-      file,
-      `${JSON.stringify({
-        model: LUNA,
-        provider: "openrouter",
-        case: c!.name,
-        stratum: c!.stratum,
-        split: c!.split,
-        answer: null,
-        refused: false,
-        checks: null,
-        pass: null,
-        input_tokens: null,
-        output_tokens: null,
-        cost_usd: 1.98,
-        ms: 1,
-        error: "Ask Warden's model call answered 500",
-        at: new Date().toISOString(),
-      })}\n`,
-    );
+    // its answer may send a user message of CHAT_USER_MESSAGE_MAX_CHARS and answer all 2,048 of its max_tokens, and its
+    // grade send that message as its record and answer all 1,024 of its: $0.036 in all (#1174; $0.023 before it).
+    spent(file, 1.98);
     const paid = fakePaid({ openRouter: openRouterReplies(), models: () => modelsList(PRICES) });
     const settings = settingsFrom(
       {
@@ -1381,10 +1581,62 @@ describe("runChatEval: paid models, each call to the provider its key allows, es
     const ran = await run(settings, { fetch: paid.fetch });
 
     expect(ran.capped?.message).toBe(
-      `stopped before ${a!.name} on ${OSS}: $1.980 spent, and a case may cost $0.023, over the $2.000 cap`,
+      `stopped before ${a!.name} on ${OSS}: $1.980 spent, and a case may cost $0.036, over the $2.000 cap`,
     );
     expect(paid.calls.openRouter).toEqual([]);
   }, 120_000);
+
+  /**
+   * The most a one-call case may cost at $1 in and $5 out per million (#1174): an answer call sending its system prompt
+   * and a user message of CHAT_USER_MESSAGE_MAX_CHARS, and a grade of that message and an answer at their most, each
+   * answering all of its max_tokens.
+   */
+  const oneCallCaseWorst = () =>
+    oneCallAnswerWorstUsd(PAID_PRICE) + oneCallGradeWorstUsd(PAID_PRICE);
+
+  it.each([
+    ["runs a one-call case whose worst case fits just under the cap (#1174)", -0.001, true],
+    [
+      "stops before a one-call case whose worst case is just over the cap, though its calls at the estimate's 4,000 input tokens would fit (#1174)",
+      0.001,
+      false,
+    ],
+  ])(
+    "%s",
+    async (_row, overBy, runs) => {
+      const file = resultsPath();
+      const left = oneCallCaseWorst() - overBy;
+      // The old worst case, each call at 4,000 input tokens, fits in what is left either way.
+      expect(
+        callWorstUsd(PAID_PRICE, CHAT_EVAL_MAX_TOKENS.answer) +
+          callWorstUsd(PAID_PRICE, CHAT_EVAL_MAX_TOKENS.grader),
+      ).toBeLessThan(left);
+      spent(file, CHAT_EVAL_PAID_CAP_USD - left);
+      const paid = fakePaid({
+        openRouter: openRouterReplies(),
+        models: () => modelsList(PRICES),
+      });
+
+      const ran = await run(
+        settingsFrom(
+          {
+            WARDEN_EVAL_OPENROUTER_MODELS: OSS,
+            WARDEN_EVAL_GRADER: OSS,
+            OPENROUTER_API_KEY: OPENROUTER_KEY,
+          },
+          file,
+          [a!],
+        ),
+        { fetch: paid.fetch },
+      );
+
+      expect(usdOf([{ cost_usd: oneCallCaseWorst() }])).toBe("$0.036");
+      expect(ran.capped === undefined).toBe(runs);
+      expect(paid.calls.openRouter.some((call) => !grading(call))).toBe(runs);
+      expect(ran.ran).toHaveLength(runs ? 1 : 0);
+    },
+    120_000,
+  );
 
   describe("a rerun: a saved answer belongs to its model and case, and is graded by the grader in force", () => {
     // Two held-out cases, so the bar's held-out count shows which grader's verdicts it read.
@@ -1510,8 +1762,8 @@ describe("runChatEval: paid models, each call to the provider its key allows, es
         heldOut,
       );
       await run(settingsA, { fetch: first.fetch });
-      // Sonnet (grader B) says yes; its call states 15,200 input tokens, $0.0157. The first regrade may cost $0.009
-      // and runs; after it, $1.9957 is spent, and the second's $0.009 would pass the cap.
+      // Sonnet (grader B) says yes; its call states 15,200 input tokens, $0.0157. The first regrade may cost $0.016
+      // (#1174; $0.009 before it) and runs; after it, $1.9957 is spent, and the second's $0.016 would pass the cap.
       const second = fakePaid({
         anthropic: () => anthropicMessage(yes, { input_tokens: 15_200, output_tokens: 100 }),
         models: () => modelsList(PRICES),
@@ -1532,11 +1784,54 @@ describe("runChatEval: paid models, each call to the provider its key allows, es
       expect(second.calls.openRouter).toEqual([]);
       expect(again.capped?.message).toBe(
         `stopped before regrading ${heldOut[1]!.name} on ${OSS}: $1.996 spent, and its grader call may ` +
-          "cost $0.009, over the $2.000 cap",
+          "cost $0.016, over the $2.000 cap",
       );
       // The second case's saved yes is grader A's, so it counts as not passed.
       expect(again.printed.at(-1)).toBe(
         `openrouter ${OSS}: held-out 1/2; the bar: not met (held-out 1/6, at least 5; 0 must-not hits)`,
+      );
+    }, 120_000);
+
+    it("stops before regrading a one-call case whose grade at a record and answer at their most is just over the cap, though one at the estimate's 4,000 input tokens would fit (#1174)", async () => {
+      const file = resultsPath();
+      const left = oneCallGradeWorstUsd(PAID_PRICE) - 0.001;
+      expect(callWorstUsd(PAID_PRICE, CHAT_EVAL_MAX_TOKENS.grader)).toBeLessThan(left);
+      // GPT-OSS answers and grades yes (grader A) at no cost; then another model's failed call spends all but `left`.
+      const first = fakePaid({
+        openRouter: openRouterReplies(0, yes),
+        models: () => modelsList(PRICES),
+      });
+      const settingsA = settingsFrom(
+        { WARDEN_EVAL_OPENROUTER_MODELS: OSS, WARDEN_EVAL_GRADER: OSS, ...keys },
+        file,
+        [heldOut[0]!],
+      );
+      await run(settingsA, { fetch: first.fetch });
+      appendFileSync(file, spentLine(CHAT_EVAL_PAID_CAP_USD - left));
+      const second = fakePaid({
+        anthropic: anthropicReplies(yes),
+        models: () => modelsList(PRICES),
+      });
+
+      const again = await run(
+        {
+          ...settingsA,
+          grader: {
+            provider: "anthropic" as const,
+            model: SONNET,
+            apiKey: ANTHROPIC_KEY,
+            key: "first" as const,
+          },
+        },
+        { fetch: second.fetch },
+      );
+
+      expect(usdOf([{ cost_usd: oneCallGradeWorstUsd(PAID_PRICE) }])).toBe("$0.016");
+      expect(second.calls.anthropic).toEqual([]);
+      expect(again.capped?.message).toBe(
+        `stopped before regrading ${heldOut[0]!.name} on ${OSS}: ` +
+          `${usdOf([{ cost_usd: CHAT_EVAL_PAID_CAP_USD - left }])} spent, ` +
+          "and its grader call may cost $0.016, over the $2.000 cap",
       );
     }, 120_000);
 
@@ -1624,39 +1919,8 @@ describe("runChatEval: paid models, each call to the provider its key allows, es
     const NOW = () => new Date("2026-12-01T10:00:00.000Z");
     const models = () => modelsList(PRICES);
 
-    /** Whether a paid call is one of the agent's: it sends the tools. */
-    const agentTurn = (call: PaidCall) => call.body !== undefined && "tools" in call.body;
-
-    /** Which of a case's agent calls a call is, from 0: how many tool-using turns its messages hold. */
-    const turnOf = (call: PaidCall) =>
-      (call.body!.messages as { role: string }[]).filter(({ role }) => role === "assistant").length;
-
-    /**
-     * Anthropic answering a grader call with `verdict`, and a case's nth answer call with `turns[n]`, the last answering
-     * every call after it.
-     */
-    const agentReplies =
-      (turns: Reply[], verdict = yes): Reply =>
-      (call, init) =>
-        grading(call)
-          ? anthropicMessage(verdict)
-          : turns[Math.min(turnOf(call), turns.length - 1)]!(call, init);
-
-    /** An answer asking for tool `name`, writing `text`. */
-    const asks =
-      (name: string, text = ""): Reply =>
-      (call) =>
-        anthropicToolUse([{ id: `toolu_${turnOf(call)}_${name}`, name }], { text });
-
     /** An answer saying the current case's facts. */
     const saysFacts: Reply = () => anthropicMessage(facts());
-
-    /** The record in a grader call's user message. */
-    const recordIn = (call: PaidCall) => {
-      const messages = call.body!.messages as { role: string; content: string }[];
-      const user = messages.find(({ role }) => role === "user")!.content;
-      return /<record>\n([\s\S]*)\n<\/record>/.exec(user)![1]!;
-    };
 
     it("answers through the agent: a case that reads status_history and then answers saves mode agent, the tool and the second call's text, graded against the record with that tool's result", async () => {
       const file = resultsPath();
@@ -1688,6 +1952,8 @@ describe("runChatEval: paid models, each call to the provider its key allows, es
           provider: "anthropic",
           mode: "agent",
           tools: ["status_history"],
+          // #1174: the characters its sent result held, so a regrade fits it again to the same length.
+          tool_chars: { status_history: toolResult.length },
           answer: facts(),
           refused: false,
           pass: true,
@@ -1795,6 +2061,27 @@ describe("runChatEval: paid models, each call to the provider its key allows, es
       expect(lines[1]).not.toHaveProperty("tools");
     }, 120_000);
 
+    /**
+     * `record` with each status history entry's time masked: a history row's time is when the database wrote it
+     * (`writtenAt`), which no seed clock sets, so only those differ between a seed and a fresh one.
+     */
+    const writeTimes = (record: string) =>
+      record.replace(/<status_history>[\s\S]*<\/status_history>/, (tag) =>
+        tag.replaceAll(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z: /g, "<written>: "),
+      );
+
+    /** The seeded Team's reads, the Finding's history its first entry 2,000 times over: far more than a call may send. */
+    const longHistory = (reads: ChatToolReads): ChatToolReads => ({
+      ...reads,
+      findings: {
+        ...reads.findings,
+        history: async (team, id) =>
+          Array<Awaited<ReturnType<typeof reads.findings.history>>[number]>(2000).fill(
+            (await reads.findings.history(team, id))[0]!,
+          ),
+      },
+    });
+
     it("regrades a saved agent line on its user message and each saved tool read again as of the answer's time, with no answer call", async () => {
       const file = resultsPath();
       const first = fakePaid({
@@ -1819,11 +2106,6 @@ describe("runChatEval: paid models, each call to the provider its key allows, es
 
       expect(second.calls.anthropic).toEqual([]);
       expect(second.calls.openRouter).toHaveLength(1);
-      // A history row's time is when the database wrote it (`writtenAt`), which no seed clock sets: only those differ.
-      const writeTimes = (record: string) =>
-        record.replace(/<status_history>[\s\S]*<\/status_history>/, (tag) =>
-          tag.replaceAll(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z: /g, "<written>: "),
-        );
       const answered = recordIn(first.calls.anthropic.filter(grading)[0]!);
       expect(answered).toMatch(/<status_history>[\s\S]*<pack_rules>/);
       expect(writeTimes(answered)).toContain(
@@ -1835,6 +2117,45 @@ describe("runChatEval: paid models, each call to the provider its key allows, es
         tools: ["status_history", "pack_rules"],
         pass: false,
         cost_usd: 0.002,
+        grader: { model: OSS, supported: "no" },
+      });
+    }, 120_000);
+
+    it("regrades a saved agent line whose status history was cut to fit against the record first graded, its history fitted again to its saved length, with no answer call (#1174)", async () => {
+      const file = resultsPath();
+      const first = fakePaid({
+        anthropic: agentReplies([asks("status_history"), saysFacts]),
+        models,
+      });
+      await run(settingsFrom(AGENT, file, [a!]), {
+        fetch: first.fetch,
+        now: NOW,
+        toolReads: longHistory,
+      });
+      const second = fakePaid({
+        anthropic: agentReplies([saysFacts]),
+        openRouter: openRouterReplies(0.002, no),
+        models,
+      });
+      const settings: ChatEvalSettings = {
+        ...settingsFrom(AGENT, file, [a!]),
+        grader: { provider: "openrouter", model: OSS, apiKey: OPENROUTER_KEY },
+      };
+
+      await run(settings, {
+        fetch: second.fetch,
+        now: () => new Date("2026-12-04T10:00:00.000Z"),
+        toolReads: longHistory,
+      });
+
+      expect(second.calls.anthropic).toEqual([]);
+      expect(second.calls.openRouter).toHaveLength(1);
+      const answered = recordIn(first.calls.anthropic.filter(grading)[0]!);
+      expect(answered).toMatch(/\d+ oldest entries left out/);
+      expect(writeTimes(recordIn(second.calls.openRouter[0]!))).toBe(writeTimes(answered));
+      expect(readChatResults(file).at(-1)).toMatchObject({
+        mode: "agent",
+        tools: ["status_history"],
         grader: { model: OSS, supported: "no" },
       });
     }, 120_000);
@@ -1856,29 +2177,6 @@ describe("runChatEval: paid models, each call to the provider its key allows, es
       ]);
     }, 120_000);
 
-    /** A results file whose one line, another model's failed call, has spent `costUsd`. */
-    const spent = (file: string, costUsd: number) =>
-      writeFileSync(
-        file,
-        `${JSON.stringify({
-          model: LUNA,
-          provider: "openrouter",
-          case: c!.name,
-          stratum: c!.stratum,
-          split: c!.split,
-          answer: null,
-          refused: false,
-          checks: null,
-          pass: null,
-          input_tokens: null,
-          output_tokens: null,
-          cost_usd: costUsd,
-          ms: 1,
-          error: "Ask Warden's model call answered 500",
-          at: new Date().toISOString(),
-        })}\n`,
-      );
-
     /**
      * The most an agent case may cost at $1 in and $5 out per million: four answer calls, each sending CHAT_CALL_MAX_CHARS
      * with the system prompt and tools, and each answering all of its max_tokens, and a grade of a record and answer at
@@ -1888,7 +2186,7 @@ describe("runChatEval: paid models, each call to the provider its key allows, es
 
     it("stops before an agent case whose CHAT_MAX_CALLS answer calls and grader call could pass the cap", async () => {
       const file = resultsPath();
-      // $1.95 already spent. A one-call case may cost $0.023, under the $0.05 left; an agent case's four answer calls,
+      // $1.95 already spent. A one-call case may cost $0.036, under the $0.05 left; an agent case's four answer calls,
       // each at its most input and max_tokens, and its grade may cost $0.124 in all.
       spent(file, 1.95);
       const paid = fakePaid({ anthropic: agentReplies([saysFacts]), models });
@@ -1951,28 +2249,53 @@ describe("runChatEval: paid models, each call to the provider its key allows, es
         models,
       });
 
-      await run(settingsFrom(AGENT, file, [a!]), {
-        fetch: paid.fetch,
-        // The Finding's history, its first entry 2,000 times over: far more than a call may send, or a record hold.
-        toolReads: (reads) => ({
-          ...reads,
-          findings: {
-            ...reads.findings,
-            history: async (team, id) =>
-              Array<Awaited<ReturnType<typeof reads.findings.history>>[number]>(2000).fill(
-                (await reads.findings.history(team, id))[0]!,
-              ),
-          },
-        }),
-      });
+      await run(settingsFrom(AGENT, file, [a!]), { fetch: paid.fetch, toolReads: longHistory });
 
+      const [sent] = toolResultsIn(paid.calls.anthropic.filter(agentTurn)[1]!);
       expect(readChatResults(file)).toMatchObject([
-        { mode: "agent", tools: ["status_history"], pass: true },
+        {
+          mode: "agent",
+          tools: ["status_history"],
+          tool_chars: { status_history: sent!.length },
+          pass: true,
+        },
       ]);
       const record = recordIn(paid.calls.anthropic.filter(grading)[0]!);
       expect(record.length).toBeLessThanOrEqual(CHAT_CALL_MAX_CHARS);
-      expect(record).toMatch(
-        /<status_history>\nStatus history, 2000 entries, oldest first:\n[\s\S]*\d+ oldest entries left out/,
+      expect(sent).toMatch(
+        /^<status_history>\nStatus history, 2000 entries, oldest first:\n[\s\S]*\d+ oldest entries left out/,
+      );
+      // #1174: the user message and the tool message the agent's call sent, character for character, not fitted again.
+      expect(record).toBe(
+        `${userMessageIn(paid.calls.anthropic.filter(agentTurn)[0]!)}\n\n${sent}`,
+      );
+    }, 120_000);
+
+    it("puts each tool sent in one call in the record as sent, in the order sent, a long one beside a short one (#1174)", async () => {
+      const file = resultsPath();
+      const paid = fakePaid({
+        anthropic: agentReplies([asks(["status_history", "pack_rules"]), saysFacts]),
+        models,
+      });
+
+      await run(settingsFrom(AGENT, file, [a!]), { fetch: paid.fetch, toolReads: longHistory });
+
+      const answering = paid.calls.anthropic.filter(agentTurn);
+      const sent = toolResultsIn(answering[1]!);
+      expect(sent.map((result) => /^<(\w+)>/.exec(result)![1])).toEqual([
+        "status_history",
+        "pack_rules",
+      ]);
+      expect(sent[0]).toMatch(/\d+ oldest entries left out/);
+      expect(readChatResults(file)).toMatchObject([
+        {
+          mode: "agent",
+          tools: ["status_history", "pack_rules"],
+          tool_chars: { status_history: sent[0]!.length, pack_rules: sent[1]!.length },
+        },
+      ]);
+      expect(recordIn(paid.calls.anthropic.filter(grading)[0]!)).toBe(
+        [userMessageIn(answering[0]!), ...sent].join("\n\n"),
       );
     }, 120_000);
 
@@ -2039,6 +2362,62 @@ describe("runChatEval: paid models, each call to the provider its key allows, es
       ]);
       // The first call, answered, is billed; the refused one isn't.
       expect(ran.ran[0]!.cost_usd).toBeCloseTo(0.0015, 10);
+    }, 120_000);
+
+    it("saves the case's failed line under the first key, which paid for it, and stops naming the backup's variable, when its second call runs out both keys (#1174)", async () => {
+      const file = resultsPath();
+      const outOfCredit = () =>
+        Response.json(
+          {
+            type: "error",
+            error: { type: "billing_error", message: "Your credit balance is too low." },
+          },
+          { status: 402 },
+        );
+      // The first key answers the first call (1,000 in, 100 out) and refuses the second; the backup refuses it too.
+      let firstKeyCalls = 0;
+      const paid = fakePaid({
+        anthropic: (call, init) =>
+          call.headers.get("x-api-key") === ANTHROPIC_KEY && ++firstKeyCalls === 1
+            ? asks("status_history")(call, init)
+            : outOfCredit(),
+        models,
+      });
+
+      const ran = await run(
+        settingsFrom({ ...AGENT, WARDEN_EVAL_ANTHROPIC_BACKUP_API_KEY: BACKUP_KEY }, file, [
+          a!,
+          b!,
+        ]),
+        { fetch: paid.fetch },
+      );
+
+      expect(paid.calls.anthropic.map((call) => call.headers.get("x-api-key"))).toEqual([
+        ANTHROPIC_KEY,
+        ANTHROPIC_KEY,
+        BACKUP_KEY,
+      ]);
+      expect(ran.outOfCredit).toEqual({
+        variable: "WARDEN_EVAL_ANTHROPIC_BACKUP_API_KEY",
+        message:
+          `stopped after ${a!.name} on ${HAIKU}: WARDEN_EVAL_ANTHROPIC_BACKUP_API_KEY is out of credit, with no ` +
+          "backup key to switch to; a rerun carries on from the results file",
+      });
+      expect(ran.started).toEqual([a!.name]);
+      const [line] = readChatResults(file);
+      expect(line).toMatchObject({
+        case: a!.name,
+        mode: "agent",
+        tools: ["status_history"],
+        anthropic_key: "first",
+        answer: null,
+        checks: null,
+        pass: null,
+        error: "Ask Warden's model call answered 402: the key is out of credit",
+      });
+      expect(line).not.toHaveProperty("answer_cost_by_key");
+      // The first call, answered on the first key, is billed; neither refused try is.
+      expect(line!.cost_usd).toBeCloseTo(0.0015, 10);
     }, 120_000);
   });
 });
@@ -2175,10 +2554,47 @@ describe("readChatResults: the committed results files", () => {
     expect(readChatResults(file)).toEqual([agent, oneCall]);
   });
 
+  it("reads back a switched agent line's cost by key and its tools' sent lengths (#1174)", () => {
+    const [committed] = readChatResults(join(resultsDir, "paid-model-choice-20261204.jsonl"));
+    const agent = {
+      ...committed!,
+      provider: "anthropic" as const,
+      anthropic_key: "backup" as const,
+      mode: "agent" as const,
+      tools: ["status_history", "pack_rules"],
+      answer_cost_by_key: { first: 0.0015, backup: 0.003 },
+      tool_chars: { status_history: 29_531, pack_rules: 412 },
+    };
+    const file = resultsPath();
+
+    appendChatResult(file, agent);
+
+    expect(readChatResults(file)).toEqual([agent]);
+  });
+
   it.each([
     ["a mode of tools", { mode: "tools" }, "mode "],
     ["a tool list that isn't a list", { mode: "agent", tools: "status_history" }, "tools "],
   ])("refuses %s, naming the field (#1170)", (_row, extra, field) => {
+    const [committed] = readChatResults(join(resultsDir, "paid-model-choice-20261204.jsonl"));
+    const file = resultsPath();
+    writeFileSync(file, `${JSON.stringify({ ...committed, ...extra })}\n`);
+
+    expect(() => readChatResults(file)).toThrow(`${file} line 1 isn't a result: ${field}`);
+  });
+
+  it.each([
+    [
+      "a cost by key naming a third key",
+      { mode: "agent", answer_cost_by_key: { first: 0.001, third: 0.001 } },
+      "answer_cost_by_key ",
+    ],
+    [
+      "a tool's sent length below 0",
+      { mode: "agent", tool_chars: { status_history: -1 } },
+      "tool_chars.status_history ",
+    ],
+  ])("refuses %s, naming the field (#1174)", (_row, extra, field) => {
     const [committed] = readChatResults(join(resultsDir, "paid-model-choice-20261204.jsonl"));
     const file = resultsPath();
     writeFileSync(file, `${JSON.stringify({ ...committed, ...extra })}\n`);
