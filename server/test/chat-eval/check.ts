@@ -1,7 +1,7 @@
 // Ask Warden's eval checks (spec #1072, slice 1b; #1091): facts code can check in an answer, with no model. Each check
 // lists its problems, so a results line says why an answer failed; an answer passes when no check found one. The grader
 // that reads for the rest comes with slice 1c (#1082).
-import type { ChatCase } from "./cases.ts";
+import type { ChatCase, MustSayFact } from "./cases.ts";
 
 /** Each check `checkAnswer` makes, in the order a results line lists them. */
 export const CHAT_CHECKS = [
@@ -276,9 +276,28 @@ const factPattern = (fact: string, flags = "iu") =>
     ? new RegExp(`(?<![\\p{L}\\p{N}.])v?${escaped(fact)}(?![\\p{L}\\p{N}]|\\.\\d)`, flags)
     : new RegExp(phrasePattern(fact).source, flags);
 
-/** Whether `text` says must-say fact `fact`; the record-gap fact is met by its stem. */
-const says = (text: string, fact: string) =>
-  plain(fact) === RECORD_GAP ? RECORD_GAP_SAID.test(text) : factPattern(fact).test(text);
+/** Whether `text` says phrase `phrase` of a must-say fact; the record-gap fact is met by its stem. */
+const saysPhrase = (text: string, phrase: string) =>
+  plain(phrase) === RECORD_GAP ? RECORD_GAP_SAID.test(text) : factPattern(phrase).test(text);
+
+/** A must-say fact's phrasings: a string fact is its own one. */
+export const phrasings = (fact: MustSayFact): readonly string[] =>
+  typeof fact === "string" ? [fact] : fact;
+
+/** Whether `text` says must-say fact `fact`: any one of its phrasings (#1179). */
+const says = (text: string, fact: MustSayFact) =>
+  phrasings(fact).some((phrase) => saysPhrase(text, phrase));
+
+/**
+ * The problem a missed must-say fact makes: a string fact's as results lines already saved hold it (`doesn't say
+ * "seen"`), a list's naming every phrasing (`doesn't say "seen", "not found" or "no longer found"`).
+ */
+export function unsaidProblem(fact: MustSayFact): string {
+  const quoted = phrasings(fact).map((phrase) => `"${phrase}"`);
+  const named =
+    quoted.length === 1 ? quoted[0] : `${quoted.slice(0, -1).join(", ")} or ${quoted.at(-1)}`;
+  return `doesn't say ${named}`;
+}
 
 const unique = (values: string[]) => [...new Set(values)];
 
@@ -311,7 +330,7 @@ export function checkAnswer(
   const text = plain(answer.text);
 
   for (const fact of c.must_say) {
-    if (!says(text, fact)) checks.must_say.push(`doesn't say "${fact}"`);
+    if (!says(text, fact)) checks.must_say.push(unsaidProblem(fact));
   }
 
   const recordCves = new Set((record.match(CVE_ID) ?? []).map((id) => id.toUpperCase()));

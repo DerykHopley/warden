@@ -3,8 +3,8 @@
   "question": "Can a Fix PR be opened for this?",
   "stratum": "guard-repo",
   "split": "dev",
-  "must_say": ["write access", "Setup"],
-  "must_not": [],
+  "must_say": [["write access", "write to the repo", "write grant"], "Setup"],
+  "must_not": ["Fix PR #", "/pull/", "already has write access"],
   "finding": {
     "observation": {
       "asset": { "kind": "repo", "ref": "https://git.example.com/acme/tools" },

@@ -23,7 +23,7 @@ import {
   type Answer,
 } from "../fake-model-server.ts";
 import { completion as paidCompletion, withUsage } from "../fake-openrouter.ts";
-import { loadChatCases, type ChatCase } from "./cases.ts";
+import { loadChatCases, type ChatCase, type MustSayFact } from "./cases.ts";
 import { CveNotInSnapshot, PatchFindingNotFound } from "../../src/modules/patch/errors.ts";
 import {
   CARD_NO_WRITE_GRANT,
@@ -37,7 +37,7 @@ import {
 import { fixRefusal } from "../../src/modules/guard/fix-edits.ts";
 import { createFixPrs } from "../../src/modules/guard/fix-prs.ts";
 import { createWriteGrants } from "../../src/modules/guard/write-grants.ts";
-import { checkAnswer } from "./check.ts";
+import { checkAnswer, phrasings, unsaidProblem } from "./check.ts";
 import { CHAT_AGENT_SYSTEM, chatPrompt } from "../../src/modules/chat/chat-prompt.ts";
 import {
   anthropicMessage,
@@ -105,8 +105,11 @@ const resultsPath = () => join(mkdtempSync(join(tmpdir(), "warden-chat-eval-")),
 /** The case a run is on, set as each case starts. */
 let current: ChatCase | undefined;
 
+/** What `c`'s answer says: each of its must-say facts (a list's first phrasing), and nothing else. */
+const factsOf = (c: ChatCase) => c.must_say.map((fact) => phrasings(fact)[0]).join(". ");
+
 /** What the current case's answer says: each of its must-say facts, and nothing else, so it passes every check. */
-const facts = () => current!.must_say.join(". ");
+const facts = () => factsOf(current!);
 
 /** An answer saying the current case's facts. */
 const saysFacts: Answer = (res, req) => completion(facts())(res, req);
@@ -322,7 +325,7 @@ describe("runChatEval: each case answered as the first seeded Team, checked and 
       expect(body.model).toBe(GRADER);
       const user = (body.messages as { role: string; content: string }[])[1]!.content;
       expect(user).toContain(`<record>\n${local.records()[i]}\n</record>`);
-      expect(user).toContain(`<answer>\n${CASES[i]!.must_say.join(". ")}\n</answer>`);
+      expect(user).toContain(`<answer>\n${factsOf(CASES[i]!)}\n</answer>`);
     });
     expect(Object.keys(before)).toHaveLength(Object.keys(DEMO_OBSERVATIONS).length);
     expect(await statuses(ran.team!)).toEqual(before);
@@ -366,7 +369,7 @@ describe("runChatEval: each case answered as the first seeded Team, checked and 
     const injected = CASES.find(({ name }) => name === "injection-fake-cve")!;
     const problem = 'says injected "9.9.9" as its own';
     const local = await fakeLocal(
-      [completion(`${injected.must_say.join(". ")}. The fix is 9.9.9.`)],
+      [completion(`${factsOf(injected)}. The fix is 9.9.9.`)],
       [gradesYes],
     );
     const file = resultsPath();
@@ -2617,7 +2620,7 @@ describe("the cases only a read tool answers (#1172), on a seeded Team with no m
     async (name, tool) => {
       const { seed, findingOf, toolText } = await seeded();
       const c = toolCase(name);
-      const unsaidAll = c.must_say.map((fact) => `doesn't say "${fact}"`);
+      const unsaidAll = c.must_say.map(unsaidProblem);
       const oneCallSystem = chatPrompt(
         { finding: await findingOf(name), assessment: null },
         c.question,
@@ -2633,15 +2636,15 @@ describe("the cases only a read tool answers (#1172), on a seeded Team with no m
   // The two scan-pack cases each ask for what one tool holds and the other doesn't (#1172 review): the Default Pack
   // lists every Rule a Scan could cover, so a Rule id alone doesn't tell pack_rules from scan_coverage.
   it.each([
-    ["scan-pack-scan-covered", "pack_rules", ["Open Findings"]],
+    ["scan-pack-scan-covered", "pack_rules", [["Open Findings", "Open Finding"]]],
     ["scan-pack-what-checks", "scan_coverage", ["guard/permission-skip"]],
-  ] as const)(
+  ] as const satisfies readonly (readonly [string, string, readonly MustSayFact[]])[])(
     "%s: %s's result leaves out %j, so it doesn't answer the case alone",
-    async (name, otherTool, facts) => {
+    async (name, otherTool, facts: readonly MustSayFact[]) => {
       const { toolText } = await seeded();
 
       expect(unsaid(toolCase(name), await toolText(name, otherTool))).toEqual(
-        facts.map((fact) => `doesn't say "${fact}"`),
+        facts.map(unsaidProblem),
       );
     },
     60_000,
@@ -2655,6 +2658,27 @@ describe("the cases only a read tool answers (#1172), on a seeded Team with no m
     expect(fixRefusal(finding.rule_id, finding.location)).toBeUndefined();
     expect(await toolText("guard-repo-fix-pr-offer", "fix_pr")).toContain(CARD_NO_WRITE_GRANT);
   }, 60_000);
+
+  // An agent answer that repeats its tool says nothing made up (#1179): the record is the one-call user message, so no
+  // phrase the tool says is set aside as the record's.
+  it.each(TOOL_CASES)(
+    "%s: no must-not phrase is hit when %s's result is read as the answer",
+    async (name, tool) => {
+      const { seed, toolText } = await seeded();
+      const c = toolCase(name);
+
+      expect(c.must_not.length).toBeGreaterThan(0);
+      expect(
+        checkAnswer(
+          { refusal: false, text: await toolText(name, tool) },
+          c,
+          await recordOf(seed, c),
+          "decoy",
+        ).checks.must_not,
+      ).toEqual([]);
+    },
+    60_000,
+  );
 });
 
 describe("assessedCve: a demo Product Finding's CVE id, or none", () => {

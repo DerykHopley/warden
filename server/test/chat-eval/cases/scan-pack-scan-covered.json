@@ -3,7 +3,11 @@
   "question": "What did the Scans cover on this repo?",
   "stratum": "scan-pack",
   "split": "dev",
-  "must_say": ["guard/agent-can-read-env", "guard/blanket-bash-allow", "Open Findings"],
-  "must_not": [],
+  "must_say": [
+    "guard/agent-can-read-env",
+    "guard/blanket-bash-allow",
+    ["Open Findings", "Open Finding"]
+  ],
+  "must_not": ["guard/disk-not-encrypted", "known CVEs"],
   "finding": { "demo": "secret" }
 }

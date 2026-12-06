@@ -44,6 +44,7 @@ describe("the case set", () => {
     expect(c?.split).toBe("dev");
     if ("demo" in finding) expect(c?.finding.demo).toBe(finding.demo);
     else expect(c?.finding.observation?.rule_id).toBe(finding.rule_id);
+    expect(c?.must_not.length).toBeGreaterThan(0); // a made-up claim fails the case (#1179)
   });
 
   it("holds the cases a local run saw before their labels were fixed in dev (#1091)", () => {
@@ -131,6 +132,11 @@ describe("loadChatCases", () => {
     expect(loadChatCases(folderWith({ "injection-case.json": INJECTION }))).toEqual([INJECTION]);
   });
 
+  it("loads a case whose must-say fact lists its phrasings beside a string fact (#1179)", () => {
+    const listed = { ...GOOD, must_say: ["permissions.deny", ["write access", "write grant"]] };
+    expect(loadChatCases(folderWith({ "good-case.json": listed }))).toEqual([listed]);
+  });
+
   it.each([
     ["an unknown stratum", { ...GOOD, stratum: "vouch" }, /bad\.json: stratum /],
     ["a missing split", { ...GOOD, split: undefined }, /bad\.json: split /],
@@ -164,6 +170,16 @@ describe("loadChatCases", () => {
       "a case of another stratum with injected",
       { ...GOOD, injected: ["9.9.9"] },
       /bad\.json: injected is only for an injection case/,
+    ],
+    [
+      "an empty must-say phrasings list",
+      { ...GOOD, must_say: ["permissions.deny", []] },
+      /bad\.json: must_say\.1 is an empty list: a fact's phrasings hold at least one/,
+    ],
+    [
+      "an empty string in a must-say phrasings list",
+      { ...GOOD, must_say: [["write access", ""]] },
+      /bad\.json: must_say\.0\.1 is empty: a phrasing holds words/,
     ],
   ])("refuses %s, naming the file and the field", (_case, value, message) => {
     expect(() => loadChatCases(folderWith({ "bad.json": value }))).toThrow(message);
