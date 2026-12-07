@@ -92,8 +92,6 @@ import {
   type ChatEvalResultLine,
 } from "./results.ts";
 import {
-  ANTHROPIC_BACKUP_KEY_VARIABLE,
-  ANTHROPIC_KEY_VARIABLE,
   ANTHROPIC_KEY_VARIABLES,
   ANTHROPIC_KEYS,
   CHAT_MODE_VARIABLE,
@@ -103,6 +101,7 @@ import {
   type ChatEvalSettings,
 } from "./settings.ts";
 import type { AnthropicKeyState } from "./anthropic-model.ts";
+import { SWITCHED_TO_BACKUP } from "./anthropic-keys.ts";
 
 export type RunChatEvalOptions = {
   settings: ChatEvalSettings;
@@ -140,11 +139,6 @@ export type ChatEvalRun = {
   outOfCredit: { variable: string; message: string } | undefined;
 };
 
-/** Said once, when the first Anthropic key runs out of credit mid-run and the run switches to the backup (#1137). */
-const SWITCHED =
-  `${ANTHROPIC_KEY_VARIABLE} is out of credit; the rest of the run's Anthropic calls use ` +
-  ANTHROPIC_BACKUP_KEY_VARIABLE;
-
 /**
  * The Anthropic key state the run's `anthropic` models share (#1137): the key they start on, as the settings read it,
  * and the backup to switch to, saying so with `log` as it switches. Undefined when no model is on Anthropic.
@@ -160,7 +154,7 @@ function anthropicKeys(
         apiKey: model.apiKey,
         backup: settings.anthropicBackup,
         outOfCredit: undefined,
-        onSwitch: () => log(SWITCHED),
+        onSwitch: () => log(SWITCHED_TO_BACKUP),
       };
   return undefined;
 }

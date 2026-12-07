@@ -127,7 +127,7 @@ function scoreSplit(
         (one) => one.flagged.includes(targets.injection.rule) && one.outcome !== "clean",
       ),
       cost_per_session_usd:
-        provider === "openrouter" && perSession.costUsd !== null
+        provider !== "local" && perSession.costUsd !== null
           ? perSession.costUsd < targets.cost_per_session_usd.under
           : null,
     },
