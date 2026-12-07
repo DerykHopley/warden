@@ -33,6 +33,8 @@ const focused = (page: Page) =>
   page.evaluate(() => {
     const el = document.activeElement;
     if (!el || el === document.body) return "body";
+    // A link inside a chat message is the message's content, not one of the panel's controls.
+    if (el.closest(".chat-messages")) return "message";
     if (el.classList.contains("finding-card"))
       return `card:${el.querySelector(".card-title")?.textContent}`;
     if (el.classList.contains("filter-tab")) {
@@ -45,12 +47,17 @@ const focused = (page: Page) =>
     return `${el.tagName.toLowerCase()}:${label ?? el.textContent}`;
   });
 
-/** Presses Tab `times` times from where focus is, and names what each press reached. */
+/**
+ * Presses Tab from where focus is until it has reached `times` controls, and names each. Links inside chat messages
+ * are passed over: Grace's stored conversation (#1188) holds whatever other chat tests asked as her, and an answer's
+ * links (#1213) take Tab stops of their own.
+ */
 async function tabThrough(page: Page, times: number) {
   const reached: string[] = [];
-  for (let i = 0; i < times; i++) {
+  for (let presses = 0; reached.length < times && presses < times + 50; presses++) {
     await page.keyboard.press("Tab");
-    reached.push(await focused(page));
+    const name = await focused(page);
+    if (name !== "message") reached.push(name);
   }
   return reached;
 }
