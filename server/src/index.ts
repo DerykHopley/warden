@@ -21,6 +21,7 @@ import { createTracer } from "./langfuse.ts";
 import { createLogger } from "./log.ts";
 import { createMembers } from "./members.ts";
 import { chatStreamingModel } from "./modules/chat/answers.ts";
+import { createChatConversations } from "./modules/chat/chat-conversations.ts";
 import { chatRoutes } from "./modules/chat/chat-routes.ts";
 import { createAgentSessions } from "./modules/guard/agent-sessions.ts";
 import { fixPrRoutes } from "./modules/guard/fix-pr-routes.ts";
@@ -245,6 +246,8 @@ const appDeps: AppDeps = {
           ? undefined
           : chatStreamingModel({ apiKey: config.openRouterApiKey }),
       logger,
+      // Each person's conversation (#1185), kept through the Team's own connection.
+      conversations: createChatConversations({ withTeam }),
       tracing: config.langfuse === undefined ? undefined : createTracer(config.langfuse),
     }),
   ],

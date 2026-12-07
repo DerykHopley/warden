@@ -4,6 +4,7 @@
 // spending stores on the suite's shared database (which holds the CVE snapshot), with OpenRouter faked at `fetch`: no
 // call leaves the machine.
 import { randomUUID } from "node:crypto";
+import { MemorySaver } from "@langchain/langgraph";
 import { ChatEvent, ChatLimitedBody, type Role } from "@warden/contracts";
 import { DEMO_OBSERVATIONS } from "@warden/contracts/demo";
 import type { Hono } from "hono";
@@ -15,6 +16,7 @@ import { createFindings, type Findings } from "../src/findings/index.ts";
 import { TraceNotSent, type ChatTrace, type Tracer } from "../src/langfuse.ts";
 import { createLogger } from "../src/log.ts";
 import { CHAT_MODEL, chatStreamingModel } from "../src/modules/chat/answers.ts";
+import { CHAT_CALL_MAX_CHARS } from "../src/modules/chat/chat-agent.ts";
 import {
   CHAT_BODY_MAX_BYTES,
   CHAT_FAILED,
@@ -22,6 +24,10 @@ import {
   CHAT_QUESTIONS_PER_HOUR,
   chatRoutes,
 } from "../src/modules/chat/chat-routes.ts";
+import {
+  createChatConversations,
+  type ChatConversations,
+} from "../src/modules/chat/chat-conversations.ts";
 import { createFixPrs } from "../src/modules/guard/fix-prs.ts";
 import { createWriteGrants } from "../src/modules/guard/write-grants.ts";
 import { createPatchAssessment, type PatchAssessments } from "../src/modules/patch/assessment.ts";
@@ -42,6 +48,7 @@ import {
   refusalPiece,
   streamed,
   streamedAnswer,
+  streamedToolCalls,
   usagePiece,
   type FakeCall,
 } from "./fake-openrouter.ts";
@@ -107,20 +114,26 @@ async function guardTeam(title = DEMO_OBSERVATIONS.secret.title) {
 /**
  * The app with Ask Warden's route on the test database: its model is OpenRouter's, faked, answering each call with
  * `reply` (the default answer, streamed); without a model when `model` is false. `now` is the attempt limit's clock.
- * `settle`, when given, settles in the spending store's place. Its log lines, the app's and the route's, are kept.
+ * `reserve` and `settle`, when given, reserve and settle in the spending store's place. `conversations`, when given,
+ * stores each person's conversation; without it, each question stands alone. Its log lines, the app's and the
+ * route's, are kept.
  */
 function chatApp({
   reply = () => streamedAnswer(ANSWER, USAGE),
   model = true,
   now,
   tracing,
+  reserve,
   settle,
+  conversations,
 }: {
   reply?: (call: FakeCall) => Response | Promise<Response>;
   model?: boolean;
   now?: () => number;
   tracing?: Pick<Tracer, "sendChatQuestion">;
+  reserve?: Spending["reserve"];
   settle?: Spending["settle"];
+  conversations?: ChatConversations;
 } = {}) {
   const fake = fakeOpenRouter(reply);
   const routeLines: string[] = [];
@@ -133,13 +146,17 @@ function chatApp({
         patchAssessments,
         fixPrs: createFixPrs({ withTeam }),
         writeGrants: createWriteGrants({ withTeam }),
-        spending: settle === undefined ? spending : { reserve: spending.reserve, settle },
+        spending: {
+          reserve: reserve ?? spending.reserve,
+          settle: settle ?? spending.settle,
+        },
         model: model
           ? chatStreamingModel({ apiKey: "sk-or-v1-test", fetch: fake.fetch })
           : undefined,
         logger: createLogger((line) => routeLines.push(line)),
         now,
         tracing,
+        conversations,
       }),
     ],
   });
@@ -681,6 +698,326 @@ describe("POST /api/chat/answers's logs", () => {
       expect(logs()).not.toContain("MARKER");
     },
   );
+});
+
+/** The replies in turn: the nth call gets the nth, and every call past them the default answer. */
+const inTurn = (...replies: (() => Response)[]) => {
+  let next = 0;
+  return () => (replies[next++] ?? (() => streamedAnswer(ANSWER, USAGE)))();
+};
+
+type WireMessage = {
+  role: string;
+  content: string | null;
+  tool_calls?: unknown[];
+  tool_call_id?: string;
+};
+
+/** The messages a call sent, as OpenRouter got them. */
+const messagesOf = (call: FakeCall) => call.body.messages as WireMessage[];
+
+/** The roles of the messages a call sent, in order. */
+const rolesOf = (call: FakeCall) => messagesOf(call).map((message) => message.role);
+
+describe("POST /api/chat/answers in a person's stored conversation (story 6, #1185)", () => {
+  /** Each case's store, on the suite's database: built once per app, as the server builds it once. */
+  const stored = () => createChatConversations({ withTeam });
+
+  it("sends a second request's first call the first question and its answer, as a user and an assistant message before the current one", async () => {
+    const { team, finding } = await guardTeam();
+    const conversations = stored();
+    const first = chatApp({ conversations });
+    await ask(first.app, team, MEMBER, {
+      finding_id: finding.id,
+      question: "  Is this key still live?  ",
+    });
+    // A reload: a new request, through an app holding nothing of the first.
+    const second = chatApp({ conversations: stored() });
+
+    const answer = await ask(second.app, team, MEMBER, {
+      finding_id: finding.id,
+      question: "And how do I fix that?",
+    });
+
+    expect(answer.events.at(-1)).toEqual({ type: "done" });
+    const sent = messagesOf(second.calls[0]!);
+    expect(rolesOf(second.calls[0]!)).toEqual(["system", "user", "assistant", "user"]);
+    expect(sent[0]!.content).toBe(messagesOf(first.calls[0]!)[0]!.content);
+    expect(sent[1]!.content).toBe("Is this key still live?");
+    expect(sent[2]!.content).toBe(ANSWER.join(""));
+    expect(sent[3]!.content).toContain("And how do I fix that?");
+    expect(sent[3]!.content).toContain(finding.title);
+  });
+
+  it("sends an earlier turn's question and answer alone: not its Finding's record, nor its tool messages", async () => {
+    const { team, finding } = await guardTeam("MARKER-record: a live key is committed");
+    const other = await seedFinding(withTeam, team, DEMO_OBSERVATIONS.push);
+    const first = chatApp({
+      conversations: stored(),
+      reply: inTurn(() => streamedToolCalls(["status_history"])),
+    });
+    await ask(first.app, team, MEMBER, { finding_id: finding.id, question: "Why Open?" });
+    // The first answer read the Status history: its second call held the tool's result.
+    expect(rolesOf(first.calls[1]!)).toContain("tool");
+    const second = chatApp({ conversations: stored() });
+
+    await ask(second.app, team, MEMBER, { finding_id: other.id, question: "And this one?" });
+
+    const sent = messagesOf(second.calls[0]!);
+    expect(rolesOf(second.calls[0]!)).toEqual(["system", "user", "assistant", "user"]);
+    expect(sent[1]!.content).toBe("Why Open?");
+    expect(sent[2]).toEqual({ role: "assistant", content: ANSWER.join("") });
+    expect(JSON.stringify(sent)).not.toContain("MARKER-record");
+    expect(JSON.stringify(sent)).not.toContain("<status_history>");
+  });
+
+  it.each([
+    ["another Member", OTHER_MEMBER],
+    ["an Admin (Admins included)", ADMIN],
+  ])("gives %s of the same Team none of a Member's turns", async (_who, next) => {
+    const { team, finding } = await guardTeam();
+    const conversations = stored();
+    const { app, calls } = chatApp({ conversations });
+    await ask(app, team, MEMBER, { finding_id: finding.id, question: "Is this key live?" });
+
+    await ask(app, team, next, { finding_id: finding.id, question: "What is this?" });
+
+    expect(calls).toHaveLength(2);
+    expect(rolesOf(calls[1]!)).toEqual(["system", "user"]);
+    expect(JSON.stringify(messagesOf(calls[1]!))).not.toContain("Is this key live?");
+  });
+
+  it("gives a person's question in another Team none of their turns from the first", async () => {
+    const { team, finding } = await guardTeam();
+    const elsewhere = await guardTeam();
+    const { app, calls } = chatApp({ conversations: stored() });
+    await ask(app, team, MEMBER, { finding_id: finding.id, question: "Is this key live?" });
+
+    await ask(app, elsewhere.team, MEMBER, {
+      finding_id: elsewhere.finding.id,
+      question: "What is this?",
+    });
+
+    expect(rolesOf(calls[1]!)).toEqual(["system", "user"]);
+  });
+
+  /** A reservation that's limited on its `nth` reservation in this app, and the ledger's otherwise. */
+  const limitedOn = (nth: number): Spending["reserve"] => {
+    let made = 0;
+    return (team, call) =>
+      ++made === nth ? Promise.resolve({ limited: 0 }) : spending.reserve(team, call);
+  };
+
+  it.each([
+    {
+      ends: "refused",
+      first: () => streamed([refusalPiece("I can't help with that."), usagePiece(USAGE), "[DONE]"]),
+      reserve: undefined,
+      end: { type: "refused" },
+    },
+    {
+      ends: "failed, the connection cut mid-answer",
+      first: () => streamed([piece("The key is "), piece("live.")], { cut: true }),
+      reserve: undefined,
+      end: { type: "failed", error: CHAT_FAILED },
+    },
+    {
+      ends: "limited, its second call refused by the Team's daily limit",
+      first: () => streamedToolCalls(["status_history"], { texts: ["Reading the history. "] }),
+      reserve: limitedOn(2),
+      end: {
+        type: "failed",
+        error: "Your Team's questions are used up for today. Ask again tomorrow (UTC).",
+      },
+    },
+  ])("stores no turn for an answer that ends $ends", async ({ first, reserve, end }) => {
+    const { team, finding } = await guardTeam();
+    const { app, calls } = chatApp({ conversations: stored(), reply: inTurn(first), reserve });
+    const answer = await ask(app, team, MEMBER, { finding_id: finding.id, question: "What?" });
+    expect(answer.events.at(-1)).toEqual(end);
+
+    await ask(app, team, MEMBER, { finding_id: finding.id, question: "And now?" });
+
+    expect(rolesOf(calls.at(-1)!)).toEqual(["system", "user"]);
+  });
+
+  it("stores no turn for a question refused 502 before its stream began", async () => {
+    const { team, finding } = await guardTeam();
+    const { app, calls } = chatApp({
+      conversations: stored(),
+      reply: inTurn(() => Response.json({ error: { code: 400 } }, { status: 400 })),
+    });
+    expect(
+      (await ask(app, team, MEMBER, { finding_id: finding.id, question: "What?" })).status,
+    ).toBe(502);
+
+    await ask(app, team, MEMBER, { finding_id: finding.id, question: "And now?" });
+
+    expect(rolesOf(calls[1]!)).toEqual(["system", "user"]);
+  });
+
+  it("stores the turn of an answer that ends done truncated, with the text the person got", async () => {
+    const { team, finding } = await guardTeam();
+    const { app, calls } = chatApp({
+      conversations: stored(),
+      reply: inTurn(() =>
+        streamed([piece("Revoke the key, "), piece("then"), usagePiece(USAGE, "length"), "[DONE]"]),
+      ),
+    });
+    const answer = await ask(app, team, MEMBER, { finding_id: finding.id, question: "What?" });
+    expect(answer.events.at(-1)).toEqual({ type: "done", truncated: true });
+
+    await ask(app, team, MEMBER, { finding_id: finding.id, question: "And now?" });
+
+    expect(rolesOf(calls[1]!)).toEqual(["system", "user", "assistant", "user"]);
+    expect(messagesOf(calls[1]!)[2]!.content).toBe("Revoke the key, then");
+  });
+
+  it("stores a turn holding every call's text, joined as streamed", async () => {
+    const { team, finding } = await guardTeam();
+    const { app, calls } = chatApp({
+      conversations: stored(),
+      reply: inTurn(() =>
+        streamedToolCalls(["status_history"], { texts: ["Let me look. "], usage: USAGE }),
+      ),
+    });
+    const answer = await ask(app, team, MEMBER, { finding_id: finding.id, question: "Why?" });
+
+    await ask(app, team, MEMBER, { finding_id: finding.id, question: "And now?" });
+
+    expect(messagesOf(calls[2]!)[2]!.content).toBe(joined(answer.events));
+    expect(joined(answer.events)).toBe(`Let me look. \n\n${ANSWER.join("")}`);
+  });
+
+  it("ends the answer failed when its checkpoint can't be written, logging step conversation and no question or answer", async () => {
+    const { team, finding } = await guardTeam("MARKER-record: a live key is committed");
+    /** A checkpointer whose every write throws, as a database gone mid-answer. */
+    class Unwritable extends MemorySaver {
+      override put(): never {
+        throw new Error("MARKER-database: connection lost");
+      }
+      override putWrites(): never {
+        throw new Error("MARKER-database: connection lost");
+      }
+    }
+    const { app, entries, logs } = chatApp({
+      conversations: { ...stored(), checkpointer: () => new Unwritable() },
+      reply: () => streamedAnswer(["MARKER-answer: ", "revoke it."], USAGE),
+    });
+
+    const answer = await ask(app, team, MEMBER, {
+      finding_id: finding.id,
+      question: "MARKER-question: is this key live?",
+    });
+
+    expect(answer.status).toBe(200);
+    expect(answer.events.at(-1)).toEqual({ type: "failed", error: CHAT_FAILED });
+    const logged = entries().filter((entry) => entry.step === "conversation");
+    expect(logged).toEqual([expect.objectContaining({ step: "conversation", failure: "Error" })]);
+    expect(logs()).not.toContain("MARKER");
+  });
+
+  it("reads the conversation once, before the first call opens: a read failing after it leaves that call read, settled and traced, and ends failed as a read or a store", async () => {
+    const { team, finding } = await guardTeam();
+    const { traces, tracing } = fakeTracer();
+    /** A checkpointer whose first read is the only one that works, as a database gone once the first call opened. */
+    class FirstReadOnly extends MemorySaver {
+      reads = 0;
+      override getTuple(config: Parameters<MemorySaver["getTuple"]>[0]) {
+        return ++this.reads === 1
+          ? super.getTuple(config)
+          : Promise.reject(new Error("connection lost"));
+      }
+    }
+    const { app, entries } = chatApp({
+      conversations: { ...stored(), checkpointer: () => new FirstReadOnly() },
+      tracing,
+    });
+
+    const answer = await ask(app, team, MEMBER, { finding_id: finding.id, question: "What?" });
+
+    expect(joined(answer.events)).toBe(ANSWER.join(""));
+    expect(total(await ledger(team))).toBeCloseTo(USAGE.cost, 10);
+    expect(traces).toEqual([
+      expect.objectContaining({
+        calls: [
+          tracedCall({
+            inputTokens: USAGE.prompt_tokens,
+            outputTokens: USAGE.completion_tokens,
+            costUsd: USAGE.cost,
+            outcome: "answered",
+          }),
+        ],
+      }),
+    ]);
+    // Its turn can't be stored, as storing reads the conversation first.
+    expect(answer.events.at(-1)).toEqual({ type: "failed", error: CHAT_FAILED });
+    expect(entries().filter((entry) => entry.step === "conversation")).toEqual([
+      expect.objectContaining({ message: "Ask Warden's conversation couldn't be read or stored" }),
+    ]);
+  });
+
+  it("keeps the room a tool result had before earlier turns were sent: with the longest record, an earlier turn never leaves a tool no room", async () => {
+    // An Agent session with more events than fit, so its oldest are left out and the record is about as long as it gets.
+    const team = await newTeamOf(EVERYONE);
+    const { printed } = DEMO_OBSERVATIONS;
+    const finding = await seedFinding(withTeam, team, {
+      ...printed,
+      evidence: {
+        ...printed.evidence,
+        session: {
+          ...printed.evidence.session,
+          events: Array.from({ length: 50 }, (_, seq) => ({
+            seq,
+            at: "2026-11-24T10:00:00Z",
+            name: "PostToolUse",
+            text: "x".repeat(500),
+          })),
+          events_read: 50,
+        },
+      },
+    });
+    const question = "What?";
+    let made = 0;
+    const { app, calls } = chatApp({
+      conversations: stored(),
+      reply: (call) => {
+        made++;
+        if (made === 1) {
+          // As long as an earlier turn can be and still fit beside this record, leaving a tool almost no room.
+          const sent = messagesOf(call).reduce((sum, m) => sum + (m.content ?? "").length, 0);
+          const room = CHAT_CALL_MAX_CHARS - sent;
+          return streamedAnswer(["a".repeat(room - question.length - 10)], USAGE);
+        }
+        return made === 2 ? streamedToolCalls(["status_history"]) : streamedAnswer(ANSWER, USAGE);
+      },
+    });
+    expect(
+      (await ask(app, team, MEMBER, { finding_id: finding.id, question })).events.at(-1),
+    ).toEqual({ type: "done" });
+
+    const answer = await ask(app, team, MEMBER, { finding_id: finding.id, question });
+
+    expect(answer.events.at(-1)).toEqual({ type: "done" });
+    expect(calls).toHaveLength(3);
+    expect(JSON.stringify(messagesOf(calls[2]!))).toContain("<status_history>");
+  });
+
+  it("answers 500 with no call and no ledger row when the person's latest conversation can't be read", async () => {
+    const { team, finding } = await guardTeam();
+    const { app, calls } = chatApp({
+      conversations: {
+        ...stored(),
+        latest: () => Promise.reject(new Error("connection lost")),
+      },
+    });
+
+    const answer = await ask(app, team, MEMBER, { finding_id: finding.id, question: "What?" });
+
+    expect(answer.status).toBe(500);
+    expect(calls).toHaveLength(0);
+    expect(await ledger(team)).toEqual([]);
+  });
 });
 
 /** Puts the Team's chat spending today at the chat's daily limit, so its next question is refused team_daily. */

@@ -158,6 +158,8 @@ function agentApp({
         writeGrants,
         model: chatStreamingModel({ apiKey: "sk-or-v1-test", fetch: fake.fetch }),
         logger: createLogger((line) => routeLines.push(line)),
+        // Each question stands alone here; stored conversations are chat-api.test.ts's.
+        conversations: undefined,
         tracing: {
           sendChatQuestion(trace) {
             traces.push(trace);
