@@ -141,7 +141,9 @@ export const LaptopProfileCreateBody = z
   })
   .superRefine((body, ctx) => {
     refuseKeyWithoutHost(body, ctx);
-    if (body.langfuseHost !== null && body.applicationKey === undefined) {
+    // Only a host that is one: an empty or bad host is refused for itself alone, never also for a key (#1215).
+    const isHost = body.langfuseHost !== null && LangfuseHost.safeParse(body.langfuseHost).success;
+    if (isHost && body.applicationKey === undefined) {
       ctx.addIssue({ code: "custom", path: ["applicationKey"], message: HOST_NEEDS_KEY });
     }
   })

@@ -37,6 +37,17 @@ const ADD = "Add a Laptop profile";
 const MAYBE_SAVED =
   "Warden's server didn't answer, so the Laptop profile may have been saved. Check the list before you try again.";
 const NAME_TOO_LONG = "A Laptop profile's name can be at most 80 characters.";
+const ORGS_HINT =
+  "One org UUID per line, up to 20. To find one, run claude auth status --json on a laptop signed in to Claude Code and copy its orgId.";
+const NO_ORGS = "Add at least one Claude org UUID.";
+const BAD_HOST =
+  "The Langfuse host is an https:// address with nothing after the domain, such as https://cloud.langfuse.com.";
+const ADD_PUBLIC = "Add the public key (it starts pk-lf-).";
+const ADD_SECRET = "Add the secret key (it starts sk-lf-).";
+const REFUSED_FIELDS = "Warden refused this Laptop profile. Check each field and try again.";
+/** The owner's 400 on #657, which reached the screen as it came. */
+const OWNERS_400 =
+  "allowedOrgs: is empty; langfuseHost: isn't a URL; langfuseHost: must be an https:// origin, with no path, query or user name";
 
 const ORG_1 = "0b9e6a52-2c1d-4c8e-9f4a-1a2b3c4d5e6f";
 const ORG_2 = "7f3e2d1c-0b9a-4876-a543-210fedcba987";
@@ -138,6 +149,43 @@ const sent = () =>
     method: init?.method,
     body: JSON.parse(String(init?.body)) as unknown,
   }));
+
+/** The `.field` block a control sits in: its label, its "(required)" mark, its sentence and any note. */
+const fieldOf = (control: HTMLElement) => {
+  const field = control.closest<HTMLElement>(".field");
+  if (field === null) throw new Error("a field");
+  return field;
+};
+
+/** Whether the control's field shows the visible "(required)" mark, hidden from screen readers. */
+function expectMarked(control: HTMLElement, marked: boolean) {
+  const mark = within(fieldOf(control)).queryByText("(required)");
+  if (!marked) return expect(mark).toBeNull();
+  expect(mark).toHaveAttribute("aria-hidden", "true");
+  expect(mark).toHaveClass("muted");
+}
+
+/** The sentence the control is described by first, in its own field, under it; null with none. */
+function sentenceBy(control: HTMLElement): string | null {
+  const [id] = (control.getAttribute("aria-describedby") ?? "").split(" ");
+  const sentence = id ? document.getElementById(id) : null;
+  if (sentence === null || !sentence.classList.contains("field-problem")) return null;
+  expect(fieldOf(control)).toContainElement(sentence);
+  expect(control.compareDocumentPosition(sentence) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  return sentence.textContent;
+}
+
+/** The control shows `sentence` by it, and is invalid to assistive tech. */
+function expectSentence(control: HTMLElement, sentence: string) {
+  expect(sentenceBy(control)).toBe(sentence);
+  expect(control).toHaveAttribute("aria-invalid", "true");
+}
+
+/** The control shows no sentence, and isn't invalid. */
+function expectNoSentence(control: HTMLElement) {
+  expect(sentenceBy(control)).toBeNull();
+  expect(control).not.toHaveAttribute("aria-invalid");
+}
 
 /**
  * The open form's Mode: "Flag" as words, as "Covers" shows Claude Code, with the muted line that Block comes later,
@@ -325,7 +373,11 @@ describe("LaptopProfilesSection: Add", () => {
     expect(nameField()).toHaveFocus();
     expectModeFlagOnly();
     expect(within(form()).getByText("Claude Code")).toBeInTheDocument();
-    expect(within(form()).getByText("One org UUID per line, up to 20.")).toHaveClass("muted");
+    // The hint says where to find an org UUID (#1215).
+    const hint = within(form()).getByText((_, element) => element?.textContent === ORGS_HINT);
+    expect(hint).toHaveClass("muted");
+    expect(within(hint).getByText("claude auth status --json").tagName).toBe("CODE");
+    expect(within(hint).getByText("orgId").tagName).toBe("CODE");
     // The key fields show once a host is typed (#1221).
     await userEvent.type(hostField(), "https://cloud.langfuse.com");
     expect(secretKeyField()).toHaveAttribute("type", "password");
@@ -528,13 +580,12 @@ describe("LaptopProfilesSection: Edit", () => {
     expect(within(form()).queryByText(KEEP_KEY)).toBeNull();
   });
 
-  // #1221 review: with no stored key to keep, empty key fields aren't "keep it", so Edit sends them as Add does, and
-  // the server's 400 names the empty fields rather than answering that a key is needed.
+  // #1221 review: with no stored key to keep, empty key fields aren't "keep it". The form's own check names both empty
+  // fields by their place, so the save no longer reaches the server (#1215).
   it("sends both key fields, empty too, when a host is typed into a profile with no stored key", async () => {
-    const refusal = "applicationKey.publicKey: must start pk-lf- with no spaces";
     renderSection("admin", {
       laptopProfiles: profilesOf(laptops, visitors),
-      saveLaptopProfile: () => json(400, { error: refusal }),
+      saveLaptopProfile: () => json(200, visitors),
     });
     await screen.findByRole("heading", { name: "Visitors" });
 
@@ -542,21 +593,10 @@ describe("LaptopProfilesSection: Edit", () => {
     await userEvent.type(hostField(), "https://cloud.langfuse.com");
     await userEvent.click(save());
 
-    expect((await screen.findByRole("alert")).textContent).toBe(refusal);
-    expect(sent()).toEqual([
-      {
-        url: `${PATH}/${visitors.id}`,
-        method: "PUT",
-        body: {
-          name: "Visitors",
-          agents: ["claude-code"],
-          mode: "flag",
-          allowedOrgs: [ORG_1],
-          langfuseHost: "https://cloud.langfuse.com",
-          applicationKey: { publicKey: "", secretKey: "" },
-        },
-      },
-    ]);
+    expectSentence(publicKeyField(), ADD_PUBLIC);
+    expectSentence(secretKeyField(), ADD_SECRET);
+    expect(publicKeyField()).toHaveFocus();
+    expect(sends()).toEqual([]);
   });
 
   it("sends langfuseHost null and no Application key when a profile's host is cleared", async () => {
@@ -670,24 +710,48 @@ describe("LaptopProfilesSection: Edit", () => {
     ]);
   });
 
-  it.each([
-    ["the public key alone", "pk-lf-new", "", { publicKey: "pk-lf-new", secretKey: "" }],
-    ["the secret key alone", "", "sk-lf-new", { publicKey: "", secretKey: "sk-lf-new" }],
-    ["both keys", " pk-lf-new", "sk-lf-new ", { publicKey: "pk-lf-new", secretKey: "sk-lf-new" }],
-  ])("sends the Application key pair when %s has text", async (_case, pk, sk, applicationKey) => {
+  it("sends the Application key pair when both keys have text", async () => {
     renderSection("admin", { saveLaptopProfile: () => json(200, laptops) });
     await screen.findByRole("heading", { name: "Kauri laptops" });
 
     await userEvent.click(editButton("Kauri laptops"));
-    if (pk !== "") await userEvent.type(publicKeyField(), pk);
-    if (sk !== "") await userEvent.type(secretKeyField(), sk);
+    await userEvent.type(publicKeyField(), " pk-lf-new");
+    await userEvent.type(secretKeyField(), "sk-lf-new ");
     await userEvent.click(save());
 
     await screen.findByRole("heading", { name: "Kauri laptops" });
     expect(sent()).toEqual([
-      expect.objectContaining({ body: expect.objectContaining({ applicationKey }) }),
+      expect.objectContaining({
+        body: expect.objectContaining({
+          applicationKey: { publicKey: "pk-lf-new", secretKey: "sk-lf-new" },
+        }),
+      }),
     ]);
   });
+
+  // Half a new key replaces the stored one with half a pair, which the contract refuses: the form names the empty half
+  // by its field and sends nothing (#1215).
+  it.each([
+    ["the public key alone", "pk-lf-new", "", "secret"],
+    ["the secret key alone", "", "sk-lf-new", "public"],
+  ] as const)(
+    "names the empty half, and sends nothing, when %s has text",
+    async (_case, pk, sk, empty) => {
+      renderSection("admin", { saveLaptopProfile: () => json(200, laptops) });
+      await screen.findByRole("heading", { name: "Kauri laptops" });
+
+      await userEvent.click(editButton("Kauri laptops"));
+      if (pk !== "") await userEvent.type(publicKeyField(), pk);
+      if (sk !== "") await userEvent.type(secretKeyField(), sk);
+      await userEvent.click(save());
+
+      const [field, sentence] =
+        empty === "public" ? [publicKeyField(), ADD_PUBLIC] : [secretKeyField(), ADD_SECRET];
+      expectSentence(field, sentence);
+      expect(field).toHaveFocus();
+      expect(sends()).toEqual([]);
+    },
+  );
 
   it("Esc closes Edit's form and hands focus back to that profile's Edit", async () => {
     renderSection("admin");
@@ -781,6 +845,7 @@ describe("LaptopProfilesSection: the name's length", () => {
     await userEvent.click(nameField());
     await userEvent.paste(`   ${longest}   `);
     expect(nameField()).toHaveValue(`   ${longest}   `);
+    await userEvent.type(orgsField(), ORG_1);
     await userEvent.click(save());
 
     await screen.findByRole("heading", { name: "Interns" });
@@ -796,23 +861,21 @@ describe("LaptopProfilesSection: the name's length", () => {
     await userEvent.click(addButton());
     await userEvent.click(nameField());
     await userEvent.paste(` ${"N".repeat(81)} `);
+    await userEvent.type(orgsField(), ORG_1);
     await userEvent.click(save());
 
-    const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toBe(NAME_TOO_LONG);
-    expect(form()).toContainElement(alert);
+    // By Name, not under Save (#1215).
+    expectSentence(nameField(), NAME_TOO_LONG);
+    expect(nameField()).toHaveFocus();
+    expect(screen.queryByRole("alert")).toBeNull();
     expect(sends()).toEqual([]);
     expect(nameField()).toHaveValue(` ${"N".repeat(81)} `);
   });
 });
 
 describe("LaptopProfilesSection: a refused save", () => {
+  // A 400 is read by field: its cases are "LaptopProfilesSection: refusals by field" (#1215).
   it.each([
-    [
-      "a 400",
-      () => json(400, { error: "allowedOrgs.0: Invalid UUID" }),
-      "allowedOrgs.0: Invalid UUID",
-    ],
     [
       "a 409 for a name in use",
       () =>
@@ -850,7 +913,7 @@ describe("LaptopProfilesSection: a refused save", () => {
       await userEvent.click(save());
 
       const alert = await screen.findByRole("alert");
-      // Exactly the words: the server's coded refusals end with a full stop, its 400 stays as it came.
+      // Exactly the words: the server's coded refusals end with a full stop.
       expect(alert.textContent).toBe(words);
       expect(alert).toHaveClass("notice");
       expect(form()).toContainElement(alert);
@@ -961,6 +1024,174 @@ describe("LaptopProfilesSection: a refused save", () => {
     await userEvent.click(save());
 
     await vi.waitFor(() => expect(onSessionEnded).toHaveBeenCalledOnce());
+  });
+});
+
+// The owner's feedback on #657 (#1215): the form marks what the contract needs, and says what's wrong by each field, in
+// words, never a field's code name.
+describe("LaptopProfilesSection: required marks", () => {
+  it("marks Name and the orgs required on Add, and not the Langfuse host", async () => {
+    renderSection("admin");
+    await screen.findByRole("heading", { name: "Kauri laptops" });
+
+    await userEvent.click(addButton());
+
+    // Each name as before: the mark is hidden from screen readers, which hear "required" from the control.
+    const name = within(form()).getByLabelText("Name");
+    const orgs = within(form()).getByLabelText("Allowed Anthropic orgs");
+    const host = within(form()).getByLabelText("Langfuse host");
+    expect(name).toBe(nameField());
+    expect(orgs).toBe(orgsField());
+    expect(host).toBe(hostField());
+    expect(name).toBeRequired();
+    expect(orgs).toBeRequired();
+    expect(host).not.toBeRequired();
+    expectMarked(name, true);
+    expectMarked(orgs, true);
+    expectMarked(host, false);
+  });
+
+  it("marks the key fields required on Add once a host is typed", async () => {
+    renderSection("admin");
+    await screen.findByRole("heading", { name: "Kauri laptops" });
+
+    await userEvent.click(addButton());
+    await userEvent.type(hostField(), "https://cloud.langfuse.com");
+
+    expect(within(form()).getByLabelText("Public key")).toBe(publicKeyField());
+    for (const key of [publicKeyField(), secretKeyField()]) {
+      expect(key).toBeRequired();
+      expectMarked(key, true);
+    }
+    expect(hostField()).not.toBeRequired();
+  });
+
+  it("on Edit of a profile with a stored key, marks Name and the orgs, and not the key fields", async () => {
+    renderSection("admin");
+    await screen.findByRole("heading", { name: "Kauri laptops" });
+
+    await userEvent.click(editButton("Kauri laptops"));
+
+    expect(nameField()).toBeRequired();
+    expect(orgsField()).toBeRequired();
+    expectMarked(nameField(), true);
+    expectMarked(orgsField(), true);
+    expect(within(form()).getByText(KEEP_KEY)).toBeInTheDocument();
+    for (const key of [publicKeyField(), secretKeyField()]) {
+      expect(key).not.toBeRequired();
+      expectMarked(key, false);
+    }
+  });
+
+  it("on Edit of a profile with no Langfuse, a typed host shows the key fields marked required", async () => {
+    renderSection("admin", { laptopProfiles: profilesOf(laptops, visitors) });
+    await screen.findByRole("heading", { name: "Visitors" });
+
+    await userEvent.click(editButton("Visitors"));
+    expectMarked(hostField(), false);
+    await userEvent.type(hostField(), "https://cloud.langfuse.com");
+
+    for (const key of [publicKeyField(), secretKeyField()]) {
+      expect(key).toBeRequired();
+      expectMarked(key, true);
+    }
+  });
+});
+
+describe("LaptopProfilesSection: refusals by field", () => {
+  it("on Save with a name, no orgs, a host that isn't a URL and empty key fields, sends nothing and says what's wrong by each field, focus on the orgs", async () => {
+    renderSection("admin", { saveLaptopProfile: () => json(201, added) });
+    await screen.findByRole("heading", { name: "Kauri laptops" });
+
+    await userEvent.click(addButton());
+    await userEvent.type(nameField(), "Interns");
+    await userEvent.type(hostField(), "not a url");
+    await userEvent.click(save());
+
+    expectNoSentence(nameField());
+    expectSentence(orgsField(), NO_ORGS);
+    expectSentence(hostField(), BAD_HOST);
+    expectSentence(publicKeyField(), ADD_PUBLIC);
+    expectSentence(secretKeyField(), ADD_SECRET);
+    // The orgs keep their hint in their description, after the sentence.
+    const hintId = orgsField().getAttribute("aria-describedby")?.split(" ")[1];
+    expect(hintId && document.getElementById(hintId)?.textContent).toBe(ORGS_HINT);
+    expect(orgsField()).toHaveFocus();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(sends()).toEqual([]);
+  });
+
+  it("editing a field takes its sentence away, and leaves the others", async () => {
+    renderSection("admin");
+    await screen.findByRole("heading", { name: "Kauri laptops" });
+
+    await userEvent.click(addButton());
+    await userEvent.type(nameField(), "Interns");
+    await userEvent.type(hostField(), "not a url");
+    await userEvent.click(save());
+    expectSentence(hostField(), BAD_HOST);
+
+    await userEvent.type(orgsField(), ORG_1);
+
+    expectNoSentence(orgsField());
+    expect(orgsField().getAttribute("aria-describedby")?.split(" ")).toHaveLength(1);
+    expectSentence(hostField(), BAD_HOST);
+    expectSentence(publicKeyField(), ADD_PUBLIC);
+    expectSentence(secretKeyField(), ADD_SECRET);
+
+    // Save checks everything again.
+    await userEvent.clear(orgsField());
+    await userEvent.click(save());
+    expectSentence(orgsField(), NO_ORGS);
+  });
+
+  it("shows the owner's 400 by the orgs and the host, never the server's field names", async () => {
+    renderSection("admin", { saveLaptopProfile: () => json(400, { error: OWNERS_400 }) });
+    await screen.findByRole("heading", { name: "Kauri laptops" });
+
+    await fillAdd();
+    await userEvent.click(save());
+
+    await vi.waitFor(() => expectSentence(orgsField(), NO_ORGS));
+    expectSentence(hostField(), BAD_HOST);
+    expectNoSentence(publicKeyField());
+    expect(orgsField()).toHaveFocus();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(document.body.textContent).not.toMatch(/allowedOrgs|langfuseHost/);
+    expect(sends()).toHaveLength(1);
+  });
+
+  it("on an Edit with a stored key and both key fields empty, says both key fields are needed when the server answers a key is needed (the stored key went meanwhile)", async () => {
+    renderSection("admin", {
+      saveLaptopProfile: () =>
+        json(400, { error: "applicationKey: is needed with a Langfuse host" }),
+    });
+    await screen.findByRole("heading", { name: "Kauri laptops" });
+
+    await userEvent.click(editButton("Kauri laptops"));
+    await userEvent.click(save());
+
+    await vi.waitFor(() => expectSentence(publicKeyField(), ADD_PUBLIC));
+    expectSentence(secretKeyField(), ADD_SECRET);
+    expect(publicKeyField()).toHaveFocus();
+    expect(document.body.textContent).not.toContain("applicationKey");
+  });
+
+  it("says Warden refused it, under Save, for a 400 naming no field on screen, never in the server's words", async () => {
+    renderSection("admin", { saveLaptopProfile: () => json(400, { error: "agents: is empty" }) });
+    await screen.findByRole("heading", { name: "Kauri laptops" });
+
+    await fillAdd();
+    await userEvent.click(save());
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe(REFUSED_FIELDS);
+    expect(alert).toHaveClass("notice");
+    expect(form()).toContainElement(alert);
+    expect(document.body.textContent).not.toContain("agents");
+    for (const control of [nameField(), orgsField(), hostField(), publicKeyField()]) {
+      expectNoSentence(control);
+    }
   });
 });
 

@@ -1718,6 +1718,27 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   margin: 0;
 }
 
+/* A field's label with its "(required)" mark beside it (#1215): the mark in --muted at normal weight, so it reads as a
+   note on the label, not part of it; it wraps under the label on a narrow screen. */
+.laptop-profile-form .field-head {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 6px;
+  align-items: baseline;
+}
+
+.laptop-profile-form .field-required {
+  font-weight: 400;
+  font-size: 0.875rem;
+}
+
+/* What's wrong with a field, under its control: set apart by weight, not colour, as a refused card's line is. */
+.laptop-profile-form .field-problem {
+  margin: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
 /* A profile's Standing acceptances (#842), under its settings: a small heading as the detail card's are, then one entry
    per Rule and kind, set apart from the next by a rule line, its lines spaced as the card's; Set a Standing acceptance
    under them, and its form under that, spaced from it as the card's lines are. */

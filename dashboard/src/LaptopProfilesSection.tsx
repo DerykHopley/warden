@@ -1,23 +1,32 @@
 // Setup's Laptop profiles section (Guard Local spec #562, stories 1 and 3; #817, #842): an Admin lists the Team's
 // Laptop profiles, adds one and edits one, and sets a Standing acceptance in one, one form at a time, as the Product
 // form does. A profile's Application key is write-only: the list says only that it's set, and an edit keeps the stored
-// one unless a new key is typed. The server checks every field and its refusal names the one that's wrong, in the line
-// under Save (or Set).
+// one unless a new key is typed. The form marks the fields a save needs, and checks each field before it sends: what's
+// wrong shows as one sentence by its field, as does the server's 400 (#1215); any other refusal is the line under Save
+// (or Set).
 import {
-  LAPTOP_PROFILE_NAME_MAX,
   type LaptopProfile,
   type LaptopProfileAgent,
-  type LaptopProfileMode,
   type StandingAcceptance,
 } from "@warden/contracts";
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { refusalWords } from "./change-refused.ts";
 import { onEscape, useFormFocus } from "./form-focus.ts";
 import {
+  AGENTS,
+  bodyOf,
+  checkLaptopProfile,
+  FIELDS,
+  hasHost,
+  refusalByField,
+  type FieldSentences,
+  type LaptopProfileDraft as Draft,
+  type LaptopProfileField,
+} from "./laptop-profile-checks.ts";
+import {
   fetchLaptopProfiles,
   saveLaptopProfile,
   setStandingAcceptance,
-  type LaptopProfileSave,
   type LaptopProfilesResult,
 } from "./laptop-profiles.ts";
 import { useReportAnswered, type SectionProps } from "./setup-section.ts";
@@ -43,7 +52,6 @@ const GONE = "This Laptop profile is no longer in your Team.";
 const ADD = "Add a Laptop profile";
 const MAYBE_SAVED =
   "Warden's server didn't answer, so the Laptop profile may have been saved. Check the list before you try again.";
-const NAME_TOO_LONG = `A Laptop profile's name can be at most ${LAPTOP_PROFILE_NAME_MAX} characters.`;
 
 // Block comes in a later release (#984): until then every profile flags, whatever its stored mode, and the form offers
 // no choice. A profile stored as block keeps it (Edit sends it back unchanged) and its card says it's set to block.
@@ -53,8 +61,6 @@ const BLOCK_LATER = "Block comes in a later release.";
 const AGENT_WORDS: Record<LaptopProfileAgent, string> = { "claude-code": "Claude Code" };
 /** A profile's card with no Langfuse host and Application key (#1221). */
 const NO_TRACES = "None: this profile sends no traces.";
-/** The agents a save covers: every `LaptopProfileAgent`, as Claude Code is the only one for now. */
-const AGENTS: LaptopProfileAgent[] = ["claude-code"];
 
 type LaptopProfilesSectionProps = SectionProps & {
   /** Setup's one ask for the Role, which the other sections' 403s share as the page opens. */
@@ -72,16 +78,6 @@ export function LaptopProfilesSection(props: LaptopProfilesSectionProps) {
     <p className="muted">{ADMIN_SETS_UP}</p>
   );
 }
-
-/** What the form holds as typed: the orgs one per line, and the Application key's two halves. */
-type Draft = {
-  name: string;
-  mode: LaptopProfileMode;
-  orgs: string;
-  host: string;
-  publicKey: string;
-  secretKey: string;
-};
 
 const EMPTY_DRAFT: Draft = {
   name: "",
@@ -105,33 +101,25 @@ const draftOf = (profile: LaptopProfile): Draft => ({
   secretKey: "",
 });
 
-/** Whether the draft names a Langfuse host: text other than spaces. The Application key group shows only then. */
-const hasHost = (draft: Draft) => draft.host.trim() !== "";
-
 /**
- * The save's body: every field trimmed, one org per line with blank lines dropped. A blank host sends
- * `langfuseHost: null` and no Application key, whatever was typed in its fields (#1221). With a host, the key is sent
- * unless `keyStored` (an edit of a profile with a stored key) and both halves are empty, which keeps the stored key.
- * Otherwise an empty or half-filled pair reaches the server, whose 400 names the empty half, on Add and on an edit of
- * a profile with no key to keep alike.
+ * The draft with `change` typed in, and its fields' sentences taken away: the others stay until the next Save. A host
+ * made blank hides the key fields, and their sentences with them.
  */
-function bodyOf(draft: Draft, keyStored: boolean): LaptopProfileSave {
-  const body: LaptopProfileSave = {
-    name: draft.name.trim(),
-    agents: AGENTS,
-    mode: draft.mode,
-    allowedOrgs: draft.orgs
-      .split(/\r?\n/)
-      .map((org) => org.trim())
-      .filter((org) => org !== ""),
-    langfuseHost: hasHost(draft) ? draft.host.trim() : null,
-  };
-  if (body.langfuseHost === null) return body;
-  const applicationKey = { publicKey: draft.publicKey.trim(), secretKey: draft.secretKey.trim() };
-  return !keyStored || applicationKey.publicKey !== "" || applicationKey.secretKey !== ""
-    ? { ...body, applicationKey }
-    : body;
+function withTyped(form: OpenForm, change: Partial<Draft>): OpenForm {
+  const draft = { ...form.draft, ...change };
+  const stays = (field: LaptopProfileField) =>
+    !(field in change) && (hasHost(draft) || (field !== "publicKey" && field !== "secretKey"));
+  const problems: FieldSentences = {};
+  for (const field of FIELDS) {
+    const sentence = form.problems[field];
+    if (sentence !== undefined && stays(field)) problems[field] = sentence;
+  }
+  return { ...form, draft, problems };
 }
+
+/** The first field, in the form's order, with a sentence by it. */
+const firstProblem = (problems: FieldSentences) =>
+  FIELDS.find((field) => problems[field] !== undefined);
 
 /** The list with `saved` in it: in its entry's place on an edit, last when new. */
 function withSaved(
@@ -159,14 +147,15 @@ function withSet(
 
 /**
  * The open form: Add's (id null) or an Edit's, the name it opened with, whether its profile has a stored Application
- * key to keep (it had a Langfuse host), what's typed, its refusal line, and whether a 404 said its profile has gone
- * (it then sits above the list, whatever the list says).
+ * key to keep (it had a Langfuse host), what's typed, the sentence by each field that's wrong, its refusal line, and
+ * whether a 404 said its profile has gone (it then sits above the list, whatever the list says).
  */
 type OpenForm = {
   id: string | null;
   name: string;
   keyStored: boolean;
   draft: Draft;
+  problems: FieldSentences;
   refusal: string | null;
   gone: boolean;
 };
@@ -300,12 +289,21 @@ function LaptopProfiles({
     focusOn("form-name");
     setOpen(
       profile === null
-        ? { id: null, name: "", keyStored: false, draft: EMPTY_DRAFT, refusal: null, gone: false }
+        ? {
+            id: null,
+            name: "",
+            keyStored: false,
+            draft: EMPTY_DRAFT,
+            problems: {},
+            refusal: null,
+            gone: false,
+          }
         : {
             id: profile.id,
             name: profile.name,
             keyStored: profile.langfuseHost !== null,
             draft: draftOf(profile),
+            problems: {},
             refusal: null,
             gone: false,
           },
@@ -324,19 +322,24 @@ function LaptopProfiles({
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (form === null || saveCall.current || rereading) return;
-    const name = form.draft.name.trim();
-    if (name === "") return;
-    // Checked on the trimmed name, so a pasted name with spaces round it is never cut short as it's typed.
-    if (name.length > LAPTOP_PROFILE_NAME_MAX) return refuse(NAME_TOO_LONG);
+    if (form.draft.name.trim() === "") return;
+    // Each field checked as the server would, on the trimmed values, so a pasted name with spaces round it is never
+    // cut short as it's typed. Anything wrong is said by its field, focus on the first, and nothing is sent.
+    const problems = checkLaptopProfile(form.draft, form.keyStored);
+    const first = firstProblem(problems);
+    setOpen((old) => (old === null ? old : { ...old, problems, refusal: null }));
+    if (first !== undefined) return focusOn(`form-${first}`);
     const handBack = handToSave(event);
     const pressedOn = call.result;
+    // The fields wait while the save runs, so this is the form the answer is about.
+    const sent = form.draft;
     saveCall.current = true;
     setSaving(true);
     const result = await saveLaptopProfile(
       getToken,
       me.team,
       form.id,
-      bodyOf(form.draft, form.keyStored),
+      bodyOf(sent, form.keyStored),
     );
     saveCall.current = false;
     setSaving(false);
@@ -359,6 +362,14 @@ function LaptopProfiles({
         refuse(MAYBE_SAVED);
         readAgain(pressedOn);
         return;
+      case "invalid": {
+        // By field, read against the form as it was sent; a part naming no field on screen is the line under Save.
+        const { fields, general } = refusalByField(result.words, sent);
+        const firstField = firstProblem(fields);
+        if (firstField !== undefined) focusOn(`form-${firstField}`);
+        setOpen((old) => (old === null ? old : { ...old, problems: fields, refusal: general }));
+        return;
+      }
       case "forbidden":
         refreshMe();
         break;
@@ -386,7 +397,8 @@ function LaptopProfiles({
       label={open.id === null ? ADD : `Edit ${open.name}`}
       keyStored={open.keyStored}
       draft={open.draft}
-      onDraft={(draft) => setOpen((old) => (old === null ? old : { ...old, draft }))}
+      onDraft={(change) => setOpen((old) => (old === null ? old : withTyped(old, change)))}
+      problems={open.problems}
       refusal={open.refusal}
       busy={saving}
       waiting={rereading}
@@ -556,7 +568,10 @@ function LaptopProfileForm(props: {
   /** An Edit of a profile with a stored Application key: the key group says empty fields keep it. */
   keyStored: boolean;
   draft: Draft;
-  onDraft: (draft: Draft) => void;
+  /** What's typed in a field or two. */
+  onDraft: (change: Partial<Draft>) => void;
+  /** The sentence by each field that's wrong, from the form's own check or the server's 400. */
+  problems: FieldSentences;
   refusal: string | null;
   busy: boolean;
   /** The list is being read again: Save waits, busy, while the fields and Cancel stay open. */
@@ -564,14 +579,36 @@ function LaptopProfileForm(props: {
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
   onCancel: () => void;
 }) {
-  const { draft, busy } = props;
+  const { draft, busy, problems } = props;
   const saveBusy = busy || props.waiting;
-  const set = (change: Partial<Draft>) => props.onDraft({ ...draft, ...change });
-  const orgsId = useId();
-  const orgsHintId = useId();
+  const set = props.onDraft;
+  const ids = useId();
+  const idOf = (field: LaptopProfileField) => `${ids}-${field}`;
+  const orgsHintId = `${ids}-orgs-hint`;
+  // The key fields are needed with a host unless a stored key is kept by leaving both empty.
+  const keyRequired = !props.keyStored;
+  /** A field's control's own attributes: its id, what it's focused by, and its sentence when it has one. */
+  const controlOf = (field: LaptopProfileField, required: boolean, hint?: string) => {
+    const described = [problems[field] === undefined ? null : problemIdOf(idOf(field)), hint];
+    const describedBy = described.filter((id) => id != null).join(" ");
+    return {
+      id: idOf(field),
+      "data-focus": `form-${field}`,
+      "aria-required": required ? ("true" as const) : undefined,
+      "aria-invalid": problems[field] === undefined ? undefined : ("true" as const),
+      "aria-describedby": describedBy === "" ? undefined : describedBy,
+    };
+  };
+  const head = (field: LaptopProfileField, label: string, required: boolean) => (
+    <FieldHead htmlFor={idOf(field)} label={label} required={required} />
+  );
+  const problem = (field: LaptopProfileField) => (
+    <FieldProblem id={problemIdOf(idOf(field))} sentence={problems[field]} />
+  );
   return (
-    // noValidate: the server checks each field and its 400 names the one that's wrong, in the refusal line. Esc
-    // anywhere in the form cancels it (focus back on its opener); not while it saves.
+    // noValidate: the form checks each field itself on Save, as the server would, and says what's wrong by the field
+    // in its own words (#1215), not a browser's. Esc anywhere in the form cancels it (focus back on its opener); not
+    // while it saves.
     <form
       className="laptop-profile-form"
       aria-label={props.label}
@@ -585,18 +622,19 @@ function LaptopProfileForm(props: {
     >
       {/* While a save runs, every control waits, so nothing typed then is lost or sent half-way. */}
       <fieldset className="laptop-profile-form-fields" disabled={busy}>
-        <label className="field">
-          <span className="field-label">Name</span>
+        <div className="field">
+          {head("name", "Name", true)}
           {/* No maxLength: it would cut a pasted name, spaces and all, before the trim; Save checks the trimmed one. */}
           <input
             type="text"
-            data-focus="form-name"
+            {...controlOf("name", false)}
             required
             autoComplete="off"
             value={draft.name}
             onChange={(event) => set({ name: event.target.value })}
           />
-        </label>
+          {problem("name")}
+        </div>
         {/* Words, not a choice: Add saves flag, and Edit sends the stored mode back unchanged. */}
         <div className="field">
           <span className="field-label">Mode</span>
@@ -608,25 +646,25 @@ function LaptopProfileForm(props: {
           <span>{AGENTS.map((agent) => AGENT_WORDS[agent]).join(", ")}</span>
         </div>
         <div className="field">
-          <label className="field-label" htmlFor={orgsId}>
-            Allowed Anthropic orgs
-          </label>
+          {head("orgs", "Allowed Anthropic orgs", true)}
           <textarea
-            id={orgsId}
+            {...controlOf("orgs", true, orgsHintId)}
             rows={3}
             spellCheck={false}
-            aria-describedby={orgsHintId}
             value={draft.orgs}
             onChange={(event) => set({ orgs: event.target.value })}
           />
+          {problem("orgs")}
           <p id={orgsHintId} className="muted form-note">
-            One org UUID per line, up to 20.
+            One org UUID per line, up to 20. To find one, run <code>claude auth status --json</code>{" "}
+            on a laptop signed in to Claude Code and copy its <code>orgId</code>.
           </p>
         </div>
-        <label className="field">
-          <span className="field-label">Langfuse host</span>
+        <div className="field">
+          {head("host", "Langfuse host", false)}
           <input
             type="text"
+            {...controlOf("host", false)}
             inputMode="url"
             autoComplete="off"
             spellCheck={false}
@@ -634,7 +672,8 @@ function LaptopProfileForm(props: {
             value={draft.host}
             onChange={(event) => set({ host: event.target.value })}
           />
-        </label>
+          {problem("host")}
+        </div>
         {/* Only with a host: a profile with no Langfuse has no key, and a cleared host sends none (#1221). */}
         {hasHost(draft) && (
           <fieldset className="field">
@@ -644,27 +683,31 @@ function LaptopProfileForm(props: {
                 Leave both empty to keep the stored Application key.
               </p>
             )}
-            <label className="field">
-              <span className="field-label">Public key</span>
+            <div className="field">
+              {head("publicKey", "Public key", keyRequired)}
               <input
                 type="text"
+                {...controlOf("publicKey", keyRequired)}
                 autoComplete="off"
                 spellCheck={false}
                 value={draft.publicKey}
                 onChange={(event) => set({ publicKey: event.target.value })}
               />
-            </label>
-            <label className="field">
-              <span className="field-label">Secret key</span>
+              {problem("publicKey")}
+            </div>
+            <div className="field">
+              {head("secretKey", "Secret key", keyRequired)}
               {/* new-password: browsers ignore "off" on a password field and fill a saved sign-in into it. */}
               <input
                 type="password"
+                {...controlOf("secretKey", keyRequired)}
                 autoComplete="new-password"
                 spellCheck={false}
                 value={draft.secretKey}
                 onChange={(event) => set({ secretKey: event.target.value })}
               />
-            </label>
+              {problem("secretKey")}
+            </div>
           </fieldset>
         )}
       </fieldset>
@@ -690,5 +733,38 @@ function LaptopProfileForm(props: {
         </p>
       )}
     </form>
+  );
+}
+
+const problemIdOf = (controlId: string) => `${controlId}-problem`;
+
+/**
+ * A field's label, and a visible "(required)" mark beside it for a field a save needs. The mark sits outside the label
+ * and is hidden from screen readers, so the field's name stays its label alone and the control says it's required.
+ */
+function FieldHead(props: { htmlFor: string; label: string; required: boolean }) {
+  return (
+    <span className="field-head">
+      <label className="field-label" htmlFor={props.htmlFor}>
+        {props.label}
+      </label>
+      {props.required && (
+        <span className="muted field-required" aria-hidden="true">
+          (required)
+        </span>
+      )}
+    </span>
+  );
+}
+
+/**
+ * What's wrong with a field, in one sentence under its control, which names it in `aria-describedby`. No alert role:
+ * focus goes to the first field with one, which reads its sentence out with it.
+ */
+function FieldProblem(props: { id: string; sentence: string | undefined }) {
+  return props.sentence === undefined ? null : (
+    <p id={props.id} className="field-problem">
+      {props.sentence}
+    </p>
   );
 }

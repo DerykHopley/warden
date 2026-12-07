@@ -9,7 +9,11 @@ import type {
   StandingAcceptanceSetBody,
 } from "@warden/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fetchLaptopProfiles, setStandingAcceptance } from "../src/laptop-profiles.ts";
+import {
+  fetchLaptopProfiles,
+  saveLaptopProfile,
+  setStandingAcceptance,
+} from "../src/laptop-profiles.ts";
 import { authorizations, callsTo, fetchMock, json, meIn, serve, type Routes } from "./fake-api.ts";
 
 beforeEach(() => {
@@ -73,6 +77,23 @@ describe("fetchLaptopProfiles", () => {
 
     serve({ laptopProfiles: () => json(403, { error: "Your Role can't do this" }) });
     expect(await fetchLaptopProfiles(getToken)).toEqual({ kind: "not-admin" });
+  });
+});
+
+describe("saveLaptopProfile", () => {
+  // #1215: the form reads a 400 by field, so it's told apart from the coded 409s and the 503, which show as they come.
+  it("answers a 400 as invalid, with the server's words", async () => {
+    const words = "allowedOrgs: is empty; langfuseHost: isn't a URL";
+    serve({ me: meIn("org_kauri", "admin"), saveLaptopProfile: () => json(400, { error: words }) });
+    const result = await saveLaptopProfile(getToken, "org_kauri", null, {
+      name: "Interns",
+      agents: ["claude-code"],
+      mode: "flag",
+      allowedOrgs: [],
+      langfuseHost: "not a url",
+    });
+
+    expect(result).toEqual({ kind: "invalid", words });
   });
 });
 
