@@ -104,7 +104,10 @@ Graded by `anthropic/claude-sonnet-5.5`.
 
 **Known bias:** the grader `anthropic/claude-sonnet-5.5` and `anthropic/claude-haiku-5.5` are both from `anthropic`, so its verdicts on `anthropic/claude-haiku-5.5` may favour it.
 
-**Hand check:** No hand labels yet.
+**Hand check:**
+
+- `anthropic/claude-haiku-5.5`: 8 labelled, 7 agree with the grader.
+  - patch-cve-why-fixed: labelled yes, the grader said no ([raw reply](#raw-reply-paid-regression-agent-ready-anthropic-claude-haiku-5-5-patch-cve-why-fixed)).
 
 ### paid-regression-agent-repeat
 
