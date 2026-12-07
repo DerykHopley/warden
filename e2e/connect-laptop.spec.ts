@@ -6,10 +6,11 @@
 //
 // Guard's card in an Admin's Your modules has a 5th step, their own laptop (#1214): Emmy, Maple's Admin, holds
 // `MAPLE_LAPTOPS` (the global setup's `seedMapleLaptopProfile`), so hers is "Connect your laptop", Done once she logs a
-// laptop in; Linus, Bluebird's Admin, has none in a Team with none, so his is "Add a Laptop profile". The step's other
-// form ("Give yourself a Laptop profile") and the refused reads are your-modules.test.ts's and Me.test.tsx's.
+// laptop in; Linus, Bluebird's Admin, has none in a Team with none, so his is "Add a Laptop profile"; Ada has none in
+// a Team with Grace's, so hers is "Give yourself a Laptop profile", which wraps at 390px, for the ring round the whole
+// step (#1225). The refused reads are your-modules.test.ts's and Me.test.tsx's.
 import type { Locator, Page } from "@playwright/test";
-import type { FirstDayPlaceChangeBody } from "@warden/contracts";
+import type { FirstDayBody, FirstDayPlace, FirstDayPlaceChangeBody } from "@warden/contracts";
 import { expectNoSidewaysScroll, expectRings, expectTargets } from "./a11y.ts";
 import { issuedToken, startLogin } from "./laptop-login.ts";
 import {
@@ -72,6 +73,9 @@ const laptopItem = (page: Page, words: string) =>
     .getByRole("listitem")
     .filter({ has: page.getByRole("link", { name: words, exact: true }) });
 
+/** A place at the conversation's end with Guard started: it asks nothing more. */
+const GUARD_STARTED: FirstDayPlace = { at: { at: "end" }, asked: ["guard"], started: ["guard"] };
+
 /**
  * Saves `team`'s Admin's place with Guard started, as the conversation does when they choose it, so Guard's card shows
  * on Me: Bluebird and Maple have done none of Guard's steps, and Linus has no Device to start it, nor Emmy before her
@@ -80,17 +84,38 @@ const laptopItem = (page: Page, words: string) =>
  */
 const startGuard = (team: Team) =>
   sendAsAdmin(team, "PUT", "/api/me/first-day/place", {
-    place: { at: { at: "end" }, asked: ["guard"], started: ["guard"] },
+    place: GUARD_STARTED,
   } satisfies FirstDayPlaceChangeBody);
 
-/** The accessibility floor on the step's link at each width: no sideways scroll, a 44px target, and its ring. */
-async function expectFloor(page: Page, link: Locator) {
+/**
+ * Answers the page's read of its first day with Guard started, so Guard's card shows on Me while the saved place stays
+ * as it is: other tests read Ada's.
+ */
+const showGuard = (page: Page) =>
+  page.route("**/api/me/first-day", async (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    const response = await route.fetch();
+    const body = (await response.json()) as FirstDayBody;
+    await route.fulfill({
+      response,
+      json: { ...body, place: GUARD_STARTED } satisfies FirstDayBody,
+    });
+  });
+
+/** A step's link, the one control in its item. */
+const stepLink = (item: Locator) => item.getByRole("link");
+
+/**
+ * The accessibility floor on a step at each width: no sideways scroll, its link a 44px target, and the ring round the
+ * whole item while the link has keyboard focus (#1225).
+ */
+async function expectFloor(page: Page, item: Locator) {
   for (const width of WIDTHS) {
     await page.setViewportSize({ width, height: 900 });
     await expectNoSidewaysScroll(page);
-    await expectTargets([link]);
+    await expectTargets([stepLink(item)]);
   }
-  await expectRings(page, [link]);
+  await expectRings(page, [item], stepLink);
 }
 
 test("Ada, Acme's Admin with no Laptop profile, sees no Connect step (story 4)", async ({
@@ -106,6 +131,74 @@ test("Ada, Acme's Admin with no Laptop profile, sees no Connect step (story 4)",
   await expect(page.getByText(/^guard-local login /)).toHaveCount(0);
 });
 
+/**
+ * With the step's link focused, where the ring is drawn: the item's box grown by its outline (offset and width), the
+ * link's box (its padding included) and the "(optional)" after it, and how many lines the step's words take.
+ */
+const ringAround = (item: Locator) =>
+  item.evaluate((li) => {
+    const box = (r: DOMRect) => ({ top: r.top, right: r.right, bottom: r.bottom, left: r.left });
+    const style = getComputedStyle(li);
+    const grow = parseFloat(style.outlineOffset) + parseFloat(style.outlineWidth);
+    const r = li.getBoundingClientRect();
+    const link = li.querySelector("a")!;
+    const texts: Text[] = [];
+    const walker = document.createTreeWalker(li, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) texts.push(walker.currentNode as Text);
+    const rects = (node: Text) => {
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      return Array.from(range.getClientRects());
+    };
+    const optional = texts.find((t) => t.data.includes("(optional)"))!;
+    const range = document.createRange();
+    range.setStart(optional, optional.data.indexOf("("));
+    range.setEnd(optional, optional.data.indexOf(")") + 1);
+    return {
+      ring: {
+        top: r.top - grow,
+        right: r.right + grow,
+        bottom: r.bottom + grow,
+        left: r.left - grow,
+      },
+      link: box(link.getBoundingClientRect()),
+      linkOutline: getComputedStyle(link).outlineStyle,
+      optional: box(range.getBoundingClientRect()),
+      lines: new Set(texts.flatMap((t) => rects(t).map((rect) => Math.round(rect.top)))).size,
+    };
+  });
+
+test("Ada, Acme's Admin with no Laptop profile, tabs to Give yourself a Laptop profile at 390px, and the ring goes round the whole step, (optional) included (#1225)", async ({
+  page,
+  signIn,
+}) => {
+  await showGuard(page);
+  await signIn(ADA, ACME);
+  await page.goto("/me");
+
+  const item = laptopItem(page, "Give yourself a Laptop profile");
+  await expect(item).toHaveText(/^Give yourself a Laptop profile \(optional\)$/);
+  await expect(stepLink(item)).toHaveAttribute("href", "/people");
+  await expectFloor(page, item);
+
+  // At 390px the step wraps: "(optional)" goes under the link's words. The ring, the item's, holds every line of it,
+  // and the link draws none of its own.
+  await page.setViewportSize({ width: 390, height: 900 });
+  await expectRings(page, [item], stepLink);
+  const { ring, link, linkOutline, optional, lines } = await ringAround(item);
+  expect(lines).toBeGreaterThan(1);
+  expect(linkOutline).toBe("none");
+  for (const [what, inside] of [
+    ["the link", link],
+    ["(optional)", optional],
+  ] as const) {
+    expect(inside.top, `${what}'s top`).toBeGreaterThanOrEqual(ring.top);
+    expect(inside.bottom, `${what}'s bottom`).toBeLessThanOrEqual(ring.bottom);
+    expect(inside.left, `${what}'s left`).toBeGreaterThanOrEqual(ring.left);
+    expect(inside.right, `${what}'s right`).toBeLessThanOrEqual(ring.right);
+  }
+});
+
 test("Linus, Bluebird's Admin in a Team with no Laptop profile, presses Add a Laptop profile and lands on Setup's Laptop profiles (#1214)", async ({
   page,
   signIn,
@@ -118,7 +211,7 @@ test("Linus, Bluebird's Admin in a Team with no Laptop profile, presses Add a La
   await expect(item).toHaveText(/^Add a Laptop profile \(optional\)$/);
   const link = item.getByRole("link");
   await expect(link).toHaveAttribute("href", "/setup#setup-laptop-profiles");
-  await expectFloor(page, link);
+  await expectFloor(page, item);
 
   // A short window, so Setup's Laptop profiles section starts below it unless the page lands there.
   await page.setViewportSize({ width: 1024, height: 500 });
@@ -195,7 +288,7 @@ test("Emmy logs her laptop in, and on a reload her Guard card's Connect your lap
   ).toBeVisible();
   const link = item.getByRole("link");
   await expect(link).toHaveAttribute("href", "/me#connect-laptop");
-  await expectFloor(page, link);
+  await expectFloor(page, item);
 
   // A narrow, short window at the page's top, so the Connect step starts below it until the link lands there.
   await page.setViewportSize({ width: 390, height: 500 });
