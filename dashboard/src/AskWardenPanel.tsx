@@ -28,6 +28,7 @@ import {
   NO_FINDING,
   startNewChat,
 } from "./chat.ts";
+import { ChatAnswer } from "./ChatAnswer.tsx";
 import { ControlCard } from "./ControlCard.tsx";
 import { DetailCard } from "./DetailCard.tsx";
 import { shortId } from "./findings.ts";
@@ -52,11 +53,19 @@ import { useWardenCall } from "./warden-call.tsx";
 
 /**
  * One message in the chat. Warden's has the text so far, the line it ended with (null while it's open, or when the text
- * stands as it is), and whether it's still open (waiting or streaming).
+ * stands as it is), whether it's still open (waiting or streaming), and whether its text is the model's answer, shown
+ * as its Markdown subset (`ChatAnswer`), or Warden's own fixed words (the no-Finding reply, a refusal's), shown as text.
  */
 type ChatMessage =
   | { id: number; from: "person"; text: string }
-  | { id: number; from: "warden"; text: string; ending: string | null; busy: boolean };
+  | {
+      id: number;
+      from: "warden";
+      text: string;
+      ending: string | null;
+      busy: boolean;
+      answer: boolean;
+    };
 
 /**
  * The person's latest conversation, read once a Team: `unread` until its read answers (it starts once the shell knows
@@ -281,7 +290,14 @@ export function useAskWardenChat({
             "done",
             result.turns.flatMap(({ question, answer }): ChatMessage[] => [
               { id: nextId.current++, from: "person", text: question },
-              { id: nextId.current++, from: "warden", text: answer, ending: null, busy: false },
+              {
+                id: nextId.current++,
+                from: "warden",
+                text: answer,
+                ending: null,
+                busy: false,
+                answer: true,
+              },
             ]),
           );
       }
@@ -328,6 +344,7 @@ export function useAskWardenChat({
         text: NO_FINDING,
         ending: null,
         busy: false,
+        answer: false,
       };
       setChat((now) => ({ ...now, messages: [...now.messages, asked, reply] }));
       return;
@@ -338,7 +355,7 @@ export function useAskWardenChat({
       messages: [
         ...now.messages,
         asked,
-        { id, from: "warden", text: "", ending: null, busy: true },
+        { id, from: "warden", text: "", ending: null, busy: true, answer: true },
       ],
     }));
     const controller = new AbortController();
@@ -379,7 +396,7 @@ export function useAskWardenChat({
             onSessionEnded();
             return;
           case "refused":
-            update((m) => ({ ...m, text: result.words, busy: false }));
+            update((m) => ({ ...m, text: result.words, busy: false, answer: false }));
             return;
           case "answered":
             update((m) => ({ ...m, ending: result.ending, busy: false }));
@@ -653,7 +670,11 @@ export function AskWardenPanel(props: {
                   <p className="muted">{ASKING}</p>
                 ) : (
                   <>
-                    {message.text !== "" && <p>{message.text}</p>}
+                    {message.answer ? (
+                      <ChatAnswer text={message.text} />
+                    ) : (
+                      message.text !== "" && <p>{message.text}</p>
+                    )}
                     {message.ending !== null && <p>{message.ending}</p>}
                   </>
                 )}

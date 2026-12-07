@@ -5,11 +5,18 @@
 // one-Finding reply on Overview, which sends nothing; and its stories 4, 3 and 5 (#1157, #1169): the agent's
 // `status_history`, `fix_pr` and `scan_coverage` tools, called when the fake is asked to by a marker in the question;
 // and its story 6 (#1188): a person's latest conversation back after a reload, theirs alone, and New chat and Clear chat
-// in the panel's header at each width, with ✕ kept at its top right (#1205).
+// in the panel's header at each width, with ✕ kept at its top right (#1205); and an answer's Markdown shown as its
+// subset, live and stored, fitting the message at each width (#1213).
 import { readFileSync } from "node:fs";
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { DEMO_OBSERVATIONS, DEMO_OUTCOME } from "@warden/contracts/demo";
-import { ANSWER, callsTool, type Logged } from "./fake-openrouter.ts";
+import {
+  ANSWER,
+  ANSWERS_MARKDOWN,
+  callsTool,
+  NVD_ADDRESS,
+  type Logged,
+} from "./fake-openrouter.ts";
 import { isOnTop } from "./on-top.ts";
 import {
   ACME,
@@ -353,6 +360,99 @@ test("stories 1 and 2: a Member asks about one of Acme's Guard repo Findings, an
     expect(askedIn(logged)).toContain(target.rule_id);
     expect(askedIn(logged)).toContain(questions[i]);
   }
+});
+
+/**
+ * Checks `answer` shows the fake's Markdown answer (ANSWER_MARKDOWN_PIECES) as its subset: the CVE a link to NVD's
+ * page opening in a new tab, bold and a code span as elements, no `**` left in its text.
+ */
+async function markdownShown(answer: Locator) {
+  const link = answer.getByRole("link", { name: "CVE-2023-36188", exact: true });
+  await expect(link).toHaveAttribute("href", NVD_ADDRESS);
+  await expect(link).toHaveAttribute("target", "_blank");
+  await expect(answer.locator("strong").first()).toHaveText("langchain");
+  await expect(answer.locator("code")).toHaveText("pkg:pypi/langchain");
+  await expect(answer.locator("ul > li")).toHaveCount(2);
+  expect(await answer.textContent()).not.toContain("**");
+}
+
+/**
+ * Whether `answer` fits its message: nothing in it, the panel's body or the page scrolls sideways, and its list's
+ * markers show inside the message's border, as do its items.
+ */
+const fitsMessage = (answer: Locator) =>
+  answer.evaluate((message) => {
+    const box = message.getBoundingClientRect();
+    const inner = box.left + parseFloat(getComputedStyle(message).borderLeftWidth);
+    const list = message.querySelector("ul")!.getBoundingClientRect();
+    const items = [...message.querySelectorAll("li")];
+    const body = message.closest(".panel-body")!;
+    return {
+      noSideways:
+        message.scrollWidth <= message.clientWidth &&
+        body.scrollWidth <= body.clientWidth &&
+        document.documentElement.scrollWidth <= document.documentElement.clientWidth,
+      markersShown: items.every((li) => getComputedStyle(li).listStyleType === "disc"),
+      // An outside marker sits in the list's left padding, left of its item: that padding lies inside the border.
+      markersInside:
+        list.left >= inner &&
+        items.every((li) => li.getBoundingClientRect().left - list.left >= 12),
+      itemsInside: items.every((li) => li.getBoundingClientRect().right <= box.right),
+    };
+  });
+
+const FITS = { noSideways: true, markersShown: true, markersInside: true, itemsInside: true };
+
+test("#1213: an answer's Markdown shows as its subset, its link a link opening a new tab, now and after a reload, and it fits at 390, 1024 and 1600px and pinned at 320px", async ({
+  page,
+  baseURL,
+}) => {
+  const origin = new URL(baseURL!).origin;
+  const token = await sessionToken(await signingKey(), origin, GRACE, ACME, "member");
+  const findings = (await (
+    await fetch(`${origin}/api/findings`, { headers: { Authorization: `Bearer ${token}` } })
+  ).json()) as { findings: { id: string; module: string; asset: { kind: string } }[] };
+  const target = findings.findings.find((f) => f.module === "guard" && f.asset.kind === "repo")!;
+  expect(target).toBeDefined();
+  // Grace's conversation holds other tests' questions too: this one is the test's own.
+  const question = `Which CVE is it? ${ANSWERS_MARKDOWN} (${test.info().project.name})`;
+
+  await page.setViewportSize({ width: 390, height: 900 });
+  await page.goto(`/findings?finding=${target.id}`);
+  await expect(panel(page)).toHaveAttribute("data-shown", "full-screen");
+  await conversationRead(page);
+  const answer = await ask(page, question);
+  await markdownShown(answer);
+  expect(await fitsMessage(answer)).toEqual(FITS);
+
+  await page.reload();
+  await conversationRead(page);
+  const stored = messages(page)
+    .filter({ hasText: question })
+    .last()
+    .locator("xpath=following-sibling::li[1]");
+  await expect(stored).toHaveAttribute("data-from", "warden");
+  await markdownShown(stored);
+  expect(await fitsMessage(stored)).toEqual(FITS);
+
+  for (const width of [1024, 1600]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(panel(page)).toHaveAttribute("data-shown", "floating");
+    expect(await fitsMessage(stored), `at ${width}px`).toEqual(FITS);
+  }
+
+  // Pinned at 1400px, the divider dragged to the panel's 320px least.
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await panel(page).getByRole("button", { name: "Pin" }).click();
+  await expect(panel(page)).toHaveAttribute("data-shown", "pinned");
+  const grip = (await divider(page).boundingBox())!;
+  const y = grip.y + grip.height / 2;
+  await page.mouse.move(grip.x + grip.width / 2, y);
+  await page.mouse.down();
+  await page.mouse.move((await viewportRight(page)) - 10, y, { steps: 5 });
+  await page.mouse.up();
+  expect(await panelWidth(page)).toBe(320);
+  expect(await fitsMessage(stored), "pinned at 320px").toEqual(FITS);
 });
 
 test("on Overview, a question gets the one-Finding reply, and OpenRouter gets no request", async ({
