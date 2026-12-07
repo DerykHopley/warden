@@ -45,6 +45,7 @@ import {
   type ReconcileOutcome,
   type StandingCover,
   type TransactionLimits,
+  type UncoveredPair,
   type UnreadPath,
 } from "./reconcile.ts";
 import { fromRow, isoDateTime, loadFinding } from "./rows.ts";
@@ -123,15 +124,32 @@ export interface ScanRecorder {
    * Open. Throws at once for an Asset or a Rule outside the Scan.
    */
   standing(cover: StandingCover): void;
+  /**
+   * An Asset the module couldn't read at all (a repo too large, #1268): the Scan no longer covers it, and drops what it
+   * saw and couldn't read on it, so it neither sees, opens nor marks Fixed any Finding there. Throws at once for an
+   * Asset outside the Scan; after it, the Asset is outside the Scan.
+   */
+  skip(asset: Asset): void;
+  /**
+   * An Asset the module could read only in part (a repo too large for its tarball, read through its tree, #1273): the
+   * Scan covers it for `rules` alone, so the Findings of its other Rules there stay as they are, and drops what it saw
+   * and couldn't read on it so far, so the read in part starts fresh. Throws at once for an Asset or a Rule outside the
+   * Scan; after it, a `saw` of another Rule on the Asset throws.
+   */
+  partial(asset: Asset, rules: readonly RuleId[]): void;
 }
 
-/** What `recordScan` collected besides the Observations: the files it couldn't read, and the Standing covers. */
+/**
+ * What `recordScan` collected besides the Observations, for reconcile alone: the files it couldn't read, the Standing
+ * covers, and the pairs it didn't cover on an Asset read in part.
+ */
 interface ScanExtras {
   unread: readonly UnreadPath[];
   standing: readonly StandingCover[];
+  uncovered: readonly UncoveredPair[];
 }
 
-const NO_EXTRAS: ScanExtras = { unread: [], standing: [] };
+const NO_EXTRAS: ScanExtras = { unread: [], standing: [], uncovered: [] };
 
 export interface ScanCoverage {
   /**
@@ -324,11 +342,24 @@ async function recordScan(
 ): Promise<{ scan: Scan } & ScanExtras> {
   const covered = new Set(assets.map(assetKey));
   const coveredRules = new Set<string>(rules);
-  const observations: Observation[] = [];
+  const observations: (Observation | undefined)[] = [];
   const reported = new Map<string, number>();
-  const unread: UnreadPath[] = [];
+  let unread: UnreadPath[] = [];
   const standing: StandingCover[] = [];
+  const skippedAssets = new Set<string>();
+  /** Each Asset read in part, by its key, with the Rules the Scan covers it for. */
+  const partRules = new Map<string, ReadonlySet<string>>();
   let open = true;
+
+  /** Drops what the Scan saw and couldn't read on the Asset so far. */
+  const dropAll = (key: string) => {
+    for (const [problem, index] of reported) {
+      if (assetKey(observations[index]!.asset) !== key) continue;
+      observations[index] = undefined;
+      reported.delete(problem);
+    }
+    unread = unread.filter((path) => assetKey(path.asset) !== key);
+  };
 
   const recorder: ScanRecorder = {
     standing(cover) {
@@ -341,6 +372,29 @@ async function recordScan(
         throw new Error(`standing: the Rule ${cover.ruleId} isn't one this Scan covers`);
       }
       standing.push(cover);
+    },
+    skip(asset) {
+      if (!open) throw new Error("skip: this Scan has ended");
+      const key = assetKey(asset);
+      if (!covered.has(key)) {
+        throw new Error(`skip: the Asset ${key} isn't one this Scan covers`);
+      }
+      covered.delete(key);
+      partRules.delete(key);
+      skippedAssets.add(key);
+    },
+    partial(asset, inPart) {
+      if (!open) throw new Error("partial: this Scan has ended");
+      const key = assetKey(asset);
+      if (!covered.has(key)) {
+        throw new Error(`partial: the Asset ${key} isn't one this Scan covers`);
+      }
+      const outside = inPart.find((rule) => !coveredRules.has(rule));
+      if (outside !== undefined) {
+        throw new Error(`partial: the Rule ${outside} isn't one this Scan covers`);
+      }
+      dropAll(key);
+      partRules.set(key, new Set(inPart));
     },
     unread(asset, path) {
       if (!open) throw new Error("unread: this Scan has ended");
@@ -356,7 +410,7 @@ async function recordScan(
       if (!covered.has(assetKey(asset))) {
         throw new Error(`saw: the Asset ${assetKey(asset)} isn't one this Scan covers`);
       }
-      if (!coveredRules.has(rule_id)) {
+      if (!(partRules.get(assetKey(asset)) ?? coveredRules).has(rule_id)) {
         throw new Error(`saw: the Rule ${rule_id} isn't one this Scan covers`);
       }
       const key = problemKey(observation);
@@ -376,10 +430,29 @@ async function recordScan(
     // Returned or thrown, the Scan has ended: a recorder kept past it refuses what it's handed.
     open = false;
   }
+  const kept = (asset: Asset) => !skippedAssets.has(assetKey(asset));
+  const keptAssets = assets.filter(kept);
   return {
-    scan: { id, team, module, started_at, assets, rules, observations },
-    unread,
+    scan: {
+      id,
+      team,
+      module,
+      started_at,
+      assets: keptAssets,
+      rules,
+      observations: observations.filter(
+        (observation): observation is Observation =>
+          observation !== undefined && kept(observation.asset),
+      ),
+    },
+    unread: unread.filter((path) => kept(path.asset)),
     standing,
+    uncovered: keptAssets.flatMap((asset) => {
+      const inPart = partRules.get(assetKey(asset));
+      return inPart === undefined
+        ? []
+        : rules.filter((rule) => !inPart.has(rule)).map((rule) => ({ asset, rule }));
+    }),
   };
 }
 
@@ -418,11 +491,14 @@ export function createFindings({
   /** Each module's "may have moved" rule. A module without one never gets an Unconfirmed fix. */
   moveRules: Partial<Record<Module, MoveRule>>;
 }): Findings {
-  /** One parsed Scan, in the caller's Team transaction, with the files it couldn't read and its Standing covers. */
+  /**
+   * One parsed Scan, in the caller's Team transaction, with the files it couldn't read, its Standing covers, and the
+   * pairs it didn't cover on an Asset read in part.
+   */
   const applyScan = (
     tx: Transaction<Database>,
     scan: Scan,
-    { unread, standing }: ScanExtras = NO_EXTRAS,
+    { unread, standing, uncovered }: ScanExtras = NO_EXTRAS,
   ) =>
     applyRun(
       tx,
@@ -432,6 +508,7 @@ export function createFindings({
         covered: { assets: scan.assets, rules: scan.rules },
         unread,
         standing,
+        uncovered,
       },
       moveRules[scan.module],
     );

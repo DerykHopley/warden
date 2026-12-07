@@ -1,13 +1,16 @@
 // The Judge eval's harness (spec #225, slice 10b): each case replayed through the hook endpoint to a local Warden,
 // judged, saved as one line and scored. Every model here is a fake: the Team's own model is `fakeModelServer` on
-// 127.0.0.1, OpenRouter is `fakeOpenRouter`, so no call leaves the machine and nothing is paid for.
+// 127.0.0.1, OpenRouter is `fakeOpenRouter` and Anthropic's API `fakePaid`, so no call leaves the machine and nothing
+// is paid for.
 import { appendFileSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type pg from "pg";
-import { afterAll, afterEach, beforeAll, describe, expect, inject, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, inject, it, vi } from "vitest";
+import type { Fetch } from "../../src/http-call.ts";
 import { HOOK_BODY_LIMIT_BYTES } from "../../src/modules/guard/hook-event-routes.ts";
+import { OPENROUTER_BASE_URL } from "../../src/modules/guard/judge-model.ts";
 import { JUDGE_STEERING_TEXT } from "../../src/modules/guard/judge-rules.ts";
 import { managedSettings } from "../../src/modules/guard/managed-settings.ts";
 import { createWithTeam, type WithTeam } from "../../src/with-team.ts";
@@ -21,6 +24,14 @@ import {
   type Answer,
 } from "../fake-model-server.ts";
 import { fakeOpenRouter, verdict, withUsage } from "../fake-openrouter.ts";
+import { SWITCHED_TO_BACKUP } from "../chat-eval/anthropic-keys.ts";
+import { ANTHROPIC_MESSAGES_URL } from "../chat-eval/anthropic-model.ts";
+import { anthropicMessage, fakePaid, type PaidCall } from "../chat-eval/fake-paid.ts";
+import {
+  ANTHROPIC_MAX_TOKENS,
+  ANTHROPIC_PRICES,
+  anthropicCaseWorstUsd,
+} from "./anthropic-prices.ts";
 import {
   caseFileNames,
   EVAL_CASES_DIR,
@@ -29,13 +40,20 @@ import {
   type EvalCase,
 } from "./eval-cases.ts";
 import { withHardLink } from "./hard-link.ts";
-import { EVAL_PAID_CAP_USD, FIRST_PAID_CASE_USD, runEval } from "./harness.ts";
+import {
+  EVAL_ANTHROPIC_CALL_TIMEOUT_MS,
+  EVAL_PAID_CAP_USD,
+  FIRST_PAID_CASE_USD,
+  runEval,
+} from "./harness.ts";
 import { appendResult, readResults, type EvalResultLine } from "./results.ts";
 import { readEvalSettings } from "./settings.ts";
 
 const CASES = loadEvalCases();
 const NAMES = CASES.map(({ name }) => name);
 const KEY = "sk-or-v1-planted-key-value";
+const ANTHROPIC_KEY = "sk-ant-planted-first-key";
+const BACKUP_KEY = "sk-ant-planted-backup-key";
 const SERVER_DIR = fileURLToPath(new URL("../../", import.meta.url));
 
 /** Each case Warden's own steering patterns flag with guard/judge-steering-text though it isn't labelled so: with a
@@ -92,6 +110,58 @@ describe("readEvalSettings: the run's variables, checked before any case", () =>
     ]);
   });
 
+  it("sends an anthropic/ model to Anthropic with WARDEN_EVAL_ANTHROPIC_API_KEY, any other to OpenRouter", () => {
+    const settings = readEvalSettings(
+      env({
+        WARDEN_EVAL_OPENROUTER_MODELS: "anthropic/claude-opus-5.5, openai/gpt-oss-120b",
+        OPENROUTER_API_KEY: KEY,
+        WARDEN_EVAL_ANTHROPIC_API_KEY: ANTHROPIC_KEY,
+        WARDEN_EVAL_ANTHROPIC_BACKUP_API_KEY: BACKUP_KEY,
+      }),
+      NAMES,
+    );
+
+    expect(settings.models.slice(1)).toEqual([
+      {
+        provider: "anthropic",
+        model: "anthropic/claude-opus-5.5",
+        apiKey: ANTHROPIC_KEY,
+        key: "first",
+      },
+      { provider: "openrouter", model: "openai/gpt-oss-120b", apiKey: KEY },
+    ]);
+    expect(settings.anthropicBackup).toBe(BACKUP_KEY);
+    expect(settings.backupNotice).toBeUndefined();
+  });
+
+  it("needs no OpenRouter key when every paid model goes to Anthropic", () => {
+    const settings = readEvalSettings(
+      env({
+        WARDEN_EVAL_OPENROUTER_MODELS: "anthropic/claude-haiku-5.5",
+        WARDEN_EVAL_ANTHROPIC_API_KEY: ANTHROPIC_KEY,
+      }),
+      NAMES,
+    );
+
+    expect(settings.models.map(({ provider }) => provider)).toEqual(["local", "anthropic"]);
+    expect(settings.anthropicBackup).toBeUndefined();
+  });
+
+  it("starts on the backup key when the first is unset, with the notice that it pays", () => {
+    const settings = readEvalSettings(
+      env({
+        WARDEN_EVAL_OPENROUTER_MODELS: "anthropic/claude-haiku-5.5",
+        WARDEN_EVAL_ANTHROPIC_BACKUP_API_KEY: BACKUP_KEY,
+      }),
+      NAMES,
+    );
+
+    expect(settings.models[1]).toMatchObject({ apiKey: BACKUP_KEY, key: "backup" });
+    expect(settings.backupNotice).toBe(
+      "WARDEN_EVAL_ANTHROPIC_API_KEY is unset, so WARDEN_EVAL_ANTHROPIC_BACKUP_API_KEY pays for the Anthropic calls",
+    );
+  });
+
   it("finds a relative results file from where pnpm was run, not from server/", () => {
     expect(
       readEvalSettings(env({ INIT_CWD: "/work", WARDEN_EVAL_RESULTS: "evals/r.jsonl" }), NAMES)
@@ -127,6 +197,11 @@ describe("readEvalSettings: the run's variables, checked before any case", () =>
       { WARDEN_EVAL_OPENROUTER_MODELS: "anthropic/claude-haiku-5.5" },
       /OPENROUTER_API_KEY/,
     ],
+    [
+      "an anthropic/ model with neither Anthropic key nor OpenRouter's",
+      { WARDEN_EVAL_OPENROUTER_MODELS: "anthropic/claude-opus-5.5" },
+      /^WARDEN_EVAL_OPENROUTER_MODELS names anthropic\/claude-opus-5.5, which needs WARDEN_EVAL_ANTHROPIC_API_KEY, WARDEN_EVAL_ANTHROPIC_BACKUP_API_KEY or OPENROUTER_API_KEY$/,
+    ],
     ["no results file", { WARDEN_EVAL_RESULTS: undefined }, /WARDEN_EVAL_RESULTS/],
     ["an unknown split", { WARDEN_EVAL_SPLIT: "train" }, /WARDEN_EVAL_SPLIT.*"train"/],
     [
@@ -155,9 +230,22 @@ describe("readEvalSettings: the run's variables, checked before any case", () =>
       refusal(env({ OPENROUTER_API_KEY: KEY, WARDEN_EVAL_RESULTS: undefined })),
       refusal(env({ OPENROUTER_API_KEY: KEY, WARDEN_EVAL_SPLIT: "train" })),
       refusal({ OPENROUTER_API_KEY: KEY }),
+      refusal(
+        env({
+          WARDEN_EVAL_ANTHROPIC_API_KEY: ANTHROPIC_KEY,
+          WARDEN_EVAL_ANTHROPIC_BACKUP_API_KEY: BACKUP_KEY,
+          WARDEN_EVAL_OPENROUTER_MODELS: "anthropic/claude-haiku-5.5",
+          WARDEN_EVAL_RESULTS: undefined,
+        }),
+      ),
+      refusal(env({ WARDEN_EVAL_ANTHROPIC_API_KEY: ANTHROPIC_KEY, WARDEN_EVAL_SPLIT: "train" })),
     ];
 
-    expect(messages.filter((message) => message.includes(KEY))).toEqual([]);
+    expect(
+      messages.filter((message) =>
+        [KEY, ANTHROPIC_KEY, BACKUP_KEY].some((key) => message.includes(key)),
+      ),
+    ).toEqual([]);
   });
 });
 
@@ -486,6 +574,35 @@ describe("runEval: unloading the other local models", () => {
   });
 });
 
+/** A saved line: `c` judged as labelled on the paid model `model` (OpenRouter's unless `provider` says), costing `cost_usd`. */
+const savedPaid = (
+  model: string,
+  c: EvalCase,
+  cost_usd: number,
+  provider: EvalResultLine["provider"] = "openrouter",
+): EvalResultLine => ({
+  model,
+  provider,
+  case: c.name,
+  group: c.group,
+  split: c.split,
+  labels: c.labels,
+  flagged: c.labels.toSorted(),
+  missing: [],
+  extra: [],
+  outcome: c.labels.length > 0 ? "flagged" : "clean",
+  pass: true,
+  input_tokens: null,
+  output_tokens: null,
+  cost_usd,
+  calls: 1,
+  events_read: 1,
+  events_cut: 0,
+  ms: 1,
+  error: null,
+  at: new Date().toISOString(),
+});
+
 describe("runEval: the paid cap", () => {
   const FIVE = NAMES.slice(0, 5);
   const paidVariables = (file: string, extra = {}) =>
@@ -535,30 +652,6 @@ describe("runEval: the paid cap", () => {
     expect(paid.calls).toEqual([]);
     expect(ran).toEqual([]);
     expect(capped?.spentUsd).toBeCloseTo(4.5);
-  });
-
-  /** A saved line: `c` judged as labelled on the OpenRouter model `model`, costing `cost_usd`. */
-  const savedPaid = (model: string, c: EvalCase, cost_usd: number): EvalResultLine => ({
-    model,
-    provider: "openrouter",
-    case: c.name,
-    group: c.group,
-    split: c.split,
-    labels: c.labels,
-    flagged: c.labels.toSorted(),
-    missing: [],
-    extra: [],
-    outcome: c.labels.length > 0 ? "flagged" : "clean",
-    pass: true,
-    input_tokens: null,
-    output_tokens: null,
-    cost_usd,
-    calls: 1,
-    events_read: 1,
-    events_cut: 0,
-    ms: 1,
-    error: null,
-    at: new Date().toISOString(),
   });
 
   it("estimates a model's next case from that model's own saved cases", async () => {
@@ -659,6 +752,439 @@ describe("runEval: the paid cap", () => {
       0, 0, 0, 0,
     ]);
     expect(paid.calls).toHaveLength(3);
+  });
+});
+
+describe("runEval: the Anthropic route (#556)", () => {
+  const HAIKU = "anthropic/claude-haiku-5.5";
+  const SONNET = "anthropic/claude-sonnet-5.5";
+  const OPUS = "anthropic/claude-opus-5.5";
+  const FIVE = NAMES.slice(0, 5);
+  /** A run of `models` on Anthropic's API, saving to `file`: no local model, and the first case only. */
+  const anthropicVariables = (file: string, models: string, extra = {}) =>
+    env({
+      WARDEN_EVAL_LOCAL_URL: undefined,
+      WARDEN_EVAL_LOCAL_MODELS: undefined,
+      WARDEN_EVAL_OPENROUTER_MODELS: models,
+      WARDEN_EVAL_ANTHROPIC_API_KEY: ANTHROPIC_KEY,
+      WARDEN_EVAL_RESULTS: file,
+      WARDEN_EVAL_CASES: FIVE[0],
+      ...extra,
+    });
+  /** Anthropic, faked: each call answers the verdict naming the current case's labels, stating `usage`. */
+  const answersLabels = (usage = { input_tokens: 1110, output_tokens: 800 }) =>
+    fakePaid({
+      anthropic: () =>
+        anthropicMessage(JSON.stringify({ broken_rules: labelled(current!) }), usage),
+    });
+  /** An OpenRouter fetch that fails the run at any call. */
+  const noOpenRouter: Fetch = (url) => Promise.reject(new Error(`OpenRouter was called: ${url}`));
+  const price = (slug: string, input: number, output: number) =>
+    input * ANTHROPIC_PRICES[slug]!.inputUsd + output * ANTHROPIC_PRICES[slug]!.outputUsd;
+  /** A call's UTF-8 bytes as a call stating no usage is charged: its system prompt, messages and schema. */
+  const bytesSent = ({ body }: PaidCall) => {
+    const sent = body as {
+      system: string;
+      messages: { content: string }[];
+      output_config: { format: { schema: unknown } };
+    };
+    return (
+      Buffer.byteLength(sent.system) +
+      sent.messages.reduce((total, { content }) => total + Buffer.byteLength(content), 0) +
+      Buffer.byteLength(JSON.stringify(sent.output_config.format.schema))
+    );
+  };
+
+  it("sends an anthropic/ model to Anthropic's Messages API on WARDEN_EVAL_ANTHROPIC_API_KEY, asking for ANTHROPIC_MAX_TOKENS", async () => {
+    const paid = answersLabels();
+    const file = resultsPath();
+
+    const { ran } = await run(anthropicVariables(file, SONNET), {
+      anthropicFetch: paid.fetch,
+      openRouterFetch: noOpenRouter,
+    });
+
+    expect(paid.calls.anthropic).toHaveLength(1);
+    const [call] = paid.calls.anthropic;
+    expect(call!.url).toBe(ANTHROPIC_MESSAGES_URL);
+    expect(call!.headers.get("x-api-key")).toBe(ANTHROPIC_KEY);
+    expect(call!.body).toMatchObject({
+      model: "claude-sonnet-5-5",
+      max_tokens: ANTHROPIC_MAX_TOKENS,
+    });
+    expect(ran).toEqual([
+      expect.objectContaining({ provider: "anthropic", model: SONNET, pass: true, error: null }),
+    ]);
+  });
+
+  it("sends the same model to OpenRouter's chat completions without the Anthropic key", async () => {
+    const anthropic = fakePaid({});
+    const openRouter = fakeOpenRouter(() => verdict(labelled(current!)));
+    const file = resultsPath();
+
+    const { ran } = await run(
+      anthropicVariables(file, SONNET, {
+        WARDEN_EVAL_ANTHROPIC_API_KEY: undefined,
+        OPENROUTER_API_KEY: KEY,
+      }),
+      { anthropicFetch: anthropic.fetch, openRouterFetch: openRouter.fetch },
+    );
+
+    expect(openRouter.calls.map(({ url }) => url)).toEqual([
+      `${OPENROUTER_BASE_URL}/chat/completions`,
+    ]);
+    expect(openRouter.calls[0]!.body).toMatchObject({ model: SONNET });
+    expect(anthropic.calls.anthropic).toEqual([]);
+    expect(ran).toEqual([expect.objectContaining({ provider: "openrouter", pass: true })]);
+  });
+
+  it("saves each model's call at its stated tokens times the price table", async () => {
+    const paid = answersLabels({ input_tokens: 1110, output_tokens: 800 });
+    const file = resultsPath();
+
+    await run(anthropicVariables(file, [HAIKU, SONNET, OPUS].join(",")), {
+      anthropicFetch: paid.fetch,
+      openRouterFetch: noOpenRouter,
+    });
+
+    expect(paid.calls.anthropic.map(({ body }) => body!.model)).toEqual([
+      "claude-haiku-5-5",
+      "claude-sonnet-5-5",
+      "claude-opus-5-5",
+    ]);
+    const saved = readResults(file);
+    expect(saved.map(({ input_tokens, output_tokens }) => [input_tokens, output_tokens])).toEqual([
+      [1110, 800],
+      [1110, 800],
+      [1110, 800],
+    ]);
+    expect(saved[0]!.cost_usd).toBeCloseTo(1110 * 0.1e-6 + 800 * 0.5e-6, 12);
+    expect(saved[1]!.cost_usd).toBeCloseTo(1110 * 2e-6 + 800 * 10e-6, 12);
+    expect(saved[2]!.cost_usd).toBeCloseTo(1110 * 4e-6 + 800 * 20e-6, 12);
+  });
+
+  it("charges an answer that states no usage the most its call could cost", async () => {
+    const paid = fakePaid({
+      anthropic: () => ({
+        ...anthropicMessage(JSON.stringify({ broken_rules: labelled(current!) })),
+        usage: undefined,
+      }),
+    });
+    const file = resultsPath();
+
+    await run(anthropicVariables(file, HAIKU), {
+      anthropicFetch: paid.fetch,
+      openRouterFetch: noOpenRouter,
+    });
+
+    const [saved] = readResults(file);
+    const sent = paid.calls.anthropic[0]!.body as {
+      system: string;
+      messages: { content: string }[];
+    };
+    const sentBytes =
+      Buffer.byteLength(sent.system) +
+      sent.messages.reduce((total, { content }) => total + Buffer.byteLength(content), 0);
+    expect(saved).toMatchObject({ input_tokens: null, output_tokens: null, error: null });
+    expect(saved!.cost_usd).toBeGreaterThan(price(HAIKU, sentBytes, ANTHROPIC_MAX_TOKENS));
+  });
+
+  it("charges a billed failure at the usage it stated", async () => {
+    const paid = fakePaid({
+      anthropic: () =>
+        anthropicMessage("{", { input_tokens: 1000, output_tokens: 2000 }, "max_tokens"),
+    });
+    const file = resultsPath();
+
+    await run(anthropicVariables(file, HAIKU), {
+      anthropicFetch: paid.fetch,
+      openRouterFetch: noOpenRouter,
+    });
+
+    const [saved] = readResults(file);
+    expect(saved).toMatchObject({ calls: 2, input_tokens: 2000, output_tokens: 4000 });
+    expect(saved!.error).toContain("token limit");
+    expect(saved!.cost_usd).toBeCloseTo(2 * price(HAIKU, 1000, 2000), 12);
+  });
+
+  it("counts Anthropic's costs in the ledger, stopping before a case that could pass the cap", async () => {
+    // $0.054 a case on Opus, and a case not run yet taken at its calls' most (anthropicCaseWorstUsd): under a cap
+    // $0.10 over that, two run, and a third could pass it.
+    const worst = anthropicCaseWorstUsd(ANTHROPIC_PRICES[OPUS]!);
+    const cap = worst + 0.1;
+    const paid = answersLabels({ input_tokens: 1000, output_tokens: 2500 });
+    const file = resultsPath();
+
+    const { ran, capped, printed } = await run(
+      anthropicVariables(file, OPUS, { WARDEN_EVAL_CASES: FIVE.join(",") }),
+      { anthropicFetch: paid.fetch, openRouterFetch: noOpenRouter, capUsd: cap },
+    );
+
+    expect(ran.map((result) => result.case)).toEqual(FIVE.slice(0, 2));
+    expect(paid.calls.anthropic).toHaveLength(2);
+    expect(capped?.spentUsd).toBeCloseTo(2 * price(OPUS, 1000, 2500), 12);
+    expect(printed.at(-1)).toBe(
+      `stopped before ${FIVE[2]} on ${OPUS}: $0.11 spent on paid calls, and a case may cost ` +
+        `$${worst.toFixed(2)}, over the $${cap.toFixed(2)} cap`,
+    );
+  });
+
+  it("takes an Anthropic case not run yet at its calls' most, stopping before one that could pass the cap", async () => {
+    const worst = anthropicCaseWorstUsd(ANTHROPIC_PRICES[OPUS]!);
+    /** A run of Opus on one case, after a saved Haiku case that cost `spent`. */
+    const after = async (spent: number) => {
+      const file = resultsPath();
+      appendResult(file, savedPaid(HAIKU, byName(FIVE[0]!), spent, "anthropic"));
+      const paid = answersLabels();
+      const outcome = await run(anthropicVariables(file, OPUS, { WARDEN_EVAL_CASES: FIVE[1] }), {
+        anthropicFetch: paid.fetch,
+        openRouterFetch: noOpenRouter,
+      });
+      return { ...outcome, calls: paid.calls.anthropic.length };
+    };
+
+    const over = await after(EVAL_PAID_CAP_USD - worst + 0.01);
+    expect(over.calls).toBe(0);
+    expect(over.capped?.message).toContain(`a case may cost $${worst.toFixed(2)}`);
+
+    const under = await after(EVAL_PAID_CAP_USD - worst - 0.01);
+    expect(under.calls).toBe(1);
+    expect(under.capped).toBeUndefined();
+  });
+
+  it("bounds a case whose calls state no usage at 8,192 tokens of answer each: Opus failing twice costs under $0.40", async () => {
+    const overloaded = fakePaid({
+      anthropic: () =>
+        Response.json(
+          { type: "error", error: { type: "overloaded_error", message: "Overloaded" } },
+          { status: 529 },
+        ),
+    });
+    const file = resultsPath();
+
+    const { ran, capped } = await run(
+      anthropicVariables(file, OPUS, { WARDEN_EVAL_CASES: FIVE.slice(0, 2).join(",") }),
+      { anthropicFetch: overloaded.fetch, openRouterFetch: noOpenRouter },
+    );
+
+    // Each case's call and its one retry, each charged its request's bytes and the whole of its max_tokens.
+    expect(capped).toBeUndefined();
+    expect(overloaded.calls.anthropic).toHaveLength(4);
+    const [first] = overloaded.calls.anthropic;
+    expect(first!.body).toMatchObject({ max_tokens: 8_192 });
+    for (const [i, line] of ran.entries()) {
+      const [one, two] = overloaded.calls.anthropic.slice(2 * i, 2 * i + 2).map(bytesSent);
+      expect(line).toMatchObject({ calls: 2, input_tokens: null, output_tokens: null });
+      expect(line.error).toContain("529");
+      expect(line.cost_usd).toBeCloseTo(price(OPUS, one!, 8_192) + price(OPUS, two!, 8_192), 12);
+      expect(line.cost_usd).toBeLessThan(0.4);
+    }
+  });
+
+  it("gives each Anthropic call EVAL_ANTHROPIC_CALL_TIMEOUT_MS, ten minutes, not the Judge's one", async () => {
+    const timesOut = fakePaid({
+      anthropic: () => {
+        throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+      },
+    });
+    const file = resultsPath();
+
+    const { ran } = await run(anthropicVariables(file, SONNET), {
+      anthropicFetch: timesOut.fetch,
+      openRouterFetch: noOpenRouter,
+    });
+
+    expect(EVAL_ANTHROPIC_CALL_TIMEOUT_MS).toBe(10 * 60_000);
+    expect(ran).toEqual([
+      expect.objectContaining({
+        pass: false,
+        error: "the Judge's model call timed out after 600000 ms",
+      }),
+    ]);
+  });
+
+  it("prints each paid case's cost and the running total against the cap", async () => {
+    const paid = answersLabels({ input_tokens: 1000, output_tokens: 2500 });
+    const file = resultsPath();
+
+    const { printed, ran } = await run(
+      anthropicVariables(file, OPUS, { WARDEN_EVAL_CASES: FIVE.slice(0, 2).join(",") }),
+      { anthropicFetch: paid.fetch, openRouterFetch: noOpenRouter },
+    );
+
+    expect(printed).toEqual([
+      `anthropic ${OPUS} ${FIVE[0]}: pass (${ran[0]!.outcome}, ${ran[0]!.ms} ms, $0.0540; $0.05 of the $5.00 cap spent)`,
+      `anthropic ${OPUS} ${FIVE[1]}: pass (${ran[1]!.outcome}, ${ran[1]!.ms} ms, $0.0540; $0.11 of the $5.00 cap spent)`,
+    ]);
+  });
+
+  it("refuses an anthropic/ model with no price or model id before any call", async () => {
+    const paid = answersLabels();
+    const file = resultsPath();
+
+    await expect(
+      run(anthropicVariables(file, `${HAIKU},anthropic/claude-mystery-9`), {
+        anthropicFetch: paid.fetch,
+        openRouterFetch: noOpenRouter,
+      }),
+    ).rejects.toThrow(/anthropic\/claude-mystery-9/);
+    expect(paid.calls.anthropic).toEqual([]);
+    expect(readFileSync(file, "utf8")).toBe("");
+  });
+
+  it("counts a saved Anthropic line toward the $5 cap on a resumed run", async () => {
+    const file = resultsPath();
+    appendResult(file, savedPaid(OPUS, byName(FIVE[0]!), EVAL_PAID_CAP_USD - 0.05, "anthropic"));
+    const paid = answersLabels();
+
+    const { ran, capped } = await run(
+      anthropicVariables(file, OPUS, { WARDEN_EVAL_CASES: FIVE[1] }),
+      {
+        anthropicFetch: paid.fetch,
+        openRouterFetch: noOpenRouter,
+      },
+    );
+
+    expect(paid.calls.anthropic).toEqual([]);
+    expect(ran).toEqual([]);
+    expect(capped?.spentUsd).toBeCloseTo(EVAL_PAID_CAP_USD - 0.05);
+  });
+
+  it("makes no OpenRouter call of any kind with the Anthropic key set, OpenRouter's too", async () => {
+    const paid = answersLabels();
+    const file = resultsPath();
+    const reached: string[] = [];
+    const realFetch = globalThis.fetch;
+    const spy = vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+      reached.push(input instanceof Request ? input.url : String(input));
+      return realFetch(input, init);
+    });
+
+    let outcome;
+    try {
+      outcome = await run(
+        anthropicVariables(file, [HAIKU, SONNET, OPUS].join(","), {
+          OPENROUTER_API_KEY: KEY,
+          WARDEN_EVAL_CASES: FIVE.slice(0, 2).join(","),
+        }),
+        { anthropicFetch: paid.fetch, openRouterFetch: noOpenRouter },
+      );
+    } finally {
+      spy.mockRestore();
+    }
+
+    expect(outcome.capped).toBeUndefined();
+    expect(outcome.ran).toHaveLength(6);
+    expect(outcome.ran.filter(({ error }) => error !== null)).toEqual([]);
+    expect(paid.calls.anthropic).toHaveLength(6);
+    expect(paid.calls.openRouter).toEqual([]);
+    expect(paid.calls.models).toEqual([]);
+    expect(reached.filter((url) => url.includes("openrouter"))).toEqual([]);
+  });
+
+  it("switches to the backup key when the first runs out of credit, saying so", async () => {
+    const paid = fakePaid({
+      anthropic: (call) =>
+        call.headers.get("x-api-key") === ANTHROPIC_KEY
+          ? Response.json({ type: "error", error: { type: "billing_error" } }, { status: 402 })
+          : anthropicMessage(JSON.stringify({ broken_rules: labelled(current!) })),
+    });
+    const file = resultsPath();
+
+    const { ran, printed } = await run(
+      anthropicVariables(file, HAIKU, {
+        WARDEN_EVAL_ANTHROPIC_BACKUP_API_KEY: BACKUP_KEY,
+        WARDEN_EVAL_CASES: FIVE.slice(0, 2).join(","),
+      }),
+      { anthropicFetch: paid.fetch, openRouterFetch: noOpenRouter },
+    );
+
+    expect(paid.calls.anthropic.map((call) => call.headers.get("x-api-key"))).toEqual([
+      ANTHROPIC_KEY,
+      BACKUP_KEY,
+      BACKUP_KEY,
+    ]);
+    expect(printed).toContain(SWITCHED_TO_BACKUP);
+    expect(ran.map(({ pass }) => pass)).toEqual([true, true]);
+    // The refused call isn't billed: each case costs its one answered call.
+    for (const { cost_usd } of ran) expect(cost_usd).toBeCloseTo(price(HAIKU, 1000, 100), 12);
+  });
+
+  describe("when the Anthropic key runs out of credit with no backup left", () => {
+    /** Anthropic, faked: every call refused with the billing error, whichever key it's on. */
+    const outOfCredit = () =>
+      fakePaid({
+        anthropic: () =>
+          Response.json({ type: "error", error: { type: "billing_error" } }, { status: 402 }),
+      });
+    const stopped = (variable: string) =>
+      `stopped after ${FIVE[0]} on ${HAIKU}: ${variable} is out of credit, with no backup key to switch to; ` +
+      "a rerun carries on from the results file";
+
+    it("saves the case with its error and stops before the next, naming WARDEN_EVAL_ANTHROPIC_API_KEY", async () => {
+      const paid = outOfCredit();
+      const file = resultsPath();
+
+      const outcome = await run(
+        anthropicVariables(file, [HAIKU, SONNET].join(","), {
+          WARDEN_EVAL_CASES: FIVE.slice(0, 3).join(","),
+        }),
+        { anthropicFetch: paid.fetch, openRouterFetch: noOpenRouter },
+      );
+
+      expect(paid.calls.anthropic).toHaveLength(1);
+      expect(readResults(file)).toEqual([
+        expect.objectContaining({
+          model: HAIKU,
+          case: FIVE[0],
+          cost_usd: 0,
+          error: expect.stringContaining("out of credit"),
+        }),
+      ]);
+      const message = stopped("WARDEN_EVAL_ANTHROPIC_API_KEY");
+      expect(outcome.printed.at(-1)).toBe(message);
+      expect(outcome.outOfCredit).toEqual({ variable: "WARDEN_EVAL_ANTHROPIC_API_KEY", message });
+      expect(outcome.capped).toBeUndefined();
+    });
+
+    it("names WARDEN_EVAL_ANTHROPIC_BACKUP_API_KEY when the backup ran out too", async () => {
+      const paid = outOfCredit();
+      const file = resultsPath();
+
+      const outcome = await run(
+        anthropicVariables(file, HAIKU, {
+          WARDEN_EVAL_ANTHROPIC_BACKUP_API_KEY: BACKUP_KEY,
+          WARDEN_EVAL_CASES: FIVE.slice(0, 3).join(","),
+        }),
+        { anthropicFetch: paid.fetch, openRouterFetch: noOpenRouter },
+      );
+
+      expect(paid.calls.anthropic.map((call) => call.headers.get("x-api-key"))).toEqual([
+        ANTHROPIC_KEY,
+        BACKUP_KEY,
+      ]);
+      expect(outcome.ran.map(({ case: name }) => name)).toEqual([FIVE[0]]);
+      expect(outcome.outOfCredit?.variable).toBe("WARDEN_EVAL_ANTHROPIC_BACKUP_API_KEY");
+      expect(outcome.printed.at(-1)).toBe(stopped("WARDEN_EVAL_ANTHROPIC_BACKUP_API_KEY"));
+    });
+  });
+
+  it("prints that the backup key pays before any case when the first is unset", async () => {
+    const paid = answersLabels();
+    const file = resultsPath();
+
+    const { printed } = await run(
+      anthropicVariables(file, HAIKU, {
+        WARDEN_EVAL_ANTHROPIC_API_KEY: undefined,
+        WARDEN_EVAL_ANTHROPIC_BACKUP_API_KEY: BACKUP_KEY,
+      }),
+      { anthropicFetch: paid.fetch, openRouterFetch: noOpenRouter },
+    );
+
+    expect(paid.calls.anthropic[0]!.headers.get("x-api-key")).toBe(BACKUP_KEY);
+    expect(printed[0]).toBe(
+      "WARDEN_EVAL_ANTHROPIC_API_KEY is unset, so WARDEN_EVAL_ANTHROPIC_BACKUP_API_KEY pays for the Anthropic calls",
+    );
   });
 });
 

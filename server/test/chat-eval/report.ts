@@ -7,7 +7,7 @@
 import { posix } from "node:path";
 import { z } from "zod";
 import { CASE_SPLITS } from "../judge-eval/eval-cases.ts";
-import { CHAT_STRATA, type ChatCase } from "./cases.ts";
+import { CHAT_STRATA, HELD_OUT_BAR, type ChatCase } from "./cases.ts";
 import { ANSWER_MAX_WORDS, CHAT_CHECKS, mustSayProblems, type ChatCheckName } from "./check.ts";
 import {
   CLEARABLE_CHECKS,
@@ -17,7 +17,6 @@ import {
   passOf,
   type ClearedHit,
 } from "./grader.ts";
-import { HELD_OUT_BAR } from "./harness.ts";
 import { CHAT_EVAL_PAID_CAP_USD } from "./paid.ts";
 import {
   anthropicKeyOf,

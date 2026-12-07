@@ -173,6 +173,8 @@ async function scanRepos(repos: readonly FixtureRepo[]): Promise<Observation[]> 
     saw: (observation) => observations.push(Observation.parse(observation)),
     unread: () => {},
     standing: () => {},
+    skip: () => {},
+    partial: () => {},
   };
   await scanner.scan(
     {

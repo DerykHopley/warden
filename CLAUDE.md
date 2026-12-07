@@ -51,6 +51,7 @@ These rules hold while a spec is open; with none open, they wait.
 - Each ticket merges into the integration branch as a PR through the merge gate, with a merge commit, never a local `git merge` (that skips CI), so each ticket stays one merge commit. After the spec lands, one bad ticket is undone alone with `git revert -m 1 <its merge-sha>`; a revert that conflicts goes to the owner.
 - An implementer's prompt holds the ticket number and the integration branch; the ticket was written against that branch, and the implementer agent carries the rest.
 - The integration branch merges main in when a landed Fix touches the spec's files, plus once before Ready, so the spec builds on fixed code.
+- **Two specs running side by side** agree their migration numbers when the second one opens, and take turns on `warden_preview`: specs 562 and 1072 clashed on migration numbers and each reset the shared preview database.
 - Steps only the owner can do are `ready-for-human` tickets, each self-contained: what it waits for, every step, and how to finish it.
 - A setup script the owner runs checks every precondition before it changes anything, and prints the fix for each one that fails, so the owner never has to repair a half-run.
 - **Close the spec before improving it.** Work joins an open spec only when it is one of these:
@@ -71,6 +72,7 @@ These rules hold while a spec is open; with none open, they wait.
    - **Outside services (on trial):** before code that calls a third-party service, upgrades a dependency, or touches auth or billing, read the vendor's current docs for the installed version. The PR description carries the implementer's `Docs:` lines.
    - **The e2e Clerk fake's gaps:** it can't stage a new invitee's sign-up, an invited Admin, or a repeat-invite refusal. A ticket touching them reads the installed Clerk SDK's source and adds a live-only preview step with a never-used email address.
    - **Open choices (on trial):** acceptance criteria, then the codebase's own way, then the smallest revertable change. A choice made on the third step goes in a `--- decision ---` commit trailer and is flagged (below). Only a hard stop goes to the owner.
+   - **Eval files:** read `docs/eval` paths with Glob, Grep and Read, not shell commands: the word `eval` in a command trips the worktree check.
    - **Guard's command corpus (on trial):** a change to how a Guard Rule reads a command or its shell grammar (permission-skip's today) runs `permission-skip-corpus.test.ts` from its first commit. A lost place is a bug to fix, never a refresh; the snapshot is refreshed, with the command the test's failure names, only for the places the ticket asks for, and its diff goes in the PR.
 3. **A bug fix only (on trial):** prove the test that catches the bug: undo the fix (from a copy), see the test go red, restore. A new feature's tests already failed first under test-first.
 4. Check it for real: for UI changes, a browser opens every route a link can land on directly, not only the happy path, at 390, 1024 and 1600 px wide; for scanner and judge changes, a run against the seeded org with its labelled cases.

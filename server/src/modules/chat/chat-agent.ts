@@ -175,14 +175,18 @@ function reasonSent({ cause, reason }: HistoryEntry): string {
     .replace(standingAlone(cause.id), "");
 }
 
-/** One history entry: its time, Status change, cause by kind and reason; never its cause's id or a Proposal. */
+/**
+ * One history entry: its time, Status change, cause by kind and reason; never its cause's id or a Proposal. Its time
+ * always holds its milliseconds, though the read leaves them out of a write on a whole second, so an entry's length
+ * never rests on when it was written and a history cut to fit keeps as many entries at any write time (#1178).
+ */
 function entryLine(entry: HistoryEntry): string {
   const after = STATUS_WORDS[entry.status_after];
   const change =
     entry.status_before === null
       ? `opened as ${after}`
       : `Status ${STATUS_WORDS[entry.status_before]} to ${after}`;
-  return `${entry.at}: ${change}, caused by ${CAUSE_WORDS[entry.cause.kind]}. Reason: ${reasonSent(entry)}`;
+  return `${new Date(entry.at).toISOString()}: ${change}, caused by ${CAUSE_WORDS[entry.cause.kind]}. Reason: ${reasonSent(entry)}`;
 }
 
 /**
