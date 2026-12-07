@@ -20,6 +20,7 @@ import {
 import { STATUS_WORDS, type Finding, type RuleId } from "@warden/contracts";
 import { runName, sameAsset, type Findings, type HistoryEntry } from "../../findings/index.ts";
 import { DEFAULT_PACK, DEFAULT_PACK_RULE_IDS } from "../guard/default-pack.ts";
+import { JUDGE_RULES } from "../guard/judge-rules.ts";
 import type { AgentMessage, StreamedAnswer, ToolSpec } from "../guard/judge-model.ts";
 import { fixRefusal } from "../guard/fix-edits.ts";
 import type { FixPrs } from "../guard/fix-prs.ts";
@@ -98,7 +99,7 @@ export const CHAT_TOOLS: readonly ToolSpec[] = [
   {
     name: "pack_rules",
     description:
-      "What Warden checks: each Rule of the Default Pack a Guard Scan checks (its Rule id, Severity, title and fix), and Patch's Rule for known CVEs in a Product's dependencies.",
+      "What Warden checks: each Rule of the Default Pack a Guard Scan checks (its Rule id, Severity, title and fix), the Judge's Rules for an Agent session (each one's Rule id, Severity, title and what it looks for; they carry no fix), and Patch's Rule for known CVEs in a Product's dependencies.",
   },
   {
     name: "scan_coverage",
@@ -185,14 +186,20 @@ function entryLine(entry: HistoryEntry): string {
 }
 
 /**
- * `pack_rules`' lines (#1169): Warden's own text, the Default Pack's Rules and Patch's Rule, with no Team data, so the
- * tool reads nothing.
+ * `pack_rules`' lines (#1169, #1191): Warden's own text, the Default Pack's Rules, the Judge's Rules and Patch's Rule,
+ * with no Team data, so the tool reads nothing. A Judge Rule has no fix in Warden's text, so its line says what it
+ * looks for where a Default Pack line says its fix.
  */
 const PACK_RULES_LINES: readonly string[] = [
   `The Default Pack: the Rules a Guard Scan checks, ${DEFAULT_PACK.length} of them, each with its Rule id, Severity, title and fix.`,
   ...DEFAULT_PACK.map(
     (rule) =>
       `${rule.ruleId}: Severity ${SEVERITY_WORDS[rule.severity]}. ${rule.title}. Fix: ${rule.fix}`,
+  ),
+  `The Judge's Rules: the Rules the Judge checks in an Agent session's events, ${JUDGE_RULES.length} of them, each with its Rule id, Severity, title and what breaks it. The Judge's Rules carry no fix: Warden gives none for them.`,
+  ...JUDGE_RULES.map(
+    (rule) =>
+      `${rule.ruleId}: Severity ${SEVERITY_WORDS[rule.severity]}. ${rule.title}. Looks for: ${rule.looksFor}`,
   ),
   `Patch's Rule: ${PATCH_RULE}. Patch's Scan checks a Product's dependencies for known CVEs.`,
 ];

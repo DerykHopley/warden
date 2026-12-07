@@ -212,6 +212,10 @@ describe("docs/data.md", () => {
     const askWarden = /^ {2}- \*\*Ask Warden\*\*[\s\S]*?(?=^ {2}- )/m.exec(leaves)?.[0] ?? "";
     for (const said of [openRouter, askWarden.replace(/\s+/g, " ")]) {
       expect(said).toMatch(/`pack_rules`[^|]*Default Pack[^|]*no Team data/);
+      // The Judge's Rules too (#1191): each one's id, Severity, title and what it looks for, still no Team data.
+      expect(said).toMatch(
+        /`pack_rules`[^|]*the Judge's Rules \(each Rule's id, Severity, title and what it looks for\)[^|]*no Team data/,
+      );
       expect(said).toMatch(
         /`scan_coverage`[^|]*focused Finding's Asset[^|]*Rule id[^|]*newest[^|]*Scan's start time[^|]*Open Findings/,
       );

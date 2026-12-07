@@ -12,6 +12,8 @@ import {
   CHAT_CALL_MAX_CHARS,
   CHAT_HISTORY_MAX_CHARS,
   CHAT_MAX_CALLS,
+  CHAT_TOOL_ROOM_CHARS,
+  CHAT_TOOLS,
   charsOf,
   chatTools,
   createChatAgent,
@@ -27,6 +29,7 @@ import {
 } from "./chat-agent.ts";
 import { CUT_MARK } from "./chat-prompt.ts";
 import { DEFAULT_PACK } from "../guard/default-pack.ts";
+import { JUDGE_RULES } from "../guard/judge-rules.ts";
 import { PATCH_RULE } from "../patch/scan.ts";
 
 const MESSAGES: AgentMessage[] = [
@@ -359,7 +362,7 @@ describe("Ask Warden's pack_rules (#1169)", () => {
     asset: { kind: "agent_session", ref: "session-1169" },
   } as unknown as Finding;
 
-  it("lists every Default Pack Rule with its id, Severity, title and fix, and Patch's Rule, reading nothing", async () => {
+  it("lists every Default Pack Rule with its id, Severity, title and fix, then the Judge's Rules with what each looks for (#1191), then Patch's Rule, reading nothing", async () => {
     const tools = chatTools(throwingReads(), "team-1169", FINDING);
 
     const { lines, entries } = await tools.get("pack_rules")!();
@@ -367,18 +370,48 @@ describe("Ask Warden's pack_rules (#1169)", () => {
     const text = lines.join("\n");
     expect(entries).toEqual([]);
     expect(text).toMatch(/the Rules a Guard Scan checks/);
-    // The header, one line per Default Pack Rule, and Patch's Rule.
-    expect(lines).toHaveLength(DEFAULT_PACK.length + 2);
-    for (const rule of DEFAULT_PACK) {
-      const line = lines.find((l) => l.startsWith(`${rule.ruleId}:`));
-      expect(line).toBe(
-        `${rule.ruleId}: Severity ${SEVERITY_WORDS[rule.severity]}. ${rule.title}. Fix: ${rule.fix}`,
-      );
-    }
+    // The Default Pack's header and lines, the Judge's header and lines, and Patch's Rule.
+    expect(lines).toHaveLength(DEFAULT_PACK.length + JUDGE_RULES.length + 3);
+    expect(lines.slice(1, 1 + DEFAULT_PACK.length)).toEqual(
+      DEFAULT_PACK.map(
+        (rule) =>
+          `${rule.ruleId}: Severity ${SEVERITY_WORDS[rule.severity]}. ${rule.title}. Fix: ${rule.fix}`,
+      ),
+    );
+    const judgeHeader = lines[1 + DEFAULT_PACK.length]!;
+    expect(judgeHeader).toMatch(/\bthe Judge\b/);
+    expect(judgeHeader).toContain("Agent session");
+    expect(judgeHeader).toContain(`${JUDGE_RULES.length} of them`);
+    expect(judgeHeader).toMatch(/Rule id, Severity, title and what breaks it/);
+    expect(judgeHeader).toMatch(/carry no fix/);
+    expect(
+      lines.slice(2 + DEFAULT_PACK.length, 2 + DEFAULT_PACK.length + JUDGE_RULES.length),
+    ).toEqual(
+      JUDGE_RULES.map(
+        (rule) =>
+          `${rule.ruleId}: Severity ${SEVERITY_WORDS[rule.severity]}. ${rule.title}. Looks for: ${rule.looksFor}`,
+      ),
+    );
     expect(PATCH_RULE).toBe("patch/known-vulnerability");
-    expect(text).toContain(
+    expect(lines.at(-1)).toBe(
       `Patch's Rule: ${PATCH_RULE}. Patch's Scan checks a Product's dependencies for known CVEs.`,
     );
+  });
+
+  it("fits whole, with no limit, in CHAT_TOOL_ROOM_CHARS, so a question with the longest user message still gets it uncut (#1191)", async () => {
+    const tools = chatTools(throwingReads(), "team-1191", FINDING);
+
+    const whole = fitToolResult("pack_rules", await tools.get("pack_rules")!(), Infinity)!;
+
+    expect(whole.length).toBeLessThanOrEqual(CHAT_TOOL_ROOM_CHARS);
+  });
+
+  it("is described to the model as giving the Judge's Rules beside the Default Pack's and Patch's (#1191)", () => {
+    const description = CHAT_TOOLS.find((tool) => tool.name === "pack_rules")!.description;
+
+    expect(description).toContain("the Judge's Rules");
+    expect(description).toContain("Default Pack");
+    expect(description).toContain("Patch's Rule");
   });
 });
 
