@@ -23,9 +23,12 @@ function inlineNodes(inlines: Inline[]): ReactNode[] {
   });
 }
 
-/** `text`, Warden's answer, as its paragraphs and lists. An empty answer renders nothing. */
-export function ChatAnswer({ text }: { text: string }) {
-  return chatMarkdown(text).map((block, i) => {
+/**
+ * `text`, Warden's answer, as its paragraphs and lists. An empty answer renders nothing. While it's `streaming`, a bare
+ * address at the end of the text so far stays text, as the rest of it may be on its way.
+ */
+export function ChatAnswer({ text, streaming = false }: { text: string; streaming?: boolean }) {
+  return chatMarkdown(text, streaming).map((block, i) => {
     if (block.kind === "paragraph") return <p key={i}>{inlineNodes(block.children)}</p>;
     const items = block.items.map((item, j) => <li key={j}>{inlineNodes(item)}</li>);
     return block.ordered ? (

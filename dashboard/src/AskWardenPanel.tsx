@@ -671,7 +671,7 @@ export function AskWardenPanel(props: {
                 ) : (
                   <>
                     {message.answer ? (
-                      <ChatAnswer text={message.text} />
+                      <ChatAnswer text={message.text} streaming={message.busy} />
                     ) : (
                       message.text !== "" && <p>{message.text}</p>
                     )}

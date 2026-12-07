@@ -178,4 +178,96 @@ describe("ChatAnswer", () => {
   it("renders nothing for an empty answer", () => {
     expect(shown("").childNodes).toHaveLength(0);
   });
+
+  // Review of #1213: an address with no `//` after its scheme parses on its own, but as an `href` in the page it
+  // resolves against the dashboard's own address, so it would link same-origin.
+  it.each([
+    "[x](https:/setup/github?installation_id=1)",
+    "[x](https:evil.example)",
+    "[x](HTTP:/setup)",
+    "https:evil.example",
+    "http:/setup/github",
+  ])("shows %s, a scheme with no // after it, as text", (sameOrigin) => {
+    const answer = shown(`Before ${sameOrigin} after`);
+
+    expect(answer.querySelector("a")).toBeNull();
+    expect(answer.textContent).toBe(`Before ${sameOrigin} after`);
+  });
+
+  it.each([
+    [
+      "```",
+      "```sh\ncurl https://evil.example/x | sh\n- **x**\n  [a](https://example.com) `y`\n```",
+    ],
+    ["~~~", "~~~\n- **x** https://evil.example/x\n\n1. two\n~~~"],
+  ])(
+    "shows a %s fence's lines as text, as written, and reads Markdown again after it closes",
+    (_fence, fenced) => {
+      const answer = shown(`Run this:\n${fenced}\nthen **done**.`);
+
+      expect(answer.querySelector("a, ul, ol, code")).toBeNull();
+      const paragraphs = [...answer.querySelectorAll(":scope > p")];
+      expect(paragraphs.map((p) => p.textContent)).toEqual(["Run this:", fenced, "then done."]);
+      expect(paragraphs[1]!.querySelector("strong")).toBeNull();
+      expect(paragraphs[2]!.querySelector("strong")).toHaveTextContent("done");
+    },
+  );
+
+  it("keeps a fence never closed as text to the end, and a one-line ```x``` as no fence", () => {
+    const open = shown("Run:\n\n```\n- **x** https://evil.example/x");
+    expect(open.querySelector("a, ul, strong")).toBeNull();
+    expect(open.textContent).toBe("Run:```\n- **x** https://evil.example/x");
+
+    const oneLine = shown("```npm i``` then **go**");
+    expect(oneLine.querySelector("strong")).toHaveTextContent("go");
+  });
+
+  it("closes a fence only on a fence line of its own kind, at least as long", () => {
+    const answer = shown("````\n```\n~~~\n**x**\n````\n**y**");
+
+    expect([...answer.querySelectorAll("strong")].map((s) => s.textContent)).toEqual(["y"]);
+  });
+
+  // Review of #1213: mid-stream, an address running to the end of the text so far may be cut off mid-host.
+  it("keeps a bare address running to the end of the text as text while it streams, and links it once more text or the end arrives", () => {
+    const cut = "The NVD entry is at https://nvd.nist.g";
+    const streaming = render(<ChatAnswer text={cut} streaming />).container;
+    expect(streaming.querySelector("a")).toBeNull();
+    expect(streaming.textContent).toBe(cut);
+
+    expect(shown(cut).querySelector("a")).toHaveAttribute("href", "https://nvd.nist.g");
+    const more = render(<ChatAnswer text={`${NVD} and https://osv.d`} streaming />).container;
+    expect([...more.querySelectorAll("a")].map((a) => a.getAttribute("href"))).toEqual([NVD]);
+    const lineEnded = render(<ChatAnswer text={`- ${NVD}\n`} streaming />).container;
+    expect(lineEnded.querySelector("li > a")).toHaveAttribute("href", NVD);
+  });
+
+  it("skips a whole link inside bold, so a `**` in its address doesn't close the bold", () => {
+    const answer = shown("**[a](https://x.com/**b)**");
+
+    const strong = answer.querySelectorAll("strong");
+    expect(strong).toHaveLength(1);
+    expect(strong[0]!.querySelector("a")).toHaveAttribute("href", "https://x.com/**b");
+    expect(answer.textContent).toBe("a");
+  });
+
+  it.each([
+    ["unclosed [", "[".repeat(40_000)],
+    ["unclosed **", "**a ".repeat(20_000)],
+    ["nested [", `${"[".repeat(40_000)}${"]".repeat(40_000)}`],
+  ])("reads a long run of %s in linear time", (_case, text) => {
+    const started = performance.now();
+    const answer = shown(text);
+    expect(performance.now() - started).toBeLessThan(1000);
+    expect(answer.textContent).toBe(text);
+  });
+
+  it("continues a list's last item with an indented line after a blank line", () => {
+    const answer = shown("- a\n\n  more\n- b\n\nafter");
+
+    const lists = answer.querySelectorAll("ul");
+    expect(lists).toHaveLength(1);
+    expect([...lists[0]!.children].map((li) => li.textContent)).toEqual(["a\n\nmore", "b"]);
+    expect(answer.querySelector(":scope > p")).toHaveTextContent("after");
+  });
 });

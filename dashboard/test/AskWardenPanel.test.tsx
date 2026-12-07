@@ -1283,6 +1283,23 @@ describe("Warden's answer as Markdown", () => {
     expect(wardenMessage().textContent).toBe("See CVE-2023-36188 and langchain.");
   });
 
+  it("keeps a bare address at the end of the text so far as text while the answer streams, then links it whole", async () => {
+    const answer = answerStream();
+    await openWithFocus(() => answer.response);
+    await send("Where is the NVD entry?");
+
+    answer.send({ type: "text", text: "It is at https://nvd.nist.g" });
+    await vi.waitFor(() =>
+      expect(wardenMessage()).toHaveTextContent("It is at https://nvd.nist.g"),
+    );
+    expect(within(wardenMessage()).queryAllByRole("link")).toEqual([]);
+
+    answer.send({ type: "text", text: "ov/vuln/detail/CVE-2023-36188" });
+    answer.send({ type: "done" });
+    await vi.waitFor(() => expect(wardenMessage()).toHaveAttribute("aria-busy", "false"));
+    expect(within(wardenMessage()).getByRole("link")).toHaveAttribute("href", NVD);
+  });
+
   it("keeps a token never closed as text, above the cut-off line", async () => {
     const answer = answerStream();
     await openWithFocus(() => answer.response);
