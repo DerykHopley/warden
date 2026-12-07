@@ -13,7 +13,8 @@
 // one given to no one, for People's Laptop profile select (`seedKauriLaptopProfile`); Larch's Lise gets one and her
 // Admin Hertha none, for story 7's verified link (`seedLarchLaptopProfile`); Maple's Rachel gets one, for story 8's
 // Devices on People (`seedMapleLaptopProfile`); Nikau gets one given to no one, for its Admin Vera's "Give it to me"
-// on Setup (`seedNikauLaptopProfile`, #1222); Cedar gets two Repo Assets and a stale Guard Scan of them
+// on Setup (`seedNikauLaptopProfile`, #1222); Oak gets two given to no one, for its Admin Henrietta's give from a
+// stale tab (`seedOakLaptopProfiles`, #1247); Cedar gets two Repo Assets and a stale Guard Scan of them
 // (`seedCedarRepos`); Dahlia gets one Repo Asset, a write grant and an Open Finding for
 // story 6's Fix PR (`seedDahliaFixPr`); Fir gets one Repo Asset and a Guard Scan of it with an Open Finding under
 // 1.3.3 for the Control card (`seedFirControl`); Ginkgo gets two hook tokens, issued 50 and 25 hours before the run
@@ -103,6 +104,9 @@ import {
   MARGARET,
   NIKAU,
   NIKAU_LAPTOPS,
+  OAK,
+  OAK_CONTRACTORS,
+  OAK_LAPTOPS,
   RACHEL,
   RADIA,
   ROSALIND,
@@ -460,6 +464,25 @@ async function seedNikauLaptopProfile(
 }
 
 /**
+ * Oak's two Laptop profiles for Setup's give from a stale tab (#1247), as warden_app inside withTeam: made as
+ * Henrietta's would be and given to no one, so she gives herself one in one tab and is refused the other in a second
+ * (e2e/laptop-profiles.spec.ts).
+ */
+async function seedOakLaptopProfiles(
+  connection: { host: string; port: number },
+  database: string,
+  profileSecretsKey: Buffer,
+) {
+  await withAppPool(connection, database, async (withTeam) => {
+    const store = createLaptopProfiles({ withTeam, profileSecretsKey });
+    for (const name of [OAK_LAPTOPS, OAK_CONTRACTORS]) {
+      const created = await store.create(OAK.id, laptopProfileInput({ name }), OAK.admin.userId);
+      if (created.kind !== "created") throw new Error(`Oak's ${name}: ${created.kind}`);
+    }
+  });
+}
+
+/**
  * Hazel's own Judge model for story 9: a fake OpenAI-compatible server on 127.0.0.1, answering every chat completion
  * with `HAZEL_VERDICT`, as a JSON-schema answer would. Nothing leaves the machine. Its URL, and the close.
  */
@@ -591,6 +614,7 @@ export default async function globalSetup() {
       LARCH,
       MAPLE,
       NIKAU,
+      OAK,
     ];
     const clerkPeople = Object.fromEntries(
       teams.map((team) => [team.id, team.people.map((person) => person.userId)]),
@@ -759,6 +783,10 @@ export default async function globalSetup() {
     // Nikau is story 4 from Setup's alone (e2e/laptop-profiles.spec.ts): Vera gives herself its one profile there.
     await open(NIKAU.admin, NIKAU, "admin");
     await seedNikauLaptopProfile(connection, database.name, profileSecretsKey);
+    // Oak is Setup's give from a stale tab alone (e2e/laptop-profiles.spec.ts, #1247): Henrietta gives herself one of
+    // its two profiles in one tab, and is refused the other in a second.
+    await open(OAK.admin, OAK, "admin");
+    await seedOakLaptopProfiles(connection, database.name, profileSecretsKey);
     for (const team of [ACME, BLUEBIRD]) {
       await run(process.execPath, ["server/src/seed.ts", team.id, "--no-product"], {
         ...db,

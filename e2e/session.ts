@@ -400,6 +400,29 @@ export const NIKAU = {
 /** The Laptop profile the global setup makes in Nikau and gives no one: Vera gives it to herself on Setup (#1222). */
 export const NIKAU_LAPTOPS = "Nikau laptops";
 
+export const HENRIETTA: Person = {
+  userId: "user_e2e_henrietta",
+  firstName: "Henrietta",
+  lastName: "Leavitt",
+  email: "henrietta@oak.test",
+};
+
+/**
+ * A fifteenth Team, for Setup's give from a stale tab (e2e/laptop-profiles.spec.ts, #1247): the global setup opens it
+ * as Henrietta, its Admin, and makes `OAK_LAPTOPS` and `OAK_CONTRACTORS`, given to no one. Its one test has her give
+ * herself the first in one tab, and the second, refused, in another; no other test does anything here.
+ */
+export const OAK = {
+  id: "org_e2e_oak",
+  name: "Oak",
+  admin: HENRIETTA,
+  people: [HENRIETTA],
+};
+
+/** The two Laptop profiles the global setup makes in Oak and gives no one (#1247). */
+export const OAK_LAPTOPS = "Oak laptops";
+export const OAK_CONTRACTORS = "Oak contractors";
+
 /**
  * The one person on the e2e server's Team creators list (`WARDEN_TEAM_CREATORS`, spec #845): in no Team and none of
  * the Discord fake's people, so only the list lets her create. Her Teams are e2e/name-your-team.spec.ts's alone.

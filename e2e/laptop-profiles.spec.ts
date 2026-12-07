@@ -4,11 +4,25 @@
 // project per run, e2e/playwright.config.ts), but the server has no delete and these tests all add to Kauri, so each
 // test's profile has a name of its own. The layout check fakes the list in the browser, so it measures
 // the same entries at each width. Story 4 from Setup (#1222) runs in Nikau, its own Team: its Admin gives herself its
-// profile there. The section's words, refusals and busy states are LaptopProfilesSection.test.tsx's.
+// profile there. Setup's give from a stale tab (#1247) runs in Oak, with two profiles: a give in one tab, then one
+// refused in a second that read the list before it. The section's words, refusals and busy states are LaptopProfilesSection.test.tsx's.
 import { randomUUID } from "node:crypto";
 import type { Locator, Page } from "@playwright/test";
 import { expectNoSidewaysScroll, expectRings, expectTargets } from "./a11y.ts";
-import { expect, KAURI, NIKAU, NIKAU_LAPTOPS, ROSALIND, test, VERA } from "./session.ts";
+import {
+  expect,
+  HENRIETTA,
+  KAURI,
+  NIKAU,
+  NIKAU_LAPTOPS,
+  OAK,
+  OAK_CONTRACTORS,
+  OAK_LAPTOPS,
+  ROSALIND,
+  signInOn,
+  test,
+  VERA,
+} from "./session.ts";
 
 const WIDTHS = [390, 1024, 1600] as const;
 const FLAG_WORDS = "Flag: flagged tool calls reach Warden.";
@@ -344,6 +358,52 @@ test("story 4 from Setup: an Admin with no Laptop profile gives herself one on S
     await page.setViewportSize({ width, height: 900 });
     await expectNoSidewaysScroll(page);
   }
+});
+
+const HELD = "You already have a Laptop profile.";
+
+// #1247: Henrietta, Oak's Admin, holds no profile in a Team with two (`seedOakLaptopProfiles`). Two tabs of one
+// browser read Setup before either gives; the second, offering Give from its stale list, is refused and keeps the first.
+test("Setup's give from a stale tab: after a give in one tab, a give of another profile in the other is refused, and her profile stays the first", async ({
+  page,
+  context,
+  signIn,
+  baseURL,
+}) => {
+  const login = `guard-local login --team ${OAK.id}`;
+  await signIn(HENRIETTA, OAK);
+  const second = await context.newPage();
+  await signInOn(second, baseURL!, HENRIETTA, OAK);
+  await page.goto("/setup");
+  await second.goto("/setup");
+  const first = profilesSection(page);
+  const stale = profilesSection(second);
+  // Both tabs offer both profiles before either gives.
+  for (const section of [first, stale])
+    for (const name of [OAK_LAPTOPS, OAK_CONTRACTORS])
+      await expect(
+        entryOf(section, name).getByRole("button", { name: `Give ${name} to me` }),
+      ).toBeVisible();
+
+  await entryOf(first, OAK_LAPTOPS)
+    .getByRole("button", { name: `Give ${OAK_LAPTOPS} to me` })
+    .click();
+  await expect(entryOf(first, OAK_LAPTOPS).getByText(YOU_HAVE)).toBeFocused();
+
+  // The second tab still offers Oak contractors from the list it read first.
+  const contractors = entryOf(stale, OAK_CONTRACTORS);
+  await contractors.getByRole("button", { name: `Give ${OAK_CONTRACTORS} to me` }).click();
+  await expect(contractors.getByRole("alert")).toHaveText(HELD);
+  // It reads the list again: the one she holds, taking focus as the pressed button goes, and no Give left.
+  await expect(entryOf(stale, OAK_LAPTOPS).getByText(YOU_HAVE)).toBeFocused();
+  await expect(contractors.getByText(YOU_HAVE)).toHaveCount(0);
+  await expect(stale.getByRole("button", { name: /^Give .+ to me$/ })).toHaveCount(0);
+  await expect(stale.getByText(login, { exact: true })).toBeVisible();
+
+  // A reload of the first tab: she still holds Oak laptops.
+  await page.reload();
+  await expect(entryOf(profilesSection(page), OAK_LAPTOPS).getByText(YOU_HAVE)).toBeVisible();
+  await expect(entryOf(profilesSection(page), OAK_CONTRACTORS).getByText(YOU_HAVE)).toHaveCount(0);
 });
 
 /** The faked profile stored as block: 76 characters, near the most a name may have (80). */

@@ -258,19 +258,36 @@ export type MeLaptopProfileBody = z.infer<typeof MeLaptopProfileBody>;
 
 /**
  * `PUT /api/team/members/:userId/laptop-profile`'s body (story 2): the Laptop profile to give the person, replacing
- * any they have, or `null` to take theirs away.
+ * any they have, or `null` to take theirs away. `onlyIfNoneHeld: true` (Setup's give, #1247) gives it only while they
+ * hold none: while they hold another, the route answers 409 `profile_held` and writes nothing. It's `true` when sent,
+ * and only with a profile id, as a take-away has nothing to guard.
  */
-export const LaptopProfileAssignBody = z.strictObject({ laptopProfileId: z.uuid().nullable() });
+export const LaptopProfileAssignBody = z
+  .strictObject({
+    laptopProfileId: z.uuid().nullable(),
+    onlyIfNoneHeld: z.literal(true).optional(),
+  })
+  .superRefine((body, ctx) => {
+    if (body.laptopProfileId === null && body.onlyIfNoneHeld !== undefined) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["onlyIfNoneHeld"],
+        message: "is only sent with a laptopProfileId",
+      });
+    }
+  });
 export type LaptopProfileAssignBody = z.infer<typeof LaptopProfileAssignBody>;
 
 /**
  * What a Laptop profiles route's coded refusal is about: a name the Team already uses (409), a Team at its 20 (409),
- * or a server with no `WARDEN_PROFILE_SECRETS_KEY` to seal the body's Application key with (503). A body with no key to
- * seal isn't refused for it (#1221).
+ * a give sent only if none is held to a person holding another profile (409, #1247), or a server with no
+ * `WARDEN_PROFILE_SECRETS_KEY` to seal the body's Application key with (503). A body with no key to seal isn't refused
+ * for it (#1221).
  */
 export const LaptopProfileRefusalCode = z.enum([
   "name_taken",
   "too_many_profiles",
+  "profile_held",
   "profiles_not_set_up",
 ]);
 export type LaptopProfileRefusalCode = z.infer<typeof LaptopProfileRefusalCode>;

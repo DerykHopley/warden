@@ -7,6 +7,7 @@ import {
   ConflictBody,
   InvitationBody,
   InvitationsBody,
+  LaptopProfileRefusalBody,
   MembersBody,
   NO_SUCH_LAPTOP_PROFILE,
   NoTeamBody,
@@ -183,26 +184,51 @@ export type LaptopProfileChangeResult =
   | { kind: "team-not-opened" }
   | Refused;
 
+/** 409 `profile_held`: a give only if none is held found the person holding another profile, and wrote nothing. */
+export type LaptopProfileHeld = { kind: "profile-held" };
+
 /**
  * `PUT /api/team/members/:userId/laptop-profile`: gives the person the Laptop profile `laptopProfileId`, replacing any
- * they have, or takes theirs away with null (spec #562, story 2).
+ * they have, or takes theirs away with null (spec #562, story 2). With `onlyIfNoneHeld` (Setup's give, #1247), it
+ * gives it only while they hold none, and may answer `profile-held`; People's give never sends it.
  */
+export function changeMemberLaptopProfile(
+  getToken: GetToken,
+  userId: string,
+  laptopProfileId: string | null,
+): Promise<LaptopProfileChangeResult>;
+export function changeMemberLaptopProfile(
+  getToken: GetToken,
+  userId: string,
+  laptopProfileId: string,
+  guard: { onlyIfNoneHeld: true },
+): Promise<LaptopProfileChangeResult | LaptopProfileHeld>;
 export async function changeMemberLaptopProfile(
   getToken: GetToken,
   userId: string,
   laptopProfileId: string | null,
-): Promise<LaptopProfileChangeResult> {
+  guard?: { onlyIfNoneHeld: true },
+): Promise<LaptopProfileChangeResult | LaptopProfileHeld> {
   const res = await callWarden(
     getToken,
     `/api/team/members/${encodeURIComponent(userId)}/laptop-profile`,
-    { method: "PUT", body: { laptopProfileId } },
+    { method: "PUT", body: { laptopProfileId, ...guard } },
   );
   if (!(res instanceof Response)) return res;
   if (res.status === 204) return { kind: "changed" };
   if (res.status === 404) return noSuchProfileOr(res, "no-such-member");
   if (res.status === 403) return noTeamOrNotAdmin(res);
-  if (res.status === 409) return teamNotOpenedOr(res, "not-answering");
+  if (res.status === 409) {
+    if (guard !== undefined && (await isProfileHeld(res.clone()))) return { kind: "profile-held" };
+    return teamNotOpenedOr(res, "not-answering");
+  }
   return { kind: "not-answering" };
+}
+
+/** Whether a 409 is coded `profile_held` (#1247), read with the contracts' own schema. */
+async function isProfileHeld(res: Response): Promise<boolean> {
+  const body = LaptopProfileRefusalBody.safeParse(await res.json().catch(() => null));
+  return body.success && body.data.code === "profile_held";
 }
 
 export type InvitationsResult =

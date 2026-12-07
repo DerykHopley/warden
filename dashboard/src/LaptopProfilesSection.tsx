@@ -10,7 +10,15 @@ import {
   type LaptopProfileAgent,
   type StandingAcceptance,
 } from "@warden/contracts";
-import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 import { CHOOSE_A_TEAM } from "./api.ts";
 import { refusalWords } from "./change-refused.ts";
 import { onEscape, useFormFocus } from "./form-focus.ts";
@@ -60,6 +68,7 @@ const MAYBE_SAVED =
 // "Give it to me" (#1222): an Admin with no profile gives one to themselves in place, as People gives one to anyone.
 const GIVE = "Give it to me";
 const YOU_HAVE = "You have this profile.";
+const HELD = "You already have a Laptop profile.";
 const NOT_ADMIN_GIVES = "Only an Admin gives Laptop profiles.";
 const MAYBE_GIVEN =
   "Warden's server didn't answer, so the profile may have been given. Check the list before you try again.";
@@ -176,7 +185,8 @@ function withGiven(
  * A give's refusal line: in the card of the profile it was for, or above the list once a 404 said that profile has
  * gone (or the list no longer holds it).
  */
-type GiveLine = { profileId: string; words: string; gone: boolean };
+/** `kept`: the line stays on its card once the Admin holds a profile, as `HELD`'s does after its read again (#1247). */
+type GiveLine = { profileId: string; words: string; gone: boolean; kept?: boolean };
 
 /**
  * The open form: Add's (id null) or an Edit's, the name it opened with, whether its profile has a stored Application
@@ -256,7 +266,10 @@ function LaptopProfiles({
     null,
   );
   const giveRereading = giveRereadFrom !== null && giveRereadFrom === call.result;
+  // Set while a give's read again runs: when it shows the Admin holding a profile, every Give it to me goes.
+  const giveRereadRuns = useRef(false);
   const giveReadAgain = (from: LaptopProfilesResult | "loading") => {
+    giveRereadRuns.current = true;
     setGiveRereadFrom(from);
     readAgain(from);
   };
@@ -271,6 +284,14 @@ function LaptopProfiles({
   // The profile the signed-in Admin holds, if any: while they hold one, no card offers "Give it to me".
   const held =
     listed.last?.assignments.find(({ userId }) => userId === me.userId)?.laptopProfileId ?? null;
+  // Once that read again answers with a profile held, focus that went with the pressed button takes the line on the card
+  // held, never the page body (#1247), as a give's own answer does.
+  useLayoutEffect(() => {
+    if (!giveRereadRuns.current || giveRereading) return;
+    giveRereadRuns.current = false;
+    if (held === null || document.activeElement !== document.body) return;
+    sectionRef.current?.querySelector<HTMLElement>(`[data-focus="held:${held}"]`)?.focus();
+  });
 
   async function give(profileId: string) {
     if (giveCall.current || rereading) return;
@@ -294,6 +315,12 @@ function LaptopProfiles({
         // The line moves above the list in this commit, and takes focus there, as the card it was in goes.
         focusOn("give-line");
         refuseGive(GONE, true);
+        giveReadAgain(pressedOn);
+        return;
+      case "held":
+        // Given since this list was read (another tab, or People): the read again shows which (#1247), and the line
+        // stays, as that read takes the button away at once.
+        setGiveLine({ profileId, words: HELD, gone: false, kept: true });
         giveReadAgain(pressedOn);
         return;
       case "maybe-given":
@@ -594,12 +621,16 @@ function LaptopProfiles({
                     ? {
                         busy: (giving || giveRereading) && pressed === profile.id,
                         waits: giveWaits,
-                        line:
-                          giveLine !== null && !giveLineAbove && giveLine.profileId === profile.id
-                            ? giveLine.words
-                            : null,
                         onGive: () => void give(profile.id),
                       }
+                    : null
+                }
+                giveLine={
+                  giveLine !== null &&
+                  !giveLineAbove &&
+                  giveLine.profileId === profile.id &&
+                  (held === null || giveLine.kept === true)
+                    ? giveLine.words
                     : null
                 }
                 youHave={held === profile.id}
@@ -641,6 +672,7 @@ function LaptopProfileEntry({
   onSet,
   setForm,
   give,
+  giveLine,
   youHave,
 }: {
   profile: LaptopProfile;
@@ -653,9 +685,11 @@ function LaptopProfileEntry({
   setForm: ReactNode;
   /**
    * "Give it to me", while the signed-in Admin holds no profile (null once they hold one): busy on the profile pressed
-   * while its give runs, waiting on every card while any give (or a read again) runs, and its refusal line.
+   * while its give runs, and waiting on every card while any give (or a read again) runs.
    */
-  give: { busy: boolean; waits: boolean; line: string | null; onGive: () => void } | null;
+  give: { busy: boolean; waits: boolean; onGive: () => void } | null;
+  /** A give's refusal pressed on this card; gone once the Admin holds a profile, except a kept one (#1247). */
+  giveLine: string | null;
   /** The signed-in Admin holds this profile. */
   youHave: boolean;
 }) {
@@ -698,7 +732,7 @@ function LaptopProfileEntry({
           {YOU_HAVE}
         </p>
       )}
-      {give?.line != null && <GiveRefusal words={give.line} />}
+      {giveLine !== null && <GiveRefusal words={giveLine} />}
       <p>{FLAG_WORDS}</p>
       {profile.mode === "block" && <p className="muted">{SET_TO_BLOCK}</p>}
       <p>Covers: {profile.agents.map((agent) => AGENT_WORDS[agent]).join(", ")}</p>

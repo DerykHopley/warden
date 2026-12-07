@@ -1,6 +1,7 @@
 // The Laptop profiles calls' answers (#818, #842): People shows who has each profile, so the read keeps the body's
 // assignments beside its profiles, and Setup shows each profile's Standing acceptances; the read tells its two 403s
-// apart by their code. Setting a Standing acceptance reads each answer into one kind. What each refusal shows is
+// apart by their code. Setting a Standing acceptance reads each answer into one kind. Setup's give asks only while the
+// Admin holds none (#1247). What each refusal shows is
 // LaptopProfilesSection.test.tsx's and People.test.tsx's.
 import type {
   LaptopProfile,
@@ -11,6 +12,7 @@ import type {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   fetchLaptopProfiles,
+  giveLaptopProfile,
   saveLaptopProfile,
   setStandingAcceptance,
 } from "../src/laptop-profiles.ts";
@@ -164,5 +166,39 @@ describe("setStandingAcceptance", () => {
       kind: "not-answering",
     });
     expect(callsTo(SET_PATH)).toEqual([]);
+  });
+});
+
+// Setup's "Give it to me" (#1222): only while the Admin holds none, so a stale tab never replaces one (#1247).
+describe("giveLaptopProfile", () => {
+  const GIVE_PATH = "/api/team/members/user_1/laptop-profile";
+
+  it("asks for the profile only if the Admin holds none", async () => {
+    const sent: unknown[] = [];
+    serve({
+      me: meIn("org_kauri", "admin"),
+      assignLaptopProfile: (_userId, body) => (
+        sent.push(body),
+        new Response(null, { status: 204 })
+      ),
+    });
+
+    expect(await giveLaptopProfile(getToken, "org_kauri", "user_1", PROFILE.id)).toEqual({
+      kind: "given",
+    });
+    expect(callsTo(GIVE_PATH)[0]?.[1]?.method).toBe("PUT");
+    expect(sent).toEqual([{ laptopProfileId: PROFILE.id, onlyIfNoneHeld: true }]);
+  });
+
+  it("reads a 409 coded profile_held as held", async () => {
+    serve({
+      me: meIn("org_kauri", "admin"),
+      assignLaptopProfile: () =>
+        json(409, { error: "This person already has a Laptop profile", code: "profile_held" }),
+    });
+
+    expect(await giveLaptopProfile(getToken, "org_kauri", "user_1", PROFILE.id)).toEqual({
+      kind: "held",
+    });
   });
 });

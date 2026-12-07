@@ -49,6 +49,11 @@ const NOT_SET_UP: LaptopProfileRefusalBody = {
  * body refusal, in the create's words.
  */
 const APPLICATION_KEY_NEEDED = { error: `applicationKey: ${HOST_NEEDS_KEY}` };
+/** A give only if none is held, to a person holding another profile (#1247): the route serves any person, not only you. */
+const PROFILE_HELD: LaptopProfileRefusalBody = {
+  error: "This person already has a Laptop profile",
+  code: "profile_held",
+};
 const NO_SUCH_PROFILE = { error: NO_SUCH_LAPTOP_PROFILE };
 const NO_SUCH_MEMBER = { error: "No such member" };
 
@@ -113,7 +118,7 @@ export function laptopProfileRoutes({
     // one transaction under the Team's Findings lock. A take-away also Fixes the Open and Accepted Findings on each of
     // their Devices, the Admin as Actor: no later report of theirs can (#886). Another profile given stands each of
     // their Devices' Findings again under its Standing acceptances, the Admin as a reopen's Actor (#887); a refused give
-    // writes nothing.
+    // writes nothing. With `onlyIfNoneHeld` (Setup's give, #1247), a person holding another profile keeps it: 409.
     app.put("/api/team/members/:userId/laptop-profile", requireRole("admin"), async (c) => {
       const parsed = LaptopProfileAssignBody.safeParse(await c.req.json().catch(() => undefined));
       if (!parsed.success) return c.json({ error: refusedBody(parsed.error) }, 400);
@@ -122,20 +127,25 @@ export function laptopProfileRoutes({
       const userId = pathId(c.req.param("userId"));
       if (userId === undefined || userId.trim() === "") return c.json(NO_SUCH_MEMBER, 404);
       const team = c.get("team");
-      const { laptopProfileId } = parsed.data;
+      const { laptopProfileId, onlyIfNoneHeld } = parsed.data;
       const by = c.get("session").userId;
       const result =
         laptopProfileId === null
           ? (await findings.deviceChange(team, (tx) => takeAwayProfile(tx, userId, by))).kind
-          : await givenOrRefused(() =>
-              findings.deviceChange(team, (tx) =>
-                giveProfile(tx, team, userId, laptopProfileId, by),
-              ),
+          : await givenOrRefused(
+              async () =>
+                (
+                  await findings.deviceChange(team, (tx) =>
+                    giveProfile(tx, team, userId, laptopProfileId, by, { onlyIfNoneHeld }),
+                  )
+                ).kind,
             );
       switch (result) {
         case "given":
         case "taken":
           return c.body(null, 204);
+        case "profile_held":
+          return c.json(PROFILE_HELD, 409);
         case "no_such_member":
           return c.json(NO_SUCH_MEMBER, 404);
         case "no_such_profile":

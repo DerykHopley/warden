@@ -642,6 +642,56 @@ describe("giving a person a Laptop profile (story 2)", () => {
     expect(await listedAssignments(app, team)).toEqual([{ userId: LEAD, laptopProfileId: one.id }]);
   });
 
+  // Setup's give (#1247): from a stale tab, it never replaces a profile given since the list was read.
+  it("answers 409 profile_held to a give only if none is held, to a person holding another, and keeps their profile", async () => {
+    const app = profilesApp();
+    const team = await newProfilesTeam();
+    const one = LaptopProfile.parse((await create(app, team)).body);
+    const two = LaptopProfile.parse((await create(app, team)).body);
+    expect((await assign(app, team, ADMIN, { laptopProfileId: one.id })).status).toBe(204);
+    const before = await assignmentRows(team);
+
+    const res = await assign(app, team, ADMIN, { laptopProfileId: two.id, onlyIfNoneHeld: true });
+
+    expect(res.status).toBe(409);
+    expect(LaptopProfileRefusalBody.parse(res.body)).toEqual({
+      error: "This person already has a Laptop profile",
+      code: "profile_held",
+    });
+    expect(await assignmentRows(team)).toEqual(before);
+    expect(await listedAssignments(app, team)).toEqual([
+      { userId: ADMIN, laptopProfileId: one.id },
+    ]);
+  });
+
+  it("gives a profile only if none is held to a person holding none, as a give does", async () => {
+    const app = profilesApp();
+    const team = await newProfilesTeam();
+    const { id } = LaptopProfile.parse((await create(app, team)).body);
+
+    const res = await assign(app, team, ADMIN, { laptopProfileId: id, onlyIfNoneHeld: true });
+
+    expect(res.status).toBe(204);
+    expect(await listedAssignments(app, team)).toEqual([{ userId: ADMIN, laptopProfileId: id }]);
+    const [given] = await assignmentRows(team);
+    expect(given).toMatchObject({ user_id: ADMIN, given_by: ADMIN });
+  });
+
+  it("answers 204 to a give only if none is held of the profile the person already holds, and changes nothing", async () => {
+    const app = profilesApp();
+    const team = await newProfilesTeam();
+    const { id } = LaptopProfile.parse((await create(app, team)).body);
+    expect((await assign(app, team, MEMBER, { laptopProfileId: id })).status).toBe(204);
+    const before = await assignmentRows(team);
+
+    // In upper case too: Postgres stores the id in lower case.
+    for (const laptopProfileId of [id, id.toUpperCase()]) {
+      const res = await assign(app, team, MEMBER, { laptopProfileId, onlyIfNoneHeld: true });
+      expect(res.status).toBe(204);
+    }
+    expect(await assignmentRows(team)).toEqual(before);
+  });
+
   it("answers 404 No such member for a person not in the Team, or an id that can be no stored one, and writes nothing", async () => {
     const app = profilesApp();
     const team = await newProfilesTeam();
@@ -680,6 +730,9 @@ describe("giving a person a Laptop profile (story 2)", () => {
     ["a profile id that isn't a UUID", { laptopProfileId: "not-a-uuid" }],
     ["no laptopProfileId", {}],
     ["a field it doesn't take", { laptopProfileId: null, role: "admin" }],
+    // #1247: a take-away has nothing to guard, and the field is true when sent.
+    ["onlyIfNoneHeld with a take-away", { laptopProfileId: null, onlyIfNoneHeld: true }],
+    ["onlyIfNoneHeld false", { laptopProfileId: randomUUID(), onlyIfNoneHeld: false }],
   ])("refuses %s with a 400, and writes nothing", async (_name, body) => {
     const app = profilesApp();
     const team = await newProfilesTeam();

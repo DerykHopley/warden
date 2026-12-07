@@ -195,16 +195,23 @@ async function world() {
     return { id: device_id, token: device_token };
   };
 
-  /** `as` puts `laptopProfileId` on `userId` (null takes theirs away), in `teamId`: its answer. */
+  /**
+   * `as` puts `laptopProfileId` on `userId` (null takes theirs away), in `teamId`, only while they hold none when
+   * `onlyIfNoneHeld` (Setup's give, #1247): its answer.
+   */
   const assign = (
     userId: string,
     laptopProfileId: string | null,
-    { as = ADMIN, teamId = team }: { as?: string; teamId?: string } = {},
+    {
+      as = ADMIN,
+      teamId = team,
+      onlyIfNoneHeld,
+    }: { as?: string; teamId?: string; onlyIfNoneHeld?: true } = {},
   ) =>
     call(app, suite.key, "PUT", `/api/team/members/${userId}/laptop-profile`, {
       as,
       teamId,
-      body: { laptopProfileId },
+      body: { laptopProfileId, ...(onlyIfNoneHeld ? { onlyIfNoneHeld } : {}) },
     });
 
   /** The Team's one Finding under `rule` (the outside-org Rule unless given) on `on`. */
@@ -696,6 +703,32 @@ describe("story 8: a kind change or a profile given re-stands a Device's Finding
     const before = await w.everything();
     expect((await w.assign(ALICE, w.q)).status).toBe(204);
     expect(await w.everything()).toEqual(before);
+  });
+
+  // Setup's give from a stale tab (#1247): refused while she holds another profile, it re-stands nothing.
+  it("a give only if none is held, refused as she holds another profile, changes no Finding", async () => {
+    const w = await world();
+    const laptop = await w.newDevice(ALICE);
+    await w.report(laptop, ORG_B);
+    const open = await w.findingOn(laptop);
+    expect(open.status).toBe("open");
+    // Q's Standing acceptance would cover it, were Q given.
+    const qCompany = await w.standing(w.q, { deviceKind: "company" });
+    const before = await w.everything();
+
+    const refused = await w.assign(ALICE, w.q, { onlyIfNoneHeld: true });
+
+    expect(refused.status).toBe(409);
+    expect(refused.body).toMatchObject({ code: "profile_held" });
+    expect(await w.everything()).toEqual(before);
+    expect((await w.findingOn(laptop)).status).toBe("open");
+
+    // People's give, with no such field, replaces P and accepts it under Q's cover.
+    expect((await w.assign(ALICE, w.q)).status).toBe(204);
+    expect(await w.findingOn(laptop)).toMatchObject({
+      status: "accepted",
+      accepted_reason: qCompany.reason,
+    });
   });
 
   it("a Finding a change reopened isn't a Lead's reopen", async () => {

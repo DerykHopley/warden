@@ -68,6 +68,12 @@ const PROFILE_KEY = "laptop_profile_assignments_profile";
 /** Giving a person a profile: given, or refused as the person or the profile isn't in the Team. */
 export type LaptopProfileGiven = "given" | "no_such_member" | "no_such_profile";
 
+/**
+ * An Admin's give (`giveProfile`): given, or, for a give only if none is held (#1247), refused as the person holds
+ * another profile.
+ */
+export type LaptopProfileGive = "given" | "profile_held";
+
 /** Taking a person's profile away: taken (or they had none), or refused as the person isn't in the Team. */
 export type LaptopProfileTaken = "taken" | "no_such_member";
 
@@ -282,6 +288,7 @@ export function createLaptopProfiles({
         await withTeam(team, (tx) =>
           upsert(tx, { team, userId, laptopProfileId: id, givenBy: by }),
         );
+        return "given" as const;
       }),
 
     has: (team, userId) => withTeam(team, (tx) => holdsProfile(tx, userId)),
@@ -297,14 +304,15 @@ export function createLaptopProfiles({
 }
 
 /**
- * `give` run by `work`, answered `given`, or refused as the person or the profile isn't in the Team. The foreign keys
- * are the check, so a person leaving or a profile going meanwhile can't slip past one; a refusal's transaction is
- * rolled back, so it writes nothing.
+ * A give run by `work`, answered as `work` answers, or refused as the person or the profile isn't in the Team. The
+ * foreign keys are the check, so a person leaving or a profile going meanwhile can't slip past one; a refusal's
+ * transaction is rolled back, so it writes nothing.
  */
-export async function givenOrRefused(work: () => Promise<unknown>): Promise<LaptopProfileGiven> {
+export async function givenOrRefused<K extends string>(
+  work: () => Promise<K>,
+): Promise<K | Exclude<LaptopProfileGiven, "given">> {
   try {
-    await work();
-    return "given";
+    return await work();
   } catch (error) {
     if (isPgError(error, "23503") && error.constraint === MEMBER_KEY) return "no_such_member";
     if (isPgError(error, "23503") && error.constraint === PROFILE_KEY) return "no_such_profile";
@@ -318,6 +326,10 @@ export async function givenOrRefused(work: () => Promise<unknown>): Promise<Lapt
  * their Devices now, so when the profile is another than the one they held, the answer carries a re-stand of each of
  * their Devices under the covers in force for it, `by` as a reopen's Actor. The profile they hold already changes no
  * Finding. A person or profile not in the Team throws the foreign key's error, for `givenOrRefused` to answer.
+ *
+ * With `onlyIfNoneHeld` (Setup's give, #1247), it gives only while they hold none: one they hold already is `given`
+ * with nothing written, and another is refused, `profile_held`, with nothing written. Under the Findings lock, no other
+ * Admin's give or take-away lands between the read and the write.
  */
 export async function giveProfile(
   tx: Transaction<Database>,
@@ -325,16 +337,19 @@ export async function giveProfile(
   userId: string,
   id: string,
   by: string,
-): Promise<{ change?: DeviceFindingsChange }> {
+  { onlyIfNoneHeld = false }: { onlyIfNoneHeld?: boolean } = {},
+): Promise<{ kind: LaptopProfileGive; change?: DeviceFindingsChange }> {
   const held = await tx
     .$extendTables<LaptopProfileTables>()
     .selectFrom("laptop_profile_assignments")
     .select("laptop_profile_id")
     .where("user_id", "=", userId)
     .executeTakeFirst();
-  await upsert(tx, { team, userId, laptopProfileId: id, givenBy: by });
   // Postgres finds the profile whatever the id's case, and stores it in lower case.
-  if (held?.laptop_profile_id === id.toLowerCase()) return {};
+  const same = held?.laptop_profile_id === id.toLowerCase();
+  if (onlyIfNoneHeld && held !== undefined) return { kind: same ? "given" : "profile_held" };
+  await upsert(tx, { team, userId, laptopProfileId: id, givenBy: by });
+  if (same) return { kind: "given" };
   const devices = await tx
     .$extendTables<DeviceTables>()
     .selectFrom("devices")
@@ -352,7 +367,7 @@ export async function giveProfile(
       because: "its person was given another Laptop profile",
     });
   }
-  return { change: { restand } };
+  return { kind: "given", change: { restand } };
 }
 
 /**

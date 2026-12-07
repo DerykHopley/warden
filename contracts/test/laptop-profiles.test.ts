@@ -5,8 +5,10 @@ import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import type { z } from "zod";
 import {
+  LaptopProfileAssignBody,
   LaptopProfileCreateBody,
   LaptopProfileEditBody,
+  LaptopProfileRefusalCode,
   LaptopProfilesBody,
   NUL_MESSAGE,
   StandingAcceptance,
@@ -266,5 +268,36 @@ describe("StandingAcceptance and LaptopProfilesBody", () => {
     const body = { profiles: [], assignments: [], standingAcceptances: [acceptance] };
     expect(LaptopProfilesBody.parse(body)).toEqual(body);
     expectRefused(LaptopProfilesBody, { profiles: [], assignments: [] }, "standingAcceptances");
+  });
+});
+
+// Setup's give asks for a profile only while the person holds none (#1247): `onlyIfNoneHeld`, true when sent.
+describe("LaptopProfileAssignBody", () => {
+  const id = randomUUID();
+
+  it.each<[string, unknown]>([
+    ["a profile id", { laptopProfileId: id }],
+    ["null, a take-away", { laptopProfileId: null }],
+    ["a profile id only if none is held", { laptopProfileId: id, onlyIfNoneHeld: true }],
+  ])("takes %s", (_name, body) => {
+    expect(LaptopProfileAssignBody.parse(body)).toEqual(body);
+  });
+
+  it("refuses onlyIfNoneHeld with null: a take-away has nothing to guard", () => {
+    expectIssueAt(LaptopProfileAssignBody, { laptopProfileId: null, onlyIfNoneHeld: true }, [
+      "onlyIfNoneHeld",
+    ]);
+  });
+
+  it.each([[false], ["true"], [1], [null]])("refuses onlyIfNoneHeld %j: only true", (value) => {
+    expectRefused(
+      LaptopProfileAssignBody,
+      { laptopProfileId: id, onlyIfNoneHeld: value },
+      "onlyIfNoneHeld",
+    );
+  });
+
+  it("has profile_held among the Laptop profiles routes' refusal codes", () => {
+    expect(LaptopProfileRefusalCode.options).toContain("profile_held");
   });
 });
