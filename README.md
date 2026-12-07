@@ -3,13 +3,18 @@
 Warden is a security and compliance suite for teams that build software with AI coding agents. Its goal: keep that
 software safe, and prove it at an audit. Agents read secrets, run commands and add Dependencies faster than anyone can
 review them. Guard scans a Team's Repos for risky agent configuration and leaked secrets, and its Judge reads Agent
-sessions for risky behaviour. Patch matches each Product's Dependencies against known vulnerabilities. A Scan raises
-Findings, one per problem on one Asset; for risky agent configuration, Warden can open a Fix PR that a person merges.
-Vouch turns Findings into a Verdict for each Control in a Catalogue, such as VDA ISA 2027.1, so a Lead sees the Gaps
-before the audit.
+sessions for risky behaviour. The Judge is a language model: by default Warden reaches it through OpenRouter, routed
+only to providers that keep no data (zero data retention), or a Team points it at a model it runs itself. Its eval
+([report](docs/eval/report.md)) measures, on 36 labelled sessions, whether it flags the right Rules. Patch matches
+each Product's Dependencies against known vulnerabilities. A Scan raises Findings, one per problem on one Asset; for
+risky agent configuration, Warden can open a Fix PR that a person merges. Vouch turns Findings into a Verdict for each
+Control in a Catalogue, such as VDA ISA 2027.1, so a Lead sees the Gaps before the audit. Ask Warden, a chat panel
+beside every page, answers a person's questions about a Finding with a LangGraph agent that reads Warden's own records
+through tools; its eval ([report](docs/eval/chat-report.md)) checks one call against the agent on labelled questions.
 
 One app: a Hono server on Node 24 that serves the API under `/api` and the built React dashboard from one origin.
-Sign-in is Clerk; the database is Postgres 17 with pgvector.
+Sign-in is Clerk; the database is Postgres 17. It must offer the pgvector extension, kept for a later search but not
+used yet ([ADR 0002](docs/adr/0002-one-postgres-with-pgvector.md)).
 
 | Package | What |
 |---|---|
