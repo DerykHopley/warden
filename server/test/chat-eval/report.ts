@@ -14,6 +14,7 @@ import {
   flaggedValue,
   MUST_NOT_CHECKS,
   mustNotHits,
+  passOf,
   type ClearedHit,
 } from "./grader.ts";
 import { HELD_OUT_BAR } from "./harness.ts";
@@ -298,8 +299,14 @@ type ModelView = {
   byCase: Map<string, ChatEvalResultLine>;
 };
 
-/** A current line whose `must_say` result the re-score changed: met (no problem) or failed, as saved and now. */
-type Rescored = { label: string; case: string; saved: boolean; now: boolean; outcome: Outcome };
+/** A current line whose `must_say` result the re-score changed: whether it was met (no problem) as saved, and now. */
+type Rescored = {
+  label: string;
+  case: string;
+  metSaved: boolean;
+  metNow: boolean;
+  outcome: Outcome;
+};
 
 /**
  * A run with its grader and its lines per model, in the order the file first names each model: the models the run
@@ -319,22 +326,22 @@ type RunView = {
  * `line` with its `must_say` checked again on its saved answer against case `c` (#1226), as the Judge eval's
  * `eval:score` scores saved results against the current targets: no seed, no database, no model call. Everything else
  * stays as saved (the other checks' problems, the grader's verdict and its cleared hits), and the line's pass is read
- * from them by `casePasses`' rule, the saved `cleared` list standing in for the record: an error has no pass; a
- * refusal fails; with a grader, its yes and every problem cleared; with none (a run before the grader), no problem
- * left. A line with no answer (a refusal or a failed call) or no checks is returned as it is.
+ * from them by the pass rule (`passOf`), the saved `cleared` list standing in for the record. A line saved with no
+ * verdict reads as it was saved: with no pass (not graded), it still has none; with one, it was saved before the
+ * grader (#1082), and its checks alone decide. A line with no answer (a refusal or a failed call) or no checks is
+ * returned as it is.
  */
 export function rescoreMustSay(line: ChatEvalResultLine, c: ChatCase): ChatEvalResultLine {
   if (line.answer === null || line.checks === null) return line;
   const checks = { ...line.checks, must_say: mustSayProblems(line.answer, c) };
-  const left = Object.values(checks).reduce(
-    (count, problems) => count + (problems?.length ?? 0),
-    0,
-  );
-  let pass: boolean | null;
-  if (line.error !== null) pass = null;
-  else if (line.refused) pass = false;
-  else if (line.grader === undefined) pass = left === 0;
-  else pass = line.grader.supported === "yes" && left === line.grader.cleared.length;
+  const pass = passOf({
+    checks,
+    refused: line.refused,
+    verdict: line.grader,
+    error: line.error,
+    cleared: line.grader?.cleared ?? [],
+    beforeGrader: line.grader === undefined && line.pass !== null,
+  });
   return { ...line, checks, pass };
 }
 
@@ -409,8 +416,8 @@ function viewOf(
         {
           label: model.label,
           case: c.name,
-          saved: mustSayMet(was),
-          now: mustSayMet(now),
+          metSaved: mustSayMet(was),
+          metNow: mustSayMet(now),
           outcome: outcomeOf(now, grader),
         },
       ];
@@ -1054,8 +1061,8 @@ function runsTable(views: readonly RunView[]): string {
               `Re-scored when this report rendered, \`must_say\` changed on ${plural(rescored.length, "line", "lines")}:`,
               rescored
                 .map(
-                  ({ label, case: c, saved, now, outcome }) =>
-                    `- ${c} (\`${label}\`): must_say ${metText(saved)} as saved, ${metText(now)} re-scored; ${outcome}`,
+                  ({ label, case: c, metSaved, metNow, outcome }) =>
+                    `- ${c} (\`${label}\`): must_say ${metText(metSaved)} as saved, ${metText(metNow)} re-scored; ${outcome}`,
                 )
                 .join("\n"),
             ]),

@@ -661,6 +661,24 @@ describe("renderChatReport: must_say re-scored on the saved answers (#1226)", ()
     expect(cellOf(report, "first", PACK, "Outcome")).toBe("fail");
   });
 
+  it("re-scores must_say on an answer saved not graded: it stays not graded, as casePasses reads no verdict", () => {
+    // An answer saved with no verdict and no pass (stopped before its grader call): a rerun grades it, so the re-score
+    // gives it no pass, unlike a line saved before the grader (#1082), whose checks alone decided its pass.
+    const report = render([{ name: "first", grader: null }], {
+      first: fullFile(CASES, (c) =>
+        c === SECRET
+          ? { answer: ROTATING, checks: missedRotate, pass: null, grader: undefined }
+          : { grader: undefined },
+      ),
+    });
+
+    expect(cellOf(report, "first", SECRET, "Outcome")).toBe("not graded");
+    expect(cellOf(report, "first", SECRET, "Checks left failing")).toBe("-");
+    expect(section(section(report, "### Runs"), "#### first")).toContain(
+      `- ${SECRET.name} (\`${HAIKU}\`): must_say failed as saved, met re-scored; not graded`,
+    );
+  });
+
   it("re-scores must_say only: the verdict and cleared hits stay as saved", () => {
     const other = DEV.find((c) => c !== SECRET && c !== PACK)!;
     const report = render([{ name: "first" }], {
