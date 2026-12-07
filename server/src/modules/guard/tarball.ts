@@ -37,12 +37,15 @@ export const ARCHIVE_LIMITS: ArchiveLimits = {
   fileBytes: MiB,
 };
 
+/** Which of an archive's ArchiveLimits it ran past. */
+export type ArchiveLimit = "compressed" | "uncompressed";
+
 /** An archive past one of its ArchiveLimits: the repo is too large to read, not GitHub unavailable. */
 export class RepoTooLarge extends Error {
   override name = "RepoTooLarge";
-  readonly limit: "compressed" | "uncompressed";
+  readonly limit: ArchiveLimit;
   readonly limitBytes: number;
-  constructor(step: string, limit: "compressed" | "uncompressed", limitBytes: number) {
+  constructor(step: string, limit: ArchiveLimit, limitBytes: number) {
     super(`${step} runs past its ${limitBytes}-byte ${limit} limit`);
     this.limit = limit;
     this.limitBytes = limitBytes;

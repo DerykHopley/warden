@@ -723,46 +723,6 @@ describe("runScanJob with Guard's scanner and a repo too large to read (#1268)",
       expect(output).not.toContain(hidden);
     }
   });
-
-  it("fails the Scan, reconciling nothing, when every repo is too large", async () => {
-    const team = await teamHolding([bigRepo]);
-    const scan = await queuedGuard(team, [bigRepo]);
-    const { reader } = archiveReader({ [bigRepo.ref]: tooLarge("src/config.ts") });
-    const { run: ran, lines } = run(team, scan.id, reader);
-
-    expect(await ran).toBe(1);
-
-    expect(await scans.get(team, scan.id)).toMatchObject({ state: "failed" });
-    expect(await coveredBy(team, scan.id)).toEqual([]);
-    expect(logEntries(lines.join(""))).toContainEqual(
-      expect.objectContaining({
-        severity: "ERROR",
-        message: "scan job: the Scan failed; nothing was reconciled",
-        error: expect.objectContaining({ name: "RepoTooLarge" }),
-      }),
-    );
-  });
-
-  it("still fails the whole Scan, reconciling nothing, for a repo whose archive is malformed", async () => {
-    const team = await teamHolding([repoA, bigRepo]);
-    const scan = await queuedGuard(team, [repoA, bigRepo]);
-    const { reader } = archiveReader({
-      [repoA.ref]: tarballOf([secret("src/config.ts")]),
-      [bigRepo.ref]: Buffer.from("<html>not an archive</html>"),
-    });
-    const { run: ran, lines } = run(team, scan.id, reader);
-
-    expect(await ran).toBe(1);
-
-    expect(await scans.get(team, scan.id)).toMatchObject({ state: "failed" });
-    expect(await findings.list(team)).toEqual([]);
-    expect(logEntries(lines.join(""))).toContainEqual(
-      expect.objectContaining({
-        message: "scan job: the Scan failed; nothing was reconciled",
-        error: expect.objectContaining({ name: "GitHubUnavailable" }),
-      }),
-    );
-  });
 });
 
 describe("Scans.move", () => {

@@ -45,8 +45,7 @@ export function guardScanner({
       if (reader === undefined) throw new Error(NO_READER);
       const held = new Map((await repoAssets.list(team)).map((repo) => [repo.ref, repo]));
       const covered = new Set<string>(rules);
-      let tooLarge: RepoTooLarge | undefined;
-      let skippedRepos = 0;
+      const tooLarge: RepoTooLarge[] = [];
       for (const asset of assets) {
         const repo = asset.kind === "repo" ? held.get(asset.ref) : undefined;
         if (repo === undefined) throw new Error(`${asset.ref} isn't one of the Team's repos`);
@@ -92,8 +91,7 @@ export function guardScanner({
           if (!(error instanceof RepoTooLarge)) throw error;
           // Read in part, it would mark Fixed what it never reached: the Scan drops what it saw there instead.
           recorder.skip(asset);
-          tooLarge = error;
-          skippedRepos += 1;
+          tooLarge.push(error);
           logger.warn(
             "guard scan: repo skipped, too large to read; its Findings stay as they are",
             {
@@ -124,7 +122,8 @@ export function guardScanner({
         });
       }
       // With every repo too large, nothing was read: the Scan fails rather than end done having scanned nothing.
-      if (tooLarge !== undefined && skippedRepos === assets.length) throw tooLarge;
+      const [first] = tooLarge;
+      if (first !== undefined && tooLarge.length === assets.length) throw first;
     },
   };
 }

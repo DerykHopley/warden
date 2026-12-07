@@ -270,7 +270,7 @@ async function recordScan(
   const observations: Observation[] = [];
   const reported = new Map<string, number>();
   const unread: UnreadPath[] = [];
-  const skipped = new Set<string>();
+  const skippedAssets = new Set<string>();
   let open = true;
 
   const recorder: ScanRecorder = {
@@ -281,7 +281,7 @@ async function recordScan(
         throw new Error(`skip: the Asset ${key} isn't one this Scan covers`);
       }
       covered.delete(key);
-      skipped.add(key);
+      skippedAssets.add(key);
     },
     unread(asset, path) {
       if (!open) throw new Error("unread: this Scan has ended");
@@ -317,7 +317,7 @@ async function recordScan(
     // Returned or thrown, the Scan has ended: a recorder kept past it refuses what it's handed.
     open = false;
   }
-  const kept = (asset: Asset) => !skipped.has(assetKey(asset));
+  const kept = (asset: Asset) => !skippedAssets.has(assetKey(asset));
   return {
     scan: {
       id,
