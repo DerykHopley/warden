@@ -611,7 +611,9 @@ export function AskWardenPanel(props: {
           {chat.notice}
         </p>
       )}
-      <div className="panel-body" ref={bodyRef}>
+      {/* Out of the Tab order: Firefox makes a scroll container that overflows a Tab stop of its own, with no ring and
+          no name, before the controls in it; Chromium doesn't, as it holds the card's controls (#1233). */}
+      <div className="panel-body" ref={bodyRef} tabIndex={-1}>
         {context.focus !== null && (
           <DetailCard
             key={context.focus.id}

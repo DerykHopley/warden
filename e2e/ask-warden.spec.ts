@@ -40,6 +40,18 @@ const panel = (page: Page) => page.getByRole("complementary", { name: "Ask Warde
 const messages = (page: Page) => panel(page).locator(".chat-message");
 
 /**
+ * Each message's text, in order. Read with `evaluate` on the list, never `allTextContents` or `evaluateAll`: Playwright
+ * runs those in the page's own world, where naming the panel (its `aria-labelledby`, read as `ariaLabelledByElements`)
+ * crashes Firefox's page process; `evaluate` finds the list in Playwright's isolated world first (#285, #1233).
+ */
+const messageTexts = (page: Page) =>
+  panel(page)
+    .getByRole("list", { name: "Messages" })
+    .evaluate((list) =>
+      [...list.querySelectorAll(".chat-message")].map((message) => message.textContent ?? ""),
+    );
+
+/**
  * Waits until the person's latest conversation has been read into the chat (story 6), and returns how many messages
  * it brought: a test that counts its own messages counts those after it.
  */
@@ -329,7 +341,7 @@ test("stories 1 and 2: a Member asks about one of Acme's Guard repo Findings, an
   await expect(first).toHaveText(ANSWER);
   const second = await ask(page, "How do I fix it?");
   await expect(second).toHaveText(ANSWER);
-  expect((await messages(page).allTextContents()).slice(earlier)).toEqual([
+  expect((await messageTexts(page)).slice(earlier)).toEqual([
     "What is this?",
     ANSWER,
     "How do I fix it?",
@@ -601,7 +613,7 @@ test(
     await expect(await ask(page, question)).toHaveText(ANSWER);
 
     await reloaded();
-    expect((await messages(page).allTextContents()).slice(-2)).toEqual([question, ANSWER]);
+    expect((await messageTexts(page)).slice(-2)).toEqual([question, ANSWER]);
 
     // Linus, Bluebird's Admin, in a browser of his own: her conversation isn't his.
     const context = await browser.newContext();
