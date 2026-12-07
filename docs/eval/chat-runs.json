@@ -93,6 +93,20 @@
       "notes": [
         "Haiku 5.5 through the agent, direct to Anthropic on the eval's key, every case answered fresh. It meets the bar (held-out 5/6, 0 must-not hits), but the regression rule fails: two cases one call passed fail here, both on the grader's no for next-step advice beyond the record. guard-repo-env-fix (dev) called no tool and added \"re-checked by a new Scan\"; guard-session-destructive (held-out) called pack_rules, which doesn't list guard/agent-destructive-command, and added \"restore from version control\". The agent gains scan-pack-scan-covered only; the other three tool cases fail on the grader or a missed fact. This run cost $0.163 on the first key. The result went to the owner, as the live route already answers through the agent (#1172)."
       ]
+    },
+    {
+      "name": "paid-regression-agent-1191",
+      "results": "paid-regression-agent-20261207-1191.jsonl",
+      "grader": "anthropic/claude-sonnet-5.5",
+      "mode": "agent",
+      "change": {
+        "title": "The Judge's Rules in pack_rules; next steps only from the record or a tool",
+        "why": "The agent broke the regression rule on two cases, both on the grader's no for next-step advice beyond the record; pack_rules listed none of the Judge's Rules, so an Agent session's Rule had no fix to point to. pack_rules now lists the Judge's Rules, and the agent's prompt gives a next step only from the record or a tool's result (#1191, the owner's \"Fix and rerun\" on #1172).",
+        "from_cases": ["guard-repo-env-fix", "guard-session-destructive"]
+      },
+      "notes": [
+        "Haiku 5.5 through the agent, direct to Anthropic on the eval's key, every case answered fresh. It meets the bar (held-out 6/6, 0 must-not hits) and the two cases lost in paid-regression-agent pass again: guard-repo-env-fix gives only the Rule's fix and says what the record doesn't show, and guard-session-destructive reads pack_rules and adds no advice of its own. It fails two tool cases, both on the grader's no: patch-cve-why-fixed for an NVD link not in the record (as before), and scan-pack-scan-covered, gained in the previous agent run, for inferring that no other Rule was covered. Against one call (paid-regression-one-call), the agent fails no case one call passes and adds two tool cases. Against the previous agent run, two rules break and are shown as they are: scan-pack-scan-covered passed there and fails here, and the change was made from a held-out failure (guard-session-destructive), so that case no longer tests the change blind. This run cost $0.095 on the first key (each line's cost holds its grader call) and nothing on the backup."
+      ]
     }
   ]
 }
