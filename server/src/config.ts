@@ -19,11 +19,20 @@ function frontendApiHost(publishableKey: string): string | undefined {
  */
 const JOB_NAME = /^projects\/(?!\.\.?\/)[a-z0-9.:-]+\/locations\/[a-z0-9-]+\/jobs\/[a-z0-9-]+$/;
 
-const required = z.string().min(1);
-const optional = z
-  .string()
-  .optional()
-  .transform((value) => (value === "" ? undefined : value));
+/**
+ * A setting's value, or undefined when it counts as unset: none, empty (`.envrc` exports "" when a keyring entry is
+ * missing) or whitespace only (#1123). A set value is answered as given, never trimmed.
+ */
+function setting(value: string | undefined): string | undefined {
+  return value === undefined || value.trim() === "" ? undefined : value;
+}
+
+/** A setting that must be set: empty or whitespace only counts as missing. */
+const required = z.string().refine((value) => setting(value) !== undefined, {
+  message: "is empty",
+});
+/** A setting that may be unset: empty or whitespace only reads as unset. */
+const optional = z.string().optional().transform(setting);
 
 /** A Clerk user id, as a session token's `sub` holds it. */
 const CLERK_USER_ID = /^user_[A-Za-z0-9_]+$/;
@@ -63,8 +72,6 @@ const Env = z.object({
     }
     return origins;
   }),
-  /** Cloud Run sets it in every container it runs (its container contract). */
-  K_SERVICE: optional,
   /** The Scan Job's resource name (ADR 0009), which the Cloud Run starter runs. */
   WARDEN_SCAN_JOB: optional.refine((value) => value === undefined || JOB_NAME.test(value), {
     message: "isn't projects/<project>/locations/<region>/jobs/<job>",
@@ -114,8 +121,9 @@ const GitHubApp = z.object({
 
 /**
  * One GitHub App's settings from its three variables, `<prefix>_CLIENT_ID`, `<prefix>_CLIENT_SECRET` and
- * `<prefix>_PRIVATE_KEY`, read only when one of them is in `present`: they come together or not at all. Answers the
- * settings (undefined with none set), or the variables that are missing or malformed, never their values.
+ * `<prefix>_PRIVATE_KEY`, read only when one of them is set (whitespace only counts as unset): they come together or
+ * not at all. Answers the settings (undefined with none set), or the variables that are missing or malformed, never
+ * their values.
  */
 function readGitHubApp(
   present: Record<string, string | undefined>,
@@ -126,7 +134,7 @@ function readGitHubApp(
     clientSecret: `${prefix}_CLIENT_SECRET`,
     privateKey: `${prefix}_PRIVATE_KEY`,
   } satisfies Record<keyof GitHubAppSettings, string>;
-  if (!Object.values(variables).some((name) => name in present)) {
+  if (!Object.values(variables).some((name) => setting(present[name]) !== undefined)) {
     return { settings: undefined, invalid: [] };
   }
   const parsed = GitHubApp.safeParse({
@@ -202,6 +210,15 @@ export type Config = {
 export type TeamCreationLimit = "discord" | "open";
 
 /**
+ * Whether this is a Cloud Run service: K_SERVICE is set, as Cloud Run sets it in every service container (its container
+ * contract). Unlike the other settings, a whitespace-only value counts as set, so a blank one never turns off the
+ * protections that hang on it (#1123); only none or empty counts as unset.
+ */
+function onCloudRunService(env: Record<string, string | undefined>): boolean {
+  return Boolean(env.K_SERVICE);
+}
+
+/**
  * WARDEN_JUDGE_LOCALHOST, which lets a Team's own Judge model be on `localhost`, `127.0.0.1` or `[::1]`: `1` turns it
  * on, unset or empty leaves it off, and any other value throws ConfigError naming it. On Cloud Run (K_SERVICE in a
  * service, CLOUD_RUN_JOB in a Job's container) it throws too, so the live app never runs with it.
@@ -209,7 +226,7 @@ export type TeamCreationLimit = "discord" | "open";
 function readJudgeLocalhost(env: Record<string, string | undefined>): boolean {
   const value = env.WARDEN_JUDGE_LOCALHOST || undefined;
   if (value === undefined) return false;
-  const onCloudRun = Boolean(env.K_SERVICE) || Boolean(env.CLOUD_RUN_JOB);
+  const onCloudRun = onCloudRunService(env) || Boolean(env.CLOUD_RUN_JOB);
   if (value !== "1" || onCloudRun) throw new ConfigError(["WARDEN_JUDGE_LOCALHOST"]);
   return true;
 }
@@ -228,7 +245,9 @@ export class ConfigError extends Error {
 }
 
 export function loadConfig(env: Record<string, string | undefined>): Config {
-  // An empty value counts as unset: `.envrc` exports "" when a keyring entry is missing.
+  // An empty value counts as unset: `.envrc` exports "" when a keyring entry is missing. A whitespace-only one stays
+  // here, so PORT and the settings with their own check refuse it; `required`, `optional` and the readers below read
+  // it as unset (#1123).
   const present = Object.fromEntries(Object.entries(env).filter(([, value]) => value !== ""));
   const parsed = Env.safeParse(present);
   // One of an App's settings without the others links nothing, and is a mistake to say at start, with the rest.
@@ -241,7 +260,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   ];
   if (!parsed.success || invalid.length > 0) throw new ConfigError([...new Set(invalid)]);
   const { data } = parsed;
-  const behindCloudRun = data.K_SERVICE !== undefined;
+  const behindCloudRun = onCloudRunService(present);
   // On Cloud Run the origins must be named: a default there would be the local one, and refuse every real token.
   if (behindCloudRun && data.CLERK_AUTHORIZED_PARTIES === undefined) {
     throw new ConfigError(["CLERK_AUTHORIZED_PARTIES"]);
@@ -284,14 +303,17 @@ const GITHUB_READER_VARIABLES = ["GITHUB_APP_CLIENT_ID", "GITHUB_APP_PRIVATE_KEY
 
 /**
  * The Scan Job's GitHub settings, or undefined with neither variable set: a Guard Scan then fails, as GitHub isn't set
- * up for it. An empty value counts as unset, as in `loadConfig`. One without the other, or a key that isn't RSA, throws
- * ConfigError naming the variables, never their values. GITHUB_APP_CLIENT_SECRET is ignored.
+ * up for it. An empty or whitespace-only value counts as unset, as in `loadConfig`. One without the other, or a key
+ * that isn't RSA, throws ConfigError naming the variables, never their values. GITHUB_APP_CLIENT_SECRET is ignored.
  */
 export function gitHubReaderSettings(
   env: Record<string, string | undefined>,
 ): GitHubReaderSettings | undefined {
   const present = Object.fromEntries(
-    GITHUB_READER_VARIABLES.flatMap((name) => (env[name] ? [[name, env[name]]] : [])),
+    GITHUB_READER_VARIABLES.flatMap((name) => {
+      const value = setting(env[name]);
+      return value === undefined ? [] : [[name, value]];
+    }),
   );
   if (Object.keys(present).length === 0) return undefined;
   const parsed = GitHubReader.safeParse(present);
@@ -322,10 +344,10 @@ export type JudgeSettings = {
  * service's `loadConfig` both read it.
  */
 function readLangfuse(env: Record<string, string | undefined>): LangfuseSettings | undefined {
-  const publicKey = env.LANGFUSE_PUBLIC_KEY || undefined;
-  const secretKey = env.LANGFUSE_SECRET_KEY || undefined;
+  const publicKey = setting(env.LANGFUSE_PUBLIC_KEY);
+  const secretKey = setting(env.LANGFUSE_SECRET_KEY);
   if (publicKey === undefined && secretKey === undefined) return undefined;
-  const baseUrl = env.LANGFUSE_BASE_URL || DEFAULT_LANGFUSE_BASE_URL;
+  const baseUrl = setting(env.LANGFUSE_BASE_URL) ?? DEFAULT_LANGFUSE_BASE_URL;
   if (!URL.canParse(baseUrl) || new URL(baseUrl).protocol !== "https:") {
     throw new ConfigError(["LANGFUSE_BASE_URL"]);
   }
@@ -337,15 +359,14 @@ function readLangfuse(env: Record<string, string | undefined>): LangfuseSettings
 /**
  * The Scan Job's settings for a Judge run: OPENROUTER_API_KEY, WARDEN_JUDGE_MODEL or `DEFAULT_JUDGE_MODEL`,
  * WARDEN_JUDGE_LOCALHOST, read as `loadConfig` reads it (a bad value, or one on Cloud Run, throws ConfigError), and the
- * LANGFUSE_* variables (`readLangfuse`). An
- * empty value counts as unset, as in `loadConfig`. An unset key isn't refused here: the run refuses it after reading
- * the session, before it reserves anything for its model call, so a session with nothing to judge (or one judged by
- * the Team's own model) runs without it.
+ * LANGFUSE_* variables (`readLangfuse`). An empty or whitespace-only value counts as unset, as in `loadConfig`. An
+ * unset key isn't refused here: the run refuses it after reading the session, before it reserves anything for its
+ * model call, so a session with nothing to judge (or one judged by the Team's own model) runs without it.
  */
 export function judgeSettings(env: Record<string, string | undefined>): JudgeSettings {
   return {
-    apiKey: env.OPENROUTER_API_KEY || undefined,
-    model: env.WARDEN_JUDGE_MODEL || DEFAULT_JUDGE_MODEL,
+    apiKey: setting(env.OPENROUTER_API_KEY),
+    model: setting(env.WARDEN_JUDGE_MODEL) ?? DEFAULT_JUDGE_MODEL,
     allowLocalhost: readJudgeLocalhost(env),
     langfuse: readLangfuse(env),
   };
