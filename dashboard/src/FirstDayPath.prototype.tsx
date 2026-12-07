@@ -3,7 +3,7 @@
 // PROTOTYPE (#1275), throwaway, never merged: Me's first day as one numbered path per Role, one step at a time, and
 // the header showing only the pages the path has reached. Fake data, no server, no sign-in. Run:
 //   pnpm --filter @warden/dashboard prototype:first-day
-import { StrictMode, useState } from "react";
+import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "./styles.css";
 import "./first-day-path.prototype.css";
@@ -58,25 +58,17 @@ const ADMIN_STEPS: Step[] = [
     doneLine: "3 Repos chosen.",
   },
   {
+    // Q19: the first Scan and reading its Findings are one step (no Team data says the Findings were read).
     id: "scan",
     title: "Run your first Scan",
-    why: "Press Scan now under Repos. Warden checks each Repo against its Baseline: secrets, agent permissions, dependencies and more.",
-    get: "In about a minute: what Warden checked, and what it found.",
+    why: "Press Scan now under Repos. Warden checks each Repo against its Baseline: secrets, agent permissions, dependencies and more. You can watch each Repo as it's checked.",
+    get: "What Warden checked, and what it found, worst first, with why each Finding matters and how to fix it.",
     button: "Scan now on Setup",
     page: "Setup",
+    buttonDone: "See your Findings",
+    pageDone: "Findings",
     done: (t) => t.scanned,
-    doneLine: SCAN_LINE,
-  },
-  {
-    id: "findings",
-    title: "Read your Findings",
-    why: "Each Finding is something a Scan found, worst first, with why it matters and how to fix it.",
-    get: "You know what to fix first.",
-    button: "See your Findings",
-    page: "Findings",
-    // The gap this prototype shows: no Team data says the Admin has read them, so it's done with the Scan.
-    done: (t) => t.scanned,
-    doneLine: "3 Findings open: 1 High, 2 Medium.",
+    doneLine: SCAN_LINE + " 3 Findings open: 1 High, 2 Medium.",
   },
   {
     id: "invite",
@@ -147,6 +139,17 @@ const STATES: Record<"admin" | "other", { label: string; team: Team }[]> = {
       team: { github: true, repos: true, scanned: false, invited: false, laptop: false },
     },
     {
+      label: "Scan running",
+      team: {
+        github: true,
+        repos: true,
+        scanned: false,
+        scanning: true,
+        invited: false,
+        laptop: false,
+      },
+    },
+    {
       label: "Scanned",
       team: { github: true, repos: true, scanned: true, invited: false, laptop: false },
     },
@@ -172,9 +175,9 @@ const STATES: Record<"admin" | "other", { label: string; team: Team }[]> = {
 };
 
 const stepsFor = (role: Role) => (role === "admin" ? ADMIN_STEPS : MEMBER_STEPS);
-/** The first step not done, or null when every step (optional ones too) is done. */
+/** The first required step not done, or null when every required step is done (Q21: an optional step never holds it). */
 const currentIndex = (steps: Step[], t: Team) => {
-  const i = steps.findIndex((s) => !s.done(t));
+  const i = steps.findIndex((s) => !s.optional && !s.done(t));
   return i === -1 ? null : i;
 };
 
@@ -265,6 +268,8 @@ function App() {
                 }}
               />
             )
+          ) : shownPage === "Setup" ? (
+            <SetupPage team={team} back={everyPage ? null : () => go("Me")} />
           ) : shownPage === "Findings" ? (
             <FindingsPage role={role} team={team} back={everyPage ? null : () => go("Me")} />
           ) : (
@@ -304,7 +309,11 @@ function FirstDay(props: {
   onEveryPage: () => void;
 }) {
   const { steps, team, cur } = props;
-  const shown = props.viewing ?? cur;
+  // Once every required step is done, an optional step not done yet (Link your laptop) still shows, as optional.
+  const optionalLeft = steps.findIndex((s) => s.optional && !s.done(team));
+  const shown = props.viewing ?? cur ?? (optionalLeft === -1 ? null : optionalLeft);
+  const step = shown === null ? null : steps[shown];
+  const scanRunning = step?.id === "scan" && team.scanning;
   return (
     <div className="fdp">
       <h1>
@@ -342,7 +351,9 @@ function FirstDay(props: {
           </p>
           <h2 id="fdp-step-title">{steps[shown].title}</h2>
           <p>{steps[shown].why}</p>
-          {steps[shown].done(team) ? (
+          {scanRunning ? (
+            <ScanProgress />
+          ) : steps[shown].done(team) ? (
             <p className="fdp-result">
               <span className="fdp-ok">Done.</span> {steps[shown].doneLine}
             </p>
@@ -366,10 +377,16 @@ function FirstDay(props: {
                 Link your laptop
               </button>
             </form>
-          ) : (
+          ) : scanRunning ? null : (
             <div className="fdp-actions">
-              <button type="button" className="primary" onClick={() => props.go(steps[shown].page)}>
-                {steps[shown].button}
+              <button
+                type="button"
+                className="primary"
+                onClick={() =>
+                  props.go(step.done(team) && step.pageDone ? step.pageDone : step.page)
+                }
+              >
+                {step.done(team) && step.buttonDone ? step.buttonDone : step.button}
               </button>
               {props.viewing !== null && cur !== null && (
                 <button type="button" className="secondary" onClick={() => props.setViewing(null)}>
@@ -378,6 +395,33 @@ function FirstDay(props: {
               )}
             </div>
           )}
+          {/* Q20: Previous and Next only look; nothing is stored and the current step doesn't move. */}
+          <p className="fdp-prevnext">
+            {shown > 0 ? (
+              <a
+                href="#"
+                onClick={(e) => {
+                  e.preventDefault();
+                  props.setViewing(shown - 1 === cur ? null : shown - 1);
+                }}
+              >
+                ← Previous step
+              </a>
+            ) : (
+              <span />
+            )}
+            {shown < steps.length - 1 && (
+              <a
+                href="#"
+                onClick={(e) => {
+                  e.preventDefault();
+                  props.setViewing(shown + 1 === cur ? null : shown + 1);
+                }}
+              >
+                Next step →
+              </a>
+            )}
+          </p>
         </section>
       )}
 
@@ -423,6 +467,132 @@ function FirstDay(props: {
           I know my way around: show every page
         </a>
       </p>
+    </div>
+  );
+}
+
+const REPOS = [
+  { name: "acme/robot-arm", found: 1 },
+  { name: "acme/planner", found: 2 },
+  { name: "acme/docs-site", found: 0 },
+];
+const TOPICS = ["secrets", "agent permissions", "dependencies", "AI tool config"];
+
+/**
+ * Q23–Q25: the Scan's progress, per Repo, as the Scan Job records each one. Simulated here: "Starting" while the Cloud
+ * Run Job starts, then one Repo every ~2.5s, then the result. `onDone` lets Setup's own press finish.
+ */
+function ScanProgress({ onDone }: { onDone?: () => void }) {
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    const t = setInterval(() => setTick((n) => n + 1), 1250);
+    return () => clearInterval(t);
+  }, []);
+  const starting = tick < 2;
+  const done = Math.min(REPOS.length, Math.max(0, Math.floor((tick - 2) / 2)));
+  const finished = done === REPOS.length;
+  useEffect(() => {
+    if (finished) onDone?.();
+  }, [finished, onDone]);
+  const pct = starting ? 4 : Math.round(((done + (finished ? 0 : 0.5)) / REPOS.length) * 100);
+  return (
+    <div className="fdp-scan" role="status" aria-live="polite">
+      <p className="fdp-scan-head">
+        <strong>
+          {starting
+            ? "Starting the Scan…"
+            : finished
+              ? "Scan done."
+              : `Checking ${REPOS[done].name} · ${done + 1} of ${REPOS.length} Repos`}
+        </strong>
+        <span className="muted"> {Math.round(tick * 1.25)}s</span>
+      </p>
+      <div
+        className="fdp-bar"
+        role="progressbar"
+        aria-valuenow={pct}
+        aria-valuemin={0}
+        aria-valuemax={100}
+      >
+        <span style={{ width: `${pct}%` }} />
+      </div>
+      <ul className="fdp-scan-repos">
+        {REPOS.map((r, i) => (
+          <li key={r.name} className={i < done ? "done" : i === done && !starting ? "now" : ""}>
+            <span className="fdp-scan-mark">
+              {i < done ? "✓" : i === done && !starting ? "…" : "·"}
+            </span>
+            {r.name}
+            {i < done && (
+              <span className="muted">
+                {" "}
+                {r.found === 0 ? "clean" : `${r.found} Finding${r.found === 1 ? "" : "s"}`}
+              </span>
+            )}
+          </li>
+        ))}
+      </ul>
+      <p className="muted fdp-scan-topics">Checking for: {TOPICS.join(", ")}.</p>
+    </div>
+  );
+}
+
+function SetupPage({ team, back }: { team: Team; back: (() => void) | null }) {
+  const [pressed, setPressed] = useState(false);
+  const [finished, setFinished] = useState(false);
+  const running = (team.scanning || pressed) && !finished;
+  return (
+    <div className="fdp">
+      <BackLink back={back} />
+      <h1>Setup</h1>
+      <section className="card">
+        <h2>GitHub</h2>
+        <p className="muted">
+          {team.github
+            ? "Connected to acme-robotics."
+            : "Install the GitHub app… (today's section)"}
+        </p>
+      </section>
+      <section className="card">
+        <h2>Repos</h2>
+        {!team.repos ? (
+          <p className="muted">Choose Repos… (today's section)</p>
+        ) : (
+          <>
+            <ul className="fdp-scan-repos">
+              {REPOS.map((r) => (
+                <li key={r.name}>{r.name}</li>
+              ))}
+            </ul>
+            {running ? (
+              <ScanProgress onDone={() => setFinished(true)} />
+            ) : finished || team.scanned ? (
+              <p className="fdp-result">
+                <span className="fdp-ok">Scan done.</span> {SCAN_LINE}{" "}
+                <a href="#">See your Findings</a>
+              </p>
+            ) : null}
+            <div className="fdp-actions">
+              <button
+                type="button"
+                className="primary"
+                aria-disabled={running || undefined}
+                onClick={() => {
+                  if (running) return;
+                  setFinished(false);
+                  setPressed(true);
+                }}
+              >
+                Scan now
+              </button>
+            </div>
+          </>
+        )}
+      </section>
+      <section className="card">
+        <h2>Catalogues · Agent hook</h2>
+        <p className="muted">Today's sections, unchanged.</p>
+      </section>
     </div>
   );
 }
