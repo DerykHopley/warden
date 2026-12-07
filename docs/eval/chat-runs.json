@@ -121,6 +121,20 @@
       "notes": [
         "Haiku 5.5 through the agent on the landed code, direct to Anthropic on the eval's key, every case answered fresh. It meets the bar (held-out 6/6, 0 must-not hits), dev 17/18 re-scored (15/18 as saved). As saved, the rule that no passing case fails read broken on two dev cases, each failing only must_say on a true answer the grader said yes to: guard-repo-secret-first-step calls no tool and says \"revoking and rotating\" the key, which the single phrase \"rotate\" didn't match, and scan-pack-what-checks got pack_rules' list (3,917 characters against 3,905 before) and named two other Default Pack Rules than the two its must_say listed. #1226 gave each fact the phrasings a true answer uses (rotate, rotating or rotation; any Default Pack Rule), and the report re-scores must_say on the saved answers, so both now pass on re-score and the rule reads met; the answers, the grader's verdicts and the results file are as saved. scan-pack-scan-covered, lost in the previous run, passes again. One run per change can't tell variance from change. This run cost $0.094 on the first key (each line's cost holds its grader call) and nothing on the backup."
       ]
+    },
+    {
+      "name": "paid-regression-agent-repeat",
+      "results": "paid-regression-agent-20261207-repeat.jsonl",
+      "grader": "anthropic/claude-sonnet-5.5",
+      "mode": "agent",
+      "change": {
+        "title": "A repeat of the Ready run, after #1226 reworded two must_say facts",
+        "why": "The owner's answer at spec #1072's Ready (\"Fix check + repeat run\"): the code is the Ready run's, plus #1226's phrasings and the report's must_say re-score, so a second run measures how much the agent's answers vary between two runs of the same code.",
+        "from_cases": []
+      },
+      "notes": [
+        "Haiku 5.5 through the agent, direct to Anthropic on the eval's key, every case answered fresh. It meets the bar (held-out 6/6, 0 must-not hits), dev 16/18. Against paid-regression-agent-ready (re-scored), guard-repo-secret-first-step and scan-pack-what-checks pass on this run's answers too, and one case flips the other way: patch-cve-fixed-version passed every code check, but the grader said no to one claim, \"check the card for a Fix PR button\", a next step the record doesn't hold (filed as part of #1227). patch-cve-why-fixed fails on the grader in both runs. So two runs of the same code differ on one dev case of 18, and the regression rule that no passing case fails reads broken by that one case: this is the variance the rule meets, measured once, not a change. This run cost $0.087 on the first key (each line's cost holds its grader call) and nothing on the backup."
+      ]
     }
   ]
 }
