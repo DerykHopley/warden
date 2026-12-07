@@ -2433,6 +2433,307 @@
           margin-left: 0;
         }
       }
+
+      /* ---------- variant G: the dense list, after acme-db (owner's reference, 2026-12-07) ---------- */
+      .v-G {
+        --font-body: "JetBrains Mono", "IBM Plex Mono", ui-monospace, monospace;
+        --font-head: var(--font-body);
+        font-family: var(--font-body);
+        font-size: 14px;
+      }
+      .v-G .g-rail {
+        font-size: 14px;
+      }
+      .g-team {
+        display: flex;
+        gap: 10px;
+        align-items: center;
+        padding: 16px 14px 14px;
+        border-bottom: 1px solid var(--line);
+      }
+      .g-sub {
+        color: var(--muted);
+        font-size: 12.5px;
+      }
+      .g-rail nav {
+        display: flex;
+        flex-direction: column;
+        padding: 10px 8px;
+        gap: 2px;
+        overflow: auto;
+        flex: 1;
+      }
+      .g-nav {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 7px 10px;
+        color: var(--fg);
+        text-decoration: none;
+      }
+      .g-nav .n {
+        margin-left: auto;
+        color: var(--muted);
+        font-size: 12.5px;
+      }
+      .g-nav:hover {
+        background: var(--chip);
+      }
+      .g-nav.current {
+        background: var(--chip);
+        font-weight: 700;
+      }
+      .g-sect {
+        color: var(--muted);
+        font-size: 12px;
+        padding: 16px 10px 6px;
+      }
+      .g-foot {
+        border-top: 1px solid var(--line);
+        padding: 12px 14px;
+        font-size: 12.5px;
+        color: var(--muted);
+        display: grid;
+        gap: 10px;
+      }
+      .g-as {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        color: var(--fg);
+      }
+      .g-as .av {
+        width: 24px;
+        height: 24px;
+        border-radius: 0;
+        font-size: 12px;
+      }
+      .g-live {
+        display: inline-block;
+        width: 7px;
+        height: 7px;
+        background: var(--st-fixed);
+        margin-right: 6px;
+        vertical-align: 1px;
+      }
+      .g-head {
+        border-bottom: 1px solid var(--line);
+      }
+      .g-title {
+        display: flex;
+        align-items: baseline;
+        gap: 10px;
+        padding: 14px 20px 10px;
+      }
+      .g-title b {
+        font-size: 15px;
+      }
+      .g-live-w {
+        font-size: 12.5px;
+        color: var(--muted);
+      }
+      .g-tabs {
+        display: flex;
+        gap: 2px;
+        padding: 0 14px;
+        overflow-x: auto;
+        scrollbar-width: none;
+      }
+      .g-tab {
+        border: 0;
+        background: none;
+        font: inherit;
+        color: var(--muted);
+        padding: 8px 8px 9px;
+        border-bottom: 2px solid transparent;
+        white-space: nowrap;
+        cursor: pointer;
+      }
+      .g-tab.sel {
+        color: var(--fg);
+        border-bottom-color: var(--fg);
+      }
+      .g-tab .n {
+        margin-left: 6px;
+        color: var(--st-wait);
+      }
+      .g-filters {
+        padding: 8px 20px;
+        border-bottom: 1px solid var(--line);
+      }
+      .g-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        border: 1px solid var(--line);
+        background: var(--chip);
+        color: var(--fg);
+        font: inherit;
+        font-size: 12.5px;
+        padding: 2px 8px;
+      }
+      .g-x {
+        cursor: pointer;
+      }
+      .g-list {
+        list-style: none;
+        margin: 0;
+        padding: 6px 0;
+      }
+      .g-row {
+        display: grid;
+        grid-template-columns: 110px minmax(0, 1fr) auto;
+        gap: 12px;
+        align-items: center;
+        padding: 6px 20px;
+        cursor: pointer;
+        border-left: 3px solid transparent;
+      }
+      .g-row:hover {
+        background: var(--chip);
+      }
+      .g-row.sel {
+        background: var(--focus-bg);
+        border-left-color: var(--accent);
+      }
+      .g-row .st {
+        font-size: 13.5px;
+        font-weight: 400;
+      }
+      .g-main {
+        display: flex;
+        align-items: flex-start;
+        flex-wrap: wrap;
+        gap: 6px 8px;
+        min-width: 0;
+      }
+      .g-id {
+        color: var(--muted);
+      }
+      .g-t {
+        font-weight: 600;
+        /* Takes the rest of the first line, so a long title wraps beside its id. */
+        flex: 1 1 0;
+        min-width: 0;
+      }
+      .g-tags {
+        /* Tags always sit on their own line under the title. */
+        flex-basis: 100%;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+      .g-tag {
+        border: 1px solid var(--line);
+        background: var(--chip);
+        font-size: 12px;
+        padding: 1px 7px;
+        white-space: nowrap;
+      }
+      .g-tag.sev.critical {
+        color: var(--sev-crit);
+        background: var(--tint-crit);
+      }
+      .g-tag.sev.high {
+        color: var(--sev-high);
+        background: var(--tint-high);
+      }
+      .g-tag.sev.medium {
+        color: var(--sev-med);
+        background: var(--tint-med);
+      }
+      .g-tag.sev.low {
+        color: var(--sev-low);
+        background: var(--tint-low);
+      }
+      .g-right {
+        display: flex;
+        gap: 14px;
+        align-items: center;
+        color: var(--muted);
+        font-size: 13px;
+        white-space: nowrap;
+      }
+      .g-needs {
+        color: var(--st-wait);
+      }
+      .g-age {
+        min-width: 22px;
+        text-align: right;
+      }
+      .g-empty {
+        padding: 12px 20px;
+        color: var(--muted);
+      }
+      .g-composer {
+        flex: none;
+        margin: 0 14px 14px;
+        border: 1px dashed var(--line);
+        padding: 10px 12px;
+        display: grid;
+        gap: 8px;
+      }
+      .g-ctx {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+      .g-composer textarea {
+        font: inherit;
+        background: transparent;
+        color: var(--fg);
+        border: 0;
+        resize: none;
+        outline-offset: 2px;
+      }
+      .g-cbar {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex-wrap: wrap;
+      }
+      .g-cbar .av2 {
+        display: inline-grid;
+        margin-right: 4px;
+        vertical-align: -4px;
+      }
+      .v-G .main {
+        overflow: hidden;
+      }
+      .v-G .btn {
+        font-family: var(--font-body);
+      }
+      @media (max-width: 1279px) {
+        .g-hint {
+          display: none;
+        }
+      }
+      @media (max-width: 899px) {
+        .g-row {
+          grid-template-columns: minmax(0, 1fr) auto;
+          padding: 10px 16px;
+          border-bottom: 1px solid var(--line);
+        }
+        .g-st {
+          grid-row: 1;
+        }
+        .g-right {
+          grid-row: 1;
+          grid-column: 2;
+        }
+        .g-main {
+          grid-column: 1 / -1;
+        }
+        .g-title {
+          padding: 12px 16px 8px;
+        }
+        .g-composer {
+          margin: 0 0 64px;
+          border-left: 0;
+          border-right: 0;
+        }
+      }
     </style>
   </head>
   <body>
@@ -2766,10 +3067,13 @@
         D: "Joined lanes",
         E: "Module agents",
         F: "Lanes with agents",
+        G: "Dense list",
       };
       // F is D's layout with E's agent avatars and more contrast: it shares D's code paths.
-      const isD = () => S.variant === "D" || S.variant === "F";
-      const isF = () => S.variant === "F";
+      const isD = () => S.variant === "D" || S.variant === "F" || S.variant === "G";
+      // G (the acme-db look, owner 2026-12-07) builds on F: its avatars and high contrast, with a dense row list.
+      const isF = () => S.variant === "F" || S.variant === "G";
+      const isG = () => S.variant === "G";
       if (isD() && !q.get("tab")) S.tab = "all";
       if (!S.sel && window.innerWidth >= 1280)
         S.sel =
@@ -3209,6 +3513,122 @@
         render();
       });
 
+      // ---------------- G: the dense list (acme-db's board, owner's reference 2026-12-07) ----------------
+      // One row per Finding, status first, key=value tags, what it waits on and its Asset on the right, and an
+      // Ask Warden composer under the list (a mock: no model). Rows open F's detail panel with the decision.
+      const G_TABS = [
+        [
+          "open",
+          "open",
+          (f) => f.status === "open" && !f.proposal && !f.unconfirmed && f.fix !== "open",
+        ],
+        ["waiting", "waiting on a Lead", (f) => f.proposal || f.unconfirmed],
+        ["pr", "fix PR open", (f) => f.fix === "open" && f.status === "open"],
+        ["accepted", "accepted", (f) => f.status === "accepted"],
+        ["fixed", "fixed", (f) => f.status === "fixed"],
+        ["fp", "false positive", (f) => f.status === "fp"],
+        ["all", "all", () => true],
+      ];
+      const SEVR = { critical: 0, high: 1, medium: 2, low: 3 };
+      function gRail() {
+        const by = (m) => F.filter((f) => f.mod === m && f.status === "open").length;
+        const page = (id, w, n) =>
+          `<a href="#" data-page="${id}" class="g-nav ${S.page === id ? "current" : ""}" ${S.page === id ? 'aria-current="page"' : ""}><span>${w}</span>${n ? `<span class="n">${n}</span>` : ""}</a>`;
+        const mod = (m, n, to) =>
+          `<a href="#" ${to ? `data-page="${to}"` : `data-mod="${m}"`} class="g-nav g-mod ${S.page === "findings" && S.mod === m ? "current" : ""}">${eAvatar(m, "xs")}<span>${MODW[m].toLowerCase()}</span><span class="n">${n}</span></a>`;
+        return `<aside class="rail g-rail"><div class="g-team">${eAvatar("warden", "sm")}<div><b>Elm</b><div class="g-sub">warden · Level: Quick</div></div></div>
+          <nav aria-label="Pages">${page("findings", "findings", F.filter((f) => f.status === "open").length)}${page("overview", "overview", "")}${page("products", "products", 2)}${page("people", "people", 2)}${page("setup", "setup", STEPS.filter((x) => x.state === "wait").length ? "1 waiting" : "")}${page("me", "me", "")}
+          <div class="g-sect">modules</div>${mod("guard", by("guard"))}${mod("patch", by("patch"))}${mod("vouch", `${C.filter((c) => c.gap).length} Gaps`, "overview")}</nav>
+          <div class="g-foot"><div><span class="g-live"></span>last Scan Nov 27, 9:14 AM</div><div class="g-as"><span class="av">E</span>as Elm's Admin</div></div></aside>`;
+      }
+      function gHead(title, sub, tabs) {
+        return `<div class="g-head"><div class="g-title"><b>${title}</b><span class="g-sub">${sub}</span><span style="flex:1"></span><span class="g-live-w"><span class="g-live"></span>live</span></div>
+          <div class="g-tabs" role="group" aria-label="Status">${tabs}</div></div>`;
+      }
+      function gStatus(f) {
+        const s = fstate(f);
+        const w =
+          {
+            "Waiting on a Lead": "waiting",
+            "Unconfirmed fix": "unconfirmed",
+            "Fix PR open": "fix PR open",
+          }[s.w] || s.w.toLowerCase();
+        return `<span class="st ${s.k}">${s.i}${w}</span>`;
+      }
+      function gRow(f) {
+        const needs = f.proposal
+          ? `needs a Lead · ${f.proposal.kind}`
+          : f.unconfirmed
+            ? "needs a Lead · confirm"
+            : "";
+        return `<li class="g-row ${S.sel === f.id ? "sel" : ""}" data-sel="${f.id}" tabindex="0">
+          <span class="g-st">${gStatus(f)}</span>
+          <span class="g-main"><span class="g-id">#${f.id}</span>${eAvatar(f.mod, "xs")}<span class="g-t">${esc(f.title)}</span>
+            <span class="g-tags"><span class="g-tag sev ${f.sev}">sev=${f.sev}</span><span class="g-tag">rule=${esc(f.rule.split("/")[1])}</span><span class="g-tag">asset=${esc(f.asset.toLowerCase().replace(" ", "-"))}</span></span></span>
+          <span class="g-right">${needs ? `<span class="g-needs">${needs}</span>` : ""}<span class="g-ref">#${esc(f.ref.split("/").pop())}</span><span class="g-age">${f.age}</span></span></li>`;
+      }
+      function gComposer(ctx) {
+        return `<form class="g-composer" data-gask><div class="g-ctx"><span class="g-chip">${ctx}</span><span class="mock-tag">MOCK</span><span class="g-sub">not connected: no model in this prototype</span></div>
+          <textarea rows="2" aria-label="Ask Warden (mock)" placeholder="ask Warden about these…"></textarea>
+          <div class="g-cbar"><span class="g-sub">${eAvatar("guard", "xs")}${eAvatar("patch", "xs")}${eAvatar("vouch", "xs")} Warden asks the module that owns it</span><span style="flex:1"></span><span class="g-sub g-hint">enter to send · shift+enter for a new line</span><button class="btn primary">ask</button></div></form>`;
+      }
+      function gFindingsMain() {
+        const tab = G_TABS.find((t) => t[0] === S.gtab) || G_TABS[0];
+        const pool = F.filter((f) => S.mod === "all" || f.mod === S.mod);
+        const rows = pool.filter(tab[2]).sort((a, b) => SEVR[a.sev] - SEVR[b.sev]);
+        const tabs = G_TABS.map(
+          ([id, w, fn]) =>
+            `<button class="g-tab ${tab[0] === id ? "sel" : ""}" data-gtab="${id}" aria-pressed="${tab[0] === id}">${w}${id === "waiting" && pool.filter(fn).length ? `<span class="n">${pool.filter(fn).length}</span>` : ""}</button>`,
+        ).join("");
+        const modf =
+          S.mod === "all"
+            ? ""
+            : `<button class="g-chip g-x" data-modf="all">${eAvatar(S.mod, "xs")}module=${S.mod} ✕</button>`;
+        return `${gHead("findings", "worst first", tabs)}${modf ? `<div class="g-filters">${modf}</div>` : ""}
+          <div class="scroll"><ul class="g-list">${rows.map(gRow).join("") || '<li class="g-empty">nothing here.</li>'}</ul></div>${gComposer(`#findings${S.mod === "all" ? "" : "/" + S.mod}`)}`;
+      }
+      function gOverviewMain() {
+        const vw = {
+          Evidenced: "evidenced",
+          "Partly evidenced": "partly evidenced",
+          "Not evidenced": "not evidenced",
+          "Not applicable": "not applicable",
+        };
+        const row = (c) => {
+          const s = cstate(c);
+          return `<li class="g-row ${S.sel === c.ref ? "sel" : ""}" data-sel="${c.ref}" tabindex="0"><span class="g-st"><span class="st ${s.k}">${s.i}${s.k === "wait" ? "to review" : s.w.toLowerCase()}</span></span>
+            <span class="g-main"><span class="g-id">${c.ref}</span>${eAvatar("vouch", "xs")}<span class="g-t">${esc(c.q)}</span><span class="g-tag">verdict=${vw[c.verdict].replace(/ /g, "-")}</span><span class="g-tag">open-findings=${c.open}</span></span>
+            <span class="g-right">${s.k === "wait" ? '<span class="g-needs">needs a Lead · review</span>' : ""}<span class="g-ref">#ISA-2027.1</span></span></li>`;
+        };
+        const gaps = C.filter((c) => c.gap).length;
+        return `${gHead("overview", `are we ready for the audit? ${gaps ? `not yet: ${gaps} Gaps` : "yes"}`, `<button class="g-tab sel" aria-pressed="true">every Control</button>`)}
+          <div class="scroll"><ul class="g-list">${C.map(row).join("")}</ul></div>${gComposer("#overview")}`;
+      }
+      document.addEventListener("click", (e) => {
+        if (S.variant !== "G") return;
+        const t = e.target.closest("[data-gtab]");
+        if (t) {
+          S.gtab = t.dataset.gtab;
+          render();
+        }
+      });
+      document.addEventListener("submit", (e) => {
+        const fm = e.target.closest("[data-gask]");
+        if (!fm) return;
+        e.preventDefault();
+        // The detail panel's own submit handler reads a different form: this one stops here.
+        e.stopImmediatePropagation();
+        const ta = fm.querySelector("textarea");
+        ta.value = "";
+        ta.placeholder = "Mock: Warden's chat isn't connected in this prototype.";
+      });
+      document.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" && !e.shiftKey && e.target.matches(".g-composer textarea")) {
+          e.preventDefault();
+          e.target.form.requestSubmit();
+        }
+      });
+
       function stubMain(w) {
         return `<div class="band" style="padding-bottom:14px"><h1>${w}</h1></div><div class="empty">Not in this prototype: it would follow the same rail, list and detail pattern.</div>`;
       }
@@ -3361,15 +3781,19 @@
       function render() {
         sync();
         if (S.variant === "E") return renderE();
-        const main =
-          { findings: findingsMain, overview: overviewMain, setup: setupMain, me: meMain }[
-            S.page
-          ]?.() ?? stubMain(S.page[0].toUpperCase() + S.page.slice(1));
+        const pages = {
+          findings: findingsMain,
+          overview: overviewMain,
+          setup: setupMain,
+          me: meMain,
+        };
+        if (isG()) Object.assign(pages, { findings: gFindingsMain, overview: gOverviewMain });
+        const main = pages[S.page]?.() ?? stubMain(S.page[0].toUpperCase() + S.page.slice(1));
         const det = detail();
         const noRail = S.variant === "C";
         document.getElementById("root").innerHTML =
-          `<div class="app v-${S.variant} ${isF() ? "v-D" : ""} ${noRail ? "no-rail" : ""} ${det ? "" : "no-detail"}">
-    ${noRail ? topbar() : rail() + mobbar()}<main class="main">${main}</main>${det}</div>
+          `<div class="app v-${S.variant} ${isF() ? "v-D" : ""} ${isG() ? "v-F" : ""} ${noRail ? "no-rail" : ""} ${det ? "" : "no-detail"}">
+    ${noRail ? topbar() : (isG() ? gRail() : rail()) + mobbar()}<main class="main">${main}</main>${det}</div>
     <div class="switcher" role="toolbar" aria-label="Prototype variants"><button data-sw="-1" aria-label="Previous variant">←</button><span class="lbl">${S.variant} (${VARIANTS[S.variant]})</span><button data-sw="1" aria-label="Next variant">→</button><button class="theme" data-theme-t>${S.theme || "auto"} theme</button></div>`;
         // On a phone the page tabs scroll sideways: keep the current one in view (Me is the last).
         const cur = document.querySelector(".mobbar nav a.current");
