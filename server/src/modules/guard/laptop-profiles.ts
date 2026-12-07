@@ -1,8 +1,9 @@
 // A Team's Laptop profiles (Guard Local spec #562, story 1; #807), one row each in `laptop_profiles` (0028). Every
 // call runs inside `withTeam`, never across Teams (ADR 0006). The Application key is sealed with the server's
 // profile secrets key before it's stored (profile-secrets.ts), and nothing here hands it back: a Laptop profile as
-// this store answers it has no Application key. With no profile secrets key, creates and edits are refused, and the
-// list still answers.
+// this store answers it has no Application key. With no profile secrets key, a create or an edit with an Application
+// key to seal is refused; one with none (a profile with no Langfuse, or an edit keeping the stored key) is taken, and
+// the list still answers.
 import { randomUUID } from "node:crypto";
 import {
   LAPTOP_PROFILES_MAX,
@@ -70,15 +71,22 @@ export type LaptopProfileGiven = "given" | "no_such_member" | "no_such_profile";
 /** Taking a person's profile away: taken (or they had none), or refused as the person isn't in the Team. */
 export type LaptopProfileTaken = "taken" | "no_such_member";
 
+/**
+ * A create: done, or refused. `application_key_needed` is half a Langfuse target from a caller past the body's schema,
+ * refused by 0042's check as an edit's is (#1221). `not_set_up` is an Application key with no profile secrets key to
+ * seal it.
+ */
 export type LaptopProfileCreated =
   | { kind: "created"; profile: LaptopProfile }
   | { kind: "name_taken" }
   | { kind: "too_many_profiles" }
+  | { kind: "application_key_needed" }
   | { kind: "not_set_up" };
 
 /**
  * An edit: done, or refused. `application_key_needed` is an edit giving a Langfuse host and no Application key to a
- * profile with no stored key to keep (#1221).
+ * profile with no stored key to keep (#1221). `not_set_up` is a new Application key with no profile secrets key to
+ * seal it.
  */
 export type LaptopProfileEdited =
   | { kind: "edited"; profile: LaptopProfile }
@@ -151,15 +159,21 @@ export function createLaptopProfiles({
   /** WARDEN_PROFILE_SECRETS_KEY's 32 bytes, or undefined when this server has none. */
   profileSecretsKey: Buffer | undefined;
 }): LaptopProfiles {
-  /** Runs `work` as the Team, answering `name_taken` when it trips the Team's name index. */
-  async function withNameCheck<T>(
+  /**
+   * Runs `work` as the Team, answering `name_taken` when it trips the Team's name index, and `application_key_needed`
+   * when it trips 0042's both-or-neither check.
+   */
+  async function withChecks<T>(
     team: string,
     work: (tx: Tx) => Promise<T>,
-  ): Promise<T | { kind: "name_taken" }> {
+  ): Promise<T | { kind: "name_taken" } | { kind: "application_key_needed" }> {
     try {
       return await withTeam(team, (tx) => work(tx.$extendTables<LaptopProfileTables>()));
     } catch (error) {
       if (isPgError(error, "23505") && error.constraint === NAME_KEY) return { kind: "name_taken" };
+      if (isPgError(error, "23514") && error.constraint === BOTH_OR_NEITHER) {
+        return { kind: "application_key_needed" };
+      }
       throw error;
     }
   }
@@ -179,9 +193,14 @@ export function createLaptopProfiles({
     },
 
     async create(team, { applicationKey, ...input }, by) {
-      if (profileSecretsKey === undefined) return { kind: "not_set_up" };
-      const key = profileSecretsKey;
-      return withNameCheck(team, async (tx): Promise<LaptopProfileCreated> => {
+      const id = randomUUID();
+      // Only an Application key needs the profile secrets key: a profile with no Langfuse seals nothing (#1221).
+      let sealed: Buffer | null = null;
+      if (applicationKey !== undefined) {
+        if (profileSecretsKey === undefined) return { kind: "not_set_up" };
+        sealed = sealApplicationKey(profileSecretsKey, { team, profile: id }, applicationKey);
+      }
+      return withChecks(team, async (tx): Promise<LaptopProfileCreated> => {
         // One create at a time in the Team, so two at once can't both be its 20th.
         await sql`select pg_advisory_xact_lock(hashtextextended(${`laptop_profiles:${team}`}, 0))`.execute(
           tx,
@@ -194,18 +213,14 @@ export function createLaptopProfiles({
         // creates are then dated in the order they're made, which is the list's oldest first.
         const at = sql<Date>`statement_timestamp()`;
         if (Number(count) >= LAPTOP_PROFILES_MAX) return { kind: "too_many_profiles" };
-        const id = randomUUID();
         const row = await tx
           .insertInto("laptop_profiles")
           .values({
             team_id: team,
             id,
             ...toColumns(input),
-            // The body's schema takes both halves or neither.
-            application_key:
-              applicationKey === undefined
-                ? null
-                : sealApplicationKey(key, { team, profile: id }, applicationKey),
+            // The input's type takes both halves or neither; 0042's check refuses half from a caller that casts past it.
+            application_key: sealed,
             created_by: by,
             created_at: at,
             updated_by: by,
@@ -218,42 +233,36 @@ export function createLaptopProfiles({
     },
 
     async edit(team, id, { applicationKey, ...input }, by) {
-      if (profileSecretsKey === undefined) return { kind: "not_set_up" };
-      const key = profileSecretsKey;
       // Postgres finds the row whatever the id's case, and stores it in lower case: the key is sealed with the id as
       // stored, so it opens with the id every later read hands back.
       const profile = id.toLowerCase();
       // A null host drops the stored key with it; a host with no key keeps the stored one, and the both-or-neither
-      // check refuses it when there's none to keep (the body's schema refuses a key with a null host).
-      const sealed =
-        input.langfuseHost === null
-          ? { application_key: null }
-          : applicationKey === undefined
-            ? {}
-            : { application_key: sealApplicationKey(key, { team, profile }, applicationKey) };
-      try {
-        return await withNameCheck(team, async (tx): Promise<LaptopProfileEdited> => {
-          const row = await tx
-            .updateTable("laptop_profiles")
-            .set({
-              ...toColumns(input),
-              ...sealed,
-              updated_by: by,
-              updated_at: sql<Date>`now()`,
-            })
-            .where("id", "=", profile)
-            .returning(COLUMNS)
-            .executeTakeFirst();
-          return row === undefined
-            ? { kind: "no_such_profile" }
-            : { kind: "edited", profile: toProfile(row) };
-        });
-      } catch (error) {
-        if (isPgError(error, "23514") && error.constraint === BOTH_OR_NEITHER) {
-          return { kind: "application_key_needed" };
-        }
-        throw error;
+      // check refuses it when there's none to keep (the body's schema refuses a key with a null host). Only a new key
+      // needs the profile secrets key (#1221).
+      let sealed: { application_key?: Buffer | null } = {};
+      if (input.langfuseHost === null) sealed = { application_key: null };
+      else if (applicationKey !== undefined) {
+        if (profileSecretsKey === undefined) return { kind: "not_set_up" };
+        sealed = {
+          application_key: sealApplicationKey(profileSecretsKey, { team, profile }, applicationKey),
+        };
       }
+      return withChecks(team, async (tx): Promise<LaptopProfileEdited> => {
+        const row = await tx
+          .updateTable("laptop_profiles")
+          .set({
+            ...toColumns(input),
+            ...sealed,
+            updated_by: by,
+            updated_at: sql<Date>`now()`,
+          })
+          .where("id", "=", profile)
+          .returning(COLUMNS)
+          .executeTakeFirst();
+        return row === undefined
+          ? { kind: "no_such_profile" }
+          : { kind: "edited", profile: toProfile(row) };
+      });
     },
 
     async assignments(team) {

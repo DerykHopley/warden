@@ -43,9 +43,9 @@ You need Node 24, pnpm 10 (`corepack enable pnpm` runs the version `package.json
 
    These local keys are apart from the live and preview ones, which `scripts/gcp-setup.sh` makes in Secret Manager
    ("Setting up Google Cloud"). Both are optional: without the pseudonym key the server runs, and only the hook
-   endpoint answers 503; without the profile secrets key, Laptop profile writes answer 503, since it seals each
-   profile's Application key, and Company devices get no Langfuse target (`langfuse: null` in their profile answer),
-   so they send no traces.
+   endpoint answers 503; without the profile secrets key, a Laptop profile write with an Application key answers 503,
+   since that key seals it (a profile with no Langfuse, or an edit keeping the stored key, is still taken), and Company
+   devices get no Langfuse target (`langfuse: null` in their profile answer), so they send no traces.
 
    For the Judge, its OpenRouter key and, optionally, the Langfuse project's two keys it traces with (Langfuse's
    project settings, API keys; leave both out and no trace is sent). These keyring entries are shared with other

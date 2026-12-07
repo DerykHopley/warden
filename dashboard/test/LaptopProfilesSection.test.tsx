@@ -528,6 +528,37 @@ describe("LaptopProfilesSection: Edit", () => {
     expect(within(form()).queryByText(KEEP_KEY)).toBeNull();
   });
 
+  // #1221 review: with no stored key to keep, empty key fields aren't "keep it", so Edit sends them as Add does, and
+  // the server's 400 names the empty fields rather than answering that a key is needed.
+  it("sends both key fields, empty too, when a host is typed into a profile with no stored key", async () => {
+    const refusal = "applicationKey.publicKey: must start pk-lf- with no spaces";
+    renderSection("admin", {
+      laptopProfiles: profilesOf(laptops, visitors),
+      saveLaptopProfile: () => json(400, { error: refusal }),
+    });
+    await screen.findByRole("heading", { name: "Visitors" });
+
+    await userEvent.click(editButton("Visitors"));
+    await userEvent.type(hostField(), "https://cloud.langfuse.com");
+    await userEvent.click(save());
+
+    expect((await screen.findByRole("alert")).textContent).toBe(refusal);
+    expect(sent()).toEqual([
+      {
+        url: `${PATH}/${visitors.id}`,
+        method: "PUT",
+        body: {
+          name: "Visitors",
+          agents: ["claude-code"],
+          mode: "flag",
+          allowedOrgs: [ORG_1],
+          langfuseHost: "https://cloud.langfuse.com",
+          applicationKey: { publicKey: "", secretKey: "" },
+        },
+      },
+    ]);
+  });
+
   it("sends langfuseHost null and no Application key when a profile's host is cleared", async () => {
     renderSection("admin", {
       saveLaptopProfile: (_id, body) => json(200, { ...laptops, ...(body as object) }),

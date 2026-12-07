@@ -93,6 +93,33 @@ describe("LaptopProfileCreateBody's Langfuse target (#1221)", () => {
     );
   });
 
+  // #1221 review: what a create parses to says both or neither too, so the store's caller can't hand it half; `tsc`
+  // fails this case if the type takes one.
+  it("types a parsed body as a host with a key, or neither", () => {
+    const fields = {
+      name: "Contractors",
+      agents: ["claude-code" as const],
+      mode: "flag" as const,
+      allowedOrgs: [randomUUID()],
+    };
+    // @ts-expect-error: a host with no Application key is half a Langfuse target.
+    const hostOnly: LaptopProfileCreateBody = {
+      ...fields,
+      langfuseHost: "https://cloud.langfuse.com",
+    };
+    // @ts-expect-error: an Application key with a null host is the other half.
+    const keyOnly: LaptopProfileCreateBody = {
+      ...fields,
+      langfuseHost: null,
+      applicationKey: { publicKey: "pk-lf-1", secretKey: "sk-lf-1" },
+    };
+    const neither: LaptopProfileCreateBody = { ...fields, langfuseHost: null };
+
+    expect(
+      [hostOnly, keyOnly, neither].map((body) => LaptopProfileCreateBody.safeParse(body).success),
+    ).toEqual([false, false, true]);
+  });
+
   it("still refuses a body with no langfuseHost at all: null is how it says none", () => {
     expectIssueAt(
       LaptopProfileCreateBody,

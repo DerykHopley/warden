@@ -124,9 +124,15 @@ const refuseKeyWithoutHost = (body: LangfuseHalves, ctx: z.RefinementCtx) => {
   }
 };
 
+/** A Langfuse target as a parsed create carries it: a host and an Application key, or neither. */
+export type LaptopProfileLangfuse =
+  | { langfuseHost: string; applicationKey: ApplicationKey }
+  | { langfuseHost: null; applicationKey?: undefined };
+
 /**
  * `POST /api/team/laptop-profiles`'s body: a new Laptop profile, with a Langfuse host and an Application key, or
- * neither (`langfuseHost: null`, no `applicationKey`). One without the other is refused at the missing half.
+ * neither (`langfuseHost: null`, no `applicationKey`). One without the other is refused at the missing half, and what
+ * it parses to is typed both or neither (`LaptopProfileLangfuse`), so no caller can hand the store half.
  */
 export const LaptopProfileCreateBody = z
   .strictObject({
@@ -138,8 +144,21 @@ export const LaptopProfileCreateBody = z
     if (body.langfuseHost !== null && body.applicationKey === undefined) {
       ctx.addIssue({ code: "custom", path: ["applicationKey"], message: HOST_NEEDS_KEY });
     }
-  });
-export type LaptopProfileCreateBody = z.infer<typeof LaptopProfileCreateBody>;
+  })
+  // Runs only on a body the refine passed, so the second branch is a body with neither.
+  .transform(
+    ({ langfuseHost, applicationKey, ...fields }): LaptopProfileFieldsOf & LaptopProfileLangfuse =>
+      langfuseHost !== null && applicationKey !== undefined
+        ? { ...fields, langfuseHost, applicationKey }
+        : { ...fields, langfuseHost: null },
+  );
+export type LaptopProfileCreateBody = z.output<typeof LaptopProfileCreateBody>;
+
+/** A parsed body's fields other than its Langfuse target. */
+type LaptopProfileFieldsOf = Omit<
+  z.output<z.ZodObject<typeof LaptopProfileFields>>,
+  "langfuseHost"
+>;
 
 /**
  * `PUT /api/team/laptop-profiles/:id`'s body: the whole Laptop profile again. Its Application key is optional: left
@@ -244,7 +263,8 @@ export type LaptopProfileAssignBody = z.infer<typeof LaptopProfileAssignBody>;
 
 /**
  * What a Laptop profiles route's coded refusal is about: a name the Team already uses (409), a Team at its 20 (409),
- * or a server with no `WARDEN_PROFILE_SECRETS_KEY` to seal Application keys with (503).
+ * or a server with no `WARDEN_PROFILE_SECRETS_KEY` to seal the body's Application key with (503). A body with no key to
+ * seal isn't refused for it (#1221).
  */
 export const LaptopProfileRefusalCode = z.enum([
   "name_taken",

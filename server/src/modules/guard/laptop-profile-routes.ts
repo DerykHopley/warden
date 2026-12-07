@@ -159,6 +159,8 @@ export function laptopProfileRoutes({
           return c.json(NAME_TAKEN, 409);
         case "too_many_profiles":
           return c.json(TOO_MANY, 409);
+        case "application_key_needed":
+          return c.json(APPLICATION_KEY_NEEDED, 400);
         case "not_set_up":
           return c.json(NOT_SET_UP, 503);
       }

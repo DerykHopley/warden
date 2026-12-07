@@ -110,11 +110,12 @@ const hasHost = (draft: Draft) => draft.host.trim() !== "";
 
 /**
  * The save's body: every field trimmed, one org per line with blank lines dropped. A blank host sends
- * `langfuseHost: null` and no Application key, whatever was typed in its fields (#1221). With a host, Add sends the
- * key; an edit sends it only when either half has text, so a half-filled pair reaches the server, whose 400 names the
- * empty half, and two empty fields keep the stored key.
+ * `langfuseHost: null` and no Application key, whatever was typed in its fields (#1221). With a host, the key is sent
+ * unless `keyStored` (an edit of a profile with a stored key) and both halves are empty, which keeps the stored key.
+ * Otherwise an empty or half-filled pair reaches the server, whose 400 names the empty half, on Add and on an edit of
+ * a profile with no key to keep alike.
  */
-function bodyOf(draft: Draft, editing: boolean): LaptopProfileSave {
+function bodyOf(draft: Draft, keyStored: boolean): LaptopProfileSave {
   const body: LaptopProfileSave = {
     name: draft.name.trim(),
     agents: AGENTS,
@@ -127,7 +128,7 @@ function bodyOf(draft: Draft, editing: boolean): LaptopProfileSave {
   };
   if (body.langfuseHost === null) return body;
   const applicationKey = { publicKey: draft.publicKey.trim(), secretKey: draft.secretKey.trim() };
-  return !editing || applicationKey.publicKey !== "" || applicationKey.secretKey !== ""
+  return !keyStored || applicationKey.publicKey !== "" || applicationKey.secretKey !== ""
     ? { ...body, applicationKey }
     : body;
 }
@@ -335,7 +336,7 @@ function LaptopProfiles({
       getToken,
       me.team,
       form.id,
-      bodyOf(form.draft, form.id !== null),
+      bodyOf(form.draft, form.keyStored),
     );
     saveCall.current = false;
     setSaving(false);
