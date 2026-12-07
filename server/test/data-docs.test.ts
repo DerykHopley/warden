@@ -174,7 +174,69 @@ describe("docs/data.md", () => {
     expect(leaves).toMatch(/2 calls/);
   });
 
-  it("names the Judge's three secrets, read by the Scan Jobs' accounts only, and marks Langfuse built (#482)", () => {
+  it("names Ask Warden's call in the OpenRouter row: the question and the focused Finding's masked record, on the same ZDR fields (#1117)", () => {
+    const openRouter = row("OpenRouter and the model providers behind it");
+    expect(openRouter).toMatch(/Ask Warden[^|]*question[^|]*focused Finding's[^|]*masked record/);
+    expect(openRouter).toMatch(/Built: [^|]*Ask Warden's call[^|]*`zdr`[^|]*#1117/);
+  });
+
+  it("names what Ask Warden's two read tools send OpenRouter, and that Langfuse gets only their names (#1157)", () => {
+    const openRouter = row("OpenRouter and the model providers behind it");
+    expect(openRouter).toMatch(
+      /`status_history`[^|]*Status history[^|]*reasons[^|]*`fix_pr`[^|]*Fix PR's link[^|]*#1157/,
+    );
+    expect(openRouter).toMatch(/up to 4 calls/);
+    expect(openRouter).toMatch(/never a person/);
+    const langfuse = row("Langfuse Cloud");
+    const langfuseLeaves = /^- \*\*Langfuse:\*\*[\s\S]*?(?=^- )/m.exec(leaves)?.[0] ?? "";
+    for (const said of [langfuse, langfuseLeaves.replace(/\s+/g, " ")]) {
+      expect(said).toMatch(
+        /names of the tools it asked for[^|]*never a tool's arguments or results/,
+      );
+      expect(said).toContain("#1157");
+    }
+  });
+
+  it("says status_history sends Warden's own reasons too, each Scan or Spot run named by kind, never by id (#1163)", () => {
+    const openRouter = row("OpenRouter and the model providers behind it");
+    const askWarden = /^ {2}- \*\*Ask Warden\*\*[\s\S]*?(?=^ {2}- )/m.exec(leaves)?.[0] ?? "";
+    for (const said of [openRouter, askWarden.replace(/\s+/g, " ")]) {
+      expect(said).toMatch(
+        /reasons people and Warden itself gave, each Scan or Spot run named by kind, never by id \(#1163\)/,
+      );
+    }
+  });
+
+  it("names what pack_rules and scan_coverage send OpenRouter, and what scan_coverage never sends (#1169)", () => {
+    const openRouter = row("OpenRouter and the model providers behind it");
+    const askWarden = /^ {2}- \*\*Ask Warden\*\*[\s\S]*?(?=^ {2}- )/m.exec(leaves)?.[0] ?? "";
+    for (const said of [openRouter, askWarden.replace(/\s+/g, " ")]) {
+      expect(said).toMatch(/`pack_rules`[^|]*Default Pack[^|]*no Team data/);
+      // The Judge's Rules too (#1191): each one's id, Severity, title and what it looks for, still no Team data.
+      expect(said).toMatch(
+        /`pack_rules`[^|]*the Judge's Rules \(each Rule's id, Severity, title and what it looks for\)[^|]*no Team data/,
+      );
+      expect(said).toMatch(
+        /`scan_coverage`[^|]*focused Finding's Asset[^|]*Rule id[^|]*newest[^|]*Scan's start time[^|]*Open Findings/,
+      );
+      expect(said).toMatch(/never a Scan's id[^|]*never another Asset/);
+      expect(said).toContain("#1169");
+    }
+  });
+
+  it("says in the own-model row that Ask Warden never uses a Team's own model (spec #1072 Q16, #1130)", () => {
+    expect(row("A Team's own model server")).toMatch(/Ask Warden never uses/);
+  });
+
+  it("names the spending ledger's chat path and each path's own limit (#1117)", () => {
+    const ledger = row("Cloud SQL: spending ledger");
+    expect(ledger).toMatch(/its path \(`judge` or `chat`\)/);
+    expect(ledger).toMatch(/Built: [^|]*Ask Warden's[^|]*`chat` path[^|]*#1117/);
+    expect(leaves).toMatch(/\$0\.50 a day[^\n]*per Team[^\n]*Ask Warden/);
+    expect(leaves).toMatch(/20 questions an hour/);
+  });
+
+  it("names the Judge's three secrets, read by the Scan Jobs' and the services' accounts (#1135), and marks Langfuse built (#482)", () => {
     const secretManager = row("Secret Manager");
     for (const secret of [
       "warden-openrouter-api-key",
@@ -184,8 +246,9 @@ describe("docs/data.md", () => {
       expect(secretManager).toContain(`\`${secret}\``);
     }
     expect(secretManager).toMatch(
-      /Judge's three[^|]*read only by `warden-scan` and `warden-preview-scan`/,
+      /Judge's three[^|]*read only by `warden-scan`, `warden-preview-scan`, `warden-run` and `warden-preview-run`[^|]*Ask Warden[^|]*#1135/,
     );
+    expect(secretManager).not.toMatch(/Judge's three[^|]*never a service's account/);
     expect(secretManager).not.toMatch(/Designed: Guard spec \(OpenRouter and Langfuse keys\)/);
 
     const langfuse = row("Langfuse Cloud");
@@ -193,6 +256,43 @@ describe("docs/data.md", () => {
     const langfuseLeaves = /^- \*\*Langfuse:\*\*[\s\S]*?(?=^- )/m.exec(leaves)?.[0] ?? "";
     expect(langfuseLeaves).toMatch(/built, #482/);
     expect(langfuseLeaves).not.toMatch(/designed, Guard spec/);
+  });
+
+  it("names Ask Warden's metadata-only trace, what it never holds and #1136, in the Langfuse Cloud row and bullet", () => {
+    const langfuse = row("Langfuse Cloud");
+    const langfuseLeaves = /^- \*\*Langfuse:\*\*[\s\S]*?(?=^- )/m.exec(leaves)?.[0] ?? "";
+    for (const said of [langfuse, langfuseLeaves]) {
+      expect(said).toMatch(/Ask Warden question/);
+      expect(said).toMatch(
+        /never the question, the answer, the prompt, the Finding's record, evidence or id, or the person/i,
+      );
+      expect(said).toContain("#1136");
+    }
+    expect(langfuse).toMatch(/\| Built: [^|]*#1136[^|]*\|$/);
+  });
+
+  it("names Ask Warden's trace as metadata only in the threat model's J7, TB8 and checklist, and README's chat trace not sent", () => {
+    const threatModel = readFileSync(
+      fileURLToPath(new URL("../../docs/threat-model.md", import.meta.url)),
+      "utf8",
+    );
+    const readme = readFileSync(fileURLToPath(new URL("../../README.md", import.meta.url)), "utf8");
+    const j7 = threatModel.split("\n").find((line) => line.startsWith("| J7 |")) ?? "";
+    expect(j7).toMatch(/Ask Warden question's trace holds metadata only/);
+    expect(j7).toContain("langfuse.test.ts");
+    expect(j7).toContain("#1136");
+    const tb8 = threatModel.split("\n").find((line) => line.startsWith("| TB8 Langfuse |")) ?? "";
+    expect(tb8).toMatch(/Ask Warden[^|]*#1136/);
+    // A checklist item, its wrapped lines joined.
+    const checked = (threatModel.match(/^- \[x\] [^\n]*(?:\n {6}[^\n]*)*/gm) ?? []).map((item) =>
+      item.replace(/\s+/g, " "),
+    );
+    expect(checked).toContainEqual(
+      expect.stringMatching(/Ask Warden's question traces hold metadata only[^.]*#1136/),
+    );
+    const traces = /^\*\*Traces\.\*\*[\s\S]*?(?=\n\n)/m.exec(readme)?.[0] ?? "";
+    expect(traces).toMatch(/Ask Warden/);
+    expect(traces).toContain("`chat trace not sent`");
   });
 
   it("names one Warden pseudonym key, each Team's key derived from it, in The pseudonym", () => {
@@ -216,5 +316,54 @@ describe("docs/data.md", () => {
   it("says Warden makes no outside call for CVE data", () => {
     expect(leaves).toMatch(/no outside call for CVE data/);
     for (const source of ["NVD", "CISA KEV", "EPSS", "OSV"]) expect(leaves).toContain(source);
+  });
+
+  it("has an Anthropic API row: the chat eval's runs only, on seeded data, with no per-request ZDR field (#1082)", () => {
+    const anthropic = row("Anthropic's API");
+    for (const said of ["eval runs only", "seeded", "no per-request ZDR field", "30 days", "#1082"])
+      expect(anthropic).toContain(said);
+    const keyring = row("The local keyring (development only)");
+    expect(keyring).toContain("`anthropic`");
+    // The eval's own name, so the key reaches no other tool in the checkout (#1082's review).
+    for (const said of [anthropic, keyring, leaves]) {
+      expect(said).toContain("`WARDEN_EVAL_ANTHROPIC_API_KEY`");
+      expect(said).not.toContain("`ANTHROPIC_API_KEY`");
+    }
+  });
+
+  it("names the chat eval's backup Anthropic key and its keyring service (#1137)", () => {
+    const anthropic = row("Anthropic's API");
+    const keyring = row("The local keyring (development only)");
+    for (const said of [anthropic, keyring, leaves])
+      expect(said).toContain("`WARDEN_EVAL_ANTHROPIC_BACKUP_API_KEY`");
+    expect(keyring).toContain("`anthropic-personal`");
+  });
+
+  it("says an agent-mode chat eval run sends Anthropic the tool list and each tool's result, from seeded data only (#1170)", () => {
+    const anthropic = row("Anthropic's API");
+    const flat = leaves.replace(/\s+/g, " ");
+    for (const said of [anthropic, flat]) {
+      expect(said).toContain("`WARDEN_EVAL_CHAT_MODE=agent`");
+      expect(said).toMatch(/tool list and each tool's result/);
+      expect(said).toContain("#1170");
+    }
+    expect(anthropic).toMatch(/agent[^|]*seeded/);
+  });
+
+  it("names the keyring services the committed .envrc reads for OpenRouter and Langfuse, shared across projects (#1082)", () => {
+    const keyring = row("The local keyring (development only)");
+    for (const service of ["openrouter", "langfuse-cloud-public-key", "langfuse-cloud-secret-key"])
+      expect(keyring).toContain(`\`${service}\``);
+    for (const stale of [
+      "warden-openrouter-api-key",
+      "warden-langfuse-public-key",
+      "warden-langfuse-secret-key",
+    ])
+      expect(keyring).not.toContain(stale);
+    expect(keyring).toMatch(/`openrouter`[^)]*shared across the owner's projects/);
+  });
+
+  it("says the chat eval reads OpenRouter's models list with no data sent (#1082)", () => {
+    expect(leaves.replace(/\s+/g, " ")).toMatch(/OpenRouter's models list[^.]*no data sent/);
   });
 });

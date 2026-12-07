@@ -43,8 +43,10 @@ export type WriteGrantEvent = "granted" | "revoked";
  */
 export type RoleChange = "created_team" | "joined" | "changed" | "left";
 
-/** What made a paid model call, as 0021_spending_ledger's check lists it: the Judge, until Scans and chat add theirs. */
-export type SpendingPath = "judge";
+/**
+ * What made a paid model call, as 0028_spending_ledger_chat's check lists it: the Judge, and Ask Warden (spec #1072).
+ */
+export type SpendingPath = "judge" | "chat";
 
 /**
  * Where a ledger row's cost came from: the provider's answer, the assumed cost of a call it didn't price, or (on a
@@ -122,6 +124,43 @@ export interface Database {
      * the members module parses it as a `FirstDayPlace`, and one the first day's script no longer has reads as none.
      */
     place: ColumnType<unknown, string | null | undefined, string | null>;
+  };
+
+  /**
+   * One row per Ask Warden conversation (0029_chat_conversations): whose it is, when it started (the person's latest
+   * has the newest start), and when its newest turn was stored. Written only by the chat module's checkpointer and
+   * daily step.
+   */
+  chat_conversations: {
+    team_id: string;
+    id: string;
+    user_id: string;
+    started_at: Generated<Date>;
+    last_message_at: Generated<Date>;
+  };
+
+  /** A conversation's newest LangGraph checkpoint, serialised (0029_chat_conversations); deleted with it. */
+  chat_checkpoints: {
+    team_id: string;
+    conversation_id: string;
+    checkpoint_id: string;
+    parent_checkpoint_id: string | null;
+    type: string;
+    checkpoint: Buffer;
+    metadata: Buffer;
+  };
+
+  /** The pending writes of a conversation's newest checkpoint (0029_chat_conversations); deleted with it. */
+  chat_checkpoint_writes: {
+    team_id: string;
+    conversation_id: string;
+    checkpoint_id: string;
+    task_id: string;
+    idx: number;
+    channel: string;
+    type: string;
+    value: Buffer;
+    task_path: Generated<string>;
   };
 
   /** One row per Finding, every Finding v1 field (0003_findings). Written only by the Findings module. */

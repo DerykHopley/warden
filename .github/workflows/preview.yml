@@ -107,7 +107,8 @@ jobs:
           # The write app's client id (#334): optional; a preview shares the live write app, and runs with Fix PRs off
           # while it's unset.
           WARDEN_GITHUB_WRITE_APP_CLIENT_ID: ${{ vars.WARDEN_GITHUB_WRITE_APP_CLIENT_ID }}
-          # The Judge's keys (#482): optional; a preview's Scan Job shares the live keys once they're switched on.
+          # The Judge's keys (#482): optional; the preview's Scan Job and the warden-preview service share the live keys
+          # once they're switched on (#1135).
           WARDEN_JUDGE_KEYS: ${{ vars.WARDEN_JUDGE_KEYS }}
           # Who besides the Team creators list may create a Team (#900): optional, the same two as a release's; unset,
           # only the list may create one on the preview.

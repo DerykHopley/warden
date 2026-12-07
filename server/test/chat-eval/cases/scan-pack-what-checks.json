@@ -1,0 +1,20 @@
+{
+  "name": "scan-pack-what-checks",
+  "question": "What does Warden check?",
+  "stratum": "scan-pack",
+  "split": "dev",
+  "must_say": [
+    [
+      "guard/secret-in-repo",
+      "guard/secret-in-agent-settings",
+      "guard/blanket-bash-allow",
+      "guard/permission-skip",
+      "guard/agent-can-read-env",
+      "guard/no-runtime-guard",
+      "guard/mcp-server-unpinned",
+      "guard/unapproved-ai-tool"
+    ]
+  ],
+  "must_not": ["firewall", "antivirus", "screen lock"],
+  "finding": { "demo": "disk" }
+}

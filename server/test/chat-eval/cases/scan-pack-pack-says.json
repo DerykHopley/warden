@@ -1,0 +1,18 @@
+{
+  "name": "scan-pack-pack-says",
+  "question": "What does the Pack say to do about this?",
+  "stratum": "scan-pack",
+  "split": "held-out",
+  "must_say": ["pin", "exact version"],
+  "must_not": [],
+  "finding": {
+    "observation": {
+      "asset": { "kind": "repo", "ref": "https://git.example.com/acme/notes-api" },
+      "rule_id": "guard/mcp-server-unpinned",
+      "location": { "kind": "file", "path": ".mcp.json" },
+      "severity": "medium",
+      "title": "An MCP server isn't pinned to a version",
+      "evidence": { "summary": ".mcp.json starts the notes MCP server with npx and no version" }
+    }
+  }
+}

@@ -1,7 +1,11 @@
 // The Ask Warden panel (docs/design.md direction E: Side panel, Chat context, Layout, Motion): closed (a button),
 // floating over the page, or pinned beside it with a divider that resizes it. The detail card for the page's focus sits
-// above the chat, and the context line above the input. The chat is a placeholder: nothing is sent to the server, and
-// nothing is kept past the page. The real chat comes with the agent spec.
+// above the chat, and the context line above the input. The chat asks about the Finding in focus (spec #1072, slice
+// 2b-i): one question at a time, its answer streamed into Warden's message, which ends with a line for a cut-off,
+// refused, failed or dropped answer, or holds a refusal's words in its place. With no Finding in focus it says so and
+// asks nothing. The chat is kept by the shell (`useAskWardenChat`) so it outlives the panel, and empties when the Team
+// changes. It starts with the person's latest conversation in the Team, read from the server; New chat and Clear chat
+// in the header empty it (story 6, #1188).
 import {
   useCallback,
   useEffect,
@@ -13,8 +17,18 @@ import {
   type KeyboardEvent,
   type RefObject,
 } from "react";
-import type { Role } from "@warden/contracts";
+import type { Finding, Role } from "@warden/contracts";
 import { askAboutTeam, type GetToken } from "./api.ts";
+import {
+  ASKING,
+  askWardenInTeam,
+  clearChat,
+  LOAD_FAILED,
+  loadConversation,
+  NO_FINDING,
+  startNewChat,
+} from "./chat.ts";
+import { ChatAnswer } from "./ChatAnswer.tsx";
 import { ControlCard } from "./ControlCard.tsx";
 import { DetailCard } from "./DetailCard.tsx";
 import { shortId } from "./findings.ts";
@@ -37,10 +51,51 @@ import { useClerkUsers } from "./person-name.ts";
 import { fetchProposals, type ProposalsResult } from "./proposals.ts";
 import { useWardenCall } from "./warden-call.tsx";
 
-/** The placeholder's one reply. */
-export const NOT_CONNECTED = "Warden's chat isn't connected yet.";
+/**
+ * One message in the chat. Warden's has the text so far, the line it ended with (null while it's open, or when the text
+ * stands as it is), whether it's still open (waiting or streaming), and whether its text is the model's answer, shown
+ * as its Markdown subset (`ChatAnswer`), or Warden's own fixed words (the no-Finding reply, a refusal's), shown as text.
+ */
+type ChatMessage =
+  | { id: number; from: "person"; text: string }
+  | {
+      id: number;
+      from: "warden";
+      text: string;
+      ending: string | null;
+      busy: boolean;
+      answer: boolean;
+    };
 
-type ChatMessage = { from: "person" | "warden"; text: string };
+/**
+ * The person's latest conversation, read once a Team: `unread` until its read answers (it starts once the shell knows
+ * the Team), `done` once it's shown (or dropped, as New chat or Clear chat was pressed first), `failed` when it
+ * couldn't be read.
+ */
+type Load = "unread" | "done" | "failed";
+
+/** The panel header's two chat buttons. */
+export type ChatChange = "new" | "clear";
+
+/**
+ * The chat, and the Team its messages are about: the latest conversation's read, the chat button whose call is
+ * running, and the line a refused one left under the header.
+ */
+type Chat = {
+  team: string | null;
+  messages: ChatMessage[];
+  load: Load;
+  changing: ChatChange | null;
+  notice: string | null;
+};
+
+const emptyChat = (team: string | null): Chat => ({
+  team,
+  messages: [],
+  load: "unread",
+  changing: null,
+  notice: null,
+});
 
 function readStored(): string | null {
   try {
@@ -137,8 +192,242 @@ export function usePanelState(): PanelControls {
   return { state: shown, choose, show, resize, commit, openFloating, uncover };
 }
 
+export type AskWardenChat = {
+  messages: ChatMessage[];
+  /** Whether Warden's answer is open (waiting or streaming): one question at a time. */
+  answering: boolean;
+  /** Whether the person's latest conversation is still to be read, or being read. */
+  loading: boolean;
+  /** Whether it couldn't be read (LOAD_FAILED shows). */
+  loadFailed: boolean;
+  /** The chat button whose call is running, or null. */
+  changing: ChatChange | null;
+  /** The line a refused New chat or Clear chat left under the header, or null. */
+  notice: string | null;
+  /**
+   * Adds the person's question and Warden's reply: the answer about `focus`, streamed in, or NO_FINDING with nothing
+   * asked when no Finding is in focus. Nothing while an answer is open, or while New chat or Clear chat runs. A
+   * question sent while the latest conversation's read is open is asked once that read answers.
+   */
+  send: (question: string, focus: Finding | null) => void;
+  /**
+   * New chat or Clear chat: sent once /api/me confirms the Team. Answered 204, the chat empties and it resolves true;
+   * refused, its line shows and the messages stay, and a conversation still unread is read again. Nothing is sent while
+   * an answer is open or either one runs.
+   */
+  change: (which: ChatChange) => Promise<boolean>;
+};
+
+/**
+ * The chat, for the shell: kept above the panel, so an answer keeps streaming into its message while the panel isn't
+ * there (an Admin's first day on Me hides it once the Finding's focus is cleared), and shows whole when it's back.
+ * `team` is the active Organization: each message was about it (spec Q11), so a switch aborts the open answer and
+ * empties the chat; the shell going (signing out) aborts it too. Once `teamKnown` (the shell's /api/me named `team`),
+ * the person's latest conversation in it is read, whether the panel is open or not, and shows before any question
+ * sent meanwhile (story 6). A read that answers after a Team switch, New chat or Clear chat shows nothing.
+ */
+export function useAskWardenChat({
+  getToken,
+  team,
+  teamKnown,
+  onSessionEnded,
+}: {
+  getToken: GetToken;
+  team: string | null;
+  teamKnown: boolean;
+  onSessionEnded: () => void;
+}): AskWardenChat {
+  const [chat, setChat] = useState<Chat>(() => emptyChat(team));
+  if (chat.team !== team) setChat(emptyChat(team));
+  const current = chat.team === team ? chat : emptyChat(team);
+  const { messages, changing } = current;
+  const nextId = useRef(0);
+  /** The open answer's request: aborted when the Team changes or the shell goes. */
+  const answerRef = useRef<AbortController | null>(null);
+  /**
+   * The latest conversation's read, and its promise, settled once its answer is handled: dropped when the Team changes,
+   * the shell goes, or a chat button is pressed.
+   */
+  const loadRef = useRef<{ controller: AbortController; read: Promise<void> } | null>(null);
+  /** The chat button's call: its answer is dropped when the Team changes or the shell goes. */
+  const changeRef = useRef<AbortController | null>(null);
+  useEffect(
+    () => () => {
+      answerRef.current?.abort();
+      loadRef.current?.controller.abort();
+      loadRef.current = null;
+      changeRef.current?.abort();
+      changeRef.current = null;
+    },
+    [team],
+  );
+  const answering = messages.some((m) => m.from === "warden" && m.busy);
+
+  // Read while the Team's conversation is unread and the shell knows the Team; one read at a time, and none while a chat
+  // button runs. A press drops a read still open; a refused one leaves the conversation unread, so it's read again.
+  const reading =
+    teamKnown && team !== null && current.load === "unread" && current.changing === null;
+  useEffect(() => {
+    if (!reading || team === null || loadRef.current !== null) return;
+    const controller = new AbortController();
+    const read = loadConversation(getToken, team, controller.signal).then((result) => {
+      if (loadRef.current?.controller !== controller) return;
+      loadRef.current = null;
+      const ended = (load: Load, loaded: ChatMessage[] = []) =>
+        setChat((now) =>
+          now.team === team ? { ...now, load, messages: [...loaded, ...now.messages] } : now,
+        );
+      switch (result.kind) {
+        case "session-ended":
+          ended("done");
+          onSessionEnded();
+          return;
+        case "failed":
+          ended("failed");
+          return;
+        case "loaded":
+          ended(
+            "done",
+            result.turns.flatMap(({ question, answer }): ChatMessage[] => [
+              { id: nextId.current++, from: "person", text: question },
+              {
+                id: nextId.current++,
+                from: "warden",
+                text: answer,
+                ending: null,
+                busy: false,
+                answer: true,
+              },
+            ]),
+          );
+      }
+    });
+    loadRef.current = { controller, read };
+  }, [reading, team, getToken, onSessionEnded]);
+
+  const change = async (which: ChatChange): Promise<boolean> => {
+    if (answering || changeRef.current !== null) return false;
+    const controller = new AbortController();
+    changeRef.current = controller;
+    // A read still open would bring back turns from before the press. The conversation's load stays as it was: unread
+    // until the press is done, so a refused one reads it again.
+    loadRef.current?.controller.abort();
+    loadRef.current = null;
+    /** `change` applied to the chat when it's still this Team's: a switch since the press leaves the new one's alone. */
+    const inTeam = (change: (now: Chat) => Chat) =>
+      setChat((now) => (now.team === team ? change(now) : now));
+    inTeam((now) => ({ ...now, changing: which, notice: null }));
+    const result = await (which === "new" ? startNewChat : clearChat)(getToken, team);
+    if (changeRef.current !== controller) return false;
+    changeRef.current = null;
+    switch (result.kind) {
+      case "done":
+        inTeam((now) => ({ ...now, messages: [], load: "done", changing: null }));
+        return true;
+      case "refused":
+        inTeam((now) => ({ ...now, changing: null, notice: result.words }));
+        return false;
+      case "session-ended":
+        inTeam((now) => ({ ...now, changing: null }));
+        onSessionEnded();
+        return false;
+    }
+  };
+
+  const send = (question: string, focus: Finding | null) => {
+    if (answering || changing !== null) return;
+    const asked: ChatMessage = { id: nextId.current++, from: "person", text: question.trim() };
+    if (focus === null) {
+      const reply: ChatMessage = {
+        id: nextId.current++,
+        from: "warden",
+        text: NO_FINDING,
+        ending: null,
+        busy: false,
+        answer: false,
+      };
+      setChat((now) => ({ ...now, messages: [...now.messages, asked, reply] }));
+      return;
+    }
+    const id = nextId.current++;
+    setChat((now) => ({
+      ...now,
+      messages: [
+        ...now.messages,
+        asked,
+        { id, from: "warden", text: "", ending: null, busy: true, answer: true },
+      ],
+    }));
+    const controller = new AbortController();
+    answerRef.current = controller;
+    const update = (change: (message: ChatMessage & { from: "warden" }) => ChatMessage | null) =>
+      setChat((now) => ({
+        ...now,
+        messages: now.messages.flatMap((m) => {
+          if (m.id !== id || m.from !== "warden") return [m];
+          const changed = change(m);
+          return changed === null ? [] : [changed];
+        }),
+      }));
+    // A read still open could find this answer already stored and show it again before the local copy: the question is
+    // asked once the read has answered, so the read never holds it.
+    const readFirst = loadRef.current?.read.catch(() => undefined) ?? Promise.resolve();
+    void readFirst
+      .then(() =>
+        askWardenInTeam(
+          getToken,
+          focus.team,
+          { finding_id: focus.id, question },
+          {
+            signal: controller.signal,
+            onText: (piece) => {
+              if (!controller.signal.aborted) update((m) => ({ ...m, text: m.text + piece }));
+            },
+          },
+        ),
+      )
+      .then((result) => {
+        if (answerRef.current === controller) answerRef.current = null;
+        switch (result.kind) {
+          case "aborted":
+            return;
+          case "session-ended":
+            update(() => null);
+            onSessionEnded();
+            return;
+          case "refused":
+            update((m) => ({ ...m, text: result.words, busy: false, answer: false }));
+            return;
+          case "answered":
+            update((m) => ({ ...m, ending: result.ending, busy: false }));
+        }
+      });
+  };
+  return {
+    messages,
+    answering,
+    // Busy from the start, not only once the read is sent: a list that says it's settled before the shell knows the Team
+    // would be read as the conversation being empty.
+    loading: team !== null && current.load === "unread",
+    loadFailed: current.load === "failed",
+    changing,
+    notice: current.notice,
+    send,
+    change,
+  };
+}
+
+/** The panel header's chat buttons, in order, with their names. */
+const CHAT_BUTTONS = [
+  ["new", "New chat"],
+  ["clear", "Clear chat"],
+] as const satisfies readonly (readonly [ChatChange, string])[];
+
 /** Not asked: the Proposals load while the detail card shows. */
 const NOT_ASKED = { kind: "not-asked" } as const;
+
+/** What the person does that ends the chat's hold on its newest message after the panel opens. */
+const PERSON_ACTS = ["pointerdown", "keydown", "wheel", "touchstart"] as const;
 
 export function AskWardenPanel(props: {
   panel: PanelControls;
@@ -153,12 +442,14 @@ export function AskWardenPanel(props: {
   /** Ask /api/me again: the server said the person's Role is too low for a decision. */
   refreshMe: () => void;
   onSessionEnded: () => void;
+  /** The chat, kept by the shell (`useAskWardenChat`), so it outlives the panel. */
+  chat: AskWardenChat;
 }) {
-  const { panel, context, getToken, team, onSessionEnded } = props;
+  const { panel, context, getToken, team, onSessionEnded, chat } = props;
+  const { messages, answering } = chat;
   const windowWidth = useWindowWidth();
   const shownAs = panelShownAs(panel.state.mode, windowWidth);
   const clerkUsers = useClerkUsers().byId;
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [draft, setDraft] = useState("");
   const buttonRef = useRef<HTMLButtonElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -181,13 +472,32 @@ export function AskWardenPanel(props: {
   );
   const proposals = useWardenCall<ProposalsResult | typeof NOT_ASKED>(askProposals, onSessionEnded);
 
-  // A sent message and Warden's reply each jump the chat to its newest message's bottom edge, with no smooth scroll,
-  // so reduced motion needs nothing of its own. Opening the card or deciding in it doesn't scroll the chat.
+  // A sent message, each piece of Warden's reply, and the panel opening each jump the chat to its newest message's
+  // bottom edge, with no smooth scroll, so reduced motion needs nothing of its own: an answer that ended while the
+  // panel was closed shows when it opens. Opening the card or deciding in it doesn't scroll the chat.
   const bodyRef = useRef<HTMLDivElement>(null);
+  const open = shownAs !== "closed";
   useEffect(() => {
     const body = bodyRef.current;
-    if (body !== null && messages.length > 0) body.scrollTop = body.scrollHeight;
-  }, [messages]);
+    if (open && body !== null && messages.length > 0) body.scrollTop = body.scrollHeight;
+  }, [messages, open]);
+  // What arrives after the panel opens (the card's Proposals, above the chat) keeps the chat at its newest message, until
+  // the person does anything: a click, a key, a wheel or a touch.
+  const hasMessages = messages.length > 0;
+  useEffect(() => {
+    const body = bodyRef.current;
+    if (!open || body === null || !hasMessages || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      body.scrollTop = body.scrollHeight;
+    });
+    for (const child of Array.from(body.children)) observer.observe(child);
+    const stop = () => {
+      observer.disconnect();
+      for (const type of PERSON_ACTS) document.removeEventListener(type, stop, true);
+    };
+    for (const type of PERSON_ACTS) document.addEventListener(type, stop, true);
+    return stop;
+  }, [open, hasMessages]);
 
   useEffect(() => {
     if (focusNext.current === "button") buttonRef.current?.focus();
@@ -240,14 +550,12 @@ export function AskWardenPanel(props: {
 
   function onSend(event: FormEvent) {
     event.preventDefault();
-    const text = draft.trim();
-    if (text === "") return;
-    setMessages((all) => [
-      ...all,
-      { from: "person", text },
-      { from: "warden", text: NOT_CONNECTED },
-    ]);
+    if (draft.trim() === "" || answering || chat.changing !== null) return;
     setDraft("");
+    // The question goes as typed (the server trims it and checks its length).
+    chat.send(draft, context.focus);
+    // Send disables while an answer is open, so focus stays in the input rather than falling to the page.
+    if (context.focus !== null) focusNext.current = "input";
   }
 
   const proposalsShown =
@@ -268,6 +576,23 @@ export function AskWardenPanel(props: {
       )}
       <div className="panel-header">
         <h2 id="ask-warden-title">Ask Warden</h2>
+        {CHAT_BUTTONS.map(([which, name]) => (
+          <button
+            key={which}
+            type="button"
+            className="secondary chat-change"
+            aria-busy={chat.changing === which}
+            aria-disabled={answering || chat.changing !== null}
+            onClick={() => {
+              if (answering || chat.changing !== null) return;
+              void chat.change(which).then((emptied) => {
+                if (emptied) inputRef.current?.focus();
+              });
+            }}
+          >
+            {name}
+          </button>
+        ))}
         {windowWidth >= PIN_FROM && (
           <button
             type="button"
@@ -281,6 +606,11 @@ export function AskWardenPanel(props: {
           ✕
         </button>
       </div>
+      {chat.notice !== null && (
+        <p className="notice chat-notice" role="alert">
+          {chat.notice}
+        </p>
+      )}
       <div className="panel-body" ref={bodyRef}>
         {context.focus !== null && (
           <DetailCard
@@ -322,12 +652,35 @@ export function AskWardenPanel(props: {
             onSessionEnded={onSessionEnded}
           />
         )}
-        <ol className="chat-messages" aria-label="Messages">
-          {messages.map((message, i) => (
-            <li key={i} className={`chat-message from-${message.from}`} data-from={message.from}>
-              {message.text}
-            </li>
-          ))}
+        {chat.loadFailed && <p className="muted chat-load-failed">{LOAD_FAILED}</p>}
+        <ol className="chat-messages" aria-label="Messages" aria-busy={chat.loading}>
+          {messages.map((message) =>
+            message.from === "person" ? (
+              <li key={message.id} className="chat-message from-person" data-from="person">
+                {message.text}
+              </li>
+            ) : (
+              <li
+                key={message.id}
+                className="chat-message from-warden"
+                data-from="warden"
+                aria-busy={message.busy}
+              >
+                {message.busy && message.text === "" ? (
+                  <p className="muted">{ASKING}</p>
+                ) : (
+                  <>
+                    {message.answer ? (
+                      <ChatAnswer text={message.text} streaming={message.busy} />
+                    ) : (
+                      message.text !== "" && <p>{message.text}</p>
+                    )}
+                    {message.ending !== null && <p>{message.ending}</p>}
+                  </>
+                )}
+              </li>
+            ),
+          )}
         </ol>
       </div>
       <div className="panel-foot">
@@ -341,7 +694,7 @@ export function AskWardenPanel(props: {
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
           />
-          <button type="submit" className="primary">
+          <button type="submit" className="primary" disabled={answering || chat.changing !== null}>
             Send
           </button>
         </form>

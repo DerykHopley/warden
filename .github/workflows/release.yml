@@ -102,8 +102,8 @@ jobs:
           WARDEN_GITHUB_APP_CLIENT_ID: ${{ vars.WARDEN_GITHUB_APP_CLIENT_ID }}
           # The write app's client id (#334): optional; unset, the release runs with Fix PRs off.
           WARDEN_GITHUB_WRITE_APP_CLIENT_ID: ${{ vars.WARDEN_GITHUB_WRITE_APP_CLIENT_ID }}
-          # The Judge's keys (#482): optional; set once its three secrets exist, the Scan Job gets them. Unset, a Judge
-          # run stops on a config error naming OPENROUTER_API_KEY.
+          # The Judge's keys (#482): optional; set once its three secrets exist, the Scan Job and the service get them
+          # (#1135). Unset, a Judge run stops on a config error naming OPENROUTER_API_KEY.
           WARDEN_JUDGE_KEYS: ${{ vars.WARDEN_JUDGE_KEYS }}
           # Who besides the Team creators list may create a Team (#900): optional; unset, only the list may create one
           # on the release, even when a value was set on the service by hand, as each release sets them afresh.

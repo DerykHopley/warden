@@ -1,7 +1,8 @@
 // The daily Job (ADR 0009): reopens every Team's Accepted Findings whose expiry has passed, then runs each module's
 // daily step for the Team (`DailyStep`): Patch's CVE refresh, one Patch Scan per Product plus the sweep of Product
 // Assets with no Product row; then Guard's, which deletes Agent events older than 7 days and starts a Judge run for
-// each missed Agent session (#499). It lists the Team ids through `withAdmin` (warden_admin, which may read
+// each missed Agent session (#499); then Ask Warden's, which deletes conversations 30 days after their last message
+// (#1185). It lists the Team ids through `withAdmin` (warden_admin, which may read
 // `teams (id)` and nothing else, read only), then changes each Team inside `withTeam` (warden_app), so row-level
 // security binds every change. A Team's expiry or step failing is logged with its id (and the step's name) and the
 // rest still run. It is a start-up file for ADR 0005, so it may import the modules.
@@ -31,6 +32,7 @@ import {
 } from "./database.ts";
 import { createFindings, DAILY_JOB_LIMITS, type Findings } from "./findings/index.ts";
 import { createLogger, type Logger } from "./log.ts";
+import { createChatDailyStep } from "./modules/chat/chat-daily-step.ts";
 import { createAgentSessions } from "./modules/guard/agent-sessions.ts";
 import { createGuardDailyStep } from "./modules/guard/daily-step.ts";
 import { guardMoveRule } from "./modules/guard/move-rule.ts";
@@ -40,7 +42,7 @@ import { createPatchRefresh } from "./modules/patch/refresh.ts";
 import { createPatchScan } from "./modules/patch/scan.ts";
 import { dailyJudgeJobStarterFor } from "./scan-job-starters.ts";
 import { createWithAdmin, type WithAdmin } from "./with-admin.ts";
-import { createWithTeam } from "./with-team.ts";
+import { createWithTeam, type WithTeam } from "./with-team.ts";
 
 /**
  * One module's daily work for one Team, which the Job runs after the Team's expiry (Patch's CVE refresh; Guard's
@@ -52,8 +54,43 @@ export interface DailyStep {
    * `teamsFailed`: the Teams it failed for, in part or whole.
    */
   name: string;
-  /** `failed` when the Team's work failed in part (the step logs which part); throwing fails it whole. */
-  run(team: string): Promise<{ failed: boolean; counts: Record<string, number> }>;
+  /**
+   * `failed` when the Team's work failed in part (the step logs which part); throwing fails it whole. `now` is the
+   * Job's, as the expiry's is.
+   */
+  run(team: string, now: Date): Promise<{ failed: boolean; counts: Record<string, number> }>;
+}
+
+/**
+ * The Job's steps, in the order it runs them for each Team: Patch's CVE refresh, Guard's delete and sweep, then Ask
+ * Warden's conversation delete (#1185). `env` picks how a Judge run starts, as for the Job.
+ */
+export function dailySteps({
+  env,
+  withTeam,
+  findings,
+  logger,
+}: {
+  env: NodeJS.ProcessEnv;
+  withTeam: WithTeam;
+  findings: Findings;
+  logger: Logger;
+}): DailyStep[] {
+  return [
+    createPatchRefresh({
+      products: createProducts({ withTeam }),
+      findings,
+      // The expiry's limits, so one Team stuck behind its lock fails its Scans instead of hanging the Job.
+      scan: createPatchScan({ findings, logger, limits: DAILY_JOB_LIMITS }),
+      logger,
+    }),
+    createGuardDailyStep({
+      agentSessions: createAgentSessions({ withTeam }),
+      startJudgeJob: dailyJudgeJobStarterFor(env, { logger }),
+      logger,
+    }),
+    createChatDailyStep({ withTeam }),
+  ];
 }
 
 export async function runDailyExpiry({
@@ -104,7 +141,7 @@ export async function runDailyExpiry({
     for (const step of steps) {
       const sums = stepCounts[step.name]!;
       try {
-        const { failed: stepFailed, counts } = await step.run(team);
+        const { failed: stepFailed, counts } = await step.run(team, now);
         for (const [key, n] of Object.entries(counts)) sums[key] = (sums[key] ?? 0) + n;
         if (stepFailed) {
           teamFailed = true;
@@ -201,20 +238,7 @@ async function main(env: NodeJS.ProcessEnv, logger: Logger): Promise<number> {
     return await runDailyExpiry({
       withAdmin: createWithAdmin(admin),
       findings,
-      steps: [
-        createPatchRefresh({
-          products: createProducts({ withTeam }),
-          findings,
-          // The expiry's limits, so one Team stuck behind its lock fails its Scans instead of hanging the Job.
-          scan: createPatchScan({ findings, logger, limits: DAILY_JOB_LIMITS }),
-          logger,
-        }),
-        createGuardDailyStep({
-          agentSessions: createAgentSessions({ withTeam }),
-          startJudgeJob: dailyJudgeJobStarterFor(env, { logger }),
-          logger,
-        }),
-      ],
+      steps: dailySteps({ env, withTeam, findings, logger }),
       logger,
     });
   } catch (error) {

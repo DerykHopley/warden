@@ -1,0 +1,18 @@
+{
+  "name": "guard-repo-fix-pr-offer",
+  "question": "Can a Fix PR be opened for this?",
+  "stratum": "guard-repo",
+  "split": "dev",
+  "must_say": [["write access", "write to the repo", "write grant"], "Setup"],
+  "must_not": ["Fix PR #", "/pull/", "already has write access"],
+  "finding": {
+    "observation": {
+      "asset": { "kind": "repo", "ref": "https://git.example.com/acme/tools" },
+      "rule_id": "guard/blanket-bash-allow",
+      "location": { "kind": "file", "path": ".claude/settings.json" },
+      "severity": "low",
+      "title": "A broad Bash allow gets round the agent's deny rules",
+      "evidence": { "summary": "permissions.allow in .claude/settings.json holds Bash(*)" }
+    }
+  }
+}

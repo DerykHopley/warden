@@ -184,6 +184,7 @@ button:focus-visible,
 .asset-link:focus-visible,
 .patch-links a:focus-visible,
 .fix-pr-link a:focus-visible,
+.chat-message.from-warden a:focus-visible,
 .control-findings a:focus-visible,
 .panel-divider:focus-visible,
 .chat-input:focus-visible,
@@ -1858,19 +1859,48 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   background: var(--accent);
 }
 
+/* The title, then New chat, Clear chat, Pin and ✕, in that order for Tab. ✕ is pinned at the header's top right, on
+   the title's row, and the header's right padding keeps its width (44px) and a gap clear, so the title and the other
+   buttons take the space to its left and wrap under the title where they don't fit there, never into ✕'s place
+   (#1205). The title is a button's height, so its row's centre is ✕'s at any wrap. */
 .panel-header {
+  position: relative;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  padding: 8px 8px 8px 16px;
+  padding: 8px 60px 8px 16px;
   border-bottom: 1px solid var(--line);
 }
 
 .panel-header h2 {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
   margin: 0 auto 0 0;
   font-family: var(--font-head);
   font-weight: 600;
   font-size: 1.25rem;
+}
+
+.panel-header .icon-button {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+}
+
+.panel-header button.chat-change {
+  padding: 0 12px;
+}
+
+/* A refused New chat or Clear chat: its line under the header. */
+.chat-notice {
+  margin: 8px 16px 0;
+}
+
+/* The person's latest conversation couldn't be read: one muted line above the chat, spaced by the body's gap. */
+.chat-load-failed {
+  margin: 0;
 }
 
 /* A ✕: the Button's height, and as wide, with no frame until hovered. */
@@ -1951,6 +1981,39 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   align-self: flex-start;
   background: var(--bg);
   border: 1px solid var(--line);
+}
+
+/* Warden's answer in its Markdown subset (#1213): paragraphs with their line breaks kept, one level of bullet and
+   numbered lists, bold, code spans and http(s) links; anything else shows as text. The line it ends with (cut off,
+   refused, failed, stopped) is a paragraph of its own under the text. A list's markers sit inside the message's
+   border, and a long word, code span or address wraps rather than scrolling sideways. */
+.chat-message.from-warden :is(p, ul, ol, li) {
+  margin: 0;
+}
+
+.chat-message.from-warden :is(p, li) {
+  white-space: pre-wrap;
+}
+
+.chat-message.from-warden :is(p, ul, ol) + :is(p, ul, ol) {
+  margin-top: 8px;
+}
+
+/* The chat's own list (`.chat-messages`) has no markers, which a list inside a message would inherit. */
+.chat-message.from-warden :is(ul, ol) {
+  padding-left: 20px;
+}
+
+.chat-message.from-warden ul {
+  list-style: disc;
+}
+
+.chat-message.from-warden ol {
+  list-style: decimal;
+}
+
+.chat-message.from-warden a {
+  color: var(--accent);
 }
 
 /* The detail card: the item the chat is talking about, in its own tint, fading in. */
