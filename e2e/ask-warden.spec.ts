@@ -5,7 +5,7 @@
 // one-Finding reply on Overview, which sends nothing; and its stories 4, 3 and 5 (#1157, #1169): the agent's
 // `status_history`, `fix_pr` and `scan_coverage` tools, called when the fake is asked to by a marker in the question;
 // and its story 6 (#1188): a person's latest conversation back after a reload, theirs alone, and New chat and Clear chat
-// in the panel's header at each width.
+// in the panel's header at each width, with ✕ kept at its top right (#1205).
 import { readFileSync } from "node:fs";
 import type { Page } from "@playwright/test";
 import { DEMO_OBSERVATIONS, DEMO_OUTCOME } from "@warden/contracts/demo";
@@ -527,21 +527,46 @@ test(
   },
 );
 
-for (const width of [390, 1024, 1600]) {
-  test(`at ${width}px, the panel header's New chat, Clear chat and ✕ each take a click, none covers another or the title, and nothing scrolls sideways`, async ({
+/** The panel header's rows: floating at each width (full screen at 390px), and pinned, narrowed to its 320px least. */
+const HEADER_ROWS = [390, 1024, 1600, "pinned at 320px"] as const;
+
+/**
+ * Opens the panel as `row` says, once its slide has ended, so each box is read in one place; returns its header and
+ * the header's buttons' names, in their order.
+ */
+async function headerOpened(page: Page, row: (typeof HEADER_ROWS)[number]) {
+  if (row === "pinned at 320px") {
+    await pinnedAt1400(page);
+    const grip = (await divider(page).boundingBox())!;
+    const y = grip.y + grip.height / 2;
+    await page.mouse.move(grip.x + grip.width / 2, y);
+    await page.mouse.down();
+    await page.mouse.move((await viewportRight(page)) - 10, y, { steps: 5 });
+    await page.mouse.up();
+    expect(await panelWidth(page)).toBe(320);
+  } else {
+    await openAt(page, row);
+    await askWarden(page).click();
+    await slidIn(page);
+  }
+  const pin = row === "pinned at 320px" ? ["Unpin"] : row >= 1100 ? ["Pin"] : [];
+  return {
+    header: panel(page).locator(".panel-header"),
+    names: ["New chat", "Clear chat", ...pin, "Close Ask Warden"],
+  };
+}
+
+for (const row of HEADER_ROWS) {
+  const label = typeof row === "number" ? `at ${row}px` : row;
+  test(`${label}, the panel header's New chat, Clear chat and ✕ each take a click, none covers another or the title, and nothing scrolls sideways`, async ({
     page,
   }) => {
-    await openAt(page, width);
-    await askWarden(page).click();
-    // Each box is read once the slide has ended, so they're compared in one place.
-    await slidIn(page);
-    const header = panel(page).locator(".panel-header");
-    const names = ["New chat", "Clear chat", ...(width >= 1100 ? ["Pin"] : []), "Close Ask Warden"];
+    const { header, names } = await headerOpened(page, row);
     const buttons = names.map((name) => header.getByRole("button", { name, exact: true }));
 
-    const boxes = [
-      (await header.getByRole("heading", { name: "Ask Warden", exact: true }).boundingBox())!,
-    ];
+    const title = header.getByRole("heading", { name: "Ask Warden", exact: true });
+    expect(await isOnTop(title)).toBe(true);
+    const boxes = [(await title.boundingBox())!];
     for (const button of buttons) {
       await expect(button).toBeVisible();
       expect(await isOnTop(button)).toBe(true);
@@ -564,6 +589,31 @@ for (const width of [390, 1024, 1600]) {
         () => document.documentElement.scrollWidth <= document.documentElement.clientWidth,
       ),
     ).toBe(true);
+  });
+
+  // #1205: when the row doesn't fit, the other buttons wrap under the title; ✕ keeps the title's row, at the right.
+  test(`${label}, the panel header's ✕ stays at its top right, on the title's row`, async ({
+    page,
+  }) => {
+    const { header } = await headerOpened(page, row);
+    const box = (await panel(page).boundingBox())!;
+    const title = (await header
+      .getByRole("heading", { name: "Ask Warden", exact: true })
+      .boundingBox())!;
+    const close = (await header
+      .getByRole("button", { name: "Close Ask Warden", exact: true })
+      .boundingBox())!;
+
+    // Within the header's 8px right padding of the panel's right edge, plus the floating panel's 1px border.
+    const border = await panel(page).evaluate((el) =>
+      parseFloat(getComputedStyle(el).borderRightWidth),
+    );
+    const gap = box.x + box.width - (close.x + close.width);
+    expect(gap).toBeGreaterThanOrEqual(0);
+    expect(gap).toBeLessThanOrEqual(8 + border);
+    expect(Math.abs(close.y + close.height / 2 - (title.y + title.height / 2))).toBeLessThanOrEqual(
+      4,
+    );
   });
 }
 
