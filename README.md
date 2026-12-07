@@ -11,7 +11,8 @@ risky agent configuration, Warden can open a Fix PR that a person merges. Vouch 
 Control in a Catalogue, such as VDA ISA 2027.1, so a Lead sees the Gaps before the audit.
 
 One app: a Hono server on Node 24 that serves the API under `/api` and the built React dashboard from one origin.
-Sign-in is Clerk; the database is Postgres 17 with pgvector.
+Sign-in is Clerk; the database is Postgres 17. It must offer the pgvector extension, kept for a later search but not
+used yet ([ADR 0002](docs/adr/0002-one-postgres-with-pgvector.md)).
 
 | Package | What |
 |---|---|
