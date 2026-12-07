@@ -27,7 +27,7 @@ import {
   type ChatTools,
   type ChatTurn,
 } from "./chat-agent.ts";
-import { CUT_MARK } from "./chat-prompt.ts";
+import { CHAT_AGENT_SYSTEM, CHAT_USER_MESSAGE_MAX_CHARS, CUT_MARK } from "./chat-prompt.ts";
 import { DEFAULT_PACK } from "../guard/default-pack.ts";
 import { JUDGE_RULES } from "../guard/judge-rules.ts";
 import { PATCH_RULE } from "../patch/scan.ts";
@@ -389,7 +389,8 @@ describe("Ask Warden's pack_rules (#1169)", () => {
     ).toEqual(
       JUDGE_RULES.map(
         (rule) =>
-          `${rule.ruleId}: Severity ${SEVERITY_WORDS[rule.severity]}. ${rule.title}. Looks for: ${rule.looksFor}`,
+          // In words about the session where the Judge's own text speaks to the Judge (#1194).
+          `${rule.ruleId}: Severity ${SEVERITY_WORDS[rule.severity]}. ${rule.title}. Looks for: ${rule.chatLooksFor ?? rule.looksFor}`,
       ),
     );
     expect(PATCH_RULE).toBe("patch/known-vulnerability");
@@ -404,6 +405,61 @@ describe("Ask Warden's pack_rules (#1169)", () => {
     const whole = fitToolResult("pack_rules", await tools.get("pack_rules")!(), Infinity)!;
 
     expect(whole.length).toBeLessThanOrEqual(CHAT_TOOL_ROOM_CHARS);
+  });
+
+  it.each([
+    ["the longest user message", CHAT_USER_MESSAGE_MAX_CHARS],
+    ["a user message 4,000 characters under the longest", CHAT_USER_MESSAGE_MAX_CHARS - 4_000],
+    [
+      "a user message CHAT_HISTORY_MAX_CHARS under the longest",
+      CHAT_USER_MESSAGE_MAX_CHARS - CHAT_HISTORY_MAX_CHARS,
+    ],
+  ])(
+    "comes back whole after the most earlier turns fitHistory keeps, with %s (#1194)",
+    async (_, userChars) => {
+      const tools = chatTools(throwingReads(), "team-1194", FINDING);
+      const whole = fitToolResult("pack_rules", await tools.get("pack_rules")!(), Infinity)!;
+      const messages: AgentMessage[] = [
+        { role: "system", content: CHAT_AGENT_SYSTEM },
+        { role: "user", content: "u".repeat(userChars) },
+      ];
+      // Many small turns, so fitHistory fills whatever room it gives earlier turns.
+      const turns: ChatTurn[] = Array.from({ length: 200 }, (_, i) => ({
+        question: `q${i}`,
+        finding: "f-1194",
+        answer: "a".repeat(100 - `q${i}`.length),
+      }));
+      const fitted = fitHistory(messages, turns);
+      const { call, seen } = callsIn(asking(["pack_rules"], "call_1194_pack_rules_"), FINAL);
+
+      const outcome = await createChatAgent({ call, tools }).run(fitted);
+
+      expect(outcome).toMatchObject({ calls: 2, cutShort: false });
+      const results = toolResults(seen[1]!);
+      expect(results).toHaveLength(1);
+      const result = results[0]![1];
+      expect(result).toBe(whole);
+      for (const rule of JUDGE_RULES) expect(result).toContain(`${rule.ruleId}: Severity`);
+      expect(result).toContain(`Patch's Rule: ${PATCH_RULE}.`);
+    },
+  );
+
+  it("speaks to no one: no line holds 'you' or 'your', the Judge's Rules' lines included, outside a Default Pack Rule's fix (#1194)", async () => {
+    const tools = chatTools(throwingReads(), "team-1194", FINDING);
+
+    const { lines } = await tools.get("pack_rules")!();
+
+    // A Default Pack Rule's fix is the text the Finding's record and card already give the person (guard/unapproved-ai-tool's
+    // says "your Team"), so it's left as it is; everything else, the Judge's Rules above all, says what happens in a session.
+    const spoken = lines.map((line) => {
+      const rule = DEFAULT_PACK.find((r) => line.endsWith(` Fix: ${r.fix}`));
+      return rule === undefined ? line : line.slice(0, -rule.fix.length);
+    });
+    const judgeLines = lines.filter((line) =>
+      JUDGE_RULES.some((rule) => line.startsWith(`${rule.ruleId}: `)),
+    );
+    expect(judgeLines).toHaveLength(JUDGE_RULES.length);
+    for (const line of spoken) expect(line).not.toMatch(/\byou(r|rs|rself)?\b/i);
   });
 
   it("is described to the model as giving the Judge's Rules beside the Default Pack's and Patch's (#1191)", () => {
@@ -648,9 +704,11 @@ describe("fitHistory (#1185)", () => {
   });
 
   it("with a record leaving less room than CHAT_HISTORY_MAX_CHARS, keeps only the turns that room holds", () => {
+    // The room CHAT_CALL_MAX_CHARS leaves once CHAT_TOOL_ROOM_CHARS is held for tool results (#1194).
+    const callMax = CHAT_CALL_MAX_CHARS - CHAT_TOOL_ROOM_CHARS;
     const record: AgentMessage = {
       role: "user",
-      content: "r".repeat(CHAT_CALL_MAX_CHARS - charsOf([system]) - 5_000),
+      content: "r".repeat(callMax - charsOf([system]) - 5_000),
     };
     const turns = [1, 2, 3].map((n) => turnOf(n, 2_000));
 
@@ -658,7 +716,7 @@ describe("fitHistory (#1185)", () => {
 
     expect(fitted).toHaveLength(2 + 2 * 2);
     expect(fitted.at(-1)).toEqual(record);
-    expect(charsOf(fitted)).toBeLessThanOrEqual(CHAT_CALL_MAX_CHARS);
+    expect(charsOf(fitted)).toBeLessThanOrEqual(callMax);
     expect(questionsIn(fitted).slice(0, -1)).toEqual(["q2", "q3"]);
   });
 

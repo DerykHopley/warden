@@ -46,8 +46,6 @@ import type { WriteGrants } from "../guard/write-grants.ts";
 import type { PatchAssessments } from "../patch/assessment.ts";
 import { createChatMessages, QuestionRefused } from "./answers.ts";
 import {
-  CHAT_CALL_MAX_CHARS,
-  CHAT_TOOL_ROOM_CHARS,
   CHAT_TOOLS,
   chatTools,
   ConversationFailed,
@@ -459,8 +457,8 @@ export function chatRoutes(deps: {
 
       // The person's latest conversation, or their first, and its earlier turns: read once, before the reservation, so
       // one that can't be read goes to the app's error handler with no call made. The agent's run starts from this
-      // read, so no read can fail while a call is open. Earlier turns never take the CHAT_TOOL_ROOM_CHARS kept for
-      // tool results.
+      // read, so no read can fail while a call is open. fitHistory keeps earlier turns out of the CHAT_TOOL_ROOM_CHARS
+      // held for tool results.
       let continued: Continued | undefined;
       let messages: AgentMessage[] = asked.messages;
       if (conversations !== undefined) {
@@ -469,9 +467,7 @@ export function chatRoutes(deps: {
           conversations.checkpointer(team, person),
           conversation,
         );
-        messages = fitHistory(asked.messages, turns, {
-          callMax: CHAT_CALL_MAX_CHARS - CHAT_TOOL_ROOM_CHARS,
-        });
+        messages = fitHistory(asked.messages, turns);
         continued = {
           conversation,
           checkpointer,

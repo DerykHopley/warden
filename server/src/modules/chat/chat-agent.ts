@@ -188,7 +188,8 @@ function entryLine(entry: HistoryEntry): string {
 /**
  * `pack_rules`' lines (#1169, #1191): Warden's own text, the Default Pack's Rules, the Judge's Rules and Patch's Rule,
  * with no Team data, so the tool reads nothing. A Judge Rule has no fix in Warden's text, so its line says what it
- * looks for where a Default Pack line says its fix.
+ * looks for where a Default Pack line says its fix: in words about the session (`chatLooksFor`, #1194), never the
+ * Judge's own words to the Judge.
  */
 const PACK_RULES_LINES: readonly string[] = [
   `The Default Pack: the Rules a Guard Scan checks, ${DEFAULT_PACK.length} of them, each with its Rule id, Severity, title and fix.`,
@@ -199,7 +200,7 @@ const PACK_RULES_LINES: readonly string[] = [
   `The Judge's Rules: the Rules the Judge checks in an Agent session's events, ${JUDGE_RULES.length} of them, each with its Rule id, Severity, title and what breaks it. The Judge's Rules carry no fix: Warden gives none for them.`,
   ...JUDGE_RULES.map(
     (rule) =>
-      `${rule.ruleId}: Severity ${SEVERITY_WORDS[rule.severity]}. ${rule.title}. Looks for: ${rule.looksFor}`,
+      `${rule.ruleId}: Severity ${SEVERITY_WORDS[rule.severity]}. ${rule.title}. Looks for: ${rule.chatLooksFor ?? rule.looksFor}`,
   ),
   `Patch's Rule: ${PATCH_RULE}. Patch's Scan checks a Product's dependencies for known CVEs.`,
 ];
@@ -392,12 +393,16 @@ export interface ChatAgent {
  * `messages` (the system message, then the current user message) with `turns`' newest whole turns between them, each
  * a user message with its question alone and an assistant message with its answer: at most `historyMax` characters,
  * and never more than the room `callMax` leaves after the two messages. The oldest are dropped first; a turn that
- * doesn't fit drops it and every older one.
+ * doesn't fit drops it and every older one. `callMax` holds CHAT_TOOL_ROOM_CHARS out of CHAT_CALL_MAX_CHARS, so
+ * whatever earlier turns it lets through, tool results keep that room (#1194).
  */
 export function fitHistory(
   messages: AgentMessage[],
   turns: readonly ChatTurn[],
-  { historyMax = CHAT_HISTORY_MAX_CHARS, callMax = CHAT_CALL_MAX_CHARS } = {},
+  {
+    historyMax = CHAT_HISTORY_MAX_CHARS,
+    callMax = CHAT_CALL_MAX_CHARS - CHAT_TOOL_ROOM_CHARS,
+  } = {},
 ): AgentMessage[] {
   const [system, ...rest] = messages;
   if (system === undefined || turns.length === 0) return messages;
