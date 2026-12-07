@@ -46,15 +46,23 @@ export interface UnreadPath {
   path: string;
 }
 
+/** One Asset and Rule pair a Scan's Assets and Rules name but the Scan didn't cover: the Asset was read in part. */
+export interface UncoveredPair {
+  asset: Asset;
+  rule: RuleId;
+}
+
 /**
- * A Scan, with what it covered and the files it couldn't read, whose Findings it neither sees nor marks Fixed; or a
- * Spot run, which covers nothing and so never marks a Finding Fixed.
+ * A Scan, with what it covered (its Assets and Rules, less the `uncovered` pairs) and the files it couldn't read,
+ * whose Findings it neither sees nor marks Fixed; or a Spot run, which covers nothing and so never marks a Finding
+ * Fixed.
  */
 export type Run =
   | (RunFields & {
       kind: "scan";
       covered: { assets: readonly Asset[]; rules: readonly RuleId[] };
       unread?: readonly UnreadPath[];
+      uncovered?: readonly UncoveredPair[];
     })
   | (RunFields & { kind: "spot_run" });
 
@@ -162,9 +170,16 @@ export async function applyRun(
     })
     .execute();
 
+  const uncovered = new Set(
+    (run.kind === "scan" ? (run.uncovered ?? []) : []).map(({ asset, rule }) =>
+      pairKey(asset, rule),
+    ),
+  );
   const coveredPairs =
     run.kind === "scan"
-      ? run.covered.assets.flatMap((asset) => run.covered.rules.map((rule) => ({ asset, rule })))
+      ? run.covered.assets
+          .flatMap((asset) => run.covered.rules.map((rule) => ({ asset, rule })))
+          .filter(({ asset, rule }) => !uncovered.has(pairKey(asset, rule)))
       : [];
   for (const pairs of chunks(coveredPairs)) {
     await tx

@@ -182,6 +182,14 @@ function decode(bytes: Uint8Array): string | undefined {
   }
 }
 
+/**
+ * A file's text, read from its bytes as the tar reader reads one: undefined for a binary file (a NUL in its first
+ * 8 KiB) or one that isn't strict UTF-8. For a file fetched on its own (a blob, #1273).
+ */
+export function fileText(bytes: Uint8Array): string | undefined {
+  return bytes.subarray(0, BINARY_SNIFF_BYTES).includes(0) ? undefined : decode(bytes);
+}
+
 /** A NUL-terminated header field as text. */
 function text(header: Buffer, offset: number, length: number): string | undefined {
   const field = header.subarray(offset, offset + length);
