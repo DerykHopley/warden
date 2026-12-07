@@ -1,6 +1,6 @@
 // The tar reader over tarballs the tests build: it yields each regular file under GitHub's top folder, its long names
-// from pax or GNU entries, skips and counts what a Scan can't read, and throws GitHubUnavailable for an archive past
-// its limits or one that's malformed, without reading further.
+// from pax or GNU entries, skips and counts what a Scan can't read, and throws RepoTooLarge for an archive past its
+// limits and GitHubUnavailable for one that's malformed, without reading further.
 import { randomBytes } from "node:crypto";
 import { gzipSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
@@ -18,7 +18,7 @@ import {
 import { rejection } from "../../../test/helpers.ts";
 import { GitHubUnavailable } from "./github.ts";
 import type { RepoFile } from "./repo-reader.ts";
-import { newArchiveCounts, readTarball, type ArchiveLimits } from "./tarball.ts";
+import { newArchiveCounts, readTarball, RepoTooLarge, type ArchiveLimits } from "./tarball.ts";
 
 const MiB = 1024 * 1024;
 
@@ -139,7 +139,7 @@ describe("readTarball", () => {
     expect(counts.uncompressedBytes).toBeGreaterThanOrEqual(5 * 512);
   });
 
-  it("throws GitHubUnavailable past the compressed limit, pulling nothing more", async () => {
+  it("throws RepoTooLarge, not GitHubUnavailable, past the compressed limit, pulling nothing more (#1268)", async () => {
     // Random bytes don't compress, so the archive is about as big as they are.
     const archive = gitHubTarball([file("noise.bin", randomBytes(64 * 1024))]);
     expect(archive.length).toBeGreaterThan(40_000);
@@ -147,12 +147,14 @@ describe("readTarball", () => {
 
     const error = await rejection(read(source, { compressedBytes: 10_000 }));
 
-    expect(error).toBeInstanceOf(GitHubUnavailable);
+    expect(error).toBeInstanceOf(RepoTooLarge);
+    expect(error).not.toBeInstanceOf(GitHubUnavailable);
+    expect(error).toMatchObject({ name: "RepoTooLarge", limit: "compressed", limitBytes: 10_000 });
     expect(error.message).toMatch(/past its 10000-byte compressed limit/);
     expect(pulled.chunks).toBe(11);
   });
 
-  it("throws GitHubUnavailable past the uncompressed limit, reading no further", async () => {
+  it("throws RepoTooLarge, not GitHubUnavailable, past the uncompressed limit, reading no further (#1268)", async () => {
     // The zeros pass the limit early; the random bytes after them are most of the download.
     const archive = gitHubTarball([
       file("zeros.txt", "0".repeat(2_000_000)),
@@ -162,7 +164,9 @@ describe("readTarball", () => {
 
     const error = await rejection(read(source, { uncompressedBytes: 100_000 }));
 
-    expect(error).toBeInstanceOf(GitHubUnavailable);
+    expect(error).toBeInstanceOf(RepoTooLarge);
+    expect(error).not.toBeInstanceOf(GitHubUnavailable);
+    expect(error).toMatchObject({ limit: "uncompressed", limitBytes: 100_000 });
     expect(error.message).toMatch(/past its 100000-byte uncompressed limit/);
     expect(pulled.chunks).toBeLessThan(Math.ceil(archive.length / 1000) / 2);
   });
