@@ -3,11 +3,12 @@
 // chat (an answer streamed in, its ends and refusals, no Finding in focus), the person's stored choice, Esc, the divider's keys and an Organization switch. The whole App
 // renders, Clerk and Warden's server faked; jsdom's window is 1024px wide, where the panel starts closed. Its starting
 // state by width is tested below the UI (panel.test.ts); its layout, motion and drag in the browser (e2e/).
-import { createEvent, fireEvent, render, screen, within } from "@testing-library/react";
+import { createEvent, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { PendingProposal } from "@warden/contracts";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { App } from "../src/App.tsx";
+import { useAskWardenChat } from "../src/AskWardenPanel.tsx";
 import { controlDetail, overviewBody } from "./audit-fixture.ts";
 import {
   answerStream,
@@ -1000,6 +1001,24 @@ describe("the person's latest conversation (story 6)", () => {
     // A loaded answer stands as it is: no line after it.
     const loadedAnswer = within(messageList()).getAllByRole("listitem")[1]!;
     expect(linesOf(loadedAnswer)).toEqual([TURNS[0]!.answer]);
+  });
+
+  it("is loading before the shell knows the Team, and reads nothing until it does", async () => {
+    serve({ me: meIn(TEAM, "member"), chatConversation: () => conversationOf() });
+    const getToken = () => Promise.resolve("t");
+    const onSessionEnded = vi.fn();
+    const hook = renderHook(
+      ({ teamKnown }) => useAskWardenChat({ getToken, team: TEAM, teamKnown, onSessionEnded }),
+      { initialProps: { teamKnown: false } },
+    );
+
+    expect(hook.result.current.loading).toBe(true);
+    await settle();
+    expect(callsTo("/api/chat/conversation")).toHaveLength(0);
+
+    hook.rerender({ teamKnown: true });
+    await vi.waitFor(() => expect(hook.result.current.loading).toBe(false));
+    expect(hook.result.current.messages.map((m) => m.text)).toEqual(LOADED.map(([, text]) => text));
   });
 
   it("is read while the panel is closed, and the closed button counts its questions", async () => {

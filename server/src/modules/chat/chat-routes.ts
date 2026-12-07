@@ -153,9 +153,7 @@ const toolNames = (answer: StreamedAnswer, tools: ChatTools) =>
 /** The stored turns of `person`'s latest conversation in `team`, oldest first; none without one. */
 async function latestTurns(conversations: ChatConversations, team: string, person: string) {
   const latest = await conversations.latest(team, person);
-  return latest === undefined
-    ? []
-    : storedTurns(conversations.checkpointer(team, person), latest);
+  return latest === undefined ? [] : storedTurns(conversations.checkpointer(team, person), latest);
 }
 
 /**

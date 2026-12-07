@@ -158,8 +158,13 @@ const rowsOf = (team: string, person: string) =>
     const count = async (table: "chat_checkpoints" | "chat_checkpoint_writes") =>
       ids.length === 0
         ? 0
-        : (await tx.selectFrom(table).select("conversation_id").where("conversation_id", "in", ids).execute())
-            .length;
+        : (
+            await tx
+              .selectFrom(table)
+              .select("conversation_id")
+              .where("conversation_id", "in", ids)
+              .execute()
+          ).length;
     return {
       conversations: ids.length,
       checkpoints: await count("chat_checkpoints"),
@@ -290,19 +295,22 @@ describe("DELETE /api/chat/conversations (Clear chat)", () => {
   it.each([
     ["an Admin's", ADMIN, MEMBER],
     ["a Member's", OTHER_MEMBER, MEMBER],
-  ])("%s deletes none of another person's conversations: their GET still gives their turns", async (_who, clearer, owner) => {
-    const { team, finding } = await guardTeam();
-    const { app } = chatApp();
-    await ask(app, team, owner, finding, "Is this key live?");
-    await ask(app, team, clearer, finding, "What is this?");
+  ])(
+    "%s deletes none of another person's conversations: their GET still gives their turns",
+    async (_who, clearer, owner) => {
+      const { team, finding } = await guardTeam();
+      const { app } = chatApp();
+      await ask(app, team, owner, finding, "Is this key live?");
+      await ask(app, team, clearer, finding, "What is this?");
 
-    expect((await clearChat(app, team, clearer)).status).toBe(204);
+      expect((await clearChat(app, team, clearer)).status).toBe(204);
 
-    expect((await conversationOf(app, team, owner)).turns).toEqual([
-      { question: "Is this key live?", answer: ANSWER },
-    ]);
-    expect((await rowsOf(team, clearer)).conversations).toBe(0);
-  });
+      expect((await conversationOf(app, team, owner)).turns).toEqual([
+        { question: "Is this key live?", answer: ANSWER },
+      ]);
+      expect((await rowsOf(team, clearer)).conversations).toBe(0);
+    },
+  );
 
   it("deletes none of the person's own conversations in another Team", async () => {
     const { team, finding } = await guardTeam();

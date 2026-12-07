@@ -187,7 +187,7 @@ export type AskWardenChat = {
   messages: ChatMessage[];
   /** Whether Warden's answer is open (waiting or streaming): one question at a time. */
   answering: boolean;
-  /** Whether the person's latest conversation is being read. */
+  /** Whether the person's latest conversation is still to be read, or being read. */
   loading: boolean;
   /** Whether it couldn't be read (LOAD_FAILED shows). */
   loadFailed: boolean;
@@ -376,7 +376,9 @@ export function useAskWardenChat({
   return {
     messages,
     answering,
-    loading: reading,
+    // Busy from the start, not only once the read is sent: a list that says it's settled before the shell knows the Team
+    // would be read as the conversation being empty.
+    loading: team !== null && current.load === "unread",
     loadFailed: current.load === "failed",
     changing,
     notice: current.notice,

@@ -93,7 +93,9 @@ test("Tab reaches the open panel's controls after the page's, in order, and then
   await expect(panel.getByRole("button", { name: "Propose accepting" })).toBeVisible();
 
   await lastRow.focus();
-  expect(await tabThrough(page, 8)).toEqual([
+  expect(await tabThrough(page, 10)).toEqual([
+    "button:New chat",
+    "button:Clear chat",
     "button:Pin",
     "button:Close Ask Warden",
     "button:Clear the focus",
@@ -107,8 +109,10 @@ test("Tab reaches the open panel's controls after the page's, in order, and then
   await panel.getByRole("button", { name: "Pin" }).click();
   await expect(panel).toHaveAttribute("data-shown", "pinned");
   await lastRow.focus();
-  expect(await tabThrough(page, 9)).toEqual([
+  expect(await tabThrough(page, 11)).toEqual([
     "div:Resize Ask Warden",
+    "button:New chat",
+    "button:Clear chat",
     "button:Unpin",
     "button:Close Ask Warden",
     "button:Clear the focus",

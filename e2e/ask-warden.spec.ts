@@ -3,7 +3,9 @@
 // to end: a Member's detail card for a chosen Finding, and the Proposal she made in it; and stories 1 and 2 of spec
 // #1072: her question about a Finding answered by the OpenRouter fake's canned stream (`fake-openrouter.ts`), and the
 // one-Finding reply on Overview, which sends nothing; and its stories 4, 3 and 5 (#1157, #1169): the agent's
-// `status_history`, `fix_pr` and `scan_coverage` tools, called when the fake is asked to by a marker in the question.
+// `status_history`, `fix_pr` and `scan_coverage` tools, called when the fake is asked to by a marker in the question;
+// and its story 6 (#1188): a person's latest conversation back after a reload, theirs alone, and New chat and Clear chat
+// in the panel's header at each width.
 import { readFileSync } from "node:fs";
 import type { Page } from "@playwright/test";
 import { DEMO_OBSERVATIONS, DEMO_OUTCOME } from "@warden/contracts/demo";
@@ -13,17 +15,34 @@ import {
   ACME,
   ANNIE,
   asAdmin,
+  BLUEBIRD,
   DAHLIA,
   expect,
   GRACE,
+  LINUS,
+  MARGARET,
   sessionToken,
   signInEachTest,
   signingKey,
+  signInOn,
   SIGNS_IN_ITSELF,
   test,
 } from "./session.ts";
 
 const panel = (page: Page) => page.getByRole("complementary", { name: "Ask Warden" });
+const messages = (page: Page) => panel(page).locator(".chat-message");
+
+/**
+ * Waits until the person's latest conversation has been read into the chat (story 6), and returns how many messages
+ * it brought: a test that counts its own messages counts those after it.
+ */
+async function conversationRead(page: Page) {
+  await expect(panel(page).getByRole("list", { name: "Messages" })).toHaveAttribute(
+    "aria-busy",
+    "false",
+  );
+  return messages(page).count();
+}
 const askWarden = (page: Page) => page.getByRole("button", { name: /^Ask Warden/ });
 const divider = (page: Page) => page.getByRole("separator", { name: "Resize Ask Warden" });
 
@@ -294,12 +313,14 @@ test("stories 1 and 2: a Member asks about one of Acme's Guard repo Findings, an
   await expect(panel(page).locator(".detail-card").getByRole("heading", { level: 3 })).toHaveText(
     target.title,
   );
+  // Grace's earlier questions in this run (the tests above and below ask too) come back first.
+  const earlier = await conversationRead(page);
 
   const first = await ask(page, "What is this?");
   await expect(first).toHaveText(ANSWER);
   const second = await ask(page, "How do I fix it?");
   await expect(second).toHaveText(ANSWER);
-  await expect(panel(page).locator(".chat-message").allTextContents()).resolves.toEqual([
+  expect((await messages(page).allTextContents()).slice(earlier)).toEqual([
     "What is this?",
     ANSWER,
     "How do I fix it?",
@@ -447,6 +468,102 @@ test(
     );
   },
 );
+
+test(
+  "story 6: Margaret's question about one of Bluebird's Findings is back after a reload and hers alone; New chat and Clear chat each empty her chat for good",
+  SIGNS_IN_ITSELF,
+  async ({ page, signIn, browser, baseURL }) => {
+    await signIn(MARGARET, BLUEBIRD);
+    const origin = new URL(baseURL!).origin;
+    const token = await sessionToken(await signingKey(), origin, MARGARET, BLUEBIRD, "member");
+    const findings = (await (
+      await fetch(`${origin}/api/findings`, { headers: { Authorization: `Bearer ${token}` } })
+    ).json()) as { findings: { id: string; title: string; rule_id: string }[] };
+    // The demo seed's Open secret: decisions.spec.ts, which reads Bluebird too, decides on other Findings.
+    const target = findings.findings.find((f) => f.rule_id === DEMO_OBSERVATIONS.secret.rule_id)!;
+    expect(target).toBeDefined();
+    const project = test.info().project.name;
+    const question = `Is this key still live? (${project})`;
+    const chatButton = (name: string) => panel(page).getByRole("button", { name, exact: true });
+    const reloaded = async () => {
+      await page.reload();
+      return conversationRead(page);
+    };
+
+    await page.setViewportSize({ width: 1024, height: 900 });
+    await page.goto(`/findings?finding=${target.id}`);
+    await expect(panel(page).locator(".detail-card").getByRole("heading", { level: 3 })).toHaveText(
+      target.title,
+    );
+    await conversationRead(page);
+    await expect(await ask(page, question)).toHaveText(ANSWER);
+
+    await reloaded();
+    expect((await messages(page).allTextContents()).slice(-2)).toEqual([question, ANSWER]);
+
+    // Linus, Bluebird's Admin, in a browser of his own: her conversation isn't his.
+    const context = await browser.newContext();
+    try {
+      const his = await context.newPage();
+      await signInOn(his, baseURL!, LINUS, BLUEBIRD);
+      await his.setViewportSize({ width: 1024, height: 900 });
+      await his.goto(`/findings?finding=${target.id}`);
+      await conversationRead(his);
+      await expect(messages(his).filter({ hasText: question })).toHaveCount(0);
+    } finally {
+      await context.close();
+    }
+
+    await chatButton("New chat").click();
+    await expect(messages(page)).toHaveCount(0);
+    expect(await reloaded()).toBe(0);
+
+    await expect(await ask(page, `Who can rotate it? (${project})`)).toHaveText(ANSWER);
+    await chatButton("Clear chat").click();
+    await expect(messages(page)).toHaveCount(0);
+    expect(await reloaded()).toBe(0);
+  },
+);
+
+for (const width of [390, 1024, 1600]) {
+  test(`at ${width}px, the panel header's New chat, Clear chat and ✕ each take a click, none covers another or the title, and nothing scrolls sideways`, async ({
+    page,
+  }) => {
+    await openAt(page, width);
+    await askWarden(page).click();
+    // Each box is read once the slide has ended, so they're compared in one place.
+    await slidIn(page);
+    const header = panel(page).locator(".panel-header");
+    const names = ["New chat", "Clear chat", ...(width >= 1100 ? ["Pin"] : []), "Close Ask Warden"];
+    const buttons = names.map((name) => header.getByRole("button", { name, exact: true }));
+
+    const boxes = [
+      (await header.getByRole("heading", { name: "Ask Warden", exact: true }).boundingBox())!,
+    ];
+    for (const button of buttons) {
+      await expect(button).toBeVisible();
+      expect(await isOnTop(button)).toBe(true);
+      boxes.push((await button.boundingBox())!);
+    }
+    // No two of the title and the buttons overlap: isOnTop checks each button's centre, this each whole box.
+    for (const [i, a] of boxes.entries()) {
+      for (const b of boxes.slice(i + 1)) {
+        const apart =
+          a.x + a.width <= b.x ||
+          b.x + b.width <= a.x ||
+          a.y + a.height <= b.y ||
+          b.y + b.height <= a.y;
+        expect(apart).toBe(true);
+      }
+    }
+    expect(await header.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= document.documentElement.clientWidth,
+      ),
+    ).toBe(true);
+  });
+}
 
 test.describe("motion", () => {
   const motion = (page: Page, selector: string) =>
