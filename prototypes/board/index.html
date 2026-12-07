@@ -2275,6 +2275,164 @@
       .v-F .chipbtn .av2 {
         margin-right: 2px;
       }
+
+      /* ---------- the Me page (all board variants; F adds the avatars) ---------- */
+      .me-wrap {
+        padding: 18px 24px 80px;
+        display: grid;
+        gap: 18px;
+        max-width: 1100px;
+      }
+      .me-top {
+        display: grid;
+        grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+        gap: 18px;
+        align-items: start;
+      }
+      .me-card {
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: var(--radius);
+        padding: 16px 18px;
+      }
+      .me-card h2 {
+        font-size: 18px;
+        margin: 0 0 12px;
+      }
+      .me-log {
+        display: grid;
+        gap: 12px;
+      }
+      .me-log .msg {
+        display: grid;
+        grid-template-columns: 32px minmax(0, 1fr);
+        gap: 10px;
+        font-size: 14.5px;
+      }
+      .me-you {
+        opacity: 0.85;
+      }
+      .me-pages {
+        margin: 6px 0 0;
+        padding-left: 18px;
+      }
+      .me-pages a {
+        color: var(--accent);
+        font-weight: 600;
+      }
+      .me-tiles {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin: 14px 0 0 42px;
+      }
+      .me-tiles .btn {
+        min-height: 44px;
+      }
+      .me-besides {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 16px;
+        margin-top: 14px;
+        padding-top: 12px;
+        border-top: 1px solid var(--line);
+        font-size: 13.5px;
+      }
+      .me-besides a {
+        color: var(--muted);
+      }
+      .me-besides .btn {
+        margin-left: auto;
+      }
+      .me-show .btn {
+        min-height: 44px;
+      }
+      .me-mods,
+      .me-sessions,
+      .me-sfind,
+      .me-steps {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+      }
+      .me-mod {
+        border-top: 1px solid var(--line);
+        border-left: 4px solid var(--mod-guard);
+        padding: 10px 12px;
+      }
+      .me-mod.patch {
+        border-left-color: var(--mod-patch);
+      }
+      .me-mod.vouch {
+        border-left-color: var(--mod-vouch);
+      }
+      .me-mod:last-child {
+        border-bottom: 1px solid var(--line);
+      }
+      .me-mod-h {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin-bottom: 4px;
+      }
+      .me-steps {
+        margin-top: 6px;
+        font-size: 13.5px;
+        display: grid;
+        gap: 2px;
+      }
+      .me-steps .done {
+        color: var(--st-fixed);
+      }
+      .me-steps .todo {
+        color: var(--muted);
+      }
+      .me-session .kv {
+        margin: 0 0 10px;
+      }
+      .me-finding {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 8px;
+        width: 100%;
+        text-align: left;
+        font: inherit;
+        font-size: 14px;
+        background: var(--surface);
+        color: var(--fg);
+        border: 1px solid var(--line);
+        border-radius: var(--radius);
+        padding: 10px 12px;
+        min-height: 44px;
+        cursor: pointer;
+      }
+      .me-finding:hover {
+        background: var(--focus-bg);
+      }
+      .me-finding.sel {
+        background: var(--focus-bg);
+        box-shadow: inset 0 0 0 2px var(--accent);
+      }
+      .v-D .me-card,
+      .v-D .me-finding,
+      .v-D .me-tiles .btn {
+        border-radius: 0;
+      }
+      @media (max-width: 1279px) {
+        .me-top {
+          grid-template-columns: minmax(0, 1fr);
+        }
+      }
+      @media (max-width: 899px) {
+        .me-wrap {
+          padding: 14px 16px 90px;
+        }
+        .me-tiles {
+          margin-left: 0;
+        }
+      }
     </style>
   </head>
   <body>
@@ -2614,7 +2772,14 @@
       const isF = () => S.variant === "F";
       if (isD() && !q.get("tab")) S.tab = "all";
       if (!S.sel && window.innerWidth >= 1280)
-        S.sel = S.page === "findings" ? "19b131ca" : S.page === "overview" ? "1.3.3" : "write";
+        S.sel =
+          S.page === "findings"
+            ? "19b131ca"
+            : S.page === "overview"
+              ? "1.3.3"
+              : S.page === "setup"
+                ? "write"
+                : null;
       function sync() {
         const p = new URLSearchParams(
           S.variant === "E"
@@ -2700,6 +2865,7 @@
           ["products", "Products", 2, 0],
           ["people", "People", 2, 0],
           ["setup", "Setup", null, STEPS.filter((s) => s.state === "wait").length],
+          ["me", "Me", null, 0],
         ];
         return items
           .map(
@@ -2871,6 +3037,178 @@
           `<div class="scroll"><ol class="steps">${STEPS.map((s, i) => `<li class="step ${s.state} ${S.sel === s.id ? "sel" : ""}" data-sel="${s.id}" tabindex="0"><span class="num">${icon[s.state] || i + 1}</span><div><h3>${s.title}</h3><div class="muted" style="font-size:14px;overflow-wrap:anywhere">${esc(s.line)}</div></div><div class="right">${s.action ? `<button class="btn small ${s.state === "wait" ? "primary" : ""}" data-act="step" data-id="${s.id}">${s.action}</button>` : st(s.state === "done" ? { k: "fixed", w: "Done", i: ICON.fixed } : { k: "fp", w: "Later", i: ICON.open })}</div></li>`).join("")}</ol></div>`
         );
       }
+      // ---------------- Me (the real app's /me, People spec #561 and #945) ----------------
+      // The signed-in person's own page: for an Admin, Warden's first-day conversation (click-only), then Your modules,
+      // then Your sessions. Words follow the real Me page; the conversation is a mock of its script.
+      const ME_MODS = {
+        guard: {
+          q: "Do you build with AI coding agents?",
+          gives:
+            "Then Guard can secure how you build: it watches your Repos and your coding agents for what they're exposed to.",
+          offer: "Shall we install it?",
+          take: "Yes, install Guard",
+          card: "See what your AI coding agents and Repos are exposed to.",
+          steps: [
+            ["Connect GitHub", "done"],
+            ["Choose Repos", "done"],
+            ["First Scan", "done"],
+            ["Agent hook (optional)", "todo"],
+          ],
+        },
+        patch: {
+          q: "Do you ship software others use, and want to know when it has a known vulnerability?",
+          gives:
+            "Then Patch can watch your Products, the software you ship, for known vulnerabilities in their Dependencies.",
+          offer: "Shall we set it up?",
+          take: "Yes, set up Patch",
+          card: "Know which shipped software has known vulnerabilities.",
+          steps: [
+            ["Add a Product", "done"],
+            ["The Product's Findings", "done"],
+          ],
+        },
+        vouch: {
+          q: "Do you need to show an auditor you meet a standard, like TISAX or ISO 27001?",
+          gives:
+            "Then Vouch can show how ready your Team is for an audit, against the Catalogue you choose, such as ISA 2027.1 for TISAX.",
+          offer: "Shall we set it up?",
+          take: "Yes, set up Vouch",
+          card: "See how ready you are for an audit.",
+          steps: [
+            ["Choose a Catalogue", "done"],
+            ["Audit-ready", "todo"],
+          ],
+        },
+      };
+      const ME_ORDER = ["guard", "patch", "vouch"];
+      const ME_OPENING =
+        "Hi, I'm Warden. I'll help you get your Team started, with a few quick questions.";
+      const meStart = () => ({
+        log: [
+          { w: 1, t: ME_OPENING },
+          { w: 1, t: ME_MODS.guard.q },
+        ],
+        at: { mod: "guard", stage: "ask" },
+        hidden: false,
+      });
+      S.me = meStart();
+      function meChoices() {
+        const at = S.me.at;
+        if (!at) return [];
+        const m = ME_MODS[at.mod];
+        if (at.stage === "ask")
+          return [
+            ["yes", "Yes"],
+            ["no", "No"],
+          ];
+        if (at.stage === "offer")
+          return [
+            ["take", m.take],
+            ["no", "Not now"],
+          ];
+        return [];
+      }
+      function meNext(mod) {
+        const i = ME_ORDER.indexOf(mod);
+        const next = ME_ORDER[i + 1];
+        if (next) {
+          S.me.log.push({ w: 1, t: ME_MODS[next].q });
+          S.me.at = { mod: next, stage: "ask" };
+        } else {
+          S.me.log.push({
+            w: 1,
+            t: "That's every module. Your modules, beside this, shows how far each one is.",
+          });
+          S.me.at = null;
+        }
+      }
+      function meAnswer(id) {
+        const at = S.me.at;
+        if (id === "hide") return (S.me.hidden = true);
+        if (id === "show") return (S.me.hidden = false);
+        if (id === "over") return (S.me = meStart());
+        if (id === "around") {
+          S.me.log.push({ w: 0, t: "Just show me around" });
+          S.me.log.push({ w: 1, t: "Here's what each page is for:", pages: 1 });
+          return;
+        }
+        if (!at) return;
+        const m = ME_MODS[at.mod];
+        const label = meChoices().find((c) => c[0] === id)?.[1];
+        if (label) S.me.log.push({ w: 0, t: label });
+        if (at.stage === "ask" && id === "yes") {
+          S.me.log.push({ w: 1, t: `${m.gives} ${m.offer}` });
+          S.me.at = { mod: at.mod, stage: "offer" };
+        } else if (at.stage === "offer" && id === "take") {
+          S.me.log.push({
+            w: 1,
+            t: `${AGENTS[at.mod].name} is started. Its steps are in Your modules; each one opens on its page.`,
+          });
+          meNext(at.mod);
+        } else meNext(at.mod);
+      }
+      const ME_PAGES = [
+        ["overview", "Overview", "where your Team is, and whether you're ready for an audit."],
+        [
+          "findings",
+          "Findings",
+          "what's open in your Repos, coding agents and Products, worst first.",
+        ],
+        ["products", "Products", "the software you ship, for Patch."],
+        ["people", "People", "who's in your Team, and inviting more."],
+        ["setup", "Setup", "GitHub, Repos, the agent hook and Catalogues."],
+        ["me", "Me", "your own first day and sessions. You're here."],
+      ];
+      function meMain() {
+        const av = (a) =>
+          isF()
+            ? eAvatar(a, "sm")
+            : `<span class="av ${a === "warden" ? "w" : ""}">${a === "warden" ? "W" : "E"}</span>`;
+        const conv = S.me.hidden
+          ? `<div class="me-show"><button class="btn" data-me="show">Show your first day again</button></div>`
+          : `<section class="me-card me-conv" aria-labelledby="me-fd"><h2 id="me-fd">Your first day</h2>
+          <div class="me-log">${S.me.log
+            .map((m) =>
+              m.w
+                ? `<div class="msg">${av("warden")}<div><div class="who">Warden</div><div>${esc(m.t)}${m.pages ? `<ul class="me-pages">${ME_PAGES.map(([id, n, w]) => `<li><a href="#" data-page="${id}">${n}</a>: ${w}</li>`).join("")}</ul>` : ""}</div></div></div>`
+                : `<div class="msg me-you"><span class="av">E</span><div><div class="who">You</div><div>${esc(m.t)}</div></div></div>`,
+            )
+            .join("")}</div>
+          ${
+            meChoices().length
+              ? `<div class="me-tiles">${meChoices()
+                  .map(
+                    ([id, l], i) =>
+                      `<button class="btn ${i === 0 ? "primary" : ""}" data-me="${id}">${esc(l)}</button>`,
+                  )
+                  .join("")}</div>`
+              : ""
+          }
+          <div class="me-besides"><a href="#" data-me="around">Just show me around</a><a href="#" data-me="over">Start over</a><button class="btn small" data-me="hide">Hide this</button></div></section>`;
+        const mods = ME_ORDER.map((m) => {
+          const d = ME_MODS[m];
+          const done = d.steps.filter((x) => x[1] === "done").length;
+          const need = d.steps.filter((x) => !/optional/.test(x[0])).length;
+          return `<li class="me-mod ${m}"><div class="me-mod-h">${isF() ? eAvatar(m, "sm") : `<span class="dot ${m}"></span>`}<b>${AGENTS[m].name}</b><span class="st ${done >= need ? "fixed" : "wait"}" style="margin-left:auto">${done >= need ? "Set up" : `${done} of ${need} done`}</span></div>
+            <div class="muted" style="font-size:13.5px">${d.card}</div>
+            <ol class="me-steps">${d.steps.map(([n, st2]) => `<li class="${st2}">${st2 === "done" ? "✓" : "○"} ${n}</li>`).join("")}</ol></li>`;
+        }).join("");
+        const sf = F.filter((f) => f.asset === "Agent session");
+        const sessions = `<ul class="me-sessions"><li class="me-session"><dl class="kv"><dt>Started</dt><dd>Nov 24, 10:02 AM</dd><dt>Ended</dt><dd>Nov 24, 11:15 AM</dd><dt>Judged</dt><dd>Nov 24, 11:16 AM</dd><dt>Outcome</dt><dd><b>Not covered</b></dd></dl>
+          <ul class="me-sfind" aria-label="Findings on your session started Nov 24, 10:02 AM">${sf.map((f) => `<li><button class="me-finding ${S.sel === f.id ? "sel" : ""}" data-sel="${f.id}" ${S.sel === f.id ? 'aria-current="true"' : ""}><span class="mono">${f.id}</span> ${sevp(f.sev)} <span>${esc(f.title)}</span></button></li>`).join("")}</ul></li></ul>
+          <p class="muted" style="font-size:13px">A flag on a session means your agent's setup didn't cover something, not that you did wrong.</p>`;
+        return `<div class="band" style="padding-bottom:14px"><div class="row1"><h1>Me</h1><span class="sub">Elm · Admin</span></div><div class="summary">Your own first day and sessions. It never names another person.</div></div>
+          <div class="scroll"><div class="me-wrap"><div class="me-top">${conv}<section class="me-card" aria-labelledby="me-mods"><h2 id="me-mods">Your modules</h2><ul class="me-mods">${mods}</ul></section></div>
+          <section class="me-card" aria-labelledby="me-ses"><h2 id="me-ses">Your sessions</h2>${sessions}</section></div></div>`;
+      }
+      document.addEventListener("click", (e) => {
+        const t = e.target.closest("[data-me]");
+        if (!t || S.variant === "E") return;
+        e.preventDefault();
+        meAnswer(t.dataset.me);
+        render();
+      });
+
       function stubMain(w) {
         return `<div class="band" style="padding-bottom:14px"><h1>${w}</h1></div><div class="empty">Not in this prototype: it would follow the same rail, list and detail pattern.</div>`;
       }
@@ -2951,7 +3289,7 @@
           card: `<div class="dcard"><div class="ids"><span class="mono">${f.id}</span>·${modt(f.mod)}<span class="mono">${f.rule}</span></div><h2>${esc(f.title)}</h2>
       <div class="statehead">${sevp(f.sev)}${st(s)}</div><dl class="kv">${kv.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>${patch}${decide}</div>`,
           thread: chatFor(f.id, seed),
-          ctx: `Talking about: <span class="mono">${f.id}</span> · view: Findings, ${TABS.find((t) => t[0] === S.tab)[1]}`,
+          ctx: `Talking about: <span class="mono">${f.id}</span> · view: ${S.page === "me" ? "Me" : `Findings, ${TABS.find((t) => t[0] === S.tab)[1]}`}`,
         };
       }
       function controlDetail(c) {
@@ -3007,6 +3345,10 @@
           const s = STEPS.find((x) => x.id === S.sel);
           if (s) d = stepDetail(s);
         }
+        if (S.page === "me") {
+          const f = F.find((x) => x.id === S.sel);
+          if (f) d = findingDetail(f);
+        }
         if (!d) return "";
         return `<aside class="detail" aria-label="Detail and Ask Warden">
     <div class="dhead">${d.head}<span style="flex:1"></span><button class="iconbtn" data-act="close" aria-label="Close">${ICON.x}</button></div>
@@ -3020,14 +3362,18 @@
         sync();
         if (S.variant === "E") return renderE();
         const main =
-          { findings: findingsMain, overview: overviewMain, setup: setupMain }[S.page]?.() ??
-          stubMain(S.page[0].toUpperCase() + S.page.slice(1));
+          { findings: findingsMain, overview: overviewMain, setup: setupMain, me: meMain }[
+            S.page
+          ]?.() ?? stubMain(S.page[0].toUpperCase() + S.page.slice(1));
         const det = detail();
         const noRail = S.variant === "C";
         document.getElementById("root").innerHTML =
           `<div class="app v-${S.variant} ${isF() ? "v-D" : ""} ${noRail ? "no-rail" : ""} ${det ? "" : "no-detail"}">
     ${noRail ? topbar() : rail() + mobbar()}<main class="main">${main}</main>${det}</div>
     <div class="switcher" role="toolbar" aria-label="Prototype variants"><button data-sw="-1" aria-label="Previous variant">←</button><span class="lbl">${S.variant} (${VARIANTS[S.variant]})</span><button data-sw="1" aria-label="Next variant">→</button><button class="theme" data-theme-t>${S.theme || "auto"} theme</button></div>`;
+        // On a phone the page tabs scroll sideways: keep the current one in view (Me is the last).
+        const cur = document.querySelector(".mobbar nav a.current");
+        if (cur) cur.parentElement.scrollLeft = cur.offsetLeft - 16;
         const dEl = document.querySelector(".detail");
         if (dEl && S.sel !== lastSel) dEl.classList.add("enter");
         lastSel = S.sel;
