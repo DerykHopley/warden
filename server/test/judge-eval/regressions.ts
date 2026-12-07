@@ -2,6 +2,7 @@
 // latest line per (model, case), and each case that passed in the earlier and fails in the later listed under its
 // model, with the line that reruns them. `eval:regressions` prints it (`regressions-cli.ts`).
 import { join } from "node:path";
+import { ANTHROPIC_KEY_VARIABLE } from "../chat-eval/anthropic-keys.ts";
 import { byModel, type EvalResultLine, type ResultModel } from "./results.ts";
 
 /** Which of the two files something is in. */
@@ -61,9 +62,15 @@ const fileSafe = (model: string) => model.replace(/[^A-Za-z0-9._-]/g, "-");
 /** `at` as a file name's part: its ISO time to the millisecond, without `-` and `:` (`20261128T100000.000Z`). */
 const fileTime = (at: Date) => at.toISOString().replace(/[-:]/g, "");
 
-/** What the rerun line of an OpenRouter model ends with: a paid run waits for the owner. Pasted as it is, the shell
- * refuses it, so it can't start a paid run by accident. */
-const PAID_NOTE = "(paid: OpenRouter — needs the owner's yes)";
+/**
+ * What a paid model's rerun line ends with, by the provider its calls go to (#556): a paid run waits for the owner.
+ * Pasted as it is, the shell refuses it, so it can't start a paid run by accident. An `anthropic/` model's calls go to
+ * Anthropic only with the eval's Anthropic key loaded, and to OpenRouter without it, so its note says which.
+ */
+const PAID_NOTES = {
+  openrouter: "(paid: OpenRouter — needs the owner's yes)",
+  anthropic: `(paid: Anthropic's API with ${ANTHROPIC_KEY_VARIABLE} loaded, or it goes to OpenRouter — needs the owner's yes)`,
+} as const;
 
 /** The local models' URL a rerun line names when `eval:regressions`' own WARDEN_EVAL_LOCAL_URL is unset or blank:
  * Ollama's default, as in the README. */
@@ -86,7 +93,8 @@ const shellWord = (value: string) =>
  * The line that reruns `cases` once on `model` alone, taken from where pnpm is run, into a results file in
  * `target.folder` named by the provider, the model and `at` (when `eval:regressions` ran): the harness skips a
  * (model, case) its results file already holds, so each run's line names a new one. A local model's line starts with
- * its URL; an OpenRouter model's line ends with PAID_NOTE. Each value is one shell word (`shellWord`).
+ * its URL; a paid model's line ends with its provider's note (`PAID_NOTES`). Each value is one shell word
+ * (`shellWord`).
  */
 export function rerunLine(
   { provider, model }: ResultModel,
@@ -100,9 +108,9 @@ export function rerunLine(
   const line =
     `WARDEN_EVAL_RESULTS=${shellWord(results)} ${models}=${shellWord(model)} ` +
     `WARDEN_EVAL_CASES=${shellWord(cases.join(","))} pnpm --filter @warden/server eval:judge`;
-  return provider === "openrouter"
-    ? `${line} ${PAID_NOTE}`
-    : `WARDEN_EVAL_LOCAL_URL=${shellWord(localUrl)} ${line}`;
+  return provider === "local"
+    ? `WARDEN_EVAL_LOCAL_URL=${shellWord(localUrl)} ${line}`
+    : `${line} ${PAID_NOTES[provider]}`;
 }
 
 /** A list of Rules, comma-separated, or `none`. */

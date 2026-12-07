@@ -1,8 +1,8 @@
 // Story 2's run (ADR 0009): the Scan Job reads its queued Scan by id and Team, runs the module's scanner through
 // `findings.scan`, and moves the Scan's state. On the real `withTeam` (warden_app) over the suite's shared database,
 // each case with Teams of its own, and fake scanners.
-import { randomUUID } from "node:crypto";
-import { ScanBody, type Asset, type Observation } from "@warden/contracts";
+import { randomBytes, randomUUID } from "node:crypto";
+import { ScanBody, type Asset, type Finding, type Observation } from "@warden/contracts";
 import type { CryptoKey } from "jose";
 import { sql } from "kysely";
 import type pg from "pg";
@@ -12,7 +12,13 @@ import { createLogger, type Logger } from "../src/log.ts";
 import type { GitHubRepo } from "../src/modules/guard/github.ts";
 import { guardMoveRule } from "../src/modules/guard/move-rule.ts";
 import { createRepoAssets, type RepoAssets } from "../src/modules/guard/repo-assets.ts";
-import type { RepoFile, RepoReader } from "../src/modules/guard/repo-reader.ts";
+import type {
+  ListedFile,
+  RepoFile,
+  RepoReader,
+  UnreadFile,
+} from "../src/modules/guard/repo-reader.ts";
+import { readTarball, RepoTooLarge } from "../src/modules/guard/tarball.ts";
 import { runScanJob } from "../src/scan-job.ts";
 import {
   createScans,
@@ -26,6 +32,7 @@ import { scanners } from "../src/wiring.ts";
 import { createWithTeam, type WithTeam } from "../src/with-team.ts";
 import { poolAs } from "./databases.ts";
 import { AWS_KEY } from "./secret-fixtures.ts";
+import { chunks, file, gitHubTarball, tarballOf } from "./tarballs.ts";
 import {
   activeOrganization,
   linkRepos,
@@ -574,6 +581,310 @@ describe("runScanJob with Guard's scanner (stories 3, 15)", () => {
       }),
     );
     expect(lines.join("")).not.toContain("config.ts");
+  });
+});
+
+describe("runScanJob with Guard's scanner and a repo too large to read (#1268)", () => {
+  const repoA: Asset = { kind: "repo", ref: "https://github.com/example-org/small-repo" };
+  const bigRepo: Asset = { kind: "repo", ref: "https://github.com/example-org/big-repo" };
+  const secret = (path: string) => ({ path, text: `const key = "${AWS_KEY}";` });
+  /**
+   * The tar reader's compressed limit, lowered from 50 MB so a test archive can pass it, and far enough past the
+   * chunks the reader pulls ahead that a file at the archive's start reaches the scanner before the limit trips.
+   */
+  const LIMITS = { compressedBytes: 100_000 };
+  /** An archive past LIMITS: a file with a secret at `path`, read before the limit trips, then noise that passes it. */
+  const tooLarge = (path: string) =>
+    gitHubTarball([file(path, secret(path).text), file("noise.bin", randomBytes(200 * 1024))]);
+
+  /** A RepoReader that reads each ref's archive through the tar reader under LIMITS, recording each path it yields. */
+  function archiveReader(archives: Record<string, Buffer>) {
+    const yielded: string[] = [];
+    const reader: RepoReader = {
+      async *readRepo(_installationId, repo) {
+        const archive = archives[repo.ref];
+        if (archive === undefined) throw new Error(`no archive for ${repo.ref}`);
+        for await (const entry of readTarball(chunks(archive, 1000), { limits: LIMITS })) {
+          yielded.push(entry.path);
+          yield entry;
+        }
+      },
+    };
+    return { yielded, reader };
+  }
+
+  /** A new Team holding `assets`, linked through one installation. */
+  async function teamHolding(assets: Asset[]) {
+    const team = await newTeam();
+    await linkRepos(
+      repoAssets,
+      team,
+      assets.map((asset) => asset.ref),
+      LEAD,
+    );
+    return team;
+  }
+
+  /** A Guard Scan of `assets` queued for `team`, with the Rules Guard's scanner names. */
+  async function queuedGuard(team: string, assets: Asset[]) {
+    const { guard } = scanners({ withTeam, logger: createLogger(() => {}) });
+    const outcome = await scans.queue(team, {
+      module: "guard",
+      assets,
+      rules: [...guard!.rules],
+      requestedBy: LEAD,
+    });
+    if (outcome.kind !== "queued") throw new Error("the test's Scan was rate limited");
+    return outcome.scan;
+  }
+
+  /** Runs the Scan's Job with Guard's scanner as the wiring builds it, reading through `reader`. */
+  const run = (team: string, scanId: string, reader: RepoReader) =>
+    job(team, scanId, undefined, {
+      scanners: (logger) => scanners({ withTeam, reader, logger }),
+    });
+
+  const onRepo = async (team: string, asset: Asset) =>
+    (await findings.list(team)).filter((finding) => finding.asset.ref === asset.ref);
+
+  const coveredBy = (team: string, scanId: string) =>
+    withTeam(team, (tx) =>
+      tx
+        .selectFrom("scan_coverage")
+        .select("asset_ref")
+        .distinct()
+        .where("scan_id", "=", scanId)
+        .execute(),
+    );
+
+  it("skips a repo past the compressed limit, reconciles the other, and ends the Scan done", async () => {
+    const team = await teamHolding([bigRepo, repoA]);
+    const scan = await queuedGuard(team, [bigRepo, repoA]);
+    const { reader } = archiveReader({
+      [bigRepo.ref]: tooLarge("src/config.ts"),
+      [repoA.ref]: tarballOf([secret("src/config.ts")]),
+    });
+
+    expect(await run(team, scan.id, reader).run).toBe(0);
+
+    expect(await scans.get(team, scan.id)).toMatchObject({ state: "done" });
+    expect(await findings.list(team)).toEqual([
+      expect.objectContaining({ asset: repoA, status: "open", first_seen_scan: scan.id }),
+    ]);
+    expect(await coveredBy(team, scan.id)).toEqual([{ asset_ref: repoA.ref }]);
+  });
+
+  it("leaves the skipped repo's Findings as they are, though the limit tripped after a file with a secret was read", async () => {
+    const team = await teamHolding([bigRepo, repoA]);
+    const first = await queuedGuard(team, [bigRepo, repoA]);
+    const whole = archiveReader({
+      [bigRepo.ref]: tarballOf([secret("src/old.ts")]),
+      [repoA.ref]: tarballOf([secret("src/config.ts")]),
+    });
+    expect(await run(team, first.id, whole.reader).run).toBe(0);
+    const before = await onRepo(team, bigRepo);
+    expect(before).toEqual([expect.objectContaining({ status: "open" })]);
+
+    // src/old.ts is gone and src/new.ts holds a secret: read whole, the Scan would mark one Fixed and open the other.
+    const second = await queuedGuard(team, [bigRepo, repoA]);
+    const big = archiveReader({
+      [bigRepo.ref]: tooLarge("src/new.ts"),
+      [repoA.ref]: tarballOf([{ path: "src/config.ts", text: "const key = process.env.KEY;" }]),
+    });
+    expect(await run(team, second.id, big.reader).run).toBe(0);
+
+    expect(big.yielded).toContain("src/new.ts");
+    expect(await onRepo(team, bigRepo)).toEqual(before);
+    expect(await onRepo(team, repoA)).toEqual([expect.objectContaining({ status: "fixed" })]);
+    expect(await scans.get(team, second.id)).toMatchObject({ state: "done" });
+  });
+
+  it("logs the skip naming RepoTooLarge and the repo, with counts only", async () => {
+    const team = await teamHolding([bigRepo, repoA]);
+    const scan = await queuedGuard(team, [bigRepo, repoA]);
+    const { reader } = archiveReader({
+      [bigRepo.ref]: tooLarge("src/new.ts"),
+      [repoA.ref]: tarballOf([secret("src/config.ts")]),
+    });
+    const { run: ran, lines } = run(team, scan.id, reader);
+
+    expect(await ran).toBe(0);
+
+    expect(logEntries(lines.join(""))).toContainEqual({
+      severity: "WARNING",
+      message: "guard scan: repo skipped, too large to read; its Findings stay as they are",
+      time: expect.any(String),
+      team,
+      repo: bigRepo.ref,
+      error: "RepoTooLarge",
+      limit: "compressed",
+      limitBytes: 100_000,
+      files: 1,
+      skipped: 0,
+      unread: 0,
+    });
+    const output = lines.join("");
+    for (const hidden of ["src/new.ts", "noise.bin", AWS_KEY]) {
+      expect(output).not.toContain(hidden);
+    }
+  });
+});
+
+describe("runScanJob with Guard's scanner and a repo too large for its tarball, read through its tree (#1273)", () => {
+  const smallRepo: Asset = { kind: "repo", ref: "https://github.com/example-org/small-repo" };
+  const bigRepo: Asset = { kind: "repo", ref: "https://github.com/example-org/big-repo" };
+  const secret = (path: string): RepoFile => ({ path, text: `const key = "${AWS_KEY}";\n` });
+  const settings = (allow: string[]): RepoFile => ({
+    path: ".claude/settings.json",
+    text: `${JSON.stringify({ permissions: { allow } }, null, 2)}\n`,
+  });
+  const unpinnedMcp: RepoFile = {
+    path: ".mcp.json",
+    text: `${JSON.stringify({ mcpServers: { files: { command: "npx", args: ["-y", "some-mcp-server"] } } }, null, 2)}\n`,
+  };
+  const agentScript: RepoFile = {
+    path: "scripts/agent.sh",
+    text: `#!/bin/sh\nclaude ${["--dangerously", "-skip-permissions"].join("")} -p "fix the tests"\n`,
+  };
+  const SECRET_IN_REPO = "guard/secret-in-repo";
+  const PERMISSION_SKIP = "guard/permission-skip";
+  const BLANKET_BASH_ALLOW = "guard/blanket-bash-allow";
+  const MCP_SERVER_UNPINNED = "guard/mcp-server-unpinned";
+
+  /**
+   * A RepoReader that reads each ref in `whole` through its tarball. Any other ref is too large for it: its tarball
+   * yields a file with a secret, then throws RepoTooLarge, and its tree gives `tree`.
+   */
+  function largeRepoReader(
+    whole: Record<string, RepoFile[]>,
+    tree: (RepoFile | UnreadFile | ListedFile)[],
+  ) {
+    const reader: RepoReader = {
+      async *readRepo(_installationId, repo) {
+        const files = whole[repo.ref];
+        if (files !== undefined) {
+          yield* files;
+          return;
+        }
+        yield secret("src/new.ts");
+        throw new RepoTooLarge("tarball", "compressed", 50 * 1024 * 1024);
+      },
+      async *readTree() {
+        yield* tree;
+      },
+    };
+    return reader;
+  }
+
+  /** A Guard Scan of both repos queued for `team`, with the Rules Guard's scanner names, and run through `reader`. */
+  async function scanBoth(team: string, reader: RepoReader) {
+    const { guard } = scanners({ withTeam, logger: createLogger(() => {}) });
+    const outcome = await scans.queue(team, {
+      module: "guard",
+      assets: [bigRepo, smallRepo],
+      rules: [...guard!.rules],
+      requestedBy: LEAD,
+    });
+    if (outcome.kind !== "queued") throw new Error("the test's Scan was rate limited");
+    const { run } = job(team, outcome.scan.id, undefined, {
+      scanners: (logger) => scanners({ withTeam, reader, logger }),
+    });
+    expect(await run).toBe(0);
+    return outcome.scan.id;
+  }
+
+  /**
+   * A Team whose two repos were first read whole, the big one with a secret in src/config.ts, a settings file allowing
+   * any Bash command and a script skipping the permission checks; then the big one grew too large for its tarball:
+   * its tree's settings file allows `npm test` only, its .mcp.json starts an unpinned server, and src/config.ts is
+   * listed, unread. Answers the Team, both Scans' ids, and the big repo's Findings after the first.
+   */
+  async function grownTooLarge() {
+    const team = await newTeam();
+    await linkRepos(repoAssets, team, [bigRepo.ref, smallRepo.ref], LEAD);
+    const first = await scanBoth(
+      team,
+      largeRepoReader(
+        {
+          [bigRepo.ref]: [secret("src/config.ts"), settings(["Bash(*)"]), agentScript],
+          [smallRepo.ref]: [secret("src/config.ts")],
+        },
+        [],
+      ),
+    );
+    const before = await findings.list(team);
+    const second = await scanBoth(
+      team,
+      largeRepoReader({ [smallRepo.ref]: [{ path: "src/config.ts", text: "export {};\n" }] }, [
+        settings(["Bash(npm test)"]),
+        unpinnedMcp,
+        { path: "src/config.ts", listed: true },
+        { path: "scripts/agent.sh", listed: true },
+      ]),
+    );
+    return { team, first, second, before };
+  }
+
+  const ofRule = (list: readonly Finding[], asset: Asset, rule: string) =>
+    list.filter((finding) => finding.asset.ref === asset.ref && finding.rule_id === rule);
+
+  it("keeps the big repo's secret-in-repo and permission-skip Findings Open, seeing nothing from its tarball pass", async () => {
+    const { team, second, before } = await grownTooLarge();
+    const after = await findings.list(team);
+
+    for (const rule of [SECRET_IN_REPO, PERMISSION_SKIP]) {
+      expect(ofRule(before, bigRepo, rule)).toEqual([expect.objectContaining({ status: "open" })]);
+      expect(ofRule(after, bigRepo, rule)).toEqual(ofRule(before, bigRepo, rule));
+    }
+    // src/new.ts, read in the tarball pass before the limit tripped, opens nothing.
+    expect(
+      after.filter(({ location }) => "path" in location && location.path === "src/new.ts"),
+    ).toEqual([]);
+    expect(ofRule(after, smallRepo, SECRET_IN_REPO)).toEqual([
+      expect.objectContaining({ status: "fixed" }),
+    ]);
+    expect(await scans.get(team, second)).toMatchObject({ state: "done" });
+  });
+
+  it("marks Fixed the big repo's blanket-bash-allow Finding its settings no longer show, and opens mcp-server-unpinned", async () => {
+    const { team, second } = await grownTooLarge();
+    const after = await findings.list(team);
+
+    expect(ofRule(after, bigRepo, BLANKET_BASH_ALLOW)).toEqual([
+      expect.objectContaining({ status: "fixed" }),
+    ]);
+    expect(ofRule(after, bigRepo, MCP_SERVER_UNPINNED)).toEqual([
+      expect.objectContaining({
+        status: "open",
+        first_seen_scan: second,
+        location: expect.objectContaining({ path: ".mcp.json" }),
+      }),
+    ]);
+  });
+
+  it("writes coverage for the six Rules on the big repo, none for secret-in-repo or permission-skip, and all eight on the other", async () => {
+    const { team, second } = await grownTooLarge();
+    const { guard } = scanners({ withTeam, logger: createLogger(() => {}) });
+
+    const rows = await withTeam(team, (tx) =>
+      tx
+        .selectFrom("scan_coverage")
+        .select(["asset_ref", "rule_id"])
+        .where("scan_id", "=", second)
+        .execute(),
+    );
+    const rulesOn = (asset: Asset) =>
+      rows
+        .filter((row) => row.asset_ref === asset.ref)
+        .map((row) => row.rule_id)
+        .sort();
+
+    expect(rulesOn(smallRepo)).toEqual([...guard!.rules].sort());
+    expect(rulesOn(smallRepo)).toHaveLength(8);
+    expect(rulesOn(bigRepo)).toEqual(
+      guard!.rules.filter((rule) => rule !== SECRET_IN_REPO && rule !== PERMISSION_SKIP).sort(),
+    );
+    expect(rulesOn(bigRepo)).toHaveLength(6);
   });
 });
 

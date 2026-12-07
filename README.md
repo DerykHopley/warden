@@ -502,9 +502,10 @@ about 150 tool calls each, with about 20 prompts a session.
 - **Per minute:** with all 10 working at once, a tool call every 3 seconds each is about 200 a minute, a third of the
   600 limit.
 - **Judge runs:** 40 a day, at most 80 calls.
-- **Cost:** at the default model's estimate of about $0.002 a session (the spec's estimate, not measured: #556
-  measures the hosted models), about $0.08 a day, or about $1.80 over 22 working days. At that estimate the $1 limit
-  is reached at about 500 sessions in a day.
+- **Cost:** at the default model's estimate of about $0.002 a session (the spec's estimate for a session this long;
+  the Judge's eval measured $0.0002 a session on Claude Haiku 5.5, on its short sessions of 2 to 8 events: #556, the
+  [eval report](docs/eval/report.md)'s Cost section), about $0.08 a day, or about $1.80 over 22 working days. At that
+  estimate the $1 limit is reached at about 500 sessions in a day.
 
 **The backlog past the limit, as it is today.** On a day the Team reaches its Daily spending limit, its later ended
 sessions wait unjudged. The daily Job's sweep starts at most 50 of them per Team a day, oldest end first, and those
@@ -582,7 +583,8 @@ Warden, runs the real Judge on it and adds one line per (model, case) to the res
 |---|---|
 | `WARDEN_EVAL_LOCAL_MODELS` | local models, comma-separated, run first (`qwen3:8b`) |
 | `WARDEN_EVAL_LOCAL_URL` | their OpenAI-compatible base URL (`http://localhost:11434/v1`) |
-| `WARDEN_EVAL_OPENROUTER_MODELS` | OpenRouter models, with `OPENROUTER_API_KEY` |
+| `WARDEN_EVAL_OPENROUTER_MODELS` | paid models, by their OpenRouter slugs: each goes to OpenRouter with `OPENROUTER_API_KEY`, except an `anthropic/` one when an Anthropic key below is set |
+| `WARDEN_EVAL_ANTHROPIC_API_KEY` | sends each `anthropic/` model straight to Anthropic's Messages API, never through OpenRouter; `WARDEN_EVAL_ANTHROPIC_BACKUP_API_KEY` takes over when it runs out of credit, or pays alone when it's unset |
 | `WARDEN_EVAL_RESULTS` | the JSON Lines results file (required); a relative path is taken from where pnpm runs |
 | `WARDEN_EVAL_SPLIT` | `dev`, `held-out` or `all` (the default) |
 | `WARDEN_EVAL_CASES` | only these cases, comma-separated |
@@ -592,8 +594,28 @@ A run needs a throwaway Postgres, as the server's tests do: the test setup refus
 its results file: a (model, case) already saved without an error isn't run again.
 
 **A run with `WARDEN_EVAL_OPENROUTER_MODELS` is paid,** so it runs only on the owner's yes, with a cost estimate first.
-The harness keeps its own ledger and stops before a case that could take OpenRouter's spending past
-`EVAL_PAID_CAP_USD` ($5), counting what the results file already spent. Local models cost nothing.
+The harness keeps its own ledger and stops before a case that could take the paid calls' spending past
+`EVAL_PAID_CAP_USD` ($5), counting what the results file already spent; each paid case's line prints its cost and what
+the run has spent of the cap. Local models cost nothing.
+
+**On Anthropic's API (#556).** With `.envrc`'s `WARDEN_EVAL_ANTHROPIC_API_KEY` loaded, Claude Haiku, Sonnet and Opus
+5.5 (`anthropic/claude-haiku-5.5`, `anthropic/claude-sonnet-5.5`, `anthropic/claude-opus-5.5`) go straight to
+Anthropic's Messages API through the chat eval's Anthropic client, and the run makes no OpenRouter call of any kind:
+the same models the live Judge calls through OpenRouter, by a different route. Anthropic's answers state tokens, not
+cost, so each call is priced from the Judge eval's fixed table of Anthropic's first-party prices (`ANTHROPIC_PRICES`).
+Each call asks for at most 8,192 tokens of answer (`ANTHROPIC_MAX_TOKENS`: the Judge's verdict with its thinking, with
+room to spare) and may take 10 minutes (`EVAL_ANTHROPIC_CALL_TIMEOUT_MS`). A call that states no usage (a 5xx, a
+timeout) is charged the most it could cost, its 8,192 tokens of output. A case not yet run on a model is taken at its
+calls' most before it starts (both of the Judge's calls at its largest prompt, stating no usage: about $0.03 on
+Haiku, $0.53 on Sonnet and $1.05 on Opus), so the run stops before one that could pass the cap. When the key runs out
+of credit with no backup key left, the run stops after that case, naming the key's variable; a rerun carries on. Each
+call sends the case's made-up session to Anthropic with no per-request zero-retention field (`docs/data.md`, the
+Anthropic API row), so a paid run there takes the committed public cases only. From the repo root, with a throwaway
+Postgres:
+
+```sh
+PGHOST=127.0.0.1 PGPORT=<spare port> WARDEN_EVAL_RESULTS=docs/eval/results/hosted-models.jsonl WARDEN_EVAL_SPLIT=all WARDEN_EVAL_OPENROUTER_MODELS=anthropic/claude-haiku-5.5,anthropic/claude-sonnet-5.5,anthropic/claude-opus-5.5 pnpm --filter @warden/server eval:judge
+```
 
 **Scoring.** `pnpm --filter @warden/server eval:score -- <results.jsonl>` prints each model's score per split, and
 each target met or missed, from a saved file, with no database and no model.
@@ -624,8 +646,10 @@ WARDEN_EVAL_LOCAL_URL=http://localhost:11434/v1 WARDEN_EVAL_RESULTS=docs/eval/re
 
 A path or URL the shell would split (a space, `$`, a quote) is single-quoted in the line.
 
-An OpenRouter model's line ends with `(paid: OpenRouter — needs the owner's yes)`: it's a paid run, and the shell
-refuses the line as it is, so drop the note only once the owner has said yes.
+An OpenRouter model's line ends with `(paid: OpenRouter — needs the owner's yes)`, and a model on Anthropic's API with
+`(paid: Anthropic's API with WARDEN_EVAL_ANTHROPIC_API_KEY loaded, or it goes to OpenRouter — needs the owner's yes)`:
+it's a paid run, and the shell refuses the line as it is, so drop the note only once the owner has said yes, and load
+the key first for the rerun to go to Anthropic again.
 
 A case in only one file is listed under "not in both", not as a regression. It exits 1 when a case broke, 0 when none
 did, and 2 at a wrong argument, a missing or bad file, or no model in both files.

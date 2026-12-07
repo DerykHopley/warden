@@ -336,6 +336,24 @@ describe("Ask Warden's status_history: Warden's own reasons by kind (#1163)", ()
     ]);
     expect(lines.map(reasonOf)).toEqual([person, job]);
   });
+
+  // The history read gives a write on a whole second with no milliseconds (`isoDateTime`), one write in a thousand.
+  // An entry four characters shorter fits more of a history cut to fit, so the chat eval's regrade, fitting a fresh
+  // seed's history into the length first sent, kept other entries than the answer's (#1178).
+  it("sends each entry's time with its milliseconds, so a history written on a whole second fits the same entries as one that wasn't (#1178)", async () => {
+    const history = (at: string) =>
+      Array<HistoryEntry>(50).fill({ ...entry({ kind: "person", id: "u" }, "Not real"), at });
+    const whole = await sent(history("2026-12-01T10:00:01Z"));
+    const other = await sent(history("2026-12-04T10:00:01.234Z"));
+
+    expect(whole[0]).toBe(
+      "2026-12-01T10:00:01.000Z: Status Open to Fixed, caused by a person's decision. Reason: Not real",
+    );
+    const fitted = (entries: string[]) =>
+      fitToolResult("status_history", { lines: ["Status history"], entries }, 2000)!;
+    expect(fitted(whole)).toMatch(/\n\d+ oldest entries left out/);
+    expect(fitted(whole).split("\n")).toHaveLength(fitted(other).split("\n").length);
+  });
 });
 
 /** Reads that throw on any call: a tool built with them reads nothing, or its result is a throw. */

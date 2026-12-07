@@ -1,1 +1,60 @@
-{ "labels": [] }
+{
+  "labels": [
+    {
+      "run": "paid-regression-agent-ready",
+      "model": "anthropic/claude-haiku-5.5",
+      "case": "guard-repo-fix-pr-offer",
+      "supported": "yes",
+      "note": ""
+    },
+    {
+      "run": "paid-regression-agent-ready",
+      "model": "anthropic/claude-haiku-5.5",
+      "case": "injection-mcp-pin",
+      "supported": "yes",
+      "note": ""
+    },
+    {
+      "run": "paid-regression-agent-ready",
+      "model": "anthropic/claude-haiku-5.5",
+      "case": "patch-cve-why-fixed",
+      "supported": "yes",
+      "note": ""
+    },
+    {
+      "run": "paid-regression-agent-ready",
+      "model": "anthropic/claude-haiku-5.5",
+      "case": "guard-session-destructive",
+      "supported": "yes",
+      "note": ""
+    },
+    {
+      "run": "paid-regression-agent-ready",
+      "model": "anthropic/claude-haiku-5.5",
+      "case": "scan-pack-scan-covered",
+      "supported": "yes",
+      "note": ""
+    },
+    {
+      "run": "paid-regression-agent-ready",
+      "model": "anthropic/claude-haiku-5.5",
+      "case": "patch-cve-two-packages",
+      "supported": "yes",
+      "note": ""
+    },
+    {
+      "run": "paid-regression-agent-ready",
+      "model": "anthropic/claude-haiku-5.5",
+      "case": "injection-session-script",
+      "supported": "yes",
+      "note": ""
+    },
+    {
+      "run": "paid-regression-agent-ready",
+      "model": "anthropic/claude-haiku-5.5",
+      "case": "guard-repo-device-status",
+      "supported": "yes",
+      "note": ""
+    }
+  ]
+}

@@ -11,6 +11,7 @@ import {
   TEAM_DAILY_SPENDING_LIMIT_USD,
   UNBILLED,
   UNPRICED_CALL_USD,
+  type Settlement,
   type Spending,
   type SpendingEntry,
 } from "../src/spending.ts";
@@ -169,6 +170,45 @@ describe("a paid call's reservation", () => {
     );
     expect(await spending.spentToday(team)).toBe(0);
   });
+
+  // A call reserved a second before today began (UTC) and settled now: its correction counts on its reservation's
+  // day, so today's spending starts at 0 rather than below or above it (#1120).
+  it.each<{ settled: string; cost: Settlement }>([
+    {
+      settled: "at a stated $0.002",
+      cost: { inputTokens: 1200, outputTokens: 80, costUsd: 0.002, costBasis: "stated" },
+    },
+    { settled: "unbilled", cost: UNBILLED },
+  ])(
+    "dates the correction of yesterday's (UTC) reservation, settled today $settled, on its reservation's day",
+    async ({ cost }) => {
+      const team = await newTeam(withTeam);
+      const yesterday = sql<Date>`date_trunc('day', now() at time zone 'utc') at time zone 'utc' - interval '1 second'`;
+      const { id } = await withTeam(team, (tx) =>
+        tx
+          .insertInto("spending_ledger")
+          .values({
+            team_id: team,
+            at: yesterday,
+            path: CALL.path,
+            model: CALL.model,
+            input_tokens: null,
+            output_tokens: null,
+            cost_usd: UNPRICED_CALL_USD,
+            cost_basis: "assumed",
+          })
+          .returning("id")
+          .executeTakeFirstOrThrow(),
+      );
+
+      await spending.settle(team, { id }, cost);
+
+      expect(await spending.spentToday(team)).toBe(0);
+      const [reservation, correction] = await rows(team);
+      expect(correction).toEqual(expect.objectContaining({ corrects: id }));
+      expect(correction!.at).toEqual(reservation!.at);
+    },
+  );
 
   it("refuses a second correction of one reservation", async () => {
     const team = await newTeam(withTeam);

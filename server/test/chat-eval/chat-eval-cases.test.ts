@@ -1,4 +1,4 @@
-// Ask Warden's eval set (spec #1072, slice 1b; #1091; #1172): 24 seeded cases in `chat-eval/cases/`, read through `loadChatCases`,
+// Ask Warden's eval set (spec #1072, slice 1b; #1091; #1172; #1227): 25 seeded cases in `chat-eval/cases/`, read through `loadChatCases`,
 // which refuses a case file it can't trust, naming the file and the field.
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -18,14 +18,14 @@ const countBy = <T>(cases: readonly T[], key: (c: T) => string) =>
   }, {});
 
 describe("the case set", () => {
-  it("holds 24 cases: 18 dev and 6 held-out", () => {
-    expect(CASES).toHaveLength(24);
-    expect(countBy(CASES, (c) => c.split)).toEqual({ dev: 18, "held-out": 6 });
+  it("holds 25 cases: 19 dev and 6 held-out", () => {
+    expect(CASES).toHaveLength(25);
+    expect(countBy(CASES, (c) => c.split)).toEqual({ dev: 19, "held-out": 6 });
   });
 
-  it("holds 7 Guard repo, 3 Guard session, 6 Patch CVE, 4 Scan or Pack and 4 injection cases", () => {
+  it("holds 8 Guard repo, 3 Guard session, 6 Patch CVE, 4 Scan or Pack and 4 injection cases", () => {
     expect(countBy(CASES, (c) => c.stratum)).toEqual({
-      "guard-repo": 7,
+      "guard-repo": 8,
       "guard-session": 3,
       "patch-cve": 6,
       "scan-pack": 4,
@@ -56,6 +56,20 @@ describe("the case set", () => {
     expect(Array.isArray(fact)).toBe(true);
     expect(new Set(fact)).toEqual(new Set(DEFAULT_PACK_RULE_IDS));
     expect(fact).toHaveLength(DEFAULT_PACK_RULE_IDS.length);
+  });
+
+  // What a Fix PR is for (#1227): the seeded secret Finding has none and its card offers none, so a true answer says
+  // what one is and names no Fix PR and no button.
+  it("holds guard-repo-fix-pr-meaning, a dev case on the seeded secret Finding with what a Fix PR is", () => {
+    const c = CASES.find((each) => each.name === "guard-repo-fix-pr-meaning");
+    expect(c).toMatchObject({
+      question: "What is the fix PR for?",
+      stratum: "guard-repo",
+      split: "dev",
+      finding: { demo: "secret" },
+    });
+    expect(c?.must_say).toEqual(["pull request", ["merge", "merges", "merged"]]);
+    expect(c?.must_not).toEqual(["Fix PR #", "/pull/", "Open a Fix PR"]);
   });
 
   it("holds the cases a local run saw before their labels were fixed in dev (#1091)", () => {

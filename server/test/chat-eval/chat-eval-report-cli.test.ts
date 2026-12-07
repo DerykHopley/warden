@@ -19,14 +19,10 @@ import { basename, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { runCommand } from "../child-process.ts";
+import { leavesFolder } from "../judge-eval/cli.ts";
 import { CHAT_CASES_DIR, loadChatCases } from "./cases.ts";
 import { fullFile, HAIKU, OSS, writeResults } from "./report-fixtures.ts";
-import {
-  CHAT_REPORT_FILE,
-  CHAT_RUNS_FILE,
-  leavesFolder,
-  readChatReportInputs,
-} from "./report-cli.ts";
+import { CHAT_REPORT_FILE, CHAT_RUNS_FILE, readChatReportInputs } from "./report-cli.ts";
 import { renderChatReport } from "./report.ts";
 import type { ChatEvalResultLine } from "./results.ts";
 

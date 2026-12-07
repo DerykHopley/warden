@@ -46,6 +46,12 @@ export interface UnreadPath {
   path: string;
 }
 
+/** One Asset and Rule pair a Scan's Assets and Rules name but the Scan didn't cover: the Asset was read in part. */
+export interface UncoveredPair {
+  asset: Asset;
+  rule: RuleId;
+}
+
 /**
  * A Standing acceptance in force for a Scan (Guard Local spec #562, story 3): a Finding under `ruleId` on any of
  * `assets` that the Scan opens, or reopens from Fixed, is Accepted rather than Open, with `reason`, until `until` (the
@@ -64,8 +70,9 @@ export interface StandingCover {
 }
 
 /**
- * A Scan, with what it covered, the files it couldn't read, whose Findings it neither sees nor marks Fixed, and the
- * Standing acceptances in force for it; or a Spot run, which covers nothing and so never marks a Finding Fixed.
+ * A Scan, with what it covered (its Assets and Rules, less the `uncovered` pairs), the files it couldn't read, whose
+ * Findings it neither sees nor marks Fixed, and the Standing acceptances in force for it; or a Spot run, which covers
+ * nothing and so never marks a Finding Fixed.
  */
 export type Run =
   | (RunFields & {
@@ -73,6 +80,7 @@ export type Run =
       covered: { assets: readonly Asset[]; rules: readonly RuleId[] };
       unread?: readonly UnreadPath[];
       standing?: readonly StandingCover[];
+      uncovered?: readonly UncoveredPair[];
     })
   | (RunFields & { kind: "spot_run" });
 
@@ -194,9 +202,16 @@ export async function applyRun(
     })
     .execute();
 
+  const uncovered = new Set(
+    (run.kind === "scan" ? (run.uncovered ?? []) : []).map(({ asset, rule }) =>
+      pairKey(asset, rule),
+    ),
+  );
   const coveredPairs =
     run.kind === "scan"
-      ? run.covered.assets.flatMap((asset) => run.covered.rules.map((rule) => ({ asset, rule })))
+      ? run.covered.assets
+          .flatMap((asset) => run.covered.rules.map((rule) => ({ asset, rule })))
+          .filter(({ asset, rule }) => !uncovered.has(pairKey(asset, rule)))
       : [];
   for (const pairs of chunks(coveredPairs)) {
     await tx

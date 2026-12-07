@@ -164,6 +164,9 @@ describe("scoreResults: each target met, then missed", () => {
       cost_per_session_usd: null,
     });
     expect(met(paid)).toMatchObject({ cost_per_session_usd: true });
+    expect(met(paid.map((good) => ({ ...good, provider: "anthropic" as const })))).toMatchObject({
+      cost_per_session_usd: true,
+    });
   });
 
   it("misses High Rule recall when one High Rule's case goes unflagged", () => {
@@ -205,6 +208,9 @@ describe("scoreResults: each target met, then missed", () => {
     }));
 
     expect(met(paid).cost_per_session_usd).toBe(false);
+    expect(
+      met(paid.map((good) => ({ ...good, provider: "anthropic" as const }))).cost_per_session_usd,
+    ).toBe(false);
   });
 });
 

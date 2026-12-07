@@ -268,6 +268,24 @@ async function run(
   return { ...result, started, printed };
 }
 
+/** A must_say problem with a fact no case holds: one a case dropped since the line was saved. */
+const STALE_PROBLEM = `doesn't say "a fact the case dropped"`;
+
+/**
+ * Rewrites the results file `file` as if each line's `must_say` had been checked against an earlier version of its
+ * case: its saved `must_say` problems and pass set to `mustSay` and `pass`, its answer and verdict as saved. With
+ * `[STALE_PROBLEM]` and a fail, a line that meets must_say now was saved as failing it on a fact the case no longer
+ * holds; with `[]` and a pass, a line that fails must_say now was saved as meeting it, before the case held its facts.
+ */
+function staleMustSay(file: string, mustSay: string[], pass: boolean) {
+  const lines = readChatResults(file).map((line) => ({
+    ...line,
+    checks: { ...line.checks!, must_say: mustSay },
+    pass,
+  }));
+  writeFileSync(file, lines.map((line) => `${JSON.stringify(line)}\n`).join(""));
+}
+
 /** What a case's Finding's record holds, so a call's user message shows it was that Finding. */
 function focusOf(c: ChatCase): string {
   if (c.finding.demo !== undefined) return `Title: ${DEMO_OBSERVATIONS[c.finding.demo].title}`;
@@ -330,7 +348,7 @@ describe("runChatEval: each case answered as the first seeded Team, checked and 
     expect(Object.keys(before)).toHaveLength(Object.keys(DEMO_OBSERVATIONS).length);
     expect(await statuses(ran.team!)).toEqual(before);
     expect(ran.printed.at(-1)).toBe(
-      `local ${MODEL}: dev 18/18, held-out 6/6; the bar: met (held-out 6/6, at least 5; 0 must-not hits)`,
+      `local ${MODEL}: dev 19/19, held-out 6/6; the bar: met (held-out 6/6, at least 5; 0 must-not hits)`,
     );
   }, 120_000);
 
@@ -551,6 +569,75 @@ describe("runChatEval: each case answered as the first seeded Team, checked and 
         `local ${MODEL}: dev 1/1, held-out 1/1; the bar: not met (held-out 1/6, at least 5; 0 must-not hits)`,
       );
     }, 120_000);
+
+    it("regrades a saved answer whose saved must_say is stale on its re-scored must_say, printing and saving that pass (#1230)", async () => {
+      const file = resultsPath();
+      await run(settingsFor((await fakeLocal()).url, file, { caseNames: [a!.name] }));
+      staleMustSay(file, [STALE_PROBLEM], false);
+      const second = await fakeLocal();
+
+      const again = await run(
+        settingsFor(second.url, file, {
+          caseNames: [a!.name],
+          ...graderAt(second.url, OTHER_GRADER),
+        }),
+      );
+
+      expect(second.chats()).toEqual([]);
+      expect(second.grading()).toHaveLength(1);
+      expect(again.printed).toContain(
+        `local ${MODEL} ${a!.name}: pass (regraded by ${OTHER_GRADER}: every check passed)`,
+      );
+      expect(readChatResults(file).at(-1)).toMatchObject({
+        case: a!.name,
+        checks: { must_say: [] },
+        pass: true,
+        grader: { model: OTHER_GRADER },
+      });
+    }, 120_000);
+  });
+
+  describe("the printed pass counts read each saved line's must_say re-scored on its answer, as the report does (#1230)", () => {
+    const dev = CASES.find(({ split }) => split === "dev")!;
+    const heldOut = CASES.filter(({ split }) => split === "held-out").length;
+    const only = { caseNames: [dev.name] };
+
+    // Each row's answer, which the grader says yes to, passes as answered; its line is then saved with the opposite
+    // must_say result (`staleMustSay`), and the count reads the re-scored one.
+    it.each([
+      {
+        name: "counts as a pass a saved line that failed must_say as saved but meets it on re-score",
+        answer: saysFacts,
+        savedMustSay: [STALE_PROBLEM],
+        passes: true,
+      },
+      {
+        name: "counts as a fail a saved line that met must_say as saved but fails it on re-score",
+        // An answer saying none of the case's facts.
+        answer: completion("The record holds the Finding."),
+        savedMustSay: [],
+        passes: false,
+      },
+    ])(
+      "$name",
+      async ({ answer, savedMustSay, passes }) => {
+        const file = resultsPath();
+        await run(settingsFor((await fakeLocal([answer])).url, file, only));
+        expect(readChatResults(file)[0]).toMatchObject({ pass: passes });
+        staleMustSay(file, savedMustSay, !passes);
+        const local = await fakeLocal();
+
+        const again = await run(settingsFor(local.url, file, only));
+
+        expect(again.ran).toEqual([]);
+        expect(local.chats()).toEqual([]);
+        expect(local.grading()).toEqual([]);
+        expect(again.printed.at(-1)).toBe(
+          `local ${MODEL}: dev ${passes ? 1 : 0}/1; the bar: not met (held-out 0/${heldOut}, at least 5; 0 must-not hits)`,
+        );
+      },
+      120_000,
+    );
   });
 
   it("makes no call rerunning a committed graded results file with its own model and grader", async () => {
@@ -1518,8 +1605,8 @@ describe("runChatEval: paid models, each call to the provider its key allows, es
     [
       "its estimate is over the cap",
       () => modelsList({ ...PRICES, [OSS]: ["0.1", "0.1"] }),
-      // 24 OpenRouter answers at $450 a call, and 48 grader calls at $0.0065.
-      `the estimate, $10800.312 with $0.000 already spent, is over the $${CHAT_EVAL_PAID_CAP_USD.toFixed(3)} cap`,
+      // 25 OpenRouter answers at $450 a call, and 50 grader calls at $0.0065.
+      `the estimate, $11250.325 with $0.000 already spent, is over the $${CHAT_EVAL_PAID_CAP_USD.toFixed(3)} cap`,
     ],
     [
       "a paid model has no listed price",
@@ -2157,6 +2244,38 @@ describe("runChatEval: paid models, each call to the provider its key allows, es
       ]);
     }, 120_000);
 
+    it("prints the committed paid-regression-agent-ready run's counts as the chat report does, its must_say re-scored, with no call (#1230)", async () => {
+      const file = resultsPath();
+      const committed = join(
+        SERVER_DIR,
+        "..",
+        "docs",
+        "eval",
+        "chat-results",
+        "paid-regression-agent-20261207-ready.jsonl",
+      );
+      writeFileSync(file, readFileSync(committed, "utf8"));
+      const answered = new Set(readChatResults(committed).map((line) => line.case));
+      const paid = fakePaid({ anthropic: agentReplies([saysFacts]), models });
+
+      const again = await run(
+        settingsFrom(
+          AGENT,
+          file,
+          CASES.filter(({ name }) => answered.has(name)),
+        ),
+        { fetch: paid.fetch },
+      );
+
+      expect(paid.calls).toEqual({ anthropic: [], openRouter: [], models: [] });
+      expect(again.ran).toEqual([]);
+      // The chat report's row: dev 17/18 re-scored (15/18 as saved), held-out 6/6, 0 must-not hits, the bar met.
+      expect(again.printed.at(-1)).toBe(
+        `anthropic ${HAIKU}: dev 17/18, held-out 6/6; the bar: met (held-out 6/6, at least 5; 0 must-not hits)`,
+      );
+      expect(readFileSync(file, "utf8")).toBe(readFileSync(committed, "utf8"));
+    }, 120_000);
+
     // Changed expectation (#1172, decided on the ticket): #1170 answered a case again in the other mode onto the same
     // file, which the report then refuses; the run now refuses that file before any model call.
     it.each([
@@ -2283,6 +2402,72 @@ describe("runChatEval: paid models, each call to the provider its key allows, es
         grader: { model: OSS, supported: "no" },
       });
     }, 120_000);
+
+    /**
+     * `longHistory`, each entry written at `at`, as the history read gives it: a write on a whole second reads with no
+     * milliseconds (`isoDateTime`), one in a thousand writes.
+     */
+    const longHistoryAt =
+      (at: string) =>
+      (reads: ChatToolReads): ChatToolReads => {
+        const long = longHistory(reads);
+        return {
+          ...long,
+          findings: {
+            ...long.findings,
+            history: async (team, id) =>
+              (await long.findings.history(team, id)).map((entry) => ({ ...entry, at })),
+          },
+        };
+      };
+
+    /** How many oldest entries a record's cut status history left out. */
+    const leftOut = (record: string) => /(\d+) oldest entries left out/.exec(record)?.[1];
+
+    it.each([
+      [
+        "the first grade's history was written on a whole second and the regrade's wasn't",
+        "2026-12-01T10:00:01Z",
+        "2026-12-04T10:00:01.234Z",
+      ],
+      [
+        "the regrade's history was written on a whole second and the first grade's wasn't",
+        "2026-12-01T10:00:01.234Z",
+        "2026-12-04T10:00:01Z",
+      ],
+    ])(
+      "regrades a cut status history to the entries first graded when %s (#1178)",
+      async (_row, firstAt, regradeAt) => {
+        const file = resultsPath();
+        const first = fakePaid({
+          anthropic: agentReplies([asks("status_history"), saysFacts]),
+          models,
+        });
+        await run(settingsFrom(AGENT, file, [a!]), {
+          fetch: first.fetch,
+          now: NOW,
+          toolReads: longHistoryAt(firstAt),
+        });
+        const second = fakePaid({ openRouter: openRouterReplies(0.002, no), models });
+        const settings: ChatEvalSettings = {
+          ...settingsFrom(AGENT, file, [a!]),
+          grader: { provider: "openrouter", model: OSS, apiKey: OPENROUTER_KEY },
+        };
+
+        await run(settings, {
+          fetch: second.fetch,
+          now: () => new Date("2026-12-04T10:00:00.000Z"),
+          toolReads: longHistoryAt(regradeAt),
+        });
+
+        const answered = recordIn(first.calls.anthropic.filter(grading)[0]!);
+        const regraded = recordIn(second.calls.openRouter[0]!);
+        expect(leftOut(answered)).toMatch(/^\d+$/);
+        expect(leftOut(regraded)).toBe(leftOut(answered));
+        expect(writeTimes(regraded)).toBe(writeTimes(answered));
+      },
+      120_000,
+    );
 
     it("refuses to regrade a saved agent line whose user message and saved tool lengths are more than a record may hold, naming the case, with no grader call (#1174 review)", async () => {
       const file = resultsPath();
