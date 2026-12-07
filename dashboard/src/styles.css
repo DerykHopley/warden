@@ -3080,7 +3080,9 @@ button.text-button {
   align-items: center;
   gap: 10px;
   min-height: 44px;
-  padding: 0 8px;
+  /* 10px above and below: a one-line step stays 44px high, and the link's 12px padding (its target) stays inside the
+     step, so the ring round the step holds it on a step that wraps too (#1225). */
+  padding: 10px 8px;
   border-radius: var(--radius);
   overflow-wrap: anywhere;
 }
@@ -3096,6 +3098,21 @@ button.text-button {
 .module-steps a {
   display: inline;
   padding: 12px 0;
+}
+
+/* While a step's link has keyboard focus, the ring goes round the whole step, its mark and every line of it, in place
+   of an aria-current step's outline; the link draws none of its own (#1225). An inline link's outline is drawn round
+   each line it sits on, its padding included, so on a step that wraps it cut through the next line and left "(optional)"
+   and "Done" outside it. A browser without :has() keeps the ring on the link, from the shared rule. */
+@supports selector(:has(a:focus-visible)) {
+  .module-steps li:has(a:focus-visible) {
+    outline: 3px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  .module-steps a:focus-visible {
+    outline: none;
+  }
 }
 
 /* A step's mark: its number, or ✓ once Done; drawn from data-mark, so it adds no words to the step. */
