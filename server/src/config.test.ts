@@ -32,6 +32,9 @@ const githubWrite = {
   GITHUB_WRITE_APP_PRIVATE_KEY: appKey,
 };
 
+/** Whitespace-only values, which count as empty ones do (#1123). */
+const WHITESPACE = [" ", "\t", " \n "];
+
 /** The ConfigError `run` throws. */
 function configError(run: () => unknown): ConfigError {
   try {
@@ -71,6 +74,55 @@ describe("loadConfig", () => {
     );
     expect(error.variables).toEqual(["CLERK_SECRET_KEY", "PGHOST", "PGUSER", "PGDATABASE"]);
     expect(error.message).not.toContain("pw-value");
+  });
+
+  // A whitespace-only value counts as an empty one (#1123), so a blank required setting stops the start as a missing one.
+  it.each(WHITESPACE)(
+    "names every whitespace-only required variable %j as missing, and no value",
+    (blank) => {
+      const error = configError(() =>
+        loadConfig({
+          CLERK_SECRET_KEY: blank,
+          VITE_CLERK_PUBLISHABLE_KEY: blank,
+          PGHOST: blank,
+          PGUSER: blank,
+          PGDATABASE: blank,
+          PGPASSWORD: "pw-value",
+        }),
+      );
+      expect(error.variables).toEqual([
+        "CLERK_SECRET_KEY",
+        "VITE_CLERK_PUBLISHABLE_KEY",
+        "PGHOST",
+        "PGUSER",
+        "PGDATABASE",
+      ]);
+      expect(error.message).toBe(
+        "Missing or invalid environment variable(s): CLERK_SECRET_KEY, VITE_CLERK_PUBLISHABLE_KEY, PGHOST, PGUSER, PGDATABASE",
+      );
+    },
+  );
+
+  it.each(["CLERK_SECRET_KEY", "PGHOST", "PGUSER", "PGDATABASE"])(
+    "names a whitespace-only %s beside the others set, and only it",
+    (name) => {
+      expect(configError(() => loadConfig({ ...env, [name]: " \t " })).variables).toEqual([name]);
+    },
+  );
+
+  // Each optional setting, whitespace-only, reads as it does unset (#1123).
+  it.each([
+    "CLERK_JWT_KEY",
+    "CLERK_AUTHORIZED_PARTIES",
+    "K_SERVICE",
+    "WARDEN_SCAN_JOB",
+    "WARDEN_PSEUDONYM_KEY",
+    "WARDEN_TEAM_CREATORS",
+    "OPENROUTER_API_KEY",
+  ])("reads a whitespace-only %s as unset", (name) => {
+    for (const blank of WHITESPACE) {
+      expect(loadConfig({ ...env, [name]: blank })).toEqual(loadConfig(env));
+    }
   });
 
   it("refuses a publishable key that holds no Frontend API host, without printing it", () => {
@@ -179,6 +231,28 @@ describe("loadConfig", () => {
       expect(loadConfig({ ...env, ...empty }).github).toBeUndefined();
     });
 
+    it.each(WHITESPACE)(
+      "leaves github undefined when all three are whitespace-only %j",
+      (blank) => {
+        const blanks = {
+          GITHUB_APP_CLIENT_ID: blank,
+          GITHUB_APP_CLIENT_SECRET: blank,
+          GITHUB_APP_PRIVATE_KEY: blank,
+        };
+        expect(loadConfig({ ...env, ...blanks }).github).toBeUndefined();
+      },
+    );
+
+    it.each(Object.keys(github))(
+      "names a whitespace-only %s beside the other two set, and no value",
+      (name) => {
+        const error = configError(() => loadConfig({ ...env, ...github, [name]: " \t " }));
+        expect(error.variables).toEqual([name]);
+        expect(error.message).not.toContain(github.GITHUB_APP_CLIENT_SECRET);
+        expect(error.message).not.toContain("BEGIN");
+      },
+    );
+
     it.each([
       [
         "only the client id",
@@ -264,6 +338,28 @@ describe("loadConfig", () => {
       expect(loadConfig(env).githubWrite).toBeUndefined();
     });
 
+    it.each(WHITESPACE)(
+      "leaves githubWrite undefined when all three are whitespace-only %j",
+      (blank) => {
+        const blanks = {
+          GITHUB_WRITE_APP_CLIENT_ID: blank,
+          GITHUB_WRITE_APP_CLIENT_SECRET: blank,
+          GITHUB_WRITE_APP_PRIVATE_KEY: blank,
+        };
+        expect(loadConfig({ ...env, ...blanks }).githubWrite).toBeUndefined();
+      },
+    );
+
+    it.each(Object.keys(githubWrite))(
+      "names a whitespace-only %s beside the other two set, and no value",
+      (name) => {
+        const error = configError(() => loadConfig({ ...env, ...githubWrite, [name]: " \t " }));
+        expect(error.variables).toEqual([name]);
+        expect(error.message).not.toContain(githubWrite.GITHUB_WRITE_APP_CLIENT_SECRET);
+        expect(error.message).not.toContain("BEGIN");
+      },
+    );
+
     it.each([
       [
         "only the client id",
@@ -325,6 +421,17 @@ describe("loadConfig", () => {
       expect(loadConfig({ ...env, OPENROUTER_API_KEY: "" }).openRouterApiKey).toBeUndefined();
     });
 
+    // A blank key would be sent as a blank bearer token, a 502 after a call rather than a 503 with none (#1123).
+    it.each(WHITESPACE)("leaves openRouterApiKey undefined when whitespace-only %j", (blank) => {
+      expect(loadConfig({ ...env, OPENROUTER_API_KEY: blank }).openRouterApiKey).toBeUndefined();
+    });
+
+    it("reads a key with spaces around it as given, untrimmed", () => {
+      expect(loadConfig({ ...env, OPENROUTER_API_KEY: " sk-or-v1-test " }).openRouterApiKey).toBe(
+        " sk-or-v1-test ",
+      );
+    });
+
     it("reads the key when set", () => {
       expect(loadConfig({ ...env, OPENROUTER_API_KEY: "sk-or-v1-test" }).openRouterApiKey).toBe(
         "sk-or-v1-test",
@@ -366,6 +473,29 @@ describe("loadConfig", () => {
       ).toBeUndefined();
     });
 
+    it.each(WHITESPACE)(
+      "leaves langfuse undefined with both keys whitespace-only %j, so nothing is traced",
+      (blank) => {
+        expect(
+          loadConfig({
+            ...env,
+            LANGFUSE_PUBLIC_KEY: blank,
+            LANGFUSE_SECRET_KEY: blank,
+            LANGFUSE_BASE_URL: blank,
+          }).langfuse,
+        ).toBeUndefined();
+      },
+    );
+
+    it.each(WHITESPACE)(
+      "takes Langfuse's EU region for a whitespace-only LANGFUSE_BASE_URL %j",
+      (blank) => {
+        expect(loadConfig({ ...env, ...keys, LANGFUSE_BASE_URL: blank }).langfuse?.baseUrl).toBe(
+          "https://cloud.langfuse.com",
+        );
+      },
+    );
+
     it.each([
       [
         "LANGFUSE_PUBLIC_KEY alone",
@@ -381,6 +511,11 @@ describe("loadConfig", () => {
         "LANGFUSE_PUBLIC_KEY beside an empty LANGFUSE_SECRET_KEY",
         { LANGFUSE_PUBLIC_KEY: "pk-lf-planted", LANGFUSE_SECRET_KEY: "" },
         "LANGFUSE_SECRET_KEY",
+      ],
+      [
+        "LANGFUSE_SECRET_KEY beside a whitespace-only LANGFUSE_PUBLIC_KEY",
+        { LANGFUSE_PUBLIC_KEY: " \t ", LANGFUSE_SECRET_KEY: "sk-lf-planted" },
+        "LANGFUSE_PUBLIC_KEY",
       ],
     ])("refuses %s at start, naming the one missing and no value", (_name, set, missing) => {
       const error = configError(() => loadConfig({ ...env, ...set }));
@@ -534,6 +669,12 @@ describe("gitHubReaderSettings (the Scan Job's)", () => {
     ).toBeUndefined();
   });
 
+  it.each(WHITESPACE)("answers undefined with both variables whitespace-only %j", (blank) => {
+    expect(
+      gitHubReaderSettings({ GITHUB_APP_CLIENT_ID: blank, GITHUB_APP_PRIVATE_KEY: blank }),
+    ).toBeUndefined();
+  });
+
   it("answers the client id and key with both, needing no client secret", () => {
     expect(gitHubReaderSettings(reader)).toEqual({
       clientId: reader.GITHUB_APP_CLIENT_ID,
@@ -585,6 +726,11 @@ describe("gitHubReaderSettings (the Scan Job's)", () => {
     [
       "the key with an empty client id",
       { ...reader, GITHUB_APP_CLIENT_ID: "" },
+      "GITHUB_APP_CLIENT_ID",
+    ],
+    [
+      "the key with a whitespace-only client id",
+      { ...reader, GITHUB_APP_CLIENT_ID: " \t " },
       "GITHUB_APP_CLIENT_ID",
     ],
   ])("refuses %s, naming the missing variable and no value", (_name, some, missing) => {
@@ -643,6 +789,27 @@ describe("judgeSettings (the Scan Job's, for a Judge run)", () => {
         langfuse: undefined,
       });
       expect(DEFAULT_JUDGE_MODEL).toBe("anthropic/claude-haiku-5.5");
+    },
+  );
+
+  // A blank key would reach OpenRouter as a blank bearer token, and a blank model as no model (#1123).
+  it.each(WHITESPACE)(
+    "leaves the key undefined, takes Claude Haiku 5.5 and traces nothing when they're whitespace-only %j",
+    (blank) => {
+      expect(
+        judgeSettings({
+          OPENROUTER_API_KEY: blank,
+          WARDEN_JUDGE_MODEL: blank,
+          LANGFUSE_PUBLIC_KEY: blank,
+          LANGFUSE_SECRET_KEY: blank,
+          LANGFUSE_BASE_URL: blank,
+        }),
+      ).toEqual({
+        apiKey: undefined,
+        model: DEFAULT_JUDGE_MODEL,
+        allowLocalhost: false,
+        langfuse: undefined,
+      });
     },
   );
 
