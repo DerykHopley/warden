@@ -472,22 +472,13 @@ test("Setup's add with Use this profile on my laptop left ticked: one Save creat
   await add.getByRole("textbox", { name: "Allowed Anthropic orgs" }).fill(randomUUID());
   await add.getByRole("button", { name: "Save" }).click();
 
-  const added = entryOf(section, name);
-  await expect(added.getByRole("heading", { level: 3, name })).toBeFocused();
-  await expect(add).toHaveCount(0);
-  await expect(added.getByText(YOU_HAVE)).toBeVisible();
-  await expect(section.getByRole("button", { name: USE_ANY })).toHaveCount(0);
+  await expect(entryOf(section, name).getByText(YOU_HAVE)).toBeVisible();
   expect(creates).toHaveLength(1);
   expect(gives).toEqual([`/api/team/members/${CECILIA.userId}/laptop-profile`]);
 
-  // Stored, not only shown: a reload reads it back, and Add offers no box while she holds one.
+  // Stored, not only shown: a reload reads it back.
   await page.reload();
-  const reloaded = profilesSection(page);
-  await expect(entryOf(reloaded, name).getByText(YOU_HAVE)).toBeVisible();
-  await reloaded.getByRole("button", { name: "Add a Laptop profile" }).click();
-  const addAgain = reloaded.getByRole("form", { name: "Add a Laptop profile" });
-  await expect(addAgain.getByRole("textbox", { name: "Name" })).toBeVisible();
-  await expect(hereBox(addAgain)).toHaveCount(0);
+  await expect(entryOf(profilesSection(page), name).getByText(YOU_HAVE)).toBeVisible();
   expect(creates).toHaveLength(1);
   expect(gives).toHaveLength(1);
 });

@@ -2554,6 +2554,105 @@ describe("LaptopProfilesSection: Use this profile on my laptop", () => {
     },
   );
 
+  // The two answers that take the line off the new card: a 404 says the profile has gone, and a 401 ends the session.
+  it("ticked, a create that lands and a give answered 404 puts the line above the list, focused, and reads the list again", async () => {
+    const reread = deferred<Response>();
+    let reads = 0;
+    renderSection("admin", {
+      laptopProfiles: () => (++reads === 1 ? profilesOf(laptops, contractors)() : reread.promise),
+      saveLaptopProfile: () => json(201, added),
+      assignLaptopProfile: () => json(404, { error: "No such Laptop profile in your Team" }),
+    });
+    await screen.findByRole("heading", { name: "Kauri laptops" });
+
+    await fillAdd({ use: true });
+    await userEvent.click(save());
+
+    const line = await screen.findByRole("alert");
+    expect(line.textContent).toBe(GONE);
+    await vi.waitFor(() => expect(line).toHaveFocus());
+    expect(profileList()).not.toContainElement(line);
+    expect(screen.queryByRole("form")).toBeNull();
+    await vi.waitFor(() => expect(reads).toBe(2));
+
+    // Deleted meanwhile: the read again lists the Team's profiles without it.
+    reread.resolve(profilesOf(laptops, contractors)());
+
+    await vi.waitFor(() => expect(screen.queryByRole("heading", { name: "Interns" })).toBeNull());
+    expect(screen.getByRole("alert").textContent).toBe(GONE);
+    expect(sends()).toHaveLength(1);
+    expect(gives()).toHaveLength(1);
+  });
+
+  it("ticked, a create that lands and a give answered 401 ends the session", async () => {
+    const { onSessionEnded } = renderSection("admin", {
+      saveLaptopProfile: () => json(201, added),
+      assignLaptopProfile: () => json(401, {}),
+    });
+    await screen.findByRole("heading", { name: "Kauri laptops" });
+
+    await fillAdd({ use: true });
+    await userEvent.click(save());
+
+    await vi.waitFor(() => expect(onSessionEnded).toHaveBeenCalledOnce());
+    expect(gives()).toHaveLength(1);
+  });
+
+  // A Retry's list that answers while the Save runs is the list the profile joins: the give's read again starts from
+  // it, so its line, and Add's Save, wait for that read (#842), as they do on the list the press found (#1267 review).
+  it("ticked, when a Retry's list answers while the Save runs and the give is refused with a 409 profile_held, the line stays and Add's Save waits until the read again answers", async () => {
+    const create = deferred<Response>();
+    const reread = deferred<Response>();
+    let reads = 0;
+    let given = 0;
+    renderSection("admin", {
+      laptopProfiles: () => {
+        reads += 1;
+        // The card's give's read again gets no answer, which puts Retry above the list; the Save's give's is held.
+        if (reads === 2) return Promise.reject(new TypeError("Failed to fetch"));
+        if (reads === 4) return reread.promise;
+        return profilesOf(laptops, contractors)();
+      },
+      saveLaptopProfile: () => create.promise,
+      assignLaptopProfile: () =>
+        ++given === 1
+          ? Promise.reject(new TypeError("Failed to fetch"))
+          : json(409, { error: "This person already has a Laptop profile", code: "profile_held" }),
+    });
+    await screen.findByRole("heading", { name: "Kauri laptops" });
+    await userEvent.click(giveButton("Kauri laptops"));
+    const retry = await screen.findByRole("button", { name: "Retry loading the Laptop profiles" });
+    await vi.waitFor(() =>
+      expect(giveButton("Kauri laptops")).not.toHaveAttribute("aria-disabled"),
+    );
+
+    await fillAdd({ use: true });
+    await userEvent.click(save());
+    await vi.waitFor(() => expect(sends()).toHaveLength(1));
+    await userEvent.click(retry);
+    await vi.waitFor(() =>
+      expect(
+        screen.queryByRole("button", { name: "Retry loading the Laptop profiles" }),
+      ).toBeNull(),
+    );
+    expect(reads).toBe(3);
+
+    create.resolve(json(201, added));
+
+    await vi.waitFor(() => expect(reads).toBe(4));
+    expect(cardOf("Interns").getByRole("alert").textContent).toBe(HELD);
+    await userEvent.click(addButton());
+    expect(save()).toHaveAttribute("aria-busy", "true");
+    expect(save()).toHaveAttribute("aria-disabled", "true");
+
+    reread.resolve(heldBy("user_1", contractors, laptops, contractors, added)());
+
+    await vi.waitFor(() => expect(cardOf("Contractors").getByText(YOU_HAVE)).toBeVisible());
+    expect(cardOf("Interns").getByRole("alert").textContent).toBe(HELD);
+    expect(save()).not.toHaveAttribute("aria-busy");
+    expect(gives()).toHaveLength(2);
+  });
+
   it("while a card's give runs, Add's Save waits; once that give lands the box goes, and the next Save sends no give", async () => {
     const cardGive = deferred<Response>();
     renderSection("admin", {

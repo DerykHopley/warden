@@ -262,6 +262,13 @@ function LaptopProfiles({
     setRereadFrom(from);
     call.refresh();
   };
+  // The call's result as last put on screen: a save's answer adds its profile to this, not to the list its press found,
+  // so a read again after Add's give starts from the exact list shown, even when a Retry answered while the save ran
+  // (#1267 review).
+  const onScreen = useRef(call.result);
+  useLayoutEffect(() => {
+    onScreen.current = call.result;
+  });
 
   // "Use on my laptop": the profile last pressed, or last given from Add's box (busy while its give, or the read again
   // after it, runs), and its line.
@@ -521,9 +528,11 @@ function LaptopProfiles({
     switch (result.kind) {
       case "saved": {
         const { profile } = result;
-        // The list as the press found it, with the profile: a read again after a refused give starts from it.
-        const shown = withSaved(pressedOn, profile);
-        listed.setResult((old) => (old === pressedOn ? shown : withSaved(old, profile)));
+        // The list on screen now (a Retry may have answered since the press), with the profile: a read again after a
+        // refused give starts from that exact object, so the line and Save wait for it (#842).
+        const now = onScreen.current;
+        const shown = withSaved(now, profile);
+        listed.setResult((old) => (old === now ? shown : withSaved(old, profile)));
         focusOn(`name:${profile.id}`);
         setOpen(null);
         // Never undone: a refused give leaves the profile listed, with the give's line in its card.
@@ -854,7 +863,10 @@ function LaptopProfileForm(props: {
   problems: FieldSentences;
   refusal: string | null;
   busy: boolean;
-  /** The list is being read again: Save waits, busy, while the fields and Cancel stay open. */
+  /**
+   * Save waits, busy, while the fields and Cancel stay open: while the list is read again, and on Add while a card's
+   * "Use on my laptop" give runs, so the give its box asks for is never dropped (#1267).
+   */
   waiting: boolean;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
   onCancel: () => void;
