@@ -332,8 +332,9 @@ describe("an Admin's first day (#945)", () => {
     renderMe("admin");
     await firstDay();
     // Every Team check at open, waited for before the calls are counted: the page's read, the Team start's, the
-    // sessions', and the saver's, which goes out after an async getToken once the conversation shows.
-    await vi.waitFor(() => expect(callsTo("/api/me")).toHaveLength(4));
+    // Admin's own laptop's (#1214), the sessions', and the saver's, which goes out after an async getToken once the
+    // conversation shows.
+    await vi.waitFor(() => expect(callsTo("/api/me")).toHaveLength(5));
     const asked = fetchMock.mock.calls.length;
 
     await userEvent.click(screen.getByRole("button", { name: "Yes" }));
@@ -677,9 +678,20 @@ describe("an Admin's first day (#945)", () => {
       lastSeenAt: null,
       latestReport: null,
     });
-    /** Guard's card: its state, and its 5th step's text and link. */
+    /** Lets every read under way answer, and the page render what it answers. */
+    const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+    /**
+     * Guard's card once the Admin's laptop read (the Team's Devices, or its Laptop profiles) has answered: its state, and
+     * its 5th step's text and link. The card shows before that read answers, so a step not Done is read only after it.
+     */
     const guardCard = async () => {
       await screen.findByRole("region", { name: "Your modules" });
+      await vi.waitFor(() =>
+        expect(
+          callsTo("/api/team/devices").length + callsTo("/api/team/laptop-profiles").length,
+        ).toBe(1),
+      );
+      await settle();
       const [guard] = moduleCards();
       const steps = moduleSteps("Guard");
       return { state: guard?.[2], steps: steps.length, laptop: steps[4]?.slice(0, 2) };
@@ -703,20 +715,19 @@ describe("an Admin's first day (#945)", () => {
       expect(callsTo("/api/team/laptop-profiles")).toHaveLength(0);
     });
 
-    it("ticks Connect your laptop Done once the Admin has a Device of their own in the Team", async () => {
-      renderMe("admin", {
+    it("doesn't tick it for a Device in the Team that is someone else's, as it does for the Admin's own", async () => {
+      // The control: the Admin's own Device ticks it, so the same read with only another person's is what leaves it.
+      const own = renderMe("admin", {
         ...WITH_PROFILE,
         devices: () => json(200, { devices: [deviceOf("user_1")] }),
       });
+      expect((await guardCard()).laptop).toEqual([
+        "Connect your laptop (optional) Done",
+        "/me#connect-laptop",
+      ]);
+      own.unmount();
+      fetchMock.mockClear();
 
-      expect(await guardCard()).toEqual({
-        state: "2 of 5 done",
-        steps: 5,
-        laptop: ["Connect your laptop (optional) Done", "/me#connect-laptop"],
-      });
-    });
-
-    it("doesn't tick it for a Device in the Team that is someone else's", async () => {
       renderMe("admin", {
         ...WITH_PROFILE,
         devices: () => json(200, { devices: [deviceOf("user_2")] }),
@@ -728,6 +739,50 @@ describe("an Admin's first day (#945)", () => {
         laptop: ["Connect your laptop (optional)", "/me#connect-laptop"],
       });
     });
+
+    it.each<[string, Routes, [string, string], [string, string]]>([
+      [
+        "the Team's Devices, with a profile",
+        WITH_PROFILE,
+        ["Connect your laptop (optional)", "/me#connect-laptop"],
+        ["Connect your laptop (optional) Done", "/me#connect-laptop"],
+      ],
+      [
+        "the Team's Laptop profiles, without one",
+        { installations: INSTALLED },
+        ["Add a Laptop profile (optional)", "/setup#setup-laptop-profiles"],
+        ["Give yourself a Laptop profile (optional)", "/people"],
+      ],
+    ])(
+      "shows the conversation and Your modules while %s are still being read, and fills in the laptop step once they answer",
+      async (_, routes, pending, answered) => {
+        const devices = deferred<Response>();
+        const laptopProfiles = deferred<Response>();
+        renderMe("admin", {
+          ...routes,
+          devices: () => devices.promise,
+          laptopProfiles: () => laptopProfiles.promise,
+        });
+
+        expect(await screen.findByRole("button", { name: "Yes" })).toBeVisible();
+        await screen.findByRole("region", { name: "Your modules" });
+        expect(screen.queryByText("Loading your page…")).not.toBeInTheDocument();
+        expect(moduleCards()).toEqual([
+          ["Guard", "See what your AI coding agents and Repos are exposed to.", "1 of 5 done"],
+        ]);
+        expect(moduleSteps("Guard").map(([text, href]) => [text, href])).toEqual([
+          ...TEAM_STEPS.map(([text, href]) => [text, href]),
+          pending,
+        ]);
+
+        devices.resolve(json(200, { devices: [deviceOf("user_1")] }));
+        laptopProfiles.resolve(
+          json(200, { profiles: [PROFILE], assignments: [], standingAcceptances: [] }),
+        );
+
+        await vi.waitFor(() => expect(moduleSteps("Guard")[4]?.slice(0, 2)).toEqual(answered));
+      },
+    );
 
     it.each<[string, Routes["devices"]]>([
       ["refused (403)", () => json(403, { error: "Leads and Admins only" })],

@@ -6,16 +6,12 @@
 //
 // Guard's card in an Admin's Your modules has a 5th step, their own laptop (#1214): Emmy, Maple's Admin, holds
 // `MAPLE_LAPTOPS` (the global setup's `seedMapleLaptopProfile`), so hers is "Connect your laptop", Done once she logs a
-// laptop in; Ada has no profile while Acme has Grace's, so hers is "Give yourself a Laptop profile"; Linus, Bluebird's
-// Admin, has none in a Team with none, so his is "Add a Laptop profile". The step's forms and the refused reads are
-// your-modules.test.ts's and Me.test.tsx's.
-import type { APIRequestContext, Locator, Page } from "@playwright/test";
-import type {
-  DeviceCodeStarted,
-  DeviceTokenIssued,
-  FirstDayPlaceChangeBody,
-} from "@warden/contracts";
+// laptop in; Linus, Bluebird's Admin, has none in a Team with none, so his is "Add a Laptop profile". The step's other
+// form ("Give yourself a Laptop profile") and the refused reads are your-modules.test.ts's and Me.test.tsx's.
+import type { Locator, Page } from "@playwright/test";
+import type { FirstDayPlaceChangeBody } from "@warden/contracts";
 import { expectNoSidewaysScroll, expectRings, expectTargets } from "./a11y.ts";
+import { issuedToken, startLogin } from "./laptop-login.ts";
 import {
   ACME,
   ADA,
@@ -78,8 +74,9 @@ const laptopItem = (page: Page, words: string) =>
 
 /**
  * Saves `team`'s Admin's place with Guard started, as the conversation does when they choose it, so Guard's card shows
- * on Me: Acme and Bluebird have done none of Guard's steps, and Ada and Linus have no Device to start it. The place is
- * the conversation's end, so it asks nothing more; no other test reads either Admin's place.
+ * on Me: Bluebird and Maple have done none of Guard's steps, and Linus has no Device to start it, nor Emmy before her
+ * laptop logs in. The place is the conversation's end, so it asks nothing more; no other test reads either Admin's
+ * place.
  */
 const startGuard = (team: Team) =>
   sendAsAdmin(team, "PUT", "/api/me/first-day/place", {
@@ -96,11 +93,10 @@ async function expectFloor(page: Page, link: Locator) {
   await expectRings(page, [link]);
 }
 
-test("Ada, Acme's Admin with no Laptop profile, sees no Connect step, and Guard's card offers to give herself Acme's (story 4, #1214)", async ({
+test("Ada, Acme's Admin with no Laptop profile, sees no Connect step (story 4)", async ({
   page,
   signIn,
 }) => {
-  await startGuard(ACME);
   await signIn(ADA, ACME);
   await page.goto("/me");
 
@@ -108,14 +104,6 @@ test("Ada, Acme's Admin with no Laptop profile, sees no Connect step, and Guard'
   await expect(page.getByRole("region", { name: "Your sessions" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Connect your laptop" })).toHaveCount(0);
   await expect(page.getByText(/^guard-local login /)).toHaveCount(0);
-
-  // Acme has a Laptop profile (Grace's), so the 5th step sends Ada to People to give herself one; never Done.
-  const item = laptopItem(page, "Give yourself a Laptop profile");
-  await expect(item).toHaveText(/^Give yourself a Laptop profile \(optional\)$/);
-  const link = item.getByRole("link");
-  await expect(link).toHaveAttribute("href", "/people");
-  await expect(guardCard(page).getByText(/^\d of 5 done$|^Set up$/)).toBeVisible();
-  await expectFloor(page, link);
 });
 
 test("Linus, Bluebird's Admin in a Team with no Laptop profile, presses Add a Laptop profile and lands on Setup's Laptop profiles (#1214)", async ({
@@ -168,49 +156,33 @@ test("Emmy, Maple's Admin with a Laptop profile, opens /me#connect-laptop and la
   await expectNoSidewaysScroll(page);
 });
 
-/**
- * Posts to the laptop's `path` until it answers other than 429: the server holds a start or a poll that comes too soon
- * (another test's start from the same address, a poll inside the interval) with a Retry-After, which the laptop waits.
- */
-async function laptopPost(request: APIRequestContext, baseURL: string, path: string, data: object) {
-  for (;;) {
-    const res = await request.post(new URL(path, baseURL).toString(), { data });
-    if (res.status() !== 429) return res;
-    const wait = Number(res.headers()["retry-after"] ?? "5");
-    await new Promise((resolve) => setTimeout(resolve, wait * 1000));
-  }
-}
-
 test("Emmy logs her laptop in, and on a reload her Guard card's Connect your laptop is Done and lands on her Connect step (story 4, #1214)", async ({
   page,
   signIn,
   request,
   baseURL,
 }) => {
+  // Me open before her laptop logs in: once the Team's Devices answer, she has none, so the step isn't Done.
+  await startGuard(MAPLE);
+  await signIn(EMMY, MAPLE);
+  const devicesRead = page.waitForResponse((res) => res.url().endsWith("/api/team/devices"));
+  await page.goto("/me");
+  await devicesRead;
+  const item = laptopItem(page, "Connect your laptop");
+  await expect(item).toHaveText(/^Connect your laptop \(optional\)$/);
+
   // Her laptop logs in to Maple over HTTP, as `guard-local login` calls it, and she approves its code as /device would.
-  const start = await laptopPost(request, baseURL!, "/api/v1/device-codes", {
-    team: MAPLE.id,
-    kind: "company",
-  });
-  expect(start.status()).toBe(201);
-  const started = (await start.json()) as DeviceCodeStarted;
+  const started = await startLogin(request, baseURL!, MAPLE);
   const token = await sessionToken(await signingKey(), baseURL!, EMMY, MAPLE, "admin");
   const approved = await request.post(new URL("/api/me/device-codes/approve", baseURL).toString(), {
     headers: { Authorization: `Bearer ${token}` },
     data: { userCode: started.user_code },
   });
   expect(approved.status()).toBe(204);
-  const polled = await laptopPost(request, baseURL!, "/api/v1/device-codes/token", {
-    device_code: started.device_code,
-  });
-  expect(polled.status()).toBe(201);
-  expect(((await polled.json()) as DeviceTokenIssued).device_token).toBeTruthy();
+  expect((await issuedToken(request, baseURL!, started.device_code)).device_token).toBeTruthy();
 
-  await signIn(EMMY, MAPLE);
-  await page.goto("/me");
+  // Done is read when Me loads: the page open since shows it only on a reload.
   await page.reload();
-
-  const item = laptopItem(page, "Connect your laptop");
   await expect(item).toHaveText(/^Connect your laptop \(optional\) Done$/);
   const link = item.getByRole("link");
   await expect(link).toHaveAttribute("href", "/me#connect-laptop");

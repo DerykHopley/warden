@@ -7,51 +7,15 @@
 // words, states and refusals are PeopleDevices.test.tsx's.
 import { randomBytes, randomUUID } from "node:crypto";
 import type { APIRequestContext, Locator, Page } from "@playwright/test";
-import type { DeviceCodeStarted, DeviceReportBody, DeviceTokenIssued } from "@warden/contracts";
+import type { DeviceReportBody } from "@warden/contracts";
 import { FindingsBody } from "@warden/contracts";
 import { expectNoSidewaysScroll, expectRings, expectTargets } from "./a11y.ts";
+import { issuedToken, startLogin } from "./laptop-login.ts";
 import { asAdmin, expect, MAPLE, RACHEL, sessionToken, signingKey, test } from "./session.ts";
 
 const WIDTHS = [390, 1024, 1600] as const;
 
 const RACHELS_DEVICE = "Kind for Rachel Carson's Device";
-
-/**
- * Posts to the laptop's `path` until it answers other than 429: the server holds a start or a poll that comes too soon
- * (another test's start from the same address, a poll inside the interval) with a Retry-After, which the laptop waits.
- */
-async function laptopPost(request: APIRequestContext, baseURL: string, path: string, data: object) {
-  for (;;) {
-    const res = await request.post(new URL(path, baseURL).toString(), { data });
-    if (res.status() !== 429) return res;
-    const wait = Number(res.headers()["retry-after"] ?? "5");
-    await new Promise((resolve) => setTimeout(resolve, wait * 1000));
-  }
-}
-
-/** Starts a Company login for Maple, as `guard-local login` does, and polls once: pending. */
-async function startLogin(request: APIRequestContext, baseURL: string) {
-  const res = await laptopPost(request, baseURL, "/api/v1/device-codes", {
-    team: MAPLE.id,
-    kind: "company",
-  });
-  expect(res.status()).toBe(201);
-  const started = (await res.json()) as DeviceCodeStarted;
-  const pending = await laptopPost(request, baseURL, "/api/v1/device-codes/token", {
-    device_code: started.device_code,
-  });
-  expect(pending.status()).toBe(202);
-  return started;
-}
-
-/** The laptop's next poll, once its code is approved: its Device token. */
-async function issuedToken(request: APIRequestContext, baseURL: string, deviceCode: string) {
-  const res = await laptopPost(request, baseURL, "/api/v1/device-codes/token", {
-    device_code: deviceCode,
-  });
-  expect(res.status()).toBe(201);
-  return (await res.json()) as DeviceTokenIssued;
-}
 
 /**
  * A report as Guard Local sends one: Claude Code signed in to `loginOrg`, which isn't among the allowed orgs of
@@ -82,7 +46,7 @@ async function sendReport(
  * would. The width tests' Device: they look at the section, not at how it got there.
  */
 async function rachelsReportedLaptop(request: APIRequestContext, baseURL: string) {
-  const started = await startLogin(request, baseURL);
+  const started = await startLogin(request, baseURL, MAPLE);
   const token = await sessionToken(await signingKey(), baseURL, RACHEL, MAPLE, "member");
   const approved = await request.post(new URL("/api/me/device-codes/approve", baseURL).toString(), {
     headers: { Authorization: `Bearer ${token}` },
@@ -113,7 +77,7 @@ test("Rachel's laptop logs in as a Company device and reports; Emmy sees it on P
   request,
   baseURL,
 }) => {
-  const started = await startLogin(request, baseURL!);
+  const started = await startLogin(request, baseURL!, MAPLE);
   await signIn(RACHEL, MAPLE);
   await page.goto("/device");
   await page.getByRole("textbox", { name: "Code from your laptop" }).fill(started.user_code);
