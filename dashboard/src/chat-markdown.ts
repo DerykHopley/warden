@@ -213,17 +213,29 @@ class Scans {
   }
 
   /**
-   * The index of the `**` that closes bold opened at `at`, outside any code span or whole link, or -1. A bold mark is a
-   * run of exactly two asterisks, not three or more (a masked secret's `********`, a glob's `/***`), and not one with a
-   * space on both sides (`2 ** 3 ** 4`). Bold opens before a character that isn't a space, and closes at the next bold
-   * mark when that mark follows a character that isn't a space: a `**` closing bold pairs with the nearest open one
-   * before it, so when the next mark only opens (a space before it), the bold at `at` has no partner and stays text. A
-   * link is skipped whole, as `inlines` reads it, so a `**` in its address never closes the bold.
+   * The bold mark whose run of asterisks starts at `at`: whether it can open bold (no space after it) and close it (no
+   * space before it); or null when it isn't one. A bold mark is a run of exactly two asterisks, not three or more (a
+   * masked secret's `********`, a glob's `/***`), and not one with a space on both sides (`2 ** 3 ** 4`).
+   */
+  private boldMark(at: number): { opens: boolean; closes: boolean } | null {
+    const { text } = this;
+    if (runOf(text, at, "*") !== 2) return null;
+    const opens = !/\s/.test(text[at + 2] ?? " ");
+    const closes = !/\s/.test(text[at - 1] ?? " ");
+    return opens || closes ? { opens, closes } : null;
+  }
+
+  /**
+   * The index of the `**` that closes bold opened by the run of asterisks at `at`, outside any code span or whole link,
+   * or -1. Bold opens at a bold mark that can open, and closes at the next bold mark when that mark can close: a `**`
+   * closing bold pairs with the nearest open one before it, so when the next mark only opens (a space before it), the
+   * bold at `at` has no partner and stays text. A link is skipped whole, as `inlines` reads it, so a `**` in its address
+   * never closes the bold.
    */
   boldClose(at: number): number {
-    if (/\s/.test(this.text[at + 2] ?? " ")) return -1;
+    if (this.boldMark(at)?.opens !== true) return -1;
     const close = this.nextBoldMark(at + 2);
-    return close > at + 2 && !/\s/.test(this.text[close - 1]!) ? close : -1;
+    return close !== -1 && this.boldMark(close)!.closes ? close : -1;
   }
 
   /** The first bold mark at or after `from`, or -1. */
@@ -245,12 +257,11 @@ class Scans {
         const label = this.labelClose(i);
         i = label !== -1 && text[label + 1] === "(" ? destination(text, label + 2).end : i + 1;
       } else if (c === "*") {
-        const run = runOf(text, i, "*");
-        if (run === 2 && !(/\s/.test(text[i - 1] ?? " ") && /\s/.test(text[i + 2] ?? " "))) {
+        if (this.boldMark(i) !== null) {
           found = i;
           break;
         }
-        i += run;
+        i += runOf(text, i, "*");
       } else {
         i++;
       }
@@ -265,14 +276,29 @@ class Scans {
  * closes before any space, else `closed: false` and where the run without a space ends.
  */
 function destination(text: string, from: number): { closed: boolean; end: number } {
+  const { found, at } = unopenedClose(text, from, "(", ")", (c) => /\s/.test(c));
+  return found ? { closed: true, end: at + 1 } : { closed: false, end: at };
+}
+
+/**
+ * From `from` in `text`, the first `close` that no `open` after `from` opens: `found` and its index, or, when a
+ * character that `stops` the scan or the end of the text comes first, `found: false` and where the scan stopped.
+ */
+function unopenedClose(
+  text: string,
+  from: number,
+  open: string,
+  close: string,
+  stops: (c: string) => boolean = () => false,
+): { found: boolean; at: number } {
   let depth = 0;
   for (let i = from; i < text.length; i++) {
     const c = text[i]!;
-    if (/\s/.test(c)) return { closed: false, end: i };
-    if (c === "(") depth++;
-    if (c === ")" && depth-- === 0) return { closed: true, end: i + 1 };
+    if (stops(c)) return { found: false, at: i };
+    if (c === open) depth++;
+    if (c === close && depth-- === 0) return { found: true, at: i };
   }
-  return { closed: false, end: text.length };
+  return { found: false, at: text.length };
 }
 
 /**
@@ -298,14 +324,7 @@ function bareAddress(text: string, at: number): { address: string; run: number }
   BARE.lastIndex = at;
   let run = BARE.exec(text)?.[0];
   if (run === undefined) return null;
-  let depth = 0;
-  for (let i = 0; i < run.length; i++) {
-    if (run[i] === "[") depth++;
-    if (run[i] === "]" && depth-- === 0) {
-      run = run.slice(0, i);
-      break;
-    }
-  }
+  run = run.slice(0, unopenedClose(run, 0, "[", "]").at);
   const opened = count(run, "(");
   let closed = count(run, ")");
   let end = run.length;
@@ -349,9 +368,9 @@ function inlines(text: string, inLink = false, streamingTail = false): Inline[] 
       continue;
     }
     if (c === "*") {
-      const run = runOf(text, i, "*");
-      const end = run === 2 ? scans.boldClose(i) : -1;
+      const end = scans.boldClose(i);
       if (end === -1) {
+        const run = runOf(text, i, "*");
         plain += text.slice(i, i + run);
         i += run;
       } else {
