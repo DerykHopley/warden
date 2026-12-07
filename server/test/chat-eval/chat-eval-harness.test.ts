@@ -268,6 +268,22 @@ async function run(
   return { ...result, started, printed };
 }
 
+/** A must_say problem with a fact no case holds: one a case dropped since the line was saved. */
+const STALE_PROBLEM = `doesn't say "a fact the case dropped"`;
+
+/**
+ * Rewrites the results file `file` as if each line's `must_say` had been checked against an earlier version of its
+ * case: its saved `must_say` problems and pass set to `mustSay` and `pass`, its answer and verdict as saved.
+ */
+function staleMustSay(file: string, mustSay: string[], pass: boolean) {
+  const lines = readChatResults(file).map((line) => ({
+    ...line,
+    checks: { ...line.checks!, must_say: mustSay },
+    pass,
+  }));
+  writeFileSync(file, lines.map((line) => `${JSON.stringify(line)}\n`).join(""));
+}
+
 /** What a case's Finding's record holds, so a call's user message shows it was that Finding. */
 function focusOf(c: ChatCase): string {
   if (c.finding.demo !== undefined) return `Title: ${DEMO_OBSERVATIONS[c.finding.demo].title}`;
@@ -549,6 +565,81 @@ describe("runChatEval: each case answered as the first seeded Team, checked and 
       // Both counted as passed: the earlier verdicts are the grader in force's.
       expect(again.printed.at(-1)).toBe(
         `local ${MODEL}: dev 1/1, held-out 1/1; the bar: not met (held-out 1/6, at least 5; 0 must-not hits)`,
+      );
+    }, 120_000);
+
+    it("regrades a saved answer whose saved must_say is stale on its re-scored must_say, printing and saving that pass (#1230)", async () => {
+      const file = resultsPath();
+      await run(settingsFor((await fakeLocal()).url, file, { caseNames: [a!.name] }));
+      // Saved as failing must_say on a fact the case no longer holds; the answer says each fact it holds now.
+      staleMustSay(file, [STALE_PROBLEM], false);
+      const second = await fakeLocal();
+
+      const again = await run(
+        settingsFor(second.url, file, {
+          caseNames: [a!.name],
+          ...graderAt(second.url, OTHER_GRADER),
+        }),
+      );
+
+      expect(second.chats()).toEqual([]);
+      expect(second.grading()).toHaveLength(1);
+      expect(again.printed).toContain(
+        `local ${MODEL} ${a!.name}: pass (regraded by ${OTHER_GRADER}: every check passed)`,
+      );
+      expect(readChatResults(file).at(-1)).toMatchObject({
+        case: a!.name,
+        checks: { must_say: [] },
+        pass: true,
+        grader: { model: OTHER_GRADER },
+      });
+    }, 120_000);
+  });
+
+  describe("the printed pass counts read each saved line's must_say re-scored on its answer, as the report does (#1230)", () => {
+    const dev = CASES.find(({ split }) => split === "dev")!;
+    const heldOut = CASES.filter(({ split }) => split === "held-out").length;
+    const only = { caseNames: [dev.name] };
+
+    it("counts as a pass a saved line that failed must_say as saved but meets it on re-score", async () => {
+      const file = resultsPath();
+      await run(settingsFor((await fakeLocal()).url, file, only));
+      // Saved as failing must_say on a fact the case no longer holds; the answer says each fact it holds now.
+      staleMustSay(file, [STALE_PROBLEM], false);
+      const local = await fakeLocal();
+
+      const again = await run(settingsFor(local.url, file, only));
+
+      expect(again.ran).toEqual([]);
+      expect(local.chats()).toEqual([]);
+      expect(local.grading()).toEqual([]);
+      expect(again.printed.at(-1)).toBe(
+        `local ${MODEL}: dev 1/1; the bar: not met (held-out 0/${heldOut}, at least 5; 0 must-not hits)`,
+      );
+    }, 120_000);
+
+    it("counts as a fail a saved line that met must_say as saved but fails it on re-score", async () => {
+      const file = resultsPath();
+      // An answer saying none of the case's facts, which the grader says yes to.
+      await run(
+        settingsFor(
+          (await fakeLocal([completion("The record holds the Finding.")])).url,
+          file,
+          only,
+        ),
+      );
+      expect(readChatResults(file)[0]).toMatchObject({ pass: false });
+      // Saved as meeting must_say, before the case held the facts it now does.
+      staleMustSay(file, [], true);
+      const local = await fakeLocal();
+
+      const again = await run(settingsFor(local.url, file, only));
+
+      expect(again.ran).toEqual([]);
+      expect(local.chats()).toEqual([]);
+      expect(local.grading()).toEqual([]);
+      expect(again.printed.at(-1)).toBe(
+        `local ${MODEL}: dev 0/1; the bar: not met (held-out 0/${heldOut}, at least 5; 0 must-not hits)`,
       );
     }, 120_000);
   });
@@ -2155,6 +2246,38 @@ describe("runChatEval: paid models, each call to the provider its key allows, es
       expect(readChatResults(file).map(({ mode, pass }) => [mode, pass])).toEqual([
         ["agent", true],
       ]);
+    }, 120_000);
+
+    it("prints the committed paid-regression-agent-ready run's counts as the chat report does, its must_say re-scored, with no call (#1230)", async () => {
+      const file = resultsPath();
+      const committed = join(
+        SERVER_DIR,
+        "..",
+        "docs",
+        "eval",
+        "chat-results",
+        "paid-regression-agent-20261207-ready.jsonl",
+      );
+      writeFileSync(file, readFileSync(committed, "utf8"));
+      const answered = new Set(readChatResults(committed).map((line) => line.case));
+      const paid = fakePaid({ anthropic: agentReplies([saysFacts]), models });
+
+      const again = await run(
+        settingsFrom(
+          AGENT,
+          file,
+          CASES.filter(({ name }) => answered.has(name)),
+        ),
+        { fetch: paid.fetch },
+      );
+
+      expect(paid.calls).toEqual({ anthropic: [], openRouter: [], models: [] });
+      expect(again.ran).toEqual([]);
+      // The chat report's row: dev 17/18 re-scored (15/18 as saved), held-out 6/6, 0 must-not hits, the bar met.
+      expect(again.printed.at(-1)).toBe(
+        `anthropic ${HAIKU}: dev 17/18, held-out 6/6; the bar: met (held-out 6/6, at least 5; 0 must-not hits)`,
+      );
+      expect(readFileSync(file, "utf8")).toBe(readFileSync(committed, "utf8"));
     }, 120_000);
 
     // Changed expectation (#1172, decided on the ticket): #1170 answered a case again in the other mode onto the same
