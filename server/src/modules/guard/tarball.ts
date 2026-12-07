@@ -7,10 +7,10 @@
 // directory, a link, a device), a file over the size limit, a binary one (a NUL in its first 8 KiB), one that isn't
 // UTF-8, and a path that could escape the repo (a `..` segment, a leading `/`, a `\`, a drive letter). A symlink or
 // hard link, a too-large, binary or non-UTF-8 file, each at a repo path, is yielded as unread, so the Scan leaves the
-// Findings in it as they are; a link's target is never read or followed. An archive past
-// its compressed or uncompressed limit, or one that's malformed (not gzip, a bad header, cut short), throws
-// GitHubUnavailable and isn't read further. No error keeps its source's cause: a lost download's error may name its
-// URL, which carries a token.
+// Findings in it as they are; a link's target is never read or followed. An archive past its compressed or
+// uncompressed limit throws RepoTooLarge (#1268), and one that's malformed (not gzip, a bad header, cut short) or lost
+// throws GitHubUnavailable; either way it isn't read further. No error keeps its source's cause: a lost download's
+// error may name its URL, which carries a token.
 import { pipeline, Readable } from "node:stream";
 import { createGunzip } from "node:zlib";
 import { timedOut } from "../../http-call.ts";
@@ -36,6 +36,21 @@ export const ARCHIVE_LIMITS: ArchiveLimits = {
   uncompressedBytes: 500 * MiB,
   fileBytes: MiB,
 };
+
+/** Which of an archive's ArchiveLimits it ran past. */
+export type ArchiveLimit = "compressed" | "uncompressed";
+
+/** An archive past one of its ArchiveLimits: the repo is too large to read, not GitHub unavailable. */
+export class RepoTooLarge extends Error {
+  override name = "RepoTooLarge";
+  readonly limit: ArchiveLimit;
+  readonly limitBytes: number;
+  constructor(step: string, limit: ArchiveLimit, limitBytes: number) {
+    super(`${step} runs past its ${limitBytes}-byte ${limit} limit`);
+    this.limit = limit;
+    this.limitBytes = limitBytes;
+  }
+}
 
 /** Why an entry was skipped. */
 export type SkipReason = "notAFile" | "tooLarge" | "binary" | "notUtf8" | "badPath";
@@ -75,11 +90,7 @@ async function* compressed(
     counts.compressedBytes += next.value.byteLength;
     if (counts.compressedBytes > limits.compressedBytes) {
       await iterator.return?.();
-      throw new GitHubUnavailable(
-        step,
-        undefined,
-        `${step} runs past its ${limits.compressedBytes}-byte compressed limit`,
-      );
+      throw new RepoTooLarge(step, "compressed", limits.compressedBytes);
     }
     yield Buffer.from(next.value.buffer, next.value.byteOffset, next.value.byteLength);
   }
@@ -99,16 +110,12 @@ async function* uncompressed(
     for await (const chunk of gunzip as AsyncIterable<Buffer>) {
       counts.uncompressedBytes += chunk.length;
       if (counts.uncompressedBytes > limits.uncompressedBytes) {
-        throw new GitHubUnavailable(
-          step,
-          undefined,
-          `${step} runs past its ${limits.uncompressedBytes}-byte uncompressed limit`,
-        );
+        throw new RepoTooLarge(step, "uncompressed", limits.uncompressedBytes);
       }
       yield chunk;
     }
   } catch (error) {
-    if (error instanceof GitHubUnavailable) throw error;
+    if (error instanceof GitHubUnavailable || error instanceof RepoTooLarge) throw error;
     // zlib's own error: not gzip, or cut short.
     throw new GitHubUnavailable(step, undefined, `${step} isn't a gzipped tar, or is cut short`);
   }
@@ -264,8 +271,8 @@ const LINK = new Set(["1", "2"]);
 /**
  * The archive's regular files and links at repo paths, one at a time: a regular file's text, or that it's unread,
  * for a link (never followed) or a file whose text it can't read (too large, binary, not UTF-8). `counts` gathers what was
- * read and skipped; `limits` defaults to ARCHIVE_LIMITS. Throws GitHubUnavailable, naming `step`, for an archive past
- * a limit or a malformed one.
+ * read and skipped; `limits` defaults to ARCHIVE_LIMITS. Throws, naming `step`, RepoTooLarge for an archive past a
+ * limit, and GitHubUnavailable for a malformed one.
  */
 export async function* readTarball(
   gzipped: AsyncIterable<Uint8Array>,

@@ -111,6 +111,12 @@ export interface ScanRecorder {
    * marks Fixed the Findings located in it. Throws at once for an Asset outside the Scan.
    */
   unread(asset: Asset, path: string): void;
+  /**
+   * An Asset the module couldn't read at all (a repo too large, #1268): the Scan no longer covers it, and drops what it
+   * saw and couldn't read on it, so it neither sees, opens nor marks Fixed any Finding there. Throws at once for an
+   * Asset outside the Scan; after it, the Asset is outside the Scan.
+   */
+  skip(asset: Asset): void;
 }
 
 export interface ScanCoverage {
@@ -264,9 +270,19 @@ async function recordScan(
   const observations: Observation[] = [];
   const reported = new Map<string, number>();
   const unread: UnreadPath[] = [];
+  const skippedAssets = new Set<string>();
   let open = true;
 
   const recorder: ScanRecorder = {
+    skip(asset) {
+      if (!open) throw new Error("skip: this Scan has ended");
+      const key = assetKey(asset);
+      if (!covered.has(key)) {
+        throw new Error(`skip: the Asset ${key} isn't one this Scan covers`);
+      }
+      covered.delete(key);
+      skippedAssets.add(key);
+    },
     unread(asset, path) {
       if (!open) throw new Error("unread: this Scan has ended");
       if (!covered.has(assetKey(asset))) {
@@ -301,7 +317,19 @@ async function recordScan(
     // Returned or thrown, the Scan has ended: a recorder kept past it refuses what it's handed.
     open = false;
   }
-  return { scan: { id, team, module, started_at, assets, rules, observations }, unread };
+  const kept = (asset: Asset) => !skippedAssets.has(assetKey(asset));
+  return {
+    scan: {
+      id,
+      team,
+      module,
+      started_at,
+      assets: assets.filter(kept),
+      rules,
+      observations: observations.filter((observation) => kept(observation.asset)),
+    },
+    unread: unread.filter((path) => kept(path.asset)),
+  };
 }
 
 /**

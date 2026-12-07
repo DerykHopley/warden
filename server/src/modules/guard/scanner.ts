@@ -1,6 +1,8 @@
 // Guard's scanner (Guard spec, stories 3, 4 and 15): reads each of a Scan's repos through the RepoReader and reports
 // what the Default Pack's Rules find in its files. A repo it can't read fails the whole Scan, so nothing is reconciled:
-// a partial Scan would mark the unread repo's Findings Fixed. A file whose path a Finding's Location can't hold (too
+// a partial Scan would mark the unread repo's Findings Fixed. A repo too large to read (RepoTooLarge, #1268) is the
+// exception: the Scan skips it, dropping what it saw there, so its Findings stay as they are and the other repos are
+// reconciled; with every repo too large, the Scan fails. A file whose path a Finding's Location can't hold (too
 // long, a `\`, a drive letter) is skipped rather than failing the Scan. A file the reader couldn't read as text (too
 // large, binary, not UTF-8) is reported unread, so its Findings stay as they are, though its path still counts for the
 // other-AI-tool Rule, which reads paths only. The whole-repo Rules answer once a
@@ -16,6 +18,7 @@ import { mcpServerObservations } from "./mcp-servers.ts";
 import type { RepoAssets } from "./repo-assets.ts";
 import type { RepoReader } from "./repo-reader.ts";
 import { secretObservations } from "./secrets.ts";
+import { RepoTooLarge } from "./tarball.ts";
 
 /** What a Guard Scan throws with no RepoReader: the Job hasn't been given GitHub's settings. */
 export const NO_READER = "GitHub isn't set up for the Scan Job";
@@ -42,6 +45,7 @@ export function guardScanner({
       if (reader === undefined) throw new Error(NO_READER);
       const held = new Map((await repoAssets.list(team)).map((repo) => [repo.ref, repo]));
       const covered = new Set<string>(rules);
+      const tooLarge: RepoTooLarge[] = [];
       for (const asset of assets) {
         const repo = asset.kind === "repo" ? held.get(asset.ref) : undefined;
         if (repo === undefined) throw new Error(`${asset.ref} isn't one of the Team's repos`);
@@ -58,29 +62,50 @@ export function guardScanner({
         };
         const agentConfig = agentConfigCheck(asset);
         const aiTools = aiToolCheck(asset);
-        for await (const file of reader.readRepo(repo.installationId, {
-          ref: repo.ref,
-          githubId: repo.githubId,
-        })) {
-          files += 1;
-          if (!Location.safeParse({ kind: "file", path: file.path }).success) {
-            skipped += 1;
-            continue;
+        try {
+          for await (const file of reader.readRepo(repo.installationId, {
+            ref: repo.ref,
+            githubId: repo.githubId,
+          })) {
+            files += 1;
+            if (!Location.safeParse({ kind: "file", path: file.path }).success) {
+              skipped += 1;
+              continue;
+            }
+            // Its path alone shows another AI tool, so a file read or unread counts the same.
+            aiTools.see(file.path);
+            if (!("text" in file)) {
+              // Its text is unknown, so the Findings in it stay as they are rather than being marked Fixed.
+              recorder.unread(asset, file.path);
+              agentConfig.unread(file.path);
+              unread += 1;
+              continue;
+            }
+            saw([
+              ...secretObservations(asset, file),
+              ...agentConfig.see(file),
+              ...mcpServerObservations(asset, file),
+            ]);
           }
-          // Its path alone shows another AI tool, so a file read or unread counts the same.
-          aiTools.see(file.path);
-          if (!("text" in file)) {
-            // Its text is unknown, so the Findings in it stay as they are rather than being marked Fixed.
-            recorder.unread(asset, file.path);
-            agentConfig.unread(file.path);
-            unread += 1;
-            continue;
-          }
-          saw([
-            ...secretObservations(asset, file),
-            ...agentConfig.see(file),
-            ...mcpServerObservations(asset, file),
-          ]);
+        } catch (error) {
+          if (!(error instanceof RepoTooLarge)) throw error;
+          // Read in part, it would mark Fixed what it never reached: the Scan drops what it saw there instead.
+          recorder.skip(asset);
+          tooLarge.push(error);
+          logger.warn(
+            "guard scan: repo skipped, too large to read; its Findings stay as they are",
+            {
+              team,
+              repo: asset.ref,
+              error: error.name,
+              limit: error.limit,
+              limitBytes: error.limitBytes,
+              files,
+              skipped,
+              unread,
+            },
+          );
+          continue;
         }
         const wholeRepo = agentConfig.end();
         // With a root settings file unread, the whole-repo Findings, all at the root settings file, stay as they are.
@@ -96,6 +121,9 @@ export function guardScanner({
           observations,
         });
       }
+      // With every repo too large, nothing was read: the Scan fails rather than end done having scanned nothing.
+      const [first] = tooLarge;
+      if (first !== undefined && tooLarge.length === assets.length) throw first;
     },
   };
 }

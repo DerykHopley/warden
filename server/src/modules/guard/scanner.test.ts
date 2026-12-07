@@ -7,6 +7,7 @@ import { createLogger } from "../../log.ts";
 import { DEFAULT_PACK_RULE_IDS } from "./default-pack.ts";
 import type { RepoFile, RepoReader, UnreadFile } from "./repo-reader.ts";
 import { guardScanner } from "./scanner.ts";
+import { RepoTooLarge } from "./tarball.ts";
 
 const repo: Asset = { kind: "repo", ref: "https://github.com/example/app" };
 const RULE = "guard/unapproved-ai-tool";
@@ -31,6 +32,7 @@ async function scan(files: (RepoFile | UnreadFile)[], rules: readonly RuleId[]) 
   const recorder: ScanRecorder = {
     saw: (observation) => saw.push(observation),
     unread: (_, path) => unread.push(path),
+    skip: () => {},
   };
   await scanner.scan({ team: "org_scanner", assets: [repo], rules: [...rules] }, recorder);
   return { saw, unread };
@@ -66,5 +68,41 @@ describe("guardScanner and the other-AI-tool Rule", () => {
     );
 
     expect(saw).toEqual([]);
+  });
+});
+
+describe("guardScanner and a repo too large to read (#1268)", () => {
+  it("rejects the Scan when every repo is too large, having skipped each", async () => {
+    const other: Asset = { kind: "repo", ref: "https://github.com/example/other" };
+    const scanner = guardScanner({
+      repoAssets: {
+        list: async () =>
+          [repo, other].map(({ ref }, githubId) => ({
+            ref,
+            githubId,
+            installationId: 2,
+            listedAt: new Date(),
+          })),
+        outside: async () => [],
+      },
+      reader: {
+        // eslint-disable-next-line require-yield -- every repo is past the limit before its first file
+        async *readRepo() {
+          throw new RepoTooLarge("tarball", "compressed", 100);
+        },
+      },
+      logger: createLogger(() => {}),
+    });
+    const skipped: Asset[] = [];
+    const recorder: ScanRecorder = {
+      saw: () => {},
+      unread: () => {},
+      skip: (asset) => skipped.push(asset),
+    };
+
+    await expect(
+      scanner.scan({ team: "org_scanner", assets: [repo, other], rules: [RULE] }, recorder),
+    ).rejects.toBeInstanceOf(RepoTooLarge);
+    expect(skipped).toEqual([repo, other]);
   });
 });

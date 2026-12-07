@@ -265,6 +265,45 @@ describe("findings.scan: the call a module writes", () => {
     expect(String(outside)).toMatch(/Asset .*api.* isn't one this Scan covers/);
   });
 
+  it("leaves an Asset the module skipped as it is: none of its Findings Fixed, nothing opened from what it saw there, and no coverage (#1268)", async () => {
+    const team = await newTeam();
+    await findings.reconcile(
+      scanOf(team, {
+        assets: [app, api],
+        observations: [observation(), observation({ asset: api })],
+      }),
+    );
+    const before = await findings.list(team);
+    const elsewhere = { kind: "file", path: "src/other.json", line: 1 } as const;
+    let after: unknown;
+
+    const outcome = await findings.scan(
+      { team, module: "guard", assets: [app, api], rules: [ENV] },
+      async (scan) => {
+        // Seen before the module gave up on the Asset: dropped with it.
+        scan.saw(observation({ location: elsewhere }));
+        scan.unread(app, "src/unread.json");
+        scan.skip(app);
+        try {
+          scan.saw(observation());
+        } catch (error) {
+          after = error;
+        }
+      },
+    );
+
+    const onApp = before.find((finding) => finding.asset.ref === app.ref)!;
+    const onApi = before.find((finding) => finding.asset.ref === api.ref)!;
+    expect(outcome).toMatchObject({ opened: [], seen: [], fixed: [onApi.id] });
+    expect(await findings.list(team)).toEqual(
+      expect.arrayContaining([onApp, expect.objectContaining({ id: onApi.id, status: "fixed" })]),
+    );
+    expect(await findings.list(team)).toHaveLength(2);
+    expect(String(after)).toMatch(/Asset .*app.* isn't one this Scan covers/);
+    const { coverage } = await stored(team);
+    expect(coverage.filter((row) => row.asset_ref === app.ref)).toHaveLength(1);
+  });
+
   it("refuses a saw after the callback rejected", async () => {
     const team = await newTeam();
     let kept: ScanRecorder | undefined;
