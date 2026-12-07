@@ -2,14 +2,17 @@
 // a Standing acceptance in one, against the real server in Kauri, a Team of its own, so Acme's "Acme laptops"
 // (e2e/device-login.spec.ts's) stays as it is. Each browser project's run seeds a throwaway database of its own (one
 // project per run, e2e/playwright.config.ts), but the server has no delete and these tests all add to Kauri, so each
-// test's profile has a name of its own. The layout check fakes the list in the browser, so it measures
+// test's profile has a name of its own. Kauri's adds untick "Use this profile on my laptop", so Rosalind holds no
+// profile whatever order they run in. The layout check fakes the list in the browser, so it measures
 // the same entries at each width. Story 4 from Setup (#1222) runs in Nikau, its own Team: its Admin gives herself its
 // profile there. Setup's give from a stale tab (#1247) runs in Oak, with two profiles: a give in one tab, then one
-// refused in a second that read the list before it. The section's words, refusals and busy states are LaptopProfilesSection.test.tsx's.
+// refused in a second that read the list before it. The add form's box (#1267) runs in Pine, with none: its Admin adds
+// one and uses it on her laptop in one Save. The section's words, refusals and busy states are LaptopProfilesSection.test.tsx's.
 import { randomUUID } from "node:crypto";
 import type { Locator, Page } from "@playwright/test";
 import { expectNoSidewaysScroll, expectRings, expectTargets } from "./a11y.ts";
 import {
+  CECILIA,
   expect,
   HENRIETTA,
   KAURI,
@@ -18,6 +21,7 @@ import {
   OAK,
   OAK_CONTRACTORS,
   OAK_LAPTOPS,
+  PINE,
   ROSALIND,
   signInOn,
   test,
@@ -37,6 +41,24 @@ const entryOf = (section: Locator, name: string) =>
     .getByRole("listitem")
     .filter({ has: section.page().getByRole("heading", { level: 3, name, exact: true }) });
 
+// Add's box, ticked as the form opens while the Admin holds no profile (#1267).
+const USE_HERE = "Use this profile on my laptop";
+const hereBox = (form: Locator) => form.getByRole("checkbox", { name: USE_HERE });
+
+/** The path of each give of a Laptop profile to a person the page sends from now on (`PUT …/laptop-profile`). */
+function givesFrom(page: Page) {
+  const gives: string[] = [];
+  page.on("request", (request) => {
+    const { pathname } = new URL(request.url());
+    if (
+      request.method() === "PUT" &&
+      /^\/api\/team\/members\/[^/]+\/laptop-profile$/.test(pathname)
+    )
+      gives.push(pathname);
+  });
+  return gives;
+}
+
 test("story 1: an Admin adds a Laptop profile, which flags with no Mode to choose, its key never shown, then edits its name, which a reload keeps", async ({
   page,
   signIn,
@@ -50,12 +72,15 @@ test("story 1: an Admin adds a Laptop profile, which flags with no Mode to choos
   const secretKey = `sk-lf-${randomUUID()}`;
 
   await signIn(ROSALIND, KAURI);
+  const gives = givesFrom(page);
   await page.goto("/setup");
   // Its place after "Agent hook", as the last section, is setup.spec.ts's heading list.
   const section = profilesSection(page);
   await section.getByRole("button", { name: "Add a Laptop profile" }).click();
   const add = section.getByRole("form", { name: "Add a Laptop profile" });
   await add.getByRole("textbox", { name: "Name" }).fill(name);
+  // Left ticked, Save would give it to Rosalind too (#1267).
+  await hereBox(add).uncheck();
   // Mode is words, not a choice: "Flag", with Block's line under it.
   await expect(add.getByRole("combobox")).toHaveCount(0);
   await expect(add.getByText("Flag", { exact: true })).toBeVisible();
@@ -74,6 +99,7 @@ test("story 1: an Admin adds a Laptop profile, which flags with no Mode to choos
   for (const org of orgs) await expect(added.getByText(org, { exact: true })).toBeVisible();
   await expect(added.getByText(host, { exact: true })).toBeVisible();
   await expect(added.getByText("Application key set")).toBeVisible();
+  expect(gives).toEqual([]);
   const page1 = await page.content();
   expect(page1).not.toContain(publicKey);
   expect(page1).not.toContain(secretKey);
@@ -112,12 +138,14 @@ test("story 1: an Admin adds a Laptop profile with no Langfuse host, which a rel
   const keyGroup = (form: Locator) => form.getByRole("group", { name: "Application key" });
 
   await signIn(ROSALIND, KAURI);
+  const gives = givesFrom(page);
   await page.goto("/setup");
   const section = profilesSection(page);
   await section.getByRole("button", { name: "Add a Laptop profile" }).click();
   const add = section.getByRole("form", { name: "Add a Laptop profile" });
   await add.getByRole("textbox", { name: "Name" }).fill(name);
   await add.getByRole("textbox", { name: "Allowed Anthropic orgs" }).fill(randomUUID());
+  await hereBox(add).uncheck();
   // The key fields show only once a host is typed, and go when it's cleared.
   await expect(keyGroup(add)).toHaveCount(0);
   const hostField = add.getByRole("textbox", { name: "Langfuse host" });
@@ -131,6 +159,7 @@ test("story 1: an Admin adds a Laptop profile with no Langfuse host, which a rel
   await expect(added.getByRole("heading", { level: 3, name })).toBeFocused();
   await expect(added.getByText(NO_TRACES)).toBeVisible();
   await expect(added.getByText("Application key set")).toHaveCount(0);
+  expect(gives).toEqual([]);
 
   await page.reload();
   const reloaded = entryOf(profilesSection(page), name);
@@ -171,10 +200,12 @@ test("story 1: the Laptop profile form marks its required fields and says what's
   const org = randomUUID();
 
   await signIn(ROSALIND, KAURI);
+  const gives = givesFrom(page);
   await page.goto("/setup");
   const section = profilesSection(page);
   await section.getByRole("button", { name: "Add a Laptop profile" }).click();
   const add = section.getByRole("form", { name: "Add a Laptop profile" });
+  await hereBox(add).uncheck();
   const nameField = add.getByRole("textbox", { name: "Name" });
   const orgsField = add.getByRole("textbox", { name: "Allowed Anthropic orgs" });
   const hostField = add.getByRole("textbox", { name: "Langfuse host" });
@@ -227,13 +258,18 @@ test("story 1: the Laptop profile form marks its required fields and says what's
   await add.getByRole("button", { name: "Save" }).click();
   await expect(entryOf(section, name).getByRole("heading", { level: 3, name })).toBeFocused();
   expect(sent).toBe(1);
+  expect(gives).toEqual([]);
 });
 
-/** Adds a Laptop profile named `name` through the section's Add form, with one org and a key of the run's own. */
+/**
+ * Adds a Laptop profile named `name` through the section's Add form, with one org and a key of the run's own, and its
+ * box unticked, so the Admin is given nothing.
+ */
 async function addProfile(section: Locator, name: string) {
   await section.getByRole("button", { name: "Add a Laptop profile" }).click();
   const add = section.getByRole("form", { name: "Add a Laptop profile" });
   await add.getByRole("textbox", { name: "Name" }).fill(name);
+  await hereBox(add).uncheck();
   await add.getByRole("textbox", { name: "Allowed Anthropic orgs" }).fill(randomUUID());
   await add.getByRole("textbox", { name: "Langfuse host" }).fill("https://cloud.langfuse.com");
   await add.getByRole("textbox", { name: "Public key" }).fill(`pk-lf-${randomUUID()}`);
@@ -307,6 +343,8 @@ test("story 3: an Admin sets a Standing acceptance on a Laptop profile, a reload
 
 const INSTALL = "Install Guard Local on a laptop";
 const YOU_HAVE = "You have this profile.";
+/** Any card's "Use on my laptop" button, named for its profile (#1267). */
+const USE_ANY = /^Use .+ on my laptop$/;
 
 // #1222: Vera, Nikau's Admin, holds no profile in a Team with one (`seedNikauLaptopProfile`). The give is one per run,
 // as each browser project's run seeds its own database. The give's refusals and busy states are the unit tests'.
@@ -333,9 +371,9 @@ test("story 4 from Setup: an Admin with no Laptop profile gives herself one on S
   await expect(section.getByText(login, { exact: true })).toBeVisible();
 
   const entry = entryOf(section, NIKAU_LAPTOPS);
-  await entry.getByRole("button", { name: `Give ${NIKAU_LAPTOPS} to me` }).click();
+  await entry.getByRole("button", { name: `Use ${NIKAU_LAPTOPS} on my laptop` }).click();
   await expect(entry.getByText(YOU_HAVE)).toBeFocused();
-  await expect(section.getByRole("button", { name: /^Give .+ to me$/ })).toHaveCount(0);
+  await expect(section.getByRole("button", { name: USE_ANY })).toHaveCount(0);
   expect(gives).toEqual([`/api/team/members/${VERA.userId}/laptop-profile`]);
   await expect(section.getByText(login, { exact: true })).toBeVisible();
 
@@ -363,7 +401,8 @@ test("story 4 from Setup: an Admin with no Laptop profile gives herself one on S
 const HELD = "You already have a Laptop profile.";
 
 // #1247: Henrietta, Oak's Admin, holds no profile in a Team with two (`seedOakLaptopProfiles`). Two tabs of one
-// browser read Setup before either gives; the second, offering Give from its stale list, is refused and keeps the first.
+// browser read Setup before either gives; the second, offering Use on my laptop from its stale list, is refused and
+// keeps the first.
 test("Setup's give from a stale tab: after a give in one tab, a give of another profile in the other is refused, and her profile stays the first", async ({
   page,
   context,
@@ -382,28 +421,78 @@ test("Setup's give from a stale tab: after a give in one tab, a give of another 
   for (const section of [first, stale])
     for (const name of [OAK_LAPTOPS, OAK_CONTRACTORS])
       await expect(
-        entryOf(section, name).getByRole("button", { name: `Give ${name} to me` }),
+        entryOf(section, name).getByRole("button", { name: `Use ${name} on my laptop` }),
       ).toBeVisible();
 
   await entryOf(first, OAK_LAPTOPS)
-    .getByRole("button", { name: `Give ${OAK_LAPTOPS} to me` })
+    .getByRole("button", { name: `Use ${OAK_LAPTOPS} on my laptop` })
     .click();
   await expect(entryOf(first, OAK_LAPTOPS).getByText(YOU_HAVE)).toBeFocused();
 
   // The second tab still offers Oak contractors from the list it read first.
   const contractors = entryOf(stale, OAK_CONTRACTORS);
-  await contractors.getByRole("button", { name: `Give ${OAK_CONTRACTORS} to me` }).click();
+  await contractors.getByRole("button", { name: `Use ${OAK_CONTRACTORS} on my laptop` }).click();
   await expect(contractors.getByRole("alert")).toHaveText(HELD);
-  // It reads the list again: the one she holds, taking focus as the pressed button goes, and no Give left.
+  // It reads the list again: the one she holds, taking focus as the pressed button goes, and no button left.
   await expect(entryOf(stale, OAK_LAPTOPS).getByText(YOU_HAVE)).toBeFocused();
   await expect(contractors.getByText(YOU_HAVE)).toHaveCount(0);
-  await expect(stale.getByRole("button", { name: /^Give .+ to me$/ })).toHaveCount(0);
+  await expect(stale.getByRole("button", { name: USE_ANY })).toHaveCount(0);
   await expect(stale.getByText(login, { exact: true })).toBeVisible();
 
   // A reload of the first tab: she still holds Oak laptops.
   await page.reload();
   await expect(entryOf(profilesSection(page), OAK_LAPTOPS).getByText(YOU_HAVE)).toBeVisible();
   await expect(entryOf(profilesSection(page), OAK_CONTRACTORS).getByText(YOU_HAVE)).toHaveCount(0);
+});
+
+// #1267: Cecilia, Pine's Admin, holds no profile in a Team with none. One add per run, as each browser project's run
+// seeds its own database. The calls' refusals and busy states are the unit tests'.
+test("Setup's add with Use this profile on my laptop left ticked: one Save creates the profile and gives it to the Admin, which a reload keeps", async ({
+  page,
+  signIn,
+}) => {
+  const name = "Pine laptops";
+  const creates: string[] = [];
+  page.on("request", (request) => {
+    if (
+      request.method() === "POST" &&
+      new URL(request.url()).pathname === "/api/team/laptop-profiles"
+    )
+      creates.push(request.url());
+  });
+  const gives = givesFrom(page);
+
+  await signIn(CECILIA, PINE);
+  await page.goto("/setup");
+  const section = profilesSection(page);
+  await section.getByRole("button", { name: "Add a Laptop profile" }).click();
+  const add = section.getByRole("form", { name: "Add a Laptop profile" });
+  await expect(hereBox(add)).toBeChecked();
+  await add.getByRole("textbox", { name: "Name" }).fill(name);
+  await add.getByRole("textbox", { name: "Allowed Anthropic orgs" }).fill(randomUUID());
+  await add.getByRole("button", { name: "Save" }).click();
+
+  const added = entryOf(section, name);
+  await expect(added.getByRole("heading", { level: 3, name })).toBeFocused();
+  await expect(add).toHaveCount(0);
+  await expect(added.getByText(YOU_HAVE)).toBeVisible();
+  await expect(section.getByRole("button", { name: USE_ANY })).toHaveCount(0);
+  expect(creates).toHaveLength(1);
+  expect(gives).toEqual([`/api/team/members/${CECILIA.userId}/laptop-profile`]);
+
+  // Stored, not only shown: a reload reads it back, and Add offers no box while she holds one.
+  await page.reload();
+  const reloaded = profilesSection(page);
+  await expect(entryOf(reloaded, name).getByText(YOU_HAVE)).toBeVisible();
+  await reloaded.getByRole("button", { name: "Add a Laptop profile" }).click();
+  await expect(
+    reloaded
+      .getByRole("form", { name: "Add a Laptop profile" })
+      .getByRole("textbox", { name: "Name" }),
+  ).toBeVisible();
+  await expect(hereBox(reloaded.getByRole("form", { name: "Add a Laptop profile" }))).toHaveCount(0);
+  expect(creates).toHaveLength(1);
+  expect(gives).toHaveLength(1);
 });
 
 /** The faked profile stored as block: 76 characters, near the most a name may have (80). */
@@ -488,7 +577,7 @@ for (const width of WIDTHS) {
       section.getByRole("heading", { level: 3, name: "Install Guard Local on a laptop" }),
     ).toBeVisible();
     const listed = await section.locator("button").all();
-    // Add, and each profile's Edit, Set a Standing acceptance and Give it to me: the faked list gives Rosalind none.
+    // Add, and each profile's Edit, Set a Standing acceptance and Use on my laptop: the faked list gives Rosalind none.
     expect(listed).toHaveLength(7);
     await expectTargets(listed);
     await expectRings(page, listed);
@@ -530,6 +619,15 @@ for (const width of WIDTHS) {
     await add.getByRole("button", { name: "Save" }).click();
     await expect(add.getByText(BAD_HOST)).toBeVisible();
     await expect(add.getByText(NO_ORGS)).toBeVisible();
+    await expectNoSidewaysScroll(page);
+
+    // Its box (#1267), as Rosalind holds none: its label row is the 44px target, and the box shows the ring.
+    const box = hereBox(add);
+    await expect(box).toBeChecked();
+    const row = box.locator("xpath=..");
+    await expect(row).toHaveClass("check");
+    await expectTargets([row]);
+    await expectRings(page, [box]);
     await expectNoSidewaysScroll(page);
   });
 }

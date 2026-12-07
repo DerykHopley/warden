@@ -750,8 +750,8 @@ walks them through the matching module's steps (Guard, Patch or Vouch); then it 
 chat, **Your modules** shows a card for each module started, with its steps, each marked Done once the Team has done
 it, and "Set up" once they all are; it stays after the conversation moves on and after "Hide this". Guard's card has an
 optional 5th step for the Admin's own laptop, which never holds back "Set up": "Add a Laptop profile" (on Setup) while
-the Team has none, "Give yourself a Laptop profile" (on Setup, where its card offers "Give it to me") once it has one,
-then "Connect your laptop", Done once
+the Team has none (where they can use it on their laptop as they add it), "Give yourself a Laptop profile" (on Setup,
+where its card offers "Use on my laptop") once it has one, then "Connect your laptop", Done once
 their laptop is logged in. "Take me there" opens a step's page,
 and Me carries on where they left off, after a reload too; "Start over" goes back to the first question. Nothing is
 typed and no model is called. While the first day shows, the header shows only Overview, People, Setup and Me, plus
@@ -817,8 +817,9 @@ You don't need to copy these from here: once your Admin gives you a Laptop profi
 "Connect your laptop" in Your first day, with the two commands below written out for your Warden and your Team's id
 filled in, in place of the form for typing your laptop user name. An Admin finds it under Your sessions, and Guard's
 card in Your modules links to it (`/me#connect-laptop`). An Admin also finds the same two commands on Setup, at the
-end of Laptop profiles, once the Team has a profile, whether or not they hold one; an Admin with no profile gives one
-to themselves there with "Give it to me" on its card, rather than on People. If they were given one meanwhile (in
+end of Laptop profiles, once the Team has a profile, whether or not they hold one; an Admin with no profile uses one
+on their laptop there, rather than on People: as they add it, with "Use this profile on my laptop" left ticked in the
+add form, or later with "Use on my laptop" on its card. If they were given one meanwhile (in
 another tab, say), Setup says "You already have a Laptop profile." and shows the one they hold; changing it is People's.
 
 ```sh

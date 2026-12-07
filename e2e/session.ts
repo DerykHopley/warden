@@ -423,6 +423,25 @@ export const OAK = {
 export const OAK_LAPTOPS = "Oak laptops";
 export const OAK_CONTRACTORS = "Oak contractors";
 
+export const CECILIA: Person = {
+  userId: "user_e2e_cecilia",
+  firstName: "Cecilia",
+  lastName: "Payne",
+  email: "cecilia@pine.test",
+};
+
+/**
+ * A sixteenth Team, for the add form's "Use this profile on my laptop" (e2e/laptop-profiles.spec.ts, #1267): the global
+ * setup opens it as Cecilia, its Admin, with no Laptop profile. Its one test has her add one, with the box left ticked,
+ * and use it on her laptop in one Save; no other test does anything here.
+ */
+export const PINE = {
+  id: "org_e2e_pine",
+  name: "Pine",
+  admin: CECILIA,
+  people: [CECILIA],
+};
+
 /**
  * The one person on the e2e server's Team creators list (`WARDEN_TEAM_CREATORS`, spec #845): in no Team and none of
  * the Discord fake's people, so only the list lets her create. Her Teams are e2e/name-your-team.spec.ts's alone.

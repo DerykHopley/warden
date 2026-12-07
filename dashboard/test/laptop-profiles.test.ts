@@ -169,7 +169,7 @@ describe("setStandingAcceptance", () => {
   });
 });
 
-// Setup's "Give it to me" (#1222): only while the Admin holds none, so a stale tab never replaces one (#1247).
+// Setup's "Use on my laptop" (#1222): only while the Admin holds none, so a stale tab never replaces one (#1247).
 describe("giveLaptopProfile", () => {
   const GIVE_PATH = "/api/team/members/user_1/laptop-profile";
 

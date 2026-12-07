@@ -1719,6 +1719,12 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   margin: 0;
 }
 
+/* Add's "Use this profile on my laptop" (#1267): the Internet-facing box's look, at the start of its line at every
+   width, where a Product's framework row puts it at the end. */
+.laptop-profile-form .check {
+  align-self: flex-start;
+}
+
 /* A field's label with its "(required)" mark beside it (#1215): the mark in --muted at normal weight, so it reads as a
    note on the label, not part of it; it wraps under the label on a narrow screen. */
 .laptop-profile-form .field-head {

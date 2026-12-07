@@ -4,7 +4,8 @@
 // one unless a new key is typed. The form marks the fields a save needs, and checks each field before it sends: what's
 // wrong shows as one sentence by its field, as does the server's 400 (#1215); any other refusal is the line under Save
 // (or Set). Once the Team has a profile, the section ends with the commands that install Guard Local and link it, and an
-// Admin who holds no profile gives one to themselves from its card (#1222), so the Team id is never a hunt.
+// Admin who holds no profile gives one to themselves from its card (#1222), or as they add it (#1267), so the Team id is
+// never a hunt.
 import {
   type LaptopProfile,
   type LaptopProfileAgent,
@@ -40,6 +41,7 @@ import {
   giveLaptopProfile,
   saveLaptopProfile,
   setStandingAcceptance,
+  type LaptopProfileGiveResult,
   type LaptopProfilesResult,
 } from "./laptop-profiles.ts";
 import { useReportAnswered, type SectionProps } from "./setup-section.ts";
@@ -65,8 +67,10 @@ const GONE = "This Laptop profile is no longer in your Team.";
 const ADD = "Add a Laptop profile";
 const MAYBE_SAVED =
   "Warden's server didn't answer, so the Laptop profile may have been saved. Check the list before you try again.";
-// "Give it to me" (#1222): an Admin with no profile gives one to themselves in place, as People gives one to anyone.
-const GIVE = "Give it to me";
+// "Use on my laptop" (#1222, #1267): an Admin with no profile gives one to themselves in place, as People gives one to
+// anyone, or as they add it, with Add's box.
+const GIVE = "Use on my laptop";
+const USE_HERE = "Use this profile on my laptop";
 const YOU_HAVE = "You have this profile.";
 const HELD = "You already have a Laptop profile.";
 const NOT_ADMIN_GIVES = "Only an Admin gives Laptop profiles.";
@@ -190,14 +194,16 @@ type GiveLine = { profileId: string; words: string; gone: boolean; kept?: boolea
 
 /**
  * The open form: Add's (id null) or an Edit's, the name it opened with, whether its profile has a stored Application
- * key to keep (it had a Langfuse host), what's typed, the sentence by each field that's wrong, its refusal line, and
- * whether a 404 said its profile has gone (it then sits above the list, whatever the list says).
+ * key to keep (it had a Langfuse host), what's typed, whether Add's "Use this profile on my laptop" is ticked (shown only
+ * while the Admin holds no profile, #1267), the sentence by each field that's wrong, its refusal line, and whether a 404
+ * said its profile has gone (it then sits above the list, whatever the list says).
  */
 type OpenForm = {
   id: string | null;
   name: string;
   keyStored: boolean;
   draft: Draft;
+  useOnLaptop: boolean;
   problems: FieldSentences;
   refusal: string | null;
   gone: boolean;
@@ -257,7 +263,8 @@ function LaptopProfiles({
     call.refresh();
   };
 
-  // "Give it to me": the profile last pressed (busy while its give, or the read again after it, runs) and its line.
+  // "Use on my laptop": the profile last pressed, or last given from Add's box (busy while its give, or the read again
+  // after it, runs), and its line.
   const [pressed, setPressed] = useState<string | null>(null);
   const [giving, setGiving] = useState(false);
   // The result the give's own read again started from, apart from `rereadFrom`: a Save's or a Set's read again never
@@ -266,7 +273,7 @@ function LaptopProfiles({
     null,
   );
   const giveRereading = giveRereadFrom !== null && giveRereadFrom === call.result;
-  // Set while a give's read again runs: when it shows the Admin holding a profile, every Give it to me goes.
+  // Set while a give's read again runs: when it shows the Admin holding a profile, every Use on my laptop goes.
   const giveRereadRuns = useRef(false);
   const giveReadAgain = (from: LaptopProfilesResult | "loading") => {
     giveRereadRuns.current = true;
@@ -274,18 +281,19 @@ function LaptopProfiles({
     readAgain(from);
   };
   const [giveLine, setGiveLine] = useState<GiveLine | null>(null);
-  // Set at the press itself, as `saveCall` is: one request per give.
+  // Set at the press itself, as `saveCall` is: one request per give, and one give at a time, a card's or Add's.
   const giveCall = useRef(false);
   const installId = useId();
 
   const profiles = listed.last?.profiles ?? null;
   const acceptances = listed.last?.standingAcceptances ?? [];
   const anyFormOpen = form !== null || standing !== null;
-  // The profile the signed-in Admin holds, if any: while they hold one, no card offers "Give it to me".
+  // The profile the signed-in Admin holds, if any: while they hold one, no card offers "Use on my laptop", and Add's
+  // form has no box.
   const held =
     listed.last?.assignments.find(({ userId }) => userId === me.userId)?.laptopProfileId ?? null;
   // A kept line says she holds a profile: it goes once a list answer, after its give's read again, shows she holds none,
-  // set as this render runs so it never shows beside a Give it to me.
+  // set as this render runs so it never shows beside a Use on my laptop.
   if (giveLine?.kept === true && held === null && !giveRereading) setGiveLine(null);
   // Once that read again answers with a profile held, focus that went with the pressed button takes the line on the card
   // held, never the page body (#1247), as a give's own answer does. That card is an Edit form when it's open there, so
@@ -311,29 +319,42 @@ function LaptopProfiles({
     const result = await giveLaptopProfile(getToken, me.team, me.userId, profileId);
     giveCall.current = false;
     setGiving(false);
+    // The button goes in this commit, so the line in its place takes focus rather than drop to <body>.
+    answerGive(profileId, result, pressedOn, `held:${profileId}`);
+  }
+
+  /**
+   * A give's answer, from a card's button or Add's box (#1267), in the card give's own words and handling: `from` is the
+   * list a read again after it starts from, and `focusGiven` what takes focus once the profile is given.
+   */
+  function answerGive(
+    profileId: string,
+    result: LaptopProfileGiveResult,
+    from: LaptopProfilesResult | "loading",
+    focusGiven: string,
+  ) {
     const refuseGive = (words: string, gone = false) => setGiveLine({ profileId, words, gone });
     switch (result.kind) {
       case "given":
         listed.setResult((old) => withGiven(old, me.userId, profileId));
-        // The button goes in this commit, so the line in its place takes focus rather than drop to <body>.
-        focusOn(`held:${profileId}`);
+        focusOn(focusGiven);
         setPressed(null);
         return;
       case "gone":
         // The line moves above the list in this commit, and takes focus there, as the card it was in goes.
         focusOn("give-line");
         refuseGive(GONE, true);
-        giveReadAgain(pressedOn);
+        giveReadAgain(from);
         return;
       case "held":
         // Given since this list was read (another tab, or People): the read again shows which (#1247), and the line
         // stays, as that read takes the button away at once.
         setGiveLine({ profileId, words: HELD, gone: false, kept: true });
-        giveReadAgain(pressedOn);
+        giveReadAgain(from);
         return;
       case "maybe-given":
         refuseGive(MAYBE_GIVEN);
-        giveReadAgain(pressedOn);
+        giveReadAgain(from);
         return;
       case "no-team":
         refreshMe();
@@ -424,6 +445,7 @@ function LaptopProfiles({
             name: "",
             keyStored: false,
             draft: EMPTY_DRAFT,
+            useOnLaptop: true,
             problems: {},
             refusal: null,
             gone: false,
@@ -433,6 +455,7 @@ function LaptopProfiles({
             name: profile.name,
             keyStored: profile.langfuseHost !== null,
             draft: draftOf(profile),
+            useOnLaptop: false,
             problems: {},
             refusal: null,
             gone: false,
@@ -451,7 +474,9 @@ function LaptopProfiles({
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    // Add's Save waits while a card's give runs, so the give its box asks for is never dropped (#1267).
     if (form === null || saveCall.current || rereading) return;
+    if (form.id === null && giveCall.current) return;
     if (form.draft.name.trim() === "") return;
     // Each field checked as the server would, on the trimmed values, so a pasted name with spaces round it is never
     // cut short as it's typed. Anything wrong is said by its field, focus on the first, and nothing is sent.
@@ -463,23 +488,46 @@ function LaptopProfiles({
     const pressedOn = call.result;
     // The fields wait while the save runs, so this is the form the answer is about.
     const sent = form.draft;
+    // Add's box, ticked while she holds no profile: one Save creates the profile, then gives it to her (#1267). The give
+    // is taken from the press, so no card's give starts while the create runs, and every card's button waits.
+    const andGive = form.id === null && form.useOnLaptop && held === null;
     saveCall.current = true;
     setSaving(true);
+    if (andGive) {
+      giveCall.current = true;
+      setGiving(true);
+      setPressed(null);
+    }
     const result = await saveLaptopProfile(
       getToken,
       me.team,
       form.id,
       bodyOf(sent, form.keyStored),
     );
+    // Only a create that lands is given; Save stays busy until that give answers. A refused create sends none.
+    let given: LaptopProfileGiveResult | null = null;
+    if (andGive && result.kind === "saved") {
+      setPressed(result.profile.id);
+      setGiveLine(null);
+      given = await giveLaptopProfile(getToken, me.team, me.userId, result.profile.id);
+    }
+    if (andGive) {
+      giveCall.current = false;
+      setGiving(false);
+    }
     saveCall.current = false;
     setSaving(false);
     if (result.kind !== "saved") handBack();
     switch (result.kind) {
       case "saved": {
         const { profile } = result;
-        listed.setResult((old) => withSaved(old, profile));
+        // The list as the press found it, with the profile: a read again after a refused give starts from it.
+        const shown = withSaved(pressedOn, profile);
+        listed.setResult((old) => (old === pressedOn ? shown : withSaved(old, profile)));
         focusOn(`name:${profile.id}`);
         setOpen(null);
+        // Never undone: a refused give leaves the profile listed, with the give's line in its card.
+        if (given !== null) answerGive(profile.id, given, shown, `name:${profile.id}`);
         return;
       }
       case "gone":
@@ -542,10 +590,20 @@ function LaptopProfiles({
       keyStored={open.keyStored}
       draft={open.draft}
       onDraft={(change) => setOpen((old) => (old === null ? old : withTyped(old, change)))}
+      useOnLaptop={
+        open.id === null && held === null
+          ? {
+              ticked: open.useOnLaptop,
+              onTick: (ticked) =>
+                setOpen((old) => (old === null ? old : { ...old, useOnLaptop: ticked })),
+            }
+          : null
+      }
       problems={open.problems}
       refusal={open.refusal}
       busy={saving}
-      waiting={rereading}
+      // Add's Save also waits on a card's give, as on a read again (#1267).
+      waiting={rereading || (open.id === null && giving)}
       onSubmit={(event) => void save(event)}
       onCancel={cancel}
     />
@@ -692,8 +750,8 @@ function LaptopProfileEntry({
   /** The Set form, when it's open on this profile. */
   setForm: ReactNode;
   /**
-   * "Give it to me", while the signed-in Admin holds no profile (null once they hold one): busy on the profile pressed
-   * while its give runs, and waiting on every card while any give (or a read again) runs.
+   * "Use on my laptop", while the signed-in Admin holds no profile (null once they hold one): busy on the profile
+   * pressed while its give runs, and waiting on every card while any give (Add's too, or a read again) runs.
    */
   give: { busy: boolean; waits: boolean; onGive: () => void } | null;
   /** A give's refusal pressed on this card; gone once the Admin holds a profile, except a kept one (#1247). */
@@ -724,7 +782,7 @@ function LaptopProfileEntry({
             <button
               type="button"
               className="secondary"
-              aria-label={`Give ${profile.name} to me`}
+              aria-label={`Use ${profile.name} on my laptop`}
               aria-disabled={give.waits ? "true" : undefined}
               aria-busy={give.busy ? "true" : undefined}
               onClick={give.onGive}
@@ -790,6 +848,8 @@ function LaptopProfileForm(props: {
   draft: Draft;
   /** What's typed in a field or two. */
   onDraft: (change: Partial<Draft>) => void;
+  /** Add's "Use this profile on my laptop", while the Admin holds no profile (#1267); null on Edit, or once she holds one. */
+  useOnLaptop: { ticked: boolean; onTick: (ticked: boolean) => void } | null;
   /** The sentence by each field that's wrong, from the form's own check or the server's 400. */
   problems: FieldSentences;
   refusal: string | null;
@@ -929,6 +989,20 @@ function LaptopProfileForm(props: {
               {problem("secretKey")}
             </div>
           </fieldset>
+        )}
+        {/* The Product form's Internet-facing look: the whole 44px-high label row is its target. In a `.field`, for its
+            focus ring; waiting with the other fields while a save runs. */}
+        {props.useOnLaptop !== null && (
+          <div className="field">
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={props.useOnLaptop.ticked}
+                onChange={(event) => props.useOnLaptop?.onTick(event.target.checked)}
+              />
+              <span>{USE_HERE}</span>
+            </label>
+          </div>
         )}
       </fieldset>
       {/* Outside the fieldset, so Save's busy is `aria-disabled`, not `disabled`, and focus stays on it (a browser
