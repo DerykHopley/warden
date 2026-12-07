@@ -459,7 +459,9 @@ function LaptopProfiles({
         return;
       case "invalid": {
         // By field, read against the form as it was sent; a part naming no field on screen is the line under Save. A
-        // key asked for whole means the stored key went: the form then needs a key, as an Add does, before it sends.
+        // key asked for whole means the stored key went: the form then needs a key, as an Add does, before it sends, and
+        // the stored profile changed, so the list is read again, as after a 404 (#1236). Any other 400 is a field the
+        // Admin typed, and reads nothing again.
         const { fields, general } = refusalByField(result.words, sent);
         const keyGone = asksForKey(result.words);
         const firstField = firstProblem(fields);
@@ -474,6 +476,7 @@ function LaptopProfiles({
                 refusal: general,
               },
         );
+        if (keyGone) readAgain(pressedOn);
         return;
       }
       case "forbidden":

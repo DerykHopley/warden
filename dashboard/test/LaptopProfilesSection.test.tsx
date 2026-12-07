@@ -88,6 +88,11 @@ const visitors: LaptopProfile = {
   langfuseHost: null,
 };
 
+/** Kauri laptops once another session took its Langfuse off, while an Edit of it was open (#1236). */
+const langfuseTakenOff: LaptopProfile = { ...laptops, langfuseHost: null };
+/** The server's 400 for a host sent with no Application key: the stored key went (#1221, #1215). */
+const KEY_NEEDED = "applicationKey: is needed with a Langfuse host";
+
 const profilesOf =
   (...profiles: LaptopProfile[]) =>
   () =>
@@ -1193,6 +1198,155 @@ describe("LaptopProfilesSection: refusals by field", () => {
     expectSentence(secretKeyField(), ADD_SECRET);
     expect(sends()).toHaveLength(1);
   });
+
+  // The stored key went because the profile changed: the list is read again, as after a 404, so the card and the next
+  // Edit aren't stale (#1236).
+  it("after the server answers a key is needed, reads the list again: after Cancel the card shows the profile as stored, and its Edit has no keep-the-key line", async () => {
+    let reads = 0;
+    renderSection("admin", {
+      laptopProfiles: () =>
+        ++reads === 1
+          ? profilesOf(laptops, contractors)()
+          : profilesOf(langfuseTakenOff, contractors)(),
+      saveLaptopProfile: () => json(400, { error: KEY_NEEDED }),
+    });
+    await screen.findByRole("heading", { name: "Kauri laptops" });
+
+    await userEvent.click(editButton("Kauri laptops"));
+    await userEvent.click(save());
+
+    await vi.waitFor(() => expect(reads).toBe(2));
+    await vi.waitFor(() => expect(save()).not.toHaveAttribute("aria-disabled"));
+    // The form stays open in its place, with its sentences and focus where a key-needed 400 puts it.
+    expect(profileList().contains(form())).toBe(true);
+    expectSentence(publicKeyField(), ADD_PUBLIC);
+    expectSentence(secretKeyField(), ADD_SECRET);
+    expect(publicKeyField()).toHaveFocus();
+    await userEvent.click(cancel());
+
+    const entry = screen.getByRole("heading", { name: "Kauri laptops" }).closest("li");
+    if (!entry) throw new Error("an entry");
+    expect(within(entry).queryByText("Application key set")).toBeNull();
+    expect(within(entry).queryByText("https://cloud.langfuse.com")).toBeNull();
+    expect(within(entry).getByText(NO_TRACES)).toBeInTheDocument();
+
+    await userEvent.click(editButton("Kauri laptops"));
+    expect(hostField()).toHaveValue("");
+    expect(within(form()).queryByText(KEEP_KEY)).toBeNull();
+    await userEvent.type(hostField(), "https://cloud.langfuse.com");
+    expect(within(form()).queryByText(KEEP_KEY)).toBeNull();
+    for (const key of [publicKeyField(), secretKeyField()]) {
+      expect(key).toBeRequired();
+      expectMarked(key, true);
+    }
+    expect(sends()).toHaveLength(1);
+  });
+
+  // A save that lands before that read answers would be wiped by its older list, as after a 404 (#1236).
+  it("after the server answers a key is needed, keeps Save busy until the list read again answers, and a press then sends nothing", async () => {
+    const reread = deferred<Response>();
+    let reads = 0;
+    let saves = 0;
+    renderSection("admin", {
+      laptopProfiles: () => (++reads === 1 ? profilesOf(laptops, contractors)() : reread.promise),
+      // The answer a save with a key gets: the profile stored, with its host (the key itself is never sent back).
+      saveLaptopProfile: () =>
+        ++saves === 1 ? json(400, { error: KEY_NEEDED }) : json(200, laptops),
+    });
+    await screen.findByRole("heading", { name: "Kauri laptops" });
+
+    await userEvent.click(editButton("Kauri laptops"));
+    await userEvent.click(save());
+
+    await vi.waitFor(() => expectSentence(publicKeyField(), ADD_PUBLIC));
+    await vi.waitFor(() => expect(reads).toBe(2));
+    expect(save()).toHaveAttribute("aria-busy", "true");
+    expect(save()).toHaveAttribute("aria-disabled", "true");
+    // The fields stay open to typing: only Save waits, and a press with the key typed sends nothing yet.
+    await userEvent.type(publicKeyField(), "pk-lf-new");
+    await userEvent.type(secretKeyField(), "sk-lf-new");
+    await userEvent.click(save());
+    expect(sends()).toHaveLength(1);
+
+    reread.resolve(profilesOf(langfuseTakenOff, contractors)());
+    await vi.waitFor(() => expect(save()).not.toHaveAttribute("aria-disabled"));
+    await userEvent.click(save());
+
+    await vi.waitFor(() => expect(screen.queryByRole("form")).toBeNull());
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(sent()).toEqual([
+      expect.objectContaining({ method: "PUT" }),
+      expect.objectContaining({
+        body: expect.objectContaining({
+          langfuseHost: "https://cloud.langfuse.com",
+          applicationKey: { publicKey: "pk-lf-new", secretKey: "sk-lf-new" },
+        }),
+      }),
+    ]);
+  });
+
+  it("after the server answers a key is needed, when the list read again gets no answer, keeps the list and the form with what was typed, with Retry above the list", async () => {
+    let reads = 0;
+    renderSection("admin", {
+      laptopProfiles: () =>
+        ++reads === 1
+          ? profilesOf(laptops, contractors)()
+          : Promise.reject(new TypeError("Failed to fetch")),
+      saveLaptopProfile: () => json(400, { error: KEY_NEEDED }),
+    });
+    await screen.findByRole("heading", { name: "Kauri laptops" });
+
+    await userEvent.click(editButton("Kauri laptops"));
+    await userEvent.clear(nameField());
+    await userEvent.type(nameField(), "Kauri dev laptops");
+    await userEvent.click(save());
+
+    const refused = await screen.findByText("Warden's server isn't answering");
+    expect(refused).toHaveAttribute("role", "alert");
+    expect(reads).toBe(2);
+    // The form stays in its place with what was typed and its sentences, and Save is free again.
+    expect(profileList().contains(form())).toBe(true);
+    expect(nameField()).toHaveValue("Kauri dev laptops");
+    expectSentence(publicKeyField(), ADD_PUBLIC);
+    expectSentence(secretKeyField(), ADD_SECRET);
+    expect(save()).not.toHaveAttribute("aria-disabled");
+    expect(screen.getByRole("heading", { name: "Contractors" })).toBeInTheDocument();
+    const retry = screen.getByRole("button", { name: "Retry loading the Laptop profiles" });
+    expect(retry).toBeEnabled();
+    expect(
+      retry.compareDocumentPosition(profileList()) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  // Fields the Admin typed say nothing about what's stored: nothing is read again (#1236).
+  it.each([
+    ["the name", "name: is over 80 characters", () => nameField(), NAME_TOO_LONG],
+    ["the orgs", "allowedOrgs: is empty", () => orgsField(), NO_ORGS],
+  ] as const)(
+    "on an Edit with a stored key, a 400 naming only %s reads the list no second time",
+    async (_field, words, field, sentence) => {
+      let reads = 0;
+      renderSection("admin", {
+        laptopProfiles: () => {
+          reads++;
+          return profilesOf(laptops, contractors)();
+        },
+        saveLaptopProfile: () => json(400, { error: words }),
+      });
+      await screen.findByRole("heading", { name: "Kauri laptops" });
+
+      await userEvent.click(editButton("Kauri laptops"));
+      await userEvent.click(save());
+
+      await vi.waitFor(() => expectSentence(field(), sentence));
+      // Time for a read again to be asked, were one started.
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(reads).toBe(1);
+      expect(callsTo(PATH)).toHaveLength(1);
+      expect(save()).not.toHaveAttribute("aria-disabled");
+      expect(within(form()).getByText(KEEP_KEY)).toBeInTheDocument();
+    },
+  );
 
   it("says Warden refused it, under Save, for a 400 naming no field on screen, never in the server's words", async () => {
     renderSection("admin", { saveLaptopProfile: () => json(400, { error: "agents: is empty" }) });
