@@ -734,7 +734,10 @@ The Team's creator then lands on Me, on their **first day**: Warden asks, one cl
 (build with AI coding agents, ship software others use, show an auditor a standard such as TISAX or ISO 27001), and
 walks them through the matching module's steps (Guard, Patch or Vouch); then it offers Invite your Team. Under the
 chat, **Your modules** shows a card for each module started, with its steps, each marked Done once the Team has done
-it, and "Set up" once they all are; it stays after the conversation moves on and after "Hide this". "Take me there" opens a step's page,
+it, and "Set up" once they all are; it stays after the conversation moves on and after "Hide this". Guard's card has an
+optional 5th step for the Admin's own laptop, which never holds back "Set up": "Add a Laptop profile" (on Setup) while
+the Team has none, "Give yourself a Laptop profile" (on People) once it has one, then "Connect your laptop", Done once
+their laptop is logged in. "Take me there" opens a step's page,
 and Me carries on where they left off, after a reload too; "Start over" goes back to the first question. Nothing is
 typed and no model is called. While the first day shows, the header shows only Overview, People, Setup and Me, plus
 Products once a Product exists and Findings once a Scan has run or the Team has a Finding (an agent hook's too), and Me's Ask Warden panel opens only for a Finding
@@ -797,7 +800,8 @@ and `x86_64`).
 
 You don't need to copy these from here: once your Admin gives you a Laptop profile on People, your Me page shows
 "Connect your laptop" in Your first day, with the two commands below written out for your Warden and your Team's id
-filled in, in place of the form for typing your laptop user name.
+filled in, in place of the form for typing your laptop user name. An Admin finds it under Your sessions, and Guard's
+card in Your modules links to it (`/me#connect-laptop`).
 
 ```sh
 curl -fsSL https://<your Warden>/api/guard-local/install.sh | sh

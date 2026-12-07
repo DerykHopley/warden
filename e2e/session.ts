@@ -359,9 +359,10 @@ export const JANE: Person = {
 
 /**
  * A thirteenth Team, for Guard Local's Devices (e2e/devices.spec.ts, #896; e2e/device-leaver.spec.ts, #1160): the
- * global setup opens it as Emmy, its Admin, and Rachel and Jane, its Members, who hold `MAPLE_LAPTOPS` and so approve a
- * laptop login at /device. Its tests log their laptops in, report from them, change their kind on People, and have Jane
- * leave; no other test does anything here.
+ * global setup opens it as Emmy, its Admin, and Rachel and Jane, its Members, who all hold `MAPLE_LAPTOPS` and so
+ * approve a laptop login at /device. Its tests log their laptops in, report from them, change their kind on People, have
+ * Jane leave, and have Emmy log her own laptop in for her Guard card's Connect step (e2e/connect-laptop.spec.ts, #1214);
+ * no other test does anything here.
  */
 export const MAPLE = {
   id: "org_e2e_maple",
@@ -370,7 +371,10 @@ export const MAPLE = {
   people: [EMMY, RACHEL, JANE],
 };
 
-/** The Laptop profile the global setup makes in Maple and gives Rachel and Jane (story 8, #896; story 18, #1160). */
+/**
+ * The Laptop profile the global setup makes in Maple and gives Rachel and Jane (story 8, #896; story 18, #1160), and
+ * Emmy, its Admin (#1214).
+ */
 export const MAPLE_LAPTOPS = "Maple laptops";
 
 /**

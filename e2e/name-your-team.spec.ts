@@ -248,10 +248,11 @@ test.describe("Name your Team (spec #845)", () => {
       await saved;
 
       // A new Team has done none of Guard's steps: the conversation starts at the first, current in Guard's card under it.
+      // The conversation walks Guard's 4 steps; the card has a 5th, the Admin's own laptop, which it doesn't (#1214).
       await expect(conversation.getByText("Guard, step 1 of 4: Connect GitHub")).toBeVisible();
       const yourModules = page.getByRole("region", { name: "Your modules" });
       const guard = yourModules.getByRole("region", { name: "Guard" });
-      await expect(guard.getByText("0 of 4 done")).toBeVisible();
+      await expect(guard.getByText("0 of 5 done")).toBeVisible();
       await expect(guard.locator('li[aria-current="step"]')).toHaveText("Connect GitHub");
 
       // Me's full width: at 1600px Your modules is a column beside the chat, reaching the content's right edge (1480px,

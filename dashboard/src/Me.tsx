@@ -31,13 +31,17 @@ import type { PageProps } from "./App.tsx";
 import { sayRefused } from "./change-refused.ts";
 import { dayAndTimeWords, dayWords } from "./date-words.ts";
 import { FINDING_GONE } from "./decisions.ts";
+import { fetchTeamDevices } from "./devices.ts";
 import { usePanelFindingFocus } from "./finding-focus.ts";
 import { NOTHING_STARTED, readTeamStart, type TeamStart } from "./first-day.ts";
 import { createPlaceSaver, type PlaceSaver } from "./first-day-saves.ts";
 import { FirstDayConversation } from "./FirstDayConversation.tsx";
 import { shortId } from "./findings.ts";
 import { HowToDisclosure } from "./HowToDisclosure.tsx";
+import { useLandOnAnchor } from "./land-on-anchor.ts";
+import { fetchLaptopProfiles } from "./laptop-profiles.ts";
 import {
+  CONNECT_LAPTOP_ANCHOR,
   claimPseudonym,
   fetchFirstDay,
   fetchMyLaptopProfile,
@@ -50,7 +54,7 @@ import { TIER_WORDS } from "./privacy-tier.ts";
 import { askInTeam, writeInTeam } from "./products.ts";
 import { SeverityPill } from "./SeverityPill.tsx";
 import { CallRefused, TeamRefused, useWardenCall } from "./warden-call.tsx";
-import { yourModules } from "./your-modules.ts";
+import { yourModules, type OwnLaptop } from "./your-modules.ts";
 import { YourModules } from "./YourModules.tsx";
 
 /** A hide or a show the server didn't take. */
@@ -126,41 +130,92 @@ async function readPage(getToken: GetToken): Promise<MeRead> {
 /** What takes focus once the next render lands: Show your first day again, the section's heading, or the Connect step's. */
 type FocusTarget = "show" | "heading" | "connect";
 
+/** The Admin's own laptop as the Team's reads say it, for Guard's laptop step (#1214); the profile is the page's read. */
+type LaptopRead = Omit<OwnLaptop, "hasLaptopProfile">;
+
+/** A refused or unanswered read of the Admin's own laptop: no Device, and no profile in the Team. */
+const NO_LAPTOP_READ: LaptopRead = { hasDevice: false, teamHasProfiles: false };
+
+/** What an Admin's Team has started, and their own laptop, for the conversation and Your modules. */
+type AdminStart = { start: TeamStart; laptop: LaptopRead };
+
 /** The read of the Team's start for the conversation and Your modules, or `off` for anyone but an Admin. */
-type StartRead = { kind: "start"; start: TeamStart } | { kind: "off" } | Refused;
+type StartRead = ({ kind: "start" } & AdminStart) | { kind: "off" } | Refused;
 
 /**
- * What an Admin's Team has started, for the conversation and Your modules (#945), read only while `reading`; null
- * until the first read answers, so no answer is taken against a start not yet read. While a new read is under way, the
- * last start read for the same Team stays, so Your modules doesn't drop its Done. A refused read counts as nothing
- * started: every step still shows, as a link.
+ * The Admin's own laptop, for Guard's 5th step (#1214). With a Laptop profile: whether they have a Device in the Team,
+ * from the Team's Devices (an Admin may read them) filtered to their user id, not the verified link, which a pending
+ * claim can hold back from a person with a Device. Without one: whether the Team has any Laptop profile to give them.
+ * A read refused or not answering counts as none; one that answers the session ended answers that.
+ */
+async function readOwnLaptop(
+  getToken: GetToken,
+  userId: string,
+  hasLaptopProfile: boolean,
+): Promise<LaptopRead | { kind: "session-ended" }> {
+  if (hasLaptopProfile) {
+    const devices = await fetchTeamDevices(getToken);
+    if (devices.kind === "session-ended") return devices;
+    return {
+      hasDevice:
+        devices.kind === "devices" && devices.devices.some((device) => device.userId === userId),
+      teamHasProfiles: true,
+    };
+  }
+  const profiles = await fetchLaptopProfiles(getToken);
+  if (profiles.kind === "session-ended") return profiles;
+  return {
+    ...NO_LAPTOP_READ,
+    teamHasProfiles: profiles.kind === "profiles" && profiles.profiles.length > 0,
+  };
+}
+
+/**
+ * What an Admin's Team has started, for the conversation and Your modules (#945), and their own laptop, for Guard's
+ * laptop step (#1214), read together only while `reading`; null until the first read answers, so no answer is taken
+ * against a start not yet read. While a new read is under way, the last one read for the same Team stays, so Your
+ * modules doesn't drop its Done. A refused read counts as nothing started: every step still shows, as a link.
  */
 function useTeamStart(
   getToken: GetToken,
   team: string | null,
-  reading: boolean,
+  reading: { userId: string; hasLaptopProfile: boolean } | null,
   onSessionEnded: () => void,
-): TeamStart | null {
+): AdminStart | null {
+  const userId = reading?.userId ?? null;
+  const hasLaptopProfile = reading?.hasLaptopProfile ?? false;
   const ask = useCallback(
     (): Promise<StartRead> =>
-      reading
+      userId !== null
         ? askInTeam(getToken, team, async (inTeam) => {
-            const start = await readTeamStart(inTeam);
-            return "kind" in start ? start : { kind: "start" as const, start };
+            const [start, laptop] = await Promise.all([
+              readTeamStart(inTeam),
+              readOwnLaptop(inTeam, userId, hasLaptopProfile),
+            ]);
+            if ("kind" in start) return start;
+            if ("kind" in laptop) return laptop;
+            return { kind: "start" as const, start, laptop };
           })
         : Promise.resolve({ kind: "off" }),
-    [reading, getToken, team],
+    [userId, hasLaptopProfile, getToken, team],
   );
   const { result } = useWardenCall(ask, onSessionEnded);
-  const answered = result !== "loading" && result.kind === "start" ? result.start : null;
-  const [last, setLast] = useState<{ team: string | null; start: TeamStart } | null>(null);
-  if (answered !== null && (last?.team !== team || last.start !== answered)) {
-    setLast({ team, start: answered });
+  const answered = result !== "loading" && result.kind === "start" ? result : null;
+  const [last, setLast] = useState<{ team: string | null; read: AdminStart } | null>(null);
+  if (answered !== null && (last?.team !== team || last.read !== answered)) {
+    setLast({ team, read: answered });
   }
   if (answered !== null) return answered;
-  if (last?.team === team) return last.start;
-  return result === "loading" ? null : NOTHING_STARTED;
+  if (last?.team === team) return last.read;
+  return result === "loading" ? null : NOTHING_READ;
 }
+
+/** A refused read of an Admin's start: nothing started, and no laptop read. */
+const NOTHING_READ: AdminStart = { start: NOTHING_STARTED, laptop: NO_LAPTOP_READ };
+
+/** The Connect step's heading, for an address at `#connect-laptop`; nothing for any other anchor (#1214). */
+const findConnectHeading = (anchor: string) =>
+  anchor === CONNECT_LAPTOP_ANCHOR ? document.getElementById(CONNECT_LAPTOP_ANCHOR) : null;
 
 /** How long Take me there waits for a place still saving before it leaves anyway: a slow server never traps the Admin. */
 const LEAVE_WAIT_MS = 2000;
@@ -301,11 +356,39 @@ export function MePage({ getToken, me, onSessionEnded, refreshMe, panel }: PageP
   const admin = me.role === "admin" && shown !== null;
   const adminFirstDay = admin && !shown.firstDay.dismissed;
   // Read for an Admin whether or not their first day shows: Your modules stays once it's hidden.
-  const start = useTeamStart(getToken, me.team, admin, onSessionEnded);
+  const adminStart = useTeamStart(
+    getToken,
+    me.team,
+    admin ? { userId: me.userId, hasLaptopProfile: shown.hasLaptopProfile } : null,
+    onSessionEnded,
+  );
+  const start = adminStart?.start ?? null;
   // The conversation opens once the Team's start is read: its answers pick the first step not done from it.
   const conversation = adminFirstDay && start !== null ? { firstDay: shown.firstDay, start } : null;
   const modules =
-    admin && start !== null ? yourModules(start, shown.firstDay.place, conversation !== null) : [];
+    admin && adminStart !== null
+      ? yourModules(adminStart.start, shown.firstDay.place, conversation !== null, {
+          ...adminStart.laptop,
+          hasLaptopProfile: shown.hasLaptopProfile,
+        })
+      : [];
+  // An Admin's Connect step, under Your sessions (#1214): with a Laptop profile, always, so Guard's step's link lands
+  // on it and a second laptop can be connected. The typed-link part keeps #945's rule: with the conversation hidden
+  // and no verified link, and with no profile or a typed link. `adminConnect` is the Team its commands name, or null.
+  const adminConnect = admin && shown.hasLaptopProfile ? me.team : null;
+  const adminLinkStep =
+    admin &&
+    shown.firstDay.dismissed &&
+    (shown.link === null || !shown.link.verified) &&
+    (shown.link !== null || !shown.hasLaptopProfile);
+  // Opened at `#connect-laptop`, the Connect step's heading comes into view once everything above it has shown: the
+  // page's read, an Admin's start (the conversation and Your modules), and Your sessions.
+  const [sessionsAnswered, setSessionsAnswered] = useState(false);
+  const onSessionsAnswered = useCallback(() => setSessionsAnswered(true), []);
+  useLandOnAnchor(
+    shown !== null && (me.role !== "admin" || adminStart !== null) && sessionsAnswered,
+    findConnectHeading,
+  );
 
   // The conversation is a chat of its own, so the shell's Ask Warden panel waits while it shows (#945). A layout
   // effect, so the panel goes in the commit that shows the conversation: the start is read after an await, and a plain
@@ -402,32 +485,30 @@ export function MePage({ getToken, me, onSessionEnded, refreshMe, panel }: PageP
           firstDayShown={!shown.firstDay.dismissed}
           hasLaptopProfile={shown.hasLaptopProfile}
           admin={me.role === "admin"}
+          onAnswered={onSessionsAnswered}
         />
       )}
-      {shown?.firstDay.dismissed &&
-        me.role === "admin" &&
-        (shown.link === null || !shown.link.verified) && (
-          // An Admin's first day has no link step (#945), so once it's hidden the link waits here, as on a Lead's or a
-          // Member's first day: a typed link stays, unverified, until Guard Local verifies it (#849), and with a Laptop
-          // profile the Connect step takes the form's place (#910). A verified link leaves nothing to do here.
-          <section className="card admin-link">
-            {(shown.link !== null || !shown.hasLaptopProfile) && (
-              <LinkStep
-                getToken={getToken}
-                team={me.team}
-                onSessionEnded={onSessionEnded}
-                refreshMe={refreshMe}
-                stillIn={stillIn}
-                onLinked={onLinked}
-                onHasLaptopProfile={readAgainForProfile}
-                link={shown.link}
-              />
-            )}
-            {shown.hasLaptopProfile && me.team !== null && (
-              <ConnectStep team={me.team} headingRef={connectRef} />
-            )}
-          </section>
-        )}
+      {(adminLinkStep || adminConnect !== null) && (
+        // An Admin's first day has no link step (#945), so once it's hidden the link waits here, as on a Lead's or a
+        // Member's first day: a typed link stays, unverified, until Guard Local verifies it (#849), and with a Laptop
+        // profile the Connect step takes the form's place (#910). The Connect step shows here whenever they have a
+        // profile, the conversation shown or not and linked or not, as Guard's laptop step links to it (#1214).
+        <section className="card admin-link">
+          {adminLinkStep && (
+            <LinkStep
+              getToken={getToken}
+              team={me.team}
+              onSessionEnded={onSessionEnded}
+              refreshMe={refreshMe}
+              stillIn={stillIn}
+              onLinked={onLinked}
+              onHasLaptopProfile={readAgainForProfile}
+              link={shown.link}
+            />
+          )}
+          {adminConnect !== null && <ConnectStep team={adminConnect} headingRef={connectRef} />}
+        </section>
+      )}
     </>
   );
 }
@@ -667,7 +748,8 @@ function LinkStep(props: LinkStepProps & { link: PseudonymLinkBody | null }) {
 /**
  * "Connect your laptop" (Guard Local spec #562, story 4; #910): for a person with a Laptop profile, in the typed-link
  * form's place, the two commands to run on their laptop, with this page's origin and their Team's id filled in. Each
- * command wraps in its block, so nothing scrolls sideways on a phone; there is no Copy button.
+ * command wraps in its block, so nothing scrolls sideways on a phone; there is no Copy button. Its heading is Me's
+ * `#connect-laptop` anchor (#1214): Me shows one Connect step at most, a Lead's or a Member's or an Admin's.
  */
 function ConnectStep({
   team,
@@ -676,19 +758,18 @@ function ConnectStep({
   team: string;
   headingRef: RefObject<HTMLHeadingElement | null>;
 }) {
-  const id = useId();
   const origin = location.origin;
   return (
     <>
       {/* Focusable from code only: a Link refused for a profile given since the page was read brings focus here. */}
-      <h3 id={`${id}-heading`} ref={headingRef} tabIndex={-1}>
+      <h3 id={CONNECT_LAPTOP_ANCHOR} ref={headingRef} tabIndex={-1}>
         Connect your laptop
       </h3>
       <p>
         Your Team gave you a Laptop profile, so Guard Local runs on the laptop you code on (Linux or
         macOS). Run these in a terminal there, as yourself, not with sudo.
       </p>
-      <ol className="connect-step" aria-labelledby={`${id}-heading`}>
+      <ol className="connect-step" aria-labelledby={CONNECT_LAPTOP_ANCHOR}>
         <li>
           Install Guard Local:
           <pre className="hook-block">
@@ -752,14 +833,15 @@ const NOT_JUDGED_YET = "Not judged yet";
 
 /**
  * Your sessions' line with no link: where to link, or with a Laptop profile, where to connect (#910). An Admin's first
- * day is the conversation, which has no link step (#945): while it shows nothing points them to one, and once it's
- * hidden the link, or the Connect step, waits below.
+ * day is the conversation, which has no link step (#945): with a Laptop profile, the Connect step waits below whether
+ * it shows or not (#1214); without one, while it shows nothing points them to the link step, which waits below once
+ * it's hidden.
  */
 function notLinkedWords(firstDayShown: boolean, hasLaptopProfile: boolean, admin: boolean): string {
   if (admin) {
-    if (firstDayShown) return "No sessions linked to you yet.";
-    return hasLaptopProfile
-      ? "Connect your laptop below to see your sessions here."
+    if (hasLaptopProfile) return "Connect your laptop below to see your sessions here.";
+    return firstDayShown
+      ? "No sessions linked to you yet."
       : "Link your laptop below to see your sessions here.";
   }
   if (hasLaptopProfile)
@@ -790,6 +872,7 @@ function YourSessions({
   firstDayShown,
   hasLaptopProfile,
   admin,
+  onAnswered,
 }: Pick<PageProps, "getToken" | "onSessionEnded" | "panel"> & {
   team: string | null;
   /** Whether Your first day, with its link step, shows above: hidden, the way to link starts at Show it again. */
@@ -798,12 +881,18 @@ function YourSessions({
   hasLaptopProfile: boolean;
   /** An Admin's first day is the conversation, which has no link step (#945), so nothing points them to one. */
   admin: boolean;
+  /** Called once the read answers, whatever it answers: Me lands on an anchor under the list only then (#1214). */
+  onAnswered: () => void;
 }) {
   const id = useId();
   const read = useCallback(() => askInTeam(getToken, team, fetchMySessions), [getToken, team]);
   const call = useWardenCall<MySessionsResult>(read, onSessionEnded);
   const answer =
     call.result !== "loading" && call.result.kind === "my-sessions" ? call.result : null;
+  const answered = call.result !== "loading";
+  useEffect(() => {
+    if (answered) onAnswered();
+  }, [answered, onAnswered]);
 
   // The focus is an id, found in each answer, so the card never shows a copy older than the list.
   const [focusedId, setFocusedId] = useState<string | null>(null);
