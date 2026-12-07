@@ -2226,18 +2226,18 @@
       :root[data-theme="dark"] body:has(.v-F) {
         background: #000000;
       }
-      /* Heavier lines between the parts of the board. */
+      /* Single 1px lines between the parts of the board: two lines side by side read as one thick one. */
       .v-F .rail {
-        border-right: 2px solid var(--line);
+        border-right: 1px solid var(--line);
       }
       .v-F .band {
-        border-bottom: 2px solid var(--line);
+        border-bottom: 1px solid var(--line);
       }
       .v-F .lane {
-        border-right: 2px solid var(--line);
+        border-right: 1px solid var(--line);
       }
       .v-F .detail {
-        border-left: 2px solid var(--line);
+        border-left: 1px solid var(--line);
       }
       .v-F .tab.sel {
         font-weight: 800;
@@ -2250,10 +2250,10 @@
         color: var(--bg);
       }
       .v-F .card {
-        border-left-width: 5px;
+        border-left-width: 4px;
       }
       .v-F .lane h3 {
-        border-bottom: 2px solid var(--line);
+        border-bottom: 1px solid var(--line);
       }
       .v-F .rail .brand {
         display: flex;
