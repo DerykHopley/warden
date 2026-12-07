@@ -5,9 +5,9 @@
 // the files it reads (by any name, a hard link included: #548), an empty results file, and a run's results file
 // missing a case for a model in it (#546).
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { cliArgs, isMain, sameFile } from "./cli.ts";
+import { cliArgs, isMain, leavesFolder, sameFile } from "./cli.ts";
 import {
   evalSetFiles,
   firstIssue,
@@ -29,9 +29,7 @@ const USAGE = "usage: pnpm --filter @warden/server eval:report [-- <runs.json> <
 function shownPath(runsFile: string): string {
   const resolved = resolve(runsFile);
   const inRepo = relative(REPO_DIR, resolved);
-  return inRepo === "" || inRepo.startsWith("..") || isAbsolute(inRepo)
-    ? resolved
-    : inRepo.split(sep).join("/");
+  return inRepo === "" || leavesFolder(inRepo) ? resolved : inRepo.split(sep).join("/");
 }
 
 /** The first case in the case set's order that a model with a line in `lines` has no line for, as a message. */
