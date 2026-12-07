@@ -26,6 +26,8 @@ import type { FixPrs } from "../guard/fix-prs.ts";
 import type { WriteGrants } from "../guard/write-grants.ts";
 import { PATCH_RULE } from "../patch/scan.ts";
 import {
+  CHAT_AGENT_SYSTEM,
+  CHAT_USER_MESSAGE_MAX_CHARS,
   CUT_MARK,
   cutTo,
   escapeText,
@@ -45,6 +47,14 @@ export const CHAT_CALL_MAX_CHARS = 32_000;
  * more than the room CHAT_CALL_MAX_CHARS leaves after the system and current user messages.
  */
 export const CHAT_HISTORY_MAX_CHARS = 8_000;
+
+/**
+ * The room a question's calls keep for tool results, out of what earlier turns may take (#1185): what the longest user
+ * message (CHAT_USER_MESSAGE_MAX_CHARS) leaves beside the system message, the least room tool results had before
+ * earlier turns were sent. So earlier turns never leave a tool less room than that.
+ */
+export const CHAT_TOOL_ROOM_CHARS =
+  CHAT_CALL_MAX_CHARS - CHAT_USER_MESSAGE_MAX_CHARS - CHAT_AGENT_SYSTEM.length;
 
 /**
  * One earlier question of a conversation (#1185): the question as the person typed it (trimmed), the focused Finding's
@@ -384,18 +394,30 @@ export function fitHistory(
 ): AgentMessage[] {
   const [system, ...rest] = messages;
   if (system === undefined || turns.length === 0) return messages;
-  let room = Math.min(historyMax, callMax - charsOf(messages));
-  const kept: AgentMessage[] = [];
-  for (const turn of [...turns].reverse()) {
-    const size = turn.question.length + turn.answer.length;
-    if (size > room) break;
-    room -= size;
-    kept.unshift(
+  const kept = newestTurns(turns, Math.min(historyMax, callMax - charsOf(messages))).flatMap(
+    (turn): AgentMessage[] => [
       { role: "user", content: turn.question },
       { role: "assistant", content: turn.answer, toolCalls: [] },
-    );
-  }
+    ],
+  );
   return [system, ...kept, ...rest];
+}
+
+/**
+ * `turns`' newest whole turns, oldest first, that total at most `room` characters (a question and its answer): a turn
+ * that doesn't fit drops it and every older one.
+ */
+function newestTurns(turns: readonly ChatTurn[], room: number): ChatTurn[] {
+  let left = room;
+  let from = turns.length;
+  while (from > 0) {
+    const turn = turns[from - 1]!;
+    const size = turn.question.length + turn.answer.length;
+    if (size > left) break;
+    left -= size;
+    from--;
+  }
+  return turns.slice(from);
 }
 
 /** The thread config for `conversation`, in the graph's own namespace. */
@@ -403,14 +425,96 @@ const threadOf = (conversation: string) => ({
   configurable: { thread_id: conversation, checkpoint_ns: "" },
 });
 
+/** The turns a stored checkpoint holds, oldest first; none without one. */
+const turnsIn = (tuple: CheckpointTuple | undefined): ChatTurn[] => {
+  const turns = tuple?.checkpoint.channel_values.turns;
+  return Array.isArray(turns) ? (turns as ChatTurn[]) : [];
+};
+
 /** `conversation`'s stored turns, oldest first, read through `checkpointer`; none when it holds none. */
 export async function storedTurns(
   checkpointer: BaseCheckpointSaver,
   conversation: string,
 ): Promise<ChatTurn[]> {
-  const tuple = await checkpointer.getTuple(threadOf(conversation));
-  const turns = tuple?.checkpoint.channel_values.turns;
-  return Array.isArray(turns) ? (turns as ChatTurn[]) : [];
+  return turnsIn(await checkpointer.getTuple(threadOf(conversation)));
+}
+
+/**
+ * Reads `conversation` once, before a question's first call opens: its stored turns, oldest first, and the checkpointer
+ * its agent runs with. That checkpointer answers the graph's own first read from what was read here, so nothing is read
+ * once a call is open, where a read that failed would leave that call's stream unread. Throws as `checkpointer` does.
+ */
+export async function readConversation(
+  checkpointer: BaseCheckpointSaver,
+  conversation: string,
+): Promise<{ turns: ChatTurn[]; checkpointer: BaseCheckpointSaver }> {
+  const read = await checkpointer.getTuple(threadOf(conversation));
+  return { turns: turnsIn(read), checkpointer: new ReadOnce(checkpointer, conversation, read) };
+}
+
+/**
+ * `inner`, with the first read of `conversation`'s newest checkpoint answered by `read`, the one made before it; every
+ * other operation, and any later read, goes to `inner`.
+ */
+class ReadOnce extends BaseCheckpointSaver {
+  private readonly inner: BaseCheckpointSaver;
+  private readonly conversation: string;
+  #read: { tuple: CheckpointTuple | undefined } | undefined;
+
+  constructor(inner: BaseCheckpointSaver, conversation: string, read: CheckpointTuple | undefined) {
+    super(inner.serde);
+    this.inner = inner;
+    this.conversation = conversation;
+    this.#read = { tuple: read };
+  }
+
+  override getTuple(config: RunnableConfig): Promise<CheckpointTuple | undefined> {
+    const read = this.#read;
+    const newest =
+      config.configurable?.thread_id === this.conversation &&
+      (config.configurable?.checkpoint_ns ?? "") === "" &&
+      config.configurable?.checkpoint_id === undefined;
+    if (read === undefined || !newest) return this.inner.getTuple(config);
+    this.#read = undefined;
+    return Promise.resolve(read.tuple);
+  }
+
+  override list(
+    config: RunnableConfig,
+    options?: Parameters<BaseCheckpointSaver["list"]>[1],
+  ): AsyncGenerator<CheckpointTuple> {
+    return this.inner.list(config, options);
+  }
+
+  override put(
+    config: RunnableConfig,
+    checkpoint: Checkpoint,
+    metadata: CheckpointMetadata,
+    newVersions: Parameters<BaseCheckpointSaver["put"]>[3],
+  ): Promise<RunnableConfig> {
+    // A write makes what was read stale.
+    this.#read = undefined;
+    return this.inner.put(config, checkpoint, metadata, newVersions);
+  }
+
+  override putWrites(
+    config: RunnableConfig,
+    writes: Parameters<BaseCheckpointSaver["putWrites"]>[1],
+    taskId: string,
+    taskPath?: string,
+  ): Promise<void> {
+    this.#read = undefined;
+    return this.inner.putWrites(config, writes, taskId, taskPath);
+  }
+
+  override deleteThread(threadId: string): Promise<void> {
+    this.#read = undefined;
+    return this.inner.deleteThread(threadId);
+  }
+
+  override getNextVersion(current: number | undefined): number {
+    return this.inner.getNextVersion(current);
+  }
 }
 
 /** `inner`, with each of its failures thrown as ConversationFailed, so the route can tell them from a call's. */
@@ -485,9 +589,12 @@ const AgentState = Annotation.Root({
   cutShort: Annotation<boolean>({ reducer: (_, next) => next, default: () => false }),
   /** The tools already run in this question, each once (#1163). */
   ran: Annotation<string[]>({ reducer: (held, added) => held.concat(added), default: () => [] }),
-  /** The conversation's turns, oldest first (#1185): the one channel a question carries over to the next. */
+  /**
+   * The conversation's turns, oldest first (#1185): the one channel a question carries over to the next. Only the
+   * newest that CHAT_HISTORY_MAX_CHARS could send are kept, so it never grows past what a question may send.
+   */
   turns: Annotation<ChatTurn[]>({
-    reducer: (held, added) => held.concat(added),
+    reducer: (held, added) => newestTurns(held.concat(added), CHAT_HISTORY_MAX_CHARS),
     default: () => [],
   }),
 });

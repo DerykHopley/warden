@@ -16,6 +16,7 @@ import { createFindings, type Findings } from "../src/findings/index.ts";
 import { TraceNotSent, type ChatTrace, type Tracer } from "../src/langfuse.ts";
 import { createLogger } from "../src/log.ts";
 import { CHAT_MODEL, chatStreamingModel } from "../src/modules/chat/answers.ts";
+import { CHAT_CALL_MAX_CHARS } from "../src/modules/chat/chat-agent.ts";
 import {
   CHAT_BODY_MAX_BYTES,
   CHAT_FAILED,
@@ -914,6 +915,92 @@ describe("POST /api/chat/answers in a person's stored conversation (story 6, #11
     const logged = entries().filter((entry) => entry.step === "conversation");
     expect(logged).toEqual([expect.objectContaining({ step: "conversation", failure: "Error" })]);
     expect(logs()).not.toContain("MARKER");
+  });
+
+  it("reads the conversation once, before the first call opens: a read failing after it leaves that call read, settled and traced, and ends failed as a read or a store", async () => {
+    const { team, finding } = await guardTeam();
+    const { traces, tracing } = fakeTracer();
+    /** A checkpointer whose first read is the only one that works, as a database gone once the first call opened. */
+    class FirstReadOnly extends MemorySaver {
+      reads = 0;
+      override getTuple(config: Parameters<MemorySaver["getTuple"]>[0]) {
+        return ++this.reads === 1
+          ? super.getTuple(config)
+          : Promise.reject(new Error("connection lost"));
+      }
+    }
+    const { app, entries } = chatApp({
+      conversations: { ...stored(), checkpointer: () => new FirstReadOnly() },
+      tracing,
+    });
+
+    const answer = await ask(app, team, MEMBER, { finding_id: finding.id, question: "What?" });
+
+    expect(joined(answer.events)).toBe(ANSWER.join(""));
+    expect(total(await ledger(team))).toBeCloseTo(USAGE.cost, 10);
+    expect(traces).toEqual([
+      expect.objectContaining({
+        calls: [
+          tracedCall({
+            inputTokens: USAGE.prompt_tokens,
+            outputTokens: USAGE.completion_tokens,
+            costUsd: USAGE.cost,
+            outcome: "answered",
+          }),
+        ],
+      }),
+    ]);
+    // Its turn can't be stored, as storing reads the conversation first.
+    expect(answer.events.at(-1)).toEqual({ type: "failed", error: CHAT_FAILED });
+    expect(entries().filter((entry) => entry.step === "conversation")).toEqual([
+      expect.objectContaining({ message: "Ask Warden's conversation couldn't be read or stored" }),
+    ]);
+  });
+
+  it("keeps the room a tool result had before earlier turns were sent: with the longest record, an earlier turn never leaves a tool no room", async () => {
+    // An Agent session with more events than fit, so its oldest are left out and the record is about as long as it gets.
+    const team = await newTeamOf(EVERYONE);
+    const { printed } = DEMO_OBSERVATIONS;
+    const finding = await seedFinding(withTeam, team, {
+      ...printed,
+      evidence: {
+        ...printed.evidence,
+        session: {
+          ...printed.evidence.session,
+          events: Array.from({ length: 50 }, (_, seq) => ({
+            seq,
+            at: "2026-11-24T10:00:00Z",
+            name: "PostToolUse",
+            text: "x".repeat(500),
+          })),
+          events_read: 50,
+        },
+      },
+    });
+    const question = "What?";
+    let made = 0;
+    const { app, calls } = chatApp({
+      conversations: stored(),
+      reply: (call) => {
+        made++;
+        if (made === 1) {
+          // As long as an earlier turn can be and still fit beside this record, leaving a tool almost no room.
+          const sent = messagesOf(call).reduce((sum, m) => sum + (m.content ?? "").length, 0);
+          const room = CHAT_CALL_MAX_CHARS - sent;
+          return streamedAnswer(["a".repeat(room - question.length - 10)], USAGE);
+        }
+        return made === 2 ? streamedToolCalls(["status_history"]) : streamedAnswer(ANSWER, USAGE);
+      },
+    });
+    expect(
+      (await ask(app, team, MEMBER, { finding_id: finding.id, question })).events.at(-1),
+    ).toEqual({ type: "done" });
+
+    const answer = await ask(app, team, MEMBER, { finding_id: finding.id, question });
+
+    expect(answer.events.at(-1)).toEqual({ type: "done" });
+    expect(calls).toHaveLength(3);
+    expect(JSON.stringify(messagesOf(calls[2]!))).toContain("<status_history>");
   });
 
   it("answers 500 with no call and no ledger row when the person's latest conversation can't be read", async () => {

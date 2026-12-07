@@ -46,12 +46,14 @@ import type { WriteGrants } from "../guard/write-grants.ts";
 import type { PatchAssessments } from "../patch/assessment.ts";
 import { createChatMessages, QuestionRefused } from "./answers.ts";
 import {
+  CHAT_CALL_MAX_CHARS,
+  CHAT_TOOL_ROOM_CHARS,
   CHAT_TOOLS,
   chatTools,
   ConversationFailed,
   createChatAgent,
   fitHistory,
-  storedTurns,
+  readConversation,
   ToolFailed,
   type AgentCall,
   type ChatTools,
@@ -392,7 +394,7 @@ export function chatRoutes(deps: {
               logger.warn("Ask Warden's tool failed", { step: "tool", tool: error.tool });
             } else if (error instanceof ConversationFailed) {
               // The cause's name only: its message may hold what the checkpoint held.
-              logger.warn("Ask Warden's conversation couldn't be stored", {
+              logger.warn("Ask Warden's conversation couldn't be read or stored", {
                 step: "conversation",
                 failure: error.cause instanceof Error ? error.cause.name : "an error",
               });
@@ -455,14 +457,21 @@ export function chatRoutes(deps: {
       const traced: Traced = { team, module: asked.focus.module, rule: asked.focus.rule_id };
       const tools = chatTools(deps, team, asked.focus);
 
-      // The person's latest conversation, or their first, and its earlier turns: read before the reservation, so one
-      // that can't be read goes to the app's error handler with no call made.
+      // The person's latest conversation, or their first, and its earlier turns: read once, before the reservation, so
+      // one that can't be read goes to the app's error handler with no call made. The agent's run starts from this
+      // read, so no read can fail while a call is open. Earlier turns never take the CHAT_TOOL_ROOM_CHARS kept for
+      // tool results.
       let continued: Continued | undefined;
       let messages: AgentMessage[] = asked.messages;
       if (conversations !== undefined) {
         const conversation = (await conversations.latest(team, person)) ?? randomUUID();
-        const checkpointer = conversations.checkpointer(team, person);
-        messages = fitHistory(asked.messages, await storedTurns(checkpointer, conversation));
+        const { turns, checkpointer } = await readConversation(
+          conversations.checkpointer(team, person),
+          conversation,
+        );
+        messages = fitHistory(asked.messages, turns, {
+          callMax: CHAT_CALL_MAX_CHARS - CHAT_TOOL_ROOM_CHARS,
+        });
         continued = {
           conversation,
           checkpointer,

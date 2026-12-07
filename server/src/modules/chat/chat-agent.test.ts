@@ -511,6 +511,32 @@ describe("Ask Warden's agent in a stored conversation (#1185)", () => {
       { question: "Why is this Finding Open?", finding: "f-1", answer: "Answered." },
     ]);
   });
+
+  it("stores only the newest whole turns CHAT_HISTORY_MAX_CHARS could send, dropping older ones as new ones come", async () => {
+    const checkpointer = new MemorySaver();
+    const conversation = "conversation-1";
+    /** A turn of `chars` characters, its question `q<n>`. */
+    const turnOf = (n: number, chars: number): ChatTurn => ({
+      question: `q${n}`,
+      finding: "f-1",
+      answer: "a".repeat(chars - `q${n}`.length),
+    });
+    const half = CHAT_HISTORY_MAX_CHARS / 2;
+    for (const turn of [turnOf(1, 10), turnOf(2, half), turnOf(3, half)]) {
+      const agent = createChatAgent({
+        call: callsIn(FINAL).call,
+        tools: new Map(),
+        checkpointer,
+        conversation,
+      });
+      await agent.run(MESSAGES);
+      await agent.remember(turn);
+    }
+
+    const turns = await storedTurns(checkpointer, conversation);
+
+    expect(turns.map((turn) => turn.question)).toEqual(["q2", "q3"]);
+  });
 });
 
 describe("fitHistory (#1185)", () => {
