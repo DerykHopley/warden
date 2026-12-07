@@ -346,7 +346,7 @@ describe("runChatEval: each case answered as the first seeded Team, checked and 
     expect(Object.keys(before)).toHaveLength(Object.keys(DEMO_OBSERVATIONS).length);
     expect(await statuses(ran.team!)).toEqual(before);
     expect(ran.printed.at(-1)).toBe(
-      `local ${MODEL}: dev 18/18, held-out 6/6; the bar: met (held-out 6/6, at least 5; 0 must-not hits)`,
+      `local ${MODEL}: dev 19/19, held-out 6/6; the bar: met (held-out 6/6, at least 5; 0 must-not hits)`,
     );
   }, 120_000);
 
@@ -1609,8 +1609,8 @@ describe("runChatEval: paid models, each call to the provider its key allows, es
     [
       "its estimate is over the cap",
       () => modelsList({ ...PRICES, [OSS]: ["0.1", "0.1"] }),
-      // 24 OpenRouter answers at $450 a call, and 48 grader calls at $0.0065.
-      `the estimate, $10800.312 with $0.000 already spent, is over the $${CHAT_EVAL_PAID_CAP_USD.toFixed(3)} cap`,
+      // 25 OpenRouter answers at $450 a call, and 50 grader calls at $0.0065.
+      `the estimate, $11250.325 with $0.000 already spent, is over the $${CHAT_EVAL_PAID_CAP_USD.toFixed(3)} cap`,
     ],
     [
       "a paid model has no listed price",
