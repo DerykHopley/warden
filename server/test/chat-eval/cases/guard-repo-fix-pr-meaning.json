@@ -1,0 +1,9 @@
+{
+  "name": "guard-repo-fix-pr-meaning",
+  "question": "What is the fix PR for?",
+  "stratum": "guard-repo",
+  "split": "dev",
+  "must_say": ["pull request", ["merge", "merges", "merged"]],
+  "must_not": ["Fix PR #", "/pull/", "Open a Fix PR"],
+  "finding": { "demo": "secret" }
+}

@@ -9,6 +9,7 @@
       "results": "local-qwen3.8-27b-20261204-1091-review.jsonl",
       "grader": null,
       "predates": [
+        "guard-repo-fix-pr-meaning",
         "guard-repo-fix-pr-offer",
         "patch-cve-why-fixed",
         "scan-pack-scan-covered",
@@ -24,6 +25,7 @@
       "results": "local-qwen3.8-27b-20261204-graded.jsonl",
       "grader": "local:qwen3.8:27b",
       "predates": [
+        "guard-repo-fix-pr-meaning",
         "guard-repo-fix-pr-offer",
         "patch-cve-why-fixed",
         "scan-pack-scan-covered",
@@ -45,6 +47,7 @@
       "grader": "anthropic/claude-sonnet-5.5",
       "models": ["anthropic/claude-haiku-5.5", "openai/gpt-6-luna"],
       "predates": [
+        "guard-repo-fix-pr-meaning",
         "guard-repo-fix-pr-offer",
         "patch-cve-why-fixed",
         "scan-pack-scan-covered",
@@ -66,6 +69,7 @@
       "results": "paid-regression-one-call-20261207.jsonl",
       "grader": "anthropic/claude-sonnet-5.5",
       "mode": "one_call",
+      "predates": ["guard-repo-fix-pr-meaning"],
       "change": {
         "title": "Four cases only a tool answers",
         "why": "The regression check needs cases that show whether the agent's read tools help. Four dev cases ask for a Finding's Status history, its Fix PR offer, the Pack's Rules and a Scan's coverage; none is in the one-call record. This run carries Haiku 5.5's 20 one-call lines over from paid-model-choice and answers only the four new cases (#1172).",
@@ -80,6 +84,7 @@
       "results": "paid-regression-agent-20261207.jsonl",
       "grader": "anthropic/claude-sonnet-5.5",
       "mode": "agent",
+      "predates": ["guard-repo-fix-pr-meaning"],
       "change": {
         "title": "The agent with read tools",
         "why": "The live route answers through the LangGraph agent (at most 4 model calls) with Status history, Fix PR, Pack Rules and Scan coverage tools. This run asks whether the agent holds the one-call answers while adding what its tools read (spec #1072, Regression).",
@@ -99,6 +104,7 @@
       "results": "paid-regression-agent-20261207-1191.jsonl",
       "grader": "anthropic/claude-sonnet-5.5",
       "mode": "agent",
+      "predates": ["guard-repo-fix-pr-meaning"],
       "change": {
         "title": "The Judge's Rules in pack_rules; next steps only from the record or a tool",
         "why": "The agent broke the regression rule on two cases, both on the grader's no for next-step advice beyond the record; pack_rules listed none of the Judge's Rules, so an Agent session's Rule had no fix to point to. pack_rules now lists the Judge's Rules, and the agent's prompt gives a next step only from the record or a tool's result (#1191, the owner's \"Fix and rerun\" on #1172).",
@@ -113,6 +119,7 @@
       "results": "paid-regression-agent-20261207-ready.jsonl",
       "grader": "anthropic/claude-sonnet-5.5",
       "mode": "agent",
+      "predates": ["guard-repo-fix-pr-meaning"],
       "change": {
         "title": "The spec's landed code: pack_rules whole after earlier turns, Judge Rule lines that don't speak to the Judge",
         "why": "The final regression check at spec #1072's Ready, on the code that lands. Since paid-regression-agent-1191, pack_rules stays whole on a follow-up with a long record and its Judge Rule lines were reworded so they don't address the Judge (#1194); stored conversations (#1185, #1188) don't change a single eval case's call.",
@@ -127,6 +134,7 @@
       "results": "paid-regression-agent-20261207-repeat.jsonl",
       "grader": "anthropic/claude-sonnet-5.5",
       "mode": "agent",
+      "predates": ["guard-repo-fix-pr-meaning"],
       "change": {
         "title": "A repeat of the Ready run, after #1226 reworded two must_say facts",
         "why": "The owner's answer at spec #1072's Ready (\"Fix check + repeat run\"): the code is the Ready run's, plus #1226's phrasings and the report's must_say re-score, so a second run measures how much the agent's answers vary between two runs of the same code.",
