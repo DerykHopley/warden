@@ -92,16 +92,17 @@ const streamedToolCall = (tool: ToolName) =>
     chunk("", "tool_calls", usage),
   ]);
 
-/** The tool a request's question asks the fake to call, unless the request already holds a tool's result. */
+/**
+ * The tool a request's question asks the fake to call, unless the request already holds a tool's result. The question
+ * is the last user message: an earlier turn's question, sent before it from the person's stored conversation (#1185),
+ * asks for nothing.
+ */
 function toolAskedFor(body: unknown): ToolName | undefined {
   const messages = (body as { messages?: { role?: string; content?: unknown }[] }).messages ?? [];
   if (messages.some((message) => message.role === "tool")) return undefined;
-  for (const message of messages) {
-    if (message.role !== "user" || typeof message.content !== "string") continue;
-    const marked = MARKER.exec(message.content);
-    if (marked !== null) return marked[1] as ToolName;
-  }
-  return undefined;
+  const question = messages.findLast((message) => message.role === "user")?.content;
+  if (typeof question !== "string") return undefined;
+  return MARKER.exec(question)?.[1] as ToolName | undefined;
 }
 
 /** `chunks` as server-sent events: a keep-alive, a `data:` event a chunk, then `[DONE]`. */
