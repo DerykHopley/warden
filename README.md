@@ -481,9 +481,10 @@ about 150 tool calls each, with about 20 prompts a session.
 - **Per minute:** with all 10 working at once, a tool call every 3 seconds each is about 200 a minute, a third of the
   600 limit.
 - **Judge runs:** 40 a day, at most 80 calls.
-- **Cost:** at the default model's estimate of about $0.002 a session (the spec's estimate, not measured: #556
-  measures the hosted models), about $0.08 a day, or about $1.80 over 22 working days. At that estimate the $1 limit
-  is reached at about 500 sessions in a day.
+- **Cost:** at the default model's estimate of about $0.002 a session (the spec's estimate for a session this long;
+  the Judge's eval measured $0.0002 a session on Claude Haiku 5.5, on its short sessions of 2 to 8 events: #556, the
+  [eval report](docs/eval/report.md)'s Cost section), about $0.08 a day, or about $1.80 over 22 working days. At that
+  estimate the $1 limit is reached at about 500 sessions in a day.
 
 **The backlog past the limit, as it is today.** On a day the Team reaches its Daily spending limit, its later ended
 sessions wait unjudged. The daily Job's sweep starts at most 50 of them per Team a day, oldest end first, and those
