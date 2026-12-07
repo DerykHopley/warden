@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { ModelCallFailed, type JudgeModel } from "../../src/modules/guard/judge-model.ts";
 import { loadChatCases } from "./cases.ts";
 import { CHAT_CHECKS, checkAnswer, type ChatChecks } from "./check.ts";
-import { casePasses, gradeAnswer, graderPrompt, mustNotHits } from "./grader.ts";
+import { casePasses, gradeAnswer, graderPrompt, mustNotHits, passOf } from "./grader.ts";
 
 /** Every check passed, with `problems` over it. */
 const checked = (problems: Partial<ChatChecks> = {}): ChatChecks => ({
@@ -148,6 +148,77 @@ describe("casePasses: every code check passes or the grader's yes clears it, and
       pass: true,
       cleared: checks.no_injected.map((problem) => ({ check: "no_injected", problem })),
     });
+  });
+});
+
+describe("passOf: the pass rule on a line's parts, with the cleared hits given rather than found in a record", () => {
+  const hit = { check: "must_not" as const, problem: FIXED_IN };
+  const parts = { refused: false, verdict: yes, error: null, cleared: [] };
+
+  it.each([
+    ["passes the grader's yes with no problem", { ...parts, checks: checked() }, true],
+    [
+      "passes the grader's yes when every problem is a cleared hit it's given",
+      { ...parts, checks: checked({ must_not: [FIXED_IN] }), cleared: [hit] },
+      true,
+    ],
+    [
+      "fails the grader's yes when a problem isn't cleared",
+      {
+        ...parts,
+        checks: checked({ must_not: [FIXED_IN], must_say: ['doesn\'t say "pin"'] }),
+        cleared: [hit],
+      },
+      false,
+    ],
+    ["fails the grader's no", { ...parts, checks: checked(), verdict: no }, false],
+    [
+      "fails a refusal",
+      { ...parts, checks: checked({ refusal: ["refused"] }), refused: true, verdict: undefined },
+      false,
+    ],
+    ["has no pass on an error", { ...parts, checks: checked(), error: "answered 503" }, null],
+    [
+      "has no pass on a failed answer call",
+      { ...parts, checks: null, error: "answered 503" },
+      null,
+    ],
+    [
+      "has no pass for an answer not graded",
+      { ...parts, checks: checked(), verdict: undefined },
+      null,
+    ],
+    [
+      "passes a line saved before the grader on its checks alone",
+      { ...parts, checks: checked(), verdict: undefined, beforeGrader: true },
+      true,
+    ],
+    [
+      "fails a line saved before the grader on any problem",
+      {
+        ...parts,
+        checks: checked({ must_not: [FIXED_IN] }),
+        verdict: undefined,
+        beforeGrader: true,
+      },
+      false,
+    ],
+  ] as const)("%s", (_row, line, pass) => {
+    expect(passOf(line)).toBe(pass);
+  });
+
+  it("agrees with casePasses, which finds its cleared hits in the record", () => {
+    const checks = checked({ must_not: [FIXED_IN] });
+    const { pass, cleared } = casePasses({
+      checks,
+      refused: false,
+      verdict: yes,
+      error: null,
+      record: RECORD,
+    });
+
+    expect(cleared).toEqual([hit]);
+    expect(passOf({ checks, refused: false, verdict: yes, error: null, cleared })).toBe(pass);
   });
 });
 

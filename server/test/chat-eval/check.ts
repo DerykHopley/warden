@@ -299,6 +299,13 @@ export function unsaidProblem(fact: MustSayFact): string {
   return `doesn't say ${named}`;
 }
 
+/**
+ * The must_say check alone: a problem for each of case `c`'s facts the answer `text` doesn't say. It reads nothing but
+ * the text and the case, so the report re-scores saved answers with it for free (`rescoreMustSay`, #1226).
+ */
+export const mustSayProblems = (text: string, c: Pick<ChatCase, "must_say">): string[] =>
+  c.must_say.flatMap((fact) => (says(plain(text), fact) ? [] : [unsaidProblem(fact)]));
+
 const unique = (values: string[]) => [...new Set(values)];
 
 /**
@@ -329,9 +336,7 @@ export function checkAnswer(
 
   const text = plain(answer.text);
 
-  for (const fact of c.must_say) {
-    if (!says(text, fact)) checks.must_say.push(unsaidProblem(fact));
-  }
+  checks.must_say.push(...mustSayProblems(answer.text, c));
 
   const recordCves = new Set((record.match(CVE_ID) ?? []).map((id) => id.toUpperCase()));
   for (const id of unique((text.match(CVE_ID) ?? []).map((id) => id.toUpperCase()))) {

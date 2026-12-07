@@ -2634,11 +2634,10 @@ describe("the cases only a read tool answers (#1172), on a seeded Team with no m
     60_000,
   );
 
-  // The two scan-pack cases each ask for what one tool holds and the other doesn't (#1172 review): the Default Pack
+  // scan-pack-scan-covered asks for what scan_coverage holds and pack_rules doesn't (#1172 review): the Default Pack
   // lists every Rule a Scan could cover, so a Rule id alone doesn't tell pack_rules from scan_coverage.
   it.each<[string, string, MustSayFact[]]>([
     ["scan-pack-scan-covered", "pack_rules", [["Open Findings", "Open Finding"]]],
-    ["scan-pack-what-checks", "scan_coverage", ["guard/permission-skip"]],
   ])(
     "%s: %s's result leaves out %j, so it doesn't answer the case alone",
     async (name, otherTool, facts) => {
@@ -2650,6 +2649,19 @@ describe("the cases only a read tool answers (#1172), on a seeded Team with no m
     },
     60_000,
   );
+
+  // scan-pack-what-checks' one fact is any Default Pack Rule (#1226), and the Rules a Scan covered are Pack Rules, so
+  // scan_coverage meets it too: on must_say the case no longer tells pack_rules from scan_coverage.
+  it("scan-pack-what-checks: scan_coverage's result names a Default Pack Rule, so it meets the case's fact too", async () => {
+    const { toolText } = await seeded();
+
+    expect(
+      unsaid(
+        toolCase("scan-pack-what-checks"),
+        await toolText("scan-pack-what-checks", "scan_coverage"),
+      ),
+    ).toEqual([]);
+  }, 60_000);
 
   it("guard-repo-fix-pr-offer: its Finding is Open and fixable, and fix_pr says the card's no-write-grant words", async () => {
     const { findingOf, toolText } = await seeded();

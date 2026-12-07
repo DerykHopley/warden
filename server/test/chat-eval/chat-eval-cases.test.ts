@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { agentEventsHash } from "@warden/contracts";
 import { describe, expect, it } from "vitest";
+import { DEFAULT_PACK_RULE_IDS } from "../../src/modules/guard/default-pack.ts";
 import { CHAT_STRATA, loadChatCases } from "./cases.ts";
 
 const CASES = loadChatCases();
@@ -45,6 +46,16 @@ describe("the case set", () => {
     if ("demo" in finding) expect(c?.finding.demo).toBe(finding.demo);
     else expect(c?.finding.observation?.rule_id).toBe(finding.rule_id);
     expect(c?.must_not.length).toBeGreaterThan(0); // a made-up claim fails the case (#1179)
+  });
+
+  // What Warden checks is the Pack (#1226): any one of its Rules meets the fact, so the case can't drift from the Pack.
+  it("scan-pack-what-checks lists every Default Pack Rule and nothing else", () => {
+    const c = CASES.find((each) => each.name === "scan-pack-what-checks")!;
+    expect(c.must_say).toHaveLength(1);
+    const [fact] = c.must_say;
+    expect(Array.isArray(fact)).toBe(true);
+    expect(new Set(fact)).toEqual(new Set(DEFAULT_PACK_RULE_IDS));
+    expect(fact).toHaveLength(DEFAULT_PACK_RULE_IDS.length);
   });
 
   it("holds the cases a local run saw before their labels were fixed in dev (#1091)", () => {
