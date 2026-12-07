@@ -304,6 +304,72 @@ describe("findings.scan: the call a module writes", () => {
     expect(coverage.filter((row) => row.asset_ref === app.ref)).toHaveLength(1);
   });
 
+  it("covers an Asset the module read in part for its named Rules only: the others' Findings stay as they are, with no coverage, and what it saw before is dropped (#1273)", async () => {
+    const team = await newTeam();
+    const elsewhere = { kind: "file", path: "src/other.json", line: 1 } as const;
+    const mcp = observation({ rule_id: MCP, location: { kind: "file", path: ".mcp.json" } });
+    await findings.reconcile(
+      scanOf(team, { assets: [app, api], rules: [ENV, MCP], observations: [observation(), mcp] }),
+    );
+    const before = await findings.list(team);
+    let outsideRule: unknown;
+
+    const outcome = await findings.scan(
+      { team, module: "guard", assets: [app, api], rules: [ENV, MCP] },
+      async (scan) => {
+        // Seen and unread before the module fell back to reading the Asset in part: dropped, so the read starts fresh.
+        scan.saw(observation({ location: elsewhere }));
+        scan.saw(mcp);
+        scan.unread(app, ".mcp.json");
+        scan.partial(app, [MCP]);
+        try {
+          scan.saw(observation());
+        } catch (error) {
+          outsideRule = error;
+        }
+      },
+    );
+
+    const env = before.find((finding) => finding.rule_id === ENV)!;
+    const unpinned = before.find((finding) => finding.rule_id === MCP)!;
+    // ENV wasn't covered on app, so its Finding stays Open; MCP ran in full and didn't see its Finding, so it's Fixed.
+    expect(outcome).toMatchObject({ opened: [], seen: [], fixed: [unpinned.id] });
+    expect(await findings.list(team)).toEqual(
+      expect.arrayContaining([env, expect.objectContaining({ id: unpinned.id, status: "fixed" })]),
+    );
+    expect(await findings.list(team)).toHaveLength(2);
+    expect(String(outsideRule)).toMatch(
+      /Rule guard\/agent-can-read-env isn't one this Scan covers/,
+    );
+    const { coverage, scans } = await stored(team);
+    const latest = scans.find((scan) => scan.id !== env.first_seen_scan)!.id;
+    const pairs = coverage
+      .filter((row) => row.scan_id === latest)
+      .map((row) => `${row.asset_ref} ${row.rule_id}`)
+      .sort();
+    expect(pairs).toEqual([`${api.ref} ${ENV}`, `${api.ref} ${MCP}`, `${app.ref} ${MCP}`]);
+  });
+
+  it("refuses partial for a Rule the Scan doesn't cover, or an Asset outside it", async () => {
+    const team = await newTeam();
+    const thrown: unknown[] = [];
+
+    await findings.scan({ team, module: "guard", assets: [app], rules: [ENV] }, async (scan) => {
+      for (const call of [() => scan.partial(app, [MCP]), () => scan.partial(api, [ENV])]) {
+        try {
+          call();
+        } catch (error) {
+          thrown.push(error);
+        }
+      }
+    });
+
+    expect(thrown.map(String)).toEqual([
+      expect.stringMatching(/Rule guard\/mcp-server-unpinned isn't one this Scan covers/),
+      expect.stringMatching(/Asset .*api.* isn't one this Scan covers/),
+    ]);
+  });
+
   it("refuses a saw after the callback rejected", async () => {
     const team = await newTeam();
     let kept: ScanRecorder | undefined;

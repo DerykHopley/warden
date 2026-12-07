@@ -3,6 +3,7 @@
 // and yields its files; a repo with no commits (a tarball 404, then commits 409) yields none. The fake answers the
 // tarball call with the archive itself, as fetch hands it back after following GitHub's redirect. Every failure throws
 // GitHubInstallationUnreachable or GitHubUnavailable, and none carries the token, the App's JWT or the download URL.
+// For a repo too large for its tarball, `readTree` reads its tree and the blobs of the files it's asked for (#1273).
 import { createPublicKey, randomBytes } from "node:crypto";
 import { gzipSync } from "node:zlib";
 import { jwtVerify } from "jose";
@@ -13,7 +14,8 @@ import type { Fetch } from "../../http-call.ts";
 import { createLogger } from "../../log.ts";
 import { GitHubInstallationUnreachable, GitHubUnavailable } from "./github.ts";
 import { createGitHubReader } from "./github-reader.ts";
-import type { RepoFile, UnreadFile } from "./repo-reader.ts";
+import { TreeTooLarge, type ListedFile, type RepoFile, type UnreadFile } from "./repo-reader.ts";
+import { isAgentSettingsFile } from "./secrets.ts";
 
 const PRIVATE_KEY = gitHubAppKey();
 const CLIENT_ID = "Iv23li-the-client-id";
@@ -28,6 +30,75 @@ const ACCESS_TOKENS_URL = `https://api.github.com/app/installations/${INSTALLATI
 const TARBALL_URL = "https://api.github.com/repos/example/guarded/tarball";
 /** The check the reader makes only after a tarball 404: a repo with no commits answers it 409. */
 const COMMITS_URL = "https://api.github.com/repos/example/guarded/commits?per_page=1";
+/** A large repo's default-branch tree (#1273), and where its blobs are fetched by SHA. */
+const TREE_URL = "https://api.github.com/repos/example/guarded/git/trees/HEAD?recursive=1";
+const BLOBS_URL = "https://api.github.com/repos/example/guarded/git/blobs/";
+
+/** One entry of a test tree: a file (its content), a link, a folder or a submodule. */
+type TreeFile = {
+  path: string;
+  content?: string | Uint8Array;
+  mode?: string;
+  type?: "blob" | "tree" | "commit";
+  /** The size the tree gives, when it isn't the content's. */
+  size?: number;
+};
+
+/** `files` as GitHub's trees API answers them, and each blob's bytes by its SHA. */
+function repoTree(files: TreeFile[], { truncated = false } = {}) {
+  const blobs = new Map<string, Uint8Array>();
+  const tree = files.map(({ path, content = "", mode = "100644", type = "blob", size }, i) => {
+    const sha = (i + 1).toString(16).padStart(40, "0");
+    const bytes = typeof content === "string" ? Buffer.from(content) : content;
+    if (type === "blob") blobs.set(sha, bytes);
+    return {
+      path,
+      mode: type === "tree" ? "040000" : type === "commit" ? "160000" : mode,
+      type,
+      sha,
+      ...(type === "blob" ? { size: size ?? bytes.length } : {}),
+      url: `${BLOBS_URL}${sha}`,
+    };
+  });
+  const body = {
+    sha: "f".repeat(40),
+    url: "https://api.github.com/repos/example/guarded/git/trees/" + "f".repeat(40),
+    tree,
+    truncated,
+  };
+  return { body, blobs };
+}
+
+/** GitHub's answer for one of `blobs`, its content base64 with a line break every 60 characters, as GitHub sends it. */
+const blobsOf =
+  (blobs: Map<string, Uint8Array>): Answer =>
+  ({ url }) => {
+    const sha = url.slice(BLOBS_URL.length);
+    const bytes = blobs.get(sha);
+    if (bytes === undefined) return json({ message: "Not Found" }, 404);
+    const content = (
+      Buffer.from(bytes)
+        .toString("base64")
+        .match(/.{1,60}/g) ?? []
+    ).join("\n");
+    return json({
+      sha,
+      node_id: "B_kwDOAAAAAAAAAAA",
+      size: bytes.length,
+      url,
+      content: `${content}\n`,
+      encoding: "base64",
+    });
+  };
+
+/** A fake GitHub serving `files` as the default branch's tree and its blobs. */
+const withTree = (files: TreeFile[], options: { truncated?: boolean } = {}) => {
+  const { body, blobs } = repoTree(files, options);
+  return { tree: () => json(body), blob: blobsOf(blobs) };
+};
+
+const SETTINGS = '{ "permissions": { "allow": ["Bash(*)"] } }\n';
+const MCP = '{ "mcpServers": {} }\n';
 
 const ARCHIVE = gitHubTarball([
   file("README.md", "# Guarded\n"),
@@ -117,6 +188,8 @@ function fakeGitHub({
   commits = () => json([{ sha: "0123456789abcdef0123456789abcdef01234567" }]),
   tarballUrl = TARBALL_URL,
   archiveTimeoutMs = 50,
+  tree = () => json(repoTree([]).body),
+  blob = () => json({ message: "Not Found" }, 404),
 }: {
   accessToken?: Answer;
   tarball?: Answer;
@@ -124,6 +197,10 @@ function fakeGitHub({
   /** Where the fake serves the tarball: the repo's own `/repos/<owner>/<repo>/tarball`. */
   tarballUrl?: string;
   archiveTimeoutMs?: number;
+  /** The default branch's tree, `recursive=1`. */
+  tree?: Answer;
+  /** Any blob, by its SHA. */
+  blob?: Answer;
 } = {}) {
   const calls: Call[] = [];
   const lines: string[] = [];
@@ -134,8 +211,10 @@ function fakeGitHub({
       [`POST ${ACCESS_TOKENS_URL}`]: accessToken,
       [`GET ${tarballUrl}`]: tarball,
       [`GET ${COMMITS_URL}`]: commits,
+      [`GET ${TREE_URL}`]: tree,
     };
-    const route = routes[`${init.method ?? "GET"} ${url}`];
+    const method = init.method ?? "GET";
+    const route = url.startsWith(BLOBS_URL) && method === "GET" ? blob : routes[`${method} ${url}`];
     if (route === undefined) throw new Error(`unexpected call to ${init.method} ${url}`);
     return route(call);
   };
@@ -449,6 +528,220 @@ describe("createGitHubReader", () => {
       const { reader } = fakeGitHub({ tarball: never });
 
       const error = await rejection(readAll(reader));
+
+      expect(error.message).toMatch(/timed out after 50 ms/);
+    });
+  });
+});
+
+async function readTreeAll(
+  reader: ReturnType<typeof createGitHubReader>,
+): Promise<(RepoFile | UnreadFile | ListedFile)[]> {
+  const files: (RepoFile | UnreadFile | ListedFile)[] = [];
+  for await (const repoFile of reader.readTree!(INSTALLATION_ID, REPO, isAgentSettingsFile)) {
+    files.push(repoFile);
+  }
+  return files;
+}
+
+const blobCalls = (calls: readonly Call[]) => calls.filter(({ url }) => url.startsWith(BLOBS_URL));
+
+/** `count` agent-settings files, one per package. */
+const mcpFiles = (count: number): TreeFile[] =>
+  Array.from({ length: count }, (_, i) => ({ path: `packages/p${i}/.mcp.json`, content: MCP }));
+
+describe("createGitHubReader's readTree, for a repo too large for its tarball (#1273)", () => {
+  it("asks for the default branch's tree with recursive=1, fetches each wanted file's blob by its SHA, and lists the rest", async () => {
+    const { reader, calls } = fakeGitHub(
+      withTree([
+        { path: ".claude", type: "tree" },
+        { path: ".claude/settings.json", content: SETTINGS },
+        { path: "src/app.ts", content: "export const a = 1;\n" },
+        { path: "vendor/lib", type: "commit" },
+        { path: "packages/web/.mcp.json", content: MCP },
+      ]),
+    );
+
+    expect(await readTreeAll(reader)).toEqual([
+      { path: ".claude/settings.json", text: SETTINGS },
+      { path: "src/app.ts", listed: true },
+      { path: "packages/web/.mcp.json", text: MCP },
+    ]);
+
+    expect(calls.map(({ url, init }) => `${init.method ?? "GET"} ${url}`)).toEqual([
+      `POST ${ACCESS_TOKENS_URL}`,
+      `GET ${TREE_URL}`,
+      `GET ${BLOBS_URL}${"2".padStart(40, "0")}`,
+      `GET ${BLOBS_URL}${"5".padStart(40, "0")}`,
+    ]);
+    expect(JSON.parse(calls[0]!.init.body as string)).toEqual({
+      repository_ids: [REPO.githubId],
+      permissions: { contents: "read" },
+    });
+    for (const call of calls.slice(1)) {
+      expect(header(call, "Authorization")).toBe(`Bearer ${INSTALLATION_TOKEN}`);
+      expect(header(call, "Accept")).toBe("application/vnd.github+json");
+      expect(header(call, "X-GitHub-Api-Version")).toBe("2026-03-10");
+      expect(call.init.signal).toBeInstanceOf(AbortSignal);
+    }
+  });
+
+  it("reports unread, never fetching it, a wanted file over 1 MiB by the tree's size, and a link", async () => {
+    const { reader, calls } = fakeGitHub(
+      withTree([
+        { path: ".claude/settings.json", content: SETTINGS, size: 1024 * 1024 + 1 },
+        { path: ".mcp.json", content: "../shared/.mcp.json", mode: "120000" },
+        { path: "app/.mcp.json", content: MCP, size: 1024 * 1024 },
+      ]),
+    );
+
+    expect(await readTreeAll(reader)).toEqual([
+      { path: ".claude/settings.json", unread: true },
+      { path: ".mcp.json", unread: true },
+      { path: "app/.mcp.json", text: MCP },
+    ]);
+    expect(blobCalls(calls).map(({ url }) => url)).toEqual([
+      `${BLOBS_URL}${"3".padStart(40, "0")}`,
+    ]);
+  });
+
+  it("reports unread a wanted blob that's binary or isn't UTF-8", async () => {
+    const { reader } = fakeGitHub(
+      withTree([
+        { path: ".claude/settings.json", content: Buffer.from([0x7b, 0x00, 0x7d]) },
+        { path: ".mcp.json", content: Buffer.from([0x7b, 0xff, 0xfe, 0x7d]) },
+      ]),
+    );
+
+    expect(await readTreeAll(reader)).toEqual([
+      { path: ".claude/settings.json", unread: true },
+      { path: ".mcp.json", unread: true },
+    ]);
+  });
+
+  it("throws TreeTooLarge for a tree GitHub truncated, fetching no blob", async () => {
+    const { reader, calls } = fakeGitHub(withTree(mcpFiles(2), { truncated: true }));
+
+    const error = await rejection(readTreeAll(reader));
+
+    expect(error).toBeInstanceOf(TreeTooLarge);
+    expect(error).toMatchObject({ limit: "truncated" });
+    expect(blobCalls(calls)).toEqual([]);
+  });
+
+  it("throws TreeTooLarge for 201 wanted files, fetching no blob", async () => {
+    const { reader, calls } = fakeGitHub(withTree(mcpFiles(201)));
+
+    const error = await rejection(readTreeAll(reader));
+
+    expect(error).toBeInstanceOf(TreeTooLarge);
+    expect(error).toMatchObject({ limit: "matchedFiles" });
+    expect(blobCalls(calls)).toEqual([]);
+  });
+
+  it("reads exactly 200 wanted files, one blob call each", async () => {
+    const { reader, calls } = fakeGitHub(
+      withTree([...mcpFiles(200), { path: "README.md", content: "# Guarded\n" }]),
+    );
+
+    const files = await readTreeAll(reader);
+
+    expect(files.filter((file) => "text" in file)).toHaveLength(200);
+    expect(blobCalls(calls)).toHaveLength(200);
+  });
+
+  it("reads a repo with no commits, whose tree answers 409 and commits 409, as no files", async () => {
+    const { reader, calls } = fakeGitHub({
+      tree: () => json({ message: "Git Repository is empty." }, 409),
+      commits: emptyRepo,
+    });
+
+    expect(await readTreeAll(reader)).toEqual([]);
+    expect(calls.map(({ url }) => url)).toEqual([ACCESS_TOKENS_URL, TREE_URL, COMMITS_URL]);
+  });
+
+  it("logs one line with its ref and counts, and no path, text, token or URL", async () => {
+    const { reader, lines } = fakeGitHub(
+      withTree([
+        { path: ".claude/settings.json", content: SETTINGS },
+        { path: ".mcp.json", content: Buffer.from([0x00]) },
+        { path: "src/app.ts", content: "export const a = 1;\n" },
+      ]),
+    );
+
+    await readTreeAll(reader);
+
+    expect(lines.map((line) => JSON.parse(line) as unknown)).toEqual([
+      expect.objectContaining({
+        severity: "INFO",
+        message: "guard scan: tree read",
+        repo: REPO.ref,
+        entries: 3,
+        matched: 2,
+        fetched: 2,
+        unread: 1,
+      }),
+    ]);
+    for (const hidden of [INSTALLATION_TOKEN, "settings.json", "src/app.ts", "Bash", "git/"]) {
+      expect(lines[0]).not.toContain(hidden);
+    }
+  });
+
+  describe("fails with GitHubUnavailable, holding no token, JWT or API URL", () => {
+    /** A connection lost, as undici might reject naming the URL it was fetching. */
+    const lostNamingUrl: Answer = ({ url }) =>
+      Promise.reject(new TypeError(`fetch failed: ${url}`, { cause: new Error(url) }));
+    const treeStep = `GitHub's tree of ${REPO.ref}`;
+    const blobStep = `GitHub's blob of ${REPO.ref}`;
+    const files = withTree([{ path: ".claude/settings.json", content: SETTINGS }]);
+    type FailureCase = [string, Parameters<typeof fakeGitHub>[0], string, number | undefined];
+    const cases: FailureCase[] = [
+      ["a tree answering 500", { tree: () => json({}, 500) }, treeStep, 500],
+      ["a tree answering 404", { tree: () => json({ message: "Not Found" }, 404) }, treeStep, 404],
+      ["a tree that never answers", { tree: never }, treeStep, undefined],
+      ["a tree call lost", { tree: lostNamingUrl }, treeStep, undefined],
+      ["a tree in a shape it doesn't document", { tree: () => json({ tree: "x" }) }, treeStep, 200],
+      ["a blob answering 500", { ...files, blob: () => json({}, 500) }, blobStep, 500],
+      ["a blob that never answers", { ...files, blob: never }, blobStep, undefined],
+      ["a blob call lost", { ...files, blob: lostNamingUrl }, blobStep, undefined],
+      [
+        "a blob not in base64",
+        { ...files, blob: () => json({ content: SETTINGS, encoding: "utf-8" }) },
+        blobStep,
+        200,
+      ],
+    ];
+
+    it.each(cases)("with %s", async (_name, fakes, step, status) => {
+      const { reader, calls, lines } = fakeGitHub(fakes);
+
+      const error = await rejection(readTreeAll(reader));
+
+      expect(error).toBeInstanceOf(GitHubUnavailable);
+      expect(error).toMatchObject({ step, status });
+      expect(error.cause).toBeUndefined();
+      const jwts = calls
+        .map((call) => /^Bearer (eyJ.+)$/.exec(header(call, "Authorization") ?? "")?.[1])
+        .filter((jwt) => jwt !== undefined);
+      const logged: string[] = [];
+      createLogger((line) => logged.push(line)).error("scan failed", { error });
+      for (const serialised of [everythingIn(error), logged.join(""), lines.join("")]) {
+        for (const secret of [
+          INSTALLATION_TOKEN,
+          "api.github.com",
+          "git/trees",
+          "git/blobs",
+          ...jwts,
+        ]) {
+          expect(serialised).not.toContain(secret);
+        }
+      }
+    });
+
+    it("names the timeout", async () => {
+      const { reader } = fakeGitHub({ ...files, blob: never });
+
+      const error = await rejection(readTreeAll(reader));
 
       expect(error.message).toMatch(/timed out after 50 ms/);
     });

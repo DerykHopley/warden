@@ -44,6 +44,7 @@ import {
   type MoveRule,
   type ReconcileOutcome,
   type TransactionLimits,
+  type UncoveredPair,
   type UnreadPath,
 } from "./reconcile.ts";
 import { fromRow, isoDateTime, loadFinding } from "./rows.ts";
@@ -117,6 +118,13 @@ export interface ScanRecorder {
    * Asset outside the Scan; after it, the Asset is outside the Scan.
    */
   skip(asset: Asset): void;
+  /**
+   * An Asset the module could read only in part (a repo too large for its tarball, read through its tree, #1273): the
+   * Scan covers it for `rules` alone, so the Findings of its other Rules there stay as they are, and drops what it saw
+   * and couldn't read on it so far, so the read in part starts fresh. Throws at once for an Asset or a Rule outside the
+   * Scan; after it, a `saw` of another Rule on the Asset throws.
+   */
+  partial(asset: Asset, rules: readonly RuleId[]): void;
 }
 
 export interface ScanCoverage {
@@ -249,6 +257,9 @@ export interface Findings {
   expireAcceptances(team: string, now: Date, limits?: ExpiryLimits): Promise<string[]>;
 }
 
+/** What a recorded Scan carries beside it, for reconcile alone: the files it couldn't read, the pairs it didn't cover. */
+type Recorded = { unread?: readonly UnreadPath[]; uncovered?: readonly UncoveredPair[] };
+
 /**
  * The Scan `work` describes, under the coverage's id and start (a new id, started now, when not given), holding each
  * Observation the callback `saw`, and the files it couldn't read. Not parsed yet: the caller parses it before it
@@ -264,14 +275,26 @@ async function recordScan(
     rules,
   }: ScanCoverage,
   work: (scan: ScanRecorder) => Promise<void>,
-): Promise<{ scan: Scan; unread: UnreadPath[] }> {
+): Promise<{ scan: Scan; unread: UnreadPath[]; uncovered: UncoveredPair[] }> {
   const covered = new Set(assets.map(assetKey));
   const coveredRules = new Set<string>(rules);
-  const observations: Observation[] = [];
+  const observations: (Observation | undefined)[] = [];
   const reported = new Map<string, number>();
-  const unread: UnreadPath[] = [];
+  let unread: UnreadPath[] = [];
   const skippedAssets = new Set<string>();
+  /** Each Asset read in part, by its key, with the Rules the Scan covers it for. */
+  const partRules = new Map<string, ReadonlySet<string>>();
   let open = true;
+
+  /** Drops what the Scan saw and couldn't read on the Asset so far. */
+  const dropAll = (key: string) => {
+    for (const [problem, index] of reported) {
+      if (assetKey(observations[index]!.asset) !== key) continue;
+      observations[index] = undefined;
+      reported.delete(problem);
+    }
+    unread = unread.filter((path) => assetKey(path.asset) !== key);
+  };
 
   const recorder: ScanRecorder = {
     skip(asset) {
@@ -281,7 +304,21 @@ async function recordScan(
         throw new Error(`skip: the Asset ${key} isn't one this Scan covers`);
       }
       covered.delete(key);
+      partRules.delete(key);
       skippedAssets.add(key);
+    },
+    partial(asset, inPart) {
+      if (!open) throw new Error("partial: this Scan has ended");
+      const key = assetKey(asset);
+      if (!covered.has(key)) {
+        throw new Error(`partial: the Asset ${key} isn't one this Scan covers`);
+      }
+      const outside = inPart.find((rule) => !coveredRules.has(rule));
+      if (outside !== undefined) {
+        throw new Error(`partial: the Rule ${outside} isn't one this Scan covers`);
+      }
+      dropAll(key);
+      partRules.set(key, new Set(inPart));
     },
     unread(asset, path) {
       if (!open) throw new Error("unread: this Scan has ended");
@@ -297,7 +334,7 @@ async function recordScan(
       if (!covered.has(assetKey(asset))) {
         throw new Error(`saw: the Asset ${assetKey(asset)} isn't one this Scan covers`);
       }
-      if (!coveredRules.has(rule_id)) {
+      if (!(partRules.get(assetKey(asset)) ?? coveredRules).has(rule_id)) {
         throw new Error(`saw: the Rule ${rule_id} isn't one this Scan covers`);
       }
       const key = problemKey(observation);
@@ -318,17 +355,27 @@ async function recordScan(
     open = false;
   }
   const kept = (asset: Asset) => !skippedAssets.has(assetKey(asset));
+  const keptAssets = assets.filter(kept);
   return {
     scan: {
       id,
       team,
       module,
       started_at,
-      assets: assets.filter(kept),
+      assets: keptAssets,
       rules,
-      observations: observations.filter((observation) => kept(observation.asset)),
+      observations: observations.filter(
+        (observation): observation is Observation =>
+          observation !== undefined && kept(observation.asset),
+      ),
     },
     unread: unread.filter((path) => kept(path.asset)),
+    uncovered: keptAssets.flatMap((asset) => {
+      const inPart = partRules.get(assetKey(asset));
+      return inPart === undefined
+        ? []
+        : rules.filter((rule) => !inPart.has(rule)).map((rule) => ({ asset, rule }));
+    }),
   };
 }
 
@@ -355,17 +402,30 @@ export function createFindings({
   /** Each module's "may have moved" rule. A module without one never gets an Unconfirmed fix. */
   moveRules: Partial<Record<Module, MoveRule>>;
 }): Findings {
-  /** One parsed Scan, in the caller's Team transaction, with the files it couldn't read. */
-  const applyScan = (tx: Transaction<Database>, scan: Scan, unread: readonly UnreadPath[] = []) =>
+  /**
+   * One parsed Scan, in the caller's Team transaction, with the files it couldn't read and the pairs it didn't cover
+   * on an Asset read in part.
+   */
+  const applyScan = (
+    tx: Transaction<Database>,
+    scan: Scan,
+    { unread = [], uncovered = [] }: Recorded = {},
+  ) =>
     applyRun(
       tx,
-      { ...scan, kind: "scan", covered: { assets: scan.assets, rules: scan.rules }, unread },
+      {
+        ...scan,
+        kind: "scan",
+        covered: { assets: scan.assets, rules: scan.rules },
+        unread,
+        uncovered,
+      },
       moveRules[scan.module],
     );
 
-  const reconcile = async (value: Scan, unread: readonly UnreadPath[] = []) => {
+  const reconcile = async (value: Scan, recorded: Recorded = {}) => {
     const scan = Scan.parse(value);
-    return withTeam(scan.team, (tx) => applyScan(tx, scan, unread));
+    return withTeam(scan.team, (tx) => applyScan(tx, scan, recorded));
   };
 
   /**
@@ -422,16 +482,16 @@ export function createFindings({
     },
 
     async scan(coverage, work) {
-      const { scan, unread } = await recordScan(coverage, work);
-      return reconcile(scan, unread);
+      const { scan, ...recorded } = await recordScan(coverage, work);
+      return reconcile(scan, recorded);
     },
 
     async scanLocked(coverage, work, limits) {
       return withTeam(coverage.team, async (tx) => {
         if (limits !== undefined) await setTransactionLimits(tx, limits);
         await lockTeamFindings(tx, coverage.team);
-        const { scan, unread } = await recordScan(coverage, (recorder) => work(recorder, tx));
-        return applyScan(tx, Scan.parse(scan), unread);
+        const { scan, ...recorded } = await recordScan(coverage, (recorder) => work(recorder, tx));
+        return applyScan(tx, Scan.parse(scan), recorded);
       });
     },
 
