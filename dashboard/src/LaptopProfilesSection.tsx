@@ -14,6 +14,7 @@ import { refusalWords } from "./change-refused.ts";
 import { onEscape, useFormFocus } from "./form-focus.ts";
 import {
   AGENTS,
+  asksForKey,
   bodyOf,
   checkLaptopProfile,
   FIELDS,
@@ -363,11 +364,22 @@ function LaptopProfiles({
         readAgain(pressedOn);
         return;
       case "invalid": {
-        // By field, read against the form as it was sent; a part naming no field on screen is the line under Save.
+        // By field, read against the form as it was sent; a part naming no field on screen is the line under Save. A
+        // key asked for whole means the stored key went: the form then needs a key, as an Add does, before it sends.
         const { fields, general } = refusalByField(result.words, sent);
+        const keyGone = asksForKey(result.words);
         const firstField = firstProblem(fields);
         if (firstField !== undefined) focusOn(`form-${firstField}`);
-        setOpen((old) => (old === null ? old : { ...old, problems: fields, refusal: general }));
+        setOpen((old) =>
+          old === null
+            ? old
+            : {
+                ...old,
+                keyStored: old.keyStored && !keyGone,
+                problems: fields,
+                refusal: general,
+              },
+        );
         return;
       }
       case "forbidden":

@@ -158,9 +158,9 @@ const EMPTY = /^(is empty|is missing|is under 1 \w+)$/;
 /**
  * The server's 400 (`refusedBody`'s `<path>: <words>` parts, joined by `; `), read into a sentence by each field it
  * names on screen, given the form as typed: `allowedOrgs.N` is the Nth org sent, named by its line on screen, and a
- * bare `applicationKey` (a host with no key, #1221) is both key fields. A part that names no field on screen (the
- * agents, the mode, the body, a key field while the key group is hidden), or that the form has no sentence for, is
- * `general`'s line under Save instead.
+ * bare `applicationKey` (a host with no key, #1221) is both key fields. A field on screen takes its sentence whatever
+ * the words. A part that names no field on screen (the agents, the mode, the body, a key field while the key group is
+ * hidden, an org index past the lines sent) is `general`'s line under Save instead.
  */
 export function refusalByField(
   words: string,
@@ -180,6 +180,13 @@ export function refusalByField(
   return { fields: firstPerField(found), general };
 }
 
+/**
+ * Whether the server's 400 asks for a whole Application key (a bare `applicationKey` part, #1221): an Edit that kept a
+ * stored key then has none to keep, as it went while the form was open.
+ */
+export const asksForKey = (words: string) =>
+  words.split("; ").some((part) => part.startsWith("applicationKey:"));
+
 /** A 400 part's sentences, by its path and its words. */
 function partSentences(
   path: string,
@@ -190,8 +197,10 @@ function partSentences(
   const [at, next, ...rest] = path.split(".");
   if (rest.length > 0) return [];
   switch (at) {
+    // A field on screen in words the form has no sentence for still takes that field's other sentence, never only the
+    // line under Save: the name has one, and the orgs with no index take the one a list's own check gives.
     case "name":
-      return next === undefined && said.startsWith("is over ") ? [["name", NAME_TOO_LONG]] : [];
+      return next === undefined ? [["name", NAME_TOO_LONG]] : [];
     case "allowedOrgs": {
       if (next !== undefined) {
         const line = /^\d+$/.test(next) ? lines[Number(next)] : undefined;
@@ -199,7 +208,7 @@ function partSentences(
       }
       if (EMPTY.test(said)) return [["orgs", NO_ORGS]];
       if (said.startsWith("is over ")) return [["orgs", TOO_MANY_ORGS]];
-      return said === "each org is listed once" ? [["orgs", ORG_TWICE]] : [];
+      return [["orgs", ORG_TWICE]];
     }
     case "langfuseHost":
       return next === undefined ? [["host", BAD_HOST]] : [];

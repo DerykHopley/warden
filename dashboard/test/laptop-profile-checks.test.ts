@@ -172,6 +172,20 @@ describe("refusalByField", () => {
       { publicKey: ADD_PUBLIC, secretKey: ADD_SECRET },
       null,
     ],
+    [
+      "the name, in words the form has no sentence for (a NUL)",
+      "name: holds a NUL character, which Warden can't store",
+      { name: "Inte\u0000rns" },
+      { name: NAME_TOO_LONG },
+      null,
+    ],
+    [
+      "the orgs with no index, in words the form has no sentence for",
+      "allowedOrgs: isn't a list",
+      {},
+      { orgs: ORG_TWICE },
+      null,
+    ],
     ["the mode, no field on screen", 'mode: isn\'t "flag" or "block"', {}, {}, REFUSED],
     ["the agents, no field on screen", "agents: is empty", {}, {}, REFUSED],
     [

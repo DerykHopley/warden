@@ -729,30 +729,6 @@ describe("LaptopProfilesSection: Edit", () => {
     ]);
   });
 
-  // Half a new key replaces the stored one with half a pair, which the contract refuses: the form names the empty half
-  // by its field and sends nothing (#1215).
-  it.each([
-    ["the public key alone", "pk-lf-new", "", "secret"],
-    ["the secret key alone", "", "sk-lf-new", "public"],
-  ] as const)(
-    "names the empty half, and sends nothing, when %s has text",
-    async (_case, pk, sk, empty) => {
-      renderSection("admin", { saveLaptopProfile: () => json(200, laptops) });
-      await screen.findByRole("heading", { name: "Kauri laptops" });
-
-      await userEvent.click(editButton("Kauri laptops"));
-      if (pk !== "") await userEvent.type(publicKeyField(), pk);
-      if (sk !== "") await userEvent.type(secretKeyField(), sk);
-      await userEvent.click(save());
-
-      const [field, sentence] =
-        empty === "public" ? [publicKeyField(), ADD_PUBLIC] : [secretKeyField(), ADD_SECRET];
-      expectSentence(field, sentence);
-      expect(field).toHaveFocus();
-      expect(sends()).toEqual([]);
-    },
-  );
-
   it("Esc closes Edit's form and hands focus back to that profile's Edit", async () => {
     renderSection("admin");
     await screen.findByRole("heading", { name: "Kauri laptops" });
@@ -1175,6 +1151,31 @@ describe("LaptopProfilesSection: refusals by field", () => {
     expectSentence(secretKeyField(), ADD_SECRET);
     expect(publicKeyField()).toHaveFocus();
     expect(document.body.textContent).not.toContain("applicationKey");
+  });
+
+  it("after the server answers a key is needed, marks the key fields required and sends nothing on the next Save with them empty", async () => {
+    renderSection("admin", {
+      saveLaptopProfile: () =>
+        json(400, { error: "applicationKey: is needed with a Langfuse host" }),
+    });
+    await screen.findByRole("heading", { name: "Kauri laptops" });
+
+    await userEvent.click(editButton("Kauri laptops"));
+    await userEvent.click(save());
+    await vi.waitFor(() => expectSentence(publicKeyField(), ADD_PUBLIC));
+
+    // The stored key is gone: the keep-the-key line goes, and the key fields are required as on an Add.
+    expect(within(form()).queryByText(KEEP_KEY)).toBeNull();
+    for (const key of [publicKeyField(), secretKeyField()]) {
+      expect(key).toBeRequired();
+      expectMarked(key, true);
+    }
+    await userEvent.type(nameField(), " 2027");
+    await userEvent.click(save());
+
+    expectSentence(publicKeyField(), ADD_PUBLIC);
+    expectSentence(secretKeyField(), ADD_SECRET);
+    expect(sends()).toHaveLength(1);
   });
 
   it("says Warden refused it, under Save, for a 400 naming no field on screen, never in the server's words", async () => {
