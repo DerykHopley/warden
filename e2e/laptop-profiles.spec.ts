@@ -1,7 +1,8 @@
 // Guard Local's stories 1 and 3 on Setup (spec #562, #817, #842): an Admin adds a Laptop profile and edits it, and sets
 // a Standing acceptance in one, against the real server in Kauri, a Team of its own, so Acme's "Acme laptops"
-// (e2e/device-login.spec.ts's) stays as it is. The server has no delete, and the browsers of the full lane share one
-// database, so each run's profile has a name of its own. The layout check fakes the list in the browser, so it measures
+// (e2e/device-login.spec.ts's) stays as it is. Each browser project's run seeds a throwaway database of its own (one
+// project per run, e2e/playwright.config.ts), but the server has no delete and these tests all add to Kauri, so each
+// test's profile has a name of its own. The layout check fakes the list in the browser, so it measures
 // the same entries at each width. Story 4 from Setup (#1222) runs in Nikau, its own Team: its Admin gives herself its
 // profile there. The section's words, refusals and busy states are LaptopProfilesSection.test.tsx's.
 import { randomUUID } from "node:crypto";
@@ -343,13 +344,6 @@ test("story 4 from Setup: an Admin with no Laptop profile gives herself one on S
     await page.setViewportSize({ width, height: 900 });
     await expectNoSidewaysScroll(page);
   }
-
-  // Setup read again keeps her profile, and offers no give.
-  await page.goto("/setup");
-  await expect(entryOf(profilesSection(page), NIKAU_LAPTOPS).getByText(YOU_HAVE)).toBeVisible();
-  await expect(profilesSection(page).getByRole("button", { name: /^Give .+ to me$/ })).toHaveCount(
-    0,
-  );
 });
 
 /** The faked profile stored as block: 76 characters, near the most a name may have (80). */

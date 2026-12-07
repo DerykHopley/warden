@@ -2032,6 +2032,54 @@ describe("LaptopProfilesSection: Give it to me", () => {
     expectGiveRefused("Kauri laptops", words);
   });
 
+  // A refused give left its card's button busy whenever a later Save read the list again (#1222 review).
+  it.each([
+    ["a 403", () => json(403, { error: "Only an Admin can do this" }), NOT_ADMIN_GIVES],
+    [
+      "no answer, once its read again has answered",
+      () => Promise.reject(new TypeError("Failed to fetch")),
+      MAYBE_GIVEN,
+    ],
+  ] as const)(
+    "after a give refused with %s, a Save's read again keeps that card's button waiting, never busy",
+    async (_case, answer, words) => {
+      const saveReread = deferred<Response>();
+      let reads = 0;
+      let saved = false;
+      renderSection("admin", {
+        // Every read answers (the give's own read again too) until the Save's, which is held open.
+        laptopProfiles: () => (
+          ++reads,
+          saved ? saveReread.promise : profilesOf(laptops, contractors)()
+        ),
+        assignLaptopProfile: answer,
+        saveLaptopProfile: () => ((saved = true), Promise.reject(new TypeError("Failed to fetch"))),
+      });
+      await screen.findByRole("heading", { name: "Kauri laptops" });
+
+      await userEvent.click(giveButton("Kauri laptops"));
+      expect((await cardOf("Kauri laptops").findByRole("alert")).textContent).toBe(words);
+      await vi.waitFor(() =>
+        expect(giveButton("Kauri laptops")).not.toHaveAttribute("aria-disabled"),
+      );
+      const readsBeforeSave = reads;
+
+      await fillAdd();
+      await userEvent.click(save());
+      await vi.waitFor(() => expect(reads).toBe(readsBeforeSave + 1));
+      await vi.waitFor(() => expect(save()).toHaveAttribute("aria-busy", "true"));
+
+      expect(giveButton("Kauri laptops")).toHaveAttribute("aria-disabled", "true");
+      expect(giveButton("Kauri laptops")).not.toHaveAttribute("aria-busy");
+      expect(giveButton("Contractors")).not.toHaveAttribute("aria-busy");
+
+      saveReread.resolve(profilesOf(laptops, contractors)());
+      await vi.waitFor(() =>
+        expect(giveButton("Kauri laptops")).not.toHaveAttribute("aria-disabled"),
+      );
+    },
+  );
+
   it("ends the session when the give answers 401", async () => {
     const { onSessionEnded } = renderSection("admin", {
       assignLaptopProfile: () => json(401, {}),

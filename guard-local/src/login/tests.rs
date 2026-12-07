@@ -2071,7 +2071,10 @@ fn an_unknown_team_names_the_team_and_the_flag() {
             .contains("Warden has no Team `org_test`: check `--team`"),
         "{failure}"
     );
-    assert!(failure.message.ends_with(WHERE_THE_TEAM_ID_IS), "{failure}");
+    assert!(
+        failure.message.ends_with(ENDS_WITH_WHERE_THE_TEAM_ID_IS),
+        "{failure}"
+    );
 }
 
 #[test]
@@ -2382,14 +2385,15 @@ fn a_missing_or_malformed_team_is_refused_naming_the_flag() {
             refused_before_any_request(None, request(team, Some("company")), &FakeKeyring::new());
         assert!(failure.message.contains("--team"), "{team:?}: {failure}");
         assert!(
-            failure.message.ends_with(WHERE_THE_TEAM_ID_IS),
+            failure.message.ends_with(ENDS_WITH_WHERE_THE_TEAM_ID_IS),
             "{team:?}: {failure}"
         );
     }
 }
 
-/// The sentence each refusal about `--team` ends with, saying where the Team id is (#1222).
-const WHERE_THE_TEAM_ID_IS: &str = " Your Team id is in Warden: on Me under Connect your laptop, or on Setup under Laptop profiles.";
+/// The sentence each refusal about `--team` ends with, after a space, saying where the Team id is (#1222). Written out
+/// in full, apart from the production constant, so a change to the words fails here.
+const ENDS_WITH_WHERE_THE_TEAM_ID_IS: &str = " Your Team id is in Warden: on Me under Connect your laptop, or on Setup under Laptop profiles.";
 
 #[test]
 fn no_kind_and_no_terminal_is_refused_naming_the_flag() {

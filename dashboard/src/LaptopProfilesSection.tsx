@@ -250,6 +250,16 @@ function LaptopProfiles({
   // "Give it to me": the profile last pressed (busy while its give, or the read again after it, runs) and its line.
   const [pressed, setPressed] = useState<string | null>(null);
   const [giving, setGiving] = useState(false);
+  // The result the give's own read again started from, apart from `rereadFrom`: a Save's or a Set's read again never
+  // makes the last pressed button busy (#1222 review).
+  const [giveRereadFrom, setGiveRereadFrom] = useState<LaptopProfilesResult | "loading" | null>(
+    null,
+  );
+  const giveRereading = giveRereadFrom !== null && giveRereadFrom === call.result;
+  const giveReadAgain = (from: LaptopProfilesResult | "loading") => {
+    setGiveRereadFrom(from);
+    readAgain(from);
+  };
   const [giveLine, setGiveLine] = useState<GiveLine | null>(null);
   // Set at the press itself, as `saveCall` is: one request per give.
   const giveCall = useRef(false);
@@ -284,11 +294,11 @@ function LaptopProfiles({
         // The line moves above the list in this commit, and takes focus there, as the card it was in goes.
         focusOn("give-line");
         refuseGive(GONE, true);
-        readAgain(pressedOn);
+        giveReadAgain(pressedOn);
         return;
       case "maybe-given":
         refuseGive(MAYBE_GIVEN);
-        readAgain(pressedOn);
+        giveReadAgain(pressedOn);
         return;
       case "no-team":
         refreshMe();
@@ -579,7 +589,7 @@ function LaptopProfiles({
                 give={
                   held === null
                     ? {
-                        busy: giveWaits && pressed === profile.id,
+                        busy: (giving || giveRereading) && pressed === profile.id,
                         waits: giveWaits,
                         line:
                           giveLine !== null && !giveLineAbove && giveLine.profileId === profile.id
