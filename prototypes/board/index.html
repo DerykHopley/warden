@@ -2104,7 +2104,7 @@
         --chip: #e8e8e8;
         --accent: #0b2f80;
         --accent-fg: #ffffff;
-        --focus-bg: #dde7fb;
+        --focus-bg: #d4d4d4;
         --focus-line: #0b2f80;
         --sev-crit: #8a0f08;
         --tint-crit: #ffd9d4;
@@ -2148,7 +2148,7 @@
           --chip: #1c1c1c;
           --accent: #9ec0ff;
           --accent-fg: #000000;
-          --focus-bg: #10264d;
+          --focus-bg: #333333;
           --focus-line: #9ec0ff;
           --sev-crit: #ff9d92;
           --tint-crit: #3d0905;
@@ -2186,7 +2186,7 @@
         --chip: #1c1c1c;
         --accent: #9ec0ff;
         --accent-fg: #000000;
-        --focus-bg: #10264d;
+        --focus-bg: #333333;
         --focus-line: #9ec0ff;
         --sev-crit: #ff9d92;
         --tint-crit: #3d0905;
@@ -2265,6 +2265,10 @@
       }
       .v-F .mobbar .top .av2 {
         margin-right: -2px;
+      }
+      /* F and G: the selected item's card is the same neutral grey as its row, never a module tint. */
+      .v-F .dcard[style] {
+        background: var(--focus-bg) !important;
       }
       .v-F .dhead {
         gap: 10px;
@@ -2594,7 +2598,7 @@
       }
       .g-row.sel {
         background: var(--focus-bg);
-        border-left-color: var(--accent);
+        border-left-color: var(--fg);
       }
       .g-row .st {
         font-size: 13.5px;
@@ -3597,7 +3601,7 @@
         const row = (c) => {
           const s = cstate(c);
           return `<li class="g-row ${S.sel === c.ref ? "sel" : ""}" data-sel="${c.ref}" tabindex="0"><span class="g-st"><span class="st ${s.k}">${s.i}${s.k === "wait" ? "to review" : s.w.toLowerCase()}</span></span>
-            <span class="g-main"><span class="g-id">${c.ref}</span>${eAvatar("vouch", "xs")}<span class="g-t">${esc(c.q)}</span><span class="g-tag">verdict=${vw[c.verdict].replace(/ /g, "-")}</span><span class="g-tag">open-findings=${c.open}</span></span>
+            <span class="g-main"><span class="g-id">${c.ref}</span>${eAvatar("vouch", "xs")}<span class="g-t">${esc(c.q)}</span><span class="g-tags"><span class="g-tag">verdict=${vw[c.verdict].replace(/ /g, "-")}</span><span class="g-tag">open-findings=${c.open}</span></span></span>
             <span class="g-right">${s.k === "wait" ? '<span class="g-needs">needs a Lead · review</span>' : ""}<span class="g-ref">#ISA-2027.1</span></span></li>`;
         };
         const gaps = C.filter((c) => c.gap).length;
