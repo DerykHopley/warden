@@ -1,0 +1,140 @@
+/* PROTOTYPE (#1275), throwaway: the one-step first day. Real tokens only. */
+.fdp {
+  max-width: 640px;
+  margin: 0 auto;
+}
+.fdp h1 {
+  margin-bottom: 20px;
+}
+.fdp .card {
+  max-width: none;
+  margin-bottom: 16px;
+}
+.fdp-progress {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  list-style: none;
+  padding: 0;
+  margin: 0 0 20px;
+}
+.fdp-dot {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px 4px 4px;
+  background: transparent;
+  color: var(--muted);
+  border: 0;
+  border-radius: 999px;
+  font: inherit;
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+.fdp-num {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  font-size: 0.8rem;
+}
+.fdp-dot.done .fdp-num {
+  background: var(--ok);
+  border-color: var(--ok);
+  color: var(--accent-fg);
+}
+.fdp-dot.here {
+  color: var(--fg);
+  background: var(--focus-bg);
+}
+.fdp-dot.here .fdp-num {
+  border-color: var(--accent);
+}
+.fdp-dot:not(.here) .fdp-label {
+  display: none;
+}
+@media (min-width: 900px) {
+  .fdp-dot:not(.here) .fdp-label {
+    display: inline;
+  }
+}
+.fdp-kicker {
+  margin: 0 0 4px;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+.fdp-step h2 {
+  margin-top: 0;
+}
+.fdp-get,
+.fdp-result {
+  padding: 10px 14px;
+  background: var(--chip);
+  border-radius: var(--radius);
+}
+.fdp-ok {
+  color: var(--ok);
+  font-weight: 600;
+}
+.fdp-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.fdp-laptop {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 8px;
+}
+.fdp-laptop label {
+  display: grid;
+  gap: 4px;
+}
+.fdp-next {
+  padding-left: 18px;
+}
+.fdp-next li {
+  margin-bottom: 8px;
+}
+.fdp-out {
+  font-size: 0.9rem;
+}
+.fdp-out a,
+.fdp-back a {
+  color: var(--muted);
+}
+.fdp-rules dt {
+  font-weight: 600;
+  margin-top: 8px;
+}
+.fdp-rules dd {
+  margin: 0;
+  color: var(--muted);
+}
+.fdp-finding h3 {
+  font-size: 0.95rem;
+  margin-bottom: 4px;
+}
+.fdp-switcher {
+  position: fixed;
+  left: 12px;
+  right: 12px;
+  bottom: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: center;
+  padding: 10px 14px;
+  background: var(--fg);
+  color: var(--bg);
+  border-radius: var(--radius);
+  font-size: 0.85rem;
+  z-index: 50;
+}
+.fdp-info {
+  opacity: 0.8;
+}

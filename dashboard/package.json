@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "prototype:first-day": "vite --mode e2e --port 5391 --strictPort --open /first-day.prototype.html",
     "build": "vite build",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
