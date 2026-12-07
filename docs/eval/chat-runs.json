@@ -107,6 +107,20 @@
       "notes": [
         "Haiku 5.5 through the agent, direct to Anthropic on the eval's key, every case answered fresh. It meets the bar (held-out 6/6, 0 must-not hits) and the two cases lost in paid-regression-agent pass again: guard-repo-env-fix gives only the Rule's fix and says what the record doesn't show, and guard-session-destructive reads pack_rules and adds no advice of its own. It fails two tool cases, both on the grader's no: patch-cve-why-fixed for an NVD link not in the record (as before), and scan-pack-scan-covered, gained in the previous agent run, for inferring that no other Rule was covered. Against one call (paid-regression-one-call), the agent fails no case one call passes and adds two tool cases. Against the previous agent run, two rules break and are shown as they are: scan-pack-scan-covered passed there and fails here, and the change was made from a held-out failure (guard-session-destructive), so that case no longer tests the change blind. This run cost $0.095 on the first key (each line's cost holds its grader call) and nothing on the backup."
       ]
+    },
+    {
+      "name": "paid-regression-agent-ready",
+      "results": "paid-regression-agent-20261207-ready.jsonl",
+      "grader": "anthropic/claude-sonnet-5.5",
+      "mode": "agent",
+      "change": {
+        "title": "The spec's landed code: pack_rules whole after earlier turns, Judge Rule lines that don't speak to the Judge",
+        "why": "The final regression check at spec #1072's Ready, on the code that lands. Since paid-regression-agent-1191, pack_rules stays whole on a follow-up with a long record and its Judge Rule lines were reworded so they don't address the Judge (#1194); stored conversations (#1185, #1188) don't change a single eval case's call.",
+        "from_cases": []
+      },
+      "notes": [
+        "Haiku 5.5 through the agent on the landed code, direct to Anthropic on the eval's key, every case answered fresh. It meets the bar (held-out 6/6, 0 must-not hits), dev 15/18. Against paid-regression-agent-1191, the rule that no passing case fails reads broken on two dev cases, shown as they are; read by hand, neither comes from #1194's change. guard-repo-secret-first-step calls no tool, and its answer says \"revoking and rotating\" the key, which the literal must_say phrase \"rotate\" doesn't match. scan-pack-what-checks got pack_rules' list (3,917 characters against 3,905 before) and answered correctly, but named other example Rules than the two its must_say lists. scan-pack-scan-covered, lost in the previous run, passes again. One run per change can't tell variance from change; the next change should rerun both runs or loosen those two phrasings first. This run cost $0.094 on the first key (each line's cost holds its grader call) and nothing on the backup."
+      ]
     }
   ]
 }
