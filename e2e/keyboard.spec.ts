@@ -6,6 +6,7 @@ import type { Locator, Page } from "@playwright/test";
 import { expectRings, expectTargets } from "./a11y.ts";
 import { cedarCveFinding, openCveCard } from "./cedar-cve.ts";
 import {
+  ADA,
   CEDAR,
   CHAT_ASSISTANT,
   ensureProduct,
@@ -131,6 +132,74 @@ test("Tab reaches the open panel's controls after the page's, in order, and then
     "button:Send",
     "body",
   ]);
+});
+
+/** Asks the open panel `question`, and waits until Warden's reply has ended. */
+async function ask(page: Page, question: string) {
+  const panel = page.getByRole("complementary", { name: "Ask Warden" });
+  await panel.getByRole("textbox", { name: "Message" }).fill(question);
+  await panel.getByRole("button", { name: "Send" }).click();
+  await expect(panel.locator('.chat-message[data-from="warden"]').last()).toHaveAttribute(
+    "aria-busy",
+    "false",
+  );
+}
+
+test(
+  "with no control in the panel's body, Tab reaches its chat, with a visible ring, and the arrow keys scroll it (#1233)",
+  SIGNS_IN_ITSELF,
+  async ({ page, signIn }) => {
+    // Ada's own conversation, emptied first, so no other test's answer (or its links) is in it; on Overview, with no
+    // Control chosen, the panel shows no detail card, and each question gets the one-Finding reply.
+    await signIn(ADA);
+    await page.setViewportSize({ width: 1024, height: 600 });
+    await page.goto("/overview");
+    await page.getByRole("button", { name: /^Ask Warden/ }).click();
+    const panel = page.getByRole("complementary", { name: "Ask Warden" });
+    await expect(panel.getByRole("list", { name: "Messages" })).toHaveAttribute(
+      "aria-busy",
+      "false",
+    );
+    await panel.getByRole("button", { name: "Clear chat", exact: true }).click();
+    await expect(panel.locator(".chat-message")).toHaveCount(0);
+    const body = panel.locator(".panel-body");
+    const overflows = () => body.evaluate((el) => el.scrollHeight > el.clientHeight);
+    for (let asked = 0; asked < 10 && !(await overflows()); asked++) {
+      await ask(page, `Where do I start? (${asked})`);
+    }
+    expect(await overflows()).toBe(true);
+
+    await panel.getByRole("button", { name: "Close Ask Warden" }).focus();
+    expect(await tabThrough(page, 4)).toEqual(["div:Chat", "input:Message", "button:Send", "body"]);
+    const chat = panel.getByRole("region", { name: "Chat" });
+    await expectRings(page, [chat]);
+
+    // Opening the panel left the chat at its newest message: ArrowUp scrolls it back.
+    const scrolled = () => body.evaluate((el) => el.scrollTop);
+    const atBottom = await scrolled();
+    await page.keyboard.press("ArrowUp");
+    await expect.poll(scrolled).toBeLessThan(atBottom);
+  },
+);
+
+test("in the open panel, a click on a message and then Tab reaches the Message input (#1233)", async ({
+  page,
+}) => {
+  await open(page, 1400);
+  // A short window, so the detail card and the chat overflow the panel's body: the case where it holds controls and
+  // scrolls, so isn't a Tab stop of its own.
+  await page.setViewportSize({ width: 1400, height: 500 });
+  await page.locator(".finding-card").first().click();
+  const panel = page.getByRole("complementary", { name: "Ask Warden" });
+  await expect(panel.getByRole("button", { name: "Propose accepting" })).toBeVisible();
+  await ask(page, "What is this?");
+  expect(
+    await panel.locator(".panel-body").evaluate((el) => el.scrollHeight > el.clientHeight),
+  ).toBe(true);
+
+  await panel.locator('.chat-message[data-from="person"]').last().click();
+  await page.keyboard.press("Tab");
+  await expect(panel.getByRole("textbox", { name: "Message" })).toBeFocused();
 });
 
 test("a focused card, filter tab, row, Level line link and Overview link each show a visible ring", async ({

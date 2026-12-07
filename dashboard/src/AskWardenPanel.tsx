@@ -429,6 +429,23 @@ const NOT_ASKED = { kind: "not-asked" } as const;
 /** What the person does that ends the chat's hold on its newest message after the panel opens. */
 const PERSON_ACTS = ["pointerdown", "keydown", "wheel", "touchstart"] as const;
 
+/** What Tab reaches: a link, an enabled form control, a summary, or anything with a tabindex of 0 or more. */
+const TABBABLE =
+  'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), summary, [tabindex]:not([tabindex^="-"])';
+
+/**
+ * Whether the panel's body is a Tab stop of its own (#1233), by Chromium's rule for a scroll container, in every
+ * browser: while it overflows and holds nothing Tab reaches, it's one (`stop`), so the keyboard reaches the chat and
+ * its arrow keys scroll it; while it overflows and holds a control, it isn't (`skip`), as the arrow keys on that control
+ * scroll it, where Firefox would add a stop with no ring or name. While it doesn't overflow, the browser's own way holds.
+ */
+type BodyStop = "none" | "stop" | "skip";
+
+function bodyStopOf(body: HTMLElement): BodyStop {
+  if (body.scrollHeight <= body.clientHeight) return "none";
+  return body.querySelector(TABBABLE) === null ? "stop" : "skip";
+}
+
 export function AskWardenPanel(props: {
   panel: PanelControls;
   context: PanelContext;
@@ -498,6 +515,29 @@ export function AskWardenPanel(props: {
     for (const type of PERSON_ACTS) document.addEventListener(type, stop, true);
     return stop;
   }, [open, hasMessages]);
+
+  // The body's Tab stop, measured again as what it holds or its size changes.
+  const [bodyStop, setBodyStop] = useState<BodyStop>("none");
+  useEffect(() => {
+    const body = bodyRef.current;
+    if (!open || body === null) return;
+    const measure = () => setBodyStop(bodyStopOf(body));
+    measure();
+    const changes = new MutationObserver(measure);
+    changes.observe(body, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+      attributes: true,
+      attributeFilter: ["disabled", "href", "tabindex"],
+    });
+    const resizes = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+    resizes?.observe(body);
+    return () => {
+      changes.disconnect();
+      resizes?.disconnect();
+    };
+  }, [open]);
 
   useEffect(() => {
     if (focusNext.current === "button") buttonRef.current?.focus();
@@ -611,9 +651,27 @@ export function AskWardenPanel(props: {
           {chat.notice}
         </p>
       )}
-      {/* Out of the Tab order: Firefox makes a scroll container that overflows a Tab stop of its own, with no ring and
-          no name, before the controls in it; Chromium doesn't, as it holds the card's controls (#1233). */}
-      <div className="panel-body" ref={bodyRef} tabIndex={-1}>
+      <div
+        className="panel-body"
+        ref={bodyRef}
+        {...(bodyStop === "stop"
+          ? { tabIndex: 0, role: "region", "aria-label": "Chat" }
+          : bodyStop === "skip"
+            ? { tabIndex: -1 }
+            : {})}
+        onMouseDown={(event) => {
+          // A click in the body doesn't focus it, as on a body with no tabindex: Tab then goes on from where the person
+          // clicked, to the Message input, not (in Firefox) to the page's header. Focus moves once this handler is done.
+          const body = event.currentTarget;
+          if (body.getAttribute("tabindex") !== "-1") return;
+          body.removeAttribute("tabindex");
+          setTimeout(() => {
+            if (!body.hasAttribute("tabindex") && bodyStopOf(body) === "skip") {
+              body.setAttribute("tabindex", "-1");
+            }
+          });
+        }}
+      >
         {context.focus !== null && (
           <DetailCard
             key={context.focus.id}
