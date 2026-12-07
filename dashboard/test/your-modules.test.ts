@@ -110,9 +110,9 @@ describe("yourModules", () => {
       ["Add a Laptop profile", "/setup#setup-laptop-profiles", false, true],
     ],
     [
-      "no profile, and the Team holds one: Give yourself a Laptop profile, on People, never Done",
+      "no profile, and the Team holds one: Give yourself a Laptop profile, on Setup, never Done",
       TEAM_HOLDS_ONE,
-      ["Give yourself a Laptop profile", "/people", false, true],
+      ["Give yourself a Laptop profile", "/setup#setup-laptop-profiles", false, true],
     ],
   ])("Guard's 5th step, with %s", (_, laptop, expected) => {
     expect(laptopStep(laptop)).toEqual(expected);

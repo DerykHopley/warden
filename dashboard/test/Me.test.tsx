@@ -751,7 +751,7 @@ describe("an Admin's first day (#945)", () => {
         "the Team's Laptop profiles, without one",
         { installations: INSTALLED },
         ["Add a Laptop profile (optional)", "/setup#setup-laptop-profiles"],
-        ["Give yourself a Laptop profile (optional)", "/people"],
+        ["Give yourself a Laptop profile (optional)", "/setup#setup-laptop-profiles"],
       ],
     ])(
       "shows the conversation and Your modules while %s are still being read, and fills in the laptop step once they answer",
@@ -819,14 +819,14 @@ describe("an Admin's first day (#945)", () => {
         ["Add a Laptop profile (optional)", "/setup#setup-laptop-profiles"],
       ],
       [
-        "answers one: Give yourself a Laptop profile, on People",
+        "answers one: Give yourself a Laptop profile, on Setup",
         () =>
           json(200, {
             profiles: [PROFILE],
             assignments: [{ userId: "user_2", laptopProfileId: PROFILE.id }],
             standingAcceptances: [],
           }),
-        ["Give yourself a Laptop profile (optional)", "/people"],
+        ["Give yourself a Laptop profile (optional)", "/setup#setup-laptop-profiles"],
       ],
       [
         "is refused (403): Add a Laptop profile, on Setup",

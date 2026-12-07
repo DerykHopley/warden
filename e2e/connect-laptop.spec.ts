@@ -178,7 +178,7 @@ test("Ada, Acme's Admin with no Laptop profile, tabs to Give yourself a Laptop p
 
   const item = laptopItem(page, "Give yourself a Laptop profile");
   await expect(item).toHaveText(/^Give yourself a Laptop profile \(optional\)$/);
-  await expect(stepLink(item)).toHaveAttribute("href", "/people");
+  await expect(stepLink(item)).toHaveAttribute("href", "/setup#setup-laptop-profiles");
   await expectFloor(page, item);
 
   // At 390px the step wraps: "(optional)" goes under the link's words. The ring, the item's, holds every line of it,
@@ -196,6 +196,51 @@ test("Ada, Acme's Admin with no Laptop profile, tabs to Give yourself a Laptop p
     expect(inside.bottom, `${what}'s bottom`).toBeLessThanOrEqual(ring.bottom);
     expect(inside.left, `${what}'s left`).toBeGreaterThanOrEqual(ring.left);
     expect(inside.right, `${what}'s right`).toBeLessThanOrEqual(ring.right);
+  }
+
+  // Tabbed to from the step before it, focus scrolls the step into view so its whole ring stops above the closed Ask
+  // Warden strip across the window's bottom, not only the link: "(optional)", on the line under it, and the ring's
+  // bottom edge were left under the strip (#1248). The page is scrolled so the link's last line sits just above the
+  // strip, its ring reaching under it, where the browser saw the link in view and didn't scroll.
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  const stripTop = await page
+    .getByRole("button", { name: /^Ask Warden/ })
+    .evaluate((button) => button.parentElement!.getBoundingClientRect().top);
+  await stepLink(item).evaluate(
+    (a, top) => window.scrollBy(0, a.getBoundingClientRect().bottom - (top - 4)),
+    stripTop,
+  );
+  const before = await ringAround(item);
+  expect(before.link.bottom, "the link, above the strip").toBeLessThan(stripTop);
+  expect(before.ring.bottom, "the ring, reaching under the strip").toBeGreaterThan(stripTop);
+  await item.evaluate((li) =>
+    li.previousElementSibling!.querySelector("a")!.focus({ preventScroll: true }),
+  );
+  await page.keyboard.press("Tab");
+  await expect(stepLink(item)).toBeFocused();
+  expect((await ringAround(item)).ring.bottom, "the ring's bottom").toBeLessThanOrEqual(stripTop);
+});
+
+test("Ada, Acme's Admin with no Laptop profile, presses Give yourself a Laptop profile and lands on Setup's Laptop profiles, where Acme laptops offers Give it to me (#1248)", async ({
+  page,
+  signIn,
+}) => {
+  await showGuard(page);
+  await signIn(ADA, ACME);
+
+  const link = stepLink(laptopItem(page, "Give yourself a Laptop profile"));
+  for (const width of WIDTHS) {
+    await page.goto("/me");
+    // A short window, so Setup's Laptop profiles section starts below it unless the page lands there.
+    await page.setViewportSize({ width, height: 500 });
+    await link.click();
+    await expect(page).toHaveURL(/\/setup#setup-laptop-profiles$/);
+    const heading = page.getByRole("heading", { level: 2, name: "Laptop profiles" });
+    await expect(heading).toBeInViewport();
+    const give = page.getByRole("button", { name: "Give Acme laptops to me", exact: true });
+    await expect(give).toHaveText("Give it to me");
+    await expect(give).toBeVisible();
+    await expectNoSidewaysScroll(page);
   }
 });
 
