@@ -1,8 +1,9 @@
 // What the Judge eval's command-line scripts share (`eval:record`, `eval:score`, `eval:regressions`, `eval:replay`):
 // whether a module is the script node started, a script's arguments without the `--` pnpm passes on, and a path's
-// spellings (`eval:record`'s leak check), and whether two paths name one file (`eval:report`'s input check and
-// `eval:judge`'s results-file check).
+// spellings (`eval:record`'s leak check), whether two paths name one file (`eval:report`'s input check and
+// `eval:judge`'s results-file check), and whether a relative path leaves its folder (the report CLIs' shown paths).
 import { realpathSync, statSync } from "node:fs";
+import { isAbsolute, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 /** Whether the module at `moduleUrl` (its `import.meta.url`) is the script node was started with, not an import. */
@@ -30,6 +31,14 @@ export function sameFile(a: string, b: string): boolean {
   } catch {
     return false;
   }
+}
+
+/**
+ * Whether `relativePath` (a `relative` from a folder) leaves that folder (#1115): its first segment is `..`, or it's
+ * absolute (another drive). A name that only starts with two dots (`..old.jsonl`) stays inside.
+ */
+export function leavesFolder(relativePath: string): boolean {
+  return relativePath === ".." || relativePath.startsWith(`..${sep}`) || isAbsolute(relativePath);
 }
 
 /** A script's arguments (`process.argv.slice(2)`), without the `--` that `pnpm <script> --` passes on before them. */
