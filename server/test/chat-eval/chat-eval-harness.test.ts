@@ -2343,15 +2343,16 @@ describe("runChatEval: paid models, each call to the provider its key allows, es
     it("stops before an agent case whose CHAT_MAX_CALLS answer calls and grader call could pass the cap", async () => {
       const file = resultsPath();
       // $1.95 already spent. A one-call case may cost $0.036, under the $0.05 left; an agent case's four answer calls,
-      // each at its most input and max_tokens, and its grade may cost $0.124 in all.
+      // each at its most input and max_tokens, and its grade may cost $0.125 in all (its input counts CHAT_TOOLS'
+      // descriptions, so it grew with pack_rules' naming the Judge's Rules, #1191).
       spent(file, 1.95, "agent");
       const paid = fakePaid({ anthropic: agentReplies([saysFacts]), models });
 
       const ran = await run(settingsFrom(AGENT, file, [a!]), { fetch: paid.fetch });
 
-      expect(usdOf([{ cost_usd: agentCaseWorst() }])).toBe("$0.124");
+      expect(usdOf([{ cost_usd: agentCaseWorst() }])).toBe("$0.125");
       expect(ran.capped?.message).toBe(
-        `stopped before ${a!.name} on ${HAIKU}: $1.950 spent, and a case may cost $0.124, over the $2.000 cap`,
+        `stopped before ${a!.name} on ${HAIKU}: $1.950 spent, and a case may cost $0.125, over the $2.000 cap`,
       );
       expect(paid.calls.anthropic).toEqual([]);
     }, 120_000);
