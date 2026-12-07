@@ -2,7 +2,7 @@
 // Local and log in, in the typed-link form's place, with the page's origin and their Team's id in the commands. A link
 // they already have still shows; a person without a profile keeps the form. Their Your sessions line says "connect".
 // Each case renders MePage alone with spy props, as Me.test.tsx does; the call itself is me-laptop-profile.test.ts's.
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { Role } from "@warden/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -397,6 +397,88 @@ describe("an Admin's Connect step, under Your sessions", () => {
         "Connect your laptop below to see your sessions here.",
       ),
     ).toBeInTheDocument();
+  });
+
+  // Your sessions' line follows the same own-Device answer as Guard's laptop step (#1224): a Device of the Admin's own
+  // with no link isn't "connect below", which Guard's Done would contradict. Until the Devices read answers, and when
+  // it's refused, it's no Device, as for Guard's step.
+  describe("Your sessions' line beside the Admin's own laptop (#1224)", () => {
+    const CONNECTED_NOT_LINKED =
+      "Your laptop is connected, but its user name isn't linked to you yet, so its sessions can't show here.";
+    const CONNECT_BELOW = "Connect your laptop below to see your sessions here.";
+    /** A Device of `userId`'s in the Team, never seen. */
+    const deviceOf = (userId: string) => ({
+      id: "7d3e2c1b-0a9f-4e8d-8c7b-6a5f4e3d2c1b",
+      userId,
+      kind: "company",
+      createdAt: "2026-12-01T09:00:00.000Z",
+      lastSeenAt: null,
+      latestReport: null,
+    });
+
+    /** Renders Me as an Admin (user_1) with a profile and the conversation shown, the Devices and sessions answers given. */
+    function renderWithDevices(devices: () => Response, mySessions = () => json(200, NOT_LINKED)) {
+      renderMe(
+        {
+          ...ADMIN_START,
+          firstDay: firstDayAnswer(false),
+          myLaptopProfile: () => json(200, HAS_PROFILE),
+          devices,
+          mySessions,
+        },
+        { team: "org_a" },
+        "admin",
+      );
+    }
+    /** Your sessions once the Devices read has answered, so a line that waits on it has had its chance to change. */
+    const sessionsOnceDevicesAnswer = async () => {
+      const section = within(await yourSessions());
+      await section.findByText(/^(No sessions|Connect|Your laptop)/);
+      await vi.waitFor(() => expect(callsTo("/api/team/devices")).toHaveLength(1));
+      await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+      return section;
+    };
+
+    it("tells an Admin with a Device of their own and no link that their laptop is connected but not linked, reading sessions once", async () => {
+      renderWithDevices(() => json(200, { devices: [deviceOf("user_1")] }));
+
+      const section = within(await yourSessions());
+      expect(await section.findByText(CONNECTED_NOT_LINKED)).toBeInTheDocument();
+      expect(section.queryByText(CONNECT_BELOW)).not.toBeInTheDocument();
+      // The laptop read answering changes only the line: the sessions aren't read again.
+      expect(callsTo("/api/me/sessions")).toHaveLength(1);
+    });
+
+    it("still tells an Admin to connect below when the only Device in the Team is another person's", async () => {
+      renderWithDevices(() => json(200, { devices: [deviceOf("user_2")] }));
+
+      const section = await sessionsOnceDevicesAnswer();
+      expect(section.getByText(CONNECT_BELOW)).toBeInTheDocument();
+      expect(section.queryByText(CONNECTED_NOT_LINKED)).not.toBeInTheDocument();
+    });
+
+    it("still tells an Admin to connect below when the Devices read answers 500", async () => {
+      renderWithDevices(() => json(500, { error: "boom" }));
+
+      const section = await sessionsOnceDevicesAnswer();
+      expect(section.getByText(CONNECT_BELOW)).toBeInTheDocument();
+      expect(section.queryByText(CONNECTED_NOT_LINKED)).not.toBeInTheDocument();
+    });
+
+    it("tells an Admin with a Device of their own and a link, with no sessions, that none came yet", async () => {
+      renderWithDevices(
+        () => json(200, { devices: [deviceOf("user_1")] }),
+        () => json(200, { ...NOT_LINKED, linked: true }),
+      );
+
+      const section = await sessionsOnceDevicesAnswer();
+      expect(
+        section.getByText(
+          "No sessions yet. They show here once the agent hook sends one from your laptop.",
+        ),
+      ).toBeInTheDocument();
+      expect(section.queryByText(CONNECTED_NOT_LINKED)).not.toBeInTheDocument();
+    });
   });
 
   it("shows an Admin without a profile no Connect step and no link card while the conversation shows", async () => {

@@ -514,6 +514,7 @@ export function MePage({ getToken, me, onSessionEnded, refreshMe, panel }: PageP
           firstDayShown={!shown.firstDay.dismissed}
           hasLaptopProfile={shown.hasLaptopProfile}
           admin={me.role === "admin"}
+          hasOwnDevice={ownLaptop.hasDevice}
           onAnswered={onSessionsAnswered}
         />
       )}
@@ -847,12 +848,20 @@ const NOT_JUDGED_YET = "Not judged yet";
 /**
  * Your sessions' line with no link: where to link, or with a Laptop profile, where to connect (#910). An Admin's first
  * day is the conversation, which has no link step (#945): with a Laptop profile, the Connect step waits below whether
- * it shows or not (#1214); without one, while it shows nothing points them to the link step, which waits below once
- * it's hidden.
+ * it shows or not (#1214), unless they have a Device of their own already, whose user name isn't linked (#1224);
+ * without one, while it shows nothing points them to the link step, which waits below once it's hidden.
  */
-function notLinkedWords(firstDayShown: boolean, hasLaptopProfile: boolean, admin: boolean): string {
+function notLinkedWords(
+  firstDayShown: boolean,
+  hasLaptopProfile: boolean,
+  admin: boolean,
+  hasOwnDevice: boolean,
+): string {
   if (admin) {
-    if (hasLaptopProfile) return "Connect your laptop below to see your sessions here.";
+    if (hasLaptopProfile)
+      return hasOwnDevice
+        ? "Your laptop is connected, but its user name isn't linked to you yet, so its sessions can't show here."
+        : "Connect your laptop below to see your sessions here.";
     return firstDayShown
       ? "No sessions linked to you yet."
       : "Link your laptop below to see your sessions here.";
@@ -885,6 +894,7 @@ function YourSessions({
   firstDayShown,
   hasLaptopProfile,
   admin,
+  hasOwnDevice,
   onAnswered,
 }: Pick<PageProps, "getToken" | "onSessionEnded" | "panel"> & {
   team: string | null;
@@ -894,6 +904,11 @@ function YourSessions({
   hasLaptopProfile: boolean;
   /** An Admin's first day is the conversation, which has no link step (#945), so nothing points them to one. */
   admin: boolean;
+  /**
+   * Whether an Admin has a Device of their own in the Team, as Guard's laptop step reads it (#1224): only the line's
+   * words follow it, so its answer never reads the sessions again. False for anyone else, and until it answers.
+   */
+  hasOwnDevice: boolean;
   /** Called once the read answers, whatever it answers: Me lands on an anchor under the list only then (#1214). */
   onAnswered: () => void;
 }) {
@@ -940,7 +955,7 @@ function YourSessions({
       {call.result !== "loading" && <CallRefused result={call.result} onRetry={call.retry} />}
       {call.result !== "loading" && <TeamRefused result={call.result} />}
       {answer !== null && !answer.linked && (
-        <p>{notLinkedWords(firstDayShown, hasLaptopProfile, admin)}</p>
+        <p>{notLinkedWords(firstDayShown, hasLaptopProfile, admin, hasOwnDevice)}</p>
       )}
       {answer?.linked && answer.sessions.length === 0 && (
         <p>No sessions yet. They show here once the agent hook sends one from your laptop.</p>
