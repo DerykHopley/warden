@@ -2539,7 +2539,7 @@
       .g-tabs {
         display: flex;
         gap: 2px;
-        padding: 0 14px;
+        padding: 0 9px;
         overflow-x: auto;
         scrollbar-width: none;
       }
@@ -2548,7 +2548,8 @@
         background: none;
         font: inherit;
         color: var(--muted);
-        padding: 8px 8px 9px;
+        padding: 8px 2px 9px;
+        margin: 0 11px;
         border-bottom: 2px solid transparent;
         white-space: nowrap;
         cursor: pointer;
@@ -2560,6 +2561,39 @@
       .g-tab .n {
         margin-left: 6px;
         color: var(--st-wait);
+      }
+      /* G: the rail's team block, every page's header and the detail panel's head end on one line. */
+      @media (min-width: 900px) {
+        .v-G {
+          --g-head: 88px;
+        }
+        .v-G .g-team,
+        .v-G .g-head,
+        .v-G .band,
+        .v-G .dhead {
+          box-sizing: border-box;
+          height: var(--g-head);
+          flex: none;
+        }
+        .v-G .g-head {
+          display: flex;
+          flex-direction: column;
+          justify-content: space-between;
+        }
+        .v-G .band {
+          padding: 14px 20px 0;
+          display: flex;
+          flex-direction: column;
+          justify-content: center;
+          gap: 6px;
+        }
+        .v-G .band h1 {
+          font-size: 15px;
+        }
+        .v-G .band .summary {
+          font-size: 13px;
+          margin: 0;
+        }
       }
       .g-filters {
         padding: 8px 20px;
