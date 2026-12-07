@@ -1858,22 +1858,34 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   background: var(--accent);
 }
 
-/* The title, then New chat, Clear chat, Pin and ✕. Narrower side padding on New chat and Clear chat keeps the row on
-   one line at 390px; a narrower panel wraps the buttons under the title rather than overlap it. */
+/* The title, then New chat, Clear chat, Pin and ✕, in that order for Tab. ✕ is pinned at the header's top right, on
+   the title's row, and the header's right padding keeps its width (44px) and a gap clear, so the title and the other
+   buttons take the space to its left and wrap under the title where they don't fit there, never into ✕'s place
+   (#1205). The title is a button's height, so its row's centre is ✕'s at any wrap. */
 .panel-header {
+  position: relative;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  padding: 8px 8px 8px 16px;
+  padding: 8px 60px 8px 16px;
   border-bottom: 1px solid var(--line);
 }
 
 .panel-header h2 {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
   margin: 0 auto 0 0;
   font-family: var(--font-head);
   font-weight: 600;
   font-size: 1.25rem;
+}
+
+.panel-header .icon-button {
+  position: absolute;
+  top: 8px;
+  right: 8px;
 }
 
 .panel-header button.chat-change {
