@@ -184,6 +184,15 @@ test("Emmy logs her laptop in, and on a reload her Guard card's Connect your lap
   // Done is read when Me loads: the page open since shows it only on a reload.
   await page.reload();
   await expect(item).toHaveText(/^Connect your laptop \(optional\) Done$/);
+  // Her login sent no user name, so the Device has no link: Your sessions says so rather than "connect below" (#1224).
+  await expect(
+    page
+      .getByRole("region", { name: "Your sessions" })
+      .getByText(
+        "Your laptop is connected, but its user name isn't linked to you yet, so its sessions can't show here.",
+        { exact: true },
+      ),
+  ).toBeVisible();
   const link = item.getByRole("link");
   await expect(link).toHaveAttribute("href", "/me#connect-laptop");
   await expectFloor(page, link);
