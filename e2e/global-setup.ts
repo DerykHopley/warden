@@ -12,7 +12,8 @@
 // for the run and handed to the server (`seedGraceLaptopProfile`), so she can approve a laptop at /device; Kauri gets
 // one given to no one, for People's Laptop profile select (`seedKauriLaptopProfile`); Larch's Lise gets one and her
 // Admin Hertha none, for story 7's verified link (`seedLarchLaptopProfile`); Maple's Rachel gets one, for story 8's
-// Devices on People (`seedMapleLaptopProfile`); Cedar gets two Repo Assets and a stale Guard Scan of them
+// Devices on People (`seedMapleLaptopProfile`); Nikau gets one given to no one, for its Admin Vera's "Give it to me"
+// on Setup (`seedNikauLaptopProfile`, #1222); Cedar gets two Repo Assets and a stale Guard Scan of them
 // (`seedCedarRepos`); Dahlia gets one Repo Asset, a write grant and an Open Finding for
 // story 6's Fix PR (`seedDahliaFixPr`); Fir gets one Repo Asset and a Guard Scan of it with an Open Finding under
 // 1.3.3 for the Control card (`seedFirControl`); Ginkgo gets two hook tokens, issued 50 and 25 hours before the run
@@ -100,6 +101,8 @@ import {
   MAPLE,
   MAPLE_LAPTOPS,
   MARGARET,
+  NIKAU,
+  NIKAU_LAPTOPS,
   RACHEL,
   RADIA,
   ROSALIND,
@@ -438,6 +441,25 @@ async function seedKauriLaptopProfile(
 }
 
 /**
+ * Nikau's "Nikau laptops" for story 4 from Setup (#1222), as warden_app inside withTeam: made as Vera's would be and
+ * given to no one, so Vera, its Admin, gives it to herself with Setup's "Give it to me" (e2e/laptop-profiles.spec.ts).
+ */
+async function seedNikauLaptopProfile(
+  connection: { host: string; port: number },
+  database: string,
+  profileSecretsKey: Buffer,
+) {
+  await withAppPool(connection, database, async (withTeam) => {
+    const created = await createLaptopProfiles({ withTeam, profileSecretsKey }).create(
+      NIKAU.id,
+      laptopProfileInput({ name: NIKAU_LAPTOPS }),
+      NIKAU.admin.userId,
+    );
+    if (created.kind !== "created") throw new Error(`Nikau's Laptop profile: ${created.kind}`);
+  });
+}
+
+/**
  * Hazel's own Judge model for story 9: a fake OpenAI-compatible server on 127.0.0.1, answering every chat completion
  * with `HAZEL_VERDICT`, as a JSON-schema answer would. Nothing leaves the machine. Its URL, and the close.
  */
@@ -568,6 +590,7 @@ export default async function globalSetup() {
       KAURI,
       LARCH,
       MAPLE,
+      NIKAU,
     ];
     const clerkPeople = Object.fromEntries(
       teams.map((team) => [team.id, team.people.map((person) => person.userId)]),
@@ -733,6 +756,9 @@ export default async function globalSetup() {
     await open(RACHEL, MAPLE, "member");
     await open(JANE, MAPLE, "member");
     await seedMapleLaptopProfile(connection, database.name, profileSecretsKey);
+    // Nikau is story 4 from Setup's alone (e2e/laptop-profiles.spec.ts): Vera gives herself its one profile there.
+    await open(NIKAU.admin, NIKAU, "admin");
+    await seedNikauLaptopProfile(connection, database.name, profileSecretsKey);
     for (const team of [ACME, BLUEBIRD]) {
       await run(process.execPath, ["server/src/seed.ts", team.id, "--no-product"], {
         ...db,

@@ -598,15 +598,20 @@ fn earlier_device(
     DeviceCodeStartBodyReplacesDeviceId::try_from(linked.device_id).ok()
 }
 
+/// Where a person finds their Team id, ending each refusal about `--team` (#1222).
+const WHERE_THE_TEAM_ID_IS: &str = "Your Team id is in Warden: on Me under Connect your laptop, or on Setup under Laptop profiles.";
+
 fn team_of(given: Option<&str>) -> Result<DeviceCodeStartBodyTeam, Failure> {
     let given = given.ok_or_else(|| {
-        Failure::new(
-            "--team is missing: run `guard-local login --team <Team id>` with your Team's id.",
-        )
+        Failure::new(format!(
+            "--team is missing: run `guard-local login --team <Team id>` with your Team's id. \
+             {WHERE_THE_TEAM_ID_IS}"
+        ))
     })?;
     DeviceCodeStartBodyTeam::try_from(given).map_err(|_| {
         Failure::new(format!(
-            "--team {given:?} isn't a Team id: it's 1 to 128 letters, digits, `_` or `-`."
+            "--team {given:?} isn't a Team id: it's 1 to 128 letters, digits, `_` or `-`. \
+             {WHERE_THE_TEAM_ID_IS}"
         ))
     })
 }
@@ -673,7 +678,7 @@ fn start(
             ))
         }),
         404 if has_code(&reply, "no_such_team") => Err(Failure::new(format!(
-            "Warden has no Team `{}`: check `--team`.",
+            "Warden has no Team `{}`: check `--team`. {WHERE_THE_TEAM_ID_IS}",
             *body.team
         ))),
         429 => Err(Failure::new(match reply.retry_after {

@@ -815,7 +815,9 @@ and `x86_64`).
 You don't need to copy these from here: once your Admin gives you a Laptop profile on People, your Me page shows
 "Connect your laptop" in Your first day, with the two commands below written out for your Warden and your Team's id
 filled in, in place of the form for typing your laptop user name. An Admin finds it under Your sessions, and Guard's
-card in Your modules links to it (`/me#connect-laptop`).
+card in Your modules links to it (`/me#connect-laptop`). An Admin also finds the same two commands on Setup, at the
+end of Laptop profiles, once the Team has a profile, whether or not they hold one; an Admin with no profile gives one
+to themselves there with "Give it to me" on its card, rather than on People.
 
 ```sh
 curl -fsSL https://<your Warden>/api/guard-local/install.sh | sh
@@ -882,6 +884,9 @@ Then link this laptop to your Team, as yourself (not with `sudo`):
 ```sh
 guard-local login --team <Team id>
 ```
+
+Your Team id is in Warden, already written into this command: on Me under "Connect your laptop", or, for an Admin, on
+Setup under Laptop profiles. A login with `--team` missing, malformed, or naming no Team on Warden says so too.
 
 It asks "Is this a Company device or a Personal device?" (answer `company` or `personal`, or `c` or `p`; with no
 terminal, pass `--kind company` or `--kind personal`). It prints a code and the page to type it on,
