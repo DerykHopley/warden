@@ -146,7 +146,8 @@ const NO_ORGS = "Add at least one Claude org UUID.";
 const BAD_HOST =
   "The Langfuse host is an https:// address with nothing after the domain, such as https://cloud.langfuse.com.";
 
-test("story 1: the Laptop profile form marks what a save needs, and says what's wrong by each field before anything is sent (#1215)", async ({
+// #1215: nothing is sent until each field passes.
+test("story 1: the Laptop profile form marks its required fields and says what's wrong by each field", async ({
   page,
   signIn,
 }, testInfo) => {
@@ -191,6 +192,7 @@ test("story 1: the Laptop profile form marks what a save needs, and says what's 
   await expect(add.getByText("Add the secret key (it starts sk-lf-).")).toBeVisible();
   await expect(nameField).not.toHaveAttribute("aria-invalid");
   await expect(add.getByRole("alert")).toHaveCount(0);
+  await expect(page.locator("body")).not.toContainText(/allowedOrgs|langfuseHost/);
 
   // Typing in a field takes its sentence away; Save checks again, naming the org's line.
   await orgsField.fill(`${org}\nnot-a-uuid`);
