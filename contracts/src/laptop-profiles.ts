@@ -1,7 +1,8 @@
 // A Team's Laptop profiles, as the API answers and takes them (Guard Local spec #562, story 1; #807). A Laptop profile
 // is what an Admin gives a laptop: which agents Guard Local watches, whether it flags or blocks, the Anthropic orgs
-// it allows, and where it sends traces (a Langfuse host and an Application key). The Application key is write-only: the
-// server seals it at rest and no answer carries it, not even its public half. The Team comes from the session.
+// it allows, and where it sends traces (a Langfuse host and an Application key, or neither: #1221). The Application
+// key is write-only: the server seals it at rest and no answer carries it, not even its public half. The Team comes from
+// the session.
 import { z } from "zod";
 import { DecisionReason, laterThanNow, storable } from "./decisions.ts";
 import { DeviceKind } from "./device-kind.ts";
@@ -95,29 +96,62 @@ export const ApplicationKey = z.strictObject({
 });
 export type ApplicationKey = z.infer<typeof ApplicationKey>;
 
+/**
+ * A Laptop profile's fields, as a body and an answer carry them. Its Langfuse target is optional (#1221): `langfuseHost`
+ * is null for a profile that sends no traces, which then holds no Application key either. It's never left out: a body
+ * is the whole profile, and null is how it says none.
+ */
 const LaptopProfileFields = {
   name: LaptopProfileName,
   agents: Agents,
   mode: LaptopProfileMode,
   allowedOrgs: AllowedOrgs,
-  langfuseHost: LangfuseHost,
+  langfuseHost: LangfuseHost.nullable(),
 };
 
-/** `POST /api/team/laptop-profiles`'s body: a new Laptop profile, its Application key required. */
-export const LaptopProfileCreateBody = z.strictObject({
-  ...LaptopProfileFields,
-  applicationKey: ApplicationKey,
-});
+/** A body's refusal of a host with no Application key: the create's, and an edit's when there's no stored key. */
+export const HOST_NEEDS_KEY = "is needed with a Langfuse host";
+
+/** A body's refusal of an Application key with a null host. */
+const KEY_NEEDS_HOST = "is needed with an Application key";
+
+type LangfuseHalves = { langfuseHost: string | null; applicationKey?: ApplicationKey };
+
+/** Refuses an Application key with a null host, at `langfuseHost`: a key with nowhere to send traces. */
+const refuseKeyWithoutHost = (body: LangfuseHalves, ctx: z.RefinementCtx) => {
+  if (body.langfuseHost === null && body.applicationKey !== undefined) {
+    ctx.addIssue({ code: "custom", path: ["langfuseHost"], message: KEY_NEEDS_HOST });
+  }
+};
+
+/**
+ * `POST /api/team/laptop-profiles`'s body: a new Laptop profile, with a Langfuse host and an Application key, or
+ * neither (`langfuseHost: null`, no `applicationKey`). One without the other is refused at the missing half.
+ */
+export const LaptopProfileCreateBody = z
+  .strictObject({
+    ...LaptopProfileFields,
+    applicationKey: ApplicationKey.optional(),
+  })
+  .superRefine((body, ctx) => {
+    refuseKeyWithoutHost(body, ctx);
+    if (body.langfuseHost !== null && body.applicationKey === undefined) {
+      ctx.addIssue({ code: "custom", path: ["applicationKey"], message: HOST_NEEDS_KEY });
+    }
+  });
 export type LaptopProfileCreateBody = z.infer<typeof LaptopProfileCreateBody>;
 
 /**
  * `PUT /api/team/laptop-profiles/:id`'s body: the whole Laptop profile again. Its Application key is optional: left
- * out, the stored pair is kept; given, it replaces it.
+ * out with a host, the stored pair is kept (the server refuses it when there is none to keep); given, it replaces it.
+ * `langfuseHost: null` takes the profile's Langfuse target away, its stored key too; a key with it is refused.
  */
-export const LaptopProfileEditBody = z.strictObject({
-  ...LaptopProfileFields,
-  applicationKey: ApplicationKey.optional(),
-});
+export const LaptopProfileEditBody = z
+  .strictObject({
+    ...LaptopProfileFields,
+    applicationKey: ApplicationKey.optional(),
+  })
+  .superRefine(refuseKeyWithoutHost);
 export type LaptopProfileEditBody = z.infer<typeof LaptopProfileEditBody>;
 
 /** A stored Laptop profile as an answer carries it: never its Application key. */

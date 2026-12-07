@@ -1400,7 +1400,11 @@ describe("the demo Laptop profile (#809)", () => {
         .where("id", "=", profile)
         .executeTakeFirstOrThrow(),
     );
-    return openApplicationKey(PROFILE_KEY, { team, profile }, row.application_key);
+    return openApplicationKey(
+      PROFILE_KEY,
+      { team, profile },
+      row.application_key ?? Buffer.alloc(0),
+    );
   }
 
   describe("demoProfileSource", () => {

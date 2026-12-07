@@ -51,6 +51,8 @@ const FLAG_WORDS = "Flag: flagged tool calls reach Warden.";
 const SET_TO_BLOCK = "Set to block, which comes in a later release; until then it flags.";
 const BLOCK_LATER = "Block comes in a later release.";
 const AGENT_WORDS: Record<LaptopProfileAgent, string> = { "claude-code": "Claude Code" };
+/** A profile's card with no Langfuse host and Application key (#1221). */
+const NO_TRACES = "None: this profile sends no traces.";
 /** The agents a save covers: every `LaptopProfileAgent`, as Claude Code is the only one for now. */
 const AGENTS: LaptopProfileAgent[] = ["claude-code"];
 
@@ -90,20 +92,27 @@ const EMPTY_DRAFT: Draft = {
   secretKey: "",
 };
 
-/** A listed profile as Edit's form opens with it: its key fields empty, as the stored key is never answered. */
+/**
+ * A listed profile as Edit's form opens with it: its key fields empty, as the stored key is never answered, and its
+ * host blank when it has no Langfuse.
+ */
 const draftOf = (profile: LaptopProfile): Draft => ({
   name: profile.name,
   mode: profile.mode,
   orgs: profile.allowedOrgs.join("\n"),
-  host: profile.langfuseHost,
+  host: profile.langfuseHost ?? "",
   publicKey: "",
   secretKey: "",
 });
 
+/** Whether the draft names a Langfuse host: text other than spaces. The Application key group shows only then. */
+const hasHost = (draft: Draft) => draft.host.trim() !== "";
+
 /**
- * The save's body: every field trimmed, one org per line with blank lines dropped. Add sends the Application key; an
- * edit sends it only when either half has text, so a half-filled pair reaches the server, whose 400 names the empty
- * half, and two empty fields keep the stored key.
+ * The save's body: every field trimmed, one org per line with blank lines dropped. A blank host sends
+ * `langfuseHost: null` and no Application key, whatever was typed in its fields (#1221). With a host, Add sends the
+ * key; an edit sends it only when either half has text, so a half-filled pair reaches the server, whose 400 names the
+ * empty half, and two empty fields keep the stored key.
  */
 function bodyOf(draft: Draft, editing: boolean): LaptopProfileSave {
   const body: LaptopProfileSave = {
@@ -114,8 +123,9 @@ function bodyOf(draft: Draft, editing: boolean): LaptopProfileSave {
       .split(/\r?\n/)
       .map((org) => org.trim())
       .filter((org) => org !== ""),
-    langfuseHost: draft.host.trim(),
+    langfuseHost: hasHost(draft) ? draft.host.trim() : null,
   };
+  if (body.langfuseHost === null) return body;
   const applicationKey = { publicKey: draft.publicKey.trim(), secretKey: draft.secretKey.trim() };
   return !editing || applicationKey.publicKey !== "" || applicationKey.secretKey !== ""
     ? { ...body, applicationKey }
@@ -147,12 +157,14 @@ function withSet(
 }
 
 /**
- * The open form: Add's (id null) or an Edit's, the name it opened with, what's typed, its refusal line, and whether a
- * 404 said its profile has gone (it then sits above the list, whatever the list says).
+ * The open form: Add's (id null) or an Edit's, the name it opened with, whether its profile has a stored Application
+ * key to keep (it had a Langfuse host), what's typed, its refusal line, and whether a 404 said its profile has gone
+ * (it then sits above the list, whatever the list says).
  */
 type OpenForm = {
   id: string | null;
   name: string;
+  keyStored: boolean;
   draft: Draft;
   refusal: string | null;
   gone: boolean;
@@ -287,10 +299,11 @@ function LaptopProfiles({
     focusOn("form-name");
     setOpen(
       profile === null
-        ? { id: null, name: "", draft: EMPTY_DRAFT, refusal: null, gone: false }
+        ? { id: null, name: "", keyStored: false, draft: EMPTY_DRAFT, refusal: null, gone: false }
         : {
             id: profile.id,
             name: profile.name,
+            keyStored: profile.langfuseHost !== null,
             draft: draftOf(profile),
             refusal: null,
             gone: false,
@@ -370,7 +383,7 @@ function LaptopProfiles({
   const profileForm = (open: OpenForm) => (
     <LaptopProfileForm
       label={open.id === null ? ADD : `Edit ${open.name}`}
-      editing={open.id !== null}
+      keyStored={open.keyStored}
       draft={open.draft}
       onDraft={(draft) => setOpen((old) => (old === null ? old : { ...old, draft }))}
       refusal={open.refusal}
@@ -510,11 +523,15 @@ function LaptopProfileEntry({
           </ul>
         </dd>
         <dt>Langfuse</dt>
-        <dd>
-          <code className="laptop-profile-value">{profile.langfuseHost}</code>
-        </dd>
+        {profile.langfuseHost === null ? (
+          <dd className="muted">{NO_TRACES}</dd>
+        ) : (
+          <dd>
+            <code className="laptop-profile-value">{profile.langfuseHost}</code>
+          </dd>
+        )}
       </dl>
-      <p className="muted">Application key set</p>
+      {profile.langfuseHost !== null && <p className="muted">Application key set</p>}
       <StandingAcceptanceList acceptances={acceptances} />
       <div className="standing-acceptance-actions">
         <button
@@ -535,7 +552,8 @@ function LaptopProfileEntry({
 
 function LaptopProfileForm(props: {
   label: string;
-  editing: boolean;
+  /** An Edit of a profile with a stored Application key: the key group says empty fields keep it. */
+  keyStored: boolean;
   draft: Draft;
   onDraft: (draft: Draft) => void;
   refusal: string | null;
@@ -616,33 +634,38 @@ function LaptopProfileForm(props: {
             onChange={(event) => set({ host: event.target.value })}
           />
         </label>
-        <fieldset className="field">
-          <legend className="field-label">Application key</legend>
-          {props.editing && (
-            <p className="muted form-note">Leave both empty to keep the stored Application key.</p>
-          )}
-          <label className="field">
-            <span className="field-label">Public key</span>
-            <input
-              type="text"
-              autoComplete="off"
-              spellCheck={false}
-              value={draft.publicKey}
-              onChange={(event) => set({ publicKey: event.target.value })}
-            />
-          </label>
-          <label className="field">
-            <span className="field-label">Secret key</span>
-            {/* new-password: browsers ignore "off" on a password field and fill a saved sign-in into it. */}
-            <input
-              type="password"
-              autoComplete="new-password"
-              spellCheck={false}
-              value={draft.secretKey}
-              onChange={(event) => set({ secretKey: event.target.value })}
-            />
-          </label>
-        </fieldset>
+        {/* Only with a host: a profile with no Langfuse has no key, and a cleared host sends none (#1221). */}
+        {hasHost(draft) && (
+          <fieldset className="field">
+            <legend className="field-label">Application key</legend>
+            {props.keyStored && (
+              <p className="muted form-note">
+                Leave both empty to keep the stored Application key.
+              </p>
+            )}
+            <label className="field">
+              <span className="field-label">Public key</span>
+              <input
+                type="text"
+                autoComplete="off"
+                spellCheck={false}
+                value={draft.publicKey}
+                onChange={(event) => set({ publicKey: event.target.value })}
+              />
+            </label>
+            <label className="field">
+              <span className="field-label">Secret key</span>
+              {/* new-password: browsers ignore "off" on a password field and fill a saved sign-in into it. */}
+              <input
+                type="password"
+                autoComplete="new-password"
+                spellCheck={false}
+                value={draft.secretKey}
+                onChange={(event) => set({ secretKey: event.target.value })}
+              />
+            </label>
+          </fieldset>
+        )}
       </fieldset>
       {/* Outside the fieldset, so Save's busy is `aria-disabled`, not `disabled`, and focus stays on it (a browser
           drops it from a disabled button to <body>, #585); `save` sends nothing more. Cancel waits, disabled. */}

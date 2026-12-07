@@ -9,6 +9,7 @@ import {
   LaptopProfilesBody,
   MeLaptopProfileBody,
   NoTeamBody,
+  type ApplicationKey,
   type LaptopProfileCreateBody,
 } from "@warden/contracts";
 import type { CryptoKey } from "jose";
@@ -80,8 +81,10 @@ const applicationKey = () => ({
   secretKey: `sk-lf-${randomUUID()}`,
 });
 
-/** A Laptop profile an Admin would send, with a name unique to the case unless given. */
-const profileBody = (over: Partial<LaptopProfileCreateBody> = {}): LaptopProfileCreateBody => ({
+/** A Laptop profile an Admin would send, with a name unique to the case unless given, and a Langfuse target. */
+const profileBody = (
+  over: Partial<LaptopProfileCreateBody> = {},
+): LaptopProfileCreateBody & { applicationKey: ApplicationKey } => ({
   name: `Laptops ${randomUUID()}`,
   agents: ["claude-code"],
   mode: "flag",
@@ -167,12 +170,12 @@ describe("an Admin's Laptop profiles", () => {
       [rows[0], first],
       [rows[1], second],
     ] as const) {
-      const stored = row?.application_key.toString("latin1") ?? "";
+      const stored = row?.application_key?.toString("latin1") ?? "";
       expect(stored).not.toContain(body.applicationKey.publicKey);
       expect(stored).not.toContain(body.applicationKey.secretKey);
       for (const text of answers) {
-        expect(text).not.toContain(row?.application_key.toString("base64"));
-        expect(text).not.toContain(row?.application_key.toString("hex"));
+        expect(text).not.toContain(row?.application_key?.toString("base64"));
+        expect(text).not.toContain(row?.application_key?.toString("hex"));
       }
     }
     expect(rows[0]?.created_by).toBe(ADMIN);
@@ -194,7 +197,7 @@ describe("an Admin's Laptop profiles", () => {
 
     expect((await edit()).status).toBe(200);
     const [kept] = await profileRows(team);
-    expect(kept?.application_key.equals(before?.application_key ?? Buffer.alloc(0))).toBe(true);
+    expect(kept?.application_key?.equals(before?.application_key ?? Buffer.alloc(0))).toBe(true);
     expect(
       openApplicationKey(
         SECRETS_KEY,
@@ -434,6 +437,149 @@ describe("an Admin's Laptop profiles", () => {
     }
 
     expect(await profileRows(team)).toEqual(before);
+  });
+});
+
+/** `PUT /api/team/laptop-profiles/:id` as the Admin in `team`. */
+const edit = (app: ReturnType<typeof profilesApp>, team: string, id: string, body: unknown) =>
+  call(app, key, "PUT", `${LAPTOP_PROFILES_PATH}/${id}`, { as: ADMIN, teamId: team, body });
+
+/** A Laptop profile an Admin would send with no Langfuse: a null host and no Application key. */
+const noLangfuseBody = (over: Partial<LaptopProfileCreateBody> = {}): LaptopProfileCreateBody => {
+  const body: LaptopProfileCreateBody = profileBody({ langfuseHost: null, ...over });
+  delete body.applicationKey;
+  return body;
+};
+
+// A Laptop profile's Langfuse target is optional: a host and an Application key, or neither (#1221).
+describe("a Laptop profile with no Langfuse (#1221)", () => {
+  it("is created with a null host and no key, listed so, and stored with both columns null", async () => {
+    const app = profilesApp();
+    const team = await newProfilesTeam();
+
+    const created = await create(app, team, noLangfuseBody());
+
+    expect(created.status).toBe(201);
+    const profile = LaptopProfile.parse(created.body);
+    expect(profile.langfuseHost).toBeNull();
+    const listed = await call(app, key, "GET", LAPTOP_PROFILES_PATH, { as: ADMIN, teamId: team });
+    expect(LaptopProfilesBody.parse(listed.body).profiles).toEqual([profile]);
+    const [row] = await profileRows(team);
+    expect(row).toMatchObject({ langfuse_host: null, application_key: null });
+  });
+
+  it.each<[string, () => unknown, string]>([
+    [
+      "a host with no key",
+      () => ({ ...profileBody(), applicationKey: undefined }),
+      "applicationKey: is needed with a Langfuse host",
+    ],
+    [
+      "a key with a null host",
+      () => profileBody({ langfuseHost: null }),
+      "langfuseHost: is needed with an Application key",
+    ],
+  ])(
+    "refuses a create with %s with a 400 naming the field, and stores nothing",
+    async (_name, body, error) => {
+      const app = profilesApp();
+      const team = await newProfilesTeam();
+
+      const res = await create(app, team, body());
+
+      expect(res.status).toBe(400);
+      expect(res.body).toEqual({ error });
+      expect(await profileRows(team)).toEqual([]);
+    },
+  );
+
+  it("is what an edit with a null host makes of a profile with Langfuse: both columns cleared", async () => {
+    const app = profilesApp();
+    const team = await newProfilesTeam();
+    const body = profileBody();
+    const { id } = LaptopProfile.parse((await create(app, team, body)).body);
+
+    const res = await edit(app, team, id, {
+      ...body,
+      langfuseHost: null,
+      applicationKey: undefined,
+    });
+
+    expect(res.status).toBe(200);
+    expect(LaptopProfile.parse(res.body).langfuseHost).toBeNull();
+    const [row] = await profileRows(team);
+    expect(row).toMatchObject({ langfuse_host: null, application_key: null });
+  });
+
+  it("refuses an edit giving a host with no key to a profile with none, with the create's words, and keeps it as it was", async () => {
+    const app = profilesApp();
+    const team = await newProfilesTeam();
+    const body = noLangfuseBody();
+    const { id } = LaptopProfile.parse((await create(app, team, body)).body);
+    const before = await profileRows(team);
+
+    const res = await edit(app, team, id, {
+      ...body,
+      name: "Renamed",
+      langfuseHost: "https://cloud.langfuse.com",
+    });
+
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({ error: "applicationKey: is needed with a Langfuse host" });
+    expect(await profileRows(team)).toEqual(before);
+  });
+
+  it("refuses an edit giving a key with a null host at langfuseHost, and keeps the profile as it was", async () => {
+    const app = profilesApp();
+    const team = await newProfilesTeam();
+    const body = profileBody();
+    const { id } = LaptopProfile.parse((await create(app, team, body)).body);
+    const before = await profileRows(team);
+
+    const res = await edit(app, team, id, {
+      ...body,
+      langfuseHost: null,
+      applicationKey: applicationKey(),
+    });
+
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({ error: "langfuseHost: is needed with an Application key" });
+    expect(await profileRows(team)).toEqual(before);
+  });
+
+  it("gets a Langfuse target back from an edit with a host and a key", async () => {
+    const app = profilesApp();
+    const team = await newProfilesTeam();
+    const body = noLangfuseBody();
+    const { id } = LaptopProfile.parse((await create(app, team, body)).body);
+    const fresh = applicationKey();
+
+    const res = await edit(app, team, id, {
+      ...body,
+      langfuseHost: "https://langfuse.example.com",
+      applicationKey: fresh,
+    });
+
+    expect(res.status).toBe(200);
+    expect(LaptopProfile.parse(res.body).langfuseHost).toBe("https://langfuse.example.com");
+    const [row] = await profileRows(team);
+    expect(
+      openApplicationKey(
+        SECRETS_KEY,
+        { team, profile: id },
+        row?.application_key ?? Buffer.alloc(0),
+      ),
+    ).toEqual(fresh);
+  });
+
+  it("answers 404 to an edit of an unknown id, whatever its Langfuse halves", async () => {
+    const app = profilesApp();
+    const team = await newProfilesTeam();
+
+    for (const body of [noLangfuseBody(), { ...profileBody(), applicationKey: undefined }]) {
+      expect((await edit(app, team, randomUUID(), body)).status).toBe(404);
+    }
+    expect(await profileRows(team)).toEqual([]);
   });
 });
 

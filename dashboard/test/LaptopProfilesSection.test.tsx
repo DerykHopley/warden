@@ -30,6 +30,7 @@ const FLAG_WORDS = "Flag: flagged tool calls reach Warden.";
 const SET_TO_BLOCK = "Set to block, which comes in a later release; until then it flags.";
 const BLOCK_LATER = "Block comes in a later release.";
 const KEEP_KEY = "Leave both empty to keep the stored Application key.";
+const NO_TRACES = "None: this profile sends no traces.";
 const GONE = "This Laptop profile is no longer in your Team.";
 const ONLY_ADMIN = "Only an Admin changes Laptop profiles.";
 const ADD = "Add a Laptop profile";
@@ -63,6 +64,16 @@ const added: LaptopProfile = {
   mode: "flag",
   allowedOrgs: [ORG_1, ORG_2],
   langfuseHost: "https://cloud.langfuse.com",
+};
+
+/** A profile with no Langfuse: it sends no traces (#1221). */
+const visitors: LaptopProfile = {
+  id: "44444444-4444-4444-8444-444444444444",
+  name: "Visitors",
+  agents: ["claude-code"],
+  mode: "flag",
+  allowedOrgs: [ORG_1],
+  langfuseHost: null,
 };
 
 const profilesOf =
@@ -113,6 +124,7 @@ const orgsField = () => within(form()).getByRole("textbox", { name: "Allowed Ant
 const hostField = () => within(form()).getByRole("textbox", { name: "Langfuse host" });
 const publicKeyField = () => within(form()).getByRole("textbox", { name: "Public key" });
 const secretKeyField = () => within(form()).getByLabelText("Secret key");
+const keyGroup = () => within(form()).queryByRole("group", { name: "Application key" });
 const save = () => within(form()).getByRole("button", { name: "Save" });
 const cancel = () => within(form()).getByRole("button", { name: "Cancel" });
 const sends = () =>
@@ -213,6 +225,18 @@ describe("LaptopProfilesSection: an Admin's list", () => {
     expect(editButton("Contractors")).toHaveClass("secondary");
   });
 
+  it("lists a profile with no Langfuse as sending no traces, with no Application key line (#1221)", async () => {
+    renderSection("admin", { laptopProfiles: profilesOf(laptops, visitors) });
+
+    const entry = (await screen.findByRole("heading", { name: "Visitors" })).closest("li");
+    if (!entry) throw new Error("an entry");
+
+    expect(within(entry).getByText("Langfuse")).toBeInTheDocument();
+    expect(within(entry).getByText(NO_TRACES)).toHaveClass("muted");
+    expect(within(entry).queryByText("Application key set")).toBeNull();
+    expect(within(entry).queryByText(/langfuse\.com/)).toBeNull();
+  });
+
   it.each([
     [
       "no answer",
@@ -302,6 +326,8 @@ describe("LaptopProfilesSection: Add", () => {
     expectModeFlagOnly();
     expect(within(form()).getByText("Claude Code")).toBeInTheDocument();
     expect(within(form()).getByText("One org UUID per line, up to 20.")).toHaveClass("muted");
+    // The key fields show once a host is typed (#1221).
+    await userEvent.type(hostField(), "https://cloud.langfuse.com");
     expect(secretKeyField()).toHaveAttribute("type", "password");
     // Not "off", which browsers ignore on a password field: "new-password" keeps a saved sign-in out of both key fields.
     expect(secretKeyField()).toHaveAttribute("autocomplete", "new-password");
@@ -433,9 +459,105 @@ describe("LaptopProfilesSection: Add", () => {
     expect(screen.queryByRole("form")).toBeNull();
     expect(addButton()).toHaveFocus();
   });
+
+  // A Laptop profile's Langfuse target is optional (#1221): the key group goes with the host.
+  it("shows the Application key group only while the Langfuse host holds text other than spaces", async () => {
+    renderSection("admin");
+    await screen.findByRole("heading", { name: "Kauri laptops" });
+
+    await userEvent.click(addButton());
+    expect(keyGroup()).toBeNull();
+    await userEvent.type(hostField(), "   ");
+    expect(keyGroup()).toBeNull();
+
+    await userEvent.type(hostField(), "https://cloud.langfuse.com");
+    expect(keyGroup()).toBeInTheDocument();
+    expect(publicKeyField()).toBeInTheDocument();
+    expect(secretKeyField()).toBeInTheDocument();
+
+    await userEvent.clear(hostField());
+    expect(keyGroup()).toBeNull();
+  });
+
+  it("sends langfuseHost null and no Application key with a blank host, even after a key was typed and the host cleared", async () => {
+    renderSection("admin", {
+      saveLaptopProfile: (_id, body) => json(201, { ...added, ...(body as object) }),
+    });
+    await screen.findByRole("heading", { name: "Kauri laptops" });
+
+    await userEvent.click(addButton());
+    await userEvent.type(nameField(), "Visitors");
+    await userEvent.type(orgsField(), ORG_1);
+    await userEvent.type(hostField(), "https://cloud.langfuse.com");
+    await userEvent.type(publicKeyField(), "pk-lf-public");
+    await userEvent.type(secretKeyField(), "sk-lf-secret");
+    await userEvent.clear(hostField());
+    await userEvent.type(hostField(), "  ");
+    await userEvent.click(save());
+
+    await screen.findByRole("heading", { name: "Visitors" });
+    expect(sent()).toEqual([
+      {
+        url: PATH,
+        method: "POST",
+        body: {
+          name: "Visitors",
+          agents: ["claude-code"],
+          mode: "flag",
+          allowedOrgs: [ORG_1],
+          langfuseHost: null,
+        },
+      },
+    ]);
+  });
 });
 
 describe("LaptopProfilesSection: Edit", () => {
+  it("opens a profile with no Langfuse with the host blank, no key group and no keep line; a typed host shows the group without it", async () => {
+    renderSection("admin", { laptopProfiles: profilesOf(laptops, visitors) });
+    await screen.findByRole("heading", { name: "Visitors" });
+
+    await userEvent.click(editButton("Visitors"));
+
+    expect(hostField()).toHaveValue("");
+    expect(keyGroup()).toBeNull();
+    expect(within(form()).queryByText(KEEP_KEY)).toBeNull();
+
+    await userEvent.type(hostField(), "https://cloud.langfuse.com");
+    expect(keyGroup()).toBeInTheDocument();
+    expect(within(form()).queryByText(KEEP_KEY)).toBeNull();
+  });
+
+  it("sends langfuseHost null and no Application key when a profile's host is cleared", async () => {
+    renderSection("admin", {
+      saveLaptopProfile: (_id, body) => json(200, { ...laptops, ...(body as object) }),
+    });
+    await screen.findByRole("heading", { name: "Kauri laptops" });
+
+    await userEvent.click(editButton("Kauri laptops"));
+    await userEvent.type(publicKeyField(), "pk-lf-public");
+    await userEvent.clear(hostField());
+    expect(keyGroup()).toBeNull();
+    await userEvent.click(save());
+
+    const entry = (await screen.findByRole("heading", { name: "Kauri laptops" })).closest("li");
+    if (!entry) throw new Error("an entry");
+    expect(sent()).toEqual([
+      {
+        url: `${PATH}/${laptops.id}`,
+        method: "PUT",
+        body: {
+          name: "Kauri laptops",
+          agents: ["claude-code"],
+          mode: "flag",
+          allowedOrgs: [ORG_1],
+          langfuseHost: null,
+        },
+      },
+    ]);
+    expect(within(entry).getByText(NO_TRACES)).toBeInTheDocument();
+  });
+
   it("opens in the profile's place, filled as listed, Mode shown as Flag with no choice, with both key fields empty under the keep-the-key line", async () => {
     renderSection("admin");
     await screen.findByRole("heading", { name: "Kauri laptops" });

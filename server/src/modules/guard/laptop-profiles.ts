@@ -43,9 +43,10 @@ export type LaptopProfileTables = {
     agents: LaptopProfileAgent[];
     mode: LaptopProfileMode;
     allowed_orgs: string[];
-    langfuse_host: string;
-    /** The Application key pair, sealed: IV, auth tag, ciphertext. */
-    application_key: Buffer;
+    /** Null for a profile with no Langfuse, whose key is null too (0042: both or neither). */
+    langfuse_host: string | null;
+    /** The Application key pair, sealed: IV, auth tag, ciphertext. Null with the host. */
+    application_key: Buffer | null;
     created_by: string;
     created_at: Generated<Date>;
     updated_by: string;
@@ -55,6 +56,9 @@ export type LaptopProfileTables = {
 
 /** 0028_laptop_profiles' unique index on a profile's name in its Team, whatever its case. */
 const NAME_KEY = "laptop_profiles_team_name_key";
+
+/** 0042_laptop_profile_optional_langfuse's check: a Langfuse host and an Application key, or neither. */
+const BOTH_OR_NEITHER = "laptop_profiles_langfuse_both_or_neither";
 
 /** 0029_laptop_profile_assignments' foreign keys: to the person's Role row, and to the profile. */
 const MEMBER_KEY = "laptop_profile_assignments_member";
@@ -72,10 +76,15 @@ export type LaptopProfileCreated =
   | { kind: "too_many_profiles" }
   | { kind: "not_set_up" };
 
+/**
+ * An edit: done, or refused. `application_key_needed` is an edit giving a Langfuse host and no Application key to a
+ * profile with no stored key to keep (#1221).
+ */
 export type LaptopProfileEdited =
   | { kind: "edited"; profile: LaptopProfile }
   | { kind: "no_such_profile" }
   | { kind: "name_taken" }
+  | { kind: "application_key_needed" }
   | { kind: "not_set_up" };
 
 export interface LaptopProfiles {
@@ -83,7 +92,10 @@ export interface LaptopProfiles {
   list(team: string): Promise<LaptopProfile[]>;
   /** A new Laptop profile, made by `by`, unless the name is taken or the Team already holds 20. */
   create(team: string, input: LaptopProfileCreateBody, by: string): Promise<LaptopProfileCreated>;
-  /** Replaces a Laptop profile's fields; its Application key only when the input carries one. */
+  /**
+   * Replaces a Laptop profile's fields; its Application key only when the input carries one, or drops it with a null
+   * Langfuse host.
+   */
   edit(
     team: string,
     id: string,
@@ -189,7 +201,11 @@ export function createLaptopProfiles({
             team_id: team,
             id,
             ...toColumns(input),
-            application_key: sealApplicationKey(key, { team, profile: id }, applicationKey),
+            // The body's schema takes both halves or neither.
+            application_key:
+              applicationKey === undefined
+                ? null
+                : sealApplicationKey(key, { team, profile: id }, applicationKey),
             created_by: by,
             created_at: at,
             updated_by: by,
@@ -207,24 +223,37 @@ export function createLaptopProfiles({
       // Postgres finds the row whatever the id's case, and stores it in lower case: the key is sealed with the id as
       // stored, so it opens with the id every later read hands back.
       const profile = id.toLowerCase();
-      return withNameCheck(team, async (tx): Promise<LaptopProfileEdited> => {
-        const row = await tx
-          .updateTable("laptop_profiles")
-          .set({
-            ...toColumns(input),
-            ...(applicationKey === undefined
-              ? {}
-              : { application_key: sealApplicationKey(key, { team, profile }, applicationKey) }),
-            updated_by: by,
-            updated_at: sql<Date>`now()`,
-          })
-          .where("id", "=", profile)
-          .returning(COLUMNS)
-          .executeTakeFirst();
-        return row === undefined
-          ? { kind: "no_such_profile" }
-          : { kind: "edited", profile: toProfile(row) };
-      });
+      // A null host drops the stored key with it; a host with no key keeps the stored one, and the both-or-neither
+      // check refuses it when there's none to keep (the body's schema refuses a key with a null host).
+      const sealed =
+        input.langfuseHost === null
+          ? { application_key: null }
+          : applicationKey === undefined
+            ? {}
+            : { application_key: sealApplicationKey(key, { team, profile }, applicationKey) };
+      try {
+        return await withNameCheck(team, async (tx): Promise<LaptopProfileEdited> => {
+          const row = await tx
+            .updateTable("laptop_profiles")
+            .set({
+              ...toColumns(input),
+              ...sealed,
+              updated_by: by,
+              updated_at: sql<Date>`now()`,
+            })
+            .where("id", "=", profile)
+            .returning(COLUMNS)
+            .executeTakeFirst();
+          return row === undefined
+            ? { kind: "no_such_profile" }
+            : { kind: "edited", profile: toProfile(row) };
+        });
+      } catch (error) {
+        if (isPgError(error, "23514") && error.constraint === BOTH_OR_NEITHER) {
+          return { kind: "application_key_needed" };
+        }
+        throw error;
+      }
     },
 
     async assignments(team) {
@@ -411,7 +440,8 @@ export type SealedLangfuseTarget = { profileId: string; host: string; sealedKey:
 
 /**
  * The allowed orgs (lower case) and the Langfuse target, its key still sealed, of the Laptop profile `userId` holds in
- * the Team `tx` runs as, or undefined when they hold none (#1093). One statement reads them all, so they are one
+ * the Team `tx` runs as, or undefined when they hold none (#1093). The target is null for a profile with no Langfuse
+ * (#1221). One statement reads them all, so they are one
  * profile's as it stood at one moment: a person given another profile, or an Admin's edit of theirs, committing
  * meanwhile can't pair one profile's orgs with another's host or key. The assignment's `for key share` lock only
  * holds off a take-away; it doesn't stop either of those. Locked as `allowedOrgsOf` locks it.
@@ -419,7 +449,7 @@ export type SealedLangfuseTarget = { profileId: string; host: string; sealedKey:
 export async function profileWithLangfuseOf(
   tx: Transaction<Database>,
   userId: string,
-): Promise<{ orgs: string[]; langfuse: SealedLangfuseTarget } | undefined> {
+): Promise<{ orgs: string[]; langfuse: SealedLangfuseTarget | null } | undefined> {
   const row = await tx
     .$extendTables<LaptopProfileTables>()
     .selectFrom("laptop_profile_assignments")
@@ -437,12 +467,13 @@ export async function profileWithLangfuseOf(
     .where("laptop_profile_assignments.user_id", "=", userId)
     .forKeyShare("laptop_profile_assignments")
     .executeTakeFirst();
-  return row === undefined
-    ? undefined
-    : {
-        orgs: row.allowed_orgs,
-        langfuse: { profileId: row.id, host: row.langfuse_host, sealedKey: row.application_key },
-      };
+  if (row === undefined) return undefined;
+  const { langfuse_host: host, application_key: sealedKey } = row;
+  return {
+    orgs: row.allowed_orgs,
+    // 0042's check holds both or neither; both are read so the type says so too.
+    langfuse: host === null || sealedKey === null ? null : { profileId: row.id, host, sealedKey },
+  };
 }
 
 /**
