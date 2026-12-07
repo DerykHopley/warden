@@ -13,8 +13,11 @@ export type UnreadFile = { path: string; unread: true };
 /** One of a repo's files a tree read listed but didn't fetch (#1273): only its path is known. */
 export type ListedFile = { path: string; listed: true };
 
-/** What cut a tree read short: GitHub truncated the tree, or it matched more files than the read fetches. */
-export type TreeLimit = "truncated" | "matchedFiles";
+/**
+ * What cut a tree read short: GitHub truncated the tree, its answer ran past the bytes the reader takes, or it matched
+ * more files than the read fetches.
+ */
+export type TreeLimit = "truncated" | "treeBytes" | "matchedFiles";
 
 /** A repo whose tree is too large to read in part (#1273): the Scan skips it, as a repo too large for its tarball. */
 export class TreeTooLarge extends Error {
@@ -24,7 +27,9 @@ export class TreeTooLarge extends Error {
     super(
       limit === "truncated"
         ? `${step} came back truncated`
-        : `${step} matches more files than a read in part fetches`,
+        : limit === "treeBytes"
+          ? `${step} is larger than a read in part takes`
+          : `${step} matches more files than a read in part fetches`,
     );
     this.limit = limit;
   }

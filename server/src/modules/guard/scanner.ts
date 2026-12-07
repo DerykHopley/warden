@@ -4,13 +4,13 @@
 // read again through its tree (#1273): the agent-settings files' text and every other file's path, which is all six
 // of the Default Pack's Rules need; secret-in-repo and permission-skip read every file, so the Scan doesn't cover them
 // there and their Findings stay as they are. What the tarball pass saw on it is dropped. A tree too large to read in
-// part (truncated, or too many settings files), or a reader with no tree read, skips the repo instead: its Findings
-// all stay as they are and the other repos are reconciled; with every repo skipped, the Scan fails. A file whose path
-// a Finding's Location can't hold (too long, a `\`, a drive letter) is skipped rather than failing the Scan. A file the
-// reader couldn't read as text (too large, binary, not UTF-8) is reported unread, so its Findings stay as they are,
-// though its path still counts for the other-AI-tool Rule, which reads paths only. The whole-repo Rules answer once a
-// repo's files are all read; with a root settings file unread, their Findings stay as they are too. The log gets counts
-// only, never a path, a file's text or a match.
+// part (truncated, or too many settings files), a Scan with none of those six Rules, or a reader with no tree read,
+// skips the repo instead: its Findings all stay as they are and the other repos are reconciled; with every repo
+// skipped, the Scan fails. A file whose path a Finding's Location can't hold (too long, a `\`, a drive letter) is
+// skipped rather than failing the Scan. A file the reader couldn't read as text (too large, binary, not UTF-8) is
+// reported unread, so its Findings stay as they are, though its path still counts for the other-AI-tool Rule, which
+// reads paths only. The whole-repo Rules answer once a repo's files are all read; with a root settings file unread,
+// their Findings stay as they are too. The log gets counts only, never a path, a file's text or a match.
 import { assetKey, Location, type Asset, type Observation, type RuleId } from "@warden/contracts";
 import type { ScanRecorder } from "../../findings/index.ts";
 import type { Logger } from "../../log.ts";
@@ -168,7 +168,8 @@ export function guardScanner({
             },
           );
         };
-        if (reader.readTree === undefined) {
+        // With no Rule a tree read covers, a read in part would cover nothing, so the repo is skipped.
+        if (reader.readTree === undefined || inPart.length === 0) {
           skip();
           continue;
         }

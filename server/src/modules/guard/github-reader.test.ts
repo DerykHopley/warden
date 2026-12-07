@@ -188,6 +188,7 @@ function fakeGitHub({
   commits = () => json([{ sha: "0123456789abcdef0123456789abcdef01234567" }]),
   tarballUrl = TARBALL_URL,
   archiveTimeoutMs = 50,
+  timeoutMs = 50,
   tree = () => json(repoTree([]).body),
   blob = () => json({ message: "Not Found" }, 404),
 }: {
@@ -197,6 +198,7 @@ function fakeGitHub({
   /** Where the fake serves the tarball: the repo's own `/repos/<owner>/<repo>/tarball`. */
   tarballUrl?: string;
   archiveTimeoutMs?: number;
+  timeoutMs?: number;
   /** The default branch's tree, `recursive=1`. */
   tree?: Answer;
   /** Any blob, by its SHA. */
@@ -223,7 +225,7 @@ function fakeGitHub({
     privateKey: PRIVATE_KEY,
     logger: createLogger((line) => lines.push(line)),
     fetch,
-    timeoutMs: 50,
+    timeoutMs,
     archiveTimeoutMs,
   });
   return { reader, calls, lines };
@@ -648,6 +650,84 @@ describe("createGitHubReader's readTree, for a repo too large for its tarball (#
 
     expect(files.filter((file) => "text" in file)).toHaveLength(200);
     expect(blobCalls(calls)).toHaveLength(200);
+  });
+
+  /**
+   * An answer whose JSON body is `mib` MiB, streamed in 64 KiB chunks; it notes in `cancelled` when its read is
+   * cancelled before the end.
+   */
+  const huge =
+    (mib: number, cancelled: string[], name: string): Answer =>
+    () => {
+      const chunk = Buffer.from("x".repeat(64 * 1024));
+      let sent = 0;
+      return new Response(
+        new ReadableStream<Uint8Array>({
+          pull(controller) {
+            if (sent === 0) controller.enqueue(Buffer.from('{"padding":"'));
+            if (sent === mib * 16) {
+              controller.enqueue(Buffer.from('"}'));
+              controller.close();
+              return;
+            }
+            controller.enqueue(chunk);
+            sent += 1;
+          },
+          cancel() {
+            cancelled.push(name);
+          },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    };
+
+  it("throws TreeTooLarge for a tree past 8 MB, reading no further and fetching no blob, naming no token or URL", async () => {
+    const cancelled: string[] = [];
+    const { reader, calls, lines } = fakeGitHub({
+      tree: huge(16, cancelled, "tree"),
+      archiveTimeoutMs: 60_000,
+    });
+
+    const error = await rejection(readTreeAll(reader));
+
+    expect(error).toBeInstanceOf(TreeTooLarge);
+    expect(error).toMatchObject({ limit: "treeBytes" });
+    expect(cancelled).toEqual(["tree"]);
+    expect(blobCalls(calls)).toEqual([]);
+    for (const serialised of [everythingIn(error), lines.join("")]) {
+      for (const secret of [INSTALLATION_TOKEN, "api.github.com", "git/trees"]) {
+        expect(serialised).not.toContain(secret);
+      }
+    }
+  });
+
+  it("reports unread a wanted blob whose answer runs past its cap, reading no further, and reads the next", async () => {
+    const cancelled: string[] = [];
+    const { body, blobs } = repoTree([
+      { path: ".claude/settings.json", content: SETTINGS },
+      { path: ".mcp.json", content: MCP },
+    ]);
+    const blob = blobsOf(blobs);
+    const settingsBlob = `${BLOBS_URL}${"1".padStart(40, "0")}`;
+    const { reader, lines } = fakeGitHub({
+      tree: () => json(body),
+      blob: (call) => (call.url === settingsBlob ? huge(4, cancelled, "blob")(call) : blob(call)),
+      timeoutMs: 60_000,
+    });
+
+    expect(await readTreeAll(reader)).toEqual([
+      { path: ".claude/settings.json", unread: true },
+      { path: ".mcp.json", text: MCP },
+    ]);
+    expect(cancelled).toEqual(["blob"]);
+    expect(lines.join("")).not.toContain(INSTALLATION_TOKEN);
+  });
+
+  it("reads a wanted blob of exactly 1 MiB, its base64 answer inside the cap", async () => {
+    const big = `${"a".repeat(1024 * 1024 - 1)}\n`;
+    const { reader } = fakeGitHub(withTree([{ path: ".mcp.json", content: big }]));
+
+    expect(await readTreeAll(reader)).toEqual([{ path: ".mcp.json", text: big }]);
   });
 
   it("reads a repo with no commits, whose tree answers 409 and commits 409, as no files", async () => {

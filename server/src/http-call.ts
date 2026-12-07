@@ -59,6 +59,28 @@ export class CallFailed extends Error {
   }
 }
 
+/** A call whose body ran past the bytes its caller would read: the read stopped there. Names only its step. */
+export class BodyTooLarge extends Error {
+  override name = "BodyTooLarge";
+  constructor(step: string, maxBytes: number) {
+    super(`${step} answered more than ${maxBytes} bytes`);
+  }
+}
+
+/** The body's text, read up to `maxBytes`; past that, the read is cancelled and it's undefined. */
+async function textUpTo(response: Response, maxBytes: number): Promise<string | undefined> {
+  if (response.body === null) return "";
+  const chunks: Uint8Array[] = [];
+  let bytes = 0;
+  // Leaving the loop early cancels the body, so the rest is never downloaded.
+  for await (const chunk of response.body) {
+    bytes += chunk.byteLength;
+    if (bytes > maxBytes) return undefined;
+    chunks.push(chunk);
+  }
+  return new TextDecoder().decode(Buffer.concat(chunks));
+}
+
 function parseJson(text: string): unknown {
   try {
     return JSON.parse(text) as unknown;
@@ -70,7 +92,7 @@ function parseJson(text: string): unknown {
 /**
  * Calls `url` as the named step and reads its JSON body, both within `timeoutMs`; throws CallFailed if either throws.
  * The caller's `signal`, when it fires first, stops the call and its body's read the same way, as a CallFailed that's
- * `stopped` (#908).
+ * `stopped` (#908). With `maxBytes`, a body past it throws BodyTooLarge, its read stopped there.
  */
 export async function callJson(
   fetch: Fetch,
@@ -80,7 +102,15 @@ export async function callJson(
     init,
     timeoutMs,
     signal,
-  }: { step: string; url: string; init: RequestInit; timeoutMs: number; signal?: AbortSignal },
+    maxBytes,
+  }: {
+    step: string;
+    url: string;
+    init: RequestInit;
+    timeoutMs: number;
+    signal?: AbortSignal;
+    maxBytes?: number;
+  },
 ): Promise<Answer> {
   const timeout = AbortSignal.timeout(timeoutMs);
   const stopped = () => signal?.aborted === true && !timeout.aborted;
@@ -93,11 +123,12 @@ export async function callJson(
   } catch (error) {
     throw new CallFailed(step, undefined, error, timeoutMs, stopped());
   }
-  let text: string;
+  let text: string | undefined;
   try {
-    text = await response.text();
+    text = maxBytes === undefined ? await response.text() : await textUpTo(response, maxBytes);
   } catch (error) {
     throw new CallFailed(step, response.status, error, timeoutMs, stopped());
   }
+  if (text === undefined) throw new BodyTooLarge(step, maxBytes ?? 0);
   return { status: response.status, ok: response.ok, body: parseJson(text) };
 }

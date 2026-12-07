@@ -323,6 +323,21 @@ describe("guardScanner and a repo too large for its tarball, read through its tr
     await expect(done).rejects.toBe(lost);
   });
 
+  it("skips the repo, with no tree read, when the Scan's Rules hold none a tree read covers", async () => {
+    const { done, events, wanted } = await scanInTwoPasses(TREE, {
+      assets: [repo, other],
+      rules: [SECRET_IN_REPO, PERMISSION_SKIP],
+    });
+
+    // Every repo skipped, the Scan fails as #1268's does.
+    await expect(done).rejects.toBeInstanceOf(RepoTooLarge);
+    expect(wanted).toEqual([]);
+    expect(events.filter(({ call }) => call !== "saw")).toEqual([
+      { call: "skip", asset: repo },
+      { call: "skip", asset: other },
+    ]);
+  });
+
   it("runs only the Scan's own Rules on the tree", async () => {
     const { done, events } = await scanInTwoPasses(TREE, { rules: [MCP_SERVER_UNPINNED] });
     await done;
