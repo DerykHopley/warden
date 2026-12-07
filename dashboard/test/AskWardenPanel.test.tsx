@@ -1252,6 +1252,101 @@ describe("the person's latest conversation (story 6)", () => {
   );
 });
 
+// What the Markdown subset makes of an answer is chat-markdown.test.tsx's; these check the panel reads it again as each
+// piece lands, keeps an unclosed token as text above the ending line, and renders stored turns the same way (#1213).
+describe("Warden's answer as Markdown", () => {
+  const NVD = "https://nvd.nist.gov/vuln/detail/CVE-2023-36188";
+
+  it("shows a partial token mid-stream as text, then renders it once closed, with no piece lost", async () => {
+    const answer = answerStream();
+    await openWithFocus(() => answer.response);
+    await send("Which CVE is it?");
+
+    answer.send({ type: "text", text: "See [CVE-2023-36188](https://nvd.nist.g" });
+    await vi.waitFor(() =>
+      expect(wardenMessage()).toHaveTextContent("See [CVE-2023-36188](https://nvd.nist.g"),
+    );
+    expect(within(wardenMessage()).queryAllByRole("link")).toEqual([]);
+
+    answer.send({ type: "text", text: "ov/vuln/detail/CVE-2023-36188) and **lang" });
+    answer.send({ type: "text", text: "chain**." });
+    answer.send({ type: "done" });
+    await vi.waitFor(() => expect(wardenMessage()).toHaveAttribute("aria-busy", "false"));
+
+    const links = within(wardenMessage()).getAllByRole("link");
+    expect(links).toHaveLength(1);
+    expect(links[0]).toHaveAccessibleName("CVE-2023-36188");
+    expect(links[0]).toHaveAttribute("href", NVD);
+    expect([...wardenMessage().querySelectorAll("strong")].map((s) => s.textContent)).toEqual([
+      "langchain",
+    ]);
+    expect(wardenMessage().textContent).toBe("See CVE-2023-36188 and langchain.");
+  });
+
+  it("keeps a bare address at the end of the text so far as text while the answer streams, then links it whole", async () => {
+    const answer = answerStream();
+    await openWithFocus(() => answer.response);
+    await send("Where is the NVD entry?");
+
+    answer.send({ type: "text", text: "It is at https://nvd.nist.g" });
+    await vi.waitFor(() =>
+      expect(wardenMessage()).toHaveTextContent("It is at https://nvd.nist.g"),
+    );
+    expect(within(wardenMessage()).queryAllByRole("link")).toEqual([]);
+
+    answer.send({ type: "text", text: "ov/vuln/detail/CVE-2023-36188" });
+    answer.send({ type: "done" });
+    await vi.waitFor(() => expect(wardenMessage()).toHaveAttribute("aria-busy", "false"));
+    expect(within(wardenMessage()).getByRole("link")).toHaveAttribute("href", NVD);
+  });
+
+  it("keeps a token never closed as text, above the cut-off line", async () => {
+    const answer = answerStream();
+    await openWithFocus(() => answer.response);
+    await send("Which version fixes it?");
+
+    answer.send({ type: "text", text: "Upgrade to **0.0.339" });
+    answer.send({ type: "done", truncated: true });
+
+    await vi.waitFor(() => expect(wardenMessage()).toHaveAttribute("aria-busy", "false"));
+    expect(linesOf(wardenMessage())).toEqual([
+      "Upgrade to **0.0.339",
+      "This answer reached its length limit, so it stops here.",
+    ]);
+    expect(wardenMessage().querySelector("strong")).toBeNull();
+  });
+
+  it("renders a stored answer's link and bold, and leaves the person's stored question as typed", async () => {
+    const question = "Is **x** at [a](https://example.com)?";
+    await openChat({
+      chatConversation: () =>
+        conversationOf([{ question, answer: `See [CVE-2023-36188](${NVD}) and **upgrade**.` }]),
+    });
+    await vi.waitFor(() => expect(messageList()).toHaveAttribute("aria-busy", "false"));
+
+    const [asked, answered] = [
+      ...messageList().querySelectorAll<HTMLElement>(":scope > .chat-message"),
+    ];
+    expect(asked).toHaveAttribute("data-from", "person");
+    expect(asked!.textContent).toBe(question);
+    expect(within(asked!).queryAllByRole("link")).toEqual([]);
+    expect(within(answered!).getByRole("link", { name: "CVE-2023-36188" })).toHaveAttribute(
+      "href",
+      NVD,
+    );
+    expect(answered!.querySelector("strong")).toHaveTextContent("upgrade");
+  });
+
+  it("leaves a refusal's words as text", async () => {
+    await openWithFocus(() => json(400, { error: "Type a `question` at **least**" }));
+    await send("x");
+
+    await vi.waitFor(() => expect(wardenMessage()).toHaveAttribute("aria-busy", "false"));
+    expect(wardenMessage().textContent).toBe("Type a `question` at **least**.");
+    expect(wardenMessage().querySelector("code, strong")).toBeNull();
+  });
+});
+
 describe("the panel header's chat buttons", () => {
   it("are New chat and Clear chat, after the title and before Pin and ✕", async () => {
     atWidth(1200);

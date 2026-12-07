@@ -184,6 +184,7 @@ button:focus-visible,
 .asset-link:focus-visible,
 .patch-links a:focus-visible,
 .fix-pr-link a:focus-visible,
+.chat-message.from-warden a:focus-visible,
 .control-findings a:focus-visible,
 .panel-divider:focus-visible,
 .chat-input:focus-visible,
@@ -1982,15 +1983,37 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   border: 1px solid var(--line);
 }
 
-/* Warden's answer as plain text, its line breaks kept; the line it ends with (cut off, refused, failed, stopped) is a
-   paragraph of its own under the text. */
-.chat-message.from-warden p {
+/* Warden's answer in its Markdown subset (#1213): paragraphs with their line breaks kept, one level of bullet and
+   numbered lists, bold, code spans and http(s) links; anything else shows as text. The line it ends with (cut off,
+   refused, failed, stopped) is a paragraph of its own under the text. A list's markers sit inside the message's
+   border, and a long word, code span or address wraps rather than scrolling sideways. */
+.chat-message.from-warden :is(p, ul, ol, li) {
   margin: 0;
+}
+
+.chat-message.from-warden :is(p, li) {
   white-space: pre-wrap;
 }
 
-.chat-message.from-warden p + p {
+.chat-message.from-warden :is(p, ul, ol) + :is(p, ul, ol) {
   margin-top: 8px;
+}
+
+/* The chat's own list (`.chat-messages`) has no markers, which a list inside a message would inherit. */
+.chat-message.from-warden :is(ul, ol) {
+  padding-left: 20px;
+}
+
+.chat-message.from-warden ul {
+  list-style: disc;
+}
+
+.chat-message.from-warden ol {
+  list-style: decimal;
+}
+
+.chat-message.from-warden a {
+  color: var(--accent);
 }
 
 /* The detail card: the item the chat is talking about, in its own tint, fading in. */

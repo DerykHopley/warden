@@ -7,7 +7,8 @@
 // call) gets ANSWER_PIECES as server-sent events, one chunk a piece, then OpenRouter's usage chunk with a tiny stated
 // cost (so a Team's daily limit is never reached) and `[DONE]`, except when its question carries `callsTool`'s marker
 // and it holds no tool result yet: then it asks for that tool (#1157), so Ask Warden's agent makes a second call,
-// which gets the canned answer. A question with no marker gets one call. Any other request, the Judge's unstreamed call among
+// which gets the canned answer. A question carrying ANSWERS_MARKDOWN gets ANSWER_MARKDOWN_PIECES in place of the
+// canned answer (#1213). A question with no marker gets one call. Any other request, the Judge's unstreamed call among
 // them, gets a 400, which the Judge reads as an unbilled refusal. Each request is appended to the file `log` names
 // (`E2E_FAKE_OPENROUTER_LOG`), when set, as one JSON line of its method, path and JSON body, as the GitHub fake logs,
 // never its headers, so never its Authorization. Only the server's own requests are logged: a Judge run is a child
@@ -28,6 +29,23 @@ export const ANSWER_PIECES = [
 
 /** The whole canned answer, as the panel shows it once the stream ends. */
 export const ANSWER = ANSWER_PIECES.join("");
+
+/** The marker a test puts in its question so the fake answers it with ANSWER_MARKDOWN_PIECES instead (#1213). */
+export const ANSWERS_MARKDOWN = "[e2e: answer markdown]";
+
+/** NVD's page for the CVE the Markdown answer links to. */
+export const NVD_ADDRESS = "https://nvd.nist.gov/vuln/detail/CVE-2023-36188";
+
+/**
+ * An answer in Markdown, as the model writes one: bold, a code span, a link split across pieces, and a list. The
+ * panel shows it as its subset (docs/design.md's Chat message row).
+ */
+export const ANSWER_MARKDOWN_PIECES = [
+  "Upgrade **langchain** to **0.0.339**. See [CVE-2023-36188](https://nvd.nist.g",
+  "ov/vuln/detail/CVE-2023-36188) for `pkg:pypi/langchain`.\n\n",
+  "- **EPSS:** 0.44711, a long address https://osv.dev/vulnerability/GHSA-45pg-36p6-83v9-and-a-path-that-goes-on-and-on-and-on\n",
+  "- **KEV:** not listed",
+] as const;
 
 /** The usage the stream's last chunk states: OpenRouter's tokens and a cost in dollars small enough never to add up. */
 export const ANSWER_USAGE = { prompt_tokens: 900, completion_tokens: 40, cost: 0.0001 } as const;
@@ -61,9 +79,9 @@ const usage = {
   total_tokens: ANSWER_USAGE.prompt_tokens + ANSWER_USAGE.completion_tokens,
 };
 
-/** The canned answer as server-sent events: a keep-alive, a chunk a piece, the usage chunk, then `[DONE]`. */
-const streamedAnswer = () =>
-  serverSent([...ANSWER_PIECES.map((piece) => chunk(piece)), chunk("", "stop", usage)]);
+/** `pieces` as server-sent events: a keep-alive, a chunk a piece, the usage chunk, then `[DONE]`. */
+const streamedAnswer = (pieces: readonly string[]) =>
+  serverSent([...pieces.map((piece) => chunk(piece)), chunk("", "stop", usage)]);
 
 /** A call to `tool` with no argument, as OpenRouter streams one: the call in one chunk, then the usage chunk. */
 const streamedToolCall = (tool: ToolName) =>
@@ -100,9 +118,16 @@ const streamedToolCall = (tool: ToolName) =>
 function toolAskedFor(body: unknown): ToolName | undefined {
   const messages = (body as { messages?: { role?: string; content?: unknown }[] }).messages ?? [];
   if (messages.some((message) => message.role === "tool")) return undefined;
-  const question = messages.findLast((message) => message.role === "user")?.content;
-  if (typeof question !== "string") return undefined;
+  const question = questionOf(body);
+  if (question === undefined) return undefined;
   return MARKER.exec(question)?.[1] as ToolName | undefined;
+}
+
+/** A request's question: its last user message, or undefined when it holds none as text. */
+function questionOf(body: unknown): string | undefined {
+  const messages = (body as { messages?: { role?: string; content?: unknown }[] }).messages ?? [];
+  const question = messages.findLast((message) => message.role === "user")?.content;
+  return typeof question === "string" ? question : undefined;
 }
 
 /** `chunks` as server-sent events: a keep-alive, a `data:` event a chunk, then `[DONE]`. */
@@ -150,7 +175,10 @@ export function createFakeOpenRouter({ log }: { log?: string | undefined } = {})
       return badRequest();
     }
     const tool = toolAskedFor(body);
-    return tool === undefined ? streamedAnswer() : streamedToolCall(tool);
+    if (tool !== undefined) return streamedToolCall(tool);
+    return streamedAnswer(
+      questionOf(body)?.includes(ANSWERS_MARKDOWN) ? ANSWER_MARKDOWN_PIECES : ANSWER_PIECES,
+    );
   };
 }
 
