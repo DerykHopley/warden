@@ -43,8 +43,10 @@ export type WriteGrantEvent = "granted" | "revoked";
  */
 export type RoleChange = "created_team" | "joined" | "changed" | "left";
 
-/** What made a paid model call, as 0021_spending_ledger's check lists it: the Judge, until Scans and chat add theirs. */
-export type SpendingPath = "judge";
+/**
+ * What made a paid model call, as 0028_spending_ledger_chat's check lists it: the Judge, and Ask Warden (spec #1072).
+ */
+export type SpendingPath = "judge" | "chat";
 
 /**
  * Where a ledger row's cost came from: the provider's answer, the assumed cost of a call it didn't price, or (on a
@@ -92,12 +94,12 @@ export interface Database {
     linked_at: Generated<Date>;
     /** Who made the link: a Clerk user id, the person themselves for now. */
     linked_by: string;
-    /** Made at `guard-local login` (0032_verified_links), not typed on Me. Links stored before 0032 read false. */
+    /** Made at `guard-local login` (0035_verified_links), not typed on Me. Links stored before 0035 read false. */
     verified: Generated<boolean>;
   };
 
   /**
-   * A person's pending claim (0032_verified_links): their login claimed a pseudonym another person in the Team holds,
+   * A person's pending claim (0035_verified_links): their login claimed a pseudonym another person in the Team holds,
    * so it waits for an Admin's confirm. One per person, the newest replacing the older. Deleted with their
    * `team_members` row. Written only by the members module.
    */
@@ -111,7 +113,7 @@ export interface Database {
   };
 
   /**
-   * One row for each login's claim on a pseudonym, and each Admin's confirm (0032_verified_links). Append-only, and
+   * One row for each login's claim on a pseudonym, and each Admin's confirm (0035_verified_links). Append-only, and
    * never the pseudonym, for the clear log's reason. Written only by the members module.
    */
   pseudonym_link_log: {
@@ -155,6 +157,43 @@ export interface Database {
      * the members module parses it as a `FirstDayPlace`, and one the first day's script no longer has reads as none.
      */
     place: ColumnType<unknown, string | null | undefined, string | null>;
+  };
+
+  /**
+   * One row per Ask Warden conversation (0029_chat_conversations): whose it is, when it started (the person's latest
+   * has the newest start), and when its newest turn was stored. Written only by the chat module's checkpointer and
+   * daily step.
+   */
+  chat_conversations: {
+    team_id: string;
+    id: string;
+    user_id: string;
+    started_at: Generated<Date>;
+    last_message_at: Generated<Date>;
+  };
+
+  /** A conversation's newest LangGraph checkpoint, serialised (0029_chat_conversations); deleted with it. */
+  chat_checkpoints: {
+    team_id: string;
+    conversation_id: string;
+    checkpoint_id: string;
+    parent_checkpoint_id: string | null;
+    type: string;
+    checkpoint: Buffer;
+    metadata: Buffer;
+  };
+
+  /** The pending writes of a conversation's newest checkpoint (0029_chat_conversations); deleted with it. */
+  chat_checkpoint_writes: {
+    team_id: string;
+    conversation_id: string;
+    checkpoint_id: string;
+    task_id: string;
+    idx: number;
+    channel: string;
+    type: string;
+    value: Buffer;
+    task_path: Generated<string>;
   };
 
   /** One row per Finding, every Finding v1 field (0003_findings). Written only by the Findings module. */
@@ -216,7 +255,7 @@ export interface Database {
     proposal_id: ColumnType<string | null, string | null | undefined, never>;
     /**
      * The Standing acceptance a person's row came from: the Admin who set it is the row's Actor. Null on every other
-     * row (0031_standing_acceptances).
+     * row (0034_standing_acceptances).
      */
     standing_acceptance_id: ColumnType<string | null, string | null | undefined, never>;
   };

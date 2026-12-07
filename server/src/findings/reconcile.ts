@@ -79,7 +79,12 @@ export type Run =
 /** Rows per insert or update statement: well under Postgres's 65,535 parameters for every table here. */
 const CHUNK = 1000;
 
-const runName = (run: Run) => `${run.kind === "scan" ? "Scan" : "Spot run"} ${run.id}`;
+/**
+ * How a run is named in the reasons reconcile writes (`Scan <id>`, `Spot run <id>`). Ask Warden's status_history swaps
+ * this same name for the run's kind (#1163), so the two can't drift apart.
+ */
+export const runName = (run: Pick<Run, "kind" | "id">) =>
+  `${run.kind === "scan" ? "Scan" : "Spot run"} ${run.id}`;
 
 /** One Asset and Rule pair, as one string. */
 const pairKey = (asset: Asset, rule: string) => JSON.stringify([asset.kind, asset.ref, rule]);

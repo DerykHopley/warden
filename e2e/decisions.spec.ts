@@ -1,6 +1,6 @@
 // Story 4 in the detail card (docs/design.md: Detail card, Chat message, Accessibility floor): a Lead's decisions and a
 // Member's Proposal end to end, the chat keeping its newest message in view, and the card's controls by keyboard, at
-// phone size and without sideways scroll. Every test reads Bluebird, which no other browser test reads, and puts back
+// phone size and without sideways scroll. Every test reads Bluebird, whose Findings no other browser test decides on, and puts back
 // what it changed (each Finding's seeded Status, no Proposal left pending) even when it fails. The words, the bodies
 // sent, who sees which button and each refusal are dashboard/test/DetailCard.test.tsx's.
 import type { Locator, Page } from "@playwright/test";
@@ -187,12 +187,20 @@ test("with a detail card showing at 1600 by 600px, each send keeps Warden's newe
   const target = await (await apiAs(baseURL, LINUS)).finding("lodash 4.17.20");
   await focus(page, target, 1600, 600);
   const body = panel(page).locator(".panel-body");
+  const replies = panel(page).locator('.chat-message[data-from="warden"]');
+  // Linus's latest conversation comes back first (story 6): this test's replies are those after it.
+  await expect(panel(page).getByRole("list", { name: "Messages" })).toHaveAttribute(
+    "aria-busy",
+    "false",
+  );
+  const earlier = await replies.count();
 
   for (let sent = 1; sent <= 3; sent++) {
     await panel(page).getByRole("textbox", { name: "Message" }).fill(`What now? (${sent})`);
     await panel(page).getByRole("button", { name: "Send" }).click();
-    const replies = panel(page).locator('.chat-message[data-from="warden"]');
-    await expect(replies).toHaveCount(sent);
+    await expect(replies).toHaveCount(earlier + sent);
+    // One question at a time: Send waits for the answer (the OpenRouter fake's stream) to end.
+    await expect(replies.last()).toHaveAttribute("aria-busy", "false");
     // The card and the chat outgrow the panel, so the body scrolls: the test means something.
     expect(await body.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
     const reply = (await replies.last().boundingBox())!;

@@ -1,5 +1,5 @@
 // Standing acceptances (Guard Local spec #562, story 3; #837; GLOSSARY.md): an Admin accepts one Device Rule on one
-// kind of Device in a Laptop profile, with a reason and a review date. The table (0031_standing_acceptances) is
+// kind of Device in a Laptop profile, with a reason and a review date. The table (0034_standing_acceptances) is
 // append-only: setting one again adds a row, and the newest row for a profile, Rule and kind is the one in force while
 // its review date is later than now. Setting one runs inside `Findings.acceptStanding`, which then accepts the
 // Findings it covers, and reading the covers for a Device runs inside its report's Scan, a kind change

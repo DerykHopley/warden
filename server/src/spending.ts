@@ -1,17 +1,26 @@
 // A Team's spending on paid model calls (spec #225, slice 7a, story 10, threat J5): the ledger (0021_spending_ledger),
-// and the Team's spending today, which the per-Team daily limit reads. A paid call is reserved before it's made: under
-// a per-Team lock, the store checks today's spending against the limit and adds the call at UNPRICED_CALL_USD, in one
-// transaction, so overlapping runs of one Team take turns and the limit holds. After the answer, `settle` adds a
-// correction row that brings the call to the cost the answer stated, or to nothing for a call the provider refused
-// unbilled; the ledger stays append-only. Shared code, not a module's, so Scans and chat record to the same ledger
-// when they make paid calls: the limit counts every spending path. Every call runs inside `withTeam`, so row-level
-// security keeps each Team to its own rows.
+// and the Team's spending today, which the per-Team daily limits read. A paid call is reserved before it's made: under
+// a per-Team lock, the store checks today's spending on the call's path against that path's limit and adds the call at
+// UNPRICED_CALL_USD, in one transaction, so overlapping calls of one Team take turns and the limit holds. After the
+// answer, `settle` adds a correction row that brings the call to the cost the answer stated, or to nothing for a call
+// the provider refused unbilled; the ledger stays append-only. Shared code, not a module's, so the Judge and Ask Warden
+// record to the same ledger, each on its own path with its own limit (spec #1072), so the chat never stops judging.
+// Every call runs inside `withTeam`, so row-level security keeps each Team to its own rows.
 import { sql, type Transaction } from "kysely";
 import type { CostBasis, Database, SpendingPath } from "./schema.ts";
 import type { WithTeam } from "./with-team.ts";
 
-/** What a Team may spend on paid model calls in one UTC day, every path together. Its own model costs Warden nothing. */
+/** What a Team may spend on the Judge's paid calls in one UTC day. Its own model costs Warden nothing. */
 export const TEAM_DAILY_SPENDING_LIMIT_USD = 1;
+
+/** What a Team may spend on Ask Warden's calls in one UTC day (spec #1072, Q12), apart from the Judge's. */
+export const CHAT_DAILY_SPENDING_LIMIT_USD = 0.5;
+
+/** Each path's daily limit per Team: a path's calls count only against its own. */
+export const DAILY_SPENDING_LIMIT_USD: Readonly<Record<SpendingPath, number>> = {
+  judge: TEAM_DAILY_SPENDING_LIMIT_USD,
+  chat: CHAT_DAILY_SPENDING_LIMIT_USD,
+};
 
 /**
  * The cost a paid call is reserved at, and keeps when its answer states none: a call that timed out, lost its
@@ -36,6 +45,22 @@ export const UNBILLED: Settlement = {
   costBasis: "unbilled",
 };
 
+/**
+ * What a paid call that answered cost: what its usage stated, or UNPRICED_CALL_USD when it stated no cost. The Judge
+ * and Ask Warden settle their answered calls with it.
+ */
+export function answeredCost(
+  usage: { inputTokens?: number; outputTokens?: number; costUsd?: number } | undefined,
+): Settlement {
+  const tokens = {
+    inputTokens: usage?.inputTokens ?? null,
+    outputTokens: usage?.outputTokens ?? null,
+  };
+  return usage?.costUsd === undefined
+    ? { ...tokens, costUsd: UNPRICED_CALL_USD, costBasis: "assumed" }
+    : { ...tokens, costUsd: usage.costUsd, costBasis: "stated" };
+}
+
 /** One paid call whose cost is known, as the ledger records it. */
 export type SpendingEntry = {
   path: SpendingPath;
@@ -50,8 +75,8 @@ export interface Spending {
   /** Records one paid call made for the Team, now, at its known cost. */
   record(team: string, entry: SpendingEntry): Promise<void>;
   /**
-   * Reserves one paid call at UNPRICED_CALL_USD, or reserves nothing and answers the Team's spending today when it
-   * reached TEAM_DAILY_SPENDING_LIMIT_USD. The Team's reservations take turns.
+   * Reserves one paid call at UNPRICED_CALL_USD, or reserves nothing and answers the Team's spending today on the
+   * call's path when it reached that path's limit (DAILY_SPENDING_LIMIT_USD). The Team's reservations take turns.
    */
   reserve(
     team: string,
@@ -63,12 +88,13 @@ export interface Spending {
   spentToday(team: string): Promise<number>;
 }
 
-/** What the Team `tx` is scoped to has spent today. */
-async function spentIn(tx: Transaction<Database>): Promise<number> {
+/** What the Team `tx` is scoped to has spent today: on `path`, or on every path without one. */
+async function spentIn(tx: Transaction<Database>, path?: SpendingPath): Promise<number> {
   const { spent } = await tx
     .selectFrom("spending_ledger")
     .select(sql<string>`coalesce(sum(cost_usd), 0)`.as("spent"))
     .where("at", ">=", sql<Date>`date_trunc('day', now() at time zone 'utc') at time zone 'utc'`)
+    .$if(path !== undefined, (query) => query.where("path", "=", path!))
     .executeTakeFirstOrThrow();
   return Number(spent);
 }
@@ -98,8 +124,8 @@ export function createSpending({ withTeam }: { withTeam: WithTeam }): Spending {
         await sql`select pg_advisory_xact_lock(hashtextextended(${`spending:${team}`}, 0))`.execute(
           tx,
         );
-        const spent = await spentIn(tx);
-        if (spent >= TEAM_DAILY_SPENDING_LIMIT_USD) return { limited: spent };
+        const spent = await spentIn(tx, path);
+        if (spent >= DAILY_SPENDING_LIMIT_USD[path]) return { limited: spent };
         const { id } = await tx
           .insertInto("spending_ledger")
           .values({
@@ -152,7 +178,7 @@ export function createSpending({ withTeam }: { withTeam: WithTeam }): Spending {
     },
 
     spentToday(team) {
-      return withTeam(team, spentIn);
+      return withTeam(team, (tx) => spentIn(tx));
     },
   };
 }

@@ -768,9 +768,10 @@ WARDEN_DISCORD_SERVER_ID=$discord_server_id" \
   done
 done
 
-# --- The Judge's keys (#482): optional, switched on by WARDEN_JUDGE_KEYS, for the Scan Job alone ---
+# --- The Judge's keys (#482): optional, switched on by WARDEN_JUDGE_KEYS, for the Scan Job and the revision ---
 # Until the owner has made the three secrets, a deploy that pinned them would fail; unset, the Scan Job runs without
-# them, and a Judge run stops on its own ConfigError naming OPENROUTER_API_KEY.
+# them, and a Judge run stops on its own ConfigError naming OPENROUTER_API_KEY. Ask Warden (#1135) calls OpenRouter
+# from the service, so the revision gets the same three, in both modes: a preview shares the live keys.
 for mode in preview release; do
   if [[ $mode == preview ]]; then
     args=("$image" preview demo) service=warden-preview scan_job=warden-scan-preview
@@ -785,8 +786,16 @@ for mode in preview release; do
   pass "$mode with the Judge's keys: exits 0"
   assert_scan_job "$mode with the Judge's keys: the Scan Job" "$(call_of "gcloud run jobs update $scan_job ")" \
     "${args[0]}" "${scan_names[@]}" judge
-  assert_no_match "$mode with the Judge's keys: the revision gets none of them" \
-    'OPENROUTER|LANGFUSE|openrouter|langfuse' "$(call_of "gcloud run deploy $service ")"
+  service_secrets=$(gcloud_dict "$(flag set-secrets "$(call_of "gcloud run deploy $service ")")")
+  assert_equal "$mode with the Judge's keys: the revision's secrets gain the Judge's three, pinned at version 1" \
+    "OPENROUTER_API_KEY=warden-openrouter-api-key:1
+LANGFUSE_PUBLIC_KEY=warden-langfuse-public-key:1
+LANGFUSE_SECRET_KEY=warden-langfuse-secret-key:1" \
+    "$(grep -E '^(OPENROUTER|LANGFUSE)_' <<<"$service_secrets")"
+  assert_equal "$mode with the Judge's keys: each of the revision's secrets is pinned to a version number" "" \
+    "$(grep -vE '^[A-Z_]+=[a-z-]+:[1-9][0-9]*$' <<<"$service_secrets" || true)"
+  assert_no_match "$mode with the Judge's keys: no migration job gets a model or Langfuse secret" \
+    'OPENROUTER|LANGFUSE|openrouter|langfuse' "$(grep -F 'gcloud run jobs deploy ' <<<"$calls")"
   if [[ $mode == release ]]; then
     # The daily Job starts Judge runs as the Scan Job, which reads its own keys (#499).
     daily=$(call_of "gcloud run jobs update warden-daily-expiry ")

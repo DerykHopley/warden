@@ -844,13 +844,13 @@ const linkLog = (team: string) =>
       .execute(),
   );
 
-describe("pseudonym links stored before 0032_verified_links (#804)", () => {
+describe("pseudonym links stored before 0035_verified_links (#804)", () => {
   const upgraded = `org_upgrade_${randomUUID()}`;
   let made: Awaited<ReturnType<typeof ownDatabase<"warden_app">>> | undefined;
 
   beforeAll(async () => {
     made = await ownDatabase(["warden_app"], {
-      upTo: "0031_standing_acceptances",
+      upTo: "0034_standing_acceptances",
       before: async ({ warden_app }) => {
         await seedTeam(warden_app, upgraded, [
           ["user_a", "admin"],

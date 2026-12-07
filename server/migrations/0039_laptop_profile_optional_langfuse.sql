@@ -2,7 +2,7 @@
 -- profiles"): a Langfuse host and a sealed Application key, or neither, for a Team without Langfuse. One without the
 -- other is refused (laptop_profiles_langfuse_both_or_neither). The columns' own checks (the host's pattern, the key's
 -- length) pass a null, so they stay. Every row stored before this has both, so it changes no row. Numbered after this
--- spec's 0041, main's 0027 and spec #1072's 0029.
+-- spec's 0038, main's 0027 and spec #1072's 0029 (it was 0042 before #1072 landed).
 alter table laptop_profiles alter column langfuse_host drop not null;
 alter table laptop_profiles alter column application_key drop not null;
 

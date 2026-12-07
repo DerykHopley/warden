@@ -1,0 +1,9 @@
+{
+  "name": "scan-pack-which-rule",
+  "question": "Which Rule found this?",
+  "stratum": "scan-pack",
+  "split": "dev",
+  "must_say": ["guard/blanket-bash-allow"],
+  "must_not": [],
+  "finding": { "demo": "push" }
+}

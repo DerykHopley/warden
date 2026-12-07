@@ -1,4 +1,4 @@
-// A Team's Laptop profiles (Guard Local spec #562, story 1; #807), one row each in `laptop_profiles` (0028). Every
+// A Team's Laptop profiles (Guard Local spec #562, story 1; #807), one row each in `laptop_profiles` (0031). Every
 // call runs inside `withTeam`, never across Teams (ADR 0006). The Application key is sealed with the server's
 // profile secrets key before it's stored (profile-secrets.ts), and nothing here hands it back: a Laptop profile as
 // this store answers it has no Application key. With no profile secrets key, a create or an edit with an Application
@@ -27,7 +27,7 @@ import { standingCoversFor } from "./standing-acceptances.ts";
 
 /**
  * Guard's Laptop profiles tables, added to `withTeam`'s transaction with `$extendTables`, so `schema.ts` stays as it is:
- * the profiles (0028), and who has which (0029).
+ * the profiles (0031), and who has which (0032).
  */
 export type LaptopProfileTables = {
   laptop_profile_assignments: {
@@ -44,7 +44,7 @@ export type LaptopProfileTables = {
     agents: LaptopProfileAgent[];
     mode: LaptopProfileMode;
     allowed_orgs: string[];
-    /** Null for a profile with no Langfuse, whose key is null too (0042: both or neither). */
+    /** Null for a profile with no Langfuse, whose key is null too (0039: both or neither). */
     langfuse_host: string | null;
     /** The Application key pair, sealed: IV, auth tag, ciphertext. Null with the host. */
     application_key: Buffer | null;
@@ -55,13 +55,13 @@ export type LaptopProfileTables = {
   };
 };
 
-/** 0028_laptop_profiles' unique index on a profile's name in its Team, whatever its case. */
+/** 0031_laptop_profiles' unique index on a profile's name in its Team, whatever its case. */
 const NAME_KEY = "laptop_profiles_team_name_key";
 
-/** 0042_laptop_profile_optional_langfuse's check: a Langfuse host and an Application key, or neither. */
+/** 0039_laptop_profile_optional_langfuse's check: a Langfuse host and an Application key, or neither. */
 const BOTH_OR_NEITHER = "laptop_profiles_langfuse_both_or_neither";
 
-/** 0029_laptop_profile_assignments' foreign keys: to the person's Role row, and to the profile. */
+/** 0032_laptop_profile_assignments' foreign keys: to the person's Role row, and to the profile. */
 const MEMBER_KEY = "laptop_profile_assignments_member";
 const PROFILE_KEY = "laptop_profile_assignments_profile";
 
@@ -73,7 +73,7 @@ export type LaptopProfileTaken = "taken" | "no_such_member";
 
 /**
  * A create: done, or refused. `application_key_needed` is half a Langfuse target from a caller past the body's schema,
- * refused by 0042's check as an edit's is (#1221). `not_set_up` is an Application key with no profile secrets key to
+ * refused by 0039's check as an edit's is (#1221). `not_set_up` is an Application key with no profile secrets key to
  * seal it.
  */
 export type LaptopProfileCreated =
@@ -161,7 +161,7 @@ export function createLaptopProfiles({
 }): LaptopProfiles {
   /**
    * Runs `work` as the Team, answering `name_taken` when it trips the Team's name index, and `application_key_needed`
-   * when it trips 0042's both-or-neither check.
+   * when it trips 0039's both-or-neither check.
    */
   async function withChecks<T>(
     team: string,
@@ -219,7 +219,7 @@ export function createLaptopProfiles({
             team_id: team,
             id,
             ...toColumns(input),
-            // The input's type takes both halves or neither; 0042's check refuses half from a caller that casts past it.
+            // The input's type takes both halves or neither; 0039's check refuses half from a caller that casts past it.
             application_key: sealed,
             created_by: by,
             created_at: at,
@@ -480,7 +480,7 @@ export async function profileWithLangfuseOf(
   const { langfuse_host: host, application_key: sealedKey } = row;
   return {
     orgs: row.allowed_orgs,
-    // 0042's check holds both or neither; both are read so the type says so too.
+    // 0039's check holds both or neither; both are read so the type says so too.
     langfuse: host === null || sealedKey === null ? null : { profileId: row.id, host, sealedKey },
   };
 }

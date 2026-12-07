@@ -138,6 +138,28 @@ describe("localModel", () => {
   it("is free: its calls are never counted against the Team's spending", () => {
     expect(model(1)).toMatchObject({ model: "qwen3.8:27b", paid: false });
   });
+
+  it.each([
+    ["no step names the Judge's call", undefined, "the Judge's model call answered 503"],
+    [
+      "a step names that call (Ask Warden's eval, #1081)",
+      "Ask Warden's model call",
+      "Ask Warden's model call answered 503",
+    ],
+  ])("with %s in its failures", async (_case, step, failure) => {
+    const server = await fakeModelServer(json(503, {}));
+
+    const failed = localModel({
+      url: `http://localhost:${server.port}/v1`,
+      model: "qwen3.8:27b",
+      allowLocalhost: true,
+      resolve: resolvesTo("127.0.0.1"),
+      timeoutMs: 2_000,
+      ...(step === undefined ? {} : { step }),
+    }).complete(MESSAGES);
+
+    await expect(failed).rejects.toThrow(new ModelCallFailed(failure));
+  });
 });
 
 describe("openRouterModel (story 10)", () => {
@@ -152,6 +174,47 @@ describe("openRouterModel (story 10)", () => {
   it("is paid, under the model name it sends", () => {
     expect(openRouter(() => verdict([]))).toMatchObject({ model: "test/judge-model", paid: true });
   });
+
+  it("sends a provider pin as provider.only, beside the ZDR, no-collection and every-parameter fields (Ask Warden, #1080)", async () => {
+    const fake = fakeOpenRouter(() => verdict([]));
+
+    await openRouterModel({
+      apiKey: "sk-or-v1-test",
+      model: "openai/gpt-6-luna",
+      only: ["azure"],
+      fetch: fake.fetch,
+    }).complete(MESSAGES, SCHEMA);
+
+    expect(fake.calls.map((call) => call.body.provider)).toEqual([
+      { zdr: true, data_collection: "deny", require_parameters: true, only: ["azure"] },
+    ]);
+  });
+
+  it.each([
+    ["answers 503", () => new Response("refused", { status: 503 }), "answered 503"],
+    [
+      "answers no chat completion",
+      () => ({ error: "mid-generation" }),
+      "answered no chat completion",
+    ],
+    ["times out", neverAnswers, "timed out after 50 ms"],
+  ])(
+    "names the step it was given when its call %s (Ask Warden, #1080)",
+    async (_case, answer, failure) => {
+      const failed = await openRouterModel({
+        apiKey: "sk-or-v1-test",
+        model: "test/chat-model",
+        step: "Ask Warden's model call",
+        fetch: fakeOpenRouter(answer).fetch,
+        timeoutMs: 50,
+      })
+        .complete(MESSAGES)
+        .catch((caught: unknown) => caught);
+
+      expect(failed).toBeInstanceOf(ModelCallFailed);
+      expect((failed as Error).message).toBe(`Ask Warden's model call ${failure}`);
+    },
+  );
 
   it("reads the answer's usage block: its tokens and its cost in dollars", async () => {
     const answer = await openRouter(() =>
