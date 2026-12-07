@@ -1926,13 +1926,6 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   overflow-y: auto;
 }
 
-/* The chat, a Tab stop while it holds no control (#1233): its ring inside its edge, so the panel's edges and the
-   header and foot beside it don't cover it. */
-.panel-body:focus-visible {
-  outline: 3px solid var(--accent);
-  outline-offset: -3px;
-}
-
 .panel-foot {
   padding: 8px 16px 16px;
   border-top: 1px solid var(--line);

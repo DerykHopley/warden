@@ -10,6 +10,7 @@
 import { readFileSync } from "node:fs";
 import type { Locator, Page } from "@playwright/test";
 import { DEMO_OBSERVATIONS, DEMO_OUTCOME } from "@warden/contracts/demo";
+import { ask } from "./ask-warden-chat.ts";
 import {
   ANSWER,
   ANSWERS_MARKDOWN,
@@ -298,15 +299,6 @@ const askedIn = (logged: Logged) =>
   ((logged.body as { messages?: { content: string }[] }).messages ?? [])
     .map((message) => message.content)
     .join("\n");
-
-/** Sends `question` in the panel, and waits for Warden's answer to it to end. */
-async function ask(page: Page, question: string) {
-  await panel(page).getByRole("textbox", { name: "Message" }).fill(question);
-  await panel(page).getByRole("button", { name: "Send" }).click();
-  const answer = panel(page).locator('.chat-message[data-from="warden"]').last();
-  await expect(answer).toHaveAttribute("aria-busy", "false");
-  return answer;
-}
 
 test("stories 1 and 2: a Member asks about one of Acme's Guard repo Findings, and reads each answer streamed whole", async ({
   page,

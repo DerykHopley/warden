@@ -434,16 +434,13 @@ const TABBABLE =
   'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), summary, [tabindex]:not([tabindex^="-"])';
 
 /**
- * Whether the panel's body is a Tab stop of its own (#1233), by Chromium's rule for a scroll container, in every
- * browser: while it overflows and holds nothing Tab reaches, it's one (`stop`), so the keyboard reaches the chat and
- * its arrow keys scroll it; while it overflows and holds a control, it isn't (`skip`), as the arrow keys on that control
- * scroll it, where Firefox would add a stop with no ring or name. While it doesn't overflow, the browser's own way holds.
+ * Whether Tab passes over the panel's body (#1233), by Chromium's rule for a scroll container, in every browser: while
+ * it overflows and holds a control, it isn't a Tab stop of its own, as the arrow keys on that control scroll it, where
+ * Firefox would add a stop with no ring or name. Otherwise the browser's own way holds: an overflowing body with no
+ * control is a Tab stop in both, so the keyboard reaches the chat and its arrow keys scroll it.
  */
-type BodyStop = "none" | "stop" | "skip";
-
-function bodyStopOf(body: HTMLElement): BodyStop {
-  if (body.scrollHeight <= body.clientHeight) return "none";
-  return body.querySelector(TABBABLE) === null ? "stop" : "skip";
+function tabSkipsBody(body: HTMLElement) {
+  return body.scrollHeight > body.clientHeight && body.querySelector(TABBABLE) !== null;
 }
 
 export function AskWardenPanel(props: {
@@ -516,14 +513,25 @@ export function AskWardenPanel(props: {
     return stop;
   }, [open, hasMessages]);
 
-  // The body's Tab stop, measured again as what it holds or its size changes.
-  const [bodyStop, setBodyStop] = useState<BodyStop>("none");
+  // Whether Tab passes over the body, measured again as what it holds changes or it or its contents change size.
+  const [skipsBody, setSkipsBody] = useState(false);
   useEffect(() => {
     const body = bodyRef.current;
     if (!open || body === null) return;
-    const measure = () => setBodyStop(bodyStopOf(body));
+    const measure = () => setSkipsBody(tabSkipsBody(body));
+    const resizes = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+    // The body, and each card and list in it (as the effect above watches them), however many there are now.
+    const watchSizes = () => {
+      resizes?.disconnect();
+      resizes?.observe(body);
+      for (const child of Array.from(body.children)) resizes?.observe(child);
+    };
+    watchSizes();
     measure();
-    const changes = new MutationObserver(measure);
+    const changes = new MutationObserver(() => {
+      watchSizes();
+      measure();
+    });
     changes.observe(body, {
       childList: true,
       subtree: true,
@@ -531,13 +539,21 @@ export function AskWardenPanel(props: {
       attributes: true,
       attributeFilter: ["disabled", "href", "tabindex"],
     });
-    const resizes = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
-    resizes?.observe(body);
     return () => {
       changes.disconnect();
       resizes?.disconnect();
     };
   }, [open]);
+  // A mouse press in a body Tab passes over doesn't focus it, as on a body with no tabindex: Tab then goes on from where
+  // the person clicked, to the Message input, not (in Firefox) to the page's header. The press takes the tabindex off
+  // until the button comes up, wherever it does.
+  const [pressed, setPressed] = useState(false);
+  useEffect(() => {
+    if (!pressed) return;
+    const released = () => setPressed(false);
+    document.addEventListener("mouseup", released, true);
+    return () => document.removeEventListener("mouseup", released, true);
+  }, [pressed]);
 
   useEffect(() => {
     if (focusNext.current === "button") buttonRef.current?.focus();
@@ -654,22 +670,9 @@ export function AskWardenPanel(props: {
       <div
         className="panel-body"
         ref={bodyRef}
-        {...(bodyStop === "stop"
-          ? { tabIndex: 0, role: "region", "aria-label": "Chat" }
-          : bodyStop === "skip"
-            ? { tabIndex: -1 }
-            : {})}
-        onMouseDown={(event) => {
-          // A click in the body doesn't focus it, as on a body with no tabindex: Tab then goes on from where the person
-          // clicked, to the Message input, not (in Firefox) to the page's header. Focus moves once this handler is done.
-          const body = event.currentTarget;
-          if (body.getAttribute("tabindex") !== "-1") return;
-          body.removeAttribute("tabindex");
-          setTimeout(() => {
-            if (!body.hasAttribute("tabindex") && bodyStopOf(body) === "skip") {
-              body.setAttribute("tabindex", "-1");
-            }
-          });
+        tabIndex={skipsBody && !pressed ? -1 : undefined}
+        onMouseDown={() => {
+          if (skipsBody) setPressed(true);
         }}
       >
         {context.focus !== null && (
