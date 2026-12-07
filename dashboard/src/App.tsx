@@ -303,8 +303,13 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
   const panelState = usePanelState();
   // The chat outlives the panel: an Admin's first day on Me hides the panel once the Finding's focus is cleared, and a
   // refused /api/me hides the page, while an answer keeps streaming. It's about the active Organization, so a switch
-  // empties it.
-  const chat = useAskWardenChat({ getToken, team: orgId, onSessionEnded });
+  // empties it; once /api/me names the Team, the person's latest conversation in it is read into it.
+  const chat = useAskWardenChat({
+    getToken,
+    team: orgId,
+    teamKnown: orgId !== null && signedIn?.team === orgId,
+    onSessionEnded,
+  });
   const [pageContext, setPageContext] = useState<PanelContext | null>(null);
   const team = signedIn?.team ?? null;
   const [contextTeam, setContextTeam] = useState(team);

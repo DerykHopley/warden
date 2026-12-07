@@ -76,8 +76,10 @@ test("Tab reaches the Level line's link, each card, then each filter tab, then e
   expect(reached.slice(0, 5)).toEqual(cards.map((title) => `card:${title}`));
   expect(reached.slice(5, 19)).toEqual(tabs);
   expect(reached.slice(19, 26)).toEqual(rows.map((title) => `row:${title}`));
-  // After the last row, the closed Ask Warden panel's button; then focus leaves the page's controls.
-  expect(reached.slice(26)).toEqual(["button:Ask Warden", "body"]);
+  // After the last row, the closed Ask Warden panel's button; then focus leaves the page's controls. Grace's stored
+  // conversation (#1188) may hold turns from other chat tests, so the button's "· N messages" isn't fixed here.
+  expect(reached[26]).toMatch(/^button:Ask Warden( · \d+ messages?)?$/);
+  expect(reached.slice(27)).toEqual(["body"]);
 });
 
 test("Tab reaches the open panel's controls after the page's, in order, and then leaves them", async ({
@@ -93,7 +95,9 @@ test("Tab reaches the open panel's controls after the page's, in order, and then
   await expect(panel.getByRole("button", { name: "Propose accepting" })).toBeVisible();
 
   await lastRow.focus();
-  expect(await tabThrough(page, 8)).toEqual([
+  expect(await tabThrough(page, 10)).toEqual([
+    "button:New chat",
+    "button:Clear chat",
     "button:Pin",
     "button:Close Ask Warden",
     "button:Clear the focus",
@@ -107,8 +111,10 @@ test("Tab reaches the open panel's controls after the page's, in order, and then
   await panel.getByRole("button", { name: "Pin" }).click();
   await expect(panel).toHaveAttribute("data-shown", "pinned");
   await lastRow.focus();
-  expect(await tabThrough(page, 9)).toEqual([
+  expect(await tabThrough(page, 11)).toEqual([
     "div:Resize Ask Warden",
+    "button:New chat",
+    "button:Clear chat",
     "button:Unpin",
     "button:Close Ask Warden",
     "button:Clear the focus",

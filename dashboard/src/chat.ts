@@ -3,12 +3,15 @@
 // as it streams in (`application/x-ndjson`, each line a `ChatEvent`). The panel shows each piece of text as it's handed
 // on, then the line the answer ends with; a question refused before any answer gets its words in the answer's place.
 // The panel asks through `askWardenInTeam`, so a question is only ever sent with a token /api/me confirmed the
-// Finding's Team with.
-import { ChatEvent, ChatLimitedBody, type ChatQuestion } from "@warden/contracts";
+// Finding's Team with. Story 6 (#1188): the person's latest conversation, read as the shell knows the Team, and New
+// chat and Clear chat, each sent only with a token /api/me confirmed the Team with too.
+import { ChatConversation, ChatEvent, ChatLimitedBody, type ChatQuestion } from "@warden/contracts";
 import {
+  askAboutTeam,
   callWarden,
   CHOOSE_A_TEAM,
   NOT_ANSWERING,
+  parsed,
   retryAfterOf,
   sentence,
   serverError,
@@ -17,7 +20,7 @@ import {
   type GetToken,
 } from "./api.ts";
 import { FINDING_GONE } from "./decisions.ts";
-import { teamCheckWords, writeInTeam } from "./products.ts";
+import { askInTeam, teamCheckWords, writeInTeam } from "./products.ts";
 
 /** Warden's message until the first piece of the answer arrives. */
 export const ASKING = "Warden is reading the Finding…";
@@ -235,3 +238,98 @@ export async function askWardenInTeam(
       return result;
   }
 }
+
+/** The muted line in the chat when the person's latest conversation couldn't be read. */
+export const LOAD_FAILED = "Warden couldn't load your last conversation.";
+
+/** The line under the header when New chat is refused. */
+export const NEW_CHAT_REFUSED = "Warden couldn't start a new chat. Try again.";
+
+/** The line under the header when Clear chat is refused. */
+export const CLEAR_CHAT_REFUSED = "Warden couldn't clear your chat. Try again.";
+
+/**
+ * The person's latest conversation (story 6): `loaded` with its turns, oldest first; `failed` for any answer but one
+ * (not answering, a 5xx, a body that isn't a conversation, or one about another Team); `session-ended` when the
+ * session ended.
+ */
+export type LoadResult =
+  | { kind: "loaded"; turns: ChatConversation["turns"] }
+  | { kind: "failed" }
+  | { kind: "session-ended" };
+
+const CONVERSATION_PATH = "/api/chat/conversation";
+const CONVERSATIONS_PATH = "/api/chat/conversations";
+
+async function fetchConversation(
+  getToken: GetToken,
+  signal: AbortSignal,
+): Promise<
+  | { kind: "conversation"; conversation: ChatConversation }
+  | { kind: "failed" }
+  | { kind: "session-ended" }
+> {
+  const res = await callWarden(getToken, CONVERSATION_PATH, { signal });
+  if (!(res instanceof Response)) return res.kind === "session-ended" ? res : { kind: "failed" };
+  const conversation = await parsed(res, ChatConversation);
+  return conversation === undefined ? { kind: "failed" } : { kind: "conversation", conversation };
+}
+
+/**
+ * Reads the person's latest conversation in `team`, only once /api/me says the session is in it and with the token
+ * that answer was asked with (`askInTeam`); a conversation about another Team is asked again (`askAboutTeam`), then
+ * fails, so one Team's turns never show in another's chat. Aborting `signal` stops the read.
+ */
+export async function loadConversation(
+  getToken: GetToken,
+  team: string,
+  signal: AbortSignal,
+): Promise<LoadResult> {
+  const result = await askAboutTeam(
+    () => askInTeam(getToken, team, (confirmed) => fetchConversation(confirmed, signal)),
+    (answer) => (answer.kind === "conversation" ? answer.conversation.team : undefined),
+    team,
+    signal,
+  );
+  if (result.kind === "conversation") return { kind: "loaded", turns: result.conversation.turns };
+  return result.kind === "session-ended" ? result : { kind: "failed" };
+}
+
+/** How New chat or Clear chat ended: `done` (204), `refused` in `words`, or the session ended. */
+export type ChangeResult =
+  { kind: "done" } | { kind: "refused"; words: string } | { kind: "session-ended" };
+
+/**
+ * Sends `method` to `/api/chat/conversations` only once /api/me says the session is in `team`, with that answer's token
+ * (`writeInTeam`). Any answer but a 204 is refused in `refusedWords`; a Team check that refused says its own words.
+ */
+async function changeConversations(
+  getToken: GetToken,
+  team: string | null,
+  method: "POST" | "DELETE",
+  refusedWords: string,
+): Promise<ChangeResult> {
+  const result = await writeInTeam(getToken, team, async (confirmed): Promise<ChangeResult> => {
+    const res = await callWarden(confirmed, CONVERSATIONS_PATH, { method });
+    if (!(res instanceof Response)) {
+      return res.kind === "session-ended" ? res : { kind: "refused", words: refusedWords };
+    }
+    return res.status === 204 ? { kind: "done" } : { kind: "refused", words: refusedWords };
+  });
+  switch (result.kind) {
+    case "too-many-sign-ins":
+    case "team-not-opened":
+    case "not-answering":
+      return { kind: "refused", words: teamCheckWords(result) };
+    default:
+      return result;
+  }
+}
+
+/** New chat: the person's next question starts a new conversation (`POST /api/chat/conversations`). */
+export const startNewChat = (getToken: GetToken, team: string | null) =>
+  changeConversations(getToken, team, "POST", NEW_CHAT_REFUSED);
+
+/** Clear chat: every conversation of the person's in the Team is deleted (`DELETE /api/chat/conversations`). */
+export const clearChat = (getToken: GetToken, team: string | null) =>
+  changeConversations(getToken, team, "DELETE", CLEAR_CHAT_REFUSED);

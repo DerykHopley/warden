@@ -1858,8 +1858,11 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   background: var(--accent);
 }
 
+/* The title, then New chat, Clear chat, Pin and ✕. Narrower side padding on New chat and Clear chat keeps the row on
+   one line at 390px; a narrower panel wraps the buttons under the title rather than overlap it. */
 .panel-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   padding: 8px 8px 8px 16px;
@@ -1871,6 +1874,20 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   font-family: var(--font-head);
   font-weight: 600;
   font-size: 1.25rem;
+}
+
+.panel-header button.chat-change {
+  padding: 0 12px;
+}
+
+/* A refused New chat or Clear chat: its line under the header. */
+.chat-notice {
+  margin: 8px 16px 0;
+}
+
+/* The person's latest conversation couldn't be read: one muted line above the chat, spaced by the body's gap. */
+.chat-load-failed {
+  margin: 0;
 }
 
 /* A ✕: the Button's height, and as wide, with no frame until hovered. */

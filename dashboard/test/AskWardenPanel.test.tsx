@@ -3,18 +3,31 @@
 // chat (an answer streamed in, its ends and refusals, no Finding in focus), the person's stored choice, Esc, the divider's keys and an Organization switch. The whole App
 // renders, Clerk and Warden's server faked; jsdom's window is 1024px wide, where the panel starts closed. Its starting
 // state by width is tested below the UI (panel.test.ts); its layout, motion and drag in the browser (e2e/).
-import { createEvent, fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  act,
+  createEvent,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { PendingProposal } from "@warden/contracts";
+import { useLayoutEffect } from "react";
+import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { App } from "../src/App.tsx";
+import { useAskWardenChat } from "../src/AskWardenPanel.tsx";
 import { controlDetail, overviewBody } from "./audit-fixture.ts";
 import {
   answerStream,
   callsTo,
+  deferred,
   fetchMock,
   json,
   meIn,
+  noContent,
   serve,
   TEAM_NOT_CREATED,
   type Routes,
@@ -64,7 +77,10 @@ const pending = (fields: Partial<PendingProposal> = {}): PendingProposal => ({
 const proposalsAnswer = (proposals: PendingProposal[] = [pending()], team = TEAM) =>
   json(200, { team, proposals });
 
-/** Opens `url` as a Member of TEAM, with the demo Findings and the pending Proposals answering unless `routes` says. */
+/**
+ * Opens `url` as a Member of TEAM, with the demo Findings, the pending Proposals and no earlier conversation answering
+ * unless `routes` says.
+ */
 function open(url = "/findings", routes: Routes = {}) {
   window.history.replaceState(null, "", url);
   serve({
@@ -72,6 +88,7 @@ function open(url = "/findings", routes: Routes = {}) {
     findings: () => json(200, { team: TEAM, findings: demoFindings }),
     members: () => json(200, { members: [] }),
     proposals: () => proposalsAnswer(),
+    chatConversation: () => json(200, { team: TEAM, turns: [] }),
     ...routes,
   });
   return render(<App />);
@@ -937,5 +954,406 @@ describe("the chat, with no Finding in focus", () => {
     await userEvent.click(within(panel()).getByRole("button", { name: "Send" }));
 
     expect(within(panel()).queryAllByRole("listitem")).toEqual([]);
+  });
+});
+
+const TURNS = [
+  { question: "Is lodash used at runtime?", answer: "Yes, by the server." },
+  { question: "How do I fix it?", answer: "Upgrade lodash to 4.17.21." },
+];
+/** TURNS as the chat shows them: each question as the person's message, then its answer as Warden's. */
+const LOADED = TURNS.flatMap(({ question, answer }) => [
+  ["person", question],
+  ["warden", answer],
+]);
+const conversationOf = (turns = TURNS, team = TEAM) => json(200, { team, turns });
+/** Every message in the page's chat, panel open or not, as who sent it and its text. */
+const chatShown = () =>
+  [...document.querySelectorAll<HTMLElement>(".chat-message")].map((li) => [
+    li.dataset.from,
+    li.textContent,
+  ]);
+const messageInput = () => within(panel()).getByRole("textbox", { name: "Message" });
+const headerButton = (name: string) => within(panel()).getByRole("button", { name });
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+const LOAD_FAILED = "Warden couldn't load your last conversation.";
+
+/** Opens Findings with lodash in focus (the panel floating), with `routes` over open's. */
+async function openChat(routes: Routes) {
+  const shown = open(`/findings?finding=${ID.lodash}`, routes);
+  await screen.findByRole("complementary", { name: "Ask Warden" });
+  return shown;
+}
+
+describe("the person's latest conversation (story 6)", () => {
+  it("shows its turns as the person's and Warden's messages in order, the list busy until it answers, and a question sent meanwhile after them", async () => {
+    const read = deferred<Response>();
+    const answer = answerStream();
+    await openChat({ chatConversation: () => read.promise, chatAnswer: () => answer.response });
+    await vi.waitFor(() => expect(messageList()).toHaveAttribute("aria-busy", "true"));
+
+    await send("What is this?");
+    expect(messagesShown()).toEqual([
+      ["person", "What is this?"],
+      ["warden", "Warden is reading the Finding…"],
+    ]);
+    read.resolve(conversationOf());
+    await vi.waitFor(() => expect(messageList()).toHaveAttribute("aria-busy", "false"));
+    answer.send({ type: "text", text: "lodash 4.17.20 has a known vulnerability." });
+    answer.send({ type: "done" });
+    await vi.waitFor(() => expect(wardenMessage()).toHaveAttribute("aria-busy", "false"));
+
+    expect(messagesShown()).toEqual([
+      ...LOADED,
+      ["person", "What is this?"],
+      ["warden", "lodash 4.17.20 has a known vulnerability."],
+    ]);
+    // A loaded answer stands as it is: no line after it.
+    const loadedAnswer = within(messageList()).getAllByRole("listitem")[1]!;
+    expect(linesOf(loadedAnswer)).toEqual([TURNS[0]!.answer]);
+  });
+
+  it("is loading before the shell knows the Team, and reads nothing until it does", async () => {
+    serve({ me: meIn(TEAM, "member"), chatConversation: () => conversationOf() });
+    const getToken = () => Promise.resolve("t");
+    const onSessionEnded = vi.fn();
+    const hook = renderHook(
+      ({ teamKnown }) => useAskWardenChat({ getToken, team: TEAM, teamKnown, onSessionEnded }),
+      { initialProps: { teamKnown: false } },
+    );
+
+    expect(hook.result.current.loading).toBe(true);
+    await settle();
+    expect(callsTo("/api/chat/conversation")).toHaveLength(0);
+
+    hook.rerender({ teamKnown: true });
+    await vi.waitFor(() => expect(hook.result.current.loading).toBe(false));
+    expect(hook.result.current.messages.map((m) => m.text)).toEqual(LOADED.map(([, text]) => text));
+  });
+
+  it("is read while the panel is closed, and the closed button counts its questions", async () => {
+    open("/findings", { chatConversation: () => conversationOf() });
+
+    expect(await screen.findByRole("button", { name: "Ask Warden · 2 messages" })).toBeVisible();
+    expect(queryPanel()).not.toBeInTheDocument();
+  });
+
+  it.each<[string, () => Response]>([
+    ["a 500", () => json(500, { error: "boom" })],
+    ["an answer that isn't a conversation", () => json(200, { team: TEAM })],
+    [
+      "a fetch that throws",
+      () => {
+        throw new TypeError("Failed to fetch");
+      },
+    ],
+  ])("that fails with %s shows one muted line, and Send still asks", async (_why, failure) => {
+    const answer = answerStream();
+    await openChat({ chatConversation: failure, chatAnswer: () => answer.response });
+
+    const line = await within(panel()).findByText(LOAD_FAILED);
+    expect(line).toHaveClass("muted");
+    expect(messageList()).toHaveAttribute("aria-busy", "false");
+    await send("What is this?");
+    expect(callsTo("/api/chat/answers")).toHaveLength(1);
+  });
+
+  it("signs out when the read says the session has ended", async () => {
+    open(`/findings?finding=${ID.lodash}`, { chatConversation: () => json(401, {}) });
+
+    await vi.waitFor(() => expect(clerk.auth.signOut).toHaveBeenCalled());
+  });
+
+  it("that answers after a Team switch shows nothing, and the new Team's conversation shows instead", async () => {
+    const read = deferred<Response>();
+    const { rerender } = await openChat({ chatConversation: () => read.promise });
+    await vi.waitFor(() => expect(callsTo("/api/chat/conversation")).toHaveLength(1));
+
+    clerk.auth.orgId = "org_b";
+    clerk.orgNames.org_b = "Bluebird";
+    const bluebirds = [{ question: "Is this key live?", answer: "Yes. Revoke it." }];
+    serve({
+      me: meIn("org_b", "member", { userId: "user_grace" }),
+      findings: () => json(200, { team: "org_b", findings: [] }),
+      proposals: () => proposalsAnswer([], "org_b"),
+      chatConversation: () => conversationOf(bluebirds, "org_b"),
+    });
+    rerender(<App />);
+    await screen.findByText("Bluebird");
+    await vi.waitFor(() =>
+      expect(chatShown()).toEqual([
+        ["person", "Is this key live?"],
+        ["warden", "Yes. Revoke it."],
+      ]),
+    );
+    read.resolve(conversationOf());
+    await settle();
+
+    expect(chatShown()).toEqual([
+      ["person", "Is this key live?"],
+      ["warden", "Yes. Revoke it."],
+    ]);
+  });
+
+  it("holds a question sent while the read is open until it answers, so an answer stored before the read can't show twice", async () => {
+    const read = deferred<Response>();
+    const answer = answerStream();
+    await openChat({ chatConversation: () => read.promise, chatAnswer: () => answer.response });
+    await vi.waitFor(() => expect(callsTo("/api/chat/conversation")).toHaveLength(1));
+
+    await send("What is this?");
+    await settle();
+    expect(callsTo("/api/chat/answers")).toHaveLength(0);
+
+    read.resolve(conversationOf());
+    await vi.waitFor(() => expect(callsTo("/api/chat/answers")).toHaveLength(1));
+    answer.send({ type: "text", text: "lodash 4.17.20 has a known vulnerability." });
+    answer.send({ type: "done" });
+    await vi.waitFor(() => expect(wardenMessage()).toHaveAttribute("aria-busy", "false"));
+    expect(messagesShown()).toEqual([
+      ...LOADED,
+      ["person", "What is this?"],
+      ["warden", "lodash 4.17.20 has a known vulnerability."],
+    ]);
+  });
+
+  describe.each([
+    ["New chat", "new", "newChat"],
+    ["Clear chat", "clear", "clearChat"],
+  ] as const)("when %s", (_name, which, route) => {
+    const hookIn = (routes: Routes, teamKnown = true) => {
+      serve({ me: meIn(TEAM, "member"), ...routes });
+      const onSessionEnded = vi.fn();
+      const hook = renderHook(
+        (props: { teamKnown: boolean }) =>
+          useAskWardenChat({
+            getToken: () => Promise.resolve("t"),
+            team: TEAM,
+            teamKnown: props.teamKnown,
+            onSessionEnded,
+          }),
+        { initialProps: { teamKnown } },
+      );
+      return { hook, onSessionEnded };
+    };
+
+    it.each<[string, () => Response]>([
+      ["is refused", () => json(500, { error: "boom" })],
+      ["finds the session ended", () => json(401, {})],
+    ])(
+      "%s while the read is open, the read runs again and its turns show",
+      async (_outcome, answer) => {
+        const first = deferred<Response>();
+        const { hook } = hookIn({
+          chatConversation: () =>
+            callsTo("/api/chat/conversation").length === 1 ? first.promise : conversationOf(),
+          [route]: answer,
+        });
+        await vi.waitFor(() => expect(callsTo("/api/chat/conversation")).toHaveLength(1));
+
+        await act(() => hook.result.current.change(which));
+
+        await vi.waitFor(() => expect(hook.result.current.loading).toBe(false));
+        expect(callsTo("/api/chat/conversation")).toHaveLength(2);
+        first.resolve(conversationOf());
+        await act(settle);
+        expect(hook.result.current.messages.map((m) => m.text)).toEqual(
+          LOADED.map(([, text]) => text),
+        );
+      },
+    );
+
+    it("is refused before the read starts, the read still runs once the shell knows the Team", async () => {
+      const { hook } = hookIn(
+        { chatConversation: () => conversationOf(), [route]: () => json(500, { error: "boom" }) },
+        false,
+      );
+
+      expect(await act(() => hook.result.current.change(which))).toBe(false);
+      expect(callsTo("/api/chat/conversation")).toHaveLength(0);
+      hook.rerender({ teamKnown: true });
+
+      await vi.waitFor(() => expect(hook.result.current.loading).toBe(false));
+      expect(hook.result.current.messages.map((m) => m.text)).toEqual(
+        LOADED.map(([, text]) => text),
+      );
+    });
+
+    it("is refused after a Team switch has rendered but before its effects ran, the new Team's chat shows no line", async () => {
+      // Outside act, so React runs the switch's effects in a later task, as in the browser, and the refusal lands
+      // between the switch's commit and its effects.
+      const actBefore = (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean })
+        .IS_REACT_ACT_ENVIRONMENT;
+      (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = false;
+      const container = document.createElement("div");
+      const root = createRoot(container);
+      onTestFinished(() => {
+        root.unmount();
+        (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = actBefore;
+      });
+      let team = TEAM;
+      const refused = deferred<Response>();
+      const bluebirds = [{ question: "Is this key live?", answer: "Yes. Revoke it." }];
+      serve({
+        me: () => meIn(team, "member")(),
+        chatConversation: () =>
+          team === TEAM ? conversationOf([]) : conversationOf(bluebirds, "org_b"),
+        [route]: () => refused.promise,
+      });
+      let chat!: ReturnType<typeof useAskWardenChat>;
+      const onSessionEnded = vi.fn();
+      const getToken = () => Promise.resolve("t");
+      // The switch's commit, before its effects: the refusal arrives here.
+      const onCommit = (committed: string) => {
+        if (committed === "org_b") refused.resolve(json(500, { error: "boom" }));
+      };
+      function Probe({ active }: { active: string }) {
+        chat = useAskWardenChat({ getToken, team: active, teamKnown: true, onSessionEnded });
+        useLayoutEffect(() => onCommit(active), [active]);
+        return null;
+      }
+      root.render(<Probe active={TEAM} />);
+      await vi.waitFor(() => expect(chat.loading).toBe(false));
+      void chat.change(which);
+      await vi.waitFor(() => expect(callsTo("/api/chat/conversations")).toHaveLength(1));
+
+      team = "org_b";
+      root.render(<Probe active="org_b" />);
+
+      // The render is scheduled, not done, when root.render returns: wait for the new Team's conversation.
+      await vi.waitFor(() =>
+        expect(chat.messages.map((m) => m.text)).toEqual(["Is this key live?", "Yes. Revoke it."]),
+      );
+      await settle();
+      expect(chat.notice).toBeNull();
+      expect(chat.changing).toBeNull();
+    });
+  });
+
+  it.each(["New chat", "Clear chat"])(
+    "that answers after %s was pressed shows nothing",
+    async (name) => {
+      const read = deferred<Response>();
+      await openChat({
+        chatConversation: () => read.promise,
+        newChat: noContent,
+        clearChat: noContent,
+      });
+      await vi.waitFor(() => expect(callsTo("/api/chat/conversation")).toHaveLength(1));
+
+      await userEvent.click(headerButton(name));
+      await vi.waitFor(() => expect(messageInput()).toHaveFocus());
+      read.resolve(conversationOf());
+      await settle();
+
+      expect(messagesShown()).toEqual([]);
+      expect(messageList()).toHaveAttribute("aria-busy", "false");
+    },
+  );
+});
+
+describe("the panel header's chat buttons", () => {
+  it("are New chat and Clear chat, after the title and before Pin and ✕", async () => {
+    atWidth(1200);
+    await openChat({});
+
+    const header = panel().querySelector(".panel-header")!;
+    expect(
+      within(header as HTMLElement)
+        .getAllByRole("button")
+        .map((b) => b.textContent),
+    ).toEqual(["New chat", "Clear chat", "Pin", "✕"]);
+    expect(headerButton("New chat")).toHaveClass("secondary");
+    expect(headerButton("Clear chat")).toHaveClass("secondary");
+  });
+
+  it("are both aria-disabled while an answer is open, and a press sends nothing", async () => {
+    const answer = answerStream();
+    await openChat({ chatAnswer: () => answer.response, newChat: noContent, clearChat: noContent });
+    await send("What is this?");
+
+    expect(headerButton("New chat")).toHaveAttribute("aria-disabled", "true");
+    expect(headerButton("Clear chat")).toHaveAttribute("aria-disabled", "true");
+    await userEvent.click(headerButton("New chat"));
+    await userEvent.click(headerButton("Clear chat"));
+    expect(callsTo("/api/chat/conversations")).toHaveLength(0);
+
+    answer.send({ type: "done" });
+    await vi.waitFor(() => expect(wardenMessage()).toHaveAttribute("aria-busy", "false"));
+    expect(headerButton("New chat")).toHaveAttribute("aria-disabled", "false");
+    expect(headerButton("Clear chat")).toHaveAttribute("aria-disabled", "false");
+  });
+});
+
+describe.each([
+  ["New chat", "POST", "newChat", "Warden couldn't start a new chat. Try again."],
+  ["Clear chat", "DELETE", "clearChat", "Warden couldn't clear your chat. Try again."],
+] as const)("%s", (name, method, route, refusedWords) => {
+  const other = name === "New chat" ? "Clear chat" : "New chat";
+  const sent = () =>
+    callsTo("/api/chat/conversations").filter(([, init]) => init?.method === method);
+  const openLoaded = async (answer: () => Response | Promise<Response>) => {
+    await openChat({
+      chatConversation: () => conversationOf(),
+      [route]: answer,
+      [route === "newChat" ? "clearChat" : "newChat"]: () => new Promise<Response>(() => {}),
+    });
+    await vi.waitFor(() => expect(messagesShown()).toEqual(LOADED));
+  };
+
+  it("answered 204, empties the chat and puts focus in the message input", async () => {
+    await openLoaded(noContent);
+
+    await userEvent.click(headerButton(name));
+
+    await vi.waitFor(() => expect(messagesShown()).toEqual([]));
+    expect(messageInput()).toHaveFocus();
+    expect(sent()).toHaveLength(1);
+    expect(within(panel()).queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("refused, shows its line under the header and keeps the messages; the line goes at the next press of either button", async () => {
+    await openLoaded(() => json(500, { error: "boom" }));
+
+    await userEvent.click(headerButton(name));
+
+    const line = await within(panel()).findByRole("alert");
+    expect(line).toHaveTextContent(refusedWords);
+    expect(line).toHaveClass("notice");
+    expect(messagesShown()).toEqual(LOADED);
+    expect(headerButton(name)).toHaveAttribute("aria-busy", "false");
+
+    await userEvent.click(headerButton(other));
+    expect(within(panel()).queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("while it runs, is busy and aria-disabled, not disabled, and a second press sends nothing", async () => {
+    const answer = deferred<Response>();
+    await openLoaded(() => answer.promise);
+
+    await userEvent.click(headerButton(name));
+
+    expect(headerButton(name)).toHaveAttribute("aria-busy", "true");
+    expect(headerButton(name)).toHaveAttribute("aria-disabled", "true");
+    expect(headerButton(name)).toBeEnabled();
+    expect(headerButton(other)).toHaveAttribute("aria-disabled", "true");
+    expect(headerButton(other)).toHaveAttribute("aria-busy", "false");
+    await userEvent.click(headerButton(name));
+    await userEvent.click(headerButton(other));
+    await vi.waitFor(() => expect(sent()).toHaveLength(1));
+    expect(callsTo("/api/chat/conversations")).toHaveLength(1);
+
+    answer.resolve(noContent());
+    await vi.waitFor(() => expect(headerButton(name)).toHaveAttribute("aria-busy", "false"));
+    expect(headerButton(name)).toHaveAttribute("aria-disabled", "false");
+    expect(messagesShown()).toEqual([]);
+  });
+
+  it("signs out when the server says the session has ended", async () => {
+    await openLoaded(() => json(401, {}));
+
+    await userEvent.click(headerButton(name));
+
+    await vi.waitFor(() => expect(clerk.auth.signOut).toHaveBeenCalled());
   });
 });

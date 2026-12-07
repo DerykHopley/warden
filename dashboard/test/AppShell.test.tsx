@@ -868,9 +868,9 @@ describe("AppShell", () => {
     const { rerender } = render(<App />);
     expect(await header().findByText("Admin")).toBeInTheDocument();
     await screen.findByText("No one in this Team has opened Warden yet.");
-    // The shell's /api/me, then the Team check before each of People's reads: the people, and an Admin's invitations
-    // and laptop links.
-    await vi.waitFor(() => expect(callsTo("/api/me")).toHaveLength(4));
+    // The shell's /api/me, then the Team check before each of People's reads (the people, and an Admin's invitations
+    // and laptop links) and before the chat's read of the person's latest conversation.
+    await vi.waitFor(() => expect(callsTo("/api/me")).toHaveLength(5));
     expect(callsTo("/api/team/members")).toHaveLength(1);
 
     clerk.auth.orgId = "org_b";
@@ -881,9 +881,10 @@ describe("AppShell", () => {
     expect(header().getByText("Bluebird")).toBeInTheDocument();
     expect(header().queryByText("Admin")).not.toBeInTheDocument();
     await screen.findByText("No one in this Team has opened Warden yet.");
-    // Again the shell's /api/me and the people read's Team check; a Lead's page reads no invitations or links.
+    // Again the shell's /api/me and the people read's and the chat read's Team checks; a Lead's page reads no
+    // invitations or links.
     await vi.waitFor(() => expect(callsTo("/api/team/members")).toHaveLength(2));
-    expect(callsTo("/api/me")).toHaveLength(6);
+    await vi.waitFor(() => expect(callsTo("/api/me")).toHaveLength(8));
   });
 
   it("drops a slow answer for the Team the person switched away from", async () => {
@@ -923,7 +924,8 @@ describe("AppShell", () => {
 
     expect(await header().findByText("Lead", {}, { timeout: 3000 })).toBeInTheDocument();
     expect(header().getByText("Bluebird")).toBeInTheDocument();
-    expect(callsTo("/api/me")).toHaveLength(2);
+    // The shell's two asks, then the Team check before the chat's read of the person's latest conversation.
+    await vi.waitFor(() => expect(callsTo("/api/me")).toHaveLength(3));
   });
 
   it("stops asking after three tries about another Team, and offers Retry", async () => {

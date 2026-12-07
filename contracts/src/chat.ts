@@ -29,6 +29,17 @@ export const ChatEvent = z.discriminatedUnion("type", [
 export type ChatEvent = z.infer<typeof ChatEvent>;
 
 /**
+ * `GET /api/chat/conversation` (story 6): the asking person's latest conversation in the Team, as its stored turns'
+ * questions and answers, oldest first; `turns` is empty with none. No turn names its Finding, as the panel doesn't show
+ * it, and nothing names the conversation or the person: no route takes either.
+ */
+export const ChatConversation = z.strictObject({
+  team: z.string(),
+  turns: z.array(z.strictObject({ question: z.string(), answer: z.string() })),
+});
+export type ChatConversation = z.infer<typeof ChatConversation>;
+
+/**
  * Which limit refused a question: the person's questions this hour, or the Team's chat spending today (UTC), so the
  * panel words them apart.
  */
