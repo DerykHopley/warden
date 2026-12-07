@@ -485,12 +485,9 @@ test("Setup's add with Use this profile on my laptop left ticked: one Save creat
   const reloaded = profilesSection(page);
   await expect(entryOf(reloaded, name).getByText(YOU_HAVE)).toBeVisible();
   await reloaded.getByRole("button", { name: "Add a Laptop profile" }).click();
-  await expect(
-    reloaded
-      .getByRole("form", { name: "Add a Laptop profile" })
-      .getByRole("textbox", { name: "Name" }),
-  ).toBeVisible();
-  await expect(hereBox(reloaded.getByRole("form", { name: "Add a Laptop profile" }))).toHaveCount(0);
+  const addAgain = reloaded.getByRole("form", { name: "Add a Laptop profile" });
+  await expect(addAgain.getByRole("textbox", { name: "Name" })).toBeVisible();
+  await expect(hereBox(addAgain)).toHaveCount(0);
   expect(creates).toHaveLength(1);
   expect(gives).toHaveLength(1);
 });
