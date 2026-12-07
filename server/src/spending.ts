@@ -82,7 +82,10 @@ export interface Spending {
     team: string,
     call: { path: SpendingPath; model: string },
   ): Promise<Reservation | { limited: number }>;
-  /** Brings a reserved call to what it cost, with one correction row; a reservation is settled at most once. */
+  /**
+   * Brings a reserved call to what it cost, with one correction row dated as its reservation, so both count on the
+   * same UTC day; a reservation is settled at most once.
+   */
   settle(team: string, reservation: Reservation, cost: Settlement): Promise<void>;
   /** What the Team has spent since the start of the current UTC day, on every path, in US dollars. */
   spentToday(team: string): Promise<number>;
@@ -149,6 +152,7 @@ export function createSpending({ withTeam }: { withTeam: WithTeam }): Spending {
           .insertInto("spending_ledger")
           .columns([
             "team_id",
+            "at",
             "path",
             "model",
             "input_tokens",
@@ -157,12 +161,14 @@ export function createSpending({ withTeam }: { withTeam: WithTeam }): Spending {
             "cost_basis",
             "corrects",
           ])
-          // The difference is taken in numeric, so the reserved and stated costs add up exactly.
+          // The correction takes its reservation's `at`, so a call settled after midnight UTC still counts on the day
+          // it was reserved (#1120). The difference is taken in numeric, so the reserved and stated costs add up exactly.
           .expression((eb) =>
             eb
               .selectFrom("spending_ledger")
               .select([
                 "team_id",
+                "at",
                 "path",
                 "model",
                 sql<number | null>`${cost.inputTokens}::integer`.as("input_tokens"),
