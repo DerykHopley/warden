@@ -221,7 +221,7 @@ test("Ada, Acme's Admin with no Laptop profile, tabs to Give yourself a Laptop p
   expect((await ringAround(item)).ring.bottom, "the ring's bottom").toBeLessThanOrEqual(stripTop);
 });
 
-test("Ada, Acme's Admin with no Laptop profile, presses Give yourself a Laptop profile and lands on Setup's Laptop profiles, where Acme laptops offers Give it to me (#1248)", async ({
+test("Ada, Acme's Admin with no Laptop profile, presses Give yourself a Laptop profile and lands on Setup's Laptop profiles, where Acme laptops offers Use on my laptop (#1248)", async ({
   page,
   signIn,
 }) => {
@@ -237,8 +237,8 @@ test("Ada, Acme's Admin with no Laptop profile, presses Give yourself a Laptop p
     await expect(page).toHaveURL(/\/setup#setup-laptop-profiles$/);
     const heading = page.getByRole("heading", { level: 2, name: "Laptop profiles" });
     await expect(heading).toBeInViewport();
-    const give = page.getByRole("button", { name: "Give Acme laptops to me", exact: true });
-    await expect(give).toHaveText("Give it to me");
+    const give = page.getByRole("button", { name: "Use Acme laptops on my laptop", exact: true });
+    await expect(give).toHaveText("Use on my laptop");
     await expect(give).toBeVisible();
     await expectNoSidewaysScroll(page);
   }

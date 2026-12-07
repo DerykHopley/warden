@@ -214,14 +214,29 @@ function expectModeFlagOnly() {
   expect(within(form()).getByText(BLOCK_LATER)).toHaveClass("muted");
 }
 
-/** Opens Add's form and fills it with a profile of two orgs, padded with spaces and blank lines. */
-async function fillAdd() {
+// Add's box, shown while the Admin holds no profile and ticked as the form opens (#1267).
+const USE_HERE = "Use this profile on my laptop";
+const hereBox = () => within(form()).queryByRole("checkbox", { name: USE_HERE });
+
+/** Unticks Add's "Use this profile on my laptop", so Save only creates the profile. */
+async function untickUse() {
+  const box = hereBox();
+  if (box === null) throw new Error("Add's form has no Use this profile on my laptop");
+  await userEvent.click(box);
+}
+
+/**
+ * Opens Add's form and fills it with a profile of two orgs, padded with spaces and blank lines. The box is unticked
+ * unless `use` keeps it, so Save only creates, as the cases about the create alone need.
+ */
+async function fillAdd({ use = false } = {}) {
   await userEvent.click(addButton());
   await userEvent.type(nameField(), "  Interns ");
   await userEvent.type(orgsField(), ` ${ORG_1} {Enter}{Enter}  ${ORG_2}{Enter} `);
   await userEvent.type(hostField(), " https://cloud.langfuse.com ");
   await userEvent.type(publicKeyField(), " pk-lf-public ");
   await userEvent.type(secretKeyField(), " sk-lf-secret ");
+  if (!use && hereBox() !== null) await untickUse();
 }
 
 describe("LaptopProfilesSection: a Lead or a Member", () => {
@@ -564,6 +579,7 @@ describe("LaptopProfilesSection: Add", () => {
     await userEvent.type(secretKeyField(), "sk-lf-secret");
     await userEvent.clear(hostField());
     await userEvent.type(hostField(), "  ");
+    await untickUse();
     await userEvent.click(save());
 
     await screen.findByRole("heading", { name: "Visitors" });
@@ -843,6 +859,7 @@ describe("LaptopProfilesSection: the name's length", () => {
     await userEvent.paste(`   ${longest}   `);
     expect(nameField()).toHaveValue(`   ${longest}   `);
     await userEvent.type(orgsField(), ORG_1);
+    await untickUse();
     await userEvent.click(save());
 
     await screen.findByRole("heading", { name: "Interns" });
@@ -1919,8 +1936,9 @@ const installCommands = () =>
   within(installList())
     .getAllByRole("listitem")
     .map((step) => step.querySelector("pre > code")?.textContent);
-const giveButton = (name: string) => screen.getByRole("button", { name: `Give ${name} to me` });
-const anyGiveButton = () => screen.queryByRole("button", { name: /^Give .* to me$/ });
+const giveButton = (name: string) =>
+  screen.getByRole("button", { name: `Use ${name} on my laptop` });
+const anyGiveButton = () => screen.queryByRole("button", { name: /^Use .* on my laptop$/ });
 const gives = () => callsTo(GIVE_PATH).filter(([, init]) => init?.method === "PUT");
 
 describe("LaptopProfilesSection: installing Guard Local", () => {
@@ -1983,7 +2001,7 @@ describe("LaptopProfilesSection: installing Guard Local", () => {
   });
 });
 
-describe("LaptopProfilesSection: Give it to me", () => {
+describe("LaptopProfilesSection: Use on my laptop", () => {
   it("gives an Admin with no profile the one pressed, after /api/me confirms the Team; its card says so, focused, and no card offers it", async () => {
     const sent: [string, unknown][] = [];
     const { refreshMe } = renderSection("admin", {
@@ -1991,7 +2009,7 @@ describe("LaptopProfilesSection: Give it to me", () => {
     });
     await screen.findByRole("heading", { name: "Kauri laptops" });
     expect(giveButton("Kauri laptops")).toHaveClass("secondary");
-    expect(giveButton("Kauri laptops").textContent).toBe("Give it to me");
+    expect(giveButton("Kauri laptops").textContent).toBe("Use on my laptop");
     expect(screen.queryByText(YOU_HAVE)).toBeNull();
 
     await userEvent.click(giveButton("Contractors"));
@@ -2013,7 +2031,7 @@ describe("LaptopProfilesSection: Give it to me", () => {
     expect(refreshMe).not.toHaveBeenCalled();
   });
 
-  it("shows an Admin who holds a profile that it's theirs on its card, and no card offers Give it to me", async () => {
+  it("shows an Admin who holds a profile that it's theirs on its card, and no card offers Use on my laptop", async () => {
     renderSection("admin", {
       laptopProfiles: heldBy("user_1", contractors, laptops, contractors),
     });
@@ -2035,7 +2053,7 @@ describe("LaptopProfilesSection: Give it to me", () => {
     expect(screen.queryByText(YOU_HAVE)).toBeNull();
   });
 
-  /** Checks the line in `name`'s card, in exactly `words`, with Give it to me back. */
+  /** Checks the line in `name`'s card, in exactly `words`, with Use on my laptop back. */
   function expectGiveRefused(name: string, words: string) {
     const alert = cardOf(name).getByRole("alert");
     expect(alert.textContent).toBe(words);
@@ -2126,7 +2144,7 @@ describe("LaptopProfilesSection: Give it to me", () => {
   });
 
   // A stale tab (#1247): another tab gave her Contractors since this one read the list.
-  it("on a 409 profile_held, says she already has one, reads the list again, and then shows the one she holds with no Give it to me", async () => {
+  it("on a 409 profile_held, says she already has one, reads the list again, and then shows the one she holds with no Use on my laptop", async () => {
     const reread = deferred<Response>();
     let reads = 0;
     renderSection("admin", {
@@ -2158,8 +2176,8 @@ describe("LaptopProfilesSection: Give it to me", () => {
     expect(gives()).toHaveLength(1);
   });
 
-  // Taken away again since the 409 (People): the read again shows none held, so the line would contradict the Give.
-  it("on a 409 profile_held whose read again shows she holds none, takes the line away and offers Give it to me again", async () => {
+  // Taken away again since the 409 (People): the read again shows none held, so the line would contradict the button.
+  it("on a 409 profile_held whose read again shows she holds none, takes the line away and offers Use on my laptop again", async () => {
     const reread = deferred<Response>();
     let reads = 0;
     renderSection("admin", {
@@ -2328,5 +2346,340 @@ describe("LaptopProfilesSection: Give it to me", () => {
     await userEvent.click(giveButton("Kauri laptops"));
 
     await vi.waitFor(() => expect(onSessionEnded).toHaveBeenCalledOnce());
+  });
+});
+
+// The owner's Ready feedback on #562 (#1267): an Admin who just made a profile was asked to give it to herself in a
+// second step. Add's form asks while creating, and one Save makes it and gives it to her.
+describe("LaptopProfilesSection: Use this profile on my laptop", () => {
+  /** `later` comes after `earlier` in the page. */
+  const expectAfter = (earlier: HTMLElement, later: HTMLElement) =>
+    expect(earlier.compareDocumentPosition(later) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  /** Each POST and PUT sent, in order, as `<method> <path>`. */
+  const writes = () =>
+    fetchMock.mock.calls
+      .filter(([, init]) => init?.method === "POST" || init?.method === "PUT")
+      .map(([input, init]) => `${init?.method} ${String(input)}`);
+
+  it("shows the box on Add's form while the Admin holds no profile, ticked as it opens, after the Langfuse fields and before Save", async () => {
+    renderSection("admin");
+    await screen.findByRole("heading", { name: "Kauri laptops" });
+
+    await userEvent.click(addButton());
+    await userEvent.type(hostField(), "https://cloud.langfuse.com");
+
+    const box = hereBox();
+    if (box === null) throw new Error("Add's form has the box");
+    expect(box).toBeChecked();
+    expect(box).toBeEnabled();
+    // The Product form's Internet-facing look: the whole label row is its target.
+    expect(box.closest("label")).toHaveClass("check");
+    expectAfter(secretKeyField(), box);
+    expectAfter(box, save());
+
+    // Unticked, then opened again, it's ticked again.
+    await userEvent.click(box);
+    expect(box).not.toBeChecked();
+    await userEvent.click(cancel());
+    await userEvent.click(addButton());
+    expect(hereBox()).toBeChecked();
+  });
+
+  it("shows no box on Add's form while the Admin holds a profile", async () => {
+    renderSection("admin", {
+      laptopProfiles: heldBy("user_1", contractors, laptops, contractors),
+    });
+    await screen.findByRole("heading", { name: "Kauri laptops" });
+
+    await userEvent.click(addButton());
+
+    expect(screen.getByRole("form", { name: ADD })).toBeInTheDocument();
+    expect(hereBox()).toBeNull();
+  });
+
+  it("shows no box on an Edit form, while the Admin holds no profile", async () => {
+    renderSection("admin");
+    await screen.findByRole("heading", { name: "Kauri laptops" });
+
+    await userEvent.click(editButton("Kauri laptops"));
+
+    expect(screen.getByRole("form", { name: "Edit Kauri laptops" })).toBeInTheDocument();
+    expect(hereBox()).toBeNull();
+  });
+
+  it("ticked, one Save creates the profile and then gives it to her, busy until the give answers; her new card then says so, focus on its name", async () => {
+    const give = deferred<Response>();
+    const bodies: [string, unknown][] = [];
+    renderSection("admin", {
+      saveLaptopProfile: () => json(201, added),
+      assignLaptopProfile: (userId, body) => (bodies.push([userId, body]), give.promise),
+    });
+    await screen.findByRole("heading", { name: "Kauri laptops" });
+
+    await fillAdd({ use: true });
+    expect(hereBox()).toBeChecked();
+    await userEvent.click(save());
+
+    await vi.waitFor(() => expect(gives()).toHaveLength(1));
+    expect(writes()).toEqual([`POST ${PATH}`, `PUT ${GIVE_PATH}`]);
+    expect(bodies).toEqual([["user_1", { laptopProfileId: added.id, onlyIfNoneHeld: true }]]);
+    // Busy through both calls: the form stays, its fields and the box waiting, and a press sends nothing more.
+    expect(save()).toHaveAttribute("aria-busy", "true");
+    expect(save()).toHaveAttribute("aria-disabled", "true");
+    expect(hereBox()).toBeDisabled();
+    expect(screen.queryByRole("heading", { name: "Interns" })).toBeNull();
+    await userEvent.click(save());
+    expect(writes()).toEqual([`POST ${PATH}`, `PUT ${GIVE_PATH}`]);
+
+    give.resolve(noContent());
+
+    const name = await screen.findByRole("heading", { name: "Interns" });
+    await vi.waitFor(() => expect(name).toHaveFocus());
+    expect(screen.queryByRole("form")).toBeNull();
+    expect(
+      within(profileList())
+        .getAllByRole("heading", { level: 3 })
+        .map((heading) => heading.textContent),
+    ).toEqual(["Kauri laptops", "Contractors", "Interns"]);
+    expect(cardOf("Interns").getByText(YOU_HAVE)).toHaveClass("muted");
+    expect(anyGiveButton()).toBeNull();
+  });
+
+  it("unticked, Save creates the profile and sends no give, and the new card offers Use on my laptop", async () => {
+    renderSection("admin", {
+      saveLaptopProfile: () => json(201, added),
+      assignLaptopProfile: () => noContent(),
+    });
+    await screen.findByRole("heading", { name: "Kauri laptops" });
+
+    await fillAdd();
+    await userEvent.click(save());
+
+    const name = await screen.findByRole("heading", { name: "Interns" });
+    await vi.waitFor(() => expect(name).toHaveFocus());
+    expect(writes()).toEqual([`POST ${PATH}`]);
+    expect(giveButton("Interns")).toBeInTheDocument();
+    expect(screen.queryByText(YOU_HAVE)).toBeNull();
+  });
+
+  it.each([
+    ["a 400 by field", () => json(400, { error: OWNERS_400 })],
+    [
+      "a 409 for a name in use",
+      () =>
+        json(409, {
+          error: "Another Laptop profile in your Team has that name",
+          code: "name_taken",
+        }),
+    ],
+    ["a 403", () => json(403, { error: "Only an Admin can do this" })],
+    ["no answer", () => Promise.reject(new TypeError("Failed to fetch"))],
+  ] as const)("ticked, a create refused with %s sends no give", async (_case, answer) => {
+    renderSection("admin", {
+      saveLaptopProfile: answer,
+      assignLaptopProfile: () => noContent(),
+    });
+    await screen.findByRole("heading", { name: "Kauri laptops" });
+
+    await fillAdd({ use: true });
+    await userEvent.click(save());
+
+    await vi.waitFor(() => expect(sends()).toHaveLength(1));
+    await vi.waitFor(() => expect(save()).not.toHaveAttribute("aria-busy"));
+    // The form keeps today's handling: open, with what was typed, the box still ticked.
+    expect(nameField()).toHaveValue("  Interns ");
+    expect(hereBox()).toBeChecked();
+    expect(gives()).toEqual([]);
+  });
+
+  it.each([
+    [
+      "a 409 profile_held",
+      () => json(409, { error: "This person already has a Laptop profile", code: "profile_held" }),
+      HELD,
+      // Given meanwhile, in another tab: the read again shows Contractors as hers.
+      heldBy("user_1", contractors, laptops, contractors, added),
+      0,
+    ],
+    ["a 403", () => json(403, { error: "Only an Admin can do this" }), NOT_ADMIN_GIVES, null, 1],
+    [
+      "a 403 coded no_team",
+      () => json(403, { error: "No Team", code: "no_team" }),
+      CHOOSE_A_TEAM,
+      null,
+      1,
+    ],
+    ["too many attempts", () => json(429, {}, { "Retry-After": "30" }), tryAgainIn(30), null, 0],
+    [
+      "no answer",
+      () => Promise.reject(new TypeError("Failed to fetch")),
+      MAYBE_GIVEN,
+      profilesOf(laptops, contractors, added),
+      0,
+    ],
+  ] as const)(
+    "ticked, a create that lands and a give refused with %s keeps the profile, the form closed, and says so in its card",
+    async (_case, answer, words, reread, asksAgain) => {
+      let reads = 0;
+      const { refreshMe } = renderSection("admin", {
+        laptopProfiles: () =>
+          ++reads === 1 || reread === null ? profilesOf(laptops, contractors)() : reread(),
+        saveLaptopProfile: () => json(201, added),
+        assignLaptopProfile: answer,
+      });
+      await screen.findByRole("heading", { name: "Kauri laptops" });
+
+      await fillAdd({ use: true });
+      await userEvent.click(save());
+
+      const name = await screen.findByRole("heading", { name: "Interns" });
+      await vi.waitFor(() => expect(cardOf("Interns").getByRole("alert").textContent).toBe(words));
+      expect(cardOf("Interns").getByRole("alert")).toHaveClass("notice");
+      expect(screen.queryByRole("form")).toBeNull();
+      expect(name).toHaveFocus();
+      expect(refreshMe).toHaveBeenCalledTimes(asksAgain);
+      if (reread !== null) await vi.waitFor(() => expect(reads).toBe(2));
+      if (words === HELD) {
+        // The read again shows the profile she holds, and no card offers the button.
+        await vi.waitFor(() => expect(cardOf("Contractors").getByText(YOU_HAVE)).toBeVisible());
+        expect(anyGiveButton()).toBeNull();
+        expect(cardOf("Interns").getByRole("alert").textContent).toBe(HELD);
+      } else {
+        await vi.waitFor(() => expect(giveButton("Interns")).not.toHaveAttribute("aria-disabled"));
+        expect(screen.queryByText(YOU_HAVE)).toBeNull();
+      }
+      expect(cardOf("Interns").getByRole("heading", { name: "Interns" })).toBeInTheDocument();
+      expect(sends()).toHaveLength(1);
+      expect(gives()).toHaveLength(1);
+    },
+  );
+
+  // The two answers that take the line off the new card: a 404 says the profile has gone, and a 401 ends the session.
+  it("ticked, a create that lands and a give answered 404 puts the line above the list, focused, and reads the list again", async () => {
+    const reread = deferred<Response>();
+    let reads = 0;
+    renderSection("admin", {
+      laptopProfiles: () => (++reads === 1 ? profilesOf(laptops, contractors)() : reread.promise),
+      saveLaptopProfile: () => json(201, added),
+      assignLaptopProfile: () => json(404, { error: "No such Laptop profile in your Team" }),
+    });
+    await screen.findByRole("heading", { name: "Kauri laptops" });
+
+    await fillAdd({ use: true });
+    await userEvent.click(save());
+
+    const line = await screen.findByRole("alert");
+    expect(line.textContent).toBe(GONE);
+    await vi.waitFor(() => expect(line).toHaveFocus());
+    expect(profileList()).not.toContainElement(line);
+    expect(screen.queryByRole("form")).toBeNull();
+    await vi.waitFor(() => expect(reads).toBe(2));
+
+    // Deleted meanwhile: the read again lists the Team's profiles without it.
+    reread.resolve(profilesOf(laptops, contractors)());
+
+    await vi.waitFor(() => expect(screen.queryByRole("heading", { name: "Interns" })).toBeNull());
+    expect(screen.getByRole("alert").textContent).toBe(GONE);
+    expect(sends()).toHaveLength(1);
+    expect(gives()).toHaveLength(1);
+  });
+
+  it("ticked, a create that lands and a give answered 401 ends the session", async () => {
+    const { onSessionEnded } = renderSection("admin", {
+      saveLaptopProfile: () => json(201, added),
+      assignLaptopProfile: () => json(401, {}),
+    });
+    await screen.findByRole("heading", { name: "Kauri laptops" });
+
+    await fillAdd({ use: true });
+    await userEvent.click(save());
+
+    await vi.waitFor(() => expect(onSessionEnded).toHaveBeenCalledOnce());
+    expect(gives()).toHaveLength(1);
+  });
+
+  // A Retry's list that answers while the Save runs is the list the profile joins: the give's read again starts from
+  // it, so its line, and Add's Save, wait for that read (#842), as they do on the list the press found (#1267 review).
+  it("ticked, when a Retry's list answers while the Save runs and the give is refused with a 409 profile_held, the line stays and Add's Save waits until the read again answers", async () => {
+    const create = deferred<Response>();
+    const reread = deferred<Response>();
+    let reads = 0;
+    let given = 0;
+    renderSection("admin", {
+      laptopProfiles: () => {
+        reads += 1;
+        // The card's give's read again gets no answer, which puts Retry above the list; the Save's give's is held.
+        if (reads === 2) return Promise.reject(new TypeError("Failed to fetch"));
+        if (reads === 4) return reread.promise;
+        return profilesOf(laptops, contractors)();
+      },
+      saveLaptopProfile: () => create.promise,
+      assignLaptopProfile: () =>
+        ++given === 1
+          ? Promise.reject(new TypeError("Failed to fetch"))
+          : json(409, { error: "This person already has a Laptop profile", code: "profile_held" }),
+    });
+    await screen.findByRole("heading", { name: "Kauri laptops" });
+    await userEvent.click(giveButton("Kauri laptops"));
+    const retry = await screen.findByRole("button", { name: "Retry loading the Laptop profiles" });
+    await vi.waitFor(() =>
+      expect(giveButton("Kauri laptops")).not.toHaveAttribute("aria-disabled"),
+    );
+
+    await fillAdd({ use: true });
+    await userEvent.click(save());
+    await vi.waitFor(() => expect(sends()).toHaveLength(1));
+    await userEvent.click(retry);
+    await vi.waitFor(() =>
+      expect(
+        screen.queryByRole("button", { name: "Retry loading the Laptop profiles" }),
+      ).toBeNull(),
+    );
+    expect(reads).toBe(3);
+
+    create.resolve(json(201, added));
+
+    await vi.waitFor(() => expect(reads).toBe(4));
+    expect(cardOf("Interns").getByRole("alert").textContent).toBe(HELD);
+    await userEvent.click(addButton());
+    expect(save()).toHaveAttribute("aria-busy", "true");
+    expect(save()).toHaveAttribute("aria-disabled", "true");
+
+    reread.resolve(heldBy("user_1", contractors, laptops, contractors, added)());
+
+    await vi.waitFor(() => expect(cardOf("Contractors").getByText(YOU_HAVE)).toBeVisible());
+    expect(cardOf("Interns").getByRole("alert").textContent).toBe(HELD);
+    expect(save()).not.toHaveAttribute("aria-busy");
+    expect(gives()).toHaveLength(2);
+  });
+
+  it("while a card's give runs, Add's Save waits; once that give lands the box goes, and the next Save sends no give", async () => {
+    const cardGive = deferred<Response>();
+    renderSection("admin", {
+      saveLaptopProfile: () => json(201, added),
+      assignLaptopProfile: () => cardGive.promise,
+    });
+    await screen.findByRole("heading", { name: "Kauri laptops" });
+
+    await userEvent.click(giveButton("Kauri laptops"));
+    await vi.waitFor(() => expect(gives()).toHaveLength(1));
+    await fillAdd({ use: true });
+    expect(hereBox()).toBeChecked();
+    expect(save()).toHaveAttribute("aria-busy", "true");
+    expect(save()).toHaveAttribute("aria-disabled", "true");
+    await userEvent.click(save());
+    expect(sends()).toEqual([]);
+
+    cardGive.resolve(noContent());
+
+    await vi.waitFor(() => expect(hereBox()).toBeNull());
+    expect(cardOf("Kauri laptops").getByText(YOU_HAVE)).toBeInTheDocument();
+    expect(save()).not.toHaveAttribute("aria-busy");
+    await userEvent.click(save());
+
+    expect(await screen.findByRole("heading", { name: "Interns" })).toBeInTheDocument();
+    expect(sends()).toHaveLength(1);
+    expect(gives()).toHaveLength(1);
+    expect(cardOf("Interns").queryByText(YOU_HAVE)).toBeNull();
   });
 });

@@ -164,7 +164,8 @@ export type LaptopProfileGiveResult =
   | ChangeRefused;
 
 /**
- * `PUT /api/team/members/:userId/laptop-profile` with `profileId` (Setup's "Give it to me", #1222), once /api/me says
+ * `PUT /api/team/members/:userId/laptop-profile` with `profileId` (Setup's "Use on my laptop", #1222, and the add form's
+ * "Use this profile on my laptop", #1267), once /api/me says
  * the session is in `team` and with the token that answer was asked with (`confirmTeam`), as People's give is
  * (`changeMemberLaptopProfileInTeam`). The Team check and the give are asked apart here, so a Team check with no answer
  * (nothing sent) reads apart from a give with no answer, which may have landed. It asks only if the Admin holds none

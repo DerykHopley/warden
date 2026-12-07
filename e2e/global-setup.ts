@@ -12,9 +12,10 @@
 // for the run and handed to the server (`seedGraceLaptopProfile`), so she can approve a laptop at /device; Kauri gets
 // one given to no one, for People's Laptop profile select (`seedKauriLaptopProfile`); Larch's Lise gets one and her
 // Admin Hertha none, for story 7's verified link (`seedLarchLaptopProfile`); Maple's Rachel gets one, for story 8's
-// Devices on People (`seedMapleLaptopProfile`); Nikau gets one given to no one, for its Admin Vera's "Give it to me"
-// on Setup (`seedNikauLaptopProfile`, #1222); Oak gets two given to no one, for its Admin Henrietta's give from a
-// stale tab (`seedOakLaptopProfiles`, #1247); Cedar gets two Repo Assets and a stale Guard Scan of them
+// Devices on People (`seedMapleLaptopProfile`); Nikau gets one given to no one, for its Admin Vera's "Use on my
+// laptop" on Setup (`seedNikauLaptopProfile`, #1222); Oak gets two given to no one, for its Admin Henrietta's give from
+// a stale tab (`seedOakLaptopProfiles`, #1247); Pine gets none, for its Admin Cecilia to add one and use it on her
+// laptop in one Save (#1267); Cedar gets two Repo Assets and a stale Guard Scan of them
 // (`seedCedarRepos`); Dahlia gets one Repo Asset, a write grant and an Open Finding for
 // story 6's Fix PR (`seedDahliaFixPr`); Fir gets one Repo Asset and a Guard Scan of it with an Open Finding under
 // 1.3.3 for the Control card (`seedFirControl`); Ginkgo gets two hook tokens, issued 50 and 25 hours before the run
@@ -107,6 +108,7 @@ import {
   OAK,
   OAK_CONTRACTORS,
   OAK_LAPTOPS,
+  PINE,
   RACHEL,
   RADIA,
   ROSALIND,
@@ -446,7 +448,7 @@ async function seedKauriLaptopProfile(
 
 /**
  * Nikau's "Nikau laptops" for story 4 from Setup (#1222), as warden_app inside withTeam: made as Vera's would be and
- * given to no one, so Vera, its Admin, gives it to herself with Setup's "Give it to me" (e2e/laptop-profiles.spec.ts).
+ * given to no one, so Vera, its Admin, gives it to herself with Setup's "Use on my laptop" (e2e/laptop-profiles.spec.ts).
  */
 async function seedNikauLaptopProfile(
   connection: { host: string; port: number },
@@ -615,6 +617,7 @@ export default async function globalSetup() {
       MAPLE,
       NIKAU,
       OAK,
+      PINE,
     ];
     const clerkPeople = Object.fromEntries(
       teams.map((team) => [team.id, team.people.map((person) => person.userId)]),
@@ -787,6 +790,9 @@ export default async function globalSetup() {
     // its two profiles in one tab, and is refused the other in a second.
     await open(OAK.admin, OAK, "admin");
     await seedOakLaptopProfiles(connection, database.name, profileSecretsKey);
+    // Pine is the add form's "Use this profile on my laptop" alone (e2e/laptop-profiles.spec.ts, #1267): Cecilia, who
+    // holds none, adds one and uses it on her laptop in one Save.
+    await open(PINE.admin, PINE, "admin");
     for (const team of [ACME, BLUEBIRD]) {
       await run(process.execPath, ["server/src/seed.ts", team.id, "--no-product"], {
         ...db,

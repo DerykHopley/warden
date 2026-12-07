@@ -20,7 +20,7 @@ export type OwnLaptop = {
   hasLaptopProfile: boolean;
   /** The Admin has at least one Device in the Team: their laptop is linked. */
   hasDevice: boolean;
-  /** The Team has at least one Laptop profile, to give themselves on Setup's Laptop profiles ("Give it to me", #1248). */
+  /** The Team has at least one Laptop profile, to give themselves on Setup's Laptop profiles ("Use on my laptop", #1248). */
   teamHasProfiles: boolean;
 };
 
