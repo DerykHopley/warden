@@ -5,8 +5,9 @@
 // as HTML. It reads a whole text each time, so an answer read again as each piece streams in shows a token not yet
 // closed (`**bold`, a backtick, `[label](https://nvd.nist.g`) as text until its close arrives, and while it still
 // streams, a bare address running to the end of the text so far too. A fence's lines (``` or ~~~) are text, as written,
-// none of them read as Markdown. Each scan for a closing `]` or `**` is remembered, so a text full of unclosed ones
-// reads in linear time.
+// none of them read as Markdown. A run of marks is read as the run it is (#1218): three or more asterisks (a masked
+// secret's `********`) are text, and a code span opened by a run of backticks closes at the next run of the same length.
+// Each scan for a closing `]` or `**` is remembered, so a text full of unclosed ones reads in linear time.
 
 /** A run of text inside a block. */
 export type Inline =
@@ -126,33 +127,11 @@ export function chatMarkdown(text: string, streaming = false): Block[] {
   return blocks;
 }
 
-/** The index of the next single backtick (not one of a longer run) at or after `from`, or -1. */
-function singleBacktick(text: string, from: number): number {
-  for (let i = text.indexOf("`", from); i !== -1; i = text.indexOf("`", i + 1)) {
-    if (text[i - 1] !== "`" && text[i + 1] !== "`") return i;
-    while (text[i + 1] === "`") i++;
-  }
-  return -1;
-}
-
-/** How long the run of backticks at `at` is. */
-function backtickRun(text: string, at: number): number {
+/** How long the run of `char` at `at` is. */
+function runOf(text: string, at: number, char: string): number {
   let end = at;
-  while (text[end] === "`") end++;
+  while (text[end] === char) end++;
   return end - at;
-}
-
-/** The index just past the code span starting at `at` (a single backtick), or -1 when it never closes. */
-function codeSpanEnd(text: string, at: number): number {
-  const end = singleBacktick(text, at + 1);
-  return end === -1 ? -1 : end + 1;
-}
-
-/** The index just past the backticks at `at`: past its code span when it opens one, else past the run. */
-function pastBackticks(text: string, at: number): number {
-  const run = backtickRun(text, at);
-  const end = run === 1 ? codeSpanEnd(text, at) : -1;
-  return end === -1 ? at + run : end;
 }
 
 /** Not scanned from here yet. */
@@ -161,19 +140,49 @@ const UNKNOWN = -2;
 /**
  * One text's scans for a closing `]` or `**`, each answer remembered by where its scan passed. A scan from a given
  * index always goes the same way, so a later scan reaching an index an earlier one passed has its answer already: each
- * index is scanned about once, and a text full of unclosed `[` or `**` reads in linear time, not quadratic.
+ * index is scanned about once, and a text full of unclosed `[` or `**` reads in linear time, not quadratic. Each run of
+ * backticks has its closing run found once, up front.
  */
 class Scans {
   private readonly text: string;
   /** For each `[` a label scan passed: the index of its `]`, or -1 when it never closes. */
   private readonly labels: Int32Array;
-  /** For each index a bold scan passed: the first `**` a bold could close at, from there on, or -1. */
+  /** For each index a bold scan passed: the first `**` that is a bold mark, from there on, or -1. */
   private readonly bolds: Int32Array;
+  /** For each run of backticks, at its first: the first of the next run of exactly its length, or -1. */
+  private readonly spanCloses: Int32Array;
 
   constructor(text: string) {
     this.text = text;
     this.labels = new Int32Array(text.length).fill(UNKNOWN);
     this.bolds = new Int32Array(text.length).fill(UNKNOWN);
+    this.spanCloses = new Int32Array(text.length).fill(-1);
+    const runs: { at: number; length: number }[] = [];
+    for (let i = text.indexOf("`"); i !== -1;) {
+      const length = runOf(text, i, "`");
+      runs.push({ at: i, length });
+      i = text.indexOf("`", i + length);
+    }
+    const nextOfLength = new Map<number, number>();
+    for (const { at, length } of runs.reverse()) {
+      this.spanCloses[at] = nextOfLength.get(length) ?? -1;
+      nextOfLength.set(length, at);
+    }
+  }
+
+  /**
+   * The code span the run of backticks at `at` opens: where its text starts and ends, and the index just past its
+   * closing run, the next run of exactly the same length (CommonMark's rule); or null when it never meets one.
+   */
+  codeSpan(at: number): { from: number; to: number; end: number } | null {
+    const run = runOf(this.text, at, "`");
+    const close = this.text[at - 1] === "`" ? -1 : this.spanCloses[at]!;
+    return close === -1 ? null : { from: at + run, to: close, end: close + run };
+  }
+
+  /** The index just past the backticks at `at`: past its code span when it opens one, else past the run. */
+  pastBackticks(at: number): number {
+    return this.codeSpan(at)?.end ?? at + runOf(this.text, at, "`");
   }
 
   /**
@@ -188,7 +197,7 @@ class Scans {
       while (i < text.length) {
         const c = text[i];
         if (c === "`") {
-          i = pastBackticks(text, i);
+          i = this.pastBackticks(i);
           continue;
         }
         if (c === "[") opened.push(i);
@@ -204,18 +213,33 @@ class Scans {
   }
 
   /**
-   * The index of the `**` that closes bold opened at `at`, outside any code span or whole link, or -1. Bold opens
-   * before a character that isn't a space, and closes after one, so `2 ** 3 ** 4` stays text. A link is skipped whole,
-   * as `inlines` reads it, so a `**` in its address never closes the bold.
+   * The bold mark whose run of asterisks starts at `at`: whether it can open bold (no space after it) and close it (no
+   * space before it); or null when it isn't one. A bold mark is a run of exactly two asterisks, not three or more (a
+   * masked secret's `********`, a glob's `/***`), and not one with a space on both sides (`2 ** 3 ** 4`).
    */
-  boldClose(at: number): number {
-    if (/\s/.test(this.text[at + 2] ?? " ")) return -1;
-    const close = this.boldCandidate(at + 2);
-    return close > at + 2 ? close : -1;
+  private boldMark(at: number): { opens: boolean; closes: boolean } | null {
+    const { text } = this;
+    if (runOf(text, at, "*") !== 2) return null;
+    const opens = !/\s/.test(text[at + 2] ?? " ");
+    const closes = !/\s/.test(text[at - 1] ?? " ");
+    return opens || closes ? { opens, closes } : null;
   }
 
-  /** The first `**` at or after `from` that a bold could close at, after a character that isn't a space, or -1. */
-  private boldCandidate(from: number): number {
+  /**
+   * The index of the `**` that closes bold opened by the run of asterisks at `at`, outside any code span or whole link,
+   * or -1. Bold opens at a bold mark that can open, and closes at the next bold mark when that mark can close: a `**`
+   * closing bold pairs with the nearest open one before it, so when the next mark only opens (a space before it), the
+   * bold at `at` has no partner and stays text. A link is skipped whole, as `inlines` reads it, so a `**` in its address
+   * never closes the bold.
+   */
+  boldClose(at: number): number {
+    if (this.boldMark(at)?.opens !== true) return -1;
+    const close = this.nextBoldMark(at + 2);
+    return close !== -1 && this.boldMark(close)!.closes ? close : -1;
+  }
+
+  /** The first bold mark at or after `from`, or -1. */
+  private nextBoldMark(from: number): number {
     const { text, bolds } = this;
     const passed: number[] = [];
     let found = -1;
@@ -228,13 +252,16 @@ class Scans {
       passed.push(i);
       const c = text[i];
       if (c === "`") {
-        i = pastBackticks(text, i);
+        i = this.pastBackticks(i);
       } else if (c === "[") {
         const label = this.labelClose(i);
         i = label !== -1 && text[label + 1] === "(" ? destination(text, label + 2).end : i + 1;
-      } else if (text.startsWith("**", i) && !/\s/.test(text[i - 1]!)) {
-        found = i;
-        break;
+      } else if (c === "*") {
+        if (this.boldMark(i) !== null) {
+          found = i;
+          break;
+        }
+        i += runOf(text, i, "*");
       } else {
         i++;
       }
@@ -249,37 +276,66 @@ class Scans {
  * closes before any space, else `closed: false` and where the run without a space ends.
  */
 function destination(text: string, from: number): { closed: boolean; end: number } {
+  const { found, at } = unopenedClose(text, from, "(", ")", (c) => /\s/.test(c));
+  return found ? { closed: true, end: at + 1 } : { closed: false, end: at };
+}
+
+/**
+ * From `from` in `text`, the first `close` that no `open` after `from` opens: `found` and its index, or, when a
+ * character that `stops` the scan or the end of the text comes first, `found: false` and where the scan stopped.
+ */
+function unopenedClose(
+  text: string,
+  from: number,
+  open: string,
+  close: string,
+  stops: (c: string) => boolean = () => false,
+): { found: boolean; at: number } {
   let depth = 0;
   for (let i = from; i < text.length; i++) {
     const c = text[i]!;
-    if (/\s/.test(c)) return { closed: false, end: i };
-    if (c === "(") depth++;
-    if (c === ")" && depth-- === 0) return { closed: true, end: i + 1 };
+    if (stops(c)) return { found: false, at: i };
+    if (c === open) depth++;
+    if (c === close && depth-- === 0) return { found: true, at: i };
   }
-  return { closed: false, end: text.length };
+  return { found: false, at: text.length };
 }
 
-/** A bare address: http(s)://, then anything but a space, `<`, `>`, a quote, a backtick or `*`. Sticky: read at an index. */
-const BARE = /https?:\/\/[^\s<>"'`*]+/iy;
+/**
+ * A bare address: http(s)://, then anything but a space, `<`, `>`, a quote, a backtick, `*` or a table cell's `|`.
+ * Sticky: read at an index.
+ */
+const BARE = /https?:\/\/[^\s<>"'`*|]+/iy;
 const TRAILING = ".,;:)!?";
 
+/** How many times `char` is in `text`. */
+function count(text: string, char: string): number {
+  let n = 0;
+  for (let i = text.indexOf(char); i !== -1; i = text.indexOf(char, i + 1)) n++;
+  return n;
+}
+
 /**
- * The bare address at `at` in `text`, trailing punctuation that isn't part of it left out, and how long its run is with
- * that punctuation; or null.
+ * The bare address at `at` in `text`, ended before a `]` that no `[` inside it opens and trailing punctuation that isn't
+ * part of it left out, and how long its run is with that punctuation; or null. Its brackets are counted once, so a long
+ * run of `)` after it reads in linear time.
  */
 function bareAddress(text: string, at: number): { address: string; run: number } | null {
   BARE.lastIndex = at;
-  const run = BARE.exec(text)?.[0];
+  let run = BARE.exec(text)?.[0];
   if (run === undefined) return null;
-  let address = run;
-  while (address.length > 0 && TRAILING.includes(address.at(-1)!)) {
-    if (address.endsWith(")")) {
-      const opened = address.split("(").length - 1;
-      const closed = address.split(")").length - 1;
+  run = run.slice(0, unopenedClose(run, 0, "[", "]").at);
+  const opened = count(run, "(");
+  let closed = count(run, ")");
+  let end = run.length;
+  while (end > 0 && TRAILING.includes(run[end - 1]!)) {
+    if (run[end - 1] === ")") {
       if (opened >= closed) break;
+      closed--;
     }
-    address = address.slice(0, -1);
+    end--;
   }
+  const address = run.slice(0, end);
   return isHttpAddress(address) ? { address, run: run.length } : null;
 }
 
@@ -300,22 +356,23 @@ function inlines(text: string, inLink = false, streamingTail = false): Inline[] 
   while (i < text.length) {
     const c = text[i]!;
     if (c === "`") {
-      const run = backtickRun(text, i);
-      const end = run === 1 ? codeSpanEnd(text, i) : -1;
-      if (end === -1) {
+      const span = scans.codeSpan(i);
+      if (span === null) {
+        const run = runOf(text, i, "`");
         plain += text.slice(i, i + run);
         i += run;
       } else {
-        push({ kind: "code", text: text.slice(i + 1, end - 1) });
-        i = end;
+        push({ kind: "code", text: text.slice(span.from, span.to) });
+        i = span.end;
       }
       continue;
     }
-    if (text.startsWith("**", i)) {
+    if (c === "*") {
       const end = scans.boldClose(i);
       if (end === -1) {
-        plain += "**";
-        i += 2;
+        const run = runOf(text, i, "*");
+        plain += text.slice(i, i + run);
+        i += run;
       } else {
         push({ kind: "strong", children: inlines(text.slice(i + 2, end), inLink) });
         i = end + 2;

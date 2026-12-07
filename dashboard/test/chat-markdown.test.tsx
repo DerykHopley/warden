@@ -73,6 +73,14 @@ describe("ChatAnswer", () => {
       ".",
     ],
     ["http as well as https", "http://example.com/a;", "http://example.com/a", ";"],
+    // #1218: the address in square brackets or a table cell kept the closing character in its link.
+    [
+      "a closing square bracket",
+      "See [https://osv.dev/vulnerability/GHSA-45pg-36p6-83v9] now",
+      "https://osv.dev/vulnerability/GHSA-45pg-36p6-83v9",
+      "] now",
+    ],
+    ["a table cell's bar", `|${NVD}|`, NVD, "|"],
   ])("ends a bare address before %s", (_case, text, href, after) => {
     const link = shown(text).querySelector("a")!;
     expect(link).toHaveAttribute("href", href);
@@ -255,11 +263,57 @@ describe("ChatAnswer", () => {
     ["unclosed [", "[".repeat(40_000)],
     ["unclosed **", "**a ".repeat(20_000)],
     ["nested [", `${"[".repeat(40_000)}${"]".repeat(40_000)}`],
+    ["`)` after a bare address", `https://example.com/${")".repeat(20_000)}`],
   ])("reads a long run of %s in linear time", (_case, text) => {
     const started = performance.now();
     const answer = shown(text);
     expect(performance.now() - started).toBeLessThan(1000);
     expect(answer.textContent).toBe(text);
+  });
+
+  // #1218: a run of asterisks was read by its last two, so a masked secret or a glob opened bold on the wrong words.
+  it("keeps a masked secret's asterisks and bolds only the later bold", () => {
+    const answer = shown(
+      "The live Stripe key (masked as ********a1b2) is in config/payments.ts, and the Finding is **Open**.",
+    );
+
+    expect([...answer.querySelectorAll("strong")].map((s) => s.textContent)).toEqual(["Open"]);
+    expect(answer.textContent).toBe(
+      "The live Stripe key (masked as ********a1b2) is in config/payments.ts, and the Finding is Open.",
+    );
+  });
+
+  it("keeps a glob's ** as text and bolds the later bold", () => {
+    const answer = shown("Use the glob src/**/*.ts and **then** run it.");
+
+    expect([...answer.querySelectorAll("strong")].map((s) => s.textContent)).toEqual(["then"]);
+    expect(answer.textContent).toBe("Use the glob src/**/*.ts and then run it.");
+  });
+
+  it("bolds each bold on its own words around a masked secret", () => {
+    const answer = shown("Severity **High**, key ********a1b2, Status **Open**.");
+
+    expect([...answer.querySelectorAll("strong")].map((s) => s.textContent)).toEqual([
+      "High",
+      "Open",
+    ]);
+    expect(answer.textContent).toBe("Severity High, key ********a1b2, Status Open.");
+  });
+
+  it("reads a double-backtick code span to its matching run", () => {
+    const answer = shown("Use ``a`b`` here and `c` there.");
+
+    expect([...answer.querySelectorAll("code")].map((c) => c.textContent)).toEqual(["a`b", "c"]);
+    expect(answer.textContent).toBe("Use a`b here and c there.");
+  });
+
+  it("skips a double-backtick span inside bold", () => {
+    const answer = shown("**x ``a**b`` y**");
+
+    const strong = answer.querySelectorAll("strong");
+    expect(strong).toHaveLength(1);
+    expect([...strong[0]!.querySelectorAll("code")].map((c) => c.textContent)).toEqual(["a**b"]);
+    expect(answer.textContent).toBe("x a**b y");
   });
 
   it("continues a list's last item with an indented line after a blank line", () => {
