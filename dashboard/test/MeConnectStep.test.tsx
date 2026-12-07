@@ -327,6 +327,101 @@ describe("Your sessions, not linked, for a person with a profile", () => {
   });
 });
 
+// An Admin's Connect step (#1214): under Your sessions, in the card of its own, whenever they have a Laptop profile, so
+// Guard's "Connect your laptop" step in Your modules always lands on it. The typed-link part keeps #945's rule.
+describe("an Admin's Connect step, under Your sessions", () => {
+  /** An Admin's Team start, nothing started, and their own laptop's reads: no Device, no profile in the Team. */
+  const ADMIN_START: Routes = {
+    installations: () => json(200, { installations: [] }),
+    repos: () => json(200, { repos: [] }),
+    overview: () => json(500, { error: "boom" }),
+    products: () => json(200, { team: "org_a", products: [] }),
+    members: () => json(200, { members: [], notOpened: [] }),
+    invitations: () => json(200, { invitations: [] }),
+    laptopProfiles: () => json(200, { profiles: [], assignments: [], standingAcceptances: [] }),
+    devices: () => json(200, { devices: [] }),
+    saveFirstDayPlace: (body) => json(200, body),
+  };
+  const firstDayAnswer = (dismissed: boolean) => () =>
+    json(200, { dismissed, privacyTier: "details", place: null });
+  const VERIFIED = { ...TYPED_LINK, verified: true };
+
+  /** Renders Me as an Admin with the conversation shown or hidden, the profile answer and the link given. */
+  async function renderAdmin(dismissed: boolean, profile: object, link: object | null = null) {
+    renderMe(
+      {
+        ...ADMIN_START,
+        firstDay: firstDayAnswer(dismissed),
+        myLaptopProfile: () => json(200, profile),
+        pseudonymLink: () => json(200, { link }),
+      },
+      { team: "org_a" },
+      "admin",
+    );
+    await within(await yourSessions()).findByText(/^(No sessions|Connect|Link)/);
+    if (!dismissed) await screen.findByRole("list", { name: "Conversation" });
+    else await screen.findByRole("button", { name: "Show your first day again" });
+  }
+  const linkHeading = () => screen.queryByRole("heading", { level: 3, name: "Link your laptop" });
+
+  // The last column: whether the typed link's lines show beside it, only with the conversation hidden, as #945's did.
+  it.each<[string, boolean, object | null, boolean]>([
+    ["the conversation shown, no link", false, null, false],
+    ["the conversation hidden, no link", true, null, false],
+    ["the conversation shown, a verified link", false, VERIFIED, false],
+    ["the conversation hidden, a verified link", true, VERIFIED, false],
+    ["the conversation shown, a typed link", false, TYPED_LINK, false],
+    ["the conversation hidden, a typed link", true, TYPED_LINK, true],
+  ])(
+    "shows an Admin with a profile the Connect step under Your sessions, with %s",
+    async (_, dismissed, link, linkedLines) => {
+      await renderAdmin(dismissed, HAS_PROFILE, link);
+
+      const heading = connectHeading();
+      expect(heading).toHaveAttribute("id", "connect-laptop");
+      expect(heading?.closest("section")).toHaveClass("admin-link");
+      const following =
+        (await yourSessions()).compareDocumentPosition(heading!) & Node.DOCUMENT_POSITION_FOLLOWING;
+      expect(following).toBeTruthy();
+      expect(screen.getByText("guard-local login --team org_a")).toBeInTheDocument();
+      expect(userNameField()).not.toBeInTheDocument();
+      expect(linkHeading() !== null).toBe(linkedLines);
+    },
+  );
+
+  it("tells an Admin with a profile to connect below while the conversation shows", async () => {
+    await renderAdmin(false, HAS_PROFILE);
+
+    expect(
+      within(await yourSessions()).getByText(
+        "Connect your laptop below to see your sessions here.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("shows an Admin without a profile no Connect step and no link card while the conversation shows", async () => {
+    await renderAdmin(false, NO_PROFILE);
+
+    expect(connectHeading()).not.toBeInTheDocument();
+    expect(linkHeading()).not.toBeInTheDocument();
+    expect(document.querySelector(".admin-link")).toBeNull();
+  });
+
+  it("shows an Admin without a profile the typed-link card once the conversation is hidden, with no verified link", async () => {
+    await renderAdmin(true, NO_PROFILE);
+
+    expect(linkHeading()).toBeInTheDocument();
+    expect(userNameField()).toBeInTheDocument();
+    expect(connectHeading()).not.toBeInTheDocument();
+  });
+
+  it("shows an Admin without a profile and with a verified link no card", async () => {
+    await renderAdmin(true, NO_PROFILE, VERIFIED);
+
+    expect(document.querySelector(".admin-link")).toBeNull();
+  });
+});
+
 describe("a Team switch", () => {
   it("follows each Team's answer: the form where the person has no profile, the step with that Team's id where they have one", async () => {
     const at = { team: "org_a" };

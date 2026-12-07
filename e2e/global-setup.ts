@@ -383,7 +383,8 @@ async function seedLarchLaptopProfile(
 /**
  * Maple's "Maple laptops" for the Guard Local spec's story 8 (#896), as warden_app inside withTeam: made as Emmy's
  * would be and given to Rachel and Jane, so they approve their laptops' logins at /device (e2e/devices.spec.ts, and
- * e2e/device-leaver.spec.ts for story 18, #1160).
+ * e2e/device-leaver.spec.ts for story 18, #1160), and to Emmy herself, so her Guard card on Me has the Connect step
+ * (e2e/connect-laptop.spec.ts, #1214).
  */
 async function seedMapleLaptopProfile(
   connection: { host: string; port: number },
@@ -402,6 +403,13 @@ async function seedMapleLaptopProfile(
     if (given !== "given") throw new Error(`Rachel's Laptop profile: ${given}`);
     const janes = await store.give(MAPLE.id, JANE.userId, created.profile.id, MAPLE.admin.userId);
     if (janes !== "given") throw new Error(`Jane's Laptop profile: ${janes}`);
+    const emmys = await store.give(
+      MAPLE.id,
+      MAPLE.admin.userId,
+      created.profile.id,
+      MAPLE.admin.userId,
+    );
+    if (emmys !== "given") throw new Error(`Emmy's Laptop profile: ${emmys}`);
   });
 }
 

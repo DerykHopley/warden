@@ -17,6 +17,9 @@ import {
 } from "@warden/contracts";
 import { callWarden, parsed, type GetToken, type Refused, type TeamRefusal } from "./api.ts";
 
+/** Me's anchor for the Connect step's heading: Guard's "Connect your laptop" step in Your modules links to it (#1214). */
+export const CONNECT_LAPTOP_ANCHOR = "connect-laptop";
+
 export type MeResult =
   | ({ kind: "signed-in" } & MeBody)
   /** 409: the person's Organization has no Team row, as it wasn't created on Warden (#859). */
