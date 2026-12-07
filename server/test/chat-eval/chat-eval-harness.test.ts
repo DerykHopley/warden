@@ -2284,6 +2284,72 @@ describe("runChatEval: paid models, each call to the provider its key allows, es
       });
     }, 120_000);
 
+    /**
+     * `longHistory`, each entry written at `at`, as the history read gives it: a write on a whole second reads with no
+     * milliseconds (`isoDateTime`), one in a thousand writes.
+     */
+    const longHistoryAt =
+      (at: string) =>
+      (reads: ChatToolReads): ChatToolReads => {
+        const long = longHistory(reads);
+        return {
+          ...long,
+          findings: {
+            ...long.findings,
+            history: async (team, id) =>
+              (await long.findings.history(team, id)).map((entry) => ({ ...entry, at })),
+          },
+        };
+      };
+
+    /** How many oldest entries a record's cut status history left out. */
+    const leftOut = (record: string) => /(\d+) oldest entries left out/.exec(record)?.[1];
+
+    it.each([
+      [
+        "the first grade's history was written on a whole second and the regrade's wasn't",
+        "2026-12-01T10:00:01Z",
+        "2026-12-04T10:00:01.234Z",
+      ],
+      [
+        "the regrade's history was written on a whole second and the first grade's wasn't",
+        "2026-12-01T10:00:01.234Z",
+        "2026-12-04T10:00:01Z",
+      ],
+    ])(
+      "regrades a cut status history to the entries first graded when %s (#1178)",
+      async (_row, firstAt, regradeAt) => {
+        const file = resultsPath();
+        const first = fakePaid({
+          anthropic: agentReplies([asks("status_history"), saysFacts]),
+          models,
+        });
+        await run(settingsFrom(AGENT, file, [a!]), {
+          fetch: first.fetch,
+          now: NOW,
+          toolReads: longHistoryAt(firstAt),
+        });
+        const second = fakePaid({ openRouter: openRouterReplies(0.002, no), models });
+        const settings: ChatEvalSettings = {
+          ...settingsFrom(AGENT, file, [a!]),
+          grader: { provider: "openrouter", model: OSS, apiKey: OPENROUTER_KEY },
+        };
+
+        await run(settings, {
+          fetch: second.fetch,
+          now: () => new Date("2026-12-04T10:00:00.000Z"),
+          toolReads: longHistoryAt(regradeAt),
+        });
+
+        const answered = recordIn(first.calls.anthropic.filter(grading)[0]!);
+        const regraded = recordIn(second.calls.openRouter[0]!);
+        expect(leftOut(answered)).toMatch(/^\d+$/);
+        expect(leftOut(regraded)).toBe(leftOut(answered));
+        expect(writeTimes(regraded)).toBe(writeTimes(answered));
+      },
+      120_000,
+    );
+
     it("refuses to regrade a saved agent line whose user message and saved tool lengths are more than a record may hold, naming the case, with no grader call (#1174 review)", async () => {
       const file = resultsPath();
       const first = fakePaid({
