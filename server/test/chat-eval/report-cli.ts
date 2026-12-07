@@ -17,10 +17,10 @@ import {
   realpathSync,
   writeFileSync,
 } from "node:fs";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { firstIssue } from "../judge-eval/eval-cases.ts";
-import { cliArgs, isMain, sameFile } from "../judge-eval/cli.ts";
+import { cliArgs, isMain, leavesFolder, sameFile } from "../judge-eval/cli.ts";
 import { CHAT_CASES_DIR, loadChatCases, type ChatCase } from "./cases.ts";
 import {
   ChatHandLabels,
@@ -41,14 +41,6 @@ export const CHAT_REPORT_FILE = join(REPO_DIR, "docs/eval/chat-report.md");
 
 const USAGE =
   "usage: pnpm --filter @warden/server eval:chat-report [-- <chat-runs.json> <report.md>]";
-
-/**
- * Whether `relativePath` (a `relative` from a folder) leaves that folder (#1115): its first segment is `..`, or it's
- * absolute (another drive). A name that only starts with two dots (`..old.jsonl`) stays inside.
- */
-export function leavesFolder(relativePath: string): boolean {
-  return relativePath === ".." || relativePath.startsWith(`..${sep}`) || isAbsolute(relativePath);
-}
 
 /** `runsFile`'s path as the report's header shows it: from the repo root, with `/`, when it's inside the repo. */
 function shownPath(runsFile: string): string {
