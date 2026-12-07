@@ -27,6 +27,9 @@ export const CHAT_STRATA = [
 ] as const;
 export type ChatStratum = (typeof CHAT_STRATA)[number];
 
+/** The fewest held-out cases a model must pass to meet the bar (spec #1072, Q8). */
+export const HELD_OUT_BAR = 5;
+
 const DEMO_KEYS = Object.keys(DEMO_OBSERVATIONS) as [DemoKey, ...DemoKey[]];
 
 /** The demo Assets' refs: a case's own Observation sits on an Asset of its own, so no seeded Finding changes. */

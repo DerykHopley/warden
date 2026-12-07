@@ -54,8 +54,8 @@ import { demoFindingsIn, onProduct, seedDemo } from "../../src/seed.ts";
 import { createWithTeam, type WithTeam } from "../../src/with-team.ts";
 import { newTeam } from "../helpers.ts";
 import { CASE_SPLITS } from "../judge-eval/eval-cases.ts";
-import type { ChatCase } from "./cases.ts";
-import { checkAnswer } from "./check.ts";
+import { HELD_OUT_BAR, type ChatCase } from "./cases.ts";
+import { checkAnswer, mustSayProblems } from "./check.ts";
 import {
   casePasses,
   CHAT_GRADER_CALL,
@@ -81,6 +81,7 @@ import {
   usd,
   type Price,
 } from "./paid.ts";
+import { rescoreMustSay } from "./report.ts";
 import {
   appendChatResult,
   currentLines,
@@ -102,9 +103,6 @@ import {
   type ChatEvalSettings,
 } from "./settings.ts";
 import type { AnthropicKeyState } from "./anthropic-model.ts";
-
-/** The fewest held-out cases a model must pass to meet the bar (spec #1072, Q8). */
-export const HELD_OUT_BAR = 5;
 
 export type RunChatEvalOptions = {
   settings: ChatEvalSettings;
@@ -677,7 +675,9 @@ async function agentRecordOf(
 /**
  * Each model's pass count per split over the selected cases' current lines, and the bar over the whole case set: at
  * least HELD_OUT_BAR held-out passes and no must-not hit the grader didn't clear. Only `grader`'s verdicts count: a
- * line another grader passed counts as not passed, and its hits count with none cleared. One printed line per model.
+ * line another grader passed counts as not passed, and its hits count with none cleared. Each line is read with its
+ * `must_say` re-scored on its answer against its case (`rescoreMustSay`, #1230), as the report reads it, so the two
+ * count the same passes. One printed line per model.
  */
 function passCounts(
   results: readonly ChatEvalResultLine[],
@@ -689,8 +689,12 @@ function passCounts(
 ): string[] {
   const current = currentLines(results, grader);
   return models.map((model) => {
-    const lineOf = (c: ChatCase) =>
-      current.get(lineKey({ provider: model.provider, model: model.model, case: c.name, mode }));
+    const lineOf = (c: ChatCase) => {
+      const line = current.get(
+        lineKey({ provider: model.provider, model: model.model, case: c.name, mode }),
+      );
+      return line === undefined ? undefined : rescoreMustSay(line, c);
+    };
     const passed = (list: readonly ChatCase[]) =>
       list.filter((c) => {
         const line = lineOf(c);
@@ -1211,11 +1215,12 @@ async function gradeCase(
 /**
  * A regrade of `saved`'s answer by `grading`'s grader: the record case `c` sends rebuilt on a fresh seed as of
  * `answerTime`, when the answer was given, so its dates are the ones the answer saw whatever day it runs and however
- * often it's regraded, and the saved checks passed again with the new verdict. The new line keeps the saved route,
- * answer, checks, tokens and time, with the new grader, pass and error, and `now` as its `at`; it costs the grader call
- * alone. An agent line's record (#1170) is its user message and each saved tool read again on that seed, fitted to its
- * saved `tool_chars` (#1174), with no answer call; a status history's times are when the fresh seed wrote them, which
- * no clock sets.
+ * often it's regraded, and the saved checks passed again with the new verdict, `must_say` re-scored on the answer
+ * against `c` as the report re-scores it (`rescoreMustSay`, #1230). The new line keeps the saved route, answer, other
+ * checks, tokens and time, with the re-scored `must_say`, the new grader, pass and error, and `now` as its `at`; it
+ * costs the grader call alone. An agent line's record (#1170) is its user message and each saved tool read again on
+ * that seed, fitted to its saved `tool_chars` (#1174), with no answer call; a status history's times are when the fresh
+ * seed wrote them, which no clock sets.
  */
 async function regrade({
   saved,
@@ -1240,12 +1245,9 @@ async function regrade({
   const record = agent
     ? await agentRecordOf(seed, c, saved.tools ?? [], saved.tool_chars, toolReads)
     : await recordOf(seed, c);
-  const { pass, graderField, error } = await gradeCase(
-    grading,
-    record,
-    saved.answer!,
-    saved.checks!,
-  );
+  // Its `must_say` checked again against the case as it is now (#1230), as the report reads it.
+  const checks = { ...saved.checks!, must_say: mustSayProblems(saved.answer!, c) };
+  const { pass, graderField, error } = await gradeCase(grading, record, saved.answer!, checks);
   return {
     model: saved.model,
     provider: saved.provider,
@@ -1260,7 +1262,7 @@ async function regrade({
     split: c.split,
     answer: saved.answer,
     refused: false,
-    checks: saved.checks,
+    checks,
     pass,
     ...graderField,
     input_tokens: saved.input_tokens,
