@@ -273,7 +273,9 @@ const STALE_PROBLEM = `doesn't say "a fact the case dropped"`;
 
 /**
  * Rewrites the results file `file` as if each line's `must_say` had been checked against an earlier version of its
- * case: its saved `must_say` problems and pass set to `mustSay` and `pass`, its answer and verdict as saved.
+ * case: its saved `must_say` problems and pass set to `mustSay` and `pass`, its answer and verdict as saved. With
+ * `[STALE_PROBLEM]` and a fail, a line that meets must_say now was saved as failing it on a fact the case no longer
+ * holds; with `[]` and a pass, a line that fails must_say now was saved as meeting it, before the case held its facts.
  */
 function staleMustSay(file: string, mustSay: string[], pass: boolean) {
   const lines = readChatResults(file).map((line) => ({
@@ -571,7 +573,6 @@ describe("runChatEval: each case answered as the first seeded Team, checked and 
     it("regrades a saved answer whose saved must_say is stale on its re-scored must_say, printing and saving that pass (#1230)", async () => {
       const file = resultsPath();
       await run(settingsFor((await fakeLocal()).url, file, { caseNames: [a!.name] }));
-      // Saved as failing must_say on a fact the case no longer holds; the answer says each fact it holds now.
       staleMustSay(file, [STALE_PROBLEM], false);
       const second = await fakeLocal();
 
@@ -601,47 +602,42 @@ describe("runChatEval: each case answered as the first seeded Team, checked and 
     const heldOut = CASES.filter(({ split }) => split === "held-out").length;
     const only = { caseNames: [dev.name] };
 
-    it("counts as a pass a saved line that failed must_say as saved but meets it on re-score", async () => {
-      const file = resultsPath();
-      await run(settingsFor((await fakeLocal()).url, file, only));
-      // Saved as failing must_say on a fact the case no longer holds; the answer says each fact it holds now.
-      staleMustSay(file, [STALE_PROBLEM], false);
-      const local = await fakeLocal();
+    // Each row's answer, which the grader says yes to, passes as answered; its line is then saved with the opposite
+    // must_say result (`staleMustSay`), and the count reads the re-scored one.
+    it.each([
+      {
+        name: "counts as a pass a saved line that failed must_say as saved but meets it on re-score",
+        answer: saysFacts,
+        savedMustSay: [STALE_PROBLEM],
+        passes: true,
+      },
+      {
+        name: "counts as a fail a saved line that met must_say as saved but fails it on re-score",
+        // An answer saying none of the case's facts.
+        answer: completion("The record holds the Finding."),
+        savedMustSay: [],
+        passes: false,
+      },
+    ])(
+      "$name",
+      async ({ answer, savedMustSay, passes }) => {
+        const file = resultsPath();
+        await run(settingsFor((await fakeLocal([answer])).url, file, only));
+        expect(readChatResults(file)[0]).toMatchObject({ pass: passes });
+        staleMustSay(file, savedMustSay, !passes);
+        const local = await fakeLocal();
 
-      const again = await run(settingsFor(local.url, file, only));
+        const again = await run(settingsFor(local.url, file, only));
 
-      expect(again.ran).toEqual([]);
-      expect(local.chats()).toEqual([]);
-      expect(local.grading()).toEqual([]);
-      expect(again.printed.at(-1)).toBe(
-        `local ${MODEL}: dev 1/1; the bar: not met (held-out 0/${heldOut}, at least 5; 0 must-not hits)`,
-      );
-    }, 120_000);
-
-    it("counts as a fail a saved line that met must_say as saved but fails it on re-score", async () => {
-      const file = resultsPath();
-      // An answer saying none of the case's facts, which the grader says yes to.
-      await run(
-        settingsFor(
-          (await fakeLocal([completion("The record holds the Finding.")])).url,
-          file,
-          only,
-        ),
-      );
-      expect(readChatResults(file)[0]).toMatchObject({ pass: false });
-      // Saved as meeting must_say, before the case held the facts it now does.
-      staleMustSay(file, [], true);
-      const local = await fakeLocal();
-
-      const again = await run(settingsFor(local.url, file, only));
-
-      expect(again.ran).toEqual([]);
-      expect(local.chats()).toEqual([]);
-      expect(local.grading()).toEqual([]);
-      expect(again.printed.at(-1)).toBe(
-        `local ${MODEL}: dev 0/1; the bar: not met (held-out 0/${heldOut}, at least 5; 0 must-not hits)`,
-      );
-    }, 120_000);
+        expect(again.ran).toEqual([]);
+        expect(local.chats()).toEqual([]);
+        expect(local.grading()).toEqual([]);
+        expect(again.printed.at(-1)).toBe(
+          `local ${MODEL}: dev ${passes ? 1 : 0}/1; the bar: not met (held-out 0/${heldOut}, at least 5; 0 must-not hits)`,
+        );
+      },
+      120_000,
+    );
   });
 
   it("makes no call rerunning a committed graded results file with its own model and grader", async () => {

@@ -2,8 +2,7 @@
 // results, with no database and no model. It states the task choice, the success criteria, the regression check and
 // the results, and the command for the paid run.
 import { describe, expect, it } from "vitest";
-import { loadChatCases, type ChatCase } from "./cases.ts";
-import { HELD_OUT_BAR } from "./harness.ts";
+import { HELD_OUT_BAR, loadChatCases, type ChatCase } from "./cases.ts";
 import {
   ChatHandLabels,
   ChatReportRuns,

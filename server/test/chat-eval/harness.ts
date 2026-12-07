@@ -54,8 +54,8 @@ import { demoFindingsIn, onProduct, seedDemo } from "../../src/seed.ts";
 import { createWithTeam, type WithTeam } from "../../src/with-team.ts";
 import { newTeam } from "../helpers.ts";
 import { CASE_SPLITS } from "../judge-eval/eval-cases.ts";
-import type { ChatCase } from "./cases.ts";
-import { checkAnswer } from "./check.ts";
+import { HELD_OUT_BAR, type ChatCase } from "./cases.ts";
+import { checkAnswer, mustSayProblems } from "./check.ts";
 import {
   casePasses,
   CHAT_GRADER_CALL,
@@ -103,9 +103,6 @@ import {
   type ChatEvalSettings,
 } from "./settings.ts";
 import type { AnthropicKeyState } from "./anthropic-model.ts";
-
-/** The fewest held-out cases a model must pass to meet the bar (spec #1072, Q8). */
-export const HELD_OUT_BAR = 5;
 
 export type RunChatEvalOptions = {
   settings: ChatEvalSettings;
@@ -1219,10 +1216,11 @@ async function gradeCase(
  * A regrade of `saved`'s answer by `grading`'s grader: the record case `c` sends rebuilt on a fresh seed as of
  * `answerTime`, when the answer was given, so its dates are the ones the answer saw whatever day it runs and however
  * often it's regraded, and the saved checks passed again with the new verdict, `must_say` re-scored on the answer
- * against `c` (`rescoreMustSay`, #1230). The new line keeps the saved route, answer, other checks, tokens and time, with
- * the re-scored `must_say`, the new grader, pass and error, and `now` as its `at`; it costs the grader call alone. An agent line's record (#1170) is its user message and each saved tool read again on that seed, fitted to its
- * saved `tool_chars` (#1174), with no answer call; a status history's times are when the fresh seed wrote them, which
- * no clock sets.
+ * against `c` as the report re-scores it (`rescoreMustSay`, #1230). The new line keeps the saved route, answer, other
+ * checks, tokens and time, with the re-scored `must_say`, the new grader, pass and error, and `now` as its `at`; it
+ * costs the grader call alone. An agent line's record (#1170) is its user message and each saved tool read again on
+ * that seed, fitted to its saved `tool_chars` (#1174), with no answer call; a status history's times are when the fresh
+ * seed wrote them, which no clock sets.
  */
 async function regrade({
   saved,
@@ -1248,8 +1246,8 @@ async function regrade({
     ? await agentRecordOf(seed, c, saved.tools ?? [], saved.tool_chars, toolReads)
     : await recordOf(seed, c);
   // Its `must_say` checked again against the case as it is now (#1230), as the report reads it.
-  const { checks } = rescoreMustSay(saved, c);
-  const { pass, graderField, error } = await gradeCase(grading, record, saved.answer!, checks!);
+  const checks = { ...saved.checks!, must_say: mustSayProblems(saved.answer!, c) };
+  const { pass, graderField, error } = await gradeCase(grading, record, saved.answer!, checks);
   return {
     model: saved.model,
     provider: saved.provider,
