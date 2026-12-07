@@ -926,6 +926,23 @@ describe("two Teams", () => {
   });
 });
 
+describe("byIds: the Team's Findings with some ids", () => {
+  it("answers the Team's own Findings among the ids, ordered by id, and none of another Team's or an unknown id", async () => {
+    const [team, other] = [await newTeam(), await newTeam()];
+    const second = observation({ location: { kind: "file", path: ".claude/settings.local.json" } });
+    await findings.reconcile(scanOf(team, { observations: [observation(), second] }));
+    await findings.reconcile(scanOf(other));
+    const mine = await findings.list(team);
+    const [theirs] = await findings.list(other);
+    expect(mine).toHaveLength(2);
+
+    const read = await findings.byIds(team, [mine[1]!.id, theirs!.id, randomUUID(), mine[0]!.id]);
+
+    expect(read).toEqual(mine);
+    expect(await findings.byIds(team, [])).toEqual([]);
+  });
+});
+
 describe("assetRefs: the Assets a module's Findings in some Statuses are on", () => {
   it("lists each ref once, of the module's Findings on that kind of Asset in those Statuses, and none of another Team's", async () => {
     const [team, other] = [await newTeam(), await newTeam()];

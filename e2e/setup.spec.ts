@@ -492,7 +492,6 @@ test.describe("Catalogues", () => {
       "Catalogues",
       "Agent hook",
       "Laptop profiles",
-      "Judge's model",
     ]);
     await expect(isa(page).getByText("VDA ISA 2027.1, published Sep 30, 2026")).toBeVisible();
     await expect(isa(page).getByText("Off.", { exact: true })).toBeVisible();

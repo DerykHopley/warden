@@ -35,7 +35,7 @@ test("story 1: an Admin adds a Laptop profile, which flags with no Mode to choos
 
   await signIn(ROSALIND, KAURI);
   await page.goto("/setup");
-  // Its place between "Agent hook" and "Judge's model" is setup.spec.ts's heading list.
+  // Its place after "Agent hook", as the last section, is setup.spec.ts's heading list.
   const section = profilesSection(page);
   await section.getByRole("button", { name: "Add a Laptop profile" }).click();
   const add = section.getByRole("form", { name: "Add a Laptop profile" });

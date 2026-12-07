@@ -24,6 +24,8 @@ function bullets(section: string): Map<string, string> {
 /** Bullets with no card yet, each with its reason; each is a bullet in the section. */
 const NO_CARD: Record<string, string> = {
   "Guard Local": "the spec's decision 7: its card is a follow-up once spec #562 lands",
+  "Ask Warden's chat eval (developer runs only, #1082)":
+    "a developer's eval run on seeded data, never the server, so nothing to install",
 };
 
 /** The bullets no card names, that don't say "none", and aren't on the no-card list: each is a card still missing. */

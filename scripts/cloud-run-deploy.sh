@@ -29,9 +29,11 @@
 #        Actions sets, name the revision. WARDEN_GITHUB_WRITE_APP_CLIENT_ID (the write GitHub app's client id, public;
 #        optional): set, the revision also gets it and the write app's two secrets, and opens Fix PRs; unset or empty,
 #        Fix PRs stay off. A preview shares the live write app; no Scan Job gets it. WARDEN_JUDGE_KEYS (optional, any
-#        non-empty value): set, the Scan Job also gets the Judge's OpenRouter and Langfuse keys (#482); unset or
-#        empty, as until those three secrets exist, it gets none, and a Judge run stops naming OPENROUTER_API_KEY. A
-#        preview shares the live keys; no revision gets them. WARDEN_GUARD_LOCAL_RELEASE_REPO (<owner>/<name>) and
+#        non-empty value): set, the Scan Job and the revision also get the Judge's OpenRouter and Langfuse keys (#482,
+#        #1135: Ask Warden calls OpenRouter from the service); unset or empty, as until those three secrets exist,
+#        neither gets them, a Judge run stops naming OPENROUTER_API_KEY, and Ask Warden answers 503. A preview shares
+#        the live keys. Set it only once gcp-setup.sh has let the run accounts read them (README.md, "Setting up
+#        Google Cloud"): Cloud Run checks that as it deploys. WARDEN_GUARD_LOCAL_RELEASE_REPO (<owner>/<name>) and
 #        WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID (the read-only app's installation on it, a positive whole number;
 #        optional, but both or neither, and each in the form the server reads, checked before anything changes): set,
 #        they reach the revision as GUARD_LOCAL_RELEASE_REPO and GUARD_LOCAL_RELEASE_INSTALLATION_ID, which switch
@@ -178,6 +180,11 @@ deploy_revision() {
   if [[ -n ${WARDEN_TEAM_CREATORS:-} ]]; then
     env+=("WARDEN_TEAM_CREATORS=$WARDEN_TEAM_CREATORS")
   fi
+  # The Judge's three, only when WARDEN_JUDGE_KEYS is set, as for the Scan Job (update_scan_job): Ask Warden (#1135)
+  # calls OpenRouter with the key, and its trace goes to the Langfuse project. A preview shares them (the threat
+  # model's accepted residual risk on previews sharing the OpenRouter key). Unset or empty, the revision gets none,
+  # and Ask Warden answers 503 (not set up).
+  judge_secrets secrets
   # Who besides the Team creators list may create a Team (#900, ADR 0011): each value only when set, as given (main
   # checked its form). Unset or empty, the revision gets none, and the server's default holds: discord with no Discord
   # server, the list alone. --set-env-vars replaces every value, so one set by hand on the service wouldn't outlive the

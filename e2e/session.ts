@@ -62,7 +62,8 @@ export const KATHERINE: Person = {
 /**
  * Two Teams, each opened by its Admin and seeded with the demo Findings but not the demo Product (`--no-product`), so
  * no CVE Findings join the counts their tests read. Acme also has Grace, a Member; Bluebird has Margaret, a Member
- * (only e2e/decisions.spec.ts reads Bluebird, so its decisions can't touch Acme's tests). A third, Cedar, has no demo
+ * (only e2e/decisions.spec.ts decides on Bluebird's Findings, so its decisions can't touch Acme's tests; story 6 in
+ * e2e/ask-warden.spec.ts asks about one Bluebird doesn't decide on, as Margaret and Linus). A third, Cedar, has no demo
  * seed: the Products tests create their Products there, and with the CVE snapshot loaded, each save's Patch Scan opens
  * CVE Findings that would change Acme's and Bluebird's counts.
  */

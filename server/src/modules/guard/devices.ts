@@ -1,14 +1,14 @@
-// Devices and device-code login (Guard Local spec #562, stories 6 and 18; 0027_guard_devices): a laptop starts a login for
+// Devices and device-code login (Guard Local spec #562, stories 6 and 18; 0030_guard_devices): a laptop starts a login for
 // its Team, a person in the Team approves its user code, and the laptop's poll then gets its own Device token. Postgres
 // holds only the SHA-256 of each code and token. The device code and the Device token take the hook token's form (the
 // Team id, a dot, 32 random bytes in base64url), so each finds its Team before any read: every call runs inside
 // `withTeam`, never across Teams (ADR 0006). A leaver's Devices and the requests they approved go with their
 // `team_members` row, by cascading foreign keys; the leave step first closes those Devices' Findings, in the leave
-// step's transaction, through `closeLeaversDevices` (#1063). Each Device keeps when it was last seen (#824, 0030_device_last_seen)
-// and its latest accepted report (#870, 0033_device_latest_report), which a Lead or an Admin lists; an Admin may change
+// step's transaction, through `closeLeaversDevices` (#1063). Each Device keeps when it was last seen (#824, 0033_device_last_seen)
+// and its latest accepted report (#870, 0036_device_latest_report), which a Lead or an Admin lists; an Admin may change
 // its kind. A Device whose person holds no Laptop profile is answered no profile, and a code whose approver lost theirs
 // before the poll issues no Device (#870). A login that names the laptop's earlier Device replaces it when the new one
-// is issued, only when it is the approver's own (#875, 0040_device_replaces), and the replaced Device's Findings are
+// is issued, only when it is the approver's own (#875, 0037_device_replaces), and the replaced Device's Findings are
 // closed in the same transaction, since no later report can reach them (#886). A kind change stands the Device's
 // Findings again under the Standing acceptances of its new kind, in its transaction (#887). Each Device keeps the
 // pseudonym of the laptop user its login sent, so the HTTP hook knows that laptop's events come through it (#917).
@@ -39,17 +39,17 @@ export type DeviceTables = {
     kind: DeviceKind;
     token_hash: string;
     created_at: Generated<Date>;
-    /** Its last heartbeat or accepted report (0030_device_last_seen), or null before the first. */
+    /** Its last heartbeat or accepted report (0033_device_last_seen), or null before the first. */
     last_seen_at: Date | null;
     /**
      * Its latest accepted report's body, as `DeviceReportBody` parsed it, and that report's receipt (#870,
-     * 0033_device_latest_report): both null before the first. Written as a JSON string, read back parsed; only
+     * 0036_device_latest_report): both null before the first. Written as a JSON string, read back parsed; only
      * `markReported` writes them.
      */
     latest_report: ColumnType<DeviceReportBody | null, never, string>;
     latest_report_at: ColumnType<Date | null, never, Date>;
     /**
-     * The pseudonym of the laptop user its login sent (#917, 0041_device_pseudonym), linked or pending, or null when it
+     * The pseudonym of the laptop user its login sent (#917, 0038_device_pseudonym), linked or pending, or null when it
      * sent none or the Device predates it; never the user name. Only `coversPseudonym` reads it; an Admin's clear of
      * the person's link sets it null, by the migration's trigger.
      */
@@ -64,12 +64,12 @@ export type DeviceTables = {
     approved_by: string | null;
     last_polled_at: Date | null;
     /**
-     * The pseudonym of the laptop user the login sent (0032_verified_links), or null; never the user name. The
+     * The pseudonym of the laptop user the login sent (0035_verified_links), or null; never the user name. The
      * Device's issue claims it for the approver.
      */
     pseudonym: Generated<string | null>;
     /**
-     * The laptop's earlier Device the login named (#875, 0040_device_replaces), or null: the issue deletes it when it
+     * The laptop's earlier Device the login named (#875, 0037_device_replaces), or null: the issue deletes it when it
      * is the approver's own. No foreign key; it may be gone by then.
      */
     replaces_device_id: Generated<string | null>;
@@ -499,7 +499,7 @@ export function createDevices({
           return { polled: { kind: "no_profile" } };
         }
         // The claim on the login's pseudonym before any Device row is written: an Admin's clear deletes the link, then
-        // its trigger forgets the name on the person's Devices (0041_device_pseudonym), so taken the other way round, a
+        // its trigger forgets the name on the person's Devices (0038_device_pseudonym), so taken the other way round, a
         // clear and a poll that replaces a Device deadlock (#917).
         const link =
           request.pseudonym === null

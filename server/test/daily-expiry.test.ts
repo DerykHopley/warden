@@ -7,7 +7,7 @@ import { fingerprint, type Finding } from "@warden/contracts";
 import { sql } from "kysely";
 import { afterEach, describe, expect, inject, it } from "vitest";
 import { judgeSettings } from "../src/config.ts";
-import { checkAdminRole, runDailyExpiry, type DailyStep } from "../src/daily-expiry.ts";
+import { checkAdminRole, dailySteps, runDailyExpiry, type DailyStep } from "../src/daily-expiry.ts";
 import { createPool, DATABASE_ROLE_NAMES } from "../src/database.ts";
 import { applyExpiry } from "../src/findings/expiry.ts";
 import { createFindings, type Findings } from "../src/findings/index.ts";
@@ -18,6 +18,7 @@ import {
   JUDGE_CLAIM_MINUTES,
   type AgentSessionTables,
 } from "../src/modules/guard/agent-sessions.ts";
+import { createChatDailyStep } from "../src/modules/chat/chat-daily-step.ts";
 import { createGuardDailyStep, JUDGE_SWEEP_LIMIT } from "../src/modules/guard/daily-step.ts";
 import { hookEventRoutes } from "../src/modules/guard/hook-event-routes.ts";
 import { createHookSettings } from "../src/modules/guard/hook-settings.ts";
@@ -437,6 +438,81 @@ describe("runDailyExpiry's per-Team steps", () => {
     expect(errors.length).toBeGreaterThan(0);
     expect(JSON.stringify(errors)).toContain("cve_snapshot");
     expect(JSON.stringify(errors)).toContain("load-cves");
+  }, 30_000);
+});
+
+// #1185: the Job's own steps include Ask Warden's, which deletes each Team's conversations 30 days after their last
+// message; one that throws for a Team leaves the others to run.
+describe("Ask Warden's daily step in the Job (#1185)", () => {
+  /** A conversation in `team` whose last message was 31 days before NOW. */
+  const oldConversation = ({ withTeam }: Db, team: string) =>
+    withTeam(team, (tx) =>
+      tx
+        .insertInto("chat_conversations")
+        .values({
+          team_id: team,
+          id: "old",
+          user_id: "user_ada",
+          started_at: new Date(NOW.getTime() - 32 * 24 * 60 * 60_000),
+          last_message_at: new Date(NOW.getTime() - 31 * 24 * 60 * 60_000),
+        })
+        .execute(),
+    );
+
+  const conversationsIn = ({ withTeam }: Db, team: string) =>
+    withTeam(team, (tx) => tx.selectFrom("chat_conversations").select("id").execute());
+
+  it("runs daily-expiry.ts's steps, Patch's, Guard's and then the chat step, deleting each Team's old conversation", async () => {
+    const db = await freshDatabase();
+    const teams = ["org_chat_a", "org_chat_b"];
+    for (const team of teams) {
+      await newTeam(db, team, [PAST]);
+      await oldConversation(db, team);
+    }
+    const lines: string[] = [];
+    const logger = createLogger((line) => lines.push(line));
+    const steps = dailySteps({ env: {}, withTeam: db.withTeam, findings: db.findings, logger });
+
+    const code = await runDailyExpiry({ ...db, steps, logger, now: NOW });
+
+    expect(steps.map((step) => step.name)).toEqual(["patch-refresh", "guard", "chat"]);
+    expect(code).toBe(0);
+    for (const team of teams) expect(await conversationsIn(db, team)).toEqual([]);
+    expect(JSON.parse(lines.at(-1)!).steps.chat).toEqual({
+      conversationsDeleted: 2,
+      teamsFailed: 0,
+    });
+  }, 30_000);
+
+  it("a chat step that throws for one Team is logged with the Team and step chat; the other Teams still run, and it returns 1", async () => {
+    const db = await freshDatabase();
+    const teams = ["org_chat_ok_a", "org_chat_broken", "org_chat_ok_b"];
+    for (const team of teams) {
+      await newTeam(db, team, [PAST]);
+      await oldConversation(db, team);
+    }
+    const broken: WithTeam = (team, work) =>
+      team === "org_chat_broken"
+        ? Promise.reject(new Error("connection lost"))
+        : db.withTeam(team, work);
+    const lines: string[] = [];
+
+    const code = await runDailyExpiry({
+      ...db,
+      steps: [createChatDailyStep({ withTeam: broken })],
+      logger: createLogger((line) => lines.push(line)),
+      now: NOW,
+    });
+
+    expect(code).toBe(1);
+    expect(await conversationsIn(db, "org_chat_ok_a")).toEqual([]);
+    expect(await conversationsIn(db, "org_chat_ok_b")).toEqual([]);
+    expect(await conversationsIn(db, "org_chat_broken")).toEqual([{ id: "old" }]);
+    const logged = lines.map((line) => JSON.parse(line));
+    expect(logged.filter((e) => e.severity === "ERROR")).toEqual([
+      expect.objectContaining({ team: "org_chat_broken", step: "chat" }),
+    ]);
+    expect(logged.at(-1).steps.chat).toEqual({ conversationsDeleted: 2, teamsFailed: 1 });
   }, 30_000);
 });
 

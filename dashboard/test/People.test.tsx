@@ -2687,8 +2687,9 @@ describe("People in the app", () => {
 
     expect(await header().findByText("Lead")).toBeInTheDocument();
     // The app's first ask, the Team checks before the people, invitations, laptop links, Laptop profiles and Devices
-    // reads and before the change, the ask again after it, and the Team check before a Lead's Devices read (#896).
-    await vi.waitFor(() => expect(callsTo("/api/me")).toHaveLength(9));
+    // reads, before the chat's read of the person's latest conversation and before the change, the ask again after it,
+    // and the Team check before a Lead's Devices read (#896).
+    await vi.waitFor(() => expect(callsTo("/api/me")).toHaveLength(10));
     expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
     expect(row("Ada Lovelace").getByText("Lead")).toBeInTheDocument();
   });

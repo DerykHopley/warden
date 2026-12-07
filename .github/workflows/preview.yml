@@ -111,7 +111,8 @@ jobs:
           # The write app's client id (#334): optional; a preview shares the live write app, and runs with Fix PRs off
           # while it's unset.
           WARDEN_GITHUB_WRITE_APP_CLIENT_ID: ${{ vars.WARDEN_GITHUB_WRITE_APP_CLIENT_ID }}
-          # The Judge's keys (#482): optional; a preview's Scan Job shares the live keys once they're switched on.
+          # The Judge's keys (#482): optional; the preview's Scan Job and the warden-preview service share the live keys
+          # once they're switched on (#1135).
           WARDEN_JUDGE_KEYS: ${{ vars.WARDEN_JUDGE_KEYS }}
           # Guard Local's release repo and the read-only app's installation on it (#704): optional; a preview reads the
           # same releases as the live service, and its Guard Local routes answer 503 while they're unset.

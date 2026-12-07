@@ -40,6 +40,16 @@ const LIVE_MIGRATIONS = [
   "0027_first_day_place",
 ];
 
+/**
+ * Main's set once spec #1072 (Ask Warden) landed, its last release before this spec: live's, then 1072's two. This
+ * spec's migrations were renumbered from 0030 to sort after them.
+ */
+const MAIN_AT_ASK_WARDEN_MIGRATIONS = [
+  ...LIVE_MIGRATIONS,
+  "0028_spending_ledger_chat",
+  "0029_chat_conversations",
+];
+
 let pool: pg.Pool;
 let end: (() => Promise<void>) | undefined;
 
@@ -75,10 +85,61 @@ it("takes a database at live's migrations to every shipped migration, in file-na
   expect(rows.map((row) => row.name)).toEqual(shipped);
 }, 30_000);
 
-/** The migration that makes a Laptop profile's Langfuse target optional, both or neither (#1221). */
-const OPTIONAL_LANGFUSE = "0042_laptop_profile_optional_langfuse";
+it("takes a database main stored at Ask Warden's migrations to every shipped migration, keeping its conversations, with no refusal", async () => {
+  const database = await createTestDatabase();
+  const db = poolAs("warden_migrate", database.name);
+  const client = await db.connect();
+  try {
+    const shipped = await shippedMigrationNames();
+    const main = await migrationsNamed(MAIN_AT_ASK_WARDEN_MIGRATIONS);
+    try {
+      const atMain = await migrate(db, main.folder);
+      expect(atMain.error).toBeUndefined();
+      expect(atMain.applied).toEqual(MAIN_AT_ASK_WARDEN_MIGRATIONS);
+    } finally {
+      await main.remove();
+    }
+    // The tables' row-level security is forced, on their owner too: the client runs as one Team.
+    const team = `org_upgrade_${randomUUID()}`;
+    await client.query("select set_config('warden.team_id', $1, false)", [team]);
+    await client.query("insert into teams (id) values ($1)", [team]);
+    await client.query(
+      "insert into team_members (team_id, user_id, role) values ($1, 'user_admin', 'admin')",
+      [team],
+    );
+    await client.query(
+      "insert into chat_conversations (team_id, id, user_id) values ($1, 'chat_1', 'user_admin')",
+      [team],
+    );
 
-it("keeps a stored Laptop profile's Langfuse target across 0042, then takes one with neither half and refuses one with a half", async () => {
+    const upgrade = await migrate(db);
+
+    expect(upgrade.error).toBeUndefined();
+    expect(upgrade.applied).toEqual(
+      shipped.filter((name) => !MAIN_AT_ASK_WARDEN_MIGRATIONS.includes(name)),
+    );
+    const { rows } = await client.query<{ name: string }>(
+      "select name from kysely_migration order by timestamp, name",
+    );
+    expect(rows.map((row) => row.name)).toEqual(shipped);
+    const kept = await client.query("select id, user_id from chat_conversations");
+    expect(kept.rows).toEqual([{ id: "chat_1", user_id: "user_admin" }]);
+    // This spec's tables take the stored person: a Device for the Admin main stored.
+    await client.query(
+      "insert into devices (team_id, user_id, kind, token_hash) values ($1, 'user_admin', 'company', $2)",
+      [team, "a".repeat(64)],
+    );
+  } finally {
+    client.release();
+    await db.end();
+    await database.drop();
+  }
+}, 30_000);
+
+/** The migration that makes a Laptop profile's Langfuse target optional, both or neither (#1221). */
+const OPTIONAL_LANGFUSE = "0039_laptop_profile_optional_langfuse";
+
+it("keeps a stored Laptop profile's Langfuse target across 0039, then takes one with neither half and refuses one with a half", async () => {
   const database = await createTestDatabase();
   const db = poolAs("warden_migrate", database.name);
   const client = await db.connect();

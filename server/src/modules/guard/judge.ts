@@ -22,7 +22,7 @@ import { agentEventsHash, Status, type MaskedAgentEvent, type SpotRun } from "@w
 import type { Findings } from "../../findings/index.ts";
 import { TraceNotSent, type JudgeTrace, type TracedCall, type Tracer } from "../../langfuse.ts";
 import type { Logger } from "../../log.ts";
-import { UNBILLED, UNPRICED_CALL_USD, type Settlement, type Spending } from "../../spending.ts";
+import { answeredCost, UNBILLED, UNPRICED_CALL_USD, type Spending } from "../../spending.ts";
 import type { AgentSessions, HeldClaim, ReadAgentEvent, SessionOutcome } from "./agent-sessions.ts";
 import {
   ModelCallFailed,
@@ -86,17 +86,6 @@ async function appliedRunFlagged(
   return judged.some(
     (finding) => finding.first_seen_scan === spotRunId || finding.last_seen_scan === spotRunId,
   );
-}
-
-/** What a paid call that answered cost: what its usage stated, or UNPRICED_CALL_USD when it stated no cost. */
-function answeredCost(usage: ModelUsage | undefined): Settlement {
-  const tokens = {
-    inputTokens: usage?.inputTokens ?? null,
-    outputTokens: usage?.outputTokens ?? null,
-  };
-  return usage?.costUsd === undefined
-    ? { ...tokens, costUsd: UNPRICED_CALL_USD, costBasis: "assumed" }
-    : { ...tokens, costUsd: usage.costUsd, costBasis: "stated" };
 }
 
 /** Whether a failed call may have cost money: all but a call refused before it ran. */
