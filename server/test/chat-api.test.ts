@@ -16,7 +16,7 @@ import { createFindings, type Findings } from "../src/findings/index.ts";
 import { TraceNotSent, type ChatTrace, type Tracer } from "../src/langfuse.ts";
 import { createLogger } from "../src/log.ts";
 import { CHAT_MODEL, chatStreamingModel } from "../src/modules/chat/answers.ts";
-import { CHAT_CALL_MAX_CHARS } from "../src/modules/chat/chat-agent.ts";
+import { CHAT_CALL_MAX_CHARS, CHAT_HISTORY_MAX_CHARS } from "../src/modules/chat/chat-agent.ts";
 import {
   CHAT_BODY_MAX_BYTES,
   CHAT_FAILED,
@@ -871,6 +871,30 @@ describe("POST /api/chat/answers in a person's stored conversation (story 6, #11
 
     expect(rolesOf(calls[1]!)).toEqual(["system", "user", "assistant", "user"]);
     expect(messagesOf(calls[1]!)[2]!.content).toBe("Revoke the key, then");
+  });
+
+  it("keeps the earlier turn stored after a done answer whose question plus answer pass CHAT_HISTORY_MAX_CHARS, leaving that turn out (#1189)", async () => {
+    const { team, finding } = await guardTeam();
+    const long = "x".repeat(CHAT_HISTORY_MAX_CHARS);
+    const { app, calls } = chatApp({
+      conversations: stored(),
+      reply: inTurn(
+        () => streamedAnswer(ANSWER, USAGE),
+        () => streamedAnswer([long], USAGE),
+      ),
+    });
+    await ask(app, team, MEMBER, { finding_id: finding.id, question: "Is this key live?" });
+    const answer = await ask(app, team, MEMBER, { finding_id: finding.id, question: "Tell all?" });
+    expect(answer.events.at(-1)).toEqual({ type: "done" });
+    expect(joined(answer.events)).toBe(long);
+
+    await ask(app, team, MEMBER, { finding_id: finding.id, question: "And now?" });
+
+    const sent = messagesOf(calls[2]!);
+    expect(rolesOf(calls[2]!)).toEqual(["system", "user", "assistant", "user"]);
+    expect(sent[1]!.content).toBe("Is this key live?");
+    expect(sent[2]!.content).toBe(ANSWER.join(""));
+    expect(JSON.stringify(sent)).not.toContain(long);
   });
 
   it("stores a turn holding every call's text, joined as streamed", async () => {

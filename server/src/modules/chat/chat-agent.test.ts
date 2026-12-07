@@ -537,6 +537,30 @@ describe("Ask Warden's agent in a stored conversation (#1185)", () => {
 
     expect(turns.map((turn) => turn.question)).toEqual(["q2", "q3"]);
   });
+
+  it("keeps the earlier turns that fit when the newest turn alone is over CHAT_HISTORY_MAX_CHARS, leaving that turn out (#1189)", async () => {
+    const checkpointer = new MemorySaver();
+    const conversation = "conversation-1";
+    const turnOf = (n: number, chars: number): ChatTurn => ({
+      question: `q${n}`,
+      finding: "f-1",
+      answer: "a".repeat(chars - `q${n}`.length),
+    });
+    for (const turn of [turnOf(1, 10), turnOf(2, 20), turnOf(3, CHAT_HISTORY_MAX_CHARS + 1)]) {
+      const agent = createChatAgent({
+        call: callsIn(FINAL).call,
+        tools: new Map(),
+        checkpointer,
+        conversation,
+      });
+      await agent.run(MESSAGES);
+      await agent.remember(turn);
+    }
+
+    const turns = await storedTurns(checkpointer, conversation);
+
+    expect(turns.map((turn) => turn.question)).toEqual(["q1", "q2"]);
+  });
 });
 
 describe("fitHistory (#1185)", () => {

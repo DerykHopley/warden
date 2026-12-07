@@ -411,14 +411,16 @@ function newestTurns(turns: readonly ChatTurn[], room: number): ChatTurn[] {
   let left = room;
   let from = turns.length;
   while (from > 0) {
-    const turn = turns[from - 1]!;
-    const size = turn.question.length + turn.answer.length;
+    const size = sizeOf(turns[from - 1]!);
     if (size > left) break;
     left -= size;
     from--;
   }
   return turns.slice(from);
 }
+
+/** A turn's characters as sent: its question and its answer. */
+const sizeOf = (turn: ChatTurn) => turn.question.length + turn.answer.length;
 
 /** The thread config for `conversation`, in the graph's own namespace. */
 const threadOf = (conversation: string) => ({
@@ -591,10 +593,16 @@ const AgentState = Annotation.Root({
   ran: Annotation<string[]>({ reducer: (held, added) => held.concat(added), default: () => [] }),
   /**
    * The conversation's turns, oldest first (#1185): the one channel a question carries over to the next. Only the
-   * newest that CHAT_HISTORY_MAX_CHARS could send are kept, so it never grows past what a question may send.
+   * newest that CHAT_HISTORY_MAX_CHARS could send are kept, so it never grows past what a question may send. A turn
+   * over CHAT_HISTORY_MAX_CHARS alone, which no question could send, is left out by itself, so it never takes the
+   * earlier turns with it (#1189).
    */
   turns: Annotation<ChatTurn[]>({
-    reducer: (held, added) => newestTurns(held.concat(added), CHAT_HISTORY_MAX_CHARS),
+    reducer: (held, added) =>
+      newestTurns(
+        held.concat(added).filter((turn) => sizeOf(turn) <= CHAT_HISTORY_MAX_CHARS),
+        CHAT_HISTORY_MAX_CHARS,
+      ),
     default: () => [],
   }),
 });
