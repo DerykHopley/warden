@@ -5,7 +5,18 @@
 // CHAT_CALL_MAX_CHARS characters. Its four tools read and never write: each is built per question, bound to the Team
 // and the focused Finding, takes no argument, and reads only through the Team's own connection (ADR 0006); pack_rules
 // reads nothing (#1169). No result names a person, a Scan's or Spot run's id, or another Asset.
-import { Annotation, END, START, StateGraph } from "@langchain/langgraph";
+import type { RunnableConfig } from "@langchain/core/runnables";
+import {
+  Annotation,
+  BaseCheckpointSaver,
+  END,
+  Overwrite,
+  START,
+  StateGraph,
+  type Checkpoint,
+  type CheckpointMetadata,
+  type CheckpointTuple,
+} from "@langchain/langgraph";
 import { STATUS_WORDS, type Finding, type RuleId } from "@warden/contracts";
 import { runName, sameAsset, type Findings, type HistoryEntry } from "../../findings/index.ts";
 import { DEFAULT_PACK, DEFAULT_PACK_RULE_IDS } from "../guard/default-pack.ts";
@@ -28,6 +39,26 @@ export const CHAT_MAX_CALLS = 4;
 
 /** The most characters one call's messages hold, about 8k input tokens (spec #1072, Q12). */
 export const CHAT_CALL_MAX_CHARS = 32_000;
+
+/**
+ * The most characters a question's earlier turns take in its calls, about 2k tokens (spec #1072, Q12, #1185): never
+ * more than the room CHAT_CALL_MAX_CHARS leaves after the system and current user messages.
+ */
+export const CHAT_HISTORY_MAX_CHARS = 8_000;
+
+/**
+ * One earlier question of a conversation (#1185): the question as the person typed it (trimmed), the focused Finding's
+ * id, and the answer's text as the person received it.
+ */
+export type ChatTurn = { question: string; finding: string; answer: string };
+
+/** Reading or storing the conversation failed: the answer ends failed, and the route logs the cause's name only. */
+export class ConversationFailed extends Error {
+  override name = "ConversationFailed";
+  constructor(cause: unknown) {
+    super("Ask Warden's conversation couldn't be read or stored", { cause });
+  }
+}
 
 /** The result a tool name the model made up gets; nothing is read for it. */
 export const NO_SUCH_TOOL = "No such tool.";
@@ -328,10 +359,117 @@ export type AgentOutcome = { answer: StreamedAnswer; calls: number; cutShort: bo
 
 export interface ChatAgent {
   /**
-   * Answers from `messages` (the system and user messages): calls, tools and calls again until an answer asks for no
-   * tool. Throws what a call throws, and ToolFailed for a tool read that threw.
+   * Answers from `messages` (the system message, any earlier turns, and the user message): calls, tools and calls
+   * again until an answer asks for no tool. Throws what a call throws, ToolFailed for a tool read that threw, and
+   * ConversationFailed when the conversation's checkpoint can't be read or written.
    */
   run(messages: AgentMessage[]): Promise<AgentOutcome>;
+  /**
+   * Stores `turn` as the conversation's newest, which makes it the conversation's last message; nothing without a
+   * checkpointer. Throws ConversationFailed when it can't be stored.
+   */
+  remember(turn: ChatTurn): Promise<void>;
+}
+
+/**
+ * `messages` (the system message, then the current user message) with `turns`' newest whole turns between them, each
+ * a user message with its question alone and an assistant message with its answer: at most `historyMax` characters,
+ * and never more than the room `callMax` leaves after the two messages. The oldest are dropped first; a turn that
+ * doesn't fit drops it and every older one.
+ */
+export function fitHistory(
+  messages: AgentMessage[],
+  turns: readonly ChatTurn[],
+  { historyMax = CHAT_HISTORY_MAX_CHARS, callMax = CHAT_CALL_MAX_CHARS } = {},
+): AgentMessage[] {
+  const [system, ...rest] = messages;
+  if (system === undefined || turns.length === 0) return messages;
+  let room = Math.min(historyMax, callMax - charsOf(messages));
+  const kept: AgentMessage[] = [];
+  for (const turn of [...turns].reverse()) {
+    const size = turn.question.length + turn.answer.length;
+    if (size > room) break;
+    room -= size;
+    kept.unshift(
+      { role: "user", content: turn.question },
+      { role: "assistant", content: turn.answer, toolCalls: [] },
+    );
+  }
+  return [system, ...kept, ...rest];
+}
+
+/** The thread config for `conversation`, in the graph's own namespace. */
+const threadOf = (conversation: string) => ({
+  configurable: { thread_id: conversation, checkpoint_ns: "" },
+});
+
+/** `conversation`'s stored turns, oldest first, read through `checkpointer`; none when it holds none. */
+export async function storedTurns(
+  checkpointer: BaseCheckpointSaver,
+  conversation: string,
+): Promise<ChatTurn[]> {
+  const tuple = await checkpointer.getTuple(threadOf(conversation));
+  const turns = tuple?.checkpoint.channel_values.turns;
+  return Array.isArray(turns) ? (turns as ChatTurn[]) : [];
+}
+
+/** `inner`, with each of its failures thrown as ConversationFailed, so the route can tell them from a call's. */
+class FailingAsConversation extends BaseCheckpointSaver {
+  private readonly inner: BaseCheckpointSaver;
+
+  constructor(inner: BaseCheckpointSaver) {
+    super(inner.serde);
+    this.inner = inner;
+  }
+
+  async #wrapped<T>(work: () => Promise<T>): Promise<T> {
+    try {
+      return await work();
+    } catch (error) {
+      throw new ConversationFailed(error);
+    }
+  }
+
+  override getTuple(config: RunnableConfig): Promise<CheckpointTuple | undefined> {
+    return this.#wrapped(() => this.inner.getTuple(config));
+  }
+
+  override async *list(
+    config: RunnableConfig,
+    options?: Parameters<BaseCheckpointSaver["list"]>[1],
+  ): AsyncGenerator<CheckpointTuple> {
+    try {
+      yield* this.inner.list(config, options);
+    } catch (error) {
+      throw new ConversationFailed(error);
+    }
+  }
+
+  override put(
+    config: RunnableConfig,
+    checkpoint: Checkpoint,
+    metadata: CheckpointMetadata,
+    newVersions: Parameters<BaseCheckpointSaver["put"]>[3],
+  ): Promise<RunnableConfig> {
+    return this.#wrapped(() => this.inner.put(config, checkpoint, metadata, newVersions));
+  }
+
+  override putWrites(
+    config: RunnableConfig,
+    writes: Parameters<BaseCheckpointSaver["putWrites"]>[1],
+    taskId: string,
+    taskPath?: string,
+  ): Promise<void> {
+    return this.#wrapped(() => this.inner.putWrites(config, writes, taskId, taskPath));
+  }
+
+  override deleteThread(threadId: string): Promise<void> {
+    return this.#wrapped(() => this.inner.deleteThread(threadId));
+  }
+
+  override getNextVersion(current: number | undefined): number {
+    return this.inner.getNextVersion(current);
+  }
 }
 
 const AgentState = Annotation.Root({
@@ -347,6 +485,11 @@ const AgentState = Annotation.Root({
   cutShort: Annotation<boolean>({ reducer: (_, next) => next, default: () => false }),
   /** The tools already run in this question, each once (#1163). */
   ran: Annotation<string[]>({ reducer: (held, added) => held.concat(added), default: () => [] }),
+  /** The conversation's turns, oldest first (#1185): the one channel a question carries over to the next. */
+  turns: Annotation<ChatTurn[]>({
+    reducer: (held, added) => held.concat(added),
+    default: () => [],
+  }),
 });
 
 /**
@@ -382,18 +525,31 @@ const askedFor = (answer: StreamedAnswer | undefined) =>
  * of `maxChars` once the messages so far and the assistant turn are counted: the tools read for this answer first, then
  * the repeat lines and NO_SUCH_TOOL, each group shortest first, each result leaving the least room the ones after it
  * need. When even a cut result can't fit, no more calls are made, as at `maxCalls`.
+ *
+ * With `checkpointer` and `conversation` (#1185), the graph's state is stored as that conversation's, written once
+ * when a question ends, and `remember` adds a turn to it. A question's own state (its messages, call count, tools run,
+ * answer and `cutShort`) starts empty whatever the last question left; only the turns carry over. Without them it runs
+ * as before, with nothing stored.
  */
 export function createChatAgent({
   call,
   tools,
   maxCalls = CHAT_MAX_CALLS,
   maxChars = CHAT_CALL_MAX_CHARS,
+  checkpointer,
+  conversation,
 }: {
   call: AgentCall;
   tools: ChatTools;
   maxCalls?: number;
   maxChars?: number;
+  checkpointer?: BaseCheckpointSaver;
+  conversation?: string;
 }): ChatAgent {
+  if ((checkpointer === undefined) !== (conversation === undefined)) {
+    throw new Error("Ask Warden's agent needs a checkpointer and a conversation together");
+  }
+  const saver = checkpointer === undefined ? undefined : new FailingAsConversation(checkpointer);
   const graph = new StateGraph(AgentState)
     .addNode("model", async ({ messages, calls }) => {
       const last = calls + 1 >= maxCalls;
@@ -488,17 +644,34 @@ export function createChatAgent({
       askedFor(answer).length > 0 && !cutShort && calls < maxCalls ? "tools" : END,
     )
     .addConditionalEdges("tools", ({ cutShort }) => (cutShort ? END : "model"))
-    .compile();
+    .compile(saver === undefined ? {} : { checkpointer: saver });
 
+  const thread = conversation === undefined ? {} : threadOf(conversation);
   return {
     async run(messages) {
       langSmithOff();
       const state = await graph.invoke(
-        { messages },
-        // Each call is a model step and a tools step, so the cap is reached well before the limit.
-        { recursionLimit: 2 * maxCalls + 2 },
+        // Overwrite, so a stored conversation's last question leaves this one nothing but its turns.
+        {
+          messages: new Overwrite(messages),
+          ran: new Overwrite([]),
+          calls: 0,
+          answer: undefined,
+          cutShort: false,
+        },
+        {
+          // Each call is a model step and a tools step, so the cap is reached well before the limit.
+          recursionLimit: 2 * maxCalls + 2,
+          // One write when the question ends, not one per step.
+          ...(saver === undefined ? {} : { ...thread, durability: "exit" as const }),
+        },
       );
       return { answer: state.answer!, calls: state.calls, cutShort: state.cutShort };
+    },
+    async remember(turn) {
+      if (saver === undefined) return;
+      // As the model node: its answer is the turn's.
+      await graph.updateState(thread, { turns: [turn] }, "model");
     },
   };
 }

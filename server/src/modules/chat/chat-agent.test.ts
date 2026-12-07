@@ -7,16 +7,23 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentMessage, StreamedAnswer } from "../guard/judge-model.ts";
 import type { Finding } from "@warden/contracts";
 import { runName, type HistoryEntry } from "../../findings/index.ts";
+import { MemorySaver } from "@langchain/langgraph";
 import {
+  CHAT_CALL_MAX_CHARS,
+  CHAT_HISTORY_MAX_CHARS,
+  CHAT_MAX_CALLS,
   charsOf,
   chatTools,
   createChatAgent,
+  fitHistory,
   fitToolResult,
   NO_SUCH_TOOL,
+  storedTurns,
   TOOL_ALREADY_ANSWERED,
   type AgentCall,
   type ChatToolReads,
   type ChatTools,
+  type ChatTurn,
 } from "./chat-agent.ts";
 import { CUT_MARK } from "./chat-prompt.ts";
 import { DEFAULT_PACK } from "../guard/default-pack.ts";
@@ -460,5 +467,119 @@ describe("Ask Warden's scan_coverage (#1169)", () => {
       expect(cut).toMatch(/when one does, a Rule with no line may be one of those left out/);
       expect(cut).not.toMatch(/A Rule not listed has had no Scan cover it here/);
     });
+  });
+});
+
+describe("Ask Warden's agent in a stored conversation (#1185)", () => {
+  it("starts each question's calls, tools run and messages empty: after one that used fix_pr in 3 calls, the next makes CHAT_MAX_CALLS calls and reads fix_pr again", async () => {
+    const checkpointer = new MemorySaver();
+    const conversation = "conversation-1";
+    const { reads, tools } = countedTools();
+    const first = callsIn(asking(["fix_pr"], "a_"), asking(["status_history"], "b_"), FINAL);
+    const firstAgent = createChatAgent({ call: first.call, tools, checkpointer, conversation });
+    const firstOutcome = await firstAgent.run(MESSAGES);
+    await firstAgent.remember({
+      question: "Why is this Finding Open?",
+      finding: "f-1",
+      answer: "Answered.",
+    });
+    expect(firstOutcome.calls).toBe(3);
+
+    const next: AgentMessage[] = [
+      { role: "system", content: "Answer." },
+      { role: "user", content: "And how do I fix that?" },
+    ];
+    const second = callsIn(
+      asking(["fix_pr"], "c_"),
+      asking(["status_history"], "d_"),
+      asking(["pack_rules"], "e_"),
+      FINAL,
+    );
+    const outcome = await createChatAgent({
+      call: second.call,
+      tools,
+      checkpointer,
+      conversation,
+    }).run(next);
+
+    expect(outcome.calls).toBe(CHAT_MAX_CALLS);
+    expect(second.seen).toHaveLength(CHAT_MAX_CALLS);
+    expect(second.seen[0]).toEqual(next);
+    expect(reads).toEqual({ status_history: 2, fix_pr: 2 });
+    expect(toolResults(second.seen[1]!)).toEqual([["c_1", "<fix_pr>\nfix_pr result\n</fix_pr>"]]);
+    expect(await storedTurns(checkpointer, conversation)).toEqual([
+      { question: "Why is this Finding Open?", finding: "f-1", answer: "Answered." },
+    ]);
+  });
+});
+
+describe("fitHistory (#1185)", () => {
+  const system: AgentMessage = { role: "system", content: "Answer." };
+  const user: AgentMessage = { role: "user", content: "And now?" };
+  /** A turn of exactly `chars` characters, its question `q<n>` and its answer padded to fit. */
+  const turnOf = (n: number, chars: number): ChatTurn => {
+    const question = `q${n}`;
+    return { question, finding: "f-1", answer: "a".repeat(chars - question.length) };
+  };
+  const questionsIn = (messages: AgentMessage[]) =>
+    messages.flatMap((m) => (m.role === "user" ? [m.content] : []));
+
+  it("puts each turn between the system and user messages as its question, then its answer", () => {
+    const turns = [
+      { question: "Why Open?", finding: "f-1", answer: "Nobody fixed it." },
+      { question: "Who can?", finding: "f-2", answer: "A Lead." },
+    ];
+
+    expect(fitHistory([system, user], turns)).toEqual([
+      system,
+      { role: "user", content: "Why Open?" },
+      { role: "assistant", content: "Nobody fixed it.", toolCalls: [] },
+      { role: "user", content: "Who can?" },
+      { role: "assistant", content: "A Lead.", toolCalls: [] },
+      user,
+    ]);
+  });
+
+  it("keeps every turn when they total CHAT_HISTORY_MAX_CHARS exactly", () => {
+    const turns = [1, 2, 3, 4].map((n) => turnOf(n, CHAT_HISTORY_MAX_CHARS / 4));
+
+    const fitted = fitHistory([system, user], turns);
+
+    expect(questionsIn(fitted)).toEqual(["q1", "q2", "q3", "q4", "And now?"]);
+    expect(charsOf(fitted) - charsOf([system, user])).toBe(CHAT_HISTORY_MAX_CHARS);
+  });
+
+  it("one character over CHAT_HISTORY_MAX_CHARS drops the oldest whole turn", () => {
+    const turns = [
+      turnOf(1, CHAT_HISTORY_MAX_CHARS / 4 + 1),
+      ...[2, 3, 4].map((n) => turnOf(n, CHAT_HISTORY_MAX_CHARS / 4)),
+    ];
+
+    expect(questionsIn(fitHistory([system, user], turns))).toEqual(["q2", "q3", "q4", "And now?"]);
+  });
+
+  it("drops a newer turn too big to fit, and every one older than it", () => {
+    const turns = [turnOf(1, 10), turnOf(2, CHAT_HISTORY_MAX_CHARS + 1), turnOf(3, 10)];
+
+    expect(questionsIn(fitHistory([system, user], turns))).toEqual(["q3", "And now?"]);
+  });
+
+  it("with a record leaving less room than CHAT_HISTORY_MAX_CHARS, keeps only the turns that room holds", () => {
+    const record: AgentMessage = {
+      role: "user",
+      content: "r".repeat(CHAT_CALL_MAX_CHARS - charsOf([system]) - 5_000),
+    };
+    const turns = [1, 2, 3].map((n) => turnOf(n, 2_000));
+
+    const fitted = fitHistory([system, record], turns);
+
+    expect(fitted).toHaveLength(2 + 2 * 2);
+    expect(fitted.at(-1)).toEqual(record);
+    expect(charsOf(fitted)).toBeLessThanOrEqual(CHAT_CALL_MAX_CHARS);
+    expect(questionsIn(fitted).slice(0, -1)).toEqual(["q2", "q3"]);
+  });
+
+  it("sends exactly the two messages with no earlier turn", () => {
+    expect(fitHistory([system, user], [])).toEqual([system, user]);
   });
 });

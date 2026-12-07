@@ -126,6 +126,43 @@ export interface Database {
     place: ColumnType<unknown, string | null | undefined, string | null>;
   };
 
+  /**
+   * One row per Ask Warden conversation (0029_chat_conversations): whose it is, when it started (the person's latest
+   * has the newest start), and when its newest turn was stored. Written only by the chat module's checkpointer and
+   * daily step.
+   */
+  chat_conversations: {
+    team_id: string;
+    id: string;
+    user_id: string;
+    started_at: Generated<Date>;
+    last_message_at: Generated<Date>;
+  };
+
+  /** A conversation's newest LangGraph checkpoint, serialised (0029_chat_conversations); deleted with it. */
+  chat_checkpoints: {
+    team_id: string;
+    conversation_id: string;
+    checkpoint_id: string;
+    parent_checkpoint_id: string | null;
+    type: string;
+    checkpoint: Buffer;
+    metadata: Buffer;
+  };
+
+  /** The pending writes of a conversation's newest checkpoint (0029_chat_conversations); deleted with it. */
+  chat_checkpoint_writes: {
+    team_id: string;
+    conversation_id: string;
+    checkpoint_id: string;
+    task_id: string;
+    idx: number;
+    channel: string;
+    type: string;
+    value: Buffer;
+    task_path: Generated<string>;
+  };
+
   /** One row per Finding, every Finding v1 field (0003_findings). Written only by the Findings module. */
   findings: {
     team_id: string;

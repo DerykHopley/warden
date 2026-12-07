@@ -9,7 +9,10 @@
 // left. A ledger that can't reserve is the app's error, never the model's. A failure logs its step and status (or a
 // tool's name) only, never the question, the record, a tool's result or the answer. Each question that reaches the
 // reservation sends Langfuse one metadata-only trace (#1136, spec Q13) with a generation per call, after the answer's
-// end event or before its 429 or 502, so it never delays or changes what the person gets.
+// end event or before its 429 or 502, so it never delays or changes what the person gets. Each question continues the
+// asking person's latest conversation (#1185, story 6): its earlier turns go before the question, and an answer that
+// ends done is stored as its newest turn, through a checkpointer bound to that person in that Team.
+import { randomUUID } from "node:crypto";
 import {
   ChatQuestion,
   type ChatEvent,
@@ -45,11 +48,15 @@ import { createChatMessages, QuestionRefused } from "./answers.ts";
 import {
   CHAT_TOOLS,
   chatTools,
+  ConversationFailed,
   createChatAgent,
+  fitHistory,
+  storedTurns,
   ToolFailed,
   type AgentCall,
   type ChatTools,
 } from "./chat-agent.ts";
+import type { ChatConversations } from "./chat-conversations.ts";
 import { CHAT_AGENT_SYSTEM } from "./chat-prompt.ts";
 
 /** The questions one person in a Team may ask in an hour, counted before the Finding is read, so refusals count. */
@@ -98,6 +105,14 @@ type Started = { model: string; at: Date };
 /** A call that's been reserved and opened: what the agent's `AgentCall` reads it from. */
 type Opened = { reservation: Reservation; stream: ModelStream; started: Started };
 
+/** The person's conversation the question continues: its id, its checkpointer, and the question's turn so far. */
+type Continued = {
+  conversation: string;
+  checkpointer: ReturnType<ChatConversations["checkpointer"]>;
+  question: string;
+  finding: string;
+};
+
 /**
  * The answer ended before the agent did: a later call was limited or failed, and its end event says which; or the
  * person left, so no later call is made, and it ends as an agent cut short does.
@@ -137,6 +152,9 @@ const toolNames = (answer: StreamedAnswer, tools: ChatTools) =>
  * Ask Warden's route. `model` is the chat's streaming model (`chatStreamingModel`), or undefined on a server with no
  * OpenRouter key, where the route answers 503. `now` is the hourly limit's clock. `tracing`, when Langfuse's keys are
  * set, gets each question that reached the reservation. `findings`, `fixPrs` and `writeGrants` are read only.
+ * `conversations` (#1185) keeps each person's conversation: each question continues the asking person's latest, its
+ * earlier turns sent before it, and an answer that ends done is stored as its newest turn. Undefined, each question
+ * stands alone and nothing is kept.
  */
 export function chatRoutes(deps: {
   findings: Pick<Findings, "list" | "history" | "byIds" | "coverageSince" | "listByRules">;
@@ -146,10 +164,11 @@ export function chatRoutes(deps: {
   spending: Pick<Spending, "reserve" | "settle">;
   model: StreamingModel | undefined;
   logger: Logger;
+  conversations: ChatConversations | undefined;
   now?: () => number;
   tracing?: Pick<Tracer, "sendChatQuestion">;
 }): MountRoutes {
-  const { spending, model, logger, tracing } = deps;
+  const { spending, model, logger, tracing, conversations } = deps;
   const messagesFor = createChatMessages({ ...deps, system: CHAT_AGENT_SYSTEM });
   const questions = createAttemptLimit({
     max: CHAT_QUESTIONS_PER_HOUR,
@@ -245,7 +264,9 @@ export function chatRoutes(deps: {
    * body cancelled), it stops writing and makes no later call. The question's trace is sent after the end event and
    * before the body closes, so the person waits for nothing and the send stays inside the request; the body closes once
    * the send has ended, however it ended. The work is the stream's own start, never a detached promise: anything it didn't expect errors the body
-   * rather than going unobserved.
+   * rather than going unobserved. With `continued`, the agent runs in the person's conversation, and an answer that
+   * ends done while they're still there is stored as its newest turn, with the text they got; one the conversation
+   * can't store ends failed.
    */
   function answerBody(
     traced: Traced,
@@ -253,6 +274,7 @@ export function chatRoutes(deps: {
     messages: AgentMessage[],
     first: Opened,
     calls: TracedCall[],
+    continued: Continued | undefined,
   ) {
     const { team } = traced;
     const encoder = new TextEncoder();
@@ -270,6 +292,8 @@ export function chatRoutes(deps: {
         let wrote = false;
         // Whether text was written before the latest call began: a later call's refusal ends done when it was.
         let wroteBefore = false;
+        // The text the person got, joined as streamed: the turn's answer.
+        let received = "";
         let opened: Opened | undefined = first;
 
         // Each of the agent's calls: the first is already open; each later one is reserved and opened here, while the
@@ -299,9 +323,13 @@ export function chatRoutes(deps: {
           let thisCallWrote = false;
           try {
             const answered = await stream.read((text) => {
-              if (!thisCallWrote && wrote) send({ type: "text", text: BETWEEN_CALLS });
+              if (!thisCallWrote && wrote) {
+                send({ type: "text", text: BETWEEN_CALLS });
+                received += BETWEEN_CALLS;
+              }
               thisCallWrote = wrote = true;
               send({ type: "text", text });
+              received += text;
             });
             const endedAt = new Date();
             // An answer cut at its token cap counts as answered.
@@ -328,7 +356,14 @@ export function chatRoutes(deps: {
         let end: ChatEvent;
         let outcome: ChatTrace["outcome"];
         try {
-          const { answer, cutShort } = await createChatAgent({ call, tools }).run(messages);
+          const agent = createChatAgent({
+            call,
+            tools,
+            ...(continued === undefined
+              ? {}
+              : { checkpointer: continued.checkpointer, conversation: continued.conversation }),
+          });
+          const { answer, cutShort } = await agent.run(messages);
           // An agent cut short at its cap answers with what it wrote, and refuses when it wrote nothing. A later call's
           // refusal after earlier calls wrote text ends done, with that text.
           if ((answer.refusal && !wroteBefore) || (cutShort && !wrote)) {
@@ -338,6 +373,11 @@ export function chatRoutes(deps: {
             end =
               answer.truncated && !cutShort ? { type: "done", truncated: true } : { type: "done" };
             outcome = "answered";
+            // A person who left got only part of it, so nothing is stored for them.
+            if (continued !== undefined && writing) {
+              const { question, finding } = continued;
+              await agent.remember({ question, finding, answer: received });
+            }
           }
         } catch (error) {
           if (error instanceof AnswerEnded && error.outcome === "left") {
@@ -350,6 +390,12 @@ export function chatRoutes(deps: {
           } else {
             if (error instanceof ToolFailed) {
               logger.warn("Ask Warden's tool failed", { step: "tool", tool: error.tool });
+            } else if (error instanceof ConversationFailed) {
+              // The cause's name only: its message may hold what the checkpoint held.
+              logger.warn("Ask Warden's conversation couldn't be stored", {
+                step: "conversation",
+                failure: error.cause instanceof Error ? error.cause.name : "an error",
+              });
             } else if (!(error instanceof AnswerEnded)) {
               logger.warn("Ask Warden's agent failed", {
                 step: "agent",
@@ -409,13 +455,29 @@ export function chatRoutes(deps: {
       const traced: Traced = { team, module: asked.focus.module, rule: asked.focus.rule_id };
       const tools = chatTools(deps, team, asked.focus);
 
+      // The person's latest conversation, or their first, and its earlier turns: read before the reservation, so one
+      // that can't be read goes to the app's error handler with no call made.
+      let continued: Continued | undefined;
+      let messages: AgentMessage[] = asked.messages;
+      if (conversations !== undefined) {
+        const conversation = (await conversations.latest(team, person)) ?? randomUUID();
+        const checkpointer = conversations.checkpointer(team, person);
+        messages = fitHistory(asked.messages, await storedTurns(checkpointer, conversation));
+        continued = {
+          conversation,
+          checkpointer,
+          question: parsed.data.question.trim(),
+          finding: asked.focus.id,
+        };
+      }
+
       // The first call is opened before the answer begins, so a refusal is still a status. It's the agent's first
       // call as the agent would make it: with the tools, and (CHAT_MAX_CALLS being more than one) free to use them.
       const calls: TracedCall[] = [];
       // A failed reservation (the ledger down) isn't the model's failure: it goes to the app's error handler as it came.
       let first;
       try {
-        first = await open(team, asked.messages, { tools: CHAT_TOOLS }, calls);
+        first = await open(team, messages, { tools: CHAT_TOOLS }, calls);
       } catch (error) {
         if (!(error instanceof CallNotOpened)) throw error;
         await sendTrace({ ...traced, outcome: "failed", calls });
@@ -427,7 +489,7 @@ export function chatRoutes(deps: {
         return c.json(limited("team_daily"), 429);
       }
 
-      return c.body(answerBody(traced, tools, asked.messages, first, calls), 200, {
+      return c.body(answerBody(traced, tools, messages, first, calls, continued), 200, {
         "Content-Type": "application/x-ndjson",
         "Cache-Control": "no-store",
       });
