@@ -5,6 +5,7 @@
 // It reads and writes only through `withTeam`, and keeps each conversation's newest checkpoint alone, with that
 // checkpoint's pending writes: an older one is deleted in the transaction that writes a newer one. The person starts a
 // new conversation ("New chat") or deletes all of theirs in the Team ("Clear chat") through `start` and `clear` (#1188).
+// An answer still open when its conversation is cleared isn't stored, so the cleared turns never come back.
 import { randomUUID } from "node:crypto";
 import type { RunnableConfig } from "@langchain/core/runnables";
 import {
@@ -77,6 +78,8 @@ export function createChatCheckpointer({
 
 class ChatCheckpointer extends BaseCheckpointSaver {
   #queue: Promise<unknown> = Promise.resolve();
+  /** The conversations this checkpointer has read or written as the person's. */
+  readonly #seen = new Set<string>();
   private readonly withTeam: WithTeam;
   private readonly team: string;
   private readonly person: string;
@@ -106,14 +109,30 @@ class ChatCheckpointer extends BaseCheckpointSaver {
     return row.user_id === this.person ? ("mine" as const) : ("theirs" as const);
   }
 
-  /** Makes the conversation the person's when it isn't stored yet; throws, writing nothing, when it's another's. */
-  async #claim(tx: Transaction<Database>, conversation: string) {
-    await tx
-      .insertInto("chat_conversations")
-      .values({ team_id: this.team, id: conversation, user_id: this.person })
-      .onConflict((conflict) => conflict.columns(["team_id", "id"]).doNothing())
-      .execute();
-    if ((await this.#owner(tx, conversation)) !== "mine") throw new NotYourConversation();
+  /**
+   * Whether to write to the conversation. One not stored yet is made the person's (a first question's). One this
+   * checkpointer has already seen as the person's and is gone now (Clear chat deleted it while an answer was still
+   * open) is never made again, so its cleared turns don't come back: false, and nothing is written. Throws, writing
+   * nothing, when it's another's. Its row is locked until the write commits, so a Clear chat waits for it.
+   */
+  async #claim(tx: Transaction<Database>, conversation: string): Promise<boolean> {
+    if (!this.#seen.has(conversation)) {
+      await tx
+        .insertInto("chat_conversations")
+        .values({ team_id: this.team, id: conversation, user_id: this.person })
+        .onConflict((conflict) => conflict.columns(["team_id", "id"]).doNothing())
+        .execute();
+    }
+    const row = await tx
+      .selectFrom("chat_conversations")
+      .select("user_id")
+      .where("id", "=", conversation)
+      .forKeyShare()
+      .executeTakeFirst();
+    if (row === undefined) return false;
+    if (row.user_id !== this.person) throw new NotYourConversation();
+    this.#seen.add(conversation);
+    return true;
   }
 
   override getTuple(config: RunnableConfig): Promise<CheckpointTuple | undefined> {
@@ -122,6 +141,7 @@ class ChatCheckpointer extends BaseCheckpointSaver {
     return this.#inTurn(() =>
       this.withTeam(this.team, async (tx) => {
         if ((await this.#owner(tx, conversation)) !== "mine") return undefined;
+        this.#seen.add(conversation);
         let query = tx
           .selectFrom("chat_checkpoints")
           .selectAll()
@@ -215,7 +235,7 @@ class ChatCheckpointer extends BaseCheckpointSaver {
     }
     await this.#inTurn(() =>
       this.withTeam(this.team, async (tx) => {
-        await this.#claim(tx, conversation);
+        if (!(await this.#claim(tx, conversation))) return;
         await tx
           .insertInto("chat_checkpoints")
           .values({
@@ -280,7 +300,7 @@ class ChatCheckpointer extends BaseCheckpointSaver {
     );
     await this.#inTurn(() =>
       this.withTeam(this.team, async (tx) => {
-        await this.#claim(tx, conversation);
+        if (!(await this.#claim(tx, conversation))) return;
         // A write for a checkpoint older than the one stored would never be read again.
         const newer = await tx
           .selectFrom("chat_checkpoints")

@@ -118,6 +118,8 @@ test("Pin is offered at 1100px and wider, and not at 1024px", async ({ page }) =
 
   await page.setViewportSize({ width: 1100, height: 900 });
   await expect(panel(page).getByRole("button", { name: "Pin" })).toBeVisible();
+  // Pin keeps the Button's own side padding: only New chat and Clear chat are narrower.
+  await expect(panel(page).getByRole("button", { name: "Pin" })).toHaveCSS("padding-left", "18px");
 });
 
 test("pinned at 1400px, the page ends at or left of the panel's left edge", async ({ page }) => {

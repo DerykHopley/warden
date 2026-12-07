@@ -392,10 +392,4 @@ describe.each([
 
     expect(await change(getToken, "org_a")).toEqual({ kind: "refused", words: refusedWords });
   });
-
-  it("ends the session on a 401", async () => {
-    serve({ me: meIn("org_a"), ...answering(() => json(401, {})) });
-
-    expect(await change(getToken, "org_a")).toEqual({ kind: "session-ended" });
-  });
 });

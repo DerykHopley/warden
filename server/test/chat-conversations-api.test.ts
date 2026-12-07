@@ -25,7 +25,14 @@ import { createPatchAssessment, type PatchAssessments } from "../src/modules/pat
 import { createSpending, type Spending } from "../src/spending.ts";
 import { createWithTeam, type WithTeam } from "../src/with-team.ts";
 import { poolAs } from "./databases.ts";
-import { fakeOpenRouter, streamedAnswer, type FakeCall } from "./fake-openrouter.ts";
+import {
+  fakeOpenRouter,
+  piece,
+  streamed,
+  streamedAnswer,
+  usagePiece,
+  type FakeCall,
+} from "./fake-openrouter.ts";
 import {
   activeOrganization,
   ADMIN,
@@ -80,8 +87,13 @@ async function guardTeam() {
 function chatApp({
   model = true,
   conversations = createChatConversations({ withTeam }),
-}: { model?: boolean; conversations?: ChatConversations | null } = {}) {
-  const fake = fakeOpenRouter(() => streamedAnswer([ANSWER]));
+  answer = () => streamedAnswer([ANSWER]),
+}: {
+  model?: boolean;
+  conversations?: ChatConversations | null;
+  answer?: () => Response;
+} = {}) {
+  const fake = fakeOpenRouter(answer);
   const { app } = testApp({
     publicPem,
     withTeam,
@@ -311,6 +323,43 @@ describe("DELETE /api/chat/conversations (Clear chat)", () => {
       expect((await rowsOf(team, clearer)).conversations).toBe(0);
     },
   );
+
+  it("while an answer is still streaming (another tab), stores none of it: the cleared turns don't come back, and the answer still ends done", async () => {
+    const { team, finding } = await guardTeam();
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let holding = false;
+    const { app } = chatApp({
+      answer: () =>
+        holding
+          ? streamed([
+              piece(ANSWER),
+              { wait: held },
+              usagePiece({ prompt_tokens: 900, completion_tokens: 60 }),
+              "[DONE]",
+            ])
+          : streamedAnswer([ANSWER]),
+    });
+    await ask(app, team, MEMBER, finding, "Is this key live?");
+    holding = true;
+    // The question has read the conversation once its answer begins.
+    const open = await call(app, "POST", "/api/chat/answers", team, MEMBER, {
+      finding_id: finding,
+      question: "How do I fix it?",
+    });
+    expect(open.status).toBe(200);
+
+    expect((await clearChat(app, team, MEMBER)).status).toBe(204);
+    release();
+    const events = (await open.text())
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+
+    expect(events.at(-1)).toEqual({ type: "done" });
+    expect(await rowsOf(team, MEMBER)).toEqual({ conversations: 0, checkpoints: 0, writes: 0 });
+    expect(await conversationOf(app, team, MEMBER)).toEqual({ team, turns: [] });
+  });
 
   it("deletes none of the person's own conversations in another Team", async () => {
     const { team, finding } = await guardTeam();

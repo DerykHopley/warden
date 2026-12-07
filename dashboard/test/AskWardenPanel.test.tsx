@@ -3,9 +3,19 @@
 // chat (an answer streamed in, its ends and refusals, no Finding in focus), the person's stored choice, Esc, the divider's keys and an Organization switch. The whole App
 // renders, Clerk and Warden's server faked; jsdom's window is 1024px wide, where the panel starts closed. Its starting
 // state by width is tested below the UI (panel.test.ts); its layout, motion and drag in the browser (e2e/).
-import { createEvent, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
+import {
+  act,
+  createEvent,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { PendingProposal } from "@warden/contracts";
+import { useLayoutEffect } from "react";
+import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { App } from "../src/App.tsx";
 import { useAskWardenChat } from "../src/AskWardenPanel.tsx";
@@ -1083,6 +1093,141 @@ describe("the person's latest conversation (story 6)", () => {
       ["person", "Is this key live?"],
       ["warden", "Yes. Revoke it."],
     ]);
+  });
+
+  it("holds a question sent while the read is open until it answers, so an answer stored before the read can't show twice", async () => {
+    const read = deferred<Response>();
+    const answer = answerStream();
+    await openChat({ chatConversation: () => read.promise, chatAnswer: () => answer.response });
+    await vi.waitFor(() => expect(callsTo("/api/chat/conversation")).toHaveLength(1));
+
+    await send("What is this?");
+    await settle();
+    expect(callsTo("/api/chat/answers")).toHaveLength(0);
+
+    read.resolve(conversationOf());
+    await vi.waitFor(() => expect(callsTo("/api/chat/answers")).toHaveLength(1));
+    answer.send({ type: "text", text: "lodash 4.17.20 has a known vulnerability." });
+    answer.send({ type: "done" });
+    await vi.waitFor(() => expect(wardenMessage()).toHaveAttribute("aria-busy", "false"));
+    expect(messagesShown()).toEqual([
+      ...LOADED,
+      ["person", "What is this?"],
+      ["warden", "lodash 4.17.20 has a known vulnerability."],
+    ]);
+  });
+
+  describe.each([
+    ["New chat", "new", "newChat"],
+    ["Clear chat", "clear", "clearChat"],
+  ] as const)("when %s", (_name, which, route) => {
+    const hookIn = (routes: Routes, teamKnown = true) => {
+      serve({ me: meIn(TEAM, "member"), ...routes });
+      const onSessionEnded = vi.fn();
+      const hook = renderHook(
+        (props: { teamKnown: boolean }) =>
+          useAskWardenChat({
+            getToken: () => Promise.resolve("t"),
+            team: TEAM,
+            teamKnown: props.teamKnown,
+            onSessionEnded,
+          }),
+        { initialProps: { teamKnown } },
+      );
+      return { hook, onSessionEnded };
+    };
+
+    it.each<[string, () => Response]>([
+      ["is refused", () => json(500, { error: "boom" })],
+      ["finds the session ended", () => json(401, {})],
+    ])(
+      "%s while the read is open, the read runs again and its turns show",
+      async (_outcome, answer) => {
+        const first = deferred<Response>();
+        const { hook } = hookIn({
+          chatConversation: () =>
+            callsTo("/api/chat/conversation").length === 1 ? first.promise : conversationOf(),
+          [route]: answer,
+        });
+        await vi.waitFor(() => expect(callsTo("/api/chat/conversation")).toHaveLength(1));
+
+        await act(() => hook.result.current.change(which));
+
+        await vi.waitFor(() => expect(hook.result.current.loading).toBe(false));
+        expect(callsTo("/api/chat/conversation")).toHaveLength(2);
+        first.resolve(conversationOf());
+        await act(settle);
+        expect(hook.result.current.messages.map((m) => m.text)).toEqual(
+          LOADED.map(([, text]) => text),
+        );
+      },
+    );
+
+    it("is refused before the read starts, the read still runs once the shell knows the Team", async () => {
+      const { hook } = hookIn(
+        { chatConversation: () => conversationOf(), [route]: () => json(500, { error: "boom" }) },
+        false,
+      );
+
+      expect(await act(() => hook.result.current.change(which))).toBe(false);
+      expect(callsTo("/api/chat/conversation")).toHaveLength(0);
+      hook.rerender({ teamKnown: true });
+
+      await vi.waitFor(() => expect(hook.result.current.loading).toBe(false));
+      expect(hook.result.current.messages.map((m) => m.text)).toEqual(
+        LOADED.map(([, text]) => text),
+      );
+    });
+
+    it("is refused after a Team switch has rendered but before its effects ran, the new Team's chat shows no line", async () => {
+      // Outside act, so React runs the switch's effects in a later task, as in the browser, and the refusal lands
+      // between the switch's commit and its effects.
+      const actBefore = (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean })
+        .IS_REACT_ACT_ENVIRONMENT;
+      (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = false;
+      const container = document.createElement("div");
+      const root = createRoot(container);
+      onTestFinished(() => {
+        root.unmount();
+        (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = actBefore;
+      });
+      let team = TEAM;
+      const refused = deferred<Response>();
+      const bluebirds = [{ question: "Is this key live?", answer: "Yes. Revoke it." }];
+      serve({
+        me: () => meIn(team, "member")(),
+        chatConversation: () =>
+          team === TEAM ? conversationOf([]) : conversationOf(bluebirds, "org_b"),
+        [route]: () => refused.promise,
+      });
+      let chat!: ReturnType<typeof useAskWardenChat>;
+      const onSessionEnded = vi.fn();
+      const getToken = () => Promise.resolve("t");
+      // The switch's commit, before its effects: the refusal arrives here.
+      const onCommit = (committed: string) => {
+        if (committed === "org_b") refused.resolve(json(500, { error: "boom" }));
+      };
+      function Probe({ active }: { active: string }) {
+        chat = useAskWardenChat({ getToken, team: active, teamKnown: true, onSessionEnded });
+        useLayoutEffect(() => onCommit(active), [active]);
+        return null;
+      }
+      root.render(<Probe active={TEAM} />);
+      await vi.waitFor(() => expect(chat.loading).toBe(false));
+      void chat.change(which);
+      await vi.waitFor(() => expect(callsTo("/api/chat/conversations")).toHaveLength(1));
+
+      team = "org_b";
+      root.render(<Probe active="org_b" />);
+
+      // The render is scheduled, not done, when root.render returns: wait for the new Team's conversation.
+      await vi.waitFor(() =>
+        expect(chat.messages.map((m) => m.text)).toEqual(["Is this key live?", "Yes. Revoke it."]),
+      );
+      await settle();
+      expect(chat.notice).toBeNull();
+      expect(chat.changing).toBeNull();
+    });
   });
 
   it.each(["New chat", "Clear chat"])(
