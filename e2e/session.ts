@@ -378,6 +378,28 @@ export const MAPLE = {
  */
 export const MAPLE_LAPTOPS = "Maple laptops";
 
+export const VERA: Person = {
+  userId: "user_e2e_vera",
+  firstName: "Vera",
+  lastName: "Rubin",
+  email: "vera@nikau.test",
+};
+
+/**
+ * A fourteenth Team, for story 4 from Setup (e2e/laptop-profiles.spec.ts, #1222): the global setup opens it as Vera,
+ * its Admin, and makes `NIKAU_LAPTOPS`, given to no one. Its one test has Vera give it to herself on Setup and read the
+ * login command there and on Me; no other test does anything here.
+ */
+export const NIKAU = {
+  id: "org_e2e_nikau",
+  name: "Nikau",
+  admin: VERA,
+  people: [VERA],
+};
+
+/** The Laptop profile the global setup makes in Nikau and gives no one: Vera gives it to herself on Setup (#1222). */
+export const NIKAU_LAPTOPS = "Nikau laptops";
+
 /**
  * The one person on the e2e server's Team creators list (`WARDEN_TEAM_CREATORS`, spec #845): in no Team and none of
  * the Discord fake's people, so only the list lets her create. Her Teams are e2e/name-your-team.spec.ts's alone.

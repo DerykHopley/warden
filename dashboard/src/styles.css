@@ -2866,6 +2866,21 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   overflow-wrap: anywhere;
 }
 
+/* Setup's Laptop profiles end with the same two commands (#1222), under their own heading, apart from the cards. */
+.laptop-profiles-install {
+  margin-top: 24px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.laptop-profiles-install h3 {
+  margin: 0 0 8px;
+}
+
+.laptop-profiles-install > p {
+  margin: 0 0 12px;
+}
+
 .step-done {
   color: var(--ok);
   font-weight: 600;

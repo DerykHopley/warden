@@ -1,12 +1,14 @@
 // Guard Local's stories 1 and 3 on Setup (spec #562, #817, #842): an Admin adds a Laptop profile and edits it, and sets
 // a Standing acceptance in one, against the real server in Kauri, a Team of its own, so Acme's "Acme laptops"
-// (e2e/device-login.spec.ts's) stays as it is. The server has no delete, and the browsers of the full lane share one
-// database, so each run's profile has a name of its own. The layout check fakes the list in the browser, so it measures
-// the same entries at each width. The section's words, refusals and busy states are LaptopProfilesSection.test.tsx's.
+// (e2e/device-login.spec.ts's) stays as it is. Each browser project's run seeds a throwaway database of its own (one
+// project per run, e2e/playwright.config.ts), but the server has no delete and these tests all add to Kauri, so each
+// test's profile has a name of its own. The layout check fakes the list in the browser, so it measures
+// the same entries at each width. Story 4 from Setup (#1222) runs in Nikau, its own Team: its Admin gives herself its
+// profile there. The section's words, refusals and busy states are LaptopProfilesSection.test.tsx's.
 import { randomUUID } from "node:crypto";
 import type { Locator, Page } from "@playwright/test";
 import { expectNoSidewaysScroll, expectRings, expectTargets } from "./a11y.ts";
-import { expect, KAURI, ROSALIND, test } from "./session.ts";
+import { expect, KAURI, NIKAU, NIKAU_LAPTOPS, ROSALIND, test, VERA } from "./session.ts";
 
 const WIDTHS = [390, 1024, 1600] as const;
 const FLAG_WORDS = "Flag: flagged tool calls reach Warden.";
@@ -289,6 +291,61 @@ test("story 3: an Admin sets a Standing acceptance on a Laptop profile, a reload
   await expect(entries(profilesSection(page)).getByText(renewed)).toBeVisible();
 });
 
+const INSTALL = "Install Guard Local on a laptop";
+const YOU_HAVE = "You have this profile.";
+
+// #1222: Vera, Nikau's Admin, holds no profile in a Team with one (`seedNikauLaptopProfile`). The give is one per run,
+// as each browser project's run seeds its own database. The give's refusals and busy states are the unit tests'.
+test("story 4 from Setup: an Admin with no Laptop profile gives herself one on Setup, reads the login command with her Team's id there, and Me then shows Connect your laptop with the same command, with no visit to People", async ({
+  page,
+  signIn,
+  baseURL,
+}) => {
+  const origin = new URL(baseURL!).origin;
+  const install = `curl -fsSL ${origin}/api/guard-local/install.sh | sh`;
+  const login = `guard-local login --team ${NIKAU.id}`;
+  const gives: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "PUT" && request.url().includes("/laptop-profile"))
+      gives.push(new URL(request.url()).pathname);
+  });
+
+  await signIn(VERA, NIKAU);
+  await page.goto("/setup");
+  const section = profilesSection(page);
+  // The commands show before she holds a profile.
+  await expect(section.getByRole("heading", { level: 3, name: INSTALL })).toBeVisible();
+  await expect(section.getByText(install, { exact: true })).toBeVisible();
+  await expect(section.getByText(login, { exact: true })).toBeVisible();
+
+  const entry = entryOf(section, NIKAU_LAPTOPS);
+  await entry.getByRole("button", { name: `Give ${NIKAU_LAPTOPS} to me` }).click();
+  await expect(entry.getByText(YOU_HAVE)).toBeFocused();
+  await expect(section.getByRole("button", { name: /^Give .+ to me$/ })).toHaveCount(0);
+  expect(gives).toEqual([`/api/team/members/${VERA.userId}/laptop-profile`]);
+  await expect(section.getByText(login, { exact: true })).toBeVisible();
+
+  // The accessibility floor on Setup: nothing scrolls sideways, and the /device link is a 44px target with a ring.
+  const device = section.getByRole("link", { name: `${origin}/device` });
+  await expect(device).toHaveAttribute("href", "/device");
+  for (const width of WIDTHS) {
+    await page.setViewportSize({ width, height: 900 });
+    await expectNoSidewaysScroll(page);
+    await expectTargets([device]);
+  }
+  await expectRings(page, [device]);
+
+  // Straight to Me, never People: the give is stored, so her Connect step shows the same command.
+  await page.goto("/me");
+  await expect(page.getByRole("heading", { level: 3, name: "Connect your laptop" })).toBeVisible();
+  await expect(page.getByText(login, { exact: true })).toBeVisible();
+  await expect(page.getByText(install, { exact: true })).toBeVisible();
+  for (const width of WIDTHS) {
+    await page.setViewportSize({ width, height: 900 });
+    await expectNoSidewaysScroll(page);
+  }
+});
+
 /** The faked profile stored as block: 76 characters, near the most a name may have (80). */
 const BLOCK_PROFILE = "Contractors on the long-running Kauri platform migration project, phase two";
 
@@ -366,9 +423,13 @@ for (const width of WIDTHS) {
     await expect(flag.getByText(SET_TO_BLOCK)).toHaveCount(0);
 
     await expectNoSidewaysScroll(page);
+    // The install commands end the section (#1222), measured at each width with the rest.
+    await expect(
+      section.getByRole("heading", { level: 3, name: "Install Guard Local on a laptop" }),
+    ).toBeVisible();
     const listed = await section.locator("button").all();
-    // Add, and each profile's Edit and Set a Standing acceptance.
-    expect(listed).toHaveLength(5);
+    // Add, and each profile's Edit, Set a Standing acceptance and Give it to me: the faked list gives Rosalind none.
+    expect(listed).toHaveLength(7);
     await expectTargets(listed);
     await expectRings(page, listed);
 

@@ -36,6 +36,7 @@ import { usePanelFindingFocus } from "./finding-focus.ts";
 import { NOTHING_STARTED, readTeamStart, type TeamStart } from "./first-day.ts";
 import { createPlaceSaver, type PlaceSaver } from "./first-day-saves.ts";
 import { FirstDayConversation } from "./FirstDayConversation.tsx";
+import { GuardLocalCommands } from "./GuardLocalCommands.tsx";
 import { shortId } from "./findings.ts";
 import { HowToDisclosure } from "./HowToDisclosure.tsx";
 import { useLandOnAnchor } from "./land-on-anchor.ts";
@@ -775,9 +776,9 @@ function LinkStep(props: LinkStepProps & { link: PseudonymLinkBody | null }) {
 
 /**
  * "Connect your laptop" (Guard Local spec #562, story 4; #910): for a person with a Laptop profile, in the typed-link
- * form's place, the two commands to run on their laptop, with this page's origin and their Team's id filled in. Each
- * command wraps in its block, so nothing scrolls sideways on a phone; there is no Copy button. Its heading is Me's
- * `#connect-laptop` anchor (#1214): Me shows one Connect step at most, a Lead's or a Member's or an Admin's.
+ * form's place, the two commands to run on their laptop (`GuardLocalCommands`, which Setup shows too; #1222). Its
+ * heading is Me's `#connect-laptop` anchor (#1214): Me shows one Connect step at most, a Lead's or a Member's or an
+ * Admin's.
  */
 function ConnectStep({
   team,
@@ -786,7 +787,6 @@ function ConnectStep({
   team: string;
   headingRef: RefObject<HTMLHeadingElement | null>;
 }) {
-  const origin = location.origin;
   return (
     <>
       {/* Focusable from code only: a Link refused for a profile given since the page was read brings focus here. */}
@@ -797,22 +797,7 @@ function ConnectStep({
         Your Team gave you a Laptop profile, so Guard Local runs on the laptop you code on (Linux or
         macOS). Run these in a terminal there, as yourself, not with sudo.
       </p>
-      <ol className="connect-step" aria-labelledby={CONNECT_LAPTOP_ANCHOR}>
-        <li>
-          Install Guard Local:
-          <pre className="hook-block">
-            <code>{`curl -fsSL ${origin}/api/guard-local/install.sh | sh`}</code>
-          </pre>
-        </li>
-        <li>
-          Link it to you:
-          <pre className="hook-block">
-            <code>{`guard-local login --team ${team}`}</code>
-          </pre>
-          It asks whether this is a Company device or a Personal device, then shows a code. Enter
-          the code at <a href="/device">{`${origin}/device`}</a>, signed in to Warden.
-        </li>
-      </ol>
+      <GuardLocalCommands team={team} labelledBy={CONNECT_LAPTOP_ANCHOR} />
     </>
   );
 }

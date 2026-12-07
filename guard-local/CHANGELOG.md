@@ -24,7 +24,9 @@ What changed on the laptop in each release of Guard Local, newest first. Each re
   SafeAgents checks reach the company's Langfuse too, as a `safeagents.check` span under the tool call it checked and
   a categorical `safeagents.check` score.
 - **Status and login.** `guard-local status` shows the kind Warden holds for this Device. Logging in again replaces
-  the laptop's earlier Device, and links the person who approves it to this laptop's user.
+  the laptop's earlier Device, and links the person who approves it to this laptop's user. A login with `--team`
+  missing, malformed, or naming no Team on Warden now says where the Team id is: "Your Team id is in Warden: on Me
+  under Connect your laptop, or on Setup under Laptop profiles."
 - **Upgrades.** Running the same install command upgrades in place: the Device token in the OS keyring, the link,
   the Device's kind and its routed settings folder are kept, with no new login, and the service restarts on the new
   binary.

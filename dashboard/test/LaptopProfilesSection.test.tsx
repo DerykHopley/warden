@@ -5,7 +5,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import type { LaptopProfile, Role, StandingAcceptance } from "@warden/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { NOT_ANSWERING, TEAM_NOT_OPENED, tryAgainIn } from "../src/api.ts";
+import { CHOOSE_A_TEAM, NOT_ANSWERING, TEAM_NOT_OPENED, tryAgainIn } from "../src/api.ts";
 import { dayWords } from "../src/date-words.ts";
 import { earliestUntil } from "../src/decisions.ts";
 import { LaptopProfilesSection } from "../src/LaptopProfilesSection.tsx";
@@ -16,6 +16,7 @@ import {
   fetchMock,
   json,
   meIn,
+  noContent,
   serve,
   type Routes,
 } from "./fake-api.ts";
@@ -106,10 +107,15 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+/**
+ * Renders the section in Kauri as `role`, over the fake API; `switchTo` moves Setup, and the session /api/me names, to
+ * another Team, as the Team switcher does.
+ */
 function renderSection(role: Role, routes: Routes = {}) {
+  const at = { team: "org_kauri" };
   serve({
     // The Team check a save asks before it's sent: the session is in Kauri, as `me` says.
-    me: meIn("org_kauri", role),
+    me: () => meIn(at.team, role)(),
     laptopProfiles: profilesOf(laptops, contractors),
     ...routes,
   });
@@ -122,8 +128,12 @@ function renderSection(role: Role, routes: Routes = {}) {
     onAnswered: vi.fn(),
     panel: { setContext: vi.fn(), open: vi.fn(), uncover: vi.fn() },
   };
-  render(<LaptopProfilesSection {...given} />);
-  return given;
+  const { rerender } = render(<LaptopProfilesSection {...given} />);
+  const switchTo = (team: string) => {
+    at.team = team;
+    rerender(<LaptopProfilesSection {...given} me={{ ...given.me, team }} />);
+  };
+  return { ...given, switchTo };
 }
 
 const addButton = () => screen.getByRole("button", { name: ADD });
@@ -246,7 +256,9 @@ describe("LaptopProfilesSection: an Admin's list", () => {
   it("lists each profile, oldest first, with each field in words and Edit named for it", async () => {
     renderSection("admin");
 
-    const names = await screen.findAllByRole("heading", { level: 3 });
+    await screen.findByRole("heading", { name: "Kauri laptops" });
+    // The list's own headings: the install commands after it have one too (#1222).
+    const names = within(profileList()).getAllByRole("heading", { level: 3 });
     expect(names.map((name) => name.textContent)).toEqual(["Kauri laptops", "Contractors"]);
     expect(addButton()).toHaveClass("primary");
     const [first, second] = names.map((name) => name.closest("li"));
@@ -406,7 +418,9 @@ describe("LaptopProfilesSection: Add", () => {
     await vi.waitFor(() => expect(name).toHaveFocus());
     expect(screen.queryByRole("form")).toBeNull();
     expect(
-      screen.getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent),
+      within(profileList())
+        .getAllByRole("heading", { level: 3 })
+        .map((heading) => heading.textContent),
     ).toEqual(["Kauri laptops", "Contractors", "Interns"]);
     expect(sent()).toEqual([
       {
@@ -665,7 +679,9 @@ describe("LaptopProfilesSection: Edit", () => {
     const name = await screen.findByRole("heading", { name: "Kauri dev laptops" });
     await vi.waitFor(() => expect(name).toHaveFocus());
     expect(
-      screen.getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent),
+      within(profileList())
+        .getAllByRole("heading", { level: 3 })
+        .map((heading) => heading.textContent),
     ).toEqual(["Kauri dev laptops", "Contractors"]);
     expect(sent()).toEqual([
       {
@@ -1715,6 +1731,362 @@ describe("LaptopProfilesSection: a refused Standing acceptance", () => {
 
     await fillSet();
     await userEvent.click(setButton());
+
+    await vi.waitFor(() => expect(onSessionEnded).toHaveBeenCalledOnce());
+  });
+});
+
+// The owner's feedback on #657 (#1222): the Team id showed only on Me, after People. Setup now shows the install and
+// login commands, with the Team id, and gives an Admin with no profile one in place.
+const INSTALL = "Install Guard Local on a laptop";
+const INSTALL_LINE =
+  "Each person with a Laptop profile runs these on the laptop they code on (Linux or macOS), as themselves, not with sudo. Me shows them the same steps.";
+const YOU_HAVE = "You have this profile.";
+const NOT_ADMIN_GIVES = "Only an Admin gives Laptop profiles.";
+const MAYBE_GIVEN =
+  "Warden's server didn't answer, so the profile may have been given. Check the list before you try again.";
+const GIVE_PATH = "/api/team/members/user_1/laptop-profile";
+
+/** The list with `userId` holding `held`, one of `profiles`. */
+const heldBy =
+  (userId: string, held: LaptopProfile, ...profiles: LaptopProfile[]) =>
+  () =>
+    json(200, {
+      profiles,
+      assignments: [{ userId, laptopProfileId: held.id }],
+      standingAcceptances: [],
+    });
+
+const installHeading = () => screen.queryByRole("heading", { level: 3, name: INSTALL });
+const installList = () => screen.getByRole("list", { name: INSTALL });
+/** Each install step's command, in order. */
+const installCommands = () =>
+  within(installList())
+    .getAllByRole("listitem")
+    .map((step) => step.querySelector("pre > code")?.textContent);
+const giveButton = (name: string) => screen.getByRole("button", { name: `Give ${name} to me` });
+const anyGiveButton = () => screen.queryByRole("button", { name: /^Give .* to me$/ });
+const gives = () => callsTo(GIVE_PATH).filter(([, init]) => init?.method === "PUT");
+
+describe("LaptopProfilesSection: installing Guard Local", () => {
+  it.each([
+    ["holds no profile", profilesOf(laptops, contractors)],
+    ["holds one", heldBy("user_1", contractors, laptops, contractors)],
+  ] as const)(
+    "shows an Admin who %s the install and login commands after the list, with the page's origin and the Team's id",
+    async (_case, list) => {
+      renderSection("admin", { laptopProfiles: list });
+
+      const heading = await screen.findByRole("heading", { level: 3, name: INSTALL });
+      expect(
+        profileList().compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      expect(screen.getByText(INSTALL_LINE)).toBeInTheDocument();
+      expect(installCommands()).toEqual([
+        `curl -fsSL ${location.origin}/api/guard-local/install.sh | sh`,
+        "guard-local login --team org_kauri",
+      ]);
+      const [install, link] = within(installList()).getAllByRole("listitem");
+      if (!install || !link) throw new Error("two steps");
+      expect(install.textContent).toMatch(/^Install Guard Local:/);
+      expect(link.textContent).toMatch(/^Link it to you:/);
+      expect(link).toHaveTextContent(
+        `It asks whether this is a Company device or a Personal device, then shows a code. Enter the code at ${location.origin}/device, signed in to Warden.`,
+      );
+      expect(within(link).getByRole("link", { name: `${location.origin}/device` })).toHaveAttribute(
+        "href",
+        "/device",
+      );
+    },
+  );
+
+  it("shows the new Team's id in the login command once Setup moves to another Team", async () => {
+    const { switchTo } = renderSection("admin");
+    await screen.findByRole("heading", { level: 3, name: INSTALL });
+
+    switchTo("org_rata");
+
+    await vi.waitFor(() => expect(installCommands()[1]).toBe("guard-local login --team org_rata"));
+    expect(screen.queryByText(/org_kauri/)).toBeNull();
+  });
+
+  it("shows no commands in a Team with no Laptop profile", async () => {
+    renderSection("admin", { laptopProfiles: profilesOf() });
+
+    expect(await screen.findByText(NONE_YET)).toBeInTheDocument();
+    expect(installHeading()).toBeNull();
+    expect(screen.queryByText(/guard-local/)).toBeNull();
+  });
+
+  it.each<Role>(["lead", "member"])("shows a %s no commands", async (role) => {
+    renderSection(role);
+
+    expect(screen.getByText(ADMIN_SETS_UP)).toBeInTheDocument();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(installHeading()).toBeNull();
+    expect(screen.queryByText(/guard-local/)).toBeNull();
+  });
+});
+
+describe("LaptopProfilesSection: Give it to me", () => {
+  it("gives an Admin with no profile the one pressed, after /api/me confirms the Team; its card says so, focused, and no card offers it", async () => {
+    const sent: [string, unknown][] = [];
+    const { refreshMe } = renderSection("admin", {
+      assignLaptopProfile: (userId, body) => (sent.push([userId, body]), noContent()),
+    });
+    await screen.findByRole("heading", { name: "Kauri laptops" });
+    expect(giveButton("Kauri laptops")).toHaveClass("secondary");
+    expect(giveButton("Kauri laptops").textContent).toBe("Give it to me");
+    expect(screen.queryByText(YOU_HAVE)).toBeNull();
+
+    await userEvent.click(giveButton("Contractors"));
+
+    const given = await cardOf("Contractors").findByText(YOU_HAVE);
+    expect(given).toHaveClass("muted");
+    // Focus takes the place of the button that went, never the page body.
+    expect(given).toHaveFocus();
+    expect(cardOf("Kauri laptops").queryByText(YOU_HAVE)).toBeNull();
+    expect(anyGiveButton()).toBeNull();
+    expect(sent).toEqual([["user_1", { laptopProfileId: contractors.id }]]);
+    // Sent once /api/me named Setup's Team: the list's check, then the give's.
+    const asked = fetchMock.mock.calls.map(([input]) => String(input));
+    expect(asked.lastIndexOf("/api/me")).toBeLessThan(asked.indexOf(GIVE_PATH));
+    expect(asked.filter((url) => url === "/api/me")).toHaveLength(2);
+    // The commands stay as they are.
+    expect(installCommands()[1]).toBe("guard-local login --team org_kauri");
+    expect(refreshMe).not.toHaveBeenCalled();
+  });
+
+  it("shows an Admin who holds a profile that it's theirs on its card, and no card offers Give it to me", async () => {
+    renderSection("admin", {
+      laptopProfiles: heldBy("user_1", contractors, laptops, contractors),
+    });
+    await screen.findByRole("heading", { name: "Kauri laptops" });
+
+    expect(cardOf("Contractors").getByText(YOU_HAVE)).toHaveClass("muted");
+    expect(cardOf("Kauri laptops").queryByText(YOU_HAVE)).toBeNull();
+    expect(anyGiveButton()).toBeNull();
+  });
+
+  it("offers it while only someone else holds a profile", async () => {
+    renderSection("admin", {
+      laptopProfiles: heldBy("user_2", contractors, laptops, contractors),
+    });
+    await screen.findByRole("heading", { name: "Kauri laptops" });
+
+    expect(giveButton("Kauri laptops")).toBeInTheDocument();
+    expect(giveButton("Contractors")).toBeInTheDocument();
+    expect(screen.queryByText(YOU_HAVE)).toBeNull();
+  });
+
+  /** Checks the line in `name`'s card, in exactly `words`, with Give it to me back. */
+  function expectGiveRefused(name: string, words: string) {
+    const alert = cardOf(name).getByRole("alert");
+    expect(alert.textContent).toBe(words);
+    expect(alert).toHaveClass("notice");
+    expect(giveButton(name)).not.toHaveAttribute("aria-disabled");
+    expect(giveButton(name)).not.toHaveAttribute("aria-busy");
+  }
+
+  it("on a 403, says only an Admin gives them and asks the header for the Role again", async () => {
+    const { refreshMe, roleChanged } = renderSection("admin", {
+      assignLaptopProfile: () => json(403, { error: "Only an Admin can do this" }),
+    });
+    await screen.findByRole("heading", { name: "Kauri laptops" });
+
+    await userEvent.click(giveButton("Kauri laptops"));
+
+    await cardOf("Kauri laptops").findByRole("alert");
+    expectGiveRefused("Kauri laptops", NOT_ADMIN_GIVES);
+    expect(refreshMe).toHaveBeenCalledOnce();
+    expect(roleChanged).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["a 403 coded no_team", () => json(403, { error: "No Team", code: "no_team" })],
+    ["a 404 for the person", () => json(404, { error: "No such member" })],
+  ] as const)(
+    "on %s, asks the header who's signed in again and says to choose a Team",
+    async (_case, answer) => {
+      const { refreshMe } = renderSection("admin", { assignLaptopProfile: answer });
+      await screen.findByRole("heading", { name: "Kauri laptops" });
+
+      await userEvent.click(giveButton("Kauri laptops"));
+
+      await cardOf("Kauri laptops").findByRole("alert");
+      expectGiveRefused("Kauri laptops", CHOOSE_A_TEAM);
+      expect(refreshMe).toHaveBeenCalledOnce();
+    },
+  );
+
+  it("on a 404 for the profile, says it's gone and reads the list again", async () => {
+    let reads = 0;
+    renderSection("admin", {
+      laptopProfiles: () =>
+        ++reads === 1 ? profilesOf(laptops, contractors)() : profilesOf(contractors)(),
+      assignLaptopProfile: () => json(404, { error: "No such Laptop profile in your Team" }),
+    });
+    await screen.findByRole("heading", { name: "Kauri laptops" });
+
+    await userEvent.click(giveButton("Kauri laptops"));
+
+    expect((await screen.findByRole("alert")).textContent).toBe(GONE);
+    await vi.waitFor(() => expect(reads).toBe(2));
+    await vi.waitFor(() =>
+      expect(screen.queryByRole("heading", { name: "Kauri laptops" })).toBeNull(),
+    );
+    // The line stays once its card has left the list, above it.
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toBe(GONE);
+    expect(profileList()).not.toContainElement(alert);
+    expect(giveButton("Contractors")).toBeInTheDocument();
+    expect(gives()).toHaveLength(1);
+  });
+
+  it("on no answer to the give, says it may have been given, reads the list again, and a press while that read runs sends nothing", async () => {
+    const reread = deferred<Response>();
+    let reads = 0;
+    renderSection("admin", {
+      laptopProfiles: () => (++reads === 1 ? profilesOf(laptops, contractors)() : reread.promise),
+      assignLaptopProfile: () => Promise.reject(new TypeError("Failed to fetch")),
+    });
+    await screen.findByRole("heading", { name: "Kauri laptops" });
+
+    await userEvent.click(giveButton("Kauri laptops"));
+
+    expect((await cardOf("Kauri laptops").findByRole("alert")).textContent).toBe(MAYBE_GIVEN);
+    await vi.waitFor(() => expect(reads).toBe(2));
+    expect(giveButton("Kauri laptops")).toHaveAttribute("aria-busy", "true");
+    expect(giveButton("Kauri laptops")).toHaveAttribute("aria-disabled", "true");
+    await userEvent.click(giveButton("Kauri laptops"));
+    expect(gives()).toHaveLength(1);
+
+    // The read again shows the profile given after all.
+    reread.resolve(heldBy("user_1", laptops, laptops, contractors)());
+
+    expect(await cardOf("Kauri laptops").findByText(YOU_HAVE)).toBeInTheDocument();
+    expect(anyGiveButton()).toBeNull();
+    expect(gives()).toHaveLength(1);
+  });
+
+  it("keeps the pressed button busy (aria-disabled) while the give runs, and a second press sends nothing", async () => {
+    const answer = deferred<Response>();
+    renderSection("admin", { assignLaptopProfile: () => answer.promise });
+    await screen.findByRole("heading", { name: "Kauri laptops" });
+
+    await userEvent.click(giveButton("Kauri laptops"));
+    await vi.waitFor(() => expect(gives()).toHaveLength(1));
+    expect(giveButton("Kauri laptops")).toHaveAttribute("aria-busy", "true");
+    expect(giveButton("Kauri laptops")).toHaveAttribute("aria-disabled", "true");
+    expect(giveButton("Kauri laptops")).toHaveFocus();
+    await userEvent.click(giveButton("Kauri laptops"));
+    await userEvent.click(giveButton("Contractors"));
+    expect(gives()).toHaveLength(1);
+
+    answer.resolve(noContent());
+    expect(await cardOf("Kauri laptops").findByText(YOU_HAVE)).toBeInTheDocument();
+  });
+
+  it.each([
+    ["gets no answer", () => Promise.reject(new TypeError("Failed to fetch")), NOT_ANSWERING],
+    ["is too many sign-ins", () => json(429, {}, { "Retry-After": "30" }), tryAgainIn(30)],
+    ["finds the Team not opened", () => json(409, {}), TEAM_NOT_OPENED],
+  ] as const)(
+    "when the Team check %s, sends nothing and says so in the card",
+    async (_case, teamCheck, words) => {
+      let asked = 0;
+      renderSection("admin", {
+        // The list's own Team check answers; the give's doesn't.
+        me: () => (++asked === 1 ? meIn("org_kauri", "admin")() : teamCheck()),
+        assignLaptopProfile: () => noContent(),
+      });
+      await screen.findByRole("heading", { name: "Kauri laptops" });
+
+      await userEvent.click(giveButton("Kauri laptops"));
+
+      await cardOf("Kauri laptops").findByRole("alert");
+      expectGiveRefused("Kauri laptops", words);
+      expect(gives()).toEqual([]);
+    },
+  );
+
+  it.each([
+    [
+      "a 409 for a Team not opened",
+      () =>
+        json(409, {
+          error:
+            "This Team wasn't created on Warden: create your own Team, or ask for an Invitation",
+          code: "team_not_opened",
+        }),
+      TEAM_NOT_OPENED,
+    ],
+    ["a 429", () => json(429, {}, { "Retry-After": "30" }), tryAgainIn(30)],
+  ] as const)("on %s, says so in the card", async (_case, answer, words) => {
+    renderSection("admin", { assignLaptopProfile: answer });
+    await screen.findByRole("heading", { name: "Kauri laptops" });
+
+    await userEvent.click(giveButton("Kauri laptops"));
+
+    await cardOf("Kauri laptops").findByRole("alert");
+    expectGiveRefused("Kauri laptops", words);
+  });
+
+  // A refused give left its card's button busy whenever a later Save read the list again (#1222 review).
+  it.each([
+    ["a 403", () => json(403, { error: "Only an Admin can do this" }), NOT_ADMIN_GIVES],
+    [
+      "no answer, once its read again has answered",
+      () => Promise.reject(new TypeError("Failed to fetch")),
+      MAYBE_GIVEN,
+    ],
+  ] as const)(
+    "after a give refused with %s, a Save's read again keeps that card's button waiting, never busy",
+    async (_case, answer, words) => {
+      const saveReread = deferred<Response>();
+      let reads = 0;
+      let saved = false;
+      renderSection("admin", {
+        // Every read answers (the give's own read again too) until the Save's, which is held open.
+        laptopProfiles: () => (
+          ++reads,
+          saved ? saveReread.promise : profilesOf(laptops, contractors)()
+        ),
+        assignLaptopProfile: answer,
+        saveLaptopProfile: () => ((saved = true), Promise.reject(new TypeError("Failed to fetch"))),
+      });
+      await screen.findByRole("heading", { name: "Kauri laptops" });
+
+      await userEvent.click(giveButton("Kauri laptops"));
+      expect((await cardOf("Kauri laptops").findByRole("alert")).textContent).toBe(words);
+      await vi.waitFor(() =>
+        expect(giveButton("Kauri laptops")).not.toHaveAttribute("aria-disabled"),
+      );
+      const readsBeforeSave = reads;
+
+      await fillAdd();
+      await userEvent.click(save());
+      await vi.waitFor(() => expect(reads).toBe(readsBeforeSave + 1));
+      await vi.waitFor(() => expect(save()).toHaveAttribute("aria-busy", "true"));
+
+      expect(giveButton("Kauri laptops")).toHaveAttribute("aria-disabled", "true");
+      expect(giveButton("Kauri laptops")).not.toHaveAttribute("aria-busy");
+      expect(giveButton("Contractors")).not.toHaveAttribute("aria-busy");
+
+      saveReread.resolve(profilesOf(laptops, contractors)());
+      await vi.waitFor(() =>
+        expect(giveButton("Kauri laptops")).not.toHaveAttribute("aria-disabled"),
+      );
+    },
+  );
+
+  it("ends the session when the give answers 401", async () => {
+    const { onSessionEnded } = renderSection("admin", {
+      assignLaptopProfile: () => json(401, {}),
+    });
+    await screen.findByRole("heading", { name: "Kauri laptops" });
+
+    await userEvent.click(giveButton("Kauri laptops"));
 
     await vi.waitFor(() => expect(onSessionEnded).toHaveBeenCalledOnce());
   });

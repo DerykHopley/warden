@@ -246,4 +246,11 @@ fn login_with_a_malformed_team_is_refused_before_any_request() {
         &["--team", "org test!", "--kind", "company"],
         "--team \"org test!\" isn't a Team id",
     );
+    // It says where the Team id is (#1222).
+    login_refused(
+        root.path(),
+        true,
+        &["--team", "org test!", "--kind", "company"],
+        "Your Team id is in Warden: on Me under Connect your laptop, or on Setup under Laptop profiles.",
+    );
 }

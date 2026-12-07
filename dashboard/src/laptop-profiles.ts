@@ -1,5 +1,5 @@
 // The Laptop profiles calls (Guard Local spec #562, stories 1 and 3; #817, #842): an Admin lists the Team's Laptop
-// profiles, adds one, edits one, and sets a Standing acceptance in one. Every route is Admin-only, so a 403 means the
+// profiles, adds one, edits one, sets a Standing acceptance in one, and gives one to themselves (#1222). Every route is Admin-only, so a 403 means the
 // Role changed since /api/me answered; the read tells one coded `no_team` (the person no longer in the Team) apart, as
 // the members reads do. A save's refusals read as the Judge's model's do (`change-refused.ts`), except a 400, which the
 // form reads by field (#1215), and a 409: the routes' own coded 409s (a name in use, a full Team) come in the server's
@@ -17,7 +17,7 @@ import {
 } from "@warden/contracts";
 import { callWarden, parsed, sentence, serverError, type GetToken, type Refused } from "./api.ts";
 import { refusalOf, type ChangeRefused } from "./change-refused.ts";
-import { noTeamOrNotAdmin } from "./members.ts";
+import { changeMemberLaptopProfile, noTeamOrNotAdmin } from "./members.ts";
 import { askInTeam, confirmTeam } from "./products.ts";
 
 /** Setup's anchor for the Laptop profiles section. */
@@ -149,6 +149,47 @@ export async function setStandingAcceptance(
   if (refusal !== undefined) return refusal;
   const acceptance = await parsed(res, StandingAcceptance);
   return acceptance === undefined ? { kind: "maybe-set" } : { kind: "set", acceptance };
+}
+
+export type LaptopProfileGiveResult =
+  | { kind: "given" }
+  /** 404 in `NO_SUCH_LAPTOP_PROFILE`'s words: the profile is no longer in the Team. */
+  | { kind: "gone" }
+  /** Sent, and may have been given: the server gave no answer, or one the call can't read. */
+  | { kind: "maybe-given" }
+  /** 403 `no_team`, or a 404 for the person: the one asking isn't in the Team any more. */
+  | { kind: "no-team" }
+  | ChangeRefused;
+
+/**
+ * `PUT /api/team/members/:userId/laptop-profile` with `profileId` (Setup's "Give it to me", #1222), once /api/me says
+ * the session is in `team` and with the token that answer was asked with (`confirmTeam`), as People's give is
+ * (`changeMemberLaptopProfileInTeam`). The Team check and the give are asked apart here, so a Team check with no answer
+ * (nothing sent) reads apart from a give with no answer, which may have landed.
+ */
+export async function giveLaptopProfile(
+  getToken: GetToken,
+  team: string | null,
+  userId: string,
+  profileId: string,
+): Promise<LaptopProfileGiveResult> {
+  const inTeam = await confirmTeam(getToken, team);
+  if (inTeam.kind !== "confirmed") return inTeam;
+  const result = await changeMemberLaptopProfile(inTeam.getToken, userId, profileId);
+  switch (result.kind) {
+    case "changed":
+      return { kind: "given" };
+    case "no-such-laptop-profile":
+      return { kind: "gone" };
+    case "not-answering":
+      return { kind: "maybe-given" };
+    case "not-admin":
+      return { kind: "forbidden" };
+    case "no-such-member":
+      return { kind: "no-team" };
+    default:
+      return result;
+  }
 }
 
 /**
