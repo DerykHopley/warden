@@ -109,6 +109,12 @@ export type Routes = {
   setJudgeModel?: (body: unknown) => Answer;
   /** POST /api/chat/answers, with the parsed body and the request's signal: Ask Warden's answer (spec #1072). */
   chatAnswer?: (body: unknown, signal: AbortSignal | undefined) => Answer;
+  /** GET /api/chat/conversation: the person's latest conversation in the Team (story 6). */
+  chatConversation?: () => Answer;
+  /** POST /api/chat/conversations: New chat. */
+  newChat?: () => Answer;
+  /** DELETE /api/chat/conversations: Clear chat. */
+  clearChat?: () => Answer;
 };
 
 const sentBody = (init: RequestInit | undefined): unknown =>
@@ -263,6 +269,15 @@ export function serve(routes: Routes) {
     }
     if (url === "/api/chat/answers" && method === "POST" && routes.chatAnswer) {
       return routes.chatAnswer(sentBody(init), init?.signal ?? undefined);
+    }
+    if (url === "/api/chat/conversation" && method === "GET" && routes.chatConversation) {
+      return routes.chatConversation();
+    }
+    if (url === "/api/chat/conversations" && method === "POST" && routes.newChat) {
+      return routes.newChat();
+    }
+    if (url === "/api/chat/conversations" && method === "DELETE" && routes.clearChat) {
+      return routes.clearChat();
     }
     throw new Error(`The test gave no answer for ${method} ${url}`);
   });

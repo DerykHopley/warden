@@ -1968,9 +1968,9 @@ describe("People in the app", () => {
     );
 
     expect(await header().findByText("Lead")).toBeInTheDocument();
-    // The app's first ask, the Team checks before the people, invitations and laptop links reads and before the change,
-    // and the ask again after it.
-    expect(callsTo("/api/me")).toHaveLength(6);
+    // The app's first ask, the Team checks before the people, invitations and laptop links reads, before the chat's read
+    // of the person's latest conversation and before the change, and the ask again after it.
+    expect(callsTo("/api/me")).toHaveLength(7);
     expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
     expect(row("Ada Lovelace").getByText("Lead")).toBeInTheDocument();
   });

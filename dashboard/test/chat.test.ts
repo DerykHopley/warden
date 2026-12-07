@@ -1,10 +1,31 @@
 // Ask Warden's call (spec #1072, slice 2b-i): the question it posts, and how it reads the answer's NDJSON stream as it
 // arrives: a line that isn't a ChatEvent skipped, and a body that ends or breaks before its end event kept as far as it
-// got, then STOPPED. What the panel shows for each end and each refusal is AskWardenPanel.test.tsx's.
+// got, then STOPPED. Story 6 (#1188): the latest conversation's read, New chat and Clear chat, each only after /api/me
+// confirms the Team. What the panel shows for each end and each refusal is AskWardenPanel.test.tsx's.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { NOT_ANSWERING } from "../src/api.ts";
-import { ANSWER_REFUSED, askWarden, askWardenInTeam, STOPPED } from "../src/chat.ts";
-import { authorizations, callsTo, fetchMock, json, meIn, serve } from "./fake-api.ts";
+import { NOT_ANSWERING, TEAM_NOT_OPENED, type GetToken } from "../src/api.ts";
+import {
+  ANSWER_REFUSED,
+  askWarden,
+  askWardenInTeam,
+  CLEAR_CHAT_REFUSED,
+  clearChat,
+  loadConversation,
+  NEW_CHAT_REFUSED,
+  startNewChat,
+  STOPPED,
+} from "../src/chat.ts";
+import {
+  authorizations,
+  callsTo,
+  fetchMock,
+  json,
+  meIn,
+  noContent,
+  serve,
+  TEAM_NOT_CREATED,
+  type Routes,
+} from "./fake-api.ts";
 
 beforeEach(() => {
   fetchMock.mockReset();
@@ -244,5 +265,137 @@ describe("askWardenInTeam", () => {
       await askWardenInTeam(getToken, "org_a", question, { signal: stop.signal, onText: () => {} }),
     ).toEqual({ kind: "aborted" });
     expect(callsTo("/api/chat/answers")).toHaveLength(0);
+  });
+});
+
+/** A getToken that hands out a new token each time it's asked: token-1, token-2, … */
+function freshTokens() {
+  let tokens = 0;
+  return async () => `token-${++tokens}` as string | null;
+}
+
+/** Runs `call` with the timers faked, so the Team check's tries for another Team pass at once. */
+async function withFakeTimers<T>(call: () => Promise<T>): Promise<T> {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    const result = call();
+    await vi.runAllTimersAsync();
+    return await result;
+  } finally {
+    vi.useRealTimers();
+  }
+}
+
+const turns = [
+  { question: "Is this key live?", answer: "Yes. Revoke it." },
+  { question: "And then?", answer: "Remove it from the file." },
+];
+
+describe("loadConversation", () => {
+  const load = (getToken: GetToken = freshTokens(), team = "org_a") =>
+    loadConversation(getToken, team, new AbortController().signal);
+
+  it("reads the person's latest conversation with the token /api/me confirmed the Team with, not a later one", async () => {
+    serve({ me: meIn("org_a"), chatConversation: () => json(200, { team: "org_a", turns }) });
+
+    expect(await load()).toEqual({ kind: "loaded", turns });
+    expect(authorizations("/api/chat/conversation")).toEqual(["Bearer token-1"]);
+  });
+
+  it("reads nothing while /api/me names another Team, and fails", async () => {
+    serve({ me: meIn("org_left"), chatConversation: () => json(200, { team: "org_a", turns }) });
+
+    expect(await withFakeTimers(() => load())).toEqual({ kind: "failed" });
+    expect(callsTo("/api/chat/conversation")).toHaveLength(0);
+  });
+
+  it("asks again when the conversation is about another Team, and fails rather than show it", async () => {
+    serve({ me: meIn("org_a"), chatConversation: () => json(200, { team: "org_left", turns }) });
+
+    expect(await withFakeTimers(() => load())).toEqual({ kind: "failed" });
+    expect(callsTo("/api/chat/conversation").length).toBeGreaterThan(1);
+  });
+
+  it.each<[string, () => Response]>([
+    ["a 500", () => json(500, { error: "boom" })],
+    ["a 503", () => json(503, {})],
+    ["a body that isn't a conversation", () => json(200, { team: "org_a", turns: [{}] })],
+    ["a body that isn't JSON", () => new Response("<html>", { status: 200 })],
+    [
+      "a fetch that throws",
+      () => {
+        throw new TypeError("Failed to fetch");
+      },
+    ],
+  ])("fails on %s", async (_why, answer) => {
+    serve({ me: meIn("org_a"), chatConversation: answer });
+
+    expect(await load()).toEqual({ kind: "failed" });
+  });
+
+  it.each<[string, Routes]>([
+    ["/api/me", { me: () => json(401, {}) }],
+    ["the read", { me: meIn("org_a"), chatConversation: () => json(401, {}) }],
+  ])("ends the session when %s says it has ended", async (_where, routes) => {
+    serve(routes);
+
+    expect(await load()).toEqual({ kind: "session-ended" });
+  });
+});
+
+describe.each([
+  ["startNewChat", startNewChat, "POST", NEW_CHAT_REFUSED],
+  ["clearChat", clearChat, "DELETE", CLEAR_CHAT_REFUSED],
+] as const)("%s", (_name, change, method, refusedWords) => {
+  const answering = (answer: () => Response): Routes =>
+    method === "POST" ? { newChat: answer } : { clearChat: answer };
+  const sent = () =>
+    callsTo("/api/chat/conversations").filter(([, init]) => init?.method === method);
+
+  it(`sends ${method} /api/chat/conversations with the token /api/me confirmed the Team with`, async () => {
+    serve({ me: meIn("org_a"), ...answering(noContent) });
+
+    expect(await change(freshTokens(), "org_a")).toEqual({ kind: "done" });
+    expect(sent()).toHaveLength(1);
+    expect(authorizations("/api/chat/conversations")).toEqual(["Bearer token-1"]);
+  });
+
+  it("sends nothing while /api/me names another Team, and says the Team check's words", async () => {
+    serve({ me: meIn("org_left"), ...answering(noContent) });
+
+    expect(await withFakeTimers(() => change(freshTokens(), "org_a"))).toEqual({
+      kind: "refused",
+      words: NOT_ANSWERING,
+    });
+    expect(sent()).toHaveLength(0);
+  });
+
+  it("says the Team check's words for a Team not opened on Warden", async () => {
+    serve({ me: () => json(409, TEAM_NOT_CREATED), ...answering(noContent) });
+
+    expect(await change(getToken, "org_a")).toEqual({ kind: "refused", words: TEAM_NOT_OPENED });
+    expect(sent()).toHaveLength(0);
+  });
+
+  it.each<[string, () => Response]>([
+    ["a 500", () => json(500, { error: "boom" })],
+    ["a 403", () => json(403, { error: "Choose a Team first" })],
+    ["a 200", () => json(200, {})],
+    [
+      "a fetch that throws",
+      () => {
+        throw new TypeError("Failed to fetch");
+      },
+    ],
+  ])("is refused in its own words on %s", async (_why, answer) => {
+    serve({ me: meIn("org_a"), ...answering(answer) });
+
+    expect(await change(getToken, "org_a")).toEqual({ kind: "refused", words: refusedWords });
+  });
+
+  it("ends the session on a 401", async () => {
+    serve({ me: meIn("org_a"), ...answering(() => json(401, {})) });
+
+    expect(await change(getToken, "org_a")).toEqual({ kind: "session-ended" });
   });
 });
