@@ -2158,6 +2158,56 @@ describe("LaptopProfilesSection: Give it to me", () => {
     expect(gives()).toHaveLength(1);
   });
 
+  // Taken away again since the 409 (People): the read again shows none held, so the line would contradict the Give.
+  it("on a 409 profile_held whose read again shows she holds none, takes the line away and offers Give it to me again", async () => {
+    const reread = deferred<Response>();
+    let reads = 0;
+    renderSection("admin", {
+      laptopProfiles: () => (++reads === 1 ? profilesOf(laptops, contractors)() : reread.promise),
+      assignLaptopProfile: () =>
+        json(409, { error: "This person already has a Laptop profile", code: "profile_held" }),
+    });
+    await screen.findByRole("heading", { name: "Kauri laptops" });
+
+    await userEvent.click(giveButton("Kauri laptops"));
+    expect((await cardOf("Kauri laptops").findByRole("alert")).textContent).toBe(HELD);
+    await vi.waitFor(() => expect(reads).toBe(2));
+
+    reread.resolve(profilesOf(laptops, contractors)());
+
+    await vi.waitFor(() =>
+      expect(giveButton("Kauri laptops")).not.toHaveAttribute("aria-busy", "true"),
+    );
+    expect(screen.queryByText(HELD)).toBeNull();
+    expect(giveButton("Contractors")).toBeInTheDocument();
+    expect(screen.queryByText(YOU_HAVE)).toBeNull();
+  });
+
+  // The card she holds is an open Edit form, so it has no "You have this profile." to take focus.
+  it("on a 409 profile_held, focuses the line on the pressed card when the card she holds is open in Edit", async () => {
+    const reread = deferred<Response>();
+    let reads = 0;
+    renderSection("admin", {
+      laptopProfiles: () => (++reads === 1 ? profilesOf(laptops, contractors)() : reread.promise),
+      assignLaptopProfile: () =>
+        json(409, { error: "This person already has a Laptop profile", code: "profile_held" }),
+    });
+    await screen.findByRole("heading", { name: "Kauri laptops" });
+    await userEvent.click(editButton("Contractors"));
+    screen.getByRole("form", { name: "Edit Contractors" });
+
+    await userEvent.click(giveButton("Kauri laptops"));
+    await vi.waitFor(() => expect(reads).toBe(2));
+
+    reread.resolve(heldBy("user_1", contractors, laptops, contractors)());
+
+    await vi.waitFor(() => expect(anyGiveButton()).toBeNull());
+    expect(screen.getByRole("form", { name: "Edit Contractors" })).toBeInTheDocument();
+    const line = cardOf("Kauri laptops").getByRole("alert");
+    expect(line.textContent).toBe(HELD);
+    expect(line).toHaveFocus();
+  });
+
   it("keeps the pressed button busy (aria-disabled) while the give runs, and a second press sends nothing", async () => {
     const answer = deferred<Response>();
     renderSection("admin", { assignLaptopProfile: () => answer.promise });

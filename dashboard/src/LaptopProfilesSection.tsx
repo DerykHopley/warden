@@ -183,9 +183,9 @@ function withGiven(
 
 /**
  * A give's refusal line: in the card of the profile it was for, or above the list once a 404 said that profile has
- * gone (or the list no longer holds it).
+ * gone (or the list no longer holds it). A `kept` line stays on its card once the Admin holds a profile, as `HELD`'s
+ * does after its read again (#1247), and goes when a list shows she holds none.
  */
-/** `kept`: the line stays on its card once the Admin holds a profile, as `HELD`'s does after its read again (#1247). */
 type GiveLine = { profileId: string; words: string; gone: boolean; kept?: boolean };
 
 /**
@@ -284,13 +284,21 @@ function LaptopProfiles({
   // The profile the signed-in Admin holds, if any: while they hold one, no card offers "Give it to me".
   const held =
     listed.last?.assignments.find(({ userId }) => userId === me.userId)?.laptopProfileId ?? null;
+  // A kept line says she holds a profile: it goes once a list answer, after its give's read again, shows she holds none,
+  // set as this render runs so it never shows beside a Give it to me.
+  if (giveLine?.kept === true && held === null && !giveRereading) setGiveLine(null);
   // Once that read again answers with a profile held, focus that went with the pressed button takes the line on the card
-  // held, never the page body (#1247), as a give's own answer does.
+  // held, never the page body (#1247), as a give's own answer does. That card is an Edit form when it's open there, so
+  // the refusal line on the pressed card takes it instead.
   useLayoutEffect(() => {
     if (!giveRereadRuns.current || giveRereading) return;
     giveRereadRuns.current = false;
     if (held === null || document.activeElement !== document.body) return;
-    sectionRef.current?.querySelector<HTMLElement>(`[data-focus="held:${held}"]`)?.focus();
+    const section = sectionRef.current;
+    (
+      section?.querySelector<HTMLElement>(`[data-focus="held:${held}"]`) ??
+      section?.querySelector<HTMLElement>('[data-focus="give-line"]')
+    )?.focus();
   });
 
   async function give(profileId: string) {

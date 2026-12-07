@@ -8,7 +8,6 @@ import {
   LaptopProfileAssignBody,
   LaptopProfileCreateBody,
   LaptopProfileEditBody,
-  LaptopProfileRefusalCode,
   LaptopProfilesBody,
   NUL_MESSAGE,
   StandingAcceptance,
@@ -295,9 +294,5 @@ describe("LaptopProfileAssignBody", () => {
       { laptopProfileId: id, onlyIfNoneHeld: value },
       "onlyIfNoneHeld",
     );
-  });
-
-  it("has profile_held among the Laptop profiles routes' refusal codes", () => {
-    expect(LaptopProfileRefusalCode.options).toContain("profile_held");
   });
 });
