@@ -15,6 +15,7 @@
 import { randomUUID } from "node:crypto";
 import {
   ChatQuestion,
+  type ChatConversation,
   type ChatEvent,
   type ChatLimit,
   type ChatLimitedBody,
@@ -52,6 +53,7 @@ import {
   createChatAgent,
   fitHistory,
   readConversation,
+  storedTurns,
   ToolFailed,
   type AgentCall,
   type ChatTools,
@@ -147,6 +149,14 @@ const toolNames = (answer: StreamedAnswer, tools: ChatTools) =>
   answer.refusal
     ? []
     : (answer.toolCalls ?? []).map((call) => (tools.has(call.name) ? call.name : UNKNOWN_TOOL));
+
+/** The stored turns of `person`'s latest conversation in `team`, oldest first; none without one. */
+async function latestTurns(conversations: ChatConversations, team: string, person: string) {
+  const latest = await conversations.latest(team, person);
+  return latest === undefined
+    ? []
+    : storedTurns(conversations.checkpointer(team, person), latest);
+}
 
 /**
  * Ask Warden's route. `model` is the chat's streaming model (`chatStreamingModel`), or undefined on a server with no
@@ -498,6 +508,40 @@ export function chatRoutes(deps: {
         "Content-Type": "application/x-ndjson",
         "Cache-Control": "no-store",
       });
+    });
+
+    // The person's own conversations (#1188, story 6): each route reads the Team and the person from the session and
+    // takes no conversation id, so no request names another person's. None is counted against the hourly limit, and
+    // none needs the model.
+    app.get("/api/chat/conversation", requireRole("member"), async (c) => {
+      const team = c.get("team");
+      const person = c.get("session").userId;
+      const turns =
+        conversations === undefined ? [] : await latestTurns(conversations, team, person);
+      const body: ChatConversation = {
+        team,
+        turns: turns.map(({ question, answer }) => ({ question, answer })),
+      };
+      c.header("Cache-Control", "no-store");
+      return c.json(body);
+    });
+
+    // New chat: a latest conversation with no stored turn is already new, so pressing it again adds no row.
+    app.post("/api/chat/conversations", requireRole("member"), async (c) => {
+      const team = c.get("team");
+      const person = c.get("session").userId;
+      if (conversations !== undefined) {
+        if ((await latestTurns(conversations, team, person)).length > 0) {
+          await conversations.start(team, person);
+        }
+      }
+      return c.body(null, 204);
+    });
+
+    // Clear chat: every one of the person's conversations in the Team, including those New chat left behind.
+    app.delete("/api/chat/conversations", requireRole("member"), async (c) => {
+      await conversations?.clear(c.get("team"), c.get("session").userId);
+      return c.body(null, 204);
     });
   };
 }

@@ -3,7 +3,9 @@
 // question, bound to the Team and the asking person, the way the agent's tools are: its thread is the conversation,
 // and it neither loads nor writes a conversation that isn't that person's, so no one else reads it, Admins included.
 // It reads and writes only through `withTeam`, and keeps each conversation's newest checkpoint alone, with that
-// checkpoint's pending writes: an older one is deleted in the transaction that writes a newer one.
+// checkpoint's pending writes: an older one is deleted in the transaction that writes a newer one. The person starts a
+// new conversation ("New chat") or deletes all of theirs in the Team ("Clear chat") through `start` and `clear` (#1188).
+import { randomUUID } from "node:crypto";
 import type { RunnableConfig } from "@langchain/core/runnables";
 import {
   BaseCheckpointSaver,
@@ -332,10 +334,26 @@ export interface ChatConversations {
   latest(team: string, person: string): Promise<string | undefined>;
   /** The checkpointer for one question of `person`'s in `team`, bound to them. */
   checkpointer(team: string, person: string): BaseCheckpointSaver;
+  /** Starts a new conversation for `person` in `team` ("New chat"), which becomes their latest. */
+  start(team: string, person: string): Promise<void>;
+  /** Deletes every conversation of `person`'s in `team` ("Clear chat"), with its checkpoints and writes. */
+  clear(team: string, person: string): Promise<void>;
 }
 
 export function createChatConversations({ withTeam }: { withTeam: WithTeam }): ChatConversations {
   return {
+    start: (team, person) =>
+      withTeam(team, async (tx) => {
+        await tx
+          .insertInto("chat_conversations")
+          .values({ team_id: team, id: randomUUID(), user_id: person })
+          .execute();
+      }),
+    // The cascade deletes each one's checkpoints and writes.
+    clear: (team, person) =>
+      withTeam(team, async (tx) => {
+        await tx.deleteFrom("chat_conversations").where("user_id", "=", person).execute();
+      }),
     latest: (team, person) =>
       withTeam(team, async (tx) => {
         const row = await tx
