@@ -205,6 +205,17 @@ describe("rerunLine: the line that reruns a model's flips into a new results fil
     );
   });
 
+  it("names a model on Anthropic's API in WARDEN_EVAL_OPENROUTER_MODELS, no local URL, marked paid on Anthropic", () => {
+    expect(
+      rerunLine({ provider: "anthropic", model: "anthropic/claude-opus-5.5" }, ["a"], AT, TARGET),
+    ).toBe(
+      "WARDEN_EVAL_RESULTS=docs/eval/results/rerun-anthropic-anthropic-claude-opus-5.5-20261128T100000.000Z.jsonl " +
+        "WARDEN_EVAL_OPENROUTER_MODELS=anthropic/claude-opus-5.5 " +
+        "WARDEN_EVAL_CASES=a pnpm --filter @warden/server eval:judge " +
+        "(paid: Anthropic's API with WARDEN_EVAL_ANTHROPIC_API_KEY — needs the owner's yes)",
+    );
+  });
+
   it("names a new results file at each run, and one per provider for the same model name", () => {
     const file = (line: string) =>
       line.split(" ").find((word) => word.startsWith("WARDEN_EVAL_RESULTS="));

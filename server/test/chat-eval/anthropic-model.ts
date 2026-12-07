@@ -1,6 +1,6 @@
 // The chat eval's Anthropic model (spec #1072, slice 1c-i, #1082): a JudgeModel on Anthropic's Messages API, called
 // with WARDEN_EVAL_ANTHROPIC_API_KEY for an `anthropic/` model when that key is set (the owner's rule; the eval only,
-// the live chat stays on OpenRouter). Raw HTTP through `callJson`, as every other model call here is, so a test fakes it at the
+// the live chat stays on OpenRouter). The Judge's eval calls through it too (#556). Raw HTTP through `callJson`, as every other model call here is, so a test fakes it at the
 // fetch boundary. A call that times out, loses its connection, answers non-2xx, answers no text or stops at its
 // max_tokens throws ModelCallFailed naming the call, never the key, the prompt or the answer. A call refused as out of
 // credit throws AnthropicOutOfCredit, and `switchingAnthropicModel` makes it again on the backup key (#1137).
@@ -16,7 +16,7 @@ import {
   type ModelUsage,
   type ToolCall,
 } from "../../src/modules/guard/judge-model.ts";
-import type { AnthropicKey } from "./settings.ts";
+import type { AnthropicKey } from "./anthropic-keys.ts";
 
 /** Anthropic's Messages API. */
 export const ANTHROPIC_MESSAGES_URL = "https://api.anthropic.com/v1/messages";
@@ -146,6 +146,7 @@ async function onStateKey<T>(
 export const ANTHROPIC_MODEL_IDS: Readonly<Record<string, string>> = {
   "anthropic/claude-haiku-5.5": "claude-haiku-5-5",
   "anthropic/claude-sonnet-5.5": "claude-sonnet-5-5",
+  "anthropic/claude-opus-5.5": "claude-opus-5-5",
 };
 
 /**
