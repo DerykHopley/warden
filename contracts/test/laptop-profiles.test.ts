@@ -53,6 +53,105 @@ describe.each<[string, z.ZodType]>([
   });
 });
 
+/** `body` with `fields` left out. */
+const without = (body: Record<string, unknown>, ...fields: string[]) =>
+  Object.fromEntries(Object.entries(body).filter(([field]) => !fields.includes(field)));
+
+// A Laptop profile's Langfuse target is optional: a host and an Application key, or neither, `langfuseHost: null`
+// saying none (#1221).
+describe("LaptopProfileCreateBody's Langfuse target (#1221)", () => {
+  it("takes a host and a key", () => {
+    expect(LaptopProfileCreateBody.parse(profileBody())).toMatchObject({
+      langfuseHost: "https://cloud.langfuse.com",
+      applicationKey: { publicKey: "pk-lf-1", secretKey: "sk-lf-1" },
+    });
+  });
+
+  it("takes a null host with no key: a profile that sends no traces", () => {
+    const parsed = LaptopProfileCreateBody.parse(
+      without(profileBody({ langfuseHost: null }), "applicationKey"),
+    );
+    expect(parsed.langfuseHost).toBeNull();
+    expect(parsed).not.toHaveProperty("applicationKey");
+  });
+
+  it("refuses a host with no key at applicationKey", () => {
+    expectIssueAt(
+      LaptopProfileCreateBody,
+      without(profileBody(), "applicationKey"),
+      ["applicationKey"],
+      /^is needed with a Langfuse host$/,
+    );
+  });
+
+  it("refuses a key with a null host at langfuseHost", () => {
+    expectIssueAt(
+      LaptopProfileCreateBody,
+      profileBody({ langfuseHost: null }),
+      ["langfuseHost"],
+      /^is needed with an Application key$/,
+    );
+  });
+
+  // #1221 review: what a create parses to says both or neither too, so the store's caller can't hand it half; `tsc`
+  // fails this case if the type takes one.
+  it("types a parsed body as a host with a key, or neither", () => {
+    const fields = {
+      name: "Contractors",
+      agents: ["claude-code" as const],
+      mode: "flag" as const,
+      allowedOrgs: [randomUUID()],
+    };
+    // @ts-expect-error: a host with no Application key is half a Langfuse target.
+    const hostOnly: LaptopProfileCreateBody = {
+      ...fields,
+      langfuseHost: "https://cloud.langfuse.com",
+    };
+    // @ts-expect-error: an Application key with a null host is the other half.
+    const keyOnly: LaptopProfileCreateBody = {
+      ...fields,
+      langfuseHost: null,
+      applicationKey: { publicKey: "pk-lf-1", secretKey: "sk-lf-1" },
+    };
+    const neither: LaptopProfileCreateBody = { ...fields, langfuseHost: null };
+
+    expect(
+      [hostOnly, keyOnly, neither].map((body) => LaptopProfileCreateBody.safeParse(body).success),
+    ).toEqual([false, false, true]);
+  });
+
+  it("still refuses a body with no langfuseHost at all: null is how it says none", () => {
+    expectIssueAt(
+      LaptopProfileCreateBody,
+      without(profileBody(), "langfuseHost", "applicationKey"),
+      ["langfuseHost"],
+    );
+  });
+});
+
+describe("LaptopProfileEditBody's Langfuse target (#1221)", () => {
+  it("takes a null host with no key", () => {
+    const body = without(profileBody({ langfuseHost: null }), "applicationKey");
+    expect(LaptopProfileEditBody.parse(body).langfuseHost).toBeNull();
+  });
+
+  it("takes a host with no key: the stored key may be kept", () => {
+    const body = without(profileBody(), "applicationKey");
+    expect(LaptopProfileEditBody.parse(body)).toMatchObject({
+      langfuseHost: "https://cloud.langfuse.com",
+    });
+  });
+
+  it("refuses a key with a null host at langfuseHost", () => {
+    expectIssueAt(
+      LaptopProfileEditBody,
+      profileBody({ langfuseHost: null }),
+      ["langfuseHost"],
+      /^is needed with an Application key$/,
+    );
+  });
+});
+
 const tomorrow = () => new Date(Date.now() + 24 * 3600 * 1000).toISOString();
 
 const setBody = (fields: Record<string, unknown> = {}) => ({

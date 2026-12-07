@@ -2,13 +2,7 @@
 // the report tests and the heartbeat tests: the app with the Devices routes on one test clock, a Device API request,
 // a Team with a Laptop profile, a linked Device, a report body, the Devices' last seen, and the leave step. Each takes
 // the suite's key, public key and `withTeam`, made in its `beforeAll`.
-import {
-  DeviceApiError,
-  DeviceCodeStarted,
-  DeviceTokenIssued,
-  type LaptopProfileCreateBody,
-  type Role,
-} from "@warden/contracts";
+import { DeviceApiError, DeviceCodeStarted, DeviceTokenIssued, type Role } from "@warden/contracts";
 import type { Hono } from "hono";
 import type { CryptoKey } from "jose";
 import { expect } from "vitest";
@@ -35,7 +29,7 @@ import type { AcceptedReleaseHashes } from "../src/modules/guard/release-hashes.
 import { MOVE_RULES } from "../src/wiring.ts";
 import type { WithTeam } from "../src/with-team.ts";
 import { ADMIN, call, newTeam, noClerk, testApp } from "./helpers.ts";
-import { laptopProfileInput } from "./laptop-profile-fixtures.ts";
+import { laptopProfileInput, type LaptopProfileInputFields } from "./laptop-profile-fixtures.ts";
 
 export const ALICE = "user_alice";
 export const BOB = "user_bob";
@@ -270,7 +264,7 @@ export async function teamWithProfile(
   {
     profile = {},
     sealedWith = PROFILE_SECRETS_KEY,
-  }: { profile?: Partial<LaptopProfileCreateBody>; sealedWith?: Buffer } = {},
+  }: { profile?: LaptopProfileInputFields; sealedWith?: Buffer } = {},
 ) {
   const t = await newTeam(withTeam, [[ADMIN, "admin"], [ALICE, "member"], ...others]);
   const laptopProfiles = createLaptopProfiles({ withTeam, profileSecretsKey: sealedWith });

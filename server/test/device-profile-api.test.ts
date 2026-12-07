@@ -235,6 +235,46 @@ describe("GET /device/profile's Langfuse target (#1093)", () => {
     expect(await langfuseNow()).toEqual({ ...targetOf(second), host: third.langfuseHost });
   });
 
+  it("answers a Company device whose person's profile has no Langfuse a null target, and logs nothing (#1221)", async () => {
+    const { app, clock, routeLines } = devicesApp(suite);
+    const t = await teamWithProfile(suite, [ORG_A], [], {
+      profile: { langfuseHost: null, applicationKey: undefined },
+    });
+    const { device_token } = await linked(suite, app, clock, t, "company");
+
+    const answer = await profileOf(app, device_token);
+
+    expect(answer.status).toBe(200);
+    expect(DeviceProfileBody.parse(answer.body)).toEqual({ allowed_orgs: [ORG_A], langfuse: null });
+    expect(routeLines).toEqual([]);
+  });
+
+  it("answers a null target on the next read after an Admin's edit clears the profile's Langfuse (#1221)", async () => {
+    const { app, clock, routeLines } = devicesApp(suite, { laptopProfiles: true });
+    const fields = targetFields();
+    const t = await teamWithProfile(suite, [ORG_A], [], { profile: fields });
+    const id = await onlyProfileId(t);
+    const laptop = await linked(suite, app, clock, t, "company");
+    const langfuseNow = async () =>
+      DeviceProfileBody.parse((await profileOf(app, laptop.device_token)).body).langfuse;
+    expect(await langfuseNow()).toEqual(targetOf(fields));
+    const [stored] = await createLaptopProfiles({
+      withTeam,
+      profileSecretsKey: PROFILE_SECRETS_KEY,
+    }).list(t);
+    const { name, agents, mode, allowedOrgs } = stored!;
+
+    const cleared = await call(app, suite.key, "PUT", `/api/team/laptop-profiles/${id}`, {
+      as: ADMIN,
+      teamId: t,
+      body: { name, agents, mode, allowedOrgs, langfuseHost: null },
+    });
+
+    expect(cleared.status).toBe(200);
+    expect(await langfuseNow()).toBeNull();
+    expect(routeLines).toEqual([]);
+  });
+
   it("answers each person the target of the profile they hold, in a Team with two", async () => {
     const { app, clock } = devicesApp(suite);
     const alices = targetFields();

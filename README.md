@@ -43,9 +43,9 @@ You need Node 24, pnpm 10 (`corepack enable pnpm` runs the version `package.json
 
    These local keys are apart from the live and preview ones, which `scripts/gcp-setup.sh` makes in Secret Manager
    ("Setting up Google Cloud"). Both are optional: without the pseudonym key the server runs, and only the hook
-   endpoint answers 503; without the profile secrets key, Laptop profile writes answer 503, since it seals each
-   profile's Application key, and Company devices get no Langfuse target (`langfuse: null` in their profile answer),
-   so they send no traces.
+   endpoint answers 503; without the profile secrets key, a Laptop profile write with an Application key answers 503,
+   since that key seals it (a profile with no Langfuse, or an edit keeping the stored key, is still taken), and Company
+   devices get no Langfuse target (`langfuse: null` in their profile answer), so they send no traces.
 
    For the Judge, its OpenRouter key and, optionally, the Langfuse project's two keys it traces with (Langfuse's
    project settings, API keys; leave both out and no trace is sent). These keyring entries are shared with other
@@ -935,7 +935,9 @@ the routed folder's `settings.json`. Guard Local's own value counts as its own i
 (`http://127.0.0.1:8899/`); `localhost`, another port or a path is yours.
 
 On a Company device, Claude Code's traces of the sessions that go through SafeAgents also go to your company's
-Langfuse: the host your Laptop profile names, with its Application key, which Warden sends a Company device only. The
+Langfuse, when the Laptop profile names one: the host your Laptop profile names, with its Application key, which
+Warden sends a Company device only. A Laptop profile with no Langfuse host (Setup's "None: this profile sends no
+traces.") sends no traces: Warden answers its Devices `langfuse: null`, and the trace variables stay out. The
 service puts Guard Local's **trace variables** in the routed folder's `settings.json` `env`:
 `CLAUDE_CODE_ENABLE_TELEMETRY=1`, `CLAUDE_CODE_ENHANCED_TELEMETRY_BETA=1`, `OTEL_TRACES_EXPORTER=otlp`,
 `OTEL_EXPORTER_OTLP_TRACES_PROTOCOL=http/json` and `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://127.0.0.1:8898/v1/traces`.

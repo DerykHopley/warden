@@ -4,6 +4,7 @@
 // session's, never the request's. No answer carries an Application key, and there is no delete route yet. Nothing here
 // logs: the app's request line is the only line.
 import {
+  HOST_NEEDS_KEY,
   LaptopProfileAssignBody,
   LaptopProfileCreateBody,
   LaptopProfileEditBody,
@@ -43,6 +44,11 @@ const NOT_SET_UP: LaptopProfileRefusalBody = {
   error: "Laptop profiles aren't set up here",
   code: "profiles_not_set_up",
 };
+/**
+ * An edit giving a Langfuse host and no Application key to a profile with none stored (#1221): uncoded, like every
+ * body refusal, in the create's words.
+ */
+const APPLICATION_KEY_NEEDED = { error: `applicationKey: ${HOST_NEEDS_KEY}` };
 const NO_SUCH_PROFILE = { error: NO_SUCH_LAPTOP_PROFILE };
 const NO_SUCH_MEMBER = { error: "No such member" };
 
@@ -153,6 +159,8 @@ export function laptopProfileRoutes({
           return c.json(NAME_TAKEN, 409);
         case "too_many_profiles":
           return c.json(TOO_MANY, 409);
+        case "application_key_needed":
+          return c.json(APPLICATION_KEY_NEEDED, 400);
         case "not_set_up":
           return c.json(NOT_SET_UP, 503);
       }
@@ -177,6 +185,8 @@ export function laptopProfileRoutes({
           return c.json(NO_SUCH_PROFILE, 404);
         case "name_taken":
           return c.json(NAME_TAKEN, 409);
+        case "application_key_needed":
+          return c.json(APPLICATION_KEY_NEEDED, 400);
         case "not_set_up":
           return c.json(NOT_SET_UP, 503);
       }

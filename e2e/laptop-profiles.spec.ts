@@ -83,6 +83,65 @@ test("story 1: an Admin adds a Laptop profile, which flags with no Mode to choos
   expect(page2).not.toContain(secretKey);
 });
 
+const NO_TRACES = "None: this profile sends no traces.";
+
+test("story 1: an Admin adds a Laptop profile with no Langfuse host, which a reload keeps, then edits a host and a key into it (#1221)", async ({
+  page,
+  signIn,
+}, testInfo) => {
+  const name = `Kauri untraced ${testInfo.project.name} ${Date.now()}`;
+  const host = "https://cloud.langfuse.com";
+  const publicKey = `pk-lf-${randomUUID()}`;
+  const secretKey = `sk-lf-${randomUUID()}`;
+  const keyGroup = (form: Locator) => form.getByRole("group", { name: "Application key" });
+
+  await signIn(ROSALIND, KAURI);
+  await page.goto("/setup");
+  const section = profilesSection(page);
+  await section.getByRole("button", { name: "Add a Laptop profile" }).click();
+  const add = section.getByRole("form", { name: "Add a Laptop profile" });
+  await add.getByRole("textbox", { name: "Name" }).fill(name);
+  await add.getByRole("textbox", { name: "Allowed Anthropic orgs" }).fill(randomUUID());
+  // The key fields show only once a host is typed, and go when it's cleared.
+  await expect(keyGroup(add)).toHaveCount(0);
+  const hostField = add.getByRole("textbox", { name: "Langfuse host" });
+  await hostField.fill(host);
+  await expect(keyGroup(add)).toBeVisible();
+  await hostField.fill("");
+  await expect(keyGroup(add)).toHaveCount(0);
+  await add.getByRole("button", { name: "Save" }).click();
+
+  const added = entryOf(section, name);
+  await expect(added.getByRole("heading", { level: 3, name })).toBeFocused();
+  await expect(added.getByText(NO_TRACES)).toBeVisible();
+  await expect(added.getByText("Application key set")).toHaveCount(0);
+
+  await page.reload();
+  const reloaded = entryOf(profilesSection(page), name);
+  await expect(reloaded.getByText(NO_TRACES)).toBeVisible();
+  await expect(reloaded.getByText("Application key set")).toHaveCount(0);
+
+  await reloaded.getByRole("button", { name: `Edit ${name}` }).click();
+  const edit = profilesSection(page).getByRole("form", { name: `Edit ${name}` });
+  await expect(edit.getByRole("textbox", { name: "Langfuse host" })).toHaveValue("");
+  await edit.getByRole("textbox", { name: "Langfuse host" }).fill(host);
+  await edit.getByRole("textbox", { name: "Public key" }).fill(publicKey);
+  await edit.getByLabel("Secret key").fill(secretKey);
+  await edit.getByRole("button", { name: "Save" }).click();
+
+  const edited = entryOf(profilesSection(page), name);
+  await expect(edited.getByText(host, { exact: true })).toBeVisible();
+  await expect(edited.getByText("Application key set")).toBeVisible();
+  await expect(edited.getByText(NO_TRACES)).toHaveCount(0);
+  await page.reload();
+  const kept = entryOf(profilesSection(page), name);
+  await expect(kept.getByText(host, { exact: true })).toBeVisible();
+  await expect(kept.getByText("Application key set")).toBeVisible();
+  const content = await page.content();
+  expect(content).not.toContain(publicKey);
+  expect(content).not.toContain(secretKey);
+});
+
 /** Adds a Laptop profile named `name` through the section's Add form, with one org and a key of the run's own. */
 async function addProfile(section: Locator, name: string) {
   await section.getByRole("button", { name: "Add a Laptop profile" }).click();

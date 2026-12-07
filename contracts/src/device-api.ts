@@ -203,9 +203,9 @@ export type DeviceLangfuseTarget = z.infer<typeof DeviceLangfuseTarget>;
 /**
  * `GET /device/profile`: the Laptop profile the Device's person holds, read in the token's Team. Its allowed orgs are
  * lower case, as Warden stores them: a Personal device reports only the agents signed in to one of them. `langfuse` is
- * the profile's Langfuse target on a Company device, and null on a Personal device (its use stays private, story 11)
- * or when the key can't be opened. Warden always sends it; it's optional so an answer from an older Warden still
- * reads. The profile's mode is #984's.
+ * the profile's Langfuse target on a Company device, and null on a Personal device (its use stays private, story 11),
+ * for a profile with no Langfuse (#1221), or when the key can't be opened. Warden always sends it; it's optional so an
+ * answer from an older Warden still reads. The profile's mode is #984's.
  */
 export const DeviceProfileBody = z
   .object({

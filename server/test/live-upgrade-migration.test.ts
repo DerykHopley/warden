@@ -2,9 +2,11 @@
 // aren't the first ones in file-name order, so a migration added on a branch that sorts below one live has already
 // run stops the release's migration job. Live's set is named here, file by file, as main shipped it: a name cut-off
 // would also take in any file added since that sorts below it, which is the case this test is for.
+import { randomBytes, randomUUID } from "node:crypto";
 import type pg from "pg";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { migrate } from "../src/migrate.ts";
+import { sealApplicationKey } from "../src/modules/guard/profile-secrets.ts";
 import { createTestDatabase, migrationsNamed, poolAs, shippedMigrationNames } from "./databases.ts";
 
 /** The migrations live has run: main's set at 0236116 (Feature #945). */
@@ -71,4 +73,70 @@ it("takes a database at live's migrations to every shipped migration, in file-na
     "select name from kysely_migration order by timestamp, name",
   );
   expect(rows.map((row) => row.name)).toEqual(shipped);
+}, 30_000);
+
+/** The migration that makes a Laptop profile's Langfuse target optional, both or neither (#1221). */
+const OPTIONAL_LANGFUSE = "0042_laptop_profile_optional_langfuse";
+
+it("keeps a stored Laptop profile's Langfuse target across 0042, then takes one with neither half and refuses one with a half", async () => {
+  const database = await createTestDatabase();
+  const db = poolAs("warden_migrate", database.name);
+  const client = await db.connect();
+  try {
+    const shipped = await shippedMigrationNames();
+    expect(shipped).toContain(OPTIONAL_LANGFUSE);
+    const before = await migrationsNamed(shipped.filter((name) => name < OPTIONAL_LANGFUSE));
+    try {
+      expect((await migrate(db, before.folder)).error).toBeUndefined();
+    } finally {
+      await before.remove();
+    }
+    // The tables' row-level security is forced, on their owner too: the client runs as one Team.
+    const team = `org_upgrade_${randomUUID()}`;
+    await client.query("select set_config('warden.team_id', $1, false)", [team]);
+    await client.query("insert into teams (id) values ($1)", [team]);
+    const insert = (id: string, host: string | null, sealed: Buffer | null) =>
+      client.query(
+        `insert into laptop_profiles
+           (team_id, id, name, agents, mode, allowed_orgs, langfuse_host, application_key, created_by, updated_by)
+         values ($1, $2, $3, array['claude-code'], 'flag', array[$4::uuid], $5, $6, 'user_admin', 'user_admin')`,
+        [team, id, `Laptops ${id}`, randomUUID(), host, sealed],
+      );
+    const stored = randomUUID();
+    const sealed = sealApplicationKey(
+      randomBytes(32),
+      { team, profile: stored },
+      { publicKey: "pk-lf-upgrade", secretKey: "sk-lf-upgrade" },
+    );
+    await insert(stored, "https://cloud.langfuse.com", sealed);
+
+    const upgrade = await migrate(db);
+
+    expect(upgrade.error).toBeUndefined();
+    expect(upgrade.applied).toContain(OPTIONAL_LANGFUSE);
+    const kept = await client.query<{ langfuse_host: string; application_key: Buffer }>(
+      "select langfuse_host, application_key from laptop_profiles where id = $1",
+      [stored],
+    );
+    expect(kept.rows).toEqual([
+      { langfuse_host: "https://cloud.langfuse.com", application_key: sealed },
+    ]);
+
+    await insert(randomUUID(), null, null);
+    for (const [host, key] of [
+      ["https://cloud.langfuse.com", null],
+      [null, sealed],
+    ] as const) {
+      await expect(insert(randomUUID(), host, key)).rejects.toMatchObject({
+        code: "23514",
+        constraint: "laptop_profiles_langfuse_both_or_neither",
+      });
+    }
+    const { rows } = await client.query("select id from laptop_profiles");
+    expect(rows).toHaveLength(2);
+  } finally {
+    client.release();
+    await db.end();
+    await database.drop();
+  }
 }, 30_000);
