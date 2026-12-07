@@ -1,11 +1,15 @@
 // The Judge eval's Anthropic prices (#556): each call priced from the tokens its answer stated, at Anthropic's
 // first-party prices, and a count it didn't state taken at the most it could be.
 import { describe, expect, it } from "vitest";
+import { JUDGE_RUN_CALL_BUDGET } from "../../src/modules/guard/judge.ts";
+import { JUDGE_INPUT_TOKEN_CAP } from "../../src/modules/guard/judge-prompt.ts";
+import { VERDICT_JSON_SCHEMA } from "../../src/modules/guard/judge-verdict.ts";
 import { ANTHROPIC_MODEL_IDS } from "../chat-eval/anthropic-model.ts";
 import {
   ANTHROPIC_MAX_TOKENS,
   ANTHROPIC_PRICES,
   anthropicCallUsd,
+  anthropicCaseWorstUsd,
   anthropicPrice,
 } from "./anthropic-prices.ts";
 
@@ -73,4 +77,32 @@ describe("anthropicCallUsd: what one Anthropic call cost", () => {
       12,
     );
   });
+
+  it("takes output it didn't state at 8,192 tokens, the Judge's answer with room for its thinking", () => {
+    expect(anthropicCallUsd(sonnet, { inputTokens: 1110 }, REQUEST)).toBeCloseTo(
+      1110 * 2e-6 + 8_192 * 10e-6,
+      12,
+    );
+  });
+});
+
+describe("anthropicCaseWorstUsd: the most one Anthropic case may cost, before it runs", () => {
+  /** The Judge's largest prompt: JUDGE_INPUT_TOKEN_CAP estimated tokens at 3 bytes each, and the verdict schema. */
+  const LARGEST_BYTES =
+    3 * JUDGE_INPUT_TOKEN_CAP + Buffer.byteLength(JSON.stringify(VERDICT_JSON_SCHEMA));
+
+  it.each([
+    ["anthropic/claude-haiku-5.5", 0.1e-6, 0.5e-6],
+    ["anthropic/claude-sonnet-5.5", 2e-6, 10e-6],
+    ["anthropic/claude-opus-5.5", 4e-6, 20e-6],
+  ])(
+    "is %s's call budget, each call its largest prompt and 8,192 tokens of answer, stating no usage",
+    (slug, input, output) => {
+      expect(JUDGE_RUN_CALL_BUDGET).toBe(2);
+      expect(anthropicCaseWorstUsd(ANTHROPIC_PRICES[slug]!)).toBeCloseTo(
+        2 * (LARGEST_BYTES * input + 8_192 * output),
+        12,
+      );
+    },
+  );
 });

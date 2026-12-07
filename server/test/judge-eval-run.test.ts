@@ -26,6 +26,7 @@ describe.skipIf(process.env.WARDEN_EVAL !== "1")("the Judge eval", () => {
         const run = await runEval({ settings, cases, withTeam: createWithTeam(pool) });
         console.log(scoreTable(scoreResults(run.results, loadEvalTargets())));
         if (run.capped !== undefined) throw new Error(run.capped.message);
+        if (run.outOfCredit !== undefined) throw new Error(run.outOfCredit.message);
       } finally {
         await pool.end();
       }

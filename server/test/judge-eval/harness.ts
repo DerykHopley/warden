@@ -11,7 +11,7 @@
 // Messages API through the chat eval's client (#556), which makes no OpenRouter call of any kind. OpenRouter states
 // each call's cost; Anthropic states tokens, priced from the Judge eval's fixed table (`ANTHROPIC_PRICES`). The harness
 // keeps its own ledger of both under EVAL_PAID_CAP_USD, prints it after each paid case, and stops before a case that
-// could pass it.
+// could pass it. It stops after a case, too, when Anthropic's key runs out of credit with no backup left.
 import { randomBytes, randomUUID } from "node:crypto";
 import { closeSync, openSync } from "node:fs";
 import type { AddressInfo } from "node:net";
@@ -42,12 +42,13 @@ import { HOOK_EVENTS_PATH, managedSettings } from "../../src/modules/guard/manag
 import { createSpending, UNPRICED_CALL_USD } from "../../src/spending.ts";
 import { MOVE_RULES } from "../../src/wiring.ts";
 import type { WithTeam } from "../../src/with-team.ts";
-import { SWITCHED_TO_BACKUP } from "../chat-eval/anthropic-keys.ts";
+import { ANTHROPIC_KEY_VARIABLES, SWITCHED_TO_BACKUP } from "../chat-eval/anthropic-keys.ts";
 import { switchingAnthropicModel, type AnthropicKeyState } from "../chat-eval/anthropic-model.ts";
 import { ADMIN, newTeam, testApp, testKey } from "../helpers.ts";
 import {
   ANTHROPIC_MAX_TOKENS,
   anthropicCallUsd,
+  anthropicCaseWorstUsd,
   anthropicPrice,
   type AnthropicRequest,
 } from "./anthropic-prices.ts";
@@ -67,10 +68,21 @@ import type { EvalModel, EvalSettings } from "./settings.ts";
 /** How long one local model call may take: a model on a laptop is slow, and the Judge's own minute is too short. */
 export const EVAL_LOCAL_CALL_TIMEOUT_MS = 10 * 60_000;
 
+/**
+ * How long one call on Anthropic's API may take: 10 minutes, the longest the Anthropic SDK lets a call that doesn't
+ * stream run. A Judge answer of ANTHROPIC_MAX_TOKENS takes a few minutes at worst, past the Judge's own minute; a
+ * timed-out call may still be billed, so a short limit would pay for answers it then throws away.
+ */
+export const EVAL_ANTHROPIC_CALL_TIMEOUT_MS = 10 * 60_000;
+
 /** The most a run spends on paid calls (OpenRouter's and Anthropic's), counting what the results file already spent. */
 export const EVAL_PAID_CAP_USD = 5;
 
-/** What a paid case is taken to cost before any has been saved: every call of the run's budget, unpriced. */
+/**
+ * What a case on OpenRouter is taken to cost before one has been saved on its model: every call of the run's budget,
+ * unpriced. A case on Anthropic is taken at `anthropicCaseWorstUsd` instead: Anthropic's prices are known, and its
+ * calls' worst is well over UNPRICED_CALL_USD on Sonnet and Opus.
+ */
 export const FIRST_PAID_CASE_USD = UNPRICED_CALL_USD * JUDGE_RUN_CALL_BUDGET;
 
 /** How long Ollama may take to unload a model. */
@@ -103,6 +115,11 @@ export type EvalRun = {
   ran: EvalResultLine[];
   /** Set when the run stopped at the paid cap: what the paid calls had cost, and the line printed. */
   capped: { spentUsd: number; message: string } | undefined;
+  /**
+   * Set when the run stopped because Anthropic's key ran out of credit with no backup left: the variable holding that
+   * key, and the line printed.
+   */
+  outOfCredit: { variable: string; message: string } | undefined;
 };
 
 /** The cases the settings pick, in the case set's order: the split's, then only those named. */
@@ -117,9 +134,12 @@ export function selectCases(cases: readonly EvalCase[], settings: EvalSettings):
 /** The paid calls' spending: what was spent, and the most one paid case has cost on each model (by `modelKey`). */
 type Ledger = { spentUsd: number; mostCaseUsd: Map<string, number> };
 
-/** What the next paid case on `model` is taken to cost: the most one has cost on it, and never under the first's. */
-const nextCaseUsd = (ledger: Ledger, model: EvalModel) =>
-  Math.max(ledger.mostCaseUsd.get(modelKey(model)) ?? 0, FIRST_PAID_CASE_USD);
+/**
+ * What the next paid case on `model` is taken to cost: the most one has cost on it, and never under `firstCaseUsd`,
+ * what one not yet run is taken at.
+ */
+const nextCaseUsd = (ledger: Ledger, model: EvalModel, firstCaseUsd: number) =>
+  Math.max(ledger.mostCaseUsd.get(modelKey(model)) ?? 0, firstCaseUsd);
 
 /** Adds a paid case's cost to what the most one has cost on its model. */
 function noteCase(ledger: Ledger, result: EvalResultLine): void {
@@ -150,17 +170,24 @@ type CallPrice = (usage: ModelUsage | undefined, request: AnthropicRequest) => n
 /**
  * How a run's `model` prices its calls: a local model's cost nothing; OpenRouter's at the cost its answer stated, or
  * UNPRICED_CALL_USD for none (its failures state none); Anthropic's at the tokens stated, at the price table
- * (`anthropicCallUsd`), a count not stated taken at the most it could be. Throws at an Anthropic model with no price.
+ * (`anthropicCallUsd`), a count not stated taken at the most it could be. With it, what a case on the model not yet
+ * run is taken to cost (`firstCaseUsd`). Throws at an Anthropic model with no price.
  */
-function callPriceFor(model: EvalModel): CallPrice {
+function callPriceFor(model: EvalModel): { price: CallPrice; firstCaseUsd: number } {
   switch (model.provider) {
     case "local":
-      return () => 0;
+      return { price: () => 0, firstCaseUsd: 0 };
     case "openrouter":
-      return (usage) => usage?.costUsd ?? UNPRICED_CALL_USD;
+      return {
+        price: (usage) => usage?.costUsd ?? UNPRICED_CALL_USD,
+        firstCaseUsd: FIRST_PAID_CASE_USD,
+      };
     case "anthropic": {
       const price = anthropicPrice(model.model);
-      return (usage, request) => anthropicCallUsd(price, usage, request);
+      return {
+        price: (usage, request) => anthropicCallUsd(price, usage, request),
+        firstCaseUsd: anthropicCaseWorstUsd(price),
+      };
     }
   }
 }
@@ -210,8 +237,8 @@ export const hookEventsSentAt = (tier: EvalCase["tier"]) =>
 
 /**
  * The model a run's `model` names, with no tracing. An `anthropic` one calls Anthropic's Messages API on `keys`,
- * switching to the backup as the chat eval's do (`switchingAnthropicModel`), each call asking for ANTHROPIC_MAX_TOKENS;
- * it throws, before any call, at a slug the client's model table doesn't hold.
+ * switching to the backup as the chat eval's do (`switchingAnthropicModel`), each call asking for ANTHROPIC_MAX_TOKENS
+ * within EVAL_ANTHROPIC_CALL_TIMEOUT_MS; it throws, before any call, at a slug the client's model table doesn't hold.
  */
 function judgeModelFor(
   evalModel: EvalModel,
@@ -239,6 +266,7 @@ function judgeModelFor(
         state: keys,
         slug: evalModel.model,
         maxTokens: ANTHROPIC_MAX_TOKENS,
+        timeoutMs: EVAL_ANTHROPIC_CALL_TIMEOUT_MS,
         ...(anthropicFetch === undefined ? {} : { fetch: anthropicFetch }),
         step: JUDGE_MODEL_CALL,
       });
@@ -452,7 +480,8 @@ function checkWritable(file: string): void {
  * settings hold one, before any case. It stops the run at an
  * event not answered 204, a failed unload or any error but a model call's; a case stopped after its model calls is
  * saved first, with an error, so a resumed run counts what they cost and runs it again. Answers `capped` when it
- * stopped at the paid cap.
+ * stopped at the paid cap, and `outOfCredit` when it stopped after a case because Anthropic's key ran out of credit
+ * with no backup left, as the chat eval does.
  */
 export async function runEval({
   settings,
@@ -494,7 +523,7 @@ export async function runEval({
   const keys = anthropicKeys(settings, log);
   const built = settings.models.map((model) => ({
     judgeModel: judgeModelFor(model, keys, { openRouterFetch, anthropicFetch }),
-    price: callPriceFor(model),
+    ...callPriceFor(model),
   }));
   if (settings.backupNotice !== undefined) log(settings.backupNotice);
 
@@ -508,13 +537,18 @@ export async function runEval({
       if (model.provider === "local") await unloadOthers(settings, model.model);
       for (const c of todo) {
         if (model.provider !== "local") {
-          const next = nextCaseUsd(ledger, model);
+          const next = nextCaseUsd(ledger, model, built[i]!.firstCaseUsd);
           if (ledger.spentUsd + next > capUsd) {
             const message =
               `stopped before ${c.name} on ${model.model}: ${usd(ledger.spentUsd)} spent on paid calls, ` +
               `and a case may cost ${usd(next)}, over the ${usd(capUsd)} cap`;
             log(message);
-            return { results, ran, capped: { spentUsd: ledger.spentUsd, message } };
+            return {
+              results,
+              ran,
+              capped: { spentUsd: ledger.spentUsd, message },
+              outOfCredit: undefined,
+            };
           }
         }
         onCase(c, model);
@@ -541,10 +575,19 @@ export async function runEval({
           `${model.provider} ${model.model} ${c.name}: ${result.pass ? "pass" : "FAIL"}` +
             ` (${result.error ?? result.outcome}, ${result.ms} ms${spent})`,
         );
+        // Every Anthropic model shares the key state, so with no key left no later case or model can run.
+        if (keys?.outOfCredit !== undefined) {
+          const variable = ANTHROPIC_KEY_VARIABLES[keys.outOfCredit];
+          const message =
+            `stopped after ${c.name} on ${model.model}: ${variable} is out of credit, with no backup key to switch ` +
+            `to; a rerun carries on from the results file`;
+          log(message);
+          return { results, ran, capped: undefined, outOfCredit: { variable, message } };
+        }
       }
     }
   } finally {
     await warden.close();
   }
-  return { results, ran, capped: undefined };
+  return { results, ran, capped: undefined, outOfCredit: undefined };
 }

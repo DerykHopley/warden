@@ -573,10 +573,16 @@ the run has spent of the cap. Local models cost nothing.
 5.5 (`anthropic/claude-haiku-5.5`, `anthropic/claude-sonnet-5.5`, `anthropic/claude-opus-5.5`) go straight to
 Anthropic's Messages API through the chat eval's Anthropic client, and the run makes no OpenRouter call of any kind:
 the same models the live Judge calls through OpenRouter, by a different route. Anthropic's answers state tokens, not
-cost, so each call is priced from the Judge eval's fixed table of Anthropic's first-party prices (`ANTHROPIC_PRICES`);
-a call that states no usage is charged the most it could cost, its full output limit. That call sends the case's
-made-up session to Anthropic with no per-request zero-retention field (`docs/data.md`, the Anthropic API row), so a
-paid run there takes the committed public cases only. From the repo root, with a throwaway Postgres:
+cost, so each call is priced from the Judge eval's fixed table of Anthropic's first-party prices (`ANTHROPIC_PRICES`).
+Each call asks for at most 8,192 tokens of answer (`ANTHROPIC_MAX_TOKENS`: the Judge's verdict with its thinking, with
+room to spare) and may take 10 minutes (`EVAL_ANTHROPIC_CALL_TIMEOUT_MS`). A call that states no usage (a 5xx, a
+timeout) is charged the most it could cost, its 8,192 tokens of output. A case not yet run on a model is taken at its
+calls' most before it starts (both of the Judge's calls at its largest prompt, stating no usage: about $0.03 on
+Haiku, $0.53 on Sonnet and $1.05 on Opus), so the run stops before one that could pass the cap. When the key runs out
+of credit with no backup key left, the run stops after that case, naming the key's variable; a rerun carries on. Each
+call sends the case's made-up session to Anthropic with no per-request zero-retention field (`docs/data.md`, the
+Anthropic API row), so a paid run there takes the committed public cases only. From the repo root, with a throwaway
+Postgres:
 
 ```sh
 PGHOST=127.0.0.1 PGPORT=<spare port> WARDEN_EVAL_RESULTS=docs/eval/results/hosted-models.jsonl WARDEN_EVAL_SPLIT=all WARDEN_EVAL_OPENROUTER_MODELS=anthropic/claude-haiku-5.5,anthropic/claude-sonnet-5.5,anthropic/claude-opus-5.5 pnpm --filter @warden/server eval:judge
@@ -612,8 +618,9 @@ WARDEN_EVAL_LOCAL_URL=http://localhost:11434/v1 WARDEN_EVAL_RESULTS=docs/eval/re
 A path or URL the shell would split (a space, `$`, a quote) is single-quoted in the line.
 
 An OpenRouter model's line ends with `(paid: OpenRouter — needs the owner's yes)`, and a model on Anthropic's API with
-`(paid: Anthropic's API with WARDEN_EVAL_ANTHROPIC_API_KEY — needs the owner's yes)`: it's a paid run, and the shell
-refuses the line as it is, so drop the note only once the owner has said yes.
+`(paid: Anthropic's API with WARDEN_EVAL_ANTHROPIC_API_KEY loaded, or it goes to OpenRouter — needs the owner's yes)`:
+it's a paid run, and the shell refuses the line as it is, so drop the note only once the owner has said yes, and load
+the key first for the rerun to go to Anthropic again.
 
 A case in only one file is listed under "not in both", not as a regression. It exits 1 when a case broke, 0 when none
 did, and 2 at a wrong argument, a missing or bad file, or no model in both files.

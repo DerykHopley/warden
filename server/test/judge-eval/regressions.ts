@@ -62,12 +62,14 @@ const fileSafe = (model: string) => model.replace(/[^A-Za-z0-9._-]/g, "-");
 /** `at` as a file name's part: its ISO time to the millisecond, without `-` and `:` (`20261128T100000.000Z`). */
 const fileTime = (at: Date) => at.toISOString().replace(/[-:]/g, "");
 
-/** What the rerun line of an OpenRouter model ends with: a paid run waits for the owner. Pasted as it is, the shell
- * refuses it, so it can't start a paid run by accident. */
-/** What a paid model's rerun line ends with, by the provider its calls go to (#556). */
+/**
+ * What a paid model's rerun line ends with, by the provider its calls go to (#556): a paid run waits for the owner.
+ * Pasted as it is, the shell refuses it, so it can't start a paid run by accident. An `anthropic/` model's calls go to
+ * Anthropic only with the eval's Anthropic key loaded, and to OpenRouter without it, so its note says which.
+ */
 const PAID_NOTES = {
   openrouter: "(paid: OpenRouter — needs the owner's yes)",
-  anthropic: `(paid: Anthropic's API with ${ANTHROPIC_KEY_VARIABLE} — needs the owner's yes)`,
+  anthropic: `(paid: Anthropic's API with ${ANTHROPIC_KEY_VARIABLE} loaded, or it goes to OpenRouter — needs the owner's yes)`,
 } as const;
 
 /** The local models' URL a rerun line names when `eval:regressions`' own WARDEN_EVAL_LOCAL_URL is unset or blank:
