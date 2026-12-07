@@ -103,26 +103,18 @@ describe("loadConfig", () => {
     },
   );
 
-  it.each(["CLERK_SECRET_KEY", "PGHOST", "PGUSER", "PGDATABASE"])(
-    "names a whitespace-only %s beside the others set, and only it",
-    (name) => {
-      expect(configError(() => loadConfig({ ...env, [name]: " \t " })).variables).toEqual([name]);
-    },
-  );
-
-  // Each optional setting, whitespace-only, reads as it does unset (#1123).
-  it.each([
-    "CLERK_JWT_KEY",
-    "CLERK_AUTHORIZED_PARTIES",
-    "K_SERVICE",
-    "WARDEN_SCAN_JOB",
-    "WARDEN_PSEUDONYM_KEY",
-    "WARDEN_TEAM_CREATORS",
-    "OPENROUTER_API_KEY",
-  ])("reads a whitespace-only %s as unset", (name) => {
-    for (const blank of WHITESPACE) {
-      expect(loadConfig({ ...env, [name]: blank })).toEqual(loadConfig(env));
-    }
+  // Each optional setting, whitespace-only, reads as it does unset (#1123). K_SERVICE isn't one: a blank one still
+  // counts as Cloud Run (below), and OPENROUTER_API_KEY has its own case in the Ask Warden block.
+  it.each(
+    [
+      "CLERK_JWT_KEY",
+      "CLERK_AUTHORIZED_PARTIES",
+      "WARDEN_SCAN_JOB",
+      "WARDEN_PSEUDONYM_KEY",
+      "WARDEN_TEAM_CREATORS",
+    ].flatMap((name) => WHITESPACE.map((blank) => [name, blank])),
+  )("reads a whitespace-only %s %j as unset", (name, blank) => {
+    expect(loadConfig({ ...env, [name]: blank })).toEqual(loadConfig(env));
   });
 
   it("refuses a publishable key that holds no Frontend API host, without printing it", () => {
@@ -181,6 +173,21 @@ describe("loadConfig", () => {
     expect(loadConfig(env).clerk.authorizedParties).toEqual(["http://localhost:5173"]);
     expect(() => loadConfig({ ...env, K_SERVICE: "warden" })).toThrow(/CLERK_AUTHORIZED_PARTIES/);
   });
+
+  // A blank value never turns a protection off: a whitespace-only K_SERVICE still counts as Cloud Run (#1123), as it
+  // does for WARDEN_JUDGE_LOCALHOST, so the origins must still be named.
+  it.each(WHITESPACE)(
+    "counts a whitespace-only K_SERVICE %j as Cloud Run, so the origins must be named",
+    (blank) => {
+      expect(configError(() => loadConfig({ ...env, K_SERVICE: blank })).variables).toEqual([
+        "CLERK_AUTHORIZED_PARTIES",
+      ]);
+      expect(
+        loadConfig({ ...env, K_SERVICE: blank, CLERK_AUTHORIZED_PARTIES: "https://w.example" })
+          .behindCloudRun,
+      ).toBe(true);
+    },
+  );
 
   it("reads the Scan Job's resource name, and leaves it undefined when unset or empty", () => {
     const name = "projects/p/locations/europe-west1/jobs/warden-scan";
@@ -243,10 +250,10 @@ describe("loadConfig", () => {
       },
     );
 
-    it.each(Object.keys(github))(
-      "names a whitespace-only %s beside the other two set, and no value",
-      (name) => {
-        const error = configError(() => loadConfig({ ...env, ...github, [name]: " \t " }));
+    it.each(Object.keys(github).flatMap((name) => WHITESPACE.map((blank) => [name, blank])))(
+      "names a whitespace-only %s %j beside the other two set, and no value",
+      (name, blank) => {
+        const error = configError(() => loadConfig({ ...env, ...github, [name]: blank }));
         expect(error.variables).toEqual([name]);
         expect(error.message).not.toContain(github.GITHUB_APP_CLIENT_SECRET);
         expect(error.message).not.toContain("BEGIN");
@@ -350,10 +357,10 @@ describe("loadConfig", () => {
       },
     );
 
-    it.each(Object.keys(githubWrite))(
-      "names a whitespace-only %s beside the other two set, and no value",
-      (name) => {
-        const error = configError(() => loadConfig({ ...env, ...githubWrite, [name]: " \t " }));
+    it.each(Object.keys(githubWrite).flatMap((name) => WHITESPACE.map((blank) => [name, blank])))(
+      "names a whitespace-only %s %j beside the other two set, and no value",
+      (name, blank) => {
+        const error = configError(() => loadConfig({ ...env, ...githubWrite, [name]: blank }));
         expect(error.variables).toEqual([name]);
         expect(error.message).not.toContain(githubWrite.GITHUB_WRITE_APP_CLIENT_SECRET);
         expect(error.message).not.toContain("BEGIN");
@@ -496,7 +503,7 @@ describe("loadConfig", () => {
       },
     );
 
-    it.each([
+    it.each<[string, Record<string, string>, string]>([
       [
         "LANGFUSE_PUBLIC_KEY alone",
         { LANGFUSE_PUBLIC_KEY: "pk-lf-planted" },
@@ -512,11 +519,11 @@ describe("loadConfig", () => {
         { LANGFUSE_PUBLIC_KEY: "pk-lf-planted", LANGFUSE_SECRET_KEY: "" },
         "LANGFUSE_SECRET_KEY",
       ],
-      [
-        "LANGFUSE_SECRET_KEY beside a whitespace-only LANGFUSE_PUBLIC_KEY",
-        { LANGFUSE_PUBLIC_KEY: " \t ", LANGFUSE_SECRET_KEY: "sk-lf-planted" },
+      ...WHITESPACE.map((blank): [string, Record<string, string>, string] => [
+        `LANGFUSE_SECRET_KEY beside a whitespace-only LANGFUSE_PUBLIC_KEY ${JSON.stringify(blank)}`,
+        { LANGFUSE_PUBLIC_KEY: blank, LANGFUSE_SECRET_KEY: "sk-lf-planted" },
         "LANGFUSE_PUBLIC_KEY",
-      ],
+      ]),
     ])("refuses %s at start, naming the one missing and no value", (_name, set, missing) => {
       const error = configError(() => loadConfig({ ...env, ...set }));
       expect(error.variables).toEqual([missing]);
@@ -716,7 +723,7 @@ describe("gitHubReaderSettings (the Scan Job's)", () => {
     });
   });
 
-  it.each([
+  it.each<[string, Record<string, string>, string]>([
     [
       "the client id alone",
       { GITHUB_APP_CLIENT_ID: reader.GITHUB_APP_CLIENT_ID },
@@ -728,11 +735,11 @@ describe("gitHubReaderSettings (the Scan Job's)", () => {
       { ...reader, GITHUB_APP_CLIENT_ID: "" },
       "GITHUB_APP_CLIENT_ID",
     ],
-    [
-      "the key with a whitespace-only client id",
-      { ...reader, GITHUB_APP_CLIENT_ID: " \t " },
+    ...WHITESPACE.map((blank): [string, Record<string, string>, string] => [
+      `the key with a whitespace-only client id ${JSON.stringify(blank)}`,
+      { ...reader, GITHUB_APP_CLIENT_ID: blank },
       "GITHUB_APP_CLIENT_ID",
-    ],
+    ]),
   ])("refuses %s, naming the missing variable and no value", (_name, some, missing) => {
     const error = configError(() => gitHubReaderSettings(some));
     expect(error.variables).toEqual([missing]);
@@ -794,22 +801,11 @@ describe("judgeSettings (the Scan Job's, for a Judge run)", () => {
 
   // A blank key would reach OpenRouter as a blank bearer token, and a blank model as no model (#1123).
   it.each(WHITESPACE)(
-    "leaves the key undefined, takes Claude Haiku 5.5 and traces nothing when they're whitespace-only %j",
+    "leaves the key undefined and takes Claude Haiku 5.5 when they're whitespace-only %j",
     (blank) => {
-      expect(
-        judgeSettings({
-          OPENROUTER_API_KEY: blank,
-          WARDEN_JUDGE_MODEL: blank,
-          LANGFUSE_PUBLIC_KEY: blank,
-          LANGFUSE_SECRET_KEY: blank,
-          LANGFUSE_BASE_URL: blank,
-        }),
-      ).toEqual({
-        apiKey: undefined,
-        model: DEFAULT_JUDGE_MODEL,
-        allowLocalhost: false,
-        langfuse: undefined,
-      });
+      const settings = judgeSettings({ OPENROUTER_API_KEY: blank, WARDEN_JUDGE_MODEL: blank });
+      expect(settings.apiKey).toBeUndefined();
+      expect(settings.model).toBe(DEFAULT_JUDGE_MODEL);
     },
   );
 

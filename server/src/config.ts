@@ -72,8 +72,6 @@ const Env = z.object({
     }
     return origins;
   }),
-  /** Cloud Run sets it in every container it runs (its container contract). */
-  K_SERVICE: optional,
   /** The Scan Job's resource name (ADR 0009), which the Cloud Run starter runs. */
   WARDEN_SCAN_JOB: optional.refine((value) => value === undefined || JOB_NAME.test(value), {
     message: "isn't projects/<project>/locations/<region>/jobs/<job>",
@@ -212,6 +210,15 @@ export type Config = {
 export type TeamCreationLimit = "discord" | "open";
 
 /**
+ * Whether this is a Cloud Run service: K_SERVICE is set, as Cloud Run sets it in every service container (its container
+ * contract). Unlike the other settings, a whitespace-only value counts as set, so a blank one never turns off the
+ * protections that hang on it (#1123); only none or empty counts as unset.
+ */
+function onCloudRunService(env: Record<string, string | undefined>): boolean {
+  return Boolean(env.K_SERVICE);
+}
+
+/**
  * WARDEN_JUDGE_LOCALHOST, which lets a Team's own Judge model be on `localhost`, `127.0.0.1` or `[::1]`: `1` turns it
  * on, unset or empty leaves it off, and any other value throws ConfigError naming it. On Cloud Run (K_SERVICE in a
  * service, CLOUD_RUN_JOB in a Job's container) it throws too, so the live app never runs with it.
@@ -219,7 +226,7 @@ export type TeamCreationLimit = "discord" | "open";
 function readJudgeLocalhost(env: Record<string, string | undefined>): boolean {
   const value = env.WARDEN_JUDGE_LOCALHOST || undefined;
   if (value === undefined) return false;
-  const onCloudRun = Boolean(env.K_SERVICE) || Boolean(env.CLOUD_RUN_JOB);
+  const onCloudRun = onCloudRunService(env) || Boolean(env.CLOUD_RUN_JOB);
   if (value !== "1" || onCloudRun) throw new ConfigError(["WARDEN_JUDGE_LOCALHOST"]);
   return true;
 }
@@ -253,7 +260,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   ];
   if (!parsed.success || invalid.length > 0) throw new ConfigError([...new Set(invalid)]);
   const { data } = parsed;
-  const behindCloudRun = data.K_SERVICE !== undefined;
+  const behindCloudRun = onCloudRunService(present);
   // On Cloud Run the origins must be named: a default there would be the local one, and refuse every real token.
   if (behindCloudRun && data.CLERK_AUTHORIZED_PARTIES === undefined) {
     throw new ConfigError(["CLERK_AUTHORIZED_PARTIES"]);
