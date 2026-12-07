@@ -2074,7 +2074,7 @@
         }
       }
 
-      /* ---------- variant F: D's layout, E's agent avatars, more contrast (owner, 2026-12-07) ---------- */
+      /* ---------- variant F: D's layout, E's agent avatars, high contrast (owner, 2026-12-07) ---------- */
       .av2.xs {
         width: 18px;
         height: 18px;
@@ -2095,31 +2095,39 @@
         white-space: nowrap;
       }
       .v-F {
-        /* Stronger ink, borders and status colours than D. */
-        --bg: #efebe2;
+        /* High contrast: black ink on white, dark borders, saturated status colours. */
+        --bg: #ffffff;
         --surface: #ffffff;
-        --fg: #15130f;
-        --muted: #4a463e;
-        --line: #c9c0ad;
-        --chip: #e4dccb;
-        --accent: #24407e;
-        --focus-bg: #e3eaf7;
-        --sev-crit: #8c1a13;
-        --tint-crit: #f8d3ce;
-        --sev-high: #7a3600;
-        --tint-high: #fbdcb8;
-        --sev-med: #174a72;
-        --tint-med: #d3e4f4;
-        --sev-low: #3a4d14;
-        --tint-low: #dde9c9;
-        --st-open: #24407e;
-        --st-wait: #774300;
-        --tint-wait: #fae3b5;
-        --st-fixed: #1f6038;
-        --st-accepted: #463b88;
-        --st-fp: #4a463e;
-        --rail: #e6dfd0;
-        --rail-hover: #d9d0bd;
+        --fg: #000000;
+        --muted: #2b2b2b;
+        --line: #6e6e6e;
+        --chip: #e8e8e8;
+        --accent: #0b2f80;
+        --accent-fg: #ffffff;
+        --focus-bg: #dde7fb;
+        --focus-line: #0b2f80;
+        --sev-crit: #8a0f08;
+        --tint-crit: #ffd9d4;
+        --sev-high: #6e2f00;
+        --tint-high: #ffdcb5;
+        --sev-med: #0b3d66;
+        --tint-med: #d2e6fa;
+        --sev-low: #2f4108;
+        --tint-low: #dcecc4;
+        --st-open: #0b2f80;
+        --st-wait: #683800;
+        --tint-wait: #ffe1a6;
+        --st-fixed: #0f5228;
+        --tint-fixed: #d3f0dc;
+        --st-accepted: #3a2c86;
+        --st-fp: #2b2b2b;
+        --rail: #f0f0f0;
+        --rail-hover: #dcdcdc;
+        --band: #ffffff;
+        --agent-warden: #a8420a;
+        --agent-vouch: #1f3f9e;
+        --agent-patch: #5f2aa8;
+        --agent-guard: #1d621f;
         /* Module colours follow the agents. */
         --mod-guard: var(--agent-guard);
         --tint-guard: var(--tint-guard-agent);
@@ -2132,57 +2140,114 @@
       }
       @media (prefers-color-scheme: dark) {
         :root:not([data-theme="light"]) .v-F {
-          --bg: #121110;
-          --surface: #1f1d1a;
-          --fg: #f7f3ea;
-          --muted: #c4bdaf;
-          --line: #57524a;
-          --chip: #2d2a25;
-          --accent: #b8cbf2;
-          --focus-bg: #26314a;
-          --tint-crit: #4d1f1a;
-          --tint-high: #47311a;
-          --tint-med: #1c3349;
-          --tint-low: #2d3a1e;
-          --tint-wait: #47351a;
-          --sev-crit: #ffb1a8;
-          --sev-high: #ffc68a;
-          --sev-med: #b0d4f5;
-          --sev-low: #cbe39e;
-          --st-open: #b8cbf2;
-          --st-wait: #f6cb74;
-          --st-fixed: #a3d6ae;
-          --st-accepted: #cbc3f7;
-          --st-fp: #c4bdaf;
-          --rail: #191816;
-          --rail-hover: #2a2723;
+          --bg: #000000;
+          --surface: #000000;
+          --fg: #ffffff;
+          --muted: #dedede;
+          --line: #8a8a8a;
+          --chip: #1c1c1c;
+          --accent: #9ec0ff;
+          --accent-fg: #000000;
+          --focus-bg: #10264d;
+          --focus-line: #9ec0ff;
+          --sev-crit: #ff9d92;
+          --tint-crit: #3d0905;
+          --sev-high: #ffbd73;
+          --tint-high: #3a1f00;
+          --sev-med: #9fd0ff;
+          --tint-med: #06223d;
+          --sev-low: #c8ec8a;
+          --tint-low: #1b2a06;
+          --st-open: #9ec0ff;
+          --st-wait: #ffd27a;
+          --tint-wait: #3a2800;
+          --st-fixed: #8fe3a6;
+          --tint-fixed: #062a12;
+          --st-accepted: #cdc2ff;
+          --st-fp: #dedede;
+          --rail: #000000;
+          --rail-hover: #1c1c1c;
+          --band: #000000;
+          --agent-warden: #ff9a52;
+          --agent-vouch: #8fb0ff;
+          --agent-patch: #c9a2ff;
+          --agent-guard: #86e083;
+          --tint-guard-agent: #0b240b;
+          --tint-patch-agent: #1f0f38;
+          --tint-vouch-agent: #0b1a3d;
         }
       }
       :root[data-theme="dark"] .v-F {
-        --bg: #121110;
-        --surface: #1f1d1a;
-        --fg: #f7f3ea;
-        --muted: #c4bdaf;
-        --line: #57524a;
-        --chip: #2d2a25;
-        --accent: #b8cbf2;
-        --focus-bg: #26314a;
-        --tint-crit: #4d1f1a;
-        --tint-high: #47311a;
-        --tint-med: #1c3349;
-        --tint-low: #2d3a1e;
-        --tint-wait: #47351a;
-        --sev-crit: #ffb1a8;
-        --sev-high: #ffc68a;
-        --sev-med: #b0d4f5;
-        --sev-low: #cbe39e;
-        --st-open: #b8cbf2;
-        --st-wait: #f6cb74;
-        --st-fixed: #a3d6ae;
-        --st-accepted: #cbc3f7;
-        --st-fp: #c4bdaf;
-        --rail: #191816;
-        --rail-hover: #2a2723;
+        --bg: #000000;
+        --surface: #000000;
+        --fg: #ffffff;
+        --muted: #dedede;
+        --line: #8a8a8a;
+        --chip: #1c1c1c;
+        --accent: #9ec0ff;
+        --accent-fg: #000000;
+        --focus-bg: #10264d;
+        --focus-line: #9ec0ff;
+        --sev-crit: #ff9d92;
+        --tint-crit: #3d0905;
+        --sev-high: #ffbd73;
+        --tint-high: #3a1f00;
+        --sev-med: #9fd0ff;
+        --tint-med: #06223d;
+        --sev-low: #c8ec8a;
+        --tint-low: #1b2a06;
+        --st-open: #9ec0ff;
+        --st-wait: #ffd27a;
+        --tint-wait: #3a2800;
+        --st-fixed: #8fe3a6;
+        --tint-fixed: #062a12;
+        --st-accepted: #cdc2ff;
+        --st-fp: #dedede;
+        --rail: #000000;
+        --rail-hover: #1c1c1c;
+        --band: #000000;
+        --agent-warden: #ff9a52;
+        --agent-vouch: #8fb0ff;
+        --agent-patch: #c9a2ff;
+        --agent-guard: #86e083;
+        --tint-guard-agent: #0b240b;
+        --tint-patch-agent: #1f0f38;
+        --tint-vouch-agent: #0b1a3d;
+      }
+      /* The page behind F matches it, so no grey shows past the app's edges. */
+      body:has(.v-F) {
+        background: #ffffff;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root:not([data-theme="light"]) body:has(.v-F) {
+          background: #000000;
+        }
+      }
+      :root[data-theme="dark"] body:has(.v-F) {
+        background: #000000;
+      }
+      /* Heavier lines between the parts of the board. */
+      .v-F .rail {
+        border-right: 2px solid var(--line);
+      }
+      .v-F .band {
+        border-bottom: 2px solid var(--line);
+      }
+      .v-F .lane {
+        border-right: 2px solid var(--line);
+      }
+      .v-F .detail {
+        border-left: 2px solid var(--line);
+      }
+      .v-F .tab.sel {
+        font-weight: 800;
+      }
+      .v-F .rail nav a.current {
+        background: var(--fg);
+        color: var(--bg);
+      }
+      .v-F .rail nav a.current .count {
+        color: var(--bg);
       }
       .v-F .card {
         border-left-width: 5px;
