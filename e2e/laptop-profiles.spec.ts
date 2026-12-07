@@ -142,6 +142,77 @@ test("story 1: an Admin adds a Laptop profile with no Langfuse host, which a rel
   expect(content).not.toContain(secretKey);
 });
 
+const NO_ORGS = "Add at least one Claude org UUID.";
+const BAD_HOST =
+  "The Langfuse host is an https:// address with nothing after the domain, such as https://cloud.langfuse.com.";
+
+// #1215: nothing is sent until each field passes.
+test("story 1: the Laptop profile form marks its required fields and says what's wrong by each field", async ({
+  page,
+  signIn,
+}, testInfo) => {
+  const name = `Kauri checked ${testInfo.project.name} ${Date.now()}`;
+  const org = randomUUID();
+
+  await signIn(ROSALIND, KAURI);
+  await page.goto("/setup");
+  const section = profilesSection(page);
+  await section.getByRole("button", { name: "Add a Laptop profile" }).click();
+  const add = section.getByRole("form", { name: "Add a Laptop profile" });
+  const nameField = add.getByRole("textbox", { name: "Name" });
+  const orgsField = add.getByRole("textbox", { name: "Allowed Anthropic orgs" });
+  const hostField = add.getByRole("textbox", { name: "Langfuse host" });
+  const marks = add.getByText("(required)", { exact: true });
+
+  // Name and the orgs are marked, the host isn't; the key fields are, once a host shows them.
+  await expect(marks).toHaveCount(2);
+  await expect(nameField).toHaveAttribute("required", "");
+  await expect(orgsField).toHaveAttribute("aria-required", "true");
+  await expect(hostField).not.toHaveAttribute("aria-required");
+  await expect(add.getByText("claude auth status --json", { exact: true })).toBeVisible();
+  await nameField.fill(name);
+  await hostField.fill("not a url");
+  await expect(marks).toHaveCount(4);
+
+  // Save sends nothing: each field that's wrong says so by itself, focus on the first.
+  let sent = 0;
+  page.on("request", (request) => {
+    if (request.method() === "POST" && request.url().endsWith("/api/team/laptop-profiles"))
+      sent += 1;
+  });
+  await add.getByRole("button", { name: "Save" }).click();
+  await expect(orgsField).toBeFocused();
+  await expect(orgsField).toHaveAttribute("aria-invalid", "true");
+  await expect(orgsField).toHaveAccessibleDescription(
+    /^Add at least one Claude org UUID\. One org UUID/,
+  );
+  await expect(add.getByText(NO_ORGS)).toBeVisible();
+  await expect(add.getByText(BAD_HOST)).toBeVisible();
+  await expect(add.getByText("Add the public key (it starts pk-lf-).")).toBeVisible();
+  await expect(add.getByText("Add the secret key (it starts sk-lf-).")).toBeVisible();
+  await expect(nameField).not.toHaveAttribute("aria-invalid");
+  await expect(add.getByRole("alert")).toHaveCount(0);
+  await expect(page.locator("body")).not.toContainText(/allowedOrgs|langfuseHost/);
+
+  // Typing in a field takes its sentence away; Save checks again, naming the org's line.
+  await orgsField.fill(`${org}\nnot-a-uuid`);
+  await expect(add.getByText(NO_ORGS)).toHaveCount(0);
+  await expect(add.getByText(BAD_HOST)).toBeVisible();
+  await add.getByRole("button", { name: "Save" }).click();
+  await expect(add.getByText("Line 2 isn't a Claude org UUID.")).toBeVisible();
+  await expect(orgsField).toBeFocused();
+  expect(sent).toBe(0);
+
+  // Put right, it saves.
+  await orgsField.fill(org);
+  await hostField.fill("https://cloud.langfuse.com");
+  await add.getByRole("textbox", { name: "Public key" }).fill(`pk-lf-${randomUUID()}`);
+  await add.getByLabel("Secret key").fill(`sk-lf-${randomUUID()}`);
+  await add.getByRole("button", { name: "Save" }).click();
+  await expect(entryOf(section, name).getByRole("heading", { level: 3, name })).toBeFocused();
+  expect(sent).toBe(1);
+});
+
 /** Adds a Laptop profile named `name` through the section's Add form, with one org and a key of the run's own. */
 async function addProfile(section: Locator, name: string) {
   await section.getByRole("button", { name: "Add a Laptop profile" }).click();
@@ -328,5 +399,16 @@ for (const width of WIDTHS) {
     expect(fields).toHaveLength(7);
     await expectTargets(fields);
     await expectRings(page, fields);
+    await form.getByRole("button", { name: "Cancel" }).click();
+
+    // Add with a sentence by every field but Name (#1215): they wrap, and nothing scrolls sideways. Nothing is sent.
+    await section.getByRole("button", { name: "Add a Laptop profile" }).click();
+    const add = section.getByRole("form", { name: "Add a Laptop profile" });
+    await add.getByRole("textbox", { name: "Name" }).fill(BLOCK_PROFILE);
+    await add.getByRole("textbox", { name: "Langfuse host" }).fill("not a url");
+    await add.getByRole("button", { name: "Save" }).click();
+    await expect(add.getByText(BAD_HOST)).toBeVisible();
+    await expect(add.getByText(NO_ORGS)).toBeVisible();
+    await expectNoSidewaysScroll(page);
   });
 }

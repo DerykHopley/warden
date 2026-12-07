@@ -1,9 +1,9 @@
 // The Laptop profiles calls (Guard Local spec #562, stories 1 and 3; #817, #842): an Admin lists the Team's Laptop
 // profiles, adds one, edits one, and sets a Standing acceptance in one. Every route is Admin-only, so a 403 means the
 // Role changed since /api/me answered; the read tells one coded `no_team` (the person no longer in the Team) apart, as
-// the members reads do. A save's refusals read as the Judge's model's do (`change-refused.ts`), except a 409: the
-// routes' own coded 409s (a name in use, a full Team) come in the server's words, and only an uncoded one is the Team
-// not opened. A set's answers are read in turn: a 404 in `NO_SUCH_LAPTOP_PROFILE`'s words is the profile gone, then
+// the members reads do. A save's refusals read as the Judge's model's do (`change-refused.ts`), except a 400, which the
+// form reads by field (#1215), and a 409: the routes' own coded 409s (a name in use, a full Team) come in the server's
+// words, and only an uncoded one is the Team not opened. A set's answers are read in turn: a 404 in `NO_SUCH_LAPTOP_PROFILE`'s words is the profile gone, then
 // `refusalOf` reads the rest, and no answer or a 2xx that isn't a Standing acceptance may have set it.
 import {
   LaptopProfile,
@@ -81,6 +81,8 @@ export type LaptopProfileSaveResult =
    * Products' save reads them. A Team check that got no answer sent nothing, and is not answering.
    */
   | { kind: "maybe-saved" }
+  /** 400: a field the server refused, in `refusedBody`'s `<path>: <words>` parts, which the form reads by field. */
+  | { kind: "invalid"; words: string }
   | ChangeRefused;
 
 /**
@@ -103,6 +105,7 @@ export async function saveLaptopProfile(
   );
   if (!(res instanceof Response))
     return res.kind === "not-answering" ? { kind: "maybe-saved" } : res;
+  if (res.status === 400) return { kind: "invalid", words: (await serverError(res)) ?? "" };
   if (res.status === 404 || res.status === 409 || res.status === 503) {
     const refusal = await ownRefusal(res.clone());
     if (refusal !== undefined) return refusal;

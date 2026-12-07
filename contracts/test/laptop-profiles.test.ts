@@ -93,6 +93,21 @@ describe("LaptopProfileCreateBody's Langfuse target (#1221)", () => {
     );
   });
 
+  // #1221's verifier: an empty or bad host with no key is refused for the host alone. The half-Langfuse reason is only
+  // for a host that is a URL, so it never says a key is needed with a host that isn't one (#1215).
+  it.each([[""], ["not a url"], ["http://cloud.langfuse.com"], ["https://cloud.langfuse.com/x"]])(
+    "refuses the host %j with no key at langfuseHost only",
+    (langfuseHost) => {
+      const result = LaptopProfileCreateBody.safeParse(
+        without(profileBody({ langfuseHost }), "applicationKey"),
+      );
+      expect(result.success).toBe(false);
+      const paths = (result.error?.issues ?? []).map(({ path }) => path.join("."));
+      expect(paths).toContain("langfuseHost");
+      expect(paths).not.toContain("applicationKey");
+    },
+  );
+
   // #1221 review: what a create parses to says both or neither too, so the store's caller can't hand it half; `tsc`
   // fails this case if the type takes one.
   it("types a parsed body as a host with a key, or neither", () => {
