@@ -3094,10 +3094,14 @@ button.text-button {
 }
 
 /* The link is inline, so "(optional)" and "Done" follow its last word on the step's line, wrapping only when the line is
-   full; its 12px padding above and below keeps a target at least 44px high round the text. */
+   full; its 12px padding above and below keeps a target at least 44px high round the text. Focus scrolls the link into
+   view, not the step, so its bottom margin holds what the ring round the step reaches below it (a wrapped "(optional)"
+   or "Done" line, the step's padding and the ring): the whole ring then stops above the closed Ask Warden strip at
+   390px, which the page's scroll padding keeps clear of (#1248). */
 .module-steps a {
   display: inline;
   padding: 12px 0;
+  scroll-margin-bottom: 32px;
 }
 
 /* While a step's link has keyboard focus, the ring goes round the whole step, its mark and every line of it, in place

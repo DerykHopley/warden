@@ -20,7 +20,7 @@ export type OwnLaptop = {
   hasLaptopProfile: boolean;
   /** The Admin has at least one Device in the Team: their laptop is linked. */
   hasDevice: boolean;
-  /** The Team has at least one Laptop profile, to give themselves on People. */
+  /** The Team has at least one Laptop profile, to give themselves on Setup's Laptop profiles ("Give it to me", #1248). */
   teamHasProfiles: boolean;
 };
 
@@ -38,9 +38,11 @@ function laptopStep({ hasLaptopProfile, hasDevice, teamHasProfiles }: OwnLaptop)
   });
   if (hasLaptopProfile)
     return step("connect-laptop", "Connect your laptop", `/me#${CONNECT_LAPTOP_ANCHOR}`, hasDevice);
+  // Both go to Setup's Laptop profiles: there an Admin adds one, or gives one to themselves in place (#1248).
+  const profiles = `/setup#${LAPTOP_PROFILES_ANCHOR}`;
   return teamHasProfiles
-    ? step("give-laptop-profile", "Give yourself a Laptop profile", "/people", false)
-    : step("add-laptop-profile", "Add a Laptop profile", `/setup#${LAPTOP_PROFILES_ANCHOR}`, false);
+    ? step("give-laptop-profile", "Give yourself a Laptop profile", profiles, false)
+    : step("add-laptop-profile", "Add a Laptop profile", profiles, false);
 }
 
 /** What each module gives, in one line, as its card says it. */

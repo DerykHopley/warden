@@ -750,7 +750,8 @@ walks them through the matching module's steps (Guard, Patch or Vouch); then it 
 chat, **Your modules** shows a card for each module started, with its steps, each marked Done once the Team has done
 it, and "Set up" once they all are; it stays after the conversation moves on and after "Hide this". Guard's card has an
 optional 5th step for the Admin's own laptop, which never holds back "Set up": "Add a Laptop profile" (on Setup) while
-the Team has none, "Give yourself a Laptop profile" (on People) once it has one, then "Connect your laptop", Done once
+the Team has none, "Give yourself a Laptop profile" (on Setup, where its card offers "Give it to me") once it has one,
+then "Connect your laptop", Done once
 their laptop is logged in. "Take me there" opens a step's page,
 and Me carries on where they left off, after a reload too; "Start over" goes back to the first question. Nothing is
 typed and no model is called. While the first day shows, the header shows only Overview, People, Setup and Me, plus
