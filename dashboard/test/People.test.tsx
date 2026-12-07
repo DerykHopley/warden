@@ -2200,6 +2200,8 @@ describe("Laptop profiles (story 2, #818)", () => {
       ["user_1", { laptopProfileId: CONTRACTORS }],
       ["user_2", { laptopProfileId: null }],
     ]);
+    // People's give replaces whatever the person holds: only Setup's asks only if none is held (#1247).
+    for (const [, body] of sent) expect(body).not.toHaveProperty("onlyIfNoneHeld");
     await vi.waitFor(() => expect(pickerOf(GRACE)).not.toHaveAttribute("aria-busy"));
     expect(pickerOf("Ada Lovelace")).toHaveDisplayValue("Contractors");
     expect(pickerOf(GRACE)).toHaveDisplayValue("No Laptop profile");

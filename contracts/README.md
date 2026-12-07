@@ -223,7 +223,10 @@ beside the dashboard API, which stays unversioned. No route takes a Clerk sessio
   reason in its history, since no report can fix it meanwhile; a report after a give that sees it again reopens it.
   An Admin's give of another profile (the same route with a profile id) re-stands the Findings on each of the person's
   Devices under the new profile's Standing acceptances, as a kind change does (The Team's Devices, below), the Admin as
-  a reopen's Actor; giving the profile they already hold changes no Finding, and a refused give writes nothing.
+  a reopen's Actor; giving the profile they already hold changes no Finding, and a refused give writes nothing. A give
+  with `onlyIfNoneHeld: true` (Setup's "Give it to me", #1247; only with a profile id) gives only while the person
+  holds no profile: while they hold another, it answers 409 `profile_held` ("This person already has a Laptop
+  profile") and writes nothing; the one they hold answers 204 and writes nothing either. People's give leaves it out.
 - **Device-code login:** Guard Local starts a login for its Team and kind, and shows its person the `user_code`. The
   person approves it in Warden while signed in (`POST /api/me/device-codes/approve`, a dashboard route outside this
   document, with `DeviceCodeApproveBody`). The poll answers 202 until then, and 201 with the Device token once, after.

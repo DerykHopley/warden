@@ -817,7 +817,8 @@ You don't need to copy these from here: once your Admin gives you a Laptop profi
 filled in, in place of the form for typing your laptop user name. An Admin finds it under Your sessions, and Guard's
 card in Your modules links to it (`/me#connect-laptop`). An Admin also finds the same two commands on Setup, at the
 end of Laptop profiles, once the Team has a profile, whether or not they hold one; an Admin with no profile gives one
-to themselves there with "Give it to me" on its card, rather than on People.
+to themselves there with "Give it to me" on its card, rather than on People. If they were given one meanwhile (in
+another tab, say), Setup says "You already have a Laptop profile." and shows the one they hold; changing it is People's.
 
 ```sh
 curl -fsSL https://<your Warden>/api/guard-local/install.sh | sh

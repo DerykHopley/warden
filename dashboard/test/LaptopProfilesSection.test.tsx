@@ -1896,6 +1896,7 @@ const INSTALL = "Install Guard Local on a laptop";
 const INSTALL_LINE =
   "Each person with a Laptop profile runs these on the laptop they code on (Linux or macOS), as themselves, not with sudo. Me shows them the same steps.";
 const YOU_HAVE = "You have this profile.";
+const HELD = "You already have a Laptop profile.";
 const NOT_ADMIN_GIVES = "Only an Admin gives Laptop profiles.";
 const MAYBE_GIVEN =
   "Warden's server didn't answer, so the profile may have been given. Check the list before you try again.";
@@ -2001,7 +2002,8 @@ describe("LaptopProfilesSection: Give it to me", () => {
     expect(given).toHaveFocus();
     expect(cardOf("Kauri laptops").queryByText(YOU_HAVE)).toBeNull();
     expect(anyGiveButton()).toBeNull();
-    expect(sent).toEqual([["user_1", { laptopProfileId: contractors.id }]]);
+    // Only if she holds none, so a give from a stale tab never replaces one (#1247).
+    expect(sent).toEqual([["user_1", { laptopProfileId: contractors.id, onlyIfNoneHeld: true }]]);
     // Sent once /api/me named Setup's Team: the list's check, then the give's.
     const asked = fetchMock.mock.calls.map(([input]) => String(input));
     expect(asked.lastIndexOf("/api/me")).toBeLessThan(asked.indexOf(GIVE_PATH));
@@ -2121,6 +2123,89 @@ describe("LaptopProfilesSection: Give it to me", () => {
     expect(await cardOf("Kauri laptops").findByText(YOU_HAVE)).toBeInTheDocument();
     expect(anyGiveButton()).toBeNull();
     expect(gives()).toHaveLength(1);
+  });
+
+  // A stale tab (#1247): another tab gave her Contractors since this one read the list.
+  it("on a 409 profile_held, says she already has one, reads the list again, and then shows the one she holds with no Give it to me", async () => {
+    const reread = deferred<Response>();
+    let reads = 0;
+    renderSection("admin", {
+      laptopProfiles: () => (++reads === 1 ? profilesOf(laptops, contractors)() : reread.promise),
+      assignLaptopProfile: () =>
+        json(409, { error: "This person already has a Laptop profile", code: "profile_held" }),
+    });
+    await screen.findByRole("heading", { name: "Kauri laptops" });
+
+    await userEvent.click(giveButton("Kauri laptops"));
+
+    expect((await cardOf("Kauri laptops").findByRole("alert")).textContent).toBe(HELD);
+    await vi.waitFor(() => expect(reads).toBe(2));
+    expect(cardOf("Contractors").queryByRole("alert")).toBeNull();
+    // While the read again runs, a press sends nothing.
+    expect(giveButton("Kauri laptops")).toHaveAttribute("aria-busy", "true");
+    await userEvent.click(giveButton("Contractors"));
+    expect(gives()).toHaveLength(1);
+
+    reread.resolve(heldBy("user_1", contractors, laptops, contractors)());
+
+    const held = await cardOf("Contractors").findByText(YOU_HAVE);
+    expect(cardOf("Kauri laptops").queryByText(YOU_HAVE)).toBeNull();
+    expect(anyGiveButton()).toBeNull();
+    // The line stays on the pressed card once the read answers, so it's read in a browser, where that's at once.
+    expect(cardOf("Kauri laptops").getByRole("alert").textContent).toBe(HELD);
+    // The pressed button went: focus takes the line on the card she holds, never the page body.
+    expect(held).toHaveFocus();
+    expect(gives()).toHaveLength(1);
+  });
+
+  // Taken away again since the 409 (People): the read again shows none held, so the line would contradict the Give.
+  it("on a 409 profile_held whose read again shows she holds none, takes the line away and offers Give it to me again", async () => {
+    const reread = deferred<Response>();
+    let reads = 0;
+    renderSection("admin", {
+      laptopProfiles: () => (++reads === 1 ? profilesOf(laptops, contractors)() : reread.promise),
+      assignLaptopProfile: () =>
+        json(409, { error: "This person already has a Laptop profile", code: "profile_held" }),
+    });
+    await screen.findByRole("heading", { name: "Kauri laptops" });
+
+    await userEvent.click(giveButton("Kauri laptops"));
+    expect((await cardOf("Kauri laptops").findByRole("alert")).textContent).toBe(HELD);
+    await vi.waitFor(() => expect(reads).toBe(2));
+
+    reread.resolve(profilesOf(laptops, contractors)());
+
+    await vi.waitFor(() =>
+      expect(giveButton("Kauri laptops")).not.toHaveAttribute("aria-busy", "true"),
+    );
+    expect(screen.queryByText(HELD)).toBeNull();
+    expect(giveButton("Contractors")).toBeInTheDocument();
+    expect(screen.queryByText(YOU_HAVE)).toBeNull();
+  });
+
+  // The card she holds is an open Edit form, so it has no "You have this profile." to take focus.
+  it("on a 409 profile_held, focuses the line on the pressed card when the card she holds is open in Edit", async () => {
+    const reread = deferred<Response>();
+    let reads = 0;
+    renderSection("admin", {
+      laptopProfiles: () => (++reads === 1 ? profilesOf(laptops, contractors)() : reread.promise),
+      assignLaptopProfile: () =>
+        json(409, { error: "This person already has a Laptop profile", code: "profile_held" }),
+    });
+    await screen.findByRole("heading", { name: "Kauri laptops" });
+    await userEvent.click(editButton("Contractors"));
+    screen.getByRole("form", { name: "Edit Contractors" });
+
+    await userEvent.click(giveButton("Kauri laptops"));
+    await vi.waitFor(() => expect(reads).toBe(2));
+
+    reread.resolve(heldBy("user_1", contractors, laptops, contractors)());
+
+    await vi.waitFor(() => expect(anyGiveButton()).toBeNull());
+    expect(screen.getByRole("form", { name: "Edit Contractors" })).toBeInTheDocument();
+    const line = cardOf("Kauri laptops").getByRole("alert");
+    expect(line.textContent).toBe(HELD);
+    expect(line).toHaveFocus();
   });
 
   it("keeps the pressed button busy (aria-disabled) while the give runs, and a second press sends nothing", async () => {

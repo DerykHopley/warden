@@ -155,6 +155,8 @@ export type LaptopProfileGiveResult =
   | { kind: "given" }
   /** 404 in `NO_SUCH_LAPTOP_PROFILE`'s words: the profile is no longer in the Team. */
   | { kind: "gone" }
+  /** 409 `profile_held`: the Admin holds a profile already (given in another tab, or on People), kept (#1247). */
+  | { kind: "held" }
   /** Sent, and may have been given: the server gave no answer, or one the call can't read. */
   | { kind: "maybe-given" }
   /** 403 `no_team`, or a 404 for the person: the one asking isn't in the Team any more. */
@@ -165,7 +167,8 @@ export type LaptopProfileGiveResult =
  * `PUT /api/team/members/:userId/laptop-profile` with `profileId` (Setup's "Give it to me", #1222), once /api/me says
  * the session is in `team` and with the token that answer was asked with (`confirmTeam`), as People's give is
  * (`changeMemberLaptopProfileInTeam`). The Team check and the give are asked apart here, so a Team check with no answer
- * (nothing sent) reads apart from a give with no answer, which may have landed.
+ * (nothing sent) reads apart from a give with no answer, which may have landed. It asks only if the Admin holds none
+ * (`onlyIfNoneHeld`, #1247): Setup offers it from a list read earlier, so a profile given since is never replaced.
  */
 export async function giveLaptopProfile(
   getToken: GetToken,
@@ -175,12 +178,16 @@ export async function giveLaptopProfile(
 ): Promise<LaptopProfileGiveResult> {
   const inTeam = await confirmTeam(getToken, team);
   if (inTeam.kind !== "confirmed") return inTeam;
-  const result = await changeMemberLaptopProfile(inTeam.getToken, userId, profileId);
+  const result = await changeMemberLaptopProfile(inTeam.getToken, userId, profileId, {
+    onlyIfNoneHeld: true,
+  });
   switch (result.kind) {
     case "changed":
       return { kind: "given" };
     case "no-such-laptop-profile":
       return { kind: "gone" };
+    case "profile-held":
+      return { kind: "held" };
     case "not-answering":
       return { kind: "maybe-given" };
     case "not-admin":
