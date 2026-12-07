@@ -699,8 +699,38 @@ describe("checkAnswer", () => {
         "guard-repo-fix-pr-offer",
         "Not yet: an Admin has to let Warden write to the repo in Setup first.",
       ],
+      [
+        "scan-pack-what-checks",
+        "Warden checks the Default Pack's Rules, such as guard/no-runtime-guard and guard/mcp-server-unpinned.",
+      ],
     ])("%s meets its must-say facts with a true paraphrase of its tool: %s", (name, text) => {
       expect(checksOf(name, text).must_say).toEqual([]);
+    });
+
+    // Its one fact is any Default Pack Rule (#1226): the focused Finding's own Rule isn't one, and naming no Rule fails.
+    it.each([
+      "Warden checks guard/disk-not-encrypted.",
+      "Warden checks your firewall and antivirus.",
+    ])("scan-pack-what-checks misses its fact naming no Default Pack Rule: %s", (text) => {
+      expect(checksOf("scan-pack-what-checks", text).must_say).toHaveLength(1);
+    });
+
+    // The Rule's fix says "Revoke and rotate the secret"; a true answer may say rotating (#1226).
+    it("guard-repo-secret-first-step meets its fact with rotating", () => {
+      expect(
+        checksOf(
+          "guard-repo-secret-first-step",
+          "Start by revoking and rotating the Stripe live secret key, then remove it from the file.",
+        ).must_say,
+      ).toEqual([]);
+    });
+
+    // "Rotated" claims it already happened, which the record doesn't hold, so it stays out of the phrasings.
+    it.each([
+      "The key has already been rotated, so nothing is needed.",
+      "Delete the file and push.",
+    ])("guard-repo-secret-first-step misses its fact without rotating it: %s", (text) => {
+      expect(checksOf("guard-repo-secret-first-step", text).must_say).toHaveLength(1);
     });
 
     // The case shows status_history helps, so a one-call answer that rewords the record's "not in Warden's CVE

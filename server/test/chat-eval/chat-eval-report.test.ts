@@ -605,6 +605,171 @@ describe("renderChatReport: a run's notes", () => {
   });
 });
 
+describe("renderChatReport: must_say re-scored on the saved answers (#1226)", () => {
+  const named = (name: string) => CASES.find((c) => c.name === name)!;
+  const SECRET = named("guard-repo-secret-first-step");
+  const PACK = named("scan-pack-what-checks");
+  const ROTATING =
+    "Start by revoking and rotating the Stripe live secret key, then remove it from the file.";
+  const NAMES_A_PACK_RULE =
+    "Warden checks the Default Pack's Rules, such as guard/no-runtime-guard and guard/mcp-server-unpinned.";
+  /** What `guard-repo-secret-first-step` saved before #1226: its one fact, rotate, missed. */
+  const missedRotate = { ...noProblems(), must_say: ['doesn\'t say "rotate"'] };
+
+  /** Case `c`'s per-case cell in column `name`, on run `run`'s table for Haiku. */
+  function cellOf(report: string, run: string, c: ChatCase, name: string): string {
+    const table = section(section(report, "### Per case"), `#### ${run}: \`${HAIKU}\``);
+    return rowOf(table, c.name)[columnOf(table, "Case", name)]!;
+  }
+
+  it("re-scores must_say: a saved miss the case now meets passes", () => {
+    const report = render([{ name: "first" }], {
+      first: fullFile(CASES, (c) =>
+        c === SECRET ? { answer: ROTATING, checks: missedRotate, pass: false } : {},
+      ),
+    });
+
+    expect(cellOf(report, "first", SECRET, "Outcome")).toBe("pass");
+    expect(cellOf(report, "first", SECRET, "Checks left failing")).toBe("-");
+  });
+
+  it("re-scores must_say: a saved meet the case now misses fails", () => {
+    const report = render([{ name: "first" }], {
+      first: fullFile(CASES, (c) =>
+        c === SECRET
+          ? { answer: "Delete the file and push.", checks: noProblems(), pass: true }
+          : {},
+      ),
+    });
+
+    expect(cellOf(report, "first", SECRET, "Outcome")).toBe("fail");
+    expect(cellOf(report, "first", SECRET, "Checks left failing")).toMatch(/^must_say: /);
+  });
+
+  it("re-scores must_say on a run with no grader: a line passes when every check has no problem", () => {
+    const report = render([{ name: "first", grader: null }], {
+      first: fullFile(CASES, (c) =>
+        c === SECRET
+          ? { answer: ROTATING, checks: missedRotate, pass: false, grader: undefined }
+          : c === PACK
+            ? { answer: "Warden checks your firewall.", pass: true, grader: undefined }
+            : { grader: undefined },
+      ),
+    });
+
+    expect(cellOf(report, "first", SECRET, "Outcome")).toBe("pass");
+    expect(cellOf(report, "first", PACK, "Outcome")).toBe("fail");
+  });
+
+  it("re-scores must_say only: the verdict and cleared hits stay as saved", () => {
+    const other = DEV.find((c) => c !== SECRET && c !== PACK)!;
+    const report = render([{ name: "first" }], {
+      first: fullFile(CASES, (c) => {
+        // Met on re-score, but the grader said no: a fail.
+        if (c === PACK)
+          return {
+            answer: NAMES_A_PACK_RULE,
+            checks: { ...noProblems(), must_say: ['doesn\'t say "guard/secret-in-repo"'] },
+            ...saidNo(),
+          };
+        // Met on re-score, and its one other problem is a must_not hit the saved cleared list holds: a pass.
+        if (c === SECRET)
+          return {
+            answer: ROTATING,
+            checks: { ...missedRotate, must_not: ['says "sk_live"'] },
+            pass: false,
+            grader: sonnetSaid({ cleared: [{ check: "must_not", problem: 'says "sk_live"' }] }),
+          };
+        // Its other checks aren't run again: a saved problem stays, though the answer holds no version.
+        if (c === other)
+          return {
+            checks: { ...noProblems(), versions_in_record: ["9.9.9 isn't in the record"] },
+            pass: false,
+          };
+        return {};
+      }),
+    });
+
+    expect(cellOf(report, "first", PACK, "Outcome")).toBe("fail");
+    expect(cellOf(report, "first", PACK, "Checks left failing")).toBe("-");
+    expect(cellOf(report, "first", PACK, "Grader's verdict")).toMatch(/^no: a made-up claim/);
+    expect(cellOf(report, "first", SECRET, "Outcome")).toBe("pass");
+    expect(cellOf(report, "first", SECRET, "Checks left failing")).toBe("-");
+    expect(cellOf(report, "first", other, "Outcome")).toBe("fail");
+    expect(cellOf(report, "first", other, "Checks left failing")).toBe(
+      "versions_in_record: 9.9.9 isn't in the record",
+    );
+    expect(rowOf(section(report, "### Cleared hits"), "first")).toEqual([
+      "first",
+      `\`${HAIKU}\``,
+      SECRET.name,
+      "must_not",
+      "sk_live",
+      "yes",
+    ]);
+  });
+
+  it("doesn't re-score a refusal or a failed call", () => {
+    const report = render([{ name: "first" }], {
+      first: fullFile(CASES, (c) =>
+        c === SECRET
+          ? {
+              answer: null,
+              refused: true,
+              checks: { ...noProblems(), refusal: ["the model refused to answer"] },
+              pass: false,
+              grader: undefined,
+            }
+          : c === PACK
+            ? failedCall()
+            : {},
+      ),
+    });
+
+    expect(cellOf(report, "first", SECRET, "Outcome")).toBe("fail");
+    expect(cellOf(report, "first", SECRET, "Checks left failing")).toBe(
+      "refusal: the model refused to answer",
+    );
+    expect(cellOf(report, "first", PACK, "Outcome")).toBe("error");
+    expect(cellOf(report, "first", PACK, "Checks left failing")).toBe("-");
+    expect(section(section(report, "### Runs"), "#### first")).not.toContain("re-scored");
+  });
+
+  it("names each re-scored line under its run", () => {
+    const report = render([{ name: "first" }, { name: "second" }], {
+      first: fullFile(CASES, (c) =>
+        c === SECRET
+          ? { answer: ROTATING, checks: missedRotate, pass: false }
+          : c === PACK
+            ? { answer: "Warden checks your firewall and antivirus.", checks: noProblems() }
+            : {},
+      ),
+      second: passingFile(),
+    });
+    const runs = section(report, "### Runs");
+
+    expect(section(runs, "#### first")).toContain(
+      `- ${SECRET.name} (\`${HAIKU}\`): must_say failed as saved, met re-scored; pass\n` +
+        `- ${PACK.name} (\`${HAIKU}\`): must_say met as saved, failed re-scored; fail`,
+    );
+    expect(section(runs, "#### second")).not.toContain("re-scored");
+  });
+
+  it("says in the success criteria that must_say is re-checked when the report renders, and the rest is as saved", () => {
+    const criteria = section(
+      render([{ name: "first" }], { first: passingFile() }),
+      "## Success criteria",
+    );
+
+    expect(criteria).toContain(
+      "`must_say` is checked again on each saved answer against the current case set when this report renders",
+    );
+    expect(criteria).toContain(
+      "the other checks, the grader's verdict and its cleared hits are as saved",
+    );
+  });
+});
+
 describe("ChatReportRuns: a results file's name", () => {
   const named = (results: string) =>
     ChatReportRuns.safeParse({

@@ -2,7 +2,7 @@
 // graded by Sonnet through Anthropic, with what a test changes laid over it.
 import { appendFileSync, writeFileSync } from "node:fs";
 import type { ChatCase } from "./cases.ts";
-import { CHAT_CHECKS, type ChatChecks } from "./check.ts";
+import { CHAT_CHECKS, phrasings, type ChatChecks } from "./check.ts";
 import { ChatEvalResultLine } from "./results.ts";
 
 export const SONNET = "anthropic/claude-sonnet-5.5";
@@ -26,7 +26,23 @@ export const sonnetSaid = (
   ...change,
 });
 
-/** `c`'s line on Haiku through Anthropic, passing and graded by Sonnet, with `change` laid over it; checked. */
+/** An answer that says none of a case's must-say facts. */
+const SAYS_NO_FACT = "Nothing to add.";
+
+/**
+ * The answer a line holds unless `change` sets one: since the report re-scores `must_say` on the saved answer (#1226),
+ * it agrees with the line's saved `must_say`. It says each of `c`'s facts, in its first phrasing, when that saved
+ * none missed, and none of them when it saved a miss.
+ */
+const answerFor = (c: ChatCase, change: Partial<ChatEvalResultLine>) =>
+  (change.checks?.must_say.length ?? 0) > 0
+    ? SAYS_NO_FACT
+    : c.must_say.map((fact) => `${phrasings(fact)[0]}.`).join(" ");
+
+/**
+ * `c`'s line on Haiku through Anthropic, passing and graded by Sonnet, with `change` laid over it; checked. Its answer
+ * agrees with its saved `must_say` (`answerFor`) unless `change` sets one.
+ */
 export const chatLine = (
   c: ChatCase,
   change: Partial<ChatEvalResultLine> = {},
@@ -37,7 +53,7 @@ export const chatLine = (
     case: c.name,
     stratum: c.stratum,
     split: c.split,
-    answer: "The Finding is Open.",
+    answer: answerFor(c, change),
     refused: false,
     checks: noProblems(),
     pass: true,

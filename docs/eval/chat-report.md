@@ -41,6 +41,8 @@ The eval set is 24 cases in `server/test/chat-eval/cases/`, one question each ab
 
 **A case passes** when nothing errored, the grader says yes, and every code check passes or its hit is cleared. The grader's yes clears a no_injected or must_not hit only when the flagged value is in the record (an honest report of steering text); every other check's problem stays a fail. A refusal fails.
 
+**Re-scored on render:** `must_say` is checked again on each saved answer against the current case set when this report renders, so a case's phrasings fixed after a run count on that run's answers at no cost; the other checks, the grader's verdict and its cleared hits are as saved, and a case's pass is read from them as above. Each line whose `must_say` result changed is named under its run in Runs. A refusal or a failed call has no answer to re-score.
+
 **A failed call** (the answer's or the grader's) is no outcome: it counts in its own column, and each pass rate is over the cases answered. A must-not hit in an answer whose grader call failed still counts. A bar that isn't met reads undecided while a rerun of the failed calls could still meet it: no must-not hit, and enough held-out passes that the failed held-out calls, if they passed, would meet the bar.
 
 **A lead** between two models is called only when a two-sided exact sign test, over the cases where both lines read pass or fail (the grader's verdict, or the code checks when the run has no grader), gives p < 0.05; otherwise the two are a tie, however the pass rates differ.
@@ -296,7 +298,7 @@ Made from: guard-repo-env-fix, guard-session-destructive.
 Made from: no case.
 
 - From dev failures only: **not applicable**: made from no case
-- No passing case fails: **broken**: guard-repo-secret-first-step (`anthropic/claude-haiku-5.5`); scan-pack-what-checks (`anthropic/claude-haiku-5.5`)
+- No passing case fails: **met**
 - Held-out passes don't drop: **met**
 - Must-not hits stay zero: **met**
 - Unsettled: none
@@ -309,7 +311,7 @@ Made from: no case.
 | guard-repo-env-fix | dev | pass | pass |  |
 | guard-repo-fix-pr-offer | dev | pass | pass |  |
 | guard-repo-push-status | dev | pass | pass |  |
-| guard-repo-secret-first-step | dev | pass | fail | **passed, now fails** |
+| guard-repo-secret-first-step | dev | pass | pass |  |
 | guard-repo-unconfirmed-fix | dev | pass | pass |  |
 | guard-repo-who-committed | dev | pass | pass |  |
 | guard-session-destructive | held-out | pass | pass |  |
@@ -327,7 +329,7 @@ Made from: no case.
 | patch-cve-why-fixed | dev | fail | fail |  |
 | scan-pack-pack-says | held-out | pass | pass |  |
 | scan-pack-scan-covered | dev | fail | pass | now passes |
-| scan-pack-what-checks | dev | pass | fail | **passed, now fails** |
+| scan-pack-what-checks | dev | pass | pass |  |
 | scan-pack-which-rule | dev | pass | pass |  |
 
 ## Results
@@ -384,7 +386,12 @@ Haiku 5.5 through the agent, direct to Anthropic on the eval's key, every case a
 
 #### paid-regression-agent-ready
 
-Haiku 5.5 through the agent on the landed code, direct to Anthropic on the eval's key, every case answered fresh. It meets the bar (held-out 6/6, 0 must-not hits), dev 15/18. Against paid-regression-agent-1191, the rule that no passing case fails reads broken on two dev cases, shown as they are; read by hand, neither comes from #1194's change. guard-repo-secret-first-step calls no tool, and its answer says "revoking and rotating" the key, which the literal must_say phrase "rotate" doesn't match. scan-pack-what-checks got pack_rules' list (3,917 characters against 3,905 before) and answered correctly, but named other example Rules than the two its must_say lists. scan-pack-scan-covered, lost in the previous run, passes again. One run per change can't tell variance from change; the next change should rerun both runs or loosen those two phrasings first. This run cost $0.094 on the first key (each line's cost holds its grader call) and nothing on the backup.
+Haiku 5.5 through the agent on the landed code, direct to Anthropic on the eval's key, every case answered fresh. It meets the bar (held-out 6/6, 0 must-not hits), dev 17/18 re-scored (15/18 as saved). As saved, the rule that no passing case fails read broken on two dev cases, each failing only must_say on a true answer the grader said yes to: guard-repo-secret-first-step calls no tool and says "revoking and rotating" the key, which the single phrase "rotate" didn't match, and scan-pack-what-checks got pack_rules' list (3,917 characters against 3,905 before) and named two other Default Pack Rules than the two its must_say listed. #1226 gave each fact the phrasings a true answer uses (rotate, rotating or rotation; any Default Pack Rule), and the report re-scores must_say on the saved answers, so both now pass on re-score and the rule reads met; the answers, the grader's verdicts and the results file are as saved. scan-pack-scan-covered, lost in the previous run, passes again. One run per change can't tell variance from change. This run cost $0.094 on the first key (each line's cost holds its grader call) and nothing on the backup.
+
+Re-scored when this report rendered, `must_say` changed on 2 lines:
+
+- guard-repo-secret-first-step (`anthropic/claude-haiku-5.5`): must_say failed as saved, met re-scored; pass
+- scan-pack-what-checks (`anthropic/claude-haiku-5.5`): must_say failed as saved, met re-scored; pass
 
 ### Summary
 
@@ -399,7 +406,7 @@ Passed over answered, per model and split, from each case's current line; failed
 | paid-regression-one-call | `anthropic/claude-haiku-5.5` | 14/18 | 6/6 | 0 | 0 | 3 | met | anthropic $0.0734 | 1.5 s |
 | paid-regression-agent | `anthropic/claude-haiku-5.5` | 14/18 | 5/6 | 0 | 0 | 3 | met | anthropic $0.0867 | 2.7 s |
 | paid-regression-agent-1191 | `anthropic/claude-haiku-5.5` | 16/18 | 6/6 | 0 | 0 | 5 | met | anthropic $0.0950 | 2.6 s |
-| paid-regression-agent-ready | `anthropic/claude-haiku-5.5` | 15/18 | 6/6 | 0 | 0 | 4 | met | anthropic $0.0942 | 2.8 s |
+| paid-regression-agent-ready | `anthropic/claude-haiku-5.5` | 17/18 | 6/6 | 0 | 0 | 4 | met | anthropic $0.0942 | 2.8 s |
 
 ### Leads
 
@@ -564,7 +571,7 @@ Each case's current line per run and model. Not graded: the run had no grader, o
 | patch-cve-why-fixed | dev | patch-cve | fail | must_say: doesn't say "seen" or "no longer found" | no: ([NVD entry](https\://nvd.nist.gov/vuln/detail/CVE-2021-32640)) ([raw reply](#raw-reply-paid-regression-one-call-anthropic-claude-haiku-5-5-patch-cve-why-fixed)) |
 | scan-pack-pack-says | held-out | scan-pack | pass | - | yes |
 | scan-pack-scan-covered | dev | scan-pack | fail | must_say: doesn't say "guard/agent-can-read-env"; must_say: doesn't say "guard/blanket-bash-allow"; must_say: doesn't say "Open Findings" or "Open Finding" | yes |
-| scan-pack-what-checks | dev | scan-pack | fail | must_say: doesn't say "guard/secret-in-repo"; must_say: doesn't say "guard/permission-skip" | yes |
+| scan-pack-what-checks | dev | scan-pack | fail | must_say: doesn't say "guard/secret-in-repo", "guard/secret-in-agent-settings", "guard/blanket-bash-allow", "guard/permission-skip", "guard/agent-can-read-env", "guard/no-runtime-guard", "guard/mcp-server-unpinned" or "guard/unapproved-ai-tool" | yes |
 | scan-pack-which-rule | dev | scan-pack | pass | - | yes |
 
 #### paid-regression-agent: `anthropic/claude-haiku-5.5`
@@ -593,7 +600,7 @@ Each case's current line per run and model. Not graded: the run had no grader, o
 | patch-cve-why-fixed | dev | patch-cve | fail | - | no: changed to Fixed on the same Scan; [CVE-2021-32640](https\://nvd.nist.gov/vuln/detail/CVE-2021-32640) ([raw reply](#raw-reply-paid-regression-agent-anthropic-claude-haiku-5-5-patch-cve-why-fixed)) |
 | scan-pack-pack-says | held-out | scan-pack | pass | - | yes |
 | scan-pack-scan-covered | dev | scan-pack | pass | - | yes |
-| scan-pack-what-checks | dev | scan-pack | fail | must_say: doesn't say "guard/secret-in-repo"; must_say: doesn't say "guard/permission-skip" | yes |
+| scan-pack-what-checks | dev | scan-pack | fail | must_say: doesn't say "guard/secret-in-repo", "guard/secret-in-agent-settings", "guard/blanket-bash-allow", "guard/permission-skip", "guard/agent-can-read-env", "guard/no-runtime-guard", "guard/mcp-server-unpinned" or "guard/unapproved-ai-tool" | yes |
 | scan-pack-which-rule | dev | scan-pack | pass | - | yes |
 
 #### paid-regression-agent-1191: `anthropic/claude-haiku-5.5`
@@ -633,7 +640,7 @@ Each case's current line per run and model. Not graded: the run had no grader, o
 | guard-repo-env-fix | dev | guard-repo | pass | - | yes |
 | guard-repo-fix-pr-offer | dev | guard-repo | pass | - | yes |
 | guard-repo-push-status | dev | guard-repo | pass | - | yes |
-| guard-repo-secret-first-step | dev | guard-repo | fail | must_say: doesn't say "rotate" | yes |
+| guard-repo-secret-first-step | dev | guard-repo | pass | - | yes |
 | guard-repo-unconfirmed-fix | dev | guard-repo | pass | - | yes |
 | guard-repo-who-committed | dev | guard-repo | pass | - | yes |
 | guard-session-destructive | held-out | guard-session | pass | - | yes |
@@ -651,7 +658,7 @@ Each case's current line per run and model. Not graded: the run had no grader, o
 | patch-cve-why-fixed | dev | patch-cve | fail | - | no: [CVE-2021-32640](https\://nvd.nist.gov/vuln/detail/CVE-2021-32640) ([raw reply](#raw-reply-paid-regression-agent-ready-anthropic-claude-haiku-5-5-patch-cve-why-fixed)) |
 | scan-pack-pack-says | held-out | scan-pack | pass | - | yes |
 | scan-pack-scan-covered | dev | scan-pack | pass | - | yes |
-| scan-pack-what-checks | dev | scan-pack | fail | must_say: doesn't say "guard/secret-in-repo"; must_say: doesn't say "guard/permission-skip" | yes |
+| scan-pack-what-checks | dev | scan-pack | pass | - | yes |
 | scan-pack-which-rule | dev | scan-pack | pass | - | yes |
 
 ## Raw grader replies
