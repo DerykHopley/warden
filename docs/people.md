@@ -65,11 +65,11 @@ look is never saved. Nothing is typed and no model is called. While an Admin's f
 the pages their path has reached: Setup and Me for a new Team, then Findings and People once a Scan has run, and all
 six once the path is done (story 5); Findings shows too once the Team has a Finding, as a Spot run's can come before
 any Scan. An Admin whose Team already has a Product or a second person sees all six, whatever step the path is at;
-Me's path still opens at its current step. Me's Ask Warden panel opens only for a Finding pressed in Your sessions. "I know my way around: show every
-page" hides the first day and shows every page; under "Show your first day again", which brings the path back,
-**Your modules** then shows a card for each module started, with its steps, each marked Done once the
-Team has done it, and "Set up" once they all are. Guard's card has an optional step for the Admin's own laptop, which
-never holds back "Set up".
+Me's path still opens at its current step. Me's Ask Warden panel opens only for a Finding pressed in Your sessions. "I
+know my way around: show every page" hides the first day and shows every page; under "Show your first day again",
+which brings the path back, **Your modules** then shows a card for each module started, with its steps, each marked
+Done once the Team has done it, and "Set up" once they all are. Guard's card has an optional step for the Admin's own
+laptop, which never holds back "Set up".
 
 **Who passes, in order:**
 
