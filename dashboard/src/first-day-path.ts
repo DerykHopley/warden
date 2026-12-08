@@ -142,11 +142,18 @@ export function pageReached(
 }
 
 /**
+ * A Team already in use: it has a Product, or a second person has joined it. A Scan or a Finding alone doesn't count,
+ * so a solo Admin who has scanned is still mid-path (#1376).
+ */
+const established = (start: FirstDayStartBody): boolean => start.productAdded || start.invited;
+
+/**
  * Whether an Admin's header shows `page` while their first day shows, over the start read (null until it answers):
- * the pages their path has reached (`pageReached`), and Findings once the Team has one, as a Spot run's Finding can
- * come before any Scan (#951).
+ * every page for an established Team, whatever step its path is at (#1376); otherwise the pages their path has
+ * reached (`pageReached`), and Findings once the Team has one, as a Spot run's Finding can come before any Scan (#951).
  */
 export function adminHeaderShows(page: string, start: FirstDayStartBody | null): boolean {
+  if (start !== null && established(start)) return true;
   if (page === FINDINGS && start?.hasFinding === true) return true;
   return pageReached(page, start === null ? null : firstDayPath("admin", start), true);
 }
