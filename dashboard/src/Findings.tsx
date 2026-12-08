@@ -30,13 +30,19 @@ import {
 } from "./finding-words.ts";
 import {
   assetLabel,
+  checkedLine,
+  fetchCoverage,
   fetchFindings,
   inView,
   productName,
+  ruleLine,
+  rulesByTopic,
   shortId,
   summaryLine,
   topFive,
+  type CoverageResult,
   type FindingsResult,
+  type LastScan,
 } from "./findings.ts";
 import { fetchRepos, REPOS_ANCHOR, type ReposResult } from "./github-setup.ts";
 import { findingsViewWords } from "./panel.ts";
@@ -193,6 +199,12 @@ export function FindingsPage({ getToken, me, onSessionEnded, panel }: PageProps)
           ) : (
             <FindingsScanLine getToken={getToken} role={me.role} onSessionEnded={onSessionEnded} />
           )}
+          <WhatWardenChecked
+            getToken={getToken}
+            team={me.team}
+            products={products}
+            onSessionEnded={onSessionEnded}
+          />
           <TopFive
             findings={topFive(findings)}
             products={products}
@@ -309,6 +321,64 @@ function ScanLine() {
     <p className="setup-line">
       <a href={`/setup#${REPOS_ANCHOR}`}>Scan now</a> on Setup.
     </p>
+  );
+}
+
+/**
+ * What Warden checked (spec #1275, story 10): the Team's last Guard Scan in one line, and its Rules by topic behind a
+ * button, for every Role. A pointer, not a notice, as the repos lines are: nothing before the first Guard Scan, while
+ * it's asked for, when it can't be read, or for an answer about a Team the person switched away from.
+ */
+function WhatWardenChecked(props: {
+  getToken: PageProps["getToken"];
+  team: string | null;
+  products: readonly Product[] | null;
+  onSessionEnded: PageProps["onSessionEnded"];
+}) {
+  const { getToken, team } = props;
+  const ask = useCallback(
+    (signal: AbortSignal) =>
+      askAboutTeam(
+        () => fetchCoverage(getToken),
+        (result) => (result.kind === "coverage" ? result.team : undefined),
+        team,
+        signal,
+      ),
+    [getToken, team],
+  );
+  const coverage = useWardenCall<CoverageResult>(ask, props.onSessionEnded);
+  if (coverage.result === "loading" || coverage.result.kind !== "coverage") return null;
+  const scan = coverage.result.last_scan;
+  if (scan === null) return null;
+  return <CheckedBlock scan={scan} products={props.products} />;
+}
+
+function CheckedBlock({ scan, products }: { scan: LastScan; products: readonly Product[] | null }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <section className="card what-checked" aria-labelledby="what-checked">
+      <h2 id="what-checked">What Warden checked</h2>
+      <p>{checkedLine(scan)}</p>
+      <button
+        type="button"
+        className="secondary"
+        aria-expanded={open}
+        onClick={() => setOpen((was) => !was)}
+      >
+        {open ? "Hide the Rules" : "Show the Rules by topic"}
+      </button>
+      {open &&
+        rulesByTopic(scan).map(({ topic, name, rules }) => (
+          <div key={topic} className="checked-topic">
+            <h3 id={`checked-${topic}`}>{name}</h3>
+            <ul aria-labelledby={`checked-${topic}`}>
+              {rules.map((rule) => (
+                <li key={rule.rule_id}>{ruleLine(rule, products)}</li>
+              ))}
+            </ul>
+          </div>
+        ))}
+    </section>
   );
 }
 

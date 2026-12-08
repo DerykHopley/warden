@@ -28,6 +28,8 @@ async function open(page: Page, width: number) {
   await page.goto("/findings");
   await expect(page.locator(".findings-table tbody tr")).toHaveCount(7);
   await expect(page.locator(".level-line")).toBeVisible();
+  // What Warden checked (spec #1275) reads on its own: its button joins the Tab order once it answers.
+  await expect(page.getByRole("region", { name: "What Warden checked" })).toBeVisible();
 }
 
 /** What has focus, as a short name: a card's title, a tab's group and word, a row's title, or the tag. */
@@ -64,13 +66,16 @@ async function tabThrough(page: Page, times: number) {
   return reached;
 }
 
-test("Tab reaches the Level line's link, each card, then each filter tab, then each row, in order, then the closed panel's button, and leaves", async ({
+test("Tab reaches the Level line's link, What Warden checked's button, each card, then each filter tab, then each row, in order, then the closed panel's button, and leaves", async ({
   page,
 }) => {
   await open(page, 1024);
   await page.getByRole("button", { name: "Sign out" }).focus();
 
-  expect(await tabThrough(page, 1)).toEqual(["a:see the journey"]);
+  expect(await tabThrough(page, 2)).toEqual([
+    "a:see the journey",
+    "button:Show the Rules by topic",
+  ]);
   const reached = await tabThrough(page, 5 + 14 + 7 + 2);
 
   const cards = await page.locator(".finding-card .card-title").allTextContents();

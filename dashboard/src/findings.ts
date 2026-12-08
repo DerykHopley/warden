@@ -1,11 +1,14 @@
 // The Team's Findings as the server stores them, and the orders and counts the Findings page shows them in.
 import {
+  CoverageSummaryBody,
   FindingsBody,
+  RuleTopic,
   Severity,
   type Asset,
   type Finding,
   type FindingsView,
   type Product,
+  type RuleCoverage,
 } from "@warden/contracts";
 import { callWarden, parsed, type GetToken, type Refused } from "./api.ts";
 
@@ -25,6 +28,90 @@ export async function fetchFindings(getToken: GetToken): Promise<FindingsResult>
   if (res.status === 409) return { kind: "team-not-opened" };
   const body = await parsed(res, FindingsBody);
   return body === undefined ? { kind: "not-answering" } : { kind: "findings", ...body };
+}
+
+/** What the Team's last Guard Scan checked, as What Warden checked shows it (spec #1275, story 10). */
+export type LastScan = NonNullable<CoverageSummaryBody["last_scan"]>;
+
+export type CoverageResult =
+  /** What `team`'s last Guard Scan checked, the Team the server answered about; null before its first. */
+  { kind: "coverage"; team: string; last_scan: LastScan | null } | Refused;
+
+/**
+ * `GET /api/guard/coverage`. What Warden checked is a pointer, not a notice, so every answer it can't show (a 403, a
+ * 409, a 5xx, a body that doesn't parse) reads as not answering, and the block shows nothing.
+ */
+export async function fetchCoverage(getToken: GetToken): Promise<CoverageResult> {
+  const res = await callWarden(getToken, "/api/guard/coverage");
+  if (!(res instanceof Response)) return res;
+  const body = await parsed(res, CoverageSummaryBody);
+  return body === undefined ? { kind: "not-answering" } : { kind: "coverage", ...body };
+}
+
+/** A Rule topic's words in a sentence; its name over its Rules is the same, capitalised. */
+const TOPIC_WORDS: Record<RuleTopic, string> = {
+  secrets: "secrets",
+  agent_permissions: "agent permissions",
+  agent_tools: "agent tools",
+};
+
+const capitalised = (words: string) => words.charAt(0).toUpperCase() + words.slice(1);
+
+/** "1 Repo", "2 Repos". */
+const counted = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+/** "a", "a and b", "a, b and c". */
+function listed(words: readonly string[]): string {
+  if (words.length <= 1) return words.join("");
+  return `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`;
+}
+
+/** Found on any Repo. */
+const isFound = (rule: RuleCoverage) => rule.found.length > 0;
+/** Passed on every Repo: none found and none left unchecked (a skipped or part-read Repo is never passed). */
+const isPassed = (rule: RuleCoverage) =>
+  rule.passed.length > 0 && rule.found.length === 0 && rule.not_checked.length === 0;
+
+/** The topics the last Scan's Rules fall under, in Default Pack order, each with its Rules in the answer's order. */
+export function rulesByTopic(
+  scan: LastScan,
+): { topic: RuleTopic; name: string; rules: RuleCoverage[] }[] {
+  return RuleTopic.options.flatMap((topic) => {
+    const rules = scan.rules.filter((rule) => rule.topic === topic);
+    return rules.length === 0 ? [] : [{ topic, name: capitalised(TOPIC_WORDS[topic]), rules }];
+  });
+}
+
+/**
+ * What Warden checked's one line: "Last Scan: 3 Repos, 8 Rules in secrets, agent permissions and agent tools. 6 passed,
+ * 2 found something." with ", 1 not fully checked" before the full stop when some Rules are neither.
+ */
+export function checkedLine(scan: LastScan): string {
+  const topics = rulesByTopic(scan).map(({ topic }) => TOPIC_WORDS[topic]);
+  const found = scan.rules.filter(isFound).length;
+  const passed = scan.rules.filter(isPassed).length;
+  const neither = scan.rules.length - found - passed;
+  const inTopics = topics.length === 0 ? "" : ` in ${listed(topics)}`;
+  const notFully = neither === 0 ? "" : `, ${neither} not fully checked`;
+  return (
+    `Last Scan: ${counted(scan.repos.length, "Repo")}, ${counted(scan.rules.length, "Rule")}${inTopics}. ` +
+    `${passed} passed, ${found} found something${notFully}.`
+  );
+}
+
+/**
+ * A Rule under its topic: its title, then where it was found, passed and not checked, a part with no Repos left out:
+ * "<title>: found on acme/planner · passed on 2 Repos · not checked on acme/robot-arm". Repos by their label.
+ */
+export function ruleLine(rule: RuleCoverage, products: readonly Product[] | null): string {
+  const named = (repos: readonly Asset[]) =>
+    listed(repos.map((repo) => assetLabel(repo, products)));
+  const parts = [
+    rule.found.length > 0 ? `found on ${named(rule.found)}` : null,
+    rule.passed.length > 0 ? `passed on ${counted(rule.passed.length, "Repo")}` : null,
+    rule.not_checked.length > 0 ? `not checked on ${named(rule.not_checked)}` : null,
+  ].filter((part) => part !== null);
+  return parts.length === 0 ? rule.title : `${rule.title}: ${parts.join(" · ")}`;
 }
 
 const severityRank = (severity: Severity) => Severity.options.indexOf(severity);
