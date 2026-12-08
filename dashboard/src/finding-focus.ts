@@ -31,7 +31,7 @@ export function usePanelFindingFocus(
     uncover(noticeRef);
     refresh();
   }, [uncover, refresh]);
-  const { view, focus, control, clearFocus, candidates, productName } = context;
+  const { view, focus, control, clearFocus, candidates, productName, deviceName } = context;
   useEffect(() => {
     setContext({
       view,
@@ -42,6 +42,7 @@ export function usePanelFindingFocus(
       onFindingGone,
       candidates,
       productName,
+      deviceName,
     });
   }, [
     setContext,
@@ -53,6 +54,7 @@ export function usePanelFindingFocus(
     onFindingGone,
     candidates,
     productName,
+    deviceName,
   ]);
   useEffect(() => () => setContext(null), [setContext]);
   return { gone, setGone, noticeRef };

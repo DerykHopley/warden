@@ -82,6 +82,18 @@ export function productName(asset: Asset, products: readonly Product[] | null): 
   return products?.find((p) => p.id === asset.ref)?.name ?? null;
 }
 
-/** An Asset's words: its Product's name (`productName`), otherwise its ref as it is. */
-export const assetLabel = (asset: Asset, products: readonly Product[] | null): string =>
-  productName(asset, products) ?? asset.ref;
+/** A Device Asset's words when the page can't name it (`deviceName`): never its UUID. */
+export const A_DEVICE = "a Device";
+
+/**
+ * An Asset's words: its Product's name (`productName`); a Device's name (`deviceName`), or "a Device" without one;
+ * otherwise its ref as it is.
+ */
+export function assetLabel(
+  asset: Asset,
+  products: readonly Product[] | null,
+  deviceName: string | null = null,
+): string {
+  if (asset.kind === "device") return deviceName ?? A_DEVICE;
+  return productName(asset, products) ?? asset.ref;
+}

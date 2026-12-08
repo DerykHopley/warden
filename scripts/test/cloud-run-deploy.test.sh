@@ -23,6 +23,8 @@ fail() {
   exit 1
 }
 pass() { printf 'ok: %s\n' "$1"; }
+# shellcheck source-path=SCRIPTDIR source=lib/locale.sh
+source "$root/scripts/test/lib/locale.sh"
 
 # assert_equal <what> <expected> <actual>
 assert_equal() {
@@ -192,7 +194,7 @@ run_deploy() {
   calls=$(cat "$scratch/calls")
 }
 
-# flag <name> <call>: the value of --name=... in that recorded call (no value has a space, but the one spaced_flag
+# flag <name> <call>: the value of --name=... in that recorded call (no value has a space, but those spaced_flag
 # reads).
 flag() { grep -o -- "--$1=[^ ]*" <<<"$2" | head -1 | cut -d= -f2-; }
 # spaced_flag <name> <call>: the value of --name=..., which may hold spaces, up to the next " --" in that call.
@@ -317,13 +319,14 @@ GITHUB_APP_CLIENT_ID=$github_client_id" \
   "$(gcloud_dict "$(flag set-env-vars "$service_deploy")")"
 service_secrets=$(gcloud_dict "$(flag set-secrets "$service_deploy")")
 # A preview shares the live read-only GitHub app (#275): the same two secrets as a release's revision.
-assert_equal "the revision's secrets: the preview app password, the two Clerk keys, the GitHub app's two and the preview pseudonym key" \
+assert_equal "the revision's secrets: the preview app password, the two Clerk keys, the GitHub app's two and the preview pseudonym and profile secrets keys" \
   "PGPASSWORD=warden-db-preview-app-password
 CLERK_SECRET_KEY=warden-clerk-secret
 CLERK_JWT_KEY=warden-clerk-jwt-key
 GITHUB_APP_CLIENT_SECRET=warden-github-app-client-secret
 GITHUB_APP_PRIVATE_KEY=warden-github-app-private-key
-WARDEN_PSEUDONYM_KEY=warden-preview-pseudonym-key" \
+WARDEN_PSEUDONYM_KEY=warden-preview-pseudonym-key
+WARDEN_PROFILE_SECRETS_KEY=warden-preview-profile-secrets-key" \
   "$(sed 's/:[^:]*$//' <<<"$service_secrets")"
 assert_equal "each of the revision's secrets is pinned to a version number" "" \
   "$(grep -vE '^[A-Z_]+=[a-z-]+:[1-9][0-9]*$' <<<"$service_secrets" || true)"
@@ -334,6 +337,12 @@ assert_no_match "no call of a preview names the live pseudonym key" 'warden-pseu
 assert_no_match "the preview's revision gets neither the Judge's OpenRouter key nor a Langfuse key" \
   'openrouter|OPENROUTER|langfuse|LANGFUSE' "$service_deploy"
 assert_no_match "no job of a preview (migration or Scan) gets a pseudonym key" 'pseudonym|PSEUDONYM' \
+  "$(grep -F 'gcloud run jobs ' <<<"$calls")"
+# The profile secrets key (#807): a preview has its own, so preview code can't open a live profile's Application key.
+assert_equal "the revision's profile secrets key is pinned at version 1" "1" \
+  "$(grep '^WARDEN_PROFILE_SECRETS_KEY=' <<<"$service_secrets" | sed 's/.*://')"
+assert_no_match "no call of a preview names the live profile secrets key" 'warden-profile-secrets-key' "$calls"
+assert_no_match "no job of a preview (migration or Scan) gets a profile secrets key" 'profile-secrets|PROFILE_SECRETS' \
   "$(grep -F 'gcloud run jobs ' <<<"$calls")"
 
 assert_line "the health gate calls /api/health on the tag's URL" \
@@ -389,7 +398,7 @@ scan_job_call() {
   : >"$scratch/calls"
   set +e
   out=$(env -i HOME="$scratch" PATH="$scratch:/usr/bin:/bin" GCP_PROJECT_ID="$project" \
-    CLOUD_SQL_CONNECTION="$connection" WARDEN_GITHUB_APP_CLIENT_ID="$github_client_id" bash -c \
+    CLOUD_SQL_CONNECTION="$connection" WARDEN_GITHUB_APP_CLIENT_ID="$github_client_id" bash --norc -c \
     'set -euo pipefail; PROGRAM=test; USAGE=usage; source "$0"; update_scan_job "$@"' \
     "$root/scripts/lib/cloud-run.sh" "$@" 2>&1)
   code=$?
@@ -506,18 +515,24 @@ WARDEN_SCAN_JOB=projects/$project/locations/europe-west1/jobs/warden-scan
 GITHUB_APP_CLIENT_ID=$github_client_id" \
   "$(gcloud_dict "$(flag set-env-vars "$service_deploy")")"
 service_secrets=$(gcloud_dict "$(flag set-secrets "$service_deploy")")
-assert_equal "release: the revision's secrets: the app password, the two Clerk keys, the GitHub app's two and the pseudonym key" \
+assert_equal "release: the revision's secrets: the app password, the two Clerk keys, the GitHub app's two and the pseudonym and profile secrets keys" \
   "PGPASSWORD=warden-db-app-password
 CLERK_SECRET_KEY=warden-clerk-secret
 CLERK_JWT_KEY=warden-clerk-jwt-key
 GITHUB_APP_CLIENT_SECRET=warden-github-app-client-secret
 GITHUB_APP_PRIVATE_KEY=warden-github-app-private-key
-WARDEN_PSEUDONYM_KEY=warden-pseudonym-key" \
+WARDEN_PSEUDONYM_KEY=warden-pseudonym-key
+WARDEN_PROFILE_SECRETS_KEY=warden-profile-secrets-key" \
   "$(sed 's/:[^:]*$//' <<<"$service_secrets")"
 assert_equal "release: the revision's pseudonym key is pinned at version 1 (#185)" "1" \
   "$(grep '^WARDEN_PSEUDONYM_KEY=' <<<"$service_secrets" | sed 's/.*://')"
 assert_no_match "release: no job (migration, Scan or daily) gets a pseudonym key" 'pseudonym|PSEUDONYM' \
   "$(grep -F 'gcloud run jobs ' <<<"$calls")"
+assert_equal "release: the revision's profile secrets key is pinned at version 1 (#807)" "1" \
+  "$(grep '^WARDEN_PROFILE_SECRETS_KEY=' <<<"$service_secrets" | sed 's/.*://')"
+assert_no_match "release: no job (migration, Scan or daily) gets a profile secrets key" 'profile-secrets|PROFILE_SECRETS' \
+  "$(grep -F 'gcloud run jobs ' <<<"$calls")"
+assert_no_match "release: no call names a preview's profile secrets key" 'warden-preview-profile-secrets-key' "$calls"
 assert_no_match "release: the revision gets neither the Judge's OpenRouter key nor a Langfuse key" \
   'openrouter|OPENROUTER|langfuse|LANGFUSE' "$service_deploy"
 assert_equal "release: the GitHub app's secrets are pinned at version 1, as #132 makes them" \
@@ -624,6 +639,76 @@ GITHUB_WRITE_APP_PRIVATE_KEY=warden-github-write-app-private-key:1" \
     pass "$mode with the write app's client id $setting: exits 0"
     assert_no_match "$mode with the write app's client id $setting: no call names the write app" \
       'GITHUB_WRITE_APP|write-app' "$calls"
+  done
+done
+
+# --- Guard Local's release repo (#704): optional, two plain values for the service alone ---
+# Set, the revision's Guard Local routes read the release repo through the read-only app; unset or empty, they answer
+# 503. No job (migration, Scan or daily) ever gets either. Between them the two modes take the edges of the form the
+# script checks and loadConfig reads (#733): `_`, `.` and `-` in a repo, and the largest safe installation id.
+for mode in preview release; do
+  if [[ $mode == preview ]]; then
+    args=("$image" preview demo) service=warden-preview
+    release_repo=Some_Org/repo.name-2 release_installation=9007199254740991
+  else
+    args=("$release_image" release) service=warden
+    release_repo=warden-owner/warden release_installation=12345678
+  fi
+
+  run_deploy 200 ok WARDEN_GUARD_LOCAL_RELEASE_REPO="$release_repo" \
+    WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID="$release_installation" -- "${args[@]}"
+  [[ $code == 0 ]] || fail "$mode with Guard Local's release repo against the stubs failed (exit $code): $out"
+  pass "$mode with Guard Local's release repo: exits 0"
+  assert_equal "$mode with Guard Local's release repo: the revision's plain values gain both" \
+    "GUARD_LOCAL_RELEASE_INSTALLATION_ID=$release_installation
+GUARD_LOCAL_RELEASE_REPO=$release_repo" \
+    "$(gcloud_dict "$(flag set-env-vars "$(call_of "gcloud run deploy $service ")")" | grep '^GUARD_LOCAL_' | sort)"
+  assert_no_match "$mode with Guard Local's release repo: no job (migration, Scan or daily) gets it" \
+    'GUARD_LOCAL' "$(grep -F 'gcloud run jobs ' <<<"$calls")"
+
+  for setting in unset empty; do
+    if [[ $setting == unset ]]; then
+      run_deploy 200 ok -- "${args[@]}"
+    else
+      run_deploy 200 ok WARDEN_GUARD_LOCAL_RELEASE_REPO= WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID= -- "${args[@]}"
+    fi
+    [[ $code == 0 ]] || fail "$mode with Guard Local's release repo $setting failed (exit $code): $out"
+    pass "$mode with Guard Local's release repo $setting: exits 0"
+    assert_no_match "$mode with Guard Local's release repo $setting: no call names it" 'GUARD_LOCAL' "$calls"
+  done
+done
+
+# --- Who may create a new Team (#732): optional, one plain value for the service alone ---
+# Set, the revision gets WARDEN_TEAM_CREATORS as given, its comma and space included (dict's @ keeps it whole); unset
+# or empty, it gets none, and its list is empty. No job (migration, Scan or daily) ever gets it. The
+# list is config.test.ts's valid one, with a space after the comma.
+team_creators="user_2abc, user_e2e_ada"
+for mode in preview release; do
+  if [[ $mode == preview ]]; then
+    args=("$image" preview demo) service=warden-preview
+  else
+    args=("$release_image" release) service=warden
+  fi
+
+  run_deploy 200 ok WARDEN_TEAM_CREATORS="$team_creators" -- "${args[@]}"
+  [[ $code == 0 ]] || fail "$mode with the Team creators against the stubs failed (exit $code): $out"
+  pass "$mode with the Team creators: exits 0"
+  assert_equal "$mode with the Team creators: the revision's plain values hold the list whole" \
+    "WARDEN_TEAM_CREATORS=$team_creators" \
+    "$(gcloud_dict "$(spaced_flag set-env-vars "$(call_of "gcloud run deploy $service ")")" |
+      grep '^WARDEN_TEAM_CREATORS=')"
+  assert_no_match "$mode with the Team creators: no job (migration, Scan or daily) gets them" \
+    'TEAM_CREATORS' "$(grep -F 'gcloud run jobs ' <<<"$calls")"
+
+  for setting in unset empty; do
+    if [[ $setting == unset ]]; then
+      run_deploy 200 ok -- "${args[@]}"
+    else
+      run_deploy 200 ok WARDEN_TEAM_CREATORS= -- "${args[@]}"
+    fi
+    [[ $code == 0 ]] || fail "$mode with the Team creators $setting failed (exit $code): $out"
+    pass "$mode with the Team creators $setting: exits 0"
+    assert_no_match "$mode with the Team creators $setting: no call names them" 'TEAM_CREATORS' "$calls"
   done
 done
 
@@ -879,6 +964,125 @@ bad_input "a release with an unset WARDEN_GITHUB_APP_CLIENT_ID" "set WARDEN_GITH
 # A preview's revision and Scan Job read the GitHub app too (#275).
 bad_input "a preview with an unset WARDEN_GITHUB_APP_CLIENT_ID" "set WARDEN_GITHUB_APP_CLIENT_ID" \
   WARDEN_GITHUB_APP_CLIENT_ID= -- "$image" preview demo
+# Guard Local's two values go together (#704): with one alone, the revision would fail at start after the live database
+# was migrated, so the run stops first, naming the one that's missing.
+bad_input "a release with Guard Local's release repo alone" "set WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID" \
+  WARDEN_GUARD_LOCAL_RELEASE_REPO=warden-owner/warden -- "$release_image" release
+bad_input "a release with Guard Local's installation alone" "set WARDEN_GUARD_LOCAL_RELEASE_REPO" \
+  WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID=12345678 -- "$release_image" release
+bad_input "a preview with Guard Local's release repo alone, the installation empty" \
+  "set WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID" WARDEN_GUARD_LOCAL_RELEASE_REPO=warden-owner/warden \
+  WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID= -- "$image" preview demo
+# And each in the form loadConfig reads (#733): a value the server refuses would stop the revision at its start, after
+# the database was migrated, so the run stops first, naming the variable and its form.
+repo_form="WARDEN_GUARD_LOCAL_RELEASE_REPO must be <owner>/<name>"
+bad_input "a release with Guard Local's release repo as a URL" "$repo_form" \
+  WARDEN_GUARD_LOCAL_RELEASE_REPO=https://github.com/example/none WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID=12345678 \
+  -- "$release_image" release
+bad_input "a preview with Guard Local's release repo with no slash" "$repo_form" \
+  WARDEN_GUARD_LOCAL_RELEASE_REPO=owner WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID=12345678 -- "$image" preview demo
+for value in owner/name/extra owner/.. owner/name.git/ " owner/name"; do
+  bad_input "a release with Guard Local's release repo '$value'" "$repo_form" \
+    WARDEN_GUARD_LOCAL_RELEASE_REPO="$value" WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID=12345678 \
+    -- "$release_image" release
+done
+id_form="WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID must be a positive whole number"
+for value in abc 0 012 -5 1.5 9007199254740992; do
+  bad_input "a release with Guard Local's installation '$value'" "$id_form" \
+    WARDEN_GUARD_LOCAL_RELEASE_REPO=warden-owner/warden WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID="$value" \
+    -- "$release_image" release
+done
+
+# The Team creators, in the form loadConfig reads (#732): a list the server refuses would stop the revision at its
+# start, after the database was migrated, so the run stops first, naming the variable and its form, never the list.
+# The rows hold config.test.ts's three refused values (an email, an empty entry, an org_ id).
+creators_form="WARDEN_TEAM_CREATORS must be Clerk user ids"
+# bad_creators <what> <value> -- <arguments>: the run with that list stops, naming the form, never the list.
+bad_creators() {
+  local what=$1 value=$2
+  shift 2
+  bad_input "$what" "$creators_form" WARDEN_TEAM_CREATORS="$value" "$@"
+  # A list of blanks is no list to leak.
+  if [[ -n ${value//[[:blank:]]/} ]]; then
+    [[ $out != *"$value"* ]] || fail "$what: the output holds the list"
+    pass "$what: the output doesn't hold the list"
+  fi
+}
+for value in user_a, ,user_a user_a,,user_b user_2abc,,user_3def owner@example.com org_2abc "   " "user_a user_b"; do
+  bad_creators "a release with the Team creators '$value'" "$value" -- "$release_image" release
+done
+bad_creators "a preview with the Team creators 'user_a,'" user_a, -- "$image" preview demo
+# A web-UI paste may leave a newline or CR after an id (#865), or a non-breaking space that looks like a space (#871):
+# the list looks right, so the message says which blanks may surround an id, still without the list.
+creators_blanks="only ASCII spaces or tabs around an id (no newlines, CRs or other blanks)"
+# bad_blanks <what> <value>: a release with that list stops, saying which blanks, with no id in the output.
+bad_blanks() {
+  bad_creators "$1" "$2" -- "$release_image" release
+  assert_line "$1: says which blanks" "$creators_blanks" "$out"
+  [[ $out != *user_a* ]] || fail "$1: the output holds an id"
+  pass "$1: the output holds no id"
+}
+for value in $'user_a\n' $'user_a\r' $'user_a\r\n' $'user_a\n,user_b' $'user_a\v'; do
+  bad_blanks "a release with the Team creators ${value@Q}" "$value"
+done
+# ${value@Q} would print a non-breaking space as a space, so its row is named.
+bad_blanks "a release with the Team creators 'user_a' and a non-breaking space" $'user_a\xc2\xa0'
+
+# The publishable key, in the form loadConfig's frontendApiHost reads (#744): pk_test_ or pk_live_, then base64 of
+# <host>$. A key the server refuses would stop the revision at its start, after the database was migrated, so the run
+# stops first, naming the variable, without printing the key.
+clerk_form="VITE_CLERK_PUBLISHABLE_KEY holds no Clerk Frontend API host"
+# b64 <text>: the text in unpadded base64, as Clerk issues a key.
+b64() { printf '%s' "$1" | base64 -w0 | tr -d '='; }
+# bad_key <what> <key> [VAR=value...] -- <arguments>: the run with that key stops, naming the form, never the key. Both
+# modes check the key in the same place, after the mode's own checks, so a preview runs only for the ticket's case.
+bad_key() {
+  local what=$1 key=$2
+  shift 2
+  bad_input "$what" "$clerk_form" VITE_CLERK_PUBLISHABLE_KEY="$key" "$@"
+  # A bare prefix is no key to leak, and the message names both prefixes.
+  if [[ $key != pk_test_ ]]; then
+    [[ $out != *"$key"* ]] || fail "$what: the output holds the key"
+    pass "$what: the output doesn't hold the key"
+  fi
+}
+bad_key "a release with the publishable key of a host in another form (config.test.ts's)" pk_test_bm90LWEtaG9zdA \
+  -- "$release_image" release
+bad_key "a preview with the publishable key of a host in another form (config.test.ts's)" pk_test_bm90LWEtaG9zdA \
+  -- "$image" preview demo
+bad_key "a release with the publishable key with a secret key's prefix" "sk_test_${publishable#pk_test_}" \
+  -- "$release_image" release
+bad_key "a release with the publishable key with nothing after its prefix" pk_test_ -- "$release_image" release
+bad_key "a release with the publishable key that isn't base64" 'pk_test_!!!' -- "$release_image" release
+bad_key "a release with the publishable key with no trailing \$" "pk_test_$(b64 clerk.example.com)" \
+  -- "$release_image" release
+bad_key "a release with the publishable key of a host with no dot" "pk_test_$(b64 'localhost$')" \
+  -- "$release_image" release
+# The fixture's host as a live key, padded, still deploys, with the key on the revision as it was given.
+live_key="pk_live_$(printf '%s' 'ci-placeholder.clerk.accounts.dev$' | base64 -w0)"
+run_deploy 200 ok VITE_CLERK_PUBLISHABLE_KEY="$live_key" -- "$release_image" release
+assert_equal "a release with a pk_live_ key: exit 0" 0 "$code"
+assert_line "a release with a pk_live_ key: the revision gets it" "VITE_CLERK_PUBLISHABLE_KEY=$live_key" \
+  "$(gcloud_dict "$(flag set-env-vars "$(call_of "gcloud run deploy warden ")")")"
+
+# --- The checks hold ASCII only, as the server's do, whatever the caller's locale (#744) ---
+# Bash's ranges follow the locale: under en_US.UTF-8, [a-z] matches é. The cases below pass by accident where it
+# doesn't (the locale isn't installed, say), so the test stops first.
+assert_locale_widens_ranges
+bad_input "under $locale, a preview named démo" "$name_rule" LANG=$locale -- "$image" preview démo
+for value in Ówner/name owner/ñ; do
+  bad_input "under $locale, a release with Guard Local's release repo '$value'" "$repo_form" LANG=$locale \
+    WARDEN_GUARD_LOCAL_RELEASE_REPO="$value" WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID=12345678 \
+    -- "$release_image" release
+done
+for value in １ ٣; do
+  bad_input "under $locale, a release with Guard Local's installation '$value'" "$id_form" LANG=$locale \
+    WARDEN_GUARD_LOCAL_RELEASE_REPO=warden-owner/warden WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID="$value" \
+    -- "$release_image" release
+done
+bad_key "under $locale, a release with the publishable key of the host clérk.example.com" \
+  "pk_test_$(b64 'clérk.example.com$')" LANG=$locale -- "$release_image" release
+bad_creators "under $locale, a release with the Team creators 'user_é'" user_é LANG=$locale -- "$release_image" release
 
 # The Team creation limit and its Discord server, in the form loadConfig reads (#900): a value the server refuses
 # would stop the revision at its start, after the database was migrated, so the run stops first, naming the variable.
@@ -898,11 +1102,11 @@ for value in abc 1234567890123456 123456789012345678901 " $discord_server_id" "$
 done
 
 # Under en_US.UTF-8, bash's [0-9] also matches other scripts' digits, such as ١ (Arabic-Indic one). The row below
-# would pass by accident where the locale doesn't widen it (not installed, say), so the test stops first.
-locale=en_US.UTF-8
+# would pass by accident where the locale doesn't widen it (not installed, say), so the test stops first. `$locale`
+# is lib/locale.sh's.
 # Its UTF-8 bytes, so the value doesn't hang on the test's own locale.
 arabic_one=$'\xd9\xa1'
-env -i PATH=/usr/bin:/bin LANG=$locale bash -c '[[ $1 =~ ^[0-9]$ ]]' _ "$arabic_one" ||
+env -i PATH=/usr/bin:/bin LANG=$locale bash --norc -c '[[ $1 =~ ^[0-9]$ ]]' _ "$arabic_one" ||
   fail "under $locale, bash's [0-9] doesn't match ١ here, so the locale row below can't fail: install the locale"
 pass "under $locale, bash's [0-9] matches ١"
 bad_input "under $locale, a release with a Discord server holding ١" "$server_rule" LANG=$locale \

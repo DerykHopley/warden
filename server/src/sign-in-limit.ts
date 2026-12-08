@@ -2,6 +2,8 @@
 // back for the rest of that minute, before its token is checked. The count lives in this server instance's memory,
 // so each Cloud Run instance keeps its own: an accepted limit (docs/threat-model.md). Clerk's own sign-in protection
 // covers the password step itself. The hook endpoint keeps one of its own for refused hook tokens (threat H1).
+import type { Context } from "hono";
+import type { AppEnv } from "./app.ts";
 import { createAttemptLimit } from "./attempt-limit.ts";
 
 /** What `check` found: the address held back, with seconds to wait; the token missing or bad; or what it names. */
@@ -115,4 +117,15 @@ export function clientAddress(
     ? request.forwardedFor?.split(",").at(-1)?.trim()
     : request.socketAddress;
   return address === undefined || address === "" ? "unknown" : address;
+}
+
+/** The request's client address, as `clientAddress` reads it from its X-Forwarded-For header and its socket. */
+export function requestAddress(c: Context<AppEnv>, behindCloudRun: boolean): string {
+  return clientAddress(
+    {
+      forwardedFor: c.req.header("X-Forwarded-For"),
+      socketAddress: c.env?.incoming?.socket.remoteAddress,
+    },
+    behindCloudRun,
+  );
 }

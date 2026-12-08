@@ -2,7 +2,7 @@
 // Most cases render PeoplePage alone with spy props; the app-level cases cover what crosses into the shell.
 import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { Role } from "@warden/contracts";
+import { NO_SUCH_LAPTOP_PROFILE, type Role } from "@warden/contracts";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -17,6 +17,7 @@ import {
   meIn,
   noContent,
   serve,
+  TEAM_NOT_CREATED,
   type Routes,
 } from "./fake-api.ts";
 import { clerk, resetClerk } from "./fake-clerk.tsx";
@@ -77,8 +78,8 @@ const row = (name: string) => {
 };
 
 /**
- * Renders PeoplePage alone as `role` in org_a, with the members list, /api/me (in org_a), no pending invitations and no
- * laptop links answered unless `routes` says otherwise. With `roleOnRefresh`, `refreshMe` renders the page again as that Role, as
+ * Renders PeoplePage alone as `role` in org_a, with the members list, /api/me (in org_a), no pending invitations, no
+ * laptop links and no Laptop profiles answered unless `routes` says otherwise. With `roleOnRefresh`, `refreshMe` renders the page again as that Role, as
  * the app does once the server answers: later, never inside the render or effect that asked.
  */
 function renderPeople(role: Role, routes: Routes = {}, roleOnRefresh?: Role) {
@@ -86,7 +87,9 @@ function renderPeople(role: Role, routes: Routes = {}, roleOnRefresh?: Role) {
     members: () => json(200, members({ user_1: role })),
     me: meIn("org_a", role),
     invitations: () => json(200, { invitations: [] }),
-    pseudonymLinks: () => json(200, { links: [] }),
+    pseudonymLinks: () => json(200, { links: [], claims: [] }),
+    laptopProfiles: () => json(200, { profiles: [], assignments: [], standingAcceptances: [] }),
+    devices: () => json(200, { devices: [] }),
     ...routes,
   });
   const me = { userId: "user_1", team: "org_a", role, level: "quick" as const, firstVisit: false };
@@ -1504,7 +1507,8 @@ describe("Laptop links (story 9)", () => {
   const MARKER = `Laptop linked on ${dayWords(linkedAt)}`;
   /** The marker's start: its day is a `<time>` inside it, so a whole-text match finds no element. */
   const MARKED = /^Laptop linked on/;
-  const graceLinked = () => json(200, { links: [{ userId: "user_2", linkedAt }] });
+  const graceLinked = () =>
+    json(200, { links: [{ userId: "user_2", linkedAt, verified: false }], claims: [] });
   const clearOf = (name: string) => screen.getByRole("button", { name: `Clear link for ${name}` });
   const linkReads = () => callsTo("/api/team/pseudonym-links");
   const clears = () => callsTo("/api/team/members/user_2/pseudonym");
@@ -1569,7 +1573,8 @@ describe("Laptop links (story 9)", () => {
 
   it("on a 404, says in the row the person has no link any more, the marker goes, and the links are read again", async () => {
     await openLinks({
-      pseudonymLinks: () => (linkReads().length > 1 ? json(200, { links: [] }) : graceLinked()),
+      pseudonymLinks: () =>
+        linkReads().length > 1 ? json(200, { links: [], claims: [] }) : graceLinked(),
       clearPseudonymLink: () => json(404, { error: "No link to clear" }),
     });
     await userEvent.click(clearOf(GRACE));
@@ -1603,12 +1608,11 @@ describe("Laptop links (story 9)", () => {
 
   it("a link cleared here stays gone when a links read asked before the clear answers after it; a person that read lists again loses their no-link line", async () => {
     const reread = deferred<Response>();
-    const user3 = { userId: "user_3", linkedAt };
+    const user2 = { userId: "user_2", linkedAt, verified: false };
+    const user3 = { userId: "user_3", linkedAt, verified: false };
     await openLinks({
       pseudonymLinks: () =>
-        linkReads().length > 1
-          ? reread.promise
-          : json(200, { links: [{ userId: "user_2", linkedAt }, user3] }),
+        linkReads().length > 1 ? reread.promise : json(200, { links: [user2, user3], claims: [] }),
       clearPseudonymLink: (userId) =>
         userId === "user_3" ? json(404, { error: "No link to clear" }) : noContent(),
     });
@@ -1622,13 +1626,34 @@ describe("Laptop links (story 9)", () => {
     await vi.waitFor(() => expect(row(GRACE).queryByText(MARKED)).not.toBeInTheDocument());
 
     // Clerk answered the read before Grace's clear, so it still lists her; and user_3 has linked again since.
-    reread.resolve(json(200, { links: [{ userId: "user_2", linkedAt }, user3] }));
+    reread.resolve(json(200, { links: [user2, user3], claims: [] }));
     expect(await row("user_3").findByText(MARKED)).toBeInTheDocument();
     expect(row("user_3").queryByRole("alert")).not.toBeInTheDocument();
     expect(row(GRACE).queryByText(MARKED)).not.toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: `Clear link for ${GRACE}` }),
     ).not.toBeInTheDocument();
+  });
+
+  it("a person whose link was cleared here shows linked again once a links read asked after the clear lists them (#849 review)", async () => {
+    const user2 = { userId: "user_2", linkedAt, verified: false };
+    const user3 = { userId: "user_3", linkedAt, verified: false };
+    await openLinks({
+      pseudonymLinks: () =>
+        linkReads().length > 1
+          ? json(200, { links: [user2], claims: [] })
+          : json(200, { links: [user2, user3], claims: [] }),
+      clearPseudonymLink: (userId) =>
+        userId === "user_3" ? json(404, { error: "No link to clear" }) : noContent(),
+    });
+    await userEvent.click(clearOf(GRACE));
+    await vi.waitFor(() => expect(row(GRACE).queryByText(MARKED)).not.toBeInTheDocument());
+
+    // user_3's 404 reads the links again, after Grace's clear: she has linked again since (a Guard Local login).
+    await userEvent.click(clearOf("user_3"));
+    await vi.waitFor(() => expect(linkReads()).toHaveLength(2));
+    expect(await row(GRACE).findByText(MARKED)).toBeInTheDocument();
+    expect(clearOf(GRACE)).toBeInTheDocument();
   });
 
   it("a refused clear's line goes once the Role isn't Admin, and doesn't come back when it's Admin again", async () => {
@@ -1790,6 +1815,698 @@ describe("Laptop links (story 9)", () => {
   });
 });
 
+describe("Verified links and pending claims (story 7, #849)", () => {
+  const GRACE = "grace@example.com";
+  const claimedAt = "2026-11-28T14:00:00.000Z";
+  const MARKED = /^Laptop linked on/;
+  const CLAIMED = /^Laptop login on/;
+  /** Grace's claim to the user name Ada typed in, as `GET /api/team/pseudonym-links` sends it. */
+  const graceClaims = (heldBy: string | null = "user_1") =>
+    json(200, {
+      links: heldBy === "user_1" ? [{ userId: "user_1", linkedAt, verified: false }] : [],
+      claims: [{ userId: "user_2", claimedAt, heldBy }],
+    });
+  /** After the confirm: Grace's link, verified, and none for Ada. */
+  const graceConfirmed = () =>
+    json(200, { links: [{ userId: "user_2", linkedAt: claimedAt, verified: true }], claims: [] });
+  const confirmOf = (name: string) =>
+    screen.getByRole("button", { name: `Confirm link for ${name}` });
+  const linkReads = () => callsTo("/api/team/pseudonym-links");
+  const confirms = () => callsTo("/api/team/members/user_2/pseudonym-claim");
+
+  /** As renderPeople for an Admin with Grace's claim (unless `routes` says otherwise), once her Confirm link shows. */
+  async function openClaims(routes: Routes = {}, roleOnRefresh?: Role) {
+    const props = renderPeople(
+      "admin",
+      { pseudonymLinks: () => graceClaims(), ...routes },
+      roleOnRefresh,
+    );
+    await screen.findByRole("button", { name: `Confirm link for ${GRACE}` });
+    return props;
+  }
+
+  it("a typed link reads ', unverified' after its date and a verified one doesn't, with Clear link on both", async () => {
+    renderPeople("admin", {
+      pseudonymLinks: () =>
+        json(200, {
+          links: [
+            { userId: "user_2", linkedAt, verified: false },
+            { userId: "user_3", linkedAt, verified: true },
+          ],
+          claims: [],
+        }),
+    });
+    await screen.findAllByText(MARKED);
+
+    expect(row(GRACE).getByText(MARKED)).toHaveTextContent(
+      new RegExp(`^Laptop linked on ${dayWords(linkedAt)}, unverified$`),
+    );
+    expect(row("user_3").getByText(MARKED)).toHaveTextContent(
+      new RegExp(`^Laptop linked on ${dayWords(linkedAt)}$`),
+    );
+    expect(row(GRACE).getByRole("button", { name: `Clear link for ${GRACE}` })).toBeInTheDocument();
+    expect(
+      row("user_3").getByRole("button", { name: "Clear link for user_3" }),
+    ).toBeInTheDocument();
+  });
+
+  it("a pending claim names the person holding the user name, with Confirm link named for the claimant", async () => {
+    await openClaims();
+
+    expect(row(GRACE).getByText(CLAIMED)).toHaveTextContent(
+      `Laptop login on ${dayWords(claimedAt)} claims a user name Ada Lovelace has linked`,
+    );
+    const confirm = confirmOf(GRACE);
+    expect(confirm).toHaveTextContent(/^Confirm link$/);
+    expect(confirm).toHaveClass("secondary");
+    // Ada's typed link is shown unchanged beside the claim.
+    expect(row("Ada Lovelace").getByText(MARKED)).toHaveTextContent(/, unverified$/);
+    expect(row("Ada Lovelace").queryByText(CLAIMED)).not.toBeInTheDocument();
+  });
+
+  it("a claim whose user name nobody holds now says so", async () => {
+    await openClaims({ pseudonymLinks: () => graceClaims(null) });
+
+    expect(row(GRACE).getByText(CLAIMED)).toHaveTextContent(
+      `Laptop login on ${dayWords(claimedAt)} claims a user name nobody has linked now`,
+    );
+  });
+
+  it("once the holder's link is cleared here, the claim says nobody has linked the user name now (#849 review)", async () => {
+    await openClaims({ clearPseudonymLink: () => noContent() });
+    await userEvent.click(screen.getByRole("button", { name: "Clear link for Ada Lovelace" }));
+
+    await vi.waitFor(() => expect(row("Ada Lovelace").queryByText(MARKED)).not.toBeInTheDocument());
+    expect(row(GRACE).getByText(CLAIMED)).toHaveTextContent(
+      `Laptop login on ${dayWords(claimedAt)} claims a user name nobody has linked now`,
+    );
+  });
+
+  it("a refused confirm's line doesn't show under a later claim, once a links read listed no claim of the person's (#849 review)", async () => {
+    const laterClaim = "2026-11-29T10:00:00.000Z";
+    const adaLinked = { userId: "user_1", linkedAt, verified: false };
+    const reread = deferred<Response>();
+    const reads = [
+      () => graceClaims(),
+      // Read again after the name_taken (held until the line is seen): Grace's claim has gone.
+      () => reread.promise,
+      // Read again after Ada's 404: Grace's laptop logged in again, a new claim.
+      () =>
+        json(200, {
+          links: [],
+          claims: [{ userId: "user_2", claimedAt: laterClaim, heldBy: null }],
+        }),
+    ];
+    await openClaims({
+      pseudonymLinks: () => reads.shift()!(),
+      confirmPseudonymClaim: () =>
+        json(409, {
+          error:
+            "Someone else in the Team has just linked that user name, so the claim stays pending",
+          code: "name_taken",
+        }),
+      clearPseudonymLink: () => json(404, { error: "No link to clear" }),
+    });
+    await userEvent.click(confirmOf(GRACE));
+    await row(GRACE).findByRole("alert");
+    await vi.waitFor(() => expect(linkReads()).toHaveLength(2));
+    reread.resolve(json(200, { links: [adaLinked], claims: [] }));
+    await vi.waitFor(() => expect(row(GRACE).queryByText(CLAIMED)).not.toBeInTheDocument());
+
+    await userEvent.click(screen.getByRole("button", { name: "Clear link for Ada Lovelace" }));
+    expect(await row(GRACE).findByText(CLAIMED)).toHaveTextContent(dayWords(laterClaim));
+    expect(row(GRACE).queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("a refused clear's line under a typed link goes once a confirm gives the person a verified link (#849 review)", async () => {
+    const graceTyped = { userId: "user_2", linkedAt, verified: false };
+    await openClaims({
+      pseudonymLinks: () =>
+        linkReads().length > 1
+          ? graceConfirmed()
+          : json(200, {
+              links: [{ userId: "user_1", linkedAt, verified: false }, graceTyped],
+              claims: [{ userId: "user_2", claimedAt, heldBy: "user_1" }],
+            }),
+      clearPseudonymLink: () => json(502, { error: "Clerk couldn't be reached" }),
+      confirmPseudonymClaim: () => noContent(),
+    });
+    await userEvent.click(screen.getByRole("button", { name: `Clear link for ${GRACE}` }));
+    await row(GRACE).findByRole("alert");
+
+    await userEvent.click(confirmOf(GRACE));
+    await vi.waitFor(() => expect(linkReads()).toHaveLength(2));
+    expect(await row(GRACE).findByText(MARKED)).toHaveTextContent(
+      new RegExp(`^Laptop linked on ${dayWords(claimedAt)}$`),
+    );
+    expect(row(GRACE).queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it.each<Role>(["member", "lead"])(
+    "a %s sees no pending claim and no Confirm link",
+    async (role) => {
+      renderPeople(role, { pseudonymLinks: () => graceClaims() });
+      await screen.findByRole("table");
+
+      expect(screen.queryByText(CLAIMED)).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /^Confirm link/ })).not.toBeInTheDocument();
+    },
+  );
+
+  it("while a confirm runs, Confirm link is busy, keeps focus, and a second press sends nothing; confirmed, the links are read again and the rows show it", async () => {
+    const answer = deferred<Response>();
+    await openClaims({
+      pseudonymLinks: () => (linkReads().length > 1 ? graceConfirmed() : graceClaims()),
+      confirmPseudonymClaim: () => answer.promise,
+    });
+    const confirm = confirmOf(GRACE);
+    await userEvent.click(confirm);
+    await vi.waitFor(() => expect(confirms()).toHaveLength(1));
+
+    expect(confirm).toHaveAttribute("aria-busy", "true");
+    expect(confirm).toHaveAttribute("aria-disabled", "true");
+    expect(confirm).toBeEnabled();
+    expect(confirm).toHaveFocus();
+    await userEvent.click(confirm);
+    await userEvent.keyboard("{Enter}");
+    expect(confirms()).toHaveLength(1);
+
+    answer.resolve(noContent());
+    expect(await row(GRACE).findByText(MARKED)).toHaveTextContent(
+      new RegExp(`^Laptop linked on ${dayWords(claimedAt)}$`),
+    );
+    expect(linkReads()).toHaveLength(2);
+    expect(screen.queryByText(CLAIMED)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Confirm link/ })).not.toBeInTheDocument();
+    expect(row("Ada Lovelace").queryByText(MARKED)).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("on a 404, says under it the person has no laptop link waiting any more, and the links are read again", async () => {
+    await openClaims({
+      pseudonymLinks: () =>
+        linkReads().length > 1 ? json(200, { links: [], claims: [] }) : graceClaims(),
+      confirmPseudonymClaim: () => json(404, { error: "No pending claim to confirm" }),
+    });
+    await userEvent.click(confirmOf(GRACE));
+
+    expect(await row(GRACE).findByRole("alert")).toHaveTextContent(
+      "This person has no laptop link waiting any more.",
+    );
+    await vi.waitFor(() => expect(linkReads()).toHaveLength(2));
+    await vi.waitFor(() => expect(screen.queryByText(CLAIMED)).not.toBeInTheDocument());
+    expect(row(GRACE).getByRole("alert")).toHaveTextContent(
+      "This person has no laptop link waiting any more.",
+    );
+  });
+
+  it("on a 409 coded name_taken, says someone else linked the user name first, and the links are read again", async () => {
+    await openClaims({
+      confirmPseudonymClaim: () =>
+        json(409, {
+          error:
+            "Someone else in the Team has just linked that user name, so the claim stays pending",
+          code: "name_taken",
+        }),
+    });
+    await userEvent.click(confirmOf(GRACE));
+
+    const alert = await row(GRACE).findByRole("alert");
+    expect(alert).toHaveTextContent(
+      "Someone else in the Team has just linked that user name, so the claim stays pending.",
+    );
+    expect(
+      confirmOf(GRACE).compareDocumentPosition(alert) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    await vi.waitFor(() => expect(linkReads()).toHaveLength(2));
+    expect(row(GRACE).getByText(CLAIMED)).toBeInTheDocument();
+  });
+
+  it.each<[string, () => Response | Promise<Response>, string]>([
+    [
+      "a 502",
+      () => json(502, { error: "Clerk couldn't be reached, so the claim wasn't confirmed" }),
+      "Clerk couldn't be reached, so the claim wasn't confirmed. Try again.",
+    ],
+    [
+      "a 403 coded no_team",
+      () => json(403, { error: "Choose a Team first", code: "no_team" }),
+      "Choose a Team first, from the switcher above.",
+    ],
+    [
+      "a 409 coded team_not_opened",
+      () => json(409, TEAM_NOT_CREATED),
+      "This Team wasn't set up on Warden. Choose another Team in the Team switcher, or make one with New Team. To join someone else's Team, ask its Admin for an Invitation.",
+    ],
+    [
+      "a 429",
+      () => json(429, { error: "limit" }, { "Retry-After": "61" }),
+      "Too many sign-in attempts. Try again in 2 minutes.",
+    ],
+    [
+      "no answer",
+      () => Promise.reject(new TypeError("Failed to fetch")),
+      "Warden's server isn't answering. Try again.",
+    ],
+  ])(
+    "on %s, says so under Confirm link, keeps the claim, and Confirm link sends again",
+    async (_, refusal, line) => {
+      const answers = [refusal, () => noContent()];
+      await openClaims({ confirmPseudonymClaim: () => answers.shift()!() });
+      await userEvent.click(confirmOf(GRACE));
+
+      const alert = await row(GRACE).findByRole("alert");
+      expect(alert).toHaveTextContent(line);
+      expect(
+        confirmOf(GRACE).compareDocumentPosition(alert) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      expect(row(GRACE).getByText(CLAIMED)).toBeInTheDocument();
+      expect(confirmOf(GRACE)).not.toHaveAttribute("aria-busy");
+
+      await userEvent.click(confirmOf(GRACE));
+      await vi.waitFor(() => expect(confirms()).toHaveLength(2));
+      await vi.waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+    },
+  );
+
+  it("on a 403, says only an Admin confirms laptop links in the page notice, and asks again for the person's Role", async () => {
+    const props = await openClaims(
+      { confirmPseudonymClaim: () => json(403, { error: "Your Role can't do this" }) },
+      "lead",
+    );
+    await userEvent.click(confirmOf(GRACE));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Only an Admin confirms laptop links.",
+    );
+    expect(props.refreshMe).toHaveBeenCalledOnce();
+    // Asked again, the Role is Lead: the claim and Confirm link go with it.
+    await vi.waitFor(() => expect(screen.queryByText(CLAIMED)).not.toBeInTheDocument());
+    expect(row(GRACE).queryByRole("alert")).not.toBeInTheDocument();
+  });
+});
+
+describe("Laptop profiles (story 2, #818)", () => {
+  const GRACE = "grace@example.com";
+  const LAPTOPS = "4f0c1a52-6f0e-4d8e-9f3a-0b6f2c9d1e11";
+  const CONTRACTORS = "5a1d2b63-7a1f-4e9f-8a4b-1c7a3d0e2f22";
+  const aProfile = (id: string, name: string) => ({
+    id,
+    name,
+    agents: ["claude-code"],
+    mode: "flag",
+    allowedOrgs: ["0b8f7c52-2d4e-4f6a-9b1c-3e5d7f9a1b2c"],
+    langfuseHost: "https://cloud.langfuse.com",
+  });
+  /** Two profiles, oldest first; Grace has the first. */
+  const twoProfiles = () =>
+    json(200, {
+      profiles: [aProfile(LAPTOPS, "Kauri laptops"), aProfile(CONTRACTORS, "Contractors")],
+      assignments: [{ userId: "user_2", laptopProfileId: LAPTOPS }],
+      standingAcceptances: [],
+    });
+  const OPTIONS = ["No Laptop profile", "Kauri laptops", "Contractors"];
+  const profileReads = () => callsTo("/api/team/laptop-profiles");
+  const assignments = () =>
+    fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/laptop-profile"));
+  const pickerOf = (name: string) =>
+    screen.getByRole("combobox", { name: `Laptop profile for ${name}` });
+  const optionWords = (select: HTMLElement) =>
+    within(select)
+      .getAllByRole("option")
+      .map((o) => o.textContent);
+  /** Lets every answer already given land: a control that isn't shown can't be waited for. */
+  const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+
+  /** As renderPeople for an Admin with the two profiles (unless `routes` says otherwise), once Grace's picker shows. */
+  async function openProfiles(routes: Routes = {}, roleOnRefresh?: Role) {
+    const props = renderPeople("admin", { laptopProfiles: twoProfiles, ...routes }, roleOnRefresh);
+    await screen.findByRole("combobox", { name: `Laptop profile for ${GRACE}` });
+    return props;
+  }
+
+  it.each<Role>(["member", "lead"])(
+    "a %s's page shows no profile control and never asks for the profiles",
+    async (role) => {
+      renderPeople(role, { laptopProfiles: twoProfiles });
+      await screen.findByRole("table");
+      await settle();
+
+      expect(screen.queryByRole("combobox", { name: /Laptop profile/ })).not.toBeInTheDocument();
+      expect(profileReads()).toHaveLength(0);
+    },
+  );
+
+  it("an Admin's page with no profiles in the Team shows no profile control, in the form or the rows", async () => {
+    renderPeople("admin", {
+      laptopProfiles: () => json(200, { profiles: [], assignments: [], standingAcceptances: [] }),
+    });
+    await screen.findByRole("table");
+    await vi.waitFor(() => expect(profileReads()).toHaveLength(1));
+    await settle();
+
+    expect(screen.queryByRole("combobox", { name: /Laptop profile/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: `Role for ${GRACE}` })).toBeInTheDocument();
+  });
+
+  it("each row has a labelled Laptop profile select under the Role picker, the person's own profile chosen", async () => {
+    await openProfiles();
+
+    const grace = pickerOf(GRACE);
+    expect(optionWords(grace)).toEqual(OPTIONS);
+    expect(grace).toHaveDisplayValue("Kauri laptops");
+    expect(pickerOf("Ada Lovelace")).toHaveDisplayValue("No Laptop profile");
+    expect(pickerOf("user_3")).toHaveDisplayValue("No Laptop profile");
+    // Its visible label, in the Role cell after the Role picker.
+    const role = row(GRACE).getByRole("combobox", { name: `Role for ${GRACE}` });
+    expect(grace.closest("label")).toHaveTextContent(/^Laptop profile/);
+    expect(grace.closest("td")).toBe(role.closest("td"));
+    expect(role.compareDocumentPosition(grace) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(profileReads()).toHaveLength(1);
+  });
+
+  it("a pick sends the profile's id, and No Laptop profile sends null; each shows without a reload", async () => {
+    const sent: [string, unknown][] = [];
+    await openProfiles({
+      assignLaptopProfile: (userId, body) => (sent.push([userId, body]), noContent()),
+    });
+
+    await userEvent.selectOptions(pickerOf("Ada Lovelace"), "Contractors");
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    await userEvent.selectOptions(pickerOf(GRACE), "No Laptop profile");
+    await vi.waitFor(() => expect(sent).toHaveLength(2));
+
+    expect(sent).toEqual([
+      ["user_1", { laptopProfileId: CONTRACTORS }],
+      ["user_2", { laptopProfileId: null }],
+    ]);
+    // People's give replaces whatever the person holds: only Setup's asks only if none is held (#1247).
+    for (const [, body] of sent) expect(body).not.toHaveProperty("onlyIfNoneHeld");
+    await vi.waitFor(() => expect(pickerOf(GRACE)).not.toHaveAttribute("aria-busy"));
+    expect(pickerOf("Ada Lovelace")).toHaveDisplayValue("Contractors");
+    expect(pickerOf(GRACE)).toHaveDisplayValue("No Laptop profile");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(profileReads()).toHaveLength(1);
+  });
+
+  it("while a pick runs, the select is busy, keeps focus, and a second pick sends nothing", async () => {
+    const answer = deferred<Response>();
+    await openProfiles({ assignLaptopProfile: () => answer.promise });
+    const grace = pickerOf(GRACE);
+    await userEvent.selectOptions(grace, "Contractors");
+    await vi.waitFor(() => expect(assignments()).toHaveLength(1));
+
+    expect(grace).toHaveAttribute("aria-busy", "true");
+    expect(grace).toHaveAttribute("aria-disabled", "true");
+    expect(grace).toBeEnabled();
+    expect(grace).toHaveFocus();
+    expect(grace).toHaveDisplayValue("Contractors");
+    await userEvent.selectOptions(grace, "No Laptop profile");
+    expect(assignments()).toHaveLength(1);
+
+    answer.resolve(noContent());
+    await vi.waitFor(() => expect(grace).not.toHaveAttribute("aria-busy"));
+    expect(grace).toHaveDisplayValue("Contractors");
+  });
+
+  it("a refusal 404 No such member clears the row's line, says the person left in the page notice, reads the people again, and puts the select back", async () => {
+    await openProfiles({ assignLaptopProfile: () => json(404, { error: "No such member" }) });
+    await userEvent.selectOptions(pickerOf(GRACE), "Contractors");
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "This person is no longer in the Team.",
+    );
+    await vi.waitFor(() => expect(callsTo("/api/team/members")).toHaveLength(2));
+    expect(row(GRACE).queryByRole("alert")).not.toBeInTheDocument();
+    expect(pickerOf(GRACE)).toHaveDisplayValue("Kauri laptops");
+  });
+
+  it("a refusal 404 for a profile no longer in the Team says so under the select, reads the profiles again, and puts the select back", async () => {
+    await openProfiles({
+      assignLaptopProfile: () => json(404, { error: NO_SUCH_LAPTOP_PROFILE }),
+    });
+    await userEvent.selectOptions(pickerOf(GRACE), "Contractors");
+
+    const line = await row(GRACE).findByRole("alert");
+    expect(line).toHaveTextContent("This Laptop profile is no longer in your Team.");
+    expect(
+      pickerOf(GRACE).compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    await vi.waitFor(() => expect(profileReads()).toHaveLength(2));
+    expect(pickerOf(GRACE)).toHaveDisplayValue("Kauri laptops");
+  });
+
+  it("a refusal 403 says only an Admin gives Laptop profiles in the page notice, and asks again for the Role", async () => {
+    const props = await openProfiles(
+      { assignLaptopProfile: () => json(403, { error: "Your Role can't do this" }) },
+      "lead",
+    );
+    await userEvent.selectOptions(pickerOf(GRACE), "Contractors");
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Only an Admin gives Laptop profiles.",
+    );
+    expect(props.refreshMe).toHaveBeenCalledOnce();
+    // Asked again, the Role is Lead: the profile controls go with it.
+    await vi.waitFor(() =>
+      expect(screen.queryByRole("combobox", { name: /Laptop profile/ })).not.toBeInTheDocument(),
+    );
+    expect(row(GRACE).queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it.each<[string, () => Response | Promise<Response>, string]>([
+    ["no answer", noAnswer, "Warden's server isn't answering. Try again."],
+    [
+      "a 403 coded no_team",
+      () => json(403, { error: "Choose a Team first", code: "no_team" }),
+      "Choose a Team first, from the switcher above.",
+    ],
+    [
+      "a 409 coded team_not_opened",
+      () => json(409, TEAM_NOT_CREATED),
+      "This Team wasn't set up on Warden. Choose another Team in the Team switcher, or make one with New Team. To join someone else's Team, ask its Admin for an Invitation.",
+    ],
+    [
+      "a 429",
+      () => json(429, { error: "limit" }, { "Retry-After": "61" }),
+      "Too many sign-in attempts. Try again in 2 minutes.",
+    ],
+  ])(
+    "a refusal %s says so under the select in the Role change's words, and puts the select back",
+    async (_, refusal, words) => {
+      await openProfiles({ assignLaptopProfile: refusal });
+      await userEvent.selectOptions(pickerOf(GRACE), "Contractors");
+
+      expect(await row(GRACE).findByRole("alert")).toHaveTextContent(words);
+      expect(pickerOf(GRACE)).toHaveDisplayValue("Kauri laptops");
+      expect(pickerOf(GRACE)).not.toHaveAttribute("aria-busy");
+    },
+  );
+
+  it("when the profiles read gets no answer, the table stays without profile controls, with a line and Retry above it; Retry's answer moves focus to the table", async () => {
+    const answers = [noAnswer, twoProfiles];
+    renderPeople("admin", { laptopProfiles: () => answers.shift()!() });
+
+    const failed = await screen.findByText("Couldn't load the Laptop profiles.");
+    const table = screen.getByRole("table", { name: "The Team's people" });
+    expect(failed.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByRole("combobox", { name: /Laptop profile/ })).not.toBeInTheDocument();
+    const retry = screen.getByRole("button", { name: "Retry loading the Laptop profiles" });
+    expect(retry.parentElement).toHaveClass(ABOVE_TABLE);
+
+    await userEvent.click(retry);
+    expect(
+      await screen.findByRole("combobox", { name: `Laptop profile for ${GRACE}` }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Couldn't load the Laptop profiles.")).not.toBeInTheDocument();
+    await vi.waitFor(() =>
+      expect(screen.getByRole("table", { name: "The Team's people" })).toHaveFocus(),
+    );
+  });
+
+  it("when the profiles read is refused for not being an Admin, says so in the page notice and asks again for the Role", async () => {
+    const props = renderPeople("admin", {
+      laptopProfiles: () => json(403, { error: "Your Role can't do this" }),
+    });
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Only an Admin sees Laptop profiles.",
+    );
+    await vi.waitFor(() => expect(props.refreshMe).toHaveBeenCalledOnce());
+    expect(screen.getByRole("table", { name: "The Team's people" })).toBeInTheDocument();
+  });
+
+  it("when the profiles read is refused with no_team, says to choose a Team above the table, and asks nothing about the Role", async () => {
+    const props = renderPeople("admin", {
+      laptopProfiles: () => json(403, { error: "Choose a Team first", code: "no_team" }),
+    });
+
+    expect(await screen.findByText("Choose a Team first, from the switcher above.")).toBeVisible();
+    expect(screen.queryByText("Only an Admin sees Laptop profiles.")).not.toBeInTheDocument();
+    expect(props.refreshMe).not.toHaveBeenCalled();
+    expect(screen.getByRole("table", { name: "The Team's people" })).toBeInTheDocument();
+  });
+
+  it.each<[string, () => Response, RegExp]>([
+    [
+      "too many attempts",
+      () => json(429, { error: "limit" }, { "Retry-After": "61" }),
+      /Try again in 2 minutes/,
+    ],
+    [
+      "no Team",
+      () => json(403, { error: "Choose a Team first", code: "no_team" }),
+      /^Choose a Team first, from the switcher above\.$/,
+    ],
+    [
+      "the Team not opened",
+      () => json(409, TEAM_NOT_CREATED),
+      /^This Team wasn't set up on Warden\. Choose another Team in the Team switcher, or make one with New Team\. To join someone else's Team, ask its Admin for an Invitation\.$/,
+    ],
+  ])(
+    "when the laptop links read and the profiles read are both refused for %s, the line shows once",
+    async (_, refusal, words) => {
+      renderPeople("admin", { pseudonymLinks: refusal, laptopProfiles: refusal });
+      await screen.findByRole("table", { name: "The Team's people" });
+      await vi.waitFor(() => expect(profileReads()).toHaveLength(1));
+      await vi.waitFor(() => expect(screen.getAllByText(words)).not.toHaveLength(0));
+      await settle();
+
+      expect(screen.getAllByText(words)).toHaveLength(1);
+    },
+  );
+
+  it("a pick that answers while a profiles read is out stays shown when that read's older answer lands", async () => {
+    // Read before Ada's pick: no one has a profile.
+    const older = deferred<Response>();
+    const answers = [twoProfiles, () => older.promise];
+    await openProfiles({
+      laptopProfiles: () => answers.shift()!(),
+      assignLaptopProfile: (userId) =>
+        userId === "user_2" ? json(404, { error: NO_SUCH_LAPTOP_PROFILE }) : noContent(),
+    });
+    // Grace's refusal reads the profiles again; Ada's pick answers before that read does.
+    await userEvent.selectOptions(pickerOf(GRACE), "Contractors");
+    await row(GRACE).findByRole("alert");
+    await vi.waitFor(() => expect(profileReads()).toHaveLength(2));
+    await userEvent.selectOptions(pickerOf("Ada Lovelace"), "Contractors");
+    await vi.waitFor(() => expect(pickerOf("Ada Lovelace")).not.toHaveAttribute("aria-busy"));
+
+    older.resolve(
+      json(200, {
+        profiles: [aProfile(LAPTOPS, "Kauri laptops"), aProfile(CONTRACTORS, "Contractors")],
+        assignments: [],
+        standingAcceptances: [],
+      }),
+    );
+    // The older answer has landed: Grace's profile is gone in it.
+    await vi.waitFor(() => expect(pickerOf(GRACE)).toHaveDisplayValue("No Laptop profile"));
+    expect(pickerOf("Ada Lovelace")).toHaveDisplayValue("Contractors");
+  });
+
+  describe("in the invitation form", () => {
+    const EMAIL = "karen@example.com";
+    const invited = (body: unknown) => json(201, { id: "orginv_1", ...(body as object) });
+    const sends = () => callsTo("/api/team/invitations").filter(([, i]) => i?.method === "POST");
+    const formParts = () => within(screen.getByRole("form", { name: "Invite someone" }));
+
+    it("shows no profile select when the Team has no profiles, and sends no laptopProfileId", async () => {
+      const sent: unknown[] = [];
+      renderPeople("admin", {
+        laptopProfiles: () => json(200, { profiles: [], assignments: [], standingAcceptances: [] }),
+        invite: (body) => (sent.push(body), invited(body)),
+      });
+      await screen.findByRole("form", { name: "Invite someone" });
+      await vi.waitFor(() => expect(profileReads()).toHaveLength(1));
+      await settle();
+
+      expect(
+        formParts().queryByRole("combobox", { name: "Laptop profile" }),
+      ).not.toBeInTheDocument();
+      await userEvent.type(formParts().getByRole("textbox", { name: "Email address" }), EMAIL);
+      await userEvent.click(formParts().getByRole("button", { name: "Send" }));
+      await vi.waitFor(() => expect(sent).toEqual([{ emailAddress: EMAIL, role: "member" }]));
+    });
+
+    it("with profiles, a Laptop profile select sits between Role and Send, No Laptop profile chosen, and a send without one carries no laptopProfileId", async () => {
+      const sent: unknown[] = [];
+      await openProfiles({ invite: (body) => (sent.push(body), invited(body)) });
+      const parts = formParts();
+      const profile = parts.getByRole("combobox", { name: "Laptop profile" });
+      const role = parts.getByRole("combobox", { name: "Role" });
+      const send = parts.getByRole("button", { name: "Send" });
+
+      expect(optionWords(profile)).toEqual(OPTIONS);
+      expect(profile).toHaveDisplayValue("No Laptop profile");
+      expect(role.compareDocumentPosition(profile) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(profile.compareDocumentPosition(send) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+      await userEvent.type(parts.getByRole("textbox", { name: "Email address" }), EMAIL);
+      await userEvent.click(send);
+      await vi.waitFor(() => expect(sent).toEqual([{ emailAddress: EMAIL, role: "member" }]));
+    });
+
+    it("sends the chosen profile's id as laptopProfileId, then sets the select back to No Laptop profile with the address", async () => {
+      const sent: unknown[] = [];
+      await openProfiles({ invite: (body) => (sent.push(body), invited(body)) });
+      const parts = formParts();
+      const email = parts.getByRole("textbox", { name: "Email address" });
+      const profile = parts.getByRole("combobox", { name: "Laptop profile" });
+      await userEvent.type(email, EMAIL);
+      await userEvent.selectOptions(profile, "Contractors");
+      await userEvent.click(parts.getByRole("button", { name: "Send" }));
+
+      await screen.findByText(`Invitation sent to ${EMAIL}.`);
+      expect(sent).toEqual([{ emailAddress: EMAIL, role: "member", laptopProfileId: CONTRACTORS }]);
+      expect(email).toHaveValue("");
+      expect(profile).toHaveDisplayValue("No Laptop profile");
+    });
+
+    it("a 404 for a profile no longer in the Team says so in the form's line and reads the profiles again", async () => {
+      await openProfiles({ invite: () => json(404, { error: NO_SUCH_LAPTOP_PROFILE }) });
+      const parts = formParts();
+      await userEvent.type(parts.getByRole("textbox", { name: "Email address" }), EMAIL);
+      await userEvent.selectOptions(
+        parts.getByRole("combobox", { name: "Laptop profile" }),
+        "Contractors",
+      );
+      await userEvent.click(parts.getByRole("button", { name: "Send" }));
+
+      const line = await screen.findByRole("alert");
+      expect(line).toHaveTextContent("This Laptop profile is no longer in your Team.");
+      expect(line).toBe(screen.getByRole("form", { name: "Invite someone" }).nextElementSibling);
+      await vi.waitFor(() => expect(profileReads()).toHaveLength(2));
+      expect(sends()).toHaveLength(1);
+    });
+
+    it("a profile chosen in the form is still sent, and still shown, when a read of the profiles again gets no answer", async () => {
+      const sent: unknown[] = [];
+      const answers = [twoProfiles, noAnswer];
+      await openProfiles({
+        laptopProfiles: () => answers.shift()!(),
+        // A row's refusal reads the profiles again, and that read gets no answer.
+        assignLaptopProfile: () => json(404, { error: NO_SUCH_LAPTOP_PROFILE }),
+        invite: (body) => (sent.push(body), invited(body)),
+      });
+      const parts = formParts();
+      await userEvent.type(parts.getByRole("textbox", { name: "Email address" }), EMAIL);
+      await userEvent.selectOptions(
+        parts.getByRole("combobox", { name: "Laptop profile" }),
+        "Contractors",
+      );
+      await userEvent.selectOptions(pickerOf(GRACE), "Contractors");
+      await screen.findByText("Couldn't load the Laptop profiles.");
+
+      expect(parts.getByRole("combobox", { name: "Laptop profile" })).toHaveDisplayValue(
+        "Contractors",
+      );
+      await userEvent.click(parts.getByRole("button", { name: "Send" }));
+      await screen.findByText(`Invitation sent to ${EMAIL}.`);
+      expect(sent).toEqual([{ emailAddress: EMAIL, role: "member", laptopProfileId: CONTRACTORS }]);
+    });
+  });
+});
+
 describe("People's writes confirm the Team first (#603)", () => {
   const KAREN = {
     id: "orginv_karen",
@@ -1849,7 +2566,8 @@ describe("People's writes confirm the Team first (#603)", () => {
       changeRole: () => json(200, { userId: "user_2", role: "lead", joinedAt }),
       invite: (body) => json(201, { id: "orginv_lin", ...(body as object) }),
       revokeInvitation: () => noContent(),
-      pseudonymLinks: () => json(200, { links: [{ userId: "user_2", linkedAt }] }),
+      pseudonymLinks: () =>
+        json(200, { links: [{ userId: "user_2", linkedAt, verified: false }], claims: [] }),
       clearPseudonymLink: () => noContent(),
     });
     await screen.findByRole("table", { name: "The Team's people" });
@@ -1943,7 +2661,9 @@ describe("People in the app", () => {
       me: meIn("org_a", role),
       members: () => json(200, members({ user_1: role })),
       invitations: () => json(200, { invitations: [] }),
-      pseudonymLinks: () => json(200, { links: [] }),
+      pseudonymLinks: () => json(200, { links: [], claims: [] }),
+      laptopProfiles: () => json(200, { profiles: [], assignments: [], standingAcceptances: [] }),
+      devices: () => json(200, { devices: [] }),
       ...routes,
     });
     render(<App />);
@@ -1968,9 +2688,10 @@ describe("People in the app", () => {
     );
 
     expect(await header().findByText("Lead")).toBeInTheDocument();
-    // The app's first ask, the Team checks before the people, invitations and laptop links reads, before the chat's read
-    // of the person's latest conversation and before the change, and the ask again after it.
-    expect(callsTo("/api/me")).toHaveLength(7);
+    // The app's first ask, the Team checks before the people, invitations, laptop links, Laptop profiles and Devices
+    // reads, before the chat's read of the person's latest conversation and before the change, the ask again after it,
+    // and the Team check before a Lead's Devices read (#896).
+    await vi.waitFor(() => expect(callsTo("/api/me")).toHaveLength(10));
     expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
     expect(row("Ada Lovelace").getByText("Lead")).toBeInTheDocument();
   });

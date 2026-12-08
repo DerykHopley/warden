@@ -13,6 +13,7 @@ const view = (fields: Partial<FindingsView> = {}): FindingsView => ({
   ...fields,
 });
 const ids = (list: { id: string }[]) => list.map((f) => f.id);
+const DEVICE_ID = "6b1e2c3d-4f5a-4b6c-8d7e-9f0a1b2c3d4e";
 
 describe("summaryLine", () => {
   it("counts the open Findings and the Critical among them", () => {
@@ -90,5 +91,21 @@ describe("assetLabel", () => {
     expect(assetLabel({ kind: "product", ref: "shop" }, products)).toBe("shop");
     expect(assetLabel({ kind: "repo", ref: PRODUCT_ID }, products)).toBe(PRODUCT_ID);
     expect(assetLabel({ kind: "product", ref: PRODUCT_ID }, null)).toBe(PRODUCT_ID);
+  });
+
+  it("names a Device Asset by the name it's given, and says a Device without one, never its ref", () => {
+    const device = { kind: "device" as const, ref: DEVICE_ID };
+    expect(assetLabel(device, products, "Ada Lovelace's Company device")).toBe(
+      "Ada Lovelace's Company device",
+    );
+    expect(assetLabel(device, products, null)).toBe("a Device");
+    expect(assetLabel(device, null)).toBe("a Device");
+  });
+
+  it("reads a Product and a Repo Asset as before whatever Device name it's given", () => {
+    expect(assetLabel({ kind: "product", ref: PRODUCT_ID }, products, "a name")).toBe("Shop web");
+    expect(
+      assetLabel({ kind: "repo", ref: "https://github.com/acme/shop-web" }, products, "a name"),
+    ).toBe("https://github.com/acme/shop-web");
   });
 });

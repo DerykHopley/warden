@@ -686,6 +686,7 @@ export function AskWardenPanel(props: {
             getToken={getToken}
             candidates={context.candidates}
             productName={context.productName}
+            deviceName={context.deviceName}
             onRetryProposals={proposals.retry}
             onClear={() => {
               focusNext.current = "input";

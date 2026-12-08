@@ -42,6 +42,84 @@ describe("docs/data.md", () => {
     }
   });
 
+  it("has a Devices row, retention by the leave step's cascade, and the Device token sent once (#790)", () => {
+    const devices = row("Cloud SQL: Devices");
+    for (const said of [
+      "`devices`",
+      "`device_code_requests`",
+      "hashes",
+      "never a code or a token",
+      "until the person leaves the Team",
+      "10 minutes",
+    ]) {
+      expect(devices).toContain(said);
+    }
+    const retention = /^## Retention and deletion\n([\s\S]*?)(?=^## )/m.exec(data)?.[1] ?? "";
+    const leaving = /^- \*\*A person leaving:\*\*[\s\S]*?(?=^- )/m.exec(retention)?.[0] ?? "";
+    expect(leaving).toMatch(/Devices[^.]*on delete cascade/);
+    const guardLocal = /^- \*\*Guard Local:\*\*[\s\S]*?(?=^- )/m.exec(leaves)?.[0] ?? "";
+    expect(guardLocal).toMatch(/Device token[^.]*once[^.]*laptop that polled/);
+  });
+
+  it("has a Laptop profiles row, its Application key sealed and sent only to Company devices, deleted with the Team (#807, #1093)", () => {
+    const profiles = row("Cloud SQL: Laptop profiles");
+    for (const said of [
+      "`laptop_profiles`",
+      "Application key",
+      "`WARDEN_PROFILE_SECRETS_KEY`",
+      "AES-256-GCM",
+      "only to the Company devices",
+      "never to a Personal device",
+      "never shown in the dashboard",
+      "Deleting the Team removes them",
+    ]) {
+      expect(profiles).toContain(said);
+    }
+    expect(row("Secret Manager")).toContain("`warden-profile-secrets-key`");
+    expect(row("Secret Manager")).toContain("`warden-preview-profile-secrets-key`");
+    expect(row("The local keyring (development only)")).toContain("`warden-profile-secrets-key`");
+  });
+
+  it("names who has which Laptop profile in its row, gone with the person's Role row, and the seed's keyring keys (#809)", () => {
+    const profiles = row("Cloud SQL: Laptop profiles");
+    for (const said of [
+      "`laptop_profile_assignments`",
+      "until the person leaves the Team",
+      "on delete cascade",
+      "can't be deleted while someone has it",
+    ]) {
+      expect(profiles).toContain(said);
+    }
+    const retention = /^## Retention and deletion\n([\s\S]*?)(?=^## )/m.exec(data)?.[1] ?? "";
+    const leaving = /^- \*\*A person leaving:\*\*[\s\S]*?(?=^- )/m.exec(retention)?.[0] ?? "";
+    expect(leaving).toMatch(/Laptop profile[^.]*on delete cascade/);
+    const keyring = row("The local keyring (development only)");
+    for (const service of ["langfuse-cloud-app-public-key", "langfuse-cloud-app-secret-key"]) {
+      expect(keyring).toContain(`\`${service}\``);
+    }
+  });
+
+  it("has Guard Local's device.json and its keyring entry in the laptop row, both deleted by uninstall (#796)", () => {
+    const laptop = row("The developer's laptop: Guard Local's config and state");
+    for (const said of [
+      "`device.json`",
+      "Device id",
+      "kind",
+      "Team id",
+      "never the Device token",
+      "OS keyring",
+      "service `guard-local`",
+    ]) {
+      expect(laptop).toContain(said);
+    }
+    expect(laptop).toMatch(/`guard-local service uninstall`[^|]*keyring entry/);
+    expect(laptop).toMatch(/Built: [^|]*#796/);
+    const retention = /^## Retention and deletion\n([\s\S]*?)(?=^## )/m.exec(data)?.[1] ?? "";
+    const guardLocal =
+      /^- \*\*Guard Local on a developer's laptop\*\*[\s\S]*?(?=^- )/m.exec(retention)?.[0] ?? "";
+    expect(guardLocal).toMatch(/Device token[^.]*keyring[^.]*uninstall/);
+  });
+
   it("names the Organization Team creation asks Clerk to create, and the name it sends, in the Clerk row and bullet (#861)", () => {
     const clerkLeaves = /^- \*\*Clerk:\*\*[\s\S]*?(?=^- \*\*)/m.exec(leaves)?.[0] ?? "";
     for (const said of [

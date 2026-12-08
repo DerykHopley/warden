@@ -10,3 +10,6 @@
 gha-creds-*.json
 **/*.test.ts
 **/*.test.tsx
+# Guard Local's crate isn't part of the app image; only its install script is, which the app serves (#660).
+guard-local/**
+!guard-local/install.sh

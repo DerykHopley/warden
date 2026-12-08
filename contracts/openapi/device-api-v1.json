@@ -1,0 +1,553 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Warden Device API",
+    "version": "1",
+    "description": "What Guard Local and Warden say to each other (ADR 0010). Authenticated by the Device token, never by Clerk; device-code login's start and poll take none."
+  },
+  "servers": [{ "url": "/api/v1" }],
+  "security": [{ "device_token": [] }],
+  "paths": {
+    "/device-codes": {
+      "post": {
+        "summary": "Start a device-code login",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": { "schema": { "$ref": "#/components/schemas/DeviceCodeStartBody" } }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Started",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/DeviceCodeStarted" } }
+            }
+          },
+          "400": {
+            "description": "The body isn't a start",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/DeviceApiError" } }
+            }
+          },
+          "404": {
+            "description": "No such Team (code no_such_team)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/DeviceApiError" } }
+            }
+          },
+          "413": {
+            "description": "The body is over 4 KiB",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/DeviceApiError" } }
+            }
+          },
+          "429": {
+            "description": "Too many starts from this address or for this Team (code rate_limited)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/DeviceApiError" } }
+            }
+          }
+        }
+      }
+    },
+    "/device-codes/token": {
+      "post": {
+        "summary": "Poll a device-code login for its Device token",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": { "schema": { "$ref": "#/components/schemas/DeviceCodePollBody" } }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Approved: the Device and its token",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/DeviceTokenIssued" } }
+            }
+          },
+          "202": { "description": "Not approved yet: poll again after interval" },
+          "400": {
+            "description": "The body isn't a poll",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/DeviceApiError" } }
+            }
+          },
+          "403": {
+            "description": "The approver's Laptop profile was taken away before the Device was issued: the code is used up (code no_laptop_profile)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/DeviceApiError" } }
+            }
+          },
+          "404": {
+            "description": "An unknown, expired or used code (code no_such_code)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/DeviceApiError" } }
+            }
+          },
+          "413": {
+            "description": "The body is over 4 KiB",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/DeviceApiError" } }
+            }
+          },
+          "429": {
+            "description": "Polled sooner than interval (slow_down), or too often from this address (rate_limited)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/DeviceApiError" } }
+            }
+          }
+        }
+      }
+    },
+    "/device": {
+      "get": {
+        "summary": "The Device this token belongs to",
+        "responses": {
+          "200": {
+            "description": "The Device",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/DeviceBody" } }
+            }
+          },
+          "401": {
+            "description": "No Device token, or one that's no longer valid (code bad_token)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/DeviceApiError" } }
+            }
+          },
+          "403": {
+            "description": "The Device's person has no Laptop profile (code no_laptop_profile)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/DeviceApiError" } }
+            }
+          },
+          "429": {
+            "description": "Too many refused Device tokens from this address (code rate_limited)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/DeviceApiError" } }
+            }
+          },
+          "503": {
+            "description": "Clerk couldn't be asked whether the Device's person is still in the Team: nothing was served or stored; try again after Retry-After (code membership_unchecked)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/DeviceApiError" } }
+            }
+          }
+        }
+      }
+    },
+    "/device/profile": {
+      "get": {
+        "summary": "The Laptop profile of the Device's person: its allowed orgs, and on a Company device its Langfuse target",
+        "responses": {
+          "200": {
+            "description": "The profile",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/DeviceProfileBody" } }
+            }
+          },
+          "401": {
+            "description": "No Device token, or one that's no longer valid (code bad_token)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/DeviceApiError" } }
+            }
+          },
+          "403": {
+            "description": "The Device's person has no Laptop profile (code no_laptop_profile)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/DeviceApiError" } }
+            }
+          },
+          "429": {
+            "description": "Too many refused Device tokens from this address (code rate_limited)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/DeviceApiError" } }
+            }
+          },
+          "503": {
+            "description": "Clerk couldn't be asked whether the Device's person is still in the Team: nothing was served or stored; try again after Retry-After (code membership_unchecked)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/DeviceApiError" } }
+            }
+          }
+        }
+      }
+    },
+    "/device/reports": {
+      "post": {
+        "summary": "Report the Device: reconciled as a Guard Scan of it",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": { "schema": { "$ref": "#/components/schemas/DeviceReportBody" } }
+          }
+        },
+        "responses": {
+          "204": { "description": "Taken, and reconciled as a Scan of the Device" },
+          "400": {
+            "description": "The body isn't a report",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/DeviceApiError" } }
+            }
+          },
+          "401": {
+            "description": "No Device token, or one that's no longer valid (code bad_token)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/DeviceApiError" } }
+            }
+          },
+          "403": {
+            "description": "The Device's person has no Laptop profile (code no_laptop_profile)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/DeviceApiError" } }
+            }
+          },
+          "413": {
+            "description": "The body is over 16 KiB",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/DeviceApiError" } }
+            }
+          },
+          "429": {
+            "description": "Too many reports from this Device or its Team, or too many refused Device tokens from this address (code rate_limited)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/DeviceApiError" } }
+            }
+          },
+          "503": {
+            "description": "Clerk couldn't be asked whether the Device's person is still in the Team: nothing was served or stored; try again after Retry-After (code membership_unchecked)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/DeviceApiError" } }
+            }
+          }
+        }
+      }
+    },
+    "/device/heartbeat": {
+      "post": {
+        "summary": "Tell Warden the Device is running: sets its last_seen_at, and is never a Scan",
+        "responses": {
+          "204": { "description": "Seen" },
+          "401": {
+            "description": "No Device token, or one that's no longer valid (code bad_token)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/DeviceApiError" } }
+            }
+          },
+          "403": {
+            "description": "The Device's person has no Laptop profile (code no_laptop_profile)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/DeviceApiError" } }
+            }
+          },
+          "429": {
+            "description": "Too many heartbeats from this Device or its Team, or too many refused Device tokens from this address (code rate_limited)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/DeviceApiError" } }
+            }
+          },
+          "503": {
+            "description": "Clerk couldn't be asked whether the Device's person is still in the Team: nothing was served or stored; try again after Retry-After (code membership_unchecked)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/DeviceApiError" } }
+            }
+          }
+        }
+      }
+    },
+    "/device/events": {
+      "post": {
+        "summary": "Send one Claude Code hook event, or a SafeAgents check: stored under the Device's person, as the Team's Privacy tier keeps it",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": { "schema": { "$ref": "#/components/schemas/DeviceEventsBody" } }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Taken: stored as the Team's Privacy tier keeps it, or not stored (an event Warden doesn't keep)"
+          },
+          "400": {
+            "description": "The body isn't a JSON object, lacks a valid session_id or hook_event_name, or is a SafeAgentsCheck that isn't a valid SafeAgentsCheckEvent",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/DeviceApiError" } }
+            }
+          },
+          "401": {
+            "description": "No Device token, or one that's no longer valid (code bad_token)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/DeviceApiError" } }
+            }
+          },
+          "403": {
+            "description": "The Device's person has no Laptop profile (code no_laptop_profile)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/DeviceApiError" } }
+            }
+          },
+          "413": {
+            "description": "The body is over 1 MiB",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/DeviceApiError" } }
+            }
+          },
+          "429": {
+            "description": "Too many events from the Team in a minute, or too many refused Device tokens from this address (code rate_limited)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/DeviceApiError" } }
+            }
+          },
+          "503": {
+            "description": "Clerk couldn't be asked whether the Device's person is still in the Team: nothing was served or stored; try again after Retry-After (code membership_unchecked)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/DeviceApiError" } }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "device_token": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "The Device token Warden issued to this Guard Local."
+      }
+    },
+    "schemas": {
+      "DeviceApiError": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "[^\\u0009-\\u000D\\u0020\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000\\uFEFF]"
+          },
+          "code": { "type": "string" }
+        },
+        "required": ["error"],
+        "description": "The body every Device API refusal answers."
+      },
+      "DeviceCodeStartBody": {
+        "type": "object",
+        "properties": {
+          "team": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,128}$" },
+          "kind": { "$ref": "#/components/schemas/DeviceKind" },
+          "user_name": { "type": "string" },
+          "replaces_device_id": {
+            "type": "string",
+            "pattern": "^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$"
+          }
+        },
+        "required": ["team", "kind"],
+        "additionalProperties": false,
+        "description": "Starts a device-code login for a Team."
+      },
+      "DeviceKind": {
+        "type": "string",
+        "enum": ["company", "personal"],
+        "description": "A Company device or a Personal device."
+      },
+      "DeviceCodeStarted": {
+        "type": "object",
+        "properties": {
+          "device_code": { "type": "string", "minLength": 1 },
+          "user_code": { "type": "string", "minLength": 1 },
+          "expires_in": {
+            "type": "integer",
+            "minimum": 0,
+            "exclusiveMinimum": true,
+            "maximum": 9007199254740991
+          },
+          "interval": {
+            "type": "integer",
+            "minimum": 0,
+            "exclusiveMinimum": true,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": ["device_code", "user_code", "expires_in", "interval"],
+        "description": "A device-code login, started: poll with device_code; the person approves user_code."
+      },
+      "DeviceCodePollBody": {
+        "type": "object",
+        "properties": { "device_code": { "type": "string" } },
+        "required": ["device_code"],
+        "additionalProperties": false,
+        "description": "Asks whether a device-code login was approved."
+      },
+      "DeviceTokenIssued": {
+        "type": "object",
+        "properties": {
+          "device_id": { "type": "string", "minLength": 1 },
+          "device_token": { "type": "string", "minLength": 1 },
+          "link": { "allOf": [{ "$ref": "#/components/schemas/DeviceLink" }] }
+        },
+        "required": ["device_id", "device_token"],
+        "description": "The new Device and its Device token, sent only this once, and what the login did with the laptop user's link."
+      },
+      "DeviceLink": {
+        "type": "string",
+        "enum": ["verified", "pending", "none"],
+        "description": "What the login did with the laptop user: linked it to the person, a pending claim, or nothing."
+      },
+      "DeviceBody": {
+        "type": "object",
+        "properties": {
+          "device_id": { "type": "string", "minLength": 1 },
+          "kind": { "$ref": "#/components/schemas/DeviceKind" },
+          "last_seen_at": {
+            "nullable": true,
+            "type": "string",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$"
+          }
+        },
+        "required": ["device_id", "kind", "last_seen_at"],
+        "description": "The Device the Device token belongs to, and when it was last seen (UTC), or null if never."
+      },
+      "DeviceProfileBody": {
+        "type": "object",
+        "properties": {
+          "allowed_orgs": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$"
+            }
+          },
+          "langfuse": {
+            "nullable": true,
+            "allOf": [{ "$ref": "#/components/schemas/DeviceLangfuseTarget" }]
+          }
+        },
+        "required": ["allowed_orgs"],
+        "description": "The Laptop profile of the Device's person: the org UUIDs it allows, lower case, and on a Company device its Langfuse target (null otherwise)."
+      },
+      "DeviceLangfuseTarget": {
+        "type": "object",
+        "properties": {
+          "host": { "type": "string", "maxLength": 2000, "pattern": "^https:\\/\\/[^\\s/?#@]+$" },
+          "public_key": { "type": "string", "maxLength": 256, "pattern": "^pk-lf-\\S+$" },
+          "secret_key": { "type": "string", "maxLength": 256, "pattern": "^sk-lf-\\S+$" }
+        },
+        "required": ["host", "public_key", "secret_key"],
+        "description": "The company's Langfuse host (an https:// origin) and the Laptop profile's Application key, for a Company device."
+      },
+      "DeviceReportBody": {
+        "type": "object",
+        "properties": {
+          "agents": {
+            "maxItems": 10,
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/DeviceAgentLogin" },
+            "uniqueItems": true
+          },
+          "guard_local": { "$ref": "#/components/schemas/GuardLocalBuild" },
+          "safeagents": {
+            "nullable": true,
+            "allOf": [{ "$ref": "#/components/schemas/InstalledHash" }]
+          },
+          "plugin": {
+            "nullable": true,
+            "allOf": [{ "$ref": "#/components/schemas/InstalledHash" }]
+          },
+          "other_claude_folders": { "type": "integer", "minimum": 0, "maximum": 100 }
+        },
+        "required": ["agents", "guard_local", "safeagents", "plugin"],
+        "additionalProperties": false,
+        "description": "A Device's report: its agents and their logins' orgs, its installed hashes, and, from a Company device, how many other Claude settings folders it has."
+      },
+      "DeviceAgentLogin": {
+        "type": "object",
+        "properties": {
+          "agent": { "type": "string", "enum": ["claude-code"] },
+          "login_org": {
+            "nullable": true,
+            "type": "string",
+            "pattern": "^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$"
+          }
+        },
+        "required": ["agent", "login_org"],
+        "additionalProperties": false,
+        "description": "An agent on the Device, and its login's org UUID, or null when signed out."
+      },
+      "GuardLocalBuild": {
+        "type": "object",
+        "properties": {
+          "version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
+          "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+        },
+        "required": ["version", "sha256"],
+        "additionalProperties": false,
+        "description": "Guard Local's version (x.y.z) and its binary's SHA-256."
+      },
+      "InstalledHash": {
+        "type": "object",
+        "properties": { "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" } },
+        "required": ["sha256"],
+        "additionalProperties": false,
+        "description": "An installed file's SHA-256."
+      },
+      "DeviceEventsBody": {
+        "anyOf": [
+          { "$ref": "#/components/schemas/SafeAgentsCheckEvent" },
+          { "$ref": "#/components/schemas/DeviceAgentEventBody" }
+        ],
+        "description": "A SafeAgents check, or one Claude Code hook event."
+      },
+      "SafeAgentsCheckEvent": {
+        "type": "object",
+        "properties": {
+          "session_id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,128}$" },
+          "hook_event_name": { "type": "string", "enum": ["SafeAgentsCheck"] },
+          "tool_name": { "type": "string" },
+          "tool_use_id": { "type": "string" },
+          "safeagents_check": { "type": "string", "enum": ["flagged", "suspicious"] },
+          "safeagents_reason": { "nullable": true, "type": "string", "maxLength": 1000 },
+          "safeagents_signals": {
+            "maxItems": 20,
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/SafeAgentsSignal" }
+          }
+        },
+        "required": [
+          "session_id",
+          "hook_event_name",
+          "tool_name",
+          "safeagents_check",
+          "safeagents_reason",
+          "safeagents_signals"
+        ],
+        "additionalProperties": false,
+        "description": "A SafeAgents check on one tool call in a session: flagged or suspicious, its reason (null with none) and its signals."
+      },
+      "SafeAgentsSignal": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "maxLength": 256 },
+          "severity": { "type": "string", "maxLength": 256 },
+          "title": { "type": "string", "maxLength": 256 }
+        },
+        "required": ["id", "severity", "title"],
+        "additionalProperties": false,
+        "description": "An atif-scan signal on a tool call: its id, severity and title."
+      },
+      "DeviceAgentEventBody": {
+        "type": "object",
+        "properties": {
+          "session_id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,128}$" },
+          "hook_event_name": { "type": "string", "pattern": "^(?!SafeAgentsCheck$)" }
+        },
+        "required": ["session_id", "hook_event_name"],
+        "additionalProperties": {},
+        "description": "One Claude Code hook event, as Claude Code writes it on a command hook's stdin: its session_id and hook_event_name, and any other fields."
+      }
+    }
+  }
+}

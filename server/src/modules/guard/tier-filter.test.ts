@@ -255,3 +255,42 @@ describe("filterToTier: storable strings at details and content", () => {
     },
   );
 });
+
+// A SafeAgents check (#1068): the route has checked it against SafeAgentsCheckEvent, so these are its edges only.
+describe("filterToTier: a SafeAgents check", () => {
+  const signal = { id: "secrets/aws-key", severity: "high", title: "An AWS key" };
+  const check = {
+    hook_event_name: "SafeAgentsCheck",
+    tool_name: "Bash",
+    safeagents_check: "flagged",
+    safeagents_reason: "atif-scan: secrets/aws-key",
+    safeagents_signals: [signal],
+  };
+
+  it.each(TIERS)("keeps none of a check's fields on another event at %s", (tier) => {
+    expect(filterToTier({ ...check, hook_event_name: "PostToolUse" }, tier)).toEqual({
+      hook_event_name: "PostToolUse",
+      tool_name: "Bash",
+    });
+  });
+
+  it("drops a signal with a field Postgres can't hold, keeping the others, and stores a reason's NUL as U+FFFD", () => {
+    const event = {
+      ...check,
+      safeagents_reason: "a\u0000b",
+      safeagents_signals: [{ ...signal, title: "t\u0000" }, signal, { ...signal, id: "\ud800" }],
+    };
+    expect(filterToTier(event, "details")).toEqual({
+      ...check,
+      safeagents_reason: "a�b",
+      safeagents_signals: [signal],
+    });
+  });
+
+  it("keeps a null reason as no reason", () => {
+    const noReason = Object.fromEntries(
+      Object.entries(check).filter(([field]) => field !== "safeagents_reason"),
+    );
+    expect(filterToTier({ ...check, safeagents_reason: null }, "content")).toEqual(noReason);
+  });
+});

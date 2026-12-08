@@ -2,6 +2,7 @@
 // secondary button that opens a form, the form's frame (its refusal line, its submit and Cancel, Esc to cancel), and
 // where focus goes once the card's next render lands, or once an answer takes a button away.
 import { useLayoutEffect, useRef, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { onEscape } from "./form-focus.ts";
 
 /**
  * A secondary button that opens its form; Cancel puts focus back on it, found by `data-opener`. It waits (disabled)
@@ -51,11 +52,10 @@ export function DecisionForm(props: {
 }) {
   const held = props.busy && props.holdWhileBusy === true;
   // Marked handled, so a floating panel's Esc, which listens on the document, leaves the panel open.
-  function onKeyDown(event: KeyboardEvent) {
-    if (event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing) return;
-    event.preventDefault();
-    if (!held) props.onCancel();
-  }
+  const onKeyDown = (event: KeyboardEvent) =>
+    onEscape(event, () => {
+      if (!held) props.onCancel();
+    });
   function onSubmit(event: FormEvent) {
     if (!props.busy) return props.onSubmit(event);
     event.preventDefault();
