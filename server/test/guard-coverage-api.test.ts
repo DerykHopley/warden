@@ -501,6 +501,39 @@ describe("GET /api/guard/coverage: a later run sees the Scan's Finding again (#1
     });
   });
 
+  it("answers not_checked for a Finding an earlier Scan marked Fixed, the last Scan didn't see, and a later Spot run reopened", async () => {
+    const team = await teamWithMember();
+    const seen = observation(repo("web"), SECRET);
+    await findings.reconcile(guardScan(team, [repo("web")], [SECRET], [seen]));
+    await findings.reconcile(guardScan(team, [repo("web")], [SECRET]));
+    expect((await findings.list(team))[0]!.status).toBe("fixed");
+    const last = guardScan(team, [repo("web")], [SECRET]);
+    await findings.reconcile(last);
+
+    await guardSpotRun(team, [seen]);
+
+    expect((await findings.list(team))[0]!.status).toBe("open");
+    const body = await coverage(team);
+    expect(body.last_scan!.id).toBe(last.id);
+    expect(states(body)).toEqual({
+      [SECRET]: { found: [], passed: [], not_checked: ["web"] },
+    });
+  });
+
+  it("keeps the pair found when the last Scan reopened a Finding an earlier Scan marked Fixed, and a later Spot run saw it", async () => {
+    const team = await teamWithMember();
+    const seen = observation(repo("web"), SECRET);
+    await findings.reconcile(guardScan(team, [repo("web")], [SECRET], [seen]));
+    await findings.reconcile(guardScan(team, [repo("web")], [SECRET]));
+    await findings.reconcile(guardScan(team, [repo("web")], [SECRET], [seen]));
+
+    await guardSpotRun(team, [seen]);
+
+    expect(states(await coverage(team))).toEqual({
+      [SECRET]: { found: ["web"], passed: [], not_checked: [] },
+    });
+  });
+
   it("keeps a pair the Scan didn't cover (a Repo read in part) not_checked when a later Spot run sees its Finding", async () => {
     const team = await teamWithMember();
     const assets = [repo("web"), repo("big")];
@@ -671,6 +704,20 @@ describe("findings.lastScanCoverage: read under withTeam", () => {
         { rule_id: ENV, asset: repo("web") },
         { rule_id: SECRET, asset: repo("web") },
       ],
+      found: [{ rule_id: SECRET, asset: repo("web") }],
+      kept: [],
+    });
+  });
+
+  it("lists a pair it saw a Finding on in found only, not kept, once a later Spot run has seen that Finding", async () => {
+    const team = await teamWithMember();
+    const seen = observation(repo("web"), SECRET);
+    await findings.reconcile(guardScan(team, [repo("web")], [SECRET], [seen]));
+    await guardSpotRun(team, [seen]);
+
+    const read = await findings.lastScanCoverage(team, "guard");
+
+    expect(read).toMatchObject({
       found: [{ rule_id: SECRET, asset: repo("web") }],
       kept: [],
     });

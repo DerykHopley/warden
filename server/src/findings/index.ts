@@ -22,7 +22,7 @@ import {
   type Severity,
   type Status,
 } from "@warden/contracts";
-import type { Transaction } from "kysely";
+import type { ExpressionBuilder, Transaction } from "kysely";
 import type { Database } from "../schema.ts";
 import type { WithTeam } from "../with-team.ts";
 import {
@@ -111,17 +111,20 @@ export interface LastScanCoverage {
    * The pairs it saw a Finding on (#1287), read from what is stored, as a later Spot run that sees a Finding again
    * overwrites its `last_seen_scan`: a Finding whose `last_seen_scan` or `first_seen_scan` is this Scan, whatever its
    * Status now; or one Open or Accepted now, on a pair this Scan covered, opened by a run that started no later than
-   * this Scan, last seen by a Spot run of the same module that started after it, and not marked Fixed by this Scan.
-   * That last also takes in a Finding this Scan left as it was in a file it couldn't read, once a later Spot run sees
-   * it: the stored data can't tell the two apart.
+   * this Scan, last seen by a Spot run of the same module that started after it, and not Fixed as this Scan left it
+   * (Fixed by it, or by an earlier run with no change since). That last also takes in a Finding this Scan left as it
+   * was in a file it couldn't read, once a later Spot run sees it: the stored data can't tell the two apart.
    */
   found: RuleAssetPair[];
   /**
    * The pairs it covered yet left an Open or Accepted Finding on as it was, unseen and not marked Fixed (one in a file
-   * it couldn't read): what the Scan saw there isn't known.
+   * it couldn't read): what the Scan saw there isn't known. A pair in `found` isn't listed here.
    */
   kept: RuleAssetPair[];
 }
+
+/** The tables a query reads from `findings as f`. */
+type FindingsAsF = Database & { f: Database["findings"] };
 
 /** What `propose` takes: who asks (a person or an agent), and the decision they suggest. */
 export type ProposeInput = ProposeBody & { requester: Actor };
@@ -652,6 +655,18 @@ export function createFindings({
           .orderBy("asset_kind")
           .orderBy("asset_ref")
           .execute();
+        // Whether the Scan covered the Finding's Rule and Asset pair.
+        const pairCovered = (eb: ExpressionBuilder<FindingsAsF, "f">) =>
+          eb.exists(
+            eb
+              .selectFrom("scan_coverage as c")
+              .select("c.scan_id")
+              .whereRef("c.team_id", "=", "f.team_id")
+              .where("c.scan_id", "=", scan.id)
+              .whereRef("c.asset_kind", "=", "f.asset_kind")
+              .whereRef("c.asset_ref", "=", "f.asset_ref")
+              .whereRef("c.rule_id", "=", "f.rule_id"),
+          );
         // A later Spot run that sees a Finding again overwrites `last_seen_scan`, so the Scan's sighting is read from
         // what else is stored (#1287): see `LastScanCoverage.found`.
         const found = await tx
@@ -665,17 +680,9 @@ export function createFindings({
               eb("f.first_seen_scan", "=", scan.id),
               eb.and([
                 eb("f.status", "in", ["open", "accepted"]),
-                eb.exists(
-                  eb
-                    .selectFrom("scan_coverage as c")
-                    .select("c.scan_id")
-                    .whereRef("c.team_id", "=", "f.team_id")
-                    .where("c.scan_id", "=", scan.id)
-                    .whereRef("c.asset_kind", "=", "f.asset_kind")
-                    .whereRef("c.asset_ref", "=", "f.asset_ref")
-                    .whereRef("c.rule_id", "=", "f.rule_id"),
-                ),
-                // An opener never stored didn't start after the Scan, as reconcile reads it.
+                pairCovered(eb),
+                // A `first_seen_scan` with no `scans` row is treated as started no later than the Scan, as reconcile's
+                // `runsStartedAfter` treats it.
                 eb.not(
                   eb.exists(
                     eb
@@ -696,17 +703,35 @@ export function createFindings({
                     .where("later.module", "=", module)
                     .where("later.started_at", ">", scan.started_at),
                 ),
-                eb.not(
-                  eb.exists(
-                    eb
-                      .selectFrom("finding_history as h")
-                      .select("h.id")
-                      .whereRef("h.team_id", "=", "f.team_id")
-                      .whereRef("h.finding_id", "=", "f.id")
-                      .where("h.actor_kind", "=", "scan")
-                      .where("h.actor_id", "=", scan.id)
-                      .where("h.status_after", "=", "fixed"),
-                  ),
+                // It wasn't Fixed as the Scan left it: its newest history row written before the Scan was applied,
+                // or by the Scan itself, isn't `fixed`. A Finding Fixed earlier, which the Scan didn't see, and a
+                // later Spot run reopened isn't the Scan's sighting. A run the Scan's transaction waited on for the
+                // Team's lock writes after `applied_at` (when that transaction began), so its rows read as later.
+                eb(
+                  eb
+                    .selectFrom("finding_history as h")
+                    .select("h.status_after")
+                    .whereRef("h.team_id", "=", "f.team_id")
+                    .whereRef("h.finding_id", "=", "f.id")
+                    .where((h) =>
+                      h.or([
+                        // Read in SQL, not from `scan.applied_at`: a JS Date drops its microseconds.
+                        h(
+                          "h.at",
+                          "<=",
+                          h
+                            .selectFrom("scans as s")
+                            .select("s.applied_at")
+                            .whereRef("s.team_id", "=", "f.team_id")
+                            .where("s.id", "=", scan.id),
+                        ),
+                        h.and([h("h.actor_kind", "=", "scan"), h("h.actor_id", "=", scan.id)]),
+                      ]),
+                    )
+                    .orderBy("h.id", "desc")
+                    .limit(1),
+                  "is distinct from",
+                  "fixed",
                 ),
               ]),
             ]),
@@ -717,24 +742,20 @@ export function createFindings({
           .execute();
         // A covered pair's Open or Accepted Finding the Scan didn't see would be Fixed now, unless the Scan left it.
         const kept = await tx
-          .selectFrom("findings")
-          .innerJoin("scan_coverage", (join) =>
-            join
-              .onRef("scan_coverage.team_id", "=", "findings.team_id")
-              .onRef("scan_coverage.asset_kind", "=", "findings.asset_kind")
-              .onRef("scan_coverage.asset_ref", "=", "findings.asset_ref")
-              .onRef("scan_coverage.rule_id", "=", "findings.rule_id")
-              .on("scan_coverage.scan_id", "=", scan.id),
-          )
-          .select(["findings.rule_id", "findings.asset_kind", "findings.asset_ref"])
+          .selectFrom("findings as f")
+          .select(["f.rule_id", "f.asset_kind", "f.asset_ref"])
           .distinct()
-          .where("findings.module", "=", module)
-          .where("findings.status", "in", ["open", "accepted"])
-          .where("findings.last_seen_scan", "<>", scan.id)
-          .orderBy("findings.rule_id")
-          .orderBy("findings.asset_kind")
-          .orderBy("findings.asset_ref")
+          .where("f.module", "=", module)
+          .where("f.status", "in", ["open", "accepted"])
+          .where("f.last_seen_scan", "<>", scan.id)
+          .where(pairCovered)
+          .orderBy("f.rule_id")
+          .orderBy("f.asset_kind")
+          .orderBy("f.asset_ref")
           .execute();
+        const pairKey = (row: { rule_id: string; asset_kind: AssetKind; asset_ref: string }) =>
+          `${row.rule_id} ${row.asset_kind} ${row.asset_ref}`;
+        const foundKeys = new Set(found.map(pairKey));
         const pair = (row: { rule_id: string; asset_kind: AssetKind; asset_ref: string }) => ({
           rule_id: row.rule_id,
           asset: { kind: row.asset_kind, ref: row.asset_ref },
@@ -745,7 +766,7 @@ export function createFindings({
           queued: request === undefined ? null : { assets: request.assets, rules: request.rules },
           covered: covered.map(pair),
           found: found.map(pair),
-          kept: kept.map(pair),
+          kept: kept.filter((row) => !foundKeys.has(pairKey(row))).map(pair),
         };
       });
     },
