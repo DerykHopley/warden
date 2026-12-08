@@ -59,9 +59,15 @@ export type StartScanBody = z.infer<typeof StartScanBody>;
 export const DoneAssetOutcome = z.enum(["read", "partial", "skipped", "dropped"]);
 export type DoneAssetOutcome = z.infer<typeof DoneAssetOutcome>;
 
+/** A Repo Asset: the only kind a Scan's progress names, as the Scan Job reads Repos. */
+export const ProgressRepo = Asset.unwrap()
+  .extend({ kind: z.literal("repo") })
+  .readonly();
+export type ProgressRepo = z.infer<typeof ProgressRepo>;
+
 /** One Repo the Scan Job is done with: its outcome, and how many problems the Scan saw on it as it read. */
 export const DoneAsset = z.strictObject({
-  asset: Asset,
+  asset: ProgressRepo,
   outcome: DoneAssetOutcome,
   found: z.number().int().nonnegative(),
 });
@@ -72,7 +78,7 @@ export type DoneAsset = z.infer<typeof DoneAsset>;
  * it finished them. Repo refs and counts only, never code or paths. A queued Scan has none.
  */
 export const ScanProgress = z.strictObject({
-  current: Asset.nullable(),
+  current: ProgressRepo.nullable(),
   done: z.array(DoneAsset),
 });
 export type ScanProgress = z.infer<typeof ScanProgress>;

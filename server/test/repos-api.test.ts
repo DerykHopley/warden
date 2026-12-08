@@ -1,7 +1,7 @@
 // Story 1's list at the API, and story 15 for it: any person in a Team reads its Repo Assets (`GET /api/repos`), and
 // another Team never sees them. Story 2's view of them: each with its last Guard Scan. Through the real app with
 // Guard's routes, on the suite's shared database, each case with Teams and installation ids of its own.
-import { ReposBody, ScanBody, type Asset } from "@warden/contracts";
+import { ReposBody, ScanBody, type ProgressRepo } from "@warden/contracts";
 import type { CryptoKey } from "jose";
 import { sql } from "kysely";
 import type pg from "pg";
@@ -65,7 +65,7 @@ async function readRepos(team: string, { as = MEMBER, withScans = true } = {}) {
   return { status: res.status, body: (await res.json()) as unknown };
 }
 
-const repo = (name: string): Asset => ({ kind: "repo", ref: repoRef(name) });
+const repo = (name: string): ProgressRepo => ({ kind: "repo", ref: repoRef(name) });
 
 describe("GET /api/repos: any person in the Team reads its Repo Assets (story 1)", () => {
   it("answers a Member 200 with the Team's Repo Assets, by ref, as ReposBody", async () => {

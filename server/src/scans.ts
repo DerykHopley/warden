@@ -4,11 +4,13 @@
 // `ScanJobStarter`.
 import { randomUUID } from "node:crypto";
 import { sql, type Selectable, type Transaction } from "kysely";
+import { z } from "zod";
 import {
-  Asset,
   assetKey,
   DoneAsset,
+  ProgressRepo,
   ScanBody,
+  type Asset,
   type Module,
   type RuleId,
   type ScanState,
@@ -113,8 +115,16 @@ export class ScanJobStartUnknown extends Error {
 export type QueueOutcome =
   { kind: "queued"; scan: ScanBody } | { kind: "rate_limited"; retryAfterSeconds: number };
 
-/** One step of a running Scan's progress: the Repo the Job starts reading, or one it's done with. */
-export type ProgressChange = { current: Asset } | { done: DoneAsset };
+/**
+ * One step of a running Scan's progress: the Repo the Job starts reading, or one it's done with, never both. Strict
+ * objects, so a change naming both is refused at run time as the type refuses it.
+ */
+const ProgressChange = z.union([
+  z.strictObject({ current: ProgressRepo }),
+  z.strictObject({ done: DoneAsset }),
+]);
+export type ProgressChange =
+  { current: ProgressRepo; done?: never } | { done: DoneAsset; current?: never };
 
 export interface Scans {
   /**
@@ -153,7 +163,8 @@ export interface Scans {
   /**
    * Records how far the Team's running Scan has got (#1275): sets the Repo being read, or adds one Repo done and
    * clears the current Repo. Answers the Scan as recorded; undefined, changing nothing, for an id the Team doesn't
-   * have, a Scan that isn't running, or one past RUNNING_SCAN_LIMIT_MINUTES. Throws for a DoneAsset its schema refuses.
+   * have, a Scan that isn't running, one past RUNNING_SCAN_LIMIT_MINUTES, a Repo outside the Scan's `assets`, or a Repo
+   * already done, so the Repos done stay a part of `assets`, each once. Throws for a change its schema refuses.
    */
   recordProgress(team: string, id: string, change: ProgressChange): Promise<ScanBody | undefined>;
 }
@@ -267,13 +278,13 @@ const ENDED_BY_RUNNING_LIMIT = sql<Date>`started_at + ${RUNNING_LIMIT}`;
 
 /**
  * Ends the transaction's Team's Scans still running RUNNING_SCAN_LIMIT_MINUTES after they started, as failed and ended
- * when the limit ran out. Row-level security binds it to the Team `withTeam` set; a Scan in any other state is never
- * touched.
+ * when the limit ran out. As `move` to failed does, it clears the current Repo and keeps the Repos done. Row-level
+ * security binds it to the Team `withTeam` set; a Scan in any other state is never touched.
  */
 async function endStaleRunning(tx: Transaction<Database>): Promise<void> {
   await tx
     .updateTable("scan_requests")
-    .set({ state: "failed", ended_at: ENDED_BY_RUNNING_LIMIT })
+    .set({ state: "failed", ended_at: ENDED_BY_RUNNING_LIMIT, progress_current: null })
     .where("state", "=", "running")
     .where("started_at", "<=", sql<Date>`now() - ${RUNNING_LIMIT}`)
     .execute();
@@ -390,23 +401,30 @@ export function createScans({ withTeam }: { withTeam: WithTeam }): Scans {
     async recordProgress(team, id, change) {
       // Parsed before the write, so a refused value names itself rather than failing toBody after it; async, so a
       // refusal rejects the promise as a database error would.
-      const set =
-        "current" in change
-          ? { progress_current: JSON.stringify(Asset.parse(change.current)) }
-          : {
-              progress_done: sql<string>`progress_done || ${JSON.stringify([DoneAsset.parse(change.done)])}::jsonb`,
-              progress_current: null,
-            };
+      const parsed = ProgressChange.parse(change);
+      const repo = JSON.stringify("current" in parsed ? parsed.current : parsed.done.asset);
       return withTeam(team, async (tx) => {
-        const row = await tx
+        let update = tx
           .updateTable("scan_requests")
-          .set(set)
           .where("id", "=", id)
           .where("state", "=", "running")
           // Past the running limit, the Scan's Job is taken for dead (endStaleRunning ends it on the next read).
           .where("started_at", ">", sql<Date>`now() - ${RUNNING_LIMIT}`)
-          .returningAll()
-          .executeTakeFirst();
+          // Only a Repo the Scan was queued with.
+          .where(sql<boolean>`assets @> jsonb_build_array(${repo}::jsonb)`);
+        update =
+          "current" in parsed
+            ? update.set({ progress_current: repo })
+            : update
+                .set({
+                  progress_done: sql<string>`progress_done || ${JSON.stringify([parsed.done])}::jsonb`,
+                  progress_current: null,
+                })
+                // Each Repo done once, so the Repos done never count past `assets`.
+                .where(
+                  sql<boolean>`not progress_done @> jsonb_build_array(jsonb_build_object('asset', ${repo}::jsonb))`,
+                );
+        const row = await update.returningAll().executeTakeFirst();
         return row && toBody(row);
       });
     },

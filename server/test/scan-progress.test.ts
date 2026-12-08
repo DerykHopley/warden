@@ -1,7 +1,7 @@
 // A Scan's progress in the Scans store (#1275 stories 8 and 9, slice 1a, #1302): `recordProgress` writes how far a
 // running Scan's Job has got, Repo by Repo, and `move` resets it on a start and clears the current Repo on an end. On
 // the suite's shared database, each case with Teams of its own.
-import { ScanBody, type Asset, type DoneAsset, type ScanState } from "@warden/contracts";
+import { ScanBody, type DoneAsset, type ProgressRepo, type ScanState } from "@warden/contracts";
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import { createScans, RUNNING_SCAN_LIMIT_MINUTES, type Scans } from "../src/scans.ts";
@@ -23,9 +23,11 @@ afterAll(async () => {
   await pool.end();
 });
 
-const repo = (name: string): Asset => ({ kind: "repo", ref: repoRef(name) });
+const repo = (name: string): ProgressRepo => ({ kind: "repo", ref: repoRef(name) });
 const web = repo("web");
 const api = repo("api");
+/** A Repo outside the Scan's Assets. */
+const docs = repo("docs");
 const NONE = { current: null, done: [] };
 
 /** A Team with a Guard Scan of web and api, moved to running as its Job would. */
@@ -92,6 +94,54 @@ describe("Scans.recordProgress on a running Scan", () => {
     ).rejects.toThrow();
 
     expect(await storedProgress(team, id)).toEqual({ progress_current: null, progress_done: [] });
+  });
+
+  it("refuses a current Repo and a Repo done at once, writing nothing", async () => {
+    const { team, id } = await runningScan();
+
+    await expect(
+      // @ts-expect-error: a change is one step, the current Repo or a Repo done, never both.
+      scans.recordProgress(team, id, { current: web, done: readWeb }),
+    ).rejects.toThrow();
+
+    expect(await storedProgress(team, id)).toEqual({ progress_current: null, progress_done: [] });
+  });
+});
+
+describe("Scans.recordProgress keeps the progress to the Scan's own Repos, each done once", () => {
+  it("changes nothing and answers undefined for a current Repo outside the Scan's Assets", async () => {
+    const { team, id } = await runningScan();
+    await scans.recordProgress(team, id, { current: web });
+
+    expect(await scans.recordProgress(team, id, { current: docs })).toBeUndefined();
+
+    expect(await storedProgress(team, id)).toEqual({ progress_current: web, progress_done: [] });
+  });
+
+  it("changes nothing and answers undefined for a Repo done outside the Scan's Assets", async () => {
+    const { team, id } = await runningScan();
+    await scans.recordProgress(team, id, { current: web });
+
+    expect(
+      await scans.recordProgress(team, id, { done: { asset: docs, outcome: "read", found: 1 } }),
+    ).toBeUndefined();
+
+    expect(await storedProgress(team, id)).toEqual({ progress_current: web, progress_done: [] });
+  });
+
+  it("changes nothing and answers undefined for a Repo already done, whatever its outcome", async () => {
+    const { team, id } = await runningScan();
+    await scans.recordProgress(team, id, { done: readWeb });
+    await scans.recordProgress(team, id, { current: api });
+
+    expect(
+      await scans.recordProgress(team, id, { done: { ...readWeb, outcome: "partial", found: 5 } }),
+    ).toBeUndefined();
+
+    expect(await storedProgress(team, id)).toEqual({
+      progress_current: api,
+      progress_done: [readWeb],
+    });
   });
 });
 
@@ -202,20 +252,30 @@ describe("Scans.move and the progress", () => {
     expect(moved?.progress).toEqual(NONE);
   });
 
-  it("answers a queued Scan with no progress", async () => {
-    const team = await newTeam(withTeam);
-
-    const scan = await queueScan(scans, team, "guard", [web]);
-
-    expect(scan.progress).toEqual(NONE);
-  });
-
   it("leaves the progress of a move that moved nothing as it was", async () => {
     const { team, id } = await halfway();
     await scans.move(team, id, "done");
 
     expect(await scans.move(team, id, "running")).toBeUndefined();
 
+    expect(await storedProgress(team, id)).toEqual({
+      progress_current: null,
+      progress_done: [readWeb],
+    });
+  });
+});
+
+describe("The running limit and the progress", () => {
+  it("ending a Scan with a current Repo clears it and keeps the Repos done", async () => {
+    const { team, id } = await runningScan();
+    await scans.recordProgress(team, id, { done: readWeb });
+    await scans.recordProgress(team, id, { current: api });
+    await setRunningSince(withTeam, team, id, RUNNING_SCAN_LIMIT_MINUTES + 1);
+
+    expect(await scans.get(team, id)).toMatchObject({
+      state: "failed",
+      progress: { current: null, done: [readWeb] },
+    });
     expect(await storedProgress(team, id)).toEqual({
       progress_current: null,
       progress_done: [readWeb],

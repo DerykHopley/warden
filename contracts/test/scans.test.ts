@@ -120,6 +120,28 @@ describe("ScanBody", () => {
     ]);
   });
 
+  // Progress names Repos only: the Scan Job reads Repos, so another kind of Asset is a mistake.
+  it.each(["product", "device", "agent_session"])(
+    "refuses a current Asset or an Asset done of kind %s",
+    (kind) => {
+      const other = { kind, ref: "x-1" };
+
+      expectIssueAt(ScanBody, { ...running, progress: { current: other, done: [] } }, [
+        "progress",
+        "current",
+        "kind",
+      ]);
+      expectIssueAt(
+        ScanBody,
+        {
+          ...running,
+          progress: { current: null, done: [{ asset: other, outcome: "read", found: 0 }] },
+        },
+        ["progress", "done", 0, "asset", "kind"],
+      );
+    },
+  );
+
   it("refuses a Scan with no progress", () => {
     expectRefused(ScanBody, { ...queued, progress: undefined }, "progress");
   });
