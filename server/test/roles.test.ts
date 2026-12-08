@@ -230,6 +230,82 @@ describe("the roles script run by a user that can't take BYPASSRLS away, once th
     expect(error.message).toContain(`${fixture.base}_owner can't take it away`);
     expect(await storedPasswords(fixture.names)).toEqual(before);
   });
+
+  // A whitespace-only password sets none (#1254), but the refusal stays: a blank one never turns a refusal into a run.
+  it("still refuses a whitespace-only admin password, and changes nothing", async () => {
+    const before = await storedPasswords(fixture.names);
+
+    const error = await rejection(
+      createRoles(fixture.asRunner, {
+        names: fixture.names,
+        logger: fixture.logger,
+        passwords: { admin: " " },
+      }),
+    );
+
+    expect(error.message).toContain(`${fixture.names.admin} has BYPASSRLS`);
+    expect(await storedPasswords(fixture.names)).toEqual(before);
+  });
+});
+
+describe("the roles script given whitespace-only passwords", () => {
+  const blank = { app: " ", migrate: "   ", admin: " " };
+  let fixture: Awaited<ReturnType<typeof cloudSqlLike>>;
+  beforeAll(async () => {
+    fixture = await cloudSqlLike();
+  }, 30_000);
+  afterAll(() => fixture.drop(), 30_000);
+
+  it("sets none on new roles, as for unset ones (#1254)", async () => {
+    await createRoles(fixture.asRunner, {
+      names: fixture.names,
+      logger: fixture.logger,
+      passwords: blank,
+    });
+
+    const { migrate, app, admin } = fixture.names;
+    expect(await storedPasswords(fixture.names)).toEqual({
+      [migrate]: null,
+      [app]: null,
+      [admin]: null,
+    });
+  });
+
+  it("leaves the passwords already set (#1254)", async () => {
+    await createRoles(fixture.asRunner, {
+      names: fixture.names,
+      logger: fixture.logger,
+      passwords: { app: "app-pw", migrate: "migrate-pw", admin: "admin-pw" },
+    });
+    const before = await storedPasswords(fixture.names);
+
+    await createRoles(fixture.asRunner, {
+      names: fixture.names,
+      logger: fixture.logger,
+      passwords: blank,
+    });
+
+    expect(await storedPasswords(fixture.names)).toEqual(before);
+  });
+
+  // Only spaces are printable ASCII: a blank password with a tab or a newline is refused, as before #1254.
+  it.each(["\t", " \n "])(
+    "still refuses %j as not printable ASCII, before changing anything",
+    async (password) => {
+      const before = await storedPasswords(fixture.names);
+
+      const error = await rejection(
+        createRoles(fixture.asRunner, {
+          names: fixture.names,
+          logger: fixture.logger,
+          passwords: { app: password },
+        }),
+      );
+
+      expect(error.message).toBe(`${fixture.names.app}'s password must be printable ASCII`);
+      expect(await storedPasswords(fixture.names)).toEqual(before);
+    },
+  );
 });
 
 describe("the roles script given passwords", () => {
