@@ -47,7 +47,9 @@ function repoAssetBody(repo: RepoAsset): RepoAssetBody {
  * queued Scan named, skipped ones too; and each Default Pack Rule the queued Scan named, or it covered on one of them,
  * or saw a Finding of there, in the Pack's order, with each Repo found, passed or not checked. A pair it covered but
  * left an Open or Accepted Finding on unseen (in a file it couldn't read) is not checked, never passed. Other Assets
- * and Rules aren't answered.
+ * and Rules aren't answered. A pair whose Finding a later Spot run saw is found as the stored data allows (see
+ * `LastScanCoverage.found`): one with a False positive Finding the Scan covered but didn't see reads found too, as
+ * reconcile never marks a False positive Fixed (#1298).
  */
 function lastScanBody(read: LastScanCoverage): NonNullable<CoverageSummaryBody["last_scan"]> {
   const onRepo = (pairs: LastScanCoverage["covered"]) =>
