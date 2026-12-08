@@ -26,9 +26,8 @@ export type TeamStart = {
 };
 
 /**
- * What the header needs while an Admin's first day shows: the first-day start read's answer as it comes, so a field
- * added to the contract reaches the header with no copy here (whether a Product exists, any module's Scan ran, and the
- * Team has any Finding, a Spot run's too, #951).
+ * What the header needs while an Admin's first day shows: the first-day start read's answer as it comes
+ * (`FirstDayStartBody`), so a field added to the contract reaches the header with no copy here.
  */
 export type HeaderStart = FirstDayStartBody;
 
@@ -37,6 +36,9 @@ export const HEADER_NOTHING_STARTED: HeaderStart = {
   productAdded: false,
   scanRun: false,
   hasFinding: false,
+  githubConnected: false,
+  reposChosen: false,
+  invited: false,
 };
 
 /** A read that answered the session ended, so the shell signs the person out. */

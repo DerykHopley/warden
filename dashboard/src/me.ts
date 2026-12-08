@@ -88,7 +88,7 @@ export async function setFirstDayDismissed(
 export type FirstDayStartResult =
   { kind: "first-day-start"; body: FirstDayStartBody } | TeamRefusal | Refused;
 
-/** `GET /api/me/first-day/start`: whether the Team has a Product and a Scan ran, for the header (#945). */
+/** `GET /api/me/first-day/start`: each check every Role's first day needs (`FirstDayStartBody`, #945, #1336). */
 export async function fetchFirstDayStart(getToken: GetToken): Promise<FirstDayStartResult> {
   const res = await callWarden(getToken, "/api/me/first-day/start");
   if (!(res instanceof Response)) return res;
