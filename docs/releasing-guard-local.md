@@ -43,7 +43,9 @@ Guard Local's binaries release apart from the app, through `.github/workflows/gu
    three land together: the upgrade test refuses a last release with Cargo.toml's own version, so a pin moved before
    the version is bumped turns every container run red. The first time the pin is 0.3.0 or later, change the upgrade
    test's last checks in the same PR: it says no hook and no Claude Code settings file only because a 0.2.0 login
-   adds no hook, and a 0.3.0 login does.
+   adds no hook, and a 0.3.0 login does. The fast lane caches the last release's archive under a key made of those
+   two pins, so the cache follows the tag: the first run after the move downloads the new archive once, and later
+   runs use the cached copy, checked against the same pin.
 
 GitHub may cancel the macOS job when its macOS runners run short ("The job was not acquired by Runner of type
 hosted"); then rerun the failed jobs of the same run ("Re-run failed jobs"). When a tag's run still can't publish,
