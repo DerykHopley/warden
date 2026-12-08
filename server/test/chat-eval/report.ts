@@ -513,7 +513,7 @@ function costByKey(lines: readonly ChatEvalResultLine[]): string {
   for (const line of lines) {
     const answered = answers.get(lineKey(line));
     // The key a failed Anthropic grader call was on (#1129), as the cost by key names it; undefined when it's not known.
-    const failedGrader =
+    const failedGraderKey =
       line.grader_anthropic_key === undefined
         ? undefined
         : paidKey({ provider: "anthropic", anthropic_key: line.grader_anthropic_key });
@@ -526,13 +526,13 @@ function costByKey(lines: readonly ChatEvalResultLine[]): string {
       const rest = line.cost_usd - first - backup;
       if (line.grader !== undefined) add(paidKey(line.grader), rest);
       // A failed line's rest is a failed grader call's, or only the parts' rounding, a fraction of a millionth of a cent.
-      else if (rest > 1e-9) add(failedGrader ?? UNSPLIT, rest);
+      else if (rest > 1e-9) add(failedGraderKey ?? UNSPLIT, rest);
     } else if (line.error !== null && line.checks !== null && line.grader === undefined) {
       const regraded = line.answer !== null && answered?.has(line.answer);
-      if (regraded) add(failedGrader ?? REGRADE, line.cost_usd);
+      if (regraded) add(failedGraderKey ?? REGRADE, line.cost_usd);
       // One key paid for both its answer and its failed grader call, so the one amount is that key's.
-      else if (failedGrader !== undefined && failedGrader === paidKey(line))
-        add(failedGrader, line.cost_usd);
+      else if (failedGraderKey !== undefined && failedGraderKey === paidKey(line))
+        add(failedGraderKey, line.cost_usd);
       else add(UNSPLIT, line.cost_usd);
     } else {
       const graderCost = line.grader?.cost_usd ?? 0;

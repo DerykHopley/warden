@@ -341,6 +341,24 @@ describe("renderChatReport: the summary", () => {
     return at;
   }
 
+  /**
+   * `model`'s Cost by key cell in the run "first" of `lines`, after checking its amounts add up to the sum of cost_usd
+   * over `model`'s lines in the file, so each model's cell, and so the file's, adds up to what was spent.
+   */
+  function costWith(lines: readonly ChatEvalResultLine[], model = HAIKU) {
+    const cost = summaryRow(
+      render([{ name: "first" }], { first: [...lines] }),
+      "first",
+      model,
+    )("Cost by key");
+    const shown = [...cost.matchAll(/\$([\d.]+)/g)].reduce((sum, m) => sum + Number(m[1]), 0);
+    expect(shown).toBeCloseTo(
+      lines.filter((line) => line.model === model).reduce((sum, line) => sum + line.cost_usd, 0),
+      4,
+    );
+    return cost;
+  }
+
   it("counts failed calls apart, and reads dev and held-out as passed over the cases answered", () => {
     const errored = [DEV[0]!, HELD_OUT[0]!];
     const at = summaryRow(
@@ -414,23 +432,12 @@ describe("renderChatReport: the summary", () => {
         at: "2026-12-04T09:00:00.000Z",
       }),
     ];
-    const report = render([{ name: "first" }], { first: lines });
     const n = CASES.length;
 
-    expect(summaryRow(report, "first")("Cost by key")).toBe(`anthropic $${(0.004 * n).toFixed(4)}`);
-    expect(summaryRow(report, "first", OSS)("Cost by key")).toBe(
+    // Each model's cell adds up to its own lines' cost_usd, so together they add up to the file's.
+    expect(costWith(lines)).toBe(`anthropic $${(0.004 * n).toFixed(4)}`);
+    expect(costWith(lines, OSS)).toBe(
       `openrouter $${(0.001 * n).toFixed(4)}, anthropic $${(0.002 * n + 0.0005).toFixed(4)}`,
-    );
-    const shown = [HAIKU, OSS]
-      .flatMap((model) =>
-        [...summaryRow(report, "first", model)("Cost by key").matchAll(/\$([\d.]+)/g)].map((m) =>
-          Number(m[1]),
-        ),
-      )
-      .reduce((sum, value) => sum + value, 0);
-    expect(shown).toBeCloseTo(
-      lines.reduce((sum, line) => sum + line.cost_usd, 0),
-      4,
     );
   });
 
@@ -473,17 +480,10 @@ describe("renderChatReport: the summary", () => {
           }
         : { cost_usd: 0.004, grader: sonnetSaid({ cost_usd: 0.001 }) },
     );
-    const report = render([{ name: "first" }], { first: lines });
     const n = CASES.length;
 
-    const cost = summaryRow(report, "first")("Cost by key");
-    expect(cost).toBe(
+    expect(costWith(lines)).toBe(
       `anthropic $${(0.004 * (n - 1) + 0.002).toFixed(4)}, anthropic backup $0.0040`,
-    );
-    const shown = [...cost.matchAll(/\$([\d.]+)/g)].reduce((sum, m) => sum + Number(m[1]), 0);
-    expect(shown).toBeCloseTo(
-      lines.reduce((sum, line) => sum + line.cost_usd, 0),
-      4,
     );
   });
 
@@ -522,18 +522,11 @@ describe("renderChatReport: the summary", () => {
       // A regrade of the saved answer whose grader call failed: it paid for that call alone.
       chatLine(regraded, failedRegrade(0.0007, "2026-12-04T09:00:00.000Z")),
     ];
-    const report = render([{ name: "first" }], { first: lines });
     const n = CASES.length - 1;
 
-    const cost = summaryRow(report, "first")("Cost by key");
-    expect(cost).toBe(
+    expect(costWith(lines)).toBe(
       `anthropic $${(0.004 * n).toFixed(4)}, unsplit (answer and failed grader call) $0.0030, ` +
         "failed grader call (regrade) $0.0007",
-    );
-    const shown = [...cost.matchAll(/\$([\d.]+)/g)].reduce((sum, m) => sum + Number(m[1]), 0);
-    expect(shown).toBeCloseTo(
-      lines.reduce((sum, line) => sum + line.cost_usd, 0),
-      4,
     );
   });
 
@@ -541,20 +534,6 @@ describe("renderChatReport: the summary", () => {
     const [failed, regraded] = [HELD_OUT[0]!, DEV[0]!];
     const graded = { cost_usd: 0.004, grader: sonnetSaid({ cost_usd: 0.001 }) };
 
-    /** `model`'s Cost by key cell for `lines`, after checking its amounts add up to the file's sum of cost_usd. */
-    const costWith = (lines: ChatEvalResultLine[], model = HAIKU) => {
-      const cost = summaryRow(
-        render([{ name: "first" }], { first: lines }),
-        "first",
-        model,
-      )("Cost by key");
-      const shown = [...cost.matchAll(/\$([\d.]+)/g)].reduce((sum, m) => sum + Number(m[1]), 0);
-      expect(shown).toBeCloseTo(
-        lines.reduce((sum, line) => sum + line.cost_usd, 0),
-        4,
-      );
-      return cost;
-    };
     const n = CASES.length - 1;
 
     it.each([
