@@ -177,8 +177,8 @@ export type PagePanel = {
    */
   uncover: (notice?: RefObject<HTMLElement | null>) => void;
   /**
-   * The page shows a chat of its own (an Admin's first day on Me, #945): true while it shows, false once it's gone. The
-   * panel waits until a Finding is focused, so there aren't two chats on one page.
+   * The page asks the panel to wait (an Admin's first-day path on Me, #945, #1358): true while the path shows, false
+   * once it's gone. The panel waits until a Finding is focused, so the path is the one thing the first day offers.
    */
   setOwnChat?: (shown: boolean) => void;
 };
