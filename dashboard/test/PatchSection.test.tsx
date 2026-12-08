@@ -113,6 +113,7 @@ function show(
       getToken={getToken}
       candidates={[]}
       productName={null}
+      deviceName={null}
       onClear={() => {}}
       onRetryProposals={() => {}}
       onFindingChanged={onFindingChanged}

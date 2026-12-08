@@ -4,25 +4,36 @@
 import type { Locator, Page } from "@playwright/test";
 import { expect } from "./session.ts";
 
-/** Focuses `target` from the keyboard (from the control before it), and reads its outline. */
-async function ring(page: Page, target: Locator) {
+/**
+ * Focuses `control` from the keyboard (from the control before it), and reads `target`'s outline: `control` itself, or
+ * the element round it that draws its ring (a Your modules step's item, #1225).
+ */
+async function ring(page: Page, target: Locator, control: Locator = target) {
   // Blur first, so focus() always moves focus. In WebKit, a button a click just focused keeps that focus, focus() on it
   // is then a no-op, and Shift+Tab from it doesn't move, so the Tab after it lands on the next control (#670).
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-  await target.focus();
+  await control.focus();
   await page.keyboard.press("Shift+Tab");
   await page.keyboard.press("Tab");
-  await expect(target).toBeFocused();
+  await expect(control).toBeFocused();
   return target.evaluate((el) => {
     const style = getComputedStyle(el);
     return { style: style.outlineStyle, width: parseFloat(style.outlineWidth) };
   });
 }
 
-/** Fails unless each of `targets`, reached from the keyboard, shows a solid ring at least 2px wide. */
-export async function expectRings(page: Page, targets: Locator[]) {
+/**
+ * Fails unless each of `targets`, reached from the keyboard, shows a solid ring at least 2px wide. A target that isn't
+ * a control itself but draws the ring round one (a Your modules step's item round its link, #1225) names that control
+ * with `control`, which the keyboard focuses instead.
+ */
+export async function expectRings(
+  page: Page,
+  targets: Locator[],
+  control?: (target: Locator) => Locator,
+) {
   for (const target of targets) {
-    const { style, width } = await ring(page, target);
+    const { style, width } = await ring(page, target, control?.(target));
     expect(style, await target.evaluate((el) => el.outerHTML.slice(0, 80))).toBe("solid");
     expect(width).toBeGreaterThanOrEqual(2);
   }

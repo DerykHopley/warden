@@ -1,5 +1,5 @@
 // Test seams: a key pair standing in for a Clerk instance, and an app wired as production wires it.
-import { generateKeyPairSync, randomInt, randomUUID } from "node:crypto";
+import { generateKeyPairSync, randomBytes, randomInt, randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -17,8 +17,8 @@ import {
   type Role,
 } from "@warden/contracts";
 import type { Hono } from "hono";
-import { sql } from "kysely";
-import { expect } from "vitest";
+import { sql, Transaction } from "kysely";
+import { expect, inject } from "vitest";
 import {
   createApp,
   type AgentSessionReads,
@@ -37,16 +37,19 @@ import {
 } from "../src/findings/index.ts";
 import { toRow } from "../src/findings/rows.ts";
 import { createFirstDayStart } from "../src/first-day-start.ts";
+import type { Database } from "../src/schema.ts";
 import { createLogger, type Logger } from "../src/log.ts";
 import {
   createMembers,
   writeCreatedTeam,
   type ClerkOrganizations,
+  type CloseLeaversDevices,
   type Members,
 } from "../src/members.ts";
 import type { AgentSessionTables } from "../src/modules/guard/agent-sessions.ts";
 import { createHookSettings, type HookTables } from "../src/modules/guard/hook-settings.ts";
 import { AGENT_SENDS_SECRETS } from "../src/modules/guard/judge-rules.ts";
+import { createLaptopProfiles, takeAwayProfile } from "../src/modules/guard/laptop-profiles.ts";
 import { guardMoveRule } from "../src/modules/guard/move-rule.ts";
 import { pseudonym } from "../src/modules/guard/pseudonym.ts";
 import { createRepoAssets, type RepoAssets } from "../src/modules/guard/repo-assets.ts";
@@ -77,7 +80,9 @@ import {
 } from "../src/scans.ts";
 import { judge } from "../src/wiring.ts";
 import type { WithTeam } from "../src/with-team.ts";
+import { poolAs } from "./databases.ts";
 import { fakeOpenRouter, verdict } from "./fake-openrouter.ts";
+import { laptopProfileInput } from "./laptop-profile-fixtures.ts";
 
 /** Each module's move rule, as the start-up file wires them. */
 const MOVE_RULES = { guard: guardMoveRule, patch: patchMoveRule };
@@ -149,21 +154,40 @@ export function patchMount(
 }
 
 /**
+ * Resolves once `check` holds, checking every `every` ms, and throws `gaveUp` after `tries` checks that don't hold (by
+ * default every 10 ms for 5 s): the one wait the race tests' helpers build on.
+ */
+export async function waitUntil(
+  check: () => boolean | Promise<boolean>,
+  gaveUp = "Gave up waiting after 5 s",
+  { tries = 500, every = 10 } = {},
+): Promise<void> {
+  for (let tried = 0; tried < tries; tried++) {
+    if (await check()) return;
+    await new Promise((resolve) => setTimeout(resolve, every));
+  }
+  throw new Error(gaveUp);
+}
+
+/**
  * Resolves once a transaction is waiting for the advisory lock `pg_advisory_xact_lock(hashtextextended(key, 0))`
- * takes, read through `probe`'s view of `pg_locks`. `what` names the lock in the error when none is queued.
+ * takes, read through `probe`'s view of `pg_locks`, checking every 20 ms for 2 s. `what` names the lock in the error
+ * when none is queued.
  */
 export async function queuedBehindLock(probe: pg.Pool, key: string, what: string): Promise<void> {
-  for (let tries = 0; tries < 100; tries++) {
-    const { rows } = await probe.query<{ waiting: number }>(
-      `select count(*)::int as waiting from pg_locks
-        where locktype = 'advisory' and not granted and objsubid = 1
-          and ((classid::bigint << 32) | objid::bigint) = hashtextextended($1, 0)`,
-      [key],
-    );
-    if (rows[0]!.waiting > 0) return;
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  }
-  throw new Error(`nothing queued behind ${what}`);
+  await waitUntil(
+    async () => {
+      const { rows } = await probe.query<{ waiting: number }>(
+        `select count(*)::int as waiting from pg_locks
+          where locktype = 'advisory' and not granted and objsubid = 1
+            and ((classid::bigint << 32) | objid::bigint) = hashtextextended($1, 0)`,
+        [key],
+      );
+      return rows[0]!.waiting > 0;
+    },
+    `nothing queued behind ${what}`,
+    { tries: 100, every: 20 },
+  );
 }
 
 /**
@@ -172,6 +196,85 @@ export async function queuedBehindLock(probe: pg.Pool, key: string, what: string
  */
 export const queuedBehindFindingsLock = (probe: pg.Pool, team: string) =>
   queuedBehindLock(probe, team, "the Team's Findings lock");
+
+/**
+ * Resolves once `n` sessions wait on a lock `client`'s open transaction holds, directly or behind one that does, or
+ * once `until` (an act that may never have to wait) has settled; gives up after 5 s. It reads `pg_stat_activity`
+ * through `probe`, a connection with no open transaction, never through `client`: an open transaction's view of it is
+ * fixed at its first read, so it would never show a session opened after it (#848, #851).
+ */
+async function queuedBehind(
+  probe: pg.Pool,
+  client: pg.PoolClient | Transaction<Database>,
+  n: number,
+  until?: Promise<unknown>,
+): Promise<void> {
+  let settled = false;
+  void until?.then(
+    () => (settled = true),
+    () => (settled = true),
+  );
+  const pid = sql<{ pid: number }>`select pg_backend_pid() as pid`;
+  const { rows } =
+    client instanceof Transaction
+      ? await pid.execute(client)
+      : await client.query<{ pid: number }>("select pg_backend_pid() as pid");
+  await waitUntil(async () => {
+    if (settled) return true;
+    const waiting = await probe.query<{ n: number }>(
+      `with waits as (select pid, pg_blocking_pids(pid) as behind from pg_stat_activity)
+       select count(*)::int as n from waits
+        where $1 = any(behind) or behind && array(select pid from waits where $1 = any(behind))`,
+      [rows[0]!.pid],
+    );
+    return waiting.rows[0]!.n >= n;
+  }, `Gave up after 5 s waiting for ${n} sessions queued behind pid ${rows[0]!.pid}`);
+}
+
+/**
+ * Resolves once a session waits on a lock `client`'s open transaction holds, as `heldOpen`'s `queued(1)` does, for a
+ * test that runs more than one statement in its own open transaction, or that holds the app's own transaction (a
+ * Kysely one) part way through. `until` is `queuedBehind`'s: an act that may never have to wait.
+ */
+export async function waitUntilBlockedBy(
+  client: pg.PoolClient | Transaction<Database>,
+  until?: Promise<unknown>,
+): Promise<void> {
+  const probe = poolAs("warden_app", inject("testDatabase"));
+  try {
+    await queuedBehind(probe, client, 1, until);
+  } finally {
+    await probe.end();
+  }
+}
+
+/**
+ * A transaction of its own in Team `t` that has run `statement`, held open until `end` (which a second call makes a
+ * no-op): a gate a race test queues sessions behind. `queued(n)` resolves once `n` sessions wait behind it, directly or
+ * behind one that does, or once `until` (an act that may never have to wait) has settled; it reads through another
+ * connection of the gate's pool, with no open transaction (`queuedBehind`).
+ */
+export async function heldOpen(t: string, statement: string, values: unknown[]) {
+  const own = poolAs("warden_app", inject("testDatabase"));
+  const client = await own.connect();
+  await client.query("begin");
+  await client.query("select set_config('warden.team_id', $1, true)", [t]);
+  await client.query(statement, values);
+  let ended = false;
+  return {
+    queued: (n: number, until?: Promise<unknown>) => queuedBehind(own, client, n, until),
+    end: async (how: "commit" | "rollback") => {
+      if (ended) return;
+      ended = true;
+      try {
+        await client.query(how);
+      } finally {
+        client.release();
+        await own.end();
+      }
+    },
+  };
+}
 
 export const FRONTEND_API_HOST = "warden-test.clerk.accounts.dev";
 
@@ -294,6 +397,30 @@ export async function newTeam(
   const team = `org_${randomUUID()}`;
   await seedTeam(withTeam, team, people);
   return team;
+}
+
+/**
+ * Makes the Team one Laptop profile, sealed with a throwaway key, and answers its id. It's given to each of `givenTo`
+ * (people in the Team), if any; with none, nobody holds it.
+ */
+export async function makeLaptopProfile(withTeam: WithTeam, team: string, givenTo: string[] = []) {
+  const profiles = createLaptopProfiles({ withTeam, profileSecretsKey: randomBytes(32) });
+  const created = await profiles.create(team, laptopProfileInput(), ADMIN);
+  if (created.kind !== "created") throw new Error(`No Laptop profile made: ${created.kind}`);
+  for (const userId of givenTo) {
+    const given = await profiles.give(team, userId, created.profile.id, ADMIN);
+    if (given !== "given") throw new Error(`No Laptop profile given to ${userId}: ${given}`);
+  }
+  return created.profile.id;
+}
+
+/**
+ * Takes `userId`'s Laptop profile away in `team`, by `by`, as the Admin's route does: under the Team's Findings lock,
+ * closing the Findings on their Devices (#886). Its answer.
+ */
+export async function takeAway(withTeam: WithTeam, team: string, userId: string, by = ADMIN) {
+  const findings = createFindings({ withTeam, moveRules: MOVE_RULES });
+  return (await findings.deviceChange(team, (tx) => takeAwayProfile(tx, userId, by))).kind;
 }
 
 /** The Team's hook_tokens rows, oldest first, read as that Team. */
@@ -553,6 +680,7 @@ const noDatabase = () => Promise.reject(new Error("this test app has no database
 const noMembers: Members = {
   open: noDatabase,
   list: noDatabase,
+  stillInTeam: noDatabase,
   changeRole: noDatabase,
   invite: noDatabase,
   pendingInvitations: noDatabase,
@@ -560,6 +688,7 @@ const noMembers: Members = {
   claimPseudonym: noDatabase,
   pseudonymLink: noDatabase,
   pseudonymLinks: noDatabase,
+  confirmPseudonymClaim: noDatabase,
   clearPseudonymLink: noDatabase,
   firstDay: noDatabase,
   setFirstDayDismissed: noDatabase,
@@ -589,6 +718,9 @@ const noFindings: Findings = {
   rejectProposal: noDatabase,
   pendingProposals: noDatabase,
   expireAcceptances: noDatabase,
+  acceptStanding: noDatabase,
+  deviceChange: noDatabase,
+  deviceChangeIn: noDatabase,
 };
 
 const noScans: Scans = {
@@ -722,11 +854,24 @@ export function testApp(options: {
   pseudonymOf?: AppDeps["pseudonymOf"];
   /** The Team's Privacy tier; by default Guard's hook settings on `withTeam`, as index.ts wires it. */
   privacyTierOf?: AppDeps["privacyTierOf"];
+  /**
+   * Whether a typed link checks for a Laptop profile, as index.ts wires it (#848); off by default, so a test types a
+   * link for a person who holds one, as a typed link made before #848 stands.
+   */
+  holdsLaptopProfile?: boolean;
+  /**
+   * The leave step's close of a leaver's Device Findings, as index.ts wires it from Guard's Devices store (#1063); none
+   * by default, so the leave step closes nothing.
+   */
+  closeLeaversDevices?: CloseLeaversDevices;
 }) {
   const lines: string[] = [];
   const logger = createLogger((line) => lines.push(line));
   const { withTeam } = options;
   const hookSettings = withTeam ? createHookSettings({ withTeam }) : undefined;
+  const laptopProfiles = withTeam
+    ? createLaptopProfiles({ withTeam, profileSecretsKey: randomBytes(32) })
+    : undefined;
   const app = createApp(
     {
       logger,
@@ -743,6 +888,11 @@ export function testApp(options: {
               clerkOrganizations: options.clerkOrganizations ?? noClerk,
               logger,
               clerkTimeoutMs: options.clerkTimeoutMs,
+              giveInvitedProfile: laptopProfiles?.giveInvited,
+              holdsLaptopProfile: options.holdsLaptopProfile
+                ? laptopProfiles?.holdsLaptopProfile
+                : undefined,
+              closeLeaversDevices: options.closeLeaversDevices,
             })
           : noMembers),
       teamCreation: createTeamCreation({
@@ -779,6 +929,7 @@ export function testApp(options: {
       dashboardDir: dashboardDir(),
       pseudonymOf: options.pseudonymOf,
       privacyTierOf: options.privacyTierOf ?? hookSettings?.privacyTier ?? noDatabase,
+      laptopProfiles: laptopProfiles ?? { exists: noDatabase },
       firstDayStartOf: withTeam ? createFirstDayStart({ withTeam }) : noDatabase,
     },
     options.mount,

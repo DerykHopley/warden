@@ -37,7 +37,11 @@ const NOT_OPENED = {
   error: "This Team wasn't created on Warden: create your own Team, or ask for an Invitation",
   code: "team_not_opened",
 };
-const LINK = { pseudonym: "ab12cd34".repeat(8), linkedAt: "2026-11-30T09:00:00.000Z" };
+const LINK = {
+  pseudonym: "ab12cd34".repeat(8),
+  linkedAt: "2026-11-30T09:00:00.000Z",
+  verified: false,
+};
 const INVITE: FirstDayPlace = {
   at: { at: "invite" },
   asked: ["guard", "patch", "vouch"],

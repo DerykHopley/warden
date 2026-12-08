@@ -1,0 +1,58 @@
+[package]
+name = "guard-local"
+version = "0.3.0"
+edition = "2024"
+rust-version = "1.100"
+description = "Guard Local: Warden's service on a developer's laptop (ADR 0010)"
+license = "UNLICENSED"
+publish = false
+
+[dependencies]
+clap = { version = "4.6", features = ["derive"] }
+# The Device token's keyring (docs/research/guard-local.md, "The keyring on musl"): blocking, so it's called from no
+# async runtime (recommendation 8).
+keyring-core = "1.1"
+libc = "0.2"
+# The Device API's client: blocking, so `guard-local login` needs no async runtime of its own; rustls, so the static
+# musl binary needs no system OpenSSL.
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "blocking"] }
+# The generated Device API types (src/device_api.rs) check a string's pattern with it, as JSON Schema reads one.
+regress = "0.12"
+serde = { version = "1", features = ["derive"] }
+# preserve_order: Claude Code's user settings, which login rewrites to add its hook, keep their keys in the order the
+# person wrote them.
+serde_json = { version = "1", features = ["preserve_order"] }
+# The running binary's SHA-256, sent in each Device report (story 10).
+sha2 = "0.11"
+tokio = { version = "1.54", features = ["rt", "macros", "signal"] }
+url = "2"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus-secret-service-keyring-store = { version = "1.0", features = ["rt-tokio-crypto-rust"] }
+# The store's own crate, already in the build: `guard-local hook` reads the token without the store's unlock prompt.
+secret-service = { version = "5.2", features = ["rt-tokio-crypto-rust"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+apple-native-keyring-store = { version = "1.0", features = ["keychain"] }
+# The store's own crate, already in the build: `guard-local hook` turns the Keychain's dialogs off for its read.
+security-framework = "3.7"
+
+[dev-dependencies]
+tempfile = "3"
+# Generate the Device API's Rust types (src/device_api.rs) from the OpenAPI document: the drift test and
+# `cargo run --example device-api` only, so the release binary carries neither.
+schemars = "0.8"
+typify = { version = "0.10", default-features = false }
+
+# About 4.4 MiB instead of 10.5 for a static musl build (docs/research/guard-local.md, recommendation 2).
+[profile.release]
+strip = true
+lto = true
+opt-level = "z"
+codegen-units = 1
+panic = "abort"
+
+# The container tests run the debug binary (about 140 MiB) on a 3 s report interval. Unoptimised, hashing it for each
+# report takes longer than that, so every round has a report due and the heartbeat it skips never comes (#827).
+[profile.dev.package.sha2]
+opt-level = 3

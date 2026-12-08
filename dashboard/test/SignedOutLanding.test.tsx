@@ -1,0 +1,188 @@
+// The landing page (#1284): what a signed-out visitor sees at `/`, from the owner's approved prototype. The page is
+// rendered alone; App.test.tsx covers where the app shows it, and e2e/landing.spec.ts what it does in a browser.
+import { render, screen, within } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+import { EMAIL_SIGN_IN } from "../src/SignedOutOverview.tsx";
+import {
+  LANDING_TOTALS,
+  SIGN_IN_CHOICE,
+  SignedOutLanding,
+  showsSignedOutLanding,
+} from "../src/SignedOutLanding.tsx";
+
+describe("the landing page", () => {
+  it("shows the headline, its second line apart, and the one-line summary", () => {
+    render(<SignedOutLanding />);
+    const headline = screen.getByRole("heading", { level: 1 });
+    expect(headline).toHaveTextContent("Secure agents. Secure business.");
+    expect(within(headline).getByText("Secure business.")).toHaveClass("landing-headline-second");
+    // The glossary's terms, written as terms: Repos, Agent sessions, Dependencies.
+    expect(
+      screen.getByText(
+        "Warden scans your Repos and Agent sessions for risky configuration, leaked secrets and vulnerable " +
+          "Dependencies, then turns Findings into audit-ready evidence.",
+      ),
+    ).toHaveClass("landing-lede");
+  });
+
+  it("says in its New pill only what has shipped: Patch opens Fix PRs", () => {
+    render(<SignedOutLanding />);
+    expect(screen.getByText("New").closest("p")).toHaveTextContent("New Patch now opens Fix PRs");
+  });
+
+  it("links Sign in to the sign-in choice, and Sign up and Scan your repos to Clerk's sign-in-or-up", () => {
+    render(<SignedOutLanding />);
+    expect(screen.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", SIGN_IN_CHOICE);
+    expect(screen.getByRole("link", { name: "Sign up" })).toHaveAttribute("href", EMAIL_SIGN_IN);
+    expect(screen.getByRole("link", { name: "Scan your repos" })).toHaveAttribute(
+      "href",
+      EMAIL_SIGN_IN,
+    );
+    expect(screen.getByRole("link", { name: "Scan your repos" })).toHaveClass("primary");
+  });
+
+  it("has one --accent action, Scan your repos: Sign in and Sign up are chip buttons", () => {
+    const { container } = render(<SignedOutLanding />);
+    expect(
+      [...container.querySelectorAll(".landing-button.primary")].map((link) => link.textContent),
+    ).toEqual(["Scan your repos"]);
+    for (const name of ["Sign in", "Sign up"]) {
+      expect(screen.getByRole("link", { name })).toHaveClass("landing-button");
+      expect(screen.getByRole("link", { name })).not.toHaveClass("primary");
+    }
+  });
+
+  it("names the three modules in its nav, each an in-page link to its own section, with no Docs link (#1304)", () => {
+    const { container } = render(<SignedOutLanding />);
+    const nav = within(screen.getByRole("navigation", { name: "Warden" }));
+    expect(
+      nav.getAllByRole("link").map((link) => [link.textContent, link.getAttribute("href")]),
+    ).toEqual([
+      ["Guard", "#guard"],
+      ["Patch", "#patch"],
+      ["Vouch", "#vouch"],
+    ]);
+    expect(screen.queryByRole("link", { name: "Docs" })).toBeNull();
+    for (const link of nav.getAllByRole("link")) {
+      const section = container.querySelector(link.getAttribute("href")!);
+      expect(section?.tagName).toBe("SECTION");
+      expect(section).toHaveAccessibleName(new RegExp(`^${link.textContent}: `));
+    }
+  });
+
+  it("points See how it works at the Guard section, and no link on the page at github.com (#1304)", () => {
+    const { container } = render(<SignedOutLanding />);
+    expect(screen.getByRole("link", { name: "See how it works" })).toHaveAttribute(
+      "href",
+      "#guard",
+    );
+    const hrefs = [...container.querySelectorAll("a")].map((link) => link.getAttribute("href"));
+    expect(hrefs.length).toBeGreaterThan(0);
+    for (const href of hrefs) expect(href).not.toMatch(/github\.com/);
+  });
+
+  it.each([
+    [
+      "guard",
+      "Guard: how your software is made",
+      "Guard watches the AI coding agents your team works with.",
+      [
+        "Scans each Repo for risky agent configuration, such as permission skips and secrets in agent settings.",
+        "Records Claude Code sessions through an agent hook, with developers pseudonymised.",
+        "Spot-checks sessions with the Judge and raises what it finds as Findings.",
+      ],
+    ],
+    [
+      "patch",
+      "Patch: what you ship",
+      "Patch matches your Products' Dependencies against known vulnerabilities.",
+      [
+        "Uses public CVE data (NVD, CISA KEV, EPSS, OSV), with no outside call while it runs.",
+        "Ranks each Finding by severity, and flags vulnerabilities known to be exploited.",
+        "Opens a Fix PR that upgrades the Dependency.",
+      ],
+    ],
+    [
+      "vouch",
+      "Vouch: proof for the audit",
+      "Vouch turns Findings into evidence, Control by Control.",
+      [
+        "Checks VDA ISA (TISAX) Controls against your Scan coverage and open Findings.",
+        "Gives each Control a Verdict with its reason, for a Lead to confirm or override.",
+        "Answers one question on the Overview: are we ready for the audit?",
+      ],
+    ],
+  ])(
+    "explains %s in its own section: the heading, one-line summary and three bullets (#1304)",
+    (id, heading, summary, bullets) => {
+      render(<SignedOutLanding />);
+      const section = screen.getByRole("region", { name: heading });
+      expect(section).toHaveAttribute("id", id);
+      const inside = within(section);
+      expect(inside.getByRole("heading", { level: 2, name: heading })).toBeInTheDocument();
+      expect(inside.getByText(summary, { selector: "p" })).toBeInTheDocument();
+      expect(inside.getAllByRole("listitem").map((item) => item.textContent)).toEqual(bullets);
+    },
+  );
+
+  it("puts the three module sections after the totals strip, in nav order (#1304)", () => {
+    const { container } = render(<SignedOutLanding />);
+    const order = [...container.querySelectorAll("main > section")].map(
+      (section) => section.id || section.getAttribute("aria-label") || section.className,
+    );
+    expect(order.slice(-4)).toEqual(["Warden so far", "guard", "patch", "vouch"]);
+  });
+
+  it("shows three example Findings, one per severity, each with its word and a Default Pack Rule's id", () => {
+    render(<SignedOutLanding />);
+    // Named apart from the Findings page for assistive tech; the card's visible heading stays "Findings".
+    const example = within(screen.getByRole("region", { name: "Example Findings" }));
+    expect(example.getByRole("heading", { level: 2, name: "Findings" })).toBeInTheDocument();
+    expect(example.getAllByRole("listitem")).toHaveLength(3);
+    expect(example.getByText("Critical")).toHaveClass("sev-pill", "sev-critical");
+    expect(example.getByText("High")).toHaveClass("sev-pill", "sev-high");
+    expect(example.getByText("Medium")).toHaveClass("sev-pill", "sev-medium");
+    expect(example.getAllByRole("code").map((code) => code.textContent)).toEqual([
+      "guard/secret-in-agent-settings",
+      "guard/permission-skip",
+      "patch/known-vulnerability",
+    ]);
+  });
+
+  it("shows the four totals from LANDING_TOTALS, in order, under their line", () => {
+    render(<SignedOutLanding />);
+    const totals = within(screen.getByRole("region", { name: "Warden so far" }));
+    expect(totals.getAllByRole("term").map((term) => term.textContent)).toEqual([
+      "Teams",
+      "Repos scanned",
+      "Scans run",
+      "Findings raised",
+    ]);
+    expect(totals.getAllByRole("definition").map((value) => value.textContent)).toEqual([
+      "8",
+      "48",
+      "26",
+      "74",
+    ]);
+    expect(totals.getByText(LANDING_TOTALS.line)).toBeInTheDocument();
+    expect(LANDING_TOTALS.line).toBe("Live totals, December 2026 · in beta");
+  });
+});
+
+describe("showsSignedOutLanding", () => {
+  it.each([
+    ["/", "", true],
+    ["/", "?utm_source=discord", true],
+    ["/", "?sign-in=choose", false],
+    ["/", "?sign-in=email", false],
+    ["/", "?__clerk_status=sign_up", false],
+    ["/", "?__clerk_ticket=t", false],
+    ["/", "?__clerk_db_jwt=x", false],
+    ["/me", "", false],
+    ["/findings", "", false],
+    ["/device", "?code=ABCD", false],
+    ["/sso-callback", "", false],
+  ])("at %s%s: %s", (pathname, search, shows) => {
+    expect(showsSignedOutLanding(pathname, search)).toBe(shows);
+  });
+});

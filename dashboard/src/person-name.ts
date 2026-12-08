@@ -24,6 +24,11 @@ const MEMBERSHIPS = { pageSize: 100, infinite: true } as const;
 export type ClerkUsers = {
   /** The active Organization's people as Clerk lists them, by user id. */
   byId: Map<string, ClerkUser>;
+  /**
+   * The memberships are still coming: Clerk hasn't loaded, its first page isn't in, or a next page is still to read.
+   * A person `byId` lacks may only be on its way; once a read has finished (or failed), one it lacks isn't coming.
+   */
+  loading: boolean;
   /** Read every page of the memberships again, so someone who joined since shows by name. */
   readAgain: () => void;
 };
@@ -46,6 +51,11 @@ export function useClerkUsers(): ClerkUsers {
         m.publicUserData?.userId ? [[m.publicUserData.userId, m.publicUserData] as const] : [],
       ),
     ),
+    // Null: no active Organization, so no memberships to wait for. Before Clerk loads, `data` is undefined.
+    loading:
+      memberships != null &&
+      !memberships.isError &&
+      (memberships.data === undefined || memberships.isLoading || memberships.hasNextPage),
     readAgain: () => void memberships?.revalidate?.(),
   };
 }

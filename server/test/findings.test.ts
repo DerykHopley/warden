@@ -2,7 +2,14 @@
 // Status, and history keeps every change. Run as warden_app on the suite's shared database, each test with Teams of
 // its own, since history can't be deleted between tests.
 import { randomUUID } from "node:crypto";
-import { fingerprint, Finding, type Observation, type Scan, type SpotRun } from "@warden/contracts";
+import {
+  fingerprint,
+  Finding,
+  type Asset,
+  type Observation,
+  type Scan,
+  type SpotRun,
+} from "@warden/contracts";
 import { sql } from "kysely";
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
@@ -12,12 +19,19 @@ import {
   type Findings,
   type ScanCoverage,
   type ScanRecorder,
+  type StandingCover,
 } from "../src/findings/index.ts";
 import { guardMoveRule } from "../src/modules/guard/move-rule.ts";
+import type { StandingAcceptanceTables } from "../src/modules/guard/standing-acceptances.ts";
 import { patchMoveRule } from "../src/modules/patch/move-rule.ts";
 import { createWithTeam, type WithTeam } from "../src/with-team.ts";
 import { poolAs } from "./databases.ts";
-import { queuedBehindFindingsLock, seedPatchFinding } from "./helpers.ts";
+import {
+  makeLaptopProfile,
+  queuedBehindFindingsLock,
+  seedFinding,
+  seedPatchFinding,
+} from "./helpers.ts";
 
 const pools: pg.Pool[] = [];
 let probe: pg.Pool;
@@ -626,6 +640,287 @@ describe("history", () => {
 
     const [finding] = await findings.list(team);
     expect(await findings.history(team, finding!.id)).toHaveLength(1);
+  });
+});
+
+describe("ScanRecorder.standing: a Standing acceptance's cover (#837)", () => {
+  const OUTSIDE = "guard/device-login-outside-org";
+  const HASH = "guard/device-hash-mismatch";
+  const ADMIN = "user_admin";
+
+  /** A login outside the allowed orgs on `asset`. */
+  const login = (asset: Asset, rule_id: string = OUTSIDE) =>
+    observation({
+      asset,
+      rule_id,
+      location: { kind: "setting", name: rule_id === OUTSIDE ? "claude-code.login-org" : "x" },
+    });
+
+  /** A Team, a Device's Asset in it, and a Standing acceptance's cover on it: the row is stored, as its id must be. */
+  async function covered(): Promise<{ team: string; device: Asset; cover: StandingCover }> {
+    const team = await newTeam();
+    const device: Asset = { kind: "device", ref: randomUUID() };
+    const profile = await makeLaptopProfile(withTeam, team);
+    const { id } = await withTeam(team, (tx) =>
+      tx
+        .$extendTables<StandingAcceptanceTables>()
+        .insertInto("standing_acceptances")
+        .values({
+          team_id: team,
+          laptop_profile_id: profile,
+          rule_id: OUTSIDE,
+          device_kind: "company",
+          reason: "Contractors sign in to their own org",
+          review_at: new Date("2027-03-01T09:00:00Z"),
+          set_by: ADMIN,
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow(),
+    );
+    const cover: StandingCover = {
+      acceptanceId: id,
+      ruleId: OUTSIDE,
+      assets: [device],
+      by: ADMIN,
+      reason: "Contractors sign in to their own org",
+      until: "2027-03-01T09:00:00Z",
+    };
+    return { team, device, cover };
+  }
+
+  /** A Scan of `device` under both Device Rules that saw `seen`, under `cover` when given. */
+  const scanDevice = (
+    team: string,
+    device: Asset,
+    { seen = [], cover }: { seen?: Observation[]; cover?: StandingCover },
+  ) =>
+    findings.scan(
+      { team, module: "guard", assets: [device], rules: [OUTSIDE, HASH] },
+      async (scan) => {
+        if (cover) scan.standing(cover);
+        for (const o of seen) scan.saw(o);
+      },
+    );
+
+  const historyRows = (team: string, findingId: string) =>
+    withTeam(team, (tx) =>
+      tx
+        .selectFrom("finding_history")
+        .select(["status_before", "status_after", "actor_kind", "actor_id", "reason"])
+        .select("standing_acceptance_id")
+        .where("finding_id", "=", findingId)
+        .orderBy("id")
+        .execute(),
+    );
+
+  it("opens a new Finding under the cover as Accepted, until its review date, with the Admin as cause", async () => {
+    const { team, device, cover } = await covered();
+
+    const outcome = await scanDevice(team, device, {
+      seen: [login(device), login(device, HASH)],
+      cover,
+    });
+
+    expect(outcome.opened).toHaveLength(2);
+    const byRule = Object.fromEntries((await findings.list(team)).map((f) => [f.rule_id, f]));
+    expect(byRule[OUTSIDE]).toMatchObject({
+      status: "accepted",
+      accepted_reason: cover.reason,
+      accepted_until: cover.until,
+    });
+    // The cover names one Rule: the other opens as Open.
+    expect(byRule[HASH]).toMatchObject({ status: "open", accepted_reason: null });
+    expect(await historyRows(team, byRule[OUTSIDE]!.id)).toEqual([
+      {
+        status_before: null,
+        status_after: "accepted",
+        actor_kind: "person",
+        actor_id: ADMIN,
+        reason: `Standing acceptance ${cover.acceptanceId}: ${cover.reason}`,
+        standing_acceptance_id: cover.acceptanceId,
+      },
+    ]);
+  });
+
+  it("reopens a Fixed Finding it sees again as Accepted", async () => {
+    const { team, device, cover } = await covered();
+    await scanDevice(team, device, { seen: [login(device)] });
+    await scanDevice(team, device, {});
+    const [fixed] = await findings.list(team);
+    expect(fixed!.status).toBe("fixed");
+
+    const outcome = await scanDevice(team, device, { seen: [login(device)], cover });
+
+    expect(outcome.reopened).toEqual([fixed!.id]);
+    expect(await findings.list(team)).toMatchObject([
+      { status: "accepted", accepted_reason: cover.reason, accepted_until: cover.until },
+    ]);
+    expect((await historyRows(team, fixed!.id)).at(-1)).toMatchObject({
+      status_before: "fixed",
+      status_after: "accepted",
+      actor_kind: "person",
+      actor_id: ADMIN,
+      standing_acceptance_id: cover.acceptanceId,
+    });
+  });
+
+  it("names the Scan that saw a Fixed Finding again in the reason of the row the cover writes", async () => {
+    const { team, device, cover } = await covered();
+    await scanDevice(team, device, { seen: [login(device)] });
+    await scanDevice(team, device, {});
+
+    await scanDevice(team, device, { seen: [login(device)], cover });
+
+    const [reopened] = await findings.list(team);
+    expect((await historyRows(team, reopened!.id)).at(-1)!.reason).toBe(
+      `seen again by Scan ${reopened!.last_seen_scan}; ` +
+        `Standing acceptance ${cover.acceptanceId}: ${cover.reason}`,
+    );
+  });
+
+  it("leaves an Open Finding it sees Open, so a Lead's reopen sticks", async () => {
+    const { team, device, cover } = await covered();
+    await scanDevice(team, device, { seen: [login(device)] });
+    const [open] = await findings.list(team);
+
+    await scanDevice(team, device, { seen: [login(device)], cover });
+
+    expect(await findings.list(team)).toMatchObject([{ status: "open", accepted_reason: null }]);
+    expect(await historyRows(team, open!.id)).toHaveLength(1);
+  });
+
+  it.each([
+    ["an Asset outside the Scan", (cover: StandingCover) => ({ ...cover, assets: [app] }), /Asset/],
+    ["a Rule outside the Scan", (cover: StandingCover) => ({ ...cover, ruleId: ENV }), /Rule/],
+  ])("throws at once for %s, writing nothing", async (_name, change, named) => {
+    const { team, device, cover } = await covered();
+    let after: unknown;
+
+    await expect(
+      findings.scan({ team, module: "guard", assets: [device], rules: [OUTSIDE] }, async (scan) => {
+        try {
+          scan.standing(change(cover));
+        } catch (error) {
+          after = "thrown";
+          throw error;
+        }
+        after = "went on";
+      }),
+    ).rejects.toThrow(named);
+
+    expect(after).toBe("thrown");
+    expect(await findings.list(team)).toEqual([]);
+  });
+});
+
+describe("deviceChange: a change to a Device that no later report can undo (#886)", () => {
+  const OUTSIDE = "guard/device-login-outside-org";
+  const ADMIN = "user_admin";
+  const close = (devices: string[]) => ({
+    change: { close: { devices, by: ADMIN, because: "a later login replaced it" } },
+  });
+
+  /** A login outside the allowed orgs on the Device `ref`, at the setting `name`. */
+  const login = (ref: string, name: string) =>
+    observation({
+      asset: { kind: "device", ref },
+      rule_id: OUTSIDE,
+      location: { kind: "setting", name },
+    });
+
+  it("deviceChange closes only Open and Accepted Findings, and nothing when work throws", async () => {
+    const team = await newTeam();
+    const [laptop, other] = [randomUUID(), randomUUID()];
+    const accepted = {
+      status: "accepted",
+      accepted_reason: "A Lead's reason",
+      accepted_until: "2027-06-01T00:00:00.000Z",
+    } as const;
+    const none = { accepted_reason: null, accepted_until: null } as const;
+    const open = await seedFinding(withTeam, team, login(laptop, "a"));
+    const acceptedOne = await seedFinding(withTeam, team, login(laptop, "b"), accepted);
+    const falsePositive = await seedFinding(withTeam, team, login(laptop, "c"), {
+      status: "false_positive",
+      ...none,
+    });
+    const fixed = await seedFinding(withTeam, team, login(laptop, "d"), {
+      status: "fixed",
+      ...none,
+    });
+    const elsewhere = await seedFinding(withTeam, team, login(other, "a"));
+
+    // Thrown from work after it wrote, or a close of a Device with no Findings: nothing is written.
+    const before = await stored(team);
+    await expect(
+      findings.deviceChange(team, async (tx) => {
+        await tx
+          .updateTable("findings")
+          .set({ status: "fixed" })
+          .where("id", "=", open.id)
+          .execute();
+        throw new Error("work failed");
+      }),
+    ).rejects.toThrow("work failed");
+    await findings.deviceChange(team, async () => close([randomUUID()]));
+    expect(await stored(team)).toEqual(before);
+
+    const answer = await findings.deviceChange(team, async () => ({
+      kind: "done",
+      ...close([laptop]),
+    }));
+
+    expect(answer.kind).toBe("done");
+    const byId = new Map((await findings.list(team)).map((f) => [f.id, f]));
+    for (const closed of [open, acceptedOne]) {
+      expect(byId.get(closed.id)).toEqual({
+        ...closed,
+        status: "fixed",
+        ...none,
+        unconfirmed_fix: null,
+      });
+      expect((await findings.history(team, closed.id)).at(-1)).toMatchObject({
+        status_before: closed.status,
+        status_after: "fixed",
+        cause: { kind: "person", id: ADMIN },
+        reason: `Device ${laptop}: a later login replaced it, so no later report can fix it`,
+      });
+    }
+    for (const kept of [falsePositive, fixed, elsewhere]) {
+      expect(byId.get(kept.id)).toEqual(kept);
+      expect(await findings.history(team, kept.id)).toEqual([]);
+    }
+  });
+
+  it("deviceChange drops a closed Finding from each Unconfirmed fix that offers it, as a merge does", async () => {
+    const team = await newTeam();
+    const [laptop, other] = [randomUUID(), randomUUID()];
+    const fixed = { status: "fixed", accepted_reason: null, accepted_until: null } as const;
+    const closing = await seedFinding(withTeam, team, login(laptop, "a"));
+    const staying = await seedFinding(withTeam, team, login(other, "a"));
+    const offersBoth = await seedFinding(withTeam, team, login(laptop, "b"), fixed);
+    const offersOne = await seedFinding(withTeam, team, login(laptop, "c"), fixed);
+    const offering = async (finding: Finding, candidates: string[]) => {
+      await withTeam(team, (tx) =>
+        tx
+          .updateTable("findings")
+          .set({ unconfirmed_fix: JSON.stringify({ candidates }) })
+          .where("id", "=", finding.id)
+          .execute(),
+      );
+      return { ...finding, unconfirmed_fix: { candidates } };
+    };
+    const both = await offering(offersBoth, [closing.id, staying.id]);
+    const one = await offering(offersOne, [closing.id]);
+
+    await findings.deviceChange(team, async () => close([laptop]));
+
+    const byId = new Map((await findings.list(team)).map((f) => [f.id, f]));
+    expect(byId.get(closing.id)?.status).toBe("fixed");
+    expect(byId.get(both.id)).toEqual({ ...both, unconfirmed_fix: { candidates: [staying.id] } });
+    expect(byId.get(one.id)).toEqual({ ...one, unconfirmed_fix: null });
+    for (const untouched of [both, one]) {
+      expect(await findings.history(team, untouched.id)).toEqual([]);
+    }
   });
 });
 

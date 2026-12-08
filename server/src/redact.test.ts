@@ -5,6 +5,9 @@ import { redact } from "./redact.ts";
 const clerkTest = ["sk", "test", "AbCdEf0123456789xyz"].join("_");
 const clerkLive = ["sk", "live", "ZyXw9876543210abc"].join("_");
 const jwt = ["eyJhbGciOiJSUzI1NiJ9", "eyJzdWIiOiJ1c2VyXzEyMyJ9", "c2lnbmF0dXJlLXBhcnQ"].join(".");
+// A Langfuse Application key's two halves, shaped as Langfuse issues them (#1093).
+const langfuseSecret = ["sk", "lf", "0a1b2c3d-4e5f-6789-abcd-ef0123456789"].join("-");
+const langfusePublic = ["pk", "lf", "9f8e7d6c-5b4a-3210-fedc-ba9876543210"].join("-");
 
 function text(value: unknown): string {
   return JSON.stringify(redact(value));
@@ -19,9 +22,16 @@ describe("redact", () => {
     ["a Postgres URL's password", "postgres://warden:hunter2@db:5432/warden", "hunter2"],
     ["a postgresql URL's password", "postgresql://u:p%40ss@host/db", "p%40ss"],
     ["a query string value", "GET /api/me?token=abc123&page=2", "abc123"],
+    ["a Langfuse secret key", `opened ${langfuseSecret} for the Device`, langfuseSecret],
+    ["a Langfuse public key", `{"public_key":"${langfusePublic}"}`, langfusePublic],
+    ["a Langfuse key after an underscore", `key_${langfuseSecret}`, langfuseSecret],
   ])("masks %s in a message", (_name, input, secret) => {
     const out = redact(input) as string;
     expect(out).not.toContain(secret);
+  });
+
+  it("keeps a Langfuse key's kind, masking the rest", () => {
+    expect(redact(`pair ${langfusePublic} ${langfuseSecret}.`)).toBe("pair pk-lf-*** sk-lf-***.");
   });
 
   it("keeps the query string's names and the path", () => {

@@ -184,3 +184,33 @@ jobs:
           docker build
           --build-arg VITE_CLERK_PUBLISHABLE_KEY=pk_test_Y2ktcGxhY2Vob2xkZXIuY2xlcmsuYWNjb3VudHMuZGV2JA
           --tag warden:ci .
+
+  # Guard Local, the Rust crate in guard-local/, in parallel with the TypeScript job: cargo's checks, then its
+  # container tests against a real systemd user manager in a podman container.
+  guard-local:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: guard-local
+    steps:
+      - uses: actions/checkout@v7
+      - name: Rust toolchain (rust-toolchain.toml)
+        # Installs the pinned toolchain with its components and musl targets, before the cache keys on it.
+        run: rustup toolchain install
+      - name: musl-tools, for the TLS library's C code on the musl target (aws-lc-sys)
+        run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends musl-tools
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: guard-local -> target
+      - name: cargo fmt --check
+        run: cargo fmt --check
+      - name: cargo clippy (warnings fail)
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: cargo test
+        run: cargo test --locked
+      - name: Container guards, run outside the container
+        # The in-container script refuses here without calling systemctl; the container-only tests panic here.
+        run: tests/outside-container.sh
+      - name: Container tests (podman, systemd user manager)
+        run: scripts/container-test.sh

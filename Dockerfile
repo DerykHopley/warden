@@ -40,6 +40,8 @@ COPY server/package.json server/
 COPY server/src server/src
 # The release runs `node server/src/migrate.ts` from the image, so the migrations ship with it.
 COPY server/migrations server/migrations
+# Guard Local's install script's template, which the server reads at start and serves at /api/guard-local/install.sh.
+COPY guard-local/install.sh guard-local/install.sh
 COPY --from=build /app/dashboard/dist dashboard/dist
 USER node
 ENV PORT=8080

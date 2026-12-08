@@ -92,13 +92,42 @@ describe("while Clerk loads", () => {
     clerk.status = "ready";
     rerender(<App />);
     act(() => vi.advanceTimersByTime(10_000));
-    expect(discordButton()).toBeInTheDocument();
+    expect(landingHeadline()).toBeInTheDocument();
     expect(screen.queryByText(NOTICE)).not.toBeInTheDocument();
   });
 });
 
+/** The landing page's headline, which only a signed-out visit to `/` shows (#1284). */
+const landingHeadline = () =>
+  screen.queryByRole("heading", { level: 1, name: "Secure agents. Secure business." });
+
+describe("signed out at / (#1284)", () => {
+  it("shows the landing page, not the signed-out overview, and asks the server nothing", () => {
+    render(<App />);
+    expect(landingHeadline()).toBeInTheDocument();
+    for (const name of CARD_NAMES) {
+      expect(screen.queryByRole("region", { name })).not.toBeInTheDocument();
+    }
+    expect(discordButton()).not.toBeInTheDocument();
+    expect(clerk.signInProps).toEqual([]);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("at /?sign-in=choose, where its Sign in goes, shows the signed-out overview, whose sign-ins come back to /", () => {
+    window.history.replaceState(null, "", "/?sign-in=choose");
+    render(<App />);
+    expect(landingHeadline()).not.toBeInTheDocument();
+    expect(cardNames()).toEqual(CARD_NAMES);
+    expect(discordButton()).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Sign in with email" })).toHaveAttribute(
+      "href",
+      "/?sign-in=email",
+    );
+  });
+});
+
 describe("signed out (spec #845, stories 1 and 2)", () => {
-  it.each(["/", "/findings"])(
+  it.each(["/?sign-in=choose", "/findings", "/me"])(
     "at %s, shows the signed-out overview: the four cards in order and the Discord button, not Clerk's sign-in",
     (path) => {
       window.history.replaceState(null, "", path);
@@ -112,6 +141,7 @@ describe("signed out (spec #845, stories 1 and 2)", () => {
   );
 
   it("the email form at /?sign-in=email: the h1 and Clerk's sign-in-or-up, with no cards", () => {
+    window.history.replaceState(null, "", "/?sign-in=choose");
     render(<App />);
     expect(screen.getByRole("link", { name: "Sign in with email" })).toHaveAttribute(
       "href",
@@ -131,7 +161,7 @@ describe("signed out (spec #845, stories 1 and 2)", () => {
   // The return path (#892): the email link and the email form come back to the address the signed-out page opened.
   it.each([
     ["/setup/github?installation_id=1", "/setup/github?installation_id=1&sign-in=email"],
-    ["/", "/?sign-in=email"],
+    ["/?sign-in=choose", "/?sign-in=email"],
   ])("at %s, Sign in with email links to %s", (address, href) => {
     window.history.replaceState(null, "", address);
     render(<App />);
@@ -236,6 +266,7 @@ describe("a session waiting on a Clerk session task (#937)", () => {
     ).toBeInTheDocument();
   });
 
+  // At `/`: Clerk still holds the session, so it gets the sign-in that finishes its task, never the landing page (#1284).
   it.each(["setup-mfa", "reset-password"] as const)(
     "on the %s task, is signed out, even with an active Team, and asks the server nothing",
     (task) => {
@@ -247,6 +278,30 @@ describe("a session waiting on a Clerk session task (#937)", () => {
       expect(fetchMock).not.toHaveBeenCalled();
     },
   );
+
+  // The device approval page (Guard Local spec #562, story 6) reads the session through the shell's useWardenAuth too.
+  it("at /device on the setup-mfa task, is signed out: no approval form, and the server is asked nothing", () => {
+    window.history.replaceState(null, "", "/device");
+    signIn();
+    clerk.sessionTask = "setup-mfa";
+    render(<App />);
+    expect(discordButton()).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Approve a laptop" })).not.toBeInTheDocument();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("at /device on the choose-organization task, is signed in: the shell asks /api/me", async () => {
+    window.history.replaceState(null, "", "/device");
+    signIn("sess_1", null);
+    clerk.sessionTask = "choose-organization";
+    serve({
+      me: () => json(200, { userId: "user_1", ...NO_TEAM_ME }),
+    });
+    render(<App />);
+    expect(await screen.findByRole("banner")).toBeInTheDocument();
+    expect(discordButton()).not.toBeInTheDocument();
+    expect(callsTo("/api/me").length).toBeGreaterThan(0);
+  });
 });
 
 describe("App", () => {
@@ -309,7 +364,7 @@ describe("App", () => {
 
     signOut();
     rerender(<App />);
-    expect(discordButton()).toBeInTheDocument();
+    expect(landingHeadline()).toBeInTheDocument();
     expect(screen.queryByText("Your session has ended: sign in again")).not.toBeInTheDocument();
   });
 
@@ -504,5 +559,106 @@ describe("App", () => {
     expect(
       await screen.findByText("Too many sign-in attempts. Try again in a minute."),
     ).toBeInTheDocument();
+  });
+
+  it("at /device, shows the device approval page under Me's header link, with the header's six page links", async () => {
+    window.history.replaceState(null, "", "/device");
+    try {
+      signIn();
+      serve({ me: meIn("org_1", "member") });
+      render(<App />);
+
+      expect(
+        await screen.findByRole("heading", { level: 1, name: "Approve a laptop" }),
+      ).toBeInTheDocument();
+      expect(location.pathname).toBe("/device");
+      expect(header().getByRole("link", { name: "Me" })).toHaveAttribute("aria-current", "page");
+      // The page links only: "New Team" sits beside the switcher, outside them (#845).
+      expect(
+        within(header().getByRole("navigation", { name: "Pages" }))
+          .getAllByRole("link")
+          .map((link) => link.textContent),
+      ).toEqual(["Findings", "Overview", "Products", "People", "Setup", "Me"]);
+    } finally {
+      window.history.replaceState(null, "", "/");
+    }
+  });
+
+  // A laptop prints `/device`: signing in (or up) there comes back to it, with its query, not to `/` (#797 review). On
+  // main's signed-out page (#892) that is the return path: the email link and the email form both keep it.
+  it("signed out at /device, Clerk's sign-in comes back to /device with its query once signed in or up", () => {
+    window.history.replaceState(null, "", "/device?from=laptop");
+    try {
+      render(<App />);
+      expect(screen.getByRole("link", { name: "Sign in with email" })).toHaveAttribute(
+        "href",
+        "/device?from=laptop&sign-in=email",
+      );
+      cleanup();
+
+      window.history.replaceState(null, "", "/device?from=laptop&sign-in=email");
+      render(<App />);
+      expect(screen.getByText("Clerk sign-in")).toBeInTheDocument();
+      expect(clerk.signInProps.at(-1)).toEqual({
+        withSignUp: true,
+        forceRedirectUrl: "/device?from=laptop",
+        signUpForceRedirectUrl: "/device?from=laptop",
+      });
+    } finally {
+      window.history.replaceState(null, "", "/");
+    }
+  });
+
+  // A new invitee choosing their Team on `/device` is on their first visit, which moves a person to Me elsewhere.
+  it("at /device, a first visit to the Team just chosen keeps the device approval page, not Me", async () => {
+    window.history.replaceState(null, "", "/device");
+    try {
+      signIn("sess_1", null);
+      serve({
+        me: () => json(200, { userId: "user_1", ...NO_TEAM_ME }),
+      });
+      const { rerender } = render(<App />);
+      await screen.findByRole("heading", { name: "Or create your own Team" });
+
+      clerk.auth.orgId = "org_1";
+      serve({
+        me: () =>
+          json(200, {
+            userId: "user_1",
+            team: "org_1",
+            role: "member",
+            level: "quick",
+            firstVisit: true,
+            firstDayShown: true,
+          }),
+      });
+      rerender(<App />);
+
+      expect(
+        await screen.findByRole("heading", { level: 1, name: "Approve a laptop" }),
+      ).toBeInTheDocument();
+      expect(location.pathname).toBe("/device");
+    } finally {
+      window.history.replaceState(null, "", "/");
+    }
+  });
+
+  it("at /device, the Ask Warden panel talks about the device approval page, not Me", async () => {
+    window.history.replaceState(null, "", "/device");
+    try {
+      signIn();
+      serve({ me: meIn("org_1", "member") });
+      render(<App />);
+      await screen.findByRole("heading", { level: 1, name: "Approve a laptop" });
+
+      await userEvent.click(screen.getByRole("button", { name: "Ask Warden" }));
+
+      const panel = within(screen.getByRole("complementary", { name: "Ask Warden" }));
+      expect(panel.getByText(/^Talking about:/)).toHaveTextContent(
+        /^Talking about: view: Approve a laptop$/,
+      );
+    } finally {
+      window.history.replaceState(null, "", "/");
+    }
   });
 });

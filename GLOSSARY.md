@@ -157,6 +157,12 @@ developers get notifications. A Team may have several, such as one for its own s
 contractors; each person has exactly one. Off unless the Team turns it on.
 _Avoid_: device policy, config
 
+**Application key**:
+The Langfuse key pair, a public key and a secret key, that a Laptop profile sends its traces with. Write-only: an
+Admin sets or replaces it, and Warden never shows it again, not even the public key. Warden sends it only to the
+Company devices of the profile's people, for their traces; never to a Personal device.
+_Avoid_: API key, Langfuse credentials
+
 **Fingerprint**:
 The Rule plus where the problem sits (a file path, a package, a CVE and package), without naming the Asset or a
 package's version, so an upgrade isn't a new problem.
@@ -181,10 +187,15 @@ _Avoid_: suggestion, draft decision
 
 **Fix rate**:
 Confirmed fixes in a period, divided by the Findings open at its start plus those opened during it. The dashboard
-sets the period, e.g. 30 days. Unconfirmed fixes don't count.
+sets the period, e.g. 30 days. Unconfirmed fixes don't count, nor does a Device's Finding set Fixed because no later
+scan can see it (see Fixed): it counts in neither part, since nothing fixed it.
 
 **Fixed**:
-The next scan no longer sees the Finding. Set only by a rescan, never by hand.
+The next scan no longer sees the Finding. Set only by a rescan, never by hand. A Device's Finding is also set Fixed
+when no later scan can see it: its Device is replaced by a later login, its person's Laptop profile is taken away, or
+its person leaves the Team.
+Its history then names the person whose action it was and the reason. It isn't a fix, so it stays out of the Fix
+rate. A later report that sees it reopens it.
 _Avoid_: resolved, closed
 
 **Accepted**:
@@ -251,6 +262,28 @@ _Avoid_: trace (as the Asset)
 One thing an agent did in an Agent session, such as a prompt, a tool call or its result, as Warden receives it.
 Kept only until the session is judged, and never longer than a few days.
 _Avoid_: trace, span, log
+
+**Typed link**:
+A person's link to the pseudonym of a laptop user name they typed on Me. Warden can't tell it's theirs: anyone in
+the Team could type that name. A person has at most one link, typed or verified, and a pseudonym has at most one
+person.
+_Avoid_: manual link, claimed link
+
+**Verified link**:
+A person's link to the pseudonym of the laptop user `guard-local login` sent, made when that login's Device is issued
+to the person who approved it. It replaces the person's own older link, and turns their typed link to the same
+pseudonym verified. It never moves a pseudonym another person holds: that login leaves a Pending claim instead, and
+only an Admin's confirm of that claim moves it. That confirm makes a Verified link too: it deletes the holder's link
+and the person's own, and links the person to the claimed pseudonym.
+_Avoid_: trusted link, auto link
+
+**Pending claim**:
+A person's login claim on a pseudonym another person in the Team already holds, waiting for an Admin to confirm it.
+The holder's link stays meanwhile. An Admin's confirm deletes the holder's link, the person's own link and the claim,
+and gives the person a Verified link to the claimed pseudonym; it's refused, writing nothing, when someone else linked
+that pseudonym first. One per person: a newer one replaces it, and a Verified link deletes it. It goes when the person
+leaves the Team.
+_Avoid_: pending link, conflict
 
 **Judge**:
 The model that reads an Agent session's events and flags behaviour against the Baseline. A Judge run is a Spot run.

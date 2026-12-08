@@ -27,6 +27,9 @@ server/test/session-fixtures/.hard-links-*/
 test-results/
 playwright-report/
 
+# Guard Local's cargo output (guard-local/)
+guard-local/target/
+
 # Editors and OS
 .DS_Store
 .idea/
