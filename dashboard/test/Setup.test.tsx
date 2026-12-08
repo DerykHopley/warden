@@ -561,6 +561,7 @@ describe("SetupPage: the read-only app's how-to (#407)", () => {
       "GITHUB_APP_PRIVATE_KEY",
       ".envrc",
       "WARDEN_GITHUB_APP_CLIENT_ID",
+      "docs/connecting-github.md",
     ]) {
       expect(keys.getByText(name).tagName).toBe("CODE");
     }
@@ -568,6 +569,7 @@ describe("SetupPage: the read-only app's how-to (#407)", () => {
       "all three or none",
       "Locally they come from the keyring through .envrc.",
       "On Cloud Run they come from Secret Manager, with the client id as the repository variable WARDEN_GITHUB_APP_CLIENT_ID.",
+      'The "Setting up the read-only app" section of docs/connecting-github.md names each one.',
       "The server reads them when it starts: restart it locally, or run a release on Cloud Run.",
     ]) {
       expect(step(2).textContent).toContain(part);
@@ -831,7 +833,7 @@ describe("SetupPage: the write app's how-to (#224, story 16)", () => {
       "all three or none",
       "Locally they come from the keyring through .envrc.",
       "On Cloud Run they come from Secret Manager, with the client id as the repository variable WARDEN_GITHUB_WRITE_APP_CLIENT_ID.",
-      'The README\'s "Granting write access" names each one.',
+      'The "Granting write access" section of docs/connecting-github.md names each one.',
       "The server reads them when it starts: restart it locally, or run a release on Cloud Run.",
     ]) {
       expect(words).toContain(part);

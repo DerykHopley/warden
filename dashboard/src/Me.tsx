@@ -806,7 +806,7 @@ function ConnectStep({
 /**
  * The ways to find the laptop user name, in the words of what the hook reads: the managed-settings block sends Claude
  * Code's `$USER` as `X-Warden-Developer`. macOS and Linux set it to the home folder's name; Windows sets `USERNAME`
- * instead, so a Windows laptop sends none unless `USER` is set there (README, "Turning on the agent hook"). The list
+ * instead, so a Windows laptop sends none unless `USER` is set there (docs/agent-hook.md). The list
  * is named by `labelledBy`, the disclosure's summary.
  */
 function FindUserName({ labelledBy }: { labelledBy: string }) {

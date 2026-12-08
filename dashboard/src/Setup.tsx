@@ -404,14 +404,15 @@ function RegisterStep({
 
 /**
  * Step 2 of an app's how-to: the three settings Warden's server reads for the app (`<prefix>_CLIENT_ID` and so on),
- * where each comes from, and how the server picks them up. `readme` is the README section that names each one.
+ * where each comes from, and how the server picks them up. `section` is the docs/connecting-github.md section that
+ * names each one.
  */
 function KeysStep({
   prefix,
-  readme,
+  section,
 }: {
   prefix: "GITHUB_APP" | "GITHUB_WRITE_APP";
-  readme: string;
+  section: string;
 }) {
   return (
     <li>
@@ -421,9 +422,9 @@ function KeysStep({
         <code>{`${prefix}_CLIENT_SECRET`}</code> and <code>{`${prefix}_PRIVATE_KEY`}</code> (the{" "}
         <code>.pem</code> as downloaded), all three or none. Locally they come from the keyring
         through <code>.envrc</code>. On Cloud Run they come from Secret Manager, with the client id
-        as the repository variable <code>{`WARDEN_${prefix}_CLIENT_ID`}</code>. The README's "
-        {readme}" names each one. The server reads them when it starts: restart it locally, or run a
-        release on Cloud Run.
+        as the repository variable <code>{`WARDEN_${prefix}_CLIENT_ID`}</code>. The "{section}"
+        section of <code>docs/connecting-github.md</code> names each one. The server reads them when
+        it starts: restart it locally, or run a release on Cloud Run.
       </p>
     </li>
   );
@@ -453,7 +454,7 @@ function ReadAppHowTo({ notSetUp }: { notSetUp: boolean }) {
           any other permission, or Read and write on either.
         </p>
       </RegisterStep>
-      <KeysStep prefix="GITHUB_APP" readme="Setting up the read-only app" />
+      <KeysStep prefix="GITHUB_APP" section="Setting up the read-only app" />
       <li>
         <h3>Install and link it</h3>
         <p>
@@ -498,7 +499,7 @@ function WriteAppHowTo({ notSetUp }: { notSetUp: boolean }) {
           other permission, or lacks one of these three.
         </p>
       </RegisterStep>
-      <KeysStep prefix="GITHUB_WRITE_APP" readme="Granting write access" />
+      <KeysStep prefix="GITHUB_WRITE_APP" section="Granting write access" />
       <li>
         <h3>Install and link it</h3>
         <p>
