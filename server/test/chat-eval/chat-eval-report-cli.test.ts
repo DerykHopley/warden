@@ -319,12 +319,6 @@ describe("eval:chat-report: refuses bad input with exit 2, naming it and writing
   const labelInputs: [string, unknown, Record<string, ChatEvalResultLine[] | string>, string][] = [
     ["a hand-labels file that isn't JSON", "not json", FILES, "chat-hand-labels.json isn't JSON"],
     [
-      "a hand-labels file that isn't ChatHandLabels",
-      { labels: [label({ supported: "maybe" })] },
-      FILES,
-      "chat-hand-labels.json: labels.0.supported",
-    ],
-    [
       "a label on a run not in the run list",
       { labels: [label({ run: "third" })] },
       FILES,

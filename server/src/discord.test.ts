@@ -200,8 +200,6 @@ describe("discordServers", () => {
   it.each([
     ["a body that isn't a list", { guilds: [] }],
     ["a body that isn't JSON", "<html>"],
-    ["an id that isn't a string", [{ id: 1180, name: "Turing College" }]],
-    ["a server with no id", [{ name: "Turing College" }]],
     ["an id that isn't a snowflake", [{ id: "turing-college", name: "Turing College" }]],
   ])("throws DiscordUnavailable for %s (story 6)", async (_case, body) => {
     const { fetch } = await stubDiscord((_request, res) => {

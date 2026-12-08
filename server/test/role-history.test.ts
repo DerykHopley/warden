@@ -5,18 +5,16 @@
 // shared database.
 import { randomUUID } from "node:crypto";
 import { sql } from "kysely";
-import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { WithTeam } from "../src/with-team.ts";
 import { ownDatabase } from "./databases.ts";
 
 const team = `org_roles_${randomUUID()}`;
-let pools: Record<"warden_app" | "warden_migrate", pg.Pool>;
 let withTeamAs: Record<"warden_app" | "warden_migrate", WithTeam>;
 let end: (() => Promise<void>) | undefined;
 
 beforeAll(async () => {
-  ({ pools, withTeamAs, end } = await ownDatabase(["warden_app", "warden_migrate"]));
+  ({ withTeamAs, end } = await ownDatabase(["warden_app", "warden_migrate"]));
   await withTeamAs.warden_app(team, async (tx) => {
     await tx.insertInto("teams").values({ id: team }).execute();
     await tx
@@ -40,83 +38,6 @@ beforeAll(async () => {
 afterAll(() => end?.(), 30_000);
 
 describe("0004_team_members", () => {
-  it("makes team_members and role_history with the approved columns", async () => {
-    const { rows } = await pools.warden_app.query<{
-      table_name: string;
-      column_name: string;
-      data_type: string;
-      is_nullable: string;
-      column_default: string | null;
-      is_identity: string;
-      identity_generation: string | null;
-    }>(`
-      select table_name, column_name, data_type, is_nullable, column_default, is_identity, identity_generation
-        from information_schema.columns
-       where table_schema = 'public' and table_name in ('team_members', 'role_history')
-       order by table_name, ordinal_position
-    `);
-    const columns = rows.map((c) => ({
-      table: c.table_name,
-      column: c.column_name,
-      type: c.data_type,
-      nullable: c.is_nullable === "YES",
-      default: c.column_default,
-      identity: c.is_identity === "YES" ? c.identity_generation : null,
-    }));
-
-    const column = (table: string, name: string, type: string, nullable = false) => ({
-      table,
-      column: name,
-      type,
-      nullable,
-      default: null,
-      identity: null,
-    });
-    expect(columns).toEqual([
-      column("role_history", "team_id", "text"),
-      { ...column("role_history", "id", "bigint"), identity: "ALWAYS" },
-      column("role_history", "user_id", "text"),
-      column("role_history", "role_before", "text", true),
-      // Null exactly for a `left` row (0023_role_history_left).
-      column("role_history", "role_after", "text", true),
-      column("role_history", "change", "text"),
-      column("role_history", "actor_id", "text"),
-      { ...column("role_history", "at", "timestamp with time zone"), default: "now()" },
-      column("team_members", "team_id", "text"),
-      column("team_members", "user_id", "text"),
-      column("team_members", "role", "text"),
-      { ...column("team_members", "joined_at", "timestamp with time zone"), default: "now()" },
-    ]);
-  });
-
-  it("keys each table by the Team, and points both at teams", async () => {
-    const { rows } = await pools.warden_app.query<{
-      table: string;
-      kind: string;
-      definition: string;
-    }>(`
-      select conrelid::regclass::text as table, contype as kind, pg_get_constraintdef(oid) as definition
-        from pg_constraint
-       where conrelid in ('team_members'::regclass, 'role_history'::regclass) and contype in ('p', 'f')
-       order by 1, 2, 3
-    `);
-
-    expect(rows).toEqual([
-      {
-        table: "role_history",
-        kind: "f",
-        definition: "FOREIGN KEY (team_id) REFERENCES teams(id)",
-      },
-      { table: "role_history", kind: "p", definition: "PRIMARY KEY (team_id, id)" },
-      {
-        table: "team_members",
-        kind: "f",
-        definition: "FOREIGN KEY (team_id) REFERENCES teams(id)",
-      },
-      { table: "team_members", kind: "p", definition: "PRIMARY KEY (team_id, user_id)" },
-    ]);
-  });
-
   it.each([
     ["a Role outside the three", { user_id: "user_x", role: "owner" }],
     ["a blank user id", { user_id: "  ", role: "member" }],

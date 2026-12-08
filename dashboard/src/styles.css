@@ -64,6 +64,16 @@
   box-sizing: border-box;
 }
 
+/* The page scrolls a focused control's box into view, but its ring reaches 5px past it (3px wide, 2px out): this much
+   scroll padding at the window's top and bottom keeps the whole ring in the window when Tab or Shift+Tab reaches a
+   control at its edge (#1257). Under 640px the bottom's is the closed Ask Warden strip's height as well (below), and
+   a landing section takes it back with its scroll margin. --ring-reach is that 5px, declared here, beside its use,
+   rather than with the design tokens under :root. */
+html {
+  --ring-reach: 5px;
+  scroll-padding-block: var(--ring-reach);
+}
+
 body {
   margin: 0;
   background: var(--bg);
@@ -1058,10 +1068,11 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   border-top: 1px solid var(--line);
 }
 
+/* 45px, the fractional-y target (docs/design.md, Accessibility floor; #1309). */
 .landing-modules a {
   display: inline-flex;
   align-items: center;
-  min-height: 44px;
+  min-height: 45px;
   padding: 0 16px;
   border-left: 1px solid var(--line);
   color: var(--muted);
@@ -1116,8 +1127,8 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
 }
 
 /* A link dressed as the Button: --chip, or --accent for the screen's one main action, Scan your repos
-   (docs/design.md: one main action per screen). 45px, a pixel over the 44px target: the hero's buttons sit at a
-   fractional y (the 1100px grid centres its columns), where Firefox measured a 44px box at 43.99997px (#1305). */
+   (docs/design.md: one main action per screen). 45px, the fractional-y target (docs/design.md, Accessibility floor): the
+   1100px grid centres its columns (#1305). */
 .landing-button {
   display: inline-flex;
   align-items: center;
@@ -1346,8 +1357,9 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
 /* Guard, Patch and Vouch under the totals (#1304), each a section the nav's links and See how it works jump to: rows
    between line rules, as the totals strip, the heading (--font-head) and its one-line summary (--muted) over three
    bullets; from 1100px the heading and summary sit beside the bullets. The bar doesn't stick, so a landed section's
-   heading is never under it; the section's top padding keeps the heading off the window's edge. The jump scrolls
-   smoothly, and at once under prefers-reduced-motion. */
+   heading is never under it; the section's top padding keeps the heading off the window's edge, so a jump lands the
+   section's top at the window's, its scroll margin taking back the 5px (--ring-reach) the page keeps clear for a focus
+   ring (#1257): otherwise the rule above it would show. The jump scrolls smoothly, and at once under prefers-reduced-motion. */
 @media (prefers-reduced-motion: no-preference) {
   html:has(.landing) {
     scroll-behavior: smooth;
@@ -1360,6 +1372,7 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   gap: 16px 64px;
   padding: 48px 0;
   border-bottom: 1px solid var(--line);
+  scroll-margin-top: calc(-1 * var(--ring-reach));
 }
 
 .landing-module h2 {
@@ -2510,12 +2523,13 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
 
 /* Under 640px the page's text runs the window's full width, so the closed button sits in a strip across the window's
    bottom, which the page scrolls under: no line shows cut off beside the button (#424). The page's bottom padding
-   (above) lets its last line scroll clear of the strip, and the scroll padding keeps a focused control or a landed
-   anchor above it. A media query, not the column's container query: the button is outside the column, and while it
+   (above) lets its last line scroll clear of the strip, and the scroll padding keeps a focused control's whole ring or
+   a landed anchor above it: the strip's 77px (16px padding round the 44px button, and its 1px rule) and the ring's
+   5px, --ring-reach (#1257). A media query, not the column's container query: the button is outside the column, and while it
    shows the panel is closed, so the column is the window's width. */
 @media (max-width: 639px) {
   html {
-    scroll-padding-bottom: 80px;
+    scroll-padding-bottom: calc(77px + var(--ring-reach));
   }
 
   .ask-warden-dock {
@@ -3777,9 +3791,10 @@ button.text-button {
    view, not the step, so its bottom margin holds what the ring round the step reaches below it (a wrapped "(optional)"
    or "Done" line, the step's padding and the ring): the whole ring then stops above the closed Ask Warden strip at
    390px, which the page's scroll padding keeps clear of (#1248). 44px, not 32px: WebKit scrolls the inline link's
-   text into view without its 12px padding, so the margin holds that padding too (#1315). Positioned, so a wrapped
-   link's box paints above the step's next line and every point in it follows the link: inline, the line under it was
-   hit first, and a click on the bottom of the box missed (#1264). */
+   text into view without its 12px padding, so the margin holds that padding too (#1315). The page's scroll padding
+   adds to this margin, so since #1257 a focused step's ring stops a further --ring-reach clear of the strip, or of the
+   window's bottom from 640px. Positioned, so a wrapped link's box paints above the step's next line and every point in
+   it follows the link: inline, the line under it was hit first, and a click on the bottom of the box missed (#1264). */
 .module-steps a {
   position: relative;
   display: inline;

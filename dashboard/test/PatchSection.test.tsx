@@ -550,14 +550,10 @@ describe("focus after the Patch section's Retry (#510)", () => {
     expect(heading()).toHaveFocus();
   });
 
-  it("a 404 after Retry moves focus to the Patch heading", async () => {
+  it("a 404 after Retry moves focus to the Patch heading, which stays out of the Tab order", async () => {
     const { card } = await retried(() => new Response(null, { status: 404 }));
     await section(card).findByText("Warden has no CVE assessment for this Finding.");
     expect(heading()).toHaveFocus();
-  });
-
-  it("the Patch heading takes focus but stays out of the Tab order", () => {
-    show(PATCH, answering());
     expect(heading()).toHaveAttribute("tabindex", "-1");
   });
 

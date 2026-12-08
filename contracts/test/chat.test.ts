@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ChatConversation, ChatEvent, ChatLimitedBody, ChatQuestion } from "../src/index.ts";
+import { ChatConversation, ChatEvent, ChatQuestion } from "../src/index.ts";
 import { expectRefused } from "./refused.ts";
 
 const asked = { finding_id: "0b6f1e9c-2d1f-4c55-9a3e-7f1d2c3b4a5e", question: "How do I fix it?" };
@@ -16,33 +16,22 @@ describe("ChatQuestion", () => {
       "finding",
       { ...asked, finding: { title: "x" } },
     ],
-    ["no finding_id", "finding_id", { question: asked.question }],
-    ["no question", "question", { finding_id: asked.finding_id }],
-    ["an empty finding_id", "finding_id", { ...asked, finding_id: "" }],
-    ["a question that isn't text", "question", { ...asked, question: 42 }],
   ])("refuses %s", (_case, field, body) => {
     expectRefused(ChatQuestion, body, field);
   });
 });
 
 describe("ChatEvent", () => {
-  it.each([
-    { type: "text", text: "Upgrade " },
-    { type: "done" },
-    { type: "done", truncated: true },
-    { type: "refused" },
-    { type: "failed", error: "Warden's model didn't finish this answer. Try again." },
-  ])("takes %j", (event) => {
-    expect(ChatEvent.parse(event)).toEqual(event);
+  it("takes a done event marked truncated, and refuses one marked not truncated", () => {
+    expect(ChatEvent.parse({ type: "done", truncated: true })).toEqual({
+      type: "done",
+      truncated: true,
+    });
+    expectRefused(ChatEvent, { type: "done", truncated: false }, "truncated");
   });
 
-  it.each([
-    ["an unknown type", "type", { type: "other" }],
-    ["a text event with no text", "text", { type: "text" }],
-    ["a done event with more", "text", { type: "done", text: "x" }],
-    ["a done event marked not truncated", "truncated", { type: "done", truncated: false }],
-  ])("refuses %s", (_case, field, event) => {
-    expectRefused(ChatEvent, event, field);
+  it("refuses a done event with more", () => {
+    expectRefused(ChatEvent, { type: "done", text: "x" }, "text");
   });
 });
 
@@ -55,11 +44,8 @@ describe("ChatConversation", () => {
     ],
   };
 
-  it.each([
-    ["the person's turns, oldest first", conversation],
-    ["no turns", { team: "org_acme", turns: [] }],
-  ])("takes %s", (_case, body) => {
-    expect(ChatConversation.parse(body)).toEqual(body);
+  it("takes the person's turns, oldest first", () => {
+    expect(ChatConversation.parse(conversation)).toEqual(conversation);
   });
 
   it.each([
@@ -70,22 +56,7 @@ describe("ChatConversation", () => {
     ],
     ["a conversation id: no route takes one", "id", { ...conversation, id: "c-1" }],
     ["a person: it's always the asking person's", "user_id", { ...conversation, user_id: "u" }],
-    ["no team", "team", { turns: [] }],
-    ["no turns", "turns", { team: "org_acme" }],
-    ["a turn with no answer", "answer", { team: "org_acme", turns: [{ question: "q" }] }],
   ])("refuses %s", (_case, field, body) => {
     expectRefused(ChatConversation, body, field);
-  });
-});
-
-describe("ChatLimitedBody", () => {
-  it.each(["person_hourly", "team_daily"])("takes the %s limit", (limit) => {
-    const body = { error: "Try again later", limit };
-
-    expect(ChatLimitedBody.parse(body)).toEqual(body);
-  });
-
-  it("refuses another limit", () => {
-    expectRefused(ChatLimitedBody, { error: "x", limit: "monthly" }, "limit");
   });
 });

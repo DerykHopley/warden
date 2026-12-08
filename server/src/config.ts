@@ -265,7 +265,9 @@ function onCloudRunService(env: Record<string, string | undefined>): boolean {
 /**
  * WARDEN_JUDGE_LOCALHOST, which lets a Team's own Judge model be on `localhost`, `127.0.0.1` or `[::1]`: `1` turns it
  * on, unset or empty leaves it off, and any other value throws ConfigError naming it. On Cloud Run (K_SERVICE in a
- * service, CLOUD_RUN_JOB in a Job's container) it throws too, so the live app never runs with it.
+ * service, CLOUD_RUN_JOB in a Job's container) it throws too, so the live app never runs with it. A whitespace-only
+ * value throws as any other does, not read as unset as #1123's rule would: that would let a start it refuses go
+ * ahead (#1254).
  */
 function readJudgeLocalhost(env: Record<string, string | undefined>): boolean {
   const value = env.WARDEN_JUDGE_LOCALHOST || undefined;

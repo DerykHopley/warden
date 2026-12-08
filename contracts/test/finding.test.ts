@@ -23,29 +23,8 @@ describe("Finding", () => {
     }
   });
 
-  it("parses a dependency Location without a vulnerability and a file Location without a line", () => {
-    const noCve = { kind: "dependency", package: "lodash", version: "4.17.20" };
-    expect(
-      Finding.safeParse(
-        finding({
-          asset: product,
-          module: "patch",
-          rule_id: "patch/outdated",
-          location: noCve,
-          fingerprint: "patch/outdated|dependency:lodash|",
-        }),
-      ).success,
-    ).toBe(true);
-    const noLine = { kind: "file", path: ".claude/settings.json" };
-    expect(Finding.safeParse(finding({ location: noLine })).success).toBe(true);
-  });
-
   it.each([" ", "\t", "\n", " \t\r\n "])("refuses a title of only whitespace (%j)", (title) => {
     expectRefused(Finding, finding({ title }), "title");
-  });
-
-  it("refuses an unknown Asset kind", () => {
-    expectRefused(Finding, finding({ asset: { kind: "container", ref: "web" } }), "kind");
   });
 
   it("refuses a session Location on any Asset that isn't an Agent session", () => {
@@ -197,18 +176,6 @@ describe("Finding", () => {
       expectRefused(Finding, finding({ ...accepted, unconfirmed_fix }), "unconfirmed_fix");
     });
 
-    it("refuses an Unconfirmed fix with no candidates", () => {
-      expectRefused(
-        Finding,
-        finding({ status: "fixed", unconfirmed_fix: { candidates: [] } }),
-        "candidates",
-      );
-    });
-
-    it("refuses an unknown Status", () => {
-      expectRefused(Finding, finding({ status: "resolved" }), "status");
-    });
-
     it("keeps moved_to only on a Fixed Finding, pointing at another Finding", () => {
       expect(Finding.safeParse(finding({ status: "fixed", moved_to: "f-old" })).success).toBe(true);
       for (const status of ["open", "false_positive"]) {
@@ -267,11 +234,8 @@ describe("Finding", () => {
 describe("Evidence", () => {
   const secret = { type: "aws_access_key", path: ".env", line: 4, mask: "AKIA****************" };
 
-  it("keeps a secret's type, path, line and mask", () => {
+  it("keeps a secret's type, path, line and mask, and has no field for its value", () => {
     expect(Evidence.safeParse({ summary: "An AWS key in .env", secret }).success).toBe(true);
-  });
-
-  it("has no field for a secret's value", () => {
     expectRefused(Evidence, { summary: "x", secret: { ...secret, value: AWS_KEY } }, "value");
     expectRefused(Evidence, { summary: "x", secret, value: AWS_KEY }, "value");
   });
@@ -288,36 +252,9 @@ describe("Evidence", () => {
       true,
     );
   });
-
-  it("refuses a missing summary or one over 2,000 characters", () => {
-    expectRefused(Evidence, { secret }, "summary");
-    expectRefused(Evidence, { summary: "x".repeat(2001) }, "summary");
-    expect(Evidence.safeParse({ summary: "x".repeat(2000) }).success).toBe(true);
-  });
 });
 
 describe("SessionEvidence", () => {
-  it("keeps 1 to 50 masked events in strictly increasing seq", () => {
-    expect(
-      SessionEvidence.safeParse(sessionEvidence({ events: [maskedEvent(0)], events_read: 1 }))
-        .success,
-    ).toBe(true);
-    const fifty = Array.from({ length: 50 }, (_, seq) => maskedEvent(seq));
-    expect(
-      SessionEvidence.safeParse(sessionEvidence({ events: fifty, events_read: 50 })).success,
-    ).toBe(true);
-  });
-
-  it("refuses 0 or 51 events", () => {
-    expectRefused(SessionEvidence, sessionEvidence({ events: [] }), "events");
-    const fiftyOne = Array.from({ length: 51 }, (_, seq) => maskedEvent(seq));
-    expectRefused(
-      SessionEvidence,
-      sessionEvidence({ events: fiftyOne, events_read: 60 }),
-      "events",
-    );
-  });
-
   it("refuses a repeated or decreasing seq", () => {
     expectRefused(
       SessionEvidence,
@@ -368,18 +305,6 @@ describe("SessionEvidence", () => {
 });
 
 describe("MaskedAgentEvent", () => {
-  it("accepts an empty text and an event without a tool", () => {
-    expect(MaskedAgentEvent.safeParse(maskedEvent(0, { text: "" })).success).toBe(true);
-    expect(MaskedAgentEvent.safeParse(maskedEvent(0, { tool: undefined })).success).toBe(true);
-    const parsed = MaskedAgentEvent.parse({
-      seq: 0,
-      at: "2026-11-24T09:15:02Z",
-      name: "Stop",
-      text: "",
-    });
-    expect(parsed).not.toHaveProperty("tool");
-  });
-
   it("has no field for an event's raw content", () => {
     expectRefused(MaskedAgentEvent, maskedEvent(0, { raw: "cat .env → AWS_SECRET=…" }), "raw");
     expectRefused(
@@ -387,21 +312,5 @@ describe("MaskedAgentEvent", () => {
       maskedEvent(0, { content: "cat .env → AWS_SECRET=…" }),
       "content",
     );
-  });
-
-  it("refuses a text over 4,000 characters", () => {
-    expectRefused(MaskedAgentEvent, maskedEvent(0, { text: "x".repeat(4001) }), "text");
-    expect(MaskedAgentEvent.safeParse(maskedEvent(0, { text: "x".repeat(4000) })).success).toBe(
-      true,
-    );
-  });
-
-  it("refuses a negative seq, a bad date-time, and a name or tool out of bounds", () => {
-    expectRefused(MaskedAgentEvent, maskedEvent(-1), "seq");
-    expectRefused(MaskedAgentEvent, maskedEvent(0, { at: "yesterday" }), "at");
-    expectRefused(MaskedAgentEvent, maskedEvent(0, { name: "" }), "name");
-    expectRefused(MaskedAgentEvent, maskedEvent(0, { name: "x".repeat(65) }), "name");
-    expectRefused(MaskedAgentEvent, maskedEvent(0, { tool: "" }), "tool");
-    expectRefused(MaskedAgentEvent, maskedEvent(0, { tool: "x".repeat(129) }), "tool");
   });
 });

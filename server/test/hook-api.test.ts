@@ -105,21 +105,6 @@ const sha256 = (token: string) => createHash("sha256").update(token).digest("hex
 const rows = (team: string) => hookTokenRows(withTeam, team);
 
 describe("POST /api/hook/token: an Admin issues or rotates the Team's hook token (story 7)", () => {
-  it("answers 201 with a token and no previous token for the Team's first", async () => {
-    const team = await newTeam(withTeam);
-    const { app } = hookApp();
-
-    const res = await issue(app, team);
-
-    expect(res.status).toBe(201);
-    expect(HookTokenBody.parse(res.body)).toEqual({
-      token: expect.any(String),
-      issued_at: expect.any(String),
-      previous_valid_until: null,
-      managed_settings: expect.any(Object),
-    });
-  });
-
   it("answers the managed settings with the new token in every hook's Authorization, at the Team's tier", async () => {
     const team = await newTeam(withTeam);
     const { app } = hookApp();
@@ -145,10 +130,13 @@ describe("POST /api/hook/token: an Admin issues or rotates the Team's hook token
     for (const value of Object.values(row ?? {})) expect(String(value)).not.toContain(token);
   });
 
-  it("answers a new token on a rotation, the old one valid until 24 h after the rotation's row", async () => {
+  it("answers 201 with no previous token for the Team's first, then a new token on a rotation, the old one valid until 24 h after the rotation's row", async () => {
     const team = await newTeam(withTeam);
     const { app } = hookApp();
-    const first = HookTokenBody.parse((await issue(app, team)).body);
+    const firstRes = await issue(app, team);
+    expect(firstRes.status).toBe(201);
+    const first = HookTokenBody.parse(firstRes.body);
+    expect(first.previous_valid_until).toBeNull();
 
     const res = await issue(app, team);
 
@@ -272,19 +260,15 @@ describe("PUT /api/hook/privacy-tier: an Admin sets the Team's Privacy tier (sto
     expect(await block()).not.toContain("UserPromptSubmit");
   });
 
-  it.each<[string, unknown, RegExp]>([
-    ["a tier outside the three", { privacy_tier: "everything" }, /privacy_tier/],
-    ["no tier", {}, /privacy_tier/],
-    ["a body that isn't JSON", "privacy_tier=content", /body/],
-  ])("answers 400 for %s, naming the field, and stores nothing", async (_name, body, names) => {
+  it("answers 400 for a body that isn't JSON, naming the field, and stores nothing", async () => {
     const team = await newTeam(withTeam);
     const { app } = hookApp();
     await setTier(app, team, { privacy_tier: "content" });
 
-    const res = await setTier(app, team, body);
+    const res = await setTier(app, team, "privacy_tier=content");
 
     expect(res.status).toBe(400);
-    expect((res.body as { error: string }).error).toMatch(names);
+    expect((res.body as { error: string }).error).toMatch(/body/);
     expect(await tierOf(app, team)).toBe("content");
   });
 

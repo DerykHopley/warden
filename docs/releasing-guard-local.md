@@ -43,7 +43,9 @@ Guard Local's binaries release apart from the app, through `.github/workflows/gu
    three land together: the upgrade test refuses a last release with Cargo.toml's own version, so a pin moved before
    the version is bumped turns every container run red. The first time the pin is 0.3.0 or later, change the upgrade
    test's last checks in the same PR: it says no hook and no Claude Code settings file only because a 0.2.0 login
-   adds no hook, and a 0.3.0 login does.
+   adds no hook, and a 0.3.0 login does. The fast lane caches the last release's archive under a key made of those
+   two pins, so the cache follows the tag: the first run after the move downloads the new archive once, and later
+   runs use the cached copy, checked against the same pin.
 
 GitHub may cancel the macOS job when its macOS runners run short ("The job was not acquired by Runner of type
 hosted"); then rerun the failed jobs of the same run ("Re-run failed jobs"). When a tag's run still can't publish,
@@ -58,7 +60,7 @@ install script for the newest one, with Warden's own address and the release's t
 release's archives or its `SHA256SUMS` (not `BINARY_SHA256SUMS`, which only step 4 of "Releasing Guard Local"
 reads). Both are public (no sign-in), limited to 60 requests a minute per address between them, and read the release
 repo through the read-only GitHub app installed on it, as the repository variables `WARDEN_GUARD_LOCAL_RELEASE_REPO`
-and `WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID` name it (step 4 of "[Releasing](releasing.md)"). Without them, or without the
+and `WARDEN_GUARD_LOCAL_RELEASE_INSTALLATION_ID` name it (step 5 of "[Releasing](releasing.md)"). Without them, or without the
 read-only app's settings, both answer 503.
 
 By hand (`gh workflow run guard-local-release.yml`) and on a PR into `main` or `spec/**` that changes the workflow or

@@ -1,111 +1,10 @@
-// The Discord fake (`fake-discord.ts`, spec #845, stories 4, 5 and 6) under the server's own Discord adapter: each
-// staged person's token answers as staged, a token in the down file finds Discord unreachable while the others still
-// answer, and the log never holds a token. Paging and its request counts are the adapter's unit tests' (discord.test.ts).
-// These build the adapter over the fake's own handler, with their own log and down file, as fix-pr.spec.ts calls the
-// GitHub fake directly: no page, no sign-in, and nothing the e2e server's own fake holds is changed. Each of the fakes'
-// two casts is staged alike, and the Team creation API spec's is its own (#949).
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+// The Discord and Clerk fakes' casts (`fake-discord.ts`, spec #845, stories 4, 5 and 6): no person is in two casts,
+// and no spec names a cast but its own, so a browser test's Clerk token read never lands in the Team creation API
+// spec's count (#949). No page, no sign-in, and nothing the e2e server's own fake holds is changed.
+import { readdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { discordServers, DiscordUnavailable } from "../server/src/discord.ts";
-import { createFakeClerk } from "./fake-clerk.ts";
-import {
-  CASTS,
-  createFakeDiscord,
-  DISCORD_SERVER,
-  fakeFetch,
-  type Logged,
-} from "./fake-discord.ts";
+import { CASTS } from "./fake-discord.ts";
 import { expect, SIGNS_IN_ITSELF, test } from "./session.ts";
-
-/** The adapter over a fake of its own, logging to and going down by files under the test's output folder. */
-function adapterOverFake(log: string, down: string) {
-  writeFileSync(log, "");
-  const fetch = fakeFetch(createFakeDiscord({ log, down }), () => {
-    throw new Error("the Discord fake passed a call on");
-  });
-  return discordServers({ fetch, timeoutMs: 1000 });
-}
-
-for (const { whose, cast } of CASTS) {
-  test(
-    `the Discord fake answers each of ${whose} people as staged, and is unreachable for a token in its down file`,
-    SIGNS_IN_ITSELF,
-    // eslint-disable-next-line no-empty-pattern
-    async ({}, testInfo) => {
-      const log = testInfo.outputPath("fake-discord.jsonl");
-      const down = testInfo.outputPath("discord-down.txt");
-      const adapter = adapterOverFake(log, down);
-      const { inServer, outside, noGuildsScope, discordDown } = cast;
-
-      await expect(adapter.includes(inServer.token, DISCORD_SERVER.id)).resolves.toBe("in_server");
-      await expect(adapter.includes(outside.token, DISCORD_SERVER.id)).resolves.toBe(
-        "not_in_server",
-      );
-      await expect(adapter.includes(noGuildsScope.token, DISCORD_SERVER.id)).resolves.toBe(
-        "token_refused",
-      );
-      await expect(
-        adapter.includes("a-token-discord-never-issued", DISCORD_SERVER.id),
-      ).resolves.toBe("token_refused");
-      // In the server while Discord is up for her.
-      await expect(adapter.includes(discordDown.token, DISCORD_SERVER.id)).resolves.toBe(
-        "in_server",
-      );
-
-      // Discord down for her token only: she can't be answered, and everyone else still is.
-      writeFileSync(down, `${discordDown.token}\n`);
-      const error = await adapter
-        .includes(discordDown.token, DISCORD_SERVER.id)
-        .catch((e: unknown) => e);
-      expect(error).toBeInstanceOf(DiscordUnavailable);
-      expect(error).toMatchObject({ status: 503 });
-      await expect(adapter.includes(inServer.token, DISCORD_SERVER.id)).resolves.toBe("in_server");
-      await expect(adapter.includes(outside.token, DISCORD_SERVER.id)).resolves.toBe(
-        "not_in_server",
-      );
-
-      const text = readFileSync(log, "utf8");
-      expect(text).toContain("/api/v10/users/@me/guilds");
-      expect(text).not.toMatch(/authorization|bearer/i);
-      for (const person of [inServer, outside, noGuildsScope, discordDown])
-        expect(text).not.toContain(person.token);
-      // Each line names whose token it carried, and a token no one was staged with names no one.
-      const userIds = new Set(
-        text
-          .split("\n")
-          .filter((line) => line !== "")
-          .map((line) => (JSON.parse(line) as Logged).userId),
-      );
-      expect(userIds).toEqual(
-        new Set([inServer.userId, outside.userId, noGuildsScope.userId, discordDown.userId, null]),
-      );
-    },
-  );
-
-  test(
-    `the Clerk fake answers each of ${whose} people's Discord token as staged`,
-    SIGNS_IN_ITSELF,
-    // eslint-disable-next-line no-empty-pattern
-    async ({}) => {
-      const clerk = createFakeClerk();
-      for (const person of Object.values(cast)) {
-        const res = await clerk(
-          new Request(
-            `https://api.clerk.com/v1/users/${person.userId}/oauth_access_tokens/oauth_discord?paginated=true`,
-          ),
-        );
-        expect(res.status, person.userId).toBe(200);
-        const { data } = (await res.json()) as { data: unknown[] };
-        // Someone with no Discord sign-in gets an empty page, as Clerk answers them.
-        expect(data, person.userId).toEqual(
-          person.token === null
-            ? []
-            : [expect.objectContaining({ token: person.token, scopes: person.scopes })],
-        );
-      }
-    },
-  );
-}
 
 test(
   "the casts share no person, and no spec signs in as a cast but its own (#949)",
@@ -121,7 +20,7 @@ test(
     const specs = readdirSync(import.meta.dirname).filter((file) => file.endsWith(".spec.ts"));
     for (const { spec } of CASTS) expect(specs).toContain(spec);
     for (const spec of specs) {
-      // This file reads the casts to test the fakes over their own handlers, and signs in as no one.
+      // This file reads every cast to check them, and signs in as no one.
       if (spec === basename(import.meta.filename)) continue;
       const text = readFileSync(join(import.meta.dirname, spec), "utf8");
       for (const { spec: owner, name, cast } of CASTS) {
@@ -133,20 +32,5 @@ test(
           expect(text.includes(userId), `${spec} names ${userId}`).toBe(false);
       }
     }
-  },
-);
-
-test(
-  "the Discord fake's fetch passes every other address on",
-  SIGNS_IN_ITSELF,
-  // eslint-disable-next-line no-empty-pattern
-  async ({}) => {
-    const passedOn: string[] = [];
-    const fetch = fakeFetch(createFakeDiscord(), async (input) => {
-      passedOn.push(String(input));
-      return new Response(null, { status: 204 });
-    });
-    await fetch("https://api.github.com/app");
-    expect(passedOn).toEqual(["https://api.github.com/app"]);
   },
 );

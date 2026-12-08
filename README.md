@@ -71,6 +71,9 @@ Then open http://localhost:5173. [Local setup](docs/local-setup.md) says what ea
 
 ## Docs
 
+The architecture map, the two eval reports and the cohort's feedback are also published as web pages, on
+[Warden's site](https://derykhopley.github.io/warden/).
+
 **Using Warden**
 
 - [Connecting GitHub](docs/connecting-github.md): link the Team's Repos, and grant write access for Fix PRs.
@@ -79,7 +82,10 @@ Then open http://localhost:5173. [Local setup](docs/local-setup.md) says what ea
 - [People](docs/people.md): who is in the Team, Invitations, and creating a Team.
 - [Vouch](docs/vouch.md): the Verdict for each Control in a Catalogue, and its Gaps.
 - [CVE data](docs/cve-data.md): the snapshot of public CVE data Patch matches against.
-- [The Judge's eval](docs/eval/README.md): how the Judge is measured, beside its [report](docs/eval/report.md).
+- [The Judge's eval](docs/eval/README.md): how the Judge is measured, beside its [report](docs/eval/report.md)
+  ([on the site](https://derykhopley.github.io/warden/judge-eval.html)).
+- [Ask Warden's eval report](docs/eval/chat-report.md): how Ask Warden's answers are checked
+  ([on the site](https://derykhopley.github.io/warden/ask-warden-eval.html)).
 
 **Running Warden**
 
@@ -93,10 +99,16 @@ Then open http://localhost:5173. [Local setup](docs/local-setup.md) says what ea
 
 - [Checks](docs/checks.md): the fast lane, the browser tests, and running the tests locally.
 - [Owner previews](docs/owner-previews.md): a running copy of any commit, to try before it reaches `main`.
-- [Architecture map](docs/architecture-map.html): every part, file and API route on one zoomable map, with the main flows. Download it and open it in a browser (GitHub shows HTML as source).
+- [Architecture map](https://derykhopley.github.io/warden/architecture-map.html): every part, file and API route on
+  one zoomable map, with the main flows. Its file is [docs/architecture-map.html](docs/architecture-map.html) (GitHub
+  shows HTML as source).
+- [Warden's site](https://derykhopley.github.io/warden/): the map, the eval reports and the cohort's feedback as
+  web pages, built by `scripts/build-pages.mjs` on each change to them on `main`.
 
 **Also**
 
+- [Cohort feedback](docs/cohort-feedback.md): what the first real users reported on live, and what Warden changed
+  for each ([on the site](https://derykhopley.github.io/warden/cohort-feedback.html)).
 - [What Warden stores](docs/data.md), and what leaves the machine.
 - [Secure defaults](docs/secure-defaults.md) and the [threat model](docs/threat-model.md).
 - [Design](docs/design.md): the dashboard's identity, tokens and layout.

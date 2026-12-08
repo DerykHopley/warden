@@ -419,6 +419,7 @@ async function startWarden(withTeam: WithTeam) {
         ms: Math.round(performance.now() - startedAt),
         error,
         at: new Date().toISOString(),
+        review_reason: judged?.reviewReason ?? null,
       };
     };
     const judge = createJudge({

@@ -2,7 +2,8 @@
 # Guard Local's container tests: builds the musl binary and the container-only tests, builds the systemd test image
 # (guard-local/tests/container/), starts it with --systemd=always, and runs the in-container script there, as root
 # for the as-root test and as the test user for the rest. Nothing reaches this machine's own user services. First, it
-# downloads the last release's Linux x86_64 archive from GitHub, pinned below, for the upgrade test.
+# downloads the last release's Linux x86_64 archive from GitHub, pinned below, for the upgrade test (from the cache
+# folder GUARD_LOCAL_LAST_RELEASE_CACHE names, when it's set and the archive is there, as in CI, #1352).
 #   guard-local/scripts/container-test.sh
 # Builds through scripts/cargo.sh (cargo under podman) on a laptop, and with cargo directly when CI is set. What the
 # test container runs is staged in a temporary folder, removed when it ends.
@@ -81,21 +82,38 @@ cleanup() {
 trap cleanup EXIT
 
 # Before any build: the last release's archive, checked against its pinned SHA-256, staged with its SHA256SUMS line
-# and its tag for the upgrade test to install.
-echo "--- downloading the last release, $last_release_tag"
+# and its tag for the upgrade test to install. With GUARD_LOCAL_LAST_RELEASE_CACHE set (CI sets it to the folder its
+# cache step restores, keyed on the tag and hash, #1352), an archive found there is used instead of a download, and
+# checked against the pin just the same; with none there, the downloaded archive is copied in once it has passed the
+# check, for the cache step to save. So the release page counts CI only on a cache miss. Unset, it's downloaded.
 mkdir "$stage/last-release"
 last_archive=$stage/last-release/guard-local-$target.tar.gz
-if ! said=$(curl -fsSL --proto '=https' --proto-redir '=https' --retry 3 -o "$last_archive" "$last_release_url" 2>&1)
-then
-  echo "container-test.sh: couldn't download the last release, $last_release_tag, from $last_release_url" \
-    "(curl: ${said:-no reason given}), so there's no upgrade to test." >&2
-  exit 1
+last_release_cache=${GUARD_LOCAL_LAST_RELEASE_CACHE:-}
+if [[ -n $last_release_cache && -f $last_release_cache/${last_archive##*/} ]]; then
+  echo "--- the last release, $last_release_tag, from the cache ($last_release_cache)"
+  cp -- "$last_release_cache/${last_archive##*/}" "$last_archive"
+  cached=1
+else
+  echo "--- downloading the last release, $last_release_tag"
+  if ! said=$(curl -fsSL --proto '=https' --proto-redir '=https' --retry 3 -o "$last_archive" "$last_release_url" 2>&1)
+  then
+    echo "container-test.sh: couldn't download the last release, $last_release_tag, from $last_release_url" \
+      "(curl: ${said:-no reason given}), so there's no upgrade to test." >&2
+    exit 1
+  fi
+  cached=
 fi
 got=$(sha256sum "$last_archive" | cut -d' ' -f1)
 if [[ $got != "$last_release_sha256" ]]; then
   echo "container-test.sh: the last release's archive ($last_release_tag, guard-local-$target.tar.gz) has SHA-256" \
     "$got, not the pinned $last_release_sha256: it isn't the published release, so nothing was built." >&2
   exit 1
+fi
+echo "--- the last release's archive matches the pinned SHA-256, $last_release_sha256"
+if [[ -n $last_release_cache && -z $cached ]]; then
+  mkdir -p -- "$last_release_cache"
+  cp -- "$last_archive" "$last_release_cache/"
+  echo "--- saved the last release's archive to the cache ($last_release_cache)"
 fi
 printf '%s  %s\n' "$got" "${last_archive##*/}" >"$stage/last-release/SHA256SUMS"
 printf '%s\n' "$last_release_tag" >"$stage/last-release/tag"
