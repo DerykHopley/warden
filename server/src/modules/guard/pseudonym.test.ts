@@ -1,6 +1,6 @@
 // A developer's pseudonym (#183; #100's question 4): HMAC-SHA256 under the Team's key, itself derived from Warden's
 // one pseudonym key with the Team id.
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { developerOf, pseudonym, pseudonymOfUserName } from "./pseudonym.ts";
 
@@ -18,6 +18,11 @@ describe("pseudonym", () => {
     expect(pseudonym(key, "org_b", "alice")).not.toBe(value);
     expect(pseudonym(key, "org_a", "bob")).not.toBe(value);
     expect(pseudonym(randomBytes(32), "org_a", "alice")).not.toBe(value);
+  });
+
+  it("isn't the plain SHA-256 of the developer", () => {
+    const plain = createHash("sha256").update("alice").digest("hex");
+    expect(pseudonym(key, "org_a", "alice")).not.toBe(plain);
   });
 
   it("can't be told apart by moving characters between the Team and the developer", () => {

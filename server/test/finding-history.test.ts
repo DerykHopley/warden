@@ -99,7 +99,26 @@ describe("finding_history is append-only", () => {
     },
   );
 
-  // That warden_app still adds rows is every decision's and Scan's test.
+  it("still takes a new row from warden_app", async () => {
+    await withTeamAs.warden_app(team, (tx) =>
+      tx
+        .insertInto("finding_history")
+        .values({
+          team_id: team,
+          finding_id: "f-1",
+          status_before: "open",
+          status_after: "fixed",
+          severity_before: "high",
+          severity_after: "high",
+          actor_kind: "scan",
+          actor_id: "scan-2",
+          reason: "not seen by Scan scan-2",
+        })
+        .execute(),
+    );
+
+    expect((await rows()).map((row) => row.actor_id)).toEqual(["scan-1", "scan-2"]);
+  });
 });
 
 // 0005_person_decisions: a person's named decision is history too (ADR 0005); an agent only proposes, so never. A

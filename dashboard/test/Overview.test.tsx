@@ -1,6 +1,6 @@
 // The Overview page (story 10, and spec #341's stories 8 and 9): the journey cards with their states in words and their
-// bars, the trend line, the audit section with its answer, Setup pointer, Control rows and credit, and how the page
-// waits for GET /api/overview (its refusals are the shared call's, tested in api.test.ts and Findings.test.tsx). It renders OverviewPage alone with spy props, Warden's server faked; focusing a Control in
+// bars, the trend line, the audit section with its answer, Setup pointer, Control rows and credit, and each answer GET
+// /api/overview can get. It renders OverviewPage alone with spy props, Warden's server faked; focusing a Control in
 // the Ask Warden panel (spec #341, slice 7a) renders the whole App, Clerk faked. Which card is in which state, the
 // trend's and the answer's wordings, and which rows a Catalogue shows with which Verdict, are tested below the page, in
 // overview.test.ts; the Control card's parts, in ControlCard.test.tsx.
@@ -719,13 +719,74 @@ describe("waiting and refusals", () => {
     });
   });
 
+  it("says the server isn't answering when it can't be reached, and Retry asks again", async () => {
+    let answered = 0;
+    open(
+      {},
+      {
+        overview: () => {
+          answered += 1;
+          if (answered === 1) throw new TypeError("Failed to fetch");
+          return answer();
+        },
+      },
+    );
+    expect(await screen.findByText("Warden's server isn't answering")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByRole("list", { name: "The journey" })).toBeInTheDocument();
+  });
+
   it("counts a body that doesn't parse as not answering", async () => {
     open({}, { overview: () => json(200, { ...overview(), level: "expert" }) });
     expect(await screen.findByText("Warden's server isn't answering")).toBeInTheDocument();
   });
 
-  // The refusals, the retries' limit and Retry are the shared call's: api.test.ts, warden-call.test.tsx and Findings'.
-  // This one is useOverview's own: it reads the answer's Team.
+  // The refusals' words are the shared CallRefused's, whose own tests (warden-call.test.tsx, Findings.test.tsx) spec
+  // #1275 is changing; these stay until it lands, so the page's wiring stays proven.
+  it("shows the too-many-attempts notice on a 429", async () => {
+    open(
+      {},
+      {
+        overview: () => json(429, { error: "Too many sign-in attempts" }, { "Retry-After": "12" }),
+      },
+    );
+    expect(
+      await screen.findByText("Too many sign-in attempts. Try again in 12 seconds."),
+    ).toBeInTheDocument();
+  });
+
+  it("asks to choose a Team on a 403", async () => {
+    open({}, { overview: () => json(403, { error: "Choose a Team first" }) });
+    expect(
+      await screen.findByText("Choose a Team first, from the switcher above."),
+    ).toBeInTheDocument();
+  });
+
+  it("says the Team wasn't created on Warden on a 409", async () => {
+    open({}, { overview: () => json(409, { error: "Open it first" }) });
+    expect(
+      await screen.findByText(
+        "This Team wasn't set up on Warden. Choose another Team in the Team switcher, or make one with New Team. To join someone else's Team, ask its Admin for an Invitation.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("list", { name: "The journey" })).not.toBeInTheDocument();
+  });
+
+  it("ends the session on a 401", async () => {
+    const props = open({}, { overview: () => json(401, { error: "Not signed in" }) });
+    await vi.waitFor(() => expect(props.onSessionEnded).toHaveBeenCalled());
+  });
+
+  it("after three more answers about another Team, says the server isn't answering", async () => {
+    open({}, { overview: () => answer({ team: "org_b", open_now: 99 }) });
+    expect(
+      await screen.findByText("Warden's server isn't answering", {}, { timeout: 3000 }),
+    ).toBeInTheDocument();
+    expect(callsTo("/api/overview")).toHaveLength(4);
+    expect(screen.queryByText(/99/)).not.toBeInTheDocument();
+  });
+
+  // useOverview's own: it reads the answer's Team.
   it("asks again when the answer is about another Team, and never shows it", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {

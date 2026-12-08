@@ -164,9 +164,26 @@ describe("GET /api/overview", () => {
     expect(JSON.stringify(body)).not.toContain(teamB);
   });
 
-  // The route sits behind the shared Role check: its no-Team 403 and first-use 409 are require-role.test.ts's.
   it("answers 401 with no session", async () => {
     expect(await getOverview({})).toEqual({ status: 401, body: { error: "Not signed in" } });
+  });
+
+  it("answers 403 with no active Team", async () => {
+    expect(await getOverview(await as("user_member", {}))).toEqual({
+      status: 403,
+      body: { error: "Choose a Team first", code: "no_team" },
+    });
+  });
+
+  it("answers 409 for an Organization Warden has no Team for", async () => {
+    const team = `org_${randomUUID()}`;
+    expect(await getOverview(await as("user_member", activeOrganization(team)))).toEqual({
+      status: 409,
+      body: {
+        error: "This Team wasn't created on Warden: create your own Team, or ask for an Invitation",
+        code: "team_not_opened",
+      },
+    });
   });
 });
 

@@ -346,6 +346,21 @@ describe("App", () => {
     expect(screen.queryByText("Warden's server isn't answering")).not.toBeInTheDocument();
   });
 
+  it("on a 409 team_not_opened, says the Team wasn't created on Warden, and keeps the person signed in", async () => {
+    signIn();
+    serve({ me: () => json(409, TEAM_NOT_CREATED) });
+    render(<App />);
+
+    expect(
+      await screen.findByText(
+        "This Team wasn't set up on Warden. Choose another Team in the Team switcher, or make one with New Team. To join someone else's Team, ask its Admin for an Invitation.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Try again/)).not.toBeInTheDocument();
+    expect(clerk.auth.signOut).not.toHaveBeenCalled();
+    expect(screen.queryByText("Warden's server isn't answering")).not.toBeInTheDocument();
+  });
+
   // The frame's check answers before a callback page mounts, so the callback sent nothing (#709).
   describe("the frame's Team check on a GitHub callback page", () => {
     afterEach(() => window.history.replaceState(null, "", "/"));

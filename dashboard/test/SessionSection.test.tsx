@@ -310,6 +310,11 @@ describe("the Session section's record", () => {
     expect(section.getByRole("button", { name: "Retry the session" })).toBeVisible();
   });
 
+  it("a 401 ends the session", async () => {
+    show(evidence(), { sessionRecord: () => json(401, { error: "signed out" }) });
+    await vi.waitFor(() => expect(onSessionEnded).toHaveBeenCalledOnce());
+  });
+
   it("isn't asked until /api/me says the session is in the Finding's Team, and is asked with that answer's token", async () => {
     let tokens = 0;
     const getTokens = async () => `token-${++tokens}` as string | null;

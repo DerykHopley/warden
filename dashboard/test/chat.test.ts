@@ -293,6 +293,13 @@ describe("loadConversation", () => {
     expect(authorizations("/api/chat/conversation")).toEqual(["Bearer token-1"]);
   });
 
+  it("reads nothing while /api/me names another Team, and fails", async () => {
+    serve({ me: meIn("org_left"), chatConversation: () => json(200, { team: "org_a", turns }) });
+
+    expect(await withFakeTimers(() => load())).toEqual({ kind: "failed" });
+    expect(callsTo("/api/chat/conversation")).toHaveLength(0);
+  });
+
   it("asks again when the conversation is about another Team, and fails rather than show it", async () => {
     serve({ me: meIn("org_a"), chatConversation: () => json(200, { team: "org_left", turns }) });
 
@@ -316,7 +323,7 @@ describe("loadConversation", () => {
     expect(await load()).toEqual({ kind: "failed" });
   });
 
-  // /api/me's 401 and another Team are the Team check's own: askInTeam's tests (patch.test.ts, members.test.ts).
+  // /api/me's 401 is the Team check's own: askInTeam's tests (patch.test.ts, members.test.ts).
   it("ends the session when the read says it has ended", async () => {
     serve({ me: meIn("org_a"), chatConversation: () => json(401, {}) });
 
@@ -344,6 +351,16 @@ describe.each([
   // Both share changeConversations: the Team check and each refusal run once, through startNewChat. clearChat keeps one
   // refusal, the only test of its own words.
   if (method === "POST") {
+    it("sends nothing while /api/me names another Team, and says the Team check's words", async () => {
+      serve({ me: meIn("org_left"), ...answering(noContent) });
+
+      expect(await withFakeTimers(() => change(freshTokens(), "org_a"))).toEqual({
+        kind: "refused",
+        words: NOT_ANSWERING,
+      });
+      expect(sent()).toHaveLength(0);
+    });
+
     it("says the Team check's words for a Team not opened on Warden", async () => {
       serve({ me: () => json(409, TEAM_NOT_CREATED), ...answering(noContent) });
 

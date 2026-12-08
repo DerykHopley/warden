@@ -144,6 +144,17 @@ describe("the person's choice", () => {
 });
 
 describe("Esc", () => {
+  it("closes a floating panel and puts focus back on its button", async () => {
+    open();
+    await screen.findByRole("table");
+    await userEvent.click(askWardenButton());
+
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+
+    expect(queryPanel()).not.toBeInTheDocument();
+    expect(askWardenButton()).toHaveFocus();
+  });
+
   it("in an open form's field closes only the form, keeps the panel open, and puts focus on the form's opener", async () => {
     // No Proposal pending on lodash: one would put the waiting line in the Propose buttons' place.
     open("/findings", { proposals: () => proposalsAnswer([]) });
@@ -843,30 +854,58 @@ describe("the chat, with a Finding in focus", () => {
     grow(1100);
     expect(body.scrollTop).toBe(1008);
   });
+
+  it("while /api/me names another Team, asks nothing and says Warden's server isn't answering", async () => {
+    let switched = false;
+    const meNow = (team: string) => meIn(team, "member", { userId: "user_grace" })();
+    open(`/findings?finding=${ID.lodash}`, {
+      me: () => meNow(switched ? "org_b" : TEAM),
+      chatAnswer: () => answerStream().response,
+    });
+    await screen.findByRole("complementary", { name: "Ask Warden" });
+    await screen.findByRole("table");
+    // Clerk hands out a token for another Team from now on, and /api/me answers about that one.
+    switched = true;
+
+    await send("What is this?");
+
+    await vi.waitFor(() => expect(wardenMessage()).toHaveAttribute("aria-busy", "false"), {
+      timeout: 3000,
+    });
+    expect(linesOf(wardenMessage())).toEqual(["Warden's server isn't answering. Try again."]);
+    expect(callsTo("/api/chat/answers")).toHaveLength(0);
+    expect(sendButton()).toBeEnabled();
+  });
 });
 
 describe("the chat, with no Finding in focus", () => {
-  // Overview with nothing in focus is the e2e test's.
-  it("on Overview with a Control in focus, Send shows that Ask Warden answers about one Finding, and asks no server route", async () => {
-    open("/overview?catalogue=vda-isa-2027.1&control=1.3.3", {
-      overview: () => json(200, overviewBody(TEAM)),
-      control: (_, ref) => json(200, controlDetail(ref)),
-    });
-    await screen.findByRole("complementary", { name: "Ask Warden" });
+  it.each([
+    ["Overview with a Control in focus", "/overview?catalogue=vda-isa-2027.1&control=1.3.3", true],
+    ["Overview with nothing in focus", "/overview", false],
+  ])(
+    "on %s, Send shows that Ask Warden answers about one Finding, and asks no server route",
+    async (_page, url, opensItself) => {
+      open(url, {
+        overview: () => json(200, overviewBody(TEAM)),
+        control: (_, ref) => json(200, controlDetail(ref)),
+      });
+      if (opensItself) await screen.findByRole("complementary", { name: "Ask Warden" });
+      else await userEvent.click(await screen.findByRole("button", { name: /^Ask Warden/ }));
 
-    await send("what should I fix?");
+      await send("what should I fix?");
 
-    expect(messagesShown()).toEqual([
-      ["person", "what should I fix?"],
-      [
-        "warden",
-        "Ask Warden answers about one Finding at a time for now. Open a Finding, then ask about it.",
-      ],
-    ]);
-    expect(callsTo("/api/chat/answers")).toHaveLength(0);
-    expect(within(panel()).getByRole("textbox", { name: "Message" })).toHaveValue("");
-    expect(sendButton()).toBeEnabled();
-  });
+      expect(messagesShown()).toEqual([
+        ["person", "what should I fix?"],
+        [
+          "warden",
+          "Ask Warden answers about one Finding at a time for now. Open a Finding, then ask about it.",
+        ],
+      ]);
+      expect(callsTo("/api/chat/answers")).toHaveLength(0);
+      expect(within(panel()).getByRole("textbox", { name: "Message" })).toHaveValue("");
+      expect(sendButton()).toBeEnabled();
+    },
+  );
 
   it.each([" \n\t "])("adds nothing for a blank message (%j)", async (text) => {
     open();

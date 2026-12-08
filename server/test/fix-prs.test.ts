@@ -103,7 +103,14 @@ describe("record and newest", () => {
 });
 
 describe("the key to findings", () => {
-  // The key is on (team, finding), so a Finding no Team has fails it the same way.
+  it("refuses a PR for a Finding no Team has, and adds no row", async () => {
+    const { team } = await teamWithFinding();
+
+    await expect(fixPrs.record(team, pr(randomUUID(), 1))).rejects.toThrow(/fix_prs_finding/);
+
+    expect(await rows(team)).toEqual([]);
+  });
+
   it("refuses Team B's PR for Team A's Finding, and adds no row to either", async () => {
     const a = await teamWithFinding();
     const teamB = await newTeam(withTeam);

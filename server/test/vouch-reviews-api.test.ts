@@ -231,7 +231,17 @@ describe("POST .../controls/:ref/reviews: a Lead confirms or overrides a Verdict
     expect(listed(await readControls(teamId), "5.2.4")).toMatchObject(expected);
   });
 
-  // An Admin passes the route's Lead check (require-role.test.ts); story 6's list case reviews as one.
+  it("takes an Admin's review", async () => {
+    const teamId = await team();
+
+    const res = await review(teamId, "4.1.3", { outcome: "confirm" }, ADMIN);
+
+    expect(res.status).toBe(201);
+    expect(ControlDetail.parse(res.body)).toMatchObject({
+      review_state: "reviewed",
+      reviews: [{ reviewed_by: ADMIN }],
+    });
+  });
 });
 
 describe("who may review (story 5)", () => {

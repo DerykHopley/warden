@@ -8,7 +8,7 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ControlDetail, ControlReview, Role } from "@warden/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { TEAM_NOT_OPENED, tryAgainIn } from "../src/api.ts";
+import { NOT_ANSWERING, TEAM_NOT_OPENED, tryAgainIn } from "../src/api.ts";
 import { ControlCard } from "../src/ControlCard.tsx";
 import { dayAndTimeWords } from "../src/date-words.ts";
 import type { ClerkUser } from "../src/person-name.ts";
@@ -783,6 +783,20 @@ describe("a review's refusals keep the form open with what was typed", () => {
       "Only a Lead or an Admin can review a Control.",
     );
     expect(card.getByText("A Lead or an Admin reviews this Control.")).toBeVisible();
+  });
+
+  it("while /api/me names another Team, sends no POST and says the server isn't answering", async () => {
+    let team = TEAM;
+    const review = vi.fn(confirmed);
+    const { form, submit } = await openForm("Confirm", {
+      me: () => meIn(team, "lead", { userId: ME })(),
+      review,
+    });
+    team = "org_left";
+    await userEvent.click(submit());
+
+    expect(await form.findByRole("alert", {}, { timeout: 3000 })).toHaveTextContent(NOT_ANSWERING);
+    expect(review).not.toHaveBeenCalled();
   });
 
   it("an ended session ends it, with no line", async () => {

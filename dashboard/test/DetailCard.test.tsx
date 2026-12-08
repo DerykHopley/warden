@@ -1581,7 +1581,11 @@ describe("the card's writes confirm the Finding's Team first (#603)", () => {
       () => json(409, { error: "Team not opened" }),
       "This Team wasn't set up on Warden. Choose another Team in the Team switcher, or make one with New Team. To join someone else's Team, ask its Admin for an Invitation.",
     ],
-    // Its 429 takes the same case into teamCheckWords, whose 429 words Setup's and the Fix PR section's tests read.
+    [
+      "429",
+      () => json(429, {}, { "Retry-After": "30" }),
+      "Too many sign-in attempts. Try again in 30 seconds.",
+    ],
   ])("/api/me's %s stops a decision in its own words, keeping the reason", async (_s, me, line) => {
     serve({ me, findingAction: () => json(200, FALSE_POSITIVE) });
     const { card } = show(OPEN, listed([]), { role: "lead" });
