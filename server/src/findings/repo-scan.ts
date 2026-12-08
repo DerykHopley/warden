@@ -8,7 +8,10 @@ import { sql, type RawBuilder, type SqlBool } from "kysely";
  * report is a Scan of a laptop (#823), not of the Team's repos; a queued Scan, or one that covered a Repo as well as a
  * Device (the demo seed's), is a Repo Scan (#1316). Usable as a Kysely `where` and inside a `sql` template alike.
  */
-export function isRepoScan(alias: string): RawBuilder<SqlBool> {
+/** The aliases the reads give the `scans` table; a literal type, so a mistyped alias fails `tsc`, not at run time. */
+export type ScansAlias = "scans" | "s";
+
+export function isRepoScan(alias: ScansAlias): RawBuilder<SqlBool> {
   const column = (name: string) => sql.ref(`${alias}.${name}`);
   const coverage = sql`select 1 from scan_coverage repo_scan_coverage
                         where repo_scan_coverage.team_id = ${column("team_id")}
