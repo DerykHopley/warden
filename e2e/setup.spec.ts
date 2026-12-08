@@ -482,7 +482,9 @@ test("an Admin presses Scan now on three Repos and sees the Scan start, each Rep
   const lines = repos.locator(".scan-progress-repos li");
   const CHECKING_FOR = "Checking for: secrets, agent permissions and agent tools.";
   await expect(repos.getByText("Never scanned")).toHaveCount(3);
-  await expect(status).toHaveCount(0);
+  // No panel yet: only its status region, empty on the page, so a screen reader announces the start (#1321).
+  await expect(status).toBeEmpty();
+  await expect(bar).toHaveCount(0);
 
   await repos.getByRole("button", { name: "Scan now" }).click();
   await expect(status).toHaveText("Starting the Scan…");

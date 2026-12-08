@@ -2,6 +2,7 @@
 // Scan progress (spec #1275, story 8), below the page: what the panel under Scan now says for one Scan, from the
 // progress `GET /api/repos` answers on each Repo's last Scan: the first line, the bar, and one line per Repo.
 import {
+  assetKey,
   RuleTopic,
   type DoneAsset,
   type DoneAssetOutcome,
@@ -201,6 +202,21 @@ describe("scanProgressView", () => {
       }),
     );
     for (const line of view.lines) expect(line.words).not.toMatch(/clean/);
+  });
+
+  it("keys each line by its Repo's asset key, and carries a done Repo's outcome (null before it's done)", () => {
+    const view = scanProgressView(
+      scan("running", {
+        current: PLANNER,
+        finished: [done(ROBOT_ARM, "partial", 1)],
+      }),
+    );
+
+    expect(view.lines.map((line) => [line.key, line.outcome])).toEqual([
+      [assetKey(ROBOT_ARM), "partial"],
+      [assetKey(PLANNER), null],
+      [assetKey(DOCS_SITE), null],
+    ]);
   });
 
   it("says what it checks for: every RuleTopic, in its order, in What Warden checked's words", () => {

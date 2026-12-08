@@ -880,7 +880,15 @@ describe("SetupPage: Scan now (story 2)", () => {
   /** The Scan progress panel's first line (spec #1275, story 8), which took the place of "A Scan is under way.". */
   const STARTING = "Starting the Scan…";
   const OLD_UNDER_WAY = "A Scan is under way.";
-  const panelLine = () => repos().queryByRole("status");
+  /**
+   * The panel's first line, or null with no panel. With none, its status region waits on the page empty, so a screen
+   * reader announces the first line (#1321); `statusRegion` gives the region itself.
+   */
+  const statusRegion = () => repos().queryByRole("status");
+  const panelLine = () => {
+    const region = statusRegion();
+    return region?.textContent ? region : null;
+  };
   const bar = () => repos().queryByRole("progressbar", { name: "Scan progress" });
   /** Scan now is ready again: neither disabled nor `aria-disabled`, as it is while busy or a Scan is under way. */
   const expectReady = () => {
@@ -1103,6 +1111,28 @@ describe("SetupPage: Scan now (story 2)", () => {
     expect(scanNow()).not.toHaveAttribute("aria-busy", "true");
   });
 
+  it("has the panel's status region on the page, empty, before the press, and says 'Starting the Scan…' in it, so a screen reader announces the start (#1321)", async () => {
+    const started = deferred<Response>();
+    // The list isn't read again before the test ends, so the started Scan stays queued.
+    const reread = deferred<Response>();
+    let reads = 0;
+    renderSetup("lead", {
+      repos: () => (reads++ === 0 ? reposOf(repo("web", "done"))() : reread.promise),
+      startScan: () => started.promise,
+    });
+
+    await repos().findByRole("button", { name: "Scan now" });
+    const region = statusRegion()!;
+    expect(region).toBeEmptyDOMElement();
+    expect(bar()).toBeNull();
+    await userEvent.click(scanNow());
+    started.resolve(json(202, scan("queued")));
+
+    await vi.waitFor(() => expect(region).toHaveTextContent(STARTING));
+    expect(statusRegion()).toBe(region);
+    expect(repos().getAllByRole("status")).toHaveLength(1);
+  });
+
   it("reads the started repos as queued from the 202 at once, with the progress panel's 'Starting the Scan…' in place of 'A Scan is under way.', so a click before the list answers again sends nothing (#1321)", async () => {
     const reread = deferred<Response>();
     let reads = 0;
@@ -1114,7 +1144,8 @@ describe("SetupPage: Scan now (story 2)", () => {
 
     await userEvent.click(await repos().findByRole("button", { name: "Scan now" }));
 
-    expect(await repos().findByRole("status")).toHaveTextContent(STARTING);
+    // The status region is on the page before the press (#1321), so wait for its words, not for it.
+    await vi.waitFor(() => expect(panelLine()).toHaveTextContent(STARTING));
     expect(repos().queryByText(OLD_UNDER_WAY)).toBeNull();
     expect(bar()).toHaveAttribute("aria-valuenow", "0");
     expect(bar()).toHaveAttribute("aria-valuemax", "1");
@@ -1413,6 +1444,57 @@ describe("SetupPage: Scan now (story 2)", () => {
         expect(panelLine()).toHaveTextContent(headline);
       },
     );
+
+    it("keeps the ended Scan it showed while an older Scan still runs, until a Scan queued after it starts (#1321)", async () => {
+      const web = { kind: "repo" as const, ref: "https://github.com/acme/web" };
+      const api = { kind: "repo" as const, ref: "https://github.com/acme/api" };
+      const older = scan("running", {
+        id: "0b6f1e9c-2d1f-4c55-9a3e-7f1d2c3b4a51",
+        queued_at: "2026-11-25T09:00:00.000Z",
+        assets: [web],
+        progress: { current: web, done: [] },
+      });
+      const shownRunning = scan("running", {
+        id: "0b6f1e9c-2d1f-4c55-9a3e-7f1d2c3b4a52",
+        queued_at: "2026-11-25T09:05:00.000Z",
+        assets: [api],
+        progress: { current: api, done: [] },
+      });
+      const shownDone = scan("done", {
+        ...shownRunning,
+        state: "done",
+        ended_at: ENDED,
+        progress: { current: null, done: [{ asset: api, outcome: "read", found: 0 }] },
+      });
+      const later = scan("queued", {
+        id: "0b6f1e9c-2d1f-4c55-9a3e-7f1d2c3b4a53",
+        queued_at: "2026-11-25T09:20:00.000Z",
+        assets: [api],
+      });
+      const answers = [
+        reposOf(repo("web", older), repo("api", shownRunning)),
+        reposOf(repo("web", older), repo("api", shownDone)),
+        reposOf(repo("web", older), repo("api", shownDone)),
+        reposOf(repo("web", older), repo("api", later)),
+      ];
+      let reads = 0;
+      renderSetup("admin", { repos: () => answers[Math.min(reads++, answers.length - 1)]!() });
+      await vi.waitFor(() =>
+        expect(panelLine()).toHaveTextContent("Checking https://github.com/acme/api · 1 of 1 Repo"),
+      );
+
+      await act(() => vi.advanceTimersByTimeAsync(5_100));
+      await vi.waitFor(() => expect(callsTo("/api/repos")).toHaveLength(2));
+      await vi.waitFor(() => expect(panelLine()).toHaveTextContent("Scan done."));
+      // The older Scan still runs, so the list is read again, and the ended Scan stays.
+      await act(() => vi.advanceTimersByTimeAsync(5_100));
+      await vi.waitFor(() => expect(callsTo("/api/repos")).toHaveLength(3));
+      expect(panelLine()).toHaveTextContent("Scan done.");
+
+      await act(() => vi.advanceTimersByTimeAsync(5_100));
+      await vi.waitFor(() => expect(callsTo("/api/repos")).toHaveLength(4));
+      await vi.waitFor(() => expect(panelLine()).toHaveTextContent("Starting the Scan…"));
+    });
 
     it("asks the header's first-day start again once, when the Scan under way ends (#945)", async () => {
       const states: ScanState[] = ["running", "failed"];

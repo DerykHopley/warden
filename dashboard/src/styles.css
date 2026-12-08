@@ -1784,6 +1784,11 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   font-weight: 600;
 }
 
+/* With no Scan shown, the status region waits on the page empty (so its first line is announced), taking no room. */
+.scan-progress-head:empty {
+  margin: 0;
+}
+
 .scan-progress-bar {
   display: block;
   height: 6px;

@@ -1,11 +1,26 @@
 // Scan progress (spec #1275, story 8): what the panel under Scan now says about one Scan, from the progress its body
 // carries (`ScanBody.progress`). Pure, so Me's Scan step can show the same panel.
-import { assetKey, RuleTopic, type DoneAsset, type ScanBody } from "@warden/contracts";
+import {
+  assetKey,
+  RuleTopic,
+  type DoneAsset,
+  type DoneAssetOutcome,
+  type ScanBody,
+} from "@warden/contracts";
 import { TOPIC_WORDS } from "./findings.ts";
 import { listed } from "./list-words.ts";
 
-/** One Repo of the Scan: its mark (hidden from screen readers), its ref, and its words, or null for none. */
-export type ProgressLine = { mark: "✓" | "–" | "…" | "·"; ref: string; words: string | null };
+/**
+ * One Repo of the Scan: its asset key (`assetKey`), its mark (hidden from screen readers), its ref, its words or null
+ * for none, and its outcome once done (null before), so only a Repo read in full draws its ✓ as clean.
+ */
+export type ProgressLine = {
+  key: string;
+  mark: "✓" | "–" | "…" | "·";
+  ref: string;
+  words: string | null;
+  outcome: DoneAssetOutcome | null;
+};
 
 export type ScanProgressView = {
   /** The panel's first line, which a screen reader hears change. */
@@ -77,11 +92,13 @@ export function scanProgressView(scan: ScanBody): ScanProgressView {
   const lines = scan.assets.map((asset): ProgressLine => {
     const key = assetKey(asset);
     const entry = finished.get(key);
-    if (entry !== undefined) return { ref: asset.ref, ...doneLine(entry) };
-    if (reading !== null && key === assetKey(reading)) {
-      return { mark: "…", ref: asset.ref, words: "checking" };
+    if (entry !== undefined) {
+      return { key, ref: asset.ref, ...doneLine(entry), outcome: entry.outcome };
     }
-    return { mark: "·", ref: asset.ref, words: null };
+    if (reading !== null && key === assetKey(reading)) {
+      return { key, mark: "…", ref: asset.ref, words: "checking", outcome: null };
+    }
+    return { key, mark: "·", ref: asset.ref, words: null, outcome: null };
   });
 
   return {
