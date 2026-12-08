@@ -359,32 +359,16 @@ describe("loadConfig", () => {
       },
     );
 
-    it.each([
-      [
-        "only the client id",
-        { GITHUB_WRITE_APP_CLIENT_ID: githubWrite.GITHUB_WRITE_APP_CLIENT_ID },
-        ["GITHUB_WRITE_APP_CLIENT_SECRET", "GITHUB_WRITE_APP_PRIVATE_KEY"],
-      ],
-      [
-        "the id and secret, the key empty",
-        { ...githubWrite, GITHUB_WRITE_APP_PRIVATE_KEY: "" },
-        ["GITHUB_WRITE_APP_PRIVATE_KEY"],
-      ],
-      [
-        "only the secret and key",
-        {
-          GITHUB_WRITE_APP_CLIENT_SECRET: githubWrite.GITHUB_WRITE_APP_CLIENT_SECRET,
-          GITHUB_WRITE_APP_PRIVATE_KEY: appKey,
-        },
-        ["GITHUB_WRITE_APP_CLIENT_ID"],
-      ],
-    ])("with %s, names each missing one and no value", (_name, some, missing) => {
+    // A key left empty, or the id alone missing, is the read app's case and the whitespace rows above: both apps share
+    // one reader.
+    it("with only the client id, names each missing one and no value", () => {
+      const some = { GITHUB_WRITE_APP_CLIENT_ID: githubWrite.GITHUB_WRITE_APP_CLIENT_ID };
       const error = configError(() => loadConfig({ ...env, ...some }));
-      expect(error.variables).toEqual(missing);
-      for (const value of Object.values(some).filter((value) => value !== "")) {
-        expect(error.message).not.toContain(value);
-      }
-      expect(error.message).not.toContain("BEGIN");
+      expect(error.variables).toEqual([
+        "GITHUB_WRITE_APP_CLIENT_SECRET",
+        "GITHUB_WRITE_APP_PRIVATE_KEY",
+      ]);
+      expect(error.message).not.toContain(some.GITHUB_WRITE_APP_CLIENT_ID);
     });
 
     // The read app's cases above cover each kind of bad key; this one shows the write app's key is checked the same way.
@@ -856,16 +840,13 @@ describe("gitHubReaderSettings (the Scan Job's)", () => {
     expect(error.message).not.toContain(reader.GITHUB_APP_CLIENT_ID);
   });
 
-  it.each([
-    ["a value that isn't a PEM", "not-a-key-value"],
-    ["a public key", publicKey],
-    ["a private key that isn't RSA", ecKey],
-  ])("refuses a key that is %s, naming GITHUB_APP_PRIVATE_KEY and no value", (_name, value) => {
+  // A value that isn't a PEM, and a public key, are loadConfig's rows: both read the key with one check.
+  it("refuses a key that is a private key that isn't RSA, naming GITHUB_APP_PRIVATE_KEY and no value", () => {
     const error = configError(() =>
-      gitHubReaderSettings({ ...reader, GITHUB_APP_PRIVATE_KEY: value }),
+      gitHubReaderSettings({ ...reader, GITHUB_APP_PRIVATE_KEY: ecKey }),
     );
     expect(error.variables).toEqual(["GITHUB_APP_PRIVATE_KEY"]);
-    expect(error.message).not.toContain(value);
+    expect(error.message).not.toContain(ecKey);
     expect(error.message).not.toContain("BEGIN");
   });
 });
@@ -918,59 +899,14 @@ describe("judgeSettings (the Scan Job's, for a Judge run)", () => {
     },
   );
 
-  it("reads both Langfuse keys, with Langfuse's EU region unless LANGFUSE_BASE_URL names another", () => {
-    const keys = { LANGFUSE_PUBLIC_KEY: "pk-lf-1", LANGFUSE_SECRET_KEY: "sk-lf-1" };
-    expect(judgeSettings(keys).langfuse).toEqual({
-      publicKey: "pk-lf-1",
-      secretKey: "sk-lf-1",
-      baseUrl: "https://cloud.langfuse.com",
-    });
-    expect(
-      judgeSettings({ ...keys, LANGFUSE_BASE_URL: "https://us.cloud.langfuse.com" }).langfuse
-        ?.baseUrl,
-    ).toBe("https://us.cloud.langfuse.com");
-  });
-
-  it.each([
-    ["LANGFUSE_PUBLIC_KEY", { LANGFUSE_PUBLIC_KEY: "pk-lf-planted" }, "LANGFUSE_SECRET_KEY"],
-    ["LANGFUSE_SECRET_KEY", { LANGFUSE_SECRET_KEY: "sk-lf-planted" }, "LANGFUSE_PUBLIC_KEY"],
-  ])("refuses %s alone, naming the one missing and no value", (_name, env, missing) => {
-    const error = configError(() => judgeSettings(env));
-    expect(error.variables).toEqual([missing]);
-    expect(error.message).not.toContain("planted");
-  });
-
-  it.each(["http://langfuse.example", "langfuse.example", "ftp://langfuse.example"])(
-    "refuses LANGFUSE_BASE_URL=%s, which isn't https, naming the variable",
-    (url) => {
-      const error = configError(() =>
-        judgeSettings({
-          LANGFUSE_PUBLIC_KEY: "pk-lf-1",
-          LANGFUSE_SECRET_KEY: "sk-lf-1",
-          LANGFUSE_BASE_URL: url,
-        }),
-      );
-      expect(error.variables).toEqual(["LANGFUSE_BASE_URL"]);
-      expect(error.message).not.toContain("langfuse.example");
-    },
-  );
-
-  it("traces nothing, and doesn't stop the run, for a LANGFUSE_BASE_URL that isn't https with neither key set", () => {
-    expect(
-      judgeSettings({ LANGFUSE_BASE_URL: "http://langfuse.example" }).langfuse,
-    ).toBeUndefined();
-  });
+  // The LANGFUSE_* rows are loadConfig's: both read them with one reader, and the Scan Job's process test shows a Judge
+  // run reads them.
 
   it("turns localhost on with WARDEN_JUDGE_LOCALHOST=1", () => {
     expect(judgeSettings({ WARDEN_JUDGE_LOCALHOST: "1" }).allowLocalhost).toBe(true);
   });
 
-  it("refuses WARDEN_JUDGE_LOCALHOST=yes, naming the variable", () => {
-    expect(configError(() => judgeSettings({ WARDEN_JUDGE_LOCALHOST: "yes" })).variables).toEqual([
-      "WARDEN_JUDGE_LOCALHOST",
-    ]);
-  });
-
+  // Any other value than 1 is loadConfig's row; a whitespace-only one, below, is the same refusal here.
   it("still refuses a whitespace-only WARDEN_JUDGE_LOCALHOST", () => {
     expect(configError(() => judgeSettings({ WARDEN_JUDGE_LOCALHOST: " " })).variables).toEqual([
       "WARDEN_JUDGE_LOCALHOST",
