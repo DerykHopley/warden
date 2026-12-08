@@ -200,6 +200,9 @@ const stepCard = () =>
   within(screen.getByRole("region", { name: "Your first day" })).getAllByRole("region")[0]!;
 const hidePath = () =>
   screen.getByRole("button", { name: "I know my way around: show every page" });
+/** Whether `a` comes before `b` in the page. */
+const before = (a: HTMLElement, b: HTMLElement) =>
+  (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
 /** The start of a Team that has started nothing. */
 const START: FirstDayStartBody = {
   productAdded: false,
@@ -317,9 +320,6 @@ describe("an Admin's first day path (#1358)", () => {
     within(within(yourModules()!).getByRole("region", { name: module }))
       .getAllByRole("listitem")
       .map((item) => [item.textContent, within(item).getByRole("link").getAttribute("href")]);
-  /** Whether `a` comes before `b` in the page. */
-  const before = (a: HTMLElement, b: HTMLElement) =>
-    (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
   /** What the card says: its kicker, its title, what you'll get (or Done.), and its one link. */
   const cardSays = () => {
     const card = stepCard();
@@ -774,6 +774,20 @@ describe("an Admin's first day path (#1358)", () => {
     await vi.waitFor(() => expect(props.onSessionEnded).toHaveBeenCalled());
   });
 
+  it("signs out when Your modules' Overview read under a done path answers the session ended", async () => {
+    const props = renderMe("admin", {
+      firstDayStart: startOf({
+        githubConnected: true,
+        reposChosen: true,
+        scanRun: true,
+        invited: true,
+      }),
+      overview: () => json(401, { error: "signed out" }),
+    });
+
+    await vi.waitFor(() => expect(props.onSessionEnded).toHaveBeenCalled());
+  });
+
   // #1391: Your modules' facts come from the first-day start read and the Overview, never the Team's whole lists.
   const LISTS = [
     "/api/github/installations",
@@ -814,6 +828,26 @@ describe("an Admin's first day path (#1358)", () => {
     await yourSessions();
 
     expect(listReads()).toEqual([0, 1, 0, 0, 0]);
+  });
+
+  it("takes Your modules' start from the path's under a done path, reading only the Overview of its own, so the two agree", async () => {
+    // Only the first start read answers: a second one, refused, would leave Connect GitHub not Done in Your modules.
+    let startReads = 0;
+    renderMe("admin", {
+      firstDayStart: () =>
+        startReads++ === 0
+          ? json(200, { ...SCANNED, githubConnected: true, reposChosen: true, invited: true })
+          : json(500, { error: "boom" }),
+    });
+    await screen.findByRole("region", { name: "Your modules" });
+    await yourSessions();
+
+    expect(moduleSteps("Guard").slice(0, 2)).toEqual([
+      ["Connect GitHub Done", "/setup#setup-github"],
+      ["Choose Repos Done", "/setup#setup-repos"],
+    ]);
+    expect(callsTo("/api/me/first-day/start")).toHaveLength(1);
+    expect(callsTo("/api/overview")).toHaveLength(1);
   });
 
   it("leaves the agent hook, Scan and Catalogue steps not Done when the Overview is refused, the rest as the start read says", async () => {
@@ -1712,9 +1746,6 @@ describe("You're set up (#1391)", () => {
           item.querySelector(".muted")?.textContent,
         ];
       });
-  /** Whether `a` comes before `b` in the page. */
-  const before = (a: HTMLElement, b: HTMLElement) =>
-    (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
 
   it("gives an Admin whose four steps are Done the five Next items under the step card, the Fix PRs item's What does this mean? closed", async () => {
     renderMe("admin", { firstDayStart: ADMIN_DONE });

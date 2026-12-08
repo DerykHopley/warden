@@ -15,6 +15,7 @@ import {
   type PathStepId,
 } from "./first-day-path.ts";
 import { WRITE_ANCHOR } from "./github-setup.ts";
+import { HOOK_ANCHOR } from "./hook.ts";
 import { ME_PAGE } from "./landing.ts";
 import { LAPTOP_PROFILES_ANCHOR } from "./laptop-profiles.ts";
 import { CATALOGUES_ANCHOR } from "./vouch.ts";
@@ -151,7 +152,7 @@ const NEXT_ADMIN: NextItem[] = [
   },
   {
     title: "Turn on the agent hook",
-    href: "/setup#setup-hook",
+    href: `/setup#${HOOK_ANCHOR}`,
     line: "See what your coding agents do, and catch risky sessions.",
   },
   {

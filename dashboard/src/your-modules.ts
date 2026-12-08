@@ -11,6 +11,7 @@ import {
 } from "@warden/contracts";
 import type { GetToken } from "./api.ts";
 import { GITHUB_ANCHOR, REPOS_ANCHOR } from "./github-setup.ts";
+import { HOOK_ANCHOR } from "./hook.ts";
 import { LAPTOP_PROFILES_ANCHOR } from "./laptop-profiles.ts";
 import { CONNECT_LAPTOP_ANCHOR, fetchFirstDayStart } from "./me.ts";
 import { AUDIT_ANCHOR, fetchOverview } from "./overview.ts";
@@ -108,7 +109,13 @@ function moduleSteps(start: TeamStart): Record<Module, { name: string; steps: St
           "/findings?module=guard",
           start.guardScanRun,
         ),
-        step("agent-hook", "Turn on the agent hook", "/setup#setup-hook", start.hookSending, true),
+        step(
+          "agent-hook",
+          "Turn on the agent hook",
+          `/setup#${HOOK_ANCHOR}`,
+          start.hookSending,
+          true,
+        ),
       ],
     },
     patch: {

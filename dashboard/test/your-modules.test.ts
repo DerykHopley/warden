@@ -67,11 +67,11 @@ const HOOK_SENDING: Partial<OverviewBody> = {
 };
 const CATALOGUE_ON: Partial<OverviewBody> = { audit: isaOn() };
 
-/** The two reads' answers: the start read's facts, and the Overview's (null: refused or not answering). */
-type Reads = { start?: Partial<FirstDayStartBody>; overview?: Partial<OverviewBody> | null };
+/** The two reads' answers: the start read's facts, and the Overview's. */
+type Reads = { start?: Partial<FirstDayStartBody>; overview?: Partial<OverviewBody> };
 
 const startOf = ({ start = {}, overview: fields = {} }: Reads): TeamStart =>
-  modulesStart({ ...NO_START, ...start }, fields === null ? null : overview(fields));
+  modulesStart({ ...NO_START, ...start }, overview(fields));
 
 /** Each card as "<name>: <state>", the state "Set up" or "n of m done". */
 const states = (reads: Reads, laptop: OwnLaptop = NO_PROFILE) =>
@@ -161,24 +161,6 @@ describe("yourModules", () => {
     ],
   ])("with %s, marks just those steps Done", (_, reads, done) => {
     expect(doneSteps(reads)).toEqual(done);
-  });
-
-  it("counts a refused Overview's facts as not Done: the hook, the Scans and the Catalogue, the start read's as read", () => {
-    const start = { githubConnected: true, reposChosen: true, productAdded: true };
-    expect(doneSteps({ start, overview: null })).toEqual([
-      "Guard: Connect GitHub",
-      "Guard: Choose Repos",
-      "Patch: Add a Product",
-    ]);
-    expect(modulesStart(null, null)).toEqual({
-      githubConnected: false,
-      reposChosen: false,
-      guardScanRun: false,
-      patchScanRun: false,
-      hookSending: false,
-      productAdded: false,
-      catalogueOn: false,
-    });
   });
 
   it.each<[string, Reads, string[]]>([

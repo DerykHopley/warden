@@ -10,6 +10,9 @@ import { callWarden, parsed, type GetToken, type Refused } from "./api.ts";
 import { refusalOf, type ChangeRefused } from "./change-refused.ts";
 import { confirmTeam } from "./products.ts";
 
+/** Setup's anchor for the Agent hook section. */
+export const HOOK_ANCHOR = "setup-hook";
+
 export type HookSettingsResult =
   | { kind: "settings"; settings: HookSettingsBody }
   /** 403: only an Admin reads the hook settings. */
