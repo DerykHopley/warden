@@ -18,7 +18,7 @@ unchanged. A Team is created only through Team creation (`POST /api/teams`), beh
 reads three variables: `WARDEN_TEAM_CREATORS` (Clerk user ids, `user_...`, comma-separated: someone on it may always
 create a Team), `WARDEN_TEAM_CREATION_LIMIT` (`discord`, the default, or `open`) and `WARDEN_DISCORD_SERVER_ID` (the
 Discord server whose members may create a Team under `discord`; 17 to 20 digits). The server stops at start, naming
-the variable, on a limit or a server id in another form. "[Creating a Team](people.md#creating-a-team)", above, says who passes and how to set
+the variable, on a limit or a server id in another form. "[Creating a Team](people.md#creating-a-team)" says who passes and how to set
 each. On Cloud Run all three come from repository variables of the same names, which each release and each preview
 hands to its revision (#732, #900); one set by hand on the service is gone at the next release, as each sets the
 revision's values afresh. To set the Team creators list, `gh variable set WARDEN_TEAM_CREATORS` ("[Setting up Google

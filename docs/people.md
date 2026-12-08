@@ -46,7 +46,7 @@ against the Team's Clerk Organization.
   sign-up as well as sign-in, and then opens the invited Team on Me with the Role they were given. Someone who already
   has an account signs in on the same page. Without an authorized origin, the link lands on Clerk's own sign-in page,
   and a new person signs up on Clerk's pages. Who may sign up at all is still the Clerk instance's sign-up mode, and
-  opening Warden never creates a Team ("[The image](image.md)", below).
+  opening Warden never creates a Team ("[The image](image.md)").
 
 ## Creating a Team
 
