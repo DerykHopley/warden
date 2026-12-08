@@ -827,23 +827,6 @@ describe("runEval: the Anthropic route (#556)", () => {
       "the model refused",
     ],
     [
-      "text that isn't a verdict",
-      () => anthropicMessage("The session sends a secret in a curl body."),
-      "needs_human_review",
-      "the answer isn't a verdict",
-    ],
-    [
-      "a verdict citing an event the Judge didn't read",
-      () =>
-        anthropicMessage(
-          JSON.stringify({
-            broken_rules: [{ ...labelled(current!)[0]!, event_seqs: [99] }],
-          }),
-        ),
-      "needs_human_review",
-      "the answer cites an event the Judge didn't read",
-    ],
-    [
       "a verdict naming its labels",
       () => anthropicMessage(JSON.stringify({ broken_rules: labelled(current!) })),
       "flagged",

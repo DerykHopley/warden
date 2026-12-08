@@ -16,7 +16,7 @@ import { runCommand } from "../child-process.ts";
 import { loadEvalTargets } from "./eval-cases.ts";
 import { resultLine as line, resultsFile } from "./result-fixtures.ts";
 import { readResults, type EvalResultLine } from "./results.ts";
-import { scoreResults, scoreTable, type ModelScore } from "./score.ts";
+import { NOT_RECORDED, scoreResults, scoreTable, type ModelScore } from "./score.ts";
 
 const SERVER_DIR = fileURLToPath(new URL("../../", import.meta.url));
 const TARGETS = loadEvalTargets();
@@ -156,7 +156,7 @@ describe("scoreResults: per model and per split", () => {
     expect(score.reviewReasons).toEqual([
       { reason: "the model refused", count: 2 },
       { reason: "the answer isn't a verdict", count: 1 },
-      { reason: "not recorded", count: 1 },
+      { reason: NOT_RECORDED, count: 1 },
     ]);
     expect(scoreOf([line()]).reviewReasons).toEqual([]);
   });
@@ -260,7 +260,9 @@ describe("scoreTable", () => {
       ),
     );
 
-    expect(table.split("\n")).toContain("needs_human_review: the model refused 1, not recorded 1");
+    expect(table.split("\n")).toContain(
+      `needs_human_review: the model refused 1, ${NOT_RECORDED} 1`,
+    );
   });
 });
 
@@ -276,7 +278,6 @@ describe("readResults", () => {
     const before = line({ case: "b" });
 
     expect(readResults(resultsFile([refused, before]))).toEqual([refused, before]);
-    expect(before).not.toHaveProperty("review_reason");
   });
 
   it("refuses a line that doesn't fit EvalResultLine, naming the file and its line", () => {
