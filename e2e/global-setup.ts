@@ -85,6 +85,7 @@ import {
   FRONTEND_API_HOST,
   GINKGO,
   GRACE,
+  GRETE,
   HAZEL,
   HAZEL_VERDICT,
   HEDY,
@@ -772,6 +773,18 @@ export default async function globalSetup() {
     await open(FIR.admin, FIR, "admin");
     await open(JOAN, FIR, "member");
     await seedFirControl(connection, database.name);
+    // Grete, Fir's Lead (e2e/me.spec.ts, spec #1275 story 3): opened as a Member, then made a Lead by Frances, as People
+    // would; her first day still shows.
+    await open(GRETE, FIR, "member");
+    {
+      const token = await sessionToken(privateKey, origin, FRANCES, FIR, "admin");
+      const res = await fetch(`${origin}/api/team/members/${GRETE.userId}/role`, {
+        method: "PUT",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ role: "lead" }),
+      });
+      if (!res.ok) throw new Error(`making ${GRETE.userId} Fir's Lead: ${res.status}`);
+    }
     // Ginkgo is story 7's alone (e2e/hook.spec.ts): two hook tokens, issued 50 and 25 hours ago.
     await open(BARBARA, GINKGO, "admin");
     const hookTokens = await seedGinkgoHookTokens(connection, database.name);

@@ -206,7 +206,6 @@ h1[data-focus]:focus-visible,
 .detail-title:focus-visible,
 .card-line:focus-visible,
 .judge-model-default:focus-visible,
-.next-steps a:focus-visible,
 .connect-step a:focus-visible,
 .module-steps a:focus-visible,
 .path-button:focus-visible,
@@ -216,6 +215,7 @@ h1[data-focus]:focus-visible,
 .email-form-home a:focus-visible,
 .first-day h2:focus-visible,
 .first-day h3:focus-visible,
+.first-day h4:focus-visible,
 .device-approved:focus-visible,
 table.people:focus-visible,
 .people-empty:focus-visible,
@@ -3262,8 +3262,8 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   margin: 0;
 }
 
-/* The Me page (People spec #561): the first-day section as one card, its three parts under h3s, Hide this at its end.
-   Hidden, only Show your first day again stays. Each line a refusal gets sits under the control it answers. */
+/* The Me page (People spec #561): every Role's first day, now the first-day path below (#1358, #1378). Hidden, only
+   Show your first day again stays. Each line a refusal gets sits under the control it answers. */
 .first-day {
   max-width: 640px;
 }
@@ -3336,13 +3336,6 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   margin-top: 8px;
 }
 
-.next-steps {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.next-steps a,
 .connect-step a {
   display: inline-flex;
   align-items: center;
@@ -3353,7 +3346,7 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
 
 /* The Connect step (Guard Local spec #562, story 4; #910): in the Link step's place, for a person with a Laptop
    profile. Its two commands in Setup's hook block, mono, wrapping rather than pushing the page sideways at 390px; no
-   Copy button. The /device address is a link with Where to go next's 44px target, its long origin wrapping too. */
+   Copy button. The /device address is a link with a 44px target, its long origin wrapping too. */
 .connect-step {
   margin: 0;
   padding-left: 20px;
@@ -3407,7 +3400,7 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   border: 0;
 }
 
-/* An Admin's first-day path (Me, #1358): the numbered column of steps and the step card. From 760px of window the
+/* Every Role's first-day path (Me, #1358, #1378): the numbered column of steps and the step card. From 760px of window the
    column sits left of the card, about 240px wide; under that, above it. Every control a 44px target; long words wrap
    rather than push the page sideways. */
 .first-day-path {
@@ -3542,6 +3535,38 @@ button.path-step[aria-current="step"] {
 
 .path-means p {
   margin: 0 0 8px;
+}
+
+/* A Member's and a Lead's step 2 (#1378): what Warden collects about them, as a list under What does this mean?. */
+.path-means .first-day-lines {
+  margin: 0 0 8px;
+}
+
+/* A step that isn't required: "(optional)" beside its title in the column, in the muted ink and the plain weight. */
+.step-optional {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+/* A step whose action sits in its card (a Member's and a Lead's step 2, #1378): the link form, or the Connect step
+   under its own h4, after what they'll get, where the button would be. */
+.path-action {
+  margin-top: 16px;
+}
+
+.first-day .path-action h4 {
+  margin: 0 0 8px;
+  font-size: 1rem;
+  border-radius: var(--radius);
+}
+
+.path-action .link-form + .notice,
+.path-action > p {
+  margin: 12px 0 0;
+}
+
+.path-action .connect-step {
+  margin-top: 8px;
 }
 
 .path-get {
@@ -3730,10 +3755,6 @@ button.text-button {
   color: var(--surface);
   background: var(--ok);
   border-color: var(--ok);
-}
-
-.first-day-end {
-  margin-top: 24px;
 }
 
 .me-line {
