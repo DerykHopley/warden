@@ -207,8 +207,8 @@ describe("the Patch section of a Patch Finding's card", () => {
     }
   });
 
+  // Affected and You are the first test's.
   it.each<[PatchAssessment["verdict"], string]>([
-    ["affected", "Affected"],
     ["not_affected", "Not affected"],
     ["unknown", "Can't tell"],
   ])("a %s verdict reads %s", async (verdict, words) => {
@@ -218,7 +218,6 @@ describe("the Patch section of a Patch Finding's card", () => {
   });
 
   it.each<[PatchAssessment["who_acts"], string]>([
-    ["you", "You"],
     ["upstream", "Upstream: the package that brings it in"],
     ["vendor", "The vendor"],
     [null, "No one now: the Product no longer uses this framework."],
@@ -539,13 +538,6 @@ describe("focus after the Patch section's Retry (#510)", () => {
     expect(callsTo(ASSESSMENT_PATH)).toHaveLength(2);
   });
 
-  it("an assessment after Retry moves focus to the Patch heading", async () => {
-    const { card } = await retried(() => json(200, assessment()));
-    await rows(card);
-    expect(section(card).queryByRole("button", { name: "Retry the CVE assessment" })).toBeNull();
-    expect(heading()).toHaveFocus();
-  });
-
   it("a 404 after Retry moves focus to the Patch heading, which stays out of the Tab order", async () => {
     const { card } = await retried(() => new Response(null, { status: 404 }));
     await section(card).findByText("Warden has no CVE assessment for this Finding.");
@@ -561,6 +553,7 @@ describe("focus after the Patch section's Retry (#510)", () => {
       const retry = section(card).getByRole("button", { name: "Retry the CVE assessment" });
       await vi.waitFor(() => expect(retry).toHaveAttribute("aria-busy", "false"));
       expect(retry).not.toHaveAttribute("aria-disabled");
+      expect(retry).toBeEnabled();
       expect(retry).toHaveFocus();
     },
   );

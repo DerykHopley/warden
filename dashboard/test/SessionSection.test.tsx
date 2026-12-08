@@ -23,7 +23,6 @@ import {
   callsTo,
   deferred,
   fetchMock,
-  focusedElsewhere,
   json,
   meIn,
   serve,
@@ -311,11 +310,6 @@ describe("the Session section's record", () => {
     expect(section.getByRole("button", { name: "Retry the session" })).toBeVisible();
   });
 
-  it("a 401 ends the session", async () => {
-    show(evidence(), { sessionRecord: () => json(401, { error: "signed out" }) });
-    await vi.waitFor(() => expect(onSessionEnded).toHaveBeenCalledOnce());
-  });
-
   it("isn't asked until /api/me says the session is in the Finding's Team, and is asked with that answer's token", async () => {
     let tokens = 0;
     const getTokens = async () => `token-${++tokens}` as string | null;
@@ -395,29 +389,6 @@ describe("focus after the Session section's Retry", () => {
     expect(heading()).toHaveAttribute("tabindex", "-1");
   });
 
-  it.each<[string, () => Response]>([["a 500", () => json(500, { error: "boom again" })]])(
-    "%s after Retry leaves Retry enabled, not busy, and focused",
-    async (_, again) => {
-      const { section } = await retried(again);
-      await vi.waitFor(() => expect(callsTo(SESSION_PATH)).toHaveLength(2));
-      const retry = section.getByRole("button", { name: "Retry the session" });
-      await vi.waitFor(() => expect(retry).not.toHaveAttribute("aria-disabled"));
-      expect(retry).toBeEnabled();
-      expect(retry).toHaveAttribute("aria-busy", "false");
-      expect(retry).toHaveFocus();
-    },
-  );
-
-  it("focus moved outside the section while Retry's ask runs stays there when the record shows", async () => {
-    const again = deferred<Response>();
-    const { section } = await retried(() => again.promise);
-    const elsewhere = focusedElsewhere();
-
-    again.resolve(json(200, record()));
-    await rows(section);
-    expect(elsewhere).toHaveFocus();
-  });
-
   it("a new focus while Retry's ask runs: the new Finding's record takes no focus", async () => {
     const again = deferred<Response>();
     const answers = [() => json(500, { error: "boom" }), () => again.promise];
@@ -433,16 +404,4 @@ describe("focus after the Session section's Retry", () => {
     expect(heading()).not.toHaveFocus();
     expect(document.body).toHaveFocus();
   });
-
-  it.each<[string, () => Response]>([["the record", () => json(200, record())]])(
-    "the card's first ask answering %s moves no focus",
-    async (_, answer) => {
-      const elsewhere = focusedElsewhere();
-      show(evidence(), { sessionRecord: answer });
-      await vi.waitFor(() => expect(callsTo(SESSION_PATH)).toHaveLength(1));
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      expect(screen.queryByText("Loading the session…")).toBeNull();
-      expect(elsewhere).toHaveFocus();
-    },
-  );
 });

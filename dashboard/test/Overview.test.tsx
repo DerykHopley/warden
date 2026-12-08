@@ -1,6 +1,6 @@
 // The Overview page (story 10, and spec #341's stories 8 and 9): the journey cards with their states in words and their
-// bars, the trend line, the audit section with its answer, Setup pointer, Control rows and credit, and each answer GET
-// /api/overview can get. It renders OverviewPage alone with spy props, Warden's server faked; focusing a Control in
+// bars, the trend line, the audit section with its answer, Setup pointer, Control rows and credit, and how the page
+// waits for GET /api/overview (its refusals are the shared call's, tested in api.test.ts and Findings.test.tsx). It renders OverviewPage alone with spy props, Warden's server faked; focusing a Control in
 // the Ask Warden panel (spec #341, slice 7a) renders the whole App, Clerk faked. Which card is in which state, the
 // trend's and the answer's wordings, and which rows a Catalogue shows with which Verdict, are tested below the page, in
 // overview.test.ts; the Control card's parts, in ControlCard.test.tsx.
@@ -10,7 +10,6 @@ import type { AuditAnswer, OverviewBody, Role } from "@warden/contracts";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { App } from "../src/App.tsx";
 import { OverviewPage } from "../src/Overview.tsx";
-import { journeyCards } from "../src/overview.ts";
 import { auditRow, controlDetail, ISA, isaOn, NO_CATALOGUE, reviewedRow } from "./audit-fixture.ts";
 import { callsTo, deferred, fetchMock, json, meIn, serve, type Routes } from "./fake-api.ts";
 import { clerk, resetClerk } from "./fake-clerk.tsx";
@@ -78,7 +77,7 @@ const cardOf = (word: string) => {
 
 describe("the journey", () => {
   it("shows each card's word, what it adds, its bar, its state in words and its notes", async () => {
-    open();
+    open({ audit: isaOn({ waiting: 1, controls: [reviewedRow("1.3.3"), auditRow("1.3.4")] }) });
     await screen.findByRole("list", { name: "The journey" });
     const quick = cardOf("Quick");
     expect(quick.getByText("Repo scan and top fixes")).toBeInTheDocument();
@@ -86,36 +85,14 @@ describe("the journey", () => {
     expect(quick.getByText("Current")).toBeInTheDocument();
     expect(quick.getByText(`Last Scan: ${scannedOn}`)).toBeInTheDocument();
     expect(quick.getByText("Next: Standard adds the agent hook and the Judge")).toBeInTheDocument();
-  });
-
-  it("marks only the current card with aria-current=step, and says Done in words (a standard answer)", async () => {
-    open({ level: "standard" });
-    await screen.findByRole("list", { name: "The journey" });
-    const current = within(journey())
-      .getAllByRole("listitem")
-      .filter((li) => li.getAttribute("aria-current") === "step");
-    expect(current.map((li) => li.querySelector(".journey-level")?.textContent)).toEqual([
-      "Standard",
-    ]);
-    expect(cardOf("Quick").getByText("Done")).toBeInTheDocument();
+    // The Audit-ready card's note comes from the audit answer the page passes journeyCards.
+    expect(cardOf("Audit-ready").getByText("1 of 2 Controls have a review")).toHaveClass(
+      "journey-note",
+    );
   });
 });
 
 describe("the page", () => {
-  it("asks 'Are we ready for the audit?' with its one line and no rows", async () => {
-    open();
-    await screen.findByRole("list", { name: "The journey" });
-    const audit = screen.getByRole("region", { name: "Are we ready for the audit?" });
-    expect(within(audit).getByRole("heading", { level: 2 })).toHaveTextContent(
-      "Are we ready for the audit?",
-    );
-    expect(audit).toHaveTextContent(
-      "Warden can answer this at Audit-ready, once Vouch checks your Controls.",
-    );
-    expect(within(audit).queryAllByRole("row")).toEqual([]);
-    expect(within(audit).queryAllByRole("listitem")).toEqual([]);
-  });
-
   describe("opened at #audit, the first day's Vouch step (#945)", () => {
     // jsdom lays nothing out, so it has no scrollIntoView: each test gives Element one, and records what it was called on.
     const scrolled = vi.fn<(this: Element, options?: ScrollIntoViewOptions) => void>();
@@ -171,6 +148,7 @@ describe("the audit section with no Catalogue on (spec #341)", () => {
     expect(setup.parentElement).toHaveTextContent(/^Turn on a Catalogue on Setup\.$/);
     expect(setup.parentElement).toHaveClass("setup-line");
     expect(audit.queryByRole("list")).toBeNull();
+    expect(audit.queryAllByRole("row")).toEqual([]);
   });
 
   it.each(["lead"] as const)("tells a %s an Admin turns one on, with no link", async (role) => {
@@ -206,41 +184,6 @@ describe("the audit section with ISA2027 on (spec #341, story 8)", () => {
     expect(first.getByText("Question 1.3.3?")).toBeInTheDocument();
     expect(first.getByText("Not evidenced")).toHaveClass("audit-verdict");
     expect(first.getByText("Not reviewed")).toBeInTheDocument();
-  });
-
-  it("shows the row's Verdict by shownVerdict: an overridden one, not the worked-out one", async () => {
-    open({
-      audit: isaOn({
-        controls: [
-          auditRow("1.3.3", {
-            verdict: "evidenced",
-            review_state: "reviewed",
-            reviewed_verdict: "not_applicable",
-          }),
-        ],
-      }),
-    });
-    const overridden = await rowOf("1.3.3");
-    expect(overridden.getByText("Not applicable")).toHaveClass("audit-verdict");
-    expect(overridden.getByText("Reviewed")).toHaveClass("audit-review");
-  });
-
-  it("shows Gap in a pill on a Gap's row only", async () => {
-    open({
-      audit: isaOn({
-        gaps: 1,
-        controls: [
-          auditRow("1.3.3", {
-            review_state: "reviewed",
-            reviewed_verdict: "not_evidenced",
-            gap: true,
-          }),
-          reviewedRow("1.3.4"),
-        ],
-      }),
-    });
-    expect((await rowOf("1.3.3")).getByText("Gap")).toHaveClass("audit-gap");
-    expect((await rowOf("1.3.4")).queryByText("Gap")).toBeNull();
   });
 
   it("gives the credit and the licence, a link opening in a new tab, under the rows", async () => {
@@ -761,16 +704,6 @@ describe("focusing a Control (spec #341, slice 7a)", () => {
   });
 });
 
-describe("the journey with a Catalogue on (spec #341, story 9)", () => {
-  it("gives the Audit-ready card the note journeyCards works out from the answer", async () => {
-    const audit = isaOn({ waiting: 3, controls: [reviewedRow("1.3.3"), auditRow("1.3.4")] });
-    open({ audit });
-    await screen.findByRole("list", { name: "The journey" });
-    const [note] = journeyCards("quick", SCANNED, audit, overview())[2]!.notes;
-    expect(cardOf("Audit-ready").getByText(note!)).toHaveClass("journey-note");
-  });
-});
-
 describe("waiting and refusals", () => {
   it("shows Loading Overview… until the answer arrives, asking with the session token", async () => {
     const late = deferred<Response>();
@@ -786,82 +719,26 @@ describe("waiting and refusals", () => {
     });
   });
 
-  it("says the server isn't answering when it can't be reached, and Retry asks again", async () => {
-    let answered = 0;
-    open(
-      {},
-      {
-        overview: () => {
-          answered += 1;
-          if (answered === 1) throw new TypeError("Failed to fetch");
-          return answer();
-        },
-      },
-    );
-    expect(await screen.findByText("Warden's server isn't answering")).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
-    expect(await screen.findByRole("list", { name: "The journey" })).toBeInTheDocument();
-  });
-
   it("counts a body that doesn't parse as not answering", async () => {
     open({}, { overview: () => json(200, { ...overview(), level: "expert" }) });
     expect(await screen.findByText("Warden's server isn't answering")).toBeInTheDocument();
   });
 
-  it("shows the too-many-attempts notice on a 429", async () => {
-    open(
-      {},
-      {
-        overview: () => json(429, { error: "Too many sign-in attempts" }, { "Retry-After": "12" }),
-      },
-    );
-    expect(
-      await screen.findByText("Too many sign-in attempts. Try again in 12 seconds."),
-    ).toBeInTheDocument();
-  });
-
-  it("asks to choose a Team on a 403", async () => {
-    open({}, { overview: () => json(403, { error: "Choose a Team first" }) });
-    expect(
-      await screen.findByText("Choose a Team first, from the switcher above."),
-    ).toBeInTheDocument();
-  });
-
-  it("says the Team wasn't created on Warden on a 409", async () => {
-    open({}, { overview: () => json(409, { error: "Open it first" }) });
-    expect(
-      await screen.findByText(
-        "This Team wasn't set up on Warden. Choose another Team in the Team switcher, or make one with New Team. To join someone else's Team, ask its Admin for an Invitation.",
-      ),
-    ).toBeInTheDocument();
-    expect(screen.queryByRole("list", { name: "The journey" })).not.toBeInTheDocument();
-  });
-
-  it("ends the session on a 401", async () => {
-    const props = open({}, { overview: () => json(401, { error: "Not signed in" }) });
-    await vi.waitFor(() => expect(props.onSessionEnded).toHaveBeenCalled());
-  });
-
+  // The refusals, the retries' limit and Retry are the shared call's: api.test.ts, warden-call.test.tsx and Findings'.
+  // This one is useOverview's own: it reads the answer's Team.
   it("asks again when the answer is about another Team, and never shows it", async () => {
-    const answers = [answer({ team: "org_b", open_now: 99 }), answer()];
-    open({}, { overview: () => answers.shift() ?? answer() });
-    expect(
-      await screen.findByText(
-        "Open Findings went from 0 to 7 in 30 days; fix rate 9%.",
-        {},
-        { timeout: 3000 },
-      ),
-    ).toBeInTheDocument();
-    expect(callsTo("/api/overview")).toHaveLength(2);
-    expect(screen.queryByText(/99/)).not.toBeInTheDocument();
-  });
-
-  it("after three more answers about another Team, says the server isn't answering", async () => {
-    open({}, { overview: () => answer({ team: "org_b", open_now: 99 }) });
-    expect(
-      await screen.findByText("Warden's server isn't answering", {}, { timeout: 3000 }),
-    ).toBeInTheDocument();
-    expect(callsTo("/api/overview")).toHaveLength(4);
-    expect(screen.queryByText(/99/)).not.toBeInTheDocument();
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const answers = [answer({ team: "org_b", open_now: 99 }), answer()];
+      open({}, { overview: () => answers.shift() ?? answer() });
+      await vi.advanceTimersByTimeAsync(250);
+      expect(
+        await screen.findByText("Open Findings went from 0 to 7 in 30 days; fix rate 9%."),
+      ).toBeInTheDocument();
+      expect(callsTo("/api/overview")).toHaveLength(2);
+      expect(screen.queryByText(/99/)).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

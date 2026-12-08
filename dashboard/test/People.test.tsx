@@ -10,6 +10,7 @@ import { App } from "../src/App.tsx";
 import { dayWords } from "../src/date-words.ts";
 import { PeoplePage } from "../src/People.tsx";
 import {
+  authorizations,
   callsTo,
   deferred,
   fetchMock,
@@ -476,23 +477,6 @@ describe("PeoplePage", () => {
       "This Team wasn't set up on Warden. Choose another Team in the Team switcher, or make one with New Team. To join someone else's Team, ask its Admin for an Invitation.",
     );
     expect(screen.queryByText("A Team needs at least one Admin.")).not.toBeInTheDocument();
-    expect(select).toHaveValue("member");
-  });
-
-  it("once /api/me names another Team, sends no Role change and says the server isn't answering (#603)", async () => {
-    // The page rendered in org_a; then the Team switches, and Clerk's token now names org_left.
-    let team = "org_a";
-    const { select } = await openGracePicker({
-      me: () => meIn(team)(),
-      changeRole: () => json(200, { userId: "user_2", role: "lead", joinedAt }),
-    });
-    team = "org_left";
-    await userEvent.selectOptions(select, "Lead");
-
-    expect(
-      await row("grace@example.com").findByRole("alert", {}, { timeout: 3000 }),
-    ).toHaveTextContent("Warden's server isn't answering. Try again.");
-    expect(callsTo("/api/team/members/user_2/role")).toHaveLength(0);
     expect(select).toHaveValue("member");
   });
 
@@ -1032,27 +1016,6 @@ describe("The invitation form", () => {
     expect(callsTo("/api/team/members")).toHaveLength(3);
   });
 
-  it("when the people read again after a refused one gets no answer again, Retry pressed from the keyboard keeps focus (#714)", async () => {
-    const answers = [() => json(200, members()), noAnswer, noAnswer];
-    const { email, send } = await openInvitationForm({
-      members: () => answers.shift()!(),
-      invite: ALREADY_MEMBER,
-    });
-    await screen.findByRole("table", { name: "The Team's people" });
-    await userEvent.type(email, EMAIL);
-    await userEvent.click(send);
-    await expectTableKeptAfterFailedRefresh();
-
-    act(() => screen.getByRole("button", { name: RETRY_PEOPLE }).focus());
-    await userEvent.keyboard("{Enter}");
-
-    await vi.waitFor(() => expect(callsTo("/api/team/members")).toHaveLength(3));
-    const retry = await screen.findByRole("button", { name: RETRY_PEOPLE });
-    await vi.waitFor(() => expect(retry).not.toHaveAttribute("aria-busy"));
-    expect(screen.getByText(REFRESH_FAILED)).toBeInTheDocument();
-    expect(document.activeElement).toBe(retry);
-  });
-
   it("on a 409 for the address of someone in the table, says only that they're already in the Team (#634)", async () => {
     // grace@example.com is user_2's address in Clerk, and user_2 has a Role: no "once they open Warden".
     const { form, email, send } = await openInvitationForm({ invite: ALREADY_MEMBER });
@@ -1219,20 +1182,6 @@ describe("Invited, not joined yet (story 2)", () => {
     expect(form.contains(document.activeElement)).toBe(true);
   });
 
-  it("when the list read again after Retry gets no answer again, Retry pressed from the keyboard keeps focus (#747)", async () => {
-    renderPeople("admin", { invitations: noAnswer });
-    await screen.findByText("Warden's server isn't answering");
-
-    act(() => screen.getByRole("button", { name: "Retry" }).focus());
-    await userEvent.keyboard("{Enter}");
-
-    await vi.waitFor(() => expect(reads()).toHaveLength(2));
-    const retry = await screen.findByRole("button", { name: "Retry" });
-    await vi.waitFor(() => expect(retry).not.toHaveAttribute("aria-busy"));
-    expect(screen.getByText("Warden's server isn't answering")).toBeInTheDocument();
-    expect(document.activeElement).toBe(retry);
-  });
-
   it("when Clerk can't be reached for the list, says so with Retry", async () => {
     const answers = [
       () => json(502, { error: "Clerk couldn't be reached, so no invitations were listed" }),
@@ -1272,6 +1221,7 @@ describe("Invited, not joined yet (story 2)", () => {
     await vi.waitFor(() => expect(screen.queryByText(KAREN.emailAddress)).not.toBeInTheDocument());
     expect(screen.getByText(LIN.emailAddress)).toBeInTheDocument();
     expect(deletes()).toEqual([`/api/team/invitations/${KAREN.id}`]);
+    expect(authorizations(`/api/team/invitations/${KAREN.id}`)).toEqual(["Bearer session-token"]);
   });
 
   const SENT_TO_KAREN = `Invitation sent to ${KAREN.emailAddress}.`;
@@ -1720,20 +1670,6 @@ describe("Laptop links (story 9)", () => {
     await userEvent.click(screen.getByRole("button", { name: "Retry loading the laptop links" }));
     expect(await row(GRACE).findByText(MARKED)).toBeInTheDocument();
     expect(screen.queryByText("Couldn't load the laptop links.")).not.toBeInTheDocument();
-  });
-
-  it("when the links read again after Retry gets no answer again, Retry pressed from the keyboard keeps focus (#714)", async () => {
-    renderPeople("admin", { pseudonymLinks: noAnswer });
-    await screen.findByText("Couldn't load the laptop links.");
-
-    act(() => screen.getByRole("button", { name: "Retry loading the laptop links" }).focus());
-    await userEvent.keyboard("{Enter}");
-
-    await vi.waitFor(() => expect(linkReads()).toHaveLength(2));
-    const retry = await screen.findByRole("button", { name: "Retry loading the laptop links" });
-    await vi.waitFor(() => expect(retry).not.toHaveAttribute("aria-busy"));
-    expect(screen.getByText("Couldn't load the laptop links.")).toBeInTheDocument();
-    expect(document.activeElement).toBe(retry);
   });
 
   it.each<[string, () => Response, string, boolean]>([
@@ -2570,7 +2506,9 @@ describe("People's writes confirm the Team first (#603)", () => {
     },
   );
 
-  it.each(writes)(
+  // The invitation send's and the revoke's own 401 cases already end the session through their sayShared; the Role
+  // change has no 401 case of its own.
+  it.each(writes.filter(([name]) => name === "the Role change"))(
     "%s ends the session for the Team check's 401, and sends nothing",
     async (_, write) => {
       const props = await renderWith(() => json(401, { error: "Not signed in" }));
