@@ -1037,7 +1037,8 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   font-weight: 600;
 }
 
-/* Under 640px the modules' links take their own line under the mark and the account links. */
+/* Under 640px the modules' links take their own line under the mark and the account links, 45px tall, a pixel over the
+   44px target: at a fractional y Firefox measures a 44px box at 43.999996px (#1309, as .landing-button for #1305). */
 .landing-modules {
   display: flex;
   flex-basis: 100%;
@@ -1047,7 +1048,7 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
 .landing-modules a {
   display: inline-flex;
   align-items: center;
-  min-height: 44px;
+  min-height: 45px;
   padding: 0 16px;
   border-left: 1px solid var(--line);
   color: var(--muted);
