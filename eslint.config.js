@@ -11,7 +11,8 @@ const LITERAL_PATH_MESSAGE =
 const MODULES_PATH = String.raw`/(^|\/)modules(\/|$)/`;
 
 export default tseslint.config(
-  { ignores: ["**/node_modules/**", "**/dist/**", "**/coverage/**"] },
+  // floorplan/ is Floorplan's local, git-ignored map tool (README, Docs): not Warden code.
+  { ignores: ["**/node_modules/**", "**/dist/**", "**/coverage/**", "floorplan/**"] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
