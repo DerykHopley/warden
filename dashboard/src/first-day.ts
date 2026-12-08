@@ -1,6 +1,7 @@
 // An Admin's first day on Me, by module (#945): each of Guard, Patch and Vouch's steps, and which are done, read from
-// the Team's data the way a Level is. Every step is a link; none is required or waits on another. Me's conversation walks
-// them (first-day-conversation.ts). While it shows, the header adds Products and Findings as the Admin starts them.
+// the Team's data the way a Level is. Every step is a link; none is required or waits on another. Your modules shows
+// them on Me once the first day is hidden. While it shows, the header adds Products and Findings as the Admin starts
+// them.
 import type { FirstDayStartBody, Module } from "@warden/contracts";
 import type { GetToken } from "./api.ts";
 import { fetchInstallations, fetchRepos, GITHUB_ANCHOR, REPOS_ANCHOR } from "./github-setup.ts";
@@ -148,8 +149,9 @@ export function firstDaySteps(start: TeamStart): { cards: ModuleSteps[]; invite:
 }
 
 /**
- * The Team's start, for Me's conversation, from the pages' own reads, all at once. A fact that couldn't be read counts
- * as not done: the step still shows, as a link. Any read that answers the session ended answers that.
+ * The Team's start, for Your modules on Me, from the pages' own reads, all at once. A fact that couldn't be read counts
+ * as not done: the step still shows, as a link. Any read that answers the session ended answers that. The first-day
+ * path doesn't use it: it opens on the shell's one small read (`readHeaderStart`, #1358).
  */
 export async function readTeamStart(getToken: GetToken): Promise<TeamStart | SessionEnded> {
   const [installations, repos, overview, products, members, invitations] = await Promise.all([

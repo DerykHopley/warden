@@ -1,10 +1,11 @@
 // The Me page (People spec #561, stories 5 to 8): the person's own first day in their Team. What Warden collects about
 // them, at the Team's Privacy tier; the link step, which ties their laptop user name to their pseudonym; and where to go
-// next. An Admin's first day is a numbered path instead (#1358, FirstDayPath.tsx), over the Team's first-day start; the
-// place they look at is never saved. They hide the section, and bring it back. Once an Admin's is hidden, their started
-// modules (Your modules) show under Show your first day again. Then Your sessions: their own Agent sessions, each Finding
-// on them opening the detail card. It never names another person. Each read and write is sent only once /api/me
-// confirms the Team the page was opened in, with the token that answer was asked with (#603).
+// next. An Admin's first day is a numbered path instead (#1358, FirstDayPath.tsx), over the Team's first-day start as
+// the shell read it for its header (`firstDayStart`); the place they look at is never saved. They hide the section, and
+// bring it back. Once an Admin's is hidden, their started modules (Your modules) show under Show your first day again.
+// Then Your sessions: their own Agent sessions, each Finding on them opening the detail card. It never names another
+// person. Each read and write is sent only once /api/me confirms the Team the page was opened in, with the token that
+// answer was asked with (#603).
 import {
   MY_SESSIONS_LIMIT,
   type Finding,
@@ -32,14 +33,7 @@ import { dayAndTimeWords, dayWords } from "./date-words.ts";
 import { FINDING_GONE } from "./decisions.ts";
 import { fetchTeamDevices } from "./devices.ts";
 import { usePanelFindingFocus } from "./finding-focus.ts";
-import {
-  HEADER_NOTHING_STARTED,
-  NOTHING_STARTED,
-  readHeaderStart,
-  readTeamStart,
-  type HeaderStart,
-  type TeamStart,
-} from "./first-day.ts";
+import { NOTHING_STARTED, readTeamStart, type TeamStart } from "./first-day.ts";
 import { firstDayPath } from "./first-day-path.ts";
 import { FirstDayPath } from "./FirstDayPath.tsx";
 import { GuardLocalCommands } from "./GuardLocalCommands.tsx";
@@ -134,6 +128,12 @@ async function readPage(getToken: GetToken): Promise<MeRead> {
 /** What takes focus once the next render lands: Show your first day again, the section's heading, or the Connect step's. */
 type FocusTarget = "show" | "heading" | "connect";
 
+/**
+ * A focus move waiting for its element to show: for the Team the press was in, from the control pressed (which the
+ * change removes). It moves focus only while focus is still on that control or the page's body.
+ */
+type PendingFocus = { target: FocusTarget; team: string | null; from: Element | null };
+
 /** The Admin's own laptop as the Team's reads say it, for Guard's laptop step (#1214); the profile is the page's read. */
 type LaptopRead = Omit<OwnLaptop, "hasLaptopProfile">;
 
@@ -142,9 +142,6 @@ const NO_LAPTOP_READ: LaptopRead = { hasDevice: false, teamHasProfiles: false };
 
 /** The read of the Team's start for Your modules, or `off` while it isn't needed. */
 type StartRead = { kind: "start"; start: TeamStart } | { kind: "off" } | Refused;
-
-/** The read of the first-day start for an Admin's path (#1358), or `off` while the path doesn't show. */
-type PathStartRead = { kind: "path-start"; start: HeaderStart } | { kind: "off" } | Refused;
 
 /** The read of the Admin's own laptop for Guard's laptop step, or `off` for anyone but an Admin. */
 type OwnLaptopRead = ({ kind: "laptop" } & LaptopRead) | { kind: "off" } | Refused;
@@ -175,32 +172,6 @@ async function readOwnLaptop(
     ...NO_LAPTOP_READ,
     teamHasProfiles: profiles.kind === "profiles" && profiles.profiles.length > 0,
   };
-}
-
-/**
- * Where an Admin's first-day path stands (#1358), from the one small start read, read only while `reading`; null until
- * it answers, so the path never opens at a step it then leaves. A refused or unknown answer counts as nothing started:
- * the path opens at step 1, every step still a link. One that answers the session ended signs the person out.
- */
-function usePathStart(
-  getToken: GetToken,
-  team: string | null,
-  reading: boolean,
-  onSessionEnded: () => void,
-): HeaderStart | null {
-  const ask = useCallback(
-    (): Promise<PathStartRead> =>
-      reading
-        ? askInTeam(getToken, team, async (inTeam) => {
-            const start = await readHeaderStart(inTeam);
-            return "kind" in start ? start : { kind: "path-start" as const, start };
-          })
-        : Promise.resolve({ kind: "off" }),
-    [reading, getToken, team],
-  );
-  const { result } = useWardenCall(ask, onSessionEnded);
-  if (result === "loading") return null;
-  return result.kind === "path-start" ? result.start : HEADER_NOTHING_STARTED;
 }
 
 /**
@@ -275,7 +246,14 @@ function useOwnLaptop(
 const findConnectHeading = (anchor: string) =>
   anchor === CONNECT_LAPTOP_ANCHOR ? document.getElementById(CONNECT_LAPTOP_ANCHOR) : null;
 
-export function MePage({ getToken, me, onSessionEnded, refreshMe, panel }: PageProps) {
+export function MePage({
+  getToken,
+  me,
+  onSessionEnded,
+  refreshMe,
+  panel,
+  firstDayStart = null,
+}: PageProps) {
   const read = useCallback(() => askInTeam(getToken, me.team, readPage), [getToken, me.team]);
   const page = useWardenCall<MeRead>(read, onSessionEnded);
   const { setResult } = page;
@@ -299,23 +277,32 @@ export function MePage({ getToken, me, onSessionEnded, refreshMe, panel }: PageP
     setLineTeam(me.team);
     setLine(null);
   }
-  const focusNext = useRef<FocusTarget | null>(null);
+  const focusNext = useRef<PendingFocus | null>(null);
   const showRef = useRef<HTMLButtonElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const connectRef = useRef<HTMLHeadingElement>(null);
-  // A target waits until its element shows: an Admin's path comes back only once its start is read again (#1358).
+  // A target waits until its element shows: an Admin's path comes back only once the shell has read its start again
+  // (#1358). A new Team drops it, and so does focus moved on meanwhile (a Finding's card opened in Your sessions): it
+  // moves focus only from where the press left it, never from where the person has since put it.
   useEffect(() => {
-    const target = focusNext.current;
-    if (target === null) return;
-    const element = { show: showRef, heading: headingRef, connect: connectRef }[target].current;
+    const pending = focusNext.current;
+    if (pending === null) return;
+    if (pending.team !== me.team) {
+      focusNext.current = null;
+      return;
+    }
+    const element = { show: showRef, heading: headingRef, connect: connectRef }[pending.target]
+      .current;
     if (element === null) return;
     focusNext.current = null;
-    element.focus();
+    const active = document.activeElement;
+    if (active === null || active === document.body || active === pending.from) element.focus();
   });
 
   async function save(dismissed: boolean) {
     const team = me.team;
     if (saving.current.has(team)) return;
+    const from = document.activeElement;
     saving.current.add(team);
     setBusyTeams((teams) => [...teams, team]);
     setLine(null);
@@ -335,7 +322,7 @@ export function MePage({ getToken, me, onSessionEnded, refreshMe, panel }: PageP
         ? { ...old, firstDay: { ...old.firstDay, dismissed: result.dismissed, privacyTier } }
         : old,
     );
-    focusNext.current = result.dismissed ? "show" : "heading";
+    focusNext.current = { target: result.dismissed ? "show" : "heading", team, from };
     // The shell reads the first day again: an Admin's header shows fewer pages while it shows (#945), and `/` lands on Me
     // while it shows, for any Role (#1337).
     refreshMe();
@@ -352,21 +339,24 @@ export function MePage({ getToken, me, onSessionEnded, refreshMe, panel }: PageP
   // its form, as it does when the read again shows no profile. It answers that line, or null (#910 review).
   const readAgainForProfile = useCallback(async (): Promise<string | null> => {
     const team = me.team;
+    // Link, busy while the claim and this read send.
+    const from = document.activeElement;
     const answer = await askInTeam(getToken, team, readPage);
     if (!stillIn(team)) return null;
     if (answer.kind !== "page")
       return sayRefused(answer, { onSessionEnded, refreshMe }, STEPS_NOT_READ);
     setResult(() => answer);
     if (!answer.hasLaptopProfile) return PROFILE_CHANGED;
-    focusNext.current = "connect";
+    focusNext.current = { target: "connect", team, from };
     return null;
   }, [getToken, me.team, stillIn, onSessionEnded, refreshMe, setResult]);
 
   const shown = page.result !== "loading" && page.result.kind === "page" ? page.result : null;
   const admin = me.role === "admin" && shown !== null;
   const adminFirstDay = admin && !shown.firstDay.dismissed;
-  // The path opens once its start is read, at the first step not done (#1358).
-  const pathStart = usePathStart(getToken, me.team, adminFirstDay, onSessionEnded);
+  // The path opens once the shell has read its start, at the first step not done: the header's answer, so the two
+  // agree and the start is read once (#1358).
+  const pathStart = firstDayStart;
   // Your modules shows only once an Admin's first day is hidden, so its six reads wait until then (#1358).
   const modulesShown = admin && shown.firstDay.dismissed;
   const start = useTeamStart(getToken, me.team, modulesShown, onSessionEnded);

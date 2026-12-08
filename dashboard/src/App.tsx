@@ -15,10 +15,11 @@ import {
   type ComponentType,
   type CSSProperties,
 } from "react";
-import { askAboutTeam, type GetToken, type Refused } from "./api.ts";
+import { askAboutTeam, type GetToken } from "./api.ts";
 import { AskWardenPanel, useAskWardenChat, usePanelState } from "./AskWardenPanel.tsx";
 import { FindingsPage } from "./Findings.tsx";
-import { readHeaderStart, shownOnFirstDay, type HeaderStart } from "./first-day.ts";
+import { shownOnFirstDay, type HeaderStart } from "./first-day.ts";
+import { useFirstDayStart } from "./first-day-start.ts";
 import { CALLBACK_PAGES, FrameTeamRefused } from "./GitHubCallback.tsx";
 import { READ_APP, WRITE_APP } from "./github-setup.ts";
 import { DeviceApprovalPage } from "./DeviceApproval.tsx";
@@ -30,7 +31,6 @@ import { OverviewPage } from "./Overview.tsx";
 import { nothingToDo, type PagePanel, type PanelContext } from "./panel.ts";
 import { PeoplePage } from "./People.tsx";
 import { signedInPersonName } from "./person-name.ts";
-import { askInTeam } from "./products.ts";
 import { ProductsPage } from "./Products.tsx";
 import {
   forgetReturnPath,
@@ -173,6 +173,12 @@ export type PageProps = {
    * Product saved, a Scan finished.
    */
   refreshStart?: () => void;
+  /**
+   * The Team's first-day start as the shell read it for the header while an Admin's first day shows (#945), so Me's
+   * first-day path opens on the same answer, with no read of its own (#1358): null until it answers and while the
+   * shell doesn't read it; a refused answer is nothing started (`useFirstDayStart`'s `forPath`).
+   */
+  firstDayStart?: HeaderStart | null;
 };
 
 type Page = { path: string; label: string; Page: ComponentType<PageProps> };
@@ -249,9 +255,6 @@ const switcher = (
 const ME_RETRYABLE = {
   "clerk-unreachable": "Clerk couldn't be reached, so your Team couldn't be opened.",
 };
-
-/** The shell's read of what an Admin's Team has started, while their first day shows (#945); `off` otherwise. */
-type StartResult = { kind: "start"; start: HeaderStart } | { kind: "off" } | Refused;
 
 function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) {
   const { getToken, orgId: activeOrg } = useWardenAuth();
@@ -354,30 +357,13 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
   // While an Admin's first day shows (#945), the header shows the pages they can start with, from what the Team has
   // started; pages read it again after a change that may add one (`refreshStart`). Until /api/me first answers, and
   // until the start is read, only the pages that always show, so links are only ever added as the shell opens; a
-  // refused read shows every page, as does a Team switch while /api/me answers again.
+  // refused read shows every page, as does a Team switch while /api/me answers again. Me's first-day path opens on the
+  // same answer (`firstDayStart`), so the start is read once (#1358).
   const adminFirstDay = signedIn !== null && adminFirstDayShows(signedIn);
-  const askStart = useCallback(
-    (): Promise<StartResult> =>
-      adminFirstDay
-        ? askInTeam(getToken, team, async (inTeam) => {
-            const start = await readHeaderStart(inTeam);
-            return "kind" in start ? start : { kind: "start" as const, start };
-          })
-        : Promise.resolve({ kind: "off" }),
-    [adminFirstDay, getToken, team],
-  );
-  const startRead = useWardenCall(askStart, onSessionEnded);
-  const headerStart =
-    startRead.result !== "loading" && startRead.result.kind === "start"
-      ? startRead.result.start
-      : null;
-  const startRefused =
-    startRead.result !== "loading" &&
-    startRead.result.kind !== "start" &&
-    startRead.result.kind !== "off";
+  const start = useFirstDayStart(getToken, team, adminFirstDay, onSessionEnded);
   const meFirstAnswered = seenTeam !== undefined || me.result !== "loading";
-  const everyPage = meFirstAnswered && (!adminFirstDay || startRefused);
-  const headerPages = PAGES.filter(({ path }) => everyPage || shownOnFirstDay(path, headerStart));
+  const everyPage = meFirstAnswered && (!adminFirstDay || start.refused);
+  const headerPages = PAGES.filter(({ path }) => everyPage || shownOnFirstDay(path, start.read));
 
   // The floating panel starts below the header, so the header's controls stay reachable while it floats.
   const headerRef = useRef<HTMLElement>(null);
@@ -392,7 +378,8 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
   const frameStyle = (
     headerHeight === null ? undefined : { "--header-height": `${headerHeight}px` }
   ) as CSSProperties | undefined;
-  // Whether the page shows a chat of its own (Me's conversation): the panel waits until a Finding is focused.
+  // Whether the page asks the panel to wait (Me, while an Admin's first-day path shows; #945, #1358): the panel waits
+  // until a Finding is focused.
   const [ownChat, setOwnChat] = useState(false);
   const pagePanel = useMemo<PagePanel>(
     () => ({ setContext: setPageContext, open: openFloating, uncover, setOwnChat }),
@@ -490,13 +477,14 @@ function AppShell(props: { onSessionEnded: () => void; onSignOut: () => void }) 
               onSessionEnded={onSessionEnded}
               refreshMe={me.refresh}
               panel={pagePanel}
-              refreshStart={startRead.refresh}
+              refreshStart={start.refresh}
+              firstDayStart={start.forPath}
             />
           )}
         </main>
       </div>
-      {/* On Me, an Admin's first day is Warden's conversation, a chat of its own: while it shows, the Ask Warden panel
-          waits until a Finding is focused (pressed in Your sessions). */}
+      {/* On Me, an Admin's first day is the first-day path: while it shows, the Ask Warden panel waits until a Finding
+          is focused (pressed in Your sessions). */}
       {showsPage && !(ownChat && panelContext.focus === null) && (
         <AskWardenPanel
           panel={panelState}

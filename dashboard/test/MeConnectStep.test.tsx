@@ -6,6 +6,7 @@ import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { Role } from "@warden/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { HEADER_NOTHING_STARTED } from "../src/first-day.ts";
 import { MePage } from "../src/Me.tsx";
 import { callsTo, deferred, fetchMock, json, meIn, serve, type Routes } from "./fake-api.ts";
 
@@ -32,7 +33,8 @@ const HAS_PROFILE_409 = {
 
 /**
  * Renders MePage as a Member, in the Team `at.team` names (org_a to start), with the first day shown, no link and no
- * sessions unless `routes` says otherwise; the function it returns moves the page to another Team.
+ * sessions unless `routes` says otherwise; the function it returns moves the page to another Team. An Admin is given
+ * the first-day start as the shell gives it, with nothing started (#1358).
  */
 function renderMe(routes: Routes, at = { team: "org_a" }, role: Role = "member") {
   serve({
@@ -48,6 +50,7 @@ function renderMe(routes: Routes, at = { team: "org_a" }, role: Role = "member")
     onSessionEnded: vi.fn(),
     refreshMe: vi.fn(),
     panel: { setContext: vi.fn(), open: vi.fn(), uncover: vi.fn() },
+    firstDayStart: role === "admin" ? HEADER_NOTHING_STARTED : null,
   };
   const { rerender } = render(<MePage {...props} />);
   return (team: string) => {
@@ -340,16 +343,6 @@ describe("an Admin's Connect step, under Your sessions", () => {
     invitations: () => json(200, { invitations: [] }),
     laptopProfiles: () => json(200, { profiles: [], assignments: [], standingAcceptances: [] }),
     devices: () => json(200, { devices: [] }),
-    // The first-day path's start (#1358): nothing started.
-    firstDayStart: () =>
-      json(200, {
-        productAdded: false,
-        scanRun: false,
-        hasFinding: false,
-        githubConnected: false,
-        reposChosen: false,
-        invited: false,
-      }),
   };
   const firstDayAnswer = (dismissed: boolean) => () =>
     json(200, { dismissed, privacyTier: "details", place: null });

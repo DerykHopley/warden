@@ -375,7 +375,9 @@ describe("a person's first visit to a Team (People spec #561, story 6)", () => {
     "at /, takes a %s on their first visit to Me without a new history entry, its header link current",
     async (role) => {
       clerk.auth.orgId = "org_a";
-      serve({ me: () => me("org_a", role, true), ...meReads, ...startReads });
+      // A first visit's first day shows, as the server answers it: no first-day row yet. The shell reads an Admin's
+      // start only while /api/me says so, and Me's path opens on that read (#1358).
+      serve({ me: () => me("org_a", role, true, true), ...meReads, ...startReads });
       const entries = history.length;
       render(<App />);
 
@@ -475,8 +477,11 @@ describe("the header while an Admin's first day shows (#945)", () => {
     (start: Partial<HeaderStart> = {}) =>
     () =>
       json(200, { ...HEADER_NOTHING_STARTED, ...start });
-  /** Opens `path` as `role` in Acme, with the first day showing and a Team that has started nothing. */
-  const openWithFirstDay = (role: "admin" | "lead", path: string) => {
+  /**
+   * Opens `path` as `role` in Acme, with the first day showing and a Team that has started nothing, unless `more` says
+   * otherwise.
+   */
+  const openWithFirstDay = (role: "admin" | "lead", path: string, more: Routes = {}) => {
     window.history.replaceState(null, "", path);
     clerk.auth.orgId = "org_a";
     serve({
@@ -490,6 +495,7 @@ describe("the header while an Admin's first day shows (#945)", () => {
       members: twoMembers,
       invitations: () => json(200, { invitations: [] }),
       firstDayStart: started(),
+      ...more,
     });
   };
 
@@ -718,6 +724,33 @@ describe("the header while an Admin's first day shows (#945)", () => {
     render(<App />);
 
     expect(await header().findByRole("link", { name: "Products" })).toBeVisible();
+  });
+
+  it("reads the first day's start once on Me: the header and the first-day path take the same answer (#1358)", async () => {
+    // A second read would answer nothing started: the path would then open at step 1, and the header lose Findings.
+    const answers = [
+      started({ githubConnected: true, reposChosen: true, scanRun: true }),
+      started(),
+    ];
+    openWithFirstDay("admin", "/me", { firstDayStart: () => (answers.shift() ?? started())() });
+    render(<App />);
+
+    expect(await screen.findByRole("list", { name: "Your steps" })).toBeVisible();
+    await vi.waitFor(() =>
+      expect(headerLinks().map(([label]) => label)).toEqual([
+        "Findings",
+        "Overview",
+        "People",
+        "Setup",
+        "Me",
+      ]),
+    );
+    expect(
+      within(screen.getByRole("list", { name: "Your steps" })).getByRole("button", {
+        name: /^See your Findings/,
+      }),
+    ).toBeVisible();
+    expect(callsTo("/api/me/first-day/start")).toHaveLength(1);
   });
 });
 

@@ -99,6 +99,31 @@ const connectGitHub = (page: Page) =>
     });
   });
 
+/**
+ * The reads Your modules waits on, each answered in full: the Team's start (`readTeamStart`'s six) and, for Guard's
+ * laptop step, the Admin's own laptop (the Team's Devices, for an Admin with a Laptop profile). Start it before Me
+ * opens. Until they answer, no card shows, so a card's absence proves nothing.
+ */
+function yourModulesReads(page: Page) {
+  const paths = [
+    "/api/github/installations",
+    "/api/repos",
+    "/api/overview",
+    "/api/products",
+    "/api/team/members",
+    "/api/team/invitations",
+    "/api/team/devices",
+  ];
+  return Promise.all(
+    paths.map(async (path) => {
+      const response = await page.waitForResponse(
+        (res) => res.request().method() === "GET" && new URL(res.url()).pathname === path,
+      );
+      await response.finished();
+    }),
+  );
+}
+
 /** A step's link, the one control in its item. */
 const stepLink = (item: Locator) => item.getByRole("link");
 
@@ -320,12 +345,12 @@ test("Emmy logs her laptop in, and on a reload her Guard card's Connect your lap
   request,
   baseURL,
 }) => {
-  // Me open before her laptop logs in: once the Team's Devices answer, she has none, and Maple has done none of Guard's
-  // steps, so Guard's card doesn't show: a module shows once one of its steps is Done (#1358).
+  // Me open before her laptop logs in: once the Team's Devices and its start have answered, she has none, and Maple has
+  // done none of Guard's steps, so Guard's card doesn't show: a module shows once one of its steps is Done (#1358).
   await signIn(EMMY, MAPLE);
-  const devicesRead = page.waitForResponse((res) => res.url().endsWith("/api/team/devices"));
+  const reads = yourModulesReads(page);
   await page.goto("/me");
-  await devicesRead;
+  await reads;
   await expect(page.getByRole("region", { name: "Your sessions" })).toBeVisible();
   await expect(guardCard(page)).toHaveCount(0);
   const item = laptopItem(page, "Connect your laptop");

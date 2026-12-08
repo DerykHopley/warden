@@ -14,7 +14,10 @@ import type {
 } from "@warden/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { dayAndTimeWords, dayWords } from "../src/date-words.ts";
+import type { PageProps } from "../src/App.tsx";
 import { FINDING_GONE } from "../src/decisions.ts";
+import { HEADER_NOTHING_STARTED, type HeaderStart } from "../src/first-day.ts";
+import { useFirstDayStart } from "../src/first-day-start.ts";
 import { MePage } from "../src/Me.tsx";
 import { goTo } from "../src/navigate.ts";
 import { NO_CATALOGUE, isaOn, overviewBody } from "./audit-fixture.ts";
@@ -75,8 +78,24 @@ const NOTHING_STARTED_ROUTES: Routes = {
 };
 
 /**
- * Renders MePage alone as `role` in org_a, with /api/me (in org_a), the first day (shown, at the Details tier), no
- * link and so no sessions answered unless `routes` says otherwise; for an Admin, a Team start with nothing started.
+ * MePage as the shell gives it to an Admin (#1358): the first-day start read once, by the shell's own hook
+ * (`useFirstDayStart`), and handed to the page. The shell reads it only while /api/me says the first day shows; here,
+ * for any Admin, as the page's own read says whether the path shows. Anyone else gets none, as from the shell.
+ */
+function MeInShell(props: PageProps) {
+  const { forPath } = useFirstDayStart(
+    props.getToken,
+    props.me.team,
+    props.me.role === "admin",
+    props.onSessionEnded,
+  );
+  return <MePage {...props} firstDayStart={forPath} />;
+}
+
+/**
+ * Renders MePage as `role` in org_a, with /api/me (in org_a), the first day (shown, at the Details tier), no link and
+ * so no sessions answered unless `routes` says otherwise; for an Admin, a Team start with nothing started, read as the
+ * shell reads it (`MeInShell`).
  */
 function renderMe(role: Role = "member", routes: Routes = {}) {
   serve({
@@ -95,8 +114,53 @@ function renderMe(role: Role = "member", routes: Routes = {}) {
     refreshMe: vi.fn(),
     panel: { setContext: vi.fn(), open: vi.fn(), uncover: vi.fn(), setOwnChat: vi.fn() },
   };
-  const { unmount } = render(<MePage {...props} />);
+  const { unmount } = render(<MeInShell {...props} />);
   return { ...props, unmount };
+}
+
+/**
+ * Renders MePage alone as org_a's Admin, its first day hidden unless `shown`, with the first-day start given by the
+ * test as the shell gives it: none until `giveStart`. `moveTo` moves the page to another Team (whose /api/me then
+ * answers it), its start not given yet. The stored first day follows each hide and show.
+ */
+function renderAdminOnShell({ shown = false, routes = {} }: { shown?: boolean; routes?: Routes }) {
+  const at = { team: "org_a" };
+  let dismissed = !shown;
+  serve({
+    me: () => meIn(at.team, "admin")(),
+    firstDay: () => json(200, { dismissed, privacyTier: "details", place: null }),
+    setFirstDay: (body) => {
+      dismissed = (body as { dismissed: boolean }).dismissed;
+      return json(200, { dismissed, privacyTier: "details", place: null });
+    },
+    pseudonymLink: () => json(200, { link: null }),
+    myLaptopProfile: () => json(200, { hasLaptopProfile: false }),
+    mySessions: () => json(200, NOT_LINKED),
+    ...NOTHING_STARTED_ROUTES,
+    ...routes,
+  });
+  const props = {
+    getToken: vi.fn(async () => "session-token" as string | null),
+    me: { userId: "user_1", team: "org_a", role: "admin" as const, level: "quick" as const },
+    onSessionEnded: vi.fn(),
+    refreshMe: vi.fn(),
+    panel: { setContext: vi.fn(), open: vi.fn(), uncover: vi.fn(), setOwnChat: vi.fn() },
+  };
+  let given: Pick<PageProps, "me" | "firstDayStart"> = { me: props.me, firstDayStart: null };
+  const { rerender } = render(<MePage {...props} {...given} />);
+  const give = (next: Partial<typeof given>) => {
+    given = { ...given, ...next };
+    rerender(<MePage {...props} {...given} />);
+  };
+  return {
+    ...props,
+    giveStart: (start: Partial<HeaderStart> = {}) =>
+      give({ firstDayStart: { ...HEADER_NOTHING_STARTED, ...start } }),
+    moveTo: (team: string) => {
+      at.team = team;
+      give({ me: { ...props.me, team }, firstDayStart: null });
+    },
+  };
 }
 
 const firstDay = () => screen.findByRole("region", { name: "Your first day" });
@@ -603,6 +667,72 @@ describe("an Admin's first day path (#1358)", () => {
     expect(await screen.findByRole("heading", { level: 2, name: "Your first day" })).toHaveFocus();
     expect(cardSays()).toEqual(STEP_ONE);
     expect(props.refreshMe).toHaveBeenCalledTimes(2);
+  });
+
+  it("takes the path's start from the shell, reading none of its own, and says it's loading until the shell gives it", async () => {
+    const shell = renderAdminOnShell({ shown: true });
+    expect(await screen.findByText("Loading your page…")).toBeInTheDocument();
+    await yourSessions();
+    expect(screen.queryByRole("region", { name: "Your first day" })).not.toBeInTheDocument();
+
+    shell.giveStart({ githubConnected: true, reposChosen: true });
+
+    await firstDay();
+    expect(cardSays().title).toBe("Run your first Scan");
+    expect(screen.queryByText("Loading your page…")).not.toBeInTheDocument();
+    expect(callsTo("/api/me/first-day/start")).toHaveLength(0);
+  });
+
+  describe("Show your first day again while the shell reads the start again", () => {
+    /** Presses Show your first day again, and waits until the path waits on its start. */
+    async function showAgain() {
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Show your first day again" }),
+      );
+      await screen.findByText("Loading your page…");
+    }
+
+    it("moves focus to Your first day once the path shows, when focus is where the press left it", async () => {
+      const shell = renderAdminOnShell({});
+      await showAgain();
+
+      shell.giveStart();
+
+      expect(
+        await screen.findByRole("heading", { level: 2, name: "Your first day" }),
+      ).toHaveFocus();
+    });
+
+    it("leaves focus where the person moved it meanwhile: a Finding they opened in Your sessions keeps it", async () => {
+      const shell = renderAdminOnShell({
+        routes: {
+          mySessions: () =>
+            json(200, linkedWith([mySession(SESSION)], [onSession(FINDING_ID, SESSION)])),
+        },
+      });
+      await showAgain();
+      const pressed = await screen.findByRole("button", { name: /The agent sent a secret/ });
+      await userEvent.click(pressed);
+      expect(pressed).toHaveFocus();
+
+      shell.giveStart();
+
+      await firstDay();
+      expect(pressed).toHaveFocus();
+      expect(screen.getByRole("heading", { level: 2, name: "Your first day" })).not.toHaveFocus();
+    });
+
+    it("drops the move on a Team switch: the next Team's path takes no focus", async () => {
+      const shell = renderAdminOnShell({});
+      await showAgain();
+
+      shell.moveTo("org_b");
+      shell.giveStart();
+
+      await firstDay();
+      expect(screen.getByRole("heading", { level: 2, name: "Your first day" })).not.toHaveFocus();
+      expect(document.body).toHaveFocus();
+    });
   });
 
   it("says a refused hide under the button, and the path stays", async () => {
