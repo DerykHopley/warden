@@ -1,4 +1,4 @@
-// GET /api/findings (story 9): every Finding of the session's Team, for each Role, through the real app; never another
+// GET /api/findings (story 9): every Finding of the session's Team, from a Member up, through the real app; never another
 // Team's. Findings come from real Scans through the Findings module, in Teams of this file's own in the suite's
 // shared database.
 import { randomUUID } from "node:crypto";
@@ -72,21 +72,21 @@ const as = async (userId: string, claims: Record<string, unknown>) => ({
 });
 
 describe("GET /api/findings", () => {
-  it.each<[Role, string]>([
-    ["member", "user_member"],
-    ["lead", "user_lead"],
-    ["admin", "user_admin"],
-  ])("answers a %s every Finding of their Team", async (_role, userId) => {
-    const team = await teamWithFindings("Team A's problem", [".claude/a.json", ".claude/b.json"]);
+  // The read needs only a Member; require-role.test.ts proves a higher Role passes.
+  it.each<[Role, string]>([["member", "user_member"]])(
+    "answers a %s every Finding of their Team",
+    async (_role, userId) => {
+      const team = await teamWithFindings("Team A's problem", [".claude/a.json", ".claude/b.json"]);
 
-    const { status, body } = await getFindings(await as(userId, activeOrganization(team)));
+      const { status, body } = await getFindings(await as(userId, activeOrganization(team)));
 
-    expect(status).toBe(200);
-    const parsed = FindingsBody.parse(body);
-    expect(parsed.team).toBe(team);
-    expect(parsed.findings).toEqual(await findings.list(team));
-    expect(parsed.findings).toHaveLength(2);
-  });
+      expect(status).toBe(200);
+      const parsed = FindingsBody.parse(body);
+      expect(parsed.team).toBe(team);
+      expect(parsed.findings).toEqual(await findings.list(team));
+      expect(parsed.findings).toHaveLength(2);
+    },
+  );
 
   it("never answers another Team's Findings", async () => {
     const teamA = await teamWithFindings("Team A's problem", [".claude/a.json"]);

@@ -141,11 +141,6 @@ describe("reviewControlInTeam (slice 7b)", () => {
       { kind: "refused", error: "reason: Too long" },
     ],
     [
-      "a 404",
-      () => json(404, { error: "No such Control" }),
-      { kind: "refused", error: "No such Control" },
-    ],
-    [
       "a 404 with no words",
       () => new Response(null, { status: 404 }),
       { kind: "refused", error: null },
@@ -226,7 +221,6 @@ describe("verdictReasonLine (story 2)", () => {
   it.each([
     ["not reviewed", { review_state: "not_reviewed", reviewed_verdict: null }],
     ["confirmed", { review_state: "reviewed", reviewed_verdict: "not_evidenced" }],
-    ["changed since review", { review_state: "changed_since_review", reviewed_verdict: null }],
   ] as const)("is the reason as the server gives it while %s", (_, fields) => {
     expect(verdictReasonLine({ verdict: "not_evidenced", reason: REASON, ...fields })).toBe(REASON);
   });

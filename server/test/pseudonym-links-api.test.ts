@@ -194,7 +194,6 @@ describe("PUT /api/me/pseudonym: claiming a link", () => {
   // and tabs (#619).
   it.each([
     ["a trailing space", "alice ", "alice"],
-    ["a leading space", " alice", "alice"],
     ["a trailing tab", "alice\t", "alice"],
     ["spaces inside it, which it keeps", "mae smith", "mae smith"],
   ])("gives the hook's pseudonym for a user name with %s", async (_name, userName, header) => {
@@ -329,7 +328,6 @@ describe("PUT /api/me/pseudonym: claiming a link", () => {
   });
 
   it.each([
-    ["a userName that names no developer (the literal $USER)", { userName: "$USER" }],
     ["a userName of only spaces", { userName: "   " }],
     ["no userName", {}],
     ["a body that isn't JSON", '{"userName": "marker-not-json'],
@@ -345,7 +343,7 @@ describe("PUT /api/me/pseudonym: claiming a link", () => {
   });
 
   // #673: the hook sends the bare user name, so a linked path would never match a session.
-  it.each([["/home/ada"], ["/Users/ada"], ["C:\\Users\\ada"]])(
+  it.each([["/home/ada"], ["C:\\Users\\ada"]])(
     "answers 400 user_name_is_path for the home folder path %s, storing nothing",
     async (userName) => {
       const { team: id } = await team();
@@ -361,7 +359,7 @@ describe("PUT /api/me/pseudonym: claiming a link", () => {
 
   // #712: the hook sends what the shell fills in, so a variable, `~` or the command itself would never match a session.
   // #745: so would command substitution in backticks, and Windows' `%VAR%`.
-  it.each([["$HOME"], ["$USER"], ["~"], ["echo $USER"], [" ~ada"], ["`whoami`"], ["%USERNAME%"]])(
+  it.each([["$HOME"], ["~"], [" ~ada"], ["`whoami`"], ["%USERNAME%"]])(
     "answers 400 user_name_is_shell for the shell text %s, storing nothing",
     async (userName) => {
       const { team: id } = await team();

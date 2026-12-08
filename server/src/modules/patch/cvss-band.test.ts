@@ -16,10 +16,8 @@ describe("cvssSeverity", () => {
   });
 
   it.each([
+    // NVD's words all go through the one map, so HIGH stands for them all.
     ["no score, NVD HIGH", null, "HIGH", { severity: "high", scored: true }],
-    ["no score, NVD CRITICAL", null, "CRITICAL", { severity: "critical", scored: true }],
-    ["no score, NVD MEDIUM", null, "MEDIUM", { severity: "medium", scored: true }],
-    ["no score, NVD LOW", null, "LOW", { severity: "low", scored: true }],
     ["neither", null, null, { severity: "medium", scored: false }],
     ["no score, NVD NONE", null, "NONE", { severity: "medium", scored: false }],
     ["a score of 11", 11, null, { severity: "medium", scored: false }],

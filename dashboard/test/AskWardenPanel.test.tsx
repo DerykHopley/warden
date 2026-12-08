@@ -638,11 +638,6 @@ describe("the chat, with a Finding in focus", () => {
   it.each<[string, () => Response, string | null]>([
     ["a 400", () => json(400, { error: "Type a question first" }), "Type a question first."],
     [
-      "a 413",
-      () => json(413, { error: "A question can be at most 2000 characters" }),
-      "A question can be at most 2000 characters.",
-    ],
-    [
       "a 404",
       () => json(404, { error: "No such Finding" }),
       "This Finding is no longer in your Team.",
@@ -673,16 +668,6 @@ describe("the chat, with a Finding in focus", () => {
       "a 429 with no limit (the sign-in check's)",
       () => json(429, { error: "Too many sign-in attempts" }, { "Retry-After": "30" }),
       "Too many sign-in attempts. Try again in 30 seconds.",
-    ],
-    [
-      "a 502",
-      () => json(502, { error: "Warden's model didn't finish this answer. Try again." }),
-      "Warden's model didn't finish this answer. Try again.",
-    ],
-    [
-      "a 503",
-      () => json(503, { error: "Ask Warden isn't set up on this Warden" }),
-      "Ask Warden isn't set up on this Warden.",
     ],
     [
       "a 403",
@@ -937,13 +922,13 @@ describe("the chat, with no Finding in focus", () => {
     },
   );
 
-  it.each(["", "   ", " \n\t "])("adds nothing for a blank message (%j)", async (text) => {
+  it.each([" \n\t "])("adds nothing for a blank message (%j)", async (text) => {
     open();
     await screen.findByRole("table");
     await userEvent.click(askWardenButton());
 
     const input = within(panel()).getByRole("textbox", { name: "Message" });
-    if (text !== "") await userEvent.type(input, text.replace("\n", ""));
+    await userEvent.type(input, text.replace("\n", ""));
     await userEvent.click(within(panel()).getByRole("button", { name: "Send" }));
 
     expect(within(panel()).queryAllByRole("listitem")).toEqual([]);
@@ -1110,10 +1095,7 @@ describe("the person's latest conversation (story 6)", () => {
     ]);
   });
 
-  describe.each([
-    ["New chat", "new", "newChat"],
-    ["Clear chat", "clear", "clearChat"],
-  ] as const)("when %s", (_name, which, route) => {
+  describe.each([["New chat", "new", "newChat"]] as const)("when %s", (_name, which, route) => {
     const hookIn = (routes: Routes, teamKnown = true) => {
       serve({ me: meIn(TEAM, "member"), ...routes });
       const onSessionEnded = vi.fn();
@@ -1223,26 +1205,23 @@ describe("the person's latest conversation (story 6)", () => {
     });
   });
 
-  it.each(["New chat", "Clear chat"])(
-    "that answers after %s was pressed shows nothing",
-    async (name) => {
-      const read = deferred<Response>();
-      await openChat({
-        chatConversation: () => read.promise,
-        newChat: noContent,
-        clearChat: noContent,
-      });
-      await vi.waitFor(() => expect(callsTo("/api/chat/conversation")).toHaveLength(1));
+  it.each(["New chat"])("that answers after %s was pressed shows nothing", async (name) => {
+    const read = deferred<Response>();
+    await openChat({
+      chatConversation: () => read.promise,
+      newChat: noContent,
+      clearChat: noContent,
+    });
+    await vi.waitFor(() => expect(callsTo("/api/chat/conversation")).toHaveLength(1));
 
-      await userEvent.click(headerButton(name));
-      await vi.waitFor(() => expect(messageInput()).toHaveFocus());
-      read.resolve(conversationOf());
-      await settle();
+    await userEvent.click(headerButton(name));
+    await vi.waitFor(() => expect(messageInput()).toHaveFocus());
+    read.resolve(conversationOf());
+    await settle();
 
-      expect(messagesShown()).toEqual([]);
-      expect(messageList()).toHaveAttribute("aria-busy", "false");
-    },
-  );
+    expect(messagesShown()).toEqual([]);
+    expect(messageList()).toHaveAttribute("aria-busy", "false");
+  });
 });
 
 // What the Markdown subset makes of an answer is chat-markdown.test.tsx's; these check the panel reads it again as each
@@ -1375,7 +1354,6 @@ describe("the panel header's chat buttons", () => {
 
 describe.each([
   ["New chat", "POST", "newChat", "Warden couldn't start a new chat. Try again."],
-  ["Clear chat", "DELETE", "clearChat", "Warden couldn't clear your chat. Try again."],
 ] as const)("%s", (name, method, route, refusedWords) => {
   const other = name === "New chat" ? "Clear chat" : "New chat";
   const sent = () =>

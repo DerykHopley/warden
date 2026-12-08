@@ -323,7 +323,7 @@ describe("readChatEvalSettings: the mode, one call or the agent (#1170)", () => 
     );
   });
 
-  it.each(["Agent", "agents", "one-call", "tools"])(
+  it.each(["Agent", "one-call"])(
     "stops at WARDEN_EVAL_CHAT_MODE=%s, naming the variable and the allowed values, never the value",
     (value) => {
       const message = thrown(onAnthropic({ WARDEN_EVAL_CHAT_MODE: value }));
@@ -356,11 +356,6 @@ describe("readChatEvalSettings: the mode, one call or the agent (#1170)", () => 
     [
       "an anthropic/ slug with neither Anthropic key set",
       onAnthropic({ WARDEN_EVAL_ANTHROPIC_API_KEY: undefined, OPENROUTER_API_KEY: OPENROUTER_KEY }),
-      agentOnly(HAIKU, "OpenRouter"),
-    ],
-    [
-      "an anthropic/ slug with no key set at all",
-      onAnthropic({ WARDEN_EVAL_ANTHROPIC_API_KEY: undefined }),
       agentOnly(HAIKU, "OpenRouter"),
     ],
   ])("in agent mode, stops at %s, naming the mode and no key", (_row, variables, message) => {

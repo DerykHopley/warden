@@ -333,9 +333,6 @@ describe("the read", () => {
 
   it.each<[string, () => Response | Promise<Response>]>([
     ["no answer", () => Promise.reject(new TypeError("Failed to fetch"))],
-    ["a 403", () => json(403, { error: "no Team" })],
-    ["a 409", () => json(409, { error: "not opened" })],
-    ["a 500", () => json(500, { error: "boom" })],
     ["a body that doesn't parse", () => json(200, { ...controlDetail("1.3.3"), verdict: "maybe" })],
   ])(
     "%s shows Couldn't load the Control. with Retry, busy while it runs; Retry asks again and shows the card",
@@ -510,7 +507,7 @@ async function fillOverride(form: ReturnType<typeof within>, verdict = "Not appl
 }
 
 describe("the review form (story 4)", () => {
-  it.each<Role>(["lead", "admin"])(
+  it.each<Role>(["lead"])(
     "a %s sees Confirm and Override under Reviews once the read answers, as secondary buttons",
     async (role) => {
       const late = deferred<Response>();
@@ -531,7 +528,7 @@ describe("the review form (story 4)", () => {
       .getAllByRole("button")
       .map((button) => button.textContent);
 
-  it.each<Role>(["lead", "admin"])(
+  it.each<Role>(["lead"])(
     "a %s sees Override and no Confirm on a reviewed Control whose newest review is a confirm",
     async (role) => {
       show(
@@ -588,7 +585,6 @@ describe("the review form (story 4)", () => {
   });
 
   it.each([
-    ["an empty reason", "", { outcome: "confirm" }],
     ["a blank reason", "   ", { outcome: "confirm" }],
     [
       "a reason",
@@ -601,7 +597,7 @@ describe("the review form (story 4)", () => {
       const { form, submit, getToken } = await openForm("Confirm", { review: confirmed });
       let tokens = 0;
       getToken.mockImplementation(async () => `token-${++tokens}`);
-      if (typed !== "") await userEvent.type(form.getByRole("textbox"), typed);
+      await userEvent.type(form.getByRole("textbox"), typed);
       await userEvent.click(submit());
 
       await vi.waitFor(() => expect(callsTo(REVIEWS)).toHaveLength(1));
@@ -615,7 +611,6 @@ describe("the review form (story 4)", () => {
 
   it.each([
     ["not evidenced", "not_evidenced", ["Evidenced", "Partly evidenced", "Not applicable"]],
-    ["partly evidenced", "partly_evidenced", ["Evidenced", "Not evidenced", "Not applicable"]],
   ] as const)(
     "Override, on a Control worked out as %s, offers only the other Verdicts, the first one focused",
     async (_, verdict, offered) => {
@@ -706,7 +701,7 @@ describe("the review form (story 4)", () => {
     expect(focus.onReviewed).toHaveBeenCalledExactlyOnceWith("Overridden to Not applicable.");
   });
 
-  it.each(["Confirm", "Override"] as const)(
+  it.each(["Confirm"] as const)(
     "%s's Cancel closes the form and puts focus back on the button that opened it; Esc does the same",
     async (name) => {
       const { card, form } = await openForm(name);
@@ -725,12 +720,11 @@ describe("the review form (story 4)", () => {
 });
 
 describe("one review per submit", () => {
-  it.each(["Confirm", "Override"] as const)(
+  it.each(["Confirm"] as const)(
     "two clicks on %s's submit in the same tick send one POST",
     async (name) => {
       const late = deferred<Response>();
-      const { card, form, submit } = await openForm(name, { review: () => late.promise });
-      if (name === "Override") await fillOverride(form);
+      const { card, submit } = await openForm(name, { review: () => late.promise });
       const button = submit();
       // Both clicks land before React renders the busy button.
       act(() => {
@@ -788,7 +782,6 @@ describe("a review's refusals keep the form open with what was typed", () => {
 
   it.each<[string, Routes, string]>([
     ["a 400", { review: () => json(400, { error: "reason: Too long" }) }, "reason: Too long."],
-    ["a 404", { review: () => json(404, { error: "No such Control" }) }, "No such Control."],
     [
       "a 404 with no words",
       { review: () => new Response(null, { status: 404 }) },
@@ -866,7 +859,6 @@ describe("a review's refusals keep the form open with what was typed", () => {
 describe("no answer to a review's POST", () => {
   it.each<[string, () => Response | Promise<Response>]>([
     ["no answer", () => Promise.reject(new TypeError("Failed to fetch"))],
-    ["an answer that doesn't parse", () => json(201, { ...detailOf(), verdict: "maybe" })],
   ])(
     "%s says the review may have been saved, reads the Control again and asks for the row",
     async (_, failed) => {

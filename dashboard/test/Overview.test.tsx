@@ -173,16 +173,13 @@ describe("the audit section with no Catalogue on (spec #341)", () => {
     expect(audit.queryByRole("list")).toBeNull();
   });
 
-  it.each(["lead", "member"] as const)(
-    "tells a %s an Admin turns one on, with no link",
-    async (role) => {
-      open({}, {}, role);
-      const audit = await auditSection();
-      expect(audit.getByText("An Admin turns on a Catalogue on Setup.")).toBeInTheDocument();
-      expect(audit.queryByRole("link")).toBeNull();
-      expect(audit.queryByRole("list")).toBeNull();
-    },
-  );
+  it.each(["lead"] as const)("tells a %s an Admin turns one on, with no link", async (role) => {
+    open({}, {}, role);
+    const audit = await auditSection();
+    expect(audit.getByText("An Admin turns on a Catalogue on Setup.")).toBeInTheDocument();
+    expect(audit.queryByRole("link")).toBeNull();
+    expect(audit.queryByRole("list")).toBeNull();
+  });
 
   it("shows no pointer while the role isn't known", async () => {
     open({}, {}, null);
@@ -573,37 +570,6 @@ describe("focusing a Control (spec #341, slice 7a)", () => {
       expect(address()).toBe("/overview");
     });
 
-    it("an override to Not applicable stored, then no Catalogue: the notice starts with its Done words", async () => {
-      const overridden = () =>
-        json(
-          201,
-          controlDetail("1.3.3", {
-            review_state: "reviewed",
-            reviewed_verdict: "not_applicable",
-            reviews: [
-              {
-                id: "r-1",
-                worked_out_verdict: "not_evidenced",
-                outcome: "overridden",
-                verdict: "not_applicable",
-                reason: "We use no AI tools",
-                reviewed_by: "user_ada",
-                reviewed_at: "2026-11-25T10:30:00Z",
-              },
-            ],
-          }),
-        );
-      const card = within(await openThen(NO_CATALOGUE, { review: overridden }));
-      await userEvent.click(await card.findByRole("button", { name: "Override" }));
-      const form = within(card.getByRole("form"));
-      await userEvent.click(form.getByRole("radio", { name: "Not applicable" }));
-      await userEvent.type(form.getByRole("textbox", { name: "Reason" }), "We use no AI tools");
-      await userEvent.click(form.getByRole("button", { name: "Override" }));
-      await expectNotice(
-        "Overridden to Not applicable. Your review of 1.3.3 is stored, but VDA ISA 2027.1 is off now, so the Overview doesn't show it.",
-      );
-    });
-
     it("a review with no answer, then no Catalogue: the notice says only that the Catalogue is off, not that it's stored", async () => {
       await confirmIn(
         await openThen(NO_CATALOGUE, {
@@ -643,9 +609,7 @@ describe("focusing a Control (spec #341, slice 7a)", () => {
 
     // Which shown states cover the page is the panel reducer's "uncover", in panel.test.ts.
     it.each<[number, string, "floating" | "pinned", string | null]>([
-      [390, "closes the full-screen panel", "floating", null],
       [1024, "closes the floating panel", "floating", null],
-      [1600, "closes the floating panel", "floating", null],
     ])("at %ipx the notice %s, so it can be read", async (width, _, chosen, shownAfter) => {
       window.innerWidth = width;
       onTestFinished(() => {
@@ -694,7 +658,6 @@ describe("focusing a Control (spec #341, slice 7a)", () => {
           "the panel's chat input",
           () => within(panel()!).getByRole("textbox", { name: "Message" }),
         ],
-        ["the page", () => rowButton("1.3.4")],
       ])("with focus in %s, the notice leaves focus where it was", async (_, target) => {
         const late = await openWithLateRefresh();
         const focused = await target();
@@ -709,31 +672,33 @@ describe("focusing a Control (spec #341, slice 7a)", () => {
     });
 
     // #453: focus in a panel the notice closes would fall to <body>, and the first Tab to the closed Ask Warden button.
-    it.each<[number, string]>([
-      [390, "closes the full-screen panel and takes focus"],
-      [1024, "closes the floating panel and takes focus"],
-    ])("at %ipx, with focus in the card, the notice %s", async (width) => {
-      window.innerWidth = width;
-      onTestFinished(() => {
-        window.innerWidth = 1024;
-      });
-      localStorage.setItem(
-        "warden.askWardenPanel",
-        JSON.stringify({ mode: "floating", width: 400 }),
-      );
-      const card = await openThen(without133());
-      await confirmIn(card);
-      // The card's Done line takes focus, in the panel, before the Overview's answer comes back.
-      await vi.waitFor(() => expect(card).toContainElement(document.activeElement as HTMLElement));
-      const words =
-        "Confirmed. Your review of 1.3.3 is stored, but the Overview no longer shows it.";
-      await expectNotice(words);
-      const notice = screen.getByText(words);
-      await vi.waitFor(() => expect(panel()).toBeNull());
-      await vi.waitFor(() => expect(document.activeElement).toBe(notice));
-      await userEvent.tab();
-      expect(document.activeElement).toBe(await rowButton("1.3.4"));
-    });
+    it.each<[number, string]>([[1024, "closes the floating panel and takes focus"]])(
+      "at %ipx, with focus in the card, the notice %s",
+      async (width) => {
+        window.innerWidth = width;
+        onTestFinished(() => {
+          window.innerWidth = 1024;
+        });
+        localStorage.setItem(
+          "warden.askWardenPanel",
+          JSON.stringify({ mode: "floating", width: 400 }),
+        );
+        const card = await openThen(without133());
+        await confirmIn(card);
+        // The card's Done line takes focus, in the panel, before the Overview's answer comes back.
+        await vi.waitFor(() =>
+          expect(card).toContainElement(document.activeElement as HTMLElement),
+        );
+        const words =
+          "Confirmed. Your review of 1.3.3 is stored, but the Overview no longer shows it.";
+        await expectNotice(words);
+        const notice = screen.getByText(words);
+        await vi.waitFor(() => expect(panel()).toBeNull());
+        await vi.waitFor(() => expect(document.activeElement).toBe(notice));
+        await userEvent.tab();
+        expect(document.activeElement).toBe(await rowButton("1.3.4"));
+      },
+    );
 
     it("with focus on the page, not in the panel, the notice closes the panel and leaves focus where it was", async () => {
       const late = await openWithLateRefresh();

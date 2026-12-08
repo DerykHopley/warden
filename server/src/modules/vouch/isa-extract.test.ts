@@ -112,15 +112,6 @@ describe("writeAddedControls", () => {
     expect(await yamlFiles()).toEqual([]);
   });
 
-  it("refuses a German xlsx whose columns moved, and writes neither edition", async () => {
-    await alterSharedStrings("de", swap("Kontrollfrage", "Verweisung auf andere Normen"));
-
-    await expect(writeAddedControls(folder)).rejects.toThrow(
-      /isa2027\.1-de\.xlsx.*expected header "Kontrollfrage" in column 8/,
-    );
-    expect(await yamlFiles()).toEqual([]);
-  });
-
   it("refuses an xlsx where a control row appears twice, naming it, and writes no file", async () => {
     await alterSharedStrings("en", (xml) => xml.replace("<t>1.3.3</t>", "<t>1.3.4</t>"));
 

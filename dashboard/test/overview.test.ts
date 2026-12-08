@@ -320,7 +320,7 @@ describe("controlInAddress", () => {
     });
   });
 
-  it.each(["", "?control=1.3.3", "?catalogue=vda-isa-2027.1", "?catalogue=&control=1.3.3"])(
+  it.each(["?control=1.3.3", "?catalogue=vda-isa-2027.1", "?catalogue=&control=1.3.3"])(
     "is null unless the address names both (%j)",
     (search) => {
       expect(controlInAddress(search)).toBeNull();

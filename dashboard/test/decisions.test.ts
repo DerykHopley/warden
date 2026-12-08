@@ -23,8 +23,8 @@ describe("startOfDay", () => {
     ["America/New_York", "2027-12-01", "2027-12-01T00:00:00.000-05:00"],
     ["America/New_York", "2027-07-01", "2027-07-01T00:00:00.000-04:00"],
     ["Asia/Kolkata", "2027-12-01", "2027-12-01T00:00:00.000+05:30"],
+    // An offset of nothing sits on the sign's `ahead < 0` boundary, and takes "+".
     ["UTC", "2027-12-01", "2027-12-01T00:00:00.000+00:00"],
-    ["Pacific/Honolulu", "2027-01-15", "2027-01-15T00:00:00.000-10:00"],
     ["Pacific/Kiritimati", "2027-01-15", "2027-01-15T00:00:00.000+14:00"],
     // Chile's clocks skip from 00:00 to 01:00 on this day: it starts at 01:00.
     ["America/Santiago", "2027-09-05", "2027-09-05T01:00:00.000-03:00"],
@@ -34,7 +34,7 @@ describe("startOfDay", () => {
     expect(AcceptBody.shape.until.safeParse(until).success).toBe(true);
   });
 
-  it.each(["Pacific/Honolulu", "UTC", "Pacific/Kiritimati", "America/Santiago"])(
+  it.each(["Pacific/Honolulu", "Pacific/Kiritimati", "America/Santiago"])(
     "in %s, reads back as the picked day once the server has it in UTC",
     (tz) => {
       process.env.TZ = tz;

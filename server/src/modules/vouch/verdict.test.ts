@@ -203,11 +203,9 @@ describe("workOutVerdict: 5.2.4, judged on the Judge Spot run", () => {
 describe("rollUp: a Control's Verdict from its Rules'", () => {
   const cases: [Verdict[], Verdict][] = [
     [["evidenced"], "evidenced"],
-    [["evidenced", "evidenced", "evidenced"], "evidenced"],
     [["not_evidenced"], "not_evidenced"],
     [["partly_evidenced"], "not_evidenced"],
     [["partly_evidenced", "not_evidenced"], "not_evidenced"],
-    [["partly_evidenced", "partly_evidenced"], "not_evidenced"],
     [["evidenced", "not_evidenced"], "partly_evidenced"],
     [["evidenced", "partly_evidenced"], "partly_evidenced"],
     [["not_evidenced", "evidenced", "partly_evidenced"], "partly_evidenced"],

@@ -187,19 +187,20 @@ describe("findings.scan: the call a module writes", () => {
     expect(await findings.list(team)).toEqual([]);
   });
 
-  it.each([
-    ["status", { status: "open" }],
-    ["fingerprint", { fingerprint: "guard/agent-can-read-env|file:.env" }],
-  ])("refuses an Observation carrying a %s", async (key, extra) => {
-    const team = await newTeam();
+  // Observation is a strict object, so one key it doesn't name stands for the rest (a Fingerprint, an id, history).
+  it.each([["status", { status: "open" }]])(
+    "refuses an Observation carrying a %s",
+    async (key, extra) => {
+      const team = await newTeam();
 
-    await expect(
-      findings.scan({ team, module: "guard", assets: [app], rules: [ENV] }, async (scan) => {
-        scan.saw({ ...observation(), ...extra } as Observation);
-      }),
-    ).rejects.toThrow(new RegExp(key));
-    expect(await stored(team)).toMatchObject({ findings: [], history: [], scans: [] });
-  });
+      await expect(
+        findings.scan({ team, module: "guard", assets: [app], rules: [ENV] }, async (scan) => {
+          scan.saw({ ...observation(), ...extra } as Observation);
+        }),
+      ).rejects.toThrow(new RegExp(key));
+      expect(await stored(team)).toMatchObject({ findings: [], history: [], scans: [] });
+    },
+  );
 
   it("throws on a second Observation of the same Asset and Fingerprint, and writes nothing", async () => {
     const team = await newTeam();

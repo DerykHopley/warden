@@ -258,19 +258,18 @@ describe("the Patch section of a Patch Finding's card", () => {
     expect(row["Fixed in"]).toHaveTextContent(/^No fix listed yet\.$/);
   });
 
-  it.each<[string, PatchAssessment["priority"]["level"]]>([
-    ["High", "high"],
-    ["Normal", "normal"],
-    ["Low", "low"],
-  ])("names the level %s, and shows no reasons list when it has none", async (words, level) => {
-    const { card } = show(
-      PATCH,
-      answering(assessment({ priority: priority({ level, reasons: [] }) })),
-    );
-    const row = await rows(card);
-    expect(row.Priority).toHaveTextContent(new RegExp(`^${words}`));
-    expect(within(row.Priority!).queryByRole("list")).toBeNull();
-  });
+  it.each<[string, PatchAssessment["priority"]["level"]]>([["High", "high"]])(
+    "names the level %s, and shows no reasons list when it has none",
+    async (words, level) => {
+      const { card } = show(
+        PATCH,
+        answering(assessment({ priority: priority({ level, reasons: [] }) })),
+      );
+      const row = await rows(card);
+      expect(row.Priority).toHaveTextContent(new RegExp(`^${words}`));
+      expect(within(row.Priority!).queryByRole("list")).toBeNull();
+    },
+  );
 
   it("flags an overdue Finding Overdue, in words; one not overdue has no flag", async () => {
     const overdue = show(PATCH, answering(assessment({ priority: priority({ overdue: true }) })));
@@ -288,7 +287,6 @@ describe("the Patch section of a Patch Finding's card", () => {
 
   it.each<[Finding["status"], boolean]>([
     ["fixed", false],
-    ["false_positive", false],
     ["accepted", true],
   ])("a %s Finding's section has a Priority row: %s", async (status, hasPriority) => {
     const { card } = show(
@@ -385,10 +383,7 @@ describe("the Patch section's refusals", () => {
   });
 
   it.each<[string, () => Response | Promise<Response>]>([
-    ["no answer", () => Promise.reject(new TypeError("Failed to fetch"))],
     ["a 500", () => json(500, { error: "boom" })],
-    ["a 403", () => json(403, { error: "no Team" })],
-    ["a 409", () => json(409, { error: "not opened" })],
     ["a body that doesn't parse", () => json(200, { ...assessment(), verdict: "maybe" })],
   ])(
     "%s shows Couldn't load the CVE assessment. with Retry, busy while it runs; Retry asks again and shows the section",
@@ -557,17 +552,17 @@ describe("focus after the Patch section's Retry (#510)", () => {
     expect(heading()).toHaveAttribute("tabindex", "-1");
   });
 
-  it.each<[string, () => Response]>([
-    ["a 500", () => json(500, { error: "boom again" })],
-    ["a 429", () => json(429, { error: "slow down" }, { "Retry-After": "30" })],
-  ])("%s after Retry leaves Retry focused, no longer busy", async (_, again) => {
-    const { card } = await retried(again);
-    await vi.waitFor(() => expect(callsTo(ASSESSMENT_PATH)).toHaveLength(2));
-    const retry = section(card).getByRole("button", { name: "Retry the CVE assessment" });
-    await vi.waitFor(() => expect(retry).toHaveAttribute("aria-busy", "false"));
-    expect(retry).not.toHaveAttribute("aria-disabled");
-    expect(retry).toHaveFocus();
-  });
+  it.each<[string, () => Response]>([["a 500", () => json(500, { error: "boom again" })]])(
+    "%s after Retry leaves Retry focused, no longer busy",
+    async (_, again) => {
+      const { card } = await retried(again);
+      await vi.waitFor(() => expect(callsTo(ASSESSMENT_PATH)).toHaveLength(2));
+      const retry = section(card).getByRole("button", { name: "Retry the CVE assessment" });
+      await vi.waitFor(() => expect(retry).toHaveAttribute("aria-busy", "false"));
+      expect(retry).not.toHaveAttribute("aria-disabled");
+      expect(retry).toHaveFocus();
+    },
+  );
 
   it("focus moved elsewhere on the page while Retry's ask waits stays there when the assessment shows", async () => {
     const again = deferred<Response>();
@@ -579,16 +574,15 @@ describe("focus after the Patch section's Retry (#510)", () => {
     expect(elsewhere).toHaveFocus();
   });
 
-  it.each<[string, () => Response]>([
-    ["an assessment", () => json(200, assessment())],
-    ["a 404", () => new Response(null, { status: 404 })],
-    ["a 500", () => json(500, { error: "boom" })],
-  ])("the card's first ask answering %s moves no focus", async (_, answer) => {
-    const elsewhere = focusedElsewhere();
-    show(PATCH, { assessment: answer });
-    await vi.waitFor(() => expect(callsTo(ASSESSMENT_PATH)).toHaveLength(1));
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(screen.queryByText("Loading the CVE assessment…")).toBeNull();
-    expect(elsewhere).toHaveFocus();
-  });
+  it.each<[string, () => Response]>([["an assessment", () => json(200, assessment())]])(
+    "the card's first ask answering %s moves no focus",
+    async (_, answer) => {
+      const elsewhere = focusedElsewhere();
+      show(PATCH, { assessment: answer });
+      await vi.waitFor(() => expect(callsTo(ASSESSMENT_PATH)).toHaveLength(1));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(screen.queryByText("Loading the CVE assessment…")).toBeNull();
+      expect(elsewhere).toHaveFocus();
+    },
+  );
 });

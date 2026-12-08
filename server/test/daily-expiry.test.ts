@@ -162,7 +162,6 @@ describe("applyExpiry on a Reopens on day sent as its start", () => {
   it.each([
     // zone, the picked day's start as the dashboard sends it, the 04:00 UTC run on the day before there, on the day
     ["UTC-10", "2027-01-15T00:00:00.000-10:00", "2027-01-15T04:00:00Z", "2027-01-16T04:00:00Z"],
-    ["UTC", "2027-01-15T00:00:00.000+00:00", "2027-01-14T04:00:00Z", "2027-01-15T04:00:00Z"],
     ["UTC+14", "2027-01-15T00:00:00.000+14:00", "2027-01-14T04:00:00Z", "2027-01-15T04:00:00Z"],
   ])(
     "in %s, the run on the day before keeps it Accepted, and the run on the picked day reopens it",

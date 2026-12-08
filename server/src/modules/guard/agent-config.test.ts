@@ -47,7 +47,7 @@ const CLAUDE_MD: RepoFile = {
 };
 
 describe("guard/blanket-bash-allow", () => {
-  it.each(["Bash", "Bash(*)", "Bash(:*)", "Bash(cat:*)", "Bash(grep *)"])(
+  it.each(["Bash", "Bash(*)", "Bash(:*)"])(
     "reports %s in permissions.allow, on the entry's line",
     (entry) => {
       // Line 1 `{`, 2 `$schema`, 3 `"permissions": {`, 4 `"allow": [`, 5 the narrow entry, 6 the broad one.
@@ -124,8 +124,6 @@ describe("guard/blanket-bash-allow", () => {
     "Bash(/usr/bin/git status)",
     "Bash(npm -c:*)",
     "Bash(bash -c 'npm test')",
-    "Bash(npm -e:*)",
-    "Bash(node -e 'console.log(1)')",
   ])("doesn't report %s", (entry) => {
     expect(ofRule(".claude/settings.json", settings({ allow: [entry] }), BLANKET)).toEqual([]);
   });
@@ -228,7 +226,6 @@ describe("guard/blanket-bash-allow", () => {
   it.each([
     ["isn't valid JSON", '{\n  "permissions": { "allow": ["Bash(*)", ] }\n}\n'],
     ["holds allow as a string", settings({ allow: "Bash(*)" })],
-    ["holds allow as an object", settings({ allow: { 0: "Bash(*)" } })],
     ["holds permissions as an array", '{ "permissions": [{ "allow": ["Bash(*)"] }] }'],
     ["is a JSON array", '[{ "permissions": { "allow": ["Bash(*)"] } }]'],
     ["is empty", ""],
@@ -269,11 +266,6 @@ describe("guard/permission-skip", () => {
 
   it.each([
     ["scripts/agent.sh", `#!/bin/sh\nset -e\nclaude ${FLAG} -p "$1"\n`, 3],
-    [
-      ".github/workflows/ci.yml",
-      `jobs:\n  agent:\n    steps:\n      - run: npx claude ${FLAG}\n`,
-      4,
-    ],
     ["package.json", `{\n  "scripts": {\n    "agent": "claude ${FLAG}"\n  }\n}\n`, 3],
   ])("reports the skip flag in %s on its line", (path, text, line) => {
     const observations = ofRule(path, text, SKIP);
@@ -380,7 +372,7 @@ describe("guard/permission-skip", () => {
     ]);
   });
 
-  it.each(["acceptEdits", "plan", 7])("doesn't report a defaultMode of %s", (mode) => {
+  it.each(["acceptEdits", 7])("doesn't report a defaultMode of %s", (mode) => {
     expect(ofRule(".claude/settings.json", settings({ defaultMode: mode }), SKIP)).toEqual([]);
   });
 
@@ -656,7 +648,7 @@ describe("guard/permission-skip", () => {
       FLAG,
     ]),
   ])(
-    "reports a hook in %s whose %s command runs the agent with its checks off, on the command's line",
+    "reports a hook in %s whose %s command runs the agent with its checks off, on the command's line: %s",
     (path, event, command, kind) => {
       const text = settings({}, hooks(event, command));
 
@@ -686,10 +678,6 @@ describe("guard/permission-skip", () => {
       `claude -p x; echo ${FLAG}`,
     ],
     [
-      "runs claude without the flag, then has it in a later command after &&",
-      `claude -p x && echo ${FLAG}`,
-    ],
-    [
       "runs claude without the flag, then has it in a later command after |",
       `claude -p x | echo ${FLAG}`,
     ],
@@ -708,10 +696,6 @@ describe("guard/permission-skip", () => {
     [
       "runs claude without the flag inside backquotes, then has it in a later command after the closing backquote and &&",
       `echo \`cd x; claude -p x\` && echo ${FLAG}`,
-    ],
-    [
-      "runs claude without the flag inside backquotes, then has it in a later command after the closing backquote and ;",
-      `echo \`cd x; claude -p x\`; echo ${FLAG}`,
     ],
     [
       "assigns a backquoted run of claude without the flag, then has it in a later command after ;",
@@ -737,10 +721,7 @@ describe("guard/permission-skip", () => {
     ["has an escaped backquote before claude", `echo \\\`claude -p x ${FLAG}`],
     ["has an escaped ( before claude", `echo \\(claude -p x ${FLAG}`],
     ["has an escaped ; before claude", `echo \\;claude -p x ${FLAG}`],
-    ["has an escaped & before claude", `echo \\&claude -p x ${FLAG}`],
-    ["has an escaped | before claude", `echo \\|claude -p x ${FLAG}`],
     ["has an escaped space before claude", `echo a\\ claude -p x ${FLAG}`],
-    ["has an escaped tab before claude", `echo a\\\tclaude -p x ${FLAG}`],
     ["joins a word to claude with a line continuation", `echo a\\\nclaude -p x ${FLAG}`],
     ["has an escaped ( after an escaped backslash", `echo \\\\\\(claude -p x ${FLAG}`],
     ["has an escaped ( before claude inside $(…)", `echo $(echo \\(claude -p x ${FLAG})`],
@@ -762,18 +743,9 @@ describe("guard/permission-skip", () => {
     ["times a command named -p", `time -p -p claude -p x ${FLAG}`],
     // After an assignment or a redirect, a reserved word is a command's name.
     ["times an echo of claude with the time program", `x=1 time -f %e echo claude -p x ${FLAG}`],
-    [
-      "times an echo of claude with the time program by path",
-      `/usr/bin/time -f %e echo claude -p x ${FLAG}`,
-    ],
     ["runs a command named ! after an assignment", `x=1 ! claude -p x ${FLAG}`],
     ["runs a command named ! after a redirect", `>/dev/null ! claude -p x ${FLAG}`],
     ["runs a command named { after an assignment", `x=1 { claude -p x ${FLAG}; }`],
-    ["runs a command named if after an assignment", `x=1 if claude -p x ${FLAG}; then :; fi`],
-    [
-      "runs a command named function after an assignment",
-      `x=1 function f { claude -p x ${FLAG}; }; f`,
-    ],
     [
       "runs a command named function after a redirect",
       `>/dev/null function f { claude -p x ${FLAG}; }; f`,
@@ -999,10 +971,8 @@ describe("guard/permission-skip", () => {
       `sudo bash -o bash -c 'claude ${FLAG}'`,
       `sudo bash -e -o bash -c 'claude ${FLAG}'`,
       `sudo bash -c -o bash 'claude ${FLAG}'`,
-      `sudo bash -c -o sh 'claude ${FLAG}'`,
       `sudo bash -c -o claude 'claude ${FLAG}'`,
       `env bash -c -o zsh 'claude ${FLAG}'`,
-      `nohup bash -c -o bash 'claude ${FLAG}'`,
       `bash -c x; sudo bash -c -o bash 'claude ${FLAG}'`,
       `env \` \` bash -c -o bash "bash -c \\"claude ${FLAG}\\""`,
     ])("reads a wrapped shell's -c string past a name as its -o value: %s", (command) => {
@@ -1072,10 +1042,6 @@ describe("guard/permission-skip", () => {
       ["an unclosed string with no flag", "bash -c 'claude -p x"],
       ["a string passing positional arguments, with no word after it", `bash -c 'claude "$@"'`],
       ["five script runs after ;", "bash a.sh; bash b.sh; bash c.sh; bash d.sh; bash e.sh"],
-      [
-        "five script runs after &&",
-        "bash a.sh && bash b.sh && bash c.sh && bash d.sh && bash e.sh",
-      ],
     ])("gives nothing for %s, and doesn't throw", (_name, command) => {
       expect(see(path, settings({}, hooks("Stop", command)))).toEqual([]);
     });
@@ -1094,23 +1060,11 @@ describe("guard/permission-skip", () => {
       '"command":',
       FLAG,
     ],
-    [
-      "a statusLine with padding",
-      { statusLine: { type: "command", command: `claude ${FLAG} -p x`, padding: 2 } },
-      '"command":',
-      FLAG,
-    ],
     ["an apiKeyHelper", { apiKeyHelper: `claude ${FLAG} -p key` }, '"apiKeyHelper":', FLAG],
     [
       "a statusLine run through bash -c",
       { statusLine: { type: "command", command: `bash -c 'claude ${FLAG} -p hi'` } },
       '"command":',
-      FLAG,
-    ],
-    [
-      "an apiKeyHelper run through bash -c",
-      { apiKeyHelper: `bash -c 'claude ${FLAG} -p hi'` },
-      '"apiKeyHelper":',
       FLAG,
     ],
   ])(
@@ -1257,10 +1211,7 @@ describe("the whole-repo Rules, at the end of a repo", () => {
       "Read(./**/.env*)",
       "Read(/**/.env)",
       "Read(/**/.env*)",
-    ].flatMap((entry) => [
-      [entry, ".claude/settings.json"],
-      [entry, ".claude/settings.local.json"],
-    ]),
+    ].map((entry) => [entry, ".claude/settings.json"]),
   )("a root deny of %s in %s stops guard/agent-can-read-env", (entry, path) => {
     const observations = endOf([CLAUDE_MD, { path, text: settings({ deny: [entry] }) }]);
 

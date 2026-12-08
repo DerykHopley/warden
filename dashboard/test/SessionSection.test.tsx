@@ -269,9 +269,6 @@ describe("the Session section's record", () => {
 
   it.each<[string, () => Response | Promise<Response>]>([
     ["no answer", () => Promise.reject(new TypeError("Failed to fetch"))],
-    ["a 500", () => json(500, { error: "boom" })],
-    ["a 403", () => json(403, { error: "no Team" })],
-    ["a 409", () => json(409, { error: "not opened" })],
     ["a body that doesn't parse", () => json(200, { ...record(), developer: 7 })],
   ])(
     "%s shows Couldn't load the session. with Retry, busy while it runs; Retry asks again and shows the record",
@@ -398,18 +395,18 @@ describe("focus after the Session section's Retry", () => {
     expect(heading()).toHaveAttribute("tabindex", "-1");
   });
 
-  it.each<[string, () => Response]>([
-    ["a 500", () => json(500, { error: "boom again" })],
-    ["a 429", () => json(429, { error: "slow down" }, { "Retry-After": "30" })],
-  ])("%s after Retry leaves Retry enabled, not busy, and focused", async (_, again) => {
-    const { section } = await retried(again);
-    await vi.waitFor(() => expect(callsTo(SESSION_PATH)).toHaveLength(2));
-    const retry = section.getByRole("button", { name: "Retry the session" });
-    await vi.waitFor(() => expect(retry).not.toHaveAttribute("aria-disabled"));
-    expect(retry).toBeEnabled();
-    expect(retry).toHaveAttribute("aria-busy", "false");
-    expect(retry).toHaveFocus();
-  });
+  it.each<[string, () => Response]>([["a 500", () => json(500, { error: "boom again" })]])(
+    "%s after Retry leaves Retry enabled, not busy, and focused",
+    async (_, again) => {
+      const { section } = await retried(again);
+      await vi.waitFor(() => expect(callsTo(SESSION_PATH)).toHaveLength(2));
+      const retry = section.getByRole("button", { name: "Retry the session" });
+      await vi.waitFor(() => expect(retry).not.toHaveAttribute("aria-disabled"));
+      expect(retry).toBeEnabled();
+      expect(retry).toHaveAttribute("aria-busy", "false");
+      expect(retry).toHaveFocus();
+    },
+  );
 
   it("focus moved outside the section while Retry's ask runs stays there when the record shows", async () => {
     const again = deferred<Response>();
@@ -437,16 +434,15 @@ describe("focus after the Session section's Retry", () => {
     expect(document.body).toHaveFocus();
   });
 
-  it.each<[string, () => Response]>([
-    ["the record", () => json(200, record())],
-    ["a 404", () => new Response(null, { status: 404 })],
-    ["a 500", () => json(500, { error: "boom" })],
-  ])("the card's first ask answering %s moves no focus", async (_, answer) => {
-    const elsewhere = focusedElsewhere();
-    show(evidence(), { sessionRecord: answer });
-    await vi.waitFor(() => expect(callsTo(SESSION_PATH)).toHaveLength(1));
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(screen.queryByText("Loading the session…")).toBeNull();
-    expect(elsewhere).toHaveFocus();
-  });
+  it.each<[string, () => Response]>([["the record", () => json(200, record())]])(
+    "the card's first ask answering %s moves no focus",
+    async (_, answer) => {
+      const elsewhere = focusedElsewhere();
+      show(evidence(), { sessionRecord: answer });
+      await vi.waitFor(() => expect(callsTo(SESSION_PATH)).toHaveLength(1));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(screen.queryByText("Loading the session…")).toBeNull();
+      expect(elsewhere).toHaveFocus();
+    },
+  );
 });

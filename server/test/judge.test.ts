@@ -360,9 +360,9 @@ describe("a Judge run", () => {
 
   it.each<[SessionOutcome, SessionOutcome, SessionOutcome]>([
     ["flagged", "clean", "flagged"],
+    // The only row that puts flagged above needs_human_review in OUTCOME_ORDER.
     ["flagged", "needs_human_review", "flagged"],
     ["needs_human_review", "clean", "needs_human_review"],
-    ["clean", "needs_human_review", "needs_human_review"],
     ["clean", "flagged", "flagged"],
   ])(
     "a %s session whose late events a later run judges %s ends %s: an outcome never moves down",

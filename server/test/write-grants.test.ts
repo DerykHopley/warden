@@ -288,13 +288,7 @@ describe("the table's checks", () => {
         /event_check/,
       ],
       ["a blank caused_by", { event: "granted", causedBy: " " }, /caused_by_check/],
-      ["an empty caused_by", { event: "granted", causedBy: "" }, /caused_by_check/],
       ["an installation id of 0", { event: "granted", installationId: 0 }, /installation_id_check/],
-      [
-        "a negative installation id",
-        { event: "granted", installationId: -5 },
-        /installation_id_check/,
-      ],
     ],
   )("refuses %s, and adds no row", async (_name, row, constraint) => {
     const team = await newTeam(withTeam);

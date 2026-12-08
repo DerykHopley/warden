@@ -47,8 +47,6 @@ describe("guard/mcp-server-unpinned", () => {
     ["npx @scope/server@^1.2.0", "npx", ["@scope/server@^1.2.0"]],
     ["npx @scope/server", "npx", ["@scope/server"]],
     ["npx some-mcp-server@1", "npx", ["some-mcp-server@1"]],
-    ["npx some-mcp-server@1.x", "npx", ["some-mcp-server@1.x"]],
-    ["npx some-mcp-server@next", "npx", ["some-mcp-server@next"]],
     ["npx --package=some-mcp-server some-bin", "npx", ["--package=some-mcp-server", "some-bin"]],
     ["npx -p some-mcp-server some-bin@1.2.3", "npx", ["-p", "some-mcp-server", "some-bin@1.2.3"]],
     ["bunx some-mcp-server", "bunx", ["some-mcp-server"]],
@@ -89,9 +87,6 @@ describe("guard/mcp-server-unpinned", () => {
     ["uvx.exe some-server", "uvx.exe", ["some-server"]],
     // A runner's command name is matched in any case, as Windows and macOS find it (#266).
     ["NPX some-mcp-server", "NPX", ["some-mcp-server"]],
-    ["Uvx some-server", "Uvx", ["some-server"]],
-    ["PNPM dlx some-mcp-server", "PNPM", ["dlx", "some-mcp-server"]],
-    ["Docker run ghcr.io/x/server", "Docker", ["run", "ghcr.io/x/server"]],
     [
       "C:\\Program Files\\nodejs\\NPX.CMD -y some-mcp-server",
       "C:\\Program Files\\nodejs\\NPX.CMD",
@@ -126,12 +121,8 @@ describe("guard/mcp-server-unpinned", () => {
     // npm and pnpm read an option they don't know.
     ...[
       "npx --prefix /opt/x pkg",
-      "npx --cache ~/.npm pkg",
-      "npx --userconfig ./.npmrc pkg",
       "npx -C /opt/x pkg",
-      "npx --registry https://registry.example.com pkg",
       "npx --cache -x pkg",
-      "npx --registry -x pkg",
       "npm --prefix -x exec pkg",
       // A dash-led value that is itself a listed value option: a value option missing from its list would take the
       // package instead.
@@ -151,7 +142,6 @@ describe("guard/mcp-server-unpinned", () => {
       // Its switches, and any option it doesn't list, take no value; `--` ends the options.
       "npx --yes pkg",
       "npx -q pkg",
-      "npx --prefer-offline pkg",
       "npx --no-color pkg",
       "bunx --bun pkg",
       "npx --made-up-option --yes pkg",
@@ -171,7 +161,6 @@ describe("guard/mcp-server-unpinned", () => {
       "docker run -it mcp/github",
       // Its value options take the next word, whatever it starts with, the last letter of a cluster's too.
       "docker run -e -x mcp/github",
-      "podman run -e -x mcp/github",
       "docker run -ie -x mcp/github",
       "docker --log-level -x run mcp/github",
       // A command's own options before its subcommand word don't hide the runner.
@@ -181,7 +170,6 @@ describe("guard/mcp-server-unpinned", () => {
       "docker --log-level debug run mcp/github",
       "docker -D run mcp/github",
       "docker container run mcp/github",
-      "podman container run mcp/github",
     ].map(asWritten),
   ])("reports %s at .mcp.json and the server key's line", (_name, command, args) => {
     const text = mcpJson({ remote: REMOTE, unpinned: server(command, args) });

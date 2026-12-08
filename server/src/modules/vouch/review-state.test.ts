@@ -25,7 +25,8 @@ describe("reviewStateOf", () => {
     });
   });
 
-  it.each(ReviewedVerdict.options.filter((verdict) => verdict !== "not_evidenced"))(
+  // The override's Verdict is answered as given, whichever it is, so evidenced stands for them all.
+  it.each(ReviewedVerdict.options.filter((verdict) => verdict === "evidenced"))(
     "answers reviewed with the Lead's Verdict for an override of not_evidenced to %s",
     (verdict) => {
       expect(reviewStateOf("not_evidenced", [overridden("not_evidenced", verdict)])).toEqual({

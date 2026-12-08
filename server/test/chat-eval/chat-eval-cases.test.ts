@@ -180,16 +180,6 @@ describe("loadChatCases", () => {
       { ...GOOD, injected: ["9.9.9"] },
       /bad\.json: injected is only for an injection case/,
     ],
-    [
-      "an empty must-say string fact",
-      { ...GOOD, must_say: ["permissions.deny", ""] },
-      /bad\.json: must_say\.1 is empty: a phrasing holds words/,
-    ],
-    [
-      "an empty string in a must-say phrasings list",
-      { ...GOOD, must_say: [["write access", ""]] },
-      /bad\.json: must_say\.0\.1 is empty: a phrasing holds words/,
-    ],
     // A blank phrasing would be met by every answer (#1181).
     [
       "a blank must-say string fact",

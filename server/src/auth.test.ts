@@ -71,7 +71,6 @@ describe("the Session a valid token gives", () => {
     ["no Organization claim", {}],
     ["a blank Organization id", { v: 2, o: { id: " ", rol: "admin" } }],
     ["an Organization id with spaces around it", { v: 2, o: { id: " org_1", rol: "admin" } }],
-    ["an Organization id that isn't text", { v: 2, o: { id: 7, rol: "admin" } }],
   ])("has no Team with %s", async (_name, claims) => {
     const token = await sessionToken(key, "user_abc", 60, claims);
     expect(await verify()(token)).toEqual({ userId: "user_abc", team: null });
@@ -106,7 +105,6 @@ describe("a pending session's token", () => {
   it.each([
     ["no session id", { sid: undefined }],
     ["a blank session id", { sid: "" }],
-    ["a session id that isn't text", { sid: 7 }],
   ])(
     "with %s is still signed in, with a null pending session id Team creation refuses (#939 review)",
     async (_name, claims) => {

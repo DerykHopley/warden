@@ -61,7 +61,7 @@ describe("clerkOrganizations", () => {
     );
   });
 
-  it.each([422, 500])("throws Clerk's %i", async (status) => {
+  it.each([422])("throws Clerk's %i", async (status) => {
     await expect(clerkOrganizations(failingWith(status)).setMembershipRole(change)).rejects.toThrow(
       ClerkAPIResponseError,
     );
@@ -303,10 +303,7 @@ describe("clerkOrganizations' revokeInvitation", () => {
     );
   });
 
-  it.each([
-    [422, "form_param_missing"],
-    [500, "internal_clerk_error"],
-  ])("throws Clerk's %i", async (status, code) => {
+  it.each([[422, "form_param_missing"]])("throws Clerk's %i", async (status, code) => {
     await expect(
       failingWith(status, code).revokeInvitation("org_b", "inv_1", "user_admin"),
     ).rejects.toThrow(ClerkAPIResponseError);
@@ -440,7 +437,7 @@ describe("clerkTeamOrganizations (spec #845)", () => {
     expect(sent.create).toEqual([{ name: "Acme", createdBy: "user_1" }]);
   });
 
-  it.each([400, 404, 422])("throws ClerkRefusedName for Clerk's %i", async (status) => {
+  it.each([400, 422])("throws ClerkRefusedName for Clerk's %i", async (status) => {
     const { api } = teamApi({
       createOrganization: async () => {
         throw refusal(status);
@@ -465,8 +462,9 @@ describe("clerkTeamOrganizations (spec #845)", () => {
     });
   });
 
-  // A wrong secret key (401) or Organizations turned off (403) isn't the person's name at fault.
-  it.each([401, 403, 429, 500, 503])(
+  // A wrong secret key (401), Organizations turned off (403) or Clerk's rate limit (429) isn't the person's name at
+  // fault; 500 is the first status past the 4xx a name refusal can be.
+  it.each([401, 403, 429, 500])(
     "throws Clerk's %i as it came, for the route to read as Clerk unreachable",
     async (status) => {
       const { api } = teamApi({

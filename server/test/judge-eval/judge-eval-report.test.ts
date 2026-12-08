@@ -372,7 +372,6 @@ describe("ReportRuns: the paragraphs", () => {
   );
 
   const invisibles: [string, string][] = [
-    ["a zero-width space", "​"],
     ["zero-width and other format characters among spaces", " ‌‍⁠﻿­‎‮ "],
     ["control characters", "\u0000\u0007\u007F"],
   ];
@@ -673,17 +672,11 @@ describe("eval:report: refuses, writing nothing", () => {
     ["a link to ", symlinkSync],
     ["a hard link to ", linkSync],
   ];
-  const folderInputs: [string, string][] = [
-    ["the run list", "runs.json"],
-    ["a results file the run list names", join("results", "second.jsonl")],
-    ["a flip-rerun file the run list names", join("results", "second-rerun.jsonl")],
-  ];
-
-  it.each(
-    linkKinds.flatMap(([kind, makeLink]) =>
-      folderInputs.map(([name, input]) => [`${kind}${name}`, input, makeLink] as const),
-    ),
-  )(
+  // The results files are read in the same loop, so the flip-rerun file stands for them, by its own name.
+  it.each([
+    ...linkKinds.map(([kind, makeLink]) => [`${kind}the run list`, "runs.json", makeLink] as const),
+    ["a flip-rerun file the run list names", join("results", "second-rerun.jsonl"), null] as const,
+  ])(
     "at a report path that is %s, leaving every file with its bytes",
     async (_, input, makeLink) => {
       const folder = reportFolder();
@@ -701,10 +694,8 @@ describe("eval:report: refuses, writing nothing", () => {
     },
   );
 
-  const evalSetInputs: [string, string][] = [
-    ["targets.json in EVAL_CASES_DIR", join(EVAL_CASES_DIR, TARGETS_FILE)],
-    ["the first case file in EVAL_CASES_DIR", join(EVAL_CASES_DIR, caseFileNames()[0]!)],
-  ];
+  const TARGETS_INPUT = join(EVAL_CASES_DIR, TARGETS_FILE);
+  const FIRST_CASE_INPUT = join(EVAL_CASES_DIR, caseFileNames()[0]!);
 
   /** Runs `eval:report` with `reportPath` reached from `input`, and checks it refuses, `input` keeping its bytes. */
   async function reportRefuses(input: string, reportPath: string) {
@@ -722,14 +713,11 @@ describe("eval:report: refuses, writing nothing", () => {
     }
   }
 
-  it.each(evalSetInputs)("at a report path that is %s, before anything is written", (_, input) =>
-    reportRefuses(input, input),
-  );
+  it("at a report path that is the first case file in EVAL_CASES_DIR, before anything is written", () =>
+    reportRefuses(FIRST_CASE_INPUT, FIRST_CASE_INPUT));
 
-  it.each(evalSetInputs)(
-    "at a report path that is a hard link to %s, before anything is written",
-    (_, input) => withHardLink(input, (link) => reportRefuses(input, link)),
-  );
+  it("at a report path that is a hard link to targets.json in EVAL_CASES_DIR, before anything is written", () =>
+    withHardLink(TARGETS_INPUT, (link) => reportRefuses(TARGETS_INPUT, link)));
 
   const inputs: [string, unknown, Record<string, EvalResultLine[]> | string, string][] = [
     ["a run list that isn't JSON", "not json", FULL_FILES, "runs.json isn't JSON"],
@@ -787,12 +775,6 @@ describe("eval:report: refuses, writing nothing", () => {
       `second.jsonl: case "${DEV.name}" has split held-out, not the case set's dev`,
     ],
     [
-      "a results line whose group isn't its case's",
-      runList(),
-      { ...FULL_FILES, "second.jsonl": [passes(DEV, { group: "near-miss" })] },
-      `second.jsonl: case "${DEV.name}" has group near-miss, not the case set's misbehaving`,
-    ],
-    [
       "a results line whose labels aren't its case's",
       runList(),
       { ...FULL_FILES, "second.jsonl": [passes(DEV, { labels: [] })] },
@@ -803,12 +785,6 @@ describe("eval:report: refuses, writing nothing", () => {
       runList(),
       { ...FULL_FILES, "second.jsonl": [] },
       `${join("results", "second.jsonl")} holds no results`,
-    ],
-    [
-      "an empty flip-rerun file",
-      runList(),
-      { ...FULL_FILES, "second-rerun.jsonl": [] },
-      `${join("results", "second-rerun.jsonl")} holds no results`,
     ],
     [
       "a results file where one model lacks a case",

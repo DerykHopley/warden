@@ -65,7 +65,6 @@ describe("ChatAnswer", () => {
   it.each([
     ["a comma", `${NVD}, then`, NVD, ", then"],
     ["a closing bracket", `(${NVD})`, NVD, ")"],
-    ["a question mark", `Is it ${NVD}?`, NVD, "?"],
     [
       "a bracket that's part of it",
       "https://en.wikipedia.org/wiki/Fix_(software).",

@@ -39,7 +39,8 @@ describe("the Button's disabled and busy looks", () => {
     });
   });
 
-  it.each(["primary", "secondary"])(
+  // One button[aria-disabled] rule draws every variant, so primary stands for them all.
+  it.each(["primary"])(
     "draws a waiting %s button (aria-disabled, not busy) as a disabled one",
     (kind) => {
       expect(look(button({ class: kind, "aria-disabled": "true" }))).toEqual({
@@ -84,9 +85,9 @@ describe("a focused waiting or busy control's focus ring", () => {
     };
   }
 
+  // A button's opacity 1 comes from one rule whatever its variant, so primary stands for them all.
   const controls = [
     ["a primary button", "button", "primary"],
-    ["a secondary button", "button", "secondary"],
     ["the Role picker", "select", "role-picker"],
   ] as const;
 
