@@ -3241,7 +3241,10 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   margin: 8px 0;
 }
 
+/* 45px, a pixel over the 44px target: on Setup at 1600px the link sits at a fractional y, where Firefox measured a
+   44px box at 43.99976px (#1314, as #1305 on the landing buttons). */
 .connect-step a {
+  min-height: 45px;
   overflow-wrap: anywhere;
 }
 
