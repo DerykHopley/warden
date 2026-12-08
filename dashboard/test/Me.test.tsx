@@ -5,13 +5,19 @@
 import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type {
+  CoverageSummaryBody,
   Finding,
   FirstDayStartBody,
   MeSession,
   MeSessionsBody,
   Role,
+  RuleCoverage,
+  RuleTopic,
+  ScanBody,
+  ScanState,
   SessionOutcome,
 } from "@warden/contracts";
+import { useCallback } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { dayAndTimeWords, dayWords } from "../src/date-words.ts";
 import type { PageProps } from "../src/App.tsx";
@@ -83,8 +89,20 @@ const NOTHING_STARTED_ROUTES: Routes = {
  * for every Role always, as the page's own read says whether the path shows.
  */
 function MeInShell(props: PageProps) {
-  const { forPath } = useFirstDayStart(props.getToken, props.me.team, true, props.onSessionEnded);
-  return <MePage {...props} firstDayStart={forPath} />;
+  const { forPath, refresh } = useFirstDayStart(
+    props.getToken,
+    props.me.team,
+    true,
+    props.onSessionEnded,
+  );
+  // The shell reads the start again when a page asks it to (a Scan seen under way on Me ends, #1390); the test's spy
+  // counts each ask.
+  const { refreshStart: spy } = props;
+  const refreshStart = useCallback(() => {
+    spy?.();
+    refresh();
+  }, [spy, refresh]);
+  return <MePage {...props} firstDayStart={forPath} refreshStart={refreshStart} />;
 }
 
 /** A Team that has run a Scan and nothing else: a Member's or a Lead's path opens at step 2, Link your laptop. */
@@ -118,6 +136,7 @@ function renderMe(role: Role = "member", routes: Routes = {}) {
     me: { userId: "user_1", team: "org_a", role, level: "quick" as const },
     onSessionEnded: vi.fn(),
     refreshMe: vi.fn(),
+    refreshStart: vi.fn(),
     panel: { setContext: vi.fn(), open: vi.fn(), uncover: vi.fn(), setOwnChat: vi.fn() },
   };
   const { unmount } = render(<MeInShell {...props} />);
@@ -354,7 +373,9 @@ describe("an Admin's first day path (#1358)", () => {
 
     expect(screen.queryByRole("list", { name: "Conversation" })).not.toBeInTheDocument();
     expect(yourModules()).not.toBeInTheDocument();
-    expect(callsTo("/api/repos")).toHaveLength(0);
+    // Your modules' start reads wait until the path is hidden; the Repos are read once, for the Scan step (#1390).
+    expect(callsTo("/api/overview")).toHaveLength(0);
+    expect(callsTo("/api/repos")).toHaveLength(1);
     expect(
       callsTo("/api/me/first-day").filter(([, init]) => (init?.method ?? "GET") !== "GET"),
     ).toEqual([]);
@@ -1066,6 +1087,219 @@ describe("an Admin's first day path (#1358)", () => {
       expect(yourModules()).not.toBeInTheDocument();
       expect(callsTo("/api/team/devices")).toHaveLength(0);
       expect(callsTo("/api/team/laptop-profiles")).toHaveLength(0);
+    });
+  });
+});
+
+// Spec #1275, story 9 (#1390): an Admin's step 3 shows the Scan progress panel while a Scan runs, as Setup does, and
+// once Done, What Warden checked's one line. The panel's own words are scan-progress.test.ts's; the whole run through
+// a Scan's states, the card staying on step 3, is e2e/me.spec.ts's.
+describe("an Admin's Scan step (#1390)", () => {
+  const asset = (name: string) => ({
+    kind: "repo" as const,
+    ref: `https://github.com/acme/${name}`,
+  });
+  const THREE = ["web", "api", "docs"].map(asset);
+  const scan = (state: ScanState, progress: ScanBody["progress"]): ScanBody => ({
+    id: "0b6f1e9c-2d1f-4c55-9a3e-7f1d2c3b4a5e",
+    module: "guard",
+    state,
+    assets: THREE,
+    rules: ["guard/secret-in-repo"],
+    queued_at: "2026-12-08T09:00:00.000Z",
+    started_at: state === "queued" ? null : "2026-12-08T09:00:20.000Z",
+    ended_at: state === "done" || state === "failed" ? "2026-12-08T09:01:00.000Z" : null,
+    progress,
+  });
+  const QUEUED = scan("queued", { current: null, done: [] });
+  const RUNNING = scan("running", { current: THREE[1]!, done: [] });
+  const DONE = scan("done", {
+    current: null,
+    done: THREE.map((repo) => ({ asset: repo, outcome: "read" as const, found: 0 })),
+  });
+  const FAILED = scan("failed", {
+    current: null,
+    done: [{ asset: THREE[0]!, outcome: "read", found: 0 }],
+  });
+  /** GET /api/repos: the three Repos, each with `last` as its last Scan. */
+  const reposWith = (last: ScanBody | null) => () =>
+    json(200, {
+      repos: THREE.map((repo) => ({
+        asset: repo,
+        installation_id: 42,
+        listed_at: "2026-12-08T08:00:00.000Z",
+        last_scan: last,
+      })),
+    });
+  /** GET /api/repos answering each of `scans` in turn, then the last again. */
+  const reposThrough = (...scans: ScanBody[]) => {
+    let reads = 0;
+    return () => reposWith(scans[Math.min(reads++, scans.length - 1)]!)();
+  };
+  /** A Team at step 3: GitHub connected and Repos chosen, no Scan run yet. */
+  const AT_STEP_3 = startOf({ githubConnected: true, reposChosen: true });
+  const status = () => within(stepCard()).getByRole("status");
+  const scanLink = () => within(stepCard()).queryByRole("link", { name: "Scan now on Setup" });
+
+  /** What Warden checked over three Repos and eight Rules: two found something, six passed. */
+  const rule = (n: number, topic: RuleTopic, found: boolean): RuleCoverage => ({
+    rule_id: `guard/rule-${n}`,
+    topic,
+    title: `Rule ${n}`,
+    found: found ? THREE.slice(0, 1) : [],
+    passed: found ? THREE.slice(1) : THREE,
+    not_checked: [],
+  });
+  const COVERAGE: CoverageSummaryBody = {
+    team: "org_a",
+    last_scan: {
+      id: "0b6f1e9c-2d1f-4c55-9a3e-7f1d2c3b4a5e",
+      started_at: "2026-12-08T09:00:20.000Z",
+      repos: THREE,
+      rules: [
+        rule(1, "secrets", true),
+        rule(2, "secrets", false),
+        rule(3, "secrets", false),
+        rule(4, "agent_permissions", true),
+        rule(5, "agent_permissions", false),
+        rule(6, "agent_permissions", false),
+        rule(7, "agent_tools", false),
+        rule(8, "agent_tools", false),
+      ],
+    },
+  };
+  const SCANNED_ADMIN = startOf({ githubConnected: true, reposChosen: true, scanRun: true });
+  const doneLine = () => stepCard().querySelector(".path-get")?.textContent;
+
+  it("says Done. and What Warden checked's one line once step 3 is Done", async () => {
+    renderMe("admin", {
+      firstDayStart: SCANNED_ADMIN,
+      guardCoverage: () => json(200, COVERAGE),
+    });
+    await firstDay();
+    await userEvent.click(columnStep("See your Findings"));
+
+    await vi.waitFor(() =>
+      expect(doneLine()).toBe(
+        "Done. Last Scan: 3 Repos, 8 Rules in secrets, agent permissions and agent tools. 6 passed, 2 found something.",
+      ),
+    );
+  });
+
+  it("says Done. alone once step 3 is Done when the coverage read is refused", async () => {
+    renderMe("admin", {
+      firstDayStart: SCANNED_ADMIN,
+      guardCoverage: () => json(500, { error: "boom" }),
+    });
+    await firstDay();
+    await userEvent.click(columnStep("See your Findings"));
+
+    await vi.waitFor(() => expect(callsTo("/api/guard/coverage")).toHaveLength(1));
+    await yourSessions();
+    expect(doneLine()).toBe("Done.");
+  });
+
+  it("keeps a Done step 3's See your Findings link while another Scan runs", async () => {
+    renderMe("admin", { firstDayStart: SCANNED_ADMIN, repos: reposWith(RUNNING) });
+    await firstDay();
+    await userEvent.click(columnStep("See your Findings"));
+
+    await vi.waitFor(() => expect(status()).toHaveTextContent(/^Checking /));
+    expect(within(stepCard()).getByRole("link", { name: "See your Findings" })).toHaveAttribute(
+      "href",
+      "/findings",
+    );
+  });
+
+  it.each<Role>(["member", "lead"])("sends a %s's Me no Repos or coverage read", async (role) => {
+    renderMe(role, { repos: reposWith(RUNNING), guardCoverage: () => json(200, COVERAGE) });
+    await firstDay();
+    await yourSessions();
+
+    expect(callsTo("/api/repos")).toHaveLength(0);
+    expect(callsTo("/api/guard/coverage")).toHaveLength(0);
+  });
+
+  it("shows no panel and keeps step 3's link when the Repos read is refused", async () => {
+    renderMe("admin", { firstDayStart: AT_STEP_3, repos: () => json(500, { error: "boom" }) });
+    await firstDay();
+    await vi.waitFor(() => expect(callsTo("/api/repos")).toHaveLength(1));
+    await yourSessions();
+
+    expect(status()).toBeEmptyDOMElement();
+    expect(within(stepCard()).queryByRole("progressbar")).not.toBeInTheDocument();
+    expect(scanLink()).toHaveAttribute("href", "/setup#setup-repos");
+    expect(doneLine()).toMatch(/^What you'll get:/);
+  });
+
+  describe("while a Scan is under way", () => {
+    // Only the timeouts are fake: vi.waitFor moves them on 50 ms for each check it makes.
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    });
+    afterEach(() => vi.useRealTimers());
+
+    it("reads the Repos again every 5 s while a Scan is under way, and stops once none is", async () => {
+      renderMe("admin", {
+        firstDayStart: AT_STEP_3,
+        repos: reposThrough(QUEUED, RUNNING, DONE),
+      });
+      await vi.waitFor(() => expect(status()).toHaveTextContent("Starting the Scan…"));
+      expect(scanLink()).not.toBeInTheDocument();
+      expect(doneLine()).toBeUndefined();
+
+      await act(() => vi.advanceTimersByTimeAsync(4_800));
+      expect(callsTo("/api/repos")).toHaveLength(1);
+      await act(() => vi.advanceTimersByTimeAsync(300));
+      await vi.waitFor(() =>
+        expect(status()).toHaveTextContent("Checking https://github.com/acme/api · 1 of 3 Repos"),
+      );
+      expect(callsTo("/api/repos")).toHaveLength(2);
+
+      await act(() => vi.advanceTimersByTimeAsync(5_100));
+      await vi.waitFor(() => expect(status()).toHaveTextContent("Scan done."));
+      await act(() => vi.advanceTimersByTimeAsync(20_000));
+      expect(callsTo("/api/repos")).toHaveLength(3);
+    });
+
+    it("keeps a failed Scan's panel on step 3, and brings back its Scan now on Setup link", async () => {
+      renderMe("admin", { firstDayStart: AT_STEP_3, repos: reposThrough(RUNNING, FAILED) });
+      await vi.waitFor(() => expect(status()).toHaveTextContent(/^Checking /));
+      expect(scanLink()).not.toBeInTheDocument();
+
+      await act(() => vi.advanceTimersByTimeAsync(5_100));
+      await vi.waitFor(() =>
+        expect(status()).toHaveTextContent("The Scan failed after 1 of 3 Repos."),
+      );
+      expect(within(stepCard()).getByRole("heading", { level: 3 })).toHaveTextContent(
+        "Run your first Scan",
+      );
+      expect(scanLink()).toHaveAttribute("href", "/setup#setup-repos");
+      expect(stepCard().querySelector(".path-kicker")).toHaveTextContent(/^Step 3 of 4$/);
+    });
+
+    it("asks the shell's first-day start again once, when the Scan seen under way ends", async () => {
+      const props = renderMe("admin", {
+        firstDayStart: AT_STEP_3,
+        repos: reposThrough(RUNNING, DONE),
+      });
+      await vi.waitFor(() => expect(status()).toHaveTextContent(/^Checking /));
+      expect(props.refreshStart).not.toHaveBeenCalled();
+
+      await act(() => vi.advanceTimersByTimeAsync(5_100));
+      await vi.waitFor(() => expect(status()).toHaveTextContent("Scan done."));
+      await act(() => vi.advanceTimersByTimeAsync(20_000));
+      expect(props.refreshStart).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps Scan now on Setup hidden beside a Scan that ended done, until the start says step 3 is Done", async () => {
+      renderMe("admin", { firstDayStart: AT_STEP_3, repos: reposThrough(RUNNING, DONE) });
+      await vi.waitFor(() => expect(status()).toHaveTextContent(/^Checking /));
+
+      await act(() => vi.advanceTimersByTimeAsync(5_100));
+      await vi.waitFor(() => expect(status()).toHaveTextContent("Scan done."));
+      expect(stepCard().querySelector(".path-kicker")).toHaveTextContent(/^Step 3 of 4$/);
+      expect(scanLink()).not.toBeInTheDocument();
     });
   });
 });

@@ -91,11 +91,28 @@ function stepAt(steps: readonly PathStep[], hash: string): PathStep | undefined 
   return steps.find((step) => anchorOf(step) !== undefined && `#${anchorOf(step)}` === hash);
 }
 
-/** What Me puts inside a step's card: its action in the button's place, and what its What does this mean? holds. */
+/**
+ * What Me puts inside a step's card: its action, what its What does this mean? holds, and how its card shows (an
+ * Admin's Scan step, #1390).
+ */
 export type StepParts = {
   /** Given the card title's id, so a form in it is named by the title. */
   action?: (titleId: string) => ReactNode;
   means?: ReactNode;
+  /** The action stands in for What you'll get: a step that isn't Done says nothing of what the person gets. */
+  replacesGet?: boolean;
+  /**
+   * The step's button is gone (a Scan under way on a step not Done: there's nothing to press until it ends, or until
+   * the start says it's Done).
+   */
+  noButton?: boolean;
+  /** Said after "Done." once the step is Done (What Warden checked's one line). */
+  doneWords?: string;
+  /**
+   * The card stays on this step while it's where the path opens, even once the path's start moves on, for as long as
+   * it holds: meanwhile it moves only when the person moves it (column, Previous, Next, Back).
+   */
+  holds?: boolean;
 };
 
 /** Step 1's trust box (story 2): what the GitHub app lets Warden do, what it keeps, and what the Admin chooses. */
@@ -158,10 +175,24 @@ export function FirstDayPath({
     return () => window.removeEventListener("hashchange", onHashChange);
   }, []);
   const last = path.steps[path.steps.length - 1]!;
-  const shown = path.steps.find((step) => step.id === viewing) ?? path.opensAt ?? last;
+  // A step that holds the card while it's where the path opens (a Scan under way, or its result, #1390) is noted apart
+  // from the person's own pick, while rendering, so a start read that moves `opensAt` on leaves the card where it is,
+  // and the card lets go once the step no longer holds (#1390 review).
+  const opened = path.opensAt ?? last;
+  const [held, setHeld] = useState<PathStepId | null>(null);
+  if (held !== null && parts[held]?.holds !== true) setHeld(null);
+  else if (held === null && viewing === null && parts[opened.id]?.holds === true)
+    setHeld(opened.id);
+  const shown = path.steps.find((step) => step.id === (viewing ?? held)) ?? opened;
   const { previous, next } = stepsBeside(path, shown.id);
   const words = wordsOf(shown);
-  const { means = words.means } = parts[shown.id] ?? {};
+  const {
+    means = words.means,
+    replacesGet = false,
+    noButton = false,
+    doneWords,
+  } = parts[shown.id] ?? {};
+  const button = noButton ? undefined : words.button;
 
   // Next, Previous and Back may go as they're pressed, so focus moves to the card's title, which says where it is now.
   const titleRef = useRef<HTMLHeadingElement>(null);
@@ -171,9 +202,11 @@ export function FirstDayPath({
     focusTitle.current = false;
     titleRef.current?.focus();
   });
+  // The person's move ends a hold: Back goes where the path opens now.
   const show = (step: PathStepId | null, moveFocus: boolean) => {
     focusTitle.current = moveFocus;
     setViewing(step);
+    setHeld(null);
   };
   const back = path.current !== null && shown.id !== path.current.id ? path.current : null;
 
@@ -249,15 +282,21 @@ export function FirstDayPath({
                 {typeof means === "string" ? <p>{means}</p> : means}
               </details>
             )}
-            <p className="path-get">
-              {shown.done ? (
-                "Done."
-              ) : (
-                <>
-                  <strong>What you'll get:</strong> {words.get}
-                </>
-              )}
-            </p>
+            {(shown.done || !replacesGet) && (
+              <p className="path-get">
+                {shown.done ? (
+                  doneWords === undefined ? (
+                    "Done."
+                  ) : (
+                    `Done. ${doneWords}`
+                  )
+                ) : (
+                  <>
+                    <strong>What you'll get:</strong> {words.get}
+                  </>
+                )}
+              </p>
+            )}
             {path.steps.map((step) => {
               const action = parts[step.id]?.action;
               // Each step's action stays mounted, hidden while another step's card shows, so a Link under way keeps its
@@ -275,11 +314,11 @@ export function FirstDayPath({
                 )
               );
             })}
-            {(words.button !== undefined || back !== null) && (
+            {(button !== undefined || back !== null) && (
               <div className="path-actions">
-                {words.button !== undefined && (
+                {button !== undefined && (
                   <a className="path-button primary" href={shown.href}>
-                    {words.button}
+                    {button}
                   </a>
                 )}
                 {back !== null && (

@@ -6,15 +6,24 @@
 // shows, and by her Role once she's hidden it. Then (story 8) a session she ends is judged with Hazel's own model, and
 // Your sessions lists it, with its Finding, which opens in the detail card. Hazel's hook is at the Content tier
 // (`seedHazelHook`). The second test needs the first one's link, so the file runs in order and stops at a failure.
-// Last, Grete, Fir's Lead, lands on her path at step 2, as Fir has a Scan (story 3).
+// Grete, Fir's Lead, lands on her path at step 2, as Fir has a Scan (story 3). Last, Ada, Acme's Admin, watches a Scan
+// on her path's step 3 (story 9).
 import { randomUUID } from "node:crypto";
 import type { Page } from "@playwright/test";
+import type {
+  CoverageSummaryBody,
+  FirstDayBody,
+  FirstDayStartBody,
+  MeBody,
+  RuleTopic,
+} from "@warden/contracts";
 import { createPool } from "../server/src/database.ts";
 import { createLogger } from "../server/src/log.ts";
 import { createAgentSessions } from "../server/src/modules/guard/agent-sessions.ts";
 import { createWithTeam } from "../server/src/with-team.ts";
 import { expectNoSidewaysScroll, expectRings, expectTargets } from "./a11y.ts";
 import {
+  ADA,
   e2eDatabase,
   expect,
   FIR,
@@ -351,6 +360,152 @@ test("a Lead in a Team with a Scan lands on Me at step 2 of her path, and opens 
   await means.locator("summary", { hasText: "What does this mean?" }).click();
   await expect(means).toHaveAttribute("open", "");
   await expect(means.getByText(/^Warden checks with rules, not an AI model\./)).toBeVisible();
+  for (const width of WIDTHS) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(await expectNoSidewaysScroll(page), `at ${width}px`).toBeLessThanOrEqual(width);
+  }
+});
+
+// Spec #1275, story 9: Ada, Acme's Admin, whose first day shows, watches a Scan of three Repos on her path's step 3, as
+// Setup's panel shows it. The e2e server can't read a Repo, so, as Setup's progress test does, `GET /api/repos`, the
+// path's start and What Warden checked are answered in the browser, each with the Scan as far as the test has moved it:
+// the second of three Repos being read, then done. Her stored first day stays hidden (the global setup).
+test("an Admin on her path's step 3 watches a Scan of three Repos, then sees its result, step 3 Done and the card still on step 3, with no reload (spec #1275 story 9)", async ({
+  page,
+  signIn,
+}) => {
+  // The page reads the Repos again only every 5 s.
+  test.setTimeout(60_000);
+  const ref = (name: string) => `https://github.com/acme/${name}`;
+  const asset = (name: string) => ({ kind: "repo" as const, ref: ref(name) });
+  const THREE = ["robot-arm", "planner", "docs-site"];
+  const read = (name: string, found: number) => ({ asset: asset(name), outcome: "read", found });
+  const progressAt = [
+    { state: "running", progress: { current: asset("planner"), done: [read("robot-arm", 1)] } },
+    {
+      state: "done",
+      progress: {
+        current: null,
+        done: [read("robot-arm", 1), read("planner", 0), read("docs-site", 2)],
+      },
+    },
+  ];
+  /** How far the Scan is: the second Repo being read, then done. */
+  let at = 0;
+  const ended = () => at === 1;
+  await page.route("**/api/repos", (route) =>
+    route.fulfill({
+      json: {
+        repos: THREE.map((name) => ({
+          asset: asset(name),
+          installation_id: 42,
+          listed_at: "2026-11-25T09:00:00.000Z",
+          last_scan: {
+            id: "5d0c8a8e-6c39-4f7e-9f0b-8d1f4c3a2b10",
+            module: "guard",
+            ...progressAt[at]!,
+            assets: THREE.map(asset),
+            rules: ["guard/secret-in-repo"],
+            queued_at: "2026-12-08T09:00:00.000Z",
+            started_at: "2026-12-08T09:00:20.000Z",
+            ended_at: ended() ? "2026-12-08T09:01:00.000Z" : null,
+          },
+        })),
+      },
+    }),
+  );
+  // The path's start: GitHub connected and Repos chosen, so it opens at step 3; the Scan has run once it's done.
+  await page.route("**/api/me/first-day/start", (route) =>
+    route.fulfill({
+      json: {
+        productAdded: false,
+        scanRun: ended(),
+        hasFinding: ended(),
+        githubConnected: true,
+        reposChosen: true,
+        invited: false,
+      } satisfies FirstDayStartBody,
+    }),
+  );
+  // What the Scan checked: three Rules over the three Repos, one found something, two passed.
+  const rule = (id: string, topic: RuleTopic, found: boolean) => ({
+    rule_id: `guard/${id}`,
+    topic,
+    title: id,
+    found: found ? [asset("robot-arm")] : [],
+    passed: (found ? THREE.slice(1) : THREE).map(asset),
+    not_checked: [],
+  });
+  await page.route("**/api/guard/coverage", async (route) => {
+    const response = await route.fetch();
+    const body = (await response.json()) as CoverageSummaryBody;
+    await route.fulfill({
+      response,
+      json: {
+        ...body,
+        last_scan: {
+          id: "5d0c8a8e-6c39-4f7e-9f0b-8d1f4c3a2b10",
+          started_at: "2026-12-08T09:00:20.000Z",
+          repos: THREE.map(asset),
+          rules: [
+            rule("secret-in-repo", "secrets", true),
+            rule("agent-can-read-env", "agent_permissions", false),
+            rule("mcp-server-unpinned", "agent_tools", false),
+          ],
+        },
+      } satisfies CoverageSummaryBody,
+    });
+  });
+  // Her stored first day is hidden: the page's read and /api/me show it, leaving the stored flag as it is.
+  await page.route("**/api/me/first-day", async (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    const response = await route.fetch();
+    const body = (await response.json()) as FirstDayBody;
+    await route.fulfill({ response, json: { ...body, dismissed: false } satisfies FirstDayBody });
+  });
+  await page.route("**/api/me", async (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    const response = await route.fetch();
+    const body = (await response.json()) as MeBody;
+    await route.fulfill({ response, json: { ...body, firstDayShown: true } satisfies MeBody });
+  });
+  await signIn(ADA);
+  await page.goto("/me");
+
+  const { step, card } = firstDayPath(page);
+  const status = card.getByRole("status");
+  const bar = card.getByRole("progressbar", { name: "Scan progress" });
+  const lines = card.locator(".scan-progress-repos li");
+  const CHECKING_FOR = "Checking for: secrets, agent permissions and agent tools.";
+  await expect(card).toHaveAccessibleName("Run your first Scan");
+  await expect(status).toHaveText(`Checking ${ref("planner")} · 2 of 3 Repos`);
+  await expect(bar).toHaveAttribute("aria-valuetext", "1 of 3 Repos");
+  await expect(lines).toHaveText([
+    `✓${ref("robot-arm")} 1 Finding`,
+    `…${ref("planner")} checking`,
+    `·${ref("docs-site")}`,
+  ]);
+  await expect(card.getByText(CHECKING_FOR)).toBeVisible();
+  // The panel stands in for What you'll get and the step's link while the Scan is under way.
+  await expect(card.getByText("What you'll get:")).toHaveCount(0);
+  await expect(card.getByRole("link", { name: "Scan now on Setup" })).toHaveCount(0);
+
+  at = 1;
+  await expect(status).toHaveText("Scan done.", { timeout: 10_000 });
+  await expect(bar).toHaveAttribute("aria-valuenow", "3");
+  await expect(lines).toHaveText([
+    `✓${ref("robot-arm")} 1 Finding`,
+    `✓${ref("planner")} clean`,
+    `✓${ref("docs-site")} 2 Findings`,
+  ]);
+  // The start read again says the Scan ran: step 3 is Done, with what it checked, and the card stays on it.
+  await expect(card.getByText(/^Step 3 of 4/)).toHaveText("Step 3 of 4 · done");
+  await expect(card).toHaveAccessibleName("See your Findings");
+  await expect(step("See your Findings")).toHaveAttribute("aria-current", "step");
+  await expect(card.locator(".path-get")).toHaveText(
+    "Done. Last Scan: 3 Repos, 3 Rules in secrets, agent permissions and agent tools. 2 passed, 1 found something.",
+  );
+  await expect(card.getByRole("button", { name: "Back to step 4" })).toBeVisible();
   for (const width of WIDTHS) {
     await page.setViewportSize({ width, height: 900 });
     expect(await expectNoSidewaysScroll(page), `at ${width}px`).toBeLessThanOrEqual(width);
