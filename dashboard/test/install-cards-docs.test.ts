@@ -28,6 +28,8 @@ const NO_CARD: Record<string, string> = {
     "a developer's eval run on seeded data, never the server, so nothing to install",
   "The Judge's eval (developer runs only, #556)":
     "a developer's eval run on the committed public cases, never the server, so nothing to install",
+  "GitHub Pages (built, #1356)":
+    "the project's public site of committed docs, published by its workflow, never a Team's data, so nothing to install",
 };
 
 /** The bullets no card names, that don't say "none", and aren't on the no-card list: each is a card still missing. */
