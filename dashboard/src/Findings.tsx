@@ -56,6 +56,12 @@ const viewInAddress = () =>
 
 const here = () => location.pathname + location.search;
 
+/**
+ * How long the page waits for What Warden checked's read after the Findings list answers, before it shows without the
+ * block (#1293). An answer after that isn't shown on this page load, so Start here and the table never move down.
+ */
+export const COVERAGE_WAIT_MS = 1000;
+
 type Choice<V> = { value: V; label: string };
 
 // The order the page offers them in: Open first, as the default.
@@ -89,7 +95,8 @@ export function FindingsPage({ getToken, me, onSessionEnded, panel }: PageProps)
   );
   const list = useWardenCall<FindingsResult>(listFindings, onSessionEnded);
   // What Warden checked: asked beside the list, not after it, and the page shows the two together, so the block never
-  // lands above Start here and the table once they're on screen, moving them under a click or a Tab.
+  // lands above Start here and the table once they're on screen, moving them under a click or a Tab. It's optional: the
+  // page waits for it at most COVERAGE_WAIT_MS after the list answers, then shows without it.
   const askCoverage = useCallback(
     (signal: AbortSignal) =>
       askAboutTeam(
@@ -101,6 +108,10 @@ export function FindingsPage({ getToken, me, onSessionEnded, panel }: PageProps)
     [getToken, me.team],
   );
   const coverage = useWardenCall<CoverageResult>(askCoverage, onSessionEnded);
+  // The coverage read the wait ran out on (#1293): its answer isn't shown on this page load. A Team switch asks a new
+  // read, which gets its own wait.
+  const [timedOutRead, setTimedOutRead] = useState<typeof askCoverage | null>(null);
+  const coverageLate = timedOutRead === askCoverage;
   // The Team's Products, once per page load, only to name a Product Asset and link it to Products: until they come, or
   // when they're refused, each Asset shows its ref, with no link, and the page says nothing about it.
   const listProducts = useCallback(
@@ -123,6 +134,17 @@ export function FindingsPage({ getToken, me, onSessionEnded, panel }: PageProps)
 
   const findings =
     list.result !== "loading" && list.result.kind === "findings" ? list.result.findings : null;
+  // Once the list has answered, the page waits for the coverage read at most COVERAGE_WAIT_MS, then shows without it.
+  const waitingForCoverage = findings !== null && coverage.result === "loading" && !coverageLate;
+  useEffect(() => {
+    if (!waitingForCoverage) return;
+    const wait = setTimeout(() => setTimedOutRead(() => askCoverage), COVERAGE_WAIT_MS);
+    return () => clearTimeout(wait);
+  }, [waitingForCoverage, askCoverage]);
+  const lastScan =
+    !coverageLate && coverage.result !== "loading" && coverage.result.kind === "coverage"
+      ? coverage.result.last_scan
+      : null;
   // A focused id the Team's list doesn't have selects nothing; until the list arrives it's kept as the address has it.
   const focused =
     findings === null || findings.some((f) => f.id === view.finding) ? view.finding : undefined;
@@ -200,12 +222,12 @@ export function FindingsPage({ getToken, me, onSessionEnded, panel }: PageProps)
           {FINDING_GONE}
         </p>
       )}
-      {(list.result === "loading" || (findings !== null && coverage.result === "loading")) && (
+      {(list.result === "loading" || waitingForCoverage) && (
         <p className="muted">Loading Findings…</p>
       )}
       {list.result !== "loading" && <CallRefused result={list.result} onRetry={list.retry} />}
       {list.result !== "loading" && <TeamRefused result={list.result} />}
-      {findings !== null && coverage.result !== "loading" && (
+      {findings !== null && !waitingForCoverage && (
         <>
           {me.level !== null && <LevelLine level={me.level} />}
           <h1 className="summary-line">{summaryLine(findings)}</h1>
@@ -214,9 +236,7 @@ export function FindingsPage({ getToken, me, onSessionEnded, panel }: PageProps)
           ) : (
             <FindingsScanLine getToken={getToken} role={me.role} onSessionEnded={onSessionEnded} />
           )}
-          {coverage.result.kind === "coverage" && coverage.result.last_scan !== null && (
-            <CheckedBlock scan={coverage.result.last_scan} products={products} />
-          )}
+          {lastScan !== null && <CheckedBlock scan={lastScan} products={products} />}
           <TopFive
             findings={topFive(findings)}
             products={products}
