@@ -18,6 +18,13 @@ export type InstallCard = {
 export const DATA_DOC_URL =
   "https://github.com/DerykHopley/warden/blob/main/docs/data.md#what-leaves-the-machine";
 
+/**
+ * README.md's "What Warden reads and keeps", on GitHub, which the line under the first-day path's steps links (spec
+ * #1275, story 13): a docs test keeps its fragment one of the README's headings.
+ */
+export const README_KEEPS_URL =
+  "https://github.com/DerykHopley/warden/blob/main/README.md#what-warden-reads-and-keeps";
+
 /** The signed-out overview's cards, in its order. Guard Local's is a follow-up once spec #562 lands (decision 7). */
 export const INSTALL_CARDS: readonly InstallCard[] = [
   {
