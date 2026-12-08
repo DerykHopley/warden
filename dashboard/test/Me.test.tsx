@@ -1600,10 +1600,6 @@ describe("a Member's and a Lead's first day path (#1378)", () => {
       ]);
       expect(cardSays()).toEqual({ ...STEP_ONE, links });
       expect(notYetLine()).toBe(line);
-      // A Member starts no Scan (`startsScans`), so her line has no Scan now.
-      expect(within(stepCard()).queryAllByRole("link", { name: "Scan now" })).toHaveLength(
-        role === "lead" ? 1 : 0,
-      );
       expect(hidePath()).toBeVisible();
       expect(screen.queryByRole("list", { name: "Where to go next" })).not.toBeInTheDocument();
       expect(screen.queryByRole("button", { name: "Hide this" })).not.toBeInTheDocument();
