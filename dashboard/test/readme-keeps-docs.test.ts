@@ -22,12 +22,6 @@ function anchorOf(heading: string): string {
 const anchors = [...readme.matchAll(/^#{1,6} (.+)$/gm)].map(([, heading]) => anchorOf(heading!));
 
 describe("README_KEEPS_URL and README.md's What Warden reads and keeps", () => {
-  it("points at the README on GitHub", () => {
-    expect(README_KEEPS_URL.split("#")[0]).toBe(
-      "https://github.com/DerykHopley/warden/blob/main/README.md",
-    );
-  });
-
   it("names a fragment that is one of the README's headings", () => {
     expect(anchors).toContain(new URL(README_KEEPS_URL).hash.slice(1));
   });

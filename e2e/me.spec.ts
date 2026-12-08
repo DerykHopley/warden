@@ -624,8 +624,6 @@ test("a new Admin sees under her steps what Warden reads and keeps, linked to th
     "href",
     "https://github.com/DerykHopley/warden/blob/main/README.md#what-warden-reads-and-keeps",
   );
-  // It isn't a step: the list keeps its four.
-  await expect(column.getByRole("listitem")).toHaveCount(4);
 
   for (const width of WIDTHS) {
     await page.setViewportSize({ width, height: 900 });

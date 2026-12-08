@@ -98,17 +98,16 @@ describe("the line under the steps (story 13, #1401)", () => {
   }
 
   const steps = () => screen.getByRole("list", { name: "Your steps" });
-  /** The line's words, its link's href, and whether the line sits outside the steps list. */
+  /** The line's link's href, and whether the line sits outside the steps list; finding its words is the check. */
   const line = () => {
-    const words = screen.getByText(KEEPS, { exact: false });
+    const words = screen.getByText(KEEPS);
     const link = screen.getByRole("link", { name: "What Warden reads and keeps" });
     return {
-      words: words.textContent?.startsWith(KEEPS),
       href: link.getAttribute("href"),
       outsideSteps: !steps().contains(words) && !steps().contains(link),
     };
   };
-  const SHOWN = { words: true, href: README_KEEPS_URL, outsideSteps: true };
+  const SHOWN = { href: README_KEEPS_URL, outsideSteps: true };
 
   it("shows an Admin the line and its link under the column on step 1 and on step 4, the list keeping four steps", async () => {
     renderFor("admin", NOTHING);

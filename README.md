@@ -26,25 +26,31 @@ used yet ([ADR 0002](docs/adr/0002-one-postgres-with-pgvector.md)).
 
 In plain words, for anyone deciding whether to trust Warden with their code.
 
-- **What it reads:** only the Repos you choose, through a read-only GitHub app (Contents and Metadata, read). During a
-  Scan it reads each Repo's default branch in memory, never on disk.
+- **What it reads:** from GitHub, only the Repos you choose, through a read-only GitHub app (Contents and Metadata,
+  read). During a Scan it reads each Repo's default branch in memory, never on disk.
 - **What it can't do:** change your code, or see issues, pull requests, settings or your Organization's members.
 - **What it keeps:** no copy of your code, and no GitHub token. A Finding keeps only the file, the line and a masked
   snippet, never a secret's value. Warden also keeps which Repos and Rules each Scan checked, and when it ran.
 - **Models:** a Repo Scan runs rules, not an AI model, and sends your code nowhere. Ask Warden sends a model your
-  question, your earlier ones in that chat and what Warden keeps about the Finding, through OpenRouter, routed only
-  to providers that keep no data.
-- **Agent sessions, only if you turn on the agent hook:** sent at your Team's Privacy tier, redacted on arrival, and
-  stored under a pseudonym. The Judge reads them through OpenRouter, routed only to providers that keep no data, or
-  through a model your Team runs itself. The events are kept until they're judged, and at most 7 days (15 in backups).
+  question, your earlier questions and answers in that chat and what Warden keeps about the Finding, through
+  OpenRouter, routed only to providers that keep no data.
+- **Guard Local, only if your Team turns on a Laptop profile:** its login sends Warden the laptop's user name, kept
+  only as a pseudonym. Each Device's reports send the agents it watches and the org each is signed in to, Guard
+  Local's version and hashes, and from a Company device a count of other Claude settings folders: never a file,
+  prompt, path or folder name. Warden keeps the Findings they raise. A Company device's traces go to your company's
+  own Langfuse, never through Warden.
+- **Agent sessions, only if you turn on the agent hook or Guard Local:** their events, and a Device's SafeAgents
+  checks, are sent at your Team's Privacy tier, redacted on arrival, and stored under a pseudonym. The Judge reads
+  them, and any repo text in them, through OpenRouter, routed only to providers that keep no data, or through a model
+  your Team runs itself. The events are kept until they're judged, and at most 7 days (15 in backups).
 - **Fix PRs:** a separate write app, only if an Admin grants it. It opens a branch and a pull request for a Finding it
   can fix, and nothing reaches your default branch until you merge it.
 - **Who sees it:** only people in your Team.
 - **Stopping:** uninstall the app on GitHub, and its access ends at once. Findings and their history are kept for the
   life of the Team, as audit evidence; deleting a Team isn't available yet.
 
-The full detail: [what Warden stores](docs/data.md), and what leaves the machine, and the
-[threat model](docs/threat-model.md).
+The full detail: [what Warden stores](docs/data.md), [what leaves the machine](docs/data.md#what-leaves-the-machine)
+and the [threat model](docs/threat-model.md).
 
 ## Quick start
 
