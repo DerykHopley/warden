@@ -4,7 +4,8 @@
 // Team id, a dot, 32 random bytes in base64url), so each finds its Team before any read: every call runs inside
 // `withTeam`, never across Teams (ADR 0006). A leaver's Devices and the requests they approved go with their
 // `team_members` row, by cascading foreign keys; the leave step first closes those Devices' Findings, in the leave
-// step's transaction, through `closeLeaversDevices` (#1063). Each Device keeps when it was last seen (#824, 0033_device_last_seen)
+// step's transaction, through `closeLeaversDevices` (#1063), which also deletes the Devices of the departed Admin the
+// step keeps, whose row stays (#1165). Each Device keeps when it was last seen (#824, 0033_device_last_seen)
 // and its latest accepted report (#870, 0036_device_latest_report), which a Lead or an Admin lists; an Admin may change
 // its kind. A Device whose person holds no Laptop profile is answered no profile, and a code whose approver lost theirs
 // before the poll issues no Device (#870). A login that names the laptop's earlier Device replaces it when the new one
@@ -258,7 +259,9 @@ export interface Devices {
    * The leave step's close (`CloseLeaversDevices`, #1063), in its transaction, before it deletes the leavers' rows and
    * their Devices with them: under the Team's Findings lock, taken first, each Open or Accepted Finding on each Device a
    * leaver holds is Fixed, the leaver as its Actor, with a reason naming the Device and that its person left the Team.
-   * A poll takes the same lock first, so no Device is issued to a leaver between the read and the delete.
+   * A poll takes the same lock first, so no Device is issued to a leaver between the read and the delete. The kept
+   * Admin's Devices (`keptAdmin`, whose row stays) are deleted under that lock, their Findings closed the same way (#1165);
+   * when they hold none, no lock is taken.
    */
   closeLeaversDevices: CloseLeaversDevices;
 }
@@ -697,7 +700,7 @@ export function createDevices({
       return set;
     },
 
-    async closeLeaversDevices(tx, team, leavers) {
+    async closeLeaversDevices(tx, team, leavers, keptAdmin) {
       // One close per leaver, as each names its own Actor. The first takes the Findings lock before any Device is read.
       for (const leaver of leavers) {
         await findings.deviceChangeIn(tx, team, async (locked) => {
@@ -716,6 +719,33 @@ export function createDevices({
           return { change: { close } };
         });
       }
+      if (keptAdmin === undefined) return;
+      // The kept Admin's row stays, so no cascade takes their Devices: they're deleted here, as a replace deletes one,
+      // and their Findings closed in their name (#1165). The step keeps them at every People read until another Admin
+      // is made, so it first looks without the Findings lock: once their Devices are gone, it takes none.
+      const holds = await tx
+        .$extendTables<DeviceTables>()
+        .selectFrom("devices")
+        .select("id")
+        .where("user_id", "=", keptAdmin)
+        .limit(1)
+        .executeTakeFirst();
+      if (holds === undefined) return;
+      await findings.deviceChangeIn(tx, team, async (locked) => {
+        const deleted = await locked
+          .$extendTables<DeviceTables>()
+          .deleteFrom("devices")
+          .where("user_id", "=", keptAdmin)
+          .returning("id")
+          .execute();
+        // Sorted here, as the leaver close above sorts in SQL: Postgres can't order a DELETE's RETURNING.
+        const close = {
+          devices: deleted.map((row) => row.id).sort(),
+          by: keptAdmin,
+          because: LEFT_THE_TEAM,
+        };
+        return { change: { close } };
+      });
     },
   };
 }

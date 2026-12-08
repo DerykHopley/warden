@@ -909,26 +909,53 @@ describe("story 8: a leaver's Devices (#1063)", () => {
     });
   });
 
-  it("the Admin the leave step keeps has their Device Findings left as they are", async () => {
+  it("the Admin the leave step keeps has their Devices deleted and their Findings Fixed with a named reason (#1165)", async () => {
     const w = await world();
     expect((await w.assign(ADMIN, w.p)).status).toBe(204);
     const admins = await w.newDevice(ADMIN);
-    await w.report(admins, ORG_B);
-    const before = await w.everything();
+    const alices = await w.newDevice(ALICE);
+    for (const laptop of [admins, alices]) await w.report(laptop, ORG_B);
+    const opened = await w.findingOn(admins);
+    const alicesBefore = await w.findingOn(alices);
 
     // Every Admin gone from Clerk: the leave step keeps the one who joined first, marked left.
     w.inClerk.delete(ADMIN);
-    const listed = await call(w.app, suite.key, "GET", "/api/team/members", {
-      as: CAROL,
-      teamId: w.team,
-    });
+    const people = () =>
+      call(w.app, suite.key, "GET", "/api/team/members", { as: CAROL, teamId: w.team });
+    const listed = await people();
     expect(listed.status).toBe(200);
     expect(MembersBody.parse(listed.body).members).toContainEqual(
       expect.objectContaining({ userId: ADMIN, left: true }),
     );
 
+    // Their Device can't report again, so it goes, and its Findings are closed in their name.
+    expect((await w.findingOn(admins)).status).toBe("fixed");
+    expect((await w.historyOf(opened)).at(-1)).toEqual({
+      status_before: "open",
+      status_after: "fixed",
+      actor_kind: "person",
+      actor_id: ADMIN,
+      reason: closed(admins.id, LEFT),
+      standing_acceptance_id: null,
+    });
+    const devices = await call(w.app, suite.key, "GET", "/api/team/devices", {
+      as: CAROL,
+      teamId: w.team,
+    });
+    expect(TeamDevicesBody.parse(devices.body).devices.map((listed) => listed.id)).toEqual([
+      alices.id,
+    ]);
+    expect(await w.findingOn(alices)).toEqual(alicesBefore);
+
+    // Their Devices gone, a later People read that still keeps them takes no Findings lock and changes nothing.
+    const before = await w.everything();
+    const gate = await findingsGate(w.team);
+    try {
+      expect((await people()).status).toBe(200);
+    } finally {
+      await gate.end("rollback");
+    }
     expect(await w.everything()).toEqual(before);
-    expect((await w.findingOn(admins)).status).toBe("open");
   });
 
   it("a leave step that drops nobody closes nothing", async () => {
