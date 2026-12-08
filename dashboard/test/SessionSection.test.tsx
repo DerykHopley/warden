@@ -388,13 +388,14 @@ describe("focus after the Session section's Retry", () => {
     expect(await focusWhenRetryWent).toBe(heading());
   });
 
-  it("a 404 after Retry moves focus to the heading, with the muted line and no Retry", async () => {
+  it("a 404 after Retry moves focus to the heading, which stays out of the Tab order, with the muted line and no Retry", async () => {
     const { section } = await retried(() => new Response(null, { status: 404 }));
     expect(await section.findByText("Warden holds no record of this session.")).toHaveClass(
       "muted",
     );
     expect(section.queryByRole("button")).toBeNull();
     expect(heading()).toHaveFocus();
+    expect(heading()).toHaveAttribute("tabindex", "-1");
   });
 
   it.each<[string, () => Response]>([

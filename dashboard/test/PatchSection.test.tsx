@@ -525,6 +525,14 @@ describe("focus after the Patch section's Retry (#510)", () => {
     return { ...shown, retry };
   }
 
+  // Busy is aria-disabled, not disabled: the refusals' Retry test proves it.
+  it("while Retry's ask waits, focus stays on Retry", async () => {
+    const again = deferred<Response>();
+    const { retry } = await retried(() => again.promise);
+    await vi.waitFor(() => expect(callsTo(ASSESSMENT_PATH)).toHaveLength(2));
+    expect(retry).toHaveFocus();
+  });
+
   it("a second press while Retry's ask waits sends no second request", async () => {
     const again = deferred<Response>();
     const { retry } = await retried(() => again.promise);

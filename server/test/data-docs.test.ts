@@ -174,6 +174,10 @@ describe("docs/data.md", () => {
     }
   });
 
+  it("names the agent hook's local pseudonym key in the keyring row (#185)", () => {
+    expect(row("The local keyring (development only)")).toContain("`warden-pseudonym-key`");
+  });
+
   it("has a Fix PRs row naming its table and what a Fix PR holds", () => {
     const fixPrs = row("Cloud SQL: Fix PRs");
     expect(fixPrs).toContain("`fix_prs`");
@@ -352,6 +356,34 @@ describe("docs/data.md", () => {
     expect(langfuse).toMatch(/\| Built: [^|]*#1136[^|]*\|$/);
   });
 
+  it("names Ask Warden's trace as metadata only in the threat model's J7, TB8 and checklist, and docs/agent-hook.md's chat trace not sent", () => {
+    const threatModel = readFileSync(
+      fileURLToPath(new URL("../../docs/threat-model.md", import.meta.url)),
+      "utf8",
+    );
+    const agentHook = readFileSync(
+      fileURLToPath(new URL("../../docs/agent-hook.md", import.meta.url)),
+      "utf8",
+    );
+    const j7 = threatModel.split("\n").find((line) => line.startsWith("| J7 |")) ?? "";
+    expect(j7).toMatch(/Ask Warden question's trace holds metadata only/);
+    expect(j7).toContain("langfuse.test.ts");
+    expect(j7).toContain("#1136");
+    const tb8 = threatModel.split("\n").find((line) => line.startsWith("| TB8 Langfuse |")) ?? "";
+    expect(tb8).toMatch(/Ask Warden[^|]*#1136/);
+    // A checklist item, its wrapped lines joined.
+    const checked = (threatModel.match(/^- \[x\] [^\n]*(?:\n {6}[^\n]*)*/gm) ?? []).map((item) =>
+      item.replace(/\s+/g, " "),
+    );
+    expect(checked).toContainEqual(
+      expect.stringMatching(/Ask Warden's question traces hold metadata only[^.]*#1136/),
+    );
+    // The paragraph is the file's last, so it ends at a blank line or the end of the file.
+    const traces = agentHook.split("\n\n").find((part) => part.startsWith("**Traces.**")) ?? "";
+    expect(traces).toMatch(/Ask Warden/);
+    expect(traces).toContain("`chat trace not sent`");
+  });
+
   it("names one Warden pseudonym key, each Team's key derived from it, in The pseudonym", () => {
     const section = /^## The pseudonym\n([\s\S]*?)(?=^## )/m.exec(data)?.[1] ?? "";
     expect(section).toContain("`WARDEN_PSEUDONYM_KEY`");
@@ -388,6 +420,14 @@ describe("docs/data.md", () => {
     }
   });
 
+  it("names the chat eval's backup Anthropic key and its keyring service (#1137)", () => {
+    const anthropic = row("Anthropic's API");
+    const keyring = row("The local keyring (development only)");
+    for (const said of [anthropic, keyring, leaves])
+      expect(said).toContain("`WARDEN_EVAL_ANTHROPIC_BACKUP_API_KEY`");
+    expect(keyring).toContain("`anthropic-personal`");
+  });
+
   it("says an agent-mode chat eval run sends Anthropic the tool list and each tool's result, from seeded data only (#1170)", () => {
     const anthropic = row("Anthropic's API");
     const flat = leaves.replace(/\s+/g, " ");
@@ -397,6 +437,19 @@ describe("docs/data.md", () => {
       expect(said).toContain("#1170");
     }
     expect(anthropic).toMatch(/agent[^|]*seeded/);
+  });
+
+  it("names the keyring services the committed .envrc reads for OpenRouter and Langfuse, shared across projects (#1082)", () => {
+    const keyring = row("The local keyring (development only)");
+    for (const service of ["openrouter", "langfuse-cloud-public-key", "langfuse-cloud-secret-key"])
+      expect(keyring).toContain(`\`${service}\``);
+    for (const stale of [
+      "warden-openrouter-api-key",
+      "warden-langfuse-public-key",
+      "warden-langfuse-secret-key",
+    ])
+      expect(keyring).not.toContain(stale);
+    expect(keyring).toMatch(/`openrouter`[^)]*shared across the owner's projects/);
   });
 
   it("says the chat eval reads OpenRouter's models list with no data sent (#1082)", () => {
