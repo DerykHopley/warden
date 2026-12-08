@@ -410,7 +410,7 @@ describe("Ask Warden's agent: fix_pr (story 3)", () => {
 
   /** The card's reopen line, in both Role forms: the tool doesn't know the asker's Role. */
   const REOPEN_OFFER =
-    'The card offers no button. It says: to a Lead or an Admin, "Reopen it to open a Fix PR."; to a Member, "A Lead or an Admin can reopen it to open a Fix PR."';
+    'The card offers no button. It says: to a Lead or an Admin, "Reopen it to get a Fix PR."; to a Member, "A Lead or an Admin can reopen it to get a Fix PR."';
 
   it.each<{
     case: string;
@@ -444,7 +444,7 @@ describe("Ask Warden's agent: fix_pr (story 3)", () => {
       decide: undefined,
       grant: true,
       pr: false,
-      offer: "The card offers no button. It says: Warden can't open a Fix PR for this Rule yet.",
+      offer: "The card offers no button. It says: Warden doesn't open Fix PRs for this Rule yet.",
     },
     {
       case: "an Open Finding on a Device, in a Team with a write grant",

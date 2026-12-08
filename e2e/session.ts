@@ -98,7 +98,8 @@ export const ANNIE: Person = {
 
 /**
  * A fourth Team for story 6's Fix PR (e2e/fix-pr.spec.ts), apart from the other three so its write grant and Fix PR
- * change none of their Setup or Findings tests: one Repo Asset, `DAHLIA_REPO`, a write grant, and one Open Finding.
+ * change none of their Setup or Findings tests: one Repo Asset, `DAHLIA_REPO`, a write grant, and two Open Findings
+ * (story 6's, and the one story 11 accepts and reopens, #1326).
  */
 export const DAHLIA = {
   id: "org_e2e_dahlia",

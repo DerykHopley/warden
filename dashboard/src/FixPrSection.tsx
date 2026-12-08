@@ -1,10 +1,10 @@
 // The detail card's Fix PR section (docs/design.md: Fix PR section (Detail card)): a Guard Finding's Fix PR, asked
-// when the card opens on it. Its link, who opened it and when; and, for an Open Finding whose Rule and Location get a
-// Fix PR, "Open a Fix PR" while the Team holds a write grant. Without the button, one line says why (#1326), but for a
+// when the card opens on it. Its link, who opened it and when; and, for an Open Finding on a Repo whose Rule and
+// Location get a Fix PR, "Open a Fix PR" while the Team holds a write grant. Without the button, one line says why (#1326), but for a
 // Fixed Finding. Nothing shows while it asks, nor when there's nothing to show. A new Status (a decision, or the
 // page's read after a 409) asks again and drops the earlier ask's answer; it drops the line too, but for a 409's. The
 // Fix PR an open answered with stays shown through any read, until a read answers with a Fix PR of its own.
-import type { Finding, FixPrBody, Role } from "@warden/contracts";
+import { FIX_PR_WHY_NOT, type Finding, type FixPrBody, type Role } from "@warden/contracts";
 import {
   useCallback,
   useEffect,
@@ -18,24 +18,12 @@ import { NOT_ANSWERING, sentence, TEAM_NOT_OPENED, tryAgainIn, type GetToken } f
 import { dayAndTimeWords } from "./date-words.ts";
 import { FINDING_GONE } from "./decisions.ts";
 import { openFixPrInTeam, readFixPrInTeam } from "./fix-pr.ts";
+import { WRITE_ANCHOR } from "./github-setup.ts";
 import { personName, type ClerkUser } from "./person-name.ts";
 import { useRetryFocus, useWardenCall } from "./warden-call.tsx";
 
 export const FIX_PR_FAILED = "Couldn't load the Fix PR.";
 
-// The section's why-not line (#1326): why a Guard card shows no "Open a Fix PR", in the order `whyNoFixPr` asks.
-/** A Device's or an Agent session's Finding. */
-export const ONLY_ON_A_REPO = "Warden opens Fix PRs only on a Repo.";
-/** A Finding on a Repo whose Rule and Location get no Fix PR. */
-export const NOT_FOR_THIS_RULE = "Warden can't open a Fix PR for this Rule yet.";
-/** A fixable Accepted or False positive Finding, to a Lead or an Admin, who can reopen it. */
-export const REOPEN_FOR_FIX_PR = "Reopen it to open a Fix PR.";
-/** The same, to a Member, who can't. */
-export const ASK_TO_REOPEN = "A Lead or an Admin can reopen it to open a Fix PR.";
-/** A fixable Open Finding in a Team with no write grant, to a Lead or a Member. Ask Warden's fix_pr says it too. */
-export const NO_WRITE_GRANT = "An Admin can let Warden open Fix PRs.";
-/** The same, to an Admin: a link to Setup's Grant write access heading. */
-export const GRANT_ON_SETUP = "Let Warden open Fix PRs on Setup";
 /** No answer to the POST itself: it may have reached GitHub, and a second click gives back the PR it opened. */
 export const MAYBE_OPENED =
   "Warden's server didn't answer, so a Fix PR may have been opened. Open a Fix PR again: it gives back the one already open.";
@@ -69,10 +57,11 @@ export function FixPrSection(props: {
 }) {
   const { finding, getToken } = props;
   const { id, team, status } = finding;
+  const assetKind = finding.asset.kind;
   const headingId = useId();
   const call = useCallback(
-    () => readFixPrInTeam(getToken, team, id, status),
-    [getToken, id, team, status],
+    () => readFixPrInTeam(getToken, team, id, status, assetKind),
+    [getToken, id, team, status, assetKind],
   );
   const { result, refresh } = useWardenCall(call, props.onSessionEnded);
   // Once a pressed Retry is answered and takes Retry away, focus goes to the section's heading, or to the card's title
@@ -182,7 +171,11 @@ export function FixPrSection(props: {
   let shown: ReactNode = null;
   if (read !== null) {
     const showButton =
-      read.fixable && status === "open" && read.granted === true && props.role !== null;
+      read.fixable &&
+      status === "open" &&
+      assetKind === "repo" &&
+      read.granted === true &&
+      props.role !== null;
     // Its words depend on the Role, so it waits for the Role, as the button does.
     const whyNot = props.role === null ? null : whyNoFixPr(finding, read, props.role);
     if (fixPr !== null || showButton || whyNot !== null) {
@@ -271,18 +264,22 @@ function whyNoFixPr(
   role: Role,
 ): ReactNode {
   if (finding.status === "fixed") return null;
-  if (finding.asset.kind !== "repo") return <p className="muted">{ONLY_ON_A_REPO}</p>;
-  if (!read.fixable) return <p className="muted">{NOT_FOR_THIS_RULE}</p>;
+  if (finding.asset.kind !== "repo") return <p className="muted">{FIX_PR_WHY_NOT.notOnRepo}</p>;
+  if (!read.fixable) return <p className="muted">{FIX_PR_WHY_NOT.notFixable}</p>;
   if (finding.status !== "open") {
-    return <p className="muted">{role === "member" ? ASK_TO_REOPEN : REOPEN_FOR_FIX_PR}</p>;
+    return (
+      <p className="muted">
+        {role === "member" ? FIX_PR_WHY_NOT.askToReopen : FIX_PR_WHY_NOT.reopen}
+      </p>
+    );
   }
   if (read.granted !== false) return null;
-  if (role !== "admin") return <p className="muted">{NO_WRITE_GRANT}</p>;
+  if (role !== "admin") return <p className="muted">{FIX_PR_WHY_NOT.noGrant}</p>;
   return (
     <p>
       {/* Setup lands on its Grant write access heading (useLandOnAnchor). */}
-      <a className="fix-pr-setup" href="/setup#setup-write">
-        {GRANT_ON_SETUP}
+      <a className="fix-pr-setup" href={`/setup#${WRITE_ANCHOR}`}>
+        {FIX_PR_WHY_NOT.grantOnSetup}
       </a>
     </p>
   );

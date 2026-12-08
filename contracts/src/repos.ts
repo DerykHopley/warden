@@ -115,3 +115,24 @@ export const FindingFixPrBody = z.strictObject({
   fix_pr: FixPrBody.nullable(),
 });
 export type FindingFixPrBody = z.infer<typeof FindingFixPrBody>;
+
+/**
+ * The detail card's why-not line (#1326): why a Guard Finding's card shows no "Open a Fix PR". The card's Fix PR section
+ * shows one, and Ask Warden's `fix_pr` tool repeats it, so both read it here and the two can't drift apart. No line says
+ * "open a Fix PR", in any case: an answer that repeats one would read as the button's name, which the
+ * `guard-repo-fix-pr-meaning` eval case must not say.
+ */
+export const FIX_PR_WHY_NOT = {
+  /** A Device's or an Agent session's Finding. */
+  notOnRepo: "Warden opens Fix PRs only on a Repo.",
+  /** A Finding on a Repo whose Rule and Location get no Fix PR. */
+  notFixable: "Warden doesn't open Fix PRs for this Rule yet.",
+  /** A fixable Accepted or False positive Finding, to a Lead or an Admin, who can reopen it. */
+  reopen: "Reopen it to get a Fix PR.",
+  /** The same, to a Member, who can't. */
+  askToReopen: "A Lead or an Admin can reopen it to get a Fix PR.",
+  /** A fixable Open Finding in a Team with no write grant, to a Lead or a Member. */
+  noGrant: "An Admin can let Warden open Fix PRs.",
+  /** The same, to an Admin: the words of a link to Setup's Grant write access heading. */
+  grantOnSetup: "Let Warden open Fix PRs on Setup",
+} as const;

@@ -17,7 +17,7 @@ import {
   type CheckpointMetadata,
   type CheckpointTuple,
 } from "@langchain/langgraph";
-import { STATUS_WORDS, type Finding, type RuleId } from "@warden/contracts";
+import { FIX_PR_WHY_NOT, STATUS_WORDS, type Finding, type RuleId } from "@warden/contracts";
 import { runName, sameAsset, type Findings, type HistoryEntry } from "../../findings/index.ts";
 import { DEFAULT_PACK, DEFAULT_PACK_RULE_IDS } from "../guard/default-pack.ts";
 import { JUDGE_RULES } from "../guard/judge-rules.ts";
@@ -83,22 +83,21 @@ export const TOOL_ALREADY_ANSWERED =
 
 /**
  * What the card's Fix PR section says to a Lead or a Member for a fixable Open Finding in a Team with no write grant
- * (the dashboard's `NO_WRITE_GRANT`).
+ * (`FIX_PR_WHY_NOT.noGrant`, the card's own line).
  */
-export const CARD_NO_WRITE_GRANT = "An Admin can let Warden open Fix PRs.";
+export const CARD_NO_WRITE_GRANT = FIX_PR_WHY_NOT.noGrant;
 
 /**
  * What the card's Fix PR section offers, as `fix_pr` says it, for a Finding with no "Open a Fix PR" button (#1326): its
- * why-not line, in the order the card asks. The tool doesn't know the asker's Role, so a line that differs by Role
- * gives both forms.
+ * why-not line (`FIX_PR_WHY_NOT`, which the card reads too), in the order the card asks. The tool doesn't know the
+ * asker's Role, so a line that differs by Role gives both forms.
  */
-const CARD_WHY_NOT = {
-  notOnRepo: "The card offers no button. It says: Warden opens Fix PRs only on a Repo.",
-  notFixable: "The card offers no button. It says: Warden can't open a Fix PR for this Rule yet.",
-  notOpen:
-    'The card offers no button. It says: to a Lead or an Admin, "Reopen it to open a Fix PR."; to a Member, "A Lead or an Admin can reopen it to open a Fix PR."',
-  noGrant: `The card offers no button. It says: to an Admin, the link "Let Warden open Fix PRs on Setup", to Setup's Grant write access; to a Lead or a Member, "${CARD_NO_WRITE_GRANT}"`,
-};
+export const CARD_WHY_NOT = {
+  notOnRepo: `The card offers no button. It says: ${FIX_PR_WHY_NOT.notOnRepo}`,
+  notFixable: `The card offers no button. It says: ${FIX_PR_WHY_NOT.notFixable}`,
+  notOpen: `The card offers no button. It says: to a Lead or an Admin, "${FIX_PR_WHY_NOT.reopen}"; to a Member, "${FIX_PR_WHY_NOT.askToReopen}"`,
+  noGrant: `The card offers no button. It says: to an Admin, the link "${FIX_PR_WHY_NOT.grantOnSetup}", to Setup's Grant write access; to a Lead or a Member, "${CARD_NO_WRITE_GRANT}"`,
+} as const;
 
 /** The four read tools, as each call sends them. None takes an argument. */
 export const CHAT_TOOLS: readonly ToolSpec[] = [

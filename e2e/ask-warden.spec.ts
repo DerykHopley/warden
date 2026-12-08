@@ -558,7 +558,8 @@ test(
       findings: { id: string; title: string; rule_id: string }[];
     };
     // The global setup's `seedDahliaFixPr`: Open and fixable, in a Team holding a write grant. fix-pr.spec.ts may open
-    // its one Fix PR on it first, which changes the result's Fix PR line but not the offer.
+    // its one Fix PR on it first, which changes the result's Fix PR line but not the offer; its story 11 accepts and
+    // reopens Dahlia's other Finding, never this one, so this one stays Open (#1326).
     const target = findings.findings.find((f) => f.rule_id === "guard/agent-can-read-env")!;
     expect(target).toBeDefined();
     const question = `Can I get a Fix PR for this? ${callsTool("fix_pr")} (${test.info().project.name})`;

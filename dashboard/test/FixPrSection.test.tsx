@@ -208,7 +208,7 @@ describe("the Fix PR section's button", () => {
       const { card } = show(finding(ID, { status, ...fields }), fixable(), role);
       const fixPr = await section(card);
       expect(fixPr.getByRole("heading", { level: 4, name: "Fix PR" })).toBeVisible();
-      expect(await fixPr.findByText("Reopen it to open a Fix PR.")).toHaveClass("muted");
+      expect(await fixPr.findByText("Reopen it to get a Fix PR.")).toHaveClass("muted");
       expect(fixPr.queryByRole("button")).toBeNull();
     },
   );
@@ -222,9 +222,9 @@ describe("the Fix PR section's button", () => {
       const { card } = show(finding(ID, { status, ...fields }), fixable(), "member");
       const fixPr = await section(card);
       expect(
-        await fixPr.findByText("A Lead or an Admin can reopen it to open a Fix PR."),
+        await fixPr.findByText("A Lead or an Admin can reopen it to get a Fix PR."),
       ).toHaveClass("muted");
-      expect(fixPr.queryByText("Reopen it to open a Fix PR.")).toBeNull();
+      expect(fixPr.queryByText("Reopen it to get a Fix PR.")).toBeNull();
       expect(fixPr.queryByRole("button")).toBeNull();
     },
   );
@@ -237,7 +237,7 @@ describe("the Fix PR section's button", () => {
     expect(link).toHaveAttribute("href", FIX_PR.url);
     expect(fixPr.queryByRole("button")).toBeNull();
     // The reopen line sits under the link.
-    const line = await fixPr.findByText("Reopen it to open a Fix PR.");
+    const line = await fixPr.findByText("Reopen it to get a Fix PR.");
     expect(line).toHaveClass("muted");
     expect(link.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
@@ -265,12 +265,12 @@ describe("the Fix PR section's button", () => {
   );
 
   it.each<Role>(["member", "lead", "admin"])(
-    "a not-fixable Open Finding on a Repo shows a %s the Fix PR heading and that Warden can't open one for this Rule yet",
+    "a not-fixable Open Finding on a Repo shows a %s the Fix PR heading and that Warden doesn't open Fix PRs for this Rule yet",
     async (role) => {
       const { card } = show(OPEN, notFixable, role);
       const fixPr = await section(card);
       expect(fixPr.getByRole("heading", { level: 4, name: "Fix PR" })).toBeVisible();
-      expect(await fixPr.findByText("Warden can't open a Fix PR for this Rule yet.")).toHaveClass(
+      expect(await fixPr.findByText("Warden doesn't open Fix PRs for this Rule yet.")).toHaveClass(
         "muted",
       );
       expect(fixPr.queryByRole("button")).toBeNull();
@@ -284,9 +284,24 @@ describe("the Fix PR section's button", () => {
     const { card } = show(shown, notFixable, "admin");
     const fixPr = await section(card);
     expect(await fixPr.findByText("Warden opens Fix PRs only on a Repo.")).toHaveClass("muted");
-    expect(fixPr.queryByText("Warden can't open a Fix PR for this Rule yet.")).toBeNull();
+    expect(fixPr.queryByText("Warden doesn't open Fix PRs for this Rule yet.")).toBeNull();
     expect(fixPr.queryByRole("button")).toBeNull();
   });
+
+  // The server answers fixable for a Rule's file wherever it sits, so the Asset kind keeps the button off a Device.
+  it.each<[string, Finding]>([
+    ["a Device", ON_DEVICE],
+    ["an Agent session", ON_SESSION],
+  ])(
+    "a fixable Open Guard Finding on %s, in a Team with a grant, shows only the Repo line, and asks no write grant",
+    async (_, shown) => {
+      const { card } = show(shown, fixable(), "admin");
+      const fixPr = await section(card);
+      expect(await fixPr.findByText("Warden opens Fix PRs only on a Repo.")).toBeVisible();
+      expect(fixPr.queryByRole("button")).toBeNull();
+      expect(callsTo(GRANT_PATH)).toHaveLength(0);
+    },
+  );
 
   it("an Accepted Guard Finding on a Device says Warden opens Fix PRs only on a Repo, not to reopen it", async () => {
     const accepted = { ...ON_DEVICE, status: "accepted" as const, ...ACCEPTED_FIELDS };
@@ -421,7 +436,7 @@ describe("focus after the Fix PR section's Retry", () => {
 
   it("a read that shows a why-not line (an Open Finding, not fixable) moves focus to the Fix PR heading", async () => {
     const { card } = await retried(() => json(200, { fixable: false, fix_pr: null }));
-    await card.findByText("Warden can't open a Fix PR for this Rule yet.");
+    await card.findByText("Warden doesn't open Fix PRs for this Rule yet.");
     expect(card.queryByRole("button", { name: "Retry the Fix PR" })).toBeNull();
     expect(heading()).toHaveFocus();
     expect(cardRegion()).toContainElement(document.activeElement as HTMLElement);

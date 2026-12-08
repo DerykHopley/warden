@@ -65,6 +65,9 @@ export const WRITE_APP: WardenApp = {
 /** The id of Setup's Repos heading, where Scan now is: Findings' "Scan now" link lands on it (#342). */
 export const REPOS_ANCHOR = "setup-repos";
 
+/** The id of Setup's Grant write access heading: an Admin's Fix PR section with no write grant links to it (#1326). */
+export const WRITE_ANCHOR = "setup-write";
+
 export type GitHubAppResult =
   | { kind: "app"; app: GitHubAppBody }
   /** 503: this Warden has no settings for the app. */
