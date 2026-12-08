@@ -16,6 +16,18 @@ describe("the landing page", () => {
     const headline = screen.getByRole("heading", { level: 1 });
     expect(headline).toHaveTextContent("Secure agents. Secure business.");
     expect(within(headline).getByText("Secure business.")).toHaveClass("landing-headline-second");
+    // The glossary's terms, written as terms: Repos, Agent sessions, Dependencies.
+    expect(
+      screen.getByText(
+        "Warden scans your Repos and Agent sessions for risky configuration, leaked secrets and vulnerable " +
+          "Dependencies, then turns Findings into audit-ready evidence.",
+      ),
+    ).toHaveClass("landing-lede");
+  });
+
+  it("says in its New pill only what has shipped: Patch opens Fix PRs", () => {
+    render(<SignedOutLanding />);
+    expect(screen.getByText("New").closest("p")).toHaveTextContent("New Patch now opens Fix PRs");
   });
 
   it("links Sign in to the sign-in choice, and Sign up and Scan your repos to Clerk's sign-in-or-up", () => {
@@ -29,9 +41,20 @@ describe("the landing page", () => {
     expect(screen.getByRole("link", { name: "Scan your repos" })).toHaveClass("primary");
   });
 
+  it("has one --accent action, Scan your repos: Sign in and Sign up are chip buttons", () => {
+    const { container } = render(<SignedOutLanding />);
+    expect(
+      [...container.querySelectorAll(".landing-button.primary")].map((link) => link.textContent),
+    ).toEqual(["Scan your repos"]);
+    for (const name of ["Sign in", "Sign up"]) {
+      expect(screen.getByRole("link", { name })).toHaveClass("landing-button");
+      expect(screen.getByRole("link", { name })).not.toHaveClass("primary");
+    }
+  });
+
   it("names the modules and Docs in its nav, each linking to the README on GitHub", () => {
     render(<SignedOutLanding />);
-    const nav = within(screen.getByRole("navigation", { name: "Warden's modules" }));
+    const nav = within(screen.getByRole("navigation", { name: "Warden" }));
     expect(nav.getAllByRole("link").map((link) => link.textContent)).toEqual([
       "Guard",
       "Patch",
@@ -43,13 +66,20 @@ describe("the landing page", () => {
     }
   });
 
-  it("shows three example Findings, one per severity, each with its word", () => {
+  it("shows three example Findings, one per severity, each with its word and a Default Pack Rule's id", () => {
     render(<SignedOutLanding />);
-    const example = within(screen.getByRole("region", { name: "Findings" }));
+    // Named apart from the Findings page for assistive tech; the card's visible heading stays "Findings".
+    const example = within(screen.getByRole("region", { name: "Example Findings" }));
+    expect(example.getByRole("heading", { level: 2, name: "Findings" })).toBeInTheDocument();
     expect(example.getAllByRole("listitem")).toHaveLength(3);
     expect(example.getByText("Critical")).toHaveClass("sev-pill", "sev-critical");
     expect(example.getByText("High")).toHaveClass("sev-pill", "sev-high");
     expect(example.getByText("Medium")).toHaveClass("sev-pill", "sev-medium");
+    expect(example.getAllByRole("code").map((code) => code.textContent)).toEqual([
+      "guard/secret-in-agent-settings",
+      "guard/permission-skip",
+      "patch/known-vulnerability",
+    ]);
   });
 
   it("shows the four totals from LANDING_TOTALS, in order, under their line", () => {

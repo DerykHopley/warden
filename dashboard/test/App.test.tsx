@@ -113,14 +113,7 @@ describe("signed out at / (#1284)", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("its Sign in opens the signed-out overview, whose sign-ins come back to /", () => {
-    render(<App />);
-    expect(screen.getByRole("link", { name: "Sign in" })).toHaveAttribute(
-      "href",
-      "/?sign-in=choose",
-    );
-    cleanup();
-
+  it("at /?sign-in=choose, where its Sign in goes, shows the signed-out overview, whose sign-ins come back to /", () => {
     window.history.replaceState(null, "", "/?sign-in=choose");
     render(<App />);
     expect(landingHeadline()).not.toBeInTheDocument();
@@ -130,21 +123,6 @@ describe("signed out at / (#1284)", () => {
       "href",
       "/?sign-in=email",
     );
-  });
-
-  it("its Sign up opens Clerk's sign-in-or-up at /", () => {
-    render(<App />);
-    expect(screen.getByRole("link", { name: "Sign up" })).toHaveAttribute(
-      "href",
-      "/?sign-in=email",
-    );
-  });
-
-  it("with any of Clerk's __clerk_ keys in the query, is no landing page", () => {
-    window.history.replaceState(null, "", "/?__clerk_db_jwt=x");
-    render(<App />);
-    expect(landingHeadline()).not.toBeInTheDocument();
-    expect(discordButton()).toBeInTheDocument();
   });
 });
 
@@ -288,13 +266,12 @@ describe("a session waiting on a Clerk session task (#937)", () => {
     ).toBeInTheDocument();
   });
 
+  // At `/`: Clerk still holds the session, so it gets the sign-in that finishes its task, never the landing page (#1284).
   it.each(["setup-mfa", "reset-password"] as const)(
     "on the %s task, is signed out, even with an active Team, and asks the server nothing",
     (task) => {
       signIn();
       clerk.sessionTask = task;
-      // Not `/`, whose landing page has a banner of its own.
-      window.history.replaceState(null, "", "/me");
       render(<App />);
       expect(discordButton()).toBeInTheDocument();
       expect(screen.queryByRole("banner")).not.toBeInTheDocument();

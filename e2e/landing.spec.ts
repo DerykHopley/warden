@@ -47,7 +47,7 @@ for (const colorScheme of ["light", "dark"] as const) {
         await expect(totals.getByText("Live totals, December 2026 · in beta")).toBeVisible();
 
         const modules = page
-          .getByRole("navigation", { name: "Warden's modules" })
+          .getByRole("navigation", { name: "Warden", exact: true })
           .getByRole("link");
         await expect(modules).toHaveText(["Guard", "Patch", "Vouch", "Docs"]);
         for (const link of await modules.all()) await expect(link).toBeVisible();

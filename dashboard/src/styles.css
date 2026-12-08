@@ -948,9 +948,9 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
 }
 
 /* The landing page (#1284), a signed-out visit to `/`, from the owner's approved prototype (2026-12-08): a bar with the
-   mark, the modules' links and Sign in and Sign up; the hero (the "New" pill, the headline with its second line in
-   --muted, the lede, Scan your repos as the one --accent action and See how it works) beside an example Findings card;
-   then the totals strip. Tokens only. Widths follow docs/design.md's Layout: under 640px the modules' links wrap onto
+   mark, the modules' links and Sign in and Sign up, both chip buttons; the hero (the "New" pill, the headline with its
+   second line in --muted, the lede, Scan your repos as the screen's one --accent action and See how it works) beside an
+   example Findings card; then the totals strip. Tokens only. Widths follow docs/design.md's Layout: under 640px the modules' links wrap onto
    their own line and two totals sit in a row; from 640px four; from 1100px the hero and the card sit side by side, the
    card turned a little, as in the prototype. Every link is a 44px target with the focus ring. */
 .landing {
@@ -1031,7 +1031,8 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   }
 }
 
-/* A link dressed as the Button: --chip, or --accent for the one main action. */
+/* A link dressed as the Button: --chip, or --accent for the screen's one main action, Scan your repos
+   (docs/design.md: one main action per screen). */
 .landing-button {
   display: inline-flex;
   align-items: center;

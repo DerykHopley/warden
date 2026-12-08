@@ -32,11 +32,26 @@ const MODULE_LINKS = [
   { name: "Docs", href: README },
 ];
 
-/** The product card's example Findings, one per severity pill. */
+/** The product card's example Findings, one per severity pill, each naming the Default Pack Rule that raises it. */
 const EXAMPLE_FINDINGS = [
-  { severity: "critical", word: "Critical", title: "Secret in agent config", rule: "G-012" },
-  { severity: "high", word: "High", title: "Permission skip in CLAUDE.md", rule: "G-004" },
-  { severity: "medium", word: "Medium", title: "lodash 4.17.20 · CVE-2021-23337", rule: "P-031" },
+  {
+    severity: "critical",
+    word: "Critical",
+    title: "Secret in agent config",
+    rule: "guard/secret-in-agent-settings",
+  },
+  {
+    severity: "high",
+    word: "High",
+    title: "Permission skip in CLAUDE.md",
+    rule: "guard/permission-skip",
+  },
+  {
+    severity: "medium",
+    word: "Medium",
+    title: "lodash 4.17.20 · CVE-2021-23337",
+    rule: "patch/known-vulnerability",
+  },
 ] as const;
 
 /**
@@ -69,7 +84,7 @@ export function SignedOutLanding() {
           </svg>
           Warden
         </span>
-        <nav className="landing-modules" aria-label="Warden's modules">
+        <nav className="landing-modules" aria-label="Warden">
           {MODULE_LINKS.map(({ name, href }) => (
             <a key={name} href={href}>
               {name}
@@ -80,7 +95,7 @@ export function SignedOutLanding() {
           <a className="landing-button" href={SIGN_IN_CHOICE}>
             Sign in
           </a>
-          <a className="landing-button primary" href={EMAIL_SIGN_IN}>
+          <a className="landing-button" href={EMAIL_SIGN_IN}>
             Sign up
           </a>
         </div>
@@ -89,14 +104,14 @@ export function SignedOutLanding() {
         <section className="landing-hero">
           <div>
             <p className="landing-pill">
-              <b>New</b> Guard Local now checks laptop agents too
+              <b>New</b> Patch now opens Fix PRs
             </p>
             <h1 className="landing-headline">
               Secure agents. <span className="landing-headline-second">Secure business.</span>
             </h1>
             <p className="landing-lede">
-              Warden scans your repos and agent sessions for risky configuration, leaked secrets and
-              vulnerable dependencies, then turns Findings into audit-ready evidence.
+              Warden scans your Repos and Agent sessions for risky configuration, leaked secrets and
+              vulnerable Dependencies, then turns Findings into audit-ready evidence.
             </p>
             <p className="landing-actions">
               <a className="landing-button primary" href={EMAIL_SIGN_IN}>
@@ -107,8 +122,8 @@ export function SignedOutLanding() {
               </a>
             </p>
           </div>
-          <section className="landing-example" aria-labelledby="landing-example-heading">
-            <h2 id="landing-example-heading">Findings</h2>
+          <section className="landing-example" aria-label="Example Findings">
+            <h2>Findings</h2>
             <p className="landing-example-sub">3 open · Level: Standard</p>
             <ul>
               {EXAMPLE_FINDINGS.map(({ severity, word, title, rule }) => (
