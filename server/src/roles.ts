@@ -18,9 +18,9 @@
 // a database that belongs to the other set before changing anything (see refuseOtherSet).
 //
 // Passwords: WARDEN_APP_PASSWORD, WARDEN_MIGRATE_PASSWORD and WARDEN_ADMIN_PASSWORD, when set (printable ASCII),
-// become warden_app's, warden_migrate's and warden_admin's, sent as SCRAM-SHA-256 verifiers made here. Unset, no
-// password is set, and one already set is left: compose and CI use trust auth. No password reaches Postgres, a log
-// line or an error.
+// become warden_app's, warden_migrate's and warden_admin's, sent as SCRAM-SHA-256 verifiers made here. Unset, empty
+// or whitespace only, no password is set, and one already set is left: compose and CI use trust auth. No password
+// reaches Postgres, a log line or an error.
 import { createHash, createHmac, pbkdf2Sync, randomBytes } from "node:crypto";
 import pg from "pg";
 import {
@@ -260,10 +260,11 @@ function checkPassword(name: string, password: string | undefined) {
   }
 }
 
-/** Sets `name`'s password when one is given, as a SCRAM verifier. A failure is rethrown naming the role and
- * Postgres's code only, with no cause: Postgres can quote a statement's text back. */
+/** Sets `name`'s password when one is given, as a SCRAM verifier: an empty or whitespace-only one sets none, like
+ * an unset one (#1254). A failure is rethrown naming the role and Postgres's code only, with no cause: Postgres
+ * can quote a statement's text back. */
 async function setPassword(pool: RolesConnection, name: string, password: string | undefined) {
-  if (!password) return;
+  if (password === undefined || password.trim() === "") return;
   try {
     await pool.query(
       `alter role ${pg.escapeIdentifier(name)} password ${pg.escapeLiteral(scramVerifier(password))}`,
