@@ -20,8 +20,10 @@
 #     label and `$(...)#` is one word; nor after a ;, &, | or space escaped with a backslash, or at a # inside ${...}
 #     on that line, from ${ to the } that closes it, where only a nested ${ opens another level, as in bash, which
 #     never starts a comment there; a # word, or a ;#, &# or |#, inside a quoted string still hides a bash -c after
-#     it on that line, and a quoted } (or {) inside ${...} isn't seen as quoted, so it closes the ${...} early and a
-#     ;# or ` #` after it in the pattern still hides a later bash -c on that line: `y=${x%"}";#*}; bash -c z`);
+#     it on that line; a quoted } inside ${...} isn't seen as quoted, so it closes the ${...} early and a ;# or ` #`
+#     after it in the pattern still hides a later bash -c on that line: `y=${x%"}";#*}; bash -c z`; and a quoted ${
+#     inside ${...} isn't seen as quoted either, so it opens a level bash doesn't, and a bash -c in a comment after
+#     the ${...} is named, though bash never runs it: `y=${x%'${'}; true;# bash -c z`);
 #   - the repo: no scripts/test/*.test.sh or scripts/test/lib/*.sh line is named (this file is left out: its fixtures
 #     and the socket case run `bash -c` on purpose);
 #   - the socket case: with a socket on stdin (python3's socketpair) and a scratch HOME whose .bashrc puts a real/
@@ -51,8 +53,10 @@ trap 'rm -rf "$scratch"' EXIT
 # character, as it is to bash (`${x%;#*}`, `${x%% #*}`, `${x:-${z%;#*}}`, `${x%{}`). It sees one line at a time and
 # only an unquoted word, so it can't see a -c on the line after `bash \`, a quoted "bash" -c, or bash called through a
 # variable; a # word, or a ;#, &# or |#, inside a quoted string also stops the line, so a bash -c after it on that line
-# isn't seen; and a quoted } (or {) inside ${...} isn't seen as quoted, so it closes the ${...} early and a ;# or ` #`
-# after it in the pattern still hides a later bash -c on that line (`y=${x%"}";#*}; bash -c z` isn't named).
+# isn't seen; a quoted } inside ${...} isn't seen as quoted, so it closes the ${...} early and a ;# or ` #` after it
+# in the pattern still hides a later bash -c on that line (`y=${x%"}";#*}; bash -c z` isn't named); and a quoted ${
+# inside ${...} isn't seen as quoted either, so it opens a level bash doesn't, the rest of the line stays inside it,
+# and a bash -c in a comment there is named, though bash never runs it (`y=${x%'${'}; true;# bash -c z` is named).
 missing_norc() {
   awk '
     {
