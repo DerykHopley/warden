@@ -1040,7 +1040,6 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
 /* Under 640px the modules' links take their own line under the mark and the account links. */
 .landing-modules {
   display: flex;
-  order: 3;
   flex-basis: 100%;
   border-top: 1px solid var(--line);
 }
@@ -1073,9 +1072,21 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   margin-left: auto;
 }
 
+/* One of the bar's two copies of Sign in and Sign up shows at a time, so Tab follows the screen (AccountLinks, #1291). */
+.landing-account.landing-account-wide {
+  display: none;
+}
+
 @media (min-width: 640px) {
+  .landing-account.landing-account-narrow {
+    display: none;
+  }
+
+  .landing-account.landing-account-wide {
+    display: flex;
+  }
+
   .landing-modules {
-    order: 0;
     flex: 1 1 auto;
     flex-basis: auto;
     border-top: 0;

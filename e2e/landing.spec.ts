@@ -133,6 +133,30 @@ test(
 );
 
 test(
+  "Tab from the top reaches the bar's links in their order on screen: under 640px Sign in and Sign up before the module links under them",
+  SIGNS_IN_ITSELF,
+  async ({ page }) => {
+    // #1291: under 640px the module links sit on their own line under Sign in and Sign up, so Tab reaches those first.
+    const onScreen = [
+      { width: 390, order: ["Sign in", "Sign up", "Guard", "Patch", "Vouch"] },
+      { width: 1024, order: ["Guard", "Patch", "Vouch", "Sign in", "Sign up"] },
+      { width: 1600, order: ["Guard", "Patch", "Vouch", "Sign in", "Sign up"] },
+    ];
+    for (const { width, order } of onScreen) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto("/");
+      await expect(headline(page)).toBeVisible();
+      const reached: string[] = [];
+      while (reached.length < order.length) {
+        await page.keyboard.press("Tab");
+        reached.push(await page.evaluate(() => document.activeElement?.textContent?.trim() ?? ""));
+      }
+      expect(reached, `at ${width}px`).toEqual(order);
+    }
+  },
+);
+
+test(
   "opened at a section's address (a shared link, a reload after a jump), the landing page lands on that section",
   SIGNS_IN_ITSELF,
   async ({ page }) => {
