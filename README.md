@@ -40,7 +40,7 @@ Then open http://localhost:5173. [Local setup](docs/local-setup.md) says what ea
 
 ## Docs
 
-The architecture map and the two eval reports are also published as web pages, on
+The architecture map, the two eval reports and the cohort's feedback are also published as web pages, on
 [Warden's site](https://derykhopley.github.io/warden/).
 
 **Using Warden**
@@ -71,11 +71,14 @@ The architecture map and the two eval reports are also published as web pages, o
 - [Architecture map](https://derykhopley.github.io/warden/architecture-map.html): every part, file and API route on
   one zoomable map, with the main flows. Its file is [docs/architecture-map.html](docs/architecture-map.html) (GitHub
   shows HTML as source).
-- [Warden's site](https://derykhopley.github.io/warden/): the map and the eval reports as web pages, built by
+- [Warden's site](https://derykhopley.github.io/warden/): the map, the eval reports and the cohort's feedback as
+  web pages, built by
   `scripts/build-pages.mjs` on each change to them on `main`.
 
 **Also**
 
+- [Cohort feedback](docs/cohort-feedback.md): what the first real users reported on live, and what Warden changed
+  for each ([on the site](https://derykhopley.github.io/warden/cohort-feedback.html)).
 - [What Warden stores](docs/data.md), and what leaves the machine.
 - [Secure defaults](docs/secure-defaults.md) and the [threat model](docs/threat-model.md).
 - [Design](docs/design.md): the dashboard's identity, tokens and layout.

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# The Pages site's build (scripts/build-pages.mjs, #1356): from the architecture map and the two eval reports it writes
-# exactly an index, the map as it is, the two reports rendered from their Markdown and their stylesheet. It fails naming
+# The Pages site's build (scripts/build-pages.mjs, #1356): from the architecture map, the two eval reports and the
+# cohort's feedback (#1374) it writes exactly an index, the map as it is, the three reports rendered from their Markdown
+# and their stylesheet. It fails naming
 # a missing source file, and fails naming the page when the site would publish a machine-local path or an email address.
 # Runs on the repo's own files, then on fixture copies with one thing planted or moved aside.
 # Stops at the first failed assertion, exiting 1.
@@ -42,11 +43,12 @@ root_tokens() {
 # main_links <page>: each href and src inside the page's <main>, in order.
 main_links() { sed -n '/^<main>$/,/^<\/main>$/p' "$1" | grep -oE '(href|src)="[^"]*"' || true; }
 
-# --- The repo's own files: exactly the four pages and their stylesheet ---
+# --- The repo's own files: exactly the five pages and their stylesheet ---
 run_build "$root" "$scratch/site"
 assert_equal "the repo's sources: exit 0" 0 "$code"
-assert_equal "the repo's sources: exactly an index, the map, the two reports and the stylesheet" "architecture-map.html
+assert_equal "the repo's sources: exactly an index, the map, the three reports and the stylesheet" "architecture-map.html
 ask-warden-eval.html
+cohort-feedback.html
 index.html
 judge-eval.html
 style.css" "$(files_in "$scratch/site")"
@@ -62,12 +64,13 @@ python3 "$root/scripts/design-lint.py" "$scratch/site/style.css" >/dev/null 2>&1
 pass "the stylesheet: no colour outside the tokens"
 
 index=$(cat "$scratch/site/index.html")
-for page in architecture-map.html judge-eval.html ask-warden-eval.html; do
+for page in architecture-map.html judge-eval.html ask-warden-eval.html cohort-feedback.html; do
   assert_line "the index links to $page" "href=\"$page\"" "$index"
 done
 
 # Each report keeps its Markdown's headings and tables, one for one.
-for pair in eval/report.md:judge-eval.html eval/chat-report.md:ask-warden-eval.html; do
+for pair in eval/report.md:judge-eval.html eval/chat-report.md:ask-warden-eval.html \
+  cohort-feedback.md:cohort-feedback.html; do
   md="$root/docs/${pair%%:*}"
   html="$scratch/site/${pair##*:}"
   assert_equal "${pair##*:}: as many headings as ${pair%%:*}" \
@@ -85,15 +88,21 @@ assert_line "Ask Warden's report: a raw-reply anchor kept" \
   '<a id="raw-reply-paid-regression-agent-repeat-anthropic-claude-haiku-5-5-patch-cve-why-fixed"></a>' "$chat"
 assert_line "Ask Warden's report: a link to it kept" \
   'href="#raw-reply-paid-regression-agent-repeat-anthropic-claude-haiku-5-5-patch-cve-why-fixed"' "$chat"
+cohort=$(cat "$scratch/site/cohort-feedback.html")
+# The cohort's feedback (#1374): its title as GitHub anchors it, and each row's issue link kept.
+assert_line "the cohort's feedback: its title as GitHub anchors it" '<h1 id="cohort-feedback">' "$cohort"
+assert_line "the cohort's feedback: an issue link kept" \
+  'href="https://github.com/DerykHopley/warden/issues/1268"' "$cohort"
 
-# --- Fixtures: a copy of the four sources, to plant in or move aside ---
-# fixture <name>: a fresh source root holding the three pages' files and the dashboard's tokens, its path in $fixture.
+# --- Fixtures: a copy of the five sources, to plant in or move aside ---
+# fixture <name>: a fresh source root holding the four pages' files and the dashboard's tokens, its path in $fixture.
 fixture() {
   fixture="$scratch/$1"
   mkdir -p "$fixture/docs/eval" "$fixture/dashboard/src"
   printf '<!doctype html><title>map</title><p>The map.</p>\n' >"$fixture/docs/architecture-map.html"
   printf '# The Judge'"'"'s eval\n\nSome text.\n' >"$fixture/docs/eval/report.md"
   printf '# Ask Warden'"'"'s eval\n\nSome text.\n' >"$fixture/docs/eval/chat-report.md"
+  printf '# Cohort feedback\n\nSome text.\n' >"$fixture/docs/cohort-feedback.md"
   printf ':root {\n  --fg: #222;\n}\n\n@media (prefers-color-scheme: dark) {\n  :root {\n    --fg: #eee;\n  }\n}\n' \
     >"$fixture/dashboard/src/styles.css"
 }
@@ -163,7 +172,7 @@ href=\"$blob/docs/eval/notes.md\"
 href=\"#unsafe\"" "$(main_links "$scratch/unsafe-site/judge-eval.html")"
 
 # A missing source fails the build, naming it, and publishes nothing.
-for source in docs/architecture-map.html docs/eval/report.md docs/eval/chat-report.md; do
+for source in docs/architecture-map.html docs/eval/report.md docs/eval/chat-report.md docs/cohort-feedback.md; do
   fixture "missing-${source//\//-}"
   mv "$fixture/$source" "$fixture/$source.aside"
   run_build "$fixture" "$scratch/missing-site"
@@ -206,6 +215,7 @@ plant() {
 }
 plant "a machine-local path" docs/eval/report.md judge-eval.html "Read /home/someone/warden/notes.txt first."
 plant "a machine-local path" docs/eval/chat-report.md ask-warden-eval.html "See /var/home/someone/x."
+plant "an email address" docs/cohort-feedback.md cohort-feedback.html "Reported by someone.else@gmail.com."
 plant "a machine-local path" docs/eval/report.md judge-eval.html "On a Mac: /Users/someone/warden."
 plant "a machine-local path" docs/eval/report.md judge-eval.html "Saved to /tmp/claude-1000/run.jsonl."
 plant "a machine-local path" docs/architecture-map.html architecture-map.html '<p>C:\Users\someone\warden</p>'

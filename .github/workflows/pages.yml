@@ -1,7 +1,8 @@
 name: Pages
 
-# The GitHub Pages site (#1356, https://derykhopley.github.io/warden/): an index, the architecture map and the two eval
-# reports rendered from their Markdown by scripts/build-pages.mjs, which fails on a missing source, a machine-local path
+# The GitHub Pages site (#1356, https://derykhopley.github.io/warden/): an index, the architecture map, the two eval
+# reports and the cohort's feedback (#1374) rendered from their Markdown by scripts/build-pages.mjs, which fails on a
+# missing source, a machine-local path
 # or an email address. It runs on a push to main that changes one of those files, the dashboard's stylesheet (where
 # the site's tokens come from), the build script, its dependencies or this workflow, and by hand. A failed build
 # uploads nothing, so the last published site stays up. The github-pages environment deploys from main only.
@@ -12,6 +13,7 @@ on:
       - docs/architecture-map.html
       - docs/eval/report.md
       - docs/eval/chat-report.md
+      - docs/cohort-feedback.md
       - dashboard/src/styles.css
       - scripts/build-pages.mjs
       - package.json

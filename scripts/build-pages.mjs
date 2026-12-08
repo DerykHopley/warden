@@ -1,5 +1,6 @@
 // The GitHub Pages site (#1356): an index, the architecture map as it is, and the Judge's and Ask Warden's eval reports
-// rendered from their Markdown, so the pages stay current with no second copy in the repo. The site is public, so a
+// and the cohort's feedback (#1374) rendered from their Markdown, so the pages stay current with no second copy in the
+// repo. The site is public, so a
 // report's raw HTML is shown as text (bar its own <a id> anchors), a link or image to anything but http, https, mailto,
 // an anchor or a relative path is shown as its text, and the build checks every file it wrote and fails, naming the
 // page, on a machine-local path or an email address; it never prints the value. A missing source fails it too, naming
@@ -48,6 +49,12 @@ const REPORTS = [
     title: "Ask Warden's eval",
     blurb:
       "how Ask Warden's answers are checked on labelled questions, one call against the agent.",
+  },
+  {
+    source: "docs/cohort-feedback.md",
+    page: "cohort-feedback.html",
+    title: "Cohort feedback",
+    blurb: "what the first real users reported on live, and what Warden changed for each.",
   },
 ];
 const PAGES = [MAP, ...REPORTS];
