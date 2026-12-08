@@ -2,7 +2,7 @@
 
 An owner preview is a running copy of any commit, on its own URL, for the owner to try before it reaches `main`. It
 runs on the `warden-preview` service and the `warden_preview` database, as the preview accounts only: nothing in it
-touches the live service, its traffic or its data. It needs Google Cloud set up first ([above](google-cloud.md)).
+touches the live service, its traffic or its data. It needs Google Cloud set up first ([Setting up Google Cloud](google-cloud.md)).
 
 **Deploy one** by pushing the commit to a branch named `preview/<name>`:
 

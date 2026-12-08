@@ -1,6 +1,6 @@
 # Releasing
 
-Every merge to `main` releases Warden to the live `warden` service. It needs Google Cloud set up first ([above](google-cloud.md)), with
+Every merge to `main` releases Warden to the live `warden` service. It needs Google Cloud set up first ([Setting up Google Cloud](google-cloud.md)), with
 the repository variables `GCP_PROJECT_ID`, `GCP_DEPLOY_SA`, `GCP_WIF_PROVIDER`, `CLOUD_SQL_CONNECTION` and
 `VITE_CLERK_PUBLISHABLE_KEY`. Without any of the five, a release deploys nothing and the run stays green, with a
 notice naming each missing variable (a rollback needs the first four). A release also needs
@@ -100,7 +100,7 @@ never cancel each other, and the two can run at the same time. A rollback reads 
 traffic meanwhile, it stops with traffic unchanged, and you dispatch it again if it's still wanted. A release that
 starts after a rollback moved the traffic releases forward from it, as any merge to `main` does.
 
-Secrets are pinned as for previews: see "Secrets are pinned" in "[Owner previews](owner-previews.md)" above. The live service reads
+Secrets are pinned as for previews: see "Secrets are pinned" in "[Owner previews](owner-previews.md)". The live service reads
 `warden-db-app-password`, `warden-clerk-secret`, `warden-clerk-jwt-key`, `warden-github-app-client-secret`,
 `warden-github-app-private-key`, `warden-pseudonym-key` and `warden-profile-secrets-key`, and the write app's `warden-github-write-app-client-secret` and
 `warden-github-write-app-private-key` when `WARDEN_GITHUB_WRITE_APP_CLIENT_ID` is set; the migration job

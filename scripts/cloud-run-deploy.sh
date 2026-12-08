@@ -294,8 +294,8 @@ main() {
 
   # The service's URLs and serving revision, read before the deploy: the revision's CLERK_AUTHORIZED_PARTIES must
   # name the URLs it's reached at. The tagged URL to open is the deterministic one, from the project number in the
-  # service's deterministic URL (https://<service>-<project-number>.<region>.run.app): the one docs/owner-previews.md tells the
-  # owner to register on the GitHub app. status.url is usually that one, but its hash form is a URL too.
+  # service's deterministic URL (https://<service>-<project-number>.<region>.run.app): the one docs/owner-previews.md
+  # tells the owner to register on the GitHub app. status.url is usually that one, but its hash form is a URL too.
   local described service=() tagged=() url open_url=
   described=$(describe_service "$SERVICE") || fail "couldn't read $SERVICE's URLs"
   while IFS= read -r url; do
