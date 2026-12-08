@@ -107,7 +107,14 @@ export interface LastScanCoverage {
   queued: { assets: Asset[]; rules: RuleId[] } | null;
   /** The pairs it covered: an Asset it skipped, or a Rule it couldn't check on an Asset read in part, has none. */
   covered: RuleAssetPair[];
-  /** The pairs it saw a Finding on: Findings whose `last_seen_scan` is this Scan, whatever their Status now. */
+  /**
+   * The pairs it saw a Finding on (#1287), read from what is stored, as a later Spot run that sees a Finding again
+   * overwrites its `last_seen_scan`: a Finding whose `last_seen_scan` or `first_seen_scan` is this Scan, whatever its
+   * Status now; or one Open or Accepted now, on a pair this Scan covered, opened by a run that started no later than
+   * this Scan, last seen by a Spot run of the same module that started after it, and not marked Fixed by this Scan.
+   * That last also takes in a Finding this Scan left as it was in a file it couldn't read, once a later Spot run sees
+   * it: the stored data can't tell the two apart.
+   */
   found: RuleAssetPair[];
   /**
    * The pairs it covered yet left an Open or Accepted Finding on as it was, unseen and not marked Fixed (one in a file
@@ -645,15 +652,68 @@ export function createFindings({
           .orderBy("asset_kind")
           .orderBy("asset_ref")
           .execute();
+        // A later Spot run that sees a Finding again overwrites `last_seen_scan`, so the Scan's sighting is read from
+        // what else is stored (#1287): see `LastScanCoverage.found`.
         const found = await tx
-          .selectFrom("findings")
-          .select(["rule_id", "asset_kind", "asset_ref"])
+          .selectFrom("findings as f")
+          .select(["f.rule_id", "f.asset_kind", "f.asset_ref"])
           .distinct()
-          .where("module", "=", module)
-          .where("last_seen_scan", "=", scan.id)
-          .orderBy("rule_id")
-          .orderBy("asset_kind")
-          .orderBy("asset_ref")
+          .where("f.module", "=", module)
+          .where((eb) =>
+            eb.or([
+              eb("f.last_seen_scan", "=", scan.id),
+              eb("f.first_seen_scan", "=", scan.id),
+              eb.and([
+                eb("f.status", "in", ["open", "accepted"]),
+                eb.exists(
+                  eb
+                    .selectFrom("scan_coverage as c")
+                    .select("c.scan_id")
+                    .whereRef("c.team_id", "=", "f.team_id")
+                    .where("c.scan_id", "=", scan.id)
+                    .whereRef("c.asset_kind", "=", "f.asset_kind")
+                    .whereRef("c.asset_ref", "=", "f.asset_ref")
+                    .whereRef("c.rule_id", "=", "f.rule_id"),
+                ),
+                // An opener never stored didn't start after the Scan, as reconcile reads it.
+                eb.not(
+                  eb.exists(
+                    eb
+                      .selectFrom("scans as opener")
+                      .select("opener.id")
+                      .whereRef("opener.team_id", "=", "f.team_id")
+                      .whereRef("opener.id", "=", "f.first_seen_scan")
+                      .where("opener.started_at", ">", scan.started_at),
+                  ),
+                ),
+                eb.exists(
+                  eb
+                    .selectFrom("scans as later")
+                    .select("later.id")
+                    .whereRef("later.team_id", "=", "f.team_id")
+                    .whereRef("later.id", "=", "f.last_seen_scan")
+                    .where("later.kind", "=", "spot_run")
+                    .where("later.module", "=", module)
+                    .where("later.started_at", ">", scan.started_at),
+                ),
+                eb.not(
+                  eb.exists(
+                    eb
+                      .selectFrom("finding_history as h")
+                      .select("h.id")
+                      .whereRef("h.team_id", "=", "f.team_id")
+                      .whereRef("h.finding_id", "=", "f.id")
+                      .where("h.actor_kind", "=", "scan")
+                      .where("h.actor_id", "=", scan.id)
+                      .where("h.status_after", "=", "fixed"),
+                  ),
+                ),
+              ]),
+            ]),
+          )
+          .orderBy("f.rule_id")
+          .orderBy("f.asset_kind")
+          .orderBy("f.asset_ref")
           .execute();
         // A covered pair's Open or Accepted Finding the Scan didn't see would be Fixed now, unless the Scan left it.
         const kept = await tx

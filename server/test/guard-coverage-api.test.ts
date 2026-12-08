@@ -87,6 +87,11 @@ function observation(asset: Asset, rule_id: RuleId): Observation {
 
 let minutes = 0;
 
+/** A start a minute later than the one before, in whole seconds, written as the database reads them back. */
+function nextMinute(): string {
+  return new Date(Date.UTC(2026, 11, 1, 9, ++minutes)).toISOString().replace(".000Z", "Z");
+}
+
 /** A Guard Scan of the Team, a minute later than the one before, covering `assets` for `rules`. */
 function guardScan(
   team: string,
@@ -98,12 +103,21 @@ function guardScan(
     id: `scan-${randomUUID()}`,
     team,
     module: "guard",
-    // Whole seconds, written as the database reads them back.
-    started_at: new Date(Date.UTC(2026, 11, 1, 9, ++minutes)).toISOString().replace(".000Z", "Z"),
+    started_at: nextMinute(),
     assets,
     rules,
     observations,
   };
+}
+
+/** Applies a Guard Spot run of the Team that saw `observations`, started a minute after the run before unless given. */
+async function guardSpotRun(
+  team: string,
+  observations: Observation[],
+  { id = `spot-${randomUUID()}`, started_at = nextMinute() } = {},
+) {
+  await findings.report({ id, team, module: "guard", started_at, observations });
+  return { id, started_at };
 }
 
 /** A queued Guard Scan of the Team (its `scan_requests` row) naming `assets` and `rules`. */
@@ -347,6 +361,26 @@ describe("GET /api/guard/coverage: what the last Guard Scan checked", () => {
         [repo("api").ref, SECRET, "fixed"],
       ]),
     );
+
+    // A Spot run that started after the Scan sees the Open one in the unread file again: the problem is there.
+    const open = (await findings.list(team)).find(
+      (f) => f.rule_id === SECRET && f.status === "open",
+    )!;
+    await guardSpotRun(team, [
+      {
+        asset: open.asset,
+        rule_id: SECRET,
+        location: unreadFile,
+        severity: "high",
+        title: open.title,
+        evidence: open.evidence,
+      },
+    ]);
+
+    expect(states(await coverage(team))).toEqual({
+      [SECRET]: { found: ["web"], passed: ["api"], not_checked: [] },
+      [ENV]: { found: [], passed: ["api"], not_checked: ["web"] },
+    });
   });
 
   it("lists each Default Pack Rule the queued Scan named on a Repo it skipped, though it covered no Repo at all", async () => {
@@ -416,6 +450,103 @@ describe("GET /api/guard/coverage: what the last Guard Scan checked", () => {
   });
 });
 
+describe("GET /api/guard/coverage: a later run sees the Scan's Finding again (#1287)", () => {
+  it("keeps the pair found after a Guard Spot run that started later sees the same Finding", async () => {
+    const team = await teamWithMember();
+    const seen = observation(repo("web"), SECRET);
+    await findings.reconcile(guardScan(team, [repo("web")], [SECRET], [seen]));
+    expect(states(await coverage(team))).toEqual({
+      [SECRET]: { found: ["web"], passed: [], not_checked: [] },
+    });
+
+    const spot = await guardSpotRun(team, [seen]);
+
+    expect(states(await coverage(team))).toEqual({
+      [SECRET]: { found: ["web"], passed: [], not_checked: [] },
+    });
+    // The bug's cause, still stored: the Spot run is the last to have seen it.
+    const [finding] = await findings.list(team);
+    expect(finding).toMatchObject({ status: "open", last_seen_scan: spot.id });
+  });
+
+  it("keeps a Finding the Scan opened found once a later Spot run has seen it and it is Accepted", async () => {
+    const team = await teamWithMember();
+    const seen = observation(repo("web"), SECRET);
+    await findings.reconcile(guardScan(team, [repo("web")], [SECRET], [seen]));
+    await guardSpotRun(team, [seen]);
+    const [finding] = await findings.list(team);
+    await findings.accept(team, finding!.id, {
+      actor: admin,
+      reason: "A test key, revoked already",
+      until: new Date(Date.now() + 7 * 24 * 3600 * 1000).toISOString(),
+    });
+
+    expect(states(await coverage(team))).toEqual({
+      [SECRET]: { found: ["web"], passed: [], not_checked: [] },
+    });
+  });
+
+  it("answers not_checked, not found, for a Finding the Scan marked Fixed that a later Spot run reopened", async () => {
+    const team = await teamWithMember();
+    const seen = observation(repo("web"), SECRET);
+    await findings.reconcile(guardScan(team, [repo("web")], [SECRET], [seen]));
+    await findings.reconcile(guardScan(team, [repo("web")], [SECRET]));
+    expect((await findings.list(team))[0]!.status).toBe("fixed");
+
+    await guardSpotRun(team, [seen]);
+
+    expect((await findings.list(team))[0]!.status).toBe("open");
+    expect(states(await coverage(team))).toEqual({
+      [SECRET]: { found: [], passed: [], not_checked: ["web"] },
+    });
+  });
+
+  it("keeps a pair the Scan didn't cover (a Repo read in part) not_checked when a later Spot run sees its Finding", async () => {
+    const team = await teamWithMember();
+    const assets = [repo("web"), repo("big")];
+    const rules = [SECRET, MCP];
+    const seen = observation(repo("big"), SECRET);
+    await findings.reconcile(guardScan(team, assets, rules, [seen]));
+    const last = guardScan(team, assets, rules);
+
+    await findings.scan(
+      { id: last.id, started_at: last.started_at, team, module: "guard", assets, rules },
+      async (recorder) => {
+        recorder.partial(repo("big"), [MCP]);
+      },
+    );
+    await guardSpotRun(team, [seen]);
+
+    expect(states(await coverage(team))).toEqual({
+      [SECRET]: { found: [], passed: ["web"], not_checked: ["big"] },
+      [MCP]: { found: [], passed: ["big", "web"], not_checked: [] },
+    });
+  });
+
+  it("leaves the pair found when an older-started Guard Scan and an earlier-started Spot run see the same Finding after it", async () => {
+    const team = await teamWithMember();
+    const earlierScanAt = nextMinute();
+    const earlierSpotAt = nextMinute();
+    const seen = observation(repo("web"), SECRET);
+    const last = guardScan(team, [repo("web")], [SECRET], [seen]);
+    await findings.reconcile(last);
+
+    await findings.reconcile({
+      ...guardScan(team, [repo("web")], [SECRET], [seen]),
+      started_at: earlierScanAt,
+    });
+    await guardSpotRun(team, [seen], { started_at: earlierSpotAt });
+
+    const body = await coverage(team);
+    expect(body.last_scan!.id).toBe(last.id);
+    expect(states(body)).toEqual({
+      [SECRET]: { found: ["web"], passed: [], not_checked: [] },
+    });
+    // Neither later-applied run overwrote what the Scan saw.
+    expect((await findings.list(team))[0]!.last_seen_scan).toBe(last.id);
+  });
+});
+
 describe("GET /api/guard/coverage: another Team never sees it", () => {
   it("answers Team B last_scan: null while Team A has a Guard Scan", async () => {
     const teamA = await teamWithMember();
@@ -469,8 +600,32 @@ describe("findings.lastScanCoverage: read under withTeam", () => {
       id: queued.id,
     };
     await findings.reconcile(scanA);
+    // Team B: an Open Finding last seen by a Spot run that started before its Scan, left in a file the Scan couldn't
+    // read. Team A's Spot run of the same id started after the Scan, so read across Teams it would count as found.
+    const unreadFile = {
+      kind: "file" as const,
+      path: `config/unread-${randomUUID()}.json`,
+      line: 1,
+    };
+    const keptB = { ...observation(repo("shared"), ENV), location: unreadFile };
+    await findings.reconcile(guardScan(teamB, [repo("shared")], [ENV], [keptB]));
+    const spotB = await guardSpotRun(teamB, [keptB]);
     const scanB = { ...guardScan(teamB, [repo("shared")], [ENV]), id: queued.id };
-    await findings.reconcile(scanB);
+    await findings.scan(
+      {
+        id: scanB.id,
+        started_at: scanB.started_at,
+        team: teamB,
+        module: "guard",
+        assets: scanB.assets,
+        rules: scanB.rules,
+      },
+      async (recorder) => {
+        recorder.unread(repo("shared"), unreadFile.path);
+      },
+    );
+    // Team A: a Spot run, under Team B's Spot run id, that started after both Scans and saw Team A's Finding again.
+    await guardSpotRun(teamA, [scanA.observations[1]!], { id: spotB.id });
 
     const read = await findings.lastScanCoverage(teamB, "guard");
 
@@ -480,9 +635,14 @@ describe("findings.lastScanCoverage: read under withTeam", () => {
       queued: null,
       covered: [{ rule_id: ENV, asset: repo("shared") }],
       found: [],
-      kept: [],
+      kept: [{ rule_id: ENV, asset: repo("shared") }],
     });
     expect(await findings.lastScanCoverage(teamC, "guard")).toBeNull();
+    // Team A's own read still counts the Finding its later Spot run saw again.
+    expect((await findings.lastScanCoverage(teamA, "guard"))!.found).toEqual([
+      { rule_id: MCP, asset: repo("shared") },
+      { rule_id: SECRET, asset: repo("a-only") },
+    ]);
   });
 
   it("returns the queued Scan's Assets when its scan_requests row exists, and the pairs it covered and saw a Finding on", async () => {
