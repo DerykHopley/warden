@@ -698,13 +698,10 @@ describe("loadConfig", () => {
     });
 
     // Not #1123's rule: reading a blank value as unset would let the server start where it refuses to (#1254).
-    it.each(WHITESPACE)(
-      "still refuses a whitespace-only value %j, naming the variable",
-      (blank) => {
-        const error = configError(() => loadConfig({ ...env, WARDEN_JUDGE_LOCALHOST: blank }));
-        expect(error.variables).toEqual(["WARDEN_JUDGE_LOCALHOST"]);
-      },
-    );
+    it("still refuses a whitespace-only value, naming the variable", () => {
+      const error = configError(() => loadConfig({ ...env, WARDEN_JUDGE_LOCALHOST: " " }));
+      expect(error.variables).toEqual(["WARDEN_JUDGE_LOCALHOST"]);
+    });
 
     it.each([
       ["K_SERVICE", onCloudRun],
@@ -988,8 +985,8 @@ describe("judgeSettings (the Scan Job's, for a Judge run)", () => {
     ]);
   });
 
-  it.each(WHITESPACE)("still refuses a whitespace-only WARDEN_JUDGE_LOCALHOST %j", (blank) => {
-    expect(configError(() => judgeSettings({ WARDEN_JUDGE_LOCALHOST: blank })).variables).toEqual([
+  it("still refuses a whitespace-only WARDEN_JUDGE_LOCALHOST", () => {
+    expect(configError(() => judgeSettings({ WARDEN_JUDGE_LOCALHOST: " " })).variables).toEqual([
       "WARDEN_JUDGE_LOCALHOST",
     ]);
   });

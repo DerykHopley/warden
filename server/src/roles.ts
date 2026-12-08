@@ -21,11 +21,6 @@
 // become warden_app's, warden_migrate's and warden_admin's, sent as SCRAM-SHA-256 verifiers made here. Unset, empty
 // or whitespace only, no password is set, and one already set is left: compose and CI use trust auth. No password
 // reaches Postgres, a log line or an error.
-//
-// A whitespace-only password counts as unset only where it's set (#1123's rule, #1254), never before the checks that
-// refuse to run: one with a tab or a newline is still refused as not printable ASCII, and a blank admin password
-// beside a warden_admin that keeps BYPASSRLS is still refused, as any is. Reading it as unset in `main` would turn
-// both refusals into a run.
 import { createHash, createHmac, pbkdf2Sync, randomBytes } from "node:crypto";
 import pg from "pg";
 import {
