@@ -406,9 +406,10 @@ export function createApp(deps: AppDeps, mount?: MountRoutes): Hono<AppEnv> {
     } satisfies FirstDayBody);
   });
 
-  // What the header needs while an Admin's first day shows (#945): whether the Team has a Product, and whether a Scan
-  // has run. Only an Admin's first day changes the header.
-  app.get("/api/me/first-day/start", requireRole("admin"), async (c) =>
+  // Each check every Role's first day needs (#945, #1336): GitHub connected, Repos chosen, invited, a Product, a Scan
+  // run and a Finding. A Member already reads each fact through the Repos, installations and members reads, so every
+  // Role may read it.
+  app.get("/api/me/first-day/start", requireRole("member"), async (c) =>
     c.json((await deps.firstDayStartOf(c.get("team"))) satisfies FirstDayStartBody),
   );
 

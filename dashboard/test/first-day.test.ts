@@ -301,8 +301,15 @@ describe("readTeamStart", () => {
 });
 
 describe("readHeaderStart", () => {
-  it("reads only the first day's start: whether a Product exists, any module's Scan ran and the Team has a Finding", async () => {
-    const start = { productAdded: true, scanRun: false, hasFinding: true };
+  it("reads only the first day's start: GitHub connected, Repos chosen, invited, a Product, a Scan and a Finding", async () => {
+    const start = {
+      productAdded: true,
+      scanRun: false,
+      hasFinding: true,
+      githubConnected: true,
+      reposChosen: false,
+      invited: true,
+    };
     serve({ ...nothingStarted, firstDayStart: () => json(200, start) });
 
     expect(await readHeaderStart(getToken)).toEqual(start);
@@ -320,6 +327,9 @@ describe("readHeaderStart", () => {
       productAdded: false,
       scanRun: false,
       hasFinding: false,
+      githubConnected: false,
+      reposChosen: false,
+      invited: false,
     });
   });
 

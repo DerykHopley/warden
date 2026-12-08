@@ -466,7 +466,7 @@ describe("the header while an Admin's first day shows (#945)", () => {
         { userId: "user_2", role: "member", joinedAt: "2026-11-20T09:00:00.000Z" },
       ],
     });
-  /** `GET /api/me/first-day/start`'s answer: the header's facts, each false unless given. */
+  /** `GET /api/me/first-day/start`'s answer: every check the start read answers, each false unless given. */
   const started =
     (start: Partial<HeaderStart> = {}) =>
     () =>

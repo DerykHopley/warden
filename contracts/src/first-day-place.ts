@@ -71,13 +71,17 @@ export const FirstDayPlaceChangeBody = z.strictObject({ place: FirstDayPlace });
 export type FirstDayPlaceChangeBody = z.infer<typeof FirstDayPlaceChangeBody>;
 
 /**
- * `GET /api/me/first-day/start`'s answer: what the header needs while an Admin's first day shows, and no more. Whether
- * the Team has a Product, whether any module's Scan has run, and whether the Team has any Finding, whatever run brought
- * it (a Spot run's too, #951).
+ * `GET /api/me/first-day/start`'s answer: each check every Role's first day needs (#1336), and no more. Whether the
+ * Team has a Product, whether any module's Scan has run, whether the Team has any Finding, whatever run brought it (a
+ * Spot run's too, #951), whether it has a GitHub installation, whether it has a Repo Asset, and whether a second person
+ * is in it. `invited` never counts a pending Invitation: the read never asks Clerk.
  */
 export const FirstDayStartBody = z.strictObject({
   productAdded: z.boolean(),
   scanRun: z.boolean(),
   hasFinding: z.boolean(),
+  githubConnected: z.boolean(),
+  reposChosen: z.boolean(),
+  invited: z.boolean(),
 });
 export type FirstDayStartBody = z.infer<typeof FirstDayStartBody>;

@@ -74,10 +74,24 @@ describe("FirstDayBody", () => {
 });
 
 describe("FirstDayStartBody", () => {
-  it("answers only whether a Product exists, a Scan ran and the Team has a Finding", () => {
-    const body = { productAdded: true, scanRun: false, hasFinding: true };
+  const body = {
+    productAdded: true,
+    scanRun: false,
+    hasFinding: true,
+    githubConnected: true,
+    reposChosen: false,
+    invited: true,
+  };
 
+  it("answers each check the first day's path needs: GitHub connected, Repos chosen, invited, a Product, a Scan, a Finding", () => {
     expect(FirstDayStartBody.parse(body)).toEqual(body);
-    expect(FirstDayStartBody.safeParse({ ...body, reposChosen: true }).success).toBe(false);
+    expect(FirstDayStartBody.safeParse({ ...body, catalogueOn: true }).success).toBe(false);
   });
+
+  it.each(["githubConnected", "reposChosen", "invited"])(
+    "refuses an answer without %s",
+    (field) => {
+      expect(FirstDayStartBody.safeParse({ ...body, [field]: undefined }).success).toBe(false);
+    },
+  );
 });

@@ -1,7 +1,8 @@
-// What the header reads while an Admin's first day shows (#945): `GET /api/me/first-day/start` answers whether the
-// Team has a Product, whether any module's Scan has run and whether it has any Finding (#951), and nothing else, so
-// every page load reads three facts in place of the whole Overview. Through the real app on the suite's shared
-// database, each case with a Team of its own.
+// What every Role's first day reads (#945, #1336): `GET /api/me/first-day/start` answers each check the first day's
+// path needs: whether the Team has a GitHub installation, a Repo Asset, a second person in it and a Product, whether
+// any module's Scan has run and whether it has any Finding (#951), and nothing else. Every page load reads it, so it
+// never asks Clerk and never reads the whole Overview. Through the real app on the suite's shared database, each case
+// with a Team of its own.
 import { randomUUID } from "node:crypto";
 import {
   FirstDayStartBody,
@@ -16,17 +17,38 @@ import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import type { AppEnv } from "../src/app.ts";
 import { createFindings, type Findings } from "../src/findings/index.ts";
+import { createRepoAssets, type RepoAssets } from "../src/modules/guard/repo-assets.ts";
 import { createWithTeam, type WithTeam } from "../src/with-team.ts";
 import { poolAs } from "./databases.ts";
-import { ADMIN, call, newTeam, seedProduct, testApp, testKey } from "./helpers.ts";
+import {
+  ADMIN,
+  call,
+  linkRepos,
+  newTeam,
+  repoRef,
+  seedProduct,
+  testApp,
+  testKey,
+} from "./helpers.ts";
 
 const PATH = "/api/me/first-day/start";
+
+/** A new Team's start: nothing done yet. */
+const NOTHING_STARTED: FirstDayStartBody = {
+  productAdded: false,
+  scanRun: false,
+  hasFinding: false,
+  githubConnected: false,
+  reposChosen: false,
+  invited: false,
+};
 
 let key: CryptoKey;
 let publicPem: string;
 let pool: pg.Pool;
 let withTeam: WithTeam;
 let findings: Findings;
+let repoAssets: RepoAssets;
 let app: Hono<AppEnv>;
 
 beforeAll(async () => {
@@ -34,6 +56,7 @@ beforeAll(async () => {
   pool = poolAs("warden_app", inject("testDatabase"));
   withTeam = createWithTeam(pool);
   findings = createFindings({ withTeam, moveRules: {} });
+  repoAssets = createRepoAssets({ withTeam });
   ({ app } = testApp({ publicPem, withTeam }));
 });
 
@@ -82,15 +105,11 @@ const startOf = async (team: string) => {
   return FirstDayStartBody.parse(res.body);
 };
 
-describe("GET /api/me/first-day/start: what the header needs on an Admin's first day", () => {
+describe("GET /api/me/first-day/start: what every Role's first day needs", () => {
   it("answers nothing started for a new Team", async () => {
     const team = await newTeam(withTeam);
 
-    expect(await startOf(team)).toEqual({
-      productAdded: false,
-      scanRun: false,
-      hasFinding: false,
-    });
+    expect(await startOf(team)).toEqual(NOTHING_STARTED);
   });
 
   it("answers a Product added once the Team has one, and only its own", async () => {
@@ -101,7 +120,52 @@ describe("GET /api/me/first-day/start: what the header needs on an Admin's first
 
     await seedProduct(withTeam, team, { name: "Search" });
 
-    expect(await startOf(team)).toEqual({ productAdded: true, scanRun: false, hasFinding: false });
+    expect(await startOf(team)).toEqual({ ...NOTHING_STARTED, productAdded: true });
+  });
+
+  it("answers GitHub connected once the Team has an installation, and only its own", async () => {
+    const team = await newTeam(withTeam);
+    const other = await newTeam(withTeam);
+    await linkRepos(repoAssets, other, [repoRef("another-teams")]);
+    expect((await startOf(team)).githubConnected).toBe(false);
+
+    await linkRepos(repoAssets, team, []);
+
+    expect(await startOf(team)).toEqual({ ...NOTHING_STARTED, githubConnected: true });
+  });
+
+  it("answers Repos chosen once the Team has a Repo Asset, and only its own", async () => {
+    const team = await newTeam(withTeam);
+    const other = await newTeam(withTeam);
+    await linkRepos(repoAssets, other, [repoRef("another-teams")]);
+    await linkRepos(repoAssets, team, []);
+    expect((await startOf(team)).reposChosen).toBe(false);
+
+    await linkRepos(repoAssets, team, [repoRef("search")]);
+
+    expect(await startOf(team)).toEqual({
+      ...NOTHING_STARTED,
+      githubConnected: true,
+      reposChosen: true,
+    });
+  });
+
+  it("answers invited once a second person is in the Team, never for a second person in another Team", async () => {
+    const team = await newTeam(withTeam);
+    await newTeam(withTeam, [
+      [ADMIN, "admin"],
+      ["user_other_teams", "member"],
+    ]);
+    expect((await startOf(team)).invited).toBe(false);
+
+    await withTeam(team, (tx) =>
+      tx
+        .insertInto("team_members")
+        .values({ team_id: team, user_id: "user_invited", role: "member" })
+        .execute(),
+    );
+
+    expect(await startOf(team)).toEqual({ ...NOTHING_STARTED, invited: true });
   });
 
   it("answers a Scan run once any module's Scan has run, never for a Spot run alone", async () => {
@@ -111,7 +175,7 @@ describe("GET /api/me/first-day/start: what the header needs on an Admin's first
 
     await findings.reconcile(patchScan(team));
 
-    expect(await startOf(team)).toEqual({ productAdded: false, scanRun: true, hasFinding: false });
+    expect(await startOf(team)).toEqual({ ...NOTHING_STARTED, scanRun: true });
   });
 
   it("answers a Finding once the Team has one, from a Spot run with no Scan too, and only its own (#951)", async () => {
@@ -122,7 +186,7 @@ describe("GET /api/me/first-day/start: what the header needs on an Admin's first
 
     await findings.report(spotRun(team, [onSession]));
 
-    expect(await startOf(team)).toEqual({ productAdded: false, scanRun: false, hasFinding: true });
+    expect(await startOf(team)).toEqual({ ...NOTHING_STARTED, hasFinding: true });
   });
 
   it("never answers a Scan run for a Device's report alone: it's a Scan of a laptop, as on the Overview (#823)", async () => {
@@ -141,16 +205,24 @@ describe("GET /api/me/first-day/start: what the header needs on an Admin's first
   });
 
   it.each<Role>(["member", "lead"])(
-    "answers a %s 403: only an Admin's first day reads it",
+    "answers a %s their own Team's facts: every Role's first day reads it",
     async (role) => {
       const team = await newTeam(withTeam, [
         [ADMIN, "admin"],
         ["user_person", role],
       ]);
+      await seedProduct(withTeam, team, { name: "Search" });
+      const other = await newTeam(withTeam);
+      await linkRepos(repoAssets, other, [repoRef("another-teams")]);
 
       const res = await call(app, key, "GET", PATH, { as: "user_person", teamId: team });
 
-      expect(res.status).toBe(403);
+      expect(res.status).toBe(200);
+      expect(FirstDayStartBody.parse(res.body)).toEqual({
+        ...NOTHING_STARTED,
+        productAdded: true,
+        invited: true,
+      });
     },
   );
 });
