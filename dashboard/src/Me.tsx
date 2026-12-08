@@ -38,7 +38,7 @@ import { NOTHING_STARTED, readTeamStart, type TeamStart } from "./first-day.ts";
 import { firstDayPath } from "./first-day-path.ts";
 import { FirstDayPath } from "./FirstDayPath.tsx";
 import { GuardLocalCommands } from "./GuardLocalCommands.tsx";
-import { shortId } from "./findings.ts";
+import { checkedLine, fetchCoverage, shortId, type CoverageResult } from "./findings.ts";
 import { HowToDisclosure } from "./HowToDisclosure.tsx";
 import { useLandOnAnchor } from "./land-on-anchor.ts";
 import { fetchLaptopProfiles } from "./laptop-profiles.ts";
@@ -54,6 +54,8 @@ import {
 } from "./me.ts";
 import { TIER_WORDS } from "./privacy-tier.ts";
 import { askInTeam, writeInTeam } from "./products.ts";
+import { ScanProgressPanel } from "./ScanProgressPanel.tsx";
+import { scanUnderWay, useScanShown } from "./scan-shown.ts";
 import { SeverityPill } from "./SeverityPill.tsx";
 import { CallRefused, TeamRefused, useWardenCall } from "./warden-call.tsx";
 import { yourModules, type OwnLaptop } from "./your-modules.ts";
@@ -244,6 +246,31 @@ function useOwnLaptop(
 }
 
 /**
+ * What Warden checked's one line for the Team's last Scan (`checkedLine`, #1390), said after an Admin's step 3's
+ * "Done.", read only while `reading`. Null until it answers, and when it's refused, not answering or has no last Scan:
+ * the step says "Done." alone. A new Team reads again from nothing, so no line from the last Team shows. `refresh` reads
+ * again, keeping the line on screen until the new answer.
+ */
+function useCheckedLine(
+  getToken: GetToken,
+  team: string | null,
+  reading: boolean,
+  onSessionEnded: () => void,
+): { line: string | null; refresh: () => void } {
+  const ask = useCallback(
+    (): Promise<CoverageResult | { kind: "off" }> =>
+      reading ? askInTeam(getToken, team, fetchCoverage) : Promise.resolve({ kind: "off" }),
+    [reading, getToken, team],
+  );
+  const { result, refresh } = useWardenCall(ask, onSessionEnded);
+  const line =
+    result !== "loading" && result.kind === "coverage" && result.last_scan !== null
+      ? checkedLine(result.last_scan)
+      : null;
+  return { line, refresh };
+}
+
+/**
  * What an address at `#connect-laptop` lands on: a Member's or a Lead's step 2 card while their path shows (#1378), or
  * an Admin's Connect step's heading (#1214); nothing for any other anchor.
  */
@@ -258,6 +285,7 @@ export function MePage({
   panel,
   firstDayStart = null,
   readsFirstDayStart = true,
+  refreshStart,
 }: PageProps) {
   const read = useCallback(() => askInTeam(getToken, me.team, readPage), [getToken, me.team]);
   const page = useWardenCall<MeRead>(read, onSessionEnded);
@@ -381,6 +409,25 @@ export function MePage({
     meAsked.current = true;
     refreshMe();
   }, [shellBehind, refreshMe, pageResult]);
+  // An Admin's Scan step (#1390): while their first day shows, the Team's Repos are read, as Setup reads them, for the
+  // Scan the step's progress panel shows; once step 3 is Done, the coverage, for What Warden checked's one line. A Scan
+  // seen under way that ends asks the shell's start again (step 3 turns Done and the header moves on) and the coverage.
+  const adminPath = admin && firstDayShown;
+  const checked = useCheckedLine(
+    getToken,
+    me.team,
+    adminPath && pathStart?.scanRun === true,
+    onSessionEnded,
+  );
+  const { refresh: refreshChecked } = checked;
+  const onScanEnded = useCallback(() => {
+    refreshStart?.();
+    refreshChecked();
+  }, [refreshStart, refreshChecked]);
+  const { shown: scanShown } = useScanShown(
+    { getToken, me, onSessionEnded },
+    { reading: adminPath, onEnded: onScanEnded },
+  );
   // Your modules shows only once an Admin's first day is hidden, so its six reads wait until then (#1358).
   const modulesShown = admin && shown.firstDay.dismissed;
   const start = useTeamStart(getToken, me.team, modulesShown, onSessionEnded);
@@ -448,6 +495,16 @@ export function MePage({
           line={line}
           onHide={() => void save(true)}
           parts={{
+            // An Admin's step 3 (#1390): the Scan's progress, in place of What you'll get and its link while it's
+            // under way, kept with its result once it ends; the card stays on it meanwhile. Its empty status region is
+            // there from the first render, so a Scan's first line is announced.
+            "first-scan": {
+              action: () => <ScanProgressPanel scan={scanShown} />,
+              replacesGet: scanShown !== null,
+              noButton: scanUnderWay(scanShown),
+              doneWords: checked.line ?? undefined,
+              holds: scanShown !== null,
+            },
             // A Member's and a Lead's step 2 (#1378): the link form, or with a Laptop profile the Connect step, in
             // the button's place, and what Warden collects about them in its What does this mean?.
             "link-laptop": {

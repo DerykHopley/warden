@@ -33,7 +33,6 @@ import { useFocusLineWhenButtonGoes } from "./decision-form.tsx";
 import {
   fetchGitHubApp,
   fetchInstallations,
-  fetchRepos,
   fetchWriteGrants,
   GITHUB_ANCHOR,
   installationIdFrom,
@@ -45,7 +44,6 @@ import {
   tooManyTries,
   WRITE_ANCHOR,
   WRITE_APP,
-  type ReposResult,
   type WardenApp,
 } from "./github-setup.ts";
 import { HookSection } from "./HookSection.tsx";
@@ -55,6 +53,7 @@ import { LaptopProfilesSection } from "./LaptopProfilesSection.tsx";
 import { useLandOnAnchor } from "./land-on-anchor.ts";
 import { goTo } from "./navigate.ts";
 import { ScanProgressPanel } from "./ScanProgressPanel.tsx";
+import { useScanShown, type ReposRead } from "./scan-shown.ts";
 import {
   useReportAnswered,
   type AskingSection,
@@ -72,15 +71,12 @@ import {
 import {
   CallRefused,
   TeamRefused,
-  useLastAnswer,
   useRefToFirstShown,
   useRetryFocus,
   useTeamRead,
   type WardenCall,
 } from "./warden-call.tsx";
 
-/** How long after each answer the repo list is read again while a listed Scan is queued or running. */
-const READ_AGAIN_MS = 5_000;
 /**
  * The heading of the Setup section the address's anchor names (`#setup-github`, `#setup-repos`, …), or null for an
  * anchor that names no section's heading: every section lands the same way, so a new one needs no list (#423).
@@ -646,35 +642,8 @@ function lastScanWords(scan: ScanBody | null): string {
   }
 }
 
-/** A Scan that is queued or running: none is not. */
-const scanUnderWay = (scan: ScanBody | null): scan is ScanBody & { state: "queued" | "running" } =>
-  scan?.state === "queued" || scan?.state === "running";
-
-const isUnderWay = (repo: ListedRepoBody) => scanUnderWay(repo.last_scan);
-
-/**
- * The Scan the progress panel shows (spec #1275, story 8). The one with `seenId` (the last seen under way on this
- * visit), as the list now answers it, once it has ended: it keeps its result on screen until a Scan queued after it is
- * under way, so an older Scan still running never takes its place. Otherwise the listed Repos' newest last Scan (by
- * `queued_at`) that is queued or running; else none.
- */
-function scanToShow(repos: readonly ListedRepoBody[], seenId: string | null): ScanBody | null {
-  let newest: ScanBody | null = null;
-  for (const { last_scan } of repos) {
-    if (!scanUnderWay(last_scan)) continue;
-    if (newest === null || Date.parse(last_scan.queued_at) > Date.parse(newest.queued_at)) {
-      newest = last_scan;
-    }
-  }
-  if (seenId === null || newest?.id === seenId) return newest;
-  const seen = repos.find((repo) => repo.last_scan?.id === seenId)?.last_scan ?? null;
-  if (seen === null || scanUnderWay(seen)) return newest;
-  if (newest !== null && Date.parse(newest.queued_at) > Date.parse(seen.queued_at)) return newest;
-  return seen;
-}
-
 /** The list with `scan` as the last Scan of each repo it names: what a 202 started, before the list is read again. */
-function withScan(list: ReposResult | "loading", scan: ScanBody): ReposResult | "loading" {
+function withScan(list: ReposRead | "loading", scan: ScanBody): ReposRead | "loading" {
   if (list === "loading" || list.kind !== "repos") return list;
   const named = new Set(scan.assets.map(assetKey));
   return {
@@ -693,26 +662,19 @@ function RepoList({
   refreshStart,
   onAnswered,
 }: SectionProps) {
-  const list = useTeamRead(fetchRepos, { getToken, me, onSessionEnded });
+  // The list, read again while a Scan in it is under way, and the Scan the panel shows (`useScanShown`). A Scan that
+  // ends may move an Admin's first-day path on (spec #1275), so the shell reads its start again.
+  const { list, repos, listed, underWay, shown } = useScanShown(
+    { getToken, me, onSessionEnded },
+    { onEnded: refreshStart },
+  );
   const { refresh } = list;
-  // The last list read. While a Scan in it is under way, a read that fails keeps it on screen and the reading goes on.
-  const repos = useLastAnswer(list, "repos");
-  const listed =
-    repos.last !== null && (!repos.kept || repos.last.repos.some(isUnderWay)) ? repos.last : null;
   const [starting, setStarting] = useState(false);
   // Set at the click itself, before React renders the busy button: one start per click. Busy, and waiting while a Scan
   // is under way, are `aria-disabled`, not `disabled`, so focus stays on Scan now (a browser drops it from a disabled
   // button to <body>, #695).
   const startRuns = useRef(false);
   const [refusal, setRefusal] = useState<string | null>(null);
-  const underWay = listed?.repos.some(isUnderWay) ?? false;
-  // The Scan last seen under way on this visit: once it ends, the panel keeps showing it until the person leaves Setup
-  // or another Scan starts. A fresh open after it ended has seen none, so shows no panel. Noted while rendering, as React's
-  // "storing information from previous renders" does, so the render that sees the Scan under way already keeps it.
-  const [seenId, setSeenId] = useState<string | null>(null);
-  const shown = listed === null ? null : scanToShow(listed.repos, seenId);
-  const underWayId = scanUnderWay(shown) ? shown.id : null;
-  if (underWayId !== null && underWayId !== seenId) setSeenId(underWayId);
   // A 403 whose lowered Role then takes Scan now away moves its focus to the refusal line (#740); each press forgets an
   // earlier 403 the Role outlived.
   const {
@@ -721,21 +683,6 @@ function RepoList({
     noteHeld,
     forget,
   } = useFocusLineWhenButtonGoes(startsScans(me.role));
-
-  // While a listed Scan is queued or running, the list is read again READ_AGAIN_MS after each answer, keeping it on
-  // screen; an answer with none under way, an unreadable list with none shown, or leaving the page stops it.
-  useEffect(() => {
-    if (!underWay) return;
-    const next = setTimeout(refresh, READ_AGAIN_MS);
-    return () => clearTimeout(next);
-  }, [underWay, list.result, refresh]);
-
-  // A Scan that ends may move an Admin's first-day path on (spec #1275), so the shell reads its start again.
-  const wasUnderWay = useRef(false);
-  useEffect(() => {
-    if (wasUnderWay.current && !underWay) refreshStart?.();
-    wasUnderWay.current = underWay;
-  }, [underWay, refreshStart]);
 
   useReportAnswered(list.result !== "loading", "repos", onAnswered);
 
