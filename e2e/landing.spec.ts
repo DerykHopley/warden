@@ -174,7 +174,7 @@ test(
     const modules = page.getByRole("navigation", { name: "Warden", exact: true }).getByRole("link");
     for (const offset of ["0.01px", "0.3333px", "0.5px", "0.6667px"]) {
       await page.evaluate((offset) => {
-        document.querySelector<HTMLElement>(".landing")!.style.paddingTop = offset;
+        document.body.style.paddingTop = offset;
       }, offset);
       await expectTargets(await modules.all());
     }

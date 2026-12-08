@@ -1049,14 +1049,14 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   font-weight: 600;
 }
 
-/* Under 640px the modules' links take their own line under the mark and the account links, 45px tall, a pixel over the
-   44px target: at a fractional y Firefox measures a 44px box at 43.999996px (#1309, as .landing-button for #1305). */
+/* Under 640px the modules' links take their own line under the mark and the account links. */
 .landing-modules {
   display: flex;
   flex-basis: 100%;
   border-top: 1px solid var(--line);
 }
 
+/* 45px, the fractional-y target (docs/design.md, Accessibility floor; #1309). */
 .landing-modules a {
   display: inline-flex;
   align-items: center;
@@ -1115,8 +1115,8 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
 }
 
 /* A link dressed as the Button: --chip, or --accent for the screen's one main action, Scan your repos
-   (docs/design.md: one main action per screen). 45px, a pixel over the 44px target: the hero's buttons sit at a
-   fractional y (the 1100px grid centres its columns), where Firefox measured a 44px box at 43.99997px (#1305). */
+   (docs/design.md: one main action per screen). 45px, the fractional-y target (docs/design.md, Accessibility floor): the
+   1100px grid centres its columns (#1305). */
 .landing-button {
   display: inline-flex;
   align-items: center;
