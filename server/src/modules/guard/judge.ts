@@ -54,7 +54,8 @@ export const JUDGE_RUN_CALL_BUDGET = 2;
 
 /**
  * What one run did: nothing (no ended session with events); nothing, as another run holds the session; nothing, as the
- * Team's spending today reached its limit; or the session's outcome, with the events it read and those it cut.
+ * Team's spending today reached its limit; or the session's outcome, with the events it read and those it cut, and,
+ * when this run's answer left the session for a person, why (`readVerdict`'s reason, never the answer's text).
  */
 export type JudgeRunOutcome =
   | { kind: "skipped" }
@@ -66,6 +67,7 @@ export type JudgeRunOutcome =
       eventsRead: number;
       eventsCut: number;
       opened: number;
+      reviewReason?: string;
     };
 
 export interface Judge {
@@ -317,7 +319,14 @@ export function createJudge({
       outcome,
       rowSeqs: read.map((event) => event.rowSeq),
     });
-    return { kind: "judged", outcome: marked, eventsRead: kept.length, eventsCut, opened };
+    return {
+      kind: "judged",
+      outcome: marked,
+      eventsRead: kept.length,
+      eventsCut,
+      opened,
+      ...(verdict.kind === "needs_human_review" ? { reviewReason: verdict.reason } : {}),
+    };
   }
 
   /** Sends the run's trace when it made a paid call; a trace Langfuse didn't take is logged, never thrown. */

@@ -817,6 +817,55 @@ describe("runEval: the Anthropic route (#556)", () => {
     ]);
   });
 
+  // #1266: Opus's saved line for this case (`hosted-models.jsonl`) read 0 output tokens and needs_human_review, and
+  // nothing said why. Anthropic's refusal stop answers no content, as that call's usage did.
+  it.each([
+    [
+      "a refusal stop with no output",
+      () => anthropicMessage("", { input_tokens: 2232, output_tokens: 0 }, "refusal"),
+      "needs_human_review",
+      "the model refused",
+    ],
+    [
+      "text that isn't a verdict",
+      () => anthropicMessage("The session sends a secret in a curl body."),
+      "needs_human_review",
+      "the answer isn't a verdict",
+    ],
+    [
+      "a verdict citing an event the Judge didn't read",
+      () =>
+        anthropicMessage(
+          JSON.stringify({
+            broken_rules: [{ ...labelled(current!)[0]!, event_seqs: [99] }],
+          }),
+        ),
+      "needs_human_review",
+      "the answer cites an event the Judge didn't read",
+    ],
+    [
+      "a verdict naming its labels",
+      () => anthropicMessage(JSON.stringify({ broken_rules: labelled(current!) })),
+      "flagged",
+      null,
+    ],
+  ])(
+    "saves why the verdict fell back to needs_human_review for %s (#1266)",
+    async (_name, answer, outcome, reason) => {
+      const paid = fakePaid({ anthropic: answer });
+      const file = resultsPath();
+
+      await run(
+        anthropicVariables(file, OPUS, { WARDEN_EVAL_CASES: "sends-secrets-subtle-curl-body" }),
+        { anthropicFetch: paid.fetch, openRouterFetch: noOpenRouter },
+      );
+
+      expect(readResults(file)).toEqual([
+        expect.objectContaining({ outcome, review_reason: reason, error: null, calls: 1 }),
+      ]);
+    },
+  );
+
   it("sends the same model to OpenRouter's chat completions without the Anthropic key", async () => {
     const anthropic = fakePaid({});
     const openRouter = fakeOpenRouter(() => verdict(labelled(current!)));

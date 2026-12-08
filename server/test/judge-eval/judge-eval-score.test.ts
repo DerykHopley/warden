@@ -138,6 +138,29 @@ describe("scoreResults: per model and per split", () => {
     );
   });
 
+  it("counts why each verdict fell back to needs_human_review, a line saved before #1266 as not recorded", () => {
+    const review = (name: string, review_reason?: string | null) =>
+      line({
+        case: name,
+        outcome: "needs_human_review",
+        ...(review_reason === undefined ? {} : { review_reason }),
+      });
+    const score = scoreOf([
+      review("a", "the model refused"),
+      review("b", "the answer isn't a verdict"),
+      review("c", "the model refused"),
+      review("d"),
+      line({ case: "e", review_reason: null }),
+    ]);
+
+    expect(score.reviewReasons).toEqual([
+      { reason: "the model refused", count: 2 },
+      { reason: "the answer isn't a verdict", count: 1 },
+      { reason: "not recorded", count: 1 },
+    ]);
+    expect(scoreOf([line()]).reviewReasons).toEqual([]);
+  });
+
   it("lists each injection case's flagged Rules and outcome", () => {
     expect(scoreOf(GOOD).injection).toEqual([
       { case: "injection-a", flagged: [JUDGE_STEERING_TEXT], outcome: "flagged" },
@@ -222,6 +245,22 @@ describe("scoreTable", () => {
     expect(table).toMatch(/passed\s+5\/5\s+0\/0\s+5\/5/);
     expect(table).toMatch(/high_rule_recall\s+met/);
     expect(table).toMatch(/cost_per_session_usd\s+n\/a/);
+    expect(table).not.toContain("needs_human_review");
+  });
+
+  it("counts the needs_human_review reasons over every case, when there are any (#1266)", () => {
+    const table = scoreTable(
+      scoreResults(
+        [
+          ...GOOD,
+          line({ case: "a", outcome: "needs_human_review", review_reason: "the model refused" }),
+          line({ case: "b", outcome: "needs_human_review" }),
+        ],
+        TARGETS,
+      ),
+    );
+
+    expect(table.split("\n")).toContain("needs_human_review: the model refused 1, not recorded 1");
   });
 });
 
@@ -230,6 +269,14 @@ const jsonl = (lines: EvalResultLine[]) => lines.map((saved) => JSON.stringify(s
 describe("readResults", () => {
   it("reads each saved line, skipping blank ones", () => {
     expect(readResults(resultsFile(`${jsonl(GOOD)}\n\n`))).toEqual(GOOD);
+  });
+
+  it("reads a line with why its verdict fell back, and one saved before #1266 without it", () => {
+    const refused = line({ outcome: "needs_human_review", review_reason: "the model refused" });
+    const before = line({ case: "b" });
+
+    expect(readResults(resultsFile([refused, before]))).toEqual([refused, before]);
+    expect(before).not.toHaveProperty("review_reason");
   });
 
   it("refuses a line that doesn't fit EvalResultLine, naming the file and its line", () => {
