@@ -11,7 +11,14 @@
 // reported unread, so its Findings stay as they are, though its path still counts for the other-AI-tool Rule, which
 // reads paths only. The whole-repo Rules answer once a repo's files are all read; with a root settings file unread,
 // their Findings stay as they are too. The log gets counts only, never a path, a file's text or a match.
-import { assetKey, Location, type Asset, type Observation, type RuleId } from "@warden/contracts";
+import {
+  assetKey,
+  Location,
+  type Asset,
+  type DoneAssetOutcome,
+  type Observation,
+  type RuleId,
+} from "@warden/contracts";
 import type { ScanRecorder } from "../../findings/index.ts";
 import type { Logger } from "../../log.ts";
 import type { Scanner } from "../../scans.ts";
@@ -122,7 +129,7 @@ export function guardScanner({
       return assets.filter((asset) => !outside.has(assetKey(asset)));
     },
 
-    async scan({ team, assets, rules }, recorder) {
+    async scan({ team, assets, rules, progress }, recorder) {
       if (reader === undefined) throw new Error(NO_READER);
       const held = new Map((await repoAssets.list(team)).map((repo) => [repo.ref, repo]));
       const covered = new Set<RuleId>(rules);
@@ -132,6 +139,12 @@ export function guardScanner({
         const repo = asset.kind === "repo" ? held.get(asset.ref) : undefined;
         if (repo === undefined) throw new Error(`${asset.ref} isn't one of the Team's repos`);
         const github = { ref: repo.ref, githubId: repo.githubId };
+        // Progress (#1275), awaited so it lands in order: the repo being read, then how it ended and what was seen on
+        // it, counted by the pass that counts. A repo whose read throws fails the Scan, and isn't done.
+        const progressRepo = { kind: "repo", ref: asset.ref } as const;
+        const finish = (outcome: DoneAssetOutcome, found: number) =>
+          progress?.done({ asset: progressRepo, outcome, found });
+        await progress?.reading(progressRepo);
         const tarball = newCounts();
         let large: RepoTooLarge;
         try {
@@ -143,6 +156,7 @@ export function guardScanner({
             tarball,
           );
           logger.info("guard scan: repo read", { team, repo: asset.ref, ...tarball });
+          await finish("read", tarball.observations);
           continue;
         } catch (error) {
           if (!(error instanceof RepoTooLarge)) throw error;
@@ -171,6 +185,7 @@ export function guardScanner({
         // With no Rule a tree read covers, a read in part would cover nothing, so the repo is skipped.
         if (reader.readTree === undefined || inPart.length === 0) {
           skip();
+          await finish("skipped", 0);
           continue;
         }
         const counts = newCounts();
@@ -187,6 +202,7 @@ export function guardScanner({
         } catch (error) {
           if (!(error instanceof TreeTooLarge)) throw error;
           skip(error.limit);
+          await finish("skipped", 0);
           continue;
         }
         logger.warn("guard scan: repo read in part, too large for its tarball", {
@@ -196,6 +212,7 @@ export function guardScanner({
           limit: large.limit,
           ...counts,
         });
+        await finish("partial", counts.observations);
       }
       // With every repo skipped, nothing was read: the Scan fails rather than end done having scanned nothing.
       const [first] = tooLarge;

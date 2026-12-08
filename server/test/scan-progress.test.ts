@@ -143,6 +143,20 @@ describe("Scans.recordProgress keeps the progress to the Scan's own Repos, each 
       progress_done: [readWeb],
     });
   });
+
+  it("changes nothing and answers undefined for a current Repo already done, so it's never current and done at once", async () => {
+    const { team, id } = await runningScan();
+    await scans.recordProgress(team, id, { current: web });
+    await scans.recordProgress(team, id, { done: readWeb });
+    await scans.recordProgress(team, id, { current: api });
+
+    expect(await scans.recordProgress(team, id, { current: web })).toBeUndefined();
+
+    expect(await storedProgress(team, id)).toEqual({
+      progress_current: api,
+      progress_done: [readWeb],
+    });
+  });
 });
 
 describe("Scans.recordProgress on a Scan that isn't running changes nothing and answers undefined", () => {
