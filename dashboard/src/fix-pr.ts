@@ -27,14 +27,15 @@ export async function fetchFixPr(getToken: GetToken, findingId: string): Promise
 }
 
 export type FixPrRead =
-  /** `granted`: whether the Team holds a write grant, or null when it wasn't asked (not fixable, or not Open). */
+  /** `granted`: whether the Team holds a write grant, or null when it wasn't asked (not fixable, not Open, or not on a
+   * Repo). */
   | { kind: "read"; fixable: boolean; fixPr: FixPrBody | null; granted: boolean | null }
   | { kind: "not-found" }
   | Refused;
 
 /**
- * What the section shows from: the Fix PR read of Finding `findingId`, then, while its `status` is Open and it's
- * fixable, the Team's write grants. Both are asked only once /api/me says the session is in `team`, the Finding's Team,
+ * What the section shows from: the Fix PR read of Finding `findingId`, then, while its `status` is Open, its Asset
+ * (`assetKind`) a Repo and it's fixable, the Team's write grants. Both are asked only once /api/me says the session is in `team`, the Finding's Team,
  * with the token that answer was asked with (`confirmTeam`), as `fetchAssessmentInTeam` asks: neither answer names a
  * Team. While /api/me names another Team, or gives no answer, nothing is asked; its 429 is too many sign-in attempts,
  * and its 409 is not answering. Any refusal of the write grants' read is not answering too.
@@ -44,6 +45,7 @@ export async function readFixPrInTeam(
   team: string,
   findingId: string,
   status: Finding["status"],
+  assetKind: Finding["asset"]["kind"],
 ): Promise<FixPrRead> {
   const inTeam = await confirmTeam(getToken, team);
   if (inTeam.kind === "too-many-sign-ins") {
@@ -54,7 +56,7 @@ export async function readFixPrInTeam(
 
   const read = await fetchFixPr(inTeam.getToken, findingId);
   if (read.kind !== "fix-pr") return read;
-  if (!read.fixable || status !== "open") {
+  if (!read.fixable || status !== "open" || assetKind !== "repo") {
     return { kind: "read", fixable: read.fixable, fixPr: read.fixPr, granted: null };
   }
   const grants = await fetchWriteGrants(inTeam.getToken);

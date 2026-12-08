@@ -53,6 +53,7 @@ import {
   sessionToken,
   testApp,
   testKey,
+  type FindingLifecycle,
 } from "./helpers.ts";
 
 let key: CryptoKey;
@@ -95,14 +96,17 @@ const PATH = "/api/chat/answers";
 const USAGE = { prompt_tokens: 900, completion_tokens: 60, cost: 0.002 };
 const ANSWER = ["It was marked ", "False positive."];
 
-/** A Team with a Lead and a Member, and one Guard repo Finding from `observation`, Open. */
-async function teamWith(observation: Observation = DEMO_OBSERVATIONS.push) {
+/** A Team with a Lead and a Member, and one Guard Finding from `observation`, Open unless `lifecycle` says otherwise. */
+async function teamWith(
+  observation: Observation = DEMO_OBSERVATIONS.push,
+  lifecycle?: FindingLifecycle,
+) {
   const team = await newTeam(withTeam, [
     [ADMIN, "admin"],
     [LEAD, "lead"],
     [MEMBER, "member"],
   ]);
-  const finding = await seedFinding(withTeam, team, observation);
+  const finding = await seedFinding(withTeam, team, observation, lifecycle);
   return { team, finding };
 }
 
@@ -404,7 +408,19 @@ describe("Ask Warden's agent: fix_pr (story 3)", () => {
   /** A Team's own installation id: one no other case's grant holds. */
   const installation = () => randomInt(1_000_000_000, 2_000_000_000);
 
-  it.each([
+  /** The card's reopen line, in both Role forms: the tool doesn't know the asker's Role. */
+  const REOPEN_OFFER =
+    'The card offers no button. It says: to a Lead or an Admin, "Reopen it to get a Fix PR."; to a Member, "A Lead or an Admin can reopen it to get a Fix PR."';
+
+  it.each<{
+    case: string;
+    observation: Observation;
+    lifecycle?: FindingLifecycle;
+    decide: "false_positive" | "accepted" | undefined;
+    grant: boolean;
+    pr: boolean;
+    offer: string;
+  }>([
     {
       case: "an Open fixable Finding in a Team with a write grant and a Fix PR",
       observation: DEMO_OBSERVATIONS.push,
@@ -419,7 +435,8 @@ describe("Ask Warden's agent: fix_pr (story 3)", () => {
       decide: undefined,
       grant: false,
       pr: false,
-      offer: `The card offers no button. It says: ${CARD_NO_WRITE_GRANT}`,
+      offer:
+        'The card offers no button. It says: to an Admin, the link "Let Warden open Fix PRs on Setup", to Setup\'s Grant write access; to a Lead or a Member, "An Admin can let Warden open Fix PRs."',
     },
     {
       case: "an Open Finding whose Rule gets no Fix PR, in a Team with a write grant",
@@ -427,7 +444,23 @@ describe("Ask Warden's agent: fix_pr (story 3)", () => {
       decide: undefined,
       grant: true,
       pr: false,
-      offer: "The card offers nothing for a Fix PR.",
+      offer: "The card offers no button. It says: Warden doesn't open Fix PRs for this Rule yet.",
+    },
+    {
+      case: "an Open Finding on a Device, in a Team with a write grant",
+      observation: DEMO_OBSERVATIONS.disk,
+      decide: undefined,
+      grant: true,
+      pr: false,
+      offer: "The card offers no button. It says: Warden opens Fix PRs only on a Repo.",
+    },
+    {
+      case: "an Open Finding on an Agent session, in a Team with a write grant",
+      observation: DEMO_OBSERVATIONS.printed,
+      decide: undefined,
+      grant: true,
+      pr: false,
+      offer: "The card offers no button. It says: Warden opens Fix PRs only on a Repo.",
     },
     {
       case: "a fixable Finding marked False positive, in a Team with a write grant and a Fix PR",
@@ -435,10 +468,36 @@ describe("Ask Warden's agent: fix_pr (story 3)", () => {
       decide: "false_positive",
       grant: true,
       pr: true,
+      offer: REOPEN_OFFER,
+    },
+    {
+      case: "a fixable Accepted Finding, in a Team with a write grant",
+      observation: DEMO_OBSERVATIONS.push,
+      decide: "accepted",
+      grant: true,
+      pr: false,
+      offer: REOPEN_OFFER,
+    },
+    {
+      case: "a fixable Fixed Finding, in a Team with a write grant",
+      observation: DEMO_OBSERVATIONS.push,
+      lifecycle: { status: "fixed", accepted_reason: null, accepted_until: null },
+      decide: undefined,
+      grant: true,
+      pr: false,
+      offer: "The card offers nothing for a Fix PR.",
+    },
+    {
+      case: "a Fixed Finding on a Device",
+      observation: DEMO_OBSERVATIONS.disk,
+      lifecycle: { status: "fixed", accepted_reason: null, accepted_until: null },
+      decide: undefined,
+      grant: true,
+      pr: false,
       offer: "The card offers nothing for a Fix PR.",
     },
   ])("gives $case its newest Fix PR or none, and the card's offer", async (row) => {
-    const { team, finding } = await teamWith(row.observation);
+    const { team, finding } = await teamWith(row.observation, row.lifecycle);
     if (row.grant)
       await writeGrants.grant(team, { installationId: installation(), grantedBy: ADMIN });
     const url = `https://github.com/acme/shop-web/pull/${randomInt(1, 9_999)}`;
@@ -462,6 +521,13 @@ describe("Ask Warden's agent: fix_pr (story 3)", () => {
       await findings.markFalsePositive(team, finding.id, {
         actor: actor(LEAD),
         reason: "Not real",
+      });
+    }
+    if (row.decide === "accepted") {
+      await findings.accept(team, finding.id, {
+        actor: actor(LEAD),
+        reason: "Patched next sprint",
+        until: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
       });
     }
     const { app, calls } = agentApp({

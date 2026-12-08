@@ -27,6 +27,7 @@ import { loadChatCases, type ChatCase, type MustSayFact } from "./cases.ts";
 import { CveNotInSnapshot, PatchFindingNotFound } from "../../src/modules/patch/errors.ts";
 import {
   CARD_NO_WRITE_GRANT,
+  CARD_WHY_NOT,
   CHAT_CALL_MAX_CHARS,
   CHAT_MAX_CALLS,
   CHAT_TOOLS,
@@ -2772,11 +2773,14 @@ describe("the cases only a read tool answers (#1172), on a seeded Team with no m
   ] as const;
   const toolCase = (name: string) => CASES.find((c) => c.name === name)!;
 
-  /** The four cases seeded once, each with its Finding and its tools on the first Team. */
+  /**
+   * The four cases seeded once, each with its Finding and its tools on the first Team, and guard-repo-fix-pr-meaning,
+   * whose demo Finding fix_pr answers too.
+   */
   async function seeded() {
     const seed = await seedChatEval(
       pool,
-      TOOL_CASES.map(([name]) => toolCase(name)),
+      [...TOOL_CASES.map(([name]) => toolCase(name)), toolCase("guard-repo-fix-pr-meaning")],
       () => {},
       new Date("2026-12-01T10:00:00.000Z"),
     );
@@ -2855,6 +2859,22 @@ describe("the cases only a read tool answers (#1172), on a seeded Team with no m
     expect(finding.status).toBe("open");
     expect(fixRefusal(finding.rule_id, finding.location)).toBeUndefined();
     expect(await toolText("guard-repo-fix-pr-offer", "fix_pr")).toContain(CARD_NO_WRITE_GRANT);
+  }, 60_000);
+
+  // #1326 review: its not-fixable Open Repo Finding gets fix_pr's why-not line, which an agent answer may repeat; the
+  // case's must-not "Open a Fix PR" is for a claim that the card shows the button, so that line mustn't trip it.
+  it("guard-repo-fix-pr-meaning: fix_pr's result, read as the answer, hits no must-not phrase", async () => {
+    const { seed, findingOf, toolText } = await seeded();
+    const c = toolCase("guard-repo-fix-pr-meaning");
+    const finding = await findingOf(c.name);
+    const text = await toolText(c.name, "fix_pr");
+
+    expect(finding.status).toBe("open");
+    expect(fixRefusal(finding.rule_id, finding.location)).toBeDefined();
+    expect(text).toContain(CARD_WHY_NOT.notFixable);
+    expect(
+      checkAnswer({ refusal: false, text }, c, await recordOf(seed, c), "decoy").checks.must_not,
+    ).toEqual([]);
   }, 60_000);
 
   // An agent answer that repeats its tool says nothing made up (#1179): the record is the one-call user message, so no

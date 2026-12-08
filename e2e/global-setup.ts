@@ -16,8 +16,8 @@
 // laptop" on Setup (`seedNikauLaptopProfile`, #1222); Oak gets two given to no one, for its Admin Henrietta's give from
 // a stale tab (`seedOakLaptopProfiles`, #1247); Pine gets none, for its Admin Cecilia to add one and use it on her
 // laptop in one Save (#1267); Cedar gets two Repo Assets and a stale Guard Scan of them
-// (`seedCedarRepos`); Dahlia gets one Repo Asset, a write grant and an Open Finding for
-// story 6's Fix PR (`seedDahliaFixPr`); Fir gets one Repo Asset and a Guard Scan of it with an Open Finding under
+// (`seedCedarRepos`); Dahlia gets one Repo Asset, a write grant and two Open Findings, for
+// story 6's Fix PR and story 11's why-not line (`seedDahliaFixPr`); Fir gets one Repo Asset and a Guard Scan of it with an Open Finding under
 // 1.3.3 for the Control card (`seedFirControl`); Ginkgo gets two hook tokens, issued 50 and 25 hours before the run
 // (`seedGinkgoHookTokens`, handed to the test workers as `E2E_HOOK_TOKENS`), and the server a pseudonym key made for
 // the run, so the hook endpoint stores events (story 7); Hazel gets a hook token at the Content tier and its Judge
@@ -249,9 +249,10 @@ const DAHLIA_WRITE_INSTALLATION = 5151;
 
 /**
  * Dahlia's Fix PR for story 6, as warden_app inside withTeam: its one Repo Asset, as Dorothy's link of a read-app
- * installation would write it; a write grant on another installation, as Dorothy's would; and one Open
- * `guard/agent-can-read-env` Finding at `.claude/settings.json` on that Asset, from a Guard Scan reconciled as the demo
- * seed's are.
+ * installation would write it; a write grant on another installation, as Dorothy's would; and two fixable Open Findings
+ * at `.claude/settings.json` on that Asset, from a Guard Scan reconciled as the demo seed's are: a
+ * `guard/agent-can-read-env` one, for story 6's Fix PR and Ask Warden's story 3, and a `guard/blanket-bash-allow` one
+ * that story 11 accepts and reopens, so story 3 never reads a Finding while it's Accepted (#1326).
  */
 async function seedDahliaFixPr(connection: { host: string; port: number }, database: string) {
   await withAppPool(connection, database, async (withTeam) => {
@@ -272,7 +273,7 @@ async function seedDahliaFixPr(connection: { host: string; port: number }, datab
       module: "guard",
       started_at: new Date(Date.now() - 3_600_000).toISOString(),
       assets: [asset],
-      rules: ["guard/agent-can-read-env"],
+      rules: ["guard/agent-can-read-env", "guard/blanket-bash-allow"],
       observations: [
         {
           asset,
@@ -281,6 +282,14 @@ async function seedDahliaFixPr(connection: { host: string; port: number }, datab
           severity: "high",
           title: "The agent can read .env files",
           evidence: { summary: `permissions.allow in ${path} lets the agent read .env` },
+        },
+        {
+          asset,
+          rule_id: "guard/blanket-bash-allow",
+          location: { kind: "file", path },
+          severity: "high",
+          title: "A broad Bash allow gets round the agent's deny rules",
+          evidence: { summary: `permissions.allow in ${path} holds Bash(*)` },
         },
       ],
     });

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { CARD_WHY_NOT } from "../../src/modules/chat/chat-agent.ts";
 import { loadChatCases, type ChatCase } from "./cases.ts";
 import { checkAnswer } from "./check.ts";
 
@@ -806,5 +807,16 @@ describe("checkAnswer", () => {
         ).must_not,
       ).toEqual([]);
     });
+  });
+});
+
+// #1326 review: an agent answer may repeat fix_pr's why-not line word for word. guard-repo-fix-pr-meaning must not say
+// "Open a Fix PR", a claim that the card shows the button, so no why-not line may hold those words.
+describe("fix_pr's why-not lines, read as guard-repo-fix-pr-meaning's answer", () => {
+  const meaning = loadChatCases().find((c) => c.name === "guard-repo-fix-pr-meaning")!;
+
+  it.each(Object.entries(CARD_WHY_NOT))("%s hits none of its must-not phrases", (_, line) => {
+    expect(meaning.must_not).toContain("Open a Fix PR");
+    expect(checkAnswer(said(line), meaning, RECORD, DECOY).checks.must_not).toEqual([]);
   });
 });

@@ -42,6 +42,7 @@ import {
   scanReposInTeam,
   startSignIn,
   tooManyTries,
+  WRITE_ANCHOR,
   WRITE_APP,
   type ReposResult,
   type WardenApp,
@@ -204,8 +205,8 @@ export function SetupPage(props: PageProps) {
         </h2>
         <GitHubSection {...sectionProps} refreshMe={roleChanged} heading={githubHeading} />
       </section>
-      <section className="setup-section" aria-labelledby="setup-write">
-        <h2 id="setup-write" ref={writeHeading} tabIndex={-1}>
+      <section className="setup-section" aria-labelledby={WRITE_ANCHOR}>
+        <h2 id={WRITE_ANCHOR} ref={writeHeading} tabIndex={-1}>
           Grant write access
         </h2>
         <AppSection

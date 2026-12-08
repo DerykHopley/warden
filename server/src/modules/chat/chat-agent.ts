@@ -17,7 +17,7 @@ import {
   type CheckpointMetadata,
   type CheckpointTuple,
 } from "@langchain/langgraph";
-import { STATUS_WORDS, type Finding, type RuleId } from "@warden/contracts";
+import { FIX_PR_WHY_NOT, STATUS_WORDS, type Finding, type RuleId } from "@warden/contracts";
 import { runName, sameAsset, type Findings, type HistoryEntry } from "../../findings/index.ts";
 import { DEFAULT_PACK, DEFAULT_PACK_RULE_IDS } from "../guard/default-pack.ts";
 import { JUDGE_RULES } from "../guard/judge-rules.ts";
@@ -81,8 +81,23 @@ export const NO_SUCH_TOOL = "No such tool.";
 export const TOOL_ALREADY_ANSWERED =
   "Already answered for this question: this tool's first result, above, holds it.";
 
-/** What the card's Fix PR section says for a fixable Open Finding in a Team with no write grant. */
-export const CARD_NO_WRITE_GRANT = "An Admin grants write access on Setup to open Fix PRs.";
+/**
+ * What the card's Fix PR section says to a Lead or a Member for a fixable Open Finding in a Team with no write grant
+ * (`FIX_PR_WHY_NOT.noGrant`, the card's own line).
+ */
+export const CARD_NO_WRITE_GRANT = FIX_PR_WHY_NOT.noGrant;
+
+/**
+ * What the card's Fix PR section offers, as `fix_pr` says it, for a Finding with no "Open a Fix PR" button (#1326): its
+ * why-not line (`FIX_PR_WHY_NOT`, which the card reads too), in the order the card asks. The tool doesn't know the
+ * asker's Role, so a line that differs by Role gives both forms.
+ */
+export const CARD_WHY_NOT = {
+  notOnRepo: `The card offers no button. It says: ${FIX_PR_WHY_NOT.notOnRepo}`,
+  notFixable: `The card offers no button. It says: ${FIX_PR_WHY_NOT.notFixable}`,
+  notOpen: `The card offers no button. It says: to a Lead or an Admin, "${FIX_PR_WHY_NOT.reopen}"; to a Member, "${FIX_PR_WHY_NOT.askToReopen}"`,
+  noGrant: `The card offers no button. It says: to an Admin, the link "${FIX_PR_WHY_NOT.grantOnSetup}", to Setup's Grant write access; to a Lead or a Member, "${CARD_NO_WRITE_GRANT}"`,
+} as const;
 
 /** The four read tools, as each call sends them. None takes an argument. */
 export const CHAT_TOOLS: readonly ToolSpec[] = [
@@ -242,24 +257,29 @@ export function chatTools(reads: ChatToolReads, team: string, finding: Finding):
 
   async function fixPr(): Promise<ToolText> {
     const newest = await reads.fixPrs.newest(team, finding.id);
-    const offered =
-      finding.module === "guard" &&
-      finding.status === "open" &&
-      fixRefusal(finding.rule_id, finding.location) === undefined;
-    const granted = offered && (await reads.writeGrants.list(team)).length > 0;
     return {
       lines: [
         newest === undefined
           ? "Fix PR: none."
           : `Newest Fix PR: number ${newest.number}, ${newest.url}, opened ${newest.openedAt.toISOString()}.`,
-        !offered
-          ? "The card offers nothing for a Fix PR."
-          : granted
-            ? 'The card offers the "Open a Fix PR" button, which the person presses.'
-            : `The card offers no button. It says: ${CARD_NO_WRITE_GRANT}`,
+        await cardOffer(),
       ],
       entries: [],
     };
+  }
+
+  /** What the card's Fix PR section offers, in the card's order (FixPrSection's `whyNoFixPr`). */
+  async function cardOffer(): Promise<string> {
+    // A Patch or Vouch card has no Fix PR section; a Fixed Finding's needs nothing fixed.
+    if (finding.module !== "guard" || finding.status === "fixed") {
+      return "The card offers nothing for a Fix PR.";
+    }
+    if (finding.asset.kind !== "repo") return CARD_WHY_NOT.notOnRepo;
+    if (fixRefusal(finding.rule_id, finding.location) !== undefined) return CARD_WHY_NOT.notFixable;
+    if (finding.status !== "open") return CARD_WHY_NOT.notOpen;
+    return (await reads.writeGrants.list(team)).length > 0
+      ? 'The card offers the "Open a Fix PR" button, which the person presses.'
+      : CARD_WHY_NOT.noGrant;
   }
 
   function packRules(): Promise<ToolText> {

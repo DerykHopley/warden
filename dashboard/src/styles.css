@@ -184,6 +184,7 @@ button:focus-visible,
 .asset-link:focus-visible,
 .patch-links a:focus-visible,
 .fix-pr-link a:focus-visible,
+.fix-pr-setup:focus-visible,
 .chat-message.from-warden a:focus-visible,
 .control-findings a:focus-visible,
 .panel-divider:focus-visible,
@@ -2990,8 +2991,10 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   font-size: 0.875rem;
 }
 
-/* The link, a 44px target with the focus ring, and who opened it on the line under it. */
-.fix-pr-link a {
+/* The link, a 44px target with the focus ring, and who opened it on the line under it. An Admin's link to Setup's
+   Grant write access (.fix-pr-setup), with no write grant, is the same target; its words wrap at 390px. */
+.fix-pr-link a,
+.fix-pr-setup {
   display: inline-flex;
   align-items: center;
   min-width: 44px;

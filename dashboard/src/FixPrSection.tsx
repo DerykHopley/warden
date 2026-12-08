@@ -1,10 +1,10 @@
 // The detail card's Fix PR section (docs/design.md: Fix PR section (Detail card)): a Guard Finding's Fix PR, asked
-// when the card opens on it. Its link, who opened it and when; and, for an Open Finding whose Rule and Location get a
-// Fix PR, "Open a Fix PR" while the Team holds a write grant, or the line saying an Admin grants one. Most Guard cards
-// aren't fixable, so nothing shows while it asks, nor when there's nothing to show. A new Status (a decision, or the
+// when the card opens on it. Its link, who opened it and when; and, for an Open Finding on a Repo whose Rule and
+// Location get a Fix PR, "Open a Fix PR" while the Team holds a write grant. Without the button, one line says why (#1326), but for a
+// Fixed Finding. Nothing shows while it asks, nor when there's nothing to show. A new Status (a decision, or the
 // page's read after a 409) asks again and drops the earlier ask's answer; it drops the line too, but for a 409's. The
 // Fix PR an open answered with stays shown through any read, until a read answers with a Fix PR of its own.
-import type { Finding, FixPrBody, Role } from "@warden/contracts";
+import { FIX_PR_WHY_NOT, type Finding, type FixPrBody, type Role } from "@warden/contracts";
 import {
   useCallback,
   useEffect,
@@ -18,11 +18,12 @@ import { NOT_ANSWERING, sentence, TEAM_NOT_OPENED, tryAgainIn, type GetToken } f
 import { dayAndTimeWords } from "./date-words.ts";
 import { FINDING_GONE } from "./decisions.ts";
 import { openFixPrInTeam, readFixPrInTeam } from "./fix-pr.ts";
+import { WRITE_ANCHOR } from "./github-setup.ts";
 import { personName, type ClerkUser } from "./person-name.ts";
 import { useRetryFocus, useWardenCall } from "./warden-call.tsx";
 
 export const FIX_PR_FAILED = "Couldn't load the Fix PR.";
-export const NO_WRITE_GRANT = "An Admin grants write access on Setup to open Fix PRs.";
+
 /** No answer to the POST itself: it may have reached GitHub, and a second click gives back the PR it opened. */
 export const MAYBE_OPENED =
   "Warden's server didn't answer, so a Fix PR may have been opened. Open a Fix PR again: it gives back the one already open.";
@@ -40,7 +41,7 @@ type Line = { kind: "done" | "refused"; text: string; outlastsChange?: boolean }
 
 export function FixPrSection(props: {
   finding: Finding;
-  /** The person's Role: null (not loaded) shows no button. Any Role may open a Fix PR. */
+  /** The person's Role: null (not loaded) shows no button and no why-not line. Any Role may open a Fix PR. */
   role: Role | null;
   /** The signed-in person's user id: their own Fix PR reads "Opened by you". */
   userId: string | null;
@@ -56,10 +57,11 @@ export function FixPrSection(props: {
 }) {
   const { finding, getToken } = props;
   const { id, team, status } = finding;
+  const assetKind = finding.asset.kind;
   const headingId = useId();
   const call = useCallback(
-    () => readFixPrInTeam(getToken, team, id, status),
-    [getToken, id, team, status],
+    () => readFixPrInTeam(getToken, team, id, status, assetKind),
+    [getToken, id, team, status, assetKind],
   );
   const { result, refresh } = useWardenCall(call, props.onSessionEnded);
   // Once a pressed Retry is answered and takes Retry away, focus goes to the section's heading, or to the card's title
@@ -168,10 +170,15 @@ export function FixPrSection(props: {
     );
   let shown: ReactNode = null;
   if (read !== null) {
-    const offered = read.fixable && status === "open";
-    const showButton = offered && read.granted === true && props.role !== null;
-    const noGrant = offered && read.granted === false;
-    if (fixPr !== null || showButton || noGrant) {
+    const showButton =
+      read.fixable &&
+      status === "open" &&
+      assetKind === "repo" &&
+      read.granted === true &&
+      props.role !== null;
+    // Its words depend on the Role, so it waits for the Role, as the button does.
+    const whyNot = props.role === null ? null : whyNoFixPr(finding, read, props.role);
+    if (fixPr !== null || showButton || whyNot !== null) {
       shown = (
         <>
           {link}
@@ -188,7 +195,7 @@ export function FixPrSection(props: {
               </button>
             </div>
           )}
-          {noGrant && <p className="muted">{NO_WRITE_GRANT}</p>}
+          {whyNot}
         </>
       );
     }
@@ -222,7 +229,7 @@ export function FixPrSection(props: {
     // A read still loading after a POST answered: the POST's Fix PR shows until the read does.
     shown = link;
   }
-  // Waiting, a 404, an ended session, or nothing to show: no heading either.
+  // Waiting, a 404, an ended session, the Role not loaded, or a Fixed Finding with no Fix PR: no heading either.
   if (shown === null && line === null) return null;
 
   return (
@@ -243,6 +250,38 @@ export function FixPrSection(props: {
         </p>
       )}
     </section>
+  );
+}
+
+/**
+ * Why the card shows no "Open a Fix PR" (#1326), as one muted line, or null when it needs none: a Fixed Finding (nothing
+ * needs fixing), or one that gets the button. Asked in this order: not on a Repo, not fixable, not Open (Accepted or
+ * False positive: reopen it), and no write grant.
+ */
+function whyNoFixPr(
+  finding: Finding,
+  read: { fixable: boolean; granted: boolean | null },
+  role: Role,
+): ReactNode {
+  if (finding.status === "fixed") return null;
+  if (finding.asset.kind !== "repo") return <p className="muted">{FIX_PR_WHY_NOT.notOnRepo}</p>;
+  if (!read.fixable) return <p className="muted">{FIX_PR_WHY_NOT.notFixable}</p>;
+  if (finding.status !== "open") {
+    return (
+      <p className="muted">
+        {role === "member" ? FIX_PR_WHY_NOT.askToReopen : FIX_PR_WHY_NOT.reopen}
+      </p>
+    );
+  }
+  if (read.granted !== false) return null;
+  if (role !== "admin") return <p className="muted">{FIX_PR_WHY_NOT.noGrant}</p>;
+  return (
+    <p>
+      {/* Setup lands on its Grant write access heading (useLandOnAnchor). */}
+      <a className="fix-pr-setup" href={`/setup#${WRITE_ANCHOR}`}>
+        {FIX_PR_WHY_NOT.grantOnSetup}
+      </a>
+    </p>
   );
 }
 
