@@ -558,6 +558,7 @@ export function MePage({
           key={me.team ?? ""}
           role={me.role ?? "member"}
           path={path}
+          reposChosen={pathStart.reposChosen}
           headingRef={headingRef}
           busy={busy}
           line={line}

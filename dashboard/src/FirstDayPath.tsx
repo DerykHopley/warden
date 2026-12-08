@@ -6,7 +6,7 @@
 // steps are done, and where it opens, are the path model's (`firstDayPath`, first-day-path.ts);
 // the words round each step are here. Looking at another step is never stored: a reload opens at `opensAt` again, or
 // at the step an address on Me names (`/me#connect-laptop`), as a move to that address does while the path shows.
-import type { Role } from "@warden/contracts";
+import { startsScans, type Role } from "@warden/contracts";
 import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import {
@@ -15,7 +15,7 @@ import {
   type PathStep,
   type PathStepId,
 } from "./first-day-path.ts";
-import { WRITE_ANCHOR } from "./github-setup.ts";
+import { REPOS_ANCHOR, WRITE_ANCHOR } from "./github-setup.ts";
 import { HOOK_ANCHOR } from "./hook.ts";
 import { README_KEEPS_URL } from "./install-cards.ts";
 import { ME_PAGE } from "./landing.ts";
@@ -26,10 +26,13 @@ import { CATALOGUES_ANCHOR } from "./vouch.ts";
  * The words round one step: why it matters, what the person gets, its button (none for a step whose action is in its
  * card), what it means (all but an Admin's step 1), and a line said while it isn't done.
  */
-type StepWords = { why: string; get: string; button?: string; means?: string; notYet?: string };
+type StepWords = { why: string; get: string; button?: string; means?: string; notYet?: ReactNode };
 
 const SCAN_WHY =
   "Press Scan now under Repos. Warden checks each Repo for secrets, agent permissions and agent tools.";
+/** An Admin's step 3 once Done, when it's "See your Findings" (#1388). */
+const SCANNED_WHY =
+  "See what Warden found in your Repos, worst first. Scan again any time from Setup.";
 const SCAN_MEANS =
   "Warden checks with rules, not an AI model. It changes nothing in your Repos. Only your Team sees the Findings.";
 
@@ -72,8 +75,6 @@ const MEMBER_WORDS: Partial<Record<PathStepId, StepWords>> = {
     get: "What Warden found, worst first, with why each Finding matters and how to fix it.",
     button: "See your Team's Findings",
     means: SCAN_MEANS,
-    notYet:
-      "Nothing to see yet: your Team's Findings show once an Admin or a Lead has run its first Scan.",
   },
   "link-laptop": {
     why: "Optional: link the laptop you code on, so your own Agent sessions show on this page, under a pseudonym.",
@@ -81,11 +82,38 @@ const MEMBER_WORDS: Partial<Record<PathStepId, StepWords>> = {
   },
 };
 
-/** A step's words: once a Scan ran, an Admin's step 3 is "See your Findings", and its button says so. */
-function wordsOf(step: PathStep): StepWords {
+/**
+ * A Member's and a Lead's step 1 line while their Team has no Scan (#1388), by who can start one: a Member waits for an
+ * Admin or a Lead; a Lead runs it herself with Scan now on Setup, as Findings' line says, once there are Repos to Scan,
+ * and before then waits for an Admin to choose them.
+ */
+function seeFindingsNotYet(role: Role, reposChosen: boolean): ReactNode {
+  if (!startsScans(role)) {
+    return "Nothing to see yet: your Team's Findings show once an Admin or a Lead has run its first Scan.";
+  }
+  if (!reposChosen) {
+    return "Nothing to see yet: your Team's Findings show once an Admin has chosen its Repos and its first Scan has run.";
+  }
+  return (
+    <>
+      Nothing to see yet: your Team's Findings show once its first Scan has run. You can run it:{" "}
+      <a href={`/setup#${REPOS_ANCHOR}`}>Scan now</a> on Setup.
+    </>
+  );
+}
+
+/**
+ * A step's words, by the Role reading them and the Team's Repos (#1388): once a Scan ran, an Admin's step 3 is "See your
+ * Findings", and its why line and button say so; a Member's and a Lead's step 1 says what its Findings wait for.
+ */
+function wordsOf(step: PathStep, role: Role, reposChosen: boolean): StepWords {
   const words = ADMIN_WORDS[step.id] ??
     MEMBER_WORDS[step.id] ?? { why: "", get: "", button: step.title };
-  return step.id === "first-scan" && step.done ? { ...words, button: step.title } : words;
+  if (step.id === "first-scan" && step.done) {
+    return { ...words, why: SCANNED_WHY, button: step.title };
+  }
+  if (step.id === "see-findings") return { ...words, notYet: seeFindingsNotYet(role, reposChosen) };
+  return words;
 }
 
 /** The anchor on Me a step's link names (`/me#connect-laptop`), which its card carries; none for another page's. */
@@ -224,6 +252,7 @@ function SetUpCard({ role }: { role: Role }) {
 export function FirstDayPath({
   role,
   path,
+  reposChosen,
   headingRef,
   busy,
   line,
@@ -233,6 +262,8 @@ export function FirstDayPath({
   /** Whose path: once it's done, You're set up says what's next for this Role. */
   role: Role;
   path: Path;
+  /** The start read's: whether the Team has Repos to Scan, so a Lead's step 1 can point her at Scan now (#1388). */
+  reposChosen: boolean;
   /** "Your first day": focusable from code only, so Show your first day again brings focus back here. */
   headingRef: RefObject<HTMLHeadingElement | null>;
   /** A hide still sending: the button is busy, and a second press sends nothing (Me's). */
@@ -277,7 +308,7 @@ export function FirstDayPath({
     setHeld(opened.id);
   const shown = path.steps.find((step) => step.id === (viewing ?? held)) ?? opened;
   const { previous, next } = stepsBeside(path, shown.id);
-  const words = wordsOf(shown);
+  const words = wordsOf(shown, role, reposChosen);
   const {
     means = words.means,
     replacesGet = false,
