@@ -80,10 +80,10 @@ test(
   },
 );
 
-// A way back (#1292): the email form opened from the landing page's Sign up links back to it from its Warden mark, so
+// A way back (#1292): the email form opened from the landing page's Sign up links back to it from its h1, "Warden", so
 // the visitor needs no Back button.
 test(
-  "the email form opened from the landing page's Sign up links back to the landing page from its Warden mark, meeting the accessibility floor at each width",
+  "the email form opened from the landing page's Sign up links back to the landing page from its h1, meeting the accessibility floor at each width",
   SIGNS_IN_ITSELF,
   async ({ page }) => {
     for (const width of [390, 1024, 1600]) {
@@ -99,13 +99,16 @@ test(
       await expectNoSidewaysScroll(page);
       await expectTargets([home]);
       await expectRings(page, [home]);
-
-      await home.click();
-      await expect(page).toHaveURL(/\/$/);
-      await expect(
-        page.getByRole("heading", { level: 1, name: "Secure agents. Secure business." }),
-      ).toBeVisible();
     }
+
+    await page
+      .getByRole("heading", { level: 1, name: "Warden" })
+      .getByRole("link", { name: "Warden", exact: true })
+      .click();
+    await expect(page).toHaveURL(/\/$/);
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Secure agents. Secure business." }),
+    ).toBeVisible();
   },
 );
 

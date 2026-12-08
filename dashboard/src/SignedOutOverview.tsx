@@ -223,7 +223,7 @@ async function continueHeldSession(
  * (main.tsx) keeps any Clerk reads from an address on Warden's own origin. At `/` it's given no props, as before: an
  * invitation's link always comes to `/`.
  *
- * Its h1, the Warden mark, links to `/` (#1292), so a visitor whom the landing page's Sign up brought here has a way
+ * Its h1, "Warden", links to `/` (#1292), so a visitor whom the landing page's Sign up brought here has a way
  * back to it without the browser's Back.
  */
 export function EmailSignInPage({

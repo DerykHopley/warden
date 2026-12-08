@@ -986,7 +986,8 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
 }
 
 .install-card-link a,
-.email-sign-in a {
+.email-sign-in a,
+.email-form-home a {
   display: inline-flex;
   align-items: center;
   min-height: 44px;
@@ -994,15 +995,10 @@ button[aria-busy="true"]:not(.primary):not(.secondary):focus-visible {
   border-radius: var(--radius);
 }
 
-/* The email form's h1, the Warden mark, is its way back to `/` (#1292): the heading's own look, underlined on hover,
-   a 44px target with the focus ring. */
+/* The email form's h1, "Warden", is its way back to `/` (#1292): the heading's own look, underlined on hover. */
 .email-form-home a {
-  display: inline-flex;
-  align-items: center;
-  min-height: 44px;
   color: inherit;
   text-decoration: none;
-  border-radius: var(--radius);
 }
 
 .email-form-home a:hover {
